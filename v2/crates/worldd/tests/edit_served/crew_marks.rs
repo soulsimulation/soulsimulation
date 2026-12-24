@@ -66,7 +66,7 @@ impl Marked {
         let show = replica::world_model::show;
         let down = held.map_or("", |_| ", or set your part down here (`carry:set-down`)");
         let says = format!(
-            "who may: {}: it is Soul {}'s and private; next: ask its owner to open it{down}",
+            "who may: {}: it is Soul {}'s and private; next: its owner joins this crew{down}",
             show(thing),
             show(self.y.w.souls[owner])
         );
@@ -149,6 +149,36 @@ fn a_crews_step_at_a_private_thing_is_answered_as_one_souls_is() {
     m.refused((3, "carry:goal", crew), goal, (bay, 5), None);
 }
 
+/// A part whose owner took it with a crew and has left: the others set it down, and build it into nothing, also not into
+/// a site that is anyone's.
+#[test]
+fn a_part_whose_owner_has_left_the_crew_is_set_down_not_put_in() {
+    let d = scratch("crew-left");
+    let (facts, slots) = deck_world(&d);
+    let mut m = Marked::serve(&d, &facts, 4, slots);
+    let frame = m.y.id("deck-frame-1");
+    m.y.walk(
+        &[
+            (1, (1_060, -1_448)),
+            (2, (-1_060, -1_448)),
+            (3, (0, -2_000)),
+        ],
+        "beside the frame",
+    );
+    m.mark(frame, 3, 2);
+    let crew = m.y.crew(1, &[2, 3]);
+    m.y.ok(1, "part:take", crew, Yard::part(frame), "taken");
+    m.y.leave(3, crew);
+    let into = m.y.slot_in("upright_a", &[]);
+    m.refused((1, "part:put", crew), into, (frame, 3), Some(frame));
+    m.y.ok(1, "carry:set-down", crew, BTreeMap::new(), "set down");
+    assert_eq!(
+        where_is(&m.y.w, frame).0,
+        Some(m.y.w.ground),
+        "on the ground"
+    );
+}
+
 /// Crates on a pallet, which are part of nothing: private, they are not lifted by others; anyone's, they are, and are set
 /// down where the crew stands though the ground has become somebody's alone.
 #[test]
@@ -176,6 +206,17 @@ fn a_crew_sets_its_load_down_on_private_ground() {
     assert_eq!(where_is(&m.y.w, load).0, Some(crew), "lifted");
     let ground = m.y.w.ground;
     m.mark(ground, 2, 2);
+    // The words name what is marked, the ground, not the crew that stands on it. It may turn what it holds.
+    m.refused(
+        (0, "carry:lift", crew),
+        Yard::part(load),
+        (ground, 2),
+        Some(load),
+    );
+    let turn = BTreeMap::from([(1, int(10_000))]);
+    let got =
+        m.y.act(0, "carry:turn", crew, turn, "turned on private ground");
+    assert_ne!(got.reason, "object.private", "{got:?}");
     m.y.ok(0, "carry:set-down", crew, BTreeMap::new(), "set down");
     assert_eq!(where_is(&m.y.w, load).0, Some(ground), "on the ground");
     m.y.leave(0, crew);

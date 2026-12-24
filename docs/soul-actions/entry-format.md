@@ -1104,17 +1104,19 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   too. A crew's step at a private thing gets the same answer as one Soul's: a lift, a take, a put, a raise and a goal
   that name a thing, a site or a part private to somebody who is not in the crew are refused `object.private` as they
   are taken in, before anything moves, with what is private and a next step. An owner who is in the crew at that moment
-  has said yes to it. What a crew itself holds its members may always set down, lower or unseat where they stand,
-  whoever's the place is. A sit by kind never binds, names or counts a seat on such a thing, and a queue for one is `order-target-gone`, as
+  has said yes to it, for this crew alone: each crew at a private site needs its owner in it. What a crew itself holds
+  its members may always set down, lower, turn or unseat where they stand, whoever's the place is; a part whose owner
+  has left the crew they set down, and put in nowhere. A sit by kind never binds, names or counts a seat on such a thing, and a queue for one is `order-target-gone`, as
   for an id not in the world. Letting go is never asked of one who has a part in it: a member's leave, set-down or
   turn, a decline by one who was asked, steering by one aboard, a cancel, and a holder's lower or unseat of the part
   its crew holds. Anyone else who asks one of these of such a thing is answered `thing-missing`, as for an id that
   never was; and a leave (a form that hands the actor's body out, or one only for who holds a link, `who: {"link"}`,
   that takes that link down; and that links the actor to nothing) is done also when its thing leaves the world while it
   runs, without what it would change on that thing (#9728); and an offer that ended with its withdrawn kind is `kind-withdrawn` only to a body it asked (#8969).
-  A thing given to an act that its effects move, remove, or pour from or into is asked whose it is like the act's own
-  thing, as the act starts and as its effects land: `object.private`. One's own body and what it holds are one's own,
-  whoever's the place is.
+  A thing given to an act that its effects move, remove, tie to, or pour from or into is asked whose it is like the act's
+  own thing, both as the act starts and as its effects land: `object.private`. One's own body and what it holds are one's
+  own, whoever's the place is; a thing in the hand marked as another's is put down or passed on, not used up. Letting go
+  is never refused for whose a thing or a place is: a set-down of what is held, getting up from a place, and a leave.
   Anywhere a point, slot or value is expected, `{"arg": <name>}` uses an argument. Two more types are a **choice from
   the form's own closed list**, `of`: `field` (two or more of this kind's state fields, of one type) and `value` (two
   or more values). A `set` or a `state` need may name a field argument as its `field`, and a value argument as its

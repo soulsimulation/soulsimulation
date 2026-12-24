@@ -9,7 +9,7 @@ const WATER: u64 = 28;
 
 /// A made-up stand of six places, with water in it. `swap` takes two things: one in the hand and one that lies here.
 /// `fill` pours into a jug near it, `draw` walks to a jug and pours from it, `rest` puts one down in a place that takes
-/// anything, `hook` in one that takes jugs alone, and `smash` leaves nothing of it.
+/// anything, `hook` in one that takes jugs alone, and `smash` leaves nothing of it. `polish` changes the stand alone.
 const STAND: &str = r#"{ "format": "souls-entry/1", "kind": "test:stand", "owner": "thing",
   "motion": { "how": "fixed" }, "loose": { "ever": true },
   "state": { "water": { "n": 28, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9,
@@ -58,6 +58,8 @@ const STAND: &str = r#"{ "format": "souls-entry/1", "kind": "test:stand", "owner
         "anchor": "me", "order": "nearest", "rank": 1 } } },
       "needs": [], "steps": [{ "step": "walk_to", "point": "front" }],
       "effects": [{ "change": "reparent", "what": { "arg": "jug" }, "into": "hook", "event": "hooked" }] },
+    "polish": { "who": "anyone", "starts": "act", "needs": [], "steps": [{ "step": "walk_to", "point": "front" }],
+      "effects": [{ "change": "set", "field": "water", "to": 1, "event": "polished" }] },
     "smash": { "who": "anyone", "starts": "act",
       "takes": { "jug": { "type": "thing", "select": { "of": "things", "kind": "test:jug", "in": "here",
         "anchor": "me", "order": "nearest", "rank": 1 } } },
@@ -724,7 +726,7 @@ async fn a_thing_given_to_an_act_is_asked_whose_it_is() {
 }
 
 /// The same asked again as the act lands: a jug made private to another while a Soul walks to it is not poured from, and
-/// a mug not taken.
+/// a mug not taken. The act's own thing too: a stand made private by then is not changed.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_thing_made_private_before_the_act_lands_is_asked_again() {
     use replica::who_may::{F_ACCESS, F_OWNER};
@@ -741,10 +743,13 @@ async fn a_thing_made_private_before_the_act_lands_is_asked_again() {
     for (form, key, thing) in [
         ("test:draw", "jug", "jug"),
         ("test:take_off", "thing", "there"),
+        ("test:polish", "", "stand"),
     ] {
         r.walk(0, -30, 44);
         let before = r.places();
-        let (args, on) = (r.args(&[(key, thing)]), r.made["stand"]);
+        let named = [(key, thing)];
+        let named = if key.is_empty() { &[][..] } else { &named[..] };
+        let (args, on) = (r.args(named), r.made["stand"]);
         r.hands[0].send(form, on, args);
         // (on its way: 17 m to walk)
         pass(&r.w, Duration::from_secs(3));
@@ -792,6 +797,59 @@ async fn a_body_is_its_souls_own_on_anothers_ground() {
     r.holds(0, "mine");
     r.done(0, "hands:set-down", "held", &[]);
     r.refused("eden:pick_up", "me", &[("thing", "held")], private, "");
+}
+
+/// Leaving is never refused for whose the thing or the place is by then: on ground that has become another's alone a Soul
+/// gives up its role at a thing and gets up from it, by the thing's own form, by the body's and by a bare `rise` aimed at
+/// it. What else the thing does is its owner's, sitting down again too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leave_is_taken_whoever_the_thing_is_by_then() {
+    use replica::who_may::{F_ACCESS, F_OWNER};
+    const PERCH: &str = r#"{ "format": "souls-entry/1", "kind": "test:perch", "owner": "thing",
+      "motion": { "how": "fixed" }, "loose": { "ever": true },
+      "state": { "water": { "n": 28, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9,
+        "audience": { "rule": "everyone" } } },
+      "links": { "player": { "n": 1, "from": "soul", "most": 1, "audience": { "rule": "everyone" } } },
+      "points": { "front": { "role": "stand", "at_mm": [0, 0, 480], "yaw_mdeg": 180000 } },
+      "slots": { "seat": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 470, 0], "stand": "front" } },
+      "geometry": { "bounds_mm": [360, 475, 360] },
+      "forms": {
+        "sit": { "who": "anyone", "starts": "act",
+          "takes": { "seat": { "type": "slot", "select": { "of": "free_slots", "in": "this", "anchor": "me",
+            "order": "nearest", "rank": 1 } } },
+          "needs": [{ "need": "slot_free", "slot": { "arg": "seat" } }],
+          "steps": [{ "step": "walk_to", "point": { "arg": "seat" } }, { "step": "sit", "slot": { "arg": "seat" } }],
+          "effects": [{ "change": "reparent", "what": "actor", "into": { "arg": "seat" }, "event": "sat_down" }] },
+        "get_up": { "who": "anyone", "starts": "act", "needs": [], "steps": [{ "step": "rise" }],
+          "effects": [{ "change": "reparent", "what": "actor", "into": "here", "event": "got_up" }] },
+        "join": { "who": "anyone", "starts": "act", "needs": [{ "need": "unlinked", "link": "player" }], "steps": [],
+          "effects": [{ "change": "link", "link": "player", "from": "actor", "event": "joined" }] },
+        "leave": { "who": { "link": "player" }, "starts": "act", "needs": [{ "need": "linked", "link": "player" }],
+          "steps": [], "effects": [{ "change": "unlink", "link": "player", "from": "actor", "event": "left" }] },
+        "polish": { "who": "anyone", "starts": "act", "needs": [], "steps": [],
+          "effects": [{ "change": "set", "field": "water", "to": 1, "event": "polished" }] } } }"#;
+    let perch = At::Ground(-30, 27);
+    let mut r = room_of("private-leave", &[("perch", PERCH)], &[("perch", "test:perch", perch)]).await;
+    let other = r.w.souls[1];
+    r.made.insert("ground", r.w.ground);
+    r.set("ground", F_OWNER, other.to_value()).await;
+    let seat = r.made["perch"];
+    let private = "object.private";
+    for way in ["test:get_up", "eden:stand", "eden:rise"] {
+        r.set("ground", F_ACCESS, Value::Uint(1)).await;
+        r.done(0, "test:sit", "perch", &[]);
+        r.done(0, "test:join", "perch", &[]);
+        assert_eq!(r.stands(0).0, Some(seat), "sits");
+        r.set("ground", F_ACCESS, Value::Uint(2)).await;
+        r.refused("test:polish", "perch", &[], private, "");
+        r.done(0, "test:leave", "perch", &[]);
+        r.done(0, way, if way == "eden:stand" { "me" } else { "perch" }, &[]);
+        assert_eq!(r.stands(0).0, Some(r.w.ground), "{way}: up");
+        // Up already, it is no leave any more.
+        r.refused("test:get_up", "perch", &[], private, "");
+        r.refused("test:sit", "perch", &[], private, "");
+        r.refused("test:join", "perch", &[], private, "");
+    }
 }
 
 /// A barrel is pushed, never carried: no form takes it into the hand but one that needs to push it.

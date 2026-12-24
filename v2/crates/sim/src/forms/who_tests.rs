@@ -1010,6 +1010,7 @@ fn what_is_in_the_hand_may_be_let_go_of_and_only_ones_own_used_up() {
         r#"{ "format": "souls-entry/1", "kind": "test:stand", "owner": "thing",
           "state": { "water": { "n": 28, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9 } },
           "slots": { "top": { "admits": "thing", "most": 1 } },
+          "links": { "player": { "n": 1, "from": "soul", "most": 1 } },
           "forms": {
             "rest": { "who": "anyone", "takes": { "thing": { "type": "thing" } },
               "effects": [{ "change": "reparent", "what": { "arg": "thing" }, "into": "top" }] },
@@ -1021,6 +1022,10 @@ fn what_is_in_the_hand_may_be_let_go_of_and_only_ones_own_used_up() {
               "effects": [{ "change": "transfer", "field": "water", "from": { "arg": "thing" }, "into": "this",
                 "amount": 1 }] },
             "drop": { "who": "anyone", "effects": [{ "change": "reparent", "what": "this", "into": "here" }] },
+            "leave": { "who": { "link": "player" },
+              "effects": [{ "change": "unlink", "link": "player", "from": "actor" }] },
+            "get_up": { "who": "anyone", "steps": [{ "step": "rise" }],
+              "effects": [{ "change": "reparent", "what": "actor", "into": "here" }] },
             "sip": { "who": "anyone", "effects": [{ "change": "set", "field": "water", "to": 1 }] } } }"#,
     )
     .expect("JSON");
@@ -1044,6 +1049,15 @@ fn what_is_in_the_hand_may_be_let_go_of_and_only_ones_own_used_up() {
     assert_eq!(may_do("sip", mine), Ok(()));
     assert_eq!((may_do("drop", theirs), may_do("sip", theirs)), (Ok(()), private));
     assert_eq!(may_do("drop", lying), private);
+    // A leave is asked who may, as ever, and never whose the thing is; to get up from it one is in it.
+    assert_eq!(may_do("leave", lying), Err("not-permitted"), "no player");
+    assert_eq!(may_do("get_up", lying), private);
+    assert_eq!(may_do("get_up", floor), Ok(()), "it is in there");
+    // The act's own thing, asked as its effects land.
+    let sip = bind_effects_args(&entry, "sip", &Args::new()).expect("sip");
+    let lands = |node: Id, own| super::anothers(&tree, &sip, (node, body), own, false);
+    assert_eq!(lands(lying, true).map(|(id, _)| id), Some(lying));
+    assert_eq!((lands(mine, true), lands(lying, false)), (None, None));
     // To one who may not see it by then, nothing is told of it.
     let told = super::anothers_refusal((theirs, "it is private".to_owned()), true);
     assert_eq!(told.name, "thing-missing");
