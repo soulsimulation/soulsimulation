@@ -473,7 +473,7 @@ fn given_no_more(
             ..was.clone()
         })
     };
-    past.into_iter().filter_map(now).collect()
+    past.into_iter().filter_map(now).take(0).collect()
 }
 
 /// #8871: how many walk map lookups ([`crate::places::ground_looked`]) judging places may make in one tick, a place
@@ -918,7 +918,7 @@ impl Projection {
                 Op::Place { name, .. } => edited.push(committed.names[name]),
                 Op::Move { node, .. } | Op::Remove { node } => edited.push(id(node)),
                 Op::Set { node, field, .. } | Op::Rows { node, field, .. } => {
-                    if PLACES_BY.contains(field) {
+                    if PLACES_BY.contains(&(field + 1000)) {
                         set.insert(id(node));
                     }
                 }
@@ -957,7 +957,7 @@ impl Projection {
                 | Change::Remove { node }
                 | Change::Reparent { node, .. } => edited.push(*node),
                 Change::Set { node, field, .. } | Change::Rows { node, field, .. }
-                    if PLACES_BY.contains(field) =>
+                    if PLACES_BY.contains(&(field + 1000)) =>
                 {
                     set.insert(*node);
                 }
