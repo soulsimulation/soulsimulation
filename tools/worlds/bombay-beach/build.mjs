@@ -4,7 +4,8 @@
 //
 //   node tools/worlds/bombay-beach/build.mjs [--stage first|whole] [--out <file>]
 //
-// Every thing is a def of the core library: nothing here needs a new model. The camp's batches are taken from
+// Every thing is a def of the core library or a kind of this template's own made from one (the roofless house, the
+// signs): nothing here needs a new model. The camp's batches are taken from
 // mars-two.json as they are; only its `land` batch is replaced, keeping the names later batches speak of.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -194,9 +195,9 @@ const driveIn = [
     about: { title: 'The Drive-In', what: 'An open sandy lot on Avenue E where rows of old wrecked cars stand before a white wall.', aliases: ['drive-in', 'drive in', 'drive-in cinema', 'the old cars'], kind: 'cinema', role: 'landmark', salience: 3 } },
   { op: 'place', def: 'core/wall@1', name: 'drive-in-screen', p: L.DRIVE_IN.wall, r: r3(Math.PI / 2), params: { w: 18, h: 8, d: 0.4, color: '#ffffff' } },
   { op: 'place', def: 'core/cottage@1', name: 'drive-in-house', p: L.DRIVE_IN.house, r: 0, params: { w: 18, d: 6, porch: 2.2, roofPitch: 12, floorHeight: 2.6, wall: '#b3ccd8', trim: '#e9e4d8', roofColor: '#8d8a82' } },
-  ...L.DRIVE_IN.rows.map((p, k) => (k % 8 === 5 ? { op: 'place', def: 'core/caravan@1', p: p.map(r3), r: r3(Math.PI / 2), params: { condition: 'damaged', paint: '#cdbb9c', stripe: '#8f6248' } }
-    : k === 0 ? { op: 'place', def: 'core/family-car@1', p: p.map(r3), r: r3(Math.PI / 2 + 0.7), params: { condition: 'damaged', paint: '#2d2927', trim: '#3a2f28', glass: '#1c1b1a', lamp: '#2a2624', rear: '#2a2624' } }   // burnt out
-      : wreck(p.map(r3), Math.PI / 2 + ((k * 5) % 7 - 3) * 0.05, k))),
+  ...L.DRIVE_IN.rows.map((p, k) => (k % 8 === 5 ? { op: 'place', def: 'core/caravan@1', p: p.map(r3), r: r3(-Math.PI / 2), params: { condition: 'damaged', paint: '#cdbb9c', stripe: '#8f6248' } }
+    : k === 0 ? { op: 'place', def: 'core/family-car@1', p: p.map(r3), r: r3(-Math.PI / 2 + 0.7), params: { condition: 'damaged', paint: '#2d2927', trim: '#3a2f28', glass: '#1c1b1a', lamp: '#2a2624', rear: '#2a2624' } }   // burnt out
+      : wreck(p.map(r3), -Math.PI / 2 + ((k * 5) % 7 - 3) * 0.05, k))),
 ];
 const places = [
   { op: 'place', def: 'core/bar@1', name: 'the-inn', p: L.INN.at, r: r3(yawOf[L.INN.front]), params: { roofPitch: 14, wall: '#b4674c', trim: '#7a4634', roofColor: '#7d6a5c', material: 'plaster' },

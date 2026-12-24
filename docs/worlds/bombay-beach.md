@@ -34,7 +34,8 @@ crosses neither the railway nor the wash; the foot track to the camp's halt cros
 - `node tools/worlds/bombay-beach/build.mjs` writes the template. `STAGE` in the layout picks its size: `whole` is 4 km
   square, `first` is 2.45 km square with the camp, the road and the town. `--stage` tries the other one.
 
-Every thing in it is a thing of the core library.
+Every thing in it is a thing of the core library, or of a kind this world makes from one of those: the roofless house and
+three signs, whose words are part of their kind.
 
 ## Where the measurements come from
 
