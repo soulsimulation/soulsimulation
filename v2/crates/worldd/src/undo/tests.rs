@@ -262,7 +262,7 @@ impl W {
                 effects: effects.expect("an undo"),
                 copy: &copy,
                 kinds: &self.world.kinds,
-                entries: &Json::Obj(Vec::new()),
+                entries: &Arc::new(Json::Obj(Vec::new())),
                 moving: &[],
                 sizes: &sizes.collect(),
                 source: Some(source),

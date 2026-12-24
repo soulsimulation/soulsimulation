@@ -325,7 +325,7 @@ pub const OFF_GROUND: &str = "edit.off-ground";
 /// extent, so a thing 100 km off would have the edit's check cut squares for minutes and every edit after it wait.
 /// A thing no walker meets (a loose beam, placed or moved) is held to it too, by its origin: placed in millimetres
 /// where metres were meant, it would stand 24 km off, past anyone's reach.
-fn on_ground(copy: &Replica, ground: Id, part: &Part) -> Result<(), Refused> {
+pub fn on_ground(copy: &Replica, ground: Id, part: &Part) -> Result<(), Refused> {
     let before = copy.tree();
     let mut changed = crate::ground::changed(before, part);
     for e in &part.effects {

@@ -133,7 +133,7 @@ impl Overlap {
     }
 
     /// The pair and its links come from the same final-state preview, before the commit tick.
-    pub(crate) fn joined_in(&self, structure: &crate::structure::Structure) -> bool {
+    pub fn joined_in(&self, structure: &crate::structure::Structure) -> bool {
         self.kinds
             .as_ref()
             .is_some_and(|[a, b]| self.joined(|ty| structure.declares(a, b, ty)))
@@ -659,6 +659,19 @@ fn free_spot(tree: &Tree, ga: Handle, id: Id, budget: &mut u64) -> Result<Option
         }
     }
     Ok(None)
+}
+
+/// The nearest spot found ([`free_spot`]), at most `within` µm from where node `id` stands on `tree`, whose open ground is
+/// `ground`, where it stands through no other thing: its origin there in its parent's frame, µm. None when there is
+/// none so near, or the search stopped first.
+pub fn spot_near(tree: &Tree, ground: Id, id: Id, within: i64) -> Option<Vec3> {
+    let here = tree.node(tree.handle(id)?)?.place()?.position;
+    let mut budget = SEARCH_TESTS;
+    let free = free_spot(tree, tree.handle(ground)?, id, &mut budget);
+    let [x, y, z] = free.ok()??.at;
+    let far = [x - here.x, z - here.z].map(i128::from);
+    let near = far[0] * far[0] + far[1] * far[1] <= i128::from(within).pow(2);
+    near.then(|| Vec3::new(x, y, z))
 }
 
 /// The top of node `h` on its legs, where `x` places it in the open ground's frame: the plan of the box the ground puts

@@ -112,12 +112,12 @@ prove interrupted pending operations or crash replay.
    writes one node); 6 is an edit's (rule 15), left out when empty. An undo's or redo's that left something its edit
    had set as it is now adds `8: words` and `11: [name, ...]` (#9771: `souls:weather`, a creator's weather that has
    ended by itself since; #10401: `souls:changed-since`, what somebody has changed since; the rest of the edit is
-   undone), and so does an edit's whose state values were brought to ones their fields take (rule 15:
+   undone; #10415: `souls:put-beside`, a thing that stands beside its place, for another stands there by now), and so does an edit's whose state values were brought to ones their fields take (rule 15:
    `souls:state-value`, #9928). With `souls:changed-since`, `12: [{1: thing, 2: fact, 3: field, 4: why, 5: other}, ...]`
    says each as a fact, at most 32 (the words count the rest): fact `place`, `field` (the one numbered 3), `there` or
    `join`; why `changed` (by the body 5, when everyone may see it), `holds` (5 was put in it since), `in-use` (things
    are of the kind it defines), `gone`, `nowhere` (what it was in or joined to is gone) or `with` (it only makes sense
-   with 5, which stays). A refusal is `{.., 3: 2, 4: reason, 5: version
+   with 5, which stays); and with `souls:put-beside` fact `place`, why `taken` (by 5, when everyone may see it). A refusal is `{.., 3: 2, 4: reason, 5: version
    now, 6: [node, ...], 7: operation, 8: detail}`, naming what changed since its basis (6 left out when empty), for an
    edit, the operation that failed by its place in the batch (7 left out when none), and the refusal's own words
    (8: UTF-8 bytes, at most 240, left out when it has none; words over 240 are cut at a word and end in `…`, and a

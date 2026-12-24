@@ -30,6 +30,8 @@
 //!   thing from a Soul's hands, for taking it moved it, and none is refused for good for what became of a thing since. A
 //!   field holding the value that reads as unset (the values above) reads as an absent one, so an unset value an undo
 //!   left where the field was absent before is never a later change: undo, undo again, redo, redo.
+//! - **Beside what stands there by now ([`Asides`]).** The caller, who knows the solids, says which thing of an undo stands
+//!   in another's way, and where it stands instead; [`Reversed::beside`] says so in turn.
 //! - **The sky changes by itself (#9771).** The timers of the light, the day and the weather write on the world's root,
 //!   where a creator's claims, zones and arrival point are too. What they wrote is no change to such an edit. An edit
 //!   that set the weather does compare it. A creator's weather ends by itself, though, and the timer writes only then:
@@ -70,7 +72,7 @@ use replica::effects::{
 };
 use replica::encode::{Name, Value, encode};
 use replica::ids::Id;
-use replica::pose::{Frame, Pose};
+use replica::pose::{Frame, Pose, Vec3};
 use replica::schedule::calls::F_CALLS;
 use replica::schedule::{F_COURSE, F_STEER};
 use replica::sky;
@@ -897,7 +899,21 @@ pub struct Reversed {
     /// What the batch had written and somebody changed since: left as it is now, everything else taken back
     /// ([`left`]).
     pub stays: Vec<Stays>,
+    /// What it put beside its place.
+    pub beside: Asides,
 }
+
+/// Where a thing that an undo or a redo brings back or moves back stands instead: at `at` and not at `from`, both in the
+/// frame of what it is in, for `by` stands there by now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Aside {
+    pub from: Vec3,
+    pub at: Vec3,
+    pub by: Id,
+}
+
+/// The things put beside their place, by their ids.
+pub type Asides = BTreeMap<Id, Aside>;
 
 /// What of a batch's inverse is written on the world as it stands.
 struct Admitted {
@@ -1130,17 +1146,7 @@ impl History {
         at: Micros,
         rule: Rule<'_>,
     ) -> Result<Reversed, Refused> {
-        let Some(b) = self.done.back() else {
-            return Err(self.none(false, actor));
-        };
-        let (r, next) = self.reverse(b, live, world, actor, at, rule, named(false))?;
-        self.since.watch(next.ids());
-        if let Some(b) = self.done.pop_back() {
-            self.since.forget(b.ids());
-        }
-        self.undone.push(next);
-        self.trim();
-        Ok(r)
+        self.turn(false, live, world, actor, at, &Asides::new(), rule)
     }
 
     /// Redoes the newest undo, giving back the same ids, or refuses and changes nothing.
@@ -1152,15 +1158,41 @@ impl History {
         at: Micros,
         rule: Rule<'_>,
     ) -> Result<Reversed, Refused> {
-        let Some(u) = self.undone.last() else {
-            return Err(self.none(true, actor));
+        self.turn(true, live, world, actor, at, &Asides::new(), rule)
+    }
+
+    /// [`History::undo`], or with `redo` [`History::redo`], each thing of `asides` put where they say.
+    #[allow(clippy::too_many_arguments)]
+    pub fn turn(
+        &mut self,
+        redo: bool,
+        live: &mut Replica,
+        world: &World,
+        actor: Actor,
+        at: Micros,
+        asides: &Asides,
+        rule: Rule<'_>,
+    ) -> Result<Reversed, Refused> {
+        let newest = match redo {
+            true => self.undone.last(),
+            false => self.done.back(),
         };
-        let (r, next) = self.reverse(u, live, world, actor, at, rule, named(true))?;
+        let Some(b) = newest else {
+            return Err(self.none(redo, actor));
+        };
+        let (r, next) = self.reverse(b, live, world, actor, at, asides, rule, named(redo))?;
         self.since.watch(next.ids());
-        if let Some(u) = self.undone.pop() {
-            self.since.forget(u.ids());
+        let was = match redo {
+            true => self.undone.pop(),
+            false => self.done.pop_back(),
+        };
+        if let Some(b) = was {
+            self.since.forget(b.ids());
         }
-        self.done.push_back(next);
+        match redo {
+            true => self.done.push_back(next),
+            false => self.undone.push(next),
+        }
         self.trim();
         Ok(r)
     }
@@ -1214,15 +1246,28 @@ impl History {
         world: &World,
         actor: Actor,
         at: Micros,
+        asides: &Asides,
         rule: Rule<'_>,
         event: &str,
     ) -> Result<(Reversed, Batch), Refused> {
         let Admitted {
-            writes,
+            mut writes,
             stays,
             weather_stays,
         } = self.admit(b, live, world, actor, at)?;
         let tree = live.tree();
+        let mut beside = Asides::new();
+        for w in &mut writes {
+            let (Change::Create { node, pose, .. } | Change::Reparent { node, pose, .. }) =
+                &mut w.change
+            else {
+                continue;
+            };
+            if let Some(a) = asides.get(node) {
+                pose.position = a.at;
+                beside.insert(*node, *a);
+            }
+        }
         let list = b.effects(&writes, live, at, actor, event);
         rule(live, &list)?;
         let before = Before::of(tree, reads(tree, &writes));
@@ -1242,6 +1287,7 @@ impl History {
                 reverses: b.first,
                 weather_stays,
                 stays,
+                beside,
             },
             next,
         ))

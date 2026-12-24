@@ -6362,6 +6362,7 @@ impl Clock {
                     souls,
                     maps,
                     places,
+                    asides,
                 } = k;
                 let (guard, classes, maps, places) =
                     held.insert((guard, classes, maps, Some(places)));
@@ -6438,11 +6439,7 @@ impl Clock {
                         }
                         Ok(())
                     };
-                    let r = if redo {
-                        history.redo(replica, &world, actor, now, &mut rule)
-                    } else {
-                        history.undo(replica, &world, actor, now, &mut rule)
-                    };
+                    let r = history.turn(redo, replica, &world, actor, now, &asides, &mut rule);
                     r.map(|r| {
                         let hidden =
                             |t: &replica::tree::Tree, id| self.closed.hidden_from_all(t, id);

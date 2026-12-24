@@ -27,6 +27,7 @@ fn left(live: &Replica, hidden: Hidden<'_>, stays: Vec<Stays>) -> Said {
         reverses: 0,
         weather_stays: false,
         stays,
+        beside: Default::default(),
     };
     said(live.tree(), &parse(ENTRIES).unwrap(), hidden, &r, false).expect("it left something")
 }

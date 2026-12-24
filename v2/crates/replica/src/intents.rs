@@ -654,7 +654,8 @@ pub struct Stayed {
     pub field: Option<u64>,
     /// `changed`: somebody has changed it since, `other` when everyone may see who. `holds`: `other` was put in it since.
     /// `in-use`: things are of the kind it defines. `gone`: it is gone itself. `nowhere`: what it was in, or was joined
-    /// to, is gone. `with`: it only makes sense with `other`, which stays.
+    /// to, is gone. `with`: it only makes sense with `other`, which stays. `taken`, of a `place`: `other` stands there by
+    /// now, so the thing is put beside it.
     pub why: Name,
     pub other: Option<Id>,
 }

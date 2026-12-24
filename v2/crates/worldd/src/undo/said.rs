@@ -3,6 +3,7 @@
 //! client that knows neither still reads that the rest is taken back. What is in a closed container, or is not for
 //! everyone, is not named, nor is who was at it: a creator hears of it no more than anybody else.
 
+use super::aside::metres;
 use replica::edit::claims::{F_CLAIMS, F_DISTRICTS};
 use replica::effects::Actor;
 use replica::encode::{Name, Value};
@@ -27,6 +28,8 @@ pub const WEATHER: &str = "souls:weather";
 pub const WEATHER_WORDS: &str =
     "the weather this edit set has ended since, so the weather of now stays";
 pub const CHANGED: &str = "souls:changed-since";
+/// And what stands beside its place, for something else stands there by now.
+pub const BESIDE: &str = "souls:put-beside";
 
 /// How many of the facts left the words name; the rest are counted.
 const NAMED_MOST: usize = 3;
@@ -63,8 +66,23 @@ pub fn said(
         out.left.push(name(WEATHER));
         out.words.push_str(WEATHER_WORDS);
     }
+    if !r.beside.is_empty() {
+        out.left.push(name(BESIDE));
+        let sep = if out.words.is_empty() { "" } else { "; " };
+        let all = format!("{}{sep}{}", out.words, beside(tree, hidden, r));
+        out.words = answer_detail(&all).unwrap_or(all);
+        let facts = r.beside.iter().take(STAYED_MOST);
+        let facts = facts.map(|(thing, a)| Stayed {
+            thing: *thing,
+            fact: name("place"),
+            field: None,
+            why: name("taken"),
+            other: Some(a.by).filter(|by| !hidden(tree, *by)),
+        });
+        out.stays = facts.collect();
+    }
     if r.stays.is_empty() {
-        return r.weather_stays.then_some(out);
+        return (!out.left.is_empty()).then_some(out);
     }
     out.left.push(name(CHANGED));
     let first = r.stays.iter().take(NAMED_MOST);
@@ -92,9 +110,30 @@ pub fn said(
         first.join("; ")
     );
     out.words = answer_detail(&all).unwrap_or(all);
-    let facts = r.stays.iter().take(STAYED_MOST);
-    out.stays = facts.map(|s| fact(tree, hidden, s)).collect();
+    let facts = r.stays.iter().take(STAYED_MOST - out.stays.len());
+    out.stays.extend(facts.map(|s| fact(tree, hidden, s)));
     Some(out)
+}
+
+/// Which things stand beside their place, how far and for what: the first named, the rest counted.
+fn beside(tree: &Tree, hidden: Hidden<'_>, r: &Reversed) -> String {
+    let Some((thing, a)) = r.beside.first_key_value() else {
+        return String::new();
+    };
+    let by = match hidden(tree, a.by) {
+        true => "something".to_owned(),
+        false => the(tree, a.by, None),
+    };
+    let more = match r.beside.len() - 1 {
+        0 => String::new(),
+        n => format!(" (and {n} more beside theirs)"),
+    };
+    let [x, z] = [a.at.x, a.at.z].map(|v| v as f64 / 1e6);
+    format!(
+        "{} is {:.1} m beside its place, at ({x:.2}, {z:.2}), where nothing is in its way: {by} stands there by now{more}",
+        the(tree, *thing, None),
+        metres(a.from, a.at)
+    )
 }
 
 /// The body everyone may see of the Soul that is `actor`.

@@ -70,7 +70,9 @@ mod tests;
 
 mod overlap;
 pub(crate) use overlap::through;
-pub use overlap::{Free, LOW, OVERLAPS, Overlap, SPOT_REACH, TOUCH, overlaps, refused};
+pub use overlap::{
+    Free, LOW, OVERLAPS, Overlap, SPOT_REACH, TOUCH, overlaps, refused, spot_near,
+};
 #[cfg(test)]
 pub(crate) use overlap::{overlaps_read, reads_in_part};
 

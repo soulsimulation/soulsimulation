@@ -10,6 +10,8 @@ use replica::schedule::{F_COURSE, F_STEER};
 use sim::courses::driven::{self as way, Make, Swept, pose_of};
 use sim::ground::scene::Solid;
 
+#[path = "undo_overlap.rs"]
+mod overlap;
 #[path = "driven_undo.rs"]
 mod undone;
 
