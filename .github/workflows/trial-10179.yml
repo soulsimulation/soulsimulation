@@ -1,0 +1,70 @@
+name: trial-10395-small
+on:
+  push:
+    branches: [trial/10395-small-6]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost; df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo fmt --all; f=$?
+          echo "FMT-PATCH-BEGIN"; git diff | gzip -9 | base64 -w 160; echo "FMT-PATCH-END"
+          bash -c 'source <(sed -n "/^ENGINE_OWN=/,/^no_kind_names/p" tools/ci.sh | sed "\$d"); kind_names'; kn=$?
+          node tools/arch/check.mjs 2>&1 | tail -2; k0=${PIPESTATUS[0]}
+          cargo test -p sim --test crossers -- --nocapture 2>&1 | grep '#10258\|^test \|panicked\|^error\|result:'; d=${PIPESTATUS[0]}
+          cargo test -p worldd --test roam --no-fail-fast -- --nocapture 2>&1 | grep -a '^test \|^error\|panicked\|walks taken\|result:\|who lies\|a new walk\|^round\|overlapped\|written' | cut -c1-700; a=${PIPESTATUS[0]}
+          cargo clippy --workspace --all-targets -- -D warnings 2>&1 | grep -v 'Checking\|Compiling' | tail -60; c=${PIPESTATUS[0]}
+          cargo test -p worldd --test edit_served --no-fail-fast -- roam 2>&1 | grep -a '^error\|^test \|panicked\|result:' | cut -c1-300 | tail -30; m=${PIPESTATUS[0]}
+          cargo test -p worldd --lib --no-fail-fast -- the_world_moves 2>&1 | grep -a '^error\|^test \|panicked\|result:' | cut -c1-300 | tail -30; w=${PIPESTATUS[0]}
+          cargo test -p sim --lib --no-fail-fast -- roam 2>&1 | grep -a '^error\|^test \|panicked\|result:' | cut -c1-300; u=${PIPESTATUS[0]}
+          cost() { cargo test --release -p worldd --test roam -- what_they_cost_in_a_crowd_at_rest --exact --ignored --nocapture 2>&1 | grep -a '^ \|^things\|^error\|panicked\|result:' | cut -c1-300; return ${PIPESTATUS[0]}; }
+          for i in 1 2; do echo "== cost, with"; cost; g=$?; done
+          python3 - <<'P'
+          f='crates/worldd/src/roam.rs'; s=open(f).read()
+          n=s.replace('!all_there(&self.around, &stood)','self.around.iter().any(|s| !stood.contains(s))'); print('put back:', s!=n)
+          n=n.replace('fn all_there','#[allow(dead_code)]\nfn all_there')
+          open(f,'w').write(n)
+          P
+          for i in 1 2; do echo "== cost, before"; cost || g=1; done
+          for k in 0 1; do cp crates/sim/src/host/mod.rs ../../host.rs; K=$k python3 - <<'P'
+          import os,re
+          f='crates/sim/src/host/mod.rs'; s=open(f).read(); k=int(os.environ['K'])
+          at=[m.span() for m in re.finditer(r'\s*&& !controller\.abreast\(body, &t, LANDING_ROOM\)',s)]; print('guards:',len(at),'taken out:',k)
+          a,b=at[k]; open(f,'w').write(s[:a]+s[b:])
+          P
+          git diff --stat -- crates/sim/src | cat
+          cargo test -p sim --test crossers -- i10258 --nocapture 2>&1 | grep '^test \|panicked\|^error\|left:\|right:\|result:'; r[$k]=${PIPESTATUS[0]}
+          cp ../../host.rs crates/sim/src/host/mod.rs; done
+          echo "EXITS fmt=$f kinds=$kn arch=$k0 doors=$d roam=$a clippy=$c served=$m lib=$w sim=$u cost=$g without-first=${r[0]} without-second=${r[1]}"
+          test "$f$kn$k0$d$a$c$m$w$u$g" = 0000000000 && test "${r[0]}" != 0 && test "${r[1]}" != 0
