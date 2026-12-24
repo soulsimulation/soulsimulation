@@ -94,6 +94,17 @@ struct W {
     now: i64,
     /// Each thing and its half side.
     things: BTreeMap<Id, i64>,
+    cost: Cost,
+}
+
+/// What the things took of the ticks, and what they wrote.
+#[derive(Clone, Copy, Default)]
+struct Cost {
+    ticks: u32,
+    ns: u64,
+    most: u64,
+    records: u64,
+    bytes: u64,
 }
 
 impl W {
@@ -126,6 +137,7 @@ impl W {
             roaming: Roaming::default(),
             now: 1_000 * M,
             things: BTreeMap::new(),
+            cost: Cost::default(),
         };
         w.bodies.begin(w.now);
         let (a, small_kind) = w.define(1, &small());
@@ -234,10 +246,13 @@ impl W {
 
     /// One tick of the world's: the bodies' step, then the things it moves itself, `effects` the tick's own so far. How
     /// many effects were written, and the walks that ended.
+    // Reads a clock to say what a tick takes; nothing of the world is decided by it.
+    #[allow(clippy::disallowed_methods)]
     fn tick(&mut self, effects: &[Effect]) -> (usize, Ended) {
         self.now += TICK;
         let ended = self.bodies.step(self.now);
         let entries = Arc::clone(&self.entries);
+        let began = std::time::Instant::now();
         let out = self.roaming.tick(
             self.live.tree(),
             &mut self.bodies,
@@ -246,7 +261,16 @@ impl W {
             effects,
             self.now,
         );
+        let took = u64::try_from(began.elapsed().as_nanos()).unwrap_or(u64::MAX);
         let n = out.len();
+        let c = &mut self.cost;
+        c.ticks += 1;
+        c.ns += took;
+        c.most = c.most.max(took);
+        c.records += n as u64;
+        for e in &out {
+            c.bytes += encode(&e.to_value()).map_or(0, |b| b.len() as u64);
+        }
         self.write(out);
         (n, ended)
     }
@@ -513,25 +537,31 @@ fn a_silent_soul_winds_down_among_them_as_if_alone_and_the_world_may_sleep() {
     assert!(among.4 >= 10 && alone.4 == 0, "{} walk", among.4);
 }
 
-/// Twelve of them and eight walkers who go from one's home to another's, stand there a while and go on.
-#[test]
-fn among_walkers_they_make_way() {
-    let minutes: i64 = std::env::var("ROAM_MINUTES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(20);
-    let mut w = W::new(10, 2);
-    let people: Vec<Id> = (0..8).map(|n| w.person(n)).collect();
-    w.settle();
+/// What came of a while among walkers.
+#[derive(Default)]
+struct Tally {
+    trips: i64,
+    refused: usize,
+    failed: usize,
+    written: usize,
+    /// Samples (a tick, a pair) nearer than two metres, and with their rooms overlapping; and the deepest overlap, µm.
+    near: i64,
+    touching: i64,
+    deepest: i64,
+    /// Meetings with one who had set out less than 4 s before, who walked, and who stood.
+    started: usize,
+    others: usize,
+    standing: usize,
+}
+
+/// `people` walk for `minutes`, from one thing's home to another's, stand there a while and go on.
+fn stroll(w: &mut W, people: &[Id], minutes: i64) -> Tally {
     let homes: Vec<Vec3> = w.things.keys().map(|id| w.home(*id)).collect();
     let mut acts = Minter::new(Scope([0x33; 16]));
     // When each person sets out next, and since when they walk or stand.
     let mut plans: Vec<(i64, Option<Id>, i64)> =
         people.iter().map(|_| (w.now, None, w.now)).collect();
-    let (mut trips, mut refused, mut failed) = (0, 0, 0);
-    let (mut written, mut near) = (0, 0);
-    let (mut started, mut others, mut standing, mut touching) = (0, 0, 0, 0);
-    let mut deepest = 0;
+    let mut sum = Tally::default();
     let mut meets: BTreeMap<(usize, Id), bool> = BTreeMap::new();
     let mut last: BTreeMap<Id, Vec3> = BTreeMap::new();
     for _ in 0..minutes * 60 * M / TICK {
@@ -540,8 +570,12 @@ fn among_walkers_they_make_way() {
             if walk.is_some() || w.now < next {
                 continue;
             }
-            trips += 1;
-            let home = homes[usize::try_from(some(trips, 5, 0, homes.len() as i64 - 1)).unwrap()];
+            sum.trips += 1;
+            let trips = sum.trips;
+            let home = match homes.len() as i64 {
+                0 => Vec3::new(some(trips, 5, -40 * M, 40 * M), 0, some(trips, 9, -30 * M, 40 * M)),
+                n => homes[usize::try_from(some(trips, 5, 0, n - 1)).unwrap()],
+            };
             let to = Vec3::new(
                 home.x + some(trips, 6, -3 * M, 3 * M),
                 home.y,
@@ -558,23 +592,20 @@ fn among_walkers_they_make_way() {
                 },
                 fallbacks: Vec::new(),
             };
-            let taken = w
-                .bodies
-                .start(vec![(id, asked)])
-                .iter()
-                .all(|(_, r)| r.is_ok());
-            refused += usize::from(!taken);
+            let answers = w.bodies.start(vec![(id, asked)]);
+            let taken = answers.iter().all(|(_, r)| r.is_ok());
+            sum.refused += usize::from(!taken);
             plans[k] = match taken {
                 true => (w.now, Some(id), w.now),
                 false => (w.now + M, None, plans[k].2),
             };
         }
         let (n, ended) = w.tick(&[]);
-        written += n;
+        sum.written += n;
         for (id, how) in ended {
             if let Some(p) = plans.iter_mut().find(|p| p.1 == Some(id)) {
-                failed += usize::from(how.is_err());
-                *p = (w.now + some(trips, 8, 0, 40) * M, None, w.now);
+                sum.failed += usize::from(how.is_err());
+                *p = (w.now + some(sum.trips, 8, 0, 40) * M, None, w.now);
             }
         }
         let bodies: BTreeMap<Id, [i64; 2]> = (w.bodies.runner.controller.bodies())
@@ -592,15 +623,15 @@ fn among_walkers_they_make_way() {
             for (k, body) in people.iter().enumerate() {
                 let Some(p) = bodies.get(body) else { continue };
                 let gap = dist(*p, flat(at)) - ROOM - half;
-                near += usize::from(gap < 2 * M);
+                sum.near += i64::from(gap < 2 * M);
                 let meet = gap < 0;
-                touching += usize::from(meet);
-                deepest = deepest.min(gap);
+                sum.touching += i64::from(meet);
+                sum.deepest = sum.deepest.min(gap);
                 if meet && !meets.insert((k, *id), true).unwrap_or(false) {
                     match plans[k] {
-                        (_, None, _) => standing += 1,
-                        (_, _, since) if w.now - since < 4 * M => started += 1,
-                        _ => others += 1,
+                        (_, None, _) => sum.standing += 1,
+                        (_, _, since) if w.now - since < 4 * M => sum.started += 1,
+                        _ => sum.others += 1,
                     }
                 } else if !meet {
                     meets.insert((k, *id), false);
@@ -608,15 +639,65 @@ fn among_walkers_they_make_way() {
             }
         }
     }
+    sum
+}
+
+fn minutes(or: i64) -> i64 {
+    let said = std::env::var("ROAM_MINUTES").ok();
+    said.and_then(|v| v.parse().ok()).unwrap_or(or)
+}
+
+/// Twelve of them and eight walkers who go from one's home to another's, stand there a while and go on.
+#[test]
+fn among_walkers_they_make_way() {
+    let mut w = W::new(10, 2);
+    let people: Vec<Id> = (0..8).map(|n| w.person(n)).collect();
+    w.settle();
+    let for_min = minutes(20);
+    let s = stroll(&mut w, &people, for_min);
     println!(
-        "{minutes} min, 12 things, 8 people, {trips} walks ({refused} refused, {failed} ended otherwise): within 2 m for \
-         {} s in all; overlapped by {started} who had set out less than 4 s before, {others} others walking, {standing} \
-         standing, for {} ms in all, at most {} mm deep; {written} effects written",
-        near * 50 / 1_000,
-        touching * 50,
-        -deepest / 1_000
+        "{for_min} min, 12 things, 8 people, {} walks ({} refused, {} ended otherwise): within 2 m for {} s in all; \
+         overlapped by {} who had set out less than 4 s before, {} others walking, {} standing, for {} ms in all, at \
+         most {} mm deep; {} effects written",
+        s.trips,
+        s.refused,
+        s.failed,
+        s.near * 50 / 1_000,
+        s.started,
+        s.others,
+        s.standing,
+        s.touching * 50,
+        -s.deepest / 1_000,
+        s.written
     );
     assert!(w.moves() >= 10);
-    assert!(trips > minutes, "{trips} walks");
-    assert!(others * 50 <= trips, "{others} of {trips} walks met one");
+    assert!(s.trips > for_min, "{} walks", s.trips);
+    let others = i64::try_from(s.others).unwrap();
+    assert!(others * 50 <= s.trips, "{others} of {} walks met one", s.trips);
+}
+
+/// What they cost a tick and the log: none, 20, 100 and 200 of them, with nobody there and among eight who walk. Read it from
+/// `cargo test --release -p worldd --test roam -- --ignored --nocapture what_they_cost` on a machine with nothing else to do.
+#[test]
+#[ignore = "a measurement"]
+fn what_they_cost() {
+    let for_min = minutes(60);
+    println!("things people   mean us  most us a tick   records an hour  bytes an hour");
+    for n in [0, 20, 100, 200] {
+        for crowd in [0u64, 8] {
+            let mut w = W::new(n, 0);
+            let people: Vec<Id> = (0..crowd).map(|k| w.person(k)).collect();
+            w.settle();
+            w.cost = Cost::default();
+            stroll(&mut w, &people, for_min);
+            let Cost { ticks, ns, most, records, bytes } = w.cost;
+            println!(
+                "{n:6} {crowd:6} {:9.2} {:8.1} {:18} {:14}",
+                ns as f64 / 1_000.0 / f64::from(ticks),
+                most as f64 / 1_000.0,
+                records * 60 / u64::try_from(for_min).unwrap(),
+                bytes * 60 / u64::try_from(for_min).unwrap()
+            );
+        }
+    }
 }
