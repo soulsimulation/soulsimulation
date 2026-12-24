@@ -12044,7 +12044,9 @@ impl Clock {
                 .iter()
                 .filter_map(|id| self.opened.get(id).map(Reopened::to_value))
                 .collect();
+            sim::lap("record: before the state");
             let state = self.state_of(&poses);
+            sim::lap("record: the state's hash");
             let mut fields = BTreeMap::from([
                 (1, Value::Bytes(self.replica.header().hash().to_bytes())),
                 (
@@ -12083,6 +12085,7 @@ impl Clock {
             }
             encode(&Value::Map(fields)).unwrap_or_default()
         });
+        sim::lap("record: encoded");
         // The next tick's writes start with a whole record's room.
         sim::commit::open_room(sim::commit::TICK_PARTS_MOST);
         if record.is_some() {
