@@ -337,7 +337,7 @@ fn i9142_a_joined_build_hands_its_upper_beams_up() {
     let got: Vec<Id> = (26..=29)
         .map(|k| row.fills(k, Duration::from_secs(1_200)))
         .collect();
-    let all: BTreeSet<Id> = got.iter().copied().collect();
+    let all: std::collections::BTreeSet<Id> = got.iter().copied().collect();
     assert_eq!(all, row.beams.iter().copied().collect());
     println!("said {:?}", row.said());
 }
