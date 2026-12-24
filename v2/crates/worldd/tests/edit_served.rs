@@ -4418,6 +4418,8 @@ mod member_onlooker;
 mod member_shade;
 #[path = "edit_served/member_steps.rs"]
 mod member_steps;
+#[path = "edit_served/member_storeys.rs"]
+mod member_storeys;
 #[path = "edit_served/member_unloaded.rs"]
 mod member_unloaded;
 #[path = "edit_served/member_variants.rs"]
