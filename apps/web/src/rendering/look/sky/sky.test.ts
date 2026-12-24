@@ -142,5 +142,5 @@ void test('the high sky is off unless it is asked for, and changes neither the l
 void test('where its drift starts over, the ice looks the same', () => {
   const text = readFileSync(new URL('./high.ts', import.meta.url), 'utf8'), along = [...text.matchAll(/vec2\( a \* ([\d.]+)/g)].map((m) => Number(m[1]));
   assert.ok(along.length >= 5);
-  for (const by of [...along, 0.10 * 1.25, 0.10 * 4.1]) assert.ok(Math.abs(by * HIGH_TURN - Math.round(by * HIGH_TURN)) < 1e-9, String(by));
+  for (const by of [...along, 0.06 * 2, 0.06 * 6.5]) assert.ok(Math.abs(by * HIGH_TURN - Math.round(by * HIGH_TURN)) < 1e-9, String(by));
 });

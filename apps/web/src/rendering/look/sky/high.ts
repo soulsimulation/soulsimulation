@@ -1,5 +1,5 @@
 // What stands high in the look's sky (#9942): a course from the horizon up, deeper and browner overhead, combed streaks of ice
-// along the wind and flat veils of dust low over the land. Drawn in the page's sky dome alone: the two colours that the
+// along a high wind and flat veils of dust low over the land. Drawn in the page's sky dome alone: the two colours that the
 // light and the mirrors read stay as they are, so nothing on the ground changes.
 import * as THREE from 'three';
 import { luma } from './air.ts';
@@ -8,7 +8,7 @@ import { smooth } from './weather-now.ts';
 export const highUniforms = {
   /** x: the course; y: the ice; z: how far it has drifted along the wind; w: the dust veils. */
   uAirHigh: { value: new THREE.Vector4() },
-  /** The wind's direction over the ground, x and z; z of it: the evening's warmth away from the sun. */
+  /** The high wind's direction, x and z; z of it: the evening's warmth away from the sun. */
   uAirHighWind: { value: new THREE.Vector3(1, 0, 0) },
   /** The ice's colour away from the sun, and what comes on top toward it. */
   uAirHighLit: { value: new THREE.Vector3() },
@@ -33,14 +33,14 @@ vec3 airHigh( vec3 col, vec3 d, float off ) {
   if ( uAirHigh.y > 0.0 && d.y > 0.05 ) {
     vec2 p = d.xz / ( d.y + 0.17 ); float a = dot( p, uAirHighWind.xy ) - uAirHigh.z, b = dot( p, vec2( - uAirHighWind.y, uAirHighWind.x ) );
     float turn = a * 6.2831853 / ${HIGH_TURN.toFixed(1)}, bend = 0.5 + 0.22 * sin( turn * 16.0 + b * 0.75 ) + 0.16 * sin( turn * 7.0 - b * 1.35 + 2.1 ) + 0.07 * sin( turn * 41.0 + b * 2.3 + 4.0 );
-    float v = b * 3.1 + 0.8 * sin( b * 1.1 + 0.6 ) + bend * 4.4, i = floor( v ), t = v - i; // rows of uneven width; t: across one
-    // firm on one side, thinning out toward the other; whole groups are missing, or the sky would look combed from edge to edge
-    float there = smoothstep( 0.0, 0.16, t ) * pow( 1.0 - t, 1.3 ) * smoothstep( 0.05, 0.32, d.y ) * smoothstep( 0.40, 0.62, textureLod( uNoise, vec2( a * 0.015 + 0.45, b * 0.21 + 0.45 ), 1.0 ).r );
+    float v = b * 4.6 + 1.2 * sin( b * 1.1 + 0.6 ) + bend * 6.2, i = floor( v ), t = v - i; // rows of uneven width; t: across one
+    // firmer on one side, thinning out toward the other, and half as much high up, where it is too near to look fine; whole groups are missing, or the sky would look combed from edge to edge
+    float there = 1.15 * smoothstep( 0.0, 0.34, t ) * pow( 1.0 - t, 1.2 ) * smoothstep( 0.05, 0.32, d.y ) * ( 1.0 - 0.5 * smoothstep( 0.40, 0.62, d.y ) ) * smoothstep( 0.40, 0.62, textureLod( uNoise, vec2( a * 0.015 + 0.45, b * 0.21 + 0.45 ), 1.0 ).r );
     if ( there > 0.002 ) there *= smoothstep( 0.48, 0.82, 0.55 * textureLod( uNoise, vec2( a * 0.085 + i * 0.37, i * 0.217 + 0.13 ), 1.0 ).a + 0.45 * textureLod( uNoise, vec2( a * 0.03 + 0.4, b * 0.05 + 0.2 ), 1.0 ).b );
-    if ( there > 0.002 ) { // threads that leave the firm side at a slant
-      float slant = b + a * 0.10 + bend * 0.9, blur = log2( max( 1.0, 0.10 / ( ( d.y + 0.17 ) * ( d.y + 0.17 ) ) ) );
-      float comb = 0.55 * textureLod( uNoise, vec2( a * 0.05, slant * 1.25 ), blur + 0.6 ).r + 0.45 * textureLod( uNoise, vec2( a * 0.09 + 0.3, slant * 4.1 + 0.5 ), blur + 1.6 ).g;
-      col = mix( col, uAirHighLit + uAirHighSide * exp( - off * off * 2.2 ), uAirHigh.y * there * ( 1.0 - ( 1.0 - smoothstep( 0.30, 0.70, comb ) ) * smoothstep( - 0.10, 0.40, t ) ) );
+    if ( there > 0.002 ) { // threads that part slowly from the row they lie in
+      float slant = b + a * 0.06 + bend * 1.25, blur = log2( max( 1.0, 0.10 / ( ( d.y + 0.17 ) * ( d.y + 0.17 ) ) ) );
+      float comb = 0.55 * textureLod( uNoise, vec2( a * 0.05, slant * 2.0 ), blur + 0.6 ).r + 0.45 * textureLod( uNoise, vec2( a * 0.09 + 0.3, slant * 6.5 + 0.5 ), blur + 1.6 ).g;
+      col = mix( col, uAirHighLit + uAirHighSide * exp( - off * off * 2.2 ), uAirHigh.y * there * ( 1.0 - ( 1.0 - smoothstep( 0.34, 0.66, comb ) ) * smoothstep( - 0.25, 0.30, t ) ) );
     }
   }
   if ( uAirHigh.w > 0.0 && d.y > 0.0 && d.y < 0.30 ) {
@@ -52,7 +52,7 @@ vec3 airHigh( vec3 col, vec3 d, float off ) {
 `;
 
 const ICE = 0.54, DRIFT = 0.35, white = new THREE.Vector3(), warm = new THREE.Vector3(), cool = new THREE.Vector3();
-/** Sets them for a moment. `amount`: how much of all this, 0 to 1; `height`: of the sun, degrees; `wind`: degrees over the ground, as the sand has it. */
+/** Sets them for a moment. `amount`: how much of all this, 0 to 1; `height`: of the sun, degrees; `wind`: the high one, degrees from +x towards +z. */
 export function setHigh(amount: number, height: number, low: number, hours: number, wind: number, horizon: THREE.Color, near: THREE.Color): void {
   const { uAirHigh, uAirHighWind, uAirHighLit, uAirHighSide } = highUniforms, to = wind * THREE.MathUtils.DEG2RAD;
   // the ice drifts across a view in hours; at night there is so little of it that the stars stay
