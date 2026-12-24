@@ -30,7 +30,8 @@
 //!   follower's place in a group that moves as its leader walks, such as a carry's crew whose front walks. The place is
 //!   a target, as beside, and a place not kept ends the same way ([`LOST_PLACE`]). A place it cannot reach while its
 //!   leader stands (a body stands on it or in the way, and nothing moves a body aside) ends by name after a walk's
-//!   stall watch ([`NO_WAY`], #8776). With a **turn** (a leader's goal
+//!   stall watch ([`NO_WAY`], #8776), and so does one that is to stand exactly on it and is stopped a few millimetres
+//!   short (#10138). With a **turn** (a leader's goal
 //!   and the offset there), the group turns as the leader goes: the offset swings from the first to the second, about
 //!   the leader, by the share of the way to its goal the leader has walked since the follow began, and keeps its
 //!   length ([`Follow::turning`]), at most [`SWING`] a second, so a large turn on a short walk is a pivot that goes on
@@ -443,8 +444,9 @@ pub struct Follow {
     swing: Option<([i64; 2], Micros)>,
     /// With `at`: the place at the last step, and when, for its pace.
     place: Option<(Vec3, Micros)>,
-    /// With `at` (#8776): how far the body was from its place at its last step, when, and the speed it asked for; and
-    /// the ticks in a row it has come less than a quarter of that way nearer its place while its leader stood.
+    /// With `at` (#8776): how far the body was from its place at its last step (an exact arrival within [`THERE`] of it:
+    /// the nearest it has come, #10138), when, and the speed it asked for; and the ticks in a row it has come less than a
+    /// quarter of that way nearer its place while its leader stood.
     asked: Option<(i64, Micros, i64)>,
     short: u32,
 }
@@ -577,12 +579,21 @@ impl Follow {
         // way it asks for nearer its place for [`STALL_END`] ticks (3 s, a walk's stall watch) cannot arrive: something
         // stands in its way or on its place, and nothing moves it aside. Stepping aside round a body counts no more than
         // standing. It stops where it stands and ends by name ([`NO_WAY`]), as a walk does, never creeping on.
+        // #10138: one that is to stand exactly on its place goes on within [`THERE`] of it, so it is counted there too,
+        // and, once there, from the nearest it has come: stopped by a body a few millimetres short, it steps to and
+        // fro, a little nearer and a little farther, and nothing else would ever end it.
+        let exact = matches!(self.arrival, FollowArrival::Exact { .. });
+        let there = if exact { 0 } else { THERE };
+        let nearest = match self.asked {
+            Some((was, ..)) if exact && pace < THERE && was <= THERE => gap.min(was),
+            _ => gap,
+        };
         if let Some((was, at, speed)) = self.asked
             && speed > 0
             && now > at
         {
             let asked = i128::from(speed) * i128::from(now - at) / i128::from(MICROS_PER_SECOND);
-            let short = pace < THERE && gap > THERE && i128::from(was - gap) * 4 < asked;
+            let short = pace < THERE && gap > there && i128::from(was - gap) * 4 < asked;
             self.short = if short { self.short + 1 } else { 0 };
         }
         if self.short >= STALL_END {
@@ -618,7 +629,7 @@ impl Follow {
                         (square <= i128::from(FAST).pow(2)).then_some(Vec3::new(x, 0, z))
                     });
                 if let Some(v) = velocity {
-                    self.asked = Some((gap, now, apart(Vec3::ZERO, v)));
+                    self.asked = Some((nearest, now, apart(Vec3::ZERO, v)));
                     go(host, v);
                     return Progress::Going;
                 }
@@ -633,7 +644,7 @@ impl Follow {
         } else {
             (pace + gap * 2 / 3).clamp(0, pace.clamp(FAST, FASTEST))
         };
-        self.asked = Some((gap, now, speed));
+        self.asked = Some((nearest, now, speed));
         go(host, along(place.x - me.x, place.z - me.z, speed));
         Progress::Going
     }
