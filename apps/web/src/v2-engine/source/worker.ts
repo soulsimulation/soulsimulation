@@ -8,8 +8,7 @@
 // place's name (import-eden's field 4, a SHA-256 of its words) is a `[hash, words]` row of the same files (#3574).
 import init, { StreamPlayer, readPointer } from 'replica';
 import * as replica from 'replica';
-import { decode } from 'cborg';
-import { decode as record, encode } from './profile.ts';
+import { decode, encode } from './profile.ts';
 import { sha256Hex } from '@souls/world-compiler';
 import { publicLinks, publicSoul, wayRows, type MoveRec, type RunEndRec, type NodeRec, type PartRec, type Pointer, type SaidRec, type SnapshotRec } from './source.ts';
 import { happenedInPart } from './sound-record.ts';
@@ -218,8 +217,12 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   if (f.has(24)) rec.tileSize = num(f.get(24));
   const tiles = f.get(25);
   if (Array.isArray(tiles)) rec.tiles = (tiles as unknown[][]).map((t) => [num(t[0]), num(t[1]), t[2] as Uint8Array, t[3] as Uint8Array]);
-  // #10197: `{1: 1, 2: [[x, z, hash, bytes], ...]}`: a large ground's sheets by name (replica `stream::far`)
-  else if (tiles instanceof Map && tiles.get(1) === 1) rec.far = (tiles.get(2) as unknown[][]).map((s) => ({ x: num(s[0]), z: num(s[1]), hash: hex(s[2] as Uint8Array), bytes: num(s[3]) }));
+  // #10197: `{1: 1, 2: [[x, z, hash, bytes], ...], 3: [x0, z0, x1, z1]}`: a large ground's sheets by name, and the box it
+  // covers in metres (replica `stream::far`)
+  else if (tiles instanceof Map && tiles.get(1) === 1) {
+    rec.far = (tiles.get(2) as unknown[][]).map((s) => ({ x: num(s[0]), z: num(s[1]), hash: hex(s[2] as Uint8Array), bytes: num(s[3]) }));
+    if (Array.isArray(tiles.get(3))) rec.farBox = (tiles.get(3) as unknown[]).map(num);
+  }
   if (f.has(NAME)) rec.name = refOf(f.get(NAME));
   if (f.has(DESCRIPTION)) rec.description = refOf(f.get(DESCRIPTION));
   if (f.has(COURSE)) rec.course = encode(f.get(COURSE)); // #3603: re-encoded canonically, as the record holds it
@@ -314,7 +317,7 @@ async function run(stream: URL) {
   const path = (p: StreamPointer, file: string) => p.generation ? `g/${p.generation}/${file}` : file;
   const addWords = (b: Uint8Array | null) => {
     if (!b) return;
-    for (const [id, w] of decode(b, { useMaps: true }) as [IdValue | Uint8Array, Uint8Array][]) came = true, words.set(id instanceof Uint8Array ? nameKey(id) : key(id), text.decode(w));
+    for (const [id, w] of decode(b) as [IdValue | Uint8Array, Uint8Array][]) came = true, words.set(id instanceof Uint8Array ? nameKey(id) : key(id), text.decode(w));
   };
   // A part's file (`suffix` '') or its words ('.text'), with the next AHEAD up to `upTo` (the newest the pointer names)
   // already asked for. `undefined`: it was to come in a joined object and did not, so it is read on its own (#5239).
@@ -426,11 +429,11 @@ async function run(stream: URL) {
           squares: (JSON.parse(s.squares()) as [number, number, string, number, number][]).map(([x, z, h, bytes, miss]) => ({ x, z, hash: h, bytes, miss })) };
       } finally { s.free(); }
     },
-    square: (id, name, file) => record(replica.groundSquare(encode(idOf(id)), name.x, name.z, bytesOf(name.hash), file)) as Tile[],
+    square: (id, name, file) => decode(replica.groundSquare(encode(idOf(id)), name.x, name.z, bytesOf(name.hash), file)) as Tile[],
     post: (g, transfer) => post({ t: 'ground', g }, transfer),
     idle: () => hidden,
   });
-  const query = (q: Map<number, unknown>) => decode(player.query(encode(q)), { useMaps: true });
+  const query = (q: Map<number, unknown>) => decode(player.query(encode(q)));
   // #4684: the changed nodes in one query (7), read at the part's size; null once a replica refuses it (an older one).
   let manyOk = true;
   const many = (ids: readonly IdValue[]): Map<string, Map<number, unknown>> | null => {
@@ -584,12 +587,12 @@ async function run(stream: URL) {
     const nextPlayer = StreamPlayer.fromBaseline(header, baseline);
     let nodes: NodeRec[], nextVersion: number;
     try {
-      const baselineRecord = decode(baseline, { useMaps: true }) as Map<number, unknown>;
+      const baselineRecord = decode(baseline) as Map<number, unknown>;
       nextVersion = num((baselineRecord.get(3) as Map<number, unknown>).get(1));
       if (p.legacyHash && nextPlayer.publicHash() !== p.legacyHash) throw new Error('stream-handoff-baseline');
       late.clear(); // this baseline's words hold all its state names
       if (said) addWords(await wordsFile(path(p, 'baseline.text'), said, WORDS_TRIES));
-      nodes = (decode(nextPlayer.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(nodeRec);
+      nodes = (decode(nextPlayer.snapshot()) as Map<number, unknown>[]).map(nodeRec);
     } catch (error) { nextPlayer.free(); throw error; }
     const previous = player;
     // #8808: a copy taken again starts before what is drawn: it is shown once it is as far (catchUp), never going back
@@ -632,7 +635,7 @@ async function run(stream: URL) {
     }
     if (!any || Number(player.next()) <= shownTo) return false;
     apply(Number(player.next()) - 1, () => player.verify());
-    const nodes = (decode(player.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(nodeRec);
+    const nodes = (decode(player.snapshot()) as Map<number, unknown>[]).map(nodeRec);
     resolveWords(nodes);
     showAll(nodes);
     shownTo = Number(player.next()) - 1;
@@ -646,7 +649,7 @@ async function run(stream: URL) {
     if (!ids.length) return [];
     const now = readChanged(ids, key,
       (id) => query(new Map<number, unknown>([[1, 1], [2, id]])) as Map<number, unknown>,
-      () => new Map((decode(player.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(v => [key(v.get(1) as IdValue), v])),
+      () => new Map((decode(player.snapshot()) as Map<number, unknown>[]).map(v => [key(v.get(1) as IdValue), v])),
       nodeRec, many);
     for (const id of now.removed) lacking.delete(id);
     return now.nodes;
@@ -671,7 +674,7 @@ async function run(stream: URL) {
     const { nodes, removed } = readChanged(
       changed.map(([id]) => id), key,
       (id) => query(new Map<number, unknown>([[1, 1], [2, id]])) as Map<number, unknown>,
-      () => new Map((decode(player.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(v => [key(v.get(1) as IdValue), v])),
+      () => new Map((decode(player.snapshot()) as Map<number, unknown>[]).map(v => [key(v.get(1) as IdValue), v])),
       nodeRec,
       many,
     );
@@ -679,7 +682,7 @@ async function run(stream: URL) {
     for (const s of samples) movedTo = Math.max(movedTo, s[3]);
     let happened: PartRec['happened'] = [];
     try { happened = happenedInPart(bytes); } catch { /* sound observes only a successfully played part */ }
-    const events = decode(player.events(), { useMaps: true }) as Map<number, unknown>[];
+    const events = decode(player.events()) as Map<number, unknown>[];
     const said: SaidRec[] = [], moves: MoveRec[] = [], runEnds: RunEndRec[] = [];
     for (const e of events) {
       if (e.get(1) === SAID_PRIVATELY) {
@@ -963,7 +966,7 @@ async function run(stream: URL) {
       // #7986: a world that writes no part (none for STILL_MS) has none to say late words with: the page shows the whole
       // picture again with them, as a baseline does. While parts come a part says them, so nothing in motion is cut.
       if (came && performance.now() - playedAt >= STILL_MS && Number(player.next()) > (ptr.newest ?? -1)) {
-        const nodes = filled(new Set()).length ? (decode(player.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(nodeRec) : [];
+        const nodes = filled(new Set()).length ? (decode(player.snapshot()) as Map<number, unknown>[]).map(nodeRec) : [];
         if (nodes.length) { resolveWords(nodes); showAll(nodes); }
       }
     } catch (e) {

@@ -23,21 +23,25 @@ uniform vec4 uCeramicNight;
 uniform vec4 uCeramicMirror;
 /** how much of the shape's large tones is laid on a shape that brings vertex colours, how strong the slow waves are, the least blur of what is mirrored (roughness) */
 uniform vec4 uCeramicOwn;
+/** metres a vertex looks for what holds the panes; metres of thick glaze against it */
+uniform vec4 uCeramicReach;
 uniform samplerCube uCeramicInside;
 uniform vec3 uCeramicDeep, uCeramicClay, uCeramicStain, uCeramicIron, uCeramicDust;
-varying vec4 vCeramicBend; varying float vCeramicSpan; varying vec4 vCeramicAlong;
+varying vec4 vCeramicBend; varying vec4 vCeramicSeal; varying float vCeramicSpan; varying vec4 vCeramicAlong;
 vec2 ceramicSkin; vec4 ceramicGlint; float ceramicMade = 0.0;
 // roughness of a highlight whose normals spread by this much (radians, squared) within a pixel
 #define CERAMIC_WIDE( rough, spread ) pow( pow4( rough ) + min( 0.18, 0.5 * ( spread ) ), 0.25 )`;
 
 /* A map is read on the (at most three) planes the surface faces; planes with little share are not read. Side planes keep
  * their second coordinate upright, so runs hang and rings lie level. */
+const READS = (map: string, scale: string, take: (side: 'x' | 'y' | 'z') => string) => ([['x', 'zy', ' + 0.37'], ['y', 'xz', ' + 0.71'], ['z', 'xy', '']] as const).map(([side, plane, off]) => {
+  return `	if ( share.${side} > 0.0 ) { t = textureGrad( ${map}, p.${plane} * ${scale}${off}, dx.${plane} * ${scale}, dy.${plane} * ${scale} ); ${take(side)} }`;
+}).join('\n');
+const SLOPES = { x: 'vec3( 0.0, t.y, t.x )', y: 'vec3( t.x, 0.0, t.y )', z: 'vec3( t.x, t.y, 0.0 )' };
 const READ = (name: string, map: string, scale: string) => /* glsl */`
 void ${name}( vec3 p, vec3 dx, vec3 dy, vec3 share, out vec3 slope, out vec2 more ) {
 	slope = vec3( 0.0 ); more = vec2( 0.0 ); vec4 t;
-	if ( share.x > 0.0 ) { t = textureGrad( ${map}, p.zy * ${scale} + 0.37, dx.zy * ${scale}, dy.zy * ${scale} ); slope += share.x * vec3( 0.0, t.y, t.x ); more += share.x * t.zw; }
-	if ( share.y > 0.0 ) { t = textureGrad( ${map}, p.xz * ${scale} + 0.71, dx.xz * ${scale}, dy.xz * ${scale} ); slope += share.y * vec3( t.x, 0.0, t.y ); more += share.y * t.zw; }
-	if ( share.z > 0.0 ) { t = textureGrad( ${map}, p.xy * ${scale}, dx.xy * ${scale}, dy.xy * ${scale} ); slope += share.z * vec3( t.x, t.y, 0.0 ); more += share.z * t.zw; }
+${READS(map, scale, (side) => `slope += share.${side} * ${SLOPES[side]}; more += share.${side} * t.zw;`)}
 }`;
 
 /** World position, normal, metres a pixel covers, and the share of each plane. */
@@ -48,10 +52,12 @@ const PLACE = /* glsl */`
 
 const SURFACE = /* glsl */`{${PLACE}
 	float cNV = saturate( dot( cN, normalize( cameraPosition - cP ) ) );
+	// two nets of cracks laid over each other would read as broken glass: the near map changes from plane to plane over a short way
+	vec3 cSharp = max( pow( cShare, vec3( 4.0 ) ) - 0.01, 0.0 ); cSharp /= cSharp.x + cSharp.y + cSharp.z;
 	vec3 cBroad, cFine = vec3( 0.0 ); vec2 cSlow, cMarks = vec2( 0.0, 0.5 );
 	ceramicBroad( cP, cDx, cDy, cShare, cBroad, cSlow );
 	float cNear = 1.0 - smoothstep( 0.5, 2.5, cPixel / uCeramicMore.z );
-	if ( cNear > 0.0 ) { ceramicFine( cP, cDx, cDy, cShare, cFine, cMarks ); cFine = ( cFine - 0.5 * ( 1.0 - cShare ) ) * ${(2 * FINE_SLOPE).toFixed(3)}; }
+	if ( cNear > 0.0 ) { ceramicFine( cP, cDx, cDy, cSharp, cFine, cMarks ); cFine = ( cFine - 0.5 * ( 1.0 - cSharp ) ) * ${(2 * FINE_SLOPE).toFixed(3)}; }
 	float cSpeck = saturate( cMarks.y * 2.0 - 1.0 ) * cNear, cPit = saturate( 1.0 - cMarks.y * 2.0 ) * cNear * uCeramicMore.x;
 #if NUM_DIR_LIGHTS > 0
 	// in the sun's mirror image the glaze is all light: no speck is seen through it, and a pinhole's steep wall is no hole in it
@@ -67,16 +73,18 @@ const SURFACE = /* glsl */`{${PLACE}
 	float cTones = 1.0;
 #endif
 	// how thick the glaze lies is the shape's doing: it leaves what stands out, gathers where limbs meet and against what holds the panes. The map only frays that
-	float cOut = max( vCeramicBend.x, 0.0 ), cRun = cSlow.x - 0.5, cSeal = vCeramicBend.w * ( 1.0 + 0.35 * cRun ), cCrook = - 1.1 * vCeramicBend.y - 0.7 * vCeramicBend.x, cCorner = smoothstep( 0.55, 0.95, cSeal ), cHollow = saturate( cCrook + cCorner );
-	float cThick = saturate( 0.30 + 0.20 * cRun + 1.5 * cHollow - 0.5 * cOut ), cTint = saturate( 0.30 + 0.20 * cRun + 1.5 * saturate( cTones * max( cCrook, 0.0 ) + cCorner ) - 0.5 * cOut );
+	float cOut = max( vCeramicBend.x, 0.0 ), cRun = cSlow.x - 0.5, cCrook = - 1.1 * vCeramicBend.y - 0.7 * vCeramicBend.x;
+	// metres to what holds the panes: to the place its vertices found, and where they found different ones (between two panes) no less than half of what they say
+	float cAway = 1e3; if ( vCeramicSeal.w > 1e-3 ) cAway = max( distance( cP, vCeramicSeal.xyz / vCeramicSeal.w ), 0.5 * vCeramicBend.w / vCeramicSeal.w );
+	cAway *= 1.0 - 0.5 * cRun;
+	float cCorner = 1.0 - smoothstep( 0.35 * uCeramicReach.y, 1.3 * uCeramicReach.y, cAway ), cHollow = saturate( cCrook + cCorner );
+	float cLies = 0.36 + 0.16 * cRun + 0.10 * ( cSlow.y - 0.5 ) - 0.5 * cOut, cThick = saturate( cLies + 1.5 * cHollow ), cTint = saturate( cLies + 1.5 * saturate( cTones * max( cCrook, 0.0 ) + cCorner ) );
 	float cStand = cTones * ( 1.1 * cOut + 0.25 * max( vCeramicBend.y, 0.0 ) ) * ( 1.0 - 0.7 * cRun ) + 0.08 * ( cSlow.y - 0.5 ) - 0.03 * cMarks.x;
-	// what gathered against a seal came from beside it: there the glaze is thin, and the clay warms it
-	cStand += 0.55 * smoothstep( 0.22, 0.42, cSeal ) * ( 1.0 - smoothstep( 0.48, 0.70, cSeal ) ) * ( 0.8 + 1.2 * ( cSlow.y - 0.5 ) );
 	float cThin = smoothstep( 0.40, 0.95, cStand ) * uCeramicWear.y;
 
 	// light goes down through the glaze and comes back up: longer where it is thick, and where it is looked at aslant
 	float cPath = 0.5 + 0.5 / sqrt( 1.0 - ( 1.0 - cNV * cNV ) * 0.444 );
-	vec3 cColour = diffuseColor.rgb * exp( log( uCeramicDeep ) * uCeramicWear.x * 1.6 * max( cTint * cPath - 0.25, 0.0 ) );
+	vec3 cColour = diffuseColor.rgb * exp( log( uCeramicDeep ) * uCeramicWear.x * 1.4 * max( cTint * cPath - 0.32, 0.0 ) );
 	cColour *= 1.0 + 0.14 * smoothstep( 0.15, 0.5, cStand );                                            // thin and pale, then stained, then gone
 	cColour = mix( cColour, cColour * uCeramicStain * 2.0, 0.45 * cThin );
 	// crackle: a wide net where the glaze is thin, finer cracks between where it is thick
@@ -105,7 +113,7 @@ const SURFACE = /* glsl */`{${PLACE}
 		cJointSlope = vCeramicAlong.xyz * sign( cOff ) * 0.5 * cJoint;
 	}
 	cColour *= 1.0 - 0.6 * cJoint;
-	cColour *= 1.0 - 0.35 * cPit;
+	cColour *= 1.0 - 0.7 * cPit;
 	// dust lies on what faces up, more in hollows and where the glaze is rough
 	float cDust = smoothstep( 0.60, 1.15, cN.y + 0.15 * ( cSlow.y - 0.5 ) + 0.4 * cHollow - 0.5 * cOut ) * uCeramicMore.y;
 	cDust = saturate( cDust * ( 0.75 + 0.5 * cSlow.x ) + cPit * cDust );
@@ -165,9 +173,9 @@ const MIRROR = /* glsl */`
 #if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM )
 {
 	vec3 cRay = transformDirectionByInverseViewMatrix( reflect( - geometryViewDir, geometryClearcoatNormal ), viewMatrix );
-	// the ground's own light comes on top, looked up straight below: the soft picture has the sky's in it down to well under the horizon, and undimmed with the ground's it would be a bright line
+	// what the ground's own light is brighter than the dimmed one comes on top, looked up straight below, by as much of the soft picture as is ground: half of it at the horizon. The sky's share stays as it is, or the horizon would be a bright line
 	vec3 cGround = textureLod( envMap, envMapRotation * vec3( 0.0, - 1.0, 0.0 ), roughnessToMip( 0.5 ) ).rgb * envMapIntensity;
-	vec3 cSeen = clearcoatRadiance * uCeramicMirror.x + cGround * max( 0.0, uCeramicMirror.y - uCeramicMirror.x ) * smoothstep( - 0.1, 0.6, - cRay.y );
+	vec3 cSeen = clearcoatRadiance * uCeramicMirror.x + cGround * max( 0.0, uCeramicMirror.y - uCeramicMirror.x ) * smoothstep( - 0.25, 0.25, - cRay.y );
 	if ( uCeramicMirror.z * uMirrorMiddle.w > 0.0 ) {
 		vec3 cFrom = ( vEdenNightWorld - uMirrorMiddle.xyz ) / uMirrorSpan, cOutward = normalize( cFrom / uMirrorSpan + 1e-6 );
 		float cIn = max( smoothstep( - 0.1, 0.35, - dot( cRay, cOutward ) ), 1.0 - smoothstep( 0.5, 0.85, length( cFrom ) ) );
@@ -175,17 +183,30 @@ const MIRROR = /* glsl */`
 		// the floor is seen from inside: what faces away from the middle has the ground before it, even where the space, as an ellipse, reaches past its wall
 		float cFaces = 1.0 - smoothstep( 0.1, 0.5, dot( transformNormalByInverseViewMatrix( geometryClearcoatNormal, viewMatrix ), cOutward ) );
 		cIn = max( cIn, cFaces * smoothstep( 0.02, 0.3, - cRay.y ) * ( 1.0 - smoothstep( 0.8, 1.1, length( cLands ) ) ) );
-		if ( cIn > 0.0 ) cSeen = mix( cSeen, textureLod( uCeramicInside, mirrorMeet( cRay ), roughnessToMip( material.clearcoatRoughness ) ).rgb * uCeramicMirror.z, cIn );
+		if ( cIn > 0.0 ) {
+			// a soft mirror blurs what is far away more than what is near, and the picture was taken from its middle: what lies as far from here as from there takes one step more, or the lamps' light on the floor stands in the glaze like a sign
+			vec3 cMet = mirrorMeet( cRay ); float cFar = uMirrorMiddle.w > 0.5 ? distance( uMirrorAt + cMet, vEdenNightWorld ) / max( length( cMet ), 1.0 ) : 0.0;
+			cSeen = mix( cSeen, textureLod( uCeramicInside, cMet, roughnessToMip( material.clearcoatRoughness ) + log2( 1.0 + cFar ) ).rgb * uCeramicMirror.z, cIn );
+		}
 	}
 	clearcoatRadiance = cSeen; material.clearcoatRoughness = cKeptRough;
 }
 #endif`;
 
-/** A shape without the attribute, or with three numbers, reads 1 as the fourth: that is no nearness. */
+/** A shape that knows of no holder reads 1 as the fourth of `_beside`: more than any vertex says (TOUCH, shapes.ts). Each
+ *  vertex hands on the place it found, in the world, weighed by whether it found one. */
+const BESIDE = /* glsl */`{
+	float cHas = _beside.w > 0.0 && _beside.w < 0.995 ? 1.0 : 0.0; mat4 cTurn = modelMatrix;
+#ifdef USE_INSTANCING
+	cTurn = modelMatrix * instanceMatrix;
+#endif
+	vCeramicSeal = vec4( ( cTurn * vec4( position, 1.0 ) ).xyz + mat3( cTurn ) * _beside.xyz * ( uCeramicReach.x / length( cTurn[ 0 ].xyz ) ), 1.0 ) * cHas;
+	vCeramicBend = vec4( _curvature.xyz, cHas * ( 1.0 - _beside.w ) * uCeramicReach.x ); vCeramicSpan = _span; vCeramicAlong = vec4( _along.xyz, dot( _along.xyz, _along.xyz ) > 0.25 ? _along.w : 0.0 );
+}`;
 export function patchGlaze(shader: LookShader, common: string): boolean {
   if (!common.includes('varying vec3 vEdenNightWorld;')) return false; // the page's world position (WorldNightLights.installNightLighting)
-  return insertShaderText(shader, 'vertexShader', '#include <common>', 'attribute vec4 _curvature; attribute float _span; attribute vec4 _along;\nvarying vec4 vCeramicBend; varying float vCeramicSpan; varying vec4 vCeramicAlong;')
-    && insertShaderText(shader, 'vertexShader', '#include <begin_vertex>', 'vCeramicBend = vec4( _curvature.xyz, _curvature.w < 0.995 ? _curvature.w : 0.0 ); vCeramicSpan = _span; vCeramicAlong = vec4( _along.xyz, dot( _along.xyz, _along.xyz ) > 0.25 ? _along.w : 0.0 );')
+  return insertShaderText(shader, 'vertexShader', '#include <common>', 'attribute vec4 _curvature; attribute vec4 _beside; attribute float _span; attribute vec4 _along; uniform vec4 uCeramicReach;\nvarying vec4 vCeramicBend; varying vec4 vCeramicSeal; varying float vCeramicSpan; varying vec4 vCeramicAlong;')
+    && insertShaderText(shader, 'vertexShader', '#include <begin_vertex>', BESIDE)
     && insertShaderText(shader, 'fragmentShader', '#define STANDARD', '#define USE_CLEARCOAT')
     && insertShaderText(shader, 'fragmentShader', '#include <common>', `${DECLARE}\n${MAPS}\n${MEET}`)
     && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_maps>', BLUR, 'before')
