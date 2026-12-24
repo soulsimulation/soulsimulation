@@ -435,8 +435,10 @@ fn a_walk_names_what_its_soul_may_see_and_what_goes_to_everyone_what_everyone_ma
         }
     }
     // So does a ranked list of them.
-    b.add_place(place_at(its, ground, (0, 600))).expect("a place");
-    b.add_place(place_at(table, ground, (4_000, 18_600))).expect("a place");
+    b.add_place(place_at(its, ground, (0, 600)))
+        .expect("a place");
+    b.add_place(place_at(table, ground, (4_000, 18_600)))
+        .expect("a place");
     let listed = |b: &mut Bodies, [first, then]: [Id; 2]| {
         let asked = Asked {
             body: holder,
