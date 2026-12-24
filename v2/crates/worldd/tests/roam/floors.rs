@@ -2,6 +2,7 @@
 //! which stands turned 33 degrees: they live where they were put, and make way for who is on their floor alone.
 
 use super::*;
+use sim::ground::scene::F_SURFACES;
 
 /// A small one or a large one in each of `at`: its parent and the place there, µm.
 fn put(w: &mut W, at: &[(&str, bool, [i64; 3])]) -> Vec<Id> {
@@ -167,53 +168,50 @@ fn what_is_put_in_a_room_stops_it_until_it_has_another_way() {
     }
 }
 
-/// Somebody stands under it on the floor below, over it on the roof, and right outside its wall: it goes on as if alone.
-/// The same person on its own floor it walks round.
-#[test]
-fn who_is_on_another_floor_or_outside_is_none_in_its_way() {
+/// One alone by the east wall of `floor`, and people wherever it goes, but on the `others` and right outside its wall: it
+/// goes on as if alone.
+fn none_in_its_way(floor: &str, at: [i64; 3], others: [&str; 2]) {
     let mut w = W::new(0, 0);
-    // By the east wall, upstairs and below.
-    let above = put(&mut w, &[("building/floor-1", false, [5_000_000, UP, 3_000_000])])[0];
-    let below = put(&mut w, &[("building/floor-0", false, [6_800_000, 0, 2_500_000])])[0];
+    let id = put(&mut w, &[(floor, false, at)])[0];
     w.settle();
-    let was = [above, below].map(|id| w.field(id, F_ROAM).expect("a walk"));
-    // Where each goes within five minutes, and somebody under, over or beside each such place.
-    let mut n = 0;
+    let was = w.field(id, F_ROAM).expect("a walk");
+    let mut about = Vec::new();
+    for p in w.walk(id).expect("a walk").roam.walk().places.clone() {
+        about.extend(others.map(|on| (on, flat(p))));
+    }
+    // Along the outside of the wall, half a metre from it.
+    about.extend((-4..=4).map(|k| ("ground", outside(&w, floor, [8_600_000, k * M]))));
     let mut stood = 0;
-    for id in [above, below] {
-        let m = w.walk(id).expect("a walk");
-        for p in m.roam.walk().places.clone() {
-            let others = if id == above {
-                ["building/floor-0", "building/floor-2"]
-            } else {
-                ["building/floor-1", "building/floor-2"]
-            };
-            for floor in others {
-                n += 1;
-                if w.stands_on(w.nodes[floor], flat(p)).is_some() {
-                    somebody(&mut w, n, floor, flat(p));
-                    stood += 1;
-                }
-            }
-        }
-    }
-    // Along the outside of the east wall, half a metre from it.
-    for k in -4..=4 {
-        let p = outside(&w, "building/floor-0", [8_600_000, k * M]);
-        if w.stands(p).is_some() {
-            n += 1;
-            somebody(&mut w, n, "ground", p);
+    for (on, p) in about {
+        if w.stands_on(w.nodes[on], p).is_some() {
             stood += 1;
+            somebody(&mut w, stood, on, p);
         }
     }
-    println!("{stood} people about, none on their floors");
-    assert!(stood >= 8);
+    println!("{floor}: {stood} people about, none on its floor");
+    assert!(stood >= 12);
     let written: usize = (0..600 * M / TICK).map(|_| w.tick(&[]).0).sum();
-    assert_eq!(written, 0, "none of them is in the way");
-    assert_eq!(was, [above, below].map(|id| w.field(id, F_ROAM).expect("a walk")));
+    assert_eq!(written, 0, "none of them is in its way");
+    assert_eq!(was, w.field(id, F_ROAM).expect("a walk"));
 }
 
-/// Somebody walks in at the hall's door, from 12 m outside, to where one lives behind it, again and again. Until they are
+#[test]
+fn who_is_on_another_floor_or_outside_is_none_in_its_way() {
+    let above = [5_000_000, UP, 3_000_000];
+    none_in_its_way(
+        "building/floor-1",
+        above,
+        ["building/floor-0", "building/floor-2"],
+    );
+    let below = [6_800_000, 0, 2_500_000];
+    none_in_its_way(
+        "building/floor-0",
+        below,
+        ["building/floor-1", "building/floor-2"],
+    );
+}
+
+/// Somebody walks in at the hall's door, from 12 m outside, to where one that lives behind it will be, again and again. Until they are
 /// on its floor nothing is written; then it makes way as on the open ground.
 #[test]
 fn it_makes_way_for_one_who_comes_in() {
@@ -229,7 +227,12 @@ fn it_makes_way_for_one_who_comes_in() {
     for round in 0..12 {
         for inward in [true, false] {
             let (node, point) = if inward {
-                (hall, home)
+                // Where it is when they get there, at 1.35 m a second.
+                let m = w.walk(id).expect("a walk");
+                let door = [home.x, -32_000_000];
+                let there = |t: &i64| dist(door, flat(m.at(w.now + t * M).at)) <= t * 1_350_000;
+                let t = (1..60).find(there).expect("within a minute");
+                (hall, m.at(w.now + t * M).at)
             } else {
                 (w.ground, Vec3::new(out[0], 0, out[1]))
             };
@@ -281,4 +284,38 @@ fn it_makes_way_for_one_who_comes_in() {
     }
     println!("their rooms overlapped by {} mm at most", overlap / 1_000);
     assert!(soon.len() >= 6, "{soon:?}");
+}
+
+/// The roof taken from under one that lives on it: it stands from that tick on and says why. Given back, it goes on.
+#[test]
+fn a_floor_that_is_gone_carries_none_and_one_given_back_does_again() {
+    let mut w = W::new(0, 0);
+    let id = put(&mut w, &[("building/floor-2", true, [0, 2 * UP, 0])])[0];
+    let other = put(&mut w, &[("building/floor-1", false, [5_000_000, UP, 3_000_000])])[0];
+    assert_eq!(w.settle(), 2);
+    let roof = w.nodes["building/floor-2"];
+    let had = w.field(roof, F_SURFACES).expect("its surfaces");
+    let set = |to: Value| Op::Set {
+        node: Ref::Node(roof),
+        field: F_SURFACES,
+        to,
+    };
+    let kept = w.field(other, F_ROAM);
+    let (_, effects) = w.build(vec![set(Value::Array(Vec::new()))]);
+    println!("still a floor: {}", w.bodies.town.surfaces.contains_key(&roof));
+    w.tick(&effects);
+    let was = w.at(id);
+    for _ in 0..90 * M / TICK {
+        w.tick(&[]);
+        let gone = dist(flat(was), flat(w.at(id)));
+        assert!(gone <= 400_000, "{gone} um from where the roof was taken away");
+    }
+    assert_eq!(w.walk(id).map_or(1, |m| m.roam.walk().places.len()), 1);
+    println!("it says {:?}", w.field(id, F_ROAM_NOW));
+    let (_, effects) = w.build(vec![set(had)]);
+    w.tick(&effects);
+    assert_eq!(w.settle(), 2, "it goes on");
+    let m = w.walk(id).expect("a walk");
+    walks_well(&w, id, &m, w.now, 600);
+    assert_eq!(w.field(other, F_ROAM), kept, "the one a storey below never minded");
 }
