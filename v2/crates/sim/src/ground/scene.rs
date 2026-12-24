@@ -564,24 +564,46 @@ pub(crate) fn chord_covered(from: [i128; 2], to: [i128; 2], triangles: &[[[i128;
     check().unwrap_or(false)
 }
 
+/// A level chord over a terrain, asked about triangle by triangle ([`Terrain::leg`]).
+pub(crate) struct Leg<'t> {
+    land: &'t Terrain,
+    from: [i128; 2],
+    to: [i128; 2],
+    /// By top, in the order of the terrain's list: where the chord's line crosses the edges of each that was asked
+    /// about ([`chord_crossings`]). The same for every triangle, tile and cell, so found once.
+    crossed: Vec<Option<Vec<ChordAt>>>,
+}
+
+impl Leg<'_> {
+    /// Whether the part of the chord inside `tri` is certified level at `y`.
+    pub(crate) fn level(&mut self, tri: &[[i128; 2]; 3], y: i64) -> bool {
+        // A cut by the prolonged line of a far top can also leave a middle that is shorter to write: where the tops near
+        // the chord alone give no answer, all of them are asked.
+        self.level_chord(tri, y, false)
+            .or_else(|()| self.level_chord(tri, y, true))
+            .unwrap_or(false)
+    }
+
+    fn level_chord(&mut self, tri: &[[i128; 2]; 3], y: i64, all: bool) -> Result<bool, ()> {
+        let (from, to) = (self.from, self.to);
+        self.land
+            .level_chord((from, to), tri, y, all, &mut self.crossed)
+    }
+}
+
 impl Terrain {
-    /// Certify the portion of a level chord inside one terrain-backed triangle.
+    /// Certify the portion of a level chord inside one terrain-backed triangle ([`Leg::level`]).
     /// Every intersected cell must have four equal corner heights, even beneath a cover
     /// top: nonflat base cells remain conservatively uncertified. Cover edges partition
     /// each such interval into regions of constant membership: checking each region and
     /// its boundaries is an exhaustive geometric proof, not spatial sampling.
-    pub(crate) fn check_level_chord(
-        &self,
-        from: [i128; 2],
-        to: [i128; 2],
-        tri: &[[i128; 2]; 3],
-        y: i64,
-    ) -> bool {
-        // A cut by the prolonged line of a far top can also leave a middle that is shorter to write: where the tops near
-        // the chord alone give no answer, all of them are asked.
-        self.level_chord(from, to, tri, y, false)
-            .or_else(|()| self.level_chord(from, to, tri, y, true))
-            .unwrap_or(false)
+    pub(crate) fn leg(&self, from: [i128; 2], to: [i128; 2]) -> Leg<'_> {
+        Leg {
+            land: self,
+            from,
+            to,
+            crossed: Vec::new(),
+        }
     }
 
     /// Where a tile between two tiles along x and two along z may be, row by row: each place there, or, where the ground
@@ -602,15 +624,15 @@ impl Terrain {
         own
     }
 
-    /// As [`Terrain::check_level_chord`]; an error where its exact arithmetic does not fit. Asks the tops near the
-    /// chord, or `all` of them: the answer is the same, only the fractions differ.
+    /// As [`Leg::level`]; an error where its exact arithmetic does not fit. Asks the tops near the chord, or `all` of
+    /// them: the answer is the same, only the fractions differ. `crossed` is the chord's own ([`Leg`]).
     fn level_chord(
         &self,
-        from: [i128; 2],
-        to: [i128; 2],
+        (from, to): ([i128; 2], [i128; 2]),
         tri: &[[i128; 2]; 3],
         y: i64,
         all: bool,
+        crossed: &mut Vec<Option<Vec<ChordAt>>>,
     ) -> Result<bool, ()> {
         use std::cmp::Ordering::{Greater, Less};
         let mut span = [ChordAt(0, 1), ChordAt(1, 1)];
@@ -647,6 +669,7 @@ impl Terrain {
             ))
         };
         let places = self.tiles_within(met(across, side)?, met(along, side)?);
+        crossed.resize(self.tops.list.len(), None);
         let mut covered = Vec::new();
         for (tx, tz) in places {
             let Some(tile) = self.tiles.get(&(tx, tz)) else {
@@ -691,12 +714,9 @@ impl Terrain {
                 i128::from(b[k]) - wide <= from[k].max(to[k])
                     && i128::from(b[k + 2]) + wide >= from[k].min(to[k])
             };
-            let near: Vec<_> = (self.tops.list.iter())
-                .filter(|(_, _, b)| all || meets(0, b) && meets(1, b))
+            let near: Vec<_> = (self.tops.list.iter().enumerate())
+                .filter(|(_, (_, _, b))| all || meets(0, b) && meets(1, b))
                 .collect();
-            // Where the chord's line crosses the edges of each: the same for every cell, so found once, for the first
-            // cell that asks.
-            let mut crossed: Vec<Option<Vec<ChordAt>>> = vec![None; near.len()];
             for j in cells(1, along) {
                 let Some(row) = between(span, 1, edges(1, j))? else {
                     continue;
@@ -717,16 +737,16 @@ impl Terrain {
                         return Ok(false);
                     }
                     let mut cuts = vec![cell[0], cell[1]];
-                    for ((ring, top, _), crossed) in near.iter().zip(&mut crossed) {
+                    for &(n, (ring, top, _)) in &near {
                         if i128::from(*top) <= i128::from(base)
                             || i128::from(*top) - i128::from(base) > i128::from(STEP) * 1000
                         {
                             continue;
                         }
-                        if crossed.is_none() {
-                            *crossed = Some(chord_crossings(ring, from, to)?);
+                        if crossed[n].is_none() {
+                            crossed[n] = Some(chord_crossings(ring, from, to)?);
                         }
-                        for &at in crossed.iter().flatten() {
+                        for &at in crossed[n].iter().flatten() {
                             if at.cmp(cell[0])? != Less && at.cmp(cell[1])? != Greater {
                                 cuts.push(at);
                             }
@@ -737,7 +757,7 @@ impl Terrain {
                     let height = |at: ChordAt| -> Result<i64, ()> {
                         let point = chord_point(from, to, at)?;
                         let mut height = base;
-                        for (ring, top, bounds) in &near {
+                        for (_, (ring, top, bounds)) in &near {
                             if *top > height
                                 && i128::from(*top) - i128::from(base) <= i128::from(STEP) * 1000
                                 && chord_within(bounds, point, at.1)?
@@ -3922,11 +3942,13 @@ mod legs {
         ];
         for (name, land, levels) in grounds() {
             let mut seen = [0, 0, 0];
-            let mut ask = |from: [i64; 2], to: [i64; 2], tri: [[i64; 2]; 3]| {
+            // One leg is asked about triangle by triangle and at each height, as a walk over the ground asks.
+            let mut ask = |from: [i64; 2], to: [i64; 2], tris: &[[[i64; 2]; 3]]| {
                 let (a, b) = (from.map(i128::from), to.map(i128::from));
-                let tri = tri.map(|p| p.map(i128::from));
-                for &y in &levels {
-                    let now = land.check_level_chord(a, b, &tri, y);
+                let mut leg_over = land.leg(a, b);
+                for (tri, &y) in tris.iter().flat_map(|t| levels.iter().map(move |y| (t, y))) {
+                    let tri = tri.map(|p| p.map(i128::from));
+                    let now = leg_over.level(&tri, y);
                     let was = every_cell(&land, a, b, &tri, y);
                     let leg = format!("{name}: {from:?} to {to:?} at {y} in {tri:?}");
                     // A cover far from the leg cannot change what lies under it, only make the old fractions too long to
@@ -3949,12 +3971,12 @@ mod legs {
                     // Along the edges of covers, and 1 µm beside them.
                     let beside = [-6_000_000, -6_000_001, 4_000_000, 4_000_001, SIDE - 1];
                     for at in lines.into_iter().chain(beside) {
-                        ask([a, at], [b, at], huge);
-                        ask([at, a], [at, b], huge);
+                        ask([a, at], [b, at], &[huge]);
+                        ask([at, a], [at, b], &[huge]);
                     }
-                    ask([a, a], [b, b], huge);
-                    ask([a, b], [b, a], huge);
-                    ask([a, b], [a, b], huge);
+                    ask([a, a], [b, b], &[huge]);
+                    ask([a, b], [b, a], &[huge]);
+                    ask([a, b], [a, b], &[huge]);
                 }
             }
             for n in 0..6_000 {
@@ -3970,29 +3992,29 @@ mod legs {
                     true => tri,
                     false => [tri[0], tri[2], tri[1]],
                 };
-                ask(from, to, huge);
-                ask(from, to, tri);
+                ask(from, to, &[tri, huge, tri]);
             }
             println!("{name}: refused, certified, only too long to reckon with before: {seen:?}");
             assert!(seen[..2].iter().all(|n| *n > 400), "{name}: {seen:?}");
         }
     }
 
-    /// The edges of the covers near a leg are the leg's, not each cell's: every one is looked at once a tile.
+    /// The edges of the covers near a leg are the leg's, not each cell's: every one is looked at once, over however many
+    /// triangles and tiles the leg goes.
     #[test]
-    fn a_leg_looks_at_each_edge_near_it_once_a_tile() {
+    fn a_leg_looks_at_each_edge_near_it_once() {
         let grounds = grounds();
         let (_, land, _) = &grounds[2];
         let huge = [[-90, -90], [90, -90], [0, 90]].map(|p: [i128; 2]| p.map(|v| v * 1_000_000));
-        // In one tile, over six cells or more, on two covers that meet and beside a third, of four edges each.
-        let (from, to) = ([500_000, -1_000_000], [9_000_000, -1_000_000]);
+        // Over two tiles, on two covers that meet and beside a third, of four edges each; asked about whole, then in two
+        // triangles that share the ground between them.
+        let mut leg = land.leg([-5_000_000, -1_000_000], [9_000_000, -1_000_000]);
+        let [a, b, c] = huge;
         EDGES.set(0);
-        assert!(land.check_level_chord(from, to, &huge, 150_000));
+        for tri in [huge, [a, [0, a[1]], c], [[0, a[1]], b, c]] {
+            assert!(leg.level(&tri, 150_000));
+        }
         assert!(EDGES.get() <= 12, "{}", EDGES.get());
-        // On from there into the next tile, where the third is as near and the first two reach too.
-        EDGES.set(0);
-        assert!(land.check_level_chord([-5_000_000, from[1]], to, &huge, 150_000));
-        assert!(EDGES.get() <= 24, "{}", EDGES.get());
     }
 
     #[test]
@@ -4034,7 +4056,7 @@ mod legs {
                 ([side, 0], [side, side]),
             ] {
                 let (a, b) = (from.map(i128::from), to.map(i128::from));
-                let now = land.check_level_chord(a, b, &huge, 0);
+                let now = land.leg(a, b).level(&huge, 0);
                 let was = every_cell(&land, a, b, &huge, 0).unwrap_or(false);
                 assert_eq!(now, was, "{from:?} to {to:?}");
                 seen[usize::from(now)] += 1;
