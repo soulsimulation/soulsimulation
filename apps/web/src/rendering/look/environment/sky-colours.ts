@@ -33,7 +33,7 @@ export function readSky(now: SkyNow, k: SkyTuning, out: SkyColours): SkyColours 
     out.zenith.lerp(cloud, cover).lerp(out.horizon, veil * 0.65); out.horizon.lerp(cloud, cover * 0.5);
     out.dusk.setRGB(d.x, d.y, d.z).multiplyScalar(d.w * (1 - veil));
   } else { out.zenith.copy(now.background); out.horizon.copy(now.background); out.dusk.setRGB(0, 0, 0); }
-  const level = k.sky * (k.nightSky + (1 - k.nightSky) * now.daylight);
+  const level = k.sky * (1 + (k.nightSky - 1) * (1 - now.daylight) ** 4); // only when it is dark: at dusk the drawn sky is still bright, and more of it outshines the lamps
   tint(hue(out.zenith, k.skyHue), k.nightColour, 1 - now.daylight).multiplyScalar(level); tint(hue(out.horizon, k.skyHue), k.nightColour, 1 - now.daylight).multiplyScalar(level); out.dusk.multiplyScalar(level);
   toSun.copy(now.sun.position).sub(now.sun.target.position).normalize();
   const flat = Math.hypot(toSun.x, toSun.z);
