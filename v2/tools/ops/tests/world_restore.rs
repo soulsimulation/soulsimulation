@@ -8,6 +8,10 @@
 //! either store. Restored again and started with the store, it takes the next epoch, and the lost writer's next write
 //! is refused (`claim-taken`). No host, bucket or service is touched.
 //!
+//! Last, the drill of an archive that is not its log's (`archive-source-mismatch`, `world-restarting.md`): the restored
+//! world's archive is given another last record, its next start ends the archiver by name, `archive-compare` says so,
+//! `archive-remake` makes it again from the shipped log, and the world archives on.
+//!
 //! The lost writer: a killed process holds no claim, so it is played by one the test takes right after the kill, as
 //! a writer that was cut off rather than dead would hold it.
 //!
@@ -25,7 +29,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use directoryd::directory::Directory;
-use directoryd::directory::store::Store;
+use directoryd::directory::store::{Store, When};
 use replica::effects::{Actor, Part};
 use replica::encode::{Name, Value, decode, encode, from_hex, to_hex};
 use replica::ids::{Id, Scope, Version};
@@ -215,6 +219,18 @@ impl Served {
         }
     }
 
+    /// Stopped as an operator stops it: it closes its archive and ships its log first.
+    fn stop(mut self) {
+        let pid = self.child.id().to_string();
+        let sent = Command::new("kill").args(["-TERM", &pid]).status();
+        assert!(sent.expect("kill runs").success());
+        let end = Instant::now() + Duration::from_secs(60);
+        while self.child.try_wait().expect("its end").is_none() {
+            assert!(Instant::now() < end, "still running 60 s after SIGTERM");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     fn kill(mut self) {
         // SIGKILL: no flush, no goodbye.
         let _ = self.child.kill();
@@ -348,6 +364,48 @@ fn restore(
     println!("{said}");
     assert!(out.status.success(), "world-restore: {said}");
     said
+}
+
+/// `ops archive-compare` or `archive-remake` of the world of `dir`: whether it succeeded, and what it said.
+fn archive(ops: &Path, command: &str, instance: &str, dir: &Path, spec: &str) -> (bool, String) {
+    let out = Command::new(ops)
+        .args([command, instance, "--dir"])
+        .arg(dir)
+        .args(["--store", spec])
+        .output()
+        .expect("ops runs");
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    println!("{command}: {said}");
+    (out.status.success(), said)
+}
+
+/// The last closed record of the archive in `history` made another: a whole archive, of another life.
+fn another_life(history: &impl Store) {
+    let read = |key: &str| history.get(key).unwrap().expect(key);
+    let head = archive::Head::read(&read("archive/head").bytes).unwrap();
+    let epoch = replica::effects::Header::read(&read("header").bytes)
+        .unwrap()
+        .epoch;
+    let row = archive::closed_rows(history, &head, epoch)
+        .unwrap()
+        .pop()
+        .expect("a closed object");
+    let mut object = archive::closed_object(history, &row).unwrap();
+    *object.records.last_mut().unwrap() = vec![0xa0];
+    let bytes = object.to_bytes().unwrap();
+    history.delete(&row.key).unwrap();
+    history.put(&row.key, &bytes, When::Absent).unwrap();
+    let list = read(&head.newest);
+    let mut manifest = archive::Manifest::read(&list.bytes).unwrap();
+    manifest.rows.last_mut().unwrap().sha256 = replica::ids::sha256(&bytes);
+    let manifest = manifest.to_bytes().unwrap();
+    history
+        .put(&head.newest, &manifest, When::Is(&list.etag))
+        .unwrap();
 }
 
 /// The lost world's store generation (#4954) and an upload's name, its hash, as the gateway keeps it (#6752).
@@ -668,5 +726,42 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
             .any(|l| l.starts_with("world-restore: ") && l.contains(&format!(" to {end_again}, "))),
         "the restored log ends at the store's last shipped record, {end_again}: {said}"
     );
+
+    // A5: its archive is of another life. The world of A3 goes on, and is stopped as an operator stops it.
+    let mut w = Served::start(&worldd, &c, &socket, &store_c, &[]);
+    w.line("listening");
+    w.stop();
+    let (same, said) = archive(&ops, "archive-compare", &instance, &c, &spec);
+    assert!(same && said.contains(" closed parts are the log's"), "{said}");
+    let history = supervisor::bucket::Under {
+        store: store(),
+        prefix: format!("h/{instance}/{}/", to_hex(&root.scope().0)),
+    };
+    another_life(&history);
+    let mut w = Served::start(&worldd, &c, &socket, &store_c, &[]);
+    w.line("listening");
+    let end = Instant::now() + Duration::from_secs(60);
+    while !w.seen.iter().any(|l| l.contains("archive-source-mismatch")) {
+        assert!(Instant::now() < end, "{}", w.seen.join("\n"));
+        w.drain(Duration::from_millis(200));
+    }
+    w.stop();
+    let (same, said) = archive(&ops, "archive-compare", &instance, &c, &spec);
+    assert!(!same && said.contains("ops: archive-source-mismatch: "), "{said}");
+    let (made, said) = archive(&ops, "archive-remake", &instance, &c, &spec);
+    assert!(made && said.contains("made again from the shipped log"), "{said}");
+    let mut w = Served::start(&worldd, &c, &socket, &store_c, &[]);
+    w.line("listening");
+    w.drain(Duration::from_secs(5));
+    assert!(
+        w.seen
+            .iter()
+            .all(|l| !l.contains("the archiver stopped") && !l.contains("archive-source-mismatch")),
+        "{}",
+        w.seen.join("\n")
+    );
+    w.stop();
+    let (same, said) = archive(&ops, "archive-compare", &instance, &c, &spec);
+    assert!(same, "it archives on: {said}");
     let _ = std::fs::remove_dir_all(&d);
 }

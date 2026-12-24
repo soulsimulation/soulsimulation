@@ -234,7 +234,7 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   begins anew in <ms> ms`, then `the archive caught up`; `health.json` says `behind` meanwhile. Every other refusal
   says that the history does not fit together (`archive-gap`, `archive-missing`, `archive-hash`, `archive-crc`, a
   record this build does not read, `archive-source-mismatch`: the log's record of that number is not the one that is
-  archived, …) or that another process holds the claim (`claim-taken`). It ends the archiver for good with
+  archived ([what to do](#an-archive-that-is-not-the-logs)), …) or that another process holds the claim (`claim-taken`). It ends the archiver for good with
   `"state":"stopped"` and its fault, nothing is written past it, and the log on the disk is no longer cut. A restart
   meets the same bytes, and a world that is no fork may end at its start on them: look at the named object first
   ([alerts.md](alerts.md), `archive`). `"faults"` and `"last_fault"` in `"archive"` count what held the archiver up
@@ -310,6 +310,40 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   kept, in use growing by more than the archive's `open_bytes` is a leak. A release does not install `worldd@.service` (its move ships only the directory's and the origin's
   units): the install does (`install-v2.yml` apply, [install](install.md)), and a world takes the unit's environment at
   its next start.
+
+## An archive that is not the log's
+
+A world's archive holds its log's records again, packed and numbered. `archive-source-mismatch` says that one of them
+is not the log's: the archive is of another life of the world, as after a restore that ended before the archive did.
+The world runs, writes no history, and never cuts its log. A restart mends nothing. `ops` is the release's
+(`/var/lib/souls/releases/<sha>/bin/ops`); it reads the store from `$WORLDD_STORE` or `$DIRECTORY_STORE_URL`, with the
+settings the machine's worlds start with, and the world's store generation from its folder.
+
+**Look.** `ops archive-compare <instance> --dir <the world's folder>` reads the archive and the shipped log from record 0
+and compares them, record by record. It writes nothing and the world may run meanwhile; a read-only key is enough. It
+reads as much as the world has ever logged, so an old world takes its time. It ends with 0 and `the archive's <n> closed
+parts are the log's` (a fork's: records), or with 1 and why:
+
+| it says | what to do |
+|---|---|
+| `archive-source-mismatch` | the first record that differs, and its object: make the archive again, below |
+| `archive-hash`, `archive-crc`, `archive-missing`, `archive-gap` | an object is damaged or gone: the same |
+| `archive-ahead` | the archive holds records that were never shipped. A running world: look again a minute later. A stopped one: nothing else holds them, so keep both as they are and file an issue |
+| `archive-remake-unfinished` | a remake was cut off: run it again |
+
+**Before a release** whose worlds look at their archive more strictly than the last one's, run it once for each world: one
+that differs is found while it still runs as before.
+
+**Make it again.** `bash v2/tools/ops/world-stop.sh <world>`, then `ops archive-remake <instance> --dir <the world's
+folder>`, then `bash v2/tools/ops/world-start.sh <world>`. It first reads the whole shipped log, and changes nothing if
+that is not whole. Then it copies the archive to `aside/archive-<seconds>/` in the store and reads each copy back, takes
+the old one away, packs the log into a new one and compares that. An archive that is the log's already it leaves as it
+is. Cut off at any place, it is finished by running it again. The world's start then makes its public history from the
+new archive. The copy under `aside/` stays: it may be the only place that holds the records of the other life. Delete it
+only on the owner's word.
+
+The drill is part of `cargo test -p ops --test world_restore` (its step A5): a restored world is given another last
+record in its archive, its archiver ends by name, and after the remake it archives on.
 
 ## The machine is full
 
