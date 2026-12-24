@@ -231,7 +231,7 @@ pub(super) struct Road {
     /// The open ground as the walkers have it: its node, its version, its surface and its heights.
     ground: Option<(Id, u64, Surface, Option<Arc<Terrain>>)>,
     /// Who is on a thing there, as [`Engine::on_things`] gives them: read once for each step of the bodies.
-    upon: Vec<(Id, Id, Xz)>,
+    upon: Vec<(Id, Id, Vec<Xz>)>,
     /// When they were read.
     looked: Option<Micros>,
     asked: Vec<DriveAsk>,
@@ -273,13 +273,43 @@ fn away(town: &Town, thing: Id) -> bool {
     n.is_some_and(|n| sim::ground::scene::under_way(n.fields()))
 }
 
-/// How far `body` reaches from its spot on the ground, µm: its size's radius, or half its height while it lies.
+/// The radius of `body`'s size, µm: how far it reaches about each point it takes up on the ground ([`takes_up`]).
 fn radius(c: &Controller, body: Id) -> i64 {
     let build = c.build(body).unwrap_or(Build::STANDARD);
-    let lies = c.input(body).is_some_and(|i| i.stance == Stance::Lie);
-    let long = if lies { build.height_mm / 2 } else { 0 };
-    build.size.radius_mm().max(long) * 1000
+    build.size.radius_mm() * 1000
 }
+
+/// How far apart the points of a body that lies are at most, µm: so near that nothing that keeps its radius and
+/// [`ROOM`] from each of them comes nearer than its radius to the line between two.
+const APART: i64 = 150_000;
+
+/// The points `body`, whose middle is at `at` on the ground's plan, takes up there: that one, and of one that lies the
+/// line from its head to its feet, along `faces`, each end its size's radius short of it.
+fn takes_up(c: &Controller, body: Id, at: Xz, faces: Vec3) -> Vec<Xz> {
+    if c.input(body).is_none_or(|i| i.stance != Stance::Lie) {
+        return vec![at];
+    }
+    let build = c.build(body).unwrap_or(Build::STANDARD);
+    let half = (build.height_mm / 2 - build.size.radius_mm()).max(0) * 1000;
+    let n = half / APART + 1;
+    let d = [faces.x, faces.z].map(i128::from);
+    let long = (d[0] * d[0] + d[1] * d[1]).isqrt().max(1) * i128::from(n);
+    let on = |i: usize, k: i64| (d[i] * i128::from(half) * i128::from(k) / long) as i64;
+    (-n..=n).map(|k| [0, 1].map(|i| at[i] + on(i, k))).collect()
+}
+
+/// [`takes_up`] of a body on the ground itself, at `at` there: it lies the way it faces.
+fn stands_on(c: &Controller, b: &sim::mover::Body, at: Xz) -> Vec<Xz> {
+    let faces = b.pose.orientation.rotate(AHEAD).unwrap_or(AHEAD);
+    takes_up(c, b.id, at, faces)
+}
+
+/// The way a body faces in its own axes ([`sim::controller::facing_toward`]), 1 m long.
+const AHEAD: Vec3 = Vec3 {
+    x: 1_000_000,
+    y: 0,
+    z: 0,
+};
 
 /// What a thing's entry says of being driven over level ground.
 struct Says {
@@ -441,18 +471,23 @@ impl Engine {
         now: Micros,
     ) -> Vec<(Xz, i64)> {
         let ground = town.ground;
-        let mut out: Vec<(Xz, i64)> = c
-            .bodies()
-            .filter(|b| b.linear == Vec3::ZERO)
-            .filter_map(|b| {
-                let (node, at) = sim::index::place_of(b);
-                (node == ground).then(|| (at, radius(c, b.id) + ROOM))
-            })
-            .collect();
+        let mut out = Vec::new();
+        let mut take = |b: Id, points: Vec<Xz>| {
+            let room = radius(c, b) + ROOM;
+            out.extend(points.into_iter().map(|at| (at, room)));
+        };
+        for b in c.bodies().filter(|b| b.linear == Vec3::ZERO) {
+            let (node, at) = sim::index::place_of(b);
+            if node == ground {
+                take(b.id, stands_on(c, b, at));
+            }
+        }
         let tops = town.open_ground().and_then(|g| g.1);
-        let upon = self.on_things(live, c, (ground, tops.as_deref()), now);
-        let upon = upon.into_iter().filter(|(_, on, _)| *on != thing);
-        out.extend(upon.map(|(b, _, at)| (at, radius(c, b) + ROOM)));
+        for (b, on, points) in self.on_things(live, c, (ground, tops.as_deref()), now) {
+            if on != thing {
+                take(b, points);
+            }
+        }
         out.extend(self.loads_about(ground).map(|(_, at, r)| (at, r + ROOM)));
         let others = self.road.on.iter().filter(|(id, _)| **id != thing);
         let others = others.map(|(_, d)| d.going.over(d.going.span(now)));
@@ -464,8 +499,9 @@ impl Engine {
         out
     }
 
-    /// Whoever sits, lies or stands on a thing on `ground` and not on the ground itself: the body, that thing, and where
-    /// on the ground's plan the body is now. By that and not by its mark among the near, which stays where it sat down
+    /// Whoever sits, lies or stands on a thing on `ground` and not on the ground itself: the body, that thing, and the
+    /// points it takes up on the ground's plan now ([`takes_up`]); one that lies in a place there lies with its feet out
+    /// of the place's front, as the page draws it. By that and not by its mark among the near, which stays where it sat down
     /// when what it sits on is moved. Not who is over the heads of those on the ground, or under it; nor who is taken
     /// along ([`sim::setdown::carried_away`]): what takes them along has its own ground.
     pub(super) fn on_things(
@@ -474,24 +510,34 @@ impl Engine {
         c: &Controller,
         (ground, tops): (Id, Option<&Terrain>),
         now: Micros,
-    ) -> Vec<(Id, Id, Xz)> {
+    ) -> Vec<(Id, Id, Vec<Xz>)> {
         let points = self.slot_points();
         let given = |thing: Id, slot: u64| points(live, thing, slot);
+        let entries = self.place_entries();
+        let front = |b: &sim::mover::Body| {
+            let (frame, p) = (b.pose.frame, b.pose.position);
+            let lies = c.input(b.id).is_some_and(|i| i.stance == Stance::Lie);
+            let slot = frame.slot.filter(|_| lies)?;
+            crate::edit_places::front_of(live, &entries, (frame.node, slot), p)
+        };
         let on = |b: &sim::mover::Body| {
             let frame = b.pose.frame;
             if frame.node == ground || sim::setdown::carried_away(live, frame, now) {
                 return None;
             }
             let mut p = sim::setdown::body_on(live, frame, b.pose.position, &given, now).ok()?;
+            let own = || b.pose.orientation.rotate(AHEAD).ok();
+            let mut faces = front(b).or_else(own)?;
             let mut node = frame.node;
             for _ in 0..64 {
                 let n = live.node(live.handle(node)?)?;
                 let is = n.place()?;
                 p = is.position.plus(is.orientation.rotate(p).ok()?).ok()?;
+                faces = is.orientation.rotate(faces).ok()?;
                 if n.parent()? == ground {
                     let floor = tops.and_then(|t| t.height_at(p.x, p.z)).unwrap_or(0);
                     let near = (p.y - floor).abs() < sim::ground::BODY_HIGH * 1000;
-                    return near.then_some((b.id, node, [p.x, p.z]));
+                    return near.then(|| (b.id, node, takes_up(c, b.id, [p.x, p.z], faces)));
                 }
                 node = n.parent()?;
             }
@@ -562,12 +608,16 @@ impl Engine {
         for b in near.chain(c.crossers()) {
             let (node, q) = sim::index::place_of(b);
             if node == ground {
-                nearest(&mut met, way.meets(q, radius(c, b.id) + ROOM), Some(b.id));
+                for q in stands_on(c, b, q) {
+                    nearest(&mut met, way.meets(q, radius(c, b.id) + ROOM), Some(b.id));
+                }
             }
         }
-        for &(body, on, q) in &self.road.upon {
-            if on != thing && self.lines.of(on) != Some(thing) {
-                nearest(&mut met, way.meets(q, radius(c, body) + ROOM), Some(body));
+        for (body, on, points) in &self.road.upon {
+            if *on != thing && self.lines.of(*on) != Some(thing) {
+                for &q in points {
+                    nearest(&mut met, way.meets(q, radius(c, *body) + ROOM), Some(*body));
+                }
             }
         }
         for (crew, q, r) in self.loads_about(ground) {
@@ -655,7 +705,7 @@ impl Engine {
             let about = c.near().bodies_within(ground, p, far);
             let mut upon = self.road.upon.iter().filter(|(_, on, _)| !own(*on));
             let near = about.iter().any(|&(b, _)| !rides(b))
-                || upon.any(|&(b, _, q)| close(q, radius(c, b)))
+                || upon.any(|(b, _, points)| points.iter().any(|&q| close(q, radius(c, *b))))
                 || c.crossers().any(|b| close(sim::index::place_of(b).1, 0))
                 || self.loads_about(ground).any(|(_, q, r)| close(q, r))
                 || all.iter().any(|&(other, q, r)| other != id && close(q, r))
@@ -706,15 +756,19 @@ impl Engine {
     /// that stands on its way, or is on something there.
     pub(crate) fn lines_awake(&self, live: &Tree, c: &Controller, ground: Id) -> bool {
         self.lines.awake(&|now| {
-            let on = c.bodies().map(|b| (b.id, sim::index::place_of(b)));
-            let on = on.filter(|(_, (node, _))| *node == ground);
-            let mut out: Vec<(Xz, i64)> =
-                on.map(|(id, (_, q))| (q, radius(c, id) + ROOM)).collect();
+            let on = c.bodies().filter_map(|b| {
+                let (node, at) = sim::index::place_of(b);
+                (node == ground).then(|| (b.id, stands_on(c, b, at)))
+            });
             let tops = self.road.ground.as_ref().and_then(|g| g.3.as_deref());
             let upon = self.on_things(live, c, (ground, tops), now).into_iter();
             let upon = upon.filter(|(_, on, _)| self.lines.of(*on).is_none());
-            out.extend(upon.map(|(b, _, q)| (q, radius(c, b) + ROOM)));
-            out
+            let all = on.chain(upon.map(|(b, _, points)| (b, points)));
+            all.flat_map(|(b, points)| {
+                let room = radius(c, b) + ROOM;
+                points.into_iter().map(move |q| (q, room))
+            })
+            .collect()
         })
     }
 
