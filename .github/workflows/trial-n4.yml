@@ -32,12 +32,27 @@ jobs:
         working-directory: v2
         run: |
           set +e
-          F() { grep -E -A6 '^test .*(FAILED|ok$)|panicked at|^error|test result: F|failures:|of the board|^fence at|^from |walks$|before it:|at rest$|^#10293|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE' | cut -c1-700 | tail -${1:-140}; }
+          F() { grep -E -A6 '^test .*FAILED|panicked at|^error|test result: F|failures:|of the board|^fence at|^from |walks$|before it:|at rest$|^#10293|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$' | cut -c1-600 | tail -${1:-120}; }
           T() { cargo test --locked --no-fail-fast "$@" 2>&1 | F; return ${PIPESTATUS[0]}; }
           cargo fmt --all
           echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
-          T -p sim --lib -- --nocapture --test-threads=1 spots::tests::a_ spots::tests::one_; s=$?
-          T -p sim --test shores -- --nocapture a_wader; p=$?
-          T -p worldd --test acts -- --nocapture --test-threads=1 one_standing_point; b=$?
-          echo "EXITS spots=$s shore=$p board=$b"
-          true
+          cargo clippy -p replica -p skills -p sim -p worldd --all-targets --locked --keep-going -- -D warnings > ../clippy.txt 2>&1; c=$?
+          grep -vE '^\s*(Compiling|Checking|Downloading|Downloaded)' ../clippy.txt | tail -160
+          if [ $c != 0 ]; then echo "EXITS clippy=$c, nothing else was run"; exit 1; fi
+          M=crates/sim/src/spots/mod.rs; A=crates/worldd/src/acts.rs; R=crates/skills/src/form_runner/mod.rs
+          cp $M ../m.rs; cp $A ../a.rs; cp $R ../r.rs
+          spots() { T -p sim --lib -- --nocapture --test-threads=1 spots::tests::; }
+          board() { T -p worldd --test acts -- --nocapture --test-threads=1 one_standing_point$1; }
+          out() { # name file saved from to
+            echo "=== without $1"; python3 - "$2" "$4" "$5" <<'P'
+          import sys
+          p,a,b=sys.argv[1:]; s=open(p).read(); assert s.count(a)==1,("NOT TAKEN OUT",s.count(a)); open(p,'w').write(s.replace(a,b))
+          P
+          }
+          board; b=$?
+          out staying $M ../m.rs 'here.filter(|_| from.0 == target.node)' 'here.filter(|_| false)'; board ::whoever; y=$?; cp ../m.rs $M
+          T -p worldd --test acts -- --skip crowd_gate; a=$?
+          T -p worldd --test join; i=$?
+          T -p worldd --test sit_by_kind; d=$?
+          echo "EXITS clippy=$c board=$b acts=$a join=$i kind=$d without: staying=$y answer=$q rule=$o second=$m word=$n"
+          [ $c$b$a$i$d = 00000 ] && [ $q != 0 ] && [ $o != 0 ] && [ $m != 0 ] && [ $n != 0 ]

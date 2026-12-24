@@ -118,17 +118,19 @@ fn posts(tick: i64, who: Id) -> Asked {
 }
 
 /// Everyone who comes uses the board, one after the other, and stays where it ended: the first `first` do, and any later
-/// one that does not is refused by one of `names`. Then each posts once more, and whoever did before does again.
-fn in_turn(make: fn() -> Result<Bodies, replica::effects::Refusal>, first: usize, names: &[&str]) {
+/// one that does not is refused by one of `names`. Then each posts once more, and whoever did before does again: where
+/// those stood after the first time and after the second.
+fn in_turn(
+    make: fn() -> Result<Bodies, replica::effects::Refusal>,
+    first: usize,
+    names: &[&str],
+) -> Vec<[[i64; 2]; 2]> {
     let who = comers();
     let many = who.len() as i64;
-    let asks = (who.iter().zip(0..))
-        .map(|((b, _), k)| posts(1 + 400 * k, *b))
-        .chain((who.iter().zip(0..)).map(|((b, _), k)| posts(1 + 400 * many + 200 * k, *b)))
-        .collect();
-    let (last, at) = played(make, &who, None, asks, 600 * many);
-    let (last, again) = last.split_at(who.len());
-    let all: Vec<_> = (who.iter().zip(last))
+    let once = (who.iter().zip(0..)).map(|((b, _), k)| posts(1 + 400 * k, *b));
+    let more = (who.iter().zip(0..)).map(|((b, _), k)| posts(1 + 400 * many + 200 * k, *b));
+    let (last, at) = played(make, &who, None, once.clone().collect(), 400 * many);
+    let all: Vec<_> = (who.iter().zip(&last))
         .map(|((b, _), f)| (*b, answer_in(f).1, of_board(at[b])))
         .collect();
     for (b, answer, p) in &all {
@@ -157,14 +159,15 @@ fn in_turn(make: fn() -> Result<Bodies, replica::effects::Refusal>, first: usize
             assert!(names.contains(&name.as_str()), "{b:?}: {name}");
         }
     }
-    let again: Vec<_> = again.iter().map(|f| answer_in(f).1).collect();
-    println!("once more: {again:?} mm of the board");
-    for ((b, before, p), now) in all.iter().zip(&again) {
-        assert!(
-            before.is_err() || now.is_ok(),
-            "{b:?} at {p:?} posted, then {now:?}"
-        );
-    }
+    let (last, later) = played(make, &who, None, once.chain(more).collect(), 600 * many);
+    let used = (all.iter().zip(&last[who.len()..])).filter(|((_, a, _), _)| a.is_ok());
+    used.map(|((b, _, p), f)| {
+        let (now, q) = (answer_in(f).1, of_board(later[b]));
+        println!("once more {now:?}: from {p:?} to {q:?} mm of the board");
+        assert!(now.is_ok(), "{b:?} at {p:?} posted, then {now:?}");
+        [*p, q]
+    })
+    .collect()
 }
 
 #[test]
@@ -173,10 +176,10 @@ fn whoever_comes_to_a_board_with_one_standing_point_uses_it_beside_those_who_sta
 }
 
 /// As above, and nobody who stands there makes way for anyone: a walk to a free place may then be stopped by one of them,
-/// as any walk is. Nobody is refused as out of reach.
+/// as any walk is. Nobody is refused as out of reach, and whoever posts again does it from where they stand.
 #[test]
 fn whoever_comes_uses_it_beside_those_who_stay_by_their_own_orders() {
-    in_turn(
+    let stood = in_turn(
         || {
             about_board(
                 &comers(),
@@ -186,6 +189,10 @@ fn whoever_comes_uses_it_beside_those_who_stay_by_their_own_orders() {
         4,
         &["place.none-free", "walk.blocked"],
     );
+    for [p, q] in stood {
+        let moved = (p[0] - q[0]).abs().max((p[1] - q[1]).abs());
+        assert!(moved <= 2, "from {p:?} to {q:?}");
+    }
 }
 
 /// The front of the board full of those who stay, one of them on its point; and one who comes. No place before the board
@@ -299,9 +306,10 @@ fn whoever_comes_while_the_world_moves_somebody_near_the_board_uses_it_too() {
     assert!(said.is_ok() && poster[1] > 65, "{said:?} at {poster:?}");
 }
 
-/// Two who post at the same moment while a third stays on the point both use the board, side by side.
+/// Two who post at the same moment while a third stays on the point: an act that ends in a move holds its thing, so the
+/// second is told to wait; asked again once the first is done, it posts beside the other two.
 #[test]
-fn two_who_come_at_once_both_use_it_beside_who_stays_on_its_point() {
+fn of_two_who_come_at_once_the_second_uses_it_once_the_first_is_done() {
     fn who() -> [(Id, Vec3); 3] {
         let b = board_at();
         let at = |x: i64, z: i64| Vec3::new(b.x + x, 0, b.z + z);
@@ -312,13 +320,15 @@ fn two_who_come_at_once_both_use_it_beside_who_stays_on_its_point() {
         ]
     }
     let make = || about_board(&who(), &[who()[0].0]);
-    let asks = who()[1..].iter().map(|(b, _)| posts(1, *b)).collect();
+    let [_, first, second] = who().map(|(b, _)| b);
+    let asks = vec![posts(1, first), posts(1, second), posts(400, second)];
     let (last, at) = played(make, &who(), None, asks, 800);
     let said: Vec<_> = last.iter().map(|f| answer_in(f).1).collect();
     let [_, p, q] = who().map(|(b, _)| of_board(at[&b]));
     println!("{said:?}: at {p:?} and {q:?} mm of the board");
-    assert!(said.iter().all(Result::is_ok), "{said:?}");
+    assert_eq!(said[1], Err("thing-reserved".to_owned()));
+    assert!(said[0].is_ok() && said[2].is_ok(), "{said:?}");
     assert!(p[1] > 65 && q[1] > 65, "both before the board");
     let gap = ((p[0] - q[0]).pow(2) + (p[1] - q[1]).pow(2)).isqrt();
-    assert!(gap >= 315, "{gap} mm apart");
+    assert!(gap >= 500, "{gap} mm apart");
 }

@@ -1003,16 +1003,42 @@ function vehicle(entry, err) {
   }
 }
 
+/** How long a line stands at a stop at least, ms: a rider crosses to it in two seconds, or off it (sim's `CROSSING`). */
+const LINE_STANDS_MS = 5000;
+
+/** A ride's line (#10182): its stops lie apart in the world, so the whole thing goes from one to the next with its riders. */
+function line(entry, r, slots, points, err) {
+  if (!isObj(r.line)) { err('ride.line', 'an object: {"along", "calls_at", "stands_ms", "waits_ms"}'); return; }
+  only(r.line, ['along', 'calls_at', 'stands_ms', 'waits_ms'], 'ride.line', err);
+  const kinds = (k, what) => {
+    const v = r.line[k];
+    if (!Array.isArray(v) || !v.length || v.some(n => typeof n !== 'string' || !/^[a-z][a-z0-9_]*:[a-z][a-z0-9_]*$/.test(n)) || new Set(v).size !== v.length) err(`ride.line.${k}`, `one or more kinds of ${what}, each once, as "eden:<name>"`);
+  };
+  kinds('along', 'drawn way it goes along');
+  kinds('calls_at', 'thing it stops at, beside that way');
+  if (!(isInt(r.line.stands_ms) && r.line.stands_ms >= LINE_STANDS_MS)) err('ride.line.stands_ms', `how long it stands at each stop, whole milliseconds, ${LINE_STANDS_MS} or more: a rider crosses in two seconds`);
+  if (!(isInt(r.line.waits_ms) && r.line.waits_ms >= 0)) err('ride.line.waits_ms', 'how long at most it waits at a stop for one who is on the way to it, whole milliseconds');
+  if (r.turn_mm !== undefined && !(isInt(r.turn_mm) && r.turn_mm > 0)) err('ride.turn_mm', 'the radius of the tightest circle it turns on, whole millimetres above zero');
+  if (r.ground === 'air') err('ride.ground', 'a line goes along a drawn way: over the ground or on water');
+  if (typeof r.returns !== 'boolean') err('ride.returns', 'true if it goes to the end of its way and back without turning round, false if its way is a round');
+  // Its stops stand on the side its riders step off to: all the places a body takes in it have their stand points there.
+  const bodies = Object.entries(slots).filter(([, s]) => s?.admits === 'body');
+  const sides = new Set(bodies.map(([, s]) => Math.sign(points[s.stand]?.at_mm?.[0] ?? 0)));
+  if (!(sides.size === 1 && !sides.has(0))) err('ride.seats', 'the stand points of a line\'s seats are all on one side of it: its stops stand there');
+  if (Array.isArray(r.seats)) for (const [n] of bodies) if (!r.seats.includes(n)) err('ride.seats', `names every slot a body takes in it: "${n}" goes along too`);
+}
+
 /** A ride: a set trip between stops, as a ride on a track (Engine v2 N12). Nobody steers; it may go across and back. */
 function ride(entry, err) {
   const r = entry.ride, slots = isObj(entry.slots) ? entry.slots : {}, points = isObj(entry.points) ? entry.points : {}, forms = isObj(entry.forms) ? entry.forms : {};
-  if (!isObj(r)) { err('ride', 'an object: {"seats", "stops", "returns", "start", "speed_mm_s", "ground"}'); return; }
-  only(r, ['seats', 'stops', 'returns', 'start', 'speed_mm_s', 'ground'], 'ride', err);
+  if (!isObj(r)) { err('ride', 'an object: {"seats", "stops", "returns", "start", "speed_mm_s", "ground"}, or with a "line" for stops that lie apart'); return; }
+  only(r, r.line === undefined ? ['seats', 'stops', 'returns', 'start', 'speed_mm_s', 'ground'] : ['seats', 'line', 'returns', 'speed_mm_s', 'turn_mm', 'ground'], 'ride', err);
   if (entry.owner !== 'thing') err('owner', 'a ride is a thing');
   if (!Array.isArray(entry.geometry?.bounds_mm)) err('geometry.bounds_mm', 'a ride says its size: the bounds');
   speed(r, 'ride', err);
   if (!Array.isArray(r.seats) || !r.seats.length) err('ride.seats', 'a list of slots that admit a body');
   else r.seats.forEach((n, i) => { if (!(slots[n]?.admits === 'body')) err(`ride.seats.${i}`, 'names a slot of this kind that admits a body'); });
+  if (r.line !== undefined) { line(entry, r, slots, points, err); return; }
   if (!Array.isArray(r.stops) || r.stops.length < 2) err('ride.stops', 'two or more stand points, in the order of the trip');
   else r.stops.forEach((n, i) => { if (points[n]?.role !== 'stand') err(`ride.stops.${i}`, 'names a point of this kind whose role is stand'); });
   if (typeof r.returns !== 'boolean') err('ride.returns', 'true if the trip goes back the way it came, false if it ends at the last stop');

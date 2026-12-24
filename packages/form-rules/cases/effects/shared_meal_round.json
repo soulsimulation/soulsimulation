@@ -248,6 +248,11 @@
                 "changes": [
                   1
                 ]
+              },
+              {
+                "event": "eden:put_the_ladle_back",
+                "node": "t1",
+                "changes": []
               }
             ]
           }
@@ -286,6 +291,22 @@
                 "field": "eaten",
                 "n": 31,
                 "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "ladles",
+                "n": 32,
+                "to": 5
+              },
+              {
+                "change": "create",
+                "node": "shared_meal_r6.0",
+                "kind": "eden:ladle",
+                "to": {
+                  "node": "b1",
+                  "hand": "left"
+                }
               }
             ],
             "events": [
@@ -309,6 +330,33 @@
                 "changes": [
                   2
                 ]
+              },
+              {
+                "event": "eden:took_the_ladle",
+                "node": "t1",
+                "changes": [
+                  3
+                ]
+              },
+              {
+                "event": "eden:took_the_ladle",
+                "node": "t1",
+                "changes": [
+                  4
+                ]
+              },
+              {
+                "event": "eden:ladles_due",
+                "node": "t1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "t1",
+                "form": "lay_out_ladles",
+                "after_us": 120000000,
+                "event": 5
               }
             ]
           }
@@ -376,7 +424,8 @@
           "fields": {
             "served": 1,
             "eaten": 0,
-            "bread_to_lay": 1
+            "bread_to_lay": 1,
+            "ladles": 5
           },
           "links": {
             "diner": [
