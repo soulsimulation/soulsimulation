@@ -29,14 +29,16 @@ async function template(name: string) {
   return templateFromGltf(name, mesh);
 }
 type Chunk = { fromTick: number; toTick: number; take: Take };
-/** A body that has stood since the world began walks off `into` µs into a part; with `stops`, it stops again so long after. */
-function chunksOf(into: number, stops = Infinity): Chunk[] {
-  const b = new V2Bridge({ rulesVersion: 'gesture-out/1' }), at = OFF + into, end = Math.min(at + 6_000_000, at + stops);
+/** A body that has stood since the world began walks off `into` µs into a part and stops after `walks[0]` µs, stands for `walks[1]`, walks for
+ *  `walks[2]` and so on. `ticks`: how long the page's own parts are (looking back: a second). */
+function chunksOf(into: number, walks: readonly number[] = [6_000_000], ticks = 10): Chunk[] {
+  const b = new V2Bridge({ rulesVersion: 'gesture-out/1' }, undefined, ticks), points: [number, number][] = [];
+  let t = OFF + into, z = 0;
+  walks.forEach((us, i) => { if (i % 2 === 0) { for (let u = 0; u <= us; u += 50_000) points.push([t + u, z - Math.round(u * 1.3)]); z -= Math.round(us * 1.3); } t += us; });
   const node = (id: string, parent: string | null, kind: string, extra = {}) => ({ id, parent, kind, pos: [0, 0, 0] as [number, number, number], slot: null as number | null, rot: [Q, 0, 0, 0] as [number, number, number, number], at: null, ...extra });
   b.receive({ t: 'snapshot', s: { nodes: [node('w.0', null, 'souls:place@1', { family }), node('b.7', 'w.0', BODY, { soul: 'fixture-soul', at: T0 })], removed: [] } as never });
   for (let n = 0; n < 34; n++) {
-    const from = T0 + n * PART, samples: unknown[] = [];
-    for (let t = at; t <= end; t += 50_000) if (t >= from && t < from + PART) samples.push(['b.7', 'w.0', null, t, 0, 0, -Math.round((t - at) * 1.3)]);
+    const from = T0 + n * PART, samples = points.filter(([at]) => at >= from && at < from + PART).map(([at, far]) => ['b.7', 'w.0', null, at, 0, 0, far]);
     b.receive({ t: 'part', p: { number: n, from, to: from + PART, removed: [], samples, nodes: [], moves: [], runEnds: [] } } as never);
   }
   return (b.view.takes.chunks as unknown as Chunk[]).slice().sort((x, y) => x.fromTick - y.fromTick);
@@ -83,9 +85,24 @@ test('a Soul that walks off out of an idle gesture lets go of it without a jump,
 
 test('a Soul that stops comes into an idle gesture without a jump, wherever in a part it stopped', (t) => each(t, (tpl) => {
   let gestures = 0;
-  for (const into of [0, 150_000, 300_000, 450_000]) { const chunks = chunksOf(into, 1_500_000); for (const phase of PHASES) {
+  for (const into of [0, 150_000, 300_000, 450_000]) { const chunks = chunksOf(into, [1_500_000]); for (const phase of PHASES) {
     const f = play(tpl, chunks, into, phase, -1_300_000, 'live', 4_600_000), far = farthest(f); if (f.at(-1)!.variety > .5) gestures++;
     assert.ok(far.d <= ONE_FRAME, `${into / 1000} ms into a part, ${phase.toFixed(1)} s: the ${far.side} hand goes ${far.d.toFixed(2)} m in one frame, ${(far.ms - 1500).toFixed(0)} ms after the stop`);
   } }
   assert.ok(gestures >= 16, `${gestures} of 48 stops end in a gesture`);
+}));
+
+test('a short step, two walks with a short stand between them, and a walk in parts of a second: no jump either', (t) => each(t, (tpl) => {
+  const CASES: [what: string, walks: number[], ticks: number][] = [
+    ['a step of half a second', [500_000], 10], ['a step of 0.65 s', [650_000], 10], ['a step of half a second, in parts of a second', [500_000], 20], ['a walk, in parts of a second', [6_000_000], 20],
+    ...[400_000, 800_000, 1_200_000].flatMap((stands): [string, number[], number][] => [[`two steps, ${stands / 1e6} s between them`, [500_000, stands, 500_000], 10], [`two walks, ${stands / 1e6} s between them`, [1_000_000, stands, 1_000_000], 10]]),
+  ];
+  for (const [what, walks, ticks] of CASES) {
+    let gestures = 0;
+    for (const into of [100_000, 400_000]) { const chunks = chunksOf(into, walks, ticks); for (const phase of PHASES) {
+      const f = play(tpl, chunks, into, phase, 300_000, 'live', Math.min(3_000_000, walks.reduce((a, b) => a + b) + 2_600_000)), far = farthest(f); if (f[0].variety > .5) gestures++;
+      assert.ok(far.d <= ONE_FRAME, `${what}, ${into / 1000} ms into a part, ${phase.toFixed(1)} s: the ${far.side} hand goes ${far.d.toFixed(2)} m in one frame, ${far.ms.toFixed(0)} ms after the walk began`);
+    } }
+    assert.ok(gestures >= 8, `${what}: ${gestures} of 24 begin in a gesture`);
+  }
 }));

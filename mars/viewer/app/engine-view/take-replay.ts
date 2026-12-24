@@ -427,7 +427,7 @@ export class TakePeople {
   private activityHistory(id: string, tick: number, act: string, walk: number): Pick<SampledHuman, 'activityAge' | 'prevActivity' | 'postureChange' | 'prevBaseActivity' | 'prevActivityDuration' | 'prevActivityFrom' | 'prevInstrument' | 'restAge' | 'restAgeAtReach' | 'prevReach' | 'walkAge' | 'restAgeAtWalk' | 'prevWaveDuration' | 'waveRestAge' | 'waveSamples' | 'waveClock'> {
     const a = this.acts.get(id);
     const k = this.runAt(a, tick);
-    const rest = { ...this.restAge(id, a, k, tick, act), ...(walk > 0.02 ? this.walkStart(id, tick) : {}),
+    const rest = { ...this.restAge(id, a, k, tick, act), ...this.walkStart(id, tick, walk),
       // #8856: how long it had stood when this reach began, for the idle turn it was in to fade out from (unknown: long)
       ...(a && k >= 1 && a.v[k] === 'reach' && a.v[k - 1] === 'idle' && this.reachesOut(id, a, k) ? { restAgeAtReach: this.restAge(id, a, k - 1, a.t[k], 'idle').restAge ?? Infinity } : {}) };
     const wave:Pick<SampledHuman,'waveSamples'|'waveRestAge'|'waveClock'>={};
@@ -905,19 +905,23 @@ export class TakePeople {
     if (a) for (let i = a.t.length - 1; i >= 0; i--) if (a.t[i] <= tick) return i;
     return -1;
   }
-  /** Walk weight above 0: seconds since it last left 0 (≤ one gesture fade back) and the rest clock at that moment, so an
-   *  idle gesture fades on the arms from the walk start (humans.ts armsAction). Absent when longer ago. */
-  private walkStart(id: string, tick: number): Pick<SampledHuman, 'walkAge' | 'restAgeAtWalk'> {
+  /** Of a walk that goes on, or that has ended (`walk`: the weight it is drawn with now): seconds since it began (≤ one gesture fade back)
+   *  and the rest clock at that moment, so an idle gesture fades on the arms from the walk start (humans.ts armsAction), to its end also
+   *  when the walk was one short step. Absent when longer ago. */
+  private walkStart(id: string, tick: number, walk: number): Pick<SampledHuman, 'walkAge' | 'restAgeAtWalk'> {
     const seg = this.gaitSteps(id), dt = this.take.dt;
-    if (!seg || !seg.t.length) return {};
-    const back = Math.ceil(GESTURE_FADE / dt);
-    for (let k = Math.floor(tick); k >= Math.floor(tick) - back; k--) {
-      if (walkWeightAt(seg, k, dt) > 0.02) continue;
-      // (#10441: the ease of a walk may begin before the first record the page has: what the body did there says whether it rested)
-      const a = this.acts.get(id), at = Math.max(k, a?.t[0] ?? k), r = this.restAge(id, a, this.runAt(a, at), at, 'idle').restAge;
-      return { walkAge: (tick - k) * dt, ...(r !== undefined ? { restAgeAtWalk: r } : {}) };
+    if (!seg || !seg.t.length || seg.peak <= 0.02) return {};
+    const last = Math.floor(tick), first = last - Math.ceil(GESTURE_FADE / dt), walks = (k: number) => walkWeightAt(seg, k, dt) > 0.02;
+    let k = last;
+    if (walk <= 0.02) {
+      if (walks(tick)) return {}; // (it walks, and is drawn climbing)
+      while (k >= first && !walks(k)) k--;
     }
-    return {};
+    while (k >= first && walks(k)) k--;
+    if (k < first) return {};
+    // (#10441: the ease of a walk may begin before the first record the page has: what the body did there says whether it rested)
+    const a = this.acts.get(id), at = Math.max(k, a?.t[0] ?? k), r = this.restAge(id, a, this.runAt(a, at), at, 'idle').restAge;
+    return { walkAge: (tick - k) * dt, ...(r !== undefined ? { restAgeAtWalk: r } : {}) };
   }
   private stride(key: string, f: () => number | null) { if (!this.strides.has(key)) this.strides.set(key, f()); return this.strides.get(key)!; }
 
@@ -934,13 +938,11 @@ export class TakePeople {
     const { prev, next } = this.neighbours;
     // each window's track holds its last pose to the window's end (`end`): a stop is standing, not unknown, after arrival
     if (prev?.tracks[id]) {
-      parts.push({ track: prev.tracks[id], offset: prev.startTick - this.take.startTick, end: prev.ticks });
       // (heldWindows: the retained takes that lead without a gap into this one; the last two are the one before it and itself)
-      for (let k = this.heldWindows.length - 3; k >= 0 && this.heldWindows[k + 1][1] > -GAIT_BACK / this.take.dt; k--) {
-        const [take, offset] = this.heldWindows[k];
-        if (!take.tracks[id]) break;
-        parts.push({ track: take.tracks[id], offset, end: take.ticks });
-      }
+      let from = this.heldWindows.length - 2;
+      while (from > 0 && this.heldWindows[from][1] > -GAIT_BACK / this.take.dt && this.heldWindows[from - 1][0].tracks[id]) from--;
+      // in order of time: where two meet, the same one says what the body did
+      for (const [take, offset] of from < 0 ? [[prev, prev.startTick - this.take.startTick] as const] : this.heldWindows.slice(from, -1)) parts.push({ track: take.tracks[id], offset, end: take.ticks });
     }
     if (own) parts.push({ track: own, offset: 0, end: this.take.ticks });
     if (next?.tracks[id]) parts.push({ track: next.tracks[id], offset: next.startTick - this.take.startTick, end: next.ticks });
