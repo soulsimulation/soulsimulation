@@ -2539,7 +2539,11 @@ impl Turns {
             .or_else(|| first(&|w| w.ends))
             .unwrap_or(0);
         for (k, w) in self.line.iter_mut().enumerate() {
-            let counts = if w.job.edits() { edit == Some(k) } else { k < at };
+            let counts = if w.job.edits() {
+                edit == Some(k)
+            } else {
+                k < at
+            };
             w.passed += usize::from(counts);
         }
         Some(self.line.remove(at)?.job)
@@ -2577,6 +2581,8 @@ struct Again {
     placed: u32,
 }
 
+/// What a crew that asks to raise a part is told when another beside it held one up all the while (#10418).
+const HELD_UP_BESIDE: &str = "a crew beside it holds a part up until that is in its place; next: ask again";
 /// How many ticks a new map of the walkers' waits, at most, for the ways asked for on the last one (#10418): a second.
 /// They take two when they are found within a tick.
 const WAYS_FIRST: i64 = 20;
@@ -5672,6 +5678,41 @@ impl Clock {
         .contains(&true);
     }
 
+    /// Whether another crew, on the ground that the take `r` changes with `maps`, holds a part up that waits in the line to
+    /// be put in its place (#10418). It goes first: the world walks a crew that raises a part, and nothing is put in its
+    /// place on ground where the world walks somebody. What lies on the ground can wait; what is held up can't.
+    fn held_up_beside(&self, r: &crate::assembly::Ready, maps: &buildsafe::PreparedMaps) -> bool {
+        let (Some(q), Some(e)) = (&self.edits, &self.engine) else {
+            return false;
+        };
+        let near = |b: &Id| maps.rebinds.iter().any(|t| t.before.moved.id == *b);
+        let put = |w: &InLine| match &w.job {
+            CheckJob::Part(job) => Some(&job.0).filter(|p| p.step.seating()),
+            _ => None,
+        };
+        let turns = q.turns.borrow();
+        r.step == crate::assembly::Step::Taken
+            && (turns.line.iter().filter_map(put))
+                .any(|p| p.activity != r.activity && e.holders(p.activity).iter().any(near))
+    }
+
+    /// A raise whose part stands in the line (#10418) waits for others' maps: that is none of the time its own write may
+    /// take. Not once the job before it is long in coming: a checker that answers nobody ends the raise, as before.
+    fn raises_wait(&mut self, now: Micros) {
+        let (Some(q), Some(e)) = (&self.edits, &mut self.engine) else {
+            return;
+        };
+        let turns = q.turns.borrow();
+        if turns.out.is_some() && now >= turns.since.saturating_add(self.deadline) {
+            return;
+        }
+        for w in &turns.line {
+            if let CheckJob::Part(job) = &w.job {
+                e.raise_waits(job.0.activity);
+            }
+        }
+    }
+
     /// The next job that makes the walkers a new map, once the last one's is written or refused (#10418): the line's and
     /// an owed map take turns. One whose asker was answered meanwhile (its time was up) is passed over.
     fn map_turn(&mut self) -> Option<CheckJob> {
@@ -6339,6 +6380,17 @@ impl Clock {
                 checked = Err(Refusal {
                     name: e.name,
                     detail: e.detail,
+                }
+                .into());
+            }
+            if let Ok(Some(pm)) = &mut checked
+                && let Some(maps) = &mut pm.maps
+                && self.held_up_beside(&r, maps)
+            {
+                kept.push(std::mem::take(&mut maps.surfaces));
+                checked = Err(Refusal {
+                    name: "edit.body-stale",
+                    detail: HELD_UP_BESIDE.into(),
                 }
                 .into());
             }
@@ -12823,6 +12875,7 @@ impl Clock {
         // frozen copy (6).
         // The next map the walkers get is looked at on them, and on the ground as this tick leaves it (#10418).
         let next = self.map_turn();
+        self.raises_wait(now);
         if let (Some(w), Some(b)) = (&self.walkers, &self.bodies) {
             if next.is_some() || self.owed.waits() {
                 w.want();
@@ -20241,8 +20294,12 @@ mod tests {
             CheckJob::Undo(Box::new((id(k), by, false, Vec::new())))
         };
         let mut turns = Turns::default();
-        turns.line.extend((1..=50).map(|k| in_line(other(k), false)));
-        turns.line.extend([edit(101), edit(102)].map(|job| in_line(job, false)));
+        turns
+            .line
+            .extend((1..=50).map(|k| in_line(other(k), false)));
+        turns
+            .line
+            .extend([edit(101), edit(102)].map(|job| in_line(job, false)));
         turns.line.push_back(in_line(other(51), false));
         let mut went = Vec::new();
         while let Some(job) = turns.pick() {
@@ -20279,7 +20336,9 @@ mod tests {
         let mut turns = Turns::default();
         turns.line.extend((1..=3).map(|k| in_line(job(k), false)));
         turns.line.push_back(in_line(edit, false));
-        turns.line.extend((101..=112).map(|k| in_line(job(k), true)));
+        turns
+            .line
+            .extend((101..=112).map(|k| in_line(job(k), true)));
         let went = std::iter::from_fn(|| turns.pick());
         let went: Vec<u64> = went.map(|j| j.turn().unwrap().act().counter()).collect();
         let want: Vec<u64> = (101..=110).chain([200, 1, 2, 3, 111, 112]).collect();

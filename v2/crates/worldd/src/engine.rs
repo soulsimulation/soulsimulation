@@ -13756,7 +13756,7 @@ impl Engine {
 
     /// The bodies holding crew `activity`'s load (#7128): its members, who cannot change while it carries
     /// ([`carrying`]).
-    fn holders(&self, activity: Id) -> Vec<Id> {
+    pub(crate) fn holders(&self, activity: Id) -> Vec<Id> {
         self.activities
             .members(activity)
             .unwrap_or_default()

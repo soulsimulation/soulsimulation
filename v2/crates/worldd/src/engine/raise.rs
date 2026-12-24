@@ -1853,8 +1853,9 @@ impl Engine {
     }
 
     /// Crew `activity`'s raise, if it is one, has its end's commit out again (FOR-FABLE 15: prepared again for a stale
-    /// map): it has come back, so the wait for it starts again.
-    pub(super) fn raise_waits(&mut self, activity: Id) {
+    /// map): it has come back, so the wait for it starts again. Or its take or its end stands in the line for the
+    /// checker (#10418): nothing of it is out yet.
+    pub(crate) fn raise_waits(&mut self, activity: Id) {
         if let Some(ra) = self.raising.get_mut(&activity) {
             ra.waited.clear();
         }
