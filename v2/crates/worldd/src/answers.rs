@@ -2506,6 +2506,8 @@ struct Turns {
     last: bool,
     /// Each crew whose take was found beside another crew that raises a part ([`Clock::held_up_beside`]), and that other.
     beside: BTreeMap<Id, Id>,
+    /// What the one with the checker's thread puts down ([`CheckJob::lands`]).
+    lands: Vec<Effect>,
 }
 
 /// A job in the line of [`Turns`].
@@ -2588,6 +2590,12 @@ impl Turns {
         Some(self.line.remove(at)?.job)
     }
 
+    /// What the crews' parts in the line and with the checker's thread put down ([`CheckJob::lands`]).
+    fn lands(&self) -> impl Iterator<Item = &Effect> {
+        let line = self.line.iter().filter_map(|w| w.job.lands());
+        line.chain([&self.lands]).flatten()
+    }
+
     /// Whether act `id` waits here: `None` in the line, or since when with the checker's thread.
     fn waits(&self, id: Id) -> Option<Option<Micros>> {
         if self.out.is_some_and(|t| t.act() == id) {
@@ -2613,9 +2621,8 @@ struct MapsKept {
 
 /// What the crews' parts among `parts` write that are checked and not only probed.
 fn crews_effects(parts: &[PartChecked]) -> impl Iterator<Item = &Effect> {
-    let written = |(r, checked, _): &&PartChecked| {
-        checked.is_ok() && r.step != crate::assembly::Step::Probe
-    };
+    let written =
+        |(r, checked, _): &&PartChecked| checked.is_ok() && r.step != crate::assembly::Step::Probe;
     parts.iter().filter(written).flat_map(|(r, ..)| &r.effects)
 }
 
@@ -2765,6 +2772,7 @@ impl EditQueue {
         let mut turns = self.turns.borrow_mut();
         if turns.out == Some(turn) {
             turns.out = None;
+            turns.lands.clear();
         }
     }
 
@@ -2779,7 +2787,9 @@ impl EditQueue {
     fn gone(&self) {
         self.gone.set(true);
         self.waiting.set(0);
-        self.turns.borrow_mut().out = None;
+        let mut turns = self.turns.borrow_mut();
+        turns.out = None;
+        turns.lands.clear();
         measures::EDIT_CHECKS.waiting(0, EDITS_WAITING_MOST);
     }
 
@@ -2813,6 +2823,14 @@ impl CheckJob {
     /// Whether it is a creator's edit, undo or redo.
     fn edits(&self) -> bool {
         matches!(self, CheckJob::Edit(..) | CheckJob::Undo(_))
+    }
+
+    /// What a crew's part puts down at a place that nobody looks at again as it is written.
+    fn lands(&self) -> Option<&Vec<Effect>> {
+        match self {
+            CheckJob::Part(job) if job.0.step.keeps_its_place() => Some(&job.0.effects),
+            _ => None,
+        }
     }
 
     /// What it comes back as, for one that makes the walkers a new map ([`Turns`]).
@@ -5888,10 +5906,12 @@ impl Clock {
     fn map_asked(&mut self, job: CheckJob, now: Micros) {
         let Some(q) = &self.edits else { return };
         let turn = job.turn();
+        let lands = job.lands().cloned().unwrap_or_default();
         match q.sent(job) {
             Ok(()) => {
                 let mut turns = q.turns.borrow_mut();
                 (turns.out, turns.since, turns.last) = (turn, now, true);
+                turns.lands = lands;
                 drop(turns);
                 self.edit_job_out();
             }
@@ -8900,7 +8920,7 @@ impl Clock {
         // restarted world still owes starts where the ride has been, and would put the thing down at a stop it has left.
         let clock = self.opened(now);
         // What is written later counts too: it was worked out before, and its place is taken.
-        let lands = self.landing(crews).into_iter().flatten().collect::<Vec<_>>();
+        let lands: Vec<_> = self.landing(crews).into_iter().flatten().collect();
         let riding = self.aboard.clone().unwrap_or_default();
         let mut done = Vec::new();
         let mut waits = Vec::new();
@@ -9419,15 +9439,23 @@ impl Clock {
 
     /// What the forms bring to rest that is worked out and not written yet: this tick's, written after the edits and the
     /// set-downs ([`Clock::write_forms`]), with the parts that crews lay down or seat in it ([`Clock::crews_parts`]). And
-    /// what is written later: what waits for its walkers' maps ([`Clock::hold_solids`]), and the crews' parts `kept` for a
-    /// tick that writes a new one ([`Clock::maps_apart`]).
+    /// what is written later: what waits for its walkers' maps ([`Clock::hold_solids`]), and the crews' parts whose place
+    /// was chosen and that go to the line in this tick, stand in it, are with the checker's thread ([`Turns::lands`]), or
+    /// are `kept` for a tick that writes a new map ([`Clock::maps_apart`]).
     fn landing(&self, kept: &[PartChecked]) -> [Vec<crate::setdown::Landing>; 2] {
         let forms = &self.forms.forms;
         let solid = forms.map_effects.iter().flat_map(|(_, group)| group);
         let held = self.held.values().flat_map(|h| &h.first);
         let tree = self.replica.tree();
         let soon = forms.out.iter().chain(crews_effects(&self.seated));
-        let later = solid.chain(held).chain(crews_effects(kept));
+        let asked = self.engine.iter().flat_map(|e| e.to_assemble());
+        let asked = asked.filter(|r| r.step.keeps_its_place());
+        let turns = self.edits.as_ref().map(|q| q.turns.borrow());
+        let later = solid
+            .chain(held)
+            .chain(crews_effects(kept))
+            .chain(asked.flat_map(|r| &r.effects))
+            .chain(turns.iter().flat_map(|t| t.lands()));
         [
             crate::setdown::landing(tree, soon),
             crate::setdown::landing(tree, later),

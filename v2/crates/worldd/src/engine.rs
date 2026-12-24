@@ -13500,6 +13500,11 @@ impl Engine {
         (ready, refused)
     }
 
+    /// The crews' parts that go to the edit checker's thread as this tick ends ([`Engine::assembled`]); no carry's.
+    pub fn to_assemble(&self) -> &[crate::assembly::Ready] {
+        self.asm.as_ref().map_or(&[], |s| s.ready.as_slice())
+    }
+
     /// A crew's load at its lowering track's last sample (#7128): its final move out of the crew's slot onto the
     /// ground, the track said ended and the grips let go, made on a copy of `live` and sent to be committed with the
     /// walkers' maps ([`crate::assembly::Step::GenericLanding`]). Nothing of it is written until then; the carry is
