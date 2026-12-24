@@ -1209,6 +1209,12 @@ fn two_cars_that_wait_for_each_other_both_come_to_a_stand() {
     };
     for (k, ride) in rides.iter().enumerate() {
         println!("car {k} said {:?}", ride.said);
+        for l in &ride.legs {
+            println!("LOOK car {k} leg {:?}", (l.0, l.1, l.2, l.3.is_some()));
+        }
+        let from = rides[0].legs[1].0.min(rides[1].legs[1].0);
+        let line: Vec<_> = (0..45).map(|s| { let p = ride.at(from + s * 1_000_000); (s, p.at[0] / 1000, p.at[1] / 1000, p.yaw / 1000) }).collect();
+        println!("LOOK car {k} {line:?}");
     }
     assert!(rides.iter().any(waited), "SETUP: one waits for the other");
     for (k, ride) in rides.iter().enumerate() {
