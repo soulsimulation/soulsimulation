@@ -86,10 +86,10 @@ let skyline: Skyline | null = null, plain: THREE.MeshStandardMaterial | null = n
 type Worn = { mesh: THREE.Mesh; was: THREE.Material; now: THREE.Material };
 let detail: GroundDetail | null = null, map: GroundMap | null = null, stones: GroundStones | null = null, drift: Drift | null = null, wear: THREE.MeshStandardMaterial | null = null, tail: THREE.MeshStandardMaterial | null = null;
 let strewn: Strewn | null = null, breaking = false, still = new Still(), changes: Square[] = [], shown = -1, afresh = true;
-/** For the probe: script time of the last frame, and why the last picture from above was begun. */
 /** How far the land far off has come in (-1: it isn't there), when it began to, and when the look did. */
 let stood = -1, drawn = 0, began = 0, since = 0, came = '';
 const smoothed = (t: number) => t * t * (3 - 2 * t);
+/** For the probe: script time of the last frame, and why the last picture from above was begun. */
 let took = 0, why = '';
 const copies = new Map<THREE.Material, THREE.Material>(), above = new Map<THREE.Material, THREE.Material>();
 let worn: Worn[] = [], lookedAt = -Infinity, standing: MapThing[] = [];
