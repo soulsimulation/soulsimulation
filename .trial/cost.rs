@@ -15,7 +15,18 @@ fn n6_cost_of_a_land_edit_at_4_km() {
     let whole = Value::Array((-31..32).flat_map(|z| (-31..32).map(move |x| (x, z))).map(|(x, z)| tile(x, z, 1)).collect());
     // Laid by the world, in parts under a record's limit is not needed here: written straight.
     let t = Instant::now();
-    w.foreign(cr, Change::Set { node: cr, field: ROWS, to: whole, by: None });
+    let Value::Array(rows) = whole else { unreachable!() };
+    let mut laid = 0;
+    for part in rows.chunks(1200) {
+        laid += part.len() as u64;
+        let change = if laid == part.len() as u64 {
+            Change::Set { node: cr, field: ROWS, to: Value::Array(part.to_vec()), by: None }
+        } else {
+            Change::Rows { node: cr, field: ROWS, rows: part.to_vec(), len: Some(laid) }
+        };
+        w.foreign(cr, change);
+        w.at += 50_000;
+    }
     println!("laid in {:?}", t.elapsed());
     let t = Instant::now();
     w.live.tree_for_seal().state_hashes().unwrap();

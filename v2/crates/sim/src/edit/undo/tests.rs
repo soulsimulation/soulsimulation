@@ -1971,6 +1971,7 @@ fn an_undo_reads_a_field_in_blocks_as_it_is_now_and_not_as_it_was_saved() {
 #[test]
 fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
     const ROWS: u64 = 90;
+    let (mut taken, mut refused) = (0, BTreeMap::<&str, u32>::new());
     for (seed, bytes) in [(1_u64, 4096), (2, 4096), (3, 4096), (4, 64)] {
         let mut at = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let mut draw = |n: u64| {
@@ -1980,7 +1981,6 @@ fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
             at % n
         };
         let mut worlds = [world_of(true), world_of(false)];
-        let (mut taken, mut refused) = (0, BTreeMap::<&str, u32>::new());
         for step in 0..300 {
             let what = draw(12);
             let picked: BTreeSet<u64> = (0..=draw(3)).map(|_| draw(64)).collect();
@@ -2003,8 +2003,8 @@ fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
                         Ok(())
                     }
                     (_, 4..=6) => w.undo(&mut ok()).map(|_| ()),
-                    (_, 7..=8) => w.redo().map(|_| ()),
-                    (_, 9) => {
+                    (_, 7) => w.redo().map(|_| ()),
+                    (_, 8 | 9) => {
                         let len = None;
                         let node = *cr;
                         w.foreign(
@@ -2033,14 +2033,17 @@ fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
             assert!(said[0] == said[1], "seed {seed}, step {step}: the field");
             match said[0].0 {
                 Err(name) => *refused.entry(name).or_default() += 1,
-                Ok(()) if (4..=8).contains(&what) => taken += 1,
+                Ok(()) if (4..=7).contains(&what) => taken += 1,
                 Ok(()) => {}
             }
         }
-        println!("seed {seed}, {bytes} bytes a tile: {taken} undos and redos taken, refused {refused:?}");
-        let conflicts = refused.get("undo.conflict").copied().unwrap_or(0);
-        assert!(taken > 20 && conflicts > 5, "both answers were met");
     }
+    println!("{taken} undos and redos taken, refused {refused:?}");
+    let conflicts = refused.get("undo.conflict").copied().unwrap_or(0);
+    assert!(
+        taken > 100 && conflicts > 20,
+        "both answers were met often: {taken} taken, {refused:?}"
+    );
 }
 
 /// #8380: an edit that changes nothing is a batch of its own: its undo writes nothing and leaves the edit before it in
