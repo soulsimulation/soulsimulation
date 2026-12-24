@@ -41,6 +41,8 @@ export const volume = {
    *  much of the light behind them comes out (1 is physical; 0: none), and how far it goes, metres. */
   windows: 0,
   windowReach: 14,
+  /** The most of it any place gets, so that a door does not outshine the pools behind it; a pool's middle has some 0.15. */
+  windowLimit: 0.12,
   /** Under a lamp the volume does not show (on phones, and outside the shell): how bright its painted pool is, and how
    *  wide (metres). 0: no pools. */
   pool: 0.2,
@@ -201,7 +203,7 @@ registerLookFrame({
 /** After the lamps, what comes out through the windows; undefined when there are none. */
 function lightWindows(now: NonNullable<typeof filling>, { volume: v, glass }: LookFrameContext['record'], box: NonNullable<LookFrameContext['record']['subjects']['box']>): WindowLight | undefined {
   if (!(v.windows > 0) || !walls) return undefined;
-  return now.windows ??= new WindowLight(box, now.fill.grid, now.fill.cells, walls, panesNow.meshes.flatMap((m) => paneParts(m, glass.thickness)), { strength: v.windows, reach: v.windowReach }, now.fill.half, THREE.DataUtils.toHalfFloat);
+  return now.windows ??= new WindowLight(box, now.fill.grid, now.fill.cells, walls, panesNow.meshes.flatMap((m) => paneParts(m, glass.thickness)), { strength: v.windows, reach: v.windowReach, limit: v.windowLimit }, now.fill.half, THREE.DataUtils.toHalfFloat);
 }
 /** Deep glass takes nearly all light; the panes' own glow, drawn at their edges, stands for more of it. So much comes through at least. */
 const THROUGH = 0.5;

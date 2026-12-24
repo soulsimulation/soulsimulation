@@ -18,6 +18,8 @@ export type WindowLightOptions = {
   strength: number;
   /** Metres from a window to where its light has gone. */
   reach: number;
+  /** The strongest it gets, in the volume's own measure: near it, more light adds less. 0: no such end. */
+  limit: number;
 };
 type Mask = { at(x: number, y: number, z: number): number; outside(x: number, y: number, z: number): boolean };
 type Piece = { x: number; y: number; z: number; nx: number; ny: number; nz: number; area: number; r: number; g: number; b: number };
@@ -42,7 +44,7 @@ export class WindowLight {
     do if (this.work.next().done) return true; while (performance.now() < until);
     return false;
   }
-  private *run(panes: readonly PanePart[], { strength, reach }: WindowLightOptions, half: Uint16Array | null, toHalf: ToHalf | null): Generator<void, void> {
+  private *run(panes: readonly PanePart[], { strength, reach, limit }: WindowLightOptions, half: Uint16Array | null, toHalf: ToHalf | null): Generator<void, void> {
     yield* this.glass(panes);
     yield* this.doorways();
     const { box, grid: { nx, ny, nz, dx, dy, dz }, cells, mask } = this, r2 = reach * reach, lit = new Map<number, [number, number, number]>();
@@ -70,8 +72,8 @@ export class WindowLight {
     const side = (i: number, n: number) => Math.min(1, Math.min(i, n - 1 - i) / 2);
     let n = 0;
     for (const [at, [r, g, b]] of lit) {
-      const e = side(at % nx, nx) * side(Math.floor(at / (nx * ny)), nz), q = at * 4;
-      cells[q] = r * e; cells[q + 1] = g * e; cells[q + 2] = b * e; cells[q + 3] = -Math.hypot(r, g, b) * e;
+      const whole = Math.hypot(r, g, b), e = side(at % nx, nx) * side(Math.floor(at / (nx * ny)), nz) / (limit > 0 ? 1 + whole / limit : 1), q = at * 4;
+      cells[q] = r * e; cells[q + 1] = g * e; cells[q + 2] = b * e; cells[q + 3] = -whole * e;
       if (half && toHalf) for (let c = q; c < q + 4; c++) half[c] = toHalf(cells[c]);
       if (++n % 1024 === 0) yield;
     }
