@@ -1810,7 +1810,7 @@ impl Engine {
             Found::None(near) => {
                 let size = [0, 1].map(|k| driven.make.half[k] * 2);
                 let next = near.map_or_else(
-                    || "it has no room to move off from where it stands; next: rise, and wheel it to open ground".to_owned(),
+                    || "it has no room to move off now: something or somebody stands too close to it; next: have them make room, or rise and wheel it to open ground".to_owned(),
                     |p| {
                         if p == asked.at {
                             return "no way nearer than where it stands was found; next: rise, and go on on foot".to_owned();
