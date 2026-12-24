@@ -1201,6 +1201,19 @@ pub struct With {
     pub standing: Option<Told>,
 }
 
+/// `stores` with a drill's or a test's shorter interval `most` (`SOULS_BACKUP_SHIP_S`), never longer than the list's.
+/// They stand by the list's own intervals, so a pass still looks first at the ones that ship most often
+/// ([`Shipper::due`]) where that makes them all the same.
+fn shortened(mut stores: Vec<Entry>, most: Option<u64>) -> Vec<Entry> {
+    stores.sort_by_key(|e| e.ship_s);
+    if let Some(most) = most {
+        for e in &mut stores {
+            e.ship_s = e.ship_s.min(most.max(1));
+        }
+    }
+    stores
+}
+
 /// Starts `program`'s shipper on a thread of its own: once a second it ships each of `shipper.stores` whose time has
 /// come and that changed ([`Shipper::due`]), saying a failure once until it ships again ([`Said`]). The bucket is
 /// `SOULS_BACKUP_URL`'s ([`Bucket::from_env`]) and the key `SOULS_BACKUP_KEY_FILE`'s. With no bucket set nothing ships;
@@ -1229,16 +1242,8 @@ pub fn run(
             format!("{URL_ENV} is set but SOULS_BACKUP_KEY_FILE is not"),
         );
     };
-    // A drill's or a test's shorter interval (`SOULS_BACKUP_SHIP_S`): never longer than the list's.
-    let mut stores = stores;
-    if let Some(s) = std::env::var(SHIP_S_ENV)
-        .ok()
-        .and_then(|s| s.parse::<u64>().ok())
-    {
-        for e in &mut stores {
-            e.ship_s = e.ship_s.min(s.max(1));
-        }
-    }
+    let most = std::env::var(SHIP_S_ENV).ok();
+    let stores = shortened(stores, most.and_then(|s| s.parse().ok()));
     let names: Vec<String> = stores.iter().map(|e| e.name.clone()).collect();
     let said = format!(
         "{program}: backup: shipping {} to {}",
@@ -1284,6 +1289,33 @@ mod tests {
         std::fs::write(d.join("a"), "a").unwrap();
         std::fs::write(d.join("held/model"), "a model").unwrap();
         d
+    }
+
+    /// #9986: a world's words wait until its removal list has been looked at, so the list comes first in a pass, also
+    /// in a test or a drill, where every store has the same interval.
+    #[test]
+    fn a_shorter_interval_keeps_the_removal_list_first() {
+        let d = scratch("order");
+        let words = d.join("worlds/w/log.text");
+        std::fs::create_dir_all(words.join("uploads")).unwrap();
+        for file in ["text", "removed"] {
+            std::fs::write(words.join(file), "").unwrap();
+        }
+        let stores = shortened(world_stores("w").unwrap(), Some(1));
+        assert!(stores.iter().all(|e| e.ship_s == 1));
+        let bucket = Folder::new(d.join("bucket"));
+        let key = Key::from_passphrase(b"a recovery passphrase for the test").unwrap();
+        let mut shipper = Shipper::new(bucket, key, d.clone(), stores, d.join("staging"));
+        let looked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let told = std::sync::Arc::clone(&looked);
+        shipper.mend = Some(Box::new(move |e, _, _| {
+            told.lock().unwrap().push(e.name.clone());
+            Ok(None)
+        }));
+        let pass = shipper.due(&|| 1);
+        assert!(pass.failed.is_empty());
+        assert_eq!(*looked.lock().unwrap(), ["removals", "text"]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

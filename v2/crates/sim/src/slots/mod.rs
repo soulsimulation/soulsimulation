@@ -1133,7 +1133,7 @@ pub fn placed_off(
     if let Ok(b) = floor.place_built(id, frame, at, facing, build) {
         return Ok(b);
     }
-    let Some((_, to)) = crate::ground::exits::nearest(floor.pieces(), at) else {
+    let Some((_, to)) = floor.nearest(at) else {
         return refuse("off-surface", format!("({}, {}) µm: no ground", at.x, at.z));
     };
     let mut b = floor.place_built(id, frame, to, facing, build)?;
@@ -2264,8 +2264,7 @@ impl Slots {
         if let Some(l) = begun.or_else(|| cl.nearest()) {
             return Resumed::Climbs(l);
         }
-        if let Some((_, to)) =
-            crate::ground::exits::nearest_where(floor.pieces(), at, &|p| !sealed(p))
+        if let Some((_, to)) = floor.nearest_where(at, &|p| !sealed(p))
             && let Ok(b) = floor.place_built(id, frame, to, facing, build)
             && cl.way_out(b.pose.position)
         {
@@ -3679,12 +3678,14 @@ impl Slots {
             let (dx, dz) = (i128::from(p.x - base.x), i128::from(p.z - base.z));
             dx * dx + dz * dz <= i128::from(CLIMB_BOUND) * i128::from(CLIMB_BOUND)
         };
-        let out = crate::ground::exits::nearest_where(floor.pieces(), base, &|p| {
-            within(p)
-                && !floors.sealed(at.floor, p, build)
-                && placed(p).is_some_and(|m| !taken(m.pose.position) && cl.way_out(m.pose.position))
-        })
-        .and_then(|(_, p)| placed(p));
+        let out = floor
+            .nearest_within(base, CLIMB_BOUND, &|p| {
+                within(p)
+                    && !floors.sealed(at.floor, p, build)
+                    && placed(p)
+                        .is_some_and(|m| !taken(m.pose.position) && cl.way_out(m.pose.position))
+            })
+            .and_then(|(_, p)| placed(p));
         let held = |why: String| {
             Ok(LetOut::Held(Refusal {
                 name: NO_WAY_OUT,
