@@ -120,6 +120,7 @@ pub fn course(
         speed: ride.speed,
         t0,
         within: Micros::MAX / 4,
+        going: Default::default(),
     };
     // It states exactly the time from leaving its stop to coming back to it.
     let table = c.load().ok()?;
@@ -339,6 +340,7 @@ pub fn seat_runs(
             speed: ride.speed,
             t0,
             within: Micros::MAX / 4,
+            going: Default::default(),
         };
         // It states the time from leaving a stop to reaching the next: a stop is always reached within a lap.
         let Ok(table) = course.load() else {

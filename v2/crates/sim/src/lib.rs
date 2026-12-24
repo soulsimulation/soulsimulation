@@ -31,6 +31,7 @@ pub mod random;
 pub mod reach;
 pub mod recorder;
 pub mod refresh;
+pub mod roam;
 pub mod routes;
 pub mod setdown;
 pub mod slots;
