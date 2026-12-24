@@ -66,11 +66,12 @@ float paneSunShare( vec3 c ) { return uPaneSunPale * ( 1.0 - min( min( c.r, c.g 
 // looks lit, so they get the light of a thinner pane, colour to a power, and stronger, the more the pane took: clear sunlight
 // stays what it is
 vec3 paneSunOn( vec3 c ) {
-	if ( uPaneSunOnThings.x == 1.0 ) return c;
 	const vec3 seen = vec3( 0.2126, 0.7152, 0.0722 );
 	vec3 thin = pow( max( c, vec3( 1e-4 ) ), vec3( uPaneSunOnThings.x ) );
 	float left = dot( c, seen ), gain = 1.0 + uPaneSunOnThings.y * clamp( ( 1.0 - left ) / uPaneSunOnThings.z, 0.0, 1.0 );
-	return thin * left * gain / dot( thin, seen );
+	// beside clear sunlight, on pale clay, a pane that made it brighter would be seen at once: the net of light in it too ends below that
+	float most = mix( 1.0, 0.95, smoothstep( 0.0, 0.15, 1.0 - min( min( c.r, c.g ), c.b ) / max( max( c.r, c.g ), max( c.b, 1e-4 ) ) ) );
+	return thin * min( left * gain, most ) / dot( thin, seen );
 }
 // what panes leave of the sun's light on its way to this place
 vec3 paneSunlight( vec3 at ) {
@@ -227,7 +228,7 @@ registerLookFrame({
     const { meshes: panes, version } = panesNow, lamps = volumeUniforms();
     if (!(v.sunlight > 0) || !(v.thickness > 0) || !subjects.box || !(volume.strength > 0) || tier !== 'full' || !panes.length || !lamps) { if (drawnFor >= 0) letGo(); return; }
     const dark = night || 0, picture = 1 - THREE.MathUtils.smoothstep(dark, ...PICTURE_ENDS), anew = version !== drawnFor || changed;
-    if (anew) { setUp(panes); paneSunUniforms.uPaneSunMin.value.copy(box.min); paneSunUniforms.uPaneSunMax.value.copy(box.max); paneMean(panes, v.thickness, paneSunUniforms.uPaneSunMean.value, v.lowSunBright, v.sunHue, (v.lowSunMiddle + v.rimDepth) / 2); ripple.value = v.ripple; hue.value = v.sunHue; drawnFor = version; drawnAt.setScalar(0); }
+    if (anew) { setUp(panes); paneSunUniforms.uPaneSunMin.value.copy(box.min); paneSunUniforms.uPaneSunMax.value.copy(box.max); paneMean(panes, v.thickness, paneSunUniforms.uPaneSunMean.value, v.lowSunBright, v.lowSunHue, (v.lowSunMiddle + v.rimDepth) / 2); ripple.value = v.ripple; drawnFor = version; drawnAt.setScalar(0); }
     paneSunUniforms.uPaneSunHow.value.set(picture, 0, Math.min(1, v.sunlight));
     lamps.uVolumeLight.value.multiplyScalar(THREE.MathUtils.smoothstep(dark, ...LAMPS_BEGIN)); // one texture, one content
     if (!(picture > 0)) return;
@@ -235,9 +236,9 @@ registerLookFrame({
     if (!target || sun.distanceToSquared(drawnAt) > MOVED ** 2) {
       deep = lookFromSun(box, sun, eye); paneSunUniforms.uPaneSun.value.multiplyMatrices(UNIT, eye.projectionMatrix).multiply(eye.matrixWorldInverse);
       const high = THREE.MathUtils.smoothstep(sun.y, ...LOW_TO_HIGH), at = (low: number, noon: number) => THREE.MathUtils.lerp(low, noon, high);
-      bright.value = at(v.lowSunBright, v.sunBright); paneSunUniforms.uPaneSunPale.value = at(v.lowSunPale, v.sunPale);
+      bright.value = at(v.lowSunBright, v.sunBright); hue.value = at(v.lowSunHue, v.sunHue); paneSunUniforms.uPaneSunPale.value = at(v.lowSunPale, v.sunPale);
       const middle = at(v.lowSunMiddle, v.sunMiddle), thinner = v.sunOnThings !== 0 && middle > v.sunOnThings;
-      paneSunUniforms.uPaneSunOnThings.value.set(thinner ? v.sunOnThings / middle : 1, v.sunBright / Math.max(bright.value, 1e-3) - 1, 1 - bright.value || 1e-3);
+      paneSunUniforms.uPaneSunOnThings.value.set(thinner ? v.sunOnThings / middle : 1, thinner ? v.sunBright / Math.max(bright.value, 1e-3) - 1 : 0, 1 - bright.value || 1e-3);
       depth.value.set(middle, v.rimDepth, Math.max(v.sunRimWidth, 1e-3));
       toSun.value.copy(sun); draw(renderer); drawnAt.copy(sun);
     }

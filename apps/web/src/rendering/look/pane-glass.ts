@@ -80,6 +80,8 @@ export const paneGlass = {
   lowSunBright: 0,
   /** How much of its hue it shows: 1 is the pane's own, 0 is white. */
   sunHue: 1,
+  /** The same under a low sun. */
+  lowSunHue: 1,
   /** Share of it that a surface sends back as it came, without its own colour: 0 is a clean matt body. */
   sunPale: 0,
   /** The same under a low sun. */

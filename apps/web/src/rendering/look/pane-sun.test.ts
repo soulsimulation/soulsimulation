@@ -81,6 +81,19 @@ void test('a pale body gets no more of clear sunlight than any other, and in a p
   for (let left = 0.75; left < 1; left += 0.05) assert.ok(on(left) > 0.99 && on(left) < 1.06, `no bright line at the edge of a patch: ${on(left)}`);
   look.values({ glass: { ...glass, lowSunBright: 1.1 } }); frame(); // where the ground's patches are brighter than clear sunlight
   assert.deepEqual([on(0.5), on(1)], [0.5, 1]); assert.ok(Math.abs(on(1.1) - 1.05) < 1e-6); assert.ok(on(1.05) > 1 && on(1.05) < 1.05);
+  // the shader's own words again: on pale clay no patch is brighter than the clear sunlight beside it, also in the net of light
+  const [, cap] = /most = (.*?);/.exec(PANE_SUN_GLSL)!, { smoothstep, lerp } = THREE.MathUtils, most = new Function('c', 'mix', 'smoothstep', 'min', 'max', `return ${cap};`),
+    ceiling = (r: number, g: number, b: number): number => most({ r, g, b }, lerp, (a: number, z: number, x: number) => smoothstep(x, a, z), Math.min, Math.max);
+  assert.equal(ceiling(1, 1, 1), 1, 'clear sunlight stays what it is'); assert.ok(ceiling(0.6, 1.4, 1.2) === 0.95 && ceiling(1, 0.99, 0.98) > 0.95);
+  assert.match(PANE_SUN_GLSL, /min\( left \* gain, most \)/);
+  look.dispose();
+});
+
+void test('the hue of patches has a value for a high and one for a low sun', () => {
+  const coloured = pane(0, 0.5), c = coloured.geometry.attributes.color; for (let i = 0; i < c.count; i++) c.setXYZ(i, 0.1, 0.6, 0.5);
+  const { frame, sun, look } = view('full', coloured), mean = () => paneSunUniforms.uPaneSunMean.value.clone(); look.values({ glass: { ...world.glass, lowSunHue: 1 } }); frame(); const own = mean();
+  look.values({ glass: { ...world.glass, lowSunHue: 0 } }); sun.position.set(40, 5, 0); frame(); const pale = mean();
+  assert.ok(own.g - own.r > 0.05, `the pane's own hue: ${own.toArray()}`); assert.ok(Math.abs(pale.r - pale.g) < 1e-6 && Math.abs(pale.r - pale.b) < 1e-6);
   look.dispose();
 });
 
