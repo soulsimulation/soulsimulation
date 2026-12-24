@@ -6358,6 +6358,49 @@ fn i3915_a_sit_ends_when_what_was_named_goes_out_of_sight_before_the_body_is_in_
     }
 }
 
+/// #3915: an act that changes nothing is done where its Soul sees its thing: when the thing its asker named goes out of
+/// the asker's sight once the hand has touched it and the move is still played out, the act ends `thing-missing`. One
+/// that named nothing, and one whose thing stays in sight, are done.
+#[test]
+fn i3915_an_act_that_changes_nothing_ends_done_where_its_thing_is_seen() {
+    let (entry, form) = entries().remove(0);
+    for (goes, named, how) in [
+        (true, true, "thing-missing"),
+        (true, false, "done"),
+        (false, true, "done"),
+    ] {
+        let (mut b, body, _, _, stand) = seat_bench();
+        let thing = b.mint.mint().expect("id");
+        let far = Vec3::new(stand.x, 0, stand.z + 4_000_000);
+        b.snap.things.insert(thing, (far, points(&entry)));
+        // A walk up to it and a touch, its last step.
+        let mut steps = bind(&entry, &form).expect("binds");
+        steps.truncate(2);
+        let asked = b.steps(body, thing, steps, intent(body, 0), Limits::default());
+        let Ok(Asked::Started(run)) = asked else {
+            panic!("{asked:?}");
+        };
+        if named {
+            b.forms.named(run, [thing].into());
+        }
+        let touched = |b: &Bench| b.forms.runs.get(&run).is_none_or(|r| r.runner.landed());
+        while !touched(&b) && b.now < 30_000_000 {
+            b.tick();
+        }
+        assert!(b.forms.ended.is_empty(), "touched, its move not over yet");
+        if goes {
+            b.snap.lost = Some(thing);
+        }
+        b.run(30_000_000);
+        let [e] = b.forms.ended.as_slice() else {
+            panic!("{:?}", b.forms.ended)
+        };
+        println!("#3915 goes {goes}, named {named}: {:?} {:?}", e.how, e.why);
+        assert_eq!(e.how.as_str(), how, "goes {goes}, named {named}");
+        b.clean();
+    }
+}
+
 /// #3915: an act that waits for its body to finish sitting down or standing up keeps what its asker named: when that
 /// goes out of the asker's sight meanwhile, the act ends `thing-missing` as it starts, and the body stays as the
 /// finished posture left it. One that named nothing goes on and is done.
