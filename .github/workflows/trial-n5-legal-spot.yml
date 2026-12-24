@@ -1,0 +1,28 @@
+name: trial-n5-legal-spot
+on:
+  push:
+    branches: [trial/n5-legal-spot]
+permissions:
+  contents: read
+concurrency:
+  group: trial-n5-legal-spot
+  cancel-in-progress: true
+jobs:
+  sim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Format, as a patch
+        run: cd v2 && cargo fmt -p sim && git diff -- . && git diff --quiet -- . || echo "format differs"
+      - name: The comparison
+        run: cd v2 && cargo test --locked -p sim --lib a_surface_ -- --nocapture
+      - name: Everything of sim
+        run: cd v2 && cargo test --locked -p sim
+      - name: Clippy
+        if: always()
+        run: cd v2 && cargo clippy --locked -p sim --all-targets -- -D warnings
