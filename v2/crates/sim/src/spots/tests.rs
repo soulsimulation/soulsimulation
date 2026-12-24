@@ -1791,7 +1791,7 @@ impl Ground for Board {
     }
 }
 
-/// #ISSUE: a move at the board's middle, its reach 600 mm, whose stand point 0.8 m before it somebody rests on. Each who
+/// #10293: a move at the board's middle, its reach 600 mm, whose stand point 0.8 m before it somebody rests on. Each who
 /// comes ends on a free place before the board, those from behind it too, at the two radii bodies keep at rest from
 /// everyone there while such a place is left, then as near as a walk passes one; never past the fence; then none is left.
 #[test]

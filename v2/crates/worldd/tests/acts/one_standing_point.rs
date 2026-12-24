@@ -1,4 +1,4 @@
-//! #ISSUE: a thing used from one standing point serves everyone who comes, not the first alone. A form walks to the point
+//! #10293: a thing used from one standing point serves everyone who comes, not the first alone. A form walks to the point
 //! its entry gives and then makes its move. While whoever used it last still stood there, the next one's walk stopped
 //! behind them and its move was refused `out-of-reach`. Now that walk ends on the nearest free place on the same side
 //! from which the move reaches; with none left, the act is refused `place.none-free`, naming who stands on the point.
