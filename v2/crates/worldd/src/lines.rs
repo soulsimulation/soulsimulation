@@ -1289,9 +1289,7 @@ impl Kept {
         }
         if u.stood().is_some() {
             // Put down, or at a stop, it stays there for as long as what is in its way does.
-            let stays = |h: Held| {
-                h.asked && h.free.is_none() && (h.down || self.said.at.is_some())
-            };
+            let stays = |h: Held| h.asked && h.free.is_none() && (h.down || self.said.at.is_some());
             return !u.held.is_some_and(stays);
         }
         if u.wall.is_some() || u.read[1] - u.read[0] < u.table().period {
