@@ -541,6 +541,24 @@ impl Terrain {
             .unwrap_or(false)
     }
 
+    /// Where a tile between two tiles along x and two along z may be, row by row: each place there, or, where the ground
+    /// has fewer tiles than that, its own tiles there.
+    fn tiles_within(&self, (x0, x1): (i64, i64), (z0, z1): (i64, i64)) -> Vec<(i64, i64)> {
+        let long = |a: i64, b: i64| (i128::from(b) - i128::from(a) + 1).max(0);
+        let few = long(x0, x1)
+            .checked_mul(long(z0, z1))
+            .is_some_and(|n| n <= self.tiles.len() as i128);
+        if few {
+            return (z0..=z1)
+                .flat_map(|z| (x0..=x1).map(move |x| (x, z)))
+                .collect();
+        }
+        let within = |t: &&(i64, i64)| (x0..=x1).contains(&t.0) && (z0..=z1).contains(&t.1);
+        let mut own: Vec<_> = self.tiles.keys().filter(within).copied().collect();
+        own.sort_unstable_by_key(|&(x, z)| (z, x));
+        own
+    }
+
     /// As [`Terrain::check_level_chord`]; an error where its exact arithmetic does not fit. Asks the tops near the
     /// chord, or `all` of them: the answer is the same, only the fractions differ.
     fn level_chord(
@@ -585,9 +603,9 @@ impl Terrain {
                 last.try_into().map_err(|_| ())?,
             ))
         };
-        let ((x0, x1), (z0, z1)) = (met(across, side)?, met(along, side)?);
+        let places = self.tiles_within(met(across, side)?, met(along, side)?);
         let mut covered = Vec::new();
-        for (tx, tz) in (z0..=z1).flat_map(|z| (x0..=x1).map(move |x| (x, z))) {
+        for (tx, tz) in places {
             let Some(tile) = self.tiles.get(&(tx, tz)) else {
                 continue;
             };
@@ -4153,5 +4171,49 @@ mod waters_near_edges {
             waters.iter().any(|w| wet([w], [4_030_000, 1_500_000])),
             "a near water is wet at the edge"
         );
+    }
+
+    #[test]
+    fn a_ground_of_few_small_tiles_is_asked_tile_by_tile() {
+        let side = 1_000;
+        let tile = || {
+            let (heights, classes) = (vec![0; 4], vec![0]);
+            std::sync::Arc::new(Tile {
+                n: 1,
+                heights,
+                classes,
+            })
+        };
+        let of = |at: &[(i64, i64)]| Terrain {
+            side,
+            tiles: at.iter().map(|t| (*t, tile())).collect(),
+            tops: Default::default(),
+        };
+        let (one, three) = (of(&[(0, 0)]), of(&[(5, 1), (-1, 0), (0, 0)]));
+        assert_eq!(one.tiles_within((-500, 500), (-500, 500)), [(0, 0)]);
+        // Row by row, as the places are where they are few.
+        let all = [(-1, 0), (0, 0), (5, 1)];
+        assert_eq!(three.tiles_within((-500, 500), (-500, 500)), all);
+        assert_eq!(three.tiles_within((-500, 4), (-500, 500)), all[..2]);
+        assert_eq!(three.tiles_within((-1, 0), (0, 0)), all[..2]);
+        let huge = [[-9_000_000, -9_000_000], [9_000_000, -9_000_000], [0, 9_000_000]];
+        let mut seen = [0, 0];
+        for land in [one, three] {
+            for (from, to) in [
+                ([-500_000, -500_000], [500_000, 500_000]),
+                ([500_000, 300], [-500_000, 700]),
+                ([100, 100], [900, 800]),
+                ([-900, 500], [900, 500]),
+                ([0, 0], [side, side]),
+                ([side, 0], [side, side]),
+            ] {
+                let (a, b) = (from.map(i128::from), to.map(i128::from));
+                let now = land.check_level_chord(a, b, &huge, 0);
+                let was = every_cell(&land, a, b, &huge, 0).unwrap_or(false);
+                assert_eq!(now, was, "{from:?} to {to:?}");
+                seen[usize::from(now)] += 1;
+            }
+        }
+        assert!(seen.iter().all(|n| *n > 1), "{seen:?}");
     }
 }
