@@ -155,5 +155,6 @@ fn the_nearest_point_reads_the_pieces_about_it_however_large_the_ground_is() {
     });
     println!("pieces read: {small:?} of 1,599, {large:?} of 62,499");
     assert_eq!(small, large);
-    assert!(small.iter().all(|&n| n <= 9), "{small:?}");
+    // The nine cells about it, and the squares that touch them.
+    assert!(small.iter().all(|&n| n <= 16), "{small:?}");
 }
