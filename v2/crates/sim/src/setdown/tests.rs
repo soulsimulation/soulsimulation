@@ -98,6 +98,8 @@ struct Eden {
     reach: bool,
     /// Set-downs are planned as a running world plans them: no kind gives an outline.
     live: bool,
+    /// What its asker cannot see ([`World::unseen`]).
+    unseen: BTreeSet<Id>,
     spare: Vec<Id>,
     /// The tree as imported, and every part committed since.
     start: Tree,
@@ -198,6 +200,7 @@ fn eden_of(text: &str) -> Eden {
         cleared_as_standard: false,
         reach: false,
         live: false,
+        unseen: BTreeSet::new(),
         spare,
         start,
         log: Vec::new(),
@@ -465,7 +468,7 @@ impl Eden {
             reach: self.reach_of(body),
         };
         let (kinds, by_plain) = (&self.kinds, &self.by_plain);
-        let live = self.live;
+        let (live, unseen) = (self.live, &self.unseen);
         let outline = |k: &Name| (!live).then(|| outline(kinds, by_plain, k)).flatten();
         let mint = &mut self.mint;
         let rules = self.town.doors.rules.clone();
@@ -477,6 +480,7 @@ impl Eden {
                 ground: g,
                 sized: None,
                 outlines: &outline,
+                unseen: &|id| unseen.contains(&id),
                 header: &hd,
                 mint,
             };

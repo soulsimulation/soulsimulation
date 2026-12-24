@@ -1,7 +1,7 @@
 //! #9948: a thing carried in the hand that has no boxes counts as large as its entry says when things are set down: a
-//! second cup goes beside the first. On N2's small built world, with made-up things and tops.
+//! second mug goes beside the first. On N2's small built world, with made-up things and tops.
 use super::*;
-use replica::tree::{F_BORROWS, Sizes};
+use replica::tree::{F_BORROWS, F_SCALE, Sizes};
 
 fn spot() -> Vec3 {
     Vec3::new(-39_000_000, 0, 30_000_000)
@@ -9,7 +9,7 @@ fn spot() -> Vec3 {
 
 /// Things as their entries state them: width, height and depth, mm, whether a hand carries it, and what it is lain on.
 const THINGS: [(&str, [i64; 3], &str); 9] = [
-    ("cup", [130, 100, 90], ""),
+    ("mug", [130, 100, 90], ""),
     ("saucer", [150, 15, 150], ""),
     ("tray", [400, 40, 300], ""),
     ("book", [172, 50, 240], ""),
@@ -83,20 +83,20 @@ fn apart(a: Vec3, b: Vec3) -> [i64; 2] {
     [(a.x - b.x).abs(), (a.z - b.z).abs()]
 }
 
-/// Cups set on one table one after the other stand beside one another, each wholly on the top; before, every one stood
+/// Mugs set on one table one after the other stand beside one another, each wholly on the top; before, every one stood
 /// on the first one's spot. The first stands in the middle as it did.
 #[test]
-fn a_second_cup_stands_beside_the_first() {
+fn a_second_mug_stands_beside_the_first() {
     let mut e = world();
     let (holder, table) = tiered(&mut e, spot(), &[LOW_TOP], 760);
     let middle = e.pos(table);
-    let cups: Vec<Vec3> = (0..5).map(|_| on(&mut e, holder, "cup", table)).collect();
-    assert_eq!(apart(cups[0], middle), [0, 0], "the first in the middle");
-    for (n, a) in cups.iter().enumerate() {
-        assert_eq!(a.y, 760_000, "cup {n} on the top");
-        for b in &cups[n + 1..] {
+    let mugs: Vec<Vec3> = (0..5).map(|_| on(&mut e, holder, "mug", table)).collect();
+    assert_eq!(apart(mugs[0], middle), [0, 0], "the first in the middle");
+    for (n, a) in mugs.iter().enumerate() {
+        assert_eq!(a.y, 760_000, "mug {n} on the top");
+        for b in &mugs[n + 1..] {
             let [x, z] = apart(*a, *b);
-            assert!(x >= 90_000 || z >= 90_000, "{cups:?}");
+            assert!(x >= 90_000 || z >= 90_000, "{mugs:?}");
         }
     }
     // With no sizes known they all go where the first went.
@@ -105,19 +105,19 @@ fn a_second_cup_stands_beside_the_first() {
         let far = spot().plus(Vec3::new(0, 0, 8_000_000)).unwrap();
         tiered(&mut e, far, &[LOW_TOP], 760)
     };
-    let two = [0; 2].map(|_| on(&mut e, holder, "cup", table));
+    let two = [0; 2].map(|_| on(&mut e, holder, "mug", table));
     assert_eq!(two[0], two[1]);
 }
 
-/// Flat things keep nothing off, and are kept off by nothing flat: a cup goes on the middle where a saucer, a tray or a
-/// book lies, a book where a book lies; and on the ground a cup goes down on a rug, a cushion or a mat it is by.
+/// Flat things keep nothing off, and are kept off by nothing flat: a mug goes on the middle where a saucer, a tray or a
+/// book lies, a book where a book lies; and on the ground a mug goes down on a rug, a cushion or a mat it is by.
 #[test]
 fn flat_things_and_things_to_lie_on_keep_nothing_off() {
     for under in ["saucer", "tray", "book"] {
         let mut e = world();
         let (holder, table) = tiered(&mut e, spot(), &[LOW_TOP], 760);
         let first = on(&mut e, holder, under, table);
-        let second = if under == "book" { "book" } else { "cup" };
+        let second = if under == "book" { "book" } else { "mug" };
         assert_eq!(
             on(&mut e, holder, second, table),
             first,
@@ -135,25 +135,25 @@ fn flat_things_and_things_to_lie_on_keep_nothing_off() {
                     spot().plus(Vec3::new(500_000, 0, 0)).unwrap(),
                 );
             }
-            let got = puts(&mut e, holder, "cup", Word::Here, None);
+            let got = puts(&mut e, holder, "mug", Word::Here, None);
             got.unwrap_or_else(|r| panic!("{under}: {}: {}", r.name, r.detail))
                 .1
         };
-        assert_eq!(place(true), place(false), "a cup by a {under}");
+        assert_eq!(place(true), place(false), "a mug by a {under}");
     }
 }
 
-/// A cup goes on a crate that stands on the ground, though the crate stands there; and beside a crate that has no boxes.
+/// A mug goes on a crate that stands on the ground, though the crate stands there; and beside a crate that has no boxes.
 #[test]
-fn a_cup_goes_on_a_crate_and_not_into_one() {
+fn a_mug_goes_on_a_crate_and_not_into_one() {
     let mut e = world();
     let (holder, crate_) = tiered(&mut e, spot(), &[[0, 0, 285, 235, 0, 0, 570]], 570);
-    assert_eq!(on(&mut e, holder, "cup", crate_).y, 570_000);
+    assert_eq!(on(&mut e, holder, "mug", crate_).y, 570_000);
     let by = spot().plus(Vec3::new(700_000, 0, 0)).unwrap();
     let loose = lying(&mut e, "crate", by);
-    let (_, cup) = puts(&mut e, holder, "cup", Word::NextTo, Some(loose))
+    let (_, mug) = puts(&mut e, holder, "mug", Word::NextTo, Some(loose))
         .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
-    let [x, z] = apart(cup, by);
+    let [x, z] = apart(mug, by);
     assert!(x >= 285_000 || z >= 235_000, "in the crate: ({x}, {z})");
 }
 
@@ -164,15 +164,15 @@ fn a_full_top_refuses_and_says_where_there_is_room() {
     let mut e = world();
     let small = [0, 0, 230, 100, 0, 0, 700];
     let (holder, stand) = tiered(&mut e, spot(), &[small], 700);
-    let mut cups = 0;
+    let mut mugs = 0;
     let full = loop {
-        match puts(&mut e, holder, "cup", Word::On, Some(stand)) {
-            Ok(_) => cups += 1,
+        match puts(&mut e, holder, "mug", Word::On, Some(stand)) {
+            Ok(_) => mugs += 1,
             Err(r) => break r,
         }
-        assert!(cups < 9, "it fills");
+        assert!(mugs < 9, "it fills");
     };
-    assert!(cups >= 2, "{cups}");
+    assert!(mugs >= 2, "{mugs}");
     assert_eq!(full.name, "setdown.no-room");
     assert!(
         full.detail
@@ -180,20 +180,35 @@ fn a_full_top_refuses_and_says_where_there_is_room() {
         "{}",
         full.detail
     );
-    // The cup refused is still in the hand: another table comes near.
+    // The mug refused is still in the hand: another table comes near.
     let near = spot().plus(Vec3::new(0, 0, 2_000_000)).unwrap();
     let (other, table) = tiered(&mut e, near, &[LOW_TOP], 760);
-    let r = puts(&mut e, other, "cup", Word::On, Some(stand)).expect_err("full");
+    let r = puts(&mut e, other, "mug", Word::On, Some(stand)).expect_err("full");
     let next = format!(
         "; next: set it on {}, or down where you stand (`here`)",
         show(table)
     );
     assert!(r.detail.ends_with(&next), "{}", r.detail);
+    // Not one its Soul cannot see; nor what stands in the full thing itself, however much room that has.
+    e.unseen.insert(table);
+    let (kind, at) = (e.names[3].clone(), Vec3::new(0, 0, 600_000));
+    let row = LOW_TOP.map(Value::Uint).to_vec();
+    let solids = Value::Array(vec![Value::Array(row)]);
+    let fields = BTreeMap::from([(crate::ground::scene::F_SOLIDS, solids)]);
+    let within = e.create_with(kind, stand, at, stand, fields);
+    let r = puts(&mut e, other, "mug", Word::On, Some(stand)).expect_err("full");
+    assert!(
+        r.detail
+            .ends_with("; next: set it down where you stand (`here`)"),
+        "{}, {} stands in it",
+        r.detail,
+        show(within)
+    );
     let mut e = world();
     let (holder, stand) = tiered(&mut e, spot(), &[small], 700);
     let tub = on(&mut e, holder, "tub", stand);
     assert_eq!(apart(tub, e.pos(stand)), [0, 0], "a tub on a small stand");
-    let r = puts(&mut e, holder, "cup", Word::On, Some(stand)).expect_err("under the tub");
+    let r = puts(&mut e, holder, "mug", Word::On, Some(stand)).expect_err("under the tub");
     assert_eq!(r.name, "setdown.no-room");
 }
 
@@ -204,7 +219,7 @@ fn a_top_too_small_for_one_thing_is_never_full() {
     let mut e = world();
     let (holder, table) = tiered(&mut e, spot(), &[[0, 0, 45, 45, 0, 0, 720]], 720);
     let first = on(&mut e, holder, "tub", table);
-    for next in ["cup", "book", "tub", "saucer"] {
+    for next in ["mug", "book", "tub", "saucer"] {
         assert_eq!(on(&mut e, holder, next, table), first, "{next}");
     }
     // A door's edge under a lintel 60 mm above it: a tub goes there as it did.
@@ -218,10 +233,10 @@ fn a_top_too_small_for_one_thing_is_never_full() {
     assert_eq!(on(&mut e, holder, "tub", edge).y, 720_000);
 }
 
-/// What the world itself puts down always comes down: a thing left behind amid cups that leave no place goes where it
+/// What the world itself puts down always comes down: a thing left behind amid mugs that leave no place goes where it
 /// went before, and with a place free it goes beside them.
 #[test]
-fn what_is_left_behind_comes_down_amid_cups() {
+fn what_is_left_behind_comes_down_amid_mugs() {
     for step in [0, 150_000] {
         let mut e = world();
         let first = lying(&mut e, "tub", spot());
@@ -234,9 +249,9 @@ fn what_is_left_behind_comes_down_amid_cups() {
                 }
             }
         }
-        let cup = lying(
+        let mug = lying(
             &mut e,
-            "cup",
+            "mug",
             spot().plus(Vec3::new(9_000_000, 0, 1_000_000)).unwrap(),
         );
         let hd = e.header();
@@ -250,10 +265,11 @@ fn what_is_left_behind_comes_down_amid_cups() {
                 ground,
                 sized: None,
                 outlines: &none,
+                unseen: &|_| false,
                 header: &hd,
                 mint,
             };
-            super::super::plan_left(&mut w, cup, g, spot(), &[])
+            super::super::plan_left(&mut w, mug, g, spot(), &[])
         });
         let at = sd
             .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail))
@@ -263,5 +279,25 @@ fn what_is_left_behind_comes_down_amid_cups() {
         let [x, z] = apart(at, e.pos(first));
         let beside = x >= 380_000 || z >= 350_000;
         assert_eq!(beside, step == 0, "({x}, {z}), all taken: {}", step > 0);
+    }
+}
+
+/// A thing placed at a scale past counting has no size: it keeps nothing off, and it is set down as one of no size is.
+#[test]
+fn a_size_too_large_to_count_is_no_size() {
+    for scale in [u64::MAX, 1_000_000_000_000_000, 20_000_000_000] {
+        let mut e = world();
+        let (holder, table) = tiered(&mut e, spot(), &[LOW_TOP], 760);
+        let first = on(&mut e, holder, "mug", table);
+        let (kind, g) = (e.names[4].clone(), e.ground);
+        let entry = Value::Text(Name::new("test:tub").unwrap());
+        let fields = BTreeMap::from([(F_BORROWS, entry), (F_SCALE, Value::Uint(scale))]);
+        let vast = e.create_with(kind, g, e.pos(holder), g, fields);
+        let beside = on(&mut e, holder, "mug", table);
+        assert_eq!(beside.y, 760_000, "{scale}");
+        assert_ne!(beside, first, "{scale}");
+        e.take(holder, vast);
+        e.set_down(holder, What::Held(vast), Word::Here, None, Facing::AsItWas)
+            .unwrap_or_else(|r| panic!("{scale}: {}: {}", r.name, r.detail));
     }
 }

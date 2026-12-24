@@ -64,6 +64,7 @@ use replica::effects::{
 };
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter};
+use replica::kinds::defined::BOUNDS_MOST_MM;
 use replica::kinds::place::{Facing, Outlines, Word};
 use replica::kinds::sizes::Size;
 use replica::kinds::solid;
@@ -183,6 +184,8 @@ pub struct World<'a> {
     /// of that class out of reach is sent to stand ([`walk_to`]). None: such a body is named no point.
     pub sized: Option<&'a dyn Ground>,
     pub outlines: &'a dyn Fn(&Name) -> Option<Outlines>,
+    /// Whether a thing is one the asker cannot see: none such is named as a next step (#9948).
+    pub unseen: &'a dyn Fn(Id) -> bool,
     pub header: &'a Header,
     pub mint: &'a mut Minter,
 }
@@ -630,16 +633,21 @@ struct Bulk {
 }
 
 impl Bulk {
-    /// None for one with boxes of its own, one no hand carries, and one whose size is not known.
+    /// None for one with boxes of its own, one no hand carries, and one whose size is not known or too large to count
+    /// ([`BOUNDS_MOST_MM`]).
     fn of(w: &World, thing: Id) -> Option<Bulk> {
         let sizes = w.rules.sizes_of(w.tree, thing)?;
-        let [x, high, z] = sizes.thing?;
+        let size = sizes.thing?;
+        if size.iter().any(|mm| !(0..=BOUNDS_MOST_MM).contains(mm)) {
+            return None;
+        }
+        let [x, high, z] = size;
         if !sizes.carried || !boxes(w.tree, w.tree.handle(thing)?).is_empty() {
             return None;
         }
         Some(Bulk {
             half: [(x + 1) / 2, (z + 1) / 2],
-            high: high * 1000,
+            high: high.checked_mul(1000)?,
             bars: high > LOW && !sizes.lain_on,
         })
     }
@@ -2097,9 +2105,9 @@ const TOPS_TRIED: usize = 4;
 const TOP_HIGH: [i64; 2] = [200_000, 1_500_000];
 
 /// Another thing near the body with room on its top for what no place on `a`'s anchor took, the nearest first: the next
-/// step of that refusal. None is named that the Soul may not know or use.
+/// step of that refusal: one its Soul can see and may use, and nothing that stands in or on the anchor itself.
 fn elsewhere(w: &mut World, a: &Ask, held: &Held) -> Option<Id> {
-    let tree = w.tree;
+    let (tree, unseen) = (w.tree, w.unseen);
     let from = match &a.reach {
         Some(r) => r.from,
         None => root_of(tree, a.body).ok()?.pos,
@@ -2109,13 +2117,15 @@ fn elsewhere(w: &mut World, a: &Ask, held: &Held) -> Option<Id> {
     let mut stack = vec![tree.root()];
     while let Some(h) = stack.pop() {
         let Some(n) = tree.node(h) else { continue };
-        if n.audience() != Audience::Everyone || crate::ground::scene::carried(tree, h) {
+        if n.id() == anchor
+            || n.audience() != Audience::Everyone
+            || crate::ground::scene::carried(tree, h)
+        {
             continue;
         }
         stack.extend(tree.children(h).unwrap_or(&[]).iter().copied());
         let thing = w.rules.kinds.get(n.kind().as_str());
-        if n.id() == anchor
-            || n.id() == held.thing
+        if n.id() == held.thing
             || !n.fields().contains_key(&F_SOLIDS)
             || thing.is_none_or(|k| k.owner != "thing")
         {
@@ -2134,6 +2144,7 @@ fn elsewhere(w: &mut World, a: &Ask, held: &Held) -> Option<Id> {
     near.into_iter()
         .map(|(_, id)| id)
         .filter(|id| replica::who_may::private_to(tree, *id, a.soul).is_none())
+        .filter(|id| !unseen(*id))
         .take(TOPS_TRIED)
         .find(|id| {
             let there = Ask {

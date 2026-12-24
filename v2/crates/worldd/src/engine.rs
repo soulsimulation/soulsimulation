@@ -13791,6 +13791,7 @@ impl Engine {
                 ground,
                 sized: None,
                 outlines: &none,
+                unseen: &|_| false,
                 header,
                 mint,
             };
