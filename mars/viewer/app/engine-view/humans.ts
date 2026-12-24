@@ -1,4 +1,4 @@
-import {HELD_ARM_EASE,heldArmBinding,type HeldArmOrigin} from './held-arm-origin.ts';
+import {HELD_ARM_EASE,bothHandsFree,heldArmBinding,type HeldArmOrigin} from './held-arm-origin.ts';
 import { firstRigs } from './rig-order.ts';
 import { heldProjections, soleHeldHand, asHeld, heldBackExtent, heldGripBounds, placeHeld, type HeldPicture, type HeldPictureFactory, type NativeHands } from './held-projection.ts';
 import {wavePose,WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
@@ -46,7 +46,7 @@ import { handPoint, STATION_SLOT } from '../../engine/construction/liftcrew.ts';
 import { LIFT_HAND } from '../../engine/construction/raise.ts';
 import { DT } from '../../engine/runtime/runtime.ts';
 import { createRig, libAction, type Rig, type Template } from './people.ts';
-import { CLIP_BODY, CLIP_FADE, IDLE_VARIANTS, SPRINT_SPEED, WORLD_BEAT, clipTime, libraryPick, pickClip, type LibraryPick } from './clip-library.ts';
+import { BOTH_ARMS, CLIP_BODY, CLIP_FADE, IDLE_VARIANTS, SPRINT_SPEED, WORLD_BEAT, clipTime, libraryPick, pickClip, type LibraryPick } from './clip-library.ts';
 import {HumanActorAppearance} from './human-appearance.ts';
 import {applyHumanFinish} from './content/details/human-presets/finish.ts';
 import {BODY_DRAW,mergeRigBody,setBodyMerged} from './body-merge.ts';
@@ -1532,7 +1532,8 @@ export class HumanViews {
     const restOnset = waveActive ? waveRestOnset : reachOpen > 0 ? smooth(v.restAgeAtReach! / IDLE_VARIETY_ONSET) * reachOpen : singFade > 0 ? v.singOnset! : normalRestOnset;
     if (v.activity === 'idle') v.singOnset = restOnset; else if (v.activity !== 'sing') v.singOnset = undefined;
     const neutralW = extra.idleNeutral && idleFree ? (1 - w) * neutralWeight(h.name, gT) * silent * idleHandoff * restOnset * (1 - hgOff) * idleShare * gameShare * (waveActive?1-waveBlend:1) : 0;
-    const variant = idleFree ? idleVariant(h.name, gT) : null, variantA = variant ? libAction(v.rig, variant.clip) : null;
+    // #10436: folded arms are half a gesture where a hand holds something: drawn only as far as both hands are free
+    const both = bothHandsFree(v), variant = idleFree ? idleVariant(h.name, gT, both) : null, variantA = variant ? libAction(v.rig, variant.clip) : null;
     const variantW = variantA ? (1 - w - neutralW) * variant!.w * silent * idleHandoff * restOnset * (1 - hgOff) * idleShare * gameShare * (waveActive?1-waveBlend:1) : 0;
     v.variety = neutralW + variantW;
     // A walk starting out of an idle gesture: the legs take the walk's own ease (WALK_EASE, 0.55 s), but folded arms opening
@@ -1540,7 +1541,7 @@ export class HumanViews {
     // over GESTURE_FADE from the walk start: its share of the arm pose is (full-body share + A) / (1 + A) after the mixer
     // normalises, so A is chosen to make that share the gesture level at the walk start × the fade.
     let armsN = 0, armsV = 0;
-    const gv = idleVariant(h.name, tSec);
+    const gv = idleVariant(h.name, tSec, both);
     if ((v.activity === 'idle' || GAIT_ACTS.has(v.activity)) && v.walkAge !== undefined && v.walkAge < GESTURE_FADE && b.sitW === 0 && !engineHands && freeBody && !lib.cur) {
       const g = 1 - smooth(v.walkAge / GESTURE_FADE), on = v.restAgeAtWalk === undefined ? 1 : smooth(Math.min(1, v.restAgeAtWalk / IDLE_VARIETY_ONSET));
       const n0 = extra.idleNeutral ? neutralWeight(h.name, tSec) * on : 0, v0 = gv && libAction(v.rig, gv.clip) ? (1 - n0) * gv.w * on : 0;
@@ -2825,11 +2826,12 @@ const VARIANT_RATE: Readonly<Record<string, number>> = { Idle_LookAround_Loop: 0
 /** Clip time of a person's idle variant at depicted seconds t (a per-person offset, at the clip's rate). */
 export const variantTime = (clip: string, id: string, t: number) => (t + (hashId(id) % 7)) * (VARIANT_RATE[clip] ?? 1);
 /** Idle variety from the library: about 9 s in every 37 s (per person, offset from Idle_Neutral) a person looks around
- *  or folds their arms. */
-function idleVariant(id: string, t: number): { clip: string; w: number } | null {
+ *  or folds their arms, that as far as both hands are free (`both`, 0–1). */
+function idleVariant(id: string, t: number, both: number): { clip: string; w: number } | null {
   const h = hashId(id), ph = ((h >>> 7) % 991) / 991, cyc = t / 37 + ph, u = (cyc % 1) * 37;
   const w = u < 1.2 ? smooth(u / 1.2) : u < 9 ? 1 : u < 10.2 ? 1 - smooth((u - 9) / 1.2) : 0;
-  return w > 0 ? { clip: IDLE_VARIANTS[(Math.floor(cyc) + h) % IDLE_VARIANTS.length], w } : null;
+  const clip = IDLE_VARIANTS[(Math.floor(cyc) + h) % IDLE_VARIANTS.length], share = BOTH_ARMS.has(clip) ? w * both : w;
+  return share > 0 ? { clip, w: share } : null;
 }
 /** Library clip probe per template: holder-local hip mid, head and feet mid of a clip at a time (holder at the origin, yaw 0,
  *  facing +x), measured once on a private rig. */
