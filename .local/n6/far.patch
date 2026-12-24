@@ -1,0 +1,437 @@
+diff --git a/v2/crates/replica/src/edit/mod.rs b/v2/crates/replica/src/edit/mod.rs
+index 2628718c1e..e1ff7b205b 100644
+--- a/v2/crates/replica/src/edit/mod.rs
++++ b/v2/crates/replica/src/edit/mod.rs
+@@ -7,7 +7,8 @@
+ //! - **Marks:** an owner or access mark (`who_may::F_OWNER`, `F_ACCESS`, #3700) reads as one (`edit.owner-malformed`),
+ //!   and a tint (`tint::F_TINT`, 0.134 R4) as rows of a part and a colour (`edit.tint-malformed`).
+ //! - **Shape:** each length of the boxes and surfaces it writes on a thing is at most 1 km, as in a kind's own shape
+-//!   (`edit.shape-too-large`, [`reach`], #10471).
++//!   (`edit.shape-too-large`, [`reach`], #10471). Those of what is drawn along a line or round an outline on the open
++//!   ground may lie anywhere on it (#10541).
+ //! - **Size:** at most [`OPS_MOST`] operations (`edit.too-many-operations`) and [`NODES_MOST`] changed nodes, a removed
+ //!   subtree counted whole (`edit.too-many-nodes`).
+ //! - **Structure:** a placed kind is known by its full `namespace:name@hash` (`edit.kind-unknown`), and the parent's
+@@ -707,6 +708,22 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
+                 Ref::New(_) => None,
+             })
+         };
++        // #10541: whether a node is drawn along a line or round an outline; and whether `field` of a node of kind `kind` in
++        // `parent` holds boxes or surfaces in the open ground's frame: those of what is so drawn on the ground do, and
++        // those of a floor of such a thing (as `sim::ground::scene` reads them).
++        let drawn = |of: Ref| reach::DRAWN.iter().any(|&f| value(of, f).is_some());
++        let laid = |field: u64, kind: &str, parent: Option<Ref>, itself: &dyn Fn() -> bool| {
++            let on_ground = |of: Option<Ref>| {
++                of.and_then(|of| named(of).ok())
++                    .is_some_and(|(k, _)| crate::arrival::is_ground(&k))
++            };
++            let floor = plain(kind) == crate::kinds::ways::FLOOR;
++            reach::has_shape(field)
++                && (on_ground(parent) && itself()
++                    || parent.filter(|_| floor).is_some_and(|of| {
++                        on_ground(named(of).ok().and_then(|(_, up)| up)) && drawn(of)
++                    }))
++        };
+         // A place's outline and line as the batch has left them (#5006).
+         let place_fields = |node: Ref| -> BTreeMap<u64, Value> {
+             crate::arrival::READS
+@@ -831,7 +848,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
+                     if let Err(why) = crate::tint::check(*f, v) {
+                         return refuse(here, "edit.tint-malformed", why);
+                     }
+-                    if let Err(why) = reach::check(*f, v).and(reach::points(*f, None, v)) {
++                    let itself = || reach::DRAWN.iter().any(|f| initial_fields.contains_key(f));
++                    let laid = laid(*f, k, Some(*parent), &itself);
++                    if let Err(why) = reach::check(*f, v, laid).and(reach::points(*f, None, v)) {
+                         return refuse(here, reach::TOO_LARGE, why);
+                     }
+                     // #8148: the ground's palette, on the open ground alone and a palette of the list
+@@ -886,7 +905,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
+                 if let Some((code, words)) = crate::fields::world_only(*field) {
+                     return refuse(here, code, words);
+                 }
+-                let (k, _) = named(*node)?;
++                let (k, parent) = named(*node)?;
+                 // #8148: the ground's palette, on the open ground alone and a palette of the list
+                 if let Err(why) = crate::ground_palette::check(*field, &k, to) {
+                     return refuse(here, crate::ground_palette::UNKNOWN, why);
+@@ -905,7 +924,8 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
+                 if let Err(why) = crate::tint::check(*field, to) {
+                     return refuse(here, "edit.tint-malformed", why);
+                 }
+-                if let Err(why) = reach::check(*field, to) {
++                let laid = laid(*field, &k, parent, &|| drawn(*node));
++                if let Err(why) = reach::check(*field, to, laid) {
+                     return refuse(here, reach::TOO_LARGE, why);
+                 }
+                 if reach::has_points(*field)
+@@ -991,7 +1011,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
+                         "a rows operation carries at least one row",
+                     );
+                 }
+-                named(*node)?;
++                let (k, parent) = named(*node)?;
+                 let now = value(*node, *field);
+                 let to = match rows_merged(now.as_ref(), rows) {
+                     Ok(to) => to,
+@@ -1017,7 +1037,8 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
+                 if let Err(why) = crate::tint::check(*field, &to) {
+                     return refuse(here, "edit.tint-malformed", why);
+                 }
+-                if let Err(why) = reach::check(*field, &Value::Array(rows.clone())) {
++                let laid = laid(*field, &k, parent, &|| drawn(*node));
++                if let Err(why) = reach::check(*field, &Value::Array(rows.clone()), laid) {
+                     return refuse(here, reach::TOO_LARGE, why);
+                 }
+                 if let Err(why) = reach::points(*field, now.as_ref(), &to) {
+@@ -1149,7 +1170,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
+                     return refuse(here, "edit.name-twice", format!("{name} is placed twice"));
+                 }
+                 for rows in [closed, open] {
+-                    if let Err(why) = reach::check(SOLIDS, &Value::Array(rows.clone())) {
++                    if let Err(why) = reach::check(SOLIDS, &Value::Array(rows.clone()), false) {
+                         return refuse(here, reach::TOO_LARGE, why);
+                     }
+                 }
+diff --git a/v2/crates/replica/src/edit/reach.rs b/v2/crates/replica/src/edit/reach.rs
+index c065ebc2d2..188353f79a 100644
+--- a/v2/crates/replica/src/edit/reach.rs
++++ b/v2/crates/replica/src/edit/reach.rs
+@@ -1,6 +1,11 @@
+ //! How large the boxes and surfaces that an edit writes on a thing may be (#10471): each of their lengths at most 1 km
+ //! either way, as in a kind's own shape ([`BOUNDS_MOST_MM`]). And how many points an outline or a line has: at most
+ //! [`POINTS_MOST`] (#10490). What a world holds from before is read as it is.
++//!
++//! What is drawn along a line or round an outline on the open ground (a fence, a road, a pier) has its boxes in the
++//! ground's own frame, and so have its floors: how far one lies from the ground's middle is where it is, not how long
++//! it is. There the most is of its lengths alone, and it may lie anywhere on the largest ground there can be
++//! ([`GROUND_MOST_MM`], #10541).
+ use crate::encode::Value;
+ use crate::kinds::defined::BOUNDS_MOST_MM;
+ use crate::select::{F_LINE, F_OUTLINE, F_SOLIDS, F_SURFACES};
+@@ -8,6 +13,9 @@ use crate::select::{F_LINE, F_OUTLINE, F_SOLIDS, F_SURFACES};
+ /// The refusal of a larger one.
+ pub const TOO_LARGE: &str = "edit.shape-too-large";
+ 
++/// The most the open ground may reach from side to side, mm: 16 km (#10490).
++pub const GROUND_MOST_MM: i64 = 16_000_000;
++
+ /// The most points an outline (a lake, a named place, a planted area) or a line (a stream, a path, a fence) may have.
+ pub const POINTS_MOST: usize = 4_096;
+ 
+@@ -22,6 +30,14 @@ fn far(v: &Value) -> bool {
+     }
+ }
+ 
++/// The fields a thing drawn round an outline or along a line has one of.
++pub const DRAWN: [u64; 2] = [F_OUTLINE, F_LINE];
++
++/// Whether `field` holds boxes (12) or surfaces (14).
++pub fn has_shape(field: u64) -> bool {
++    matches!(field, F_SOLIDS | F_SURFACES)
++}
++
+ /// Whether `field` holds the points of an outline (11) or a line (16).
+ pub fn has_points(field: u64) -> bool {
+     matches!(field, F_OUTLINE | F_LINE)
+@@ -46,17 +62,19 @@ pub fn points(field: u64, was: Option<&Value>, to: &Value) -> Result<(), String>
+ }
+ 
+ /// Whether the boxes (field 12, `[cx, cz, hx, hz, yaw, y0, y1, ...]`) or surfaces (field 14, `[y, ring]`) in `rows`
+-/// may be written to `field`, or why not. Any row may go into another field, and a row of another shape is left to its
+-/// own check.
+-pub fn check(field: u64, rows: &Value) -> Result<(), String> {
++/// may be written to `field`, or why not. `laid`: they are in the ground's frame, as those of a thing drawn along a line
++/// or round an outline on it are. Any row may go into another field, and a row of another shape is left to its own check.
++pub fn check(field: u64, rows: &Value, laid: bool) -> Result<(), String> {
+     let Value::Array(rows) = rows else {
+         return Ok(());
+     };
+     let past = |r: &Value| match (field, r) {
+         (F_SOLIDS, Value::Array(r)) => {
+-            (r.iter().take(7).enumerate()).any(|(i, v)| i != 4 && far(v))
++            // Its middle, by itself: where it lies.
++            (r.iter().take(7).enumerate()).any(|(i, v)| i != 4 && (i > 1 || !laid) && far(v))
+         }
+         (F_SURFACES, Value::Array(r)) => r.iter().any(|v| match v {
++            Value::Array(ring) if laid => wide(ring),
+             Value::Array(ring) => ring.iter().any(|p| match p {
+                 Value::Array(p) => p.iter().any(far),
+                 p => far(p),
+@@ -65,15 +83,58 @@ pub fn check(field: u64, rows: &Value) -> Result<(), String> {
+         }),
+         _ => false,
+     };
+-    match rows.iter().position(past) {
+-        None => Ok(()),
+-        Some(k) => Err(format!(
++    if let Some(k) = rows.iter().position(past) {
++        return Err(format!(
+             "field {field} row {k}: a length of a box or a surface is at most {BOUNDS_MOST_MM} mm either way; next: \
+              make it smaller, or make several things of it"
++        ));
++    }
++    match rows.iter().position(|r| laid && off(field, r)) {
++        None => Ok(()),
++        Some(k) => Err(format!(
++            "field {field} row {k}: it lies more than {GROUND_MOST_MM} mm from the ground's middle; next: put it on \
++             the ground"
+         )),
+     }
+ }
+ 
++/// `v` as a whole number of mm; the largest there is for one past that, `None` for no number.
++fn mm(v: &Value) -> Option<i64> {
++    match v {
++        Value::Uint(n) => Some(i64::try_from(*n).unwrap_or(i64::MAX)),
++        Value::Nint(n) => Some(i64::try_from(*n).map_or(i64::MIN, |n| -1 - n)),
++        _ => None,
++    }
++}
++
++/// Whether a surface's outline spans more than [`BOUNDS_MOST_MM`] either way from its middle, along x or along z.
++fn wide(ring: &[Value]) -> bool {
++    (0..2).any(|axis| {
++        let at = ring.iter().filter_map(|p| match p {
++            Value::Array(p) => p.get(axis).and_then(mm),
++            _ => None,
++        });
++        let (least, most) = at.fold((i64::MAX, i64::MIN), |(a, b), v| (a.min(v), b.max(v)));
++        least < most && i128::from(most) - i128::from(least) > 2 * i128::from(BOUNDS_MOST_MM)
++    })
++}
++
++/// Whether a box's middle or a point of a surface, in the ground's frame, lies past the largest ground.
++fn off(field: u64, row: &Value) -> bool {
++    let past = |v: &Value| mm(v).is_some_and(|v| !(-GROUND_MOST_MM..=GROUND_MOST_MM).contains(&v));
++    match (field, row) {
++        (F_SOLIDS, Value::Array(r)) => r.iter().take(2).any(past),
++        (F_SURFACES, Value::Array(r)) => r.iter().any(|v| match v {
++            Value::Array(ring) => ring.iter().any(|p| match p {
++                Value::Array(p) => p.iter().any(past),
++                p => past(p),
++            }),
++            _ => false,
++        }),
++        _ => false,
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -96,27 +157,75 @@ mod tests {
+         for side in [most, -most] {
+             // The turn is no length.
+             let turned = list(row(&[side, 0, most, most, 9 * most, side, most]));
+-            assert_eq!(check(F_SOLIDS, &turned), Ok(()));
++            assert_eq!(check(F_SOLIDS, &turned, false), Ok(()));
+             let ring = Value::Array(vec![row(&[0, 0]), row(&[side, 0]), row(&[0, side])]);
+             let flat = Value::Array(vec![Value::Array(vec![n(side), ring])]);
+-            assert_eq!(check(F_SURFACES, &flat), Ok(()));
++            assert_eq!(check(F_SURFACES, &flat, false), Ok(()));
+         }
+         for over in [most + 1, -most - 1, i64::MAX, i64::MIN] {
+             for k in [0, 1, 2, 3, 5, 6] {
+                 let mut r = [0, 0, 5, 5, 0, 0, 9];
+                 r[k] = over;
+-                let why = check(F_SOLIDS, &list(row(&r))).unwrap_err();
++                let why = check(F_SOLIDS, &list(row(&r)), false).unwrap_err();
+                 assert!(why.starts_with("field 12 row 1: "), "{why}");
+             }
+             let ring = Value::Array(vec![row(&[0, 0]), row(&[9, 0]), row(&[0, over])]);
+             let wide = Value::Array(vec![Value::Array(vec![n(0), ring])]);
+-            assert!(check(F_SURFACES, &wide).is_err());
++            assert!(check(F_SURFACES, &wide, false).is_err());
+             let high = Value::Array(vec![Value::Array(vec![n(over), Value::Array(vec![])])]);
+-            assert!(check(F_SURFACES, &high).is_err());
++            assert!(check(F_SURFACES, &high, false).is_err());
+             // Another field's rows are its own.
+-            assert_eq!(check(16, &list(row(&[over, 0]))), Ok(()));
++            assert_eq!(check(16, &list(row(&[over, 0])), false), Ok(()));
++        }
++        assert_eq!(check(F_SOLIDS, &n(i64::MAX), false), Ok(()));
++    }
++
++    #[test]
++    fn i10541_what_is_drawn_on_the_ground_is_measured_by_its_lengths_alone() {
++        let most = BOUNDS_MOST_MM;
++        let ring = |r: &[[i64; 2]]| {
++            let ring = r.iter().map(|p| row(p)).collect();
++            Value::Array(vec![Value::Array(vec![n(40), Value::Array(ring)])])
++        };
++        let boxed = |r: [i64; 7]| Value::Array(vec![row(&r)]);
++        // A box and a floor of the most, wherever they lie on the largest ground.
++        for at in [0, 2_000_000, GROUND_MOST_MM, -GROUND_MOST_MM] {
++            let b = boxed([at, -at, most, most, 0, 0, 1_200]);
++            assert_eq!(check(F_SOLIDS, &b, true), Ok(()), "{at}");
++            let to = if at > 0 { at - 2 * most } else { at + 2 * most };
++            let f = ring(&[[at, 0], [to, 0], [to, 6_000]]);
++            assert_eq!(check(F_SURFACES, &f, true), Ok(()), "{at}");
++            if at != 0 {
++                assert!(check(F_SOLIDS, &b, false).is_err(), "{at} from its thing");
++                assert!(check(F_SURFACES, &f, false).is_err(), "{at} from its thing");
++            }
++        }
++        // A longer one is refused as on any other thing, near the ground's middle and far from it.
++        for at in [0, 2_000_000] {
++            for k in [2, 3, 5, 6] {
++                let mut r = [at, at, 5, 5, 0, 0, 9];
++                r[k] = most + 1;
++                let why = check(F_SOLIDS, &boxed(r), true).unwrap_err();
++                assert!(why.starts_with("field 12 row 0: a length"), "{why}");
++            }
++            for f in [
++                ring(&[[at, 0], [at + 2 * most + 1, 0], [at, 9]]),
++                ring(&[[0, at], [9, at], [0, at - 2 * most - 1]]),
++                ring(&[[i64::MIN, 0], [i64::MAX, 0], [0, 9]]),
++            ] {
++                let why = check(F_SURFACES, &f, true).unwrap_err();
++                assert!(why.starts_with("field 14 row 0: a length"), "{why}");
++            }
++        }
++        // And one past the largest ground, however short.
++        let past = GROUND_MOST_MM + 1;
++        for (field, v) in [
++            (F_SOLIDS, boxed([0, -past, 5, 5, 0, 0, 9])),
++            (F_SURFACES, ring(&[[past, 0], [past + 9, 0], [past, 9]])),
++        ] {
++            let why = check(field, &v, true).unwrap_err();
++            assert!(why.contains("from the ground's middle"), "{why}");
+         }
+-        assert_eq!(check(F_SOLIDS, &n(i64::MAX)), Ok(()));
+     }
+ 
+     #[test]
+diff --git a/v2/crates/sim/src/edit/terrain/mod.rs b/v2/crates/sim/src/edit/terrain/mod.rs
+index 3567f78e00..a22c7a16c7 100644
+--- a/v2/crates/sim/src/edit/terrain/mod.rs
++++ b/v2/crates/sim/src/edit/terrain/mod.rs
+@@ -66,7 +66,7 @@ pub const REFUSED: [&str; 6] = [
+ 
+ /// The most the open ground's tiles may reach from side to side on an axis after an edit, µm: 16 km, as a creator's
+ /// client has it (#10490).
+-pub const GROUND_MOST: i64 = 16_000_000_000;
++pub const GROUND_MOST: i64 = replica::edit::reach::GROUND_MOST_MM * 1000;
+ 
+ fn refused(name: &'static str, detail: impl Into<String>) -> Refused {
+     Refused {
+diff --git a/v2/crates/worldd/tests/edit.rs b/v2/crates/worldd/tests/edit.rs
+index dbebbe7603..ba2a1bde11 100644
+--- a/v2/crates/worldd/tests/edit.rs
++++ b/v2/crates/worldd/tests/edit.rs
+@@ -2026,6 +2026,114 @@ fn i10471_a_box_or_a_surface_larger_than_a_kind_s_is_refused() {
+     w.close();
+ }
+ 
++/// #10541: what is drawn along a line on the open ground has its boxes and floors in the ground's frame. A fence, a road
++/// with a floor and a pier 2 km from the ground's middle are written, and so are more boxes of the fence; a box of 1.1 km
++/// and a floor over 2 km across are refused by name wherever they lie, and so is anything 2 km from a thing that is not
++/// drawn so.
++#[test]
++fn i10541_a_fence_a_road_and_a_pier_two_kilometres_out_are_written() {
++    use replica::edit::reach::TOO_LARGE;
++    use replica::select::{F_LINE, F_SOLIDS, F_SURFACES};
++    let mut w = Doorways::new();
++    let im = import_eden::load(&testworld::generate(1, 0).expect("the test world").text)
++        .expect("the test world loads");
++    w.world.kinds = im.rules.kinds.clone();
++    let ground = im.nodes["ground"];
++    let kind = |plain: &str| {
++        let of = im.rules.kinds.keys().find(|k| k.starts_with(plain));
++        Name::new(of.expect("a kind of the test world")).expect("a name")
++    };
++    let (thing, floor) = (kind("testworld:building@"), kind("eden:floor@"));
++    let list = |v: &[i64]| Value::Array(v.iter().map(|n| mm(*n)).collect());
++    let put = |name: u64, kind: &Name, parent: Ref, fields: Vec<(u64, Value)>| Op::Place {
++        name,
++        kind: kind.clone(),
++        parent,
++        at: spot(0, None),
++        audience: Audience::Everyone,
++        fields: fields.into_iter().collect(),
++    };
++    let line = |a: [i64; 2], b: [i64; 2]| (F_LINE, Value::Array(vec![list(&a), list(&b)]));
++    let boxed =
++        |x: i64, half: i64| Value::Array(vec![list(&[x, -1_900_000, half, 40, 0, 0, 1_200, 5, 0])]);
++    let flat = |y: i64, x: [i64; 2], z: [i64; 2]| {
++        let ring = [[x[0], z[0]], [x[1], z[0]], [x[1], z[1]], [x[0], z[1]]];
++        let ring = ring.iter().map(|p| list(p)).collect();
++        Value::Array(vec![Value::Array(vec![mm(y), Value::Array(ring)])])
++    };
++    let on = Ref::Node(ground);
++    let fence = |half: i64| {
++        let along = line([-2_000_000, -1_900_000], [-1_980_000, -1_900_000]);
++        put(
++            1,
++            &thing,
++            on,
++            vec![along, (F_SOLIDS, boxed(-1_990_000, half))],
++        )
++    };
++    let road = put(
++        2,
++        &thing,
++        on,
++        vec![line([-2_400_000, 900_000], [-500_000, 900_000])],
++    );
++    let deck = |to: i64| {
++        let flat = flat(40, [-2_400_000, to], [897_000, 903_000]);
++        put(3, &floor, Ref::New(2), vec![(F_SURFACES, flat)])
++    };
++    let pier = put(
++        4,
++        &thing,
++        on,
++        vec![line([-1_440_000, 1_640_000], [-1_440_000, 1_760_000])],
++    );
++    let boards = flat(150, [-1_441_500, -1_438_500], [1_640_000, 1_760_000]);
++    let boards = put(5, &floor, Ref::New(4), vec![(F_SURFACES, boards)]);
++    // Refused, with nothing written: longer ones there, and the same ones on a thing that is not drawn so.
++    let version = w.live.version();
++    let undrawn = put(
++        1,
++        &thing,
++        on,
++        vec![(F_SOLIDS, boxed(-1_990_000, 10_000))],
++    );
++    for (ops, at) in [
++        (vec![fence(1_100_000)], 0),
++        (vec![road.clone(), deck(-399_999)], 1),
++        (vec![undrawn], 0),
++        (vec![put(2, &thing, on, vec![]), deck(-500_000)], 1),
++    ] {
++        let r = w.edit(ops, None).expect_err("too large");
++        assert_eq!((r.op, r.name), (Some(at), TOO_LARGE), "{r:?}");
++    }
++    assert_eq!(w.live.version(), version, "nothing refused was written");
++    let c = w
++        .edit(
++            vec![fence(10_000), road, deck(-500_000), pier, boards],
++            None,
++        )
++        .expect("a fence, a road with a floor and a pier, 2 km out");
++    let fence = Ref::Node(c.names[&1]);
++    let Value::Array(rows) = boxed(-1_995_000, 5_000) else {
++        unreachable!()
++    };
++    let more = Op::Rows {
++        node: fence,
++        field: F_SOLIDS,
++        rows,
++    };
++    w.edit(vec![more], None).expect("another box of the fence");
++    let set = |half: i64| Op::Set {
++        node: fence,
++        field: F_SOLIDS,
++        to: boxed(-1_990_000, half),
++    };
++    w.edit(vec![set(1_000_000)], None)
++        .expect("the most a box may be");
++    let r = w.edit(vec![set(1_100_000)], None).expect_err("too large");
++    assert_eq!((r.op, r.name), (Some(0), TOO_LARGE), "{r:?}");
++}
++
+ /// #10490: an outline or a line of 4,096 points is written; whatever way an edit writes it, one with more is refused by
+ /// name, with nothing written.
+ #[test]
