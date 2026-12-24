@@ -5290,6 +5290,17 @@ impl<'a> View<'a> {
         r
     }
 
+    /// Whether the straight way to `to` is open. A slope shortens a step along it, so a step that long ends before the
+    /// point: near it (a step aside past somebody, [`ASIDE`]), ground that leads there is enough.
+    fn open(&self, body: &Body, to: Vec3) -> Result<bool, Refusal> {
+        let (p, on) = (body.pose.position, [to.x, to.z]);
+        Ok(self.clear(body, on, 0)?
+            || (dist2_xz([p.x, p.z], on) <= sq(ASIDE)
+                && self
+                    .surface_of(body)
+                    .is_some_and(|s| s.leads_to(body, on))))
+    }
+
     /// The corners of `body`'s kept line after the one it aims at, in order (#8776).
     pub(crate) fn corners_ahead(&self, body: Id) -> Vec<[i64; 2]> {
         self.lines
@@ -5413,7 +5424,7 @@ impl<'a> View<'a> {
         let aside = lines
             .get_mut(body.id)
             .is_some_and(|l| l.node == node && l.steps_aside(p, to))
-            && self.clear(body, [to.x, to.z], 0)?;
+            && self.open(body, to)?;
         // A straight way that runs along something lying there is the planner's to lead round (#8555).
         let along = || {
             let end = [to.x, to.z];
@@ -5425,7 +5436,7 @@ impl<'a> View<'a> {
             Some(plans) => match plans.found.get(&body.id).filter(|(t, _)| *t == to) {
                 Some((_, Ok(l))) if l.node == node => l.clone(),
                 // Asked for a way round something lying there, it knows none: the straight way is as open as before.
-                Some((_, Err(_))) if self.clear(body, [to.x, to.z], 0)? && along() => {
+                Some((_, Err(_))) if self.open(body, to)? && along() => {
                     Line::new(body, to, vec![p, [to.x, to.z]], true)
                 }
                 // The planner's search was refused: the walk hears it by name, as from its own search.
@@ -5435,7 +5446,7 @@ impl<'a> View<'a> {
                 }
                 _ => {
                     lines.forget(body.id);
-                    if !self.clear(body, [to.x, to.z], 0)? || along() {
+                    if !self.open(body, to)? || along() {
                         plans.asked.borrow_mut().push((*body, to));
                         return Ok(p);
                     }
@@ -5945,7 +5956,7 @@ impl<'a> View<'a> {
         let node = node_of(body);
         let p = [body.pose.position.x, body.pose.position.z];
         let line = |points: Vec<[i64; 2]>, whole: bool| Line::new(body, to, points, whole);
-        if self.clear(body, [to.x, to.z], 0)? {
+        if self.open(body, to)? {
             let mut points = vec![p, [to.x, to.z]];
             let (_, led) = self.round_lying(body, &mut points, None);
             let mut l = line(points, true);
