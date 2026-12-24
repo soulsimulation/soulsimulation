@@ -168,9 +168,14 @@ fn made_up() -> [(&'static str, Json); 8] {
             parse(
                 r#"{ "format": "souls-entry/1", "kind": "test:sign", "owner": "thing",
       "points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 },
-        "by": { "role": "stand", "at_mm": [-1500, 0, 700] } },
+        "by": { "role": "stand", "at_mm": [-1500, 0, 700] },
+        "face": { "role": "contact", "at_mm": [0, 1000, 200] } },
       "geometry": { "bounds_mm": [300, 300, 50] },
-      "forms": { "look_round": { "who": "anyone", "starts": "act", "needs": [],
+      "forms": { "touch": { "who": "anyone", "starts": "act", "needs": [],
+        "steps": [{ "step": "walk_to", "point": "front" }, { "step": "move", "move": "press", "at": "face" },
+          { "step": "wait", "us": 3000000 }],
+        "effects": [] },
+      "look_round": { "who": "anyone", "starts": "act", "needs": [],
         "steps": [{ "step": "walk_to", "point": "front" }, { "step": "walk_to", "point": "by" }],
         "effects": [] } } }"#,
             )
@@ -2439,13 +2444,13 @@ fn i8901_a_thing_shut_away_mid_walk_ends_the_walk_with_a_true_reason() {
     );
 }
 
-/// What the first walker is told, and at which tick, when it asks `verb` on `on` from 10 m off and the second walker, two
-/// ticks later, does `goes` to `holder` (none: it does nothing), one of `there`. The second walker owns the closed locker
+/// What the first walker is told, and at which tick, when it asks `verb` on `on` from 10 m off and the second walker, so
+/// many ticks later, does `goes` to `holder` (none: it does nothing), one of `there`. The second walker owns the closed locker
 /// `holder` may be shut away in.
 fn asked_while_its_holder_goes(
     (verb, on, args): (&str, Id, BTreeMap<u64, Value>),
     (holder, there): (Id, Vec<(Id, Change)>),
-    goes: Option<&str>,
+    goes: Option<(&str, i64)>,
 ) -> (i64, Result<(), (String, String)>) {
     let locker = id(150);
     let mut more = vec![
@@ -2475,7 +2480,7 @@ fn asked_while_its_holder_goes(
         rx
     };
     let asked = send(&w, 401, w1(), verb, on, args);
-    let went = goes.map(|goes| send(&w, 403, w2(), goes, holder, none()));
+    let went = goes.map(|(goes, after)| send(&w, 401 + after, w2(), goes, holder, none()));
     let mut told = None;
     for tick in 404..2_000 {
         let (done, ran) = std::sync::mpsc::channel();
@@ -2524,12 +2529,39 @@ fn i3915_what_goes_out_of_sight_meanwhile_is_answered_as_what_is_gone() {
         ),
     ] {
         let ask = |goes| asked_while_its_holder_goes((verb, on, args.clone()), holds.clone(), goes);
-        let shut = ask(Some("test:shut_away"));
-        let discarded = ask(Some("test:discard"));
+        let shut = ask(Some(("test:shut_away", 2)));
+        let discarded = ask(Some(("test:discard", 2)));
         println!("#3915 {what}: shut away {shut:?}; discarded {discarded:?}");
         assert_eq!(shut.1, Err(gone(lost)), "{what}");
         assert_eq!(shut, discarded, "{what}: one answer at one moment");
         assert_eq!(ask(None).1, Ok(()), "{what}, left there");
+    }
+}
+
+/// #3915: an act that changes nothing, a walk up to a sign, a touch and 3 s beside it, is done where its Soul sees the
+/// sign: whenever what holds the sign goes, the act is answered alike, at the same tick.
+#[test]
+fn i3915_an_act_that_changes_nothing_is_done_where_its_soul_sees_its_thing() {
+    let (cart, sign) = (id(161), id(162));
+    let there = vec![
+        create(cart, CART, ground(), spot(-100_000, 1_400_000)),
+        inside(sign, SIGN, cart, 1),
+    ];
+    let ask = |goes| {
+        let act = ("test:touch", sign, none());
+        asked_while_its_holder_goes(act, (cart, there.clone()), goes)
+    };
+    let (end, got) = ask(None);
+    assert_eq!(got, Ok(()), "left there");
+    let after: Vec<i64> = (1..=8).map(|n| (end - 401) * n / 8 - 5).collect();
+    let told: Vec<_> = after
+        .iter()
+        .map(|a| ["test:shut_away", "test:discard"].map(|goes| ask(Some((goes, *a)))))
+        .collect();
+    println!("#3915 touch, left alone, ends at {end}; after {after:?}: {told:?}");
+    for (a, [shut, discarded]) in after.iter().zip(told) {
+        assert_eq!(shut.1, Err(gone(sign)), "{a} ticks in");
+        assert_eq!(shut, discarded, "{a} ticks in: one answer at one moment");
     }
 }
 
