@@ -8916,7 +8916,9 @@ impl Clock {
         let tree = self.replica.tree();
         let loads = |b: &Bodies| e.carried_loads(tree, &b.runner.controller);
         let entries = e.place_entries();
-        let out = self.roaming.tick(tree, b, &entries, loads, &self.effects, now);
+        let out = self
+            .roaming
+            .tick(tree, b, &entries, loads, &self.effects, now);
         if !out.is_empty() {
             self.write_own(out, "the things the world moves");
         }

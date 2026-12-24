@@ -79,7 +79,8 @@ pub const BOARD_MOST_MM: i64 = 4_000;
 /// sections as a written entry's, so an activity from a short file is defined as it is written (#7307).
 const SECTIONS: [&str; 21] = [
     "from", "format", "kind", "owner", "state", "links", "points", "slots", "children", "geometry",
-    "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos", "ground", "crew", "roams",
+    "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos", "ground", "crew",
+    "roams",
 ];
 /// Namespaces never a creator's.
 const RESERVED: [&str; 2] = ["souls", "eden"];

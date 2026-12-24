@@ -139,9 +139,7 @@ impl Yard<'_> {
     fn seen(&self, body: &Body) -> Option<Vec3> {
         let at = body.pose.position;
         let clear = self.stands.iter().all(|s| dist(*s, flat(at)) >= KEEP)
-            && !self
-                .town
-                .in_passage_by(body, self.town.ground, at, PASSAGE);
+            && !self.town.in_passage_by(body, self.town.ground, at, PASSAGE);
         clear.then(|| at.minus(self.off).ok()).flatten()
     }
 
@@ -311,7 +309,12 @@ impl Roaming {
                 stands: &stands,
                 steps: &steps,
             };
-            if recheck && !thing.moved.as_ref().is_some_and(|m| holds(m.roam.walk(), &yard)) {
+            if recheck
+                && !thing
+                    .moved
+                    .as_ref()
+                    .is_some_and(|m| holds(m.roam.walk(), &yard))
+            {
                 (thing.must, thing.not_before) = (true, now);
                 thing.choosing = None;
             }
@@ -442,10 +445,12 @@ impl Roaming {
         // Its own walk still: at its kind's pace, and no other's of the same seed.
         let fits = was.as_ref().is_some_and(|m| {
             let w = m.roam.walk();
-            let same = |t: &Thing| t.moved.as_ref().is_some_and(|m| m.roam.walk().seed == w.seed);
-            w.speed == wants.speed
-                && w.rest == wants.rest
-                && !self.things.values().any(same)
+            let same = |t: &Thing| {
+                t.moved
+                    .as_ref()
+                    .is_some_and(|m| m.roam.walk().seed == w.seed)
+            };
+            w.speed == wants.speed && w.rest == wants.rest && !self.things.values().any(same)
         });
         let seed = match &was {
             Some(m) if fits => mix(m.roam.walk().seed, 0, 0, TAG_SEED),

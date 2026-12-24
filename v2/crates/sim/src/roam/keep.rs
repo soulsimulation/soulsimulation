@@ -281,8 +281,7 @@ fn rejoin(
         sees: None,
     };
     let reaches = |a: Vec3, c: Vec3| {
-        flat(a) == flat(c)
-            || (past(movers, a, c, wants.half) && ground.way(a, flat(c)).is_some())
+        flat(a) == flat(c) || (past(movers, a, c, wants.half) && ground.way(a, flat(c)).is_some())
     };
     // The same few places come again and again: each asked once.
     let mut by: Vec<(Vec3, Option<Vec<Run>>)> = Vec::new();

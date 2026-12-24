@@ -22,9 +22,9 @@ use replica::effects::{Actor, Body as Rec, Change, Effect, Part};
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter, Scope};
 use replica::kinds::defined;
-use replica::pose::{Frame, Quat, Support, Vec3};
+use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::roam::{F_ROAM, F_ROAM_NOW, Moved, WORLD_ONLY, between, mix};
-use replica::rules::json::{self, Value as Json};
+use replica::rules::json::Value as Json;
 use replica::world_model::Audience;
 use sim::edit::{commit, plan};
 use sim::walk::town::Town;
@@ -105,10 +105,7 @@ impl W {
         let mut entries = Vec::new();
         for bytes in [small(), large()] {
             let d = defined::read(&bytes, &|_| false).expect("a record");
-            entries.push((
-                replica::world_model::plain(&d.full).to_owned(),
-                d.entry,
-            ));
+            entries.push((replica::world_model::plain(&d.full).to_owned(), d.entry));
         }
         let mut w = W {
             live: Replica::restored(h, im.tree, next),
@@ -139,7 +136,11 @@ impl W {
                     break Vec3::new(p[0], y, p[1]);
                 }
             };
-            let (kind, half) = if i < n { (&small_kind, SMALL) } else { (&large_kind, LARGE) };
+            let (kind, half) = if i < n {
+                (&small_kind, SMALL)
+            } else {
+                (&large_kind, LARGE)
+            };
             let op = w.place(1, kind, at);
             let names = w.edit(vec![op]).expect("placed");
             w.things.insert(names[&1], half);
@@ -164,7 +165,10 @@ impl W {
         let mut op = self.place(name, &defined::kind().0, Vec3::ZERO);
         if let Op::Place { parent, fields, .. } = &mut op {
             *parent = Ref::Node(self.root);
-            fields.insert(defined::NAME, Value::Text(Name::new(&full).expect("a name")));
+            fields.insert(
+                defined::NAME,
+                Value::Text(Name::new(&full).expect("a name")),
+            );
             fields.insert(defined::ENTRY, Value::Bytes(bytes.to_vec()));
         }
         (op, full)
@@ -246,7 +250,9 @@ impl W {
 
     fn home(&self, id: Id) -> Vec3 {
         let tree = self.live.tree();
-        let node = tree.node(tree.handle(id).expect("a thing")).expect("a thing");
+        let node = tree
+            .node(tree.handle(id).expect("a thing"))
+            .expect("a thing");
         node.place().expect("placed").position
     }
 
@@ -256,7 +262,9 @@ impl W {
             self.tick(&[]);
         }
         let all: Vec<Moved> = self.things.keys().filter_map(|id| self.walk(*id)).collect();
-        all.iter().filter(|m| m.roam.walk().places.len() > 1).count()
+        all.iter()
+            .filter(|m| m.roam.walk().places.len() > 1)
+            .count()
     }
 }
 
@@ -267,12 +275,18 @@ fn walks_well(w: &W, id: Id, m: &Moved, from: i64, for_s: i64) {
     let mut last: Option<Vec3> = None;
     for r in m.window(from, 200_000, usize::try_from(for_s * 5).unwrap()) {
         let y = w.stands(flat(r.at));
-        assert!(y.is_some_and(|y| (y - r.at.y).abs() <= 260_000), "{id:?}: {r:?} on {y:?}");
+        assert!(
+            y.is_some_and(|y| (y - r.at.y).abs() <= 260_000),
+            "{id:?}: {r:?} on {y:?}"
+        );
         let far = dist(flat(r.at), flat(home));
         assert!(far <= within + 700_000, "{id:?} is {far} um from home");
         if let Some(was) = last {
             let gone = dist(flat(was), flat(r.at));
-            assert!(gone <= 400_000, "{id:?} went {gone} um in a fifth of a second");
+            assert!(
+                gone <= 400_000,
+                "{id:?} went {gone} um in a fifth of a second"
+            );
         }
         last = Some(r.at);
     }
@@ -299,7 +313,10 @@ fn alone_they_wander_on_the_open_ground_and_nothing_is_written() {
     // Nothing of them is due: a world sleeps over them.
     assert_eq!(w.bodies.next_due(), None);
     // Started again on the same tree they are where they were, and nothing is written.
-    let was: Vec<_> = ids.iter().map(|id| w.walk(*id).map(|m| m.at(w.now))).collect();
+    let was: Vec<_> = ids
+        .iter()
+        .map(|id| w.walk(*id).map(|m| m.at(w.now)))
+        .collect();
     w.roaming = Roaming::default();
     let mut again = 0;
     for _ in 0..30 * M / TICK {
@@ -307,7 +324,10 @@ fn alone_they_wander_on_the_open_ground_and_nothing_is_written() {
     }
     assert_eq!(w.roaming.len(), 22);
     assert_eq!(again, 0, "a start writes nothing");
-    let is: Vec<_> = ids.iter().map(|id| w.walk(*id).map(|m| m.at(w.now - 30 * M))).collect();
+    let is: Vec<_> = ids
+        .iter()
+        .map(|id| w.walk(*id).map(|m| m.at(w.now - 30 * M)))
+        .collect();
     assert_eq!(was, is);
 }
 
@@ -348,7 +368,10 @@ fn one_put_elsewhere_begins_there_and_one_taken_away_is_let_go() {
     }
     let m = w.walk(ids[0]).expect("it walks again");
     for p in &m.roam.walk().places {
-        assert!(dist(flat(*p), flat(to)) <= 4 * M + 700_000, "{p:?} round {to:?}");
+        assert!(
+            dist(flat(*p), flat(to)) <= 4 * M + 700_000,
+            "{p:?} round {to:?}"
+        );
     }
     walks_well(&w, ids[0], &m, w.now, 600);
 }
@@ -375,20 +398,22 @@ fn effect(w: &W, node: Id, change: Change) -> Effect {
 
 fn touching(w: &W, node: Id) -> Effect {
     let tree = w.live.tree();
-    let place = tree.node(tree.handle(node).unwrap()).unwrap().place().unwrap();
+    let place = tree
+        .node(tree.handle(node).unwrap())
+        .unwrap()
+        .place()
+        .unwrap();
     let from = Frame {
         node: w.ground,
         slot: None,
     };
-    effect(
-        w,
-        node,
-        Change::Reparent {
-            node,
-            from,
-            pose: place,
-        },
-    )
+    let pose = Pose {
+        frame: from,
+        position: place.position,
+        orientation: place.orientation,
+        support: Support::None,
+    };
+    effect(w, node, Change::Reparent { node, from, pose })
 }
 
 fn removing(w: &W, node: Id) -> Effect {
@@ -454,7 +479,8 @@ fn among_walkers_they_make_way() {
     let homes: Vec<Vec3> = w.things.keys().map(|id| w.home(*id)).collect();
     let mut acts = Minter::new(Scope([0x33; 16]));
     // When each person sets out next, and since when they walk or stand.
-    let mut plans: Vec<(i64, Option<Id>, i64)> = people.iter().map(|_| (w.now, None, w.now)).collect();
+    let mut plans: Vec<(i64, Option<Id>, i64)> =
+        people.iter().map(|_| (w.now, None, w.now)).collect();
     let (mut trips, mut refused, mut failed) = (0, 0, 0);
     let (mut written, mut near) = (0, 0);
     let (mut started, mut others, mut standing, mut touching) = (0, 0, 0, 0);
@@ -485,7 +511,11 @@ fn among_walkers_they_make_way() {
                 },
                 fallbacks: Vec::new(),
             };
-            let taken = w.bodies.start(vec![(id, asked)]).iter().all(|(_, r)| r.is_ok());
+            let taken = w
+                .bodies
+                .start(vec![(id, asked)])
+                .iter()
+                .all(|(_, r)| r.is_ok());
             refused += usize::from(!taken);
             plans[k] = match taken {
                 true => (w.now, Some(id), w.now),

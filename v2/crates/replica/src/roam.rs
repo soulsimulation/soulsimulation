@@ -1003,6 +1003,12 @@ impl Moved {
     }
 }
 
+/// Where a thing with the fields `fields`, placed at `placed` in its parent's frame, is at world time `t`, in that
+/// frame: where its walk has it, or where it was placed when it has none.
+pub fn place_at(fields: &BTreeMap<u64, Value>, placed: Vec3, t: Micros) -> Vec3 {
+    Moved::of(fields).map_or(placed, |m| m.at(t).at)
+}
+
 #[cfg(test)]
 #[path = "roam_tests.rs"]
 mod tests;

@@ -110,7 +110,10 @@ impl Thing {
         let mut thing = Thing {
             wants,
             home,
-            moved: Moved { roam: walk.clone().load().unwrap(), change: None },
+            moved: Moved {
+                roam: walk.clone().load().unwrap(),
+                change: None,
+            },
             look: t,
             chosen: t,
             seed,
@@ -250,7 +253,12 @@ fn one_who_comes_to_it_finds_it_standing() {
         // To a metre from where it was when they set out.
         let d = dist(here, from);
         let to = [0, 1].map(|k| here[k] + (from[k] - here[k]) * 900 / (d / 1_000));
-        let mut m = Mover { at: from, ahead: vec![to], speed: WALKS, room: ROOM };
+        let mut m = Mover {
+            at: from,
+            ahead: vec![to],
+            speed: WALKS,
+            room: ROOM,
+        };
         let mut t = start;
         while !m.ahead.is_empty() {
             thing.step(&yard, t, std::slice::from_ref(&m), &[]);
@@ -285,7 +293,12 @@ fn walkers_are_hardly_ever_met() {
     let mut walkers: Vec<Walker> = (0..8)
         .map(|n| Walker {
             n,
-            m: Mover { at: open_spot(&yard, 300 + n, 1, 14 * M), ahead: vec![], speed: 0, room: ROOM },
+            m: Mover {
+                at: open_spot(&yard, 300 + n, 1, 14 * M),
+                ahead: vec![],
+                speed: 0,
+                room: ROOM,
+            },
             trip: 0,
             stands_until: 0,
             since: 0,
@@ -304,7 +317,10 @@ fn walkers_are_hardly_ever_met() {
         let stills: Vec<Still> = walkers
             .iter()
             .filter(|w| w.m.ahead.is_empty() && t - w.since >= 4 * S)
-            .map(|w| Still { at: w.m.at, room: ROOM })
+            .map(|w| Still {
+                at: w.m.at,
+                room: ROOM,
+            })
             .collect();
         for (i, thing) in things.iter_mut().enumerate() {
             thing.step(&yard, t, &movers, &stills);
@@ -312,7 +328,10 @@ fn walkers_are_hardly_ever_met() {
             let gone = dist(flat(last[i].at), flat(now.at));
             let fastest = thing.wants.hurry.max(thing.wants.speed) * 13 / 10;
             assert!(gone <= fastest * DT / S + 10, "thing {i} at {t}: {gone} um");
-            assert!(yard.open(flat(now.at)), "thing {i} at {t} in a wall: {now:?}");
+            assert!(
+                yard.open(flat(now.at)),
+                "thing {i} at {t} in a wall: {now:?}"
+            );
             last[i] = now;
             for (k, w) in walkers.iter().enumerate() {
                 let d = dist(w.m.at, flat(now.at));
