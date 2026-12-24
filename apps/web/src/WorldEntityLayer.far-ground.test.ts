@@ -6,21 +6,29 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { registerHooks } from 'node:module';
 import { WorldModel, coreLibrary } from '@souls/world-compiler';
-import { REAL_WITHIN_M, BLOCK_M, type FarGround } from './FarGround.ts';
+import { REAL_WITHIN_M, type FarGround } from './FarGround.ts';
+import { BLOCK_M } from './ground-size.ts';
 
 type Inner = { model: WorldModel; seq: number; now: number; far: FarGround | null; sectors: Map<string, THREE.Mesh>; terrainGroup: THREE.Group; rebuildTerrain(only?: Set<string>): void; perM: number };
-async function layerOf(half: number, search = '', palette?: string) {
+async function layerOf(half: number, search = '', { palette, loaded = true }: { palette?: string; loaded?: boolean } = {}) {
   (globalThis as { location?: unknown }).location = new URL('http://offline.invalid/w/fixture' + search);
   const index = new URL('./gen-mesh/index.ts', import.meta.url).href;
   const hook = registerHooks({ load(url, ctx, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export { meshFor } from './registry.ts';" } : next(url, ctx); } });
-  const { WorldEntityLayer } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister());
+  const { WorldEntityLayer, loadFarGround } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister()); if (loaded) await loadFarGround();
   const model = new WorldModel({ constants: { ground: 'land', extent: half * 2 }, seed: 'far', ...(palette ? { state: { ground: { palette } } as never } : {}) }); model.library = coreLibrary();
   const [x0, z0, x1, z1] = model.ground().extent; assert.deepEqual([x1 - x0, z1 - z0], [half * 2, half * 2]);
   const layer = new WorldEntityLayer((p) => p), self = layer as unknown as Inner; self.model = model; layer.active = true; self.seq = 1;
   layer.streamFrom(new THREE.Vector3(0, 10, 0)); self.rebuildTerrain();
   let now = 1000; const frame = (x: number, y: number, z: number) => { now += 16; layer.streamFrom(new THREE.Vector3(x, y, z)); layer.update(0.016, now); };
-  return { layer, self, frame };
+  return { layer, self, frame, loadFarGround };
 }
+
+// first: once loaded, the file stays for the tests after it
+test('a world that grew large while it was open: whole until the simple ground\'s file is here, then by distance', async () => {
+  const { layer, self, loadFarGround } = await layerOf(1000, '', { loaded: false }); assert.equal(self.far, null); assert.equal(self.sectors.size, 64, 'no hole meanwhile');
+  await loadFarGround(); await new Promise((r) => setTimeout(r)); assert.ok(self.far, 'the simple ground came by itself'); assert.ok(self.sectors.size < 64 && self.sectors.has('0,0'), `${self.sectors.size} real squares`); assert.ok(self.far.isHidden('0,0') && !self.far.isHidden('3,3'));
+  layer.dispose(); assert.equal(self.terrainGroup.children.length, 0);
+});
 
 test('today\'s sizes: the ground is drawn whole, no simple ground', async () => {
   for (const half of [500, 600, 750]) {
@@ -51,7 +59,7 @@ test('a worker that never answers: a square waits a few seconds for its finer co
   const host = globalThis as { Worker?: unknown }, was = host.Worker, clock = performance.now.bind(performance); let asked = 0, ahead = 0;
   host.Worker = class { postMessage() { asked++; } terminate() {} }; performance.now = () => clock() + ahead;
   try {
-    const { layer, self, frame } = await layerOf(1500, '', 'playa'), start = self.sectors.size;
+    const { layer, self, frame } = await layerOf(1500, '', { palette: 'playa' }), start = self.sectors.size;
     for (let i = 0; i < 400; i++) frame(1200, 10, 0);
     assert.ok(asked > 0, 'the worker was asked'); assert.ok(!self.sectors.has('4,0') && !self.far!.isHidden('4,0'), 'it waits, and the simple ground is there meanwhile');
     for (let k = 0; k < 60 && !self.sectors.has('4,0'); k++) { ahead += 4100; for (let i = 0; i < 100; i++) frame(1200, 10, 0); }
