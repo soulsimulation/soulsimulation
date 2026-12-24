@@ -4073,7 +4073,7 @@ impl Engine {
             );
             // #8145: what hangs in this place takes from those whose heads it is too low for the room to lift what
             // lies beside the build: they take what lies nearest the place, while they can.
-            let seat = || {
+            let spot = || {
                 let ph = tree.handle(plan)?;
                 let at = sim::ground::scene::slot_point(tree, ph, slot)?;
                 sim::ground::scene::xform_to(tree, ph, gh)
@@ -4081,9 +4081,9 @@ impl Engine {
                     .point(at)
                     .ok()
             };
-            let seat = seat();
+            let spot = spot();
             let hangs =
-                seat.filter(|at| at.y.saturating_sub(origin.y) >= sim::ground::BODY_HIGH * 1000);
+                spot.filter(|at| at.y.saturating_sub(origin.y) >= sim::ground::BODY_HIGH * 1000);
             let under = |m: &&Member| {
                 hangs.is_some_and(|at| {
                     at.y.saturating_sub(origin.y) < body_room(c, m.body).high * 1000
@@ -4123,7 +4123,7 @@ impl Engine {
                     let pos = n.place()?.position;
                     let low = free.iter().take(takes as usize).any(under);
                     let near = if no_way.is_some() {
-                        seat
+                        spot
                     } else {
                         hangs.filter(|_| low)
                     };
