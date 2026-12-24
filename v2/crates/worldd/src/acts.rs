@@ -5450,13 +5450,24 @@ pub(crate) fn select_thing(
     body: Id,
     body_at: Option<Vec3>,
 ) -> Result<Option<Id>, ()> {
-    select_thing_at(tree, kinds, near, select, node, body, (body_at, None), 0)
+    let all = |_: Id| false;
+    select_thing_at(
+        tree,
+        kinds,
+        near,
+        select,
+        node,
+        body,
+        (body_at, None),
+        0,
+        &all,
+    )
 }
 
 /// [`select_thing`] with the act's node at `node_at` when given ([`node_where`], #8990): a `this` anchor in a seat that
-/// runs is where its run has it; each candidate where it is at world time `now` (#9048).
+/// runs is where its run has it; each candidate where it is at world time `now` (#9048), but those `left_out`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn select_thing_at(
+fn select_thing_at(
     tree: &Tree,
     kinds: &Json,
     near: &OnceLock<Here>,
@@ -5465,15 +5476,49 @@ pub(crate) fn select_thing_at(
     body: Id,
     at: (Option<Vec3>, Option<Vec3>),
     now: Micros,
+    left_out: &dyn Fn(Id) -> bool,
 ) -> Result<Option<Id>, ()> {
     if select.get("of").and_then(Json::str) != Some("things") {
         return Err(());
     }
     let (ranked, rank) = ranked_things_at(tree, kinds, near, select, node, body, at, now)?;
+    let ids = ranked.iter().map(|(_, id)| *id);
     Ok(match rank {
-        Some(r) => ranked.get(r - 1).map(|(_, id)| *id),
-        None => ranked.last().map(|(_, id)| *id),
+        // (asked one by one, up to the one it takes)
+        Some(r) => ids.filter(|id| !left_out(*id)).nth(r - 1),
+        None => ids.rev().find(|id| !left_out(*id)),
     })
+}
+
+/// The thing argument `key` of form `f` takes when the asker leaves it out ([`select_thing_at`]). Where the form moves
+/// the thing or an amount of it, one that is private to somebody else is passed over, as a place on one is. With
+/// `anothers`, one that the asker sees is picked when there is no other, so the act is refused by whose it is.
+pub(crate) fn thing_to_use(
+    (tree, Entries { kinds, closed }, out): (&Tree, Entries<'_>, &[Effect]),
+    near: &OnceLock<Here>,
+    (f, key, select): (&Json, &str, &Json),
+    (node, body): (Id, Id),
+    at: (Option<Vec3>, Option<Vec3>),
+    now: Micros,
+    anothers: bool,
+) -> Result<Option<Id>, ()> {
+    let soul = soul_of(tree, body);
+    let moves = sim::forms::touch::moves(f, key);
+    // (what is in the hand is there to be let go of; whether it may be used up is asked as the act starts)
+    let theirs = |id: Id| {
+        moves
+            && !replica::who_may::in_hand(tree, id, body)
+            && replica::who_may::kept_from(tree, id, (soul, body)).is_some()
+    };
+    let pick = |left_out: &dyn Fn(Id) -> bool| {
+        select_thing_at(tree, kinds, near, select, node, body, at, now, left_out)
+    };
+    match pick(&theirs)? {
+        None if moves && anothers => {
+            pick(&|id| !theirs(id) || closed.sight((tree, out), id, soul) != InView::Shown)
+        }
+        found => Ok(found),
+    }
 }
 
 /// Whether `p` is within [`HERE_REACH_MM`] of `a`, across x and z.
@@ -6110,7 +6155,7 @@ fn other_refused(
     if b.slots.place_in(on, slot).is_none() && closed.keeps_places_from(tree, on, soul) {
         return Some(refusal("slot-unknown", format!("{key}: slot {slot}")));
     }
-    if let Some(words) = replica::who_may::private_to(tree, on, soul) {
+    if let Some(words) = replica::who_may::kept_from(tree, on, (soul, body)) {
         return Some(refusal(
             "object.private",
             format!("{key}: who may: {words}"),
@@ -6534,6 +6579,13 @@ impl Acts {
     /// an engine act.
     pub(crate) fn hides_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
         hidden_from(tree, &self.closed, id, body)
+    }
+
+    /// Whether form `form` of `this` only leaves it, or only puts down what `body` holds ([`sim::forms::lets_go`]).
+    pub(crate) fn lets_go(&self, tree: &Tree, this: Id, body: Id, form: &str) -> bool {
+        let n = tree.handle(this).and_then(|h| tree.node(h));
+        n.and_then(|n| entry_in(&self.kinds, tree, &n))
+            .is_some_and(|entry| sim::forms::lets_go(tree, this, body, &entry, form))
     }
 
     /// Whether an answer to `to` may name the body `id` ([`Closed::tells_of`]); else it says "somebody".
@@ -8077,7 +8129,10 @@ impl Acts {
                         continue;
                     };
                     let at = (body_at, node_at);
-                    match select_thing_at(tree, &self.kinds, &near, select, *node, body, at, now) {
+                    let entries = Entries::of(&self.kinds, &self.closed);
+                    let world = (tree, entries, &self.forms.out[..]);
+                    let arg = (f, key.as_str(), select);
+                    match thing_to_use(world, &near, arg, (*node, body), at, now, true) {
                         Ok(Some(t)) => {
                             all.insert(key.clone(), skills::form_runner::Arg::Node(t));
                             selected.push((key.clone(), t));
@@ -8938,7 +8993,7 @@ impl Acts {
                     form,
                     args: &all,
                 };
-                forms.note(w.tree, intent.id, &act, Some((&steps, &effects)));
+                forms.note(w.tree, (intent.id, body), &act, Some((&steps, &effects)));
                 forms.start(
                     w,
                     body,
