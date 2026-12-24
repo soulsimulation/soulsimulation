@@ -150,7 +150,10 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    and a window the remake no longer writes is gone after it (#8939): once the run has passed a window, a bundle the
    last run left there that it did not write again leaves its day's index and then the store (`Shelf::drop_stale`;
    a fork's open, which makes every window again, drops them all at once). A served world's export copy goes with
-   it. **A bundle is stored deflated** (#3284,
+   it. A bundle that is made again and that the store has as it was made is neither sent nor read back (#10008): the
+   store's list, which a start reads anyway, gives each object's size and ETag, and the ETag of an object put in one
+   piece is the MD5 of its bytes. Any other ETag, or a list without them (the folder store's), and the bundle is
+   written if none is there, else read and compared. **A bundle is stored deflated** (#3284,
    `bundle_stored`): its snapshot repeats in every bundle and is most of a quiet minute's bytes, and deflates to about
    a twentieth. The day index names the SHA-256 of the bytes before deflate, so a reader inflates (to a limit) and
    then checks, and a bundle made again is equal by what it holds, not by how it was compressed. Measured below
@@ -160,7 +163,9 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    happened, and a fork's 172 MB, more than a bundle may inflate to. A ground in more than 49 squares of 256 m, in a world whose header
    keeps tiles in blocks, stands there as its sheets' names, as in the viewers' stream, and a land edit as the new
    names (`replica::stream::named`). The sheets and squares are files of their own, `history/f/<hash>`, stored once
-   each. Nothing clears them away: they go only with the world's whole archive. Every other world's bundles are as
+   each. One that a start reads and finds damaged in the store is removed there, and the start's remake writes it again (a
+   fork's at its next start). A start reads those its export directory lacks or that are pending, and every one at each
+   16th start or a week after it last did. Nothing clears them away: they go only with the world's whole archive. Every other world's bundles are as
    they were, byte for byte, and a bundle from before, its ground in it, is read as ever.
 7. **No words.** A record holds text by reference only (`{21: id}`, T8 and K4), so objects and bundles do too. Words
    reach a viewer beside a reference, at delivery ([audience.md](audience.md) rule 8), never from history. The check
