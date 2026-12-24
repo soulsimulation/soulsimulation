@@ -6164,10 +6164,10 @@ async fn b20_a_running_world_refuses_a_part_left_hanging() {
 }
 
 /// #3956, #10197: a batch counts what it writes against `replica::edit::WRITTEN_MOST`. Three small rows into a field of
-/// 7 MB (set under the bulk limit, sent on the world's socket as the gateway hands on a bulk edit) write those rows and
-/// not the field three times, so they are taken, and the log gains little. Into a field that holds one row twice, each
-/// writes the whole field: three of them come to 18 MB and are refused by name (`edit.too-large`) before they reach the
-/// world, which keeps answering: the edit after it commits.
+/// 7 MB (set under the bulk limit, sent on the world's socket as the gateway hands on a bulk edit) count the first's row
+/// and the field for each of the next two, so they are taken, and the log gains the rows alone. Into a field that holds
+/// one row twice, each writes the whole field: three of them come to 18 MB and are refused by name (`edit.too-large`)
+/// before they reach the world, which keeps answering: the edit after it commits.
 #[test]
 fn an_oversize_rows_edit_is_refused_by_name_and_the_world_keeps_answering() {
     let d = scratch("rows-big");
