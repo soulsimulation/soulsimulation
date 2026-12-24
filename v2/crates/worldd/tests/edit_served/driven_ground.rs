@@ -535,6 +535,21 @@ fn told(w: &Seeded, thing: Id, after: i64) -> Vec<String> {
         .collect()
 }
 
+/// `from` and all that is in it, copied to `to`.
+fn copied(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        let (of, to) = (e.file_type()?, to.join(e.file_name()));
+        if of.is_dir() {
+            copied(&e.path(), &to)?;
+        } else if of.is_file() {
+            std::fs::copy(e.path(), to)?;
+        }
+    }
+    Ok(())
+}
+
 /// A world started again from its own files while the bicycle brakes, waits or looks for a way round writes from there
 /// on what the one that went on writes.
 #[test]
@@ -548,18 +563,12 @@ fn i4932_started_again_in_a_brake_a_wait_or_a_search_it_goes_on_as_it_would_have
     let mut copies = Vec::new();
     let mut copy = |what: &'static str| {
         let dir = scratch(&format!("driven-again-{what}")).join("world");
-        let mut stack = vec![(y.w.dir.clone(), dir.clone())];
-        while let Some((from, to)) = stack.pop() {
-            std::fs::create_dir_all(&to).unwrap();
-            for e in std::fs::read_dir(&from).unwrap().map(Result::unwrap) {
-                let to = to.join(e.file_name());
-                match e.file_type().unwrap() {
-                    t if t.is_dir() => stack.push((e.path(), to)),
-                    t if t.is_file() => drop(std::fs::copy(e.path(), to).unwrap()),
-                    _ => {}
-                }
-            }
-        }
+        // The world writes its files meanwhile: when one is gone before it is copied, all of them are copied again.
+        let done = (0..20).any(|_| {
+            let _ = std::fs::remove_dir_all(&dir);
+            copied(&y.w.dir, &dir).is_ok()
+        });
+        assert!(done, "{what}: its files are copied");
         copies.push((what, dir, world_tick(&y.w)));
     };
     let note = || match y.field(F_STEER) {
