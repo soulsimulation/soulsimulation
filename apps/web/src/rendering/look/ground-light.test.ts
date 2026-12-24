@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { ASKED, commonLevel, FADED, GroundLight, HIGH_GLSL, UNDER_GLSL, groundAhead, groundLight, type GroundLightNow, groundMiddle, FACED, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged } from './ground-light.ts';
+import { ASKED, ASKS_GLSL, commonLevel, FADED, GroundLight, HIGH_GLSL, UNDER_GLSL, groundAhead, groundLight, type GroundLightNow, groundMiddle, FACED, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged } from './ground-light.ts';
 import './index.ts';
 import { lookPatches, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -146,12 +146,15 @@ void test('the outer side of a hall\'s wall is outside down to its foot, whereve
 });
 
 /** Sums in GLSL with nothing but numbers in them, done here. */
-const sum = (glsl: string, given: Record<string, number>) => (new Function('smoothstep', 'max', ...Object.keys(given), `return ${glsl}`) as (...a: unknown[]) => number)((a: number, b: number, x: number) => THREE.MathUtils.smoothstep(x, a, b), Math.max, ...Object.values(given));
+const sum = (glsl: string, given: Record<string, number>) => (new Function('smoothstep', 'max', 'min', ...Object.keys(given), `return ${glsl}`) as (...a: unknown[]) => number)((a: number, b: number, x: number) => THREE.MathUtils.smoothstep(x, a, b), Math.max, Math.min, ...Object.values(given));
 void test('the grid tells a hall by a height over 0 and another roof by one under 0, and a roof nobody asked for not at all', () => {
   const cell = { walled: 0, hallHigh: 0, uRoofs: 1, covered: 1, roofHigh: 3.3 }, room = sum(HIGH_GLSL, cell), under = (number: number, high: number) => sum(UNDER_GLSL, { number, high });
   assert.equal(room, -3.3); assert.equal(sum(HIGH_GLSL, { ...cell, walled: 0.6, hallHigh: 20 }), 12, 'a hall keeps its height');
   assert.equal(sum(HIGH_GLSL, { ...cell, uRoofs: 0 }) + 0, 0); assert.equal(sum(HIGH_GLSL, { ...cell, covered: 0 }) + 0, 0);
   assert.equal(under(room, 0.5), 1, 'the floor'); assert.equal(under(room, 3.4), 0, 'the top of the roof'); assert.equal(under(12, 3), 0, 'in a hall'); assert.equal(under(0, 0.5), 0, 'in the open');
+  const asks = (up: number, facing: number) => sum(ASKS_GLSL, { up, facing });
+  assert.equal(under(room, asks(3.3, -1)), 1, 'the ceiling, which is the roof the grid knows'); assert.ok(under(room, asks(3.3, -0.8)) > 0.9, 'a sloping one'); assert.equal(under(room, asks(3.4, 1)), 0, 'the top of the roof');
+  assert.equal(under(0, asks(0.7, -1)), 0, 'the lower side of a bench in the open'); assert.equal(asks(2, 0), 2, 'a wall');
 });
 void test('without a value for roofs a material is as it was; with one it asks before the light from below is put in', () => {
   const [bounce, roofs] = ['bounce', 'roofs'].map((id) => lookPatches().find((p) => p.id === id)!), m = new THREE.MeshStandardMaterial(), mesh = new THREE.Mesh(new THREE.BufferGeometry(), m);

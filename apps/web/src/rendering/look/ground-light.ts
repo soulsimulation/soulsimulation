@@ -149,6 +149,9 @@ export const HIGH_GLSL = 'walled > 0.0 ? walled * max( 0.0, hallHigh ) : - uRoof
 export const ASKED = 1.5;
 /** Whether a point `high` metres over the grid's foot has the roof over it that the grid's number names, 0 to 1. */
 export const UNDER_GLSL = 'smoothstep( 0.1, 0.9, - number - high )';
+/** The height a side asks for, out of its own (`up`, metres over the grid's foot) and how far it faces up: one that looks down
+ *  asks for the room under it, or a ceiling, which is the lowest roof there is, would stand in the open. */
+export const ASKS_GLSL = 'max( 0.0, up + 1.2 * min( 0.0, facing ) )';
 /** Where a point stands in the grid. */
 const IN_GRID = /* glsl */`
 vec3 inGroundLight( vec3 world, vec3 least, vec3 size ) {
@@ -172,7 +175,7 @@ uniform float uGroundLightRoofs; uniform vec2 uRoomLight;
 float roofOver( vec3 world, vec3 n ) {
   float near = 1.0 - smoothstep( 0.7, 1.0, distance( world.xz, uGroundLightAround.xz ) / uGroundLightAround.w );
   if ( near <= 0.0 ) return 0.0;
-  float number = textureLod( uGroundLight, inGroundLight( world + vec3( n.x, 0.0, n.z ) * max( 1.5, uGroundLightSize.x * ${(ASKED / CELLS).toFixed(6)} ), uGroundLightMin, uGroundLightSize ), 0.0 ).a, high = world.y - uGroundLightMin.y;
+  float number = textureLod( uGroundLight, inGroundLight( world + vec3( n.x, 0.0, n.z ) * max( 1.5, uGroundLightSize.x * ${(ASKED / CELLS).toFixed(6)} ), uGroundLightMin, uGroundLightSize ), 0.0 ).a, up = world.y - uGroundLightMin.y, facing = n.y, high = ${ASKS_GLSL};
   return ${UNDER_GLSL} * near * uGroundLightOn * uGroundLightRoofs;
 }`;
 /** For a material's fragment shader: the light from below at `world` for a side facing `n`, to add to `irradiance`. */
