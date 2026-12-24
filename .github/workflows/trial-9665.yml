@@ -61,7 +61,7 @@ jobs:
             sed -i 's/^                    Beside::Nowhere(..) => None,$/                    Beside::Nowhere(..) => { eprintln!("K9665 nowhere"); None }/' $l
             sed -i 's/^        let found = match in_way.is_empty() {$/        eprintln!("K9665 look at {now}, in the way {}", in_way.len());\n&/' $l
             sed -i 's/^                let holder = self.offset_holder(tree, c, &carry, &h, start)?;$/                eprintln!("K9665 holder {}", self.offset_holder(tree, c, \&carry, \&h, start).is_some());\n&/' $e
-            sed -i 's/^                let check = |d: \[i64; 2\], q: &sim::activity::carry::Quad, band: \[i64; 2\]| {$/&\n                    eprintln!("K9665 {d:?} {} {} {}", holder.leg([0, 0], d), holder.can_lower(d, band[0] + carry.load.rest - carry.load.above), rests(q, band));/' $e
+            sed -i 's/^                if let Err(by) = free() {$/&\n                    eprintln!("K9665 {place:?} barred by {by:?}");/' $e
             git diff --stat; one talk; cp /tmp/e.rs $e; cp /tmp/l.rs $l
           fi
           grep -q 'PROBE_KEPT || round && v.is_err()' $e
