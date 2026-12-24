@@ -3178,10 +3178,26 @@ impl Again {
             {
                 continue;
             }
-            let object = self.store.get(&key)?.ok_or_else(|| Refusal {
+            let mut object = self.store.get(&key)?.ok_or_else(|| Refusal {
                 name: "history-export",
                 detail: "public object disappeared".into(),
             })?;
+            // #10197: a ground's file that is damaged in the store is not placed and ends nothing either: a page that
+            // looks for that square finds none until it is written again (#10378).
+            if key.starts_with(archive::GROUNDS)
+                && let Err(e) = self.check(&key, &object.bytes)
+            {
+                let Some(whole) = self.ground_read_again(&key)? else {
+                    self.pending.failed(&key);
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "worldd: the public history skips {key}, damaged in the store and now removed there, to be written again: {}",
+                        e.detail
+                    );
+                    continue;
+                };
+                object = whole;
+            }
             match self.mirrored(&key, &object.bytes, self.pending.newest(&key)) {
                 // #8923: a bundle of an older format (a fork's observed bundles of format 2, kept under their hash
                 // keys) is not placed and ends nothing: its copy is skipped, with one line; the archive's remake, not
@@ -3193,20 +3209,28 @@ impl Again {
                         e.detail
                     );
                 }
-                // #10197: a ground's file that is damaged in the store is not placed and ends nothing either: a page
-                // that looks for that square finds none.
-                Err(e) if e.name == GROUND_DIFFERS => {
-                    let _ = writeln!(
-                        std::io::stderr(),
-                        "worldd: the public history skips {key}: {}",
-                        e.detail
-                    );
-                }
                 placed => placed?,
             }
         }
         self.pending.restored();
         Ok(())
+    }
+    /// #10378: the store gave the ground's file `key` damaged. If this world still holds its claim, it is read once more:
+    /// whole now, it is the answer (the read was at fault); damaged again, it is deleted from the store, and the remake
+    /// that follows writes it, as `archive::Shelf::put_files` asks the store what it has at its first file. A fork's open
+    /// has asked, and made its bundles, before this: its next start writes it.
+    fn ground_read_again(&self, key: &str) -> Result<Option<Object>, Refusal> {
+        self.still_ours()?;
+        let Some(again) = self.store.get(key)? else {
+            return Ok(None);
+        };
+        if self.check(key, &again.bytes).is_ok() {
+            return Ok(Some(again));
+        }
+        match self.store.delete(key) {
+            Err(e) if e.name != "store-cannot-delete" => Err(e),
+            _ => Ok(None),
+        }
     }
     /// [`Again::mirror`], whose placing ends nothing: the store holds the key, a public copy that cannot be placed is
     /// skipped, counted in `health.json` (`history_export`) and logged once per key. A local failure never stops the
@@ -10095,6 +10119,91 @@ mod tests {
                 header.stored()
             );
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #10378: a ground's file that a start finds damaged in the store is written again by the remake that follows it, and
+    /// the folder has it then. One that is whole at the second read stays, and a world whose claim another process holds
+    /// deletes nothing.
+    #[test]
+    fn i10378_a_damaged_ground_file_is_written_again() {
+        use replica::ids::{Hash, Purpose};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("ground-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        let hash = Hash::of(Purpose::Sheet, b"as it was");
+        let key = format!("{}{}", archive::GROUNDS, to_hex(&hash.to_bytes()));
+        // A store with the damaged file, and a start of the world over it that holds its claim as `ours` says.
+        let world = |name: &str, ours: directoryd::backup::May| {
+            let under = Under {
+                store: bucket.clone(),
+                prefix: format!("{name}/"),
+            };
+            under.put("header", header.stored(), When::Absent).unwrap();
+            under.put(&key, b"damaged", When::Absent).unwrap();
+            let start = Again::new(under.clone(), dir.join(name), header.stored().to_vec());
+            (under, start.claimed(ours))
+        };
+        let kept = |under: &Under<Bucket>| under.get(&key).unwrap().map(|o| o.bytes);
+
+        let (under, start) = world("damaged", Box::new(|| Ok(())));
+        start.restore_public().unwrap();
+        assert_eq!(kept(&under), None, "no damaged file is left");
+        let mut shelf = archive::Shelf::new(start.clone(), "");
+        shelf
+            .put_files(vec![(hash, b"as it was".to_vec())])
+            .unwrap();
+        assert_eq!(kept(&under).as_deref(), Some(&b"as it was"[..]));
+        let placed = || std::fs::read(dir.join("damaged").join(&key)).unwrap();
+        assert_eq!(placed(), b"as it was");
+        assert_eq!(start.pending.before(), Some(Default::default()));
+        Again::new(under, dir.join("damaged"), header.stored().to_vec())
+            .restore_public()
+            .unwrap();
+        assert_eq!(placed(), b"as it was");
+
+        // The first read was at fault: the store has the file whole at the second one.
+        let whole = Under {
+            store: bucket.clone(),
+            prefix: "misread/".into(),
+        };
+        let (at, mended) = (key.clone(), whole.clone());
+        let (_, start) = world(
+            "misread",
+            Box::new(move || {
+                let old = mended.get(&at)?.expect("the file");
+                mended.put(&at, b"as it was", When::Is(&old.etag))?;
+                Ok(())
+            }),
+        );
+        start.restore_public().unwrap();
+        assert_eq!(kept(&whole).as_deref(), Some(&b"as it was"[..]));
+        assert_eq!(
+            std::fs::read(dir.join("misread").join(&key)).unwrap(),
+            b"as it was"
+        );
+
+        let (under, start) = world(
+            "taken",
+            Box::new(|| {
+                Err(Refusal {
+                    name: worldd::backup_claim::TAKEN,
+                    detail: "staged".into(),
+                })
+            }),
+        );
+        assert_eq!(start.restore_public().unwrap_err().name, "claim-taken");
+        assert_eq!(kept(&under).as_deref(), Some(&b"damaged"[..]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
