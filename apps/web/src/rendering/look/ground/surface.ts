@@ -183,12 +183,16 @@ float groundSparkle = 0.0, groundTouch = 0.0;
     vec2 wasX = groundDx, wasY = groundDy; groundDx = toWind * groundDx * vec2( 0.17, 1.0 ); groundDy = toWind * groundDy * vec2( 0.17, 1.0 );
     wisp = mix( wisp, groundRaw( vec2( inWind.x * 0.17, inWind.y + ( soft.x - 0.5 ) * 1.4 ), 1.0 / 14.6, vec2( 1.0, 0.0 ) ).z, nearF ); groundDx = wasX; groundDy = wasY;
   }
-  float bare = uGroundMore.w * open * ( 1.0 - dune ) * smoothstep( 0.49, 0.64, land.y ) * smoothstep( 900.0, 300.0, gFar ), rocky = 0.0; vec4 rock = vec4( 0.0 );
+  float bare = uGroundMore.w * open * ( 1.0 - dune ) * smoothstep( 0.49, 0.64, land.y ) * smoothstep( 900.0, 300.0, gFar ) * smoothstep( 0.05, 0.008, field.a ), rocky = 0.0, ledge = 0.0; vec4 rock = vec4( 0.0 );
   if ( bare > 0.0 ) { rock = groundAt( gp, ${per(TILE.bedrock)}, ${f(LAYER.bedrock)}, vec2( 0.8480, 0.5299 ), vec2( 0.0 ) ); 
     // an edge is as wide as a pixel is long on the ground: seen flat over the land, plates melt into the soil and do not end in stairs
-    float soft_ = 0.14 + 0.36 * smoothstep( 0.05, 0.80, max( length( groundDx ), length( groundDy ) ) );
+    float soft_ = 0.04 + 0.10 * smoothstep( 0.004, 0.03, gPixel ) + 0.36 * smoothstep( 0.05, 0.80, max( length( groundDx ), length( groundDy ) ) );
     float over_ = smoothstep( 0.30, 0.80, land.z + ( wisp - 0.5 ) * 1.1 + ( fine.x - 0.5 ) * 0.35 ); // the sand stands higher there
-    rocky = gOn * smoothstep( 0.08 - soft_, 0.08 + soft_, rock.z - 0.32 * over_ - 0.72 + 0.52 * bare - 0.30 * ( lumps2.z - 0.45 ) - 0.30 * ( fine.x - 0.5 ) - 0.5 * ( soft.w - 0.5 ) ); }
+    float stands_ = rock.z - 0.32 * over_ - 0.80 + 0.52 * bare - 0.30 * ( lumps2.z - 0.45 ) - 0.30 * ( fine.x - 0.5 ) - 0.5 * ( soft.w - 0.5 ) + 0.10 * ( grains.z - 0.45 );
+    rocky = gOn * smoothstep( - soft_, soft_, stands_ );
+    // a plate has a thickness: where it breaks off steeply, a dark line lies at its foot, darkest on the side away from the sun; none where it goes down into the sand
+    float steep_ = length( rock.xy );
+    ledge = gOn * smoothstep( -0.20, -0.02, stands_ ) * smoothstep( 0.14, 0.02, stands_ ) * smoothstep( 0.10, 0.40, steep_ ) * smoothstep( 0.05, 0.015, gPixel ) * ( 0.55 + 0.45 * dot( rock.xy / max( steep_, 1e-3 ), uGroundSun.xz / max( length( uGroundSun.xz ), 1e-3 ) ) ); }
   float packed_ = ( 1.0 - dune ) * open * ( 1.0 - rocky );
 
   // ripples: two sizes, only on loose sand, bent round slopes and things, their fields with ragged ends
@@ -250,6 +254,7 @@ float groundSparkle = 0.0, groundTouch = 0.0;
     stone = mix( stone, dark * 0.75, 0.70 * smoothstep( 0.22, 0.80, length( rock.xy ) ) ); // its cracks and steps hold dark sand
     gBase = mix( gBase, mix( stone, gBase * ( 0.90 + 0.20 * rock.w ), 0.60 * dusty ), rocky ); gLight = mix( gLight, 1.0, 0.2 * rocky );
   }
+  gBase *= 1.0 - 0.62 * ledge;
   gBase = mix( gBase, uGroundSand * 0.80, strewn * 0.62 );
   gBase *= gLight * mix( 1.0, uGroundOwn.w, tended );
   gBase *= 1.0 - 0.30 * gOn * smoothstep( 0.16, 0.50, field.r ); // where a thing stands on it, little of the sky reaches the ground
