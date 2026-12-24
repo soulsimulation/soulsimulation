@@ -2366,6 +2366,8 @@ struct Clock {
     states: BTreeMap<Id, &'static str>,
     /// Loose things' ends (F10b, #3476), and the ends of owner's links the tick's acts ended.
     loose: Ends,
+    /// The things the world itself moves (#10179).
+    roaming: crate::roam::Roaming,
     unlinked: Vec<Id>,
     /// #5378: whose clients are away, and the gateway's words of it taken at the next tick.
     away: crate::away::Away,
@@ -8978,6 +8980,24 @@ impl Clock {
         }
     }
 
+    /// After the tick's acts: where each thing the world itself moves goes on, written when that changes (#10179).
+    fn roams(&mut self, now: Micros) {
+        let (Some(b), Some(e)) = (self.bodies.as_mut(), self.engine.as_ref()) else {
+            return;
+        };
+        let tree = self.replica.tree();
+        let loads = |b: &Bodies| e.carried_loads(tree, &b.runner.controller);
+        let entries = e.place_entries();
+        let out = self
+            .roaming
+            .tick(tree, b, &entries, loads, &self.effects, now);
+        if !out.is_empty() {
+            let mut roaming = std::mem::take(&mut self.roaming);
+            roaming.write(out, |effects| self.try_own(effects));
+            self.roaming = roaming;
+        }
+    }
+
     /// Steps 1 to 3 for the bodies (I4b): their due timers, skills and controller, to world time `now`; each move that
     /// ended is answered: a receipt naming its entries when done, else its reason by name. Each utterance a step
     /// started is written with its hearers (B11, #3369): the speaker's entry, as `sim::speech::entry` makes it.
@@ -12066,6 +12086,8 @@ impl Clock {
         // thing, leaves that form's links too, in this tick (a listener who rises is no longer in the lecture's
         // audience; a dancer who steps off the floor is no longer a dancer).
         self.untie(now);
+        // The things the world itself moves (#10179), on the ground and among the bodies as the tick leaves them.
+        self.roams(now);
         // The bodies as they stand after the tick's steps and starts, for the edit checker (G1d): before the tick's
         // frozen copy (6).
         if let (Some(w), Some(b)) = (&self.walkers, &self.bodies) {
@@ -14165,6 +14187,7 @@ pub fn start<S: Storage + 'static>(
         states_to: Vec::new(),
         states: BTreeMap::new(),
         loose,
+        roaming: Default::default(),
         unlinked: Vec::new(),
         away: away_state,
         presence: Vec::new(),

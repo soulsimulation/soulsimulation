@@ -77,9 +77,10 @@ pub const BOARD_MOST_MM: i64 = 4_000;
 /// The sections of a record: those the kind loader numbers, those the form runner reads (`forms`,
 /// `roles`), those beside its meaning, and `from`, the short file a record is written from (#6478): the same
 /// sections as a written entry's, so an activity from a short file is defined as it is written (#7307).
-const SECTIONS: [&str; 20] = [
+const SECTIONS: [&str; 21] = [
     "from", "format", "kind", "owner", "state", "links", "points", "slots", "children", "geometry",
     "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos", "ground", "crew",
+    "roams",
 ];
 /// Namespaces never a creator's.
 const RESERVED: [&str; 2] = ["souls", "eden"];
@@ -620,6 +621,7 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     }
     // #9006: where its crew stands, as a boot kind's entry says it.
     super::crew::Crew::read(&entry).or_else(invalid)?;
+    super::roams::Roams::read(&entry).or_else(invalid)?;
     let name = entry.get("kind").and_then(Json::str).unwrap_or("");
     let Some((ns, _)) = name.split_once(':') else {
         return invalid("kind is namespace:name");
@@ -1506,7 +1508,12 @@ pub fn under_open(entry: &Json) -> bool {
 /// frame: field 12's rows, as the import writes a seeded thing's from its model) gives those instead, so a thing with
 /// gaps (a rack frame's two posts) is walked through where a seeded one is. A list [`read`] would refuse gives none:
 /// a creator's record with one is never committed, and a content entry's are checked by its tests.
+///
+/// A thing the world itself moves (`roams`, #10179) has none: it goes out of everybody's way and is in nobody's.
 pub fn solids_of(entry: &Json) -> Option<Value> {
+    if entry.get("roams").is_some() {
+        return None;
+    }
     let g = entry.get("geometry")?;
     if let Some(v) = g.get("solids_mm") {
         return own_solids(v).ok();

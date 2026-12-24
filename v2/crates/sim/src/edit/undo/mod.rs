@@ -421,10 +421,10 @@ fn subtree(tree: &Tree, id: Id) -> Vec<Id> {
 /// A node's content hash for the conflict check: [`node_hash_without`] the fields holding the value that reads as
 /// unset ([`unset`], and a part's origin laid back), so such a field and its absence are the same state, and what the
 /// world alone writes after a change: an assembly's facts (E209), what it says of a load left held (#9464) or in the
-/// air (#9493), and on its root the sky's facts, which its timers write (#9771; those an edit set itself are compared
-/// apart, [`Batch::sky`]). It is worked out on the live tree once for an edit and three times for its undo, so a ground
-/// as large as the world stands in it by its blocks' hash (#10197). It is kept in memory only, with the rest of the
-/// history ([`History`]): no build ever compares one it did not make itself.
+/// air (#9493), where a thing it moves itself walks (#10179), and on its root the sky's facts, which its timers write
+/// (#9771; those an edit set itself are compared apart, [`Batch::sky`]). It is worked out on the live tree once for an
+/// edit and three times for its undo, so a ground as large as the world stands in it by its blocks' hash (#10197). It is
+/// kept in memory only, with the rest of the history ([`History`]): no build ever compares one it did not make itself.
 fn settled(unset: &Unset<'_>, id: Id) -> Option<Hash> {
     use crate::activity::carry;
     let n = unset.tree.handle(id).and_then(|h| unset.tree.node(h))?;
@@ -437,6 +437,7 @@ fn settled(unset: &Unset<'_>, id: Id) -> Option<Hash> {
             || k == crate::structure::F_BRACED
             || k == crate::structure::F_KEEPS
             || [carry::F_LEFT_HELD, carry::F_LEFT_IN_AIR].contains(&k)
+            || [replica::roam::F_ROAM, replica::roam::F_ROAM_NOW].contains(&k)
     };
     // A part's origin laid back (#5453: `[]`) reads as none: a part put back exactly where it lay is unchanged.
     let no_origin = |k, v: &replica::encode::Value| {
