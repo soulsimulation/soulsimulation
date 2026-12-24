@@ -524,7 +524,7 @@ fn i10415_it_goes_down_a_slope_and_not_over_an_edge() {
             };
             one(node, change)
         };
-        let ground = vec![set(F_TILE_SIZE, Value::Uint(16)), set(F_TILES, tiles)];
+        let ground = vec![set(F_TILE_SIZE, Value::Uint(16_000)), set(F_TILES, tiles)];
         edits(&mut w, ground);
         let from = here([0, 0]);
         let there = vec![made(&w, 1, (node, None), from, solid([150, 150, 300]))];
@@ -544,6 +544,9 @@ fn i10415_it_does_not_go_into_the_water() {
     let back = moves(&w, &[(w.boxes[1], [0, 0])]);
     let from = here([0, 0]);
     let dry = moved_by(&asked(&w, back.clone()), w.boxes[1], from);
+    let mut kinds = w.live.header().kinds.iter();
+    let a_place = kinds.find(|k| k.as_str().starts_with("eden:place@"));
+    let a_place = a_place.expect("a place's kind").clone();
     // On three sides of it, 5 cm off.
     let water = |n: u64, [x0, z0, x1, z1]: [i64; 4]| {
         let ring: [&[i64]; 4] = [&[x0, z0], &[x1, z0], &[x1, z1], &[x0, z1]];
@@ -555,7 +558,7 @@ fn i10415_it_does_not_go_into_the_water() {
             unreachable!()
         };
         if let Change::Create { kind, .. } = &mut cs[0].change {
-            *kind = Name::new("eden:place").unwrap();
+            *kind = a_place.clone();
         }
         // Its outline is in the ground's frame.
         put(std::slice::from_mut(&mut e), nth(n), Vec3::ZERO);

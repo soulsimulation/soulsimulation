@@ -306,7 +306,7 @@ fn i10415_where_it_stands_and_what_stays_are_said() {
     };
     let all = left(&live, &open, both());
     println!("{}", all.words);
-    let gone = the(tree, b, None);
+    let [it, gone] = [a, b].map(|id| the(tree, id, Some(&name("eden:place@1"))));
     let says = format!(
         "nothing is taken back; what was changed since stays: {it}'s place ({other} stands there by now); {gone} (not \
          back: too much stands there by now); next: change by hand what should be otherwise"
