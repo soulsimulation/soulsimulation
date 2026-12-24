@@ -1604,6 +1604,17 @@ impl Engine {
         town: &sim::walk::town::Town,
         thing: Id,
     ) -> Option<PutUp<'_>> {
+        let t0 = std::time::Instant::now();
+        let up = self.put_up_(tree, town, thing);
+        eprintln!("DBG3 put_up {} us, some {}", t0.elapsed().as_micros(), up.is_some());
+        up
+    }
+    fn put_up_(
+        &self,
+        tree: &Tree,
+        town: &sim::walk::town::Town,
+        thing: Id,
+    ) -> Option<PutUp<'_>> {
         let site = self.unfinished(tree, town, thing)?;
         let node = |id: Id| tree.node(tree.handle(id)?);
         let works = |a: &Id| {
@@ -1644,7 +1655,10 @@ impl Engine {
         if up.workers.contains(&body) || brings() {
             return None;
         }
-        let to = up.stand(town, c, body, taken)?;
+        let t0 = std::time::Instant::now();
+        let to = up.stand(town, c, body, taken);
+        eprintln!("DBG3 stand {} us, some {}", t0.elapsed().as_micros(), to.is_some());
+        let to = to?;
         Some((up.site.floor, to))
     }
 

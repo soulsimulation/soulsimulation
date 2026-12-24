@@ -209,7 +209,10 @@ impl Engine {
                 self.asides.insert(crew, a);
                 return;
             }
-            if let Some((way, far)) = self.place_aside(tree, b, crew, now, &a.went) {
+            let t0 = std::time::Instant::now();
+            let found = self.place_aside(tree, b, crew, now, &a.went);
+            eprintln!("DBG3 place_aside {} us, found {}", t0.elapsed().as_micros(), found.is_some());
+            if let Some((way, far)) = found {
                 let who = |ids: &BTreeSet<Id>| {
                     let seen = ids.iter().all(|id| self.open_obstacle(tree, *id));
                     match seen {
