@@ -12,8 +12,8 @@ import { MaterialLib } from './materials.ts';
 import './scenery.mesh.ts';
 import { MARS_FAR_LAND, MARS_PANORAMA } from '../../../../tools/god-skill/e2e/marsland-far-data.mjs';
 
-function world() {
-  const w = new WorldModel({ constants: { extent: 1200, ground: 'land' }, seed: 'far', state: { ground: { palette: 'desert' } } as never });
+function world(extent = 1200) {
+  const w = new WorldModel({ constants: { extent, ground: 'land' }, seed: 'far', state: { ground: { palette: 'desert' } } as never });
   for (const d of CORE_KIT as DefInput[]) w.defineDef(d, 'core', 0);
   const r = applyBatch(w, { ops: [{ op: 'place', def: 'core/far-land@1', p: [0, 0], params: MARS_FAR_LAND as never }, { op: 'place', def: 'core/panorama@1', p: [0, 0], params: MARS_PANORAMA as never }] } as never, 'god', 1);
   assert.equal(r.result.accepted, true, JSON.stringify(r.result));
@@ -49,6 +49,22 @@ test('far-land/1: Mars data within budget, nothing on the walkable terrain, join
   });
   assert.ok(Math.abs(ringMin - R[2]) < 0.01, `ring starts at ${ringMin}, terrain ends at ${R[2]}`);
   assert.ok(ringEdge >= 300, `ring vertices on the edge: ${ringEdge}`);
+});
+
+/** How far the ground ring reaches from its middle: the nearest and the farthest of its outer edge. */
+function reach(extent: number) {
+  const { obj } = build(world(extent), 'far-land/1'), ground = obj.getObjectByName('far land: ground') as THREE.Mesh, p = ground.geometry.attributes.position, most = new Map<number, number>();
+  assert.equal(obj.name, 'far land'); assert.ok(obj.userData.farLand, 'the look finds the ring by its name and its data');
+  for (let i = 0; i < p.count; i++) { const a = Math.round(Math.atan2(p.getZ(i), p.getX(i)) * 1000), r = Math.hypot(p.getX(i), p.getZ(i)); most.set(a, Math.max(most.get(a) ?? 0, r)); }
+  const all = [...most.values()].filter((r) => r > extent / 2 + 60); return { near: Math.min(...all), far: Math.max(...all) };
+}
+test('far-land/1: a world of 1.2 km keeps the radius it gives, to the metre (#10191)', () => {
+  assert.equal((MARS_FAR_LAND as { radius?: number }).radius ?? 2300, 2300);
+  const { near, far } = reach(1200); assert.ok(Math.abs(near - 2300) < 0.01 && Math.abs(far - 2300) < 0.01, `${near} to ${far}`);
+});
+test('far-land/1: a world of 4 km has its ring 300 m past its farthest corner, all the way round (#10191)', () => {
+  const side = Math.ceil(2000 / TILE_M) * TILE_M, want = Math.hypot(side, side) + 300, { near, far } = reach(4000);
+  assert.ok(Math.abs(near - want) < 0.01 && Math.abs(far - want) < 0.01, `${near} to ${far}, not ${want}`);
 });
 
 test('panorama/1: every range drawn, layered far to near, within budget; sea bearings carry water', () => {

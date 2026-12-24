@@ -13,6 +13,7 @@ import { TILE_M } from '@souls/ground';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { terrainColorFor } from './ground-palette.ts';
 import { waterMaterial, waterMesh } from './water.ts';
+import { largeGround } from '../FarGround.ts';
 import { GRADE_A, GRADE_B, GRADE_GLSL, GRADE_PARS } from '../atmosphere/grade.ts';
 import { NOISE_MAP } from '../atmosphere/chunks.ts';
 
@@ -156,7 +157,8 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   // the terrain picture covers whole tiles, so it can overhang the extent: start where it ends
   const [ex0, ez0, ex1, ez1] = m.ground().extent;
   const bx0 = Math.floor(ex0 / TILE_M) * TILE_M, bz0 = Math.floor(ez0 / TILE_M) * TILE_M, bx1 = Math.ceil(ex1 / TILE_M) * TILE_M, bz1 = Math.ceil(ez1 / TILE_M) * TILE_M, cx = (bx0 + bx1) / 2, cz = (bz0 + bz1) / 2, hx = (bx1 - bx0) / 2, hz = (bz1 - bz0) / 2;
-  const base = m.constants.base, R = num(P.radius, 2300), mottle = num(P.mottle, 0.5), seed = (ctx.entity.seed ?? 0) | 0;
+  // a large world's corners can lie beyond the radius it gives: the ring then goes 300 m past the farthest, all the way round
+  const base = m.constants.base, R = Math.max(num(P.radius, 2300), largeGround([ex0, ez0, ex1, ez1]) ? Math.hypot(hx, hz) + 300 : 0), mottle = num(P.mottle, 0.5), seed = (ctx.entity.seed ?? 0) | 0;
   const W = (p: V2[]): V2[] => p.map(([x, z]) => [x + ox, z + oz]);
   const terrainColor = terrainColorFor((m.state as { ground?: { palette?: string } }).ground?.palette);
   const tc = new THREE.Color();
