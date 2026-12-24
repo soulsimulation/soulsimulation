@@ -16,8 +16,10 @@ export class Unhurried {
   private open: THREE.Object3D | null = null; private inside = false; private turn = 0;
   private undo: (() => void) | null = null;
   private readonly asked = new WeakMap<Program, number>();
-  /** Only these are left out; null: all. */
-  only: { has(m: THREE.Material): boolean } | null = null;
+  /** What has been drawn since `start`: once somebody has seen it, it is never left out again, whatever program it needs next. */
+  private shown = new WeakSet<THREE.Object3D>();
+  /** Behind the cover (null) every draw may be left out, for nobody sees it. Afterwards only a thing that was never drawn, and wears one of these. */
+  only: Set<THREE.Material> | null = null;
 
   /** False: this renderer cannot tell whether a program is ready, and everything stays three's own. */
   start(renderer: THREE.WebGLRenderer): boolean {
@@ -34,9 +36,9 @@ export class Unhurried {
     programs.forEach(watch); programs.push = (...more) => { more.forEach(watch); return push.apply(programs, more); };
     const patient: typeof draw = (camera, scene, geometry, material, object, group) => {
       // another scene, or none: something drawn once and kept, as the map of a shadow
-      if (!this.open || scene !== this.open || this.only && !this.only.has(material)) { draw.call(renderer, camera, scene, geometry, material, object, group); return; }
+      if (!this.open || scene !== this.open || this.only && (!this.only.has(material) || this.shown.has(object))) { draw.call(renderer, camera, scene, geometry, material, object, group); return; }
       this.inside = true;
-      try { draw.call(renderer, camera, scene, geometry, material, object, group); } catch (e) { if (e !== NOT_YET) throw e; this.missed++; } finally { this.inside = false; }
+      try { draw.call(renderer, camera, scene, geometry, material, object, group); this.shown.add(object); } catch (e) { if (e !== NOT_YET) throw e; this.missed++; } finally { this.inside = false; }
     };
     renderer.renderBufferDirect = patient;
     this.undo = () => { if (renderer.renderBufferDirect === patient) renderer.renderBufferDirect = draw; if (Object.hasOwn(programs, 'push')) delete (programs as { push?: unknown }).push; for (const back of [...mine.values()]) back(); };
@@ -54,5 +56,5 @@ export class Unhurried {
   end() { this.open = null; }
   /** How many draws were left out since it was last asked; the next turn asks for their programs again. */
   count(): number { const n = this.missed; this.missed = 0; this.turn++; return n; }
-  stop() { this.open = null; this.only = null; this.missed = 0; this.undo?.(); this.undo = null; }
+  stop() { this.open = null; this.only = null; this.missed = 0; this.shown = new WeakSet(); this.undo?.(); this.undo = null; }
 }

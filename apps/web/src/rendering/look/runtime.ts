@@ -1,4 +1,5 @@
 import type * as THREE from 'three';
+import { Vector3 } from 'three';
 import { compileObject, waitForPrograms } from '../../gen-mesh/texture-budget.ts';
 import { sceneFinish } from '../WorldLook.ts';
 import { lookNextWanted } from './first-load.ts';
@@ -41,7 +42,7 @@ export class LookNext {
   private readonly passes: ScenePasses;
   /** The first picture is not whole yet: programs it needs are still being linked beside the page. The page's cover stays till then. */
   waiting = false;
-  private waitedFrom = 0; private rest = 0;
+  private waitedFrom = 0; private rest = 0; private readonly eye = new Vector3();
   private halfFloat: boolean | null = null;
   private list: { list: DrawList; undo: () => void } | null = null;
   private gathered = false;
@@ -106,17 +107,29 @@ export class LookNext {
   }
   private arrive() {
     const now = performance.now(); this.waitedFrom ||= now;
-    if (this.unhurried.count()) { if (now - this.waitedFrom > LONGEST_MS) this.unhurried.stop(); return; } // the next frame then waits for what is left
+    const left = this.unhurried.count();
+    if (left) { if (now - this.waitedFrom > LONGEST_MS) { this.unhurried.stop(); console.warn(`look: ${left} draws of the first picture had no program after ${LONGEST_MS / 1000} s, the page waits for them now`); } return; } // the next frame is whole
     this.waiting = false; if (!this.unhurried.on) return;
     const late = new Set<THREE.Material>(), turn = ++this.rest; this.unhurried.only = late;
     void whenMarked('card-done').then(() => this.askRest(late, () => turn === this.rest && this.on));
   }
-  /** Everything of the scene that no picture has shown yet: its programs are asked for one at a time, and it is drawn once they are there. */
+  /** Everything of the scene that no picture has shown yet: its programs are asked for, the nearest first, a few in a turn, and it is
+   *  drawn once they are there. What is hidden may be there to take the place of something seen: it is asked for, last, and never left out. */
   private async askRest(late: Set<THREE.Material>, current: () => boolean) {
-    const { scene, renderer } = this.options, todo: THREE.Object3D[] = [], drawn = (m: THREE.Material) => (renderer.properties.get(m) as { __version?: number }).__version !== undefined;
-    if (current()) scene.traverse((o) => { const m = (o as THREE.Mesh).material; if (m) for (const one of Array.isArray(m) ? m : [m]) if (!late.has(one) && !drawn(one)) { late.add(one); if (todo.at(-1) !== o) todo.push(o); } });
-    for (const o of todo) { await new Promise((r) => { setTimeout(r, REST_MS); }); if (!current()) return; const m = (o as THREE.Mesh).material; for (const one of Array.isArray(m) ? m : [m]) this.visit(one, o); void compileObject(Object.create(o, { children: { value: [] } }) as THREE.Object3D); } // it alone, without what hangs on it
-    await waitForPrograms(renderer, new Set(late), current, LONGEST_MS); if (current()) this.unhurried.stop();
+    if (!current()) return;
+    const { scene, renderer } = this.options, eye = this.eye, todo = new Map<THREE.Material, { object: THREE.Object3D; away: number }>();
+    const look = (o: THREE.Object3D, seen: boolean) => {
+      seen &&= o.visible; const m = (o as THREE.Mesh).material;
+      if (m) { const away = seen ? awayFrom(o, eye) : Infinity; for (const one of Array.isArray(m) ? m : [m]) if ((renderer.properties.get(one) as { __version?: number }).__version === undefined) { const had = todo.get(one); if (!had || away < had.away) todo.set(one, { object: o, away }); } }
+      for (const c of o.children) look(c, seen);
+    };
+    look(scene, true);
+    const all = [...todo].sort((a, b) => a[1].away - b[1].away); for (const [m, { away }] of all) if (away < Infinity) late.add(m);
+    for (let i = 0; i < all.length;) {
+      await new Promise((r) => { setTimeout(r, REST_MS); }); if (!current()) return;
+      for (const from = performance.now(); i < all.length && performance.now() - from < ASK_MS; i++) { const [m, { object }] = all[i]!; this.visit(m, object); void compileObject(Object.create(object, { children: { value: [] } }) as THREE.Object3D); } // it alone, without what hangs on it
+    }
+    await waitForPrograms(renderer, new Set(todo.keys()), current, LONGEST_MS); if (current()) this.unhurried.stop();
   }
   private hurry() { this.waiting = false; this.rest++; this.unhurried.stop(); }
   private gather(list: DrawList) {
@@ -127,7 +140,7 @@ export class LookNext {
   /** Before a draw: the registered features, in order. One that throws is dropped, not the frame. */
   frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed' | 'link'>) {
     const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false, link: this.link };
-    this.gatherFirst();
+    this.gatherFirst(); if (this.unhurried.on) this.eye.setFromMatrixPosition(now.camera.matrixWorld);
     if (this.registry !== lookRegistryVersion()) this.reevaluate();
     const changed = this.recordChanged;
     for (const feature of this.features) {
@@ -180,8 +193,14 @@ export class LookNext {
     setMaterialPatches(material, mine.filter((p) => p.patch || p.uniforms), { record, tier });
   }
 }
-/** How long the cover may stay for programs, and how much of the time the page has to itself between two of the rest; ms. */
-const LONGEST_MS = 20_000, REST_MS = 16;
+/** How long the cover may stay for programs, how long a turn asks for the rest, and what the page has to itself between two; ms. */
+const LONGEST_MS = 20_000, ASK_MS = 10, REST_MS = 16;
+/** Metres from the eye to the nearest of it. */
+function awayFrom(o: THREE.Object3D, eye: THREE.Vector3): number {
+  const ball = (o as THREE.InstancedMesh).boundingSphere ?? (o as THREE.Mesh).geometry?.boundingSphere; if (!ball) return 0;
+  const e = o.matrixWorld.elements; return Math.max(0, at.copy(ball.center).applyMatrix4(o.matrixWorld).distanceTo(eye) - ball.radius * Math.hypot(e[0], e[1], e[2]));
+}
+const at = new Vector3();
 type DrawList = ReturnType<THREE.WebGLRenderer['renderLists']['get']>;
 const DROPPED: LookFrame = { id: 'dropped' };
 function undoAll(all: readonly ((() => void) | void)[]) { for (const undo of all) if (undo) try { undo(); } catch (e) { console.warn('look: undo', e); } }

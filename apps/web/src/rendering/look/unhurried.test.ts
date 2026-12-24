@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { Unhurried } from './unhurried.ts';
 import { ScenePasses } from './scene-passes.ts';
 import { LookNext, registerLookPatch } from './index.ts';
 import { insertShaderText } from './material-hooks.ts';
 import { WorldPost } from '../WorldLook.ts';
+import { LookSwitch } from './first-load.ts';
 import { arrivalMark } from '../../arrival-marks.ts';
 import { setTextureRenderer } from '../../gen-mesh/texture-budget.ts';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -64,22 +66,45 @@ void test('the passes of the picture wait for nothing either, and only while the
   passes.begin(); passes.end(); assert.deepEqual(told, [scene, 'end']); passes.dispose();
 });
 
-void test('the first picture: its cover stays until it is whole, nothing was held up for it, and what is not in it is asked for afterwards', async () => {
+/** A live view of the look over that canvas: the page's own way to draw a frame. */
+function view(search = '?look=next', tier: 'full' | 'phone' = 'full') {
+  const { seen, renderer } = canvas(), { scene, camera } = world(), post = new WorldPost(), draw = renderer.renderBufferDirect, asked: string[] = [];
+  const look = new LookNext({ worldId: 'w', renderer, scene, available: true, tier, search, worlds: { w: { bloom: { strength: 1 }, occlusion: { strength: 1 } } } }), light = { sun: scene.children[0], hemi: new THREE.HemisphereLight(), setLookScale() {} };
+  const frame = () => { if (look.on) look.frame({ camera, light, shot: false, daylight: 1, night: 0, hour: 12, dt: 0.016, seconds: 1, target: new THREE.Vector3(), groundHeight: () => 0 } as unknown as Parameters<LookNext['frame']>[0]); post.render(renderer, scene, camera); if (look.on) look.collect(); assert.equal(post.failed, false); };
+  const put = (name: string, z: number, shown = true) => { const m = new THREE.MeshPhongMaterial({ name }), o = new THREE.Mesh(new THREE.BoxGeometry(), m); m.defines = { [name]: 1 }; m.onBeforeCompile = () => { asked.push(name); }; o.position.z = z; o.visible = shown; o.updateMatrixWorld(); o.geometry.computeBoundingSphere(); scene.add(o); return o; };
+  return { seen, renderer, scene, camera, look, frame, put, asked, untouched: () => renderer.renderBufferDirect === draw && !Object.hasOwn(renderer.info.programs!, 'push') };
+}
+
+void test('without the look, on a phone, and where the world has no pass, the page links and draws as ever', () => {
+  for (const v of [view(''), view('?look=off'), view('?look=next', 'phone')]) { v.look.scan(v.scene); assert.equal(v.look.asksItself(), false); assert.equal(v.look.waiting, false); v.frame(); assert.ok(v.untouched()); assert.ok(v.seen.held > 0); v.look.dispose(); }
+  const page = readFileSync(new URL('../../LiveWorld.tsx', import.meta.url), 'utf8'), off = new LookSwitch({ available: true, search: '', worldId: 'w' } as unknown as ConstructorParameters<typeof LookSwitch>[0]);
+  assert.deepEqual([off.look, off.asksItself(), off.waiting], [null, false, false]); // the two places the page asks
+  assert.match(page, /if\(!shotMode&&!eyes&&lookNext\.asksItself\(\)\)return;[^\n]*\n\s*await compileSceneAsync\(renderer,scene,camera,3000,/); assert.match(page, /!holdDraw&&!lookNext\.waiting&&initialGate\?\.snapshot\(\)\.stage==='first-frame'/);
+});
+
+void test('a program that never gets ready keeps the cover for so long and no longer: then the page waits as ever, and says so', (t) => {
+  const { seen, look, frame, scene, untouched } = view(), told = t.mock.method(console, 'warn', () => {}); let now = 1000; t.mock.method(performance, 'now', () => now);
+  look.scan(scene); assert.equal(look.asksItself(), true); frame(); const { held } = seen; now += 19_000; frame(); assert.equal(look.waiting, true); assert.equal(seen.held, held);
+  now += 2000; frame(); assert.ok(untouched()); assert.equal(told.mock.calls.filter((c) => /first picture/.test(String(c.arguments[0]))).length, 1); frame(); assert.equal(look.waiting, false); assert.ok(seen.held > held); look.dispose();
+});
+
+void test('the first picture: its cover stays until it is whole and nothing was held up for it; the rest is asked for afterwards, the nearest first', async () => {
   const undo = registerLookPatch({ id: 'test-mark', order: 1, applies: () => true, patch: (shader) => insertShaderText(shader, 'fragmentShader', '#include <common>', '// marked') });
   try {
-    const { seen, renderer } = canvas(), { scene, camera } = world(), post = new WorldPost(), draw = renderer.renderBufferDirect, options = { worldId: 'w', renderer, scene, available: true, worlds: { w: { bloom: { strength: 1 }, occlusion: { strength: 1 } } } };
-    const behind = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial()); behind.position.z = 50; scene.add(behind);
-    const off = new LookNext({ ...options, tier: 'full', search: '' }); assert.equal(off.asksItself(), false); assert.equal(renderer.renderBufferDirect, draw, 'without the look nothing is touched');
-    const phone = new LookNext({ ...options, tier: 'phone', search: '?look=next' }); assert.equal(phone.asksItself(), false); phone.dispose();
-    const look = new LookNext({ ...options, tier: 'full', search: '?look=next' }), light = { sun: scene.children[0], hemi: new THREE.HemisphereLight(), setLookScale() {} };
-    const frame = () => { look.frame({ camera, light, shot: false, daylight: 1, night: 0, hour: 12, dt: 0.016, seconds: 1, target: new THREE.Vector3(), groundHeight: () => 0 } as unknown as Parameters<LookNext['frame']>[0]); post.render(renderer, scene, camera); look.collect(); };
+    const { seen, renderer, scene, camera, look, frame, put, asked, untouched } = view(), far = put('FAR', 60), near = put('NEAR', 20), spare = put('SPARE', 8, false), front = put('FRONT', 0);
     look.scan(scene); assert.equal(look.asksItself(), true); assert.equal(look.waiting, true);
     frame(); const { linked, held } = seen; assert.ok(linked > 8, `${linked}: the scene's and the passes'`); assert.equal(look.waiting, true);
     frame(); assert.deepEqual([seen.linked, seen.held], [linked, held], 'the second frame asks for nothing new and waits for nothing'); assert.equal(look.waiting, true);
-    seen.ready = true; frame(); assert.equal(look.waiting, false); assert.deepEqual([seen.linked, seen.held], [linked, held], 'none is linked twice');
-        seen.ready = false; const release = setTextureRenderer(renderer, scene, camera); arrivalMark('card-done'); await pause(60); assert.equal(seen.linked, linked + 1, 'what stands behind the camera is asked for now');
-    behind.position.z = 0; frame(); frame(); assert.deepEqual([seen.linked, seen.held], [linked + 1, held], 'in view before its program is there: it isn\'t drawn yet, and nobody waits');
-    seen.ready = true; seen.drawn = 0; await pause(60); assert.equal(renderer.renderBufferDirect, draw, 'all there: three\'s own again'); frame(); assert.deepEqual([seen.linked, seen.held], [linked + 1, held]); release();
-    assert.equal(look.asksItself(), false, 'only once'); look.dispose(); off.dispose(); assert.equal(post.failed, false);
+    seen.ready = true; frame(); assert.equal(look.waiting, false); assert.deepEqual([seen.linked, seen.held], [linked, held], 'none is linked twice'); assert.deepEqual(asked, ['FRONT']);
+
+    seen.ready = false; const release = setTextureRenderer(renderer, scene, camera); arrivalMark('card-done'); await pause(80); assert.deepEqual(asked, ['FRONT', 'NEAR', 'FAR', 'SPARE'], 'what stands behind the camera is asked for now'); const after = linked + 3; assert.equal(seen.linked, after);
+    near.position.z = far.position.z = 0; frame(); frame(); assert.deepEqual([seen.linked, seen.held], [after, held], 'in view before its program is there: it isn\'t drawn yet, and nobody waits');
+    // what somebody has seen never goes: it is waited for, whether its own material changes or it is given one that is still on its way
+    seen.drawn = 0; frame(); const all = seen.drawn; front.material.defines = { OTHER: 1 }; front.material.needsUpdate = true; frame(); assert.deepEqual([seen.held, seen.drawn], [held + 1, all * 2]);
+    front.material = far.material; frame(); assert.deepEqual([seen.held, seen.drawn], [held + 2, all * 3]);
+    // nor does one that takes the place of something seen; and no pass is ever left out
+    spare.position.z = 0; spare.visible = true; frame(); assert.equal(seen.held, held + 3); seen.drawn = 0; frame(); const whole = seen.drawn; assert.equal(whole, all + 2, 'all but the near one');
+    (look as unknown as { passes: { ends: Map<string, THREE.ShaderMaterial> } }).passes.ends.forEach((m) => { m.defines = { NEW: 1 }; m.needsUpdate = true; }); seen.drawn = 0; frame(); assert.deepEqual([seen.held, seen.drawn], [held + 4, whole], 'the last pass is waited for, and drawn');
+    seen.ready = true; await pause(60); assert.ok(untouched(), 'all there: three\'s own again'); const last = seen.held; frame(); assert.equal(seen.held, last); assert.equal(look.asksItself(), false, 'only once'); release(); look.dispose();
   } finally { undo(); }
 });
