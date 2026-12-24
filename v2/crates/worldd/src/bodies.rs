@@ -6644,24 +6644,46 @@ mod taken_tests {
         }
     }
 
-    /// #8145: walks that end after 15 s with nobody any nearer. A build's members have a try each and are left where
-    /// they stand 45 s after they set out, 30 s after their walks first ended; the others are as they were.
+    /// #8145: two who never get through: each walk ends where it began, 15 s on, as the world ends one that gets
+    /// nowhere. A build's two have a try each and are left off their places 45 s after they set out. Two of another
+    /// activity walk together each time, for 90 s, as they did.
     #[test]
     fn i8145_a_builds_members_are_left_off_their_places_after_a_try_each() {
         use crate::engine::steps::LED_GIVEN_UP;
         const S: Micros = 1_000_000;
-        let left_at = |most: Option<Micros>| {
-            let (mut now, mut last, mut tries) = (15 * S, None, 0);
-            while let Again::Walk(idle, first) = walk_again(last, 2, now, most) {
-                last = Some((2, idle, now, first));
-                tries += 1;
-                now += 15 * S;
+        let (one, two) = (id(1), id(2));
+        let at = |x: i64| Vec3::new(x * M, 0, 30 * M);
+        let left_off = |build: bool| {
+            let (mut b, ground) = world(&[(one, at(0)), (two, at(2))]);
+            let of = |who| (who, BTreeSet::from([id(100)]));
+            b.runner
+                .activity_memberships([one, two].map(of).into_iter().collect());
+            let todo = [(one, at(3)), (two, at(-2))]
+                .map(|(who, to)| (id(100), who, who, ground, to, Quat::IDENTITY));
+            let builds = if build { 0 } else { todo.len() };
+            let (from, mut walked) = (b.runner.now, Vec::new());
+            loop {
+                let (taken, _) =
+                    b.take_places_facing(&todo, &BTreeMap::new(), builds, |_, _, _| false);
+                assert_eq!(taken.placed, Vec::new());
+                if !taken.off.is_empty() {
+                    assert_eq!(taken.off.len(), 2);
+                    return ((b.runner.now - from) / S, walked);
+                }
+                let walks: Vec<Id> = b.place_moves.keys().map(|k| k.1).collect();
+                assert!(!walks.is_empty() && walked.len() < 10, "{walked:?}");
+                for who in &walks {
+                    b.runner.end_order(*who);
+                    b.live.remove(who);
+                }
+                walked.push(walks);
+                b.runner.now += 15 * S;
             }
-            assert_eq!(walk_again(last, 2, now, most), Again::Leave);
-            (now / S, tries)
         };
-        assert_eq!(left_at(Some(LED_GIVEN_UP)), (45, 2));
-        assert_eq!(left_at(None), (90, 5));
+        let both = vec![one, two];
+        let in_turn = vec![both.clone(), vec![one], vec![two]];
+        assert_eq!(left_off(true), (45, in_turn));
+        assert_eq!(left_off(false), (90, vec![both; 6]));
         // One came onto its place: the rest again at once, and their time begins anew.
         assert_eq!(
             walk_again(Some((2, 1, 30 * S, 15 * S)), 1, 40 * S, Some(LED_GIVEN_UP)),

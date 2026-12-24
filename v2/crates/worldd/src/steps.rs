@@ -269,7 +269,7 @@ fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
                 Until::At(_) | Until::Near(_, _) => "a minute on",
             };
             let next = match w.member {
-                true => " Next, both wait, or one of the two leaves the build.".to_owned(),
+                true => " Next, both wait.".to_owned(),
                 false => format!(" Next, {by} moves away."),
             };
             format!("{place}: {by} is in the way. {WAIT} once {by} has moved, or {or}.{next}")
@@ -4549,7 +4549,7 @@ mod station_tests {
             (
                 kept(there(true), Until::At(0)),
                 format!(
-                    "{place}: 07:9 is in the way. {wait} once 07:9 has moved, or a minute on. Next, both wait, or one of the two leaves the build."
+                    "{place}: 07:9 is in the way. {wait} once 07:9 has moved, or a minute on. Next, both wait."
                 ),
             ),
             (
