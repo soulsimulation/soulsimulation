@@ -282,8 +282,7 @@ struct Was {
     /// Its pose in its parent's frame; none for the zone's root.
     pose: Option<Pose>,
     audience: Audience,
-    /// Shared with the tree they were read from: the open ground's hold all its tiles.
-    fields: Arc<BTreeMap<u64, Value>>,
+    fields: BTreeMap<u64, Value>,
     moving: bool,
 }
 
@@ -345,7 +344,7 @@ impl Before {
                     parent: n.parent(),
                     pose,
                     audience: n.audience(),
-                    fields: Arc::clone(n.shared_fields()),
+                    fields: n.fields().clone(),
                     moving: n.moved().is_some(),
                 },
             );
@@ -625,7 +624,7 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Result<Vec<Write>
                 kind: w.kind.clone(),
                 pose,
                 audience: w.audience,
-                fields: (*w.fields).clone(),
+                fields: w.fields.clone(),
             },
         });
         stack.extend(kids.get(&id).into_iter().flatten().rev());
@@ -700,7 +699,7 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Result<Vec<Write>
                 },
             });
         }
-        for (field, to) in w.fields.iter() {
+        for (field, to) in &w.fields {
             let here = n.fields().get(field);
             if here == Some(to) {
                 continue;
@@ -708,7 +707,7 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Result<Vec<Write>
             // #8380: a field the batch wrote as rows goes back as the rows it changed.
             let rows = here
                 .filter(|_| rowed.contains(&(*id, *field)))
-                .and_then(|h| replica::edit::changed_to(h, to));
+                .and_then(|h| tree.changed_to(*field, h, to));
             let change = match rows {
                 Some((rows, len)) => Change::Rows {
                     node: *id,
@@ -1247,9 +1246,7 @@ impl History {
             .map(|id| (id, settled(&unset, id)))
             .collect();
         let root = tree.node(tree.root()).map(|n| n.id());
-        let was = root
-            .and_then(|r| before.nodes.get(&r))
-            .map(|w| &*w.fields);
+        let was = root.and_then(|r| before.nodes.get(&r)).map(|w| &w.fields);
         let sky = (0..SKY.len())
             .filter(|which| {
                 // A creator's weather may be set by its end alone.

@@ -59,7 +59,10 @@ struct W {
 impl W {
     fn new(limit: usize) -> W {
         let bytes = fixture_bytes(FIXTURE_HEADER).expect("bytes");
-        let header = Header::read(&bytes).expect("a header");
+        W::under(Header::read(&bytes).expect("a header"), limit)
+    }
+
+    fn under(header: Header, limit: usize) -> W {
         let names = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect();
         let thing = |children: &[&str], slots: Vec<(u64, &[&str])>| Kind {
             owner: "thing".to_owned(),
@@ -91,7 +94,7 @@ impl W {
         let disk = Mem::default();
         let (log, _) = Log::open(Mem(disk.0.clone()), 1).expect("a log");
         W {
-            live: Replica::start(&bytes).expect("a replica"),
+            live: Replica::start(header.stored()).expect("a replica"),
             header,
             world: World {
                 creator: Id::new(Scope([0xc0; 16]), 1).expect("an id"),
@@ -1708,7 +1711,10 @@ fn a_place_at_day_30_has_its_kinds_timed_fields_set_at_the_commit() {
 #[test]
 fn a_rows_edit_and_its_undo_and_redo_carry_only_the_rows_they_change() {
     const ROWS: u64 = 90;
-    let mut w = W::new(KEPT_MOST);
+    // A world made now, which keeps a field of tiles in blocks.
+    let bytes = fixture_bytes(FIXTURE_HEADER).expect("bytes");
+    let header = Header::read(&bytes).and_then(|h| h.beginning(1));
+    let mut w = W::under(header.expect("a header"), KEPT_MOST);
     let (_, cr, _, _) = w.furnish(None);
     let row = |k: u64, b: u8| {
         Value::Array(vec![
@@ -1837,6 +1843,49 @@ fn a_rows_edit_and_its_undo_and_redo_carry_only_the_rows_they_change() {
     let r = w.redo().expect("redone");
     assert_eq!(rows_of(&r.part), vec![(cr, ROWS, vec![row(64, 9)])]);
     assert_eq!(held(&w), Some(longer));
+}
+
+/// #10197: a world made before a field of tiles was kept in blocks writes nothing a build from then does not read: a row
+/// that the field did not hold is added, taken off and put back as a set of the whole field, as it always was.
+#[test]
+fn a_row_added_in_a_world_from_before_blocks_is_a_set_of_the_field() {
+    const ROWS: u64 = 90;
+    let mut w = W::new(KEPT_MOST);
+    let (_, cr, _, _) = w.furnish(None);
+    assert!(!w.live.header().tiles_in_blocks());
+    let row = |k: u64| {
+        let bytes = Value::Bytes(vec![1; 4096]);
+        Value::Array(vec![Value::Uint(k), Value::Uint(0), bytes])
+    };
+    let whole = |n: u64| Value::Array((0..n).map(row).collect());
+    let on = Ref::Node(cr);
+    let set = Op::Set {
+        node: on,
+        field: ROWS,
+        to: whole(64),
+    };
+    w.edit(vec![set], None);
+    let add = Op::Rows {
+        node: on,
+        field: ROWS,
+        rows: vec![row(64)],
+    };
+    let added = w.edit(vec![add], None).part;
+    let undone = w.undo(&mut ok()).expect("undone").part;
+    let redone = w.redo().expect("redone").part;
+    for (part, n) in [(added, 65), (undone, 64), (redone, 65)] {
+        let changes: Vec<&Change> = part
+            .effects
+            .iter()
+            .flat_map(|e| e.changes())
+            .map(|c| &c.change)
+            .collect();
+        assert!(
+            matches!(changes[..], [Change::Set { node, field: ROWS, to, .. }]
+                if *node == cr && *to == whole(n)),
+            "{n} rows"
+        );
+    }
 }
 
 /// #8380: an edit that changes nothing is a batch of its own: its undo writes nothing and leaves the edit before it in

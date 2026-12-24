@@ -2089,6 +2089,8 @@ struct Made {
 /// A tree as a checkpoint's records, `{1: [[audience, state hash], ...], 2: [[hash, record], ...]}`: field 10 of a
 /// generation's seed.
 fn sealed(tree: &replica::tree::Tree) -> R<Value> {
+    let mut tree = tree.clone();
+    tree.cut_fields(true);
     let sealed = tree.seal_whole()?;
     let audience = |a: Audience| match a {
         Audience::Everyone => Value::Map(BTreeMap::from([(1, Value::Uint(1))])),

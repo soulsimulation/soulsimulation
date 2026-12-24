@@ -27,12 +27,11 @@ pub(crate) mod blocks;
 mod check;
 #[cfg(test)]
 mod orphan_tests;
-mod rowed;
 mod seal;
 
-pub use blocks::{in_blocks, is_index};
+pub use blocks::{field_of, in_blocks, is_index};
 pub use check::{F_BORROWS, Rules, Sizes, lent_by, lent_takes};
-pub use seal::{BIG_FIELD, CHUNK, CHUNK_KEY, CHUNKED, CUT, FIELD_APART, FIELDS_APART, Sealed};
+pub use seal::{BIG_FIELD, CHUNK, CHUNK_KEY, CHUNKED, FIELD_APART, FIELDS_APART, Sealed};
 
 use crate::effects::{
     Body, Change, Effect, Flight, Header, LinkState, NodeState, Part, Refusal, State, TimerRec,
@@ -341,7 +340,7 @@ pub struct Tree {
     cuts: HashMap<u32, BTreeMap<u64, blocks::Kept>>,
     /// The places of blocks that hold none any more, for the next seal ([`Sealed`]'s `gone`).
     gone: Vec<(Id, u64)>,
-    /// Whether a field of tiles is cut into blocks (`blocks`): [`CUT`] at the start.
+    /// Whether a field of tiles is cut into blocks (`blocks`): as the world's header says ([`Tree::cut_fields`]).
     cut: bool,
     /// Whether its child lists past [`CHUNK`] are chunked (`seal`, #6675): [`CHUNKED`] at the start.
     chunked: bool,
@@ -406,7 +405,7 @@ impl Tree {
             bigs: HashMap::new(),
             cuts: HashMap::new(),
             gone: Vec::new(),
-            cut: CUT,
+            cut: false,
             chunked: CHUNKED,
             apart: FIELDS_APART,
             held_fields: [0; 4],
@@ -908,12 +907,6 @@ impl Tree {
         to: Value,
         squares: Option<BTreeSet<blocks::At>>,
     ) {
-        // Fields a copy of the tree holds too are written to a copy, without the value this one replaces.
-        let fields = &self.nodes[slot as usize].fields;
-        if Arc::strong_count(fields) > 1 {
-            let to = Arc::new(rowed::but(fields, field, to));
-            return self.set_fields(slot, field, to, squares);
-        }
         self.touch(slot);
         self.holds_field(field);
         self.recut(slot, field, squares.as_ref());
@@ -925,24 +918,6 @@ impl Tree {
                 Some(v) => f.insert(field, v),
                 None => f.remove(&field),
             };
-        });
-    }
-
-    /// [`Tree::set_rows`] with all the node's fields as they then are, `to`: `field` alone is another.
-    fn set_fields(
-        &mut self,
-        slot: u32,
-        field: u64,
-        to: Arc<BTreeMap<u64, Value>>,
-        squares: Option<BTreeSet<blocks::At>>,
-    ) {
-        self.touch(slot);
-        self.holds_field(field);
-        self.recut(slot, field, squares.as_ref());
-        let was = std::mem::replace(&mut self.nodes[slot as usize].fields, to);
-        self.log(move |t| {
-            t.recut(slot, field, squares.as_ref());
-            t.nodes[slot as usize].fields = was;
         });
     }
 
@@ -1217,6 +1192,7 @@ impl Tree {
         then: impl FnOnce() -> R<T>,
     ) -> R<T> {
         debug_assert!(self.undo.is_empty() && self.dead.is_empty());
+        self.cut_fields(header.tiles_in_blocks());
         self.changes += 1;
         let mut result = Ok(());
         for (k, e) in effects.iter().enumerate() {
@@ -1523,14 +1499,9 @@ impl Tree {
                 own.check(*node)?;
                 let slot = self.live(*node)?;
                 own.audience(self.nodes[slot as usize].audience, *node)?;
-                let fields = &self.nodes[slot as usize].fields;
-                match rowed::fields_with(fields, *field, rows, *len)? {
-                    Some(to) => self.set_fields(slot, *field, to, blocks::touched(rows)),
-                    None => {
-                        let to = crate::effects::rows_into(fields.get(field), rows, *len)?;
-                        self.set_rows(slot, *field, to, blocks::touched(rows));
-                    }
-                }
+                let now = self.nodes[slot as usize].fields.get(field);
+                let to = crate::effects::rows_into(now, rows, *len)?;
+                self.set_rows(slot, *field, to, blocks::touched(rows));
             }
             Change::Link {
                 link,

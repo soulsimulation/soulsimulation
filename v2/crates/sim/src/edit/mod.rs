@@ -936,7 +936,7 @@ fn effects(
                 if to == now {
                     continue;
                 }
-                let change = match replica::edit::changed_to(&now, &to) {
+                let change = match tree.changed_to(*on, &now, &to) {
                     Some((rows, len)) => {
                         fields.insert((n, *on), to);
                         Change::Rows {

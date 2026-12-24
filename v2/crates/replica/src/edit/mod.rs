@@ -329,19 +329,16 @@ pub const LINK_ROW_MOST: usize = 16;
 /// keeps a batch's part well under it, with room for the rest of its tick.
 pub const WRITTEN_MOST: usize = 16 << 20;
 
-/// The most encoded bytes that `rows` put into the field `now`, making it `to`, write: those rows as they then stand
-/// ([`changed_to`]), so a small edit of a large ground is a small one. The whole field where its rows are not told apart
-/// by their first two values, or it has none: it is then set whole.
-pub(crate) fn rows_size(now: Option<&Value>, rows: &[Value], to: &Value) -> usize {
-    let (Some(Value::Array(now)), Value::Array(made)) = (now, to) else {
+/// The most encoded bytes that `rows` write into a field, making it `to`: the whole field, as a set does; or `alone`,
+/// those rows as they then stand, so a small edit of a large ground is a small one. Alone only where the field stands
+/// in blocks before and after ([`crate::tree::Tree::keeps_in_blocks`]) and nothing in the batch wrote it before: what
+/// the world keeps of it is then bounded by its blocks, and every write of a field holds the one before it until the
+/// batch is in, so a second write counts whole.
+pub(crate) fn rows_size(rows: &[Value], to: &Value, alone: bool) -> usize {
+    let Value::Array(made) = to else {
         return encoded_len(to);
     };
-    let mut keys = BTreeSet::new();
-    let mut apart = !now.is_empty();
-    for r in now {
-        apart &= row_key(r).is_some_and(|k| keys.insert(k));
-    }
-    if !apart {
+    if !alone {
         return encoded_len(to);
     }
     let sent: BTreeSet<Vec<u8>> = rows
@@ -892,7 +889,11 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 if let Err(why) = crate::tint::check(*field, &to) {
                     return refuse(here, "edit.tint-malformed", why);
                 }
-                written = write_size(here, written, rows_size(now.as_ref(), rows, &to))?;
+                let kept = |v: &Value| tree.keeps_in_blocks(*field, v);
+                let alone = !fields.contains_key(&(*node, *field))
+                    && now.as_ref().is_some_and(kept)
+                    && kept(&to);
+                written = write_size(here, written, rows_size(rows, &to, alone))?;
                 if let Ref::Node(id) = node {
                     reads.push((i, *id));
                 }
