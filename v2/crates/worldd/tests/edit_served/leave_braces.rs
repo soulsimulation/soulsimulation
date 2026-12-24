@@ -1,6 +1,6 @@
-//! #9983: the leave of one who holds a standing part that is not braced yet is told why it waits while the others bring
-//! what braces that part, and takes effect then: the part never comes down. Where they cannot, it is met as any other
-//! holder's: its part is laid down first.
+//! #9983: one who leaves a build and holds a standing part that is not braced yet lays it down first, as any holder. Where
+//! there is no room for that, its leave waits while the others bring what braces the part, it is told so, and it goes
+//! then: the part never comes down.
 use super::*;
 use replica::world_model::show;
 use sim::activity::carry::grips;
@@ -300,23 +300,40 @@ fn frames_and(beams: i64, w: &Seeded, stock: &BTreeMap<String, Id>) -> Vec<Op> {
     .collect()
 }
 
-/// `one` asks to leave where there is room to lay its frame down: that happens as it always did, nobody takes up what
-/// lies there meanwhile, and it is told of no wait for the others.
+/// `one` asks to leave where there is room to lay its frame down: that happens as it always did. From its ask on nobody
+/// is sent to what lies there, begins to carry it or takes it up, and it is told of no wait for the others.
 fn laid_down_first(mut up: Up) {
     let one = up.held[0];
     let since = logged_all(&up.b.w).len();
+    let at_work: BTreeSet<u64> = worked_on(&up.b.w, up.b.site).into_iter().collect();
     up.asks_to_leave(one.body);
     up.gone(one, 60, |t| {
         for (crew, h) in holds(t) {
             let frames = up.held.map(|x| x.part);
             assert!(frames.contains(&h.load), "{} took {h:?}", show(crew));
         }
+        let now = worked_on(&up.b.w, up.b.site);
+        assert!(now.iter().all(|k| at_work.contains(k)), "{now:?} begun");
+        let rows = logged_all(&up.b.w);
+        let events = rows[since..].iter().flat_map(|p| p.effects.iter());
+        let sent = events
+            .flat_map(|e| e.events.iter().flatten().map(|v| (v, e.envelope.at)))
+            .find(|(v, _)| v.name.as_str() == "souls:member-step");
+        assert!(sent.is_none(), "somebody was sent: {sent:?}");
     });
     let told = up.told(one.crew, since);
     assert!(!told.iter().any(|n| n == BRACING), "{told:?}");
     assert_eq!(up.stock_of(one.place), None);
     let got = socket_end(&mut up.hand(one.body).s);
     assert_eq!(got.kind, 1, "{got:?}");
+}
+
+/// All four are there, the beams that brace the frames lie ready, and there is room to lay one down: that comes first.
+#[test]
+fn i9983_where_there_is_room_a_holder_lays_its_frame_down_although_the_others_could_brace_it() {
+    laid_down_first(Up::build("leave-braces-room", DECK, |w, stock| {
+        frames_and(4, w, stock)
+    }));
 }
 
 /// One beam lies ready for the four places that brace the frames, all of which take its kind: with it in, the frame

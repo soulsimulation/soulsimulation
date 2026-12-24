@@ -1698,7 +1698,7 @@ impl Engine {
                 continue;
             }
 
-            self.decide_bracing(&tree, activity, None, now);
+            self.decide_bracing(&tree, activity, now);
             // A retained support may have no remaining placement goal. Its departure
             // still owns the scope until the physical checkpoint and leave have committed.
             let explicit = |act: &Act| {
@@ -5479,8 +5479,11 @@ const BRACING_MOST: Micros = 60_000_000;
 /// to lay the part down where there is room.
 const BRACING_RESTS: Micros = 10_000_000;
 
-/// A build in which a leave waits ([`Engine::decide_bracing`]). In memory only: after a restart it is read anew.
+/// A build in which what a leaving member holds could not be laid down ([`Engine::braced_instead`]). In memory only: after
+/// a restart laying it down is asked again first.
 pub(super) struct Bracing {
+    /// The leaves for which that was refused.
+    refused: BTreeSet<Id>,
     /// How long, since a part was last brought into its place, it could have gone on and had nothing in hand.
     idle: Micros,
     /// When it was last read.
@@ -5494,6 +5497,17 @@ pub(super) struct Bracing {
 }
 
 impl Bracing {
+    fn new(now: Micros) -> Bracing {
+        Bracing {
+            refused: BTreeSet::new(),
+            idle: 0,
+            read: now,
+            filled: 0,
+            in_hand: false,
+            places: BTreeSet::new(),
+        }
+    }
+
     /// The build as it is at `now`: the `places` it can fill to let the leaves go, if it can; whether a crew has a part
     /// `in_hand`; how many places are `filled`. Its minute stands still on a part's way in, however long that is, and
     /// starts again only with a part in its place: one taken up and set down short again and again keeps nobody. Once it
@@ -5544,13 +5558,8 @@ fn i9983_each_place_needs_a_part_of_its_own() {
 #[test]
 fn i9983_the_minute_stands_still_on_a_parts_way_and_starts_again_with_one_in_its_place() {
     let goes_on = |steps: &[(i64, bool, bool, usize)]| -> Vec<bool> {
-        let mut b = Bracing {
-            idle: 0,
-            read: 0,
-            filled: 2,
-            in_hand: false,
-            places: BTreeSet::new(),
-        };
+        let mut b = Bracing::new(0);
+        b.filled = 2;
         // From one step to the next it is as the later one says.
         let pass = |&(at, can, in_hand, filled): &(i64, bool, bool, usize)| {
             for t in b.read / 1_000_000 + 1..=at {
@@ -5646,13 +5655,17 @@ impl Engine {
     }
 
     /// #9983: whether build `parent` goes on although a leave waits, and with which places: decided once a pass, and as
-    /// a leave is asked (by `asks`, not on its node yet), so that every reader has one answer. It does when each leave
-    /// that waits is that of somebody who holds a standing part not braced yet, the members, the leaving ones among
-    /// them, are enough to brace it, what braces it lies ready or is in a crew's hands, and no crew brings a standing
-    /// part back or down. For [`BRACING_MOST`] at most in which nothing goes on: then a leave is met as if nothing could,
-    /// and only when it still waits after [`BRACING_RESTS`] does the build go on again.
-    fn decide_bracing(&mut self, tree: &Tree, parent: Id, asks: Option<Id>, now: Micros) {
-        if asks.is_none() && !self.leave_pending(tree, parent) {
+    /// laying down what a leaving member holds is refused, which alone begins it ([`Engine::braced_instead`]), so that
+    /// every reader has one answer. It does when each leave that waits is that of somebody who holds a standing part not
+    /// braced yet that could not be laid down, the members, the leaving ones among them, are enough to brace it, what
+    /// braces it lies ready or is in a crew's hands, and no crew brings a standing part back or down. For
+    /// [`BRACING_MOST`] at most in which nothing goes on: then a leave is met as if nothing could, and only when it still
+    /// waits after [`BRACING_RESTS`] does the build go on again.
+    fn decide_bracing(&mut self, tree: &Tree, parent: Id, now: Micros) {
+        if !self.bracing.contains_key(&parent) {
+            return;
+        }
+        if !self.leave_pending(tree, parent) {
             self.bracing.remove(&parent);
             return;
         }
@@ -5672,15 +5685,10 @@ impl Engine {
                 .filter(|h| tree.node(**h).is_some_and(|n| n.slot().is_some()))
                 .count()
         });
-        let places = self.brings_what_braces(tree, parent, &crews, asks);
-        let b = self.bracing.entry(parent).or_insert(Bracing {
-            idle: 0,
-            read: now,
-            filled,
-            in_hand,
-            places: BTreeSet::new(),
-        });
-        b.read(places, in_hand, filled, now);
+        let places = self.brings_what_braces(tree, parent, &crews);
+        if let Some(b) = self.bracing.get_mut(&parent) {
+            b.read(places, in_hand, filled, now);
+        }
     }
 
     /// The places whose parts brace what those hold who are leaving build `parent`, when it can bring them
@@ -5690,7 +5698,6 @@ impl Engine {
         tree: &Tree,
         parent: Id,
         crews: &[Id],
-        asks: Option<Id>,
     ) -> Option<BTreeSet<u64>> {
         let (plan, members) = self.scope(tree, parent)?;
         let asm = self.asm.as_ref()?;
@@ -5712,12 +5719,18 @@ impl Engine {
         if crews.iter().filter(|a| stands(a)).any(down) {
             return None;
         }
-        let mut leaving: BTreeSet<Id> = asks.into_iter().collect();
+        let mut leaves: Vec<(Id, Id)> = Vec::new();
         for a in crews.iter().chain([&parent]) {
             let held = self.held.get(a).into_iter().flatten();
-            leaving.extend(held.filter(|x| x.verb == Verb::Leave).map(|x| x.body));
-            leaving.extend(parked_leaves(tree, *a).ok()?.iter().map(|x| x.body));
+            leaves.extend(held.filter(|x| x.verb == Verb::Leave).map(|x| (x.id, x.body)));
+            leaves.extend(parked_leaves(tree, *a).ok()?.iter().map(|x| (x.id, x.body)));
         }
+        // While it is still judged whether one's part can be laid down, nothing is begun.
+        let refused = &self.bracing.get(&parent)?.refused;
+        if leaves.iter().any(|(leave, _)| !refused.contains(leave)) {
+            return None;
+        }
+        let leaving: BTreeSet<Id> = leaves.into_iter().map(|(_, body)| body).collect();
         let site = tree.node(tree.handle(plan)?)?;
         let ground = tree.handle(site.parent()?)?;
         let claims = crews.iter().filter_map(|a| named_load(tree, *a)).collect();
@@ -5769,16 +5782,33 @@ impl Engine {
         (!places.is_empty()).then_some(places)
     }
 
-    /// #9983: why member `a`'s leave of crew `activity`, whose part falls without it, waits: until that part is braced,
-    /// when its build goes on to do so. None when it does not.
-    fn once_braced(&mut self, live: &Tree, activity: Id, a: &Act, now: Micros) -> Option<Refusal> {
-        let parent = member_parent(live, activity)?;
-        if !self.leave_asked_before(live, activity, a) || !self.bracing.contains_key(&parent) {
-            self.decide_bracing(live, parent, Some(a.body), now);
+    /// #9983: laying down the part that crew `activity` holds was refused, as member's leave `leave` asked it or at its
+    /// commit: that leave waits until the part is braced instead, when its build can go on to do so. Why it waits, then.
+    fn braced_instead(
+        &mut self,
+        live: &Tree,
+        activity: Id,
+        leave: Id,
+        now: Micros,
+    ) -> Option<Refusal> {
+        if self.raising.contains_key(&activity) {
+            return None;
         }
+        let parent = member_parent(live, activity)?;
+        let begun = self.bracing.entry(parent).or_insert_with(|| Bracing::new(now));
+        begun.refused.insert(leave);
+        self.decide_bracing(live, parent, now);
+        self.until_braced(live, activity, leave)
+    }
+
+    /// Why leave `leave` of crew `activity` waits while its build goes on to brace the part it holds
+    /// ([`Engine::braced_instead`]). None when it does not.
+    fn until_braced(&self, live: &Tree, activity: Id, leave: Id) -> Option<Refusal> {
+        let parent = member_parent(live, activity)?;
         self.goes_on_with(parent)?;
         let part = show(holds_on(live, activity)?.load);
-        Some(refusal(
+        let begun = self.bracing.get(&parent)?;
+        begun.refused.contains(&leave).then(|| refusal(
             LEAVE_BRACING,
             format!(
                 "you hold {part}, which falls until it is braced. The others are bringing what braces it: you go as soon as it is in"
@@ -5786,15 +5816,8 @@ impl Engine {
         ))
     }
 
-    /// Whether a leave of `a`'s body waits already where `a` asks it.
-    fn leave_asked_before(&self, live: &Tree, activity: Id, a: &Act) -> bool {
-        let kept = leaves_kept_on(live, a.target.unwrap_or(activity));
-        kept.iter().any(|l| l.body == a.body)
-    }
-
     /// #9983: whether member `a`'s leave of crew `activity` waits on until its part is braced: then it is kept, the
-    /// member holding on. Not at its first ask: where the part can be laid down it is laid down, as ever, and only what
-    /// that is refused for begins this ([`Engine::holder_leave_step`]).
+    /// member holding on. Not before laying the part down was refused: where it can be, it is laid down as ever.
     pub(super) fn leaves_once_braced(
         &mut self,
         live: &Tree,
@@ -5802,10 +5825,7 @@ impl Engine {
         a: &Act,
         now: Micros,
     ) -> R<bool> {
-        if !self.leave_asked_before(live, activity, a) {
-            return Ok(false);
-        }
-        let Some(why) = self.once_braced(live, activity, a, now) else {
+        let Some(why) = self.until_braced(live, activity, a.id) else {
             return Ok(false);
         };
         let mut tree = live.frozen();
@@ -6237,12 +6257,20 @@ impl Engine {
             params: BTreeMap::from([(1, part.to_value())]),
         };
         // Prepared, its step is not yet done: what was said stands until its commit ([`Engine::kept_step_done`]).
-        // #9983: a part that cannot be laid down is held on to while the others brace it.
-        if let Err(why) = self.act(live, c, slots, town, &act, now) {
-            let braced = (verb == Verb::Unseat).then(|| self.once_braced(live, activity, a, now));
-            let why = braced.flatten().unwrap_or(why);
+        // #9983: a part that cannot be laid down is held on to while the others brace it, and nothing is begun while
+        // that is still judged.
+        let done = self.act(live, c, slots, town, &act, now);
+        if let Err(why) = done {
+            let braced = (verb == Verb::Unseat)
+                .then(|| self.braced_instead(live, activity, a.id, now))
+                .flatten();
+            let why = braced.unwrap_or(why);
             self.say_leave_wait(&mut tree, activity, a.id, Some(&why), now);
             self.collect(None);
+        } else if let Some(parent) = member_parent(live, activity)
+            && let Some(b) = self.bracing.get_mut(&parent)
+        {
+            b.refused.remove(&a.id);
         }
         Ok(())
     }
@@ -6317,7 +6345,8 @@ impl Engine {
         }
         let start = self.activities.stream.len();
         let mut tree = live.frozen();
-        self.say_leave_wait(&mut tree, activity, intent, why, now);
+        let braced = why.and_then(|_| self.braced_instead(live, activity, intent, now));
+        self.say_leave_wait(&mut tree, activity, intent, braced.as_ref().or(why), now);
         Some(self.activities.stream.drain(start..).collect())
     }
 
