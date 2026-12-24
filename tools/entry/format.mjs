@@ -79,6 +79,8 @@ export const STARTS = Object.freeze(['act', 'timer']);
  *  the placement words (packages/form-rules/placements.json), chosen when the form is done. */
 export const ARG_TYPES = Object.freeze(['slot', 'part', 'thing', 'text', 'duration', 'count', 'field', 'value', 'placement']);
 export const CHOICE_TYPES = Object.freeze(['field', 'value']);
+/** An argument that is a whole number, zero or more. */
+export const NUMBER_TYPES = Object.freeze(['count', 'duration']);
 /** A described target: one closed list with Engine v2 E2 (#2709): a candidate set, an anchor, an order and a rank;
  *  optional `kind` and `has` (a state field the thing must have, #8585) narrow the set. */
 export const SELECT = Object.freeze({of: ['things', 'free_slots'], in: ['this', 'here', 'parent', 'held'], anchor: ['me', 'this'], order: ['nearest', 'furthest']});
@@ -1367,9 +1369,16 @@ function form(f, path, ctx, err) {
   for (const [name, a] of Object.entries(takes)) {
     const p = `${path}.takes.${name}`;
     if (!IDENT.test(name) || !isObj(a)) { err(p, 'an argument is a lower_snake_case name and an object'); continue; }
-    only(a, CHOICE_TYPES.includes(a.type) ? ['type', 'of'] : ['slot', 'part'].includes(a.type) ? ['type', 'select', 'of'] : ['type', 'select'], p, err);
+    only(a, CHOICE_TYPES.includes(a.type) ? ['type', 'of', 'default'] : ['slot', 'part'].includes(a.type) ? ['type', 'select', 'of'] : NUMBER_TYPES.includes(a.type) ? ['type', 'select', 'default'] : ['type', 'select'], p, err);
     if (!ARG_TYPES.includes(a.type)) err(`${p}.type`, `must be one of ${ARG_TYPES.join(', ')}`);
     if (a.select !== undefined) select(a.select, `${p}.select`, err);
+    // #10154: the value the argument has when the act leaves it out, of its own type: only a Soul's act leaves one out.
+    if (a.default !== undefined && (CHOICE_TYPES.includes(a.type) || NUMBER_TYPES.includes(a.type))) {
+      if (NUMBER_TYPES.includes(a.type)) { if (!(Number.isSafeInteger(a.default) && a.default >= 0)) err(`${p}.default`, `the ${a.type} it is when the act leaves it out: a whole number, zero or more`); }
+      else if (!(Array.isArray(a.of) && a.of.includes(a.default))) err(`${p}.default`, 'the choice it is when the act leaves it out: one of its "of"');
+      if (a.select !== undefined) err(`${p}.default`, 'an argument is chosen by its "select" or states its value, not both');
+      if (f.starts !== 'act') err(`${p}.default`, 'only a form a Soul starts (starts: act) has arguments to leave out');
+    }
     // #7036: a slot argument may list its choices, slots of this thing (a role's own places): any other is refused
     // (`not_a_choice`), and one left out is chosen among them.
     if (a.type === 'slot' && a.of !== undefined) {
@@ -1723,7 +1732,7 @@ function hatch(f, path, ctx, err) {
       if (!t || !['bool', 'enum', 'int', 'duration', 'list'].includes(t)) err(`${p}.answers.fields.${i}`, 'names a bool, enum, int, duration or list state field of this kind');
     });
   } else err(`${p}.answers`, '"verdict", {"field": <a state field of this kind>} or {"fields": [<state fields>]}');
-  if (!(typeof h.why === 'string' && h.why in ctx.text)) err(`${p}.why`, 'names an entry of the text table saying what no declared form could do');
+  if (!(typeof h.why === 'string' && h.why in ctx.text)) err(`${p}.why`, 'names an entry of the text table: what the Soul is told when the function says no');
 }
 
 /** A draw: a table of outcomes, each a name, a weight (a whole number, or one int field of this kind), an event and the

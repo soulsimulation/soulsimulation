@@ -1038,6 +1038,9 @@ pub struct Engine {
     in_air: lowering::LeftInAir,
     /// #9665: the loads somebody stops on their way down: when another place is looked for.
     elsewhere: BTreeMap<Id, lowering::Elsewhere>,
+    /// When another place was looked for last, by a load that begins to and by one that goes on with it: one of each at
+    /// a tick, however many are stopped.
+    looked_elsewhere: [Option<Micros>; 2],
     /// Interrupted lift origins and holds already announced for them.
     pub(crate) turn_origins: tilt::Turns,
     pub(crate) turn_notices: tilt::Notices,
@@ -4027,6 +4030,7 @@ impl Engine {
             barred: None,
             in_air: lowering::LeftInAir::default(),
             elsewhere: BTreeMap::new(),
+            looked_elsewhere: [None; 2],
             turn_origins: tilt::Turns::new(),
             turn_notices: tilt::Notices::new(),
             retried: BTreeMap::new(),
@@ -9795,7 +9799,9 @@ impl Engine {
                 if !carry.adjust_descent(now, change) {
                     // #9914: told as a kept load is, by the one rule, however often it stops and goes on again.
                     let stops = carry.lift_wait().is_some();
-                    if !self.looks_who_stops(a, stops, now) {
+                    // #9665: one that is due to look for another place does at once, not at its next look at who stops it.
+                    let elsewhere = self.elsewhere_due(tr, a, now);
+                    if !self.looks_who_stops(a, stops, now) && !elsewhere {
                         continue;
                     }
                     let carry = &self.carries[&a];
@@ -9818,7 +9824,7 @@ impl Engine {
                             eprintln!("worldd: could not say why lowering waits: {e}");
                         }
                     }
-                    if self.elsewhere_due(tr, a, now) {
+                    if elsewhere {
                         if let Some(shift) = met.filter(|_| in_way.is_empty()) {
                             in_way = self.in_way_of_release(tr, &self.carries[&a], c, now, shift);
                         }
@@ -13322,11 +13328,14 @@ impl Engine {
                 (copy.ground, at, turn)
             }
         };
+        // #9665: what was refused stands until a load that looks for another place has been through them all, or the first
+        // would be asked again before the last was.
+        let round = self.goes_through_places(activity);
         let probes = self.probes.entry(activity).or_default();
         probes.retain(|p| {
             p.answer
                 .as_ref()
-                .is_none_or(|(at, _)| now < at + PROBE_KEPT)
+                .is_none_or(|(at, v)| now < at + PROBE_KEPT || round && v.is_err())
         });
         if let Some(p) = probes
             .iter()

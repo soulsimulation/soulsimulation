@@ -18,12 +18,13 @@ const names = files => jobsFor(files).include.map(j => j.name);
 const FULL = JOBS.filter(j => !j.pathsOnly && !j.fullOnly).map(j => j.name);
 /** What a change under mars/ alone runs: full scope, less the v2 legs that never read it (#9723). */
 const MARS = FULL.filter(n => !n.startsWith('v2-') || ['v2-client', 'v2-optimised'].includes(n));
-// Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly, v2-worldd-slots, v2-speed-bars, the facts legs).
-const BY_DIFF = JOBS.filter(j => !j.fullOnly).map(j => j.name);
+// Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly, v2-worldd-slots, v2-speed-bars, the facts legs),
+// and the templates' walk, which only a template selects (#10160).
+const BY_DIFF = JOBS.filter(j => !j.fullOnly && j.name !== 'v2-walk').map(j => j.name);
 /** BY_DIFF less the pick-up check, the playtest, decoder, floaters, set-down and template tests, which only their own paths select (K36b, #6669, #5744, #8771, #9806, #10061). */
 const BY_DIFF_NO_PIN = BY_DIFF.filter(n => n !== 'pickup' && n !== 'playtest' && n !== 'decoder' && n !== 'floaters' && n !== 'set-down' && n !== 'template-clear');
-/** The same with the playtest and set-down tests, for a diff that also changes a kind. */
-const BY_DIFF_AND_PLAYTEST = BY_DIFF.filter(n => n === 'playtest' || n === 'set-down' || BY_DIFF_NO_PIN.includes(n));
+/** The same with the playtest, set-down and template tests, for a diff that also changes a kind. */
+const BY_DIFF_AND_PLAYTEST = BY_DIFF.filter(n => n === 'playtest' || n === 'set-down' || n === 'template-clear' || BY_DIFF_NO_PIN.includes(n));
 
 /** A full run (daily, manual): every job but launcher-fast, whose files the launcher legs run (`within`, #6362). */
 const FULL_RUN = JOBS.filter(j => !j.within).map(j => j.name);
@@ -279,9 +280,9 @@ test('#9806: the set-down job runs on an entry, a kind of the kit, a template or
   assert.equal(outputsFor(['tools/set-down/known.json']).unscoped, '');
 });
 
-test('#10061: the template check runs on a template and on its own files, and on nothing else', () => {
-  for (const f of ['worlds/templates/eden-2026.json', 'tools/template-clear/clear.mjs', 'tools/template-clear/known.json']) assert.ok(names([f]).includes('template-clear'), f);
-  for (const f of ['pnpm-lock.yaml', '.github/workflows/ci.yml', 'content/kinds/furniture/table.json', 'content/worlds/eden/map.json', 'packages/generators/src/road.ts', 'worlds/patches/a/batch.json']) assert.ok(!names([f]).includes('template-clear'), f);
+test('#10061: the template check runs on a template, on what its facts come from and on its own files, and on nothing else', () => {
+  for (const f of ['worlds/templates/eden-2026.json', 'tools/template-clear/clear.mjs', 'tools/template-clear/known.json', 'content/kinds/furniture/table.json', 'content/worlds/eden/map.json', 'packages/generators/src/road.ts', 'packages/world-compiler/src/core-kit/play.json']) assert.ok(names([f]).includes('template-clear'), f);
+  for (const f of ['pnpm-lock.yaml', '.github/workflows/ci.yml', 'apps/web/src/gen-mesh/areas.mesh.ts', 'worlds/patches/a/batch.json']) assert.ok(!names([f]).includes('template-clear'), f);
   assert.ok(names(null).includes('template-clear'), 'the daily and manual full runs run it');
   assert.equal(outputsFor(['tools/template-clear/known.json']).unscoped, '');
 });
@@ -373,7 +374,7 @@ test('affected paths: content the v2 world loads runs every v2 leg; other conten
   // #9218: but the slides' library, which the world serves its clients, runs the worldd leg, whose tests make the record
   assert.ok(V2_PATHS.worldd.test('content/library/pictures.json') && !V2_PATHS.rust.test('content/library/pictures.json'));
   // content/worlds stays unmapped for today's gate (today's server loads it), so every job runs
-  assert.deepEqual(names(['content/worlds/eden/map.json']).filter(n => n !== 'set-down'), FULL);
+  assert.deepEqual(names(['content/worlds/eden/map.json']).filter(n => n !== 'set-down' && n !== 'template-clear'), FULL);
 });
 test('#7058: Eden\'s template and its showcase plans run the optimised leg, which applies every plan to current Eden, and the client leg', () => {
   for (const f of ['worlds/templates/eden-2026.json', 'worlds/patches/eden-2026-showcase-music-band-20261207/batch.json', 'v2/tools/import-eden/showcase/plans.test.mjs'])
@@ -819,7 +820,7 @@ const LOW = ['tools/entry/check.mjs', 'content/kinds/seating/bench.json', 'conte
 test('low-risk: a diff confined to the allowlist runs soul-tools, kinds (and playtest and the v2 legs, which read content/kinds) only: no server, smoke, walk or bundle job', () => {
   const plan = jobsFor(LOW);
   assert.equal(plan.scope, 'low-risk');
-  assert.deepEqual(plan.include.map(j => j.name), ['soul-tools', 'kinds', 'set-down', 'playtest', ...V2_NAMES]);
+  assert.deepEqual(plan.include.map(j => j.name), ['soul-tools', 'kinds', 'set-down', 'template-clear', 'playtest', ...V2_NAMES]);
   assert.deepEqual(names(LOW.filter(f => !/^(?:content\/(?:kinds|moves)|packages\/form-rules\/cases)\//.test(f))), ['soul-tools', 'kinds']);
   for (const n of SKIPPED) assert.ok(!names(LOW).includes(n), n);
   assert.equal(smokeFor(LOW), false);
@@ -869,7 +870,7 @@ test('low-risk: an empty, missing or unreadable diff runs the full battery', () 
 test('low-risk: a merge group of two allowlist PRs is scoped; one with an unmapped path in it runs every light leg', () => {
   const a = ['tools/entry/format.mjs', 'changes/sa-f6c.md'], b = ['content/kinds/kitchen/kettle.json', 'packages/form-rules/cases/kettle.json', 'changes/sa-d3.md'];
   const group = run('--files', [...a, ...b].join(','), '--event', 'merge_group');
-  assert.deepEqual([group.scope, group.matrix, group.smoke, group.deferred, group.any], ['low-risk', ['ops-tools', 'soul-tools', 'kinds', 'set-down', 'playtest', ...V2_NAMES], 'false', 'false', 'true']);
+  assert.deepEqual([group.scope, group.matrix, group.smoke, group.deferred, group.any], ['low-risk', ['ops-tools', 'soul-tools', 'kinds', 'set-down', 'template-clear', 'playtest', ...V2_NAMES], 'false', 'false', 'true']);
   const mixed = run('--files', [...a, ...b, 'mars/viewer/x.js', 'changes/mars.md'].join(','), '--event', 'merge_group');
   assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy && !j.fullOnly && BY_DIFF_AND_PLAYTEST.includes(j.name)).map(j => j.name), 'false'], 'an unmapped path outside the smoke paths selects no smoke');
 });
@@ -882,6 +883,24 @@ test('v2-worldd-nightly, v2-worldd-slots, v2-speed-bars and the facts legs run o
   }
   // The facts legs export with the workspace's packages: the matrix carries `pnpm`, and ci.yml installs for it (#6365).
   for (const leg of ['v2-facts-sim-0', 'v2-facts-sim-1', ...[0, 1, 2, 3, 4, 5, 6].map(k => `v2-facts-worldd-${k}`), 'v2-facts-tools']) assert.equal(JOBS.find(j => j.name === leg).pnpm, true, leg);
+});
+
+test('#10160: a change under worlds/templates walks every template on the pull request; no other change does, and the full runs leave it to packages', () => {
+  const job = JOBS.find(j => j.name === 'v2-walk');
+  assert.deepEqual([job.leg, job.pnpm, job.heavy, job.within], ['walk', true, undefined, 'packages']);
+  for (const f of ['worlds/templates/eden-2026.json', 'worlds/templates/pond-village/facts.json'])
+    for (const event of ['pull_request', 'merge_group']) {
+      const r = run('--files', f, '--event', event, '--labels', '["ci:run"]');
+      assert.ok(r.matrix.includes('v2-walk') && !r.matrix.includes('packages'), `${event} ${f}: the walk, and the heavy job still left to the daily run`);
+    }
+  for (const f of ['worlds/patches/a/batch.json', 'content/kinds/furniture/table.json', 'packages/generators/src/road.ts', 'v2/crates/sim/src/lib.rs', 'pnpm-lock.yaml'])
+    assert.ok(!names([f]).includes('v2-walk'), f);
+  for (const event of ['schedule', 'workflow_dispatch']) {
+    const full = run('--files', '', '--event', event).matrix;
+    assert.ok(full.includes('packages') && !full.includes('v2-walk'), event);
+  }
+  const ci = readFileSync(fileURLToPath(new URL('../../v2/tools/ci.sh', import.meta.url)), 'utf8');
+  assert.match(ci, /^if \[\[ \$leg == walk \]\]; then step walk node tools\/walk-gate\/walk\.mjs; fi$/m);
 });
 
 test('#9136: no job may only report: none is marked to, and qualify, whose result ci-ok reads, lets none fail quietly', () => {

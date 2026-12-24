@@ -211,9 +211,10 @@ load's own length; where the rings have none, places between them too, 25 mm apa
 it stays where it is, unsupported, judged again each tick, and the world says so by name (`carry.no-clear-ground`); a
 last carrier gone leaves it there on the ground, out of the crew. Each time a carry is kept, the world says why on the
 crew (`souls:set-down-waiting`: `edit.would-bury`, the break-off it waits on, who stands there, and the leaver for a
-leave), again only when who stands there changes. Its members are told, wherever they stand; one in the way, or a
-leaver, whom any of them may not see is said as `souls:somebody` (#8109, #9552). A load on its way down that stops for
-a body under it says so once (`souls:rest-blocked`), with who it is by the same rule (#9563).
+leave), again only when who stands there changes. Its members are told, wherever they stand, and so is each one it
+names in the way, crew or not, where everybody may see the load (#10083); one in the way, or a leaver, whom any member
+may not see is said as `souls:somebody` (#8109, #9552). A load on its way down that stops for a body under it says so
+once (`souls:rest-blocked`), with who it is by the same rule (#9563).
 
 **Never rested where it would cut a Soul off (#7353).** Before a load goes down (a set-down asked, a carrier gone, a
 break-off, led or not, a member's leave), its landing at each place is judged off the clock by its own guard, as a judge-only part: straight

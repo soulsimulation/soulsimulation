@@ -3858,10 +3858,19 @@ fn removed_at(w: &Laid, creator: Id, node: Id, at: i64) -> std::sync::mpsc::Rece
 /// The creator's edit intent of `parameters`, its `sequence`th, planned on `w` as it is now: at tick `at`.
 fn creator_asks(
     w: &Laid,
-    (creator, sequence): (Id, u64),
+    by: (Id, u64),
     parameters: BTreeMap<u64, Value>,
     at: i64,
 ) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    sent_at(w, at, edit_bytes(by, parameters, w.now().version()))
+}
+
+/// The same as it is sent, planned on a world at `version`.
+pub(crate) fn edit_bytes(
+    (creator, sequence): (Id, u64),
+    parameters: BTreeMap<u64, Value>,
+    version: u64,
+) -> Vec<u8> {
     let asked = Intent {
         actor: Actor::Creator(creator),
         verb: name(replica::edit::wire::VERB),
@@ -3872,7 +3881,7 @@ fn creator_asks(
             lineage: LINEAGE,
             zone: Id::new(LINEAGE, 0).unwrap(),
             epoch: 1,
-            sequence: w.now().version(),
+            sequence: version,
         }
         .to_value(),
         expiry: i64::MAX,
@@ -3882,7 +3891,7 @@ fn creator_asks(
         body: None,
         reflex: false,
     };
-    sent_at(w, at, encode(&asked.to_value()).unwrap())
+    encode(&asked.to_value()).unwrap()
 }
 
 /// `bytes` sent to `w` for tick `tick`: where its answers come.
@@ -3904,6 +3913,7 @@ fn ran_to(w: &Laid, tick: i64) {
 /// #9680: a tray the creator removes while a Soul is still wearing it out, or is about to mark it, was not worn out or
 /// marked: the act is refused `thing-missing` in the words a missing thing gets, never done, and its run's end says so
 /// at the body.
+/// #10068: so is an act that only waits at the tray and changes nothing of it. Before, that one was told done.
 #[test]
 fn i9680_a_thing_the_creator_removes_in_between_is_told_as_missing_not_as_done() {
     let creator = id(99);
@@ -3912,6 +3922,7 @@ fn i9680_a_thing_the_creator_removes_in_between_is_told_as_missing_not_as_done()
         (false, "test:wear_out"),
         (true, "test:wear_out"),
         (false, "test:mark"),
+        (false, "test:look_over"),
     ] {
         let store = Mem::with(Vec::new());
         let made = worn_tray(boxed);

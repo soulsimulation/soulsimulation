@@ -112,8 +112,9 @@ test('#7615: a kind\'s acts are set up from its entry: its Souls, its how-to\'s 
   assert.deepEqual(planOf(petanque, { offers, souls: 2 }).plan.map((p) => [p.form, p.soul]),
     [['join_side_a', 0], ['gather', 0], ['join_side_b', 1], ['score_side_a', 0], ['score_side_b', 1], ['leave_side_a', 0], ['leave_side_b', 1]]);
   assert.deepEqual(planOf(petanque, { offers, souls: 1 }).plan.map((p) => p.soul), [0, 0, 0, 0, 0, 0, 0], 'one Soul does all a lone Soul can');
+  // the count left out states its value (#10154), so the act is sent without it, whatever the client's usage says
   const offer = { usage: 'move_white:<id> from=<count> to=<count> promotion=<count>', params: { from: { type: 'count' }, to: { type: 'count' }, promotion: { type: 'count' } } };
-  assert.deepEqual(argsFromFacts(chess, 'move_white', offer, [], plan[3].args), { args: ['from=12', 'to=28', 'promotion=0'], missing: null });
+  assert.deepEqual(argsFromFacts(chess, 'move_white', offer, [], plan[3].args), { args: ['from=12', 'to=28'], missing: null });
   // a count no how-to step gives is the missing fact, named
   const bare = structuredClone(chess);
   bare.howtos.play.steps = bare.howtos.play.steps.map(({ form }) => ({ form }));

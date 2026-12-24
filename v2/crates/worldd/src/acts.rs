@@ -7167,7 +7167,7 @@ impl Acts {
 
     /// The sets form `form`'s code hatch answers for `node`, if the form has one (F8, #3713): its declared reads from
     /// the node's fields and the act's arguments, run in the module the world ships under its hash. A no refuses the
-    /// act `hatch-said-no` with the hatch's `why`; a module the world does not ship is `hatch-module-missing`.
+    /// act `hatch-said-no` with the words of its `why`; a module the world does not ship is `hatch-module-missing`.
     fn hatch_sets(
         &self,
         tree: &Tree,
@@ -7195,7 +7195,7 @@ impl Acts {
         )?;
         let v = skills::form_runner::run_hatch(&hatch, module, entry, &reads)?;
         if !v.yes {
-            return Err(skills::form_runner::hatch_no(&hatch));
+            return Err(skills::form_runner::hatch_no(entry, &hatch));
         }
         Ok(Some(
             v.sets
@@ -7620,6 +7620,8 @@ impl Acts {
                 first.get_or_insert(refusal("arg-ambiguous", key));
                 continue;
             }
+            // #10154: an argument left out that states its value has it, for the needs, the steps and the effects alike.
+            skills::form_runner::fill_stated(entry, form, &mut all);
             // A body's slot the caller left out, which the form selects from the thing's free slots, is the free one
             // whose stand point is nearest the body (C19's pick); a thing with none free is refused by name (#3802).
             // One the caller named that another body holds is refused `place-taken`, also before any walk. A seat
@@ -8605,12 +8607,7 @@ impl Acts {
                 to_stand = at.map(|at| (key, on, name, at));
             }
             let r = self.with(tree, bodies.as_deref_mut(), (tick, now), |forms, w| {
-                if !picked
-                    && hatched.is_none()
-                    && args.things.is_empty()
-                    && args.slots.is_empty()
-                    && args.values.is_empty()
-                {
+                if !picked && hatched.is_none() && all.is_empty() {
                     return forms.commit(
                         w,
                         &audiences,
