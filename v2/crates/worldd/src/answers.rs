@@ -2581,8 +2581,8 @@ struct Again {
     placed: u32,
 }
 
-/// What a crew that asks to raise a part is told when another beside it held one up all the while (#10418).
-const HELD_UP_BESIDE: &str = "a crew beside it holds a part up until that is in its place; next: ask again";
+/// What a crew that asks to raise a part is told when another beside it raised one all the while (#10418).
+const HELD_UP_BESIDE: &str = "a crew beside it raises a part, and that is put in its place first; next: ask again";
 /// How many ticks a new map of the walkers' waits, at most, for the ways asked for on the last one (#10418): a second.
 /// They take two when they are found within a tick.
 const WAYS_FIRST: i64 = 20;
@@ -5678,9 +5678,10 @@ impl Clock {
         .contains(&true);
     }
 
-    /// Whether another crew, on the ground that the take `r` changes with `maps`, holds a part up that waits in the line to
-    /// be put in its place (#10418). It goes first: the world walks a crew that raises a part, and nothing is put in its
-    /// place on ground where the world walks somebody. What lies on the ground can wait; what is held up can't.
+    /// Whether another crew, on the ground that the take `r` changes with `maps`, raises a part, or holds one up that waits
+    /// in the line to be put in its place (#10418). It goes first: the world walks a crew that raises a part, and nothing
+    /// is put in its place on ground where the world walks somebody. What lies on the ground can wait; what is held up
+    /// can't.
     fn held_up_beside(&self, r: &crate::assembly::Ready, maps: &buildsafe::PreparedMaps) -> bool {
         let (Some(q), Some(e)) = (&self.edits, &self.engine) else {
             return false;
@@ -5691,9 +5692,10 @@ impl Clock {
             _ => None,
         };
         let turns = q.turns.borrow();
+        let puts = turns.line.iter().filter_map(put).map(|p| p.activity);
         r.step == crate::assembly::Step::Taken
-            && (turns.line.iter().filter_map(put))
-                .any(|p| p.activity != r.activity && e.holders(p.activity).iter().any(near))
+            && (puts.chain(e.raises_on_their_way()))
+                .any(|a| a != r.activity && e.holders(a).iter().any(near))
     }
 
     /// A raise whose part stands in the line (#10418) waits for others' maps: that is none of the time its own write may

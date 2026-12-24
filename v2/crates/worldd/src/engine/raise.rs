@@ -1852,6 +1852,13 @@ impl Engine {
         true
     }
 
+    /// The crews whose raise is on its way: its part taken, and not yet put in its place, laid down again or stopped held.
+    pub(crate) fn raises_on_their_way(&self) -> impl Iterator<Item = Id> + '_ {
+        let on = |ra: &Raising| ra.carry.is_some() && !ra.parked;
+        let all = self.raising.iter().filter(move |(_, ra)| on(ra));
+        all.map(|(activity, _)| *activity)
+    }
+
     /// Crew `activity`'s raise, if it is one, has its end's commit out again (FOR-FABLE 15: prepared again for a stale
     /// map): it has come back, so the wait for it starts again. Or its take or its end stands in the line for the
     /// checker (#10418): nothing of it is out yet.
