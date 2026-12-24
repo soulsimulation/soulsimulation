@@ -146,10 +146,18 @@ pub(super) fn corner(
             me.id, obstacles.len(), asked.len(),
             match other { Some([x, z]) => format!("{x},{z}"), None => "none".into() }, count.get()
         );
+        let count = std::cell::Cell::new(0);
+        let t = std::time::Instant::now();
+        let other = past(from, aim, &ahead, &obstacles, |a, b| {
+            count.set(count.get() + 1);
+            town.leads(me, a, b)
+        });
+        let took = t.elapsed().as_micros();
+        eprintln!("way-lead {} {} {took}", u8::from(other.is_some()), count.get());
         for &(a, b) in &refused {
             eprintln!(
                 "way-leg {} {} {:?} {}",
-                u8::from(a == from), u8::from(b == aim), town.leg_ground(me, a, b), u8::from(town.walks(me, a, b))
+                u8::from(a == from), u8::from(b == aim), town.leg_ground(me, a, b), u8::from(town.walks(me, a, b)) + 2 * u8::from(town.leads(me, a, b))
             );
         }
     }

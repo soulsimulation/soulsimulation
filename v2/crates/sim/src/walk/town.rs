@@ -5314,6 +5314,16 @@ impl<'a> View<'a> {
         r
     }
 
+    /// Trial only. Whether the unshortened walk from `from` ends on `to`.
+    pub(crate) fn leads(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> bool {
+        let start = Vec3::new(from[0], body.pose.position.y, from[1]);
+        self.surface_of(body).is_some_and(|s| {
+            s.land(body, start).is_ok_and(|b| {
+                [b.pose.position.x, b.pose.position.z] == from && s.leads_to(&b, to)
+            })
+        })
+    }
+
     /// Trial only. Why a leg is refused: 1 its start is not at the body's height, 2 its end is not, 3 something between;
     /// and the ground's height at both, less the body's.
     pub(crate) fn leg_why(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> (usize, [i64; 2]) {
