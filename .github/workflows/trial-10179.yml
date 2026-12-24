@@ -1,0 +1,109 @@
+name: trial-10258-sweep
+on:
+  push:
+    branches: [trial/10258-sweep-12]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        env: { }
+        run: |
+          set +e
+          cargo fmt --all; f=$?
+          echo "FMT-PATCH-BEGIN"; git diff | gzip -9 | base64 -w 160; echo "FMT-PATCH-END"
+          cargo check -p worldd --test acts 2>&1 | grep -v 'Checking\|Compiling' | grep -A12 '^error' | head -150; h=${PIPESTATUS[0]}; test $h = 0 || { echo "EXITS check=$h"; exit 1; }
+          git add -A; git -c user.name=t -c user.email=t@example.invalid commit -qm fmt; N=$(git rev-parse HEAD)
+          # The starts aside are known from the sweep before: the same layouts, so only what is new walks again.
+          python3 - <<'P'
+          f='crates/worldd/tests/acts/lying_room.rs'; s=open(f).read()
+          for a in ("walk(Counts::Middle, 20),","walk(Counts::Middle, 50),"): assert s.count(a)==1; s=s.replace(a,"first.clone(),")
+          i=s.index("fn goes_while("); head,s=s[:i],s[i:]
+          for a,b in (("        let p = place(b, body);\n","let p = place(b, body); if was == Some(p) { still += 1; most = most.max(still); } else { still = 0; } was = Some(p);\n"),
+                      ("    let mut least = i64::MAX;\n    for k in 0.. {\n","    let mut least = i64::MAX; let (mut was, mut still, mut most) = (None, 0, 0);\n    for k in 0.. {\n"),
+                      ("            return (how.map(|()| took / 1000)","            println!(\"STAND {}\", most * 50); return (how.map(|()| took / 1000)")): assert a in s,a; s=s.replace(a,b,1)
+          open(f,'w').write(head+s)
+          P
+          git commit -qam aside 2>/dev/null || git -c user.name=t -c user.email=t@example.invalid commit -qam aside; N=$(git rev-parse HEAD)
+          R=crates/skills/src/route.rs
+          one() { test "$(grep -cF -- "$1" $R)" = 1 || { echo "EXITS no-single-line: $1"; exit 1; }; }
+          build() { # the arm's name; its sources are in place. The dev profile, as `ci` builds it: 30 ms a walk, and the cache holds most of it
+            cargo test -p worldd --test acts --no-run > $RUNNER_TEMP/err-$1 2>&1; b=$?
+            x=$(sed -n 's/.*Executable.*(\(.*\)).*/\1/p' $RUNNER_TEMP/err-$1 | tail -1); case "$x" in /*) ;; *) x="$PWD/$x";; esac
+            test $b = 0 -a -f "$x" || { echo "EXITS build-$1=$b $x"; tail -30 $RUNNER_TEMP/err-$1; df -h . | tail -1; exit 1; }
+            cp "$x" $RUNNER_TEMP/bin-$1; echo "BUILT $1 $(sha256sum $RUNNER_TEMP/bin-$1 | cut -c1-12) $(date -u +%T)"; }
+          fresh() { git checkout -q $N -- crates; touch $R; }
+          B='self.lost = LOST_BY_ENDS;'
+          note() { one "$B"; sed -i "s|^\( *\)$B|\1println!(\"BUDGET {:?} {}\", self.leg, self.lost);\n&|" $R; python3 -c "
+          f='$R'; s=open(f).read(); a='            self.ends_count_no_more();\n            step = [0, 0];'; assert s.count(a)==1; open(f,'w').write(s.replace(a, a+'println!(\"REFUSED\");'))"; }
+          A='pub const LOST_BY_ENDS: Micros = 700_000;'
+          for t in 700; do fresh; note; one "$A"; sed -i "s|$A|pub const LOST_BY_ENDS: Micros = ${t}_000;|" $R; build b$t; done
+          fresh
+          cd crates/worldd; export RUNNER_TEMP
+          for t in b700; do echo "ARM $t"; $RUNNER_TEMP/bin-$t i10258_no_walk_goes --nocapture --test-threads=1 2>&1 | grep '#10258\|result:\|BUDGET\|REFUSED\|STAND'; done
+          K="two bend straight niche camp does one"
+          { for k in bend niche camp two straight one does; do echo "b700 $k 900"; done; } | xargs -P 4 -L 1 bash -c 'LYING_CASES=1060 LYING_KIND=$1 timeout $2 $RUNNER_TEMP/bin-$0 i10258_heads_and_feet_lose --nocapture --test-threads=1 2>&1 | grep "BUDGET\|REFUSED\|STAND\|SWEEP\|^#10258\|panicked\|result:" > $RUNNER_TEMP/out-$0-$1; true'
+          python3 - "$RUNNER_TEMP" <<'P'
+          import re,sys,collections
+          T=sys.argv[1]; W=r'\((?:Ok\((\d+)\)|Err\("(.*?)"\)), (\d+), (\d+)\)'
+          def read(a,k):
+              out,b,q,st={},0,0,[]
+              import os
+              if not os.path.exists(f"{T}/out-{a}-{k}"): return out
+              for l in open(f"{T}/out-{a}-{k}"):
+                  b+=l.count("BUDGET"); q+=l.count("REFUSED"); st+=[int(x) for x in re.findall(r"STAND (\d+)",l)]; i=l.find("SWEEP")
+                  if i<0: continue
+                  h=l[i:].split()[:4]; w=[(int(m[0]) if m[0] else None,m[1],int(m[2]),int(m[3])) for m in re.findall(W,l[i:])]
+                  if len(w)==4: out[int(h[2]),h[3]]=(w,b); stood[a,k].append((st[-2:],q,ok_all(h[3],w[0]),ok_all(h[3],w[3]),h[2:4]))
+                  b,q,st=0,0,[]
+              return out
+          stood=collections.defaultdict(list); ok_all=lambda by,x: x[0] is not None and x[2]<=(60 if by=="Order" else 300)
+          tot=collections.defaultdict(collections.Counter)
+          for k in "one two camp does straight niche bend".split():
+              main={}
+              for a in ("b500","b700"):
+                  got=read(a,k); c=collections.Counter(); late=[]; bad=[]
+                  for key,(w,b) in got.items():
+                      lim=60 if key[1]=="Order" else 300; ok=lambda x: x[0] is not None and x[2]<=lim
+                      if key in main: c["beside_main"]+=1; c["middle_differs_from_main"]+=w[0]!=main[key][0][3]
+                      c["walks"]+=1; c["budget"]+=b>0
+                      if not ok(w[0]): c["won"]+=ok(w[3]); continue
+                      c["first_ok"]+=1
+                      for name,x in zip(("a20","a50","now"),w[1:]):
+                          c["LOST_"+name]+=not ok(x); c["over2_"+name]+=ok(x) and x[0]-w[0][0]>2000
+                      c["over_feet_first"]+=w[0][3]<250; c["over_feet_now"]+=w[3][3]<250
+                      if ok(w[3]): late.append(w[3][0]-w[0][0])
+                      if not ok(w[3]) or w[3][0]-w[0][0]>2000: bad.append((key,w[0],w[3],b))
+                  late.sort(); tot[a].update(c)
+                  print("SUM",k,a,dict(c),"late mean",sum(late)//max(1,len(late)),"p99",late[len(late)*99//100] if late else None,"most",late[-1] if late else None)
+                  print("BAD",k,a,len(bad),bad[:16])
+          for a in tot: print("SUM all",a,dict(tot[a]))
+          for (a,k),v in stood.items(): print("SUM stands",k,"walks",len(v),"not there: main",sum(not x[2] for x in v),"now",sum(not x[3] for x in v),"; refused steps",sum(x[1] for x in v),"in",sum(x[1]>0 for x in v),"walks; longest stand ms of one that gets there: main",max(x[0][0] for x in v if x[2]),"now",max(x[0][1] for x in v if x[3]),"; of any: main",max(x[0][0] for x in v),"now",max(x[0][1] for x in v),"; now over 2 s",sum(x[0][1]>2000 for x in v),"main",sum(x[0][0]>2000 for x in v))
+          P
+          echo "EXITS fmt=$f"
+          test "$f" = 0
