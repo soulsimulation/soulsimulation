@@ -41,7 +41,8 @@ test('a step down that does not help (CPU-bound) is undone', () => {
   const a = worldResolution(fakeRenderer() as never, 2, true, false)!;
   run(a, 500, 60);
   assert.equal(a.pixelRatio, 2);
-  assert.deepEqual(a.log.map((e) => e.ratio), [1.7, 2]);
+  assert.deepEqual(a.log.map((e) => e.ratio), [1.7, 1.44, 2]);   // below 30 frames a second two steps are tried
+  assert.ok(a.log[2].t - a.log[0].t < 6000, `back after ${a.log[2].t - a.log[0].t} ms`);
 });
 
 // #10205: the page steers for 60 frames a second, not for the best pace it ever had.
@@ -74,6 +75,23 @@ test('a machine that is slow at full size settles below it and does not swing', 
   assert.ok(rest.ratio > 0.9 && rest.ratio < 1.31, `${rest.ratio} ${JSON.stringify(a.log)}`);
   const back = a.log.filter((e) => e.t > rest.from && e.median > 21.7).length;
   assert.ok(back <= 9, `${back} sizes that proved too much in ten minutes: ${JSON.stringify(a.log)}`);
+});
+
+for (const full of [45, 60])
+  test(`a 60 Hz display, ${full} ms a frame at full size: goes down until 30 a second holds, and stays`, () => {
+    const a = worldResolution(fakeRenderer() as never, 2, true, false)!;
+    const cost = () => vsync(60, 4 + (full - 4) * (a.pixelRatio / 2) ** 2);
+    const [, rest] = stretches(a, [60, cost], [900, cost]);
+    assert.ok(cost() < 33.4 && rest.ratio === 1.44, `${rest.ratio}, ${cost()} ms`);
+    // 60 a second is still tried for, every 2 minutes for one window, and never slower than 30
+    const later = a.log.filter((e) => e.t > rest.from);
+    assert.ok(later.length <= 16 && later.every((e) => e.median < 33.6 && e.ratio >= 1.22), JSON.stringify(later));
+  });
+
+test('a 60 Hz display, 34 ms a frame at full size: holds 30 after one step and gets no softer for 60', () => {
+  const a = worldResolution(fakeRenderer() as never, 2, true, false)!;
+  const [first, rest] = stretches(a, [60, () => vsync(60, 4 + 30 * (a.pixelRatio / 2) ** 2)], [900, () => vsync(60, 4 + 30 * (a.pixelRatio / 2) ** 2)]);
+  assert.deepEqual([first.ratio, rest.ratio], [1.7, 1.7]);
 });
 
 test('nothing adapts in the first 8 s', () => {
