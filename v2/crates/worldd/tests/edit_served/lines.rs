@@ -1374,8 +1374,7 @@ fn i10182_the_ground_it_has_left_is_open_with_somebody_aboard() {
     assert_eq!(maps(&server), 0, "nobody is about but Ada");
 }
 
-/// Whoever rides is heard where the thing is, not where they got on: by those who sit beside them, wherever those got on,
-/// after a restart too, and not by whoever stayed at the stop, whom they don't hear either.
+/// Riders hear each other on the way, wherever each got on, and after a restart too.
 #[test]
 #[allow(clippy::disallowed_methods)]
 fn i10182_riders_hear_each_other_on_the_way() {
@@ -1393,9 +1392,9 @@ fn i10182_riders_hear_each_other_on_the_way() {
     l.between(3_000);
     let only = |who: Id| BTreeSet::from([who]);
     let hear = ears.hear(&mut ada, a, "on the way");
-    assert_eq!(hear, only(a), "Bea stayed at the stop");
+    assert_eq!(hear, only(a), "nobody else is near");
     let hear = ears.hear(&mut bea, b, "from the stop");
-    assert_eq!(hear, only(b), "Ada has left it");
+    assert_eq!(hear, only(b), "nobody else is near");
     assert!(l.says().at.is_none(), "all of it between two stops");
     // She gets on at the last stop of the lap.
     goes(&l, &mut bea, [-6_000, EDGES[3] + 6_000]);
