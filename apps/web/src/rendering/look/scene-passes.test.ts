@@ -15,7 +15,7 @@ function view(tier: 'full' | 'phone' = 'full', device: object = FLOATS) {
   const look = new LookNext({ worldId: 'w', tier, search: '?look=next', renderer, scene, available: true, worlds: {} });
   const camera = new THREE.PerspectiveCamera(), light = { setLookScale() {} } as unknown as Daylight;
   const draw = (width = 100, height = 60) => {
-    look.frame({ camera, light, daylight: 1, night: 0, hour: 12, dt: 0, seconds: 0, target: new THREE.Vector3(), shot: true });
+    look.frame({ camera, light, daylight: 1, night: 0, hour: 12, dt: 0, seconds: 0, target: new THREE.Vector3(), shot: true, groundHeight: () => null });
     const target = new THREE.WebGLRenderTarget(width, height, { depthTexture: new THREE.DepthTexture(width, height) });
     return sceneFinish.get(scene)?.finish({ renderer, camera, target, output: null, contact: new THREE.Texture(), strength: 0.6 } satisfies SceneDrawn);
   };
