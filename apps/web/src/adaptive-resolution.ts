@@ -11,6 +11,12 @@
 //   - two good windows bring it back up to twice the pixels, so from 0.5 to 2 takes four steps, about 16 s;
 //   - a step up that makes it slow is undone at once. For a minute it then tries only sizes between the two, and each
 //     further minute's wait is twice as long (8 min at most), so a slow machine settles and does not swing.
+// While the look of a world is on, the goal is a steady 30 at full sharpness instead (#10205), read anew at every frame:
+//   - a window is slow when more than 10% of its frames last over 40 ms; what a step gained is read from the mean, since on
+//     a 60 Hz display the median says 33.3 or 50 ms and nothing between;
+//   - a frame lasts 33.3 ms there whether there is room or not. So the size that was slow is left alone for a minute and
+//     then tried for one window, and again after waits that double (8 min at most). Where frames are so quick that even
+//     the dearest step up would hold 30, it is taken at once.
 // A fast machine never leaves its device ratio (capped at 2, as before). Nothing adapts in the first 8 s (loading). After
 // that a window with a stall (one frame over 250 ms and over 4× the window's median: a hitch, a hidden tab) does not
 // count, but a renderer that is slow on every frame does: SwiftShader drew Eden at about 2 fps and, when every 2 s
@@ -25,6 +31,8 @@ export const MIN_PIXEL_RATIO = 0.5;
 
 /** The pace the page steers for, ms a frame: steady 60 a second is good enough on any display. */
 const GOAL = 1000 / 60, SLOW = GOAL * 1.3, GOOD = GOAL * 1.15, HOLDS_30 = 1000 / 30 * 1.1;
+/** The pace while the look is on: a frame over LATE ms is late, and the share of late ones tells a slow window and a good one. */
+const LATE = 40, LATE_SLOW = 0.1, LATE_GOOD = 0.05;
 const UP = Math.SQRT2, HOLD = 60_000, HOLD_MOST = 480_000;
 
 /** A WebGL renderer string that names a software rasterizer (no GPU): SwiftShader, llvmpipe, softpipe. */
@@ -60,9 +68,11 @@ export class AdaptiveResolution {
   private heldUntil = 0;
   private hold = HOLD;                                          // how long the next one is held
   private noDownUntil = 0;
-  private lastDown: { from: number; median: number; again?: boolean } | null = null;
+  private lastDown: { from: number; pace: number; again?: boolean } | null = null;
+  private thirty = false;
   private readonly started = performance.now();
-  readonly log: { t: number; ratio: number; median: number }[] = [];
+  private late = 0;
+  readonly log: { t: number; ratio: number; median: number; /** % of late frames, while the look is on */ late?: number }[] = [];
   // An explicit field, not a parameter property, so Node's strip-only TypeScript loader can run the tests.
   private readonly renderer: THREE.WebGLRenderer;
 
@@ -76,9 +86,13 @@ export class AdaptiveResolution {
   get pixelRatio() { return this.ratio; }
   get enabled() { return MODE !== 'fixed' && !(MODE && Number.isFinite(Number(MODE))); }
 
-  /** Call once per rendered frame. */
-  frame(now: number) {
+  /** Call once per rendered frame; `thirty` while the look is on. */
+  frame(now: number, thirty = false) {
     if (!this.enabled) return;
+    if (thirty !== this.thirty) {   // another goal: what was learned for the old one does not count
+      this.thirty = thirty; this.window = []; this.windowStart = this.last = 0; this.slowRuns = this.goodRuns = 0;
+      this.raised = this.lastDown = null; this.tooMuch = Infinity; this.heldUntil = this.noDownUntil = 0; this.hold = HOLD;
+    }
     if (this.last) this.window.push(now - this.last);
     this.last = now;
     if (!this.windowStart) this.windowStart = now;
@@ -89,14 +103,16 @@ export class AdaptiveResolution {
     const s = [...iv].sort((a, b) => a - b), median = s[s.length >> 1];
     // a stall (one long frame among quicker ones) says nothing of the renderer; a frame that is slow like the rest does
     if (s[s.length - 1] > Math.max(250, median * 4)) { this.slowRuns = 0; return; }
-    const slow = median > SLOW, good = median < GOOD;
+    const late = iv.filter((ms) => ms > LATE).length / iv.length, pace = thirty ? iv.reduce((a, b) => a + b, 0) / iv.length : median;
+    const slow = thirty ? late > LATE_SLOW : median > SLOW, good = thirty ? late <= LATE_GOOD : median < GOOD;
+    this.late = late;
     // a step down that did not help: the frame is CPU-bound, fewer pixels only blur it; undo and leave it for 2 min
     if (this.lastDown) {
       const d = this.lastDown; this.lastDown = null;
-      if (median > d.median * 0.95) {
+      if (pace > d.pace * 0.95 && (slow || !thirty)) {
         this.slowRuns = 0;
-        if (median > HOLDS_30 && !d.again && this.ratio > MIN_PIXEL_RATIO) { this.lastDown = { ...d, again: true }; this.set(Math.max(MIN_PIXEL_RATIO, this.ratio * 0.85), now, median); }
-        else { this.noDownUntil = now + 120_000; this.set(d.from, now, median); }
+        if ((thirty || median > HOLDS_30) && !d.again && this.ratio > MIN_PIXEL_RATIO) this.down({ ...d, again: true }, now, median);
+        else { this.noDownUntil = now + 120_000; if (thirty) this.tooMuch = Infinity; this.set(d.from, now, median); }
         return;
       }
     }
@@ -109,7 +125,7 @@ export class AdaptiveResolution {
         this.set(up!.from, now, median);
       } else if (++this.slowRuns >= 2) {
         this.slowRuns = 0;
-        if (now > this.noDownUntil && this.ratio > MIN_PIXEL_RATIO) { this.lastDown = { from: this.ratio, median }; this.set(Math.max(MIN_PIXEL_RATIO, this.ratio * 0.85), now, median); }
+        if (now > this.noDownUntil && this.ratio > MIN_PIXEL_RATIO) this.down({ from: this.ratio, pace }, now, median);
       }
       return;
     }
@@ -118,15 +134,23 @@ export class AdaptiveResolution {
     if (!good || ++this.goodRuns < 2) return;
     this.goodRuns = 0;
     if (this.ratio >= this.max) { this.hold = HOLD; return; }
-    if (now > this.heldUntil) this.tooMuch = Infinity;
     let next = Math.min(this.max, this.ratio * UP);
-    if (next > this.tooMuch * 0.97) { next = Math.sqrt(this.ratio * this.tooMuch); if (next < this.ratio * 1.08) return; }
+    if (now > this.heldUntil || (thirty && pace * UP * UP < HOLDS_30)) {   // more pixels cannot cost more than their own share
+      if (thirty && now > this.heldUntil) next = Math.min(next, this.tooMuch);   // the size that was slow, not one beyond it
+      this.tooMuch = Infinity;
+    }
+    if (next > this.tooMuch * 0.97) { next = Math.sqrt(this.ratio * this.tooMuch); if (next < this.ratio * (thirty ? 1.1 : 1.08)) return; }
     this.raised = { from: this.ratio, at: now }; this.set(next, now, median);
+  }
+  private down(from: { from: number; pace: number; again?: boolean }, now: number, median: number) {
+    this.lastDown = from;
+    if (this.thirty) { this.tooMuch = this.ratio; this.heldUntil = now + this.hold; }
+    this.set(Math.max(MIN_PIXEL_RATIO, this.ratio * 0.85), now, median);
   }
   private set(r: number, now: number, median: number) {
     r = Math.round(r * 100) / 100;
     if (Math.abs(r - this.ratio) < 0.01) return;
     this.ratio = r; this.renderer.setPixelRatio(r);
-    this.log.push({ t: Math.round(now), ratio: r, median: Math.round(median * 10) / 10 });
+    this.log.push({ t: Math.round(now), ratio: r, median: Math.round(median * 10) / 10, ...(this.thirty && { late: Math.round(this.late * 100) }) });
   }
 }

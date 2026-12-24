@@ -94,6 +94,58 @@ test('a 60 Hz display, 34 ms a frame at full size: holds 30 after one step and g
   assert.deepEqual([first.ratio, rest.ratio], [1.7, 1.7]);
 });
 
+// #10205: while the look is on the goal is a steady 30 at full sharpness. Times are what the card needs for a frame.
+/** A 60 Hz display that shows the last finished frame: the mean goes with the card, each frame lasts 16.7, 33.3 or 50 ms … */
+function screen(card: () => number, hz = 60) {
+  let done = 0, shown = 0;
+  return () => { done += card(); const was = shown; shown = Math.max(shown + 1000 / hz, Math.ceil(done * hz / 1000 - 1e-6) * 1000 / hz); done = Math.max(done, shown - 1000 / hz); return shown - was; };
+}
+function look(a: AdaptiveResolution, ...parts: [seconds: number, ms: () => number, on?: boolean][]) {
+  let t = performance.now(); const seen: { from: number; ratio: number }[] = [];
+  for (const [seconds, ms, on = true] of parts) { const from = t; while (t < from + seconds * 1000) { a.frame(t, on); t += ms(); } seen.push({ from, ratio: a.pixelRatio }); }
+  return seen;
+}
+const filled = (a: AdaptiveResolution, full: number, own = 4) => () => own + (full - own) * a.pixelRatio ** 2;
+const one = () => worldResolution(fakeRenderer() as never, 1, true, false)!;
+
+for (const [shown, how] of [['a frame waits for the display', (a: AdaptiveResolution, ms: number) => () => vsync(60, filled(a, ms)())], ['the display shows the last finished frame', (a: AdaptiveResolution, ms: number) => screen(filled(a, ms))]] as const) {
+  test(`look on, 28 ms a frame stays at full size (${shown})`, () => {
+    const a = one(); look(a, [600, how(a, 28)]);
+    assert.deepEqual(a.log, []);
+  });
+  test(`look on, 36 ms a frame goes one step down and stays (${shown})`, () => {
+    const a = one(), [first, rest] = look(a, [60, how(a, 36)], [1740, how(a, 36)]);
+    assert.deepEqual([first.ratio, rest.ratio], [0.85, 0.85], JSON.stringify(a.log)); assert.ok(a.log.every((e) => e.ratio >= 0.85));
+    // the full size is tried again for one window at a time, ever more seldom
+    const tries = a.log.filter((e) => e.ratio === 1), back = a.log.filter((e) => e.t > tries[0]?.t && e.ratio < 1);
+    assert.ok(tries.length >= 2 && tries.length <= 7, JSON.stringify(a.log)); assert.ok(tries.every((e, i) => back[i].t - e.t < 2200));
+  });
+  test(`look on, 90 ms a frame finds its size and does not swing (${shown})`, () => {
+    const a = one(), [first, rest] = look(a, [60, how(a, 90)], [600, how(a, 90)]);
+    assert.ok(filled(a, 90)() < 34 && filled(a, 90)() > 24 && first.ratio === rest.ratio, `${first.ratio} ${rest.ratio} ${JSON.stringify(a.log)}`);
+    const later = a.log.filter((e) => e.t > rest.from);
+    assert.ok(later.length <= 10 && later.every((e) => e.ratio <= first.ratio / 0.85 + 0.02), JSON.stringify(later));
+  });
+}
+test('look on, slow for another reason than its size: the steps are undone', () => {
+  const a = one(); look(a, [60, () => 50]);
+  assert.deepEqual(a.log.map((e) => e.ratio), [0.85, 0.72, 1]);
+});
+test('look on, the full size is back within 20 s when frames are quick again', () => {
+  const a = one(), [slow, back] = look(a, [60, screen(filled(a, 90))], [20, () => 16.7]);
+  assert.ok(slow.ratio < 0.6); assert.equal(back.ratio, 1, JSON.stringify(a.log));
+});
+test('the look is switched while the page runs: another goal at once, without a reload', () => {
+  const a = one(), cost = () => vsync(120, filled(a, 28)()), [off, on, again] = look(a, [60, cost, false], [30, cost], [60, cost, false]);
+  assert.ok(off.ratio < 1, `for 60: ${off.ratio}`); assert.equal(on.ratio, 1, JSON.stringify(a.log)); assert.ok(again.ratio < 1);
+});
+test('look off: the goal, the sizes and the log are what they were', () => {
+  // written down from the version before the look had a goal of its own
+  for (const [full, said] of [[20, '0.85/33.3 1/16.7 0.85/33.3 0.92/16.7 0.85/33.3 1/16.7 0.85/33.3 0.92/16.7 0.85/33.3'], [36, '0.85/50 0.72/33.3 0.85/33.3'], [90, '0.85/100 0.72/66.7 0.61/50 0.52/50 0.5/33.3 0.52/33.3']] as const) {
+    const a = one(); look(a, [120, () => vsync(60, filled(a, full)()), false]); assert.equal(a.log.map((e) => `${e.ratio}/${e.median}`).join(' '), said, `${full} ms`); assert.ok(a.log.every((e) => !('late' in e)));
+  }
+});
+
 test('nothing adapts in the first 8 s', () => {
   const a = worldResolution(fakeRenderer() as never, 2, true, false)!;
   run(a, 500, 7.5);
