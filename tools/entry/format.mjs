@@ -17,7 +17,7 @@ export const FORMAT = 'souls-entry/1';
 /** Every section has a number, so a section can be added without moving the others. Sections 1 to 19 are the kind's
  *  meaning and are covered by its hash; sections 20 and up sit beside it under their own hash (contract T3, #2640).
  *  Section 10 is Engine v2 T3's table of referenced kinds, written by the encoder, never in a file; 12 is `reactions`. */
-export const SECTIONS = Object.freeze({format: 0, kind: 1, owner: 2, state: 3, links: 4, points: 5, slots: 6, geometry: 7, forms: 8, closed: 9, children: 11, vehicle: 13, ride: 14, stock: 15, areas: 16, roles: 17, motion: 18, loose: 19,
+export const SECTIONS = Object.freeze({format: 0, kind: 1, owner: 2, state: 3, links: 4, points: 5, slots: 6, geometry: 7, forms: 8, closed: 9, children: 11, roams: 12, vehicle: 13, ride: 14, stock: 15, areas: 16, roles: 17, motion: 18, loose: 19,
   looks: 20, text: 21, card: 22, howtos: 23, building: 24, ground: 25, crew: 26});
 export const BESIDE_FROM = 20;
 /** The key naming the short file an entry is written from (#6478): no section, never hashed. */
@@ -355,6 +355,7 @@ export function validateEntry(entry) {
   roles(entry, err);
   motion(entry, err);
   ground(entry, err);
+  roams(entry, err);
   nowLine(entry, err);
   if (entry.vehicle !== undefined) vehicle(entry, err);
   if (entry.ride !== undefined) ride(entry, err);
@@ -893,6 +894,41 @@ function ground(entry, err) {
       err('ground.palettes', `the ground palettes it lays: 1 to ${COVER_PALETTES_MOST} lower-case names, none twice (leave it out when no palette lays it)`);
     }
   }
+}
+
+/** Section 12, `roams` (#10179): a thing the world itself moves. It wanders round where a creator puts it and makes way
+ *  for everybody: `within_mm` how far from there it goes, `speed_mm_s` how fast it walks, `hurry_mm_s` how fast it gets out
+ *  of somebody's way (left out: twice as fast), `rest_us` its shortest and its longest rest, and `body` the released body
+ *  it is drawn with (left out: its own look). It is a thing: it has no mind and nobody can tell it what to do. */
+export const ROAMS = Object.freeze({within_mm: [1_000, 30_000], speed_mm_s: [50, 1_200], hurry_mm_s: [50, 2_400], rest_us: [2_000_000, 120_000_000]});
+/** The longest side such a thing may have: it walks where a grown body may, and is no wider. */
+export const ROAMS_SIDE_MOST_MM = 1_500;
+function roams(entry, err) {
+  const r = entry.roams;
+  if (r === undefined) return;
+  if (entry.owner !== 'thing') return err('roams', 'a thing wanders; a body goes where its Soul sends it');
+  if (!isObj(r)) return err('roams', 'an object: {"within_mm", "speed_mm_s", "hurry_mm_s"?, "rest_us": [shortest, longest], "body"?}');
+  only(r, ['within_mm', 'speed_mm_s', 'hurry_mm_s', 'rest_us', 'body'], 'roams', err);
+  const inside = (v, [least, most]) => isInt(v) && v >= least && v <= most;
+  const says = {within_mm: 'how far from where it was put it goes, whole millimetres', speed_mm_s: 'how fast it walks, whole millimetres a second', hurry_mm_s: 'how fast it makes way, whole millimetres a second'};
+  for (const [k, what] of Object.entries(says)) {
+    if (k === 'hurry_mm_s' && r[k] === undefined) continue;
+    if (!inside(r[k], ROAMS[k])) err(`roams.${k}`, `${what}, ${ROAMS[k].join(' to ')}`);
+  }
+  if (isInt(r.hurry_mm_s) && r.hurry_mm_s < r.speed_mm_s) err('roams.hurry_mm_s', 'no slower than it walks');
+  const rest = r.rest_us;
+  if (!(Array.isArray(rest) && rest.length === 2 && rest.every((v) => inside(v, ROAMS.rest_us)) && rest[0] <= rest[1]))
+    err('roams.rest_us', `its shortest and its longest rest, microseconds, ${ROAMS.rest_us.join(' to ')}`);
+  // Its walk is laid out ten minutes at a time: the longest way there and back, and a rest, fit in half of that.
+  else if (r.within_mm > 0 && r.speed_mm_s > 0 && 4 * (r.within_mm / r.speed_mm_s) + rest[1] / 1e6 > 300)
+    err('roams.speed_mm_s', 'too slow for how far it goes: twice across and back, and its longest rest, take more than five minutes');
+  if (r.body !== undefined && !(typeof r.body === 'string' && /^[a-z][a-z0-9_]*$/.test(r.body))) err('roams.body', 'the name of a released body');
+  const sides = entry.geometry?.bounds_mm;
+  if (!(Array.isArray(sides) && sides.length === 3 && sides.every((v) => isInt(v) && v > 0) && Math.max(sides[0], sides[2]) <= ROAMS_SIDE_MOST_MM))
+    err('geometry.bounds_mm', `a thing that wanders says how large it is, no longer or wider than ${ROAMS_SIDE_MOST_MM} mm`);
+  if (entry.geometry?.solids_mm !== undefined) err('geometry.solids_mm', 'a thing that wanders stands in nobody\'s way: leave it out');
+  for (const k of ['slots', 'children', 'vehicle', 'ride']) if (entry[k] !== undefined) err(k, 'a thing that wanders has none: nothing is put on it');
+  if (entry.motion?.how !== 'fixed') err('motion.how', 'fixed: nobody carries or pushes a thing that wanders');
 }
 
 export const MOTIONS = Object.freeze(['one_hand', 'two_hands', 'pushed_by_one', 'two_souls', 'wheeled', 'fixed']);
