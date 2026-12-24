@@ -111,7 +111,10 @@ fn beside_on_a_shelf_is_on_the_same_board_and_a_full_board_refuses() {
     // A shelf its Soul cannot see is not named, as the next step or otherwise.
     e.unseen.insert(shelf);
     let r = puts(&mut e, other, "mug", Word::NextTo, Some(first)).expect_err("full");
-    let start = format!("no room beside {} on what it stands on; next: ", show(first));
+    let start = format!(
+        "no room beside {} on what it stands on; next: ",
+        show(first)
+    );
     assert!(r.detail.starts_with(&start), "{}", r.detail);
     assert!(!r.detail.contains(&show(shelf)), "{}", r.detail);
     e.unseen.clear();
