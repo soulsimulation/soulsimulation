@@ -2,7 +2,9 @@
 //! facts, which give them their places (so the kind's pin holds those places and no others); a made-up rack is the
 //! world's by its entry alone. The release gives each a third place, and a Soul asks for it: of one that stood already,
 //! and of one placed after. What it puts there stands at the place's point, on the old one as on the new. A shelf that
-//! has fewer places than its kind says so, before anybody walks.
+//! has fewer places than its kind says so, before anybody walks. A case, as the facts have a bookcase, lists beside its
+//! places where one stands before it, under the number the release's place wants: the place gets it, and the point is
+//! kept under the next.
 use super::*;
 
 const PUT: &str = r#"{ "who": "anyone", "starts": "act",
@@ -67,8 +69,12 @@ fn entry(kind: &str, admits: &str, places: usize) -> String {
     )
 }
 
+/// Where one stands before a case, mm, as the facts list it: a point that holds nothing.
+const FRONT: [i64; 3] = [0, 0, 700];
+
 /// The test world's facts with a shelf at (-30, 27) and a bench at (-26, 27), each with the first two of [`PLACES`], and
-/// a smaller shelf at (-38, 27) with the first alone.
+/// a smaller shelf at (-38, 27) with the first alone; and a case at (-38, 21) and a smaller one at (-34, 21), likewise,
+/// each with [`FRONT`] numbered after its places.
 fn facts() -> String {
     let text = testworld::generate(1, 0).unwrap().text;
     let kind = |k: &str, h: &str| {
@@ -82,10 +88,16 @@ fn facts() -> String {
             n + 1
         )
     };
-    let thing = |id: &str, k: &str, x: i64, places: usize| {
-        let slots: Vec<String> = (0..places).map(slot).collect();
+    let thing = |id: &str, k: &str, (x, z): (i64, i64), places: usize| {
+        let mut slots: Vec<String> = (0..places).map(slot).collect();
+        if k == "case" {
+            slots.push(format!(
+                r#"{{"n":{},"id":"browse","kind":"stand","at":{FRONT:?},"yaw":180000,"capacity":1}}"#,
+                places + 1
+            ));
+        }
         format!(
-            r#"{{"id":"{id}-{k}","def":"{k}@1","ref":"{k}@1","parent":null,"pose":[{x},0,27000,0],"scale_ppm":1000000,"name":"{k}","slots":[{}],"solids":[[0,0,800,270,0,0,440,0,0]]}}"#,
+            r#"{{"id":"{id}-{k}","def":"{k}@1","ref":"{k}@1","parent":null,"pose":[{x},0,{z},0],"scale_ppm":1000000,"name":"{k}","slots":[{}],"solids":[[0,0,800,270,0,0,440,0,0]]}}"#,
             slots.join(",")
         )
     };
@@ -95,11 +107,18 @@ fn facts() -> String {
         let start = t.find(&open).expect("the list") + open.len();
         format!("{}{more},{}", &t[..start], &t[start..])
     };
-    let kinds = [kind("shelf", "a1"), kind("bench", "b2")].join(",");
+    let kinds = [
+        kind("shelf", "a1"),
+        kind("bench", "b2"),
+        kind("case", "c3"),
+    ]
+    .join(",");
     let things = [
-        thing("old", "shelf", -30_000, 2),
-        thing("old", "bench", -26_000, 2),
-        thing("small", "shelf", -38_000, 1),
+        thing("old", "shelf", (-30_000, 27_000), 2),
+        thing("old", "bench", (-26_000, 27_000), 2),
+        thing("small", "shelf", (-38_000, 27_000), 1),
+        thing("old", "case", (-38_000, 21_000), 2),
+        thing("small", "case", (-34_000, 21_000), 1),
     ]
     .join(",");
     at(&at(&text, "kinds", kinds), "things", things)
@@ -121,6 +140,7 @@ impl Site {
             ("shelf", entry("test:shelf", "thing", 2)),
             ("bench", entry("test:bench", "body", 2)),
             ("rack", entry("test:rack", "thing", 2)),
+            ("case", entry("test:case", "thing", 2)),
             ("crate", CRATE.to_owned()),
         ] {
             std::fs::write(shipped.join(format!("{name}.json")), text).unwrap();
@@ -131,8 +151,14 @@ impl Site {
         let (c, god) = creator(0xc9);
         record(&d.join("bucket"), &w, c);
         let (s, hands, ws) = Site::up(&w, god, [0, 0], "s").await;
-        let made = ["old shelf", "old bench", "small shelf"]
-            .map(|k| (k.to_owned(), nodes[&k.replace(' ', "-")]));
+        let made = [
+            "old shelf",
+            "old bench",
+            "small shelf",
+            "old case",
+            "small case",
+        ]
+        .map(|k| (k.to_owned(), nodes[&k.replace(' ', "-")]));
         let mut site = Site {
             w,
             s,
@@ -142,6 +168,8 @@ impl Site {
         };
         site.place("old rack", "test:rack", -34, 27).await;
         site.place("other rack", "test:rack", -42, 25).await;
+        site.place("placed case", "test:case", -42, 20).await;
+        site.place("crate 4", "test:crate", -32, 33).await;
         for n in 0..4 {
             site.place(&format!("crate {n}"), "test:crate", -32 + n, 31)
                 .await;
@@ -288,6 +316,18 @@ impl Site {
         at
     }
 
+    /// Every point `on` lists, `[number, x, y, z]`, mm.
+    fn listed(&self, on: &str) -> Vec<(u64, [i64; 3])> {
+        let copy = served_copy(&self.w).0;
+        let tree = copy.tree();
+        let holder = tree.handle(self.made[on]).unwrap();
+        let points = sim::ground::scene::slot_points(tree, holder, holder).unwrap();
+        points
+            .into_iter()
+            .map(|(n, p)| (n, [p.x, p.y, p.z].map(|v| v / 1000)))
+            .collect()
+    }
+
     /// Where Soul `who` is, by the log.
     fn whereabouts(&self, who: usize) -> Vec3 {
         let body = body_of(&self.w, self.w.souls[who]);
@@ -302,7 +342,12 @@ impl Site {
 async fn a_place_a_release_adds_is_a_place_of_what_stands_and_of_what_comes() {
     let mut r = Site::open("added-place").await;
     r.again("r", |dir| {
-        for (name, admits) in [("shelf", "thing"), ("bench", "body"), ("rack", "thing")] {
+        for (name, admits) in [
+            ("shelf", "thing"),
+            ("bench", "body"),
+            ("rack", "thing"),
+            ("case", "thing"),
+        ] {
             let file = dir.join("entries").join(format!("test.{name}.json"));
             assert!(file.exists(), "the world's own entry");
             std::fs::write(file, entry(&format!("test:{name}"), admits, 3)).unwrap();
@@ -360,6 +405,34 @@ async fn a_place_a_release_adds_is_a_place_of_what_stands_and_of_what_comes() {
         0
     );
 
+    // The cases, whose place in front had the number: the release's place has it now, and the point in front is kept.
+    let [left, right, middle] = PLACES.map(|(_, at)| at);
+    assert_eq!(
+        r.listed("old case"),
+        [(1, left), (2, right), (4, FRONT), (3, middle)]
+    );
+    assert_eq!(
+        r.listed("placed case"),
+        [(1, left), (2, right), (3, middle)]
+    );
+    assert_eq!(r.listed("small case"), [(1, left), (4, FRONT)]);
+    r.walk(0, -31, 32);
+    let got = r.act(0, "test:take", "crate 4");
+    assert_eq!(got.kind, 1, "a crate in its hand: {got:?}");
+    for verb in ["test:to_middle", "test:to_right"] {
+        let got = r.act(0, verb, "small case");
+        assert_eq!(
+            got.reason, "slot-unknown",
+            "{verb}: not on the floor in front: {got:?}"
+        );
+    }
+    let got = r.act(0, "test:to_middle", "old case");
+    assert_eq!(got.kind, 1, "the old case: {got:?}");
+    assert_eq!(r.points("old case", 3), [middle], "in it, not before it");
+    let got = r.place_into("test:crate", "placed case", 3).await;
+    assert_eq!(got.kind, 1, "a creator's own, in the placed one: {got:?}");
+    assert_eq!(r.points("placed case", 3), [middle]);
+
     // A body's place is read from the entry: the old bench has it as the new one does.
     for (who, on) in [(1, "old bench"), (0, "new bench")] {
         r.walk(who, -27, 32);
@@ -368,15 +441,20 @@ async fn a_place_a_release_adds_is_a_place_of_what_stands_and_of_what_comes() {
     }
 
     // The limit: a creator's own place into it on a kind whose places the facts gave goes by the places its pin was
-    // made with, and is refused.
+    // made with, and is refused, with what it can do.
     let got = r.place_into("test:crate", "old shelf", 3).await;
     assert_eq!(got.reason, "edit.child-not-admitted", "{got:?}");
+    println!("added: a creator's own: {}", got.detail);
+    assert!(got.detail.contains("has no 3 (it has 1, 2); next: "));
 
     // Written once.
     let once = r.written();
     assert_eq!(once.get(&r.made["old shelf"]), Some(&1));
     assert_eq!(once.get(&r.made["old rack"]), Some(&1));
     assert_eq!(once.get(&r.made["small shelf"]), None);
+    for case in ["old case", "placed case", "small case"] {
+        assert_eq!(once.get(&r.made[case]), Some(&1), "{case}");
+    }
     r.again("t", |_| {}).await;
     r.place("a crate after", "test:crate", -36, 35).await;
     assert_eq!(r.written(), once, "a second start writes none");

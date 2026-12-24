@@ -1091,7 +1091,7 @@ pub struct Engine {
     found: BTreeMap<Id, (WayAsk, Way)>,
     /// What [`Engine::resting`] keeps between calls.
     resting: Resting,
-    /// The places the world's facts gave things of each kind ([`Engine::with_laid`]).
+    /// What the world's facts say of the points their things list ([`Engine::with_laid`]).
     laid: Arc<import_eden::FactPlaces>,
     /// The world's entries by kind ([`Engine::with_loads`]): a seat's slots, which a touch reaches a seated body at.
     /// The world's one shared library (M13, #5512).
@@ -1371,21 +1371,41 @@ pub fn thing_slot_rows(entry: &Json) -> Option<Value> {
         .flatten()
 }
 
-/// The slots field of a thing of `kind` whose `fields` list points for some of its entry's places for things and none for
-/// others: the points it lists, each as it is, and after them those it does not, as `rows` ([`thing_slot_rows`] of
-/// `entry`) has them for a thing placed now, laid on its outline or at its scale where it has one. So a place a release
-/// adds to a kind is a place of every thing of it that stands, and what was put into it before stands at its point.
+/// What a start reads once of a kind whose things stand, to give each the places its entry has by now
+/// ([`added_slot_rows`]).
+pub struct KindPlaces<'a> {
+    /// Its plain or full name, and its entry.
+    pub kind: &'a str,
+    pub entry: &'a Json,
+    /// The places for things to which the entry gives a point (`replica::tree::Sizes::pointed`).
+    pub pointed: &'a BTreeSet<u64>,
+    /// Every place's row, as a thing placed now lists it ([`thing_slot_rows`]).
+    pub rows: &'a Value,
+    /// What the world's facts say of the points its things list.
+    pub laid: Option<&'a import_eden::FactPoints>,
+}
+
+/// The slots field of a thing of the kind `of` that stands with `fields`, where its entry has a place for things of
+/// which the thing lists no point: the points it lists, and after them those it does not, as a thing placed now has them,
+/// laid on its outline or at its scale where it has one. So a place a release adds to a kind is a place of every thing of
+/// it that stands, and what was put into it before stands at its point.
 ///
-/// None when nothing is missing, so a start after writes none. None too for one that goes by another kind's entry; for
-/// one that lists no place at all, as somebody said it has none; and for a smaller one of its kind, which lists fewer
-/// places than `laid`, those the facts gave its kind: where the entry has the place may be beside it. A body's place is
-/// left out: who sits there is held by the entry.
+/// The facts number a thing's other points after its places (where somebody stands before a shelf), so a place added may
+/// want the number of one. Such a point is kept, under the next free number: an entry names none, so nothing asks for it
+/// by number, and what reads every point of a thing still finds it. It keeps its number where what is in it stands by it
+/// (`within`: whether something is in a place, and whether that is a body): a body, or a thing where the facts put one.
+/// Then its row holds 0, and a put is told so ([`sim::forms::amounts::no_point`]).
+///
+/// None when nothing is to be changed, so a start after writes none. None too for one that goes by another kind's entry,
+/// and for one that lists no point at all, as somebody said it has none. A smaller one of its kind gets no place: where
+/// the entry has it may be beside it. That is one which lists fewer places than the facts gave its kind: one of the facts
+/// (`seeded`), or one whose own points are not its entry's. A body's place is left out: who sits there is held by the
+/// entry.
 pub fn added_slot_rows(
-    kind: &str,
-    entry: &Json,
+    of: &KindPlaces,
     fields: &BTreeMap<u64, Value>,
-    rows: &Value,
-    laid: Option<&BTreeSet<u64>>,
+    seeded: bool,
+    within: &dyn Fn(u64) -> Option<bool>,
 ) -> Option<Value> {
     let number = |r: &Value| match r {
         Value::Array(c) => match c.first() {
@@ -1394,36 +1414,82 @@ pub fn added_slot_rows(
         },
         _ => None,
     };
+    let point = |r: &Value| -> Option<[i64; 4]> {
+        let Value::Array(c) = r else { return None };
+        let mm = |v: &Value| match v {
+            Value::Uint(v) => i64::try_from(*v).ok(),
+            Value::Nint(v) => i64::try_from(*v).ok().map(|v| -v - 1),
+            _ => None,
+        };
+        Some([mm(c.get(1)?)?, mm(c.get(2)?)?, mm(c.get(3)?)?, mm(c.get(4)?)?])
+    };
+    let no_place = |r: &Value| {
+        let (Some(laid), Some(at)) = (of.laid, point(r)) else {
+            return false;
+        };
+        laid.others.contains(&at)
+    };
     let Some(Value::Array(had)) = fields.get(&sim::ground::scene::F_SLOTS) else {
         return None;
     };
-    let has: BTreeSet<u64> = had.iter().filter_map(number).collect();
-    if has.is_empty()
-        || laid.is_some_and(|l| !l.is_subset(&has))
-        || import_eden::entry_name(kind, fields) != plain(kind)
+    let listed: BTreeMap<u64, &Value> =
+        had.iter().filter_map(|r| Some((number(r)?, r))).collect();
+    let wanted = |n: &u64| listed.get(n).is_none_or(|r| no_place(r));
+    if listed.is_empty()
+        || !of.pointed.iter().any(wanted)
+        || import_eden::entry_name(of.kind, fields) != plain(of.kind)
     {
         return None;
     }
-    let mut added = replica::tree::Sizes::of(entry).pointed;
-    added.retain(|n| !has.contains(n));
-    if added.is_empty() {
-        return None;
-    }
-    let laid_out = import_eden::slot_rows_on_outline(kind, entry, fields);
-    let Value::Array(all) = laid_out.as_ref().unwrap_or(rows) else {
+    let laid_out = import_eden::slot_rows_on_outline(of.kind, of.entry, fields);
+    let Value::Array(all) = laid_out.as_ref().unwrap_or(of.rows) else {
         return None;
     };
     let scale = match fields.get(&import_eden::F_SCALE) {
         Some(Value::Uint(ppm)) if laid_out.is_none() => *ppm,
         _ => 1_000_000,
     };
+    let by_entry: BTreeMap<u64, Value> = (all.iter())
+        .filter_map(|r| Some((number(r)?, row_at_scale(r, scale))))
+        .collect();
+    let its_own = |n: u64, r: &Value| by_entry.get(&n).is_none_or(|e| point(e) == point(r));
+
     let mut out = had.clone();
-    out.extend(
-        all.iter()
-            .filter(|r| number(r).is_some_and(|n| added.contains(&n)))
-            .map(|r| row_at_scale(r, scale)),
-    );
-    Some(Value::Array(out))
+    let slots = of.entry.get("slots").and_then(Json::obj).map_or(0, <[_]>::len) as u64;
+    let mut last = listed.keys().last().copied().unwrap_or(0).max(slots);
+    for r in &mut out {
+        let Some(n) = number(&*r).filter(|n| of.pointed.contains(n)) else {
+            continue;
+        };
+        if !no_place(&*r) || its_own(n, &*r) {
+            continue;
+        }
+        let at = point(&*r);
+        let put_there = of
+            .laid
+            .zip(at)
+            .is_some_and(|(laid, at)| laid.filled.contains(&at));
+        let stays = within(n).is_some_and(|body| body || put_there);
+        let Value::Array(cells) = r else { continue };
+        if stays {
+            if let Some(most) = cells.get_mut(5) {
+                *most = Value::Uint(0);
+            }
+        } else {
+            last += 1;
+            cells[0] = Value::Uint(last);
+        }
+    }
+    let has: BTreeSet<u64> = out.iter().filter_map(number).collect();
+    let missing: Vec<u64> = of.pointed.difference(&has).copied().collect();
+    let fewer = of
+        .laid
+        .is_some_and(|l| missing.iter().any(|n| l.places.contains(n)));
+    let as_entered = || listed.iter().all(|(n, r)| no_place(r) || its_own(*n, r));
+    if !fewer || (!seeded && as_entered()) {
+        out.extend(missing.iter().filter_map(|n| by_entry.get(n).cloned()));
+    }
+    (out != *had).then_some(Value::Array(out))
 }
 
 /// A slot's row (`replica::kinds::defined::slots_of`) at `ppm` parts per million: its point, how far what hangs in it
@@ -2450,6 +2516,8 @@ struct KindRest<'a> {
     entry: std::borrow::Cow<'a, Json>,
     solids: Result<Option<Value>, String>,
     slots: Option<Value>,
+    /// The places for things to which the entry gives a point; read at a start alone.
+    pointed: BTreeSet<u64>,
 }
 
 /// The joined-part rule read from the engine's entries, kept for as long as they are the same allocation (#9440): it
@@ -3888,7 +3956,7 @@ impl Engine {
         self
     }
 
-    /// The engine knowing which places the world's facts gave things of each kind, which a start asks
+    /// The engine knowing what the world's facts say of the points their things list, which a start asks
     /// ([`Engine::starting_geometry`]).
     pub fn with_laid(mut self, laid: &Arc<import_eden::FactPlaces>) -> Engine {
         self.laid = Arc::clone(laid);
@@ -4039,6 +4107,10 @@ impl Engine {
                 Some(KindRest {
                     solids: sim::ground::scene::solids_for_entry(&entry),
                     slots: thing_slot_rows(&entry),
+                    pointed: match start {
+                        true => replica::tree::Sizes::of(&entry).pointed,
+                        false => BTreeSet::new(),
+                    },
                     entry,
                 })
             });
@@ -4070,11 +4142,26 @@ impl Engine {
             if start
                 && has_slots
                 && let Some(rows) = &rest.slots
-                && let Some(rows) =
-                    added_slot_rows(kind, &rest.entry, fields, rows, self.laid.get(plain(kind)))
             {
-                given.insert(id, rows.clone());
-                sets.push((F_SLOTS, rows));
+                let of = KindPlaces {
+                    kind,
+                    entry: &rest.entry,
+                    pointed: &rest.pointed,
+                    rows,
+                    laid: self.laid.kinds.get(plain(kind)),
+                };
+                // Whatever is not known as a thing is taken for a body, which nothing moves at a start.
+                let body = |k: &str| self.rules.kinds.get(k).is_none_or(|k| k.owner != "thing");
+                let within = |n: u64| {
+                    let children = tree.children(*h).unwrap_or(&[]).iter();
+                    let there = children.filter_map(|c| tree.node(*c).filter(|c| c.slot() == Some(n)));
+                    there.map(|c| body(c.kind().as_str())).max()
+                };
+                let seeded = self.laid.things.contains(&id);
+                if let Some(rows) = added_slot_rows(&of, fields, seeded, &within) {
+                    given.insert(id, rows.clone());
+                    sets.push((F_SLOTS, rows));
+                }
             }
             if sets.is_empty() {
                 continue;
