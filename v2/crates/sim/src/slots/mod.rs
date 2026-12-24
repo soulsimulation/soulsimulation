@@ -3515,7 +3515,7 @@ impl Slots {
             dx * dx + dz * dz <= i128::from(CLIMB_BOUND) * i128::from(CLIMB_BOUND)
         };
         let out = floor
-            .nearest_where(base, &|p| {
+            .nearest_within(base, CLIMB_BOUND, &|p| {
                 within(p)
                     && !floors.sealed(at.floor, p, build)
                     && placed(p)

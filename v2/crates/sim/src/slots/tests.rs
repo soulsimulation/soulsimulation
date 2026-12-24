@@ -4104,12 +4104,32 @@ fn i8451_a_restart_lets_a_body_out_of_a_place_it_cannot_rise_from_by_a_straight_
         restored_standing(&mut w, b);
         let restored = w.c.body(b).unwrap().pose;
         let taken = near_body(&w, b);
-        let floors = w.floors.clone();
+        // The same floor with much more ground past it, 100 m off: only what lies near is read (#10197).
+        let mut pieces: Vec<Piece> = w.floors[&fixture(1)].pieces().iter().cloned().collect();
+        for k in 0..400 {
+            let (x, z) = (100_000 + k % 20 * 16_000, 100_000 + k / 20 * 16_000);
+            let corners = vec![
+                [x, 0, z],
+                [x + 15_000, 0, z],
+                [x + 15_000, 0, z + 15_000],
+                [x, 0, z + 15_000],
+            ];
+            pieces.push(Piece {
+                outline: vec![corners.clone()],
+                vertices: corners,
+                triangles: vec![[0, 2, 1], [0, 3, 2]],
+                ground: crate::gaits::Ground::Dry,
+            });
+        }
+        let floors = BTreeMap::from([(fixture(1), Surface::new(fixture(1), pieces))]);
+        let read = &crate::mover::PIECES_READ;
+        read.set(0);
         let out = w
             .slots
             .let_out_restored(&mut w.c, &floors, b, &taken, 1_000_000)
             .expect("asked");
-        println!("{case}: {out:?}");
+        println!("{case}: {} pieces read, {out:?}", read.get());
+        assert!(read.get() <= 10, "{case}: {} pieces read", read.get());
         if case != "let out" {
             let super::LetOut::Held(r) = out else {
                 panic!("{case}: held, {out:?}")
