@@ -25,7 +25,7 @@ import { floorSeen, HALL_GLSL, planHall, LOOKS, SEEN, onDome, SUM_SHELL_GLSL, th
 import { UNDO_TONE } from './inside-mirror.ts';
 import type { ShellMask } from './shell-mask.ts';
 
-export type GroundLightTuning = { strength: number; lamps: number; walls: number; across: number; cut: number; roof: number; high: number };
+export type GroundLightTuning = { strength: number; lamps: number; walls: number; across: number; cut: number; roof: number; roofs: number; high: number };
 /** Pixels along a side: drawn from above; lit; cells of the grid, and its layers. */
 const DRAWN = 512, LIT = 256, CELLS = 96;
 export const LAYERS = 12;
@@ -128,7 +128,8 @@ type Seen = { place: Place; colour: THREE.WebGLRenderTarget; ground: THREE.WebGL
 type Grid = { target: THREE.WebGL3DRenderTarget; min: THREE.Vector3; size: THREE.Vector3 };
 
 /** What the materials read. `uGroundLight` rgb is what the grid adds to the light from below (less than 0 where the ground
- *  sends back less than the page takes for granted); a: in a hall, how high it is there over the grid's foot, else 0. Its
+ *  sends back less than the page takes for granted); a: in a hall, how high it is there over the grid's foot; under
+ *  another roof, where somebody asks (`roofs`), that roof's height the same way, less than 0; else 0. Its
  *  last layer is no place: its first pixel is what the sky's map alone takes for granted from below, for materials without
  *  that map; its second, in a hall, what the walls send down less what the open sky does. */
 export const groundLight = {
@@ -139,6 +140,15 @@ export const groundLight = {
   /** 0: nothing is looked up; it comes up to 1 once the ground is known. */
   uGroundLightOn: { value: 0 },
 };
+/** The grid's fourth number, out of a hall's share of the place and its height, and a roof's, metres over the grid's foot. A
+ *  roof counts where it really covers, not in the strip along the outside of the walls; its height and not a share of it,
+ *  for the layers are wide apart up there. */
+export const HIGH_GLSL = 'walled > 0.0 ? walled * max( 0.0, hallHigh ) : - uRoofs * covered * max( 0.0, roofHigh )';
+/** Cells of the grid in front of an upright side at which it asks for a roof. Heights fade out over a cell past the edge, along
+ *  a slant over more: asked nearer, a wall's outer foot is dark in arcs, one for every cell. */
+export const ASKED = 1.5;
+/** Whether a point `high` metres over the grid's foot has the roof over it that the grid's number names, 0 to 1. */
+export const UNDER_GLSL = 'smoothstep( 0.1, 0.9, - number - high )';
 /** Where a point stands in the grid. */
 const IN_GRID = /* glsl */`
 vec3 inGroundLight( vec3 world, vec3 least, vec3 size ) {
@@ -154,6 +164,16 @@ export const FACED = 5;
 export const IN_THE_HALL = /* glsl */`
 float inTheHall( float there, float ahead, float high ) {
   return smoothstep( - 1.5, 0.5, there - high ) * step( 0.01, there ) * smoothstep( 0.0, 1.0, ahead );
+}`;
+/** For a material's fragment shader, beside `GROUND_LIGHT_GLSL`: how far a side facing `n` at `world` is in a room, under a
+ *  roof; an upright side asks a little way in front of it, so the outside of a wall is outside. */
+export const ROOFS_GLSL = /* glsl */`
+uniform float uGroundLightRoofs; uniform vec2 uRoomLight;
+float roofOver( vec3 world, vec3 n ) {
+  float near = 1.0 - smoothstep( 0.7, 1.0, distance( world.xz, uGroundLightAround.xz ) / uGroundLightAround.w );
+  if ( near <= 0.0 ) return 0.0;
+  float number = textureLod( uGroundLight, inGroundLight( world + vec3( n.x, 0.0, n.z ) * max( 1.5, uGroundLightSize.x * ${(ASKED / CELLS).toFixed(6)} ), uGroundLightMin, uGroundLightSize ), 0.0 ).a, high = world.y - uGroundLightMin.y;
+  return ${UNDER_GLSL} * near * uGroundLightOn * uGroundLightRoofs;
 }`;
 /** For a material's fragment shader: the light from below at `world` for a side facing `n`, to add to `irradiance`. */
 export const GROUND_LIGHT_GLSL = /* glsl */`
@@ -606,11 +626,11 @@ export class GroundLight {
   }
 
   private readonly rays = eased(screen({
-    uOpen: { value: null }, uUnder: { value: null }, uGround: { value: null }, uMin: { value: new THREE.Vector3() }, uAcross: { value: 1 }, uHigh: { value: 0 }, uStrength: { value: 1 },
+    uOpen: { value: null }, uUnder: { value: null }, uGround: { value: null }, uMin: { value: new THREE.Vector3() }, uAcross: { value: 1 }, uHigh: { value: 0 }, uStrength: { value: 1 }, uRoofs: { value: 0 },
     uSky: { value: null }, uSkyLod: { value: 0 }, uSkyPower: { value: 0 }, uPlainGround: { value: new THREE.Color() }, ...inHall(),
   }, /* glsl */`
     ${IN_HALL}
-    uniform vec3 uPlainGround; uniform sampler2D uOpen, uUnder, uGround; uniform vec3 uMin; uniform float uAcross, uHigh, uStrength, uSkyLod, uSkyPower; uniform samplerCube uSky;
+    uniform vec3 uPlainGround; uniform sampler2D uOpen, uUnder, uGround; uniform vec3 uMin; uniform float uAcross, uHigh, uStrength, uRoofs, uSkyLod, uSkyPower; uniform samplerCube uSky;
     // a level of the map without its squares showing: a B-spline over 4 by 4 texels, in four lookups
     vec4 litAt( sampler2D uLit, vec2 at, float lod ) {
       lod = max( 0.0, floor( lod + 0.5 ) ); if ( lod < 1.0 ) return textureLod( uLit, at, 0.0 );
@@ -636,11 +656,14 @@ export class GroundLight {
       }
       float known = smoothstep( 0.05, 0.4, sum.a / 16.0 ) * ( 1.0 - inside * smoothstep( -0.2, 0.2, uHigh - here.b ) );
       vec3 granted = uSkyPower > 0.0 ? textureLod( uSky, vec3( 0.0, -1.0, 0.0 ), uSkyLod ).rgb * uSkyPower : vec3( 0.0 );
-      gl_FragColor = vec4( known * ( uStrength * sum.rgb / max( sum.a, 1e-3 ) - granted - uPlainGround ), walled * max( 0.0, uHallFoot + hall.g - uMin.y ) );
+      gl_FragColor = vec4( known * ( uStrength * sum.rgb / max( sum.a, 1e-3 ) - granted - uPlainGround ), 0.0 );
+      // mip 2 reaches 4 texels past a roof, 2 m at 256 m across: past 2.5 m, the strip that has the house's height in b, it must not
+      float hallHigh = uHallFoot + hall.g - uMin.y, roofHigh = here.b - uMin.y, covered = uRoofs > 0.0 ? inside * smoothstep( 0.2, 0.8, textureLod( uGround, vAt, 2.0 ).a ) : 0.0;
+      gl_FragColor.a = ${HIGH_GLSL};
     }`));
   private gather({ tuning, renderer, light }: GroundLightNow, layer: number, ease: number) {
     const u = this.rays.uniforms, s = this.shine.uniforms;
-    [u.uOpen.value, u.uUnder.value] = this.lit.textures; u.uGround.value = this.seen.ground.texture; u.uMin.value.copy(this.grid.min); u.uAcross.value = tuning.across; u.uHigh.value = this.grid.min.y + layerHeight(layer, tuning.high); u.uStrength.value = tuning.strength;
+    [u.uOpen.value, u.uUnder.value] = this.lit.textures; u.uGround.value = this.seen.ground.texture; u.uMin.value.copy(this.grid.min); u.uAcross.value = tuning.across; u.uHigh.value = this.grid.min.y + layerHeight(layer, tuning.high); u.uStrength.value = tuning.strength; u.uRoofs.value = tuning.roofs > 0 ? 1 : 0;
     u.uSky.value = s.uSky.value; u.uSkyLod.value = s.uSkyLod.value; u.uSkyPower.value = s.uSkyPower.value;
     (u.uPlainGround.value as THREE.Color).copy(light.hemi.groundColor).multiplyScalar(light.hemi.intensity);
     this.blend(renderer, this.rays, this.grid.target, ease, layer);
