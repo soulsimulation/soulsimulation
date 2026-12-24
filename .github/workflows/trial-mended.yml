@@ -1,0 +1,89 @@
+name: trial-10234-y
+on:
+  push:
+    branches: [trial/10234-y]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_INCREMENTAL: '0'
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
+          restore-keys: v2-cargo-deps-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Format
+        working-directory: v2
+        run: cargo fmt --check || echo "FORMAT differs" | tee -a "$RUNNER_TEMP/exits"
+      - name: It compiles, with no warning
+        working-directory: v2
+        run: cargo clippy --keep-going -p directoryd -p worldd -p ops -p supervisor --all-targets --locked -- -D warnings
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          t() { local name=$1; shift; "$@" > "$RUNNER_TEMP/$name.log" 2>&1; local rc=$?; grep -E "^test result|FAILED|panicked|^error|^not ok|^# (pass|fail)" "$RUNNER_TEMP/$name.log" | tail -25; echo "EXIT $name=$rc" | tee -a "$RUNNER_TEMP/exits"; [ $rc = 0 ] || tail -150 "$RUNNER_TEMP/$name.log" | cut -c1-600; }
+          t units cargo test -p worldd --locked --lib --bins
+          t ops cargo test -p ops --locked --bins --tests
+          t supervisor cargo test -p supervisor --locked --lib --bins --tests
+          t served cargo test -p worldd --locked --test edit_served -- --nocapture mended_fork a_round_in entries named_things second_cup
+          grep -E "moments looked back|the way back took|who is told|go by the rule|^test .* ok$" "$RUNNER_TEMP/served.log" | cut -c1-220
+      # Each arm takes a rule away; what is wanted is the number of tests that then fail.
+      - name: Arms
+        working-directory: v2
+        run: |
+          set +e
+          cat > "$RUNNER_TEMP/edit.py" <<'PY'
+          import sys
+          for path, old, new in eval(sys.argv[1]):
+              s = open(path).read()
+              assert s.count(old) == 1, (path, s.count(old), old)
+              open(path, 'w').write(s.replace(old, new))
+          PY
+          M=crates/worldd/src/entries_mend.rs B=crates/worldd/src/entries_upgrade/back.rs U=crates/worldd/src/entries_upgrade.rs D=crates/supervisor/src/deploy.rs O=crates/worldd/src/boot.rs
+          arm() { # name, how many fail, edits
+            local name=$1 want=$2 edit=$3
+            python3 "$RUNNER_TEMP/edit.py" "$edit" || { echo "ARM $name: no edit" | tee -a "$RUNNER_TEMP/exits"; git checkout -q -- crates; return; }
+            { cargo test -p supervisor --locked --lib i9512; cargo test -p worldd --locked --lib --bins -- i10234 i10024 put_back a_forks_entry who_is_told; cargo test -p worldd --locked --test edit_served -- mended_fork a_round_in; } > "$RUNNER_TEMP/$name.log" 2>&1
+            grep -E "^test .*FAILED|panicked at|^error" -A2 "$RUNNER_TEMP/$name.log" | cut -c1-300 | head -40
+            echo "ARM $name: $(grep -cE '^test .* FAILED$' "$RUNNER_TEMP/$name.log") fail, wanted $want" | tee -a "$RUNNER_TEMP/exits"
+            git checkout -q -- crates
+          }
+          arm signs 1 "[('$M', 'changes.by(file, &now).or(made)', 'changes.by(file, &now).or(made).or(Some(By::Release))')]"
+      - name: Shown, not judged
+        if: ${{ !cancelled() }}
+        working-directory: v2
+        run: |
+          set +e
+          sed -i 's|^#\[path = "edit_served/arrival_point.rs"\]|#[path = "edit_served/added_place.rs"]\nmod added_place;\n&|' crates/worldd/tests/edit_served.rs
+          cargo test -p worldd --locked --test edit_served -- --nocapture added_place > "$RUNNER_TEMP/added.log" 2>&1
+          echo "SHOWN $?"
+          grep -nE "^added: |^error|panicked|entries: |not-admitted|taken at the|^test " "$RUNNER_TEMP/added.log" | cut -c1-900 | head -120
+          tail -30 "$RUNNER_TEMP/added.log" | cut -c1-600
+      - name: The answer
+        run: |
+          cat "$RUNNER_TEMP/exits"
+          ! grep -q "FORMAT" "$RUNNER_TEMP/exits"
+          ! grep -E "^EXIT .*=[1-9]" "$RUNNER_TEMP/exits"
+          test "$(grep -c '^EXIT .*=0$' "$RUNNER_TEMP/exits")" = 4
+          test "$(sed -nE 's/^ARM .*: ([0-9]+) fail, wanted ([0-9]+)$/\1 \2/p' "$RUNNER_TEMP/exits" | awk '$1==$2' | wc -l)" = 1
