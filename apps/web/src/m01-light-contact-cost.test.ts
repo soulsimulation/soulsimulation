@@ -68,9 +68,6 @@ test('#10372: looking back, a lamp put out since is lit, lights the ground then 
  f.layer.pastThings(then);assert.equal(f.layer.lightSeq,seq+1);f.living.update(1032,0);assert.equal(f.living.lights,1,'its light is on the ground on that frame');
  assert.deepEqual([lamp.object.visible,door.object.visible],[true,true]);assert.ok(glow(lamp.object)>0,'its shade glows');
  const scans=f.living.scans;for(let i=0;i<10;i++){f.layer.pastThings(then);f.living.update(1040+i,0);}assert.equal(f.living.scans,scans,'nothing is read again while nothing changes');
- // a hand on the door then swings the picture's leaf; let go, it stands as its state has it
- const at=leaf!.rotation.y,m:HandActuatorMotion={target:f.door.id,at:[-3,1,0],startTick:100,opening:{hinge:[-3.5,0,0],yaw:0,radius:.88,height:2.1,handleY:1.04,from:0,to:HAND_OPEN_ANGLE,side:1,bodyPolicy:'door-natural-v2'}};
- f.layer.drawHandActuators({a:{state:{handActuator:m}}},100,.05);assert.equal(leaf!.rotation.y,0);f.layer.drawHandActuators({},101,.05);assert.equal(leaf!.rotation.y,at);
  // it stood elsewhere: so does its light
  f.layer.pastThings({...then,[`${f.lamp.id}@then`]:{pose:{p:[20,0,5],q},made:lamp,e:lit}});const c=[...f.layer.lightCandidates()!].filter(e=>e.id.startsWith(f.lamp.id));assert.deepEqual(c.map(e=>[e.id,e.p,e.state?.on]),[[`${f.lamp.id}@then`,[20,0,5],true]]);
  f.layer.pastThings();f.living.update(1100,0);assert.equal(f.living.lights,0,'today it is out again');

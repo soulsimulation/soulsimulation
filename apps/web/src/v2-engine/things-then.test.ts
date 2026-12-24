@@ -158,7 +158,7 @@ test('a thing moved and switched since stands where it stood, lit; one gone sinc
 });
 
 test('a creator\'s thing is drawn by the revision of its kind it was made from, in its state of then', () => {
-  const entry = (n: number) => bytes({ format: 'souls-entry/1', kind: 'x:jar', owner: 'thing', geometry: { bounds_mm: [100, 200, 100] }, looks: { shape: { shapes: [{ kind: 'cyl', at: [0, 100, 0], r: 50, h: 200, tint: 'clay' }], palette: { clay: '#9a6044' } } }, state: { full: { n, type: 'bool', default: false } } });
+  const entry = (n: number) => bytes({ format: 'souls-entry/1', kind: 'x:jar', owner: 'thing', geometry: { bounds_mm: [100, 200, 100] }, looks: { shape: { shapes: [{ kind: 'cyl', at: [0, 100, 0], r: 50, h: 200, tint: 'clay' }, { kind: 'cyl', at: [0, 200, 0], r: 40, h: 10, tint: 'clay', when: '@full' }], palette: { clay: '#9a6044' } } }, state: { full: { n, type: 'bool', default: false } } });
   const defined = [node('k1', 'souls:kind', [0, 0, 0], { defines: 'x:jar@aa', entry: entry(40) }), node('k2', 'souls:kind', [0, 0, 0], { defines: 'x:jar@bb', entry: entry(41) })];
   const kinds = new CreatorKinds(), jar = (fields: Record<number, unknown>) => node('j.1', 'x:jar@aa', [1, 0, 0], { fields });
   const now = world(...defined, jar({ 40: 0, 41: 0 })), layer = { seq: 1, model: { entities: new Map<string, unknown>(), defs: new Map() } }; kinds.apply([...now.values()] as never, []);
@@ -166,4 +166,29 @@ test('a creator\'s thing is drawn by the revision of its kind it was made from, 
   const differs = [...all(thingsThen(world(...defined, jar({ 40: 1, 41: 0 })), now, () => e as never, (n, x) => kinds.stateOf(n as never, x, () => undefined))).values()];
   assert.deepEqual(differs.map((d) => [d.node, d.state, d.still]), [['j.1', { full: true, tint: '' }, true]]);
   assert.deepEqual([...all(thingsThen(world(...defined, jar({ 40: 0, 41: 1 })), now, () => e as never, (n, x) => kinds.stateOf(n as never, x, () => undefined))).keys()], [], 'the newer revision\'s field says nothing of it');
+});
+
+test('a thing gone or made another since: only what is drawn of its state makes a picture, and only fields today\'s record has are told', () => {
+  const { host, made, own, eid } = house(), asked: Record<string, unknown>[] = [];
+  const kinds = { stateOf: (n: { fields?: Record<number, unknown> }) => { asked.push(n.fields ?? {}); return { full: !!n.fields?.[40] }; } };
+  const run = (then: (us: number) => NodeRec[], now: NodeRec[], until: number) => {
+    const from = { changes: Array.from({ length: until }, (_, i) => i + 1), parts: { recorded: { *nodesAt(us: number) { yield root; yield* then(us); }, hasSamples: () => false } } } as unknown as PastWindow, past = new ThingsPast(() => world(...now), () => kinds as never);
+    let ms = 0; for (let us = 1; us <= until; us++) for (let f = 0; f < 4; f++) past.at(us, host, from, {}, {}, () => (ms += 1));
+    return past;
+  };
+  run((us) => [own('g.1', 'bench', { 99: us })], [], 50); assert.equal(made.length, 1, 'fifty changes of a counter: one picture');
+  run((us) => [own('g.2', 'bench', { 40: us % 2 })], [], 50); assert.equal(made.length, 3, 'two states to and fro: two pictures');
+  asked.length = 0; run(() => [own('g.3', 'bench', { 40: 1, 41: 5 }, { scale: 2000 })], [own('g.3', 'bench', { 41: 6 })], 1);
+  assert.ok(asked.length && asked.every((f) => !('40' in f)), 'made another since: what today does not say is not said of then'); void eid;
+});
+
+test('jumps left early keep no more pictures than a look back does', () => {
+  const { own, eid, host } = house(), N = 500, now = world(...Array.from({ length: N }, (_, i) => own(`t.${i + 1000}`, 'bowl', { 30: 0 })));
+  const entities = new Map(Array.from({ length: N }, (_, i) => { const id = eid(`t.${i + 1000}`); return [id, { id, def: 'bowl', in: { parent: 'world' }, p: [i, 0, 0] }] as const; }));
+  let ms = 0, live = 0, peak = 0; const clock = () => ms;
+  const h = { ...host, worldNow: () => ({ entities, defs: { has: () => true }, resolvedDef: () => ({}) }), pictureThen: () => { ms += 2; peak = Math.max(peak, ++live); return { object: { userData: {} }, dispose: () => { live--; } }; } } as unknown as ThenHost;
+  const past = new ThingsPast(() => now, () => ({ stateOf: (n: { fields?: Record<number, number> }) => ({ servings: n.fields?.[30] ?? 0 }) }) as never);
+  const at = (k: number) => ({ changes: [], parts: { recorded: { *nodesAt() { yield root; for (let i = 0; i < N; i++) yield own(`t.${i + 1000}`, 'bowl', { 30: k }); }, hasSamples: () => false } } }) as unknown as PastWindow;
+  for (let k = 1; k <= 20; k++) { const w = at(k); for (let f = 0; f < 60; f++) { past.at(1, h, w, {}, {}, clock); ms += 10; } }
+  assert.ok(peak <= N + 10, `at most the moment being made: ${peak}`); past.at(null, h, null, {}, {}, clock); assert.equal(live, 0, 'back in the present: none');
 });

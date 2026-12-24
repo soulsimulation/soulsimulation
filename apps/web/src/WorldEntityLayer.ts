@@ -394,7 +394,7 @@ export class WorldEntityLayer {
   drawHandActuators(entities:Record<string,{state:Record<string,unknown>}>,tick:number,dt:number){
     // M01: no per-frame array; leaf parts found once per drawn object; an unchanged angle (the release and
     // idle hand-off) leaves the leaf and its matrices alone. The angle is still the depicted tick's.
-    const peeled=new Set<THREE.Object3D>(),swung=new Set<THREE.Object3D>();
+    const peeled=new Set<THREE.Object3D>();
     this.movingBoxes.clear();this.movingAt=this.now;
     for(const rope of this.tugged)rope.rotation.x=0;this.tugged.clear();
     for(const id in entities){
@@ -408,12 +408,6 @@ export class WorldEntityLayer {
       this.movingBoxes.add(m.target);
       const d=this.drawn.get(m.target);if(!d)continue;
       const sec=(tick-m.startTick)*dt,f=handActuatorFrame(m,sec);
-      // #10372: looking back, the leaf or drawer of the picture that stands in for it moves too
-      this.past.get(`${m.target}@then`)?.made?.object.traverse(o=>{
-        const leaf=!m.slide&&o.userData.role==='door';if(!leaf&&!(m.slide&&o.userData.role==='drawer'&&typeof o.userData.restZ==='number'))return;
-        if(!this.swung.has(o))this.swung.set(o,[o.rotation.y,o.position.z]);swung.add(o);
-        if(leaf)o.rotation.y=f.angle;else o.position.z=o.userData.restZ+f.pos/(d.to.s||1);
-      });
       // entry 42: what is kept in a drawer rides with it (its places are where the drawer is pulled out to), and it is
       // seen while the drawer or door moves; at rest a shut container hides it (interiorVisible).
       // Before M01's early `continue`s (a drawer's slide, an unchanged leaf angle), so every moving container is covered.
@@ -449,12 +443,10 @@ export class WorldEntityLayer {
       if(!open){if(k.inst?k.shown!==false:k.obj.visible)this.showKept(id,k,false);}
       else if(k.obj.position.distanceToSquared(k.to.p)>1e-8&&k.settled){k.obj.position.copy(k.to.p);this.showKept(id,k,true);}
     }
-    for(const[o,[turn,z]]of this.swung)if(!swung.has(o)){o.rotation.y=turn;o.position.z=z;this.swung.delete(o);} // the hand let go: as its state has it
     for(const o of this.peeled)if(!peeled.has(o)){o.visible=true;this.thawOwner(o);}
     this.peeled=peeled;
   }
   private peeled=new Set<THREE.Object3D>();
-  private readonly swung=new Map<THREE.Object3D,[number,number]>();
   private readonly leaves=new WeakMap<THREE.Object3D,{parts:THREE.Object3D[];angle:number}>();
   private readonly lockParts=new WeakMap<THREE.Object3D,{o:THREE.Object3D;role:string}[]>();
   /** Entry 32: a lock turning under a hand. Until the turn's end the world still has the old state, so the drawn lock
@@ -877,6 +869,9 @@ export class WorldEntityLayer {
   }
   /** #9849: looking back, what is in a hand at some time in the window shown (history-feed.ts thingsHeld), where it was then.
    *  What the layer draws today is moved there; what it does not (in a hand today, or gone since) is made from its record. */
+  /** In a world with no ring nothing counts who has a geometry: those of pictures let go of, until it is seen what is still drawn. */
+  private readonly loose=new Set<THREE.BufferGeometry>();
+  private letGo(){const g=this.loose;this.group.traverse(o=>{const x=(o as THREE.Mesh).geometry;if(x)g.delete(x);});for(const x of g)x.dispose();g.clear();}
   private lampMoves=false;private lampMovedAt=-Infinity;
   private past=new Map<string,{pose:PastThings[string]['pose'];made?:Made|null;lent?:boolean;e?:Entity}>();
   /** A picture made here goes; one that is lent (things-then.ts keeps it) only leaves the scene. */
@@ -898,12 +893,15 @@ export class WorldEntityLayer {
       else if(entry&&this.model&&p.made===undefined&&pose&&heldKindOf(entry)&&(p.made=this.heldPicture(entry)))this.thingsGroup.add(p.made.object); // (one asked for before there is a world is no refusal)
       if(p.made){const o=p.made.object,there=inPlaceOf===undefined?undefined:this.drawn.get(inPlaceOf);o.visible=!!pose&&(!there||this.storeySeen(inPlaceOf!,there));if(pose){o.position.fromArray(pose.p);o.quaternion.set(pose.q[1],pose.q[2],pose.q[3],pose.q[0]);p.made.step?.(this.now/1000);}}
     }
+    if(this.loose.size)this.letGo();
     if(lamps||(this.lampMoves&&this.now-this.lampMovedAt>=500)){this.lampMoves=false;this.lampMovedAt=this.now;this.lightSeq++;}
   }
   /** For things-then.ts: what it asks of the page's picture, and one picture of a thing as it was, made as today's are. */
   worldNow(){return this.model;}
   draws(id:string){return this.drawn.has(id);}
   near(x:number,z:number){const c=this.ring?.centre;return !c||Math.hypot(x-c.x,z-c.z)<=this.ring!.inner;}
+  /** It comes on a stand of its own, and only the stand enters and leaves the scene: what a builder lets go of when its picture
+   *  is `removed` (a loaded model, a fire, a tube) stays until the picture itself is let go of, shown before or not. */
   pictureThen({e,defs}:{e:Entity;defs:StoredDef[]}):Made|null{
     const m=this.model;if(!m)return null;
     for(const d of defs)if(!m.defs.has(d.ref)){m.defs.set('sha:'+d.hash,d);m.defs.set(d.ref,d);}
@@ -913,9 +911,12 @@ export class WorldEntityLayer {
     {const jets=waterJets(def as never,e.state,e.params??{});if(jets)object.add(jets);}
     if(isGrowingDef(def as never)||object.userData.lookGrowth!==undefined){const look=this.plantsNow(object,e,def);object.add(plantGroup(seedOf(e.id),look));setPatch(object,look.m);}
     const c=def.components,runs=hasMotion(def)&&(hasFlames(def)||!hasMotion({...def,components:{...c,light:undefined,lights:undefined,spin:undefined}} as StoredDef));
-    const step=runs?(t:number)=>animate(object,e,def,t,{y:object.position.y,yaw:object.rotation.y}):undefined;step?.(this.now/1000);
-    object.userData.laid=!!meshFor(def)?.world;this.retainGeometry(object);
-    return{object,...(step?{step}:{}),dispose:()=>{object.removeFromParent();disposeObject(object);this.releaseGeometry(object);}};
+    const step=runs?(t:number)=>animate(object,e,def,t,{y:0,yaw:0}):undefined;step?.(this.now/1000);
+    this.retainGeometry(object);
+    const stand=new THREE.Group();stand.name=object.name;stand.userData.laid=!!meshFor(def)?.world;stand.add(object);
+    return{object:stand,...(step?{step}:{}),dispose:()=>{stand.removeFromParent();disposeObject(object);
+      if(!this.ring)object.traverse(o=>{const g=(o as THREE.Mesh).geometry;if(g)this.loose.add(g);});
+      stand.remove(object);this.releaseGeometry(object);}};
   }
   private recordedItems = new Set<string>();
   private missingItemAt = new Map<string,number>();
