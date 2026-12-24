@@ -155,6 +155,7 @@ fn beside_a_mug_in_a_place_of_the_table() {
         }
         let rows = [[0, 0, 600, 900, 0, 0, top]];
         let (holder, table) = tiered(&mut e, spot(), &rows, 760);
+        let other = e.on_ground(spot().plus(Vec3::new(0, 0, 3_000_000)).unwrap());
         // The table's place takes a thing.
         let kind = e.names[3].as_str().to_owned();
         let slots = &mut e.town.doors.rules.kinds.get_mut(&kind).unwrap().slots;
@@ -183,6 +184,10 @@ fn beside_a_mug_in_a_place_of_the_table() {
             assert_eq!(by.y, 0, "by the crate");
             continue;
         }
+        // What does not go into such a place as large as its entry says is no thing to put beside it there.
+        let (_, rug) = puts(&mut e, other, "rug", Word::NextTo, Some(mug))
+            .unwrap_or_else(|r| panic!("a rug: {}: {}", r.name, r.detail));
+        assert_eq!(rug.y, 0, "a rug by the crate");
         let r = got.expect_err("no top beside it");
         assert_eq!(r.name, "setdown.no-room");
         let says = format!(
@@ -375,6 +380,39 @@ fn beside_on_a_thing_under_way_or_not_ones_to_use_is_on_the_ground() {
         let mug = standing_on(&mut e, "mug", table, Vec3::new(0, 760_000, 0));
         let by = beside(&mut e, holder, Word::NextTo, mug);
         assert_eq!(by.y, 0, "field {field}");
+    }
+}
+
+/// A table is where the clock has it, not where it was at a tick the world still owes: one that has left on its course
+/// by then has nothing put on it.
+#[test]
+fn beside_on_a_table_that_has_left_by_the_clock_is_on_the_ground() {
+    use replica::schedule::course::{Course, Shape, Station};
+    const S: Micros = 1_000_000;
+    for (owed, y) in [(0, 760_000), (65 * S, 0)] {
+        let mut e = world();
+        let holder = e.on_ground(spot());
+        let at = spot().plus(Vec3::new(3_000_000, 0, 0)).unwrap();
+        let far = at.plus(Vec3::new(0, 0, 9_000_000)).unwrap();
+        let stop = |at| Station { at, dwell: 60 * S };
+        let course = Course {
+            stations: vec![stop(at), stop(far)],
+            shape: Shape::ThereAndBack,
+            speed: 1_000_000,
+            t0: e.at,
+            within: 1_000 * S,
+            going: Default::default(),
+        };
+        let fields = BTreeMap::from([
+            (F_SOLIDS, solids(&[LOW_TOP.map(|n| n as i64)])),
+            (replica::schedule::F_COURSE, course.to_value()),
+        ]);
+        let (kind, g) = (e.names[3].clone(), e.ground);
+        let table = e.create_with(kind, g, at, g, fields);
+        let mug = standing_on(&mut e, "mug", table, Vec3::new(0, 760_000, 0));
+        e.owed = owed;
+        let by = beside(&mut e, holder, Word::NextTo, mug);
+        assert_eq!(by.y, y, "{owed} µs behind the clock");
     }
 }
 
