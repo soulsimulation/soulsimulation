@@ -156,9 +156,24 @@ void main() {
 	left *= 1.0 + uRipple * fold * mix( 0.3, 1.0, exp( - max( vPane.z, 0.0 ) / uPaneDepth.z ) );
 	gl_FragColor = vec4( left, gl_FragCoord.z );
 }`;
+/** The picture once more, softened by a pixel or two: read between two pixels it showed them as teeth on a smooth beam.
+ *  Where no pane is, the way to the nearest one goes on for two pixels: between the way to a pane and no pane at all, a place
+ *  behind the pane's edge counted as one before it, in clear sunlight. */
+const soft = new THREE.ShaderMaterial({ name: 'panes from the sun, softened', depthTest: false, depthWrite: false, toneMapped: false, uniforms: { uFrom: { value: null as THREE.Texture | null } },
+  vertexShader: 'varying vec2 vAt; void main() { vAt = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }',
+  fragmentShader: /* glsl */`uniform sampler2D uFrom; varying vec2 vAt;
+void main() {
+	vec4 own = texture2D( uFrom, vAt ); vec3 light = vec3( 0.0 ); float way = 0.0, many = 0.0;
+	for ( int j = - 2; j <= 2; j ++ ) for ( int i = - 2; i <= 2; i ++ ) {
+		vec2 off = vec2( float( i ), float( j ) ); vec4 c = texture2D( uFrom, vAt + off / ${SIZE}.0 ); float w = ( 3.0 - abs( off.x ) ) * ( 3.0 - abs( off.y ) );
+		light += c.rgb * w; w *= step( c.a, 0.9999 ); way += c.a * w; many += w;
+	}
+	gl_FragColor = vec4( light / 81.0, own.a > 0.9999 && many > 0.0 ? way / many : own.a );
+}` }), whole = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), soft); whole.frustumCulled = false;
+const page = new THREE.Scene().add(whole);
 const flat = new THREE.Scene(), eye = new THREE.OrthographicCamera(), toSun = { value: new THREE.Vector3(0, 1, 0) }, /** as `uPaneDepth`, for the light */ depth = { value: new THREE.Vector3(1, 1, 1) }, ripple = { value: 0 }, bright = { value: 0 }, hue = { value: 1 };
 flat.matrixWorldAutoUpdate = false;
-let target: THREE.WebGL3DRenderTarget | null = null, drawnFor = -1, deep = 1;
+let target: THREE.WebGL3DRenderTarget | null = null, first: THREE.WebGLRenderTarget | null = null, drawnFor = -1, deep = 1;
 /** The volume's own texture while the picture is in its place. */
 let kept: { texture: THREE.Data3DTexture | null } | null = null;
 const box = new THREE.Box3(), part = new THREE.Box3(), corner = new THREE.Vector3(), middle = new THREE.Vector3(), least = new THREE.Vector3(), most = new THREE.Vector3(), sun = new THREE.Vector3(), drawnAt = new THREE.Vector3(), clear = new THREE.Color();
@@ -166,7 +181,7 @@ const UNIT = new THREE.Matrix4().makeScale(0.5, 0.5, 0.5).setPosition(0.5, 0.5, 
 
 function letGo() {
   for (const m of flat.children as THREE.Mesh[]) (m.material as THREE.Material).dispose(); flat.clear();
-  target?.dispose(); target = null; drawnFor = -1; paneSunUniforms.uPaneSunHow.value.set(0, 0, 0);
+  target?.dispose(); first?.dispose(); target = first = null; drawnFor = -1; paneSunUniforms.uPaneSunHow.value.set(0, 0, 0);
 }
 /** One draw of each mesh of panes, as the sun sees them. */
 function setUp(panes: readonly THREE.Mesh[]) {
@@ -205,13 +220,15 @@ export function lookFromSun(of: THREE.Box3, towardsSun: THREE.Vector3, camera: T
   Object.assign(camera, { left: least.x - 0.5, right: most.x + 0.5, bottom: least.y - 0.5, top: most.y + 0.5, near: 0, far: 2 * away }); camera.updateProjectionMatrix();
   return 2 * away;
 }
-function draw(renderer: THREE.WebGLRenderer) {
+function draw(renderer: THREE.WebGLRenderer, softened: boolean) {
   target ??= new THREE.WebGL3DRenderTarget(SIZE, SIZE, 1, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, depthBuffer: false });
   const was = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel(), alpha = renderer.getClearAlpha(), { autoClear } = renderer, { autoUpdate, needsUpdate } = renderer.shadowMap;
   renderer.getClearColor(clear);
   try {
     renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = false; renderer.autoClear = false;
-    renderer.setRenderTarget(target, 0); renderer.setClearColor(0xffffff, 1); renderer.clear(true, false, false); renderer.render(flat, eye);
+    if (softened) first ??= new THREE.WebGLRenderTarget(SIZE, SIZE, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false, depthBuffer: false });
+    renderer.setRenderTarget(softened ? first : target, 0); renderer.setClearColor(0xffffff, 1); renderer.clear(true, false, false); renderer.render(flat, eye);
+    if (softened) { soft.uniforms.uFrom.value = first!.texture; renderer.setRenderTarget(target, 0); renderer.render(page, eye); }
   } finally { renderer.setClearColor(clear, alpha); renderer.autoClear = autoClear; renderer.shadowMap.autoUpdate = autoUpdate; renderer.shadowMap.needsUpdate = needsUpdate; renderer.setRenderTarget(was, face, level); }
 }
 /** The volume gets its own texture back, before it looks at it. */
@@ -240,7 +257,7 @@ registerLookFrame({
       const middle = at(v.lowSunMiddle, v.sunMiddle), thinner = v.sunOnThings !== 0 && middle > v.sunOnThings;
       paneSunUniforms.uPaneSunOnThings.value.set(thinner ? v.sunOnThings / middle : 1, thinner ? v.sunBright / Math.max(bright.value, 1e-3) - 1 : 0, 1 - bright.value || 1e-3);
       depth.value.set(middle, v.rimDepth, Math.max(v.sunRimWidth, 1e-3));
-      toSun.value.copy(sun); draw(renderer); drawnAt.copy(sun);
+      toSun.value.copy(sun); draw(renderer, v.sunSoft); drawnAt.copy(sun);
     }
     paneSunUniforms.uPaneSunHow.value.y = 0.15 / deep;
     kept = { texture: lamps.uVolume.value }; lamps.uVolume.value = target!.texture as unknown as THREE.Data3DTexture;

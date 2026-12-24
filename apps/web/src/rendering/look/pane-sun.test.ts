@@ -7,6 +7,7 @@ import type { WorldLookEntry } from './record.ts';
 import { registerLookPatch } from './registry.ts';
 import { lookFromSun, PANE_SUN_GLSL, paneMean, paneSunUniforms, sunThroughPanes } from './pane-sun.ts';
 
+performance.now = () => 0; // work that is spread over frames by the clock is done in the first one, however busy the machine
 const world: WorldLookEntry = { subjects: { glass: ['pane*'], box: [-30, 0, -30, 30, 30, 30] }, volume: { strength: 1 }, glass: { bothSidesFrom: tiered(20, 0), thickness: 0.1, sunlight: 1 } };
 function pane(x: number, colour: number) {
   const g = new THREE.BoxGeometry(8, 0.2, 8), n = g.attributes.position.count, m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ name: 'pane', transparent: true, vertexColors: true }));
@@ -69,6 +70,12 @@ void test('the picture is drawn once, and again only when the sun or a pane has 
   one.position.y += 1; scene.updateMatrixWorld(true); frame(); assert.equal(drawn.length, 3);
   assert.equal(renderer.getRenderTarget(), null); assert.deepEqual([renderer.shadowMap.autoUpdate, renderer.shadowMap.needsUpdate, renderer.autoClear], [true, true, true]);
   look.dispose();
+});
+
+void test('with soft edges the panes go into a picture of their own first, and one more draw brings it to the volume, only when it is drawn anew', () => {
+  const { look, drawn, frame, sun } = view('full', pane(0, 0.5)); look.values({ glass: { ...world.glass, sunSoft: true } }); drawn.length = 0; frame(); frame();
+  assert.equal(drawn.length, 2, JSON.stringify(drawn.map((d) => d.children))); assert.ok(drawn[0].target && drawn[1].target && drawn[0].target !== drawn[1].target); assert.ok((drawn[1].target as { isWebGL3DRenderTarget?: boolean }).isWebGL3DRenderTarget);
+  sun.position.set(20, 40, 5); frame(); assert.equal(drawn.length, 4); look.dispose();
 });
 
 void test('a pale body gets no more of clear sunlight than any other, and in a patch under a low sun the strength of a high one', () => {
