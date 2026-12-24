@@ -53,7 +53,7 @@ pub const BESIDE: i64 = 4_000_000;
 /// farther than a creator's hand is off.
 pub const OFF: i64 = 3_000_000;
 /// How near the two ends of a way are when it comes back to where it begins, µm.
-const MEET: i64 = 1_000_000;
+pub const MEET: i64 = 1_000_000;
 /// The pieces a bend is laid in, millidegrees of turn: as a driven thing's ([`super::driven`]).
 const PIECE: i64 = 11_250;
 /// How long a line may stand between two stops, because something is in its way, before its riders may get off there, µs:
@@ -137,6 +137,26 @@ fn metres(p: Xz) -> String {
 
 fn minus(a: Xz, b: Xz) -> Xz {
     [a[0] - b[0], a[1] - b[1]]
+}
+
+/// How far `p` is from the piece from `a` to `b`, and where on that piece it is nearest: how far from `a`, µm.
+fn off_piece(a: Xz, b: Xz, p: Xz) -> (i64, i64) {
+    let (d, q) = (minus(b, a), minus(p, a));
+    let l = sq(d[0]) + sq(d[1]);
+    if l == 0 {
+        return (len(q), 0);
+    }
+    let dot = i128::from(q[0]) * i128::from(d[0]) + i128::from(q[1]) * i128::from(d[1]);
+    let into = dot.clamp(0, l);
+    let on = [0, 1].map(|i: usize| (i128::from(d[i]) * into / l) as i64);
+    (len(minus(q, on)), len(on))
+}
+
+/// How far `p` is from `line`, µm; from its one point where it has no more.
+pub fn off(line: &[Xz], p: Xz) -> i64 {
+    let ends = line.last().map(|q| len(minus(p, *q)));
+    let pieces = line.windows(2).map(|w| off_piece(w[0], w[1], p).0);
+    pieces.chain(ends).min().unwrap_or(i64::MAX)
 }
 
 /// The way a thing that turns on a circle of `radius` takes along `drawn`, its corners rounded, from its beginning to its
@@ -487,11 +507,11 @@ pub fn joins(table: &Table, p: Pose, at_stop: i64) -> (Micros, i64) {
     best
 }
 
-/// The course `laid` begun at world time `now` where the thing stands, `p`: at the stop it stands at, or on its way,
-/// sped up from a stand. [`OFF_WAY`] for a thing that is not on it.
-pub fn begun(laid: &Laid, make: &Make, p: Pose, now: Micros) -> R<Course> {
+/// The course `laid` begun at world time `now` where the thing stands, `p`: at the stop it stands within `at_stop` of, or
+/// on its way, sped up from a stand. [`OFF_WAY`] for a thing that is not on it.
+pub fn begun(laid: &Laid, make: &Make, p: Pose, at_stop: i64, now: Micros) -> R<Course> {
     let table = laid.course.load()?;
-    let (phase, off) = joins(&table, p, MEET);
+    let (phase, off) = joins(&table, p, at_stop);
     if off > OFF {
         return refuse(
             OFF_WAY,
@@ -606,7 +626,8 @@ impl Line {
             self.until = None;
             return Some(Do::Arrives(call));
         }
-        // It is asked as late as somebody can still cross to it: nobody begins to board after that.
+        // Asked from when nobody can begin to board any more: whoever is on the way to it, or begins to get off in its last
+        // moments, holds it.
         let last = CROSSING + tick;
         if self.waiting.is_none() && s.left > last {
             self.wake = now + (s.left - last);
@@ -623,7 +644,6 @@ impl Line {
                 if self.waiting.take().is_some() {
                     return Some(Do::Goes);
                 }
-                self.wake = now + s.left.max(1);
                 return None;
             }
         };
