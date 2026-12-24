@@ -37,11 +37,13 @@ export function carryGrips(v:unknown):CarryGrips|undefined{
 /** A public node's carry fields, read the same way by the stream and the history worker: its independent membership
  *  (field 4), its load-local holds (field 6) and whether that field read, and, on an activity's node only (one with
  *  members) that has no slot points of its own (field 13), where it holds its slots' riders (field 15). A node without
- *  either keeps no slot points, so a load in its slot stays unplaced. */
-export function carryFields(rec:{slots?:number[][];crewMembers?:CrewMember[];carryGrips?:CarryGrips;carryField?:'absent'|'valid'|'invalid'},f:Map<number,unknown>){
+ *  either keeps no slot points, so a load in its slot stays unplaced. A crew the world formed for one part of a build names
+ *  the build's activity (field 158, worldd's `F_MEMBER_ACTIVITY`), which stands on what is built (#10147). */
+export function carryFields(rec:{slots?:number[][];crewMembers?:CrewMember[];carryGrips?:CarryGrips;carryField?:'absent'|'valid'|'invalid';partOf?:string},f:Map<number,unknown>){
  rec.crewMembers=crewMembers(f.get(4));rec.carryGrips=carryGrips(f.get(6));
  if(rec.crewMembers!==undefined||rec.carryGrips!==undefined)rec.carryField=!f.has(6)?'absent':rec.carryGrips?'valid':'invalid';
  const rides=rec.crewMembers&&!rec.slots&&riderPoints(f.get(15));if(rides)rec.slots=rides;
+ if(rec.crewMembers&&f.has(158))try{rec.partOf=nativeId(f.get(158));}catch{/* says nothing */}
 }
 /** Sets and grip events retain their envelope sample time; sinceUs is the phase onset, not a sample clock. */
 export function carryChanges(entries:unknown[]):CarryChange[]{

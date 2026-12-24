@@ -3564,6 +3564,8 @@ mod tests {
             [
                 include_str!("../../../../content/kinds/field/angling_pool.json"),
                 include_str!("../../../../content/kinds/field/creel.json"),
+                include_str!("../../../../content/kinds/camp/camp_pillow.json"),
+                include_str!("../../../../content/kinds/camp/pillow_repair_kit.json"),
                 include_str!("../../../../content/kinds/food/marshmallow_fire.json"),
                 include_str!("../../../../content/kinds/food/marshmallow_skewer.json"),
                 include_str!("../../../../content/kinds/panel_drilling/camp_drill_press.json"),
