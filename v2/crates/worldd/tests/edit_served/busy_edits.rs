@@ -191,10 +191,8 @@ fn i10384_how_often_a_large_edit_is_refused_in_a_busy_world() {
                     there = !there;
                     let (what, ok) = if k < CARRY {
                         let stool = nodes[format!("stool{k}").as_str()];
-                        let named = Value::Array(vec![
-                            Value::Bytes(b"thing".to_vec()),
-                            stool.to_value(),
-                        ]);
+                        let named =
+                            Value::Array(vec![Value::Bytes(b"thing".to_vec()), stool.to_value()]);
                         let named = BTreeMap::from([(1, Value::Array(vec![named]))]);
                         soul.act("eden:pick_up", me, named);
                         goes(&mut soul, [x + if there { 1 } else { 0 }, z + 2 * out]);
