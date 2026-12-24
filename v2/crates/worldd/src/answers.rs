@@ -2577,8 +2577,8 @@ impl EditQueue {
 
 enum CheckJob {
     Edit(Id, Edit, Minter, u64),
-    /// A creator's undo or redo (#3694): the asker, whether a redo, and the effects the clock's history previewed.
-    Undo(Box<(Id, Actor, bool, Vec<Effect>)>),
+    /// A creator's undo or redo (#3694): the asker, whether a redo, and what the clock's history previewed.
+    Undo(Box<(Id, Actor, bool, sim::edit::undo::Preview)>),
     /// A Soul's set-down (#3604).
     SetDown(crate::setdown::Ask),
     /// A form's things made where its body stands (#6520), by its run's cursor.
@@ -5307,10 +5307,10 @@ impl Clock {
                     .history
                     .preview(redo, &self.replica, &world, actor, now)
                 {
-                    Ok(effects) => {
+                    Ok(would) => {
                         if let Some(tx) = &self.edits
                             && tx
-                                .send(CheckJob::Undo(Box::new((id, actor, redo, effects))))
+                                .send(CheckJob::Undo(Box::new((id, actor, redo, would))))
                                 .is_ok()
                         {
                             self.edit_job_out();
@@ -6365,6 +6365,7 @@ impl Clock {
                     souls,
                     maps,
                     places,
+                    found,
                 } = k;
                 let (guard, classes, maps, places) =
                     held.insert((guard, classes, maps, Some(places)));
@@ -6441,11 +6442,7 @@ impl Clock {
                         }
                         Ok(())
                     };
-                    let r = if redo {
-                        history.redo(replica, &world, actor, now, &mut rule)
-                    } else {
-                        history.undo(replica, &world, actor, now, &mut rule)
-                    };
+                    let r = history.turn(redo, replica, &world, actor, now, &found, &mut rule);
                     r.map(|r| {
                         let hidden =
                             |t: &replica::tree::Tree, id| self.closed.hidden_from_all(t, id);
@@ -6745,7 +6742,8 @@ impl Clock {
                 )
                 .closing(self.replica.tree(), &|t, parent| {
                     self.closed.holds(t, parent)
-                });
+                })
+                .through(c.stood.clone());
                 let mut commit = || {
                     sim::edit::commit_guarded_classes_with(
                         &mut self.replica,
@@ -15262,7 +15260,7 @@ fn edit_checker(
                     CheckJob::Edit(id, e, reserved, end) => (id, e, reserved, end),
                     // An undo or a redo (#3694): the creator, G2's rule and the maps on its previewed part.
                     CheckJob::Undo(job) => {
-                        let (id, actor, redo, effects) = *job;
+                        let (id, actor, redo, would) = *job;
                         // Its time by stage, as an edit's (#5216, #8714).
                         let stages = measures::EditStages::start();
                         let (snapshot, late) = match walkers.fresh(need, fresh_wait) {
@@ -15301,10 +15299,11 @@ fn edit_checker(
                                     actor,
                                     creator: who,
                                     redo,
-                                    effects,
+                                    would,
                                     copy: &copy,
                                     kinds: &kinds,
                                     entries: &entries,
+                                    hidden: &|tree, id| closed.hidden_from_all(tree, id),
                                     moving: &snapshot.bodies,
                                     sizes: &snapshot.classes,
                                     source: snapshot.map.as_deref(),

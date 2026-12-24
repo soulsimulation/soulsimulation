@@ -10,6 +10,8 @@ use replica::schedule::{F_COURSE, F_STEER};
 use sim::courses::driven::{self as way, Make, Swept, pose_of};
 use sim::ground::scene::Solid;
 
+#[path = "undo_overlap.rs"]
+mod overlap;
 #[path = "driven_undo.rs"]
 mod undone;
 
@@ -48,6 +50,8 @@ struct Yard {
     load: Option<Id>,
     /// What lies there to lie on: the carpet and the mat.
     low: Option<[Id; 2]>,
+    /// What is in the slot, or stands through the box.
+    other: Option<Id>,
 }
 
 /// What else is in the yard.
@@ -62,6 +66,10 @@ enum With {
     Low,
     /// The same with the mat at [`NEAR`].
     Near,
+    /// A thing at [`TO`] in the slot of another beside it.
+    Slot,
+    /// A thing 0.3 m beside the box, through it.
+    Through,
 }
 
 impl With {
@@ -174,6 +182,25 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
         let solid = "[0,0,250,250,0,0,500,5,0]";
         rows.push(more("load", "load", HELD, solid, 0x4932_0006));
     }
+    if with == With::Through {
+        let solid = "[0,0,300,300,0,0,1000,0,0]";
+        let at = [ASIDE[0] + 300, ASIDE[1]];
+        rows.push(more("through", "plinth", at, solid, 0x4932_0002));
+    }
+    if with == With::Slot {
+        let solid = "[0,0,300,300,0,0,1000,0,0]";
+        let beside = [TO[0] - 2_500, TO[1]];
+        let [kind, holder] = more("holder", "plinth", beside, solid, 0x4932_0002);
+        let [_, one] = more("in-slot", "plinth", [2_500, 0], solid, 0x4932_0002);
+        let but = |row: json::Value, of: &str, to: &str| {
+            let row = row.to_json().replace(of, to);
+            json::parse(&row).expect("a row")
+        };
+        let slots = r#""slots":[{"n":1,"id":"by","kind":"surface","at":[2500,0,0],"yaw":0,"capacity":1}],"solids":"#;
+        let holder = but(holder, r#""solids":"#, slots);
+        let one = but(one, r#""parent":null"#, r#""parent":"holder","slot":{"n":1}"#);
+        rows.extend([[kind.clone(), holder], [kind, one]]);
+    }
     if with.low() {
         let mat = if with == With::Near { NEAR } else { MAT };
         let solid = "[0,0,1584,1608,0,0,50,0,0]";
@@ -210,6 +237,7 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
         low: (nodes.get("carpet").copied())
             .zip(nodes.get("mat").copied())
             .map(|(c, m)| [c, m]),
+        other: (nodes.get("in-slot").or(nodes.get("through"))).copied(),
     }
 }
 

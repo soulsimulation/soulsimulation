@@ -27,6 +27,7 @@ fn left(live: &Replica, hidden: Hidden<'_>, stays: Vec<Stays>) -> Said {
         reverses: 0,
         weather_stays: false,
         stays,
+        beside: Default::default(),
         unshown: BTreeSet::new(),
     };
     said(live.tree(), &parse(ENTRIES).unwrap(), hidden, &r, false).expect("it left something")
@@ -137,6 +138,7 @@ fn i10401_what_is_gone_is_told_of_as_it_was() {
             stays(gone, Fact::There, Why::Gone),
             stays(on[0], Fact::There, Why::With(gone)),
         ],
+        beside: Default::default(),
         unshown: BTreeSet::new(),
     };
     let open = |_: &Tree, _: Id| false;
@@ -213,4 +215,41 @@ fn i10401_many_that_were_left_are_counted() {
     assert!(all.words.contains(" stays (100): "), "{}", all.words);
     assert!(all.words.len() <= replica::intents::DETAIL_MOST);
     assert_eq!(all.stays.len(), STAYED_MOST);
+}
+
+/// What stands beside its place is named with what stands there; where that is not for everyone it is counted alone, and
+/// where the other is not, it is something.
+#[test]
+fn i10415_what_stands_beside_its_place_is_named_unless_it_is_not_for_everyone() {
+    use replica::pose::Vec3;
+    let (live, on) = world();
+    let [a, b, by] = [on[0], on[1], on[2]];
+    let (from, at) = (Vec3::ZERO, Vec3::new(2_000_000, 0, 0));
+    let part = crate::undo::part_on(&live, Vec::new()).expect("a part");
+    let r = Reversed {
+        part: part.into(),
+        reverses: 0,
+        weather_stays: false,
+        stays: Vec::new(),
+        beside: [a, b].map(|id| (id, Aside { from, at, by })).into(),
+        unshown: BTreeSet::new(),
+    };
+    let entries = parse(ENTRIES).unwrap();
+    let says = |hidden: Hidden<'_>| said(live.tree(), &entries, hidden, &r, false).unwrap();
+    let first = a.min(b);
+    let open = says(&|_, _| false);
+    assert!(
+        open.words.contains("is 2.0 m beside its place"),
+        "{}",
+        open.words
+    );
+    assert!(open.words.contains(&show(first)) && open.words.contains("(and 1 more"));
+    assert_eq!((open.stays.len(), open.stays[0].other), (2, Some(by)));
+    let one = says(&|_, id| id == first || id == by);
+    assert!(!one.words.contains(&show(first)) && !one.words.contains(&show(by)));
+    assert!(one.words.contains(&show(a.max(b))), "{}", one.words);
+    assert_eq!((one.stays.len(), one.stays[0].other), (1, None));
+    let none = says(&|_, _| true);
+    let all = "2 that are not for everyone stand beside their places";
+    assert_eq!((none.words.as_str(), none.stays.len()), (all, 0));
 }

@@ -404,6 +404,59 @@ fn things_that_take_turns_in_one_slot_go_together() {
     }
 }
 
+/// What an undo put beside its place stands at its place for the older edits, which are taken back as well, until
+/// somebody moves it from there. A redo and the undo after it are of the place too.
+#[test]
+fn i10415_a_thing_put_beside_its_place_is_where_the_older_edit_put_it() {
+    for carried in [false, true] {
+        let mut w = W::new(KEPT_MOST);
+        let (room, cr, key, _) = w.furnish(None);
+        let first = x(&w, cr);
+        w.edit(vec![moved(cr, 5)], None);
+        w.edit(vec![moved(cr, 9)], None);
+        let [from, at] = [5, 6].map(|x| spot(x, None).pose(room).position);
+        let asides = Asides::from([(cr, Aside { from, at, by: key })]);
+        let beside = |w: &mut W| {
+            let r = w.turn(false, &asides).expect("undone");
+            assert_eq!((facts(&r), &r.beside, x(w, cr)), (vec![], &asides, Some(6)));
+        };
+        beside(&mut w);
+        assert_eq!(facts(&w.redo().expect("redone")), []);
+        assert_eq!(x(&w, cr), Some(9));
+        // Where nothing is in its way any more it goes to its place.
+        assert_eq!((facts(&undo(&mut w)), x(&w, cr)), (vec![], Some(5)));
+        assert_eq!(facts(&w.redo().expect("redone")), []);
+        beside(&mut w);
+        let (stays, to) = match carried {
+            false => (vec![], first),
+            true => {
+                carries(&mut w, cr, room, 7);
+                (vec![(cr, Fact::Place)], Some(7))
+            }
+        };
+        assert_eq!((facts(&undo(&mut w)), x(&w, cr)), (stays, to));
+    }
+}
+
+/// One that the creator moved from where an undo put it, and that stands there again once that is taken back, is still
+/// where the older edit put it.
+#[test]
+fn i10415_a_spot_beside_its_place_is_known_as_long_as_an_edit_names_the_thing() {
+    let mut w = W::new(KEPT_MOST);
+    let (room, cr, key, _) = w.furnish(None);
+    let first = x(&w, cr);
+    w.edit(vec![moved(cr, 5)], None);
+    w.edit(vec![moved(cr, 9)], None);
+    let [from, at] = [5, 6].map(|x| spot(x, None).pose(room).position);
+    let asides = Asides::from([(cr, Aside { from, at, by: key })]);
+    w.turn(false, &asides).expect("undone");
+    w.edit(vec![moved(cr, 8)], None);
+    assert_eq!((facts(&undo(&mut w)), x(&w, cr)), (vec![], Some(6)));
+    assert_eq!(facts(&w.redo().expect("redone")), []);
+    assert_eq!((facts(&undo(&mut w)), x(&w, cr)), (vec![], Some(6)));
+    assert_eq!((facts(&undo(&mut w)), x(&w, cr)), (vec![], first));
+}
+
 /// Who changed a fact is said of the fact that reads otherwise than the edit left it. Somebody's change of another from
 /// before the edit is no reason, and nobody is named for it.
 #[test]
