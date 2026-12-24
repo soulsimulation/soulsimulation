@@ -1,6 +1,6 @@
 {
   "format": "souls-entry/1",
-  "kind": "eden:bus",
+  "kind": "eden:open_bus",
   "owner": "thing",
   "state": {},
   "points": {
@@ -78,7 +78,7 @@
   "motion": {"how": "fixed"},
   "loose": {"ever": true},
   "looks": {
-    "model": "look:bus",
+    "model": "look:open_bus",
     "shape": {
       "shapes": [
         {
