@@ -728,6 +728,7 @@ fn a_place_it_cannot_come_to_is_refused_with_the_nearest_it_can() {
         )
         .expect_err("no way into the pen");
     assert!(why.starts_with("no-way-for-its-size"), "{why}");
+    assert!(why.contains("it needs a way 1."), "{why}");
     assert!(place.ride().legs.iter().all(|l| l.3.is_none()), "unmoved");
     let near = why
         .split("can come to (")
@@ -1030,6 +1031,62 @@ fn a_car_drives_a_kilometre_and_each_of_its_three_riders_gets_out_where_they_lik
     place.end();
 }
 
+/// The world is killed with a driver and two passengers in a car on its way, and served again: it goes on to the place with
+/// all three in their places. The driver gets out first; nobody else drives it from where they sit. One of the others gets
+/// out, takes the wheel, and drives on with the third still in it.
+#[test]
+fn a_car_goes_on_with_all_in_it_after_a_restart_and_a_passenger_takes_the_wheel() {
+    let place = Place::with("car-restart", &[CAR]);
+    let served = serve(&place.dir);
+    let (mut a, driver) = place.join(1);
+    let (mut b, second) = place.join(2);
+    let (mut c, third) = place.join(3);
+    a.form("ride", place.thing);
+    b.form("board", place.thing);
+    c.form("board", place.thing);
+    let to = [[START[0], START[1] - 60_000], [START[0], START[1] - 90_000]];
+    a.done("carrier:steer", place.thing, there(to[0]));
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(!place.ride().stands(), "SETUP: under way");
+    let was = [a, b, c].map(|who| (who.2, who.3));
+    drop(served);
+    let served = serve(&place.dir);
+    let again = |k: usize| connect(&place.dir, k as u64 + 1, was[k].0, was[k].1);
+    let (mut a, mut b) = (again(0), again(1));
+    let in_it = |who: Id| {
+        let rows = place.on_foot(who);
+        assert_eq!(rows.last().and_then(|r| r.seat), Some(place.thing));
+        rows
+    };
+    let ride = place.stands(Duration::from_secs(60));
+    let end = ride.now();
+    assert!(beside(end.at, to[0].map(|v| v * 1_000), 300), "{end:?}");
+    ride.check(&[]);
+    for who in [driver, second, third] {
+        in_it(who);
+    }
+    a.form("stand", driver);
+    let out = last_at(&place.on_foot(driver));
+    assert!(beside(out, end.at, 2_500), "out beside it");
+    let not = b.act("carrier:steer", Some(place.thing), there(to[1]));
+    assert!(not.is_err_and(|e| e.starts_with("not-its-driver")));
+    let aside = [to[0][0] + 6_000, to[0][1]];
+    a.done("eden:walk", place.ground, on_foot(aside));
+    b.form("stand", second);
+    b.form("ride", place.thing);
+    b.done("carrier:steer", place.thing, there(to[1]));
+    let ride = place.stands(Duration::from_secs(60));
+    let end = ride.now();
+    assert!(beside(end.at, to[1].map(|v| v * 1_000), 300), "{end:?}");
+    let (_, near) = ride.check(&place.on_foot(driver));
+    println!("it went by {near} um from whom it left");
+    for who in [second, third] {
+        in_it(who);
+    }
+    drop(served);
+    place.end();
+}
+
 /// The driver and a passenger ask to get out again and again as the car comes to a stand, and somebody who stands where
 /// they got in asks to get in: both step off beside it where it stands, and nobody is put in it from afar.
 #[test]
@@ -1068,13 +1125,12 @@ fn whoever_asks_all_the_while_gets_in_and_out_of_a_car_where_it_stands() {
         assert!(beside(on, end, 2_500), "out beside it");
     }
     let taken = (0..ASKS).filter(|_| c.answer("eden:board").is_ok()).count();
+    assert_eq!(taken, 1, "whoever was left behind gets in, once");
     let rows = place.on_foot(left);
     let got_in = rows.iter().position(|r| r.seat.is_some());
-    println!("whoever was left behind got in {taken} times: {got_in:?}");
-    if let Some(k) = got_in {
-        let at = rows[k - 1].at;
-        assert!(beside([at.x, at.z], end, 3_000), "in it from {at:?}");
-    }
+    let at = rows[got_in.expect("in it") - 1].at;
+    println!("whoever was left behind got in from {at:?}");
+    assert!(beside([at.x, at.z], end, 3_000), "in it from {at:?}");
     drop(served);
     place.end();
 }
@@ -1103,9 +1159,22 @@ fn two_cars_that_wait_for_each_other_both_come_to_a_stand() {
     b.done("carrier:steer", ids[1], there(to[1]));
     let rides = [0, 1].map(|k| place.stands_of(k, Duration::from_secs(240)));
     let rides = [place.ride_of(0), rides.into_iter().nth(1).unwrap()];
+    let waited = |ride: &Ride| {
+        let on = |d: &Does| matches!(d, Does::Waits { on: Some(on), .. } if ids.contains(on));
+        ride.said.iter().any(|(_, d)| d.as_ref().is_some_and(on))
+    };
+    assert!(rides.iter().any(waited), "SETUP: one waits for the other");
     for (k, ride) in rides.iter().enumerate() {
         ride.check(&[]);
-        println!("car {k} stands at {:?}, steered to {:?}", ride.now(), to[k]);
+        let last = ride.said.iter().rev().find_map(|(_, does)| *does);
+        println!(
+            "car {k} stands at {:?}, steered to {:?}: {last:?}",
+            ride.now(),
+            to[k]
+        );
+        let there = beside(ride.now().at, to[k].map(|v| v * 1_000), 300);
+        let short = matches!(last, Some(Does::Stops { on: Some(on) }) if on == ids[1 - k]);
+        assert!(there || short, "there, or put down before the other");
         for (at, does) in &ride.said {
             if let Some(Does::Waits { since, until, .. }) = does {
                 assert!(until - since <= 4_000_000, "car {k} at {at}: {does:?}");

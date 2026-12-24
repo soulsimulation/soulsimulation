@@ -1638,9 +1638,10 @@ fn i10182_the_ground_it_has_left_is_open_with_somebody_aboard() {
     assert_eq!(maps(&server), 0, "nobody is about but Ada");
 }
 
-/// What `body` said while it let the line by: for what, since when, and until when at most, which it kept to. When it first
-/// said so, until when at most then, and when it had gone.
-fn lets_by(l: &Line, b: Id) -> [i64; 3] {
+/// All that `body` said of what it lets by: when it said so, for what, since when, and until when at most.
+type LetBy = (i64, Option<Value>, Option<i64>, Option<i64>);
+
+fn let_by(l: &Line, b: Id) -> Vec<LetBy> {
     use replica::host::F_LETS_BY;
     let mut said = Vec::new();
     for p in logged_all(&l.w) {
@@ -1660,6 +1661,13 @@ fn lets_by(l: &Line, b: Id) -> [i64; 3] {
         }
     }
     println!("#4932 she said: {said:?}");
+    said
+}
+
+/// What `body` said while it let the line by: for what, since when, and until when at most, which it kept to. When it first
+/// said so, until when at most then, and when it had gone.
+fn lets_by(l: &Line, b: Id) -> [i64; 3] {
+    let said = let_by(l, b);
     let [
         (at, by, Some(since), Some(until)),
         ..,
@@ -1700,6 +1708,69 @@ fn i4932_whoever_lets_it_by_says_for_what_and_until_when() {
     let near = l.nearest(b);
     println!("#4932 it went by {near} um from her");
     assert!(near >= 280_000, "it touched her");
+}
+
+/// Where Ada stands beside the line's thing as it stands before Bea, nearer its end than its front; and a place over
+/// against it on the other side, so that the way there goes close round that end.
+const BESIDE: [i64; 2] = [28_500, EDGES[2] + 4_500];
+const OVER: [i64; 2] = [28_500, EDGES[2] - 3_500];
+
+/// Ada stands at [`BESIDE`] and Bea on its way, and it has just come to stand before her: Ada's body, and until when at
+/// most it says that it stands so.
+fn stands_beside(l: &Line, ada: &mut Hand, bea: &mut Hand) -> (Id, i64) {
+    let a = goes(l, ada, BESIDE);
+    goes(l, bea, [20_000, EDGES[2]]);
+    let said = l.until("it waits for her", |c| {
+        c.at.is_none() && c.waits.is_some_and(|(_, until)| until.is_some())
+    });
+    (a, said.waits.and_then(|(_, until)| until).expect("until when"))
+}
+
+/// Ada's walk goes close round it while it stands for Bea, who does not go: what she said, to when the walk had ended. She
+/// says until when it stands so, then that no end of it is known, and no more; until then her walk is not held to have
+/// stalled, and after it it is.
+fn waits_and_ends(l: &Line, a: Id, until: i64) {
+    let ended = l.now();
+    pass(&l.w, Duration::from_secs(1));
+    let said = let_by(l, a);
+    println!("#4932 it stood so until {until}, her walk ended at {ended}");
+    let [(_, by, _, Some(first)), (at, _, _, None), (_, None, None, None)] = &said[..] else {
+        panic!("until when, that no end is known, and that she waits no more: {said:?}")
+    };
+    assert_eq!(by, &Some(l.bus.to_value()));
+    assert!((until..until + M).contains(first) && (until..until + M).contains(at));
+    let after = ended - until;
+    assert!((2 * M..25 * M).contains(&after), "by its own watch: {after}");
+    let near = l.nearest(a);
+    assert!(near >= 280_000, "it touched her: {near}");
+}
+
+/// Somebody goes to lie down on a mat, close round the line's thing, that stands for somebody else and is not let go on.
+#[test]
+fn i4932_an_act_that_waits_for_one_held_for_long_ends_by_name() {
+    let mat = lying("mat", "sleeping-mat", OVER, [410, 1_000, 150]);
+    let l = seeded_with("line-held-act", &ALL, &[("mat", mat)]);
+    let (_server, _) = l.serve(&[]);
+    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
+    let (a, until) = stands_beside(&l, &mut ada, &mut bea);
+    let got = ada.act("eden:lie", l.ids["mat"], BTreeMap::new());
+    println!("#4932 the act ended: {got:?}");
+    assert_eq!((got.kind, got.reason.as_str()), (2, "walk.blocked"));
+    waits_and_ends(&l, a, until);
+}
+
+/// The same of a walk by itself.
+#[test]
+fn i4932_a_walk_that_waits_for_one_held_for_long_ends_by_name() {
+    let l = seeded("line-held-walk", &ALL);
+    let (_server, _) = l.serve(&[]);
+    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
+    let (a, until) = stands_beside(&l, &mut ada, &mut bea);
+    ada.walk_to(l.w.ground, v3(OVER[0] * 1_000, 0, OVER[1] * 1_000));
+    let got = socket_end(&mut ada.s);
+    println!("#4932 the walk ended: {got:?}");
+    assert_eq!((got.kind, got.reason.as_str()), (2, "goal-unreachable"));
+    waits_and_ends(&l, a, until);
 }
 
 /// Riders hear each other on the way, wherever each got on, and after a restart too.

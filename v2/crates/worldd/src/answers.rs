@@ -9263,12 +9263,15 @@ impl Clock {
         for (key, checked) in std::mem::take(&mut self.made) {
             self.forms.made(key, checked);
         }
-        // #4932: a walk that lets something go by does not stall.
-        let engine = self.engine.as_ref();
+        // #4932: a walk that lets something go by does not stall, an act's or one of its own.
+        let let_by = self.engine.as_ref().map(Engine::let_by).unwrap_or_default();
         self.forms
             .tick(self.replica.tree(), self.bodies.as_mut(), tick, now, |id| {
-                engine.is_some_and(|e| e.stands_for_ride(id))
+                let_by.contains(&id)
             });
+        if let Some(b) = self.bodies.as_mut() {
+            b.unstuck.ladder.let_by = let_by;
+        }
         if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
             e.controller_tick = Some(b.runner.tick);
             // #8305: how far the clock has got, for the waits this tick starts on work done off the clock thread.
