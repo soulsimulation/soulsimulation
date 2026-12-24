@@ -144,7 +144,7 @@ vec4 stoneSkin( vec3 p, float px ) {${reach ? `
   normal = normalize( abs( det ) * normal - grad );
   // dark stone with a tone of its own; fine dust lies on what faces up, and rises from the ground
   float up = mix( face, inverseTransformDirection( normal, viewMatrix ).y, ${reach ? '0.3' : '0.15'} );${reach ? `
-  float dusty = smoothstep( 0.35, 0.90, up + ( stoneNoise( p * 5.0 ).x - 0.5 ) * 0.8 ) * ( 0.62 + 0.38 * vStoneKind.y );
+  float dusty = smoothstep( 0.35, 0.90, up + ( stoneNoise( p * 2.3 ).x - 0.5 ) * 0.35 + ( stoneNoise( p * 9.0 ).x - 0.5 ) * 0.25 * near + 0.45 * ( 0.35 - skin ) ) * ( 0.62 + 0.38 * vStoneKind.y );
   dusty = max( dusty, 0.55 * smoothstep( 0.10, -0.30, vStoneOwn.y ) );` : `
   // dust: in soft passages on what faces up, thick in the hollows and where the sand is near, none on edges
   float broad = stoneAt( p, vec3( 0.40 ), 21.0 ).x - 0.5, less = stoneAt( p, vec3( 1.3 ), 23.0 ).x - 0.5, low = 0.30 - skin;
@@ -152,7 +152,7 @@ vec4 stoneSkin( vec3 p, float px ) {${reach ? `
   float foot = 0.75 * ( 1.0 - smoothstep( 0.0, 0.30, vStoneHigh.x + 0.30 * broad + 0.12 * less - 0.10 * low ) ); dusty = dusty + foot - dusty * foot; // sand blown against it, thinning upwards
   diffuseColor.rgb *= ( 1.0 + 0.45 * broad ) * mix( vec3( 1.0 ), vec3( 1.10, 0.97, 0.86 ), smoothstep( -0.1, 0.2, less + 0.6 * broad ) ); // no stone has one colour
   diffuseColor.rgb *= clamp( 1.0 - 0.55 * max( 0.0, vStoneHigh.y ), 0.4, 1.0 );`}
-  diffuseColor.rgb *= mix( 1.0, ${reach ? '0.78 + 0.55 * clamp( skin + 0.1, 0.0, 1.0 )' : 'clamp( 0.90 + 0.45 * ( skin - 0.30 ), 0.45, 1.15 )'}, near ); diffuseColor.rgb = mix( diffuseColor.rgb, stoneDust(), dusty * 0.8 );
+  diffuseColor.rgb *= mix( 1.0, ${reach ? '0.78 + 0.55 * clamp( skin + 0.1, 0.0, 1.0 )' : 'clamp( 0.92 + 0.85 * ( skin - 0.30 ), 0.35, 1.25 )'}, near ); diffuseColor.rgb = mix( diffuseColor.rgb, stoneDust(), dusty * 0.8 );
 }`);
   };
   m.customProgramCacheKey = () => `look-ground-stone:${reach}:${near ? near.fine : ''}`; return m;

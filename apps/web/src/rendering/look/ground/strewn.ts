@@ -65,7 +65,7 @@ function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Co
   const stand = bodies.filter(({ box: b }) => { const h = b.max.y - b.min.y, thin = h < 0.4 * Math.min(b.max.x - b.min.x, b.max.z - b.min.z); return !thin || (h > 0.25 && alone !== undefined) || (alone === undefined && b.min.y - floor < Math.min(0.12, 0.2 * high)); });
   const deep = (stand.length ? stand : bodies).map((p) => { if (alone !== undefined) p.box.min.y = floor; p.box.min.y -= 0.45 * (p.box.max.y - p.box.min.y); return p; }), parts = alone === undefined ? beds(deep) : deep, size = new THREE.Vector3();
   // the larger a body, the more of the triangles are its own
-  const share = parts.map((p) => { p.box.getSize(size); return Math.max(size.x, size.y, size.z) ** 1.6; }), all = share.reduce((a, b) => a + b, 0), cells = share.map((v) => Math.min(64, cellsFor(most * v / all)));
+  const share = parts.map((p) => { p.box.getSize(size); return Math.max(size.x, size.y, size.z) ** 1.6; }), all = share.reduce((a, b) => a + b, 0), cells = share.map((v) => Math.min(64, cellsFor(most * v / all, inset ? 4 : 6)));
   const pos: number[] = [], normal: number[] = [], own: number[] = [], kind: number[] = [], colour: number[] = [], index: number[] = [], feet: Foot[] = [], mid = new THREE.Vector3(), scale = new THREE.Vector3(), n = new THREE.Vector3(), c = new THREE.Color(), from = new THREE.Vector3(), step = new THREE.Vector3(), tip = new THREE.Quaternion(), hinge = new THREE.Vector3();
   for (const [k, part] of parts.entries()) {
     part.box.getSize(size); part.box.getCenter(mid); const flat = size.y < 0.5 * Math.min(size.x, size.z), g = yield* rockWork(100 + k * 7 + parts.length + (alone ?? 0) * 17, size, cells[k], flat), before = pos.length / 3; for (const i of g.index!.array) index.push(before + i);
@@ -76,7 +76,10 @@ function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Co
     tip.setFromAxisAngle(hinge.set(Math.sin(part.over ?? 0), 0, -Math.cos(part.over ?? 0)), part.lean ?? 0);
     // its outline from above laid on the one it had, by what stands out of the sand
     const now = alone === undefined || !part.reach ? null : reachOf(p.count, (i) => (p.getY(i) - from.y) * scale.y < -0.19 * size.y ? [0, 0] : [(p.getX(i) - from.x) * scale.x, (p.getZ(i) - from.z) * scale.z]);
-    const fit = (a: number, b: number) => { if (!now) return 1; const way = Math.atan2(b, a); return outline(part.reach!, way) / outline(now, way); };
+    // evenly from side to side: what one splinter reaches farther must not draw a rib down the whole rock
+    const to = now && now.map((_, i) => { const way = i / now.length * Math.PI * 2; return outline(part.reach!, way) / Math.max(0.05, outline(now, way)); });
+    let by = to; for (let t = 0; by && t < 4; t++) by = by.map((v, i, all) => 0.5 * v + 0.25 * (all[(i + 1) % all.length] + all[(i + all.length - 1) % all.length])); if (by) { const over = Math.max(1, ...by.map((v, i) => v / to![i])); by = by.map((v) => v / over); }
+    const fit = (a: number, b: number) => { if (!by) return 1; const at = (Math.atan2(b, a) / (Math.PI * 2) + 1) % 1 * by.length, i = Math.floor(at) % by.length; return by[i] + (by[(i + 1) % by.length] - by[i]) * (at - Math.floor(at)); };
     for (let i = 0; i < p.count; i++) {
       step.fromBufferAttribute(p, i).sub(from).multiply(scale); const as = fit(step.x, step.z); step.x *= as; step.z *= as; own.push(step.x / even, step.y / even, step.z / even); step.applyQuaternion(tip); n.fromBufferAttribute(q, i).divide(scale).normalize().applyQuaternion(tip);
       pos.push(part.middle.x + (step.x + mid.x) * co - (step.z + mid.z) * si, step.y + mid.y, part.middle.y + (step.x + mid.x) * si + (step.z + mid.z) * co);
@@ -84,7 +87,7 @@ function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Co
     }
     // where sand lies against it: what stands on the ground and is no plate
     if (Math.max(size.x, size.z) > 0.45 && size.y > 0.3 && !part.lean) {
-      const x = part.middle.x + mid.x * co - mid.z * si, z = part.middle.y + mid.x * si + mid.z * co, wide = reachOf(p.count, (i) => { const o = (before + i) * 3, h = pos[o + 1] - floor; return h < 0 || h > 0.25 ? [0, 0] : [pos[o] - x, pos[o + 2] - z]; });
+      const x = part.middle.x + mid.x * co - mid.z * si, z = part.middle.y + mid.x * si + mid.z * co, wide = reachOf(p.count, (i) => { const o = (before + i) * 3, h = pos[o + 1] - floor; return h < -0.05 || h > 0.25 ? [0, 0] : [pos[o] - x, pos[o + 2] - z]; });
       if (wide.every((v) => v > 0.05)) feet.push({ x, z, reach: Array.from({ length: AROUND }, (_, i) => outline(wide, i / AROUND * Math.PI * 2)) });
     }
     g.dispose(); yield;
@@ -144,7 +147,8 @@ export class Strewn {
   /** The shape for `count` copies, and the finer one for those near the camera; 0: a rock by itself has one. */
   private *broken(g: THREE.BufferGeometry, palette: readonly THREE.Color[], count: number, alone: number | undefined): Generator<void, [THREE.BufferGeometry, THREE.BufferGeometry | null]> {
     const was = (g.index ? g.index.count : g.attributes.position.count) / 3; if (!count) return [yield* restoneWork(g, palette, Math.max(was, SINGLE), alone, 0), null];
-    return [yield* restoneWork(g, palette, Math.min(2000, 60000 / count), undefined, INSET), yield* restoneWork(g, palette, Math.max(was, FINE), undefined, 0)];
+    const large = Math.max(...bodiesOf(g).map(({ box }) => Math.max(box.max.x - box.min.x, box.max.z - box.min.z))); // what is large is seen from far
+    return [yield* restoneWork(g, palette, Math.min(2000, Math.max(60000 / count, 230 * large ** 1.5)), undefined, INSET), yield* restoneWork(g, palette, Math.max(was, FINE), undefined, 0)];
   }
   /** The copies near `eye`, each in its finer shape. Which they are is asked again after a few metres, or when `again`. */
   nearest(eye: THREE.Vector3, again: boolean) {
