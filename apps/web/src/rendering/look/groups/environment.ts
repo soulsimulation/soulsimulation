@@ -6,6 +6,7 @@ import { applyAnisotropy, raiseAnisotropy } from '../environment/anisotropy.ts';
 import { readSky, skyColours } from '../environment/sky-colours.ts';
 import { roughReadsOnce } from '../environment/rough.ts';
 import { SkyLight } from '../environment/sky-light.ts';
+import { skyGives } from '../sky/dust-share.ts';
 
 export const environment = {
   /** Light the scene from the page's own sky and ground. */
@@ -41,7 +42,7 @@ registerLookFrame({
     if (!mine) lit.set(scene, mine = { map: new SkyLight(renderer), environment: scene.environment, intensity: scene.environmentIntensity });
     light.setSkyShare(k.hemi);
     const dome = (scene.userData.skyNow as (() => SkyDome['uniforms'] | null) | undefined)?.() ?? null;
-    mine.map.update(renderer, readSky({ dome, background: scene.background as THREE.Color, sun: light.sun, daylight: daylight ?? 1 }, k, colours), first || changed || shot);
+    mine.map.update(renderer, readSky({ dome, background: scene.background as THREE.Color, sun: light.sun, daylight: daylight ?? 1 }, skyGives.value === 1 ? k : { ...k, sky: k.sky * skyGives.value }, colours), first || changed || shot);
     scene.environment = mine.map.texture; scene.environmentIntensity = k.strength;
   },
 });
