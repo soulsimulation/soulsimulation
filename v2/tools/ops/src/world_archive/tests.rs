@@ -7,8 +7,6 @@ use directoryd::directory::store::Object;
 use replica::encode::Name;
 use replica::ids::{Id, Version};
 use sim::checkpoint::{Blobs, Checkpoints};
-use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
 const PREFIX: &str = "h/w/l/";
@@ -577,6 +575,154 @@ fn an_archive_of_two_epochs_is_left_alone() {
     assert_eq!(store.under(""), before);
 }
 
+/// Objects that each take a while to read, and what was asked of them.
+struct Slow {
+    objects: BTreeMap<String, Vec<u8>>,
+    wait: fn(usize) -> Duration,
+    /// How many reads go on now, and the most that did.
+    going: Mutex<(usize, usize)>,
+    asked: Mutex<Vec<String>>,
+}
+
+impl Store for Slow {
+    fn get(&self, key: &str) -> R<Option<Object>> {
+        let nth = {
+            let mut asked = self.asked.lock().unwrap();
+            asked.push(key.to_owned());
+            asked.len()
+        };
+        let went = |by: isize| {
+            let mut going = self.going.lock().unwrap();
+            going.0 = going.0.saturating_add_signed(by);
+            going.1 = going.1.max(going.0);
+        };
+        went(1);
+        std::thread::sleep((self.wait)(nth));
+        went(-1);
+        let bytes = self.objects.get(key).cloned();
+        // The first read of this one gets no answer.
+        let times = self
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|k| *k == key)
+            .count();
+        if key == "part/00100" && times == 1 {
+            return refuse("store-unreachable", "staged");
+        }
+        Ok(bytes.map(|bytes| Object {
+            etag: String::new(),
+            bytes,
+        }))
+    }
+
+    fn put(&self, key: &str, _: &[u8], _: When) -> R<String> {
+        refuse("store-error", key)
+    }
+
+    fn list(&self, prefix: &str) -> R<Vec<String>> {
+        let keys = self.objects.keys().filter(|k| k.starts_with(prefix));
+        Ok(keys.cloned().collect())
+    }
+}
+
+fn slow(pieces: usize, wait: fn(usize) -> Duration) -> Slow {
+    let object = |n: usize| (format!("part/{n:05}"), n.to_be_bytes().to_vec());
+    Slow {
+        objects: (0..pieces).map(object).collect(),
+        wait,
+        going: Mutex::default(),
+        asked: Mutex::default(),
+    }
+}
+
+/// The pieces are read several at once, each one time, and given as they are; one that gave no answer ahead is asked for
+/// again, and a key that was not there at the start is asked for by itself.
+#[test]
+fn the_logs_pieces_are_read_ahead() {
+    let mut store = slow(200, |_| Duration::from_millis(3));
+    let ahead = Ahead::over(&store, "part/").unwrap();
+    for n in 0..200usize {
+        let got = ahead.get(&format!("part/{n:05}")).unwrap().unwrap();
+        assert_eq!(got.bytes, n.to_be_bytes());
+    }
+    assert_eq!(ahead.get("part/00200"), Ok(None));
+    let most = store.going.lock().unwrap().1;
+    assert!((2..=AT_ONCE).contains(&most), "{most} at once");
+    let mut asked = std::mem::take(&mut *store.asked.lock().unwrap());
+    asked.sort();
+    let mut once: Vec<String> = store.objects.keys().cloned().collect();
+    once.insert(100, "part/00100".into());
+    once.push("part/00200".into());
+    assert_eq!(asked, once);
+    // One that goes after the list was read is not made up.
+    let ahead = Ahead::over(&store, "part/").unwrap();
+    let keys = ahead.keys.clone();
+    store.objects.remove("part/00003");
+    let ahead = Ahead {
+        store: &store,
+        keys,
+        held: RefCell::default(),
+        most: HELD_BYTES,
+        said: Cell::new(clock()),
+    };
+    assert!(ahead.get("part/00002").unwrap().is_some());
+    assert_eq!(ahead.get("part/00003"), Ok(None));
+    // It only fetches.
+    let written = ahead.put("part/00004", b"x", When::Absent);
+    assert_eq!(written.map_err(|e| e.name), Err("read-only"));
+}
+
+/// The piece asked for right now gets no answer: that is said, never that it is not there, and it is asked for again,
+/// with those behind it held meanwhile. As the commands ask, a refusal of that kind is tried again at once.
+#[test]
+fn a_piece_that_gives_no_answer_when_it_is_asked_for_is_not_missing() {
+    let asks = |store: &Slow, key: &str| {
+        let asked = store.asked.lock().unwrap();
+        asked.iter().filter(|k| *k == key).count()
+    };
+    let store = slow(200, |_| Duration::ZERO);
+    let ahead = Ahead::over(&store, "part/").unwrap();
+    let none = ahead.get("part/00100");
+    assert_eq!(none.map_err(|e| e.name), Err("store-unreachable"));
+    let bytes = |got: R<Option<Object>>| got.unwrap().map(|o| o.bytes);
+    for n in 100..120usize {
+        let key = format!("part/{n:05}");
+        assert_eq!(bytes(ahead.get(&key)), Some(n.to_be_bytes().to_vec()));
+        assert_eq!(asks(&store, &key), if n == 100 { 2 } else { 1 }, "{key}");
+    }
+    let store = slow(200, |_| Duration::ZERO);
+    let ahead = Ahead::over(Tried(&store), "part/").unwrap();
+    let got = bytes(ahead.get("part/00100"));
+    assert_eq!(got, Some(100usize.to_be_bytes().to_vec()));
+    assert_eq!(asks(&store, "part/00100"), 2);
+}
+
+/// Large pieces: once enough bytes are held no further read begins, and each piece is still read once (one gives no
+/// answer at first, and is not asked for here).
+#[test]
+fn reading_ahead_stops_at_its_bytes() {
+    let store = slow(200, |_| Duration::from_millis(3));
+    let mut ahead = Ahead::over(&store, "part/").unwrap();
+    // Five of these pieces.
+    ahead.most = 5 * size_of::<usize>();
+    let mut before = 0;
+    for n in (0..200usize).filter(|n| *n != 100) {
+        let got = ahead.get(&format!("part/{n:05}")).unwrap().unwrap();
+        assert_eq!(got.bytes, n.to_be_bytes());
+        let asked = store.asked.lock().unwrap().len();
+        assert!(
+            asked - before <= 5 + AT_ONCE,
+            "{} at piece {n}",
+            asked - before
+        );
+        before = asked;
+        assert!(ahead.held.borrow().len() < 5 + AT_ONCE);
+    }
+    assert!((199..=201).contains(&before), "{before} reads");
+}
+
 /// A store that runs `then` before the first run's `nth` delete is done, after the run has looked at its mark.
 struct Barged<'a> {
     store: &'a Kept,
@@ -849,6 +995,31 @@ fn what_is_left_past_the_logs_end_is_told_of() {
             (old.root, old.kind, old.base),
             (new.root, new.kind, new.base)
         );
+    }
+}
+
+/// Of an archive that is gone as a whole nothing is put aside, and the last line says so.
+#[test]
+fn a_remake_by_a_copy_with_nothing_left_says_so() {
+    for fork in [false, true] {
+        let log = life(fork, 80);
+        let all = log.records.len();
+        let store = Kept::default();
+        life(fork, 50).archived(&store);
+        again(&store, 1, log.pieces(all)).unwrap();
+        for key in store.list(&format!("{PREFIX}archive/")).unwrap() {
+            store.delete(&key).unwrap();
+        }
+        let mut run = run(2);
+        run.from_copy = Some("archive-none-1".into());
+        let said = remade(&store, PREFIX, &run, || Ok(()), log.pieces(all)).unwrap();
+        assert!(
+            said.contains("nothing was left of the one before") && !said.contains("archive-none-2"),
+            "{said}"
+        );
+        assert!(said.contains("aside/archive-none-1/"), "{said}");
+        let whole = Compared::Same(log.numbered().len() as u64);
+        assert_eq!(log.compared(&store, all), Ok(whole), "fork {fork}");
     }
 }
 

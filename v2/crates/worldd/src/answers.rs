@@ -2921,39 +2921,39 @@ type Checked = (
     Option<String>,
 );
 
-/// The receipt of an edit, an undo or a redo that made `entries` and `names`: with what there is to `tell` of it beside,
-/// each a name and its words ([`Answer::ReceiptLeft`]).
+/// The receipt of an edit, an undo or a redo that made `entries` and `names`: with what is `said` of it beside, when there
+/// is something to say.
 fn edit_receipt(
     (actor, sequence, intent): (Actor, u64, Id),
     entries: Vec<u64>,
     names: BTreeMap<u64, Id>,
-    tell: Vec<(&'static str, String)>,
+    said: Option<crate::undo::said::Said>,
 ) -> Answer {
-    if tell.is_empty() {
-        return Answer::Receipt {
+    match said {
+        Some(said) => Answer::ReceiptLeft {
             actor,
             sequence,
             intent,
             entries,
             names,
-        };
-    }
-    let (left, words): (Vec<_>, Vec<_>) = tell.into_iter().map(|(n, w)| (name(n), w)).unzip();
-    Answer::ReceiptLeft {
-        actor,
-        sequence,
-        intent,
-        entries,
-        names,
-        left,
-        words: words.join(". "),
+            left: said.left,
+            words: said.words,
+            stays: said.stays,
+        },
+        None => Answer::Receipt {
+            actor,
+            sequence,
+            intent,
+            entries,
+            names,
+        },
     }
 }
 
-/// `brought`, what became of an edit's state values ([`crate::state_values`]), as its receipt tells it.
-fn values_brought(brought: Option<String>) -> Vec<(&'static str, String)> {
-    let told = brought.map(|words| (crate::state_values::BROUGHT, words));
-    told.into_iter().collect()
+/// `brought`, what became of an edit's state values ([`crate::state_values`]), as its receipt says it.
+fn values_brought(brought: Option<String>) -> Option<crate::undo::said::Said> {
+    let brought = brought.map(|words| (crate::state_values::BROUGHT, words));
+    crate::undo::said::and(None, brought)
 }
 
 /// Only creator records affect this projection. Empty activity and release pins are independent.
@@ -3030,12 +3030,6 @@ impl Heavens {
         })
     }
 }
-
-/// What an undo or a redo left as it is, and how its receipt says so (#9771, [`Answer::ReceiptLeft`]): the weather its
-/// edit had set has ended by itself, and the world's own holds now.
-const WEATHER_STAYS: &str = "souls:weather";
-const WEATHER_STAYS_WORDS: &str =
-    "the weather this edit set has ended since, so the weather of now stays";
 
 /// Whether `part` sets one of the creator's weather fields or E6's next weather change (`sim::edit::weather::FIELDS`,
 /// `sky::F_WEATHER_NEXT`): an undo or redo of a creator's weather, after which E6 takes the weather back.
@@ -6939,7 +6933,7 @@ impl Clock {
                 }
             };
             let mut update = None;
-            let (mut weather_stays, mut held) = (false, None);
+            let (mut left, mut held) = (None, None);
             let done = checked.and_then(|k| {
                 let crate::undo::Checked {
                     redo,
@@ -7031,7 +7025,10 @@ impl Clock {
                         history.undo(replica, &world, actor, now, &mut rule)
                     };
                     r.map(|r| {
-                        weather_stays = r.weather_stays;
+                        let hidden =
+                            |t: &replica::tree::Tree, id| self.closed.hidden_from_all(t, id);
+                        left =
+                            crate::undo::said::said(replica.tree(), &self.boot, &hidden, &r, redo);
                         sim::edit::Committed {
                             part: r.part,
                             names: BTreeMap::new(),
@@ -7062,17 +7059,12 @@ impl Clock {
                     // The places of what it brought back, took away or moved, filed as an edit's are (#10360).
                     let replaced = places.as_ref().map(|p| p.things(&c.names));
                     let replaced = replaced.unwrap_or_default();
-                    let mut tell = Vec::new();
-                    if weather_stays {
-                        tell.push((WEATHER_STAYS, WEATHER_STAYS_WORDS.to_owned()));
-                    }
                     if let (Some(b), Some(places)) = (&mut self.bodies, places) {
                         match places.install(&mut b.slots, &c.names, Some(&mut b.town)) {
                             Ok(nobody) => {
-                                tell.extend(crate::edit_places::nobody_boards(
-                                    self.replica.tree(),
-                                    &nobody,
-                                ));
+                                let tree = self.replica.tree();
+                                let nobody = crate::edit_places::nobody_boards(tree, &nobody);
+                                left = crate::undo::said::and(left, nobody);
                             }
                             Err(e) => {
                                 self.faults += 1;
@@ -7094,6 +7086,8 @@ impl Clock {
                     // An undo's entries name the edit it reverses as their cause, so the index by intent has none of
                     // them: its receipt lists its own (#8862), at most one each of the 4096 nodes an edit may change.
                     let entries = c.part.effects.iter().map(|e| e.envelope.sequence).collect();
+                    // The timers of a thing it brought back fire again.
+                    self.forms.effect_timers(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
                     let weather = sets_weather(&c.part);
                     self.keep_part(c.part);
@@ -7107,7 +7101,7 @@ impl Clock {
                         self.weather_back(now);
                     }
                     self.end(id, |_| {
-                        edit_receipt((actor, sequence, id), entries, BTreeMap::new(), tell)
+                        edit_receipt((actor, sequence, id), entries, BTreeMap::new(), left)
                     });
                 }
                 Err(r) => self.end(id, |c| c.edit_refusal(actor, sequence, &r)),
@@ -7307,8 +7301,8 @@ impl Clock {
                 self.steps.remove(&id);
                 match judged {
                     Ok(brought) => self.end(id, |_| {
-                        let tell = values_brought(brought);
-                        edit_receipt((actor, sequence, id), Vec::new(), BTreeMap::new(), tell)
+                        let said = values_brought(brought);
+                        edit_receipt((actor, sequence, id), Vec::new(), BTreeMap::new(), said)
                     }),
                     Err(r) => self.end(id, |k| k.edit_refusal(actor, sequence, &r)),
                 }
@@ -7372,14 +7366,13 @@ impl Clock {
                 Ok((c, mine, places, before, update, brought)) => {
                     let part = Arc::clone(&c.part);
                     let replaced = places.things(&c.names);
-                    let mut tell = values_brought(brought);
+                    let mut said = values_brought(brought);
                     if let Some(b) = &mut self.bodies {
                         match places.install(&mut b.slots, &c.names, Some(&mut b.town)) {
                             Ok(nobody) => {
-                                tell.extend(crate::edit_places::nobody_boards(
-                                    self.replica.tree(),
-                                    &nobody,
-                                ));
+                                let tree = self.replica.tree();
+                                let nobody = crate::edit_places::nobody_boards(tree, &nobody);
+                                said = crate::undo::said::and(said, nobody);
                             }
                             Err(e) => {
                                 self.faults += 1;
@@ -7427,7 +7420,7 @@ impl Clock {
                     );
                     self.end(id, |k| {
                         let entries = k.receipts.entries(id).to_vec();
-                        edit_receipt((actor, sequence, id), entries, c.names, tell)
+                        edit_receipt((actor, sequence, id), entries, c.names, said)
                     });
                 }
                 Err(r) => self.end(id, |k| k.edit_refusal(actor, sequence, &r)),
@@ -8929,10 +8922,12 @@ impl Clock {
     }
 
     /// Keeps `part`, applied to the world, for the tick's record and what follows the world by its parts. Every part the
-    /// clock applies comes here, a creator's edit's too, so the closed containers are always those of the world (#9226).
+    /// clock applies comes here, a creator's edit's too, so the closed containers are always those of the world (#9226) and
+    /// the creator's history knows who changed what they had edited.
     fn keep_part(&mut self, part: Arc<Part>) {
         self.containers
             .applied(&self.closed, self.replica.tree(), &part);
+        self.history.saw(&part);
         self.parts.push(part);
     }
 
@@ -19914,8 +19909,8 @@ mod tests {
         assert_eq!(
             (a.get(&8), a.get(&11)),
             (
-                Some(&Value::Bytes(WEATHER_STAYS_WORDS.into())),
-                Some(&Value::Array(vec![part_of(WEATHER_STAYS)]))
+                Some(&Value::Bytes(crate::undo::said::WEATHER_WORDS.into())),
+                Some(&Value::Array(vec![part_of(crate::undo::said::WEATHER)]))
             ),
             "its receipt says that the weather stays"
         );
