@@ -145,7 +145,12 @@ function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Co
  *  here: a mesh that has not been drawn yet does not have it, and would be another shape on another visit. */
 const single = (mesh: THREE.Mesh) => { if ((mesh as THREE.InstancedMesh).isInstancedMesh || mesh.userData.scatter) return undefined; mesh.updateWorldMatrix(true, false); const { elements: e } = mesh.matrixWorld; return 1 + Math.floor(997 * hash(Math.round(e[12] * 4), Math.round(e[14] * 4), 77)); };
 const one = new THREE.Matrix4(), where = new THREE.Vector3();
-type Swapped = { mesh: THREE.Mesh; geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[] };
+type Swapped = { mesh: THREE.Mesh; geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[]; /** Where it lay when that was last looked at. */ lay?: number[] };
+/** Has the world moved it, or one of its copies, since the last time this was asked? */
+function moved(s: Swapped): boolean {
+  const { elements: e } = s.mesh.matrixWorld, pool = s.mesh as THREE.InstancedMesh, lay = pool.isInstancedMesh ? [pool.instanceMatrix.version, pool.count, e[12], e[13], e[14]] : [e[0], e[5], e[12], e[13], e[14]], was = s.lay;
+  s.lay = lay; return !!was && lay.some((v, i) => v !== was[i]);
+}
 /** Copies nearer than this are drawn in a finer shape; triangles for one. */
 const NEAR = 26, FINE = 9000, INSET = 0.025;
 /** Triangles for a rock that the world has placed singly; and metres within which sand is laid against rocks. */
@@ -197,14 +202,15 @@ export class Strewn {
     const large = Math.max(...bodiesOf(g).map(({ box }) => Math.max(box.max.x - box.min.x, box.max.z - box.min.z))); // what is large is seen from far
     return [yield* restoneWork(g, palette, farTriangles(count, large), undefined, INSET), yield* restoneWork(g, palette, Math.max(was, FINE), undefined, 0)];
   }
-  /** The copies near `eye`, each in its finer shape. Which they are is asked again after a few metres, or when `again`. */
+  /** The copies near `eye`, each in its finer shape. Which they are is asked again after a few metres, when `again`, and in the same
+   *  frame in which the world moves one: else a stone that is carried off would still lie there. */
   nearest(eye: THREE.Vector3, again: boolean) {
-    const at = this.eye.value; if (!again && at.w > 0 && Math.hypot(eye.x - at.x, eye.y - at.y, eye.z - at.z) < 3) return;
+    const at = this.eye.value; for (const s of this.swapped) if (moved(s)) again = true; if (!again && at.w > 0 && Math.hypot(eye.x - at.x, eye.y - at.y, eye.z - at.z) < 3) return;
     at.set(eye.x, eye.y, eye.z, NEAR); this.placed = []; this.close = this.close.filter((c) => { if (c.pool.parent && c.pool.material === this.stone) return true; c.mesh.removeFromParent(); c.mesh.dispose(); return false; });
     for (const { mesh } of this.swapped) {
       if (!(mesh as THREE.InstancedMesh).isInstancedMesh) { const own = mesh.geometry.userData.feet as Foot[] | undefined; if (own?.length && mesh.material === this.stone && where.setFromMatrixPosition(mesh.matrixWorld).distanceTo(eye) < SANDY) this.placed.push({ feet: own, matrix: mesh.matrixWorld.clone() }); continue; }
       const pool = mesh as THREE.InstancedMesh, shape = this.fines.get(pool.geometry); if (!shape || !pool.isInstancedMesh || pool.material !== this.stone) continue;
-      const found: number[] = []; for (let i = 0; i < pool.count; i++) { pool.getMatrixAt(i, one); where.setFromMatrixPosition(one).applyMatrix4(pool.matrixWorld); if (where.distanceTo(eye) >= NEAR) continue; found.push(i); this.placed.push({ feet: shape.userData.feet, matrix: new THREE.Matrix4().multiplyMatrices(pool.matrixWorld, one) }); }
+      const found: number[] = [], lie = pool.instanceMatrix.array; for (let i = 0; i < pool.count; i++) { if (where.fromArray(lie, i * 16 + 12).applyMatrix4(pool.matrixWorld).distanceTo(eye) >= NEAR) continue; pool.getMatrixAt(i, one); found.push(i); this.placed.push({ feet: shape.userData.feet, matrix: new THREE.Matrix4().multiplyMatrices(pool.matrixWorld, one) }); }
       let c = this.close.find((x) => x.pool === pool); if (!c && !found.length) continue;
       if (!c || c.mesh.instanceMatrix.count < found.length) { if (c) { c.mesh.removeFromParent(); c.mesh.dispose(); this.close.splice(this.close.indexOf(c), 1); } const m = new THREE.InstancedMesh(shape, this.fine, Math.max(8, found.length * 2)); quiet(m, 'look ground strewn near'); m.matrixAutoUpdate = false; this.group.add(m); this.close.push(c = { pool, mesh: m }); }
       c.mesh.matrix.copy(pool.matrixWorld); c.mesh.count = found.length; c.mesh.visible = found.length > 0; found.forEach((i, k) => { pool.getMatrixAt(i, one); c.mesh.setMatrixAt(k, one); }); c.mesh.instanceMatrix.needsUpdate = true;

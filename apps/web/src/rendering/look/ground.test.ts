@@ -169,6 +169,13 @@ void test('a rock in the open is tipped to one side; one that people stand befor
   const box = new THREE.Vector3(1.6, 1.2, 1.4), over = (hard: boolean) => { let most = 0; for (let seed = 1; seed < 9; seed++) { const g = finish(rockWork(seed, box, 40, false, 0.3, undefined, hard)), p = g.attributes.position, out = (low: number, high: number) => { const far = Array(12).fill(0); for (let i = 0; i < p.count; i++) if (p.getY(i) > low && p.getY(i) < high) { const k = Math.floor((Math.atan2(p.getZ(i), p.getX(i)) / (Math.PI * 2) + 1) * 12) % 12; far[k] = Math.max(far[k], Math.hypot(p.getX(i), p.getZ(i))); } return far; }, foot = out(-0.1, 0), up = out(0.2, 0.3); most += Math.max(...up.map((r, k) => r - foot[k])); } return most / 8; };
   assert.ok(over(true) > over(false) + 0.02, `${over(true)} ${over(false)}`);
 });
+void test('a stone that the world moves takes its finer copy along in the same frame, and its sand', () => {
+  const pool = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1).translate(0, 0.7, 0), new THREE.MeshStandardMaterial(), 3), eye = new THREE.Vector3(0, 1.6, 0), m = new THREE.Matrix4(), strewn = new Strewn(); [2, 5, 200].forEach((x, i) => pool.setMatrixAt(i, m.makeTranslation(x, 0, 0)));
+  new THREE.Group().add(pool); while (strewn.dress([pool], [], ['#6b5c55'])); strewn.nearest(eye, true); const near = strewn.group.children[0] as THREE.InstancedMesh, at = (i: number) => { near.getMatrixAt(i, m); return m.elements[12]; }; assert.equal(near.count, 2); assert.equal(at(0), 2);
+  strewn.nearest(eye, false); const kept = near.instanceMatrix.version; strewn.nearest(eye, false); assert.equal(near.instanceMatrix.version, kept, 'nothing moved: no work');
+  pool.setMatrixAt(0, m.makeTranslation(3, 1, 0)); pool.instanceMatrix.needsUpdate = true; strewn.nearest(eye, false); assert.equal(at(0), 3);
+  pool.setMatrixAt(0, m.makeTranslation(300, 0, 0)); pool.instanceMatrix.needsUpdate = true; strewn.nearest(eye, false); assert.equal(near.count, 1); assert.equal(at(0), 5); strewn.dispose();
+});
 void test('sand at rocks is laid a few a frame, the nearest first, and what lies there stays while the ground is made anew', () => {
   const feet = [{ x: 0, z: 0, reach: Array(AROUND).fill(0.6) }], at = (x: number) => ({ feet, matrix: new THREE.Matrix4().makeTranslation(x, 0, 0) }), laid = new RockFeet(), group = new THREE.Group(), sand = new THREE.MeshStandardMaterial(); let high = 0;
   let known = false; const map = { version: 1, ready: true, height: () => known ? high : null, knows: () => known } as unknown as GroundMap, one = AROUND * 7, points = () => laid.mesh?.geometry.attributes.position.count ?? 0, many = [at(1), at(4), at(8)];
