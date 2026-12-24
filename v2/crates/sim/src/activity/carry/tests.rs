@@ -4498,7 +4498,7 @@ mod on_its_own_floor {
         // #9242: balanced on the two, but a metre over its carriers' floor; with neither beneath it, on the floor.
         assert!(!b.release_bare(&fixed, here, 10_000));
         assert!(b.release_bare(&fixed, here, M));
-        assert!(b.release_bare(&Fixed::on_floor([], UP), here, 10_000));
+        assert!(b.release_bare(&Fixed::on_floor(std::iter::empty(), UP), here, 10_000));
         b.released = Some(Box::new(
             b.match_released_box("beam", &entry, &row, q).unwrap(),
         ));
