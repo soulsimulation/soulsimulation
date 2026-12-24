@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { registerHooks } from 'node:module';
 import { rideMotionDef } from './gen-mesh/kits/ride-balloon.ts';
 import { arrivalMark } from './arrival-marks.ts';
-import { isDriven } from './v2-engine/course-samples.ts';
+import { isDriven } from './v2-engine/driven-things.ts';
 
 arrivalMark('card-done');  // motion runs (it is held under the arrival card)
 

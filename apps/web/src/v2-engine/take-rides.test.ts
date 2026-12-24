@@ -8,7 +8,7 @@ import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { steeringHands } from '../../../../mars/viewer/app/engine-view/recorded-games.ts';
 import { recordedTakeChunkSchema } from '@souls/protocol';
 import { V2Bridge, type CourseAt } from './bridge.ts';
-import { drivenThings } from './course-samples.ts';
+import { drivenThings } from './driven-things.ts';
 import { setKindEntries } from './kind-entries.ts';
 import { DT, TICK_US } from './takes.ts';
 import { defaultLookOf, entityWithLook } from './take-bodies.ts';

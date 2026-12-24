@@ -29,12 +29,6 @@ export const seatKey = (id: string, slot: number) => `${id}#${slot}`;
  *  that a way between two is read as a place between two is ([`facingAt`]). */
 export const facingKey = (id: string) => `${id}#facing`;
 
-/** #4932: the things that have been driven since the page began, by the page's entity ids: the layer that draws them draws
- *  each where the take has it (WorldEntityLayer.rideNames), and where it was put down once the take no longer names it. */
-const driven = new Set<string>();
-export const isDriven = (entity: string): void => { driven.add(entity); };
-export const drivenThings = (): ReadonlySet<string> => driven;
-
 /** #4932: a record's course field (80) as a node keeps it: `turns` when it says its headings; nothing for an empty one, of
  *  a thing whose way has ended and that stands where it was put down. */
 export function courseOf(field: unknown, encode: (v: unknown) => Uint8Array): { course?: Uint8Array; turns?: true } {
