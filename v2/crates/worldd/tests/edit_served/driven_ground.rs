@@ -391,6 +391,40 @@ fn i4932_nothing_is_put_where_a_driven_thing_stands_or_is_about_to_go() {
     assert!(!maps.is_empty(), "it is on no map where it stands");
 }
 
+/// Nobody takes it away while somebody rides it. Taken away once it stands, and that taken back, it is where it stood.
+#[test]
+fn i4932_it_is_taken_away_only_when_it_stands_and_comes_back_there() {
+    let y = seeded("driven-undo");
+    let server = y.serve();
+    let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
+    rides(&y, &mut ada);
+    pass(&y.w, Duration::from_secs(4));
+    let away = |seq: u64| {
+        let node = Ref::Node(y.bicycle);
+        let ops = [Op::Remove { node }];
+        member_bay::try_edit_from(&y.w, &y.socket, y.author, seq, &ops, true)
+    };
+    let got = away(1);
+    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.in-use"));
+    let got = ada.act("carrier:stop", y.bicycle, BTreeMap::new());
+    assert_eq!(got.kind, 1, "it stops: {got:?}");
+    // Stopped short of where it was steered it says so, and it is put down there: no course is left on it.
+    y.until(&server, Some(3));
+    let none = Some(Value::Map(BTreeMap::new()));
+    assert_eq!(y.field(F_COURSE), none);
+    let got = ada.act("eden:stand", body_of(&y.w, ada.soul), BTreeMap::new());
+    assert_eq!(got.kind, 1, "off it: {got:?}");
+    pass(&y.w, Duration::from_secs(2));
+    let stood = where_is(&y.w, y.bicycle);
+    let got = away(30);
+    assert_eq!(got.kind, 1, "taken away: {got:?}");
+    pass(&y.w, Duration::from_secs(5));
+    let got = member_bay::undo_from(&y.w, &y.socket, y.author, 60);
+    assert_eq!(got.kind, 1, "taken back: {got:?}");
+    pass(&y.w, Duration::from_secs(2));
+    assert_eq!(where_is(&y.w, y.bicycle), stood, "where it stood");
+}
+
 /// Somebody whose body is marked private stands in its way: it waits for them as for anybody, and its note, which
 /// everybody reads, says that it waits and not for whom.
 #[test]
