@@ -94,3 +94,11 @@ test('a large mesh keeps equal corners once, and its triangles are the same, bit
   }
   assert.deepEqual(g.boundingBox, old.g.boundingBox); assert.equal(soupMesh(s, 'large')!.userData.keepDetail, true);
 });
+test('shared corners: what shares a place but not its normal or colour stays apart, so no edge goes soft', () => {
+  const red: RGB = [1, 0, 0], grey: RGB = [0.5, 0.5, 0.5], a: V3 = [0, 0, 0], b: V3 = [0, 0, 1], c: V3 = [1, 0, 1], d: V3 = [1, 0, 0];
+  const s = new Soup(), corners = () => s.geometry().attributes.position.count; for (let i = 0; i < 34_000; i++) s.tri(a, b, c, grey);
+  assert.equal(corners(), 3, 'the same triangle over and over');
+  s.tri(a, c, d, grey); assert.equal(corners(), 4, 'a flat neighbour of the same colour shares its two');
+  s.tri(a, c, d, red); assert.equal(corners(), 7, 'another colour: three of its own');
+  s.tri(a, c, [1, -1, 0], grey); assert.equal(corners(), 10, 'another slope: three of its own'); assert.equal(s.geometry().index!.count, 34_003 * 3);
+});
