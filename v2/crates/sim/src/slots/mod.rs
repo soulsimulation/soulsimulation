@@ -1733,7 +1733,8 @@ impl Slots {
     /// waited for no longer. One somebody is still on their way into or out of is read again.
     pub fn followed(&mut self, written: impl Fn(Id) -> bool) {
         let stale = &self.stale;
-        self.unfollowed.retain(|t| stale.contains(t) || !written(*t));
+        self.unfollowed
+            .retain(|t| stale.contains(t) || !written(*t));
     }
 
     /// #4932: where thing `thing` is at `now` while it is driven, in the open ground's frame.
