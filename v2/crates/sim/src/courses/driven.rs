@@ -315,24 +315,22 @@ pub fn passing(
     from: Micros,
 ) -> impl Iterator<Item = (Micros, Pose)> {
     let far = make.reach();
-    let mut ends: Vec<Micros> = Vec::new();
-    for leg in &table.legs {
-        if leg.start + leg.dur <= from {
-            continue;
-        }
+    // One leg after the other, as they are asked for: a long way costs no more than the part of it that is read.
+    let first = table.legs.partition_point(|l| l.start + l.dur <= from);
+    let times = table.legs[first..].iter().flat_map(move |leg| {
         let by = leg.yaw.map_or(0, |(a, b)| turn(a, b).abs());
         let goes = len([leg.to.x - leg.from.x, leg.to.z - leg.from.z])
             + (i128::from(far) * i128::from(by) * 17_454 / 1_000_000_000) as i64;
-        if goes == 0 {
-            ends.push(leg.start.max(from));
-            continue;
-        }
-        let n = goes / POSES + 1;
-        let at = |k: i64| leg.start + (i128::from(leg.dur) * i128::from(k) / i128::from(n)) as i64;
-        ends.extend((0..n).map(at).filter(|t| *t >= from));
-    }
-    ends.into_iter()
-        .map(move |t| (t, pose_of(table, placed, t)))
+        // One that stands or only waits there is one pose.
+        let n = if goes == 0 { 1 } else { goes / POSES + 1 };
+        let at =
+            move |k: i64| leg.start + (i128::from(leg.dur) * i128::from(k) / i128::from(n)) as i64;
+        (0..n).map(at).filter_map(move |t| match goes {
+            0 => Some(t.max(from)),
+            _ => (t >= from).then_some(t),
+        })
+    });
+    times.map(move |t| (t, pose_of(table, placed, t)))
 }
 
 /// A thing on its way, as everything about it has to know it: what it is and the course it goes.
@@ -348,9 +346,12 @@ pub struct Moving {
     pub placed: i64,
 }
 
+/// One step of the bodies, µs.
+pub const STEP: Micros = 50_000;
+
 /// How far ahead of the time it is read for the booked ground reaches, µs: two steps of the bodies, so what is booked at
 /// one step has room for braking begun at the next.
-const AHEAD: Micros = 100_000;
+const AHEAD: Micros = 2 * STEP;
 
 impl Moving {
     /// The time the thing takes to brake from its full speed to a stand, or to come up to it, µs.
@@ -500,6 +501,12 @@ impl Swept {
     /// Whether the walkers' ground, cut round a box that stands on `ring`, would leave the thing no room somewhere on it,
     /// or no place there for one of its riders to step off to.
     pub fn needs(&self, ring: &[Xz; 4]) -> bool {
+        self.before(ring).is_some()
+    }
+
+    /// The course's own time by which the thing must stand not to need the ground of a box on `ring`
+    /// ([`Swept::needs`]), µs: that of the last pose before the first that does. `None` where it needs none of it.
+    pub fn before(&self, ring: &[Xz; 4]) -> Option<Micros> {
         let far = self.make.stands.iter().map(|s| len(*s)).max();
         let far = far.unwrap_or(0) + 1_000_000;
         let [lo, hi] = self.bounds;
@@ -508,14 +515,15 @@ impl Swept {
             on.clone().min() > Some(hi[k] + far) || on.max() < Some(lo[k] - far)
         };
         if off(0) || off(1) {
-            return false;
+            return None;
         }
         let body = Size::Standard.radius_mm();
         let all = || self.make.spots.iter().chain(&self.make.stands);
         let on = |(_, p, a): &(Micros, Pose, [Xz; 2])| {
             all().any(|&s| cut_round(ring, put(p.at, *a, s), body))
         };
-        self.poses.iter().any(on)
+        let k = self.poses.iter().position(on)?;
+        Some(self.poses[k.saturating_sub(1)].0)
     }
 
     /// Points that cover all of it, and how far about each it reaches at most, µm.
