@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { spread, type ShellMask } from './shell-mask.ts';
 
-export type HallPlan = { nx: number; ny: number; nz: number; /** a number a cell, x then y then z: how deep in the hall it is, 0 (HALL_DEEP m outside and more) to 2 HALL_DEEP (HALL_DEEP m inside); HALL_DEEP is the middle of the wall */ deep: Float32Array; /** two numbers a column: how much of the hall it is, 0 to 1, and the height of the hall there over the box's foot */ data: Float32Array; /** in the hall, not on its floor */ middle: THREE.Vector3; /** m² */ floor: number; /** the highest place, metres over the floor */ high: number };
+export type HallPlan = { nx: number; ny: number; nz: number; /** a byte a cell, x then y then z: how deep in the hall it is, 0 (HALL_DEEP m outside and more) to 255 (HALL_DEEP m inside); half is the middle of the wall */ deep: Uint8Array; /** two numbers a column: how much of the hall it is, 0 to 1, and the height of the hall there over the box's foot */ data: Float32Array; /** in the hall, not on its floor */ middle: THREE.Vector3; /** m² */ floor: number; /** the highest place, metres over the floor */ high: number };
 /** Metres: this high and more is hall for certain; walls are looked for this far up from the foot; and so far to either side of
  *  a door the hall and the open run into one another. */
 const HALL = 10, KNEE = 4, FADES = 15;
@@ -59,11 +59,13 @@ export function* planHall(mask: MaskToPlan): Generator<void, HallPlan | null> {
 }
 /** What a cell is: a wall (0), the hall, the open, sealed off by the ball and not yet told apart, or sealed off and nearer to the open. */
 const HERE = 1, OPEN = 2, SEALED = 3, TIGHT = 4;
+/** Cells looked through before the page may go on. */
+const PIECE = 1 << 14;
 type Three = readonly [number, number, number];
 /** Whatever is sealed off belongs to the hall or to the open, whichever is nearer round the walls. Shut in by walls on all sides it stays SEALED. */
 function* onFootIn(cells: Uint8Array, [nx, ny, nz]: Three, [dx, dy, dz]: Three): Generator<void, void> {
   const far = new Float32Array(cells.length).fill(Infinity), row = nx * ny; let todo: number[] = [], done = 0;
-  for (let i = 0; i < cells.length; i++) if (cells[i] === HERE || cells[i] === OPEN) { far[i] = 0; todo.push(i); }
+  for (let i = 0; i < cells.length; i++) { if (i % PIECE === 0) yield; if (cells[i] === HERE || cells[i] === OPEN) { far[i] = 0; todo.push(i); } }
   while (todo.length) {
     const next: number[] = [];
     for (const at of todo) {
@@ -77,10 +79,12 @@ function* onFootIn(cells: Uint8Array, [nx, ny, nz]: Three, [dx, dy, dz]: Three):
 }
 /** `HallPlan.deep`: half the way to the open less half the way to the hall. So it goes over the same everywhere, a metre a metre
  *  through a wall and slower through a door, whatever stands above or below. */
-function* howDeep(cells: Uint8Array, size: Three, grid: ShellMask['grid']): Generator<void, Float32Array> {
-  const hall = Float32Array.from(cells, (c) => (c === HERE ? 0 : Infinity)); yield; const open = Float32Array.from(cells, (c) => (c === OPEN || c === TIGHT ? 0 : Infinity)); yield;
-  yield* spread(hall, size, grid, 2 * HALL_DEEP); yield* spread(open, size, grid, 2 * HALL_DEEP); const way = (d: number) => Math.min(2 * HALL_DEEP, Math.sqrt(d));
-  return hall.map((h, i) => HALL_DEEP + (way(open[i]) - way(h)) / 2);
+function* howDeep(cells: Uint8Array, size: Three, grid: ShellMask['grid']): Generator<void, Uint8Array> {
+  const hall = new Float32Array(cells.length), open = new Float32Array(cells.length), deep = new Uint8Array(cells.length), far = 2 * HALL_DEEP;
+  for (let i = 0; i < cells.length; i++) { if (i % PIECE === 0) yield; hall[i] = cells[i] === HERE ? 0 : Infinity; open[i] = cells[i] === OPEN || cells[i] === TIGHT ? 0 : Infinity; }
+  yield* spread(hall, size, grid, far); yield* spread(open, size, grid, far);
+  for (let i = 0; i < cells.length; i++) { if (i % PIECE === 0) yield; deep[i] = Math.round(255 * (0.5 + (Math.min(far, Math.sqrt(open[i])) - Math.min(far, Math.sqrt(hall[i]))) / (2 * far))); }
+  return deep;
 }
 /** Metres from the nearest 0, up to a wall's columns and not through them. */
 function* onFoot(d: Float32Array, wall: Uint8Array, nx: number, nz: number, dx: number, dz: number): Generator<void, void> {
