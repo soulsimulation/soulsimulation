@@ -1024,11 +1024,15 @@ fn i10422_a_removal_as_large_as_an_edit_may_be_is_undone() {
         (*id, Body::Changes(vec![one(join)]))
     }));
     w.writes(Actor::World, bodies);
-    let old = w.state();
+    let all: Vec<Id> = [room, cr].iter().chain(things).copied().collect();
+    let old = w.hashes(&all);
     let node = Ref::Node(room);
     w.edit(vec![Op::Remove { node }], None);
     let r = w.undo(&mut ok()).expect("undone");
-    assert_eq!((facts(&r), w.state()), (vec![], old));
+    assert_eq!(facts(&r), []);
+    assert!(w.hashes(&all) == old, "each is back with its link");
+    let tree = w.live.tree();
+    assert!(links.iter().all(|link| tree.link(*link).is_some()));
 }
 
 /// #9876: a state somebody else changed after a creator's first set of it stays as they left it, and so does nothing else
@@ -2277,9 +2281,10 @@ fn an_undo_reads_a_field_in_blocks_as_it_is_now_and_not_as_it_was_saved() {
 
 /// #10197: whether a world keeps a field of tiles in blocks changes no answer of its history. The same edits, undos,
 /// redos, other writers' changes and saves, drawn at random, on a world made now and on one from before blocks: each
-/// step is taken by both or refused by both by the same name, and leaves the same field and says the same of it. An edit writes rows the field
-/// holds, adds some, takes the last ones off, or sets the field and writes rows of it or another field at once; so the
-/// field is now in blocks and now one record, on either side of 64 KiB. The last world's is always one record.
+/// step is taken by both or refused by both by the same name, and leaves the same field and says the same of it. An
+/// edit writes rows the field holds, adds some, takes the last ones off, or sets the field and writes rows of it or
+/// another field at once; so the field is now in blocks and now one record, on either side of 64 KiB. The last world's
+/// is always one record.
 #[test]
 fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
     const ROWS: u64 = 90;
@@ -2294,6 +2299,10 @@ fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
             at % n
         };
         let mut worlds = [world_of(true), world_of(false)];
+        // The crate itself was placed before the history began: no undo takes it away.
+        for (w, _) in &mut worlds {
+            w.history = History::with_limit(KEPT_MOST);
+        }
         let held = |w: &W, cr: Id| {
             let tree = w.live.tree();
             let n = tree.node(tree.handle(cr).expect("the crate"));

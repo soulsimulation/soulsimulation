@@ -129,7 +129,7 @@ fn i10422_what_has_no_undo_and_what_was_in_motion_are_said_too() {
     let [a, b] = [on[0], on[1]];
     let open = |_: &Tree, _: Id| false;
     let both = vec![
-        stays(a, Fact::Field(77), Why::Never),
+        stays(a, Fact::Field(199), Why::Never),
         stays(a, Fact::Field(31), Why::Changed(None)),
     ];
     let all = left(&live, &open, both);
@@ -137,7 +137,7 @@ fn i10422_what_has_no_undo_and_what_was_in_motion_are_said_too() {
     let a_is = format!("the place {}", show(a));
     let says = format!(
         "nothing is taken back; what was changed since stays: {a_is}'s wind up; what has no undo stays: {a_is}'s \
-         field 77; next: change by hand what should be otherwise"
+         field 199; next: change by hand what should be otherwise"
     );
     assert_eq!(all.words, says);
     assert_eq!(all.left, [name(CHANGED), name(NO_UNDO)]);
