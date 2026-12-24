@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { commonLevel, FADED, GroundLight, groundAhead, groundLight, type GroundLightNow, groundMiddle, LAYERS, layerHeight, sortScene } from './ground-light.ts';
+import { commonLevel, FADED, GroundLight, groundAhead, groundLight, type GroundLightNow, groundMiddle, LAYERS, layerHeight, sortScene, lightChanged } from './ground-light.ts';
 import './index.ts';
 import { lookPatches, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -94,7 +94,20 @@ void test('a new map is drawn over a dozen frames, in one even light, and the pa
   assert.deepEqual(drawn, [...Array(4).fill('colour'), ...Array(4).fill('height')]); assert.equal(light.drawings, 1);
   assert.ok(groundLight.uGroundLightOn.value > 0 && groundLight.uGroundLightOn.value < 1, 'it comes up softly'); assert.equal(groundLight.uGroundLightMin.value.y, -2.5);
   now.seconds = 60; for (let i = 0; i < 3; i++) light.frame(now); assert.equal(light.drawings, 1, 'nothing came or went');
+  // while nothing changes it hardly works at all; a new light wakes it
+  const { render } = renderer, fills = (frames: number, each = () => {}) => { let n = 0; renderer.render = (o) => { if (o !== scene) n++; render(o); }; for (let i = 0; i < frames; i++) { each(); light.frame(now); } renderer.render = render; return n; };
+  const rests = () => { const n = fills(80); assert.ok(n >= 10 && n <= 12, `at rest one part in eight frames, the hall's own is two: ${n}`); };
+  fills(100); rests(); sun.position.x += 0.01; rests();
+  sun.intensity = 2; assert.ok(fills(80) >= 240, 'all of it again'); rests();
+  // a sun that goes down slowly: no frame differs from the one before by much, but all of them from what was worked out last
+  let slow = 0; assert.ok(fills(20, () => { sun.intensity *= 0.999; slow++; }) <= 4, 'two in a hundred is nothing yet'); assert.ok(fills(100, () => { sun.intensity *= 0.999; slow++; }) >= 240, `awake after ${slow} frames`);
+  sun.intensity = 3;
   light.dispose(); assert.equal(groundLight.uGroundLightOn.value, 0);
+});
+
+void test('a light has changed by its share of what it was, a dark one too', () => {
+  assert.equal(lightChanged([1, 0.5, 0.2], [1.02, 0.5, 0.2]), false); assert.equal(lightChanged([1, 0.5, 0.2], [1.05, 0.5, 0.2]), true);
+  assert.equal(lightChanged([0, 0, 0], [0.01, 0, 0]), true); assert.equal(lightChanged([], [0, 0, 0]), true); assert.equal(lightChanged([5, 5, 5, 0.1, 0, 0], [5, 5, 5, 0.2, 0, 0]), true, 'each colour for itself');
 });
 
 void test('roughness and metalness of one picture are read as one, and two pictures as two', () => {
