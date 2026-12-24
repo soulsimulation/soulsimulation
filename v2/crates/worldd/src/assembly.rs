@@ -9599,8 +9599,8 @@ mod tests {
         guard_wide_passes(&mut world.asm, &mut c, &world.tree, &town, true, t0);
         assert!(!c.carried(front) && !c.carried(back));
         // #7794: who stands there, for as long as it does.
-        let paused = |asm: &super::Assembly| asm.paused_pass(crew).map(|p| p.by);
-        assert_eq!(paused(&world.asm), Some(visitor));
+        let held_by = |asm: &super::Assembly| asm.paused_pass(crew).map(|p| p.by);
+        assert_eq!(held_by(&world.asm), Some(visitor));
         let before = world.asm.tracks(t0)[0].node;
         for t in [t0 + 50_000, t0 + 100_000] {
             world.asm.keep_returns(t);
@@ -9608,7 +9608,7 @@ mod tests {
             assert!(world.asm.asides(t).is_empty());
             guard_wide_passes(&mut world.asm, &mut c, &world.tree, &town, true, t);
             assert!(!c.carried(front) && !c.carried(back));
-            assert_eq!(paused(&world.asm), Some(visitor));
+            assert_eq!(held_by(&world.asm), Some(visitor));
         }
         // A retired carrier cannot keep extending a paused return. Retain
         // the other path and let normal return/leave recovery finish it.
@@ -9639,7 +9639,7 @@ mod tests {
         assert!(c.carried(front));
         assert_eq!(c.track_line(front).unwrap(), [along.from]);
         assert!(!c.carried(back));
-        assert_eq!(paused(&world.asm), None);
+        assert_eq!(held_by(&world.asm), None);
         world.asm.keep_returns(t0 + 150_000);
         assert_eq!(world.asm.asides(t0 + 150_000).len(), 1);
     }
