@@ -5,6 +5,7 @@ use replica::ids::Id;
 use replica::pose::{Frame, Quat, Vec3};
 use sim::host::{Carried, ARM, N5, Runner};
 use sim::unstick::Ladder;
+use sim::walk::World as _;
 use sim::walk::town::Town;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::Ordering::Relaxed;
