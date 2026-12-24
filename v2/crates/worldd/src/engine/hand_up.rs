@@ -26,7 +26,7 @@ const STAND_STEP: i64 = 100_000;
 pub(super) struct Goes<'a> {
     plan: Id,
     ground: Id,
-    kind: &'a str,
+    kind: String,
     load: &'a Load,
     /// Its node there, on the plan's ground.
     at: (Vec3, Quat),
@@ -123,7 +123,7 @@ impl Engine {
     /// reaches it there from the ground, and a floor of the build is there to take it over on.
     pub(super) fn handed_up<'a>(
         &'a self,
-        tree: &'a Tree,
+        tree: &Tree,
         b: &Bodies,
         (plan, slot): (Id, u64),
         part: Id,
@@ -139,7 +139,7 @@ impl Engine {
     /// Part `part`, turned as `turned` on the plan's ground now, as it goes into place `slot` of `plan`.
     fn goes_in<'a>(
         &'a self,
-        tree: &'a Tree,
+        tree: &Tree,
         (plan, slot): (Id, u64),
         (part, turned): (Id, Quat),
     ) -> Option<Goes<'a>> {
@@ -148,10 +148,10 @@ impl Engine {
         let ground = parent.parent()?;
         let stands = parent.place()?;
         let world = xform_to(tree, ph, tree.handle(ground)?).ok()?;
-        let kind = node.kind().as_str();
+        let kind = node.kind().as_str().to_owned();
         let lies = node.place()?;
         let turn = self.asm.as_ref()?.seating_turn(
-            kind,
+            &kind,
             parent.kind().as_str(),
             Some(slot),
             turned,
@@ -161,8 +161,8 @@ impl Engine {
         Some(Goes {
             plan,
             ground,
+            load: self.loads.get(plain(&kind))?,
             kind,
-            load: self.loads.get(plain(kind))?,
             at: (at, world.rot.then(turn.ok()?).ok()?),
             level: stands.position.y,
             lies: (lies.position, lies.orientation),
@@ -173,7 +173,7 @@ impl Engine {
     /// Where the part's grips are in its place, on the ground's frame: its crew's own, and with `over` the points only
     /// one apart from the crew takes it at.
     fn grips_there(&self, goes: &Goes, over: bool) -> Vec<Vec3> {
-        let kind = plain(goes.kind);
+        let kind = plain(&goes.kind);
         let own = self.grips.get(kind).into_iter().flatten();
         let more = self.hand_overs.get(kind).filter(|_| over);
         own.chain(more.into_iter().flatten())

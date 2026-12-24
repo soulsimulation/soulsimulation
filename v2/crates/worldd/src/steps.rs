@@ -7990,14 +7990,15 @@ impl Engine {
         slot: u64,
     ) -> Option<u64> {
         let ph = tree.handle(plan)?;
-        let kind = tree.node(ph)?.kind().as_str();
+        let row = tree.node(ph)?;
+        let kind = row.kind().as_str();
         let side = |n| self.place_entry(kind, n)?.get("approach_mdeg");
         let Some(&Json::Int(yaw)) = side(slot) else {
             return None;
         };
         let turn = crate::assembly::slot_turn(&self.asm.as_ref()?.slot_turns, kind, slot).ok()?;
-        let toward = laid(turn, yaw).ok()?.rotate(Vec3::new(0, 1 << 20, 0));
-        let toward = toward.ok()?;
+        let raised = laid(turn, i64::try_from(yaw).ok()?).ok()?;
+        let toward = raised.rotate(Vec3::new(0, 1 << 20, 0)).ok()?;
         let point = |n| sim::ground::scene::slot_point(tree, ph, n);
         let at = point(slot)?;
         let admits = &self.rules.kinds.get(kind)?.slots;
