@@ -1843,7 +1843,14 @@ impl Engine {
                 if let Some(a) = child {
                     self.lift_waits(&mut tree, c, (activity, a), now);
                     // #9242: a lift that was ended waits for whoever stands beneath it, too.
+                    if let Some(k) = self.carries.get(&a) {
+                        eprintln!("DBG kept {:?} free {:?} goal {:?} land {:?} ends {}", self.kept_from(a),
+                            free.iter().map(|m| (m.body, self.may_send(&tree, c, (plan, k.board), m), c.input(m.body).map(|i| i.stance == sim::controller::Stance::Stand))).collect::<Vec<_>>(),
+                            goal_of(&tree, a), k.release_landing(None).map(|q| q.is_some()).map_err(|r| r.name), self.ends_now(&tree, c, a).is_some());
+                        eprintln!("DBG members {:?}", members.iter().map(|m| (m.body, self.activities.holder(m.body).is_none(), c.carried(m.body), b.asking(m.body), b.moving(m.body) == Some(m.intent), b.moving(m.body).is_none(), assigned.contains(&m.body), busy(activity, m.body))).collect::<Vec<_>>());
+                    }
                     let off = self.member_under_kept(&tree, b, a, &mut free);
+                    eprintln!("DBG off {:?}", off.as_ref().map(|v| v.len()).map_err(|r| r.name));
                     for (m, (node, point, facing)) in free.iter().zip(off.unwrap_or_default()) {
                         let key = (activity, m.body);
                         assigned.insert(m.body);
