@@ -120,6 +120,18 @@ pub trait Reach {
         Vec::new()
     }
 
+    /// Why an act of `body` may not go on (#3915): the first of `named`, what its asker named, that the asker may not
+    /// see as the world and the entries `out` written since leave it. One gone and one kept from it are refused in the
+    /// same words. The world's rules answer it; nothing is kept from anybody where no rules are asked.
+    fn out_of_sight(
+        &self,
+        _out: &[replica::effects::Effect],
+        _body: Id,
+        _named: &std::collections::BTreeSet<Id>,
+    ) -> Option<Refusal> {
+        None
+    }
+
     /// Whether what an act of `body` at `node`, its form and arguments given, needs of the thing's own fields and links
     /// holds as the world and the entries `out` written since leave them (#9214), and of its places that the act does not
     /// take itself, by slot with who is in each, and whether the things it takes from somewhere that were `moved` since are

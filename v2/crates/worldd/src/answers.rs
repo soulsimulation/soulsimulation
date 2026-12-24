@@ -3801,8 +3801,8 @@ impl Clock {
     }
 
     /// #9226: a refusal as its Soul may be told it, where its words or its list of changed nodes name a thing or a body
-    /// kept from that Soul in a closed container: the refusal stands, and says "something you cannot see" for it. None
-    /// when it names none. The world's own rules read every link and every member; what a Soul is told goes by what its
+    /// kept from that Soul ([`crate::closed::Closed::sight`]): the refusal stands, and says "something you cannot see"
+    /// for it. None when it names none. The world's own rules read every link and every member; what a Soul is told goes by what its
     /// copy has. Every answer is written here, so no refusal's maker has to ask. An id the Soul gave itself (`given`) is
     /// said back as given: other words for it than an id that never was gets would tell that the thing is there.
     fn unsaid(&self, answer: &Answer, given: &[Id]) -> Option<Answer> {
@@ -3817,7 +3817,8 @@ impl Clock {
         else {
             return None;
         };
-        if self.closed.is_empty() || (detail.is_none() && changed.is_empty() && next.is_none()) {
+        let tells = detail.is_some() || !changed.is_empty() || next.is_some();
+        if !tells || self.containers.is_empty() {
             return None;
         }
         let tree = self.replica.tree();
@@ -3869,13 +3870,9 @@ impl Clock {
     }
 
     /// The ids the asker of request `sequence` under `key` gave in it (#9226): those of `intent`, the request as it is
-    /// kept, or of the one arriving now where it is answered without it. None in a world with nothing closed, but where
-    /// what a refusal names is checked ([`Clock::names_only_given`]).
+    /// kept, or of the one arriving now where it is answered without it.
     fn given(&self, key: &[u8], sequence: u64, intent: Option<&Value>) -> Vec<Id> {
         let mut out = Vec::new();
-        if self.closed.is_empty() && !cfg!(debug_assertions) {
-            return out;
-        }
         if let Some(i) = intent {
             replica::unnamed::ids(i, &mut |id| out.push(id));
         } else if let Some((k, s, ids)) = &self.arriving
@@ -4158,11 +4155,9 @@ impl Clock {
             }
             Seen::Fresh => {}
         }
-        if !self.closed.is_empty() || cfg!(debug_assertions) {
-            let mut ids = Vec::new();
-            replica::unnamed::ids(&intent.to_value(), &mut |id| ids.push(id));
-            self.arriving = Some((key.clone(), sequence, ids));
-        }
+        let mut ids = Vec::new();
+        replica::unnamed::ids(&intent.to_value(), &mut |id| ids.push(id));
+        self.arriving = Some((key.clone(), sequence, ids));
         // #8271: a check-only edit from anyone but a creator is refused here, before a Soul's act asks for its birth or
         // wakes its body: a check writes nothing.
         if check && !matches!(actor, Actor::Creator(_)) {
@@ -4897,13 +4892,15 @@ impl Clock {
             acts::Args::default()
         };
         // #7246: a form's put that names a place, not a slot (a body's `put thing=.. at=..`), is the set-down E4
-        // checks, taken here as `hands:set-down` is: the same check, the same commit, one receipt.
+        // checks, taken here as `hands:set-down` is: the same check, the same commit, one receipt. A put is aimed only
+        // at what its Soul may see: aimed at anything else it goes to its start, which answers for a thing not there.
         let set_down = match &taken {
             Taken::Form(a) if self.bodies.is_some() && a.spot.is_none() => {
-                a.candidates.first().and_then(|c| {
-                    self.forms
-                        .set_down_of(self.replica.tree(), c.this, &c.form, &form_args)
-                })
+                let tree = self.replica.tree();
+                let by_soul = matches!(intent.actor, Actor::Soul(_));
+                (a.candidates.first())
+                    .filter(|c| !(by_soul && self.forms.hides_from(tree, c.this, a.body)))
+                    .and_then(|c| (self.forms).set_down_of(tree, c.this, &c.form, &form_args))
             }
             _ => None,
         };
@@ -13844,6 +13841,7 @@ pub fn start<S: Storage + 'static>(
     let judges = edits.is_some();
     let defined_seen = definition_basis(world.tree());
     let containers = crate::closed::Containers::of(&closed, world.tree());
+    let closed_kinds = Arc::clone(&closed);
     let build = move || Clock {
         #[cfg(any(test, debug_assertions))]
         form_committed: cfg.form_committed.take(),
@@ -13926,7 +13924,7 @@ pub fn start<S: Storage + 'static>(
         undone: Vec::new(),
         walkers,
         forms: {
-            let mut acts = Acts::pinned(kinds, library, header, forms_scope);
+            let mut acts = Acts::pinned((kinds, closed_kinds), library, header, forms_scope);
             acts.defer_solids = judges;
             acts.stocks(Arc::clone(&cfg.stocks));
             acts.no_reach(Arc::clone(&cfg.no_reach));

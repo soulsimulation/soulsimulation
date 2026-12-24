@@ -63,6 +63,11 @@ pub(super) struct LeaveSaid {
 const SAID_AGAIN_AFTER: Micros = 3_000_000;
 
 impl LeaveSaid {
+    /// Whether it was told that it waits for `name`.
+    pub(super) fn was_told(&self, name: &str) -> bool {
+        self.told.contains(name)
+    }
+
     fn why(&self) -> (&'static str, Way) {
         (self.name, self.way)
     }
