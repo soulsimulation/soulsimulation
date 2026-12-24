@@ -1450,8 +1450,10 @@ impl Cx<'_> {
             // #8219: what the body holds of the kind, every one, each removed with what it holds. One another run of
             // the body's holds (reserved) stays in its hand. None held is refused `not-held` (#8880), as a transfer
             // out of what is held, but never in a leave: there it writes nothing, so a leave stays always accepted.
-            // One that still holds some of what the form moves out of it is kept (#8854).
+            // One that still holds some of what the form moves out of it is kept (#8854), while the thing that takes it
+            // back is there: once that is gone nothing ever will, and what it lent goes with it (#10068).
             Bound::RemoveHeld { kind, moved, leave } => {
+                let back = !self.left();
                 let held: Vec<Id> = self
                     .view
                     .held_by(self.body)
@@ -1475,7 +1477,7 @@ impl Cx<'_> {
                 }
                 Ok(held
                     .into_iter()
-                    .filter(|t| !still_holds(&self.view, self.limits, *t, moved))
+                    .filter(|t| !(back && still_holds(&self.view, self.limits, *t, moved)))
                     .map(|thing| {
                         (
                             thing,

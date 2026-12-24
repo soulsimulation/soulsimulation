@@ -1185,7 +1185,8 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   goes away or is retired) gives the amount back as the thing's own leave would. A `remove` of `{"held": <kind>}` in a
   form that moves an amount out of that kind keeps each thing that still holds some of it: what did not fit is never
   deleted. The card table's `leave` puts the cards
-  left in the hand back in the pack and then removes the hand if it is empty.
+  left in the hand back in the pack and then removes the hand if it is empty. With the thing itself taken out of the
+  world while its leave ran, there is nothing left to give back to: what is held of the kind is removed as it is.
 - **draw** (SA-F13, [#2852](https://github.com/soulsimulation/soulsimulation/issues/2852)): an outcome nobody chose.
   `{"change": "draw", "outcomes": [{"name", "weight", "event", "set": [{"field", "to"}]}]}`. Each `weight` is a whole
   number from 0 or `{"field": <an int field of this kind>}` (a practice count); names differ. The world draws a whole
