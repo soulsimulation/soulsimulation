@@ -602,12 +602,7 @@ fn mark_held(c: &mut Controller, at: &PlaceAt, k: u32, body: Id, o: Vec3) {
         })
     });
     let front = front.map_or([0, 0], |f| [f.x, f.z]);
-    c.mark_held(
-        body,
-        at.floor,
-        [at.point.x + o.x, at.point.z + o.z],
-        front,
-    );
+    c.mark_held(body, at.floor, [at.point.x + o.x, at.point.z + o.z], front);
 }
 
 /// The world's reach for a body moving over to another place of the thing it sits in (#7265): its sit is made in the

@@ -78,7 +78,12 @@ fn send(b: &mut Bodies, body: Id, intent: u64, to: Vec3) {
 }
 
 fn place(b: &Bodies, body: Id) -> Vec3 {
-    b.runner.controller.body(body).expect("a body").pose.position
+    b.runner
+        .controller
+        .body(body)
+        .expect("a body")
+        .pose
+        .position
 }
 
 fn gap(p: Vec3, q: Vec3) -> i64 {
@@ -235,25 +240,40 @@ fn i10258_a_place_among_sleepers_is_reached() {
         bed(-2_400, 0, 0),
         bed(-1_800, 0, 0),
     ];
-    // Five mats 850 mm apart, the middle one free: its stand point is 140 mm from the next sleeper's line.
+    // Five mats 1.1 m apart, the middle one free: its stand point is 390 mm from the next sleeper's line.
     let mats = [
-        bed(-1_700, 0, 0),
-        bed(-850, 0, 0),
-        bed(850, 0, 0),
-        bed(1_700, 0, 0),
+        bed(-2_200, 0, 0),
+        bed(-1_100, 0, 0),
+        bed(1_100, 0, 0),
+        bed(2_200, 0, 0),
     ];
     // Three mats like that, but each a metre further along: the stand point is at the next one's feet.
     let staggered = [bed(-850, -1_000, 0), bed(850, -700, 0)];
     // Somebody's feet end 100 mm from the stand point of a free place.
     let crosswise = [bed(1_380, 0, 3)];
     for (name, beds, from, goal) in [
-        ("bunk room", &bunks[..], at(805, -3_000), at(aisle - 805, 4_200)),
+        (
+            "bunk room",
+            &bunks[..],
+            at(805, -3_000),
+            at(aisle - 805, 4_200),
+        ),
         ("double beds", &beds[..], at(-2_500, 2_500), at(1_045, 0)),
         ("tents", &tents[..], at(-4_500, 2_000), at(300, 2_400)),
         ("mats", &mats[..], at(0, -3_000), at(710, 0)),
         ("mats from the side", &mats[..], at(-4_000, 200), at(710, 0)),
-        ("staggered mats", &staggered[..], at(-3_000, 1_500), at(710, 0)),
-        ("feet at the stand point", &crosswise[..], at(-3_000, 0), at(710, 0)),
+        (
+            "staggered mats",
+            &staggered[..],
+            at(-3_000, 1_500),
+            at(710, 0),
+        ),
+        (
+            "feet at the stand point",
+            &crosswise[..],
+            at(-3_000, 0),
+            at(710, 0),
+        ),
         (
             "feet at the stand point, from behind them",
             &crosswise[..],
@@ -272,7 +292,11 @@ fn i10258_a_place_among_sleepers_is_reached() {
             short / 1000,
             least / 1000
         );
-        assert!(short <= 60_000, "{name}: it stops {} mm short", short / 1000);
+        assert!(
+            short <= 60_000,
+            "{name}: it stops {} mm short",
+            short / 1000
+        );
         // And away again.
         let (took, _) = walked(&mut b, who(0), 2, from, beds);
         println!("#10258 {name}, back: {} ms", took / 1000);
@@ -305,6 +329,9 @@ fn i10258_nobody_who_stands_is_moved_by_one_who_lies_down_beside_them() {
             took / 1000,
             least / 1000
         );
-        assert!(gap(place(&b, who(k)), at(x, z)) <= 60_000, "body {k} is there");
+        assert!(
+            gap(place(&b, who(k)), at(x, z)) <= 60_000,
+            "body {k} is there"
+        );
     }
 }

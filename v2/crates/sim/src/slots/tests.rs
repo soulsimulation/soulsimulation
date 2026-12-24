@@ -3731,8 +3731,19 @@ fn i10258_one_who_lies_on_the_ground_is_near_along_the_way_it_faced() {
     let [middle, feet, head] = points(&w)[..] else {
         panic!("three points")
     };
-    let to = |s: i64| Vec3::new(p.position.x + s * front.x, p.position.y, p.position.z + s * front.z);
-    let off = |a: Vec3, b: Vec3| (a.x - b.x).abs().max((a.y - b.y).abs()).max((a.z - b.z).abs());
+    let to = |s: i64| {
+        Vec3::new(
+            p.position.x + s * front.x,
+            p.position.y,
+            p.position.z + s * front.z,
+        )
+    };
+    let off = |a: Vec3, b: Vec3| {
+        (a.x - b.x)
+            .abs()
+            .max((a.y - b.y).abs())
+            .max((a.z - b.z).abs())
+    };
     assert_eq!(middle, p.position);
     assert!(off(feet, to(1)) <= 1_000, "the feet: {feet:?}");
     assert!(off(head, to(-1)) <= 1_000, "the head: {head:?}");

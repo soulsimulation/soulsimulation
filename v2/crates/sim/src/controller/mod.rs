@@ -1327,7 +1327,7 @@ impl Controller {
 
     /// The way `b` lies, head to feet, on the floor where the near have it (x, z, 1 m long); `None` for one that does not
     /// lie (#10258). One on the ground lies the way it faced.
-    pub fn lies_along(&self, b: &Body) -> Option<[i64; 2]> {
+    pub fn lies_along(&self, b: &Moved) -> Option<[i64; 2]> {
         // Nobody who moves over the ground lies: most of those near a walker are asked no further.
         if b.linear != Vec3::ZERO || self.input(b.id)?.stance != Stance::Lie {
             return None;

@@ -1698,13 +1698,15 @@ impl Skill for Route {
                         // coming through), and the two are alone (no third body in reach: a crowd is the
                         // ladder's): the higher id gives way, the lower steps back if it can (#6775). Two that
                         // both stepped back would meet again where they stood.
-                        let head_on = !b.end && self.seen.iter().any(|(i, at)| {
-                            *i == b.id
-                                && i128::from(b.position.x - at.x) * i128::from(p.x - b.position.x)
-                                    + i128::from(b.position.z - at.z)
-                                        * i128::from(p.z - b.position.z)
-                                    > 0
-                        });
+                        let head_on = !b.end
+                            && self.seen.iter().any(|(i, at)| {
+                                *i == b.id
+                                    && i128::from(b.position.x - at.x)
+                                        * i128::from(p.x - b.position.x)
+                                        + i128::from(b.position.z - at.z)
+                                            * i128::from(p.z - b.position.z)
+                                        > 0
+                            });
                         let gives = !matches!(way, Some((_, false, _)))
                             && b.id < body
                             && head_on
