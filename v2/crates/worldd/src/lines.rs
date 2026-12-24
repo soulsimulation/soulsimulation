@@ -1080,3 +1080,6 @@ impl Kept {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+mod tests;
