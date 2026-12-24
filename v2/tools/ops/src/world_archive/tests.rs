@@ -664,10 +664,59 @@ fn the_logs_pieces_are_read_ahead() {
         store: &store,
         keys,
         held: RefCell::default(),
+        most: HELD_BYTES,
         said: Cell::new(clock()),
     };
     assert!(ahead.get("part/00002").unwrap().is_some());
     assert_eq!(ahead.get("part/00003"), Ok(None));
+    // It only fetches.
+    let written = ahead.put("part/00004", b"x", When::Absent);
+    assert_eq!(written.map_err(|e| e.name), Err("read-only"));
+}
+
+/// The piece asked for right now gets no answer: that is said, never that it is not there, and it is asked for again,
+/// with those behind it held meanwhile. As the commands ask, a refusal of that kind is tried again at once.
+#[test]
+fn a_piece_that_gives_no_answer_when_it_is_asked_for_is_not_missing() {
+    let asks = |store: &Slow, key: &str| {
+        let asked = store.asked.lock().unwrap();
+        asked.iter().filter(|k| *k == key).count()
+    };
+    let store = slow(200, |_| Duration::ZERO);
+    let ahead = Ahead::over(&store, "part/").unwrap();
+    let none = ahead.get("part/00100");
+    assert_eq!(none.map_err(|e| e.name), Err("store-unreachable"));
+    let bytes = |got: R<Option<Object>>| got.unwrap().map(|o| o.bytes);
+    for n in 100..120usize {
+        let key = format!("part/{n:05}");
+        assert_eq!(bytes(ahead.get(&key)), Some(n.to_be_bytes().to_vec()));
+        assert_eq!(asks(&store, &key), if n == 100 { 2 } else { 1 }, "{key}");
+    }
+    let store = slow(200, |_| Duration::ZERO);
+    let ahead = Ahead::over(Tried(&store), "part/").unwrap();
+    let got = bytes(ahead.get("part/00100"));
+    assert_eq!(got, Some(100usize.to_be_bytes().to_vec()));
+    assert_eq!(asks(&store, "part/00100"), 2);
+}
+
+/// Large pieces: once enough bytes are held no further read begins, and each piece is still read once (one gives no
+/// answer at first, and is not asked for here).
+#[test]
+fn reading_ahead_stops_at_its_bytes() {
+    let store = slow(200, |_| Duration::from_millis(3));
+    let mut ahead = Ahead::over(&store, "part/").unwrap();
+    // Five of these pieces.
+    ahead.most = 5 * size_of::<usize>();
+    let mut before = 0;
+    for n in (0..200usize).filter(|n| *n != 100) {
+        let got = ahead.get(&format!("part/{n:05}")).unwrap().unwrap();
+        assert_eq!(got.bytes, n.to_be_bytes());
+        let asked = store.asked.lock().unwrap().len();
+        assert!(asked - before <= 5 + AT_ONCE, "{} at piece {n}", asked - before);
+        before = asked;
+        assert!(ahead.held.borrow().len() < 5 + AT_ONCE);
+    }
+    assert!((199..=201).contains(&before), "{before} reads");
 }
 
 /// A store that runs `then` before the first run's `nth` delete is done, after the run has looked at its mark.
