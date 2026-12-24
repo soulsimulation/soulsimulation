@@ -63,6 +63,12 @@ export const paneGlass = {
   rimWidth: 0.7,
   /** How much of the panes' colour sunlight takes with it on its way in (./pane-sun.ts); 1 is physical. */
   sunlight: 0,
+  /** The depth of the middle for that light, in the place of `middle`: under a high sun, whose patches lie on the ground, and
+   *  under a low one, which lights stems and walls; and how wide its deep rim is, metres. Paler than the glass looks: coloured
+   *  light takes the warmth out of red ground, and pale bodies show it best. */
+  sunMiddle: 1,
+  lowSunMiddle: 1,
+  sunRimWidth: 0.7,
   /** The uneven glass gathers that light into a soft net of brighter light: by how much, as a share. */
   ripple: 0.4,
   /** Coloured light keeps at least this share of the luminance white light would have there; 0: what the glass leaves. */
