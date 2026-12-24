@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { joinGlbs, readGlb, writeGlb } from './glb-join.mjs';
 import { openLauncher } from './launcher.mjs';
-import { addresses, inside, licenceIn, partsOf, slugOf, thingsJson, thingsLines, thingsOf, worldThings } from './things.mjs';
+import { addresses, creditIn, inside, keptHere, partsOf, slugOf, thingsJson, thingsLines, thingsOf, worldThings } from './things.mjs';
 import { testPort } from '../lib/test-port.ts';
 
 function enc(v) {
@@ -60,11 +60,11 @@ test('a world\'s things: where each stands, its model or why none, and what is i
   assert.deepEqual(Object.keys(by).sort(), ['awning', 'deck', 'post', 'stool', 'vase'], 'no ground, floor, body or place among the things');
   assert.deepEqual([by.post.count, by.post.at.length, by.post.unplaced], [4, 3, 1], 'the one in a slot is counted, not placed');
   assert.deepEqual(by.post.at[2][0], [2, 0.5, -1], 'its frame\'s turn and place are taken');
-  assert.deepEqual([by.post.licence, by.vase.licence, by.vase.why, by.vase.model, by.stool.why], ['CC0 1.0', 'The Potter; private to this world', 'licence', null, 'no-model-file']);
+  assert.deepEqual([by.post.why, by.vase.why, by.vase.model, by.stool.why], [null, 'kept-here', null, 'no-model-file']);
   assert.deepEqual(t.places.map((p) => [p.name, p.others, p.about]), [['Old Hall', ['the hall', 'main house'], 'Where people meet.']], 'an import\'s internal name is no place');
   const { models, left } = partsOf(t, t.places[0]);
   assert.deepEqual(models.map((m) => [m.name, m.at.length]), [['post', 2], ['awning', 1]]);
-  assert.deepEqual(left.map((x) => [x.name, x.count, x.why]).sort(), [['deck', 1, 'no-model-file'], ['stool', 1, 'no-model-file'], ['vase', 1, 'licence']]);
+  assert.deepEqual(left.map((x) => [x.name, x.count, x.why]).sort(), [['deck', 1, 'no-model-file'], ['stool', 1, 'no-model-file'], ['vase', 1, 'kept-here']]);
   const { by: names } = addresses(t);
   assert.ok(names.get('old-hall').place && names.get('main-house').place && names.get('post').kind && !names.has('vase'));
   const j = thingsJson(t, { name: 'W', url: 'https://x.test/w/w/', readAt: 'now' });
@@ -88,15 +88,16 @@ test('the lines for agents: names are plain text, a long list is cut, and a fail
 
 test('names, licences and outlines', () => {
   assert.deepEqual([slugOf('Café & Bar'), slugOf('../x'), slugOf('--')], ['cafe-bar', 'x', '']);
-  assert.deepEqual([licenceIn('x. Licence: CC BY 4.0. Source: y'), licenceIn('License: MIT'), licenceIn('no words')], ['CC BY 4.0', 'MIT', null]);
+  assert.deepEqual([keptHere('x. Licence: The Potter; not for redistribution. Source: y'), keptHere('License: MIT'), keptHere('a private garden'), keptHere(null)], [true, false, false, false]);
+  assert.deepEqual([creditIn('A cup by Ana. Licence: CC BY 4.0. Source: y'), creditIn('Licence: CC0 1.0'), creditIn(null)], ['A cup by Ana. Licence: CC BY 4.0. Source: y', null, null]);
   assert.deepEqual([inside([0, 0], [[-1, -1], [1, -1], [1, 1], [-1, 1]]), inside([2, 0], [[-1, -1], [1, -1], [1, 1], [-1, 1]])], [true, false]);
 });
 
 test('several models join into one file, each kept once, every reference renumbered', () => {
   const upright = [0, 0, 0, 1];
   const { bytes, left } = joinGlbs({ name: 'Hall', origin: [10, 20], without: [{ name: 'chair', count: 2, why: 'no-model-file' }], models: [
-    { name: 'post', licence: 'CC0', bytes: model(0), at: [[[10, 0, 20], upright], [[11, 0, 20], upright]] },
-    { name: 'awning', bytes: model(5), at: [[[10, 2, 21], [0, 1, 0, 1]]] },
+    { name: 'post', bytes: model(0, { extra: { asset: { version: '2.0', copyright: 'CC0' } } }), at: [[[10, 0, 20], upright], [[11, 0, 20], upright]] },
+    { name: 'awning', credit: 'By Ana', bytes: model(5), at: [[[10, 2, 21], [0, 1, 0, 1]]] },
     { name: 'bones', bytes: model(0, { extra: { skins: [{ joints: [0] }] } }), at: [[[0, 0, 0], upright]] },
     { name: 'gone', bytes: null, at: [[[0, 0, 0], upright]] }, { name: 'bad', bytes: Buffer.from('not a model at all, no'), at: [[[0, 0, 0], upright]] },
     { name: 'linked', bytes: model(0, { extra: { images: [{ uri: 'https://elsewhere.example/x.png' }] } }), at: [[[0, 0, 0], upright]] }] });
@@ -110,7 +111,7 @@ test('several models join into one file, each kept once, every reference renumbe
   assert.equal(bin.readFloatLE(v.byteOffset), 5, 'the second model\'s own corners');
   const pic = j.bufferViews[j.images[j.textures[j.materials[p.material].pbrMetallicRoughness.baseColorTexture.index].source].bufferView];
   assert.deepEqual([...bin.subarray(pic.byteOffset, pic.byteOffset + 4)], [1, 2, 3, 4]);
-  assert.equal(j.asset.copyright, 'post: CC0');
+  assert.equal(j.asset.copyright, 'post: CC0; awning: By Ana', 'a file\'s own notice and a credit its maker asks for go with it');
   assert.deepEqual([j.nodes[0].extras.worldOrigin, j.nodes[0].extras.leftOut.map((x) => x.name)], [[10, 0, 20], ['chair', 'bones', 'gone', 'bad', 'linked']], 'the file itself says where it stood and what it lacks');
 });
 

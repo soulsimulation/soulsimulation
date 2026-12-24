@@ -524,6 +524,10 @@ pub struct Bodies {
     places_off: BTreeMap<(Id, Id), Vec3>,
     /// Per activity, the last time its members off their places walked again (#7044).
     places_again: BTreeMap<Id, WalkedAgain>,
+    /// #7794: the members a build holds back on this pass so that another gets by, by (activity, body), and those of
+    /// them that have not set out again. Such a stand is no sign of a way come free: it leaves `places_again` as it is.
+    pub(crate) stand_by: BTreeSet<(Id, Id)>,
+    stood_by: BTreeSet<(Id, Id)>,
     /// Each body the rule put to sleep on the ground: the driver holding it lying.
     sleeping: BTreeMap<Id, Driver>,
     /// The things with a seat in each room, by kind (#3178): under the floor each seat is on and each node above its
@@ -853,6 +857,8 @@ impl Bodies {
             place_moves: BTreeMap::new(),
             places_off: BTreeMap::new(),
             places_again: BTreeMap::new(),
+            stand_by: BTreeSet::new(),
+            stood_by: BTreeSet::new(),
             sleeping: BTreeMap::new(),
             rooms: Rooms::default(),
         })
@@ -3799,8 +3805,8 @@ impl Bodies {
                 // #9344: one the ladder ended says who stands on the line it had, as an act's walk does.
                 if matches!(&how, Err(n) if n == "goal-unreachable")
                     && let Some(w) = world
-                    && let Some(by) = on_line.remove(&id)
-                    && let Some(by) = crate::acts::way_closed(w.closed, w.tree, body, by)
+                    && let Some((by, placed)) = on_line.remove(&id)
+                    && let Some(by) = crate::acts::way_closed(w.closed, w.tree, body, by, placed)
                 {
                     let detail = format!("its walk came no nearer: {by}");
                     self.no_spot.insert(
@@ -4101,7 +4107,8 @@ impl Bodies {
     pub fn way_closed(&self, tree: &Tree, body: Id) -> Option<String> {
         let ladder = &self.unstuck.ladder;
         let by = ladder.closers(&self.runner, &self.town, body)?;
-        crate::acts::way_closed(&self.closed, tree, body, by)
+        let placed = ladder.placed_closers(&self.runner, &self.town, body)?;
+        crate::acts::way_closed(&self.closed, tree, body, by, placed)
     }
 
     /// Intent `id`'s deadline passed (`act.timed-out`): as [`Bodies::cancel`], and a walk it stops is then stepped
@@ -4544,11 +4551,16 @@ impl Bodies {
         builds: usize,
         holds: impl Fn(Id, Id, Id) -> bool,
     ) -> (Taken, Vec<(Id, Id)>) {
-        self.retain_place_walks(|a, b, _| todo.iter().any(|t| (t.0, t.1) == (a, b)));
+        let sent = |k: &(Id, Id)| todo.iter().any(|t| (t.0, t.1) == *k);
+        let stand_by = std::mem::take(&mut self.stand_by);
+        self.retain_place_walks(|a, b, _| sent(&(a, b)));
         self.places_off
-            .retain(|k, _| todo.iter().any(|t| (t.0, t.1) == *k));
-        self.places_again
-            .retain(|a, _| todo.iter().any(|t| t.0 == *a));
+            .retain(|k, _| sent(k) || stand_by.contains(k));
+        self.places_again.retain(|a, _| {
+            todo.iter().any(|t| t.0 == *a) || stand_by.iter().any(|(of, _)| of == a)
+        });
+        self.stood_by.retain(sent);
+        self.stood_by.extend(stand_by);
         // A resend of the same order keeps its granted spot. Give the planner one pass without
         // the displaced ask before the activity retries under that same join (#8308).
         let mut released = BTreeSet::new();
@@ -4635,7 +4647,9 @@ impl Bodies {
                 if self.places_off.get(&key) == Some(&to) {
                     continue;
                 }
-                self.places_again.remove(&activity);
+                if !self.stood_by.remove(&key) {
+                    self.places_again.remove(&activity);
+                }
                 self.place_walk(key, node, to, joins.get(&key).copied(), &mut walked);
                 continue;
             }
@@ -4673,6 +4687,9 @@ impl Bodies {
                 .filter(|(a, _)| *a == activity)
                 .copied()
                 .collect();
+            if !off.iter().any(sent) {
+                continue;
+            }
             let now = self.runner.now;
             let build = todo.iter().skip(builds).any(|t| t.0 == activity);
             let most = build.then_some(crate::engine::steps::LED_GIVEN_UP);
@@ -4684,7 +4701,9 @@ impl Bodies {
                     self.places_again.remove(&activity);
                     for key in off {
                         self.places_off.remove(&key);
-                        out.off.push(key);
+                        if sent(&key) {
+                            out.off.push(key);
+                        }
                     }
                     continue;
                 }
@@ -6852,6 +6871,46 @@ mod taken_tests {
             walk_again(Some((2, 1, 30 * S, 15 * S)), 1, 40 * S, Some(LED_GIVEN_UP)),
             Again::Walk(0, 40 * S)
         );
+    }
+
+    /// #7794: one held back for a pass so that the other gets by, off its place already or not, is no way come free:
+    /// the two are left off their places as soon as without it.
+    #[test]
+    fn i7794_one_held_back_to_let_another_by_leaves_the_count_as_it_is() {
+        const S: Micros = 1_000_000;
+        let (one, two) = (id(1), id(2));
+        let at = |x: i64| Vec3::new(x * M, 0, 30 * M);
+        for held in [None, Some(1), Some(2)] {
+            let (mut b, ground) = world(&[(one, at(0)), (two, at(2))]);
+            let of = |who| (who, BTreeSet::from([id(100)]));
+            b.runner
+                .activity_memberships([one, two].map(of).into_iter().collect());
+            let both = [(one, at(3)), (two, at(-2))]
+                .map(|(who, to)| (id(100), who, who, ground, to, Quat::IDENTITY));
+            let from = b.runner.now;
+            let mut off = Vec::new();
+            for pass in 0..10 {
+                let mut todo = both.to_vec();
+                if held == Some(pass) {
+                    todo.truncate(1);
+                    b.stand_by.insert((id(100), two));
+                }
+                let (taken, _) =
+                    b.take_places_facing(&todo, &BTreeMap::new(), 0, |_, _, _| false);
+                if !taken.off.is_empty() {
+                    off = taken.off;
+                    break;
+                }
+                let walks: Vec<Id> = b.place_moves.keys().map(|k| k.1).collect();
+                assert!(held != Some(pass) || !walks.contains(&two), "it stands");
+                for who in walks {
+                    b.runner.end_order(who);
+                    b.live.remove(&who);
+                }
+                b.runner.now += 15 * S;
+            }
+            assert_eq!((off.len(), (b.runner.now - from) / S), (2, 45), "{held:?}");
+        }
     }
 
     fn flat(p: Vec3, q: Vec3) -> i128 {

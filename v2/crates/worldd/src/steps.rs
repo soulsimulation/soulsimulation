@@ -973,17 +973,65 @@ struct Sent {
     way: Option<Vec<Vec3>>,
 }
 
-/// How long one lets another pass before it goes on all the same: what is in its way is said then, as for any walk.
+/// How long one lets others pass, in all, on its way to one place. Then it goes on all the same: what is in its way is
+/// said, and its walk given up, as for any walk.
 const LETS_PASS: Micros = 10_000_000;
+
+/// How long a member has let others pass on its way to the place `to`: kept until it stands there, is sent elsewhere or
+/// leaves its build, so that no wait there begins anew.
+#[derive(Clone, Copy)]
+pub(crate) struct LetPass {
+    to: Vec3,
+    spent: Micros,
+    /// The last pass it stood for, if that was the last one.
+    last: Option<Micros>,
+}
+
+impl LetPass {
+    fn new(to: Vec3) -> Self {
+        Self {
+            to,
+            spent: 0,
+            last: None,
+        }
+    }
+
+    /// Whether it stands on the pass at `now`, where it `would` let somebody pass.
+    fn stands(&mut self, would: bool, now: Micros) -> bool {
+        if let Some(last) = self.last.take() {
+            self.spent += now - last;
+        }
+        self.last = (would && self.spent < LETS_PASS).then_some(now);
+        self.last.is_some()
+    }
+}
+
+#[test]
+fn i7794_one_lets_others_pass_for_ten_seconds_in_all_on_its_way_to_a_place() {
+    let sec = 1_000_000;
+    let stood = |would: &dyn Fn(i64) -> bool| {
+        let mut pass = LetPass::new(Vec3::ZERO);
+        (0..120)
+            .filter(|&t| pass.stands(would(t), t * sec))
+            .count()
+    };
+    assert_eq!(stood(&|_| false), 0);
+    assert_eq!(stood(&|_| true), 10);
+    // On and off, for whoever it is: no more than that, the last pass of each stand counted to the next one.
+    assert_eq!(stood(&|t| t % 2 == 0), 10);
+    assert_eq!(stood(&|t| t % 40 < 5), 10);
+}
 
 /// Which of the others the `i`th of `all` lets pass: one whose way leads so near the place the `i`th is to stand at that
 /// both have no room there (`room` of the two), where the ground beside that place is not `free` to it on both sides (a
 /// way along a wall, or round a build). It would find the `i`th in its way there, and may not come past. Of two in each other's way so, the one with less left to go waits. While another's way is not known yet, one
 /// with less left that has not set out waits for that too: it could stand in it before it is. Everybody else sets out at
-/// once, and nobody waits for one that is past, has arrived or has left.
+/// once, and nobody waits for one that is past, has arrived or has left, nor for one that is `waiting` itself: asked for
+/// one after the other, somebody always goes.
 fn lets_pass(
     all: &[Sent],
     i: usize,
+    waiting: &BTreeSet<usize>,
     room: impl Fn(usize, usize) -> i64,
     free: impl Fn(usize, Vec3) -> bool,
 ) -> Option<usize> {
@@ -1006,7 +1054,7 @@ fn lets_pass(
     }
     (0..all.len()).find(|&o| {
         let further = (left(o), i) > (left(i), o);
-        if o == i || left(o) <= crate::bodies::ON_PLACE {
+        if o == i || waiting.contains(&o) || left(o) <= crate::bodies::ON_PLACE {
             return false;
         }
         if all[o].way.is_none() {
@@ -1017,6 +1065,19 @@ fn lets_pass(
             && !shuts(o, i, all[i].feet)
             && (further || !shuts(i, o, all[o].to))
     })
+}
+
+/// What is said of `who`, who lets `other` pass, once it has stood for that for [`SETTLING_SAID`].
+fn lets_by(who: Id, other: Id) -> Refusal {
+    refusal(
+        "member.lets-pass",
+        format!(
+            "{} stands until {} is past on the way to its place, for {} s at most",
+            show(who),
+            show(other),
+            LETS_PASS / 1_000_000,
+        ),
+    )
 }
 
 /// Where one whose way goes from `a` to `b` passes `at` with `room` between them, on either side.
@@ -1040,7 +1101,17 @@ fn i7794_one_waits_only_where_the_others_way_has_no_room_beside_its_place() {
     // A build 1.8 m by 3.8 m between the two places, nobody's ground.
     let build = |_: usize, q: Vec3| q.x.abs() > 900_000 || q.z.abs() > 1_900_000;
     let open = |_: usize, _: Vec3| true;
-    let waits = |all: &[Sent]| [0, 1].map(|i| lets_pass(all, i, |_, _| 560_000, build));
+    // One after the other, as the build asks.
+    let waits_on = |all: &[Sent], free: &dyn Fn(usize, Vec3) -> bool| {
+        let mut waiting = BTreeSet::new();
+        let one = |i| {
+            let before = lets_pass(all, i, &waiting, |_, _| 560_000, free);
+            waiting.extend(before.map(|_| i));
+            before
+        };
+        (0..all.len()).map(one).collect::<Vec<_>>()
+    };
+    let waits = |all: &[Sent]| waits_on(all, &build);
     let round = [p(-938, 2_000), p(938, 2_000), east];
     let by = [p(-938, -500), round[0], round[1], round[2]];
     let near = |way| sent(p(-3_000, 1_400), west, way);
@@ -1069,10 +1140,7 @@ fn i7794_one_waits_only_where_the_others_way_has_no_room_beside_its_place() {
     assert_eq!(waits(&[first_out, near_out]), [None, Some(0)]);
     // The same two on open ground: the first goes round the other on either side, and nobody waits.
     let all = [first(Some(&by)), near(Some(&straight))];
-    assert_eq!(
-        [0, 1].map(|i| lets_pass(&all, i, |_, _| 560_000, open)),
-        [None, None]
-    );
+    assert_eq!(waits_on(&all, &open), [None, None]);
     // One who stands in that way already goes on to its place.
     let there = sent(p(-1_100, 1_300), west, Some(&straight));
     assert_eq!(waits(&[first(Some(&by)), there]), [None, None]);
@@ -1084,6 +1152,27 @@ fn i7794_one_waits_only_where_the_others_way_has_no_room_beside_its_place() {
         sent(p(938, -900), west, Some(&back)),
     ];
     assert_eq!(waits(&all), [None, Some(0)]);
+    // One walks straight along the build past the place of another, whose longer way there is not known yet: one of
+    // them goes, whichever is asked first.
+    let (far, short) = (p(-1_254, 1_200), p(-1_254, -1_200));
+    let along = || Sent {
+        under_way: false,
+        ..sent(p(-1_500, -1_950), far, Some(&[far]))
+    };
+    let round_it = || sent(p(2_000, 0), short, None);
+    assert_eq!(waits(&[along(), round_it()]), [Some(1), None]);
+    assert_eq!(waits(&[round_it(), along()]), [Some(1), None]);
+    // Three, the place of each in the way of the next: two of them stand, and the third goes.
+    let corners = [p(-1_254, -2_254), p(1_254, -2_254), p(1_254, 2_254)];
+    let ring = [0, 1, 2].map(|k: usize| {
+        let (at, by, to) = (corners[k], corners[(k + 1) % 3], corners[(k + 2) % 3]);
+        // From beside its own corner, past the next one to the one after that.
+        let from = Vec3::new(at.x + (by.x - at.x) / 3, 0, at.z + (by.z - at.z) / 3);
+        sent(from, to, Some(&[by, to]))
+    });
+    let wall = |_: usize, _: Vec3| false;
+    let ring = waits_on(&ring, &wall);
+    assert_eq!(ring.iter().filter(|w| w.is_none()).count(), 1, "{ring:?}");
 }
 
 /// The public settling observation and the obstruction at the first
@@ -2201,6 +2290,7 @@ impl Engine {
         busy: impl Fn(Id, Id) -> bool,
         walking: &BTreeSet<(Id, Id)>,
     ) {
+        b.stand_by.clear();
         self.step_clear_places(live, queued, b, now, todo, joins);
         let candidates: Vec<_> = self
             .activities
@@ -2231,8 +2321,6 @@ impl Engine {
         self.room_checks.retain(|a, _| active(a));
         self.told_walks.retain(|a, _| self.activities.started(*a));
         self.take_round.retain(|a, _| self.activities.started(*a));
-        self.let_pass
-            .retain(|_, (_, since)| now - *since <= 3 * LETS_PASS);
         self.lay_tries.retain(|a, _| self.activities.started(*a));
         self.lay_ways.retain(|a, _| self.activities.started(*a));
         self.joined_clearances.retain(|a, _| active(a));
@@ -2246,6 +2334,7 @@ impl Engine {
             all.any(|m| m.body == *b)
         };
         self.turns.retain(|b, _| joined(b));
+        self.let_pass.retain(|b, _| joined(b));
         self.routes_kept();
         if candidates.is_empty() {
             return;
@@ -2924,23 +3013,12 @@ impl Engine {
                 }
                 (why, None) => why.map(|r| BuildWait::Refused(r, None)),
             };
-            let short = child
-                .and_then(|a| self.asm.as_ref()?.short(a))
-                .map(|s| BuildWait::Refused(s.refusal.clone(), s.tested))
-                .or(stopped)
-                .or_else(|| self.kept_lift(&tree, (activity, child?)).flatten())
-                .or_else(|| {
-                    self.room_checks
-                        .get(&activity)?
-                        .waiting(now)
-                        .then_some(BuildWait::CheckingRoom)
-                });
-            self.build_wait(&mut tree, activity, short, now);
             // Several sent at once: one whose place would shut another's way lets it pass first ([`lets_pass`]), for
-            // [`LETS_PASS`] at most, whatever becomes of the other.
+            // [`LETS_PASS`] in all, whatever becomes of the other. One place alone is in nobody's way.
             let sent: Vec<(Id, Sent)> = free
                 .iter()
                 .zip(&places)
+                .filter(|_| places.len() > 1)
                 .filter_map(|(m, (node, to, _))| {
                     let under_way = walking.contains(&(activity, m.body));
                     let feet = c.body(m.body)?.pose.position;
@@ -2971,26 +3049,45 @@ impl Engine {
                 })
                 .collect();
             let (bodies, sent): (Vec<Id>, Vec<Sent>) = sent.into_iter().unzip();
-            let waits: BTreeSet<Id> = (0..sent.len())
-                .filter(|&i| {
-                    let size = |o: usize| body_class(c, bodies[o]);
-                    let room = |o: usize, n: usize| size(n).apart_mm(size(o)) * 1000;
-                    let ground = |o: usize, at: Vec3| {
-                        c.body(bodies[o]).is_none_or(|m| b.town.may_walk_to(m, at))
-                    };
-                    let before = lets_pass(&sent, i, room, ground);
-                    if before.is_none() {
-                        self.let_pass.remove(&bodies[i]);
-                        return false;
+            let (mut waits, mut passing) = (BTreeSet::new(), None);
+            for i in 0..sent.len() {
+                let size = |o: usize| body_class(c, bodies[o]);
+                let room = |o: usize, n: usize| size(n).apart_mm(size(o)) * 1000;
+                let ground = |o: usize, at: Vec3| {
+                    c.body(bodies[o]).is_none_or(|m| b.town.may_walk_to(m, at))
+                };
+                let (who, to) = (bodies[i], sent[i].to);
+                let before = lets_pass(&sent, i, &waits, room, ground);
+                let was = self.let_pass.remove(&who).filter(|w| w.to == to);
+                if apart(sent[i].feet, to) <= crate::bodies::ON_PLACE
+                    || was.is_none() && before.is_none()
+                {
+                    continue;
+                }
+                let mut pass = was.unwrap_or(LetPass::new(to));
+                if pass.stands(before.is_some(), now) {
+                    waits.insert(i);
+                    b.stand_by.insert((activity, who));
+                    if pass.spent >= SETTLING_SAID && passing.is_none() {
+                        passing = before.map(|o| lets_by(who, bodies[o]));
                     }
-                    let since = self.let_pass.entry(bodies[i]).or_insert((sent[i].to, now));
-                    if since.0 != sent[i].to {
-                        *since = (sent[i].to, now);
-                    }
-                    now - since.1 <= LETS_PASS
+                }
+                self.let_pass.insert(who, pass);
+            }
+            let waits: BTreeSet<Id> = waits.into_iter().map(|i| bodies[i]).collect();
+            let short = child
+                .and_then(|a| self.asm.as_ref()?.short(a))
+                .map(|s| BuildWait::Refused(s.refusal.clone(), s.tested))
+                .or(stopped)
+                .or_else(|| self.kept_lift(&tree, (activity, child?)).flatten())
+                .or_else(|| {
+                    self.room_checks
+                        .get(&activity)?
+                        .waiting(now)
+                        .then_some(BuildWait::CheckingRoom)
                 })
-                .map(|i| bodies[i])
-                .collect();
+                .or(passing.map(|r| BuildWait::Refused(r, None)));
+            self.build_wait(&mut tree, activity, short, now);
             for (m, (node, point, facing)) in free.iter().zip(places) {
                 let key = (activity, m.body);
                 if waits.contains(&m.body) {

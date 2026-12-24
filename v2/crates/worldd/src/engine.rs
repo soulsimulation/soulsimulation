@@ -1059,8 +1059,8 @@ pub struct Engine {
     /// What a take-apart's next part is judged against in its crew's hands ([`Engine::take_side`]): the part, everything
     /// installed on its ground but it, and when that was read.
     pub(crate) take_round: BTreeMap<Id, (Id, Arc<Fixed>, Micros)>,
-    /// A body that lets another of its build pass before it sets out for its place: that place, and since when.
-    pub(crate) let_pass: BTreeMap<Id, (Vec3, Micros)>,
+    /// Each member of a build that let another pass on its way to the place it is sent to ([`steps::LetPass`]).
+    pub(crate) let_pass: BTreeMap<Id, steps::LetPass>,
     /// #7793: by take-apart crew, the places for laying its part down it has given up.
     pub(crate) lay_tries: BTreeMap<Id, LayTries>,
     /// #7793: by take-apart crew, its way to where its part is laid.
