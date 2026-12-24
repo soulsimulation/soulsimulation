@@ -1508,3 +1508,63 @@ fn i10182_measures_the_maps_at_its_stops_in_a_large_town() {
         drop(server);
     }
 }
+
+/// A creator takes the thing away between two stops, and takes that back while somebody stands on the road where it would
+/// have come to by then: it is where it was put down last, not on them, and goes on from there. While somebody stands where
+/// it was put down last the undo is refused, as putting any thing there is.
+#[test]
+fn i10182_an_undo_brings_it_back_where_it_was_put_down() {
+    let l = seeded("line-undo", &ALL);
+    let (_server, _) = l.serve(&[]);
+    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
+    goes(&l, &mut ada, [6_000, EDGES[2] - 8_000]);
+    goes(&l, &mut bea, [EDGES[1] + 6_000, -96_000]);
+    l.at("stop_1");
+    l.between(2_000);
+    let (on, stood) = (l.table(), where_is(&l.w, l.bus).2);
+    let node = Ref::Node(l.bus);
+    l.edit(1, Op::Remove { node });
+    let far = |a: Vec3, b: Vec3| {
+        let [dx, dz] = [(a.x - b.x) / 1000, (a.z - b.z) / 1000];
+        (dx * dx + dz * dz).isqrt()
+    };
+    // It would come to its second stop by then and stand there for a while, where Ada stands now; and Bea stands where it
+    // stood at the first one.
+    let would = |t: i64| on.at(t).expect("where it would be").0;
+    let begins = l.now();
+    let stands = |t: &i64| would(*t) == would(t + 15 * M);
+    let then = (0..600).map(|k| begins + k * M / 10).find(stands);
+    let then = then.expect("a stand at its next stop");
+    let p = would(then);
+    let a = goes(&l, &mut ada, [p.x / 1000, p.z / 1000]);
+    goes(&l, &mut bea, [stood.x / 1000, stood.z / 1000]);
+    while l.now() < then {
+        pass(&l.w, Duration::from_millis(250));
+    }
+    let undo = |first: u64| member_bay::undo_from(&l.w, &l.socket, l.author, first);
+    let got = undo(30);
+    println!("#10182 an undo onto Bea: {} {}", got.reason, got.detail);
+    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-bury"));
+    goes(&l, &mut bea, [EDGES[1] + 6_000, -96_000]);
+    let got = undo(60);
+    assert_eq!(got.kind, 1, "taken back: {got:?}");
+    let back = l.now();
+    assert!(far(would(back), p) < 1_000, "SETUP: it would be on Ada");
+    for _ in 0..8 {
+        let now = l.now();
+        let is = match l.course() {
+            Some(c) => c.load().expect("it loads").at(now).expect("a time").0,
+            None => where_is(&l.w, l.bus).2,
+        };
+        let gone = far(is, stood);
+        assert!(
+            gone <= 8 * (now - back) / 1000 + 100,
+            "{gone} mm from there"
+        );
+        pass(&l.w, Duration::from_millis(250));
+    }
+    let q = l.seat(a).2;
+    assert!(far(q, p) < 300, "nobody moved her: {q:?}");
+    goes(&l, &mut ada, [6_000, EDGES[2] - 8_000]);
+    l.at("stop_2");
+}
