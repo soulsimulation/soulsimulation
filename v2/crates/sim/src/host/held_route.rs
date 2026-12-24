@@ -123,23 +123,53 @@ pub(super) fn corner(
             match found { Some([x, z]) => format!("{x},{z}"), None => "none".into() }
         );
     }
-    if found.is_none() && !asked.is_empty() && !low && crate::spent::eighth() {
+    if !clear && found.is_none() && crate::spent::eighth() {
         asked.sort_unstable();
         asked.dedup();
-        let mut all = [0; 4];
-        let mut last = [0; 4];
-        let mut seen = None;
-        for &(a, b) in &asked {
-            let (why, h) = town.leg_why(me, a, b);
-            all[why] += 1;
-            if b == aim {
-                last[why] += 1;
-                seen = Some(h[1]);
-            }
-        }
+        let t = std::time::Instant::now();
+        let refused: Vec<_> = asked
+            .iter()
+            .filter(|&&(a, b)| !town.clear_level_from(me, a, b))
+            .copied()
+            .collect();
+        let level = t.elapsed().as_micros();
+        // the same search with the walk's own dry run for a leg
+        let count = std::cell::Cell::new(0);
+        let t = std::time::Instant::now();
+        let other = past(from, aim, &ahead, &obstacles, |a, b| {
+            count.set(count.get() + 1);
+            town.walks(me, a, b)
+        });
+        let took = t.elapsed().as_micros();
         eprintln!(
-            "way-none: me {:?} at {from:?} y {} aim {aim:?} aim-off {:?} obstacles {} legs {} [ok, start off, end off, between] {all:?} into the aim {last:?}",
-            me.id, at.y, seen, obstacles.len(), asked.len()
+            "way-walk {:?} at {from:?} aim {aim:?} low {low} obstacles {} legs {} us {level} | by the walk: {} legs {} us {took}",
+            me.id, obstacles.len(), asked.len(),
+            match other { Some([x, z]) => format!("{x},{z}"), None => "none".into() }, count.get()
+        );
+        for &(a, b) in &refused {
+            eprintln!(
+                "way-leg {} {} {:?} {}",
+                u8::from(a == from), u8::from(b == aim), town.leg_ground(me, a, b), u8::from(town.walks(me, a, b))
+            );
+        }
+    }
+    if !clear && found.is_none() && me.linear == Vec3::ZERO {
+        // who stands: what it is in the room of, and what stands within 3 m
+        let inside = obstacles.iter().filter(|o| !o.clear(from, from)).count();
+        let far = |p: Point| {
+            let d = delta(from, p);
+            (dot(d, d) / 1_000_000).isqrt()
+        };
+        let loads: Vec<_> = carried
+            .iter()
+            .filter(|l| l.node == node && !l.carriers.contains(&me.id))
+            .filter_map(|l| l.outline.map(|(r, _)| (r.iter().map(|&p| far(p)).min().unwrap_or(0), l)))
+            .filter(|&(d, _)| d < 3000)
+            .map(|(d, l)| (l.load.counter, d, l.velocity == Vec3::ZERO, l.carriers.iter().map(|c| c.counter).collect::<Vec<_>>(), l.outline.map(|o| o.0)))
+            .collect();
+        eprintln!(
+            "way-stand {:?} at {from:?} aim {aim:?} obstacles {} in-room-of {inside} legs {} loads {loads:?}",
+            me.id, obstacles.len(), asked.len()
         );
     }
     found

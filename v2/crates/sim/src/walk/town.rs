@@ -5276,6 +5276,44 @@ impl<'a> View<'a> {
             .map_or(Vec::new(), |l| l.points[l.next + 1..].to_vec())
     }
 
+    /// Trial only. The ground along a leg, every 0.1 m (300 looks at most): the lowest and the highest against the body
+    /// (µm), the largest rise or drop from one look to the next, how many looks stand on the open terrain, on a laid
+    /// surface, on nothing, and how far along the first look off the body's height is.
+    pub(crate) fn leg_ground(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> [i64; 7] {
+        let y = body.pose.position.y;
+        let mut r = [0, 0, 0, 0, 0, 0, -1];
+        let Some(s) = self.surface_of(body) else {
+            return r;
+        };
+        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+        let long = (((to[0] - from[0]) as f64).hypot((to[1] - from[1]) as f64)) as i64;
+        let n = (long / 100_000).clamp(1, 300);
+        let mut last: Option<i64> = None;
+        for k in 0..=n {
+            let p = [0, 1].map(|c| from[c] + (to[c] - from[c]) * k / n);
+            let Ok(b) = s.land(body, Vec3::new(p[0], y, p[1])) else {
+                r[5] += 1;
+                if r[6] < 0 {
+                    r[6] = long * k / n;
+                }
+                last = None;
+                continue;
+            };
+            let h = b.pose.position.y - y;
+            r[0] = r[0].min(h);
+            r[1] = r[1].max(h);
+            if let Some(l) = last {
+                r[2] = r[2].max((h - l).abs());
+            }
+            last = Some(h);
+            r[if s.open_ground(b.piece, b.tri) { 3 } else { 4 }] += 1;
+            if h != 0 && r[6] < 0 {
+                r[6] = long * k / n;
+            }
+        }
+        r
+    }
+
     /// Trial only. Why a leg is refused: 1 its start is not at the body's height, 2 its end is not, 3 something between;
     /// and the ground's height at both, less the body's.
     pub(crate) fn leg_why(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> (usize, [i64; 2]) {

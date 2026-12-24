@@ -709,6 +709,11 @@ impl Surface {
         triangle_height(v, heights, terrain, p)
     }
 
+    /// Trial only: whether triangle `t` of piece `q` lies on the open terrain.
+    pub(crate) fn open_ground(&self, q: u32, t: u32) -> bool {
+        self.cut.terrain_at(q, t).is_some()
+    }
+
     /// Captures a fixed triangle off-clock, retaining only its authoritative terrain handle.
     pub fn rebind_triangle(&self, q: u32, t: u32, piece_offset: u32) -> R<RebindTriangle> {
         crate::commit::off_clock();
