@@ -56,19 +56,19 @@ const TRIES_MOST: usize = 6_000;
 /// circle of a metre.
 const PIECE: i64 = 11_250;
 
-fn sq(n: i64) -> i128 {
+pub(super) fn sq(n: i64) -> i128 {
     i128::from(n) * i128::from(n)
 }
 
 /// The length of `d`, µm.
-fn len(d: Xz) -> i64 {
+pub(super) fn len(d: Xz) -> i64 {
     (sq(d[0]) + sq(d[1])).isqrt() as i64
 }
 
 const ONE: i64 = 1 << 20;
 
 /// The thing's own +x and +z (its front) turned by `yaw`, in the ground's frame, each [`ONE`] long.
-fn axes(yaw: i64) -> [Xz; 2] {
+pub(super) fn axes(yaw: i64) -> [Xz; 2] {
     let turned = |v: Vec3| {
         Quat::from_yaw_mdeg(yaw)
             .and_then(|q| q.rotate(v))
@@ -78,7 +78,7 @@ fn axes(yaw: i64) -> [Xz; 2] {
 }
 
 /// `p`, a point of the thing's own frame, where the thing stands at `at` turned so (`axes`).
-fn put(at: Xz, [right, ahead]: [Xz; 2], p: Xz) -> Xz {
+pub(super) fn put(at: Xz, [right, ahead]: [Xz; 2], p: Xz) -> Xz {
     let one = |k: usize| {
         let d = i128::from(right[k]) * i128::from(p[0]) + i128::from(ahead[k]) * i128::from(p[1]);
         at[k] + (d >> 20) as i64
