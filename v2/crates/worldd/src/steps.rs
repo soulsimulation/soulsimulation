@@ -249,7 +249,10 @@ fn laid(stands: Quat, yaw: i64) -> Result<Quat, replica::pose::PoseRefusal> {
 
 /// Whether `p` lies on the ground behind one who looks from `at` along `toward`, less than `far` µm away.
 fn behind((at, toward): (Vec3, Vec3), p: Vec3, far: i64) -> bool {
-    let (x, z) = (i128::from(p.x) - i128::from(at.x), i128::from(p.z) - i128::from(at.z));
+    let (x, z) = (
+        i128::from(p.x) - i128::from(at.x),
+        i128::from(p.z) - i128::from(at.z),
+    );
     x * i128::from(toward.x) + z * i128::from(toward.z) < 0
         && x * x + z * z < i128::from(far).pow(2)
 }
@@ -1388,9 +1391,7 @@ impl Choices {
     }
 }
 
-/// #9142: two builds of one plan, each on its way to a part of its own, take their turn on every pass. Each is counted
-/// by itself: both are given up 10 s after their crews last came nearer, and not one of them ever for the other.
-/// A part laid for a place reaches out from it on the side it is raised from, and what lies behind that is on the other.
+/// #9142: a part laid for a place reaches out from it on the side it is raised from, and what lies behind that is on the other.
 #[test]
 fn i9142_a_place_is_behind_one_whose_part_is_raised_from_the_other_side() {
     let far = 6_100_000;
@@ -1406,6 +1407,8 @@ fn i9142_a_place_is_behind_one_whose_part_is_raised_from_the_other_side() {
     }
 }
 
+/// #9142: two builds of one plan, each on its way to a part of its own, take their turn on every pass. Each is counted
+/// by itself: both are given up 10 s after their crews last came nearer, and not one of them ever for the other.
 #[test]
 fn i9142_two_builds_of_one_plan_are_counted_each_by_itself() {
     let id = |n| Id::new(replica::ids::Scope([1; 16]), n).unwrap();

@@ -288,13 +288,7 @@ fn i9142_the_last_frame_of_a_row_is_raised_from_outside_it() {
 /// the build went on with an end.
 #[test]
 fn i9142_the_ends_of_a_row_wait_for_the_middle_while_its_ground_is_barred() {
-    let row = row(
-        "middle",
-        &[],
-        (4, -9),
-        &EAST,
-        &[(0, 1_000), (0, -1_000)],
-    );
+    let row = row("middle", &[], (4, -9), &EAST, &[(0, 1_000), (0, -1_000)]);
     let ends = || {
         let (copy, _) = served_copy(&row.w);
         [2, 7].map(|k| in_slot(copy.tree(), row.site, k))
@@ -323,5 +317,36 @@ fn i9142_the_ends_of_a_row_wait_for_the_middle_while_its_ground_is_barred() {
         .collect();
     super::member_wait::edit_more(&row.w, &row.socket, row.author, &gone);
     row.fills(1, Duration::from_secs(700));
-    assert_eq!(ends(), [None; 2], "the middle is the first; said {:?}", row.said());
+    assert_eq!(
+        ends(),
+        [None; 2],
+        "the middle is the first; said {:?}",
+        row.said()
+    );
+}
+
+/// The whole lower storey stands, and nobody on the ground reaches a place of the upper one. Six Souls have joined once
+/// each: two raise a beam beside its place, two more go up the ladder to the lower deck before that and take it over
+/// there. All four upper beams go in, the last two by those who are up already.
+#[test]
+fn i9142_a_joined_build_hands_its_upper_beams_up() {
+    let lower: Vec<u64> = (1..=25).collect();
+    let row = row("hand-up", &lower, (6, -9), &BOTH_SIDES[..4], &[]);
+    let got: Vec<Id> = (26..=29)
+        .map(|k| row.fills(k, Duration::from_secs(1_200)))
+        .collect();
+    let all: BTreeSet<Id> = got.iter().copied().collect();
+    assert_eq!(all, row.beams.iter().copied().collect());
+    println!("said {:?}", row.said());
+}
+
+/// Three cannot hand a beam up: the build says that it takes four together, and nobody lifts one.
+#[test]
+fn i9142_a_joined_build_says_how_many_hand_a_beam_up() {
+    let lower: Vec<u64> = (1..=25).collect();
+    let row = row("hand-up-three", &lower, (3, -9), &BOTH_SIDES[..4], &[]);
+    assert_eq!(row.first_lift(Duration::from_secs(40)), None);
+    let said = row.said();
+    let words = "takes 4 together; this build has 3; next: 1 more join this build";
+    assert!(said.iter().any(|s| s.contains(words)), "{said:?}");
 }
