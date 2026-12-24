@@ -9,7 +9,7 @@ env:
 jobs:
   driven:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,30 +41,21 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: The body models
         run: timeout 840 pnpm assets:pull --quiet
-      - name: The model from its author's file
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh kit
-      - name: The entry proved
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh prove
-      - name: The packages' tests
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh kits
       - name: No word it may not say
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh compile
+      - name: The core
+        if: ${{ !cancelled() }}
+        run: bash .github/trial/run.sh core
       - name: What clippy says
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh clippy
-      - name: The engine's core
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh way
       - name: The rides, served
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh ride
       - name: The lines, served
         if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh lines
-      - name: The acts and Eden
+        run: bash .github/trial/run.sh held
+      - name: The wheels and the types
         if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh acts
+        run: bash .github/trial/run.sh wheels

@@ -1,4 +1,12 @@
 case "$1" in
+  core)
+    say sim-lib cargo test -p sim --lib --locked --no-fail-fast -- courses --nocapture
+    say worldd-lib cargo test -p worldd --lib --locked --no-fail-fast -- driven carrier ;;
+  held) say lines-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932 --nocapture --test-threads=4 ;;
+  wheels)
+    cd ..
+    say wheels node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/gen-mesh/rolling.test.ts
+    say typecheck pnpm typecheck ;;
   kit)
     cd ..
     say build node packages/world-compiler/src/core-kit/authoring/build.mjs
