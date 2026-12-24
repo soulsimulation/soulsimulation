@@ -20,6 +20,7 @@ is −z, east is +x, metres, the camp at 0, 0.
 | The Veterans’ Hall | 1.4 km | north of 1st Street, long, low and white, with a flagpole |
 | The Café | 1.8 km | 2nd Street: a counter and tables |
 | The Beach, the Pier | 2.2 km | the shore of the Salton Sea, 380 m south of 5th Street, past a long low bank of earth; the pier stands between Avenues G and H |
+| On the beach | 2.1 to 2.4 km | from the path at Avenue E down to the water: The Ribs, The Ring of Posts, The Tyre Tower, The Tin Sails, The Figures, a row of old stumps, and The Swing in the Sea, all invented for this world |
 | Highway 111, the railway, the power line | 0.9 km north-west | side by side, from south-west to north-east |
 | The Bushy Wash, the Green Basin | 1.0 to 2 km east | green strands of bushes that meet above the flats (whole size only) |
 

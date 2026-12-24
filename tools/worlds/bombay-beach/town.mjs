@@ -111,3 +111,15 @@ export const POLES = [...[...LANES.map(([[, z]]) => z - LANE_WIDTH / 2 - 0.7), Z
 const onBeach = ([x, d]) => [x, Math.round(shoreZ(x) + d)];
 export const POSTS = [[[-1660, -29], [-1668, 32]], [[-1395, -15], [-1382, 45]], [[-1290, -19], [-1284, 41]]].map((l) => l.map(onBeach));
 export const LEFT_THERE = [['boat', [-1600, -22], 0.5], ['boat', [-1352, -22], 2.2], ['wreck-caravan', [-1690, -45], 1.2], ['swings', [-1505, -15], 0.2], ['log', [-1478, -27], 0.9], ['log', [-1570, -18], 2.4], ['debris', [-1640, -36], 0], ['debris', [-1340, -41], 1], ['tire', [-1500, -35], 0.3], ['tire', [-1535, -16], 1.3], ['tire', [-1380, -34], 2]].map(([what, at, r]) => [what, onBeach(at), r]);
+
+/** What people built on the beach, invented for this world: [kind, x, metres down the beach from the water's edge (minus: on land), turn, size, name, title, what, other names]. */
+export const WORKS = [
+  ['core/swings@1', -1612, 9, Math.PI, 1, 'swing-in-the-sea', 'The Swing in the Sea', 'A swing that stands out in the shallow water of the Salton Sea.', ['swing', 'sea swing', 'swing in the water']],
+  ['pipe-ribs@1', -1440, -262, 0.15, 1.3, 'the-ribs', 'The Ribs', 'Seven bent ribs of rusty pipe beside the path to the beach. One can walk through them.', ['ribs', 'pipe ribs', 'whale']],
+  ['post-ring@1', -1428, -172, 0, 1.3, 'the-post-ring', 'The Ring of Posts', 'Old pier posts in a ring, with coloured bottles on their tops.', ['ring of posts', 'bottle posts', 'bottles']],
+  ['tyre-tower@1', -1500, -92, 0.4, 1.5, 'the-tyre-tower', 'The Tyre Tower', 'A leaning tower of painted tyres with a tin star on top.', ['tyre tower', 'tire tower', 'tin star']],
+  ['tin-sails@1', -1514, -42, 0.5, 1.8, 'the-tin-sails', 'The Tin Sails', 'Three masts of drift wood with sails of sheet metal.', ['tin sails', 'the ship', 'metal sails']],
+  ['drift-figures@1', -1552, -26, 0.1, 1.5, 'the-figures', 'The Figures', 'Five tall figures of drift wood and old cloth that look out over the water.', ['figures', 'statues', 'drift wood people']],
+].map(([def, x, d, r, s, name, title, what, aliases]) => ({ def, p: [x, r2(shoreZ(x) + d)], r, s, name, title, what, aliases }));
+/** Dark stumps of an old pier, in two uneven rows. */
+export const STUMPS = Array.from({ length: 13 }, (_, i) => [r2(-1652 + (i >> 1) * 3.4 + hash(i, 71)), (i % 2) * 2.6 - 24 + (i >> 1) * 2.1 + hash(i, 72)]).map(([x, d]) => [x, r2(shoreZ(x) + d)]);
