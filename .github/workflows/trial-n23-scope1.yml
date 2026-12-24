@@ -1,0 +1,54 @@
+name: trial-n23-scope1
+on:
+  push:
+    branches: [trial/n23-scope1]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo fmt --all; echo "FMT-PATCH-BEGIN"; git diff; echo "FMT-PATCH-END"; test -z "$(git diff --name-only)"; f=$?
+          cargo test --locked -p ops --bin ops 2>&1 | grep -v 'Compiling\|^$' | tail -90; a=${PIPESTATUS[0]}
+          cargo test --locked -p ops --test world_restore 2>&1 | grep -v 'Compiling\|^$' | tail -60; r=${PIPESTATUS[0]}
+          cargo test --locked -p archive 2>&1 | grep -v 'Compiling\| ok$\|^$' | tail -40; h=${PIPESTATUS[0]}
+          cargo clippy --locked -p ops -p archive --all-targets -- -D warnings 2>&1 | grep -v 'Checking\|Compiling' | tail -80; c=${PIPESTATUS[0]}
+          # The runbook's line: a command that stays under its limit, its exit and its settings; one that does not, with a program beside it.
+          cargo build --locked -p ops 2>&1 | tail -1
+          mkdir -p /tmp/w && echo '{"name":"other"}' > /tmp/w/world.json
+          id="$(printf '2b%.0s' $(seq 16))-$(printf '2b%.0s' $(seq 16))-0"
+          target/debug/ops archive-compare $id --dir /tmp/w > /tmp/plain 2>&1; p=$?
+          sudo env WORLDD_STORE=folder:/tmp/none systemd-run --scope -p MemoryMax=1G target/debug/ops archive-compare $id --dir /tmp/w > /tmp/scoped 2>&1; q=$?
+          echo "SCOPE plain exit $p: $(cat /tmp/plain | tr '\n' ' ')"; echo "SCOPE scoped exit $q: $(cat /tmp/scoped | tr '\n' ' ')"
+          sudo env WORLDD_STORE=folder:/tmp/none systemd-run --scope -p MemoryMax=1G sh -c 'echo "SCOPE setting inside: $WORLDD_STORE; limit $(cat /sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/memory.max)"'
+          sleep 600 & beside=$!
+          sudo swapoff -a; free -m | sed 's/^/SCOPE /'
+          sudo systemd-run --scope -p MemoryMax=1G python3 -c 'b=bytearray(3<<30); print("SCOPE held 3 GB: no limit")'; echo "SCOPE a command past its limit: exit $?"
+          kill -0 $beside && echo "SCOPE the program beside it runs on"; kill $beside
+          t=$(ls -t target/debug/deps/ops-* | grep -v '\.d$' | head -20 | while read x; do [ -x $x ] && $x --list 2>/dev/null | grep -q the_logs_pieces && echo $x && break; done)
+          (cd tools/ops && sudo systemd-run --scope -p MemoryMax=1G ../../$t world_archive 2>&1 | grep 'test result' | sed 's/^/SCOPE /')
+          echo "EXITS fmt=$f ops=$a restore=$r archive=$h clippy=$c"
+          test "$f$a$r$h$c" = 00000
