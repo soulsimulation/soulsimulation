@@ -17,6 +17,9 @@ const FRAMES: [(i64, i64, i64); 3] = [
     (0, 6_500, 90_000),
 ];
 
+/// A frame is not begun without the beams that will brace it: they lie to the east.
+const EAST: ((i64, i64), Option<(i64, i64)>) = ((6_000, 1_500), None);
+
 struct Row {
     w: Seeded,
     _server: Served,
@@ -24,14 +27,22 @@ struct Row {
     build: Id,
     /// The loose frames, the plan's own order, lying as [`FRAMES`] has them.
     frames: Vec<Id>,
+    /// The loose beams, in that order too.
+    beams: Vec<Id>,
     /// The world's tick once the last of the four had joined.
     from: i64,
     _hands: Vec<Hand>,
 }
 
 /// The site with its first `filled` places filled by a creator, a loose frame and beam for each other place that takes
-/// one, and what else a creator puts there (kind, x and z), then four Souls who join its build once each.
-fn row(tag: &str, filled: usize, more: &[(&str, i64, i64)]) -> Row {
+/// one, and what else a creator puts there (kind, x and z), then four Souls who join its build once each. The beams lie
+/// beside each other, 0.9 m apart, from `beams` (x, z) to the east, the first of them at `first` where that is said.
+fn row(
+    tag: &str,
+    filled: usize,
+    (beams, first): ((i64, i64), Option<(i64, i64)>),
+    more: &[(&str, i64, i64)],
+) -> Row {
     let d = scratch(tag);
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
@@ -78,17 +89,19 @@ fn row(tag: &str, filled: usize, more: &[(&str, i64, i64)]) -> Row {
         .iter()
         .filter(|(_, s)| slot_kind(s) == "mars:rack_upright_6m")
         .count();
-    let mut frames = Vec::new();
-    // A frame is not begun without the beams that will brace it: they lie to the east.
-    let mut beams = 0;
+    let (mut frames, mut part) = (Vec::new(), Vec::new());
+    let mut nth = 0;
     for (_, slot) in &slots[filled..] {
         match slot_kind(slot) {
             kind if kind == "mars:rack_upright_6m" => {
                 frames.push(add(kind, FRAMES[3 - loose + frames.len()]));
             }
             kind if kind == "mars:deck_beam" => {
-                add(kind, (6_000 + 900 * beams, 1_500, 0));
-                beams += 1;
+                let (x, z) = first
+                    .filter(|_| nth == 0)
+                    .unwrap_or((beams.0 + 900 * nth, beams.1));
+                part.push(add(kind, (x, z, 0)));
+                nth += 1;
             }
             _ => {}
         }
@@ -135,6 +148,7 @@ fn row(tag: &str, filled: usize, more: &[(&str, i64, i64)]) -> Row {
         site: ids[&site],
         build,
         frames: frames.iter().map(|k| ids[k]).collect(),
+        beams: part.iter().map(|k| ids[k]).collect(),
         from: world_tick(&w),
         w,
         _server: server,
@@ -143,34 +157,54 @@ fn row(tag: &str, filled: usize, more: &[(&str, i64, i64)]) -> Row {
 }
 
 impl Row {
+    /// What fills place `slot` of the row within `most` of the last join.
+    fn fills(&self, slot: u64, most: Duration) -> Id {
+        loop {
+            let (copy, _) = served_copy(&self.w);
+            let since = world_since(&self.w, self.from);
+            if let Some(id) = in_slot(copy.tree(), self.site, slot) {
+                println!("place {slot} filled after {since:?}");
+                return id;
+            }
+            assert!(since < most, "place {slot} is open; said {:?}", self.said());
+            pass(&self.w, Duration::from_secs(1));
+        }
+    }
+
+    /// Each reason the build gave, none where it took one back.
+    fn said(&self) -> Vec<String> {
+        let mut said = Vec::new();
+        for ev in logged(&self.w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| ev.name.as_str() == "souls:member-waiting")
+            .filter(|ev| ev.fields.get(&1) == Some(&self.build.to_value()))
+        {
+            let text = |k: u64| match ev.fields.get(&k) {
+                Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+                Some(Value::Text(t)) => t.as_str().to_owned(),
+                _ => String::new(),
+            };
+            said.push(format!("{} {}", text(2), text(3)).trim().to_owned());
+        }
+        said
+    }
+
     /// The first part a crew of the build lifted within `most` of the last join, and how long it took; and each reason
-    /// the build gave until then, none where it took one back.
+    /// the build gave until then.
     fn first_lift(&self, most: Duration) -> (Option<(Id, Duration)>, Vec<String>) {
         loop {
-            let mut said = Vec::new();
-            let mut lifted = None;
-            for ev in logged(&self.w)
+            let lifted = logged(&self.w)
                 .iter()
                 .flat_map(|p| p.effects.iter())
                 .flat_map(|e| e.events.iter().flatten())
-            {
-                let text = |k: u64| match ev.fields.get(&k) {
-                    Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
-                    Some(Value::Text(t)) => t.as_str().to_owned(),
-                    _ => String::new(),
-                };
-                match ev.name.as_str() {
-                    "souls:member-waiting" if ev.fields.get(&1) == Some(&self.build.to_value()) => {
-                        said.push(format!("{} {}", text(2), text(3)).trim().to_owned());
-                    }
-                    "souls:carry-track" if text(3) == "souls:lifted" => {
-                        lifted = lifted.or(read_id(&ev.fields[&2]).ok());
-                    }
-                    _ => {}
-                }
-            }
+                .filter(|ev| ev.name.as_str() == "souls:carry-track")
+                .filter(|ev| matches!(ev.fields.get(&3), Some(Value::Text(t)) if t.as_str() == "souls:lifted"))
+                .find_map(|ev| read_id(&ev.fields[&2]).ok());
             let since = world_since(&self.w, self.from);
             if lifted.is_some() || since > most {
+                let said = self.said();
                 println!("lifted {:?} after {since:?}; said {said:?}", lifted.map(show));
                 return (lifted.map(|id| (id, since)), said);
             }
@@ -183,7 +217,7 @@ impl Row {
 /// one, comes to stand nearer to the foot of the other on the way, and all four turned to that.
 #[test]
 fn i9142_a_crew_lifts_the_long_part_it_first_walks_to() {
-    let row = row("choice-kept", 0, &[]);
+    let row = row("choice-kept", 0, EAST, &[]);
     let (lifted, said) = row.first_lift(Duration::from_secs(60));
     let (part, _) = lifted.expect("a frame is lifted");
     assert_eq!(part, row.frames[0], "the one nearest to them as they set out");
@@ -194,7 +228,7 @@ fn i9142_a_crew_lifts_the_long_part_it_first_walks_to() {
 /// A pallet stands where one of the crew has to stand to lift the nearest frame. It is given up, and another is lifted.
 #[test]
 fn i9142_a_part_nobody_can_get_to_is_given_up_for_another() {
-    let row = row("choice-given-up", 0, &[("mars:pallet_crates", -2_900, 1_150)]);
+    let row = row("choice-given-up", 0, EAST, &[("mars:pallet_crates", -2_900, 1_150)]);
     let (lifted, _) = row.first_lift(Duration::from_secs(120));
     let (part, _) = lifted.expect("a frame is lifted");
     assert_ne!(part, row.frames[0], "the one with a pallet at its foot");
@@ -206,16 +240,17 @@ fn i9142_a_part_nobody_can_get_to_is_given_up_for_another() {
 #[test]
 fn i9142_the_last_frame_of_a_row_is_raised_from_outside_it() {
     // frame_2, frame_1 and the four beams between them stand; the seventh place is frame_3
-    let row = row("outside", 6, &[]);
-    loop {
-        let (copy, _) = served_copy(&row.w);
-        let since = world_since(&row.w, row.from);
-        if let Some(id) = in_slot(copy.tree(), row.site, 7) {
-            assert_eq!(id, row.frames[0]);
-            println!("frame_3 stands after {since:?}");
-            break;
-        }
-        assert!(since < Duration::from_secs(150), "frame_3 is not raised");
-        pass(&row.w, Duration::from_secs(1));
-    }
+    let row = row("outside", 6, EAST, &[]);
+    assert_eq!(row.fills(7, Duration::from_secs(150)), row.frames[0]);
+}
+
+/// The last beam of the lower storey goes in on the east side, and the loose beam nearest to the four lies to the west,
+/// with the row between: there is no way with it. Another like it lies on the east side: that one goes in. Before, the
+/// place was passed over with the first and stayed open for as long as nothing near its way changed.
+#[test]
+fn i9142_a_part_like_the_one_without_a_way_goes_in_from_the_other_side() {
+    let row = row("like", 10, ((4_900, 1_448), Some((-4_900, 1_448))), &[]);
+    let got = row.fills(11, Duration::from_secs(150));
+    assert_ne!(got, row.beams[0], "the one with the row between");
+    assert!(row.beams.contains(&got));
 }
