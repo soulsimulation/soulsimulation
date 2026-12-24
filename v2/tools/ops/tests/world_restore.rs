@@ -383,29 +383,30 @@ fn archive(ops: &Path, command: &str, instance: &str, dir: &Path, spec: &str) ->
     (out.status.success(), said)
 }
 
-/// The last closed record of the archive in `history` made another: a whole archive, of another life.
-fn another_life(history: &impl Store) {
+/// The archive in `history` goes on over the shipped parts, and its last one is another: an archive of another life, whose
+/// parts the log on the disk still holds.
+fn another_life(history: &impl Store, bucket: &impl Store, root: Id) {
     let read = |key: &str| history.get(key).unwrap().expect(key);
     let head = archive::Head::read(&read("archive/head").bytes).unwrap();
-    let epoch = replica::effects::Header::read(&read("header").bytes)
-        .unwrap()
-        .epoch;
-    let row = archive::closed_rows(history, &head, epoch)
-        .unwrap()
-        .pop()
-        .expect("a closed object");
-    let mut object = archive::closed_object(history, &row).unwrap();
-    *object.records.last_mut().unwrap() = vec![0xa0];
-    let bytes = object.to_bytes().unwrap();
-    history.delete(&row.key).unwrap();
-    history.put(&row.key, &bytes, When::Absent).unwrap();
-    let list = read(&head.newest);
-    let mut manifest = archive::Manifest::read(&list.bytes).unwrap();
-    manifest.rows.last_mut().unwrap().sha256 = replica::ids::sha256(&bytes);
-    let manifest = manifest.to_bytes().unwrap();
-    history
-        .put(&head.newest, &manifest, When::Is(&list.etag))
-        .unwrap();
+    let f = worldd::shipping::fetch(bucket, &root.scope().0, root).unwrap();
+    let header = f.pieces[0].header.clone();
+    let epoch = replica::effects::Header::read(&header).unwrap().epoch;
+    let row = archive::closed_rows(history, &head, epoch).unwrap().pop();
+    let next = row.map_or(0, |r| (r.first + r.count) as usize);
+    let (mut parts, mut at) = (Vec::new(), 0);
+    while let Some((_, piece, _)) = worldd::shipping::piece_at(bucket, &f.record, at).unwrap() {
+        at += piece.records.len() as u64;
+        let records = piece.records.into_iter();
+        parts.extend(records.filter(|r| !sim::recorder::is_input(r)));
+    }
+    let last = parts.len() - 1;
+    assert!(last > next, "{} parts, {next} of them closed", parts.len());
+    parts[last] = parts[last - 1].clone();
+    let mut packer = archive::Packer::open(history, "", &header, head.root, head.kind).unwrap();
+    for (n, part) in parts.into_iter().enumerate().skip(next) {
+        packer.push(n as u64, part).unwrap();
+    }
+    packer.flush().unwrap();
 }
 
 /// The archive in `history` said to hold a million records more than it does.
@@ -745,12 +746,15 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     w.line("listening");
     w.stop();
     let (same, said) = archive(&ops, "archive-compare", &instance, &c, &spec);
-    assert!(same && said.contains(" closed parts are the log's"), "{said}");
+    assert!(
+        same && said.contains(" closed parts are the log's"),
+        "{said}"
+    );
     let history = supervisor::bucket::Under {
         store: store(),
         prefix: format!("h/{instance}/{}/", to_hex(&root.scope().0)),
     };
-    another_life(&history);
+    another_life(&history, &store(), root);
     let mut w = Served::start(&worldd, &c, &socket, &store_c, &[]);
     w.line("listening");
     let end = Instant::now() + Duration::from_secs(60);
@@ -760,9 +764,15 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     }
     w.stop();
     let (same, said) = archive(&ops, "archive-compare", &instance, &c, &spec);
-    assert!(!same && said.contains("ops: archive-source-mismatch: "), "{said}");
+    assert!(
+        !same && said.contains("ops: archive-source-mismatch: "),
+        "{said}"
+    );
     let (made, said) = archive(&ops, "archive-remake", &instance, &c, &spec);
-    assert!(made && said.contains("made again from the shipped log"), "{said}");
+    assert!(
+        made && said.contains("made again from the shipped log"),
+        "{said}"
+    );
     let mut w = Served::start(&worldd, &c, &socket, &store_c, &[]);
     w.line("listening");
     w.drain(Duration::from_secs(5));

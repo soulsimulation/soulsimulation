@@ -291,7 +291,9 @@ fn same(found: Compared) -> R<u64> {
             object,
         } => refuse(
             "archive-source-mismatch",
-            format!("number {number} (record {record} of the log) is archived with other bytes, in {object}"),
+            format!(
+                "number {number} (record {record} of the log) is archived with other bytes, in {object}"
+            ),
         ),
     }
 }
@@ -351,7 +353,10 @@ fn remade<S: Store>(
         while log.next()?.is_some() {}
         for key in history.list("archive/")? {
             let Some(o) = history.get(&key)? else {
-                return refuse("archive-changed", format!("{key} went; is the world stopped?"));
+                return refuse(
+                    "archive-changed",
+                    format!("{key} went; is the world stopped?"),
+                );
             };
             if let Err(e) = aside.put(&key, &o.bytes, When::Absent)
                 && e.name != "precondition-failed"
@@ -365,7 +370,10 @@ fn remade<S: Store>(
                 );
             }
         }
-        if history.get("archive/head")?.is_none_or(|h| h.etag != live.etag) {
+        if history
+            .get("archive/head")?
+            .is_none_or(|h| h.etag != live.etag)
+        {
             return refuse(
                 "archive-changed",
                 "the archive's head changed while it was copied; is the world stopped? Nothing was taken away",
