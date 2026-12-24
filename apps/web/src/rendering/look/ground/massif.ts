@@ -127,10 +127,14 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
   // rubble falls from the foot of a cliff and lies at its angle of rest, wider the further down: from the back to the front,
   // each place is at least as high as the one behind it less that slope; how much lies there differs along the range
   const rest = Math.tan(31 * Math.PI / 180) * stepIn, side = Math.tan(31 * Math.PI / 180) * Math.hypot(stepIn, step);
-  const heap = new Float32Array(field), down = new Float32Array(W).fill(1);
+  const heap = new Float32Array(field), down = new Float32Array(W).fill(1), least = new Float32Array(W), next = Math.tan(31 * Math.PI / 180) * step;
   for (let z = D - 2; z >= 0; z--) {
+    for (let x = 0, i = (z + 1) * W; x < W; x++, i++) least[x] = Math.max(heap[i] - rest * down[x], x ? heap[i - 1] - side * down[x] : 0, x < W - 1 ? heap[i + 1] - side * down[x] : 0);
+    // sideways as well, or a cone would end in a straight edge
+    for (let x = 1; x < W; x++) least[x] = Math.max(least[x], least[x - 1] - next * down[x]);
+    for (let x = W - 2; x >= 0; x--) least[x] = Math.max(least[x], least[x + 1] - next * down[x]);
     for (let x = 0; x < W; x++) {
-      const i = z * W + x, X = x * step * unit, from = Math.max(heap[i + W] - rest * down[x], x ? heap[i + W - 1] - side * down[x] : 0, x < W - 1 ? heap[i + W + 1] - side * down[x] : 0);
+      const i = z * W + x, X = x * step * unit, from = least[x];
       const most = 0.05 * smooth[x] * (0.1 + 1.6 * noise(X * 3.1, z * stepIn * unit * 1.2, seed + 31)) * (1 - 0.75 * ease(0.45, 0.85, field[i] / Math.max(1, smooth[x])));
       const h = Math.min(Math.max(field[i], from), field[i] + most), lies = 0.62 + 0.7 * noise(X * 9, z * stepIn * unit * 9, seed + 33); down[x] = lies; // not all rubble lies at one angle
       loose[i] = h - field[i]; heap[i] = h;
@@ -153,6 +157,10 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
   }
   // from the front: going into the range, a column shows whatever is higher than all before it
   const n = W * rows, out: Side = { width: W, rows, along: new Float32Array(n), into: new Float32Array(n), deep: new Float32Array(n), rubble: new Float32Array(n), open: new Float32Array(n), bed: new Float32Array(n), field, fieldDeep: D, step, stepIn, crest: new Float32Array(W) };
+  // a wall comes from two or three steps into the range, so a furrow would run straight down all of it, like the teeth of a comb. Broken rock
+  // stands out and lies back from place to place up the wall as well: metres into the range
+  const block = Math.max(0.030 * tall, 5 * step), chip = Math.max(0.011 * tall, 2.5 * step);
+  const breaks = (x: number, y: number) => 0.85 * block * (noise(x / block, y / block * 1.3, seed + 71) - 0.5) + 0.60 * chip * (noise(x / chip, y / chip * 1.3, seed + 72) - 0.5);
   for (let x = 0; x < W; x++) {
     let most = 0; for (let z = 0; z < D; z++) most = Math.max(most, field[z * W + x]);
     out.crest[x] = most = Math.max(most, 0.5);
@@ -165,6 +173,11 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
       out.into[o] = (field[i] - before) / stepIn;
       out.deep[o] = (z - 1 + t) * stepIn;
       out.open[o] = z ? open[i - W] * (1 - t) + open[i] * t : open[i];
+      const wall = ease(0.9, 2.2, out.into[o]);
+      if (wall > 0) {
+        const X = x * step, e = 0.4 * chip, w = breaks(X, y), wx = wall * (breaks(X + e, y) - w) / e, wy = wall * (breaks(X, y + e) - w) / e, was = out.into[o], now = 1 / Math.max(0.08, 1 / was + wy);
+        out.along[o] = now * (out.along[o] / was - wx); out.into[o] = now; out.deep[o] += wall * Math.min(w, 0.2 * w); // what lies back is not dark all over
+      }
       const steep = Math.hypot(out.along[o], out.into[o]); // no loose stone stays on what is steeper than it lies
       out.rubble[o] = Math.max(ease(0.008 * tall, 0.03 * tall, loose[i]) * (1 - ease(0.68, 1.0, steep)), 1 - ease(0.02, 0.08 + 0.16 * noise(x * step * unit * 2.4, 6.5, seed + 34), y / tall));
       out.bed[o] = (0.62 * read(beds.hard, y * swells[x] + leans[x]) + 0.38 * read(thin.hard, y * swells[x] + leans[x])) * (0.25 + 0.95 * noise(x * step * unit * 1.1, y * unit * 4, seed + 25));
