@@ -51,7 +51,9 @@ pub(super) fn nearest(mut rings: Vec<Vec<Xz>>, points: &[Xz]) -> Vec<Vec<Xz>> {
         if points.windows(2).any(|w| meets(ring, w[0], w[1])) {
             return 0;
         }
-        let each = ring.iter().flat_map(|r| points.iter().map(|p| length(*r, *p)));
+        let each = ring
+            .iter()
+            .flat_map(|r| points.iter().map(|p| length(*r, *p)));
         each.min().unwrap_or(i64::MAX)
     };
     rings.sort_by_cached_key(|r| (far(r), r.clone()));
@@ -59,14 +61,36 @@ pub(super) fn nearest(mut rings: Vec<Vec<Xz>>, points: &[Xz]) -> Vec<Vec<Xz>> {
     rings
 }
 
+/// The nearest place to `p`, which one of `rings` or more lie over, that is over the edge of one of them, within
+/// `within` of `p`, and that `stands` allows.
+pub(super) fn out_from(
+    rings: &[Vec<Xz>],
+    p: Xz,
+    within: i64,
+    stands: impl Fn(&Xz) -> bool,
+) -> Option<Xz> {
+    // Past the edge itself, which is under it still.
+    const PAST: i64 = 2_000;
+    let edges = rings.iter().flat_map(|r| {
+        let n = r.len();
+        (0..n).map(move |k| (r[k], r[(k + 1) % n]))
+    });
+    let mut out: Vec<(i64, Xz)> = edges
+        .filter_map(|(a, b)| {
+            let on = super::town::nearest_on(p, a, b);
+            let l = length(p, on);
+            let past = |k: usize| on[k] + (i128::from(on[k] - p[k]) * i128::from(PAST) / i128::from(l)) as i64;
+            (l > 0).then(|| (l + PAST, [past(0), past(1)]))
+        })
+        .filter(|(l, _)| *l <= within)
+        .collect();
+    out.sort_unstable();
+    out.into_iter().map(|(_, q)| q).find(stands)
+}
+
 /// The shortest way from `a` to `b` by any of `by`, each stretch one that `walks` allows: `a`, the points gone by, `b`.
 /// The stretches are tried in the order of the shortest way they could be part of, so few are.
-pub(super) fn round(
-    a: Xz,
-    b: Xz,
-    by: &[Xz],
-    walks: impl Fn(Xz, Xz) -> bool,
-) -> Option<Vec<Xz>> {
+pub(super) fn round(a: Xz, b: Xz, by: &[Xz], walks: impl Fn(Xz, Xz) -> bool) -> Option<Vec<Xz>> {
     let at: Vec<Xz> = [a, b].iter().chain(by).copied().collect();
     let mut from: Vec<Option<usize>> = vec![None; at.len()];
     from[0] = Some(0);
@@ -152,8 +176,17 @@ mod tests {
             "round the nearer end"
         );
         assert!(tries.get() <= 12, "{} tries", tries.get());
+        // Its goal under the edge: as near beside it, if that is near enough.
+        let clear = |p: &Xz| !meets(&r, *p, *p);
+        let rings = std::slice::from_ref(&r);
+        let under = [-80_000, 0];
+        assert_eq!(out_from(rings, under, 50_000, clear), Some([-102_000, 0]));
+        assert_eq!(out_from(rings, under, 20_000, clear), None);
         // Shut in: every way there is over it.
         assert_eq!(round(a, [0, 0], &by, |a, b| !meets(&r, a, b)), None);
-        assert_eq!(nearest(vec![bar(5_000, 5_000, 6_000, 6_000), r.clone()], &[a, b])[0], r);
+        assert_eq!(
+            nearest(vec![bar(5_000, 5_000, 6_000, 6_000), r.clone()], &[a, b])[0],
+            r
+        );
     }
 }

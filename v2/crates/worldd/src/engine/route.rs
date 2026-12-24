@@ -289,7 +289,10 @@ impl Engine {
                 .iter()
                 .map(|m| class_radius(c, m.body) * 1000)
                 .max()?,
-            high: members.iter().map(|m| body_room(c, m.body).high * 1000).max()?,
+            high: members
+                .iter()
+                .map(|m| body_room(c, m.body).high * 1000)
+                .max()?,
             from: ([from.0.x, from.0.z], [from.1.x, from.1.z]),
             to,
             began: carry.began_in.clone(),

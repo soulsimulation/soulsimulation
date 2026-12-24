@@ -2164,8 +2164,7 @@ impl Engine {
             let at = body.pose.position;
             let room = body_room(c, id);
             let inside = |p| {
-                cut_at(tree, ground, part, frame, Vec3::ZERO, turn, room, p)
-                    .map_err(|_| invalid())
+                cut_at(tree, ground, part, frame, Vec3::ZERO, turn, room, p).map_err(|_| invalid())
             };
             if !inside(at)? {
                 continue;
@@ -3712,8 +3711,14 @@ impl Engine {
                         }
                         let solids = sim::ground::scene::solids_under(tree, ph, ph).ok()?;
                         let high = rooms[0].high.max(rooms[1].high);
-                        let preferred =
-                            open_side(center, axis, load.half_length, across, ends, (&solids, high));
+                        let preferred = open_side(
+                            center,
+                            axis,
+                            load.half_length,
+                            across,
+                            ends,
+                            (&solids, high),
+                        );
                         let classes = [bodies[0].1, bodies[1].1];
                         let kept = preferred.map(|s| [[ends[1], s], [ends[0], s]]);
                         if classes.iter().all(|s| s.reach_more_mm() == 0) {
@@ -5166,11 +5171,20 @@ mod station_tests {
         let pieces = [
             wall(-1_600_000, -1_500_000, 0, 1_100_000, 0, 2_500_000),
             wall(1_500_000, 1_600_000, 0, 1_100_000, 0, 2_500_000),
-            wall(-1_500_000, 1_500_000, 1_100_000, 1_200_000, 1_800_000, 1_900_000),
+            wall(
+                -1_500_000, 1_500_000, 1_100_000, 1_200_000, 1_800_000, 1_900_000,
+            ),
         ];
         let side = |high| {
             let ends = [-800_000, 800_000];
-            open_side(Vec3::ZERO, [1_500_000, 0], 1_500_000, 500_000, ends, (&pieces, high))
+            open_side(
+                Vec3::ZERO,
+                [1_500_000, 0],
+                1_500_000,
+                500_000,
+                ends,
+                (&pieces, high),
+            )
         };
         assert_eq!(side(sim::ground::BODY_HIGH), None);
         assert_eq!(side(2_000), Some(-500_000));

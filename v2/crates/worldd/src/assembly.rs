@@ -3127,7 +3127,9 @@ fn fed_stating<T>(
     let out_from_under = |c: &Carrier, beside: Vec3| {
         let far = i64::try_from(on_plan(c.feet, beside)).unwrap_or(0);
         let short = |left: i64| {
-            let k = |a: i64, b: i64| a + (i128::from(b - a) * i128::from(left) / i128::from(far)) as i64;
+            let k = |a: i64, b: i64| {
+                a + (i128::from(b - a) * i128::from(left) / i128::from(far)) as i64
+            };
             Vec3::new(k(c.feet.x, beside.x), c.feet.y, k(c.feet.z, beside.z))
         };
         let ends = (1..=far).rev().step_by(SHORT_STEP as usize).map(short);
@@ -3143,7 +3145,9 @@ fn fed_stating<T>(
                 (0..=n)
                     .zip(&feet)
                     .all(|(j, feet)| {
-                        at(j).is_ok_and(|p| out_of_reach(&[Carrier { feet: *feet, ..*c }], p).is_ok())
+                        at(j).is_ok_and(|p| {
+                            out_of_reach(&[Carrier { feet: *feet, ..*c }], p).is_ok()
+                        })
                     })
                     .then_some((walk, feet))
             })
@@ -3249,7 +3253,10 @@ fn fed_stating<T>(
         all.find(|w| w.body == c.body).map_or(c.feet, |w| w.to)
     };
     if let Some(c) = carriers.iter().find(|c| under(c.body, ends(c))) {
-        let why = format!("{} would stand under it, its head too high for that", show(c.body));
+        let why = format!(
+            "{} would stand under it, its head too high for that",
+            show(c.body)
+        );
         return Err(refusal(OCCUPIED, why));
     }
     Ok(Fed {
@@ -8764,7 +8771,8 @@ mod tests {
         );
         // #8145: for bodies whose heads are higher than the part goes in, the walker stops at the first of its steps
         // clear of it, its hold in reach all the way. Where it could not hold on from there, the feed is refused by name.
-        let under = |room: i64| move |_: Id, p: Vec3| p.x.abs() < 914_000 + room && p.z.abs() < 300_000;
+        let under =
+            |room: i64| move |_: Id, p: Vec3| p.x.abs() < 914_000 + room && p.z.abs() < 300_000;
         let short = fed_stating(&(), &crew, from, to, &feed, &under(290_000), &mut None);
         let short = short.expect("fed to a taller crew");
         assert_eq!(short.walks.len(), 1);

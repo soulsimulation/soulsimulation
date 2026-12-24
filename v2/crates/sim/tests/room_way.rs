@@ -3,7 +3,8 @@
 
 use replica::rules::json::parse;
 use sim::activity::carry::room::{
-    Ask, BUDGET, Search, Standing, Stop, led, room_way, stopped_by, walk_clear,
+    Ask, BUDGET, Search, Standing, Stop, led, quad_distance, room_way, stopped_by, walk_clear,
+    walks_into,
 };
 use sim::activity::carry::trail::trailing;
 use sim::activity::carry::turn::Ends;
@@ -305,7 +306,10 @@ fn what_hangs_too_low_for_a_head_is_gone_round() {
         ..ask(load, (at(1_500), at(to)))
     };
     let usual = asked(1_800, -1_500);
-    assert_eq!(room_way(&usual, &fixed, BUDGET), Ok(vec![usual.from, usual.to]));
+    assert_eq!(
+        room_way(&usual, &fixed, BUDGET),
+        Ok(vec![usual.from, usual.to])
+    );
     assert!(walk_clear(&asked(1_800, 100), &fixed));
 
     let tall = asked(2_000, -1_500);

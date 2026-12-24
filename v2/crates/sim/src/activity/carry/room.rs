@@ -436,10 +436,11 @@ impl<'a> Room<'a> {
             // Where it is sent to stand nearer a box than the ground is cut round it, that is how near it may come: but
             // no step is let under what hangs too low for a head (#8145).
             let meets = |(f, r, hangs): &(&Quad, i64, bool)| {
-                walks_into(f, p, q, *r) && (*hangs || {
-                    let end = self.bodies(self.ask.to).map(|e| quad_distance(f, e)).min();
-                    walks_into(f, p, q, (*r).min(end.unwrap_or(*r)).max(self.walk))
-                })
+                walks_into(f, p, q, *r)
+                    && (*hangs || {
+                        let end = self.bodies(self.ask.to).map(|e| quad_distance(f, e)).min();
+                        walks_into(f, p, q, (*r).min(end.unwrap_or(*r)).max(self.walk))
+                    })
             };
             if let Some((f, ..)) = boxes.chain(seated).find(meets) {
                 return Ok(Some(Stop::Carrier(k, *f)));

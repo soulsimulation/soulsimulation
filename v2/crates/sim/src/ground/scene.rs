@@ -2983,8 +2983,7 @@ pub fn cut_at(
     let g = tree.handle(ground).ok_or("no such ground")?;
     let boxes = site_boxes(tree, g, part, to, place, turn)?;
     Ok(boxes.iter().any(|s| {
-        room.at_height(at.y, [s.y0, s.y1])
-            && super::cut_round(&s.ring, [at.x, at.z], room.radius)
+        room.at_height(at.y, [s.y0, s.y1]) && super::cut_round(&s.ring, [at.x, at.z], room.radius)
     }))
 }
 

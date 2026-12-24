@@ -1581,6 +1581,35 @@ fn headroom_is_gone_round_where_the_ground_under_it_is_open() {
     }
 }
 
+/// The same round a beam on two pairs of posts, from beside it to a place on its other side: every turn is taken wide
+/// enough that no step of it ends under the beam. And to a place 20 mm under its edge: the walk ends beside it.
+#[test]
+fn headroom_is_gone_round_from_close_by_and_to_the_edge_itself() {
+    let posts = "[-850,-1500,50,50,0,0,1800],[-850,1500,50,50,0,0,1800],[850,-1500,50,50,0,0,1800],\
+                 [850,1500,50,50,0,0,1800]";
+    let beam = "[-850,0,50,1550,0,1900,2000]";
+    let solids = format!("{posts},{beam}");
+    let things = [boxes("shade", [1000, 0], [900, 1550], 2000, &solids)];
+    // Its room beside what stands: its radius and the ground's margin.
+    let edge = 150 - 50 - 341;
+    for (from, to) in [
+        ([-300, 960], [1900, 960]),
+        ([edge - 10, -960], [1900, 960]),
+        ([1900, 960], [-300, 960]),
+        ([-300, 960], [600, -960]),
+        ([-2000, 960], [edge + 20, 0]),
+    ] {
+        let w = went(&things, 2000, from, to);
+        assert!(w.arrived, "{from:?} to {to:?}: {:?} {}", w.ended, w.skill);
+        assert!(w.searches <= 8, "{from:?} to {to:?}: {} searches", w.searches);
+        for p in &w.places {
+            let off = [(p.x - 150_000).abs() - 50_000, p.z.abs() - 1_550_000].map(|d| d.max(0));
+            let far = off[0].pow(2) + off[1].pow(2) >= 280_000_i64.pow(2);
+            assert!(far, "{from:?} to {to:?}: under it at {p:?}");
+        }
+    }
+}
+
 #[test]
 fn headroom_preflights_track_and_glide_landings_before_departure() {
     use replica::kinds::sizes::Build;
