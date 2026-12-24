@@ -30,6 +30,7 @@ const compiled = (m: THREE.Mesh) => { const { vertexShader, fragmentShader } = T
 void test('the renderer\'s own light loop still has the line the first sun is coloured at', () => {
   const chunk = sunThroughPanes(THREE.ShaderChunk.lights_fragment_begin); assert.ok(chunk);
   assert.equal(chunk.split('directLight.color *= paneSunColour;').length, 2);
+  assert.equal(chunk.split('material.diffuseColor = paneSunOwn;').length, 2); assert.ok(chunk.indexOf('material.diffuseColor = paneSunOwn;') > chunk.indexOf('paneSunPale )'), 'the next light meets the surface as it was');
   assert.ok(chunk.indexOf('#if UNROLLED_LOOP_INDEX == 0') > chunk.indexOf('NUM_DIR_LIGHTS'), 'the sun, not a lamp');
 });
 

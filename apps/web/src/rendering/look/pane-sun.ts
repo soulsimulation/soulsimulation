@@ -6,8 +6,15 @@
 // the page's own maps, so the picture can be coarse where it matters least: its patches end at the ribs.
 //
 // No new texture unit: the ground has none left. The light volume (groups/volume.ts) shows lamps after dark, and by day its
-// unit is free, so the picture of the panes is that texture's other content: a volume of one layer. Between the two, at
-// dusk, the light goes over to the panes' mean colour, and only then do the lamps come up.
+// unit is free, so the picture of the panes is that texture's other content: a volume of one layer.
+//
+// The change at dusk, by the strength of the page's night lights (0 by day, 1 at night), and by the clock where the sun sets
+// at about 18:00:
+//   up to 0.38   17:33  the picture: every patch in its pane's colour. The lamps glow, but throw no light yet.
+//   0.38 to 0.55 17:41  each patch goes over to the mean colour of all panes: sunlight inside stays coloured, evenly.
+//   0.55         17:41  the texture changes hands. Nobody reads it at this moment: the picture's share and the lamps' are 0.
+//   0.55 to 0.75 17:49  the lamps' light comes up while the sun's goes down; at sunset it is all there.
+// At dawn the same, backwards. Whoever reads the lamps or the panes elsewhere (./air-light.ts) gets the same shares.
 import * as THREE from 'three';
 import { isPane } from './glass-film.ts';
 import { volumeUniforms } from './air-light.ts';
@@ -18,7 +25,7 @@ import { registerLookFrame, registerLookPatch } from './registry.ts';
  *  width at the height of such a roof. */
 const SIZE = 1024;
 /** Strength of the lamps between which the picture gives way to the mean colour, and between which the lamps are let in. */
-const PICTURE_ENDS = [0.1, 0.22] as const, LAMPS_BEGIN = [0.22, 0.4] as const;
+const PICTURE_ENDS = [0.38, 0.55] as const, LAMPS_BEGIN = [0.55, 0.75] as const;
 /** For another shader that lights something with the sun (shafts in the air): spread these into its uniforms, put PANE_SUN_GLSL
  *  after its precision lines, and multiply the sun's colour at a place of the world by `paneSunlight( place )`. Runs after order
  *  61 in the frame: before that the volume's unit still holds the lamps. */
@@ -27,12 +34,14 @@ export const paneSunUniforms = {
   uPaneSun: { value: new THREE.Matrix4() },
   /** How much of the picture is used; its soft step behind a pane, as a share of the way; the whole effect, 0 to 1. */
   uPaneSunHow: { value: new THREE.Vector3() },
+  /** `pale` of the record. */
+  uPaneSunPale: { value: 0 },
   /** The panes' mean colour, and the box all of them stand in. */
   uPaneSunMean: { value: new THREE.Color(1, 1, 1) }, uPaneSunMin: { value: new THREE.Vector3() }, uPaneSunMax: { value: new THREE.Vector3() },
 };
 /** Needs `uniform sampler3D uVolume;` above it (`volumeUniforms()` in ./air-light.ts has the uniform). */
 export const PANE_SUN_GLSL = /* glsl */`
-uniform mat4 uPaneSun; uniform vec3 uPaneSunHow, uPaneSunMean, uPaneSunMin, uPaneSunMax;
+uniform mat4 uPaneSun; uniform float uPaneSunPale; uniform vec3 uPaneSunHow, uPaneSunMean, uPaneSunMin, uPaneSunMax;
 // what panes leave of the sun's light on its way to this place
 vec3 paneSunlight( vec3 at ) {
 	if ( uPaneSunHow.z <= 0.0 ) return vec3( 1.0 );
@@ -45,21 +54,38 @@ vec3 paneSunlight( vec3 at ) {
 	return mix( vec3( 1.0 ), left, uPaneSunHow.z );
 }`;
 const ANCHOR = '#include <lights_fragment_begin>', INFO = 'getDirectionalLightInfo( directionalLight, directLight );';
-/** The sun is the first of the lights that come from one direction (it throws a shadow, and those come first). */
-export const sunThroughPanes = (chunk: string) => chunk.includes(INFO) ? chunk.replace(INFO, `${INFO}
+const DIRECT = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
+/** The sun is the first of the lights that come from one direction (it throws a shadow, and those come first). What it lights
+ *  through a pane shows a share of that light as it is, whatever its own colour: teal on red sand alone would be brown, and
+ *  sand has dust and polish on it that send back every colour. */
+export function sunThroughPanes(chunk: string): string | null {
+  const at = chunk.indexOf(INFO), hit = at < 0 ? -1 : chunk.indexOf(DIRECT, at); if (hit < 0) return null;
+  const of = (name: string) => `material.${name} = mix( material.${name}, vec3( dot( material.${name}, vec3( 0.2126, 0.7152, 0.0722 ) ) ), paneSunPale );`;
+  return `${chunk.slice(0, at)}${INFO}
 		#if UNROLLED_LOOP_INDEX == 0
 		directLight.color *= paneSunColour;
-		#endif`) : null;
+		vec3 paneSunOwn = material.diffuseColor; ${of('diffuseColor')}
+		#ifdef STANDARD
+		vec3 paneSunBody = material.diffuseContribution; ${of('diffuseContribution')}
+		#endif
+		#endif${chunk.slice(at + INFO.length, hit)}${DIRECT}
+		#if UNROLLED_LOOP_INDEX == 0
+		material.diffuseColor = paneSunOwn;
+		#ifdef STANDARD
+		material.diffuseContribution = paneSunBody;
+		#endif
+		#endif${chunk.slice(hit + DIRECT.length)}`;
+}
 type Lit = THREE.Material & { isMeshStandardMaterial?: boolean; isMeshLambertMaterial?: boolean; isMeshPhongMaterial?: boolean; isMeshToonMaterial?: boolean };
 registerLookPatch({
-  id: 'pane-sun', order: 155, uniforms: paneSunUniforms, // after the volume, whose texture it reads
+  id: 'pane-sun', order: 290, uniforms: paneSunUniforms, // after the volume, whose texture it reads, and after everybody who looks for the line it takes the place of
   applies: (m: Lit, object, record, tier) => tier === 'full' && record.glass.sunlight > 0 && record.glass.thickness > 0 && !!record.subjects.box && record.volume.strength > 0
     && !!(m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial || m.isMeshToonMaterial) && !isPane(m, object, record),
   patch: (shader) => {
     const chunk = sunThroughPanes(THREE.ShaderChunk.lights_fragment_begin), { fragmentShader: text } = shader;
     if (!text.includes('uniform sampler3D uVolume;')) return true; // the volume was left out, and said so
     if (!chunk || !text.includes(ANCHOR)) return false;
-    shader.fragmentShader = text.replace('uniform sampler3D uVolume;', () => `uniform sampler3D uVolume;\n${PANE_SUN_GLSL}`).replace(ANCHOR, () => `vec3 paneSunColour = paneSunlight( vEdenNightWorld );\n${chunk}`);
+    shader.fragmentShader = text.replace('uniform sampler3D uVolume;', () => `uniform sampler3D uVolume;\n${PANE_SUN_GLSL}`).replace(ANCHOR, () => `vec3 paneSunColour = paneSunlight( vEdenNightWorld );\nfloat paneSunMost = max( max( paneSunColour.r, paneSunColour.g ), max( paneSunColour.b, 1e-4 ) ), paneSunPale = uPaneSunPale * ( 1.0 - min( min( paneSunColour.r, paneSunColour.g ), paneSunColour.b ) / paneSunMost );\n${chunk}`);
   },
 });
 
@@ -72,7 +98,7 @@ void main() {
 	gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
 }`;
 const FRAGMENT = /* glsl */`
-uniform vec3 uColour, uToSun; uniform float uRipple;
+uniform vec3 uColour, uToSun; uniform float uRipple, uBright;
 varying vec3 vColour, vFacing, vPaneAt; varying vec4 vPane;
 ${PARS}${SHARED}
 void main() {
@@ -81,12 +107,15 @@ void main() {
 	float mirrored = 0.04 + 0.96 * pow( 1.0 - cosine, 5.0 );
 	vec3 left = paneThrough( vColour * uColour, vPane.xyz, cosine, px, paneStreak( vPaneAt, vPane.y, length( fwidth( vPaneAt ) ) ) ) * ( 1.0 - mirrored ) * ( 1.0 - mirrored );
 	left *= 1.0 - paneDust( vPaneAt, n, paneInward( vPaneAt, n, vPane.z ), vPane.z, px );
+	// what a coloured pane keeps back is not lost to the eye, which gets used to it: such light is drawn brighter
+	float most = max( max( left.r, left.g ), max( left.b, 1e-4 ) ); left *= mix( 1.0, uBright, 1.0 - min( min( left.r, left.g ), left.b ) / most );
+	// thinnest and brightest in the middle, and soft towards the frame: the sun is not a point
+	left *= mix( 0.35, 1.0, smoothstep( 0.0, 1.6, vPane.z ) );
 	// glass is not quite even: some rays come closer together, others apart
-	float own = 6.0 * fract( sin( floor( vPane.y + 0.5 ) * 0.129898 ) * 4375.85453 );
-	left *= 1.0 + uRipple * ( sin( dot( vPaneAt, vec3( 2.9, 0.7, 1.6 ) ) + own ) * sin( dot( vPaneAt, vec3( -1.1, 1.6, 1.3 ) ) - own ) + 0.6 * sin( dot( vPaneAt, vec3( 5.3, -2.1, 3.7 ) ) + 2.0 * own ) );
+	left *= 1.0 + uRipple * ( 3.0 * paneNoise( 0.9 * vPaneAt + 40.0 + vPane.y ) - 1.5 );
 	gl_FragColor = vec4( left, gl_FragCoord.z );
 }`;
-const flat = new THREE.Scene(), eye = new THREE.OrthographicCamera(), toSun = { value: new THREE.Vector3(0, 1, 0) }, ripple = { value: 0 };
+const flat = new THREE.Scene(), eye = new THREE.OrthographicCamera(), toSun = { value: new THREE.Vector3(0, 1, 0) }, ripple = { value: 0 }, bright = { value: 1 };
 flat.matrixWorldAutoUpdate = false;
 let target: THREE.WebGL3DRenderTarget | null = null, drawnFor = -1, deep = 1;
 /** The volume's own texture while the picture is in its place. */
@@ -103,7 +132,7 @@ function setUp(panes: readonly THREE.Mesh[]) {
   for (const m of flat.children as THREE.Mesh[]) (m.material as THREE.Material).dispose(); flat.clear(); box.makeEmpty();
   for (const { geometry, matrixWorld, material } of panes) {
     const mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({ name: 'panes from the sun', vertexShader: VERTEX, fragmentShader: FRAGMENT, side: THREE.FrontSide, transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
-      uniforms: { ...paneUniforms, uColour: { value: (material as THREE.MeshStandardMaterial).color }, uToSun: toSun, uRipple: ripple },
+      uniforms: { ...paneUniforms, uColour: { value: (material as THREE.MeshStandardMaterial).color }, uToSun: toSun, uRipple: ripple, uBright: bright },
       // of two shells in a row both take from the light, and the nearer one says where it begins
       blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendEquationAlpha: THREE.MinEquation, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor }));
     mesh.matrixAutoUpdate = false; mesh.frustumCulled = false; mesh.matrix.copy(matrixWorld); mesh.matrixWorld.copy(matrixWorld); flat.add(mesh);
@@ -112,7 +141,7 @@ function setUp(panes: readonly THREE.Mesh[]) {
   }
 }
 /** The mean of what the panes leave of light that comes straight through them, by some of their corners. */
-export function paneMean(panes: readonly THREE.Mesh[], thickness: number, out: THREE.Color): THREE.Color {
+export function paneMean(panes: readonly THREE.Mesh[], thickness: number, out: THREE.Color, bright = 1): THREE.Color {
   let r = 0, g = 0, b = 0, n = 0;
   for (const { geometry: { attributes: { color, _pane: pane } }, material } of panes) {
     const { color: own } = material as THREE.MeshStandardMaterial;
@@ -121,7 +150,8 @@ export function paneMean(panes: readonly THREE.Mesh[], thickness: number, out: T
       r += through(color.getX(i) * own.r); g += through(color.getY(i) * own.g); b += through(color.getZ(i) * own.b); n++;
     }
   }
-  return n ? out.setRGB(r / n, g / n, b / n).multiplyScalar(0.92) : out.setRGB(1, 1, 1);
+  const most = Math.max(r, g, b); // drawn as bright as the patches are
+  return n ? out.setRGB(r / n, g / n, b / n).multiplyScalar(0.92 * THREE.MathUtils.lerp(1, bright, most > 0 ? 1 - Math.min(r, g, b) / most : 0)) : out.setRGB(1, 1, 1);
 }
 /** Look from the sun so that all of the box is in sight, however it stands. Returns how deep the view is, in metres. */
 export function lookFromSun(of: THREE.Box3, towardsSun: THREE.Vector3, camera: THREE.OrthographicCamera): number {
@@ -156,7 +186,7 @@ registerLookFrame({
     const { meshes: panes, version } = panesNow, lamps = volumeUniforms();
     if (!(v.sunlight > 0) || !(v.thickness > 0) || !subjects.box || !(volume.strength > 0) || tier !== 'full' || !panes.length || !lamps) { if (drawnFor >= 0) letGo(); return; }
     const dark = night || 0, picture = 1 - THREE.MathUtils.smoothstep(dark, ...PICTURE_ENDS), anew = version !== drawnFor || changed;
-    if (anew) { setUp(panes); paneSunUniforms.uPaneSunMin.value.copy(box.min); paneSunUniforms.uPaneSunMax.value.copy(box.max); paneMean(panes, v.thickness, paneSunUniforms.uPaneSunMean.value); ripple.value = v.ripple; drawnFor = version; drawnAt.setScalar(0); }
+    if (anew) { setUp(panes); paneSunUniforms.uPaneSunMin.value.copy(box.min); paneSunUniforms.uPaneSunMax.value.copy(box.max); paneMean(panes, v.thickness, paneSunUniforms.uPaneSunMean.value, v.sunBright); ripple.value = v.ripple; bright.value = v.sunBright; paneSunUniforms.uPaneSunPale.value = v.sunPale; drawnFor = version; drawnAt.setScalar(0); }
     paneSunUniforms.uPaneSunHow.value.set(picture, 0, Math.min(1, v.sunlight));
     lamps.uVolumeLight.value.multiplyScalar(THREE.MathUtils.smoothstep(dark, ...LAMPS_BEGIN)); // one texture, one content
     if (!(picture > 0)) return;
