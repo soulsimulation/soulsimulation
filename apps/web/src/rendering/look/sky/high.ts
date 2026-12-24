@@ -18,9 +18,9 @@ export const highUniforms = {
 export const HIGH_TURN = 200;
 export const HIGH_PARS = /* glsl */`
 uniform vec4 uAirHigh; uniform vec3 uAirHighWind, uAirHighLit, uAirHighSide;
-// overhead one looks through less dust; round the sun it stays light, and a low sun's blue has a warm sky opposite
+// overhead one looks through less dust: darker, and at least as tan as low down; round the sun it stays light, and a low sun's blue has a warm sky opposite
 vec3 airCourse( vec3 col, vec3 d, float off ) {
-  col *= 1.0 + vec3( - 0.64, - 0.715, - 0.775 ) * uAirHigh.x * smoothstep( - 0.03, 0.74, d.y ) * ( 1.0 - 0.8 * exp( - off * off * 1.5 ) );
+  col *= 1.0 + vec3( - 0.595, - 0.723, - 0.875 ) * uAirHigh.x * smoothstep( - 0.03, 0.74, d.y ) * ( 1.0 - 0.8 * exp( - off * off * 1.5 ) );
   return col * ( 1.0 + vec3( 0.045, - 0.02, - 0.13 ) * uAirHighWind.z * smoothstep( 0.45, 1.15, off ) );
 }
 // a veil: soft above, firmer below, with a thin shade under it
