@@ -74,8 +74,10 @@ export const ceramic = {
   /** Metres over which a shape's bend is averaged: for its rims, where glaze breaks, and for its hollows, where it pools. */
   rims: 0.25,
   hollows: 1.6,
-  /** Metres from what holds the panes (`trim`) over which glaze was drawn to it: the nearer third is thick, the middle thin; 0: none was. */
-  beside: 0.8,
+  /** How far, in metres, a vertex looks for what holds the panes (`trim`): as far as from one vertex to the next, at least; 0: nothing gathers. */
+  beside: 1.2,
+  /** Against it glaze was drawn into a corner: metres of thick glaze. */
+  corner: 0.07,
   /** Side of the near map, in pixels: 2048 takes 22 MB on the card, 1024 a quarter. */
   px: 2048,
   /** What holds the panes in the ceramic (seals, bars, fixings): what it is made of. The first entry that fits counts. */
@@ -97,7 +99,7 @@ const uniforms = {
   uCeramicFine: { value: null as THREE.Texture | null }, uCeramicBroad: { value: null as THREE.Texture | null },
   uCeramicCoat: { value: new THREE.Vector4() }, uCeramicWear: { value: new THREE.Vector4() }, uCeramicMore: { value: new THREE.Vector4() }, uCeramicFar: { value: new THREE.Vector4() }, uCeramicNight: { value: new THREE.Vector4() },
   uCeramicMirror: { value: new THREE.Vector4(1, 1, 0, 0.5) }, uCeramicInside: { value: null as THREE.Texture | null }, ...mirrorPlace,
-  uCeramicOwn: { value: new THREE.Vector4() }, uCeramicTrim: { value: 0 },
+  uCeramicOwn: { value: new THREE.Vector4() }, uCeramicReach: { value: new THREE.Vector4() }, uCeramicTrim: { value: 0 },
   uCeramicDeep: colour(), uCeramicClay: colour(), uCeramicStain: colour(), uCeramicIron: colour(), uCeramicDust: colour(),
 };
 registerLookPatch({ id: 'ceramic', order: 40, uniforms, applies: glazed, patch: (shader) => patchGlaze(shader, THREE.ShaderChunk.common) });
@@ -147,7 +149,7 @@ registerLookFrame({
       uniforms.uCeramicCoat.value.set(c.coat, c.coatRough, c.relief, c.bodyRough);
       uniforms.uCeramicWear.value.set(c.pool, c.edge, c.crackle, c.speckle);
       uniforms.uCeramicMore.value.set(c.pits, c.dust, c.fine, c.threads); uniforms.uCeramicFar.value.set(...c.ownColour, c.joints, c.jointWide);
-      uniforms.uCeramicTrim.value = c.trimDust; uniforms.uCeramicOwn.value.set(c.tones, c.waves, c.mirrorBlur, 0);
+      uniforms.uCeramicTrim.value = c.trimDust; uniforms.uCeramicOwn.value.set(c.tones, c.waves, c.mirrorBlur, 0); uniforms.uCeramicReach.value.set(c.beside, c.corner, 0, 0);
       uniforms.uCeramicDeep.value.set(c.deep); uniforms.uCeramicClay.value.set(c.clay); uniforms.uCeramicStain.value.set(c.stain); uniforms.uCeramicIron.value.set(c.iron); uniforms.uCeramicDust.value.set(c.dustColour);
     }
     shapes!.read(scene, renderer.renderLists.get(scene, 0).opaque as Drawn[], c, shot ? Infinity : FILL_MS);

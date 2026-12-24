@@ -1809,8 +1809,9 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                     let (k, _) = named(*node)?;
                     crate::ground_palette::check(*field, &k, to)
                         .map_err(|why| (crate::ground_palette::UNKNOWN, why))?;
-                    written = crate::edit::write_size(None, written, to)
-                        .map_err(|r| (r.name, r.detail))?;
+                    written =
+                        crate::edit::write_size(None, written, crate::encode::encoded_len(to))
+                            .map_err(|r| (r.name, r.detail))?;
                     if targets.contains(&(*node, *field)) {
                         fields.insert((*node, *field), to.clone());
                     }
@@ -1847,7 +1848,12 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                         "edit.rows",
                         "rows go into a field of rows, each at least two values".to_owned(),
                     ))?;
-                    written = crate::edit::write_size(None, written, &to)
+                    // The world says for good: it alone knows whether it keeps the field in blocks.
+                    let alone = !fields.contains_key(&(*node, *field))
+                        && now.is_some_and(|v| crate::tree::in_blocks(*field, v))
+                        && crate::tree::in_blocks(*field, &to);
+                    let more = crate::edit::rows_size(rows, &to, alone);
+                    written = crate::edit::write_size(None, written, more)
                         .map_err(|r| (r.name, r.detail))?;
                     fields.insert((*node, *field), to);
                     Ok(())
@@ -2364,7 +2370,7 @@ impl WasmCopy {
     }
 
     /// Ends the sync: lets go what the scope no longer reaches, and gives R5's counts as JSON, with `heldBytes`, the
-    /// records a snapshot of the scope would fetch.
+    /// records held as [`WasmCopy::record`] gives them.
     pub fn finish(&mut self) -> Result<String, JsError> {
         let d = self
             .descent
@@ -2382,15 +2388,14 @@ impl WasmCopy {
             s.sent,
             s.got,
             s.held,
-            self.copy.held_bytes()
+            self.copy.held_whole_bytes()
         ))
     }
 
-    /// The record a hash names (hex), if held (R7 reads the copy through it).
+    /// The record a hash names (hex), if held (R7 reads the copy through it), a field in blocks as one record
+    /// ([`crate::sync::Copy::record_whole`]).
     pub fn record(&self, hash: &str) -> Option<Vec<u8>> {
-        self.copy
-            .record(&crate::encode::from_hex(hash).ok()?)
-            .map(<[u8]>::to_vec)
+        self.copy.record_whole(&crate::encode::from_hex(hash).ok()?)
     }
 
     /// Each scope node's hash, as JSON `{"<id's bytes hex>": "<hash hex>"}`.

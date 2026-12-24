@@ -226,7 +226,7 @@ test('#8301: the activity\'s own seats: a sitting slot facing its way, got onto 
   assert.deepEqual(e.forms.pass_bread.steps, [{step: 'put', slot: {arg: 'place'}}]);
   assert.deepEqual(e.forms.pass_bread.effects, [{change: 'reparent', what: {arg: 'bread'}, into: {arg: 'place'}, event: 'bread_passed'}]);
   // the world moves the bread only in a hand: the meal's end leaves it where it is, and nothing slides it
-  assert.deepEqual(e.forms.finish.effects.map((x) => x.field), ['served']);
+  assert.deepEqual(e.forms.finish.effects.map((x) => [x.change, x.field]), [['set', 'served'], ['set', 'eaten']]);
   assert.ok(!e.looks.table.some((r) => r.do === 'slide'));
   assert.ok(!('passed' in e.state));
   // a slot of the short file's own never takes a role's place by its name

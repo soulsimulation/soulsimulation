@@ -15,7 +15,9 @@ const BASE: Record<string, string> = { asphalt: '#4d5054', cobble: '#a49b8c', gr
 const GROUT: Record<string, string> = { cobble: '#6f685d', stone: '#8a8273' };
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 
-type Other = { id: string; L: Line; w: number; bb: [number, number, number, number] };
+type Other = { id: string; L: Line; w: number; bb: [number, number, number, number]; look: string; bridged: boolean };
+/** What a surface looks like: two of the same look are one surface where they lie on each other. */
+const lookOf = (mat: unknown, color: unknown) => `${String(mat)} ${typeof color === 'string' ? color : ''}`;
 /** Other roads and paths in the world (for junctions and kerb cuts). */
 function otherRoads(model: WorldModel, self: Entity): Other[] {
   const out: Other[] = [];
@@ -25,7 +27,8 @@ function otherRoads(model: WorldModel, self: Entity): Other[] {
     const w = num(e.params?.width, typeof d.params.width?.default === 'number' ? d.params.width.default : d.make.gen === 'road/1' ? 6 : 1.6);
     const c = centreLine(e.shape); const L = line(c);
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (const [x, z] of c) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
-    out.push({ id: e.id, L, w, bb: [x0 - w, z0 - w, x1 + w, z1 + w] });
+    const mat = e.params?.material ?? d.params.material?.default ?? (d.make.gen === 'road/1' ? 'cobble' : 'gravel');
+    out.push({ id: e.id, L, w, bb: [x0 - w, z0 - w, x1 + w, z1 + w], look: lookOf(mat, e.params?.color), bridged: !!gradeOf(e.params ?? {}, e.shape)?.spans?.length });
   }
   return out;
 }
@@ -164,10 +167,14 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
   const L = line(centreLine(e.shape));
   const ground = (x: number, z: number) => ctx.model.terrain.sample(x, z);
   const grade = gradeOf(p, e.shape), spans: Span[] = grade?.spans ?? [];
-  const others = otherRoads(ctx.model, e), juncs = junctions(e.id, L, w, others), tips = tipsPast(L, w, juncs, others);
+  const others = otherRoads(ctx.model, e), juncs = junctions(e.id, L, w, others), look = lookOf(mat, p.color);
+  // a way that runs along a wider one of the same look is that one's surface: drawn twice, its edge shows as a line down the
+  // road. So this road gives way to the wider ones, and to none that gives way to it: one of the two draws the ground they share
+  const under = others.filter((o) => o.w > w && !o.bridged && o.look === look), over = new Set(spans.length ? [] : others.filter((o) => o.w < w && o.look === look));
+  const meets = juncs.filter((j) => j.kind !== 't-mine' || !over.has(j.other)), tips = tipsPast(L, w, meets, others);
   const inSpan = (q: number) => spans.some((sp) => q >= sp.from - 0.01 && q <= sp.to + 0.01) || tips.some(([a, b]) => q >= a && q <= b);
   const inJunc = (x: number, z: number, pad = 0) => juncs.some((j) => kerbCut(j, x, z, pad));
-  const giveWay = (x: number, z: number) => juncs.some((j) => (j.kind === 'x' && inPatch(j, x, z, -0.3)) || (j.kind === 't-mine' && !j.whole && inBB(j.other, x, z) && paves(j.other, x, z)));
+  const giveWay = (x: number, z: number) => under.some((o) => inBB(o, x, z) && paves(o, x, z)) || meets.some((j) => (j.kind === 'x' && inPatch(j, x, z, -0.3)) || (j.kind === 't-mine' && !j.whole && inBB(j.other, x, z) && paves(j.other, x, z)));
   const base = rgb(typeof p.color === 'string' && /^#/.test(p.color) ? p.color : BASE[mat] ?? BASE.cobble);
   const soup = new Soup();
   const G = (x: number, z: number, lift: number): V3 => [x, ground(x, z) + lift, z];

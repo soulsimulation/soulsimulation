@@ -4303,6 +4303,11 @@ impl Clock {
             let a = self.refusal(actor, sequence, reason);
             return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
         }
+        // A line with nothing to see in it is refused before its words are kept too.
+        if let Err(r) = words::something_said(form, &intent) {
+            let a = self.refused(actor, sequence, &r);
+            return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+        }
         let mut kept = Vec::new();
         // #8271: a check-only edit writes nothing, so it keeps no words: one that carries some is refused by name.
         if check && has_words(&value) {
@@ -11404,6 +11409,29 @@ impl Clock {
                 })
                 .collect();
             b.runner.places_of(of);
+        }
+        // #9242: a walk to an assembly that is still being put up ends beside it, clear of its crews' work and of where
+        // others are on their way to.
+        if let Some(e) = self.engine.as_ref() {
+            let mut ends = BTreeMap::new();
+            for (id, a) in &asks {
+                let replica::move_check::Ask::Walk {
+                    node, point: None, ..
+                } = a.ask
+                else {
+                    continue;
+                };
+                let others = (b.runner.asks.iter())
+                    .filter(|(who, _)| **who != a.body)
+                    .map(|(_, (t, _))| (t.node, t.point()));
+                let now = ends.values().map(|(_, to): &(Id, (Id, Vec3))| *to);
+                let taken: Vec<_> = others.chain(now).map(|(n, p)| (n, [p.x, p.z])).collect();
+                let on = (&b.runner.controller, &b.town);
+                if let Some(to) = e.beside_work(self.replica.tree(), on, a.body, node, &taken) {
+                    ends.insert(*id, (node, to));
+                }
+            }
+            b.walks_end_beside(ends);
         }
         // #8513: beside the world, so a walk to a thing is sent to where the thing is now.
         let mut started = b.start_committed_in(self.replica.tree(), asks);

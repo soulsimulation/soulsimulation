@@ -21,6 +21,9 @@
 //!   aloud to that Soul; its entry names that body (`replica::speech::TO`). A parameter 2 that names no body there now is
 //!   refused [`TO_NOT_A_BODY`] ([`to_a_body`]). A whisper names its listener as its target and a turn into an activity is its members' alone:
 //!   neither takes one.
+//! - **A line with nothing to see in it is not said**: a `say` (into an activity too), a `shout` or a `whisper` whose
+//!   words are empty, or only spaces, line breaks and most hidden characters, is refused [`NO_WORDS`] before they are kept
+//!   ([`something_said`]). A name or a description may be empty.
 //!
 //! Not here: who else hears ordinary talk (the view tier works it out, `views::subscription`: a member of an activity
 //! is heard by that activity's members within [`CIRCLE_REACH_MM`] and nobody else, one in none within a say's reach,
@@ -58,6 +61,8 @@ pub const SAY_REACH_MM: u64 = (sim::speech::LEAVE / 1_000) as u64;
 pub const TO: u64 = 2;
 /// A `say` or a `shout` whose parameter [`TO`] is not a body's id.
 pub const TO_NOT_A_BODY: &str = "say.to-not-a-body";
+/// A `say`, a `shout` or a `whisper` with no words, or with none that can be seen; a `describe` with no words.
+pub const NO_WORDS: &str = "intent.no-words";
 /// How far a whisper carries, mm.
 pub const WHISPER_REACH_MM: u64 = 1_000;
 /// How far a shout carries, mm: a raised voice's reach (`replica::speech::Radii::loud`), farther than talk's.
@@ -268,6 +273,29 @@ pub fn to_a_body(tree: &Tree, form: Form, intent: &Intent) -> Result<(), &'stati
     }
 }
 
+/// Refuses a line said in any [`Form`] (aloud, shouted, whispered, into an activity) whose words hold nothing that can be
+/// seen: by [`NO_WORDS`], as one that carries no words is. What can be seen is what a Soul's status line keeps
+/// (`directoryd::accounts::now::clean`). Asked before the words are kept; a line that passes is kept as it was sent, its
+/// spaces included. Words that are not one line's (a `describe`'s, a form's own) are not asked.
+pub fn something_said(form: Form, intent: &Intent) -> R<()> {
+    if matches!(form, Form::Describe | Form::Other) {
+        return Ok(());
+    }
+    let Some(Value::Map(line)) = intent.parameters.get(&1) else {
+        return Ok(());
+    };
+    let Some(Value::Bytes(words)) = line.get(&WORDS) else {
+        return Ok(());
+    };
+    if directoryd::accounts::now::clean(&String::from_utf8_lossy(words)) != Ok(None) {
+        return Ok(());
+    }
+    Err(Refusal {
+        name: NO_WORDS,
+        detail: "a line needs at least one character that can be seen".into(),
+    })
+}
+
 /// The body a logged `say`'s or `shout`'s parameter [`TO`] names (`{4: {2: id}}`), which [`to_a_body`] let in.
 fn addressee(value: &Value) -> Option<Id> {
     let Value::Map(m) = value else { return None };
@@ -316,7 +344,7 @@ pub fn entry(
             };
             Ok(sim::speech::entry(envelope, body, &s))
         }
-        _ => Err("intent.no-words"),
+        _ => Err(NO_WORDS),
     };
     // Said aloud to a named Soul (#8719): its entry names that Soul's body.
     let aloud = |reach_mm| {
@@ -350,7 +378,7 @@ pub fn entry(
                 .filter_map(|(field, n)| parameter(value, n).map(|r| set(field, r)))
                 .collect();
             if changes.is_empty() {
-                Err("intent.no-words")
+                Err(NO_WORDS)
             } else {
                 Ok(Effect {
                     envelope: Envelope {

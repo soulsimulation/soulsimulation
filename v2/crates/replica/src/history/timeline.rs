@@ -44,6 +44,8 @@ pub struct Stats {
     pub emitted_nodes: usize,
     pub fast_rows: usize,
     pub whole_rows: usize,
+    /// Records older than the one before them, played at that one's time (#10251).
+    pub late: seek::LateRecords,
 }
 #[derive(Debug)]
 pub struct Transition {
@@ -182,7 +184,7 @@ impl Timeline {
             stats: Stats::default(),
         };
         if let Some(observation) = &bundle.observation {
-            let (fast, whole) = seek::walk_observation(
+            let (fast, whole, late) = seek::walk_observation(
                 &bundle,
                 &header,
                 observation,
@@ -229,6 +231,7 @@ impl Timeline {
             )?;
             out.stats.fast_rows = fast;
             out.stats.whole_rows = whole;
+            out.stats.late = late;
         } else {
             let Value::Map(snapshot) = &bundle.snapshot else {
                 return bad("snapshot map");
@@ -242,26 +245,18 @@ impl Timeline {
             out.initial = state.nodes.clone();
             let mut index = Index::new(&state);
             let mut before = BTreeMap::new();
-            let mut last = bundle.start;
+            let mut times = seek::PlayTimes::new(&bundle)?;
+            let mut at = bundle.start;
             seek::walk_legacy(&bundle, &header, i64::MAX, |state, e, carried, after| {
                 if !after {
                     if let Some(context) = carried {
                         public_rows(context.get(&2))?;
                         public_rows(context.get(&3))?;
                     }
-                    if e.envelope.at < last
-                        || e.envelope.at
-                            >= bundle
-                                .start
-                                .checked_add(bundle.length)
-                                .ok_or_else(|| Refusal {
-                                    name: "history-timeline",
-                                    detail: "window overflow".into(),
-                                })?
-                    {
+                    let Some(played) = times.play(e.envelope.at, e.envelope.sequence) else {
                         return bad("record time order/window");
-                    }
-                    last = e.envelope.at;
+                    };
+                    at = played;
                     if e.envelope.audience != Audience::Everyone {
                         return bad("nonpublic effect");
                     }
@@ -289,10 +284,11 @@ impl Timeline {
                             }
                         }
                     }
-                    out.accept(e.envelope.at, nodes, removed);
+                    out.accept(at, nodes, removed);
                 }
                 Ok(())
             })?;
+            out.stats.late = times.late;
         }
         out.stats.emitted_nodes = out.initial.len()
             + out
@@ -330,7 +326,7 @@ impl Timeline {
         let nodes = |ns: &BTreeMap<Id, NodeState>| {
             Value::Array(ns.iter().map(|(id, n)| Self::node(*id, n)).collect())
         };
-        Value::Map(BTreeMap::from([
+        let mut m = BTreeMap::from([
             (1, int(self.from)),
             (2, nodes(&self.initial)),
             (
@@ -364,6 +360,11 @@ impl Timeline {
                     Value::Uint(self.stats.emitted_nodes as u64),
                 ]),
             ),
-        ]))
+        ]);
+        if let Some(first) = self.stats.late.first {
+            let count = Value::Uint(self.stats.late.count as u64);
+            m.insert(8, Value::Array(vec![count, Value::Uint(first)]));
+        }
+        Value::Map(m)
     }
 }
