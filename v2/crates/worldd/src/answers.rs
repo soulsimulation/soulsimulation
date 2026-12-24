@@ -6494,8 +6494,10 @@ impl Clock {
                     if let (Some(b), Some(places)) = (&mut self.bodies, places) {
                         match places.install(&mut b.slots, &c.names, Some(&mut b.town)) {
                             Ok(nobody) => {
-                                let words = nobody_boards(self.replica.tree(), &nobody);
-                                tell.extend(words.map(|w| (NO_GROUND, w)));
+                                tell.extend(crate::edit_places::nobody_boards(
+                                    self.replica.tree(),
+                                    &nobody,
+                                ));
                             }
                             Err(e) => {
                                 self.faults += 1;
@@ -6786,8 +6788,10 @@ impl Clock {
                     if let Some(b) = &mut self.bodies {
                         match places.install(&mut b.slots, &c.names, Some(&mut b.town)) {
                             Ok(nobody) => {
-                                let words = nobody_boards(self.replica.tree(), &nobody);
-                                tell.extend(words.map(|w| (NO_GROUND, w)));
+                                tell.extend(crate::edit_places::nobody_boards(
+                                    self.replica.tree(),
+                                    &nobody,
+                                ));
                             }
                             Err(e) => {
                                 self.faults += 1;

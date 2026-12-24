@@ -1329,8 +1329,12 @@ pub const NO_GROUND: &str = "souls:no-ground";
 const NO_GROUND_SAID: usize = 3;
 
 /// #10384: `places`, by thing and slot, that nobody can board where they lie ([`Projection::install`]), in words for whoever
-/// asked for the edit or undo: it is done as asked, and nobody gets in until the thing is moved. None for none.
-pub fn nobody_boards(tree: &Tree, places: &BTreeSet<(Id, u64)>) -> Option<String> {
+/// asked for the edit or undo, and the name they go by ([`NO_GROUND`]): it is done as asked, and nobody gets in until the
+/// thing is moved. None for none.
+pub fn nobody_boards(
+    tree: &Tree,
+    places: &BTreeSet<(Id, u64)>,
+) -> Option<(&'static str, String)> {
     let mut by: BTreeMap<Id, usize> = BTreeMap::new();
     for (thing, _) in places {
         *by.entry(*thing).or_default() += 1;
@@ -1347,11 +1351,12 @@ pub fn nobody_boards(tree: &Tree, places: &BTreeSet<(Id, u64)>) -> Option<String
         said.push(format!("{} more", by.len() - NO_GROUND_SAID));
     }
     (!said.is_empty()).then(|| {
-        format!(
+        let words = format!(
             "it is done, but with no clear ground near enough nobody can board: {}; next: move each nearer to a place \
              to stand on",
             said.join(", ")
-        )
+        );
+        (NO_GROUND, words)
     })
 }
 
