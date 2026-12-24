@@ -727,9 +727,9 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
     let name = name.as_str();
     // From here on every number is within its most, so the kind and the entry say the same.
     if new {
-        numbers_within(&entry, "", ("", false))?;
+        numbers_within(&entry, "", TOP)?;
     }
-    within_most(&mut entry, ("", false));
+    within_most(&mut entry, TOP);
     // The meaning the kind loader reads: the record less its forms, its roles and what sits beside it.
     let meaning = Json::Obj(
         entry
@@ -843,6 +843,11 @@ pub const NUMBER_MOST: i128 = 9_007_199_254_740_991;
 
 /// The most a length of a record is (#10440), mm, a number named `..._mm`: 100 km, farther than a world reaches across.
 pub const LENGTH_MOST_MM: i128 = 100_000_000;
+/// The most a length of the thing itself is, mm: 1 km, as its bounds ([`BOUNDS_MOST_MM`]).
+pub const OWN_LENGTH_MOST_MM: i128 = BOUNDS_MOST_MM as i128;
+/// The sections that say how a thing itself is laid out, whose lengths are its own: its body, and where on it its points,
+/// slots, areas and crew are. A length anywhere else is how far off somebody or something may be.
+pub const OWN_SECTIONS: [&str; 5] = ["geometry", "points", "slots", "areas", "crew"];
 /// The most a speed is, mm a second (`..._mm_s`): 100 m/s.
 pub const SPEED_MOST_MM_S: i128 = 100_000;
 /// The most a time is, µs (`us`, `..._us`): a year. A point in time (`set_us`, `from_us`, `to_us`) isn't one.
@@ -851,14 +856,43 @@ pub const TIME_MOST_US: i128 = 365 * DAY_S * 1_000_000;
 /// day.
 const DAY_S: i128 = 24 * 60 * 60;
 
-/// The most a number of a record is, either way from 0, and what it is, by the name it stands under (`key`; in a step of
-/// an act, `step`): its unit is in its name (#10440).
-pub fn most_of(key: &str, step: bool) -> (i128, &'static str) {
+/// Where a number of a record stands: the name it, or the list it is in, is under; whether that is in a step of an act;
+/// and whether it is in one of [`OWN_SECTIONS`].
+#[derive(Clone, Copy, Debug)]
+pub struct Under<'a> {
+    pub key: &'a str,
+    pub step: bool,
+    pub own: bool,
+}
+
+/// A whole record, under no name.
+pub const TOP: Under<'static> = Under {
+    key: "",
+    step: false,
+    own: false,
+};
+
+impl Under<'_> {
+    /// Where what is named `key` in the object here stands; `step`: the object is a step of an act.
+    pub fn named<'a>(&self, key: &'a str, step: bool) -> Under<'a> {
+        Under {
+            key,
+            step,
+            own: self.own || self.key.is_empty() && OWN_SECTIONS.contains(&key),
+        }
+    }
+}
+
+/// The most a number of a record is, either way from 0, and what it is, by where it stands: its unit is in its name
+/// (#10440).
+pub fn most_of(at: Under) -> (i128, &'static str) {
+    let Under { key, step, own } = at;
     match key {
         "set_us" | "from_us" | "to_us" => (NUMBER_MOST, "a whole number"),
         "us" if step => (DAY_S * 1_000_000, "a wait of a day at most"),
         "lasts_s" | "for_s" => (DAY_S, "a time of a day at most"),
         k if k.ends_with("_mm_s") => (SPEED_MOST_MM_S, "a speed of 100 m/s at most"),
+        k if own && k.ends_with("_mm") => (OWN_LENGTH_MOST_MM, "a length of 1 km at most"),
         k if k.ends_with("_mm") => (LENGTH_MOST_MM, "a length of 100 km at most"),
         k if k == "us" || k.ends_with("_us") => (TIME_MOST_US, "a time of a year at most"),
         k if k.ends_with("_ms") => (DAY_S * 1_000, "a time of a day at most"),
@@ -867,16 +901,15 @@ pub fn most_of(key: &str, step: bool) -> (i128, &'static str) {
 }
 
 /// `kind.invalid` (#10434, #10440): every number of a record is within the most of its kind ([`most_of`]); one that is
-/// not is named by where it stands (`forms.pour.needs.0.at_least`). `key` is the name it, or the list it is in, stands
-/// under.
-fn numbers_within(v: &Json, at: &str, (key, step): (&str, bool)) -> Result<(), Why> {
+/// not is named by where it stands (`forms.pour.needs.0.at_least`). `on` is [`Under`].
+fn numbers_within(v: &Json, at: &str, on: Under) -> Result<(), Why> {
     let under = |k: &str| match at {
         "" => k.to_owned(),
         _ => format!("{at}.{k}"),
     };
     match v {
         Json::Int(n) => {
-            let (most, what) = most_of(key, step);
+            let (most, what) = most_of(on);
             if (-most..=most).contains(n) {
                 return Ok(());
             }
@@ -884,31 +917,31 @@ fn numbers_within(v: &Json, at: &str, (key, step): (&str, bool)) -> Result<(), W
         }
         Json::Arr(a) => {
             for (i, v) in a.iter().enumerate() {
-                numbers_within(v, &under(&i.to_string()), (key, step))?;
+                numbers_within(v, &under(&i.to_string()), on)?;
             }
             Ok(())
         }
         Json::Obj(o) => {
             let step = v.get("step").is_some();
             o.iter()
-                .try_for_each(|(k, v)| numbers_within(v, &under(k), (k, step)))
+                .try_for_each(|(k, v)| numbers_within(v, &under(k), on.named(k, step)))
         }
         _ => Ok(()),
     }
 }
 
 /// Each number of a record past the most of its kind ([`most_of`]) as that ([`read`]).
-fn within_most(v: &mut Json, (key, step): (&str, bool)) {
-    let steps = v.get("step").is_some();
+fn within_most(v: &mut Json, on: Under) {
+    let step = v.get("step").is_some();
     match v {
         Json::Int(n) => {
-            let (most, _) = most_of(key, step);
+            let (most, _) = most_of(on);
             *n = (*n).clamp(-most, most);
         }
-        Json::Arr(a) => a.iter_mut().for_each(|v| within_most(v, (key, step))),
+        Json::Arr(a) => a.iter_mut().for_each(|v| within_most(v, on)),
         Json::Obj(o) => o
             .iter_mut()
-            .for_each(|(k, v)| within_most(v, (k.as_str(), steps))),
+            .for_each(|(k, v)| within_most(v, on.named(k, step))),
         _ => {}
     }
 }
@@ -2327,11 +2360,12 @@ mod tests {
             assert!(detail.starts_with(at) && detail.contains(what), "{detail}");
             let old = read(bad.as_bytes(), &|_| false).expect("a stored record is read");
             assert_ne!(old.entry.to_json().into_bytes(), old.bytes, "at the most");
-            assert!(numbers_within(&old.entry, "", ("", false)).is_ok());
+            assert!(numbers_within(&old.entry, "", TOP).is_ok());
         }
-        assert_eq!(most_of("speed_mm_s", false).0, SPEED_MOST_MM_S);
+        let most = |key: &str| most_of(TOP.named(key, false)).0;
+        assert_eq!(most("speed_mm_s"), SPEED_MOST_MM_S);
         for at in ["set_us", "from_us", "to_us"] {
-            assert_eq!(most_of(at, false).0, NUMBER_MOST, "{at} is a point in time");
+            assert_eq!(most(at), NUMBER_MOST, "{at} is a point in time");
         }
     }
 
@@ -2351,13 +2385,63 @@ mod tests {
         let past = i128::from(i64::MAX) + 1;
         for (bad, at, most) in [
             (sent(past, 0), "state.left.max", NUMBER_MOST),
-            (sent(9, past), "points.grip.at_mm.0", LENGTH_MOST_MM),
-            (sent(9, i128::MAX), "points.grip.at_mm.0", LENGTH_MOST_MM),
+            (sent(9, past), "points.grip.at_mm.0", OWN_LENGTH_MOST_MM),
+            (sent(9, i128::MAX), "points.grip.at_mm.0", OWN_LENGTH_MOST_MM),
         ] {
             let (name, detail) = read_new(bad.as_bytes(), &|_| false).unwrap_err();
             assert_eq!(name, "kind.invalid", "{detail}");
             assert!(detail.starts_with(&format!("{at}: ")), "{detail}");
             assert!(detail.ends_with(&format!("to {most}")), "{detail}");
+        }
+    }
+
+    /// #10440: a length of a thing itself is at most 1 km, wherever in its own sections it stands: more is refused by where
+    /// it stands in a new definition and read as the most in a stored one, whose name and bytes stay. How far off somebody
+    /// may be isn't one of them.
+    #[test]
+    fn a_things_own_lengths_are_a_kilometre_at_most() {
+        type Own<'a> = &'a dyn Fn(i128) -> String;
+        let sent = |own: &str| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:urn", "owner": "thing", {own}, "links": {{"guest": {{"n": 1, "from": "body", "most": 4, "audience": {{"rule": "everyone"}}, "within_mm": {LENGTH_MOST_MM}}}}}}}"#
+            )
+        };
+        let point = |n: i128| {
+            format!(r#""points": {{"grip": {{"role": "grip", "at_mm": [0, 0, {n}]}}}}"#)
+        };
+        let slot = |n: i128| {
+            format!(
+                r#""slots": {{"on": {{"admits": "thing", "most": 2, "places_mm": [[0, 0, 0], [{n}, 0, 0]], "fits_mm": [90, 90, 90]}}}}"#
+            )
+        };
+        let most = OWN_LENGTH_MOST_MM;
+        for (own, at) in [
+            (&point as Own, "points.grip.at_mm.2"),
+            (&slot as Own, "slots.on.places_mm.1.0"),
+        ] {
+            for n in [most, -most] {
+                read_new(sent(&own(n)).as_bytes(), &|_| false).unwrap();
+            }
+            for (n, held) in [(most + 1, most), (-LENGTH_MOST_MM, -most)] {
+                let bad = sent(&own(n));
+                let (name, detail) = read_new(bad.as_bytes(), &|_| false).unwrap_err();
+                assert_eq!(name, "kind.invalid", "{detail}");
+                let said = format!("{at}: {n} is not a length of 1 km at most, ");
+                assert!(detail.starts_with(&said), "{detail}");
+                let old = read(bad.as_bytes(), &|_| false).expect("a stored record is read");
+                let now = read(sent(&own(held)).as_bytes(), &|_| false).unwrap();
+                assert_eq!(old.entry, now.entry);
+                assert_ne!(old.full, now.full);
+            }
+        }
+        for section in OWN_SECTIONS {
+            let on = TOP.named(section, false).named("deep", false);
+            assert_eq!(most_of(on.named("at_mm", false)).0, most, "{section}");
+        }
+        for section in ["links", "roles", "looks", "ride", "forms"] {
+            let on = TOP.named(section, false).named("slots", false);
+            let far = most_of(on.named("within_mm", false)).0;
+            assert_eq!(far, LENGTH_MOST_MM, "{section}");
         }
     }
 

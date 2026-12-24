@@ -10,7 +10,7 @@
 //!
 //! `cargo test -p worldd --test acts entry_limits -- --nocapture`.
 use super::*;
-use replica::kinds::defined;
+use replica::kinds::defined::{self, Under};
 
 /// Kinds with the numbers that no shipped kind has: one that walks about, and one with a role's own time and a place got
 /// onto from the other side.
@@ -44,8 +44,8 @@ struct Number {
 }
 
 /// The numbers of `v`, which stands at `path`.
-fn numbers(v: &Json, path: &mut Vec<String>, (key, step): (&str, bool), out: &mut Vec<Number>) {
-    let mut under = |k: String, v: &Json, at: (&str, bool)| {
+fn numbers(v: &Json, path: &mut Vec<String>, on: Under, out: &mut Vec<Number>) {
+    let mut under = |k: String, v: &Json, at: Under| {
         path.push(k);
         numbers(v, path, at, out);
         path.pop();
@@ -64,19 +64,19 @@ fn numbers(v: &Json, path: &mut Vec<String>, (key, step): (&str, bool), out: &mu
             out.push(Number {
                 path: path.clone(),
                 kind,
-                key: key.to_owned(),
-                most: defined::most_of(key, step).0,
+                key: on.key.to_owned(),
+                most: defined::most_of(on).0,
             });
         }
         Json::Arr(a) => {
             for (i, v) in a.iter().enumerate() {
-                under(i.to_string(), v, (key, step));
+                under(i.to_string(), v, on);
             }
         }
         Json::Obj(o) => {
             let step = v.get("step").is_some();
             for (k, v) in o {
-                under(k.clone(), v, (k, step));
+                under(k.clone(), v, on.named(k, step));
             }
         }
         _ => {}
@@ -342,7 +342,7 @@ fn every_number_of_a_kind_at_its_most_and_at_its_least_works_or_is_refused() {
     let (mut keys, mut seen) = (BTreeSet::new(), BTreeSet::new());
     for e in &kinds {
         let mut all = Vec::new();
-        numbers(e, &mut Vec::new(), ("", false), &mut all);
+        numbers(e, &mut Vec::new(), defined::TOP, &mut all);
         let size = e.to_json().len();
         let mut may = None;
         for n in all {
@@ -400,7 +400,7 @@ fn grips_at_the_end_of_the_range_make_a_load_or_are_refused() {
             continue;
         }
         let mut all = Vec::new();
-        numbers(&e, &mut Vec::new(), ("", false), &mut all);
+        numbers(&e, &mut Vec::new(), defined::TOP, &mut all);
         let role = |name: &str| e.get("points")?.get(name)?.get("role")?.str();
         all.retain(|n| {
             n.path[0] == "points" && n.path[2] == "at_mm" && role(&n.path[1]) == Some("grip")

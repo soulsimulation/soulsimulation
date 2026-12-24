@@ -160,13 +160,15 @@ export function parseEntry(text) {
 export const GRIP_CLEAR_MM = 150;
 /** The most places one slot for things has, the most in all of them, and the most walk boxes: replica::kinds::defined's. */
 // The most a length, a speed and a time of a kind are (#10440), as the world has them (`replica::kinds::defined`): 100 km,
-// 100 m/s, a year; a wait in a step, and what is said in ms or s, a day. A number's name says its unit.
-export const LENGTH_MOST_MM = 100_000_000, SPEED_MOST_MM_S = 100_000, TIME_MOST_US = 31_536_000_000_000, DAY_S = 86_400;
-export const mostOf = (key, step) =>
+// 1 km for a length of the thing itself (one in OWN_SECTIONS), 100 m/s, a year; a wait in a step, and what is said in ms or s, a day. A number's name says its unit.
+export const LENGTH_MOST_MM = 100_000_000, OWN_LENGTH_MOST_MM = 1_000_000, SPEED_MOST_MM_S = 100_000, TIME_MOST_US = 31_536_000_000_000, DAY_S = 86_400;
+export const OWN_SECTIONS = ['geometry', 'points', 'slots', 'areas', 'crew'];
+export const mostOf = (key, step, own = false) =>
   ['set_us', 'from_us', 'to_us'].includes(key) ? [Number.MAX_SAFE_INTEGER, 'a whole number']
     : key === 'us' && step ? [DAY_S * 1_000_000, 'a wait of a day at most']
     : ['lasts_s', 'for_s'].includes(key) ? [DAY_S, 'a time of a day at most']
     : key.endsWith('_mm_s') ? [SPEED_MOST_MM_S, 'a speed of 100 m/s at most']
+    : own && key.endsWith('_mm') ? [OWN_LENGTH_MOST_MM, 'a length of 1 km at most']
     : key.endsWith('_mm') ? [LENGTH_MOST_MM, 'a length of 100 km at most']
     : key === 'us' || key.endsWith('_us') ? [TIME_MOST_US, 'a time of a year at most']
     : key.endsWith('_ms') ? [DAY_S * 1_000, 'a time of a day at most']
@@ -579,20 +581,20 @@ function arrange(s, points, p, err) {
 }
 
 // Rules that hold anywhere in an entry: no floats, nothing in ticks, words by reference, no Soul named in a value.
-function scan(v, path, err, key = '', step = false) {
+function scan(v, path, err, key = '', step = false, own = false) {
   if (typeof v === 'number' && !isInt(v)) err(path, `a floating-point number (${v}); write a whole number in stated units`);
   else if (typeof v === 'number') {
-    const [most, what] = mostOf(key, step);
+    const [most, what] = mostOf(key, step, own);
     if (Math.abs(v) > most) err(path, `${v} is not ${what}, from -${most} to ${most}`);
   } else if (typeof v === 'string' && !path.startsWith('text.')) {
     if (TICK.test(v)) err(path, 'nothing is counted in ticks; durations are microseconds, rates per second');
     if (SOUL_ID.test(v)) err(path, 'names a Soul inside a field; a relation is a link');
     if (/\s/.test(v)) err(path, 'human words go in the text table and are named by reference');
-  } else if (Array.isArray(v)) v.forEach((x, i) => scan(x, `${path}.${i}`, err, key, step));
+  } else if (Array.isArray(v)) v.forEach((x, i) => scan(x, `${path}.${i}`, err, key, step, own));
   else if (isObj(v)) for (const [k, x] of Object.entries(v)) {
     const p = path ? `${path}.${k}` : k;
     if (TICK.test(k)) err(p, 'nothing is counted in ticks; durations are microseconds, rates per second');
-    scan(x, p, err, k, 'step' in v);
+    scan(x, p, err, k, 'step' in v, own || (key === '' && OWN_SECTIONS.includes(k)));
   }
 }
 
