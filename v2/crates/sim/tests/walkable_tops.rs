@@ -1857,6 +1857,7 @@ fn i8109_a_held_load_on_a_slope_is_walked_round_as_on_level_ground() {
             }
             let how = r.ended.get(&id(1)).map(|(_, p)| format!("{p:?}"));
             let done = how.as_deref() == Some("Done");
+            println!("I8109 {what} from {side}");
             println!(
                 "I8109 {what}, {slope} mm a metre, back {back}: {how:?} after {ticks} ticks, nearest {to_load} mm to \
                  the load, {to_carrier} mm to a carrier"
@@ -1867,10 +1868,10 @@ fn i8109_a_held_load_on_a_slope_is_walked_round_as_on_level_ground() {
         }
     };
     for slope in [100] {
-        let _ = &walls;
+        let _: Vec<Placed> = walls();
         go("between walls, across", turned(), slope, false, false);
     }
-    let _ = &paving;
+    let _ = paving();
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 

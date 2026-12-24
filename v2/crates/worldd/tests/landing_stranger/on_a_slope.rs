@@ -87,15 +87,15 @@ fn i8109_a_crate_held_on_a_slope_is_walked_round_and_nobody_comes_into_it() {
                 |w| built_walkers(w, &[2], (size.name(), height)),
             );
             c.walk(2, p(-4 * M, 8 * M));
-            c.crew("crate", p(0, 8 * M), &crate_entry());
-            let held = axes_of(&c.w, c.nodes["crate"]);
+            let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+            let held = axes_of(&c.w, crew);
             let first = logged(&c.w).len();
             let arrived = [4 * M, -4 * M].map(|x| {
                 let got = c.aim(2, p(x, 8 * M));
                 c.settle();
                 got.kind == 1 && distance(c.at(2), p(x, 8 * M)) < 50_000
             });
-            assert_eq!(axes_of(&c.w, c.nodes["crate"]), held, "it is held still");
+            assert_eq!(axes_of(&c.w, crew), held, "it is held still");
             let near = nearest(&c, first, [300_000, M], held);
             println!("I8109 {what}, walls {walls}: arrived {arrived:?}, {near} um from the crate");
             if near < size.radius_mm() * 1000 || !walls && arrived != [true; 2] {
