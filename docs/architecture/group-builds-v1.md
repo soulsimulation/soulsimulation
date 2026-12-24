@@ -68,9 +68,10 @@ the part last came nearer its place. A put whose time is up is asked once more b
 has no such end: a member who has not yet come to its place.
 
 A crew of two whose set-down is refused because somebody stands where the part would rest carries it aside and sets it
-down there (#9242): at most 3 m, by the crew's ordinary walk, to ground where it rests by the ordinary set-down's own
-rules, over nobody and past nobody who stands on the way, clear of the build's places and loose parts where there is
-such ground. So does a crew that waits while one of its carriers shuts the way of somebody who is not of the build and
+down there (#9242), a minute after it was stopped on its way for them: at most 3 m, by the crew's ordinary walk, to
+ground where it rests by the ordinary set-down's own rules, over nobody and past nobody who stands on the way. Where
+there is such ground, it lies clear of the build's places and loose parts, and of where the next part is laid down to be
+raised. So does a crew that waits while one of its carriers shuts the way of somebody who is not of the build and
 has come no nearer for some seconds. The build says that it is carried aside and because of whom. The place is passed
 over until that body has moved or a minute has gone, and then the build takes the part up again by itself. One lift is
 carried aside at most four times. After that, and where no such ground is found, the crew holds the part and the build

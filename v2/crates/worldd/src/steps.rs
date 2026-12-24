@@ -8,6 +8,7 @@ pub(super) use required_leave::Departures;
 #[path = "engine/carried_aside.rs"]
 mod carried_aside;
 pub(super) use carried_aside::Aside;
+use carried_aside::Because;
 
 /// How long a crew that holds its part may have a carrier still on its way to its place by it before its build says
 /// so, µs of world time (#8717): the carrier goes on, and the build says why it waits.
@@ -7445,7 +7446,8 @@ impl Engine {
                         tested: near.map(|n| sim::activity::Tested::Body(n.0)),
                     };
                     let stood = near.map(|n| n.1);
-                    self.looks_aside(tree, b, (parent, crew), (why, stood), None, now);
+                    let cause = Because::Refused(carried_aside::GOES_BY);
+                    self.looks_aside(tree, b, (parent, crew), (why, stood), cause, now);
                 }
                 return Err(r);
             }
@@ -7686,7 +7688,8 @@ impl Engine {
                     if why.name == replica::edit::BURIES {
                         let stood = self.stood_in_way(tree, b, parent, (tested, given_up), now);
                         let held = crate::assembly::Stated { refusal: r, tested };
-                        self.looks_aside(tree, b, (parent, crew), (held, stood), None, now);
+                        let cause = Because::Refused(0);
+                        self.looks_aside(tree, b, (parent, crew), (held, stood), cause, now);
                     }
                     return Err(why);
                 }
@@ -7875,7 +7878,7 @@ impl Engine {
     /// #9242: `crew`, with its part where it is to turn it or lay it down to be raised, is refused that as `r` says. It is
     /// counted as a refused put is (#8717): something loose can lie in the way of the turn, which nobody else knows to
     /// take away. Past its time the part is set down where it is and its place passed over, so that the crew's hands
-    /// are free; over somebody, it is carried aside. What the build says.
+    /// are free; over somebody, or where it would tip, it is carried aside. What the build says.
     #[allow(clippy::too_many_arguments)]
     fn refused_there(
         &mut self,
@@ -7907,8 +7910,9 @@ impl Engine {
         let a = at_member(m, crew, Verb::SetDown, BTreeMap::new());
         let c = &mut b.runner.controller;
         if let Err(no) = self.act(tree, c, &mut b.slots, &b.town, &a, now) {
-            if no.name == replica::edit::BURIES {
-                self.looks_aside(tree, b, (parent, crew), (reason, stood), None, now);
+            if carried_aside::rests_elsewhere(&no) {
+                let cause = Because::Refused(0);
+                self.looks_aside(tree, b, (parent, crew), (reason, stood), cause, now);
             }
             return would_tip(no);
         }

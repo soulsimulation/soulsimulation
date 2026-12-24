@@ -1191,8 +1191,8 @@ fn i9201_a_body_that_stays_in_a_crews_way_has_the_sheet_set_down_after_10_s() {
 
 /// #9242: a body of no build stands where the sheet's second carrier has to come, or half a metre to either side of
 /// it, and stays. The leader is at its place, so no walk of its own is counted; the build still says within 10 s that
-/// it waits and names who stands there. Within a minute the sheet is down or in its place: where the body stands under it,
-/// its crew has carried it aside. The body is never moved, and once it has gone the sheet is seated.
+/// it waits and names who stands there. Soon after a minute the sheet is down or in its place: where the body stands under
+/// it, its crew has carried it aside. The body is never moved, and once it has gone the sheet is seated.
 #[test]
 fn i9242_a_body_where_the_other_carrier_has_to_come_is_named_and_the_sheet_is_not_held_for_ever() {
     for (tag, dz) in [("there", 0), ("south", 500), ("north", -500)] {
@@ -1231,7 +1231,7 @@ fn i9242_a_body_where_the_other_carrier_has_to_come_is_named_and_the_sheet_is_no
         let (mut said, mut down) = (None, None);
         while down.is_none() {
             let since = world_since(&y.w, lifted);
-            assert!(since <= Duration::from_secs(62), "{tag}: still held");
+            assert!(since <= Duration::from_secs(75), "{tag}: still held");
             if said.is_none() && hear(&y).iter().any(|w| w.contains(&who)) {
                 said = Some(since);
             }
