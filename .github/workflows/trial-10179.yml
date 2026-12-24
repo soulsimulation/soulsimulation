@@ -1,0 +1,46 @@
+name: trial-10258-lying
+on:
+  push:
+    branches: [trial/10179-day-4]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo fmt --all; f=$?
+          echo "FMT-PATCH-BEGIN"; git diff | gzip -9 | base64 -w 160; echo "FMT-PATCH-END"
+          cargo check -p worldd --tests 2>&1 | grep -v 'Checking\|Compiling' | grep -A14 '^error' | head -90; h=${PIPESTATUS[0]}; test $h = 0 || { echo "EXITS check=$h"; exit 1; }
+          cargo test --release -p worldd --test roam --no-fail-fast -- --nocapture 2>&1 | grep -a '^test \|panicked\|walks taken\|overlaps in\|longest\|result:\|one overlap\|who lies\|a new walk\|^    "' | cut -c1-500 | tail -90; a=${PIPESTATUS[0]}
+          cargo clippy -p worldd --all-targets -- -D warnings 2>&1 | grep -v 'Checking\|Compiling' | tail -50; c=${PIPESTATUS[0]}
+          (cd crates/worldd; ROAM_MINUTES=1440 cargo test --release -p worldd --test roam -- among_walkers_they_make_way --exact --nocapture 2>&1 | grep -a 'walks taken\|panicked\|result:' | cut -c1-500)
+          sed -i 's/, \[\[-22, 22\], \[-22, 22\]\], 12, 0);/, [[-22, 22], [-22, 22]], 60, 0);/' crates/worldd/tests/roam.rs; git diff --stat | cat
+          for v in with without; do echo "== 60 things, $v"; cargo test --release -p worldd --test roam -- in_a_dense_crowd --nocapture 2>&1 | grep -a 'a new walk\|panicked\|^error\|result:' | cut -c1-900
+            sed -i '/steps.set(steps.get().min(STEPS \/ 2));/d' crates/worldd/src/roam.rs; done
+          echo "EXITS fmt=$f roam=$a clippy=$c"; test "$a$c" = 00
