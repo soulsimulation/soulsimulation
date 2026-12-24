@@ -192,7 +192,7 @@ fn i10315_a_rise_asked_on_the_way_to_a_seat_says_to_wait_until_it_is_in_it() {
     assert_eq!(
         on_way.as_deref(),
         Some(
-            "you are still on your way into your place; next: wait until you are in it, then rise"
+            "you are still on your way into your place; next: wait until you are in it, then rise; or stop, or walk off, which frees you at once"
         )
     );
     flop.expect("it is seated all the same");

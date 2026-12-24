@@ -111,19 +111,23 @@ prove interrupted pending operations or crash replay.
    sequence, ...], 6: {name: id}}`, naming the entries that carried it out (one act may be several, since each entry
    writes one node); 6 is an edit's (rule 15), left out when empty. An undo's or redo's that left something its edit
    had set as it is now adds `8: words` and `11: [name, ...]` (#9771: `souls:weather`, a creator's weather that has
-   ended by itself since; #10401: `souls:changed-since`, what somebody has changed since; the rest of the edit is
-   undone; #10415: `souls:put-beside`, a thing that stands beside its place, for another stands there by now), and so
-   does an edit's whose state values were brought to ones their fields take (rule 15: `souls:state-value`, #9928).
-   With `souls:changed-since`, `12: [{1: thing, 2: fact, 3: field, 4: why, 5: other}, ...]` says each as a fact, at
-   most 32 (the words count the rest): fact `place`, `field` (the one numbered 3), `there` or `join`; why `changed`
-   (by the body 5, when everyone may see it), `holds` (5 was put in it since), `in-use` (things are of the kind it
-   defines), `gone`, `nowhere` (what it was in or joined to is gone) or `with` (it only makes sense with 5, which
-   stays); and with `souls:put-beside` fact `place`, why `taken` (by 5, when everyone may see it). A refusal is `{..,
-   3: 2, 4: reason, 5: version now, 6: [node, ...], 7: operation, 8: detail}`, naming what changed since its basis (6
-   left out when empty), for an edit, the operation that failed by its place in the batch (7 left out when none), and
-   the refusal's own words (8: UTF-8 bytes, at most 240, left out when it has none; words over 240 are cut at a word
-   and end in `…`, and a next step, last after `; next: `, is kept whole: the words before it are cut, and only a
-   step over 240 alone is cut,
+   ended by itself since; #10401: `souls:changed-since`, what somebody has changed since, and `souls:gone-on`, what
+   went behind another on a line that has gone on without it: a move of it is not taken back, for it would stand in
+   the way there, and one that was removed is back by itself, each with what to do; the rest of the edit is undone;
+   #10415: `souls:put-beside`, a thing that stands beside its place, for another stands there by now), and so does an
+   edit's whose state values were brought to ones their fields take (rule 15: `souls:state-value`, #9928). With
+   either of #10401's, `12: [{1: thing, 2: fact, 3: field, 4: why, 5: other}, ...]` says each as a fact, at most 32
+   (the words count the rest): fact `place`, `field` (the one numbered 3), `there` or `join`; why `changed` (by the
+   body 5, when everyone may see it), `holds` (5 was put in it since), `in-use` (things are of the kind it defines),
+   `gone`, `nowhere` (what it was in or joined to is gone), `with` (it only makes sense with 5, which stays: 1 itself
+   where that is another fact of it) or `gone-on` (it went behind 5; of a `place` it stays where it is, of `there` it
+   is back). Each fact that stays is said once; one of a thing that is not for everyone is only counted in the words.
+   With `souls:put-beside`, fact `place`, why `taken` (by 5, when everyone may see it). A refusal is `{.., 3: 2, 4:
+   reason, 5: version now, 6: [node, ...], 7: operation, 8: detail}`, naming what changed since its basis (6 left out
+   when empty), for an edit, the operation that failed by its place in the batch (7 left out when none), and the
+   refusal's own words (8: UTF-8 bytes, at most 240, left out when it has none; words over 240 are cut at a word and
+   end in `…`, and a next step, last after `; next: `, is kept whole: the words before it are cut, and only a step
+   over 240 alone is cut,
    with the words before it left out (#9085); `together.too-far`'s say how far apart and how far the
    move reaches, and a form whose move is out of reach says how far its thing is and the move's reach, `look: 31200 mm
    to <id>, reach 20000 mm`; an aimed move at a thing it does not see adds `, not in sight`, or past 60 m `, sight 60000

@@ -21,7 +21,7 @@ use replica::rules::json::Value as Json;
 use replica::world_model::Kind;
 use sim::edit::PlannedMap;
 use sim::edit::safety::{self, Guard, Known, Who};
-use sim::edit::undo::Asides;
+use sim::edit::undo::{Asides, Preview};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -115,7 +115,7 @@ pub struct Ask<'a> {
     pub actor: Actor,
     pub creator: Option<Id>,
     pub redo: bool,
-    pub effects: Vec<Effect>,
+    pub would: Preview,
     pub copy: &'a Replica,
     pub kinds: &'a BTreeMap<String, Kind>,
     /// The entries a thing reads its places from.
@@ -140,12 +140,13 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
         }
     }
     // A live claim's area is its holder's: the lead's undo may not reach into it (#3727).
-    replica::edit::claims::judge_effects(a.copy, &a.effects)?;
+    let Preview { effects, exact } = a.would;
+    replica::edit::claims::judge_effects(a.copy, &effects)?;
     let souls = buildsafe::judged(buildsafe::souls(a.copy, a.kinds), a.moving);
     let ground = buildsafe::open_ground(a.copy);
     let (effects, asides) = match ground {
-        Some(g) => aside::beside(a.copy, g, a.entries, a.effects)?,
-        None => (a.effects, Asides::new()),
+        Some(g) => aside::beside(a.copy, (g, &exact), a.entries, effects)?,
+        None => (effects, Asides::new()),
     };
     if !asides.is_empty() {
         replica::edit::claims::judge_effects(a.copy, &effects)?;

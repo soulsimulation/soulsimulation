@@ -2577,8 +2577,8 @@ impl EditQueue {
 
 enum CheckJob {
     Edit(Id, Edit, Minter, u64),
-    /// A creator's undo or redo (#3694): the asker, whether a redo, and the effects the clock's history previewed.
-    Undo(Box<(Id, Actor, bool, Vec<Effect>)>),
+    /// A creator's undo or redo (#3694): the asker, whether a redo, and what the clock's history previewed.
+    Undo(Box<(Id, Actor, bool, sim::edit::undo::Preview)>),
     /// A Soul's set-down (#3604).
     SetDown(crate::setdown::Ask),
     /// A form's things made where its body stands (#6520), by its run's cursor.
@@ -3839,7 +3839,8 @@ impl Clock {
             Some(l) => l.life.body_of(*soul)?,
             None => *soul,
         };
-        let words = crate::needs::legs_held(&self.bodies.as_ref()?.slots, body)?;
+        let b = self.bodies.as_ref()?;
+        let words = crate::needs::legs_held(&b.slots, body, b.runner.now)?;
         let mut out = answer.clone();
         if let Answer::Refused { detail, .. } = &mut out {
             *detail = said(reason.as_str(), &words);
@@ -5306,10 +5307,10 @@ impl Clock {
                     .history
                     .preview(redo, &self.replica, &world, actor, now)
                 {
-                    Ok(effects) => {
+                    Ok(would) => {
                         if let Some(tx) = &self.edits
                             && tx
-                                .send(CheckJob::Undo(Box::new((id, actor, redo, effects))))
+                                .send(CheckJob::Undo(Box::new((id, actor, redo, would))))
                                 .is_ok()
                         {
                             self.edit_job_out();
@@ -11644,7 +11645,9 @@ impl Clock {
         }
         // #10315: a rise asked while its body's form still brings it to its place is told to wait until it is in it.
         let rises = |a: &crate::bodies::Asked| {
-            a.ask == replica::move_check::Ask::Rise && self.forms.forms.to_a_place(a.body)
+            a.ask == replica::move_check::Ask::Rise
+                && self.forms.forms.to_a_place(a.body)
+                && b.slots.held_by(a.body).is_none()
         };
         let early: BTreeSet<Id> = (asks.iter().filter(|(_, a)| rises(a)))
             .map(|(id, _)| *id)
@@ -15247,7 +15250,7 @@ fn edit_checker(
                     CheckJob::Edit(id, e, reserved, end) => (id, e, reserved, end),
                     // An undo or a redo (#3694): the creator, G2's rule and the maps on its previewed part.
                     CheckJob::Undo(job) => {
-                        let (id, actor, redo, effects) = *job;
+                        let (id, actor, redo, would) = *job;
                         // Its time by stage, as an edit's (#5216, #8714).
                         let stages = measures::EditStages::start();
                         let (snapshot, late) = match walkers.fresh(need, fresh_wait) {
@@ -15286,7 +15289,7 @@ fn edit_checker(
                                     actor,
                                     creator: who,
                                     redo,
-                                    effects,
+                                    would,
                                     copy: &copy,
                                     kinds: &kinds,
                                     entries: &entries,

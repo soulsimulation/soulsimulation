@@ -6,7 +6,7 @@
 //! - **What was there first keeps its place.** Only a thing the undo itself puts somewhere is put elsewhere, with all that
 //!   is in it. Two that it brings back together stand as they stood.
 //! - **What has to be exactly where it was is refused**, naming what is in its way: a thing in a slot, one joined to
-//!   something that stays, and one with no clear spot so near. So is one that the undo only gives another shape.
+//!   something that stays, one that goes with others on a line from there, and one with no clear spot so near. So is one that the undo only gives another shape.
 //! - Not here: a body in the way, which the guard judges for the spot found (`super::check`).
 
 use super::{part_on, refused};
@@ -24,7 +24,7 @@ use sim::edit::undo::{Aside, Asides};
 use sim::ground::scene::Terrain;
 use sim::slots::hands::kind_words;
 use sim::structure::Structure;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -100,10 +100,10 @@ fn pair(tree: &Tree, posed: &BTreeMap<Id, &mut Pose>, two: [Id; 2]) -> Option<(O
 }
 
 /// `effects`, an undo's or a redo's on `copy`, with each thing they would stand through another on the open `ground` put
-/// beside it (the module's notes), and which those are. `entries` are the world's.
+/// beside it (the module's notes), and which those are. Those of `exact` go nowhere else. `entries` are the world's.
 pub fn beside(
     copy: &Replica,
-    ground: Id,
+    (ground, exact): (Id, &BTreeSet<Id>),
     entries: &Arc<Json>,
     mut effects: Vec<Effect>,
 ) -> Result<(Vec<Effect>, Asides), Refused> {
@@ -142,7 +142,7 @@ pub fn beside(
         let Some((who, pose)) = who.and_then(|id| Some((id, poses.remove(&id)?))) else {
             return blocked(who, "and what changes is its shape, not its place");
         };
-        if pose.frame.slot.is_some() || joined(&after, structure, who) {
+        if pose.frame.slot.is_some() || exact.contains(&who) || joined(&after, structure, who) {
             return blocked(Some(who), "and it fits nowhere else");
         }
         let from = asides.get(&who).map_or(pose.position, |a: &Aside| a.from);

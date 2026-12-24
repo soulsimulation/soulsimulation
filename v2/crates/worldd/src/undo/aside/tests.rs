@@ -101,13 +101,26 @@ fn moves(w: &W, to: &[(Id, [i64; 2])]) -> Vec<Effect> {
 }
 
 fn asked(w: &W, effects: Vec<Effect>) -> Result<(Vec<Effect>, Asides), Refused> {
-    beside(&w.live, w.ground, &w.entries, effects)
+    beside(&w.live, (w.ground, &BTreeSet::new()), &w.entries, effects)
 }
 
 /// How far the effects put `id` from the middle, m.
 fn off(effects: &mut [Effect], id: Id) -> f64 {
     let at = posed(effects)[&id].position;
     metres(at, Vec3::new(HERE[0] * 1_000_000, 0, HERE[1] * 1_000_000))
+}
+
+/// One that goes with others on a line from there fits nowhere else: refused, naming what stands there.
+#[test]
+fn i10415_what_goes_with_others_from_there_is_not_put_beside_it() {
+    let w = world(&[([0, 0], 300), ([8_000, 0], 300)]);
+    let [there, back] = [w.boxes[0], w.boxes[1]];
+    let exact = BTreeSet::from([back]);
+    let effects = moves(&w, &[(back, [0, 0])]);
+    let no = beside(&w.live, (w.ground, &exact), &w.entries, effects).expect_err("exact");
+    assert_eq!(no.name, OVERLAPS);
+    assert!(no.detail.contains(&show(there)), "{}", no.detail);
+    assert!(no.detail.contains("fits nowhere else"), "{}", no.detail);
 }
 
 #[test]

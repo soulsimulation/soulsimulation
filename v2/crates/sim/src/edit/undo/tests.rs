@@ -329,8 +329,8 @@ pub(super) fn place(name: u64, kind: &Name, parent: Ref, at: Spot) -> Op {
     }
 }
 
-/// The fields of `node` as they read, but for the sky's, by one hash.
-fn reads(w: &W, node: Id) -> replica::ids::Hash {
+/// The fields of `node` as they read, but for the sky's, each by its hash.
+fn reads(w: &W, node: Id) -> BTreeMap<u64, replica::ids::Hash> {
     let unset = Unset::on(w.live.tree(), &w.history.states);
     let sky = |k: &u64| SKY.iter().any(|facts| facts.contains(k));
     left::fields(&unset, node, (0..200).filter(|k| !sky(k)))
