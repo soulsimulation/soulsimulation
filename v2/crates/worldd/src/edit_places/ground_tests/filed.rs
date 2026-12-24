@@ -426,9 +426,9 @@ fn i10384_what_filing_an_edits_places_costs_on_the_clock() {
             rows.push(json::parse(&kind_row(k)).unwrap());
         }
     }
-    let mut house = Field::of(&facts.to_json(), kinds.clone());
+    let house = Field::of(&facts.to_json(), kinds.clone());
     let floor = house.w.id("building/floor-0");
-    let mut pond = Field::of(&flat(&kinds, &[]), kinds);
+    let pond = Field::of(&flat(&kinds, &[]), kinds);
     let ground = pond.w.town.ground;
     let id = |n: i64| Id::new(Scope([0x7e; 16]), n as u64 + 1).unwrap();
     let grid = |f: &Field, pitch: i64| -> Vec<(Id, Change)> {
@@ -440,9 +440,9 @@ fn i10384_what_filing_an_edits_places_costs_on_the_clock() {
     let (close, apart) = (grid(&house, 500), grid(&house, 1_300));
     let boat = vec![pond.create(id(0), "eden:canoe", ground, FAR_OUT)];
     for (what, f, changes) in [
-        ("200 chairs close together", &mut house, close),
-        ("200 chairs with room", &mut house, apart),
-        ("a boat far out", &mut pond, boat),
+        ("200 chairs close together", &house, close),
+        ("200 chairs with room", &house, apart),
+        ("a boat far out", &pond, boat),
     ] {
         let (part, cut) = f.part(changes);
         let entry = f.w.town.entry();

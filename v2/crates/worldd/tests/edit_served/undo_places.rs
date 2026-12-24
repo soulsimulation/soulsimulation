@@ -338,7 +338,15 @@ fn i10384_a_boat_is_boarded_where_an_edit_or_an_undo_leaves_it() {
     let s = Seats::of("i10384-boat", &pond(), "moored", (0, 0));
     let served = s.serve();
     let (mut ada, a) = s.soul(0);
-    s.boards("there at the start", (&mut ada, a), s.im.nodes["moored"]);
+    let moored = s.im.nodes["moored"];
+    s.boards("there at the start", (&mut ada, a), moored);
+    s.edit(&[Op::Move {
+        node: Ref::Node(moored),
+        at: s.spot([10, -8]),
+    }]);
+    s.boards("there at the start, and moved", (&mut ada, a), moored);
+    s.does("its move undone", &Asked::Undo);
+    s.boards("there at the start, its move undone", (&mut ada, a), moored);
     let boat = s.edit(&[s.chair([10, 0])])[&1];
     let node = Ref::Node(boat);
     s.boards("a creator placed", (&mut ada, a), boat);
