@@ -475,7 +475,11 @@ async fn a6585_a_sockets_mailbox_flood_makes_a_bounded_number_of_calls() {
     assert!(most <= mailbox::SOCKET_CALLS, "{most} at once");
     assert_eq!(replied, calls, "each call's answer goes back to the socket");
     let busy = refused.len();
-    assert_eq!(busy, sent - calls, "the rest answered busy, each by its own n");
+    assert_eq!(
+        busy,
+        sent - calls,
+        "the rest answered busy, each by its own n"
+    );
     assert!(refused.iter().all(|n| *n < sent) && !refused.contains(&0));
     assert_eq!(gw.mailbox_calls.refused(), (sent - calls) as u64);
     let line = gw.mailbox_calls.minute_line().unwrap();
