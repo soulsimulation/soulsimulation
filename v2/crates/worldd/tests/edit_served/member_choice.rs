@@ -184,12 +184,19 @@ fn i9142_a_crew_lifts_the_long_part_it_first_walks_to() {
     assert!(!said.iter().any(gathering), "{said:?}");
 }
 
-/// A pallet stands where one of the crew has to stand to lift the nearest frame. It is given up, and another is lifted.
+/// A pallet stands at each end of the nearest frame, where one of the crew has to stand to lift it. It is given up, and
+/// another is lifted.
 #[test]
 fn i9142_a_part_nobody_can_get_to_is_given_up_for_another() {
-    let row = row("choice-given-up", &[("mars:pallet_crates", -2_900, 1_150)]);
+    let row = row(
+        "choice-given-up",
+        &[
+            ("mars:pallet_crates", -2_900, -6_800),
+            ("mars:pallet_crates", -2_900, 700),
+        ],
+    );
     let (lifted, _) = row.first_lift(Duration::from_secs(120));
     let (part, _) = lifted.expect("a frame is lifted");
-    assert_ne!(part, row.frames[0], "the one with a pallet at its foot");
+    assert_ne!(part, row.frames[0], "the one between the pallets");
     assert!(row.frames.contains(&part));
 }

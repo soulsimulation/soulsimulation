@@ -1274,7 +1274,7 @@ pub(super) struct Choice {
     /// chosen like any other.
     job: (u64, Id),
     at: Vec3,
-    /// By place and part, how far the crew was from its places in all when it was nearest to them, µm.
+    /// By place and part, how far the crew had to go to its places in all when it was nearest to them, µm.
     nearest: BTreeMap<(u64, Id), i64>,
     /// When it last came nearer.
     since: Micros,
@@ -1292,7 +1292,7 @@ impl Choice {
         }
     }
 
-    /// The crew is `far` µm in all from its places by the part of `job`, which lies at `at`. [`LED_NEARER`] nearer than
+    /// The crew has `far` µm to go in all to its places by the part of `job`, which lies at `at`. [`LED_NEARER`] nearer than
     /// it has been to that part starts the count again. A part it had gone for before and goes for again does not: a
     /// crew that walks to and fro between two comes no nearer to either.
     fn seen(&mut self, job: (u64, Id), at: Vec3, far: i64, now: Micros) {
@@ -1301,6 +1301,12 @@ impl Choice {
         if far.saturating_add(LED_NEARER) <= *nearest {
             (*nearest, self.since) = (far, now);
         }
+    }
+
+    /// Whether the part of `job`, which lies at `at`, stays the crew's choice before one that lies nearer: while they come
+    /// nearer to it. Once they have not for [`LED_SAID`] it is a part like any other again.
+    fn keeps(&self, job: (u64, Id), at: Vec3, now: Micros) -> bool {
+        (self.job, self.at) == (job, at) && now - self.since < LED_SAID
     }
 
     /// What the build says once the crew has come no nearer for [`LED_SAID`], `late` not standing at its place yet.
@@ -1333,6 +1339,10 @@ fn i9142_a_crew_that_walks_to_and_fro_between_two_parts_is_counted() {
     // It stops short: said 10 s after it last came nearer.
     c.seen(a, Vec3::ZERO, 31 * m, 68 * sec);
     assert!(!says(&c, 68 * sec) && says(&c, 69 * sec));
+    // Until then it is kept, and no other part or one that has been moved is.
+    let moved = Vec3::new(1, 0, 0);
+    assert!(c.keeps(a, Vec3::ZERO, 68 * sec) && !c.keeps(a, Vec3::ZERO, 69 * sec));
+    assert!(!c.keeps(b, Vec3::ZERO, 68 * sec) && !c.keeps(a, moved, 68 * sec));
     // And no more once it goes on.
     c.seen(a, Vec3::ZERO, 30 * m, 70 * sec);
     assert!(!says(&c, 70 * sec));
@@ -2283,8 +2293,16 @@ impl Engine {
                             .and_then(|h| tree.node(h))
                             .and_then(|n| n.place())
                     {
+                        // By the way each still has to go: one that walks round something comes nearer.
                         let far = |(m, (_, p, _)): (&&Member, &Spot)| {
-                            c.body(m.body).map_or(0, |b| apart(b.pose.position, *p))
+                            let mut from = c.body(m.body).map_or(*p, |b| b.pose.position);
+                            let mut way = 0i64;
+                            let left = b.town.corners_left(m.body).map_or(vec![], |l| l.1);
+                            for next in left.iter().map(|q| Vec3::new(q[0], 0, q[1])).chain([*p]) {
+                                way = way.saturating_add(apart(from, next));
+                                from = next;
+                            }
+                            way
                         };
                         let far = free.iter().zip(places).map(far).sum();
                         let joins: BTreeSet<Id> = members.iter().map(|m| m.intent).collect();
@@ -4107,7 +4125,7 @@ impl Engine {
                     // #9142: the part the crew walks to already stays its choice: nearest is by where the first of
                     // them is, and on its way to one end of a long part another may come to lie nearer.
                     let kept = self.choices.get(&plan);
-                    let kept = kept.is_some_and(|c| (c.job, c.at) == ((slot, n.id()), pos));
+                    let kept = kept.is_some_and(|c| c.keeps((slot, n.id()), pos, now));
                     // After a lay the carry's ordinary goal is over. Prefer stock already
                     // admitted for this raise over a second pickup.
                     let order = (geo.is_none(), !kept, distance);
