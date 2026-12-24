@@ -4295,8 +4295,8 @@ async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refuse
     );
     let seat = replica::world_model::show(chair);
     assert!(
-        jumped.detail.contains(&format!("held sitting by {seat}"))
-            && jumped.detail.contains("a rise ends it"),
+        jumped.detail.contains(&format!("sitting in {seat}"))
+            && jumped.detail.contains("next: rise, then ask again"),
         "the refusal names the seat and the rise: {}",
         jumped.detail
     );
@@ -4446,6 +4446,8 @@ mod two_bays;
 mod undo_after;
 #[path = "edit_served/undo_first.rs"]
 mod undo_first;
+#[path = "edit_served/undo_places.rs"]
+mod undo_places;
 
 /// The kind names of the content entries (`souls-entry/1`) under `dir`, read as `worldd seed --entries` reads them.
 fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {

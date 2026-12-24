@@ -3,10 +3,12 @@
 //! previews the inverse effects it would write (G1's gate and what changed since, lookups only). The edit checker's
 //! thread then does here what it does for an edit: it confirms the asker is the world's creator, judges the would-be
 //! part by G2's safety rule on its town (BUILDSAFE: an undo that would bury a Soul, cut it off or change what it uses
-//! is refused by name, never repaired), and prepares the walkers' maps from the same part. At the next tick the clock
-//! writes the undo through the history, whose rule finds the same effects and judges the bodies as they stand.
+//! is refused by name, never repaired), and prepares the walkers' maps from the same part, and the places of what it
+//! brings back, takes away or moves (#10360). At the next tick the clock writes the undo through the history, whose rule
+//! finds the same effects and judges the bodies as they stand.
 
 use crate::buildsafe::{self, PreparedMaps, TownCopy};
+use crate::edit_places::Projection;
 use crate::measures;
 use replica::apply::Replica;
 use replica::edit::{Refused, Unsafe};
@@ -14,6 +16,7 @@ use replica::effects::{Actor, Effect, Part};
 use replica::encode::{Value, encode};
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
+use replica::rules::json::Value as Json;
 use replica::world_model::Kind;
 use sim::edit::PlannedMap;
 use sim::edit::safety::{self, Guard, Known, Who};
@@ -30,6 +33,8 @@ pub struct Checked {
     pub classes: BTreeMap<Size, Guard>,
     pub souls: Vec<Who>,
     pub maps: Option<PreparedMaps>,
+    /// The places of the things it changes, filed as an edit's are.
+    pub places: Projection,
 }
 
 fn refused(name: &'static str, detail: impl Into<String>) -> Refused {
@@ -109,6 +114,8 @@ pub struct Ask<'a> {
     pub effects: Vec<Effect>,
     pub copy: &'a Replica,
     pub kinds: &'a BTreeMap<String, Kind>,
+    /// The entries a thing reads its places from.
+    pub entries: &'a Json,
     pub moving: &'a [Who],
     pub sizes: &'a BTreeMap<Id, Size>,
     pub source: Option<&'a buildsafe::MapBasis>,
@@ -159,6 +166,7 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
     .map_err(unchecked)?;
     a.stages.end(measures::EDIT_PLAN);
     judge(&guard, &classes, a.sizes, &souls)?;
+    let places = Projection::of_undo(a.copy, &part, a.entries)?;
     a.stages.end(measures::EDIT_PLACES);
     let maps = a
         .source
@@ -175,6 +183,7 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
         classes,
         souls,
         maps,
+        places,
     })
 }
 
