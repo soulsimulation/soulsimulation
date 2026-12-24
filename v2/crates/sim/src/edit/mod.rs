@@ -914,44 +914,17 @@ fn effects(
                 field: on,
                 rows,
             } => {
-                // #3728: the field with the rows merged in, as one set (`replica::edit::merged_rows`); the check has
-                // refused rows that do not merge, so the field as it is stands in for none.
-                // #8380: rows that only replace rows the field holds are written as those rows alone, so a land
-                // edit's part carries the tiles it changes and never the whole terrain again.
                 let n = id(*node);
-                let now = field(tree, &fields, n, *on);
-                // #8380: the check merged these rows into the field as its copy held it. Rows that no longer go into
-                // the field as it is now are refused whole; the field as it was once stood in for them, and the
-                // operation then wrote nothing while the rest of its batch committed.
-                let to = replica::edit::rows_merged(Some(&now), rows).map_err(|why| Refused {
-                    op: Some(index),
-                    name: "edit.stale",
-                    detail: format!(
-                        "the rows no longer go into field {on} of {} as it is now ({why})",
-                        show(n)
-                    ),
-                })?;
-                // #8380: rows that leave the field as it is write nothing. They once wrote the whole field as a set
-                // (a terrain's 5.4 MB for a cells row of no amounts, or for a whole row the field already holds).
-                if to == now {
+                // Whether an operation after this one may read the field as this one leaves it.
+                let read_later = edit.ops[index + 1..].iter().any(|op| match op {
+                    Op::Rows { node: m, field, .. } => m == node && field == on,
+                    Op::Doorway { .. } | Op::Link { .. } | Op::Remove { .. } => true,
+                    _ => false,
+                });
+                let Some(change) =
+                    rows_change(tree, &mut fields, (index, n, *on), rows, read_later)?
+                else {
                     continue;
-                }
-                let change = match tree.changed_to(*on, &now, &to) {
-                    Some((rows, len)) => {
-                        fields.insert((n, *on), to);
-                        Change::Rows {
-                            node: n,
-                            field: *on,
-                            rows,
-                            len,
-                        }
-                    }
-                    None => Change::Set {
-                        node: n,
-                        field: *on,
-                        to,
-                        by: None,
-                    },
                 };
                 (n, audience(*node), change)
             }
@@ -1035,6 +1008,68 @@ fn effects(
             rest: Rest::new(),
         })
         .collect())
+}
+
+/// The change that the rows operation `rows`, the batch's `index`th, comes to on field `on` of `node`: none when it
+/// leaves the field as it is.
+///
+/// #3728: the field with the rows merged in, as one set (`replica::edit::merged_rows`); the check has refused rows that
+/// do not merge. #8380: rows that only replace rows the field holds are written as those rows alone, so a land edit's
+/// part carries the tiles it changes and never the whole terrain again.
+fn rows_change(
+    tree: &Tree,
+    fields: &mut BTreeMap<(Id, u64), Value>,
+    (index, node, on): (usize, Id, u64),
+    rows: &[Value],
+    read_later: bool,
+) -> Result<Option<Change>, Refused> {
+    let change = |rows, len| Change::Rows {
+        node,
+        field: on,
+        rows,
+        len,
+    };
+    // #10197: the rows alone, of the field where it stands, when nothing else in the batch has to do with the field.
+    // What follows gives the same, and makes the field anew more than once to say so: this runs at the tick, and a large
+    // ground's tiles are the whole world's (86 MB at 4 km a side, 145 ms).
+    if !read_later && !fields.contains_key(&(node, on)) {
+        let held = tree
+            .handle(node)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.fields().get(&on));
+        if let Some(rows) = held.and_then(|now| replica::edit::rows_changed(now, rows)) {
+            return Ok((!rows.is_empty()).then(|| change(rows, None)));
+        }
+    }
+    let now = field(tree, fields, node, on);
+    // #8380: the check merged these rows into the field as its copy held it. Rows that no longer go into the field as
+    // it is now are refused whole; the field as it was once stood in for them, and the operation then wrote nothing
+    // while the rest of its batch committed.
+    let to = replica::edit::rows_merged(Some(&now), rows).map_err(|why| Refused {
+        op: Some(index),
+        name: "edit.stale",
+        detail: format!(
+            "the rows no longer go into field {on} of {} as it is now ({why})",
+            show(node)
+        ),
+    })?;
+    // #8380: rows that leave the field as it is write nothing. They once wrote the whole field as a set (a terrain's
+    // 5.4 MB for a cells row of no amounts, or for a whole row the field already holds).
+    if to == now {
+        return Ok(None);
+    }
+    Ok(Some(match tree.changed_to(on, &now, &to) {
+        Some((rows, len)) => {
+            fields.insert((node, on), to);
+            change(rows, len)
+        }
+        None => Change::Set {
+            node,
+            field: on,
+            to,
+            by: None,
+        },
+    }))
 }
 
 fn field(tree: &Tree, staged: &BTreeMap<(Id, u64), Value>, node: Id, key: u64) -> Value {
@@ -1235,6 +1270,41 @@ mod doorway_lowering_tests {
         assert!(
             matches!(&sets[0], Change::Set { node, field: F_SOLIDS, to: Value::Array(r), .. } if *node == wall && *r == want)
         );
+    }
+
+    /// #10197: rows put into a field that nothing else in the batch has to do with come to the same change as where
+    /// something may read it later, which makes the whole field anew: a row replaced, none that differs, one added.
+    #[test]
+    fn a_change_of_rows_is_the_same_whether_the_field_is_made_anew_or_not() {
+        let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let wall = im.nodes["building"];
+        let node = im.tree.node(im.tree.handle(wall).unwrap()).unwrap();
+        let Value::Array(rows) = &node.fields()[&F_SOLIDS] else {
+            panic!("solid rows")
+        };
+        let Value::Array(mut first) = rows[0].clone() else {
+            panic!("a row")
+        };
+        first.push(Value::Uint(1));
+        let added = Value::Array(vec![Value::Nint(9_999), Value::Nint(9_999)]);
+        for (rows, some) in [
+            (vec![Value::Array(first)], true),
+            (vec![rows[0].clone()], false),
+            (vec![added], true),
+        ] {
+            let change = |read_later| {
+                rows_change(
+                    &im.tree,
+                    &mut BTreeMap::new(),
+                    (0, wall, F_SOLIDS),
+                    &rows,
+                    read_later,
+                )
+                .unwrap()
+            };
+            assert_eq!(change(false), change(true));
+            assert_eq!(change(false).is_some(), some);
+        }
     }
 
     #[test]
