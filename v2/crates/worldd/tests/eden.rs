@@ -4914,7 +4914,7 @@ fn punts(facts: &str, tag: &str) -> Vec<Punt> {
     punts
 }
 
-/// #10448: each of Eden's waters has its punt where its rider steps off on foot. `ci.sh walk` runs it when a world's
+/// #10448: each of Eden's waters has its punt where its rider steps off on foot. `ci.sh eden-uses` runs it when Eden's
 /// template changes: a path laid otherwise takes a punt away without a word, or leaves it under a jetty.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
@@ -5403,7 +5403,7 @@ fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
         stand_on_something(on);
     }
     let [up, down] = climbed.map(|c| c.2[0].0);
-    assert!(up > down + 1.0, "up the steps: {up:.2} m, {down:.2} m below");
+    assert!(up > down + 1.0, "up the steps: {up:.2} m from {down:.2} m");
     let shapes: Vec<u64> = logged.iter().map(|c| c.1).collect();
     assert_eq!(
         shapes,

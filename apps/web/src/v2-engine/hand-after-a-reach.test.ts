@@ -18,6 +18,7 @@ import { RecordedGaitContinuity } from '../../../../mars/viewer/app/engine-view/
 import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
 import { palm, type Arm } from '../../../../mars/viewer/app/engine-view/rig.ts';
 import { CONTACT_FADE, WorldIdleLife, type IdleSoul } from '../WorldIdleLife.ts';
+import { WorldMotionHistory } from '../WorldMotionHistory.ts';
 
 await seededLooksReady();
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, FRAME = 1_000_000 / 60, AT = T0 + 6_000_000;
@@ -81,8 +82,9 @@ function takesOf(r: Reach) {
       carryChanges: [...(here(AT) ? [{ at: AT, node: 'c.1', pose: to }] : []), ...(here(then) ? [{ at: then, node: 'c.2', pose: other }] : []), ...(here(lays) ? [{ at: lays, node: r.mode === 'put' ? 'c.2' : 'c.1', pose: { ...onTable, slot: 4 } }] : []), ...(r.again !== undefined && here(AT + r.again) ? [{ at: AT + r.again, node: 'c.1', pose: inHand }] : [])] } } as never);
   }
   const chunks = (b.view.takes.chunks as unknown as { take: Take }[]).slice().sort((x, y) => x.take.startTick - y.take.startTick), gait = new RecordedGaitContinuity();
-  return chunks.map((c) => ({ take: c.take, walked: gait.offsets(chunks as never, c as never) }));
+  return chunks.map((c) => ({ take: c.take, walked: gait.offsets(chunks as never, c as never), chunk: c as unknown as Chunk }));
 }
+type Chunk = Parameters<WorldMotionHistory['history']>[1];
 type Frame = { ms: number; activity: string; palm: Record<'left' | 'right', THREE.Vector3>; holds: boolean; body: HumanViews; root: THREE.Object3D };
 /** A sample without the look its id picks, in the poses it comes from too (a pose of another look is none to come from). */
 function plain<T extends object>({ bodyModel: _, ...p }: T & { bodyModel?: unknown }): T {
@@ -92,9 +94,10 @@ function plain<T extends object>({ bodyModel: _, ...p }: T & { bodyModel?: unkno
   return p as T;
 }
 /** Every picture from `before` µs before the world's moment (0.6 s) to 2.4 s after it, at 60 a second, `phase` s into the idle turns.
- *  `elsewhere`: looking back from a time when the things lie somewhere again, so the page has no picture of them for the hand. */
-function play(tpl: Awaited<ReturnType<typeof template>>, r: Reach, phase: number, each?: (f: Frame) => void, before = 600_000, elsewhere = false): Frame[] {
-  const takes = takesOf(r); let inLayer = true;
+ *  `elsewhere`: looking back from a time when the things lie somewhere again, so the page has no picture of them for the hand.
+ *  `cold`: the page opens with the first of these pictures, and its stream begins with the part that one lies in (#10441). */
+function play(tpl: Awaited<ReturnType<typeof template>>, r: Reach, phase: number, each?: (f: Frame) => void, before = 600_000, elsewhere = false, cold = false): Frame[] {
+  const takes = takesOf(r), stream = new WorldMotionHistory(null, new AbortController().signal), gait = new RecordedGaitContinuity(), first = takes.find((x) => (AT - before) / 50_000 < x.take.startTick + x.take.ticks)!.take.startTick; let inLayer = true;
   const picture = (_entry?: unknown, mode?: string) => { if (mode !== 'probe' && (inLayer || elsewhere)) return null; const object = new THREE.Mesh(new THREE.BoxGeometry(.08, .08, .08), new THREE.MeshBasicMaterial()); return { object, grip: r.thing?.box ? r.thing.grip.map((n) => n / 1000) as [number, number, number] : [0, .04, 0] as [number, number, number], bounds: r.thing?.box ?? { min: [-.04, 0, -.04] as [number, number, number], max: [.04, .08, .04] as [number, number, number] }, dispose() { object.geometry.dispose(); } }; };
   const people = new TakePeople(takes[0].take, { heldPicture: picture as never }), views = (people as unknown as { humans: HumanViews }).humans, out: Frame[] = [];
   let until = Infinity; // (until it takes hold of the load, s)
@@ -105,7 +108,11 @@ function play(tpl: Awaited<ReturnType<typeof template>>, r: Reach, phase: number
     for (let k = 0, t = AT - before; t < AT + 2_400_000; t = AT - before + ++k * FRAME) {
       const tick = t / 50_000, { take, walked } = takes.find((x) => x.take.startTick <= tick && tick < x.take.startTick + x.take.ticks)!;
       if (r.loads !== undefined) until = (AT + r.loads - t) / 1e6;
-      people.setTake(take, walked); people.setWaterHistory(takes.map((x) => x.take).filter((x) => x.startTick <= take.startTick + take.ticks && x.startTick + x.ticks >= tick - 80)); // the windows the live page keeps (WorldMotionHistory)
+      if (cold) {
+        const live = takes.map((x) => x.chunk).filter((c) => c.fromTick >= first && c.toTick <= tick + 40), own = live.find((c) => c.take === take)!;
+        void stream.start(live, tick + 30, 30, 'same', () => 'same');
+        people.setTake(take, gait.offsets(live as never, own as never)); people.setWaterHistory(stream.history(live, own, tick).map((c) => c.take));
+      } else { people.setTake(take, walked); people.setWaterHistory(takes.map((x) => x.take).filter((x) => x.startTick <= take.startTick + take.ticks && x.startTick + x.ticks >= tick - 80)); } // the windows the live page keeps (WorldMotionHistory)
       people.show((tick - take.startTick) * 0.05, t / 1e6 + phase);
       inLayer = !people.heldEntriesOf(Object.keys(views.bones())[0])?.entries.length; people.heldAgain();
       const [id, bones] = Object.entries(views.bones())[0], root = views.bodyObject(id)!, arms = (bones as unknown as { arms: { side: 'left' | 'right'; palm: [number, number, number] }[] }).arms;
@@ -784,5 +791,26 @@ test('#9658: a thing with its grip on its far side is held beside the forearm, n
       const far = Math.max(...f.slice(1).flatMap((x, k) => [x.palm.left.distanceTo(f[k].palm.left), x.palm.right.distanceTo(f[k].palm.right)]));
       assert.ok(far <= ONE_FRAME, `a hand goes ${far.toFixed(2)} m in one frame`);
     }); }
+  } finally { setHumanGround(null); }
+});
+
+test('#10441: a page that opens in the middle of a walk, or just after a take, draws at once, and no hand jumps', async (t) => {
+  setHumanGround(() => 0);
+  // (what the page never saw of a walk or a reach it cannot draw: the arms begin elsewhere than with the whole past, and go on from there.
+  // Where a reach is still to come the bound is that of every reach here, else half of it)
+  const CASES: [string, Reach, number, number?][] = [['in mid-stride', { mode: 'take', hand: 1, walk: 0 }, -1_020_000], ['in mid-stride, a take at the end of the walk', { mode: 'take', hand: 1, walksIn: 0 }, 1_130_000, ONE_FRAME],
+    ['0.1 s after a take', { mode: 'take', hand: 1 }, -100_000], ['0.3 s after a take', { mode: 'take', hand: 2 }, -300_000], ['0.6 s after a take, and it walks off', { mode: 'take', hand: 1, walk: 700_000 }, -600_000], ['0.1 s after a take, and it walks off', { mode: 'take', hand: 1, walk: 200_000 }, -100_000]];
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) {
+      const tpl = await template(name);
+      await t.test(name, () => {
+        for (const [what, r, before, bound = ONE_FRAME / 2] of CASES) for (const phase of [0, 3.5]) {
+          const step = (f: Frame[]) => Math.max(...f.slice(1).flatMap((x, i) => (['left', 'right'] as const).map((s) => x.palm[s].distanceTo(f[i].palm[s]))));
+          const cold = play(tpl, r, phase, undefined, before, false, true), whole = play(tpl, r, phase, undefined, before), apart = Math.max(...['left', 'right'].map((s) => cold[0].palm[s as 'left'].distanceTo(whole[0].palm[s as 'left'])));
+          console.log(JSON.stringify({ name, what, phase, step: +step(cold).toFixed(4), withTheWholePast: +step(whole).toFixed(4), apartAtFirst: +apart.toFixed(4), activity: cold[0].activity }));
+          assert.equal(cold.length, whole.length); assert.ok(step(cold) <= bound, `${what}, ${phase} s: a hand goes ${step(cold).toFixed(3)} m in one frame, ${step(whole).toFixed(3)} with the whole past`);
+        }
+      });
+    }
   } finally { setHumanGround(null); }
 });

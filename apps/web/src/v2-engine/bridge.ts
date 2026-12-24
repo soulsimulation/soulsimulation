@@ -9,7 +9,7 @@ import { caughtUp, lateStep, type Late } from './late-step.ts';
 import { ownMadeChunk } from '../owned-live-chunks.ts';
 import { inTime, quickTransfers } from './hand-line.ts';
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, arrivals, TICK_US, type BeatGesture, heldToBeat, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
-import { bodySlotsOf, propOf, seatOf, seededLooksReady, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
+import { heldEntriesAt, bodySlotsOf, propOf, seatOf, seededLooksReady, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
 import { keptLook, sameFamily, type KeptLook } from './kept-look.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import type { GroundMsg } from './source/far-ground.ts';
@@ -355,6 +355,11 @@ export class V2Bridge {
       // a move at a book in its own hand is reading it (the book's read form), drawn as the old read pose to the run's end
       const heldProp = m.target && this.heldBy.get(m.target) === m.body ? propOf(this.nodes.get(m.target)?.kind ?? '') : null;
       const g = readingFrom(m, heldProp) ?? gestureFrom(m, m.target === m.body ? null : this.toward(m.target));
+      // #10386: a juggled set is in the hand whose slot the world has it in as the move begins, whichever hand its record names
+      if (g?.juggle) {
+        const n = this.nodes.get(m.target!), slot = heldEntriesAt(t.heldEntries, m.start)?.entries.find((e) => e.id === m.target)?.slot ?? (n?.parent === m.body ? n.slot : null);
+        if (slot !== null) g.juggle.slot = slot;
+      }
       // #8301: a move whose record names a contact is drawn with its hand on that point: where its touch (#8300) says, or
       // else where its target's kind declares the contact (a point that no part carries is where its kind puts it)
       const touch = !g || !m.target || m.target === m.body || !m.contact ? null
@@ -876,8 +881,11 @@ export class V2Bridge {
         const half = (row?.[4] ?? 0) / 1000 * Math.PI / 360, out = rotate(mul(f.q, [Math.cos(half), 0, Math.sin(half), 0]), [0, 0, 1]);
         seat.heading = Math.atan2(out[2], out[0]);
         // #4932: whoever sits where the thing is driven from holds what it is steered by
-        const grip = this.declaredSlot(thing, slot)?.holds;
-        if (grip && row && !row[4]) seat.holds = [(grip[2] - row[3]) / 1000, (grip[1] - row[2] + seat.height) / 1000, (row[1] - grip[0]) / 1000];
+        const declared = this.declaredSlot(thing, slot), high = seat.height;
+        const from = (at: readonly number[]): [number, number, number] => [(at[2] - row![3]) / 1000, (at[1] - row![2] + high) / 1000, (row![1] - at[0]) / 1000];
+        if (declared?.holds && row && !row[4]) seat.holds = from(declared.holds);
+        // #10414: and has its feet on the pedals, if the thing has any
+        if (declared?.pedals && row && !row[4]) seat.pedals = { at: [from(declared.pedals[0]), from(declared.pedals[1])], of: [-row[3] / 1000, row[1] / 1000] };
         // #4932: and turns with it once somebody drives it off, which writes no row of whoever sits in it
         const out0 = rotate([f.q[0], -f.q[1], -f.q[2], -f.q[3]], out);
         seat.turns = (t) => { const w = this.places.has(facingKey(frame)) ? this.world(frame, 0, t) : null; if (!w) return null; const o = rotate(w.q, out0); return Math.atan2(o[2], o[0]); };
@@ -918,9 +926,13 @@ export class V2Bridge {
       const heading = w ? -2 * Math.atan2(w.q[2], w.q[0]) : 0;
       const { entity, soul, look, size } = keptLook(t, id, n, family, this.catalogue, () => ({ entity: entityOf(id), soul: soulIdOf(n.soul ?? id) }));
       // #8364: a reach is on the hand whose slot the world handed the thing into or out of, as the body's hands name it
-      for (const g of t.gestures) if (g.slot !== undefined && !g.hand) {
-        const r = (look as { nativeResources?: readonly (readonly [string, number, number?])[] } | undefined)?.nativeResources?.find((x) => x[1] === 2 && x[2] === g.slot)?.[0];
-        if (r === 'souls:hand-left' || r === 'souls:hand-right') g.hand = r === 'souls:hand-left' ? 'left' : 'right';
+      const handIn = (slot: number) => {
+        const r = (look as { nativeResources?: readonly (readonly [string, number, number?])[] } | undefined)?.nativeResources?.find((x) => x[1] === 2 && x[2] === slot)?.[0];
+        return r === 'souls:hand-left' ? 'left' : r === 'souls:hand-right' ? 'right' : undefined;
+      };
+      for (const g of t.gestures) {
+        if (g.slot !== undefined && !g.hand) { const hand = handIn(g.slot); if (hand) g.hand = hand; }
+        if (g.juggle?.slot !== undefined) g.juggle.hand = handIn(g.juggle.slot) ?? g.juggle.hand;
       }
       out.push({ node: id, entity, soul, name: nameOf(id, n), description: n.description ?? '', samples: t.samples, heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
         ...(t.standing ? { standing: t.standing } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look } : {}), ...(t.gone !== null ? { until: t.gone } : {}), ...(size !== undefined ? { size } : {}) });

@@ -155,6 +155,7 @@ fn beside_a_mug_in_a_place_of_the_table() {
         }
         let rows = [[0, 0, 600, 900, 0, 0, top]];
         let (holder, table) = tiered(&mut e, spot(), &rows, 760);
+        let other = e.on_ground(spot().plus(Vec3::new(0, 0, 3_000_000)).unwrap());
         // The table's place takes a thing.
         let kind = e.names[3].as_str().to_owned();
         let slots = &mut e.town.doors.rules.kinds.get_mut(&kind).unwrap().slots;
@@ -183,6 +184,10 @@ fn beside_a_mug_in_a_place_of_the_table() {
             assert_eq!(by.y, 0, "by the crate");
             continue;
         }
+        // What does not go into such a place as large as its entry says is no thing to put beside it there.
+        let (_, rug) = puts(&mut e, other, "rug", Word::NextTo, Some(mug))
+            .unwrap_or_else(|r| panic!("a rug: {}: {}", r.name, r.detail));
+        assert_eq!(rug.y, 0, "a rug by the crate");
         let r = got.expect_err("no top beside it");
         assert_eq!(r.name, "setdown.no-room");
         let says = format!(
@@ -378,6 +383,39 @@ fn beside_on_a_thing_under_way_or_not_ones_to_use_is_on_the_ground() {
     }
 }
 
+/// A table is where the clock has it, not where it was at a tick the world still owes: one that has left on its course
+/// by then has nothing put on it.
+#[test]
+fn beside_on_a_table_that_has_left_by_the_clock_is_on_the_ground() {
+    use replica::schedule::course::{Course, Shape, Station};
+    const S: Micros = 1_000_000;
+    for (owed, y) in [(0, 760_000), (65 * S, 0)] {
+        let mut e = world();
+        let holder = e.on_ground(spot());
+        let at = spot().plus(Vec3::new(3_000_000, 0, 0)).unwrap();
+        let far = at.plus(Vec3::new(0, 0, 9_000_000)).unwrap();
+        let stop = |at| Station { at, dwell: 60 * S };
+        let course = Course {
+            stations: vec![stop(at), stop(far)],
+            shape: Shape::ThereAndBack,
+            speed: 1_000_000,
+            t0: e.at,
+            within: 1_000 * S,
+            going: Default::default(),
+        };
+        let fields = BTreeMap::from([
+            (F_SOLIDS, solids(&[LOW_TOP.map(|n| n as i64)])),
+            (replica::schedule::F_COURSE, course.to_value()),
+        ]);
+        let (kind, g) = (e.names[3].clone(), e.ground);
+        let table = e.create_with(kind, g, at, g, fields);
+        let mug = standing_on(&mut e, "mug", table, Vec3::new(0, 760_000, 0));
+        e.owed = owed;
+        let by = beside(&mut e, holder, Word::NextTo, mug);
+        assert_eq!(by.y, y, "{owed} µs behind the clock");
+    }
+}
+
 /// Asked to face the mug it is put beside, a thing does so from where it stands, whatever part of the table that is.
 #[test]
 fn beside_a_mug_and_facing_it() {
@@ -401,5 +439,43 @@ fn beside_a_mug_and_facing_it() {
             along > 0 && along >= across.abs(),
             "({x}, {z}): {front:?}, to ({dx}, {dz})"
         );
+    }
+}
+
+/// Nothing is put `on` a thing that is private to someone else: the refusal says whose it is and what to do instead, the
+/// thing stays in the hand, and each next step it names works. On one's own, and on another's public one, it goes.
+#[test]
+fn on_a_thing_that_is_private_to_another_is_refused_and_the_next_steps_work() {
+    use replica::who_may::{F_ACCESS, F_OWNER};
+    for (own, access) in [(true, 2), (false, 1), (false, 2)] {
+        let mut e = world();
+        let holder = e.on_ground(spot());
+        let other = e.on_ground(spot().plus(Vec3::new(0, 0, 1_500_000)).unwrap());
+        let row = LOW_TOP.map(|n| n as i64);
+        let owner = if own { holder } else { other };
+        let fields = BTreeMap::from([
+            (F_SOLIDS, solids(&[row])),
+            (F_OWNER, e.souls[&owner].to_value()),
+            (F_ACCESS, Value::Uint(access)),
+        ]);
+        let (kind, g) = (e.names[3].clone(), e.ground);
+        let at = spot().plus(Vec3::new(3_000_000, 0, 0)).unwrap();
+        let table = e.create_with(kind, g, at, g, fields);
+        let got = puts(&mut e, holder, "mug", Word::On, Some(table));
+        if own || access == 1 {
+            assert_eq!(got.map(|(_, p)| p.y), Ok(760_000), "own {own}");
+            continue;
+        }
+        let r = got.expect_err("another's private table");
+        let says = format!(
+            "who may: it is Soul {}'s and private; next: set it down beside it (`next_to`) or where you stand (`here`), \
+             or ask its owner",
+            replica::world_model::show(e.souls[&other])
+        );
+        assert_eq!((r.name, r.detail), ("object.private", says));
+        for (word, by) in [(Word::NextTo, Some(table)), (Word::Here, None)] {
+            let put = puts(&mut e, holder, "mug", word, by);
+            assert_eq!(put.map(|(_, p)| p.y), Ok(0), "{}", word.name());
+        }
     }
 }

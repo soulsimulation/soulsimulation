@@ -84,7 +84,7 @@ const EPOCH: u64 = 1;
 
 /// What the release's bundle gives a placed world's folder (a seed's or a fork's), copied from `--from`. Everything else
 /// in a folder is the bucket's, rebuilt by the world at its start, or allowed to be lost (`restore.md`).
-pub const SUPPORT: [&str; 15] = [
+pub const SUPPORT: [&str; 16] = [
     "world.json",
     "facts.json",
     "facts.courses",
@@ -100,6 +100,7 @@ pub const SUPPORT: [&str; 15] = [
     "library",
     "entries",
     backup::ENTRIES_HELD,
+    backup::ENTRIES_MADE,
     backup::ENTRIES_SHOWN,
 ];
 
@@ -578,7 +579,7 @@ fn rebuild_log(
 }
 
 /// Whether the support folder's `world.json` is a fork's, once it is checked to name `instance`.
-fn support_world(from: &Path, instance: &str) -> R<bool> {
+pub(crate) fn support_world(from: &Path, instance: &str) -> R<bool> {
     let path = from.join("world.json");
     let text = io(&path, std::fs::read_to_string(&path))?;
     let meta =

@@ -25,6 +25,9 @@ const MINUTE: i64 = 60_000_000;
 
 type At = (i64, i64);
 
+#[path = "large_ground/thinned.rs"]
+mod thinned;
+
 fn int(n: i64) -> Value {
     match u64::try_from(n) {
         Ok(u) => Value::Uint(u),
@@ -326,7 +329,7 @@ fn all_named(store: &Memory, land: Id) -> Vec<(String, BTreeMap<At, Value>)> {
     out
 }
 
-/// A store that ends the process at a write, `left` writes on, and says each key it took.
+/// A store that ends the process at a write or a removal, `left` of them on, and says each key it took.
 #[derive(Clone, Copy)]
 struct Ending<'a> {
     store: &'a Memory,
@@ -340,15 +343,7 @@ impl Store for Ending<'_> {
     }
 
     fn put(&self, key: &str, bytes: &[u8], when: When) -> Result<String, Refusal> {
-        let mut left = self.left.borrow_mut();
-        let Some(now) = left.checked_sub(1) else {
-            return Err(Refusal {
-                name: "ended",
-                detail: key.into(),
-            });
-        };
-        *left = now;
-        self.took.borrow_mut().push(key.into());
+        self.next(key)?;
         // As `worldd` writes: a finished minute or a day's index that is there already is written over.
         match (when, self.store.get(key)?) {
             (When::Absent, Some(old)) => self.store.put(key, bytes, When::Is(&old.etag)),
@@ -361,7 +356,24 @@ impl Store for Ending<'_> {
     }
 
     fn delete(&self, key: &str) -> Result<(), Refusal> {
+        self.next(key)?;
         self.store.delete(key)
+    }
+}
+
+impl Ending<'_> {
+    /// One more write, or the end.
+    fn next(&self, key: &str) -> Result<(), Refusal> {
+        let mut left = self.left.borrow_mut();
+        let Some(now) = left.checked_sub(1) else {
+            return Err(Refusal {
+                name: "ended",
+                detail: key.into(),
+            });
+        };
+        *left = now;
+        self.took.borrow_mut().push(key.into());
+        Ok(())
     }
 }
 
@@ -425,83 +437,87 @@ fn an_end_between_the_files_and_their_bundle_leaves_no_name_without_its_file() {
     }
 }
 
-/// A fork's bundle holds the ground more than once. Each names it by its files, as it stood: before an edit in the fork,
-/// in the edit's minute both as it was and as it is then, and after it.
-#[test]
-fn a_forks_bundles_name_a_large_ground_wherever_they_hold_it() {
-    use replica::ids::Version;
-    let dir = std::env::temp_dir().join(format!("large-ground-fork-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let mut parent = script::World::new();
-    parent.header = parent.header.beginning(1).expect("a header");
-    let land = parent.room(3, 1);
-    let rows = ground(8, 7);
-    let set = |field, to| Change::Set {
-        node: land,
-        field,
-        to,
-        by: None,
-    };
-    let lay = vec![
-        set(TILE_SIZE, Value::Uint(TILE as u64 * 1000)),
-        set(TILES, Value::Array(rows.clone())),
-    ];
-    let mut mapping = parent.entry(parent.header.zone, vec![]);
-    mapping.body = Body::Time(vec![replica::time::TimeEffect::Mapping(
-        replica::time::Mapping::new(0, 0, 1, 1).expect("a mapping"),
-    )]);
-    let lay = parent.entry(land, lay);
-    parent.commit(vec![mapping, lay]);
-    let version = Version {
-        lineage: parent.header.lineage,
-        zone: parent.header.zone,
-        epoch: parent.header.epoch,
-        sequence: parent.tree.next(),
-    };
-    let mut checkpoints =
-        sim::checkpoint::Checkpoints::open(&dir.join("parent"), 1, Default::default())
-            .expect("opens");
-    checkpoints
-        .take(&mut parent.tree, version, 0, b"parent-seed")
-        .expect("takes");
-    checkpoints.wait().expect("written");
-    let mut fork = sim::checkpoint::fork::fork_with_kinds(
-        &dir.join("parent"),
-        &dir.join("child"),
-        sim::checkpoint::fork::Request {
-            through: parent.souls[0],
-            scope: Scope([0x59; 16]),
-            seed: b"child-seed".to_vec(),
-            real_us: 59_500_000,
-            build: replica::ids::Hash::of(replica::ids::Purpose::Fixture, b"large-ground")
-                .to_bytes(),
-            every: 1,
-        },
-        &parent.header.kinds,
-    )
-    .expect("forks");
-    let at = dir.join("child/ckpt/ckpt-00000000000000000000");
-    let bytes = std::fs::read(at).expect("its checkpoint");
-    let base = Base::read(fork.header.stored(), &bytes).expect("a base");
+/// A fork of a world whose room is a ground of `rows`, its checkpoint in a folder of its own.
+struct Fork {
+    dir: std::path::PathBuf,
+    land: Id,
+    world: sim::checkpoint::fork::Forked,
+    base: Base,
+}
 
-    let mut hill = by_place(&rows);
-    let was = hill.clone();
-    hill.insert((3, 3), tile((3, 3), 500));
-    let change = Change::Rows {
-        node: land,
-        field: TILES,
-        rows: vec![tile((3, 3), 500)],
-        len: None,
-    };
-    let part = |at: i64, change: Change, fork: &mut sim::checkpoint::fork::Forked| {
+impl Fork {
+    fn new(name: &str, rows: &[Value]) -> Fork {
+        use replica::ids::Version;
+        let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut parent = script::World::new();
+        parent.header = parent.header.beginning(1).expect("a header");
+        let land = parent.room(3, 1);
+        let set = |field, to| Change::Set {
+            node: land,
+            field,
+            to,
+            by: None,
+        };
+        let lay = vec![
+            set(TILE_SIZE, Value::Uint(TILE as u64 * 1000)),
+            set(TILES, Value::Array(rows.to_vec())),
+        ];
+        let mut mapping = parent.entry(parent.header.zone, vec![]);
+        mapping.body = Body::Time(vec![replica::time::TimeEffect::Mapping(
+            replica::time::Mapping::new(0, 0, 1, 1).expect("a mapping"),
+        )]);
+        let lay = parent.entry(land, lay);
+        parent.commit(vec![mapping, lay]);
+        let version = Version {
+            lineage: parent.header.lineage,
+            zone: parent.header.zone,
+            epoch: parent.header.epoch,
+            sequence: parent.tree.next(),
+        };
+        let mut checkpoints =
+            sim::checkpoint::Checkpoints::open(&dir.join("parent"), 1, Default::default())
+                .expect("opens");
+        checkpoints
+            .take(&mut parent.tree, version, 0, b"parent-seed")
+            .expect("takes");
+        checkpoints.wait().expect("written");
+        let world = sim::checkpoint::fork::fork_with_kinds(
+            &dir.join("parent"),
+            &dir.join("child"),
+            sim::checkpoint::fork::Request {
+                through: parent.souls[0],
+                scope: Scope([0x59; 16]),
+                seed: b"child-seed".to_vec(),
+                real_us: 59_500_000,
+                build: replica::ids::Hash::of(replica::ids::Purpose::Fixture, b"large-ground")
+                    .to_bytes(),
+                every: 1,
+            },
+            &parent.header.kinds,
+        )
+        .expect("forks");
+        let at = dir.join("child/ckpt/ckpt-00000000000000000000");
+        let bytes = std::fs::read(at).expect("its checkpoint");
+        let base = Base::read(world.header.stored(), &bytes).expect("a base");
+        Fork {
+            dir,
+            land,
+            world,
+            base,
+        }
+    }
+
+    /// The part that makes `change` at `at`, which the fork has taken.
+    fn part(&mut self, at: i64, change: Change) -> Vec<u8> {
         let e = Effect {
             envelope: Envelope {
-                sequence: fork.tree.next(),
+                sequence: self.world.tree.next(),
                 at,
                 cause: Cause::World,
                 actor: Actor::World,
                 audience: Audience::Everyone,
-                node: land,
+                node: self.land,
             },
             body: Body::Changes(vec![ChangeRec {
                 change,
@@ -511,20 +527,49 @@ fn a_forks_bundles_name_a_large_ground_wherever_they_hold_it() {
             rest: Rest::new(),
         };
         let bytes = encode(&Value::Map(BTreeMap::from([
-            (1, Value::Bytes(fork.header.hash().to_bytes())),
+            (1, Value::Bytes(self.world.header.hash().to_bytes())),
             (2, Value::Array(vec![e.to_value()])),
         ])))
         .expect("bytes");
         let read = Part::read(&bytes).expect("a part");
-        fork.tree.apply(&fork.header, &read).expect("applies");
+        let tree = &mut self.world.tree;
+        tree.apply(&self.world.header, &read).expect("applies");
         bytes
-    };
+    }
+
+    fn rows(&self, rows: Vec<Value>) -> Change {
+        Change::Rows {
+            node: self.land,
+            field: TILES,
+            rows,
+            len: None,
+        }
+    }
+}
+
+/// A fork's bundle holds the ground more than once. Each names it by its files, as it stood: before an edit in the fork,
+/// in the edit's minute both as it was and as it is then, and after it.
+#[test]
+fn a_forks_bundles_name_a_large_ground_wherever_they_hold_it() {
+    let rows = ground(8, 7);
+    let mut fork = Fork::new("large-ground-fork", &rows);
+    let (land, base) = (fork.land, fork.base.clone());
+    let mut hill = by_place(&rows);
+    let was = hill.clone();
+    hill.insert((3, 3), tile((3, 3), 500));
     let store = Memory::default();
     let mut a = Archiver::open_based(&store, PREFIX, &base).expect("opens");
-    a.push(0, fork.head.clone()).expect("archives");
-    let later = part(2 * MINUTE, change, &mut fork);
+    a.push(0, fork.world.head.clone()).expect("archives");
+    let change = fork.rows(vec![tile((3, 3), 500)]);
+    let later = fork.part(2 * MINUTE, change);
     a.push(1, later).expect("archives");
-    let last = part(4 * MINUTE, set(200, Value::Uint(1)), &mut fork);
+    let still = Change::Set {
+        node: land,
+        field: 200,
+        to: Value::Uint(1),
+        by: None,
+    };
+    let last = fork.part(4 * MINUTE, still);
     a.push(2, last).expect("archives");
     a.flush().expect("flushes");
 
@@ -541,7 +586,7 @@ fn a_forks_bundles_name_a_large_ground_wherever_they_hold_it() {
     assert!(!before.contains(&true), "{seen:?}");
     assert!(during.contains(&false) && during.contains(&true));
     assert!(!after.contains(&false), "{seen:?}");
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&fork.dir);
 }
 
 #[test]

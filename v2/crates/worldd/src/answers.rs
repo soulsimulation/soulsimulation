@@ -2710,6 +2710,7 @@ fn edit_receipt(
             names,
             left: vec![name(crate::state_values::BROUGHT)],
             words,
+            stays: Vec::new(),
         },
         None => Answer::Receipt {
             actor,
@@ -2795,12 +2796,6 @@ impl Heavens {
         })
     }
 }
-
-/// What an undo or a redo left as it is, and how its receipt says so (#9771, [`Answer::ReceiptLeft`]): the weather its
-/// edit had set has ended by itself, and the world's own holds now.
-const WEATHER_STAYS: &str = "souls:weather";
-const WEATHER_STAYS_WORDS: &str =
-    "the weather this edit set has ended since, so the weather of now stays";
 
 /// Whether `part` sets one of the creator's weather fields or E6's next weather change (`sim::edit::weather::FIELDS`,
 /// `sky::F_WEATHER_NEXT`): an undo or redo of a creator's weather, after which E6 takes the weather back.
@@ -3844,7 +3839,8 @@ impl Clock {
             Some(l) => l.life.body_of(*soul)?,
             None => *soul,
         };
-        let words = crate::needs::legs_held(&self.bodies.as_ref()?.slots, body)?;
+        let b = self.bodies.as_ref()?;
+        let words = crate::needs::legs_held(&b.slots, body, b.runner.now)?;
         let mut out = answer.clone();
         if let Answer::Refused { detail, .. } = &mut out {
             *detail = said(reason.as_str(), &words);
@@ -4925,8 +4921,10 @@ impl Clock {
                         // #8906: where its ride has it is read by the clock, not at a tick the world owes.
                         let clock = self.opened(now);
                         let planned = self.replica.version();
+                        // Whose Soul the body is, as whose a thing is asks it, also when the creator drives it.
+                        let soul = self.soul_of(actor, body);
                         crate::setdown::read(&intent, id, body, planned, (now, clock))
-                            .map(Taken::SetDown)
+                            .map(|a| Taken::SetDown(crate::setdown::Ask { soul, ..a }))
                     }
                 }
             }
@@ -5023,10 +5021,7 @@ impl Clock {
                 let clock = self.opened(now);
                 Taken::SetDown(crate::setdown::Ask {
                     id,
-                    soul: match intent.actor {
-                        Actor::Soul(s) => s,
-                        _ => a.body,
-                    },
+                    soul: self.soul_of(intent.actor, a.body),
                     body: a.body,
                     thing,
                     word,
@@ -5064,6 +5059,15 @@ impl Clock {
         let uses = match &taken {
             Taken::Edit(_) => false,
             Taken::Move(m) => !matches!(m.ask, replica::move_check::Ask::Walk { .. }),
+            // What a Soul holds it may always put down: with no mark of its own it takes those of the place the Soul
+            // stands in, and nobody keeps a full hand for the marks of a floor. So does the Soul's own body, at which it
+            // puts by its form. Where it goes is asked on its own.
+            Taken::SetDown(a) => {
+                let tree = self.replica.tree();
+                let held = tree.handle(a.thing).and_then(|h| tree.node(h));
+                let held = held.is_some_and(|n| n.parent() == Some(a.body));
+                !matches!(intent.target, Some(Target::Node(n)) if n == a.body || (held && n == a.thing))
+            }
             _ => true,
         };
         // #8901: a thing kept from the Soul in a closed container is answered as a thing not in the world, as a form's
@@ -5424,8 +5428,12 @@ impl Clock {
             // #8906: where a rider's seat is, as the check had it: by the clock, not at a tick the world owes. Read only
             // for a set-down being committed: a tick counted from past its start says so to the recorder.
             let clock = self.opened(now);
+            // Whose Soul puts it down, and what it puts: what became of it is said when it is done.
+            let puts = self.soul_of(actor, asker);
+            let thing = checked.as_ref().ok().map(|(c, _)| c.thing);
             if let (Ok((c, _)), Some((mut a, again)), Some(e)) = (&checked, asked, &self.engine)
-                && crate::setdown::came(self.replica.tree(), e.hand_rules(), c)
+                && (crate::setdown::came(self.replica.tree(), e.hand_rules(), c)
+                    || crate::setdown::shut(self.replica.tree(), c, puts))
             {
                 keep(&mut checked);
                 if again < self.set_down_again {
@@ -5500,12 +5508,30 @@ impl Clock {
                     self.receipts.index(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
                     self.keep_part(c.part);
-                    self.end(id, |k| Answer::Receipt {
-                        actor,
-                        sequence,
-                        intent: id,
-                        entries: k.receipts.entries(id).to_vec(),
-                        names: BTreeMap::new(),
+                    let whose = thing
+                        .and_then(|t| replica::who_may::counts_as(self.replica.tree(), t, puts));
+                    self.end(id, |k| {
+                        let (intent, names) = (id, BTreeMap::new());
+                        let entries = k.receipts.entries(id).to_vec();
+                        match whose {
+                            Some(words) => Answer::ReceiptLeft {
+                                actor,
+                                sequence,
+                                intent,
+                                entries,
+                                names,
+                                left: vec![name(crate::setdown::COUNTS_AS)],
+                                words,
+                                stays: Vec::new(),
+                            },
+                            None => Answer::Receipt {
+                                actor,
+                                sequence,
+                                intent,
+                                entries,
+                                names,
+                            },
+                        }
                     });
                 }
                 // #8833: with the place to stand its refusal names, when it names one.
@@ -6270,7 +6296,9 @@ impl Clock {
             }
         }
         // #8726: a thing that moved while its places could not follow is read again once they can.
-        let follow = !moved.is_empty() || !b.slots.to_read_again(&b.runner.controller).is_empty();
+        let follow = !moved.is_empty()
+            || b.slots.any_put_down()
+            || !b.slots.to_read_again(&b.runner.controller).is_empty();
         self.ground_due
             .at_tick(self.tick, crate::edit_places::GROUND_LOOKS);
         let waiting = (!self.ground_due.is_empty() && self.ground_due.left() > 0)
@@ -6357,7 +6385,7 @@ impl Clock {
                 continue;
             }
             let mut update = None;
-            let (mut weather_stays, mut held) = (false, None);
+            let (mut left, mut held) = (None, None);
             let done = checked.and_then(|k| {
                 let crate::undo::Checked {
                     redo,
@@ -6449,7 +6477,10 @@ impl Clock {
                         history.undo(replica, &world, actor, now, &mut rule)
                     };
                     r.map(|r| {
-                        weather_stays = r.weather_stays;
+                        let hidden =
+                            |t: &replica::tree::Tree, id| self.closed.hidden_from_all(t, id);
+                        left =
+                            crate::undo::said::said(replica.tree(), &self.boot, &hidden, &r, redo);
                         sim::edit::Committed {
                             part: r.part,
                             names: BTreeMap::new(),
@@ -6485,7 +6516,7 @@ impl Clock {
                             self.faults += 1;
                             eprintln!("worldd: undo places {}", e.name);
                         }
-                        b.file_seats(self.replica.tree(), replaced.iter().copied());
+                        b.refile_seats(self.replica.tree(), &replaced);
                     }
                     self.places_edited.extend(replaced.iter().copied());
                     let mut touched = replaced;
@@ -6500,6 +6531,8 @@ impl Clock {
                     // An undo's entries name the edit it reverses as their cause, so the index by intent has none of
                     // them: its receipt lists its own (#8862), at most one each of the 4096 nodes an edit may change.
                     let entries = c.part.effects.iter().map(|e| e.envelope.sequence).collect();
+                    // The timers of a thing it brought back fire again.
+                    self.forms.effect_timers(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
                     let weather = sets_weather(&c.part);
                     self.keep_part(c.part);
@@ -6512,17 +6545,18 @@ impl Clock {
                     if weather {
                         self.weather_back(now);
                     }
-                    self.end(id, |_| match weather_stays {
-                        true => Answer::ReceiptLeft {
+                    self.end(id, |_| match left {
+                        Some(said) => Answer::ReceiptLeft {
                             actor,
                             sequence,
                             intent: id,
                             entries,
                             names: BTreeMap::new(),
-                            left: vec![Name::new(WEATHER_STAYS).expect("a constant name")],
-                            words: WEATHER_STAYS_WORDS.to_owned(),
+                            left: said.left,
+                            words: said.words,
+                            stays: said.stays,
                         },
-                        false => Answer::Receipt {
+                        None => Answer::Receipt {
                             actor,
                             sequence,
                             intent: id,
@@ -6784,8 +6818,9 @@ impl Clock {
                             self.faults += 1;
                             eprintln!("worldd: edit places {}", e.name);
                         }
-                        // A seat the edit made is found by a sit by kind too (#3178).
-                        b.file_seats(self.replica.tree(), c.names.values().copied());
+                        // A seat the edit made is found by a sit by kind too (#3178), and one it gave another entry by
+                        // that one's (#4932).
+                        b.refile_seats(self.replica.tree(), &replaced);
                     }
                     // #7688: the places the edit touched, and those near ground it cut again, judged again off the
                     // clock (handed to the checker after `committed` below, which its town installs first).
@@ -8326,10 +8361,12 @@ impl Clock {
     }
 
     /// Keeps `part`, applied to the world, for the tick's record and what follows the world by its parts. Every part the
-    /// clock applies comes here, a creator's edit's too, so the closed containers are always those of the world (#9226).
+    /// clock applies comes here, a creator's edit's too, so the closed containers are always those of the world (#9226) and
+    /// the creator's history knows who changed what they had edited.
     fn keep_part(&mut self, part: Arc<Part>) {
         self.containers
             .applied(&self.closed, self.replica.tree(), &part);
+        self.history.saw(&part);
         self.parts.push(part);
     }
 
@@ -10096,18 +10133,23 @@ impl Clock {
         // ([`Clock::commit_forms`]: so is each part of its own when the acts are written one by one, and a refused
         // one's end.)
         if !effects.is_empty() && self.commit_free(effects.clone()).is_err() {
-            let mut groups: Vec<(Option<Id>, Vec<Effect>)> = Vec::new();
-            for e in effects {
+            // Whose intent an effect belongs to, or, #4932, the thing on its way whose own the world writes it for: what is
+            // written of one such thing stands or falls by itself.
+            type Of = (Option<Id>, Option<Id>);
+            let whose = (self.engine.as_ref()).map(|e| e.each_on_its_way(&effects));
+            let whose = whose.unwrap_or_else(|| vec![None; effects.len()]);
+            let mut groups: Vec<(Of, Vec<Effect>)> = Vec::new();
+            for (e, thing) in effects.into_iter().zip(whose) {
                 let of = match e.envelope.cause {
-                    Cause::Intent(id) => Some(id),
-                    _ => None,
+                    Cause::Intent(id) => (Some(id), None),
+                    _ => (None, thing),
                 };
                 match groups.iter_mut().find(|(g, _)| *g == of) {
                     Some((_, g)) => g.push(e),
                     None => groups.push((of, vec![e])),
                 }
             }
-            for (of, group) in groups {
+            for ((of, _), group) in groups {
                 let Err(r) = self.commit_free(group.clone()) else {
                     continue;
                 };
@@ -11644,7 +11686,9 @@ impl Clock {
         }
         // #10315: a rise asked while its body's form still brings it to its place is told to wait until it is in it.
         let rises = |a: &crate::bodies::Asked| {
-            a.ask == replica::move_check::Ask::Rise && self.forms.forms.to_a_place(a.body)
+            a.ask == replica::move_check::Ask::Rise
+                && self.forms.forms.to_a_place(a.body)
+                && b.slots.held_by(a.body).is_none()
         };
         let early: BTreeSet<Id> = (asks.iter().filter(|(_, a)| rises(a)))
             .map(|(id, _)| *id)
@@ -12564,6 +12608,7 @@ impl Clock {
             && self.engine.as_ref().is_none_or(|e| !e.withdrawing())
             // #4932: nor while anything is driven: it looks where it goes at every tick.
             && self.engine.as_ref().is_none_or(|e| !e.driving())
+            && self.bodies.as_ref().is_none_or(|b| !b.slots.any_put_down())
             // #10182: nor while what goes from stop to stop could come to a body that stands on its way.
             && self.engine.as_ref().zip(self.bodies.as_ref()).is_none_or(|(e, b)| {
                 !e.lines_awake(
@@ -19165,8 +19210,8 @@ mod tests {
         assert_eq!(
             (a.get(&8), a.get(&11)),
             (
-                Some(&Value::Bytes(WEATHER_STAYS_WORDS.into())),
-                Some(&Value::Array(vec![part_of(WEATHER_STAYS)]))
+                Some(&Value::Bytes(crate::undo::said::WEATHER_WORDS.into())),
+                Some(&Value::Array(vec![part_of(crate::undo::said::WEATHER)]))
             ),
             "its receipt says that the weather stays"
         );

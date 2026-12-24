@@ -934,7 +934,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       return l;
     };
 
-    const initialMotionHistory=new WorldMotionHistory(fetchChunks,abort.signal);
+    const initialMotionHistory=new WorldMotionHistory(streamBound()?null:fetchChunks,abort.signal);
     const motionOwner=()=>JSON.stringify([context.current.sim.conn.welcome?.worldId,context.current.sim.conn.welcome?.epoch]);
     let liveArr: unknown = null, liveKey = '', live: Chunk[] = [];
     const liveClock = new LiveClock();
