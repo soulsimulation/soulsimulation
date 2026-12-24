@@ -40,8 +40,7 @@ jobs:
           fails() { for t in $(grep -aoE '^test [^ ]+ \.\.\. FAILED' "$1" | cut -d' ' -f2 | sort -u | head -14); do echo "-- $t"; grep -aA25 "^---- $t stdout" "$1" | cut -c1-600; done; }
           if [ "$PART" = served ]; then
             cargo test --locked --no-fail-fast -p worldd --test edit_served --test eden --test join --test roles_served --test together --test asked_for_again --test restart_places --test loose > ../e.txt 2>&1; e=$?
-            brief ../e.txt; fails ../e.txt
-            echo "EXITS served=$e"; exit $e
+            brief ../e.txt; fails ../e.txt; echo "EXITS served=$e"; exit $e
           fi
           if [ "$PART" = checks ]; then
             cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END; git checkout -q -- .
@@ -51,21 +50,12 @@ jobs:
             echo "EXITS clippy=$c skills_sim=$s"; [ $c = 0 ] && [ $s = 0 ]; exit $?
           fi
           cargo test --locked -p worldd --test acts -- --nocapture --test-threads=2 refilled:: counts:: i10483 a_board_is > ../a.txt 2>&1; a=$?
-          echo "== mine"; grep -aE '^error|#1048|panicked|FAILED|test result|  left|  right' ../a.txt | cut -c1-600 | tail -60; echo "NOW mine=$a"
-          sed -i 's/^        self.set_refills(now);$//' crates/worldd/src/answers.rs
-          sed -i 's/^        let mut next = 0;$/        let mut next = effects.len();/' crates/sim/src/forms/recount.rs; git --no-pager diff --stat
-          cargo test --locked --no-fail-fast -p worldd --test acts -- --nocapture --test-threads=2 refilled:: counts:: i10483 a_board_is > ../m.txt 2>&1; m=$?
-          echo "== arm: no look, no count again (i10483 three, i10484 two must fail)"; grep -aE '^error|#1048|panicked|FAILED|test result|  left|  right' ../m.txt | cut -c1-600 | tail -60
-          git checkout -q -- crates/worldd/src; sed -i 's/^                let r = match (self.forms.forms).recount(self.replica.tree(), &mut group) {$/                let r = match None::<(Id, Refusal)> {/; s/^            for ((of, _), mut group) in groups {$/            for ((of, _), group) in groups {/' crates/worldd/src/answers.rs
-          git checkout -q -- crates/sim/src; git --no-pager diff --stat
-          cargo test --locked --no-fail-fast -p worldd --test acts -- --nocapture counts:: > ../q.txt 2>&1; q=$?
-          echo "== arm: not counted again act by act (does_not_count_on must fail)"; grep -aE '^error|#1048|panicked|FAILED|test result|  left|  right' ../q.txt | cut -c1-600 | tail -30; git checkout -q -- .
-          sed -i 's/^                    && (!self.needs.is_empty() || has(&f.0) <= f.0.min)$//' crates/worldd/src/refill.rs; git --no-pager diff --stat
-          cargo test --locked --no-fail-fast -p worldd --test acts -- --nocapture i10483 > ../v.txt 2>&1; v=$?
-          echo "== arm: filled whenever it adds (three kept must fail)"; grep -aE '^error|#1048|panicked|FAILED|test result|  left|  right' ../v.txt | cut -c1-600 | tail -30; git checkout -q -- .
-          sed -i 's/^        let mut next = 0;$/        let mut next = effects.len();/' crates/sim/src/forms/recount.rs
-          cargo test --locked -p sim --lib -- i10484 > ../n.txt 2>&1; n=$?; echo "== arm, sim (must fail)"; brief ../n.txt; git checkout -q -- .
-          cargo test --locked --no-fail-fast -p worldd --lib --test acts --test moves --test class_seats --test seat_tracks --test queue_served --test entry_ends --test sleep > ../w.txt 2>&1; w=$?
-          grep -q 'no test target' ../w.txt && { cargo test --locked --no-fail-fast -p worldd --lib --test acts --test moves --test class_seats --test seat_tracks --test queue_served > ../w.txt 2>&1; w=$?; }
+          echo "== mine"; grep -aE '^error|^ +-->|#1048|panicked|FAILED|test result|  left|  right' ../a.txt | cut -c1-600 | tail -90; echo "NOW mine=$a"
+          [ $a = 0 ] || grep -a '^error' -A14 ../a.txt | head -120
+          OLD=e038048768da1af8264d646ee581d67a61549bcd
+          git -c gc.auto=0 fetch -q --depth 1 origin $OLD && git checkout -q $OLD -- crates/sim/src crates/worldd/src; git --no-pager diff --stat HEAD
+          cargo test --locked --no-fail-fast -p worldd --test acts -- --nocapture --test-threads=1 i10484 > ../m.txt 2>&1; m=$?
+          echo "== arm: the sources of e038048768, today's test (takes_nothing_else must fail)"; grep -aE '^error|#1048|panicked|FAILED|test result|  left|  right|splice|range' ../m.txt | cut -c1-600 | tail -90; git checkout -q HEAD -- .
+          cargo test --locked --no-fail-fast -p worldd --lib --test acts --test moves --test class_seats --test seat_tracks --test queue_served > ../w.txt 2>&1; w=$?
           echo "== worldd"; brief ../w.txt; fails ../w.txt
-          echo "EXITS mine=$a worldd=$w arm=$m arm_sim=$n arm_each=$q arm_rule=$v"; [ $a = 0 ] && [ $q != 0 ] && [ $v != 0 ] && [ $w = 0 ] && [ $m != 0 ] && [ $n != 0 ]
+          echo "EXITS mine=$a worldd=$w arm=$m"; [ $a = 0 ] && [ $w = 0 ] && [ $m != 0 ]

@@ -58,9 +58,7 @@ impl Counted {
             _ => &[],
         });
         let was = changes.filter_map(|c| match &c.change {
-            Change::Set { node, field, .. } => {
-                Some((*node, *field, cx.view.field(*node, *field)))
-            }
+            Change::Set { node, field, .. } => Some((*node, *field, cx.view.field(*node, *field))),
             _ => None,
         });
         Some(Counted {
@@ -83,10 +81,14 @@ impl Counted {
 }
 
 impl Forms {
-    /// `effects`, about to be written on `tree`, with each count they move worked out again where it is no longer what it
-    /// was read as. The first of them that cannot be done any more is told by its act's intent and why, and `effects`
-    /// are then not to be written with that act's among them.
-    pub fn recount(&self, tree: &Tree, effects: &mut Vec<Effect>) -> Option<(Id, Refusal)> {
+    /// `emitted`, as they are to be written on `tree`: each count they move worked out again where it is no longer what it
+    /// was read as. The first of them that cannot be done any more is told by its act's intent and why: `emitted` are
+    /// then not to be written with that act's among them.
+    ///
+    /// `emitted` are always the effects as they were emitted, never what this gave before: what is remembered of a count
+    /// ([`Counted`]) is what it read and how many entries it was then, and worked out again it may be fewer.
+    pub fn recount(&self, tree: &Tree, emitted: &[Effect]) -> Result<Vec<Effect>, (Id, Refusal)> {
+        let mut effects = emitted.to_vec();
         let mut next = 0;
         while next < effects.len() {
             let at = next;
@@ -101,7 +103,7 @@ impl Forms {
             };
             let entries = match self.count_again(tree, out, counted, &effects[at]) {
                 Ok(entries) => entries,
-                Err(r) => return Some((key.0, r)),
+                Err(r) => return Err((key.0, r)),
             };
             let was = effects[at].clone();
             let again = entries.into_iter().enumerate();
@@ -124,7 +126,7 @@ impl Forms {
             next = at + again.len();
             effects.splice(at..at + counted.entries, again);
         }
-        None
+        Ok(effects)
     }
 
     /// The entries effect `counted` writes now, `out` written before it.
@@ -173,16 +175,13 @@ impl Forms {
         &self,
         w: &World<'_, G, R>,
         intent: Id,
-        effects: &mut Vec<Effect>,
-    ) -> Result<(), Refusal> {
+        effects: &[Effect],
+    ) -> Result<Vec<Effect>, Refusal> {
         let run = self.by_intent.get(&intent);
         if let Some(told) = run.and_then(|run| self.still_needed(w, *run)) {
             return Err(told.refusal);
         }
-        match self.recount(w.tree, effects) {
-            Some((_, r)) => Err(r),
-            None => Ok(()),
-        }
+        self.recount(w.tree, effects).map_err(|(_, r)| r)
     }
 
     /// What was emitted is written or refused: only the counts of acts whose effects are still held back are kept.
