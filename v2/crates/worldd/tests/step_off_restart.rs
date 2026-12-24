@@ -80,8 +80,8 @@ const DEEP: Yard = Yard {
 
 /// A bench of three places, the body on the one at its end: the ground past the end is nearer than the ground before it.
 const BENCH: Yard = Yard {
-    boxes: "[0,0,900,400,0,0,400,0,0]",
-    stand: [0, 1_000_000],
+    boxes: "[0,0,900,500,0,0,400,0,0]",
+    stand: [0, 1_100_000],
     more: &[-600_000, 600_000],
     spot: 2,
     ..DEEP
@@ -371,7 +371,10 @@ impl World {
             let ended = self.b.step(self.now);
             if let Some((_, r)) = ended.into_iter().find(|(i, _)| *i == id(200)) {
                 r.expect("the walk is done");
-                assert!(far(from, self.pose(riser()).position) > 500_000, "it walked");
+                assert!(
+                    far(from, self.pose(riser()).position) > 500_000,
+                    "it walked"
+                );
                 return;
             }
         }
@@ -395,12 +398,12 @@ fn goes_on(what: &str, y: &Yard, turns: bool) {
         let mut w = y.start(placed);
         let at = placed[&riser()].0.position;
         let off = !w.may_stand(at);
-        // The nearest ground lies on another side than the one it was getting off on.
-        let old = nearest(&w, at);
-        let side = |p: Vec3| {
-            i128::from(p.x - at.x) * i128::from(lands.x) + i128::from(p.z - at.z) * i128::from(lands.z)
-        };
-        elsewhere += usize::from(off && side(old) <= 0);
+        // The nearest ground lies on another side: more than 60 degrees from the way it was going.
+        let way = |p: Vec3| [p.x - at.x, p.z - at.z].map(i128::from);
+        let ([ox, oz], [lx, lz]) = (way(nearest(&w, at)), way(lands));
+        let along = ox * lx + oz * lz;
+        let other = along <= 0 || 4 * along * along < (ox * ox + oz * oz) * (lx * lx + lz * lz);
+        elsewhere += usize::from(off && other);
         let path = w.settles();
         let to = w.pose(riser()).position;
         assert!(w.stands_on_ground(riser()), "{what}: {at:?} to {to:?}");
