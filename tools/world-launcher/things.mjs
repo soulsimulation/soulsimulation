@@ -8,7 +8,12 @@
 // The asks come from anyone, so the work they cause is bounded: a world has one read at a time, shared and kept
 // `keepMs`; one place is joined once and kept by what it is made of; at most `mostJobs` run at once, each on a worker
 // thread with a time limit, and an ask past that is told to come back.
+//
+// One address never holds up the others: it has at most all workers but one, further asks wait, the address served longest
+// ago goes first, and over time one address may start `jobsPerS` (`jobsBurst` at once). Only work an ask causes counts: what is kept, or already being made
+// for somebody else, is everybody's. So a class behind one address gets its files, a little later when it asks for many.
 import { Worker } from 'node:worker_threads';
+import { TokenBuckets } from './flood.mjs';
 
 const hex = (u) => Buffer.from(u).toString('hex');
 const idKey = (id) => (Array.isArray(id) && id.length === 2 && id[0] instanceof Uint8Array ? `${hex(id[0])}.${String(id[1])}` : null);
@@ -171,44 +176,85 @@ export const thingsLines = (url) => ['## Take things from here', '',
   `- One place as one file: \`${url}things/<name>.glb\`, with the name in lower case and hyphens. An unknown name answers with the names there are.`, ''];
 
 /**
- * The reader. `list(world)` answers `{things, readAt}`, and `glb(world, place)` `{bytes, etag, left}`; both may throw an
- * Error with `status` and `code`. `world` is `{key, stream, uploads, replica, name, url}`: its public stream and the
- * folder of its uploads, as its page reads them, and the page's replica (`{js, wasm}`).
+ * The reader. `list(world, who)` answers `{things, readAt}`, and `glb(world, place, parts, who)` `{bytes, etag, left}`; both
+ * may throw an Error with `status` and `code`, and `retryS`, the seconds after which to ask again.
+ * `world` is `{key, stream, uploads, replica, name, url}`: its public stream and the folder of its uploads, as its page
+ * reads them, and the page's replica (`{js, wasm}`). `who` is the asker's address, or null.
  */
-export function worldThings({ keepMs = 60_000, readMs = 30_000, mostJobs = 2, keepBytes = 96 * 1024 * 1024, log = () => {} } = {}) {
+export function worldThings({ keepMs = 60_000, readMs = 30_000, mostJobs = 2, keepBytes = 96 * 1024 * 1024, mostWaiting = 40, waitMs = 25_000, jobsPerS = 0.5, jobsBurst = 60, now = Date.now, log = () => {},
+  worker = (data) => new Worker(new URL('./things-worker.mjs', import.meta.url), { workerData: data, resourceLimits: { maxOldGenerationSizeMb: 512 } }) } = {}) {
   const lists = new Map(), files = new Map(), flights = new Map();
-  let running = 0;
-  const refuse = (status, code, message) => Object.assign(new Error(message), { status, code });
-  const job = (data) => new Promise((ok, no) => {
-    if (running >= mostJobs) return no(refuse(503, 'things.busy', 'Many models are being made just now. Ask again in a few seconds.'));
-    const w = new Worker(new URL('./things-worker.mjs', import.meta.url), { workerData: { ...data, readMs }, resourceLimits: { maxOldGenerationSizeMb: 512 } });
-    running++;
-    const fail = (why) => { log(`things of ${data.world.key}: ${why}`); no(refuse(502, 'things.unread', 'The world could not be read just now. Ask again in a minute.')); };
+  const refuse = (status, code, message, retryS) => Object.assign(new Error(message), { status, code, ...(retryS ? { retryS } : {}) });
+  const slower = (retryS) => refuse(429, 'things.slow-down', `Your address asks for more than its share of the models that have to be made. Ask again in ${retryS} s; one already made is not counted.`, retryS);
+  const busy = () => refuse(503, 'things.busy', 'Many models are being made just now. Ask again in a few seconds.', 5);
+  /** One worker for `data`; `over` is called once, when it has ended. */
+  const job = (data, over) => new Promise((ok, no) => {
+    let told = false, w;
+    const tell = (settle, v) => { if (told) return; told = true; clearTimeout(timer); settle(v); };
+    const fail = (why) => { if (!told) log(`things of ${data.world.key}: ${why}`); tell(no, refuse(502, 'things.unread', 'The world could not be read just now. Ask again in a minute.')); };
     const timer = setTimeout(() => { fail('read-timeout'); void w.terminate(); }, readMs + 2000);
-    w.once('exit', () => { running--; clearTimeout(timer); fail('worker-exit'); });   // after an answer this settles nothing
+    try { w = worker({ ...data, readMs }); } catch (e) { fail(e?.message ?? 'no-worker'); return over(); }
+    w.once('exit', () => { fail('worker-exit'); over(); });   // after an answer the first settles nothing
     w.once('error', (e) => fail(e?.message ?? 'worker-error'));
-    w.once('message', (m) => { w.removeAllListeners('exit'); w.once('exit', () => { running--; }); clearTimeout(timer); if (m.tooLarge) no(refuse(413, 'things.too-large', 'This place is too large for one file. Take its things one by one from things.json.')); else if (m.error) fail(m.error); else ok(m); void w.terminate(); });
+    w.once('message', (m) => { if (m.tooLarge) tell(no, refuse(413, 'things.too-large', 'This place is too large for one file. Take its things one by one from things.json.')); else if (m.error) fail(m.error); else tell(ok, m); void w.terminate(); });
   });
-  /** One job at a time for each key, shared by every ask that comes meanwhile. */
-  const once = (key, run) => { let f = flights.get(key); if (!f) flights.set(key, f = run().finally(() => flights.delete(key))); return f; };
-  const list = async (world) => {
+  // `who` is the asker's address (address-key.mjs), or null for this machine, which has no limit of its own
+  const share = Math.max(1, mostJobs - 1), held = new Map(), served = new Map(), waiting = [], buckets = new TokenBuckets(jobsPerS, jobsBurst, now);
+  let running = 0, turns = 0;
+  const may = (who) => who === null || (held.get(who) ?? 0) < share;
+  /** Starts what waits while there is room: the address served longest ago first, then the ask that came first. */
+  const next = () => {
+    while (running < mostJobs) {
+      let best = null;
+      for (const f of waiting) for (const who of f.whos) if (may(who) && (!best || (served.get(who) ?? 0) < best.at)) best = { f, who, at: served.get(who) ?? 0 };
+      if (!best) return;
+      waiting.splice(waiting.indexOf(best.f), 1); best.f.start(best.who);
+    }
+  };
+  /** Room for one job of `f`: answers what to call when its worker has ended. */
+  const room = (f, who) => new Promise((ok, no) => {
+    if (waiting.length >= 10 * mostWaiting) return no(busy());
+    if (who !== null) {
+      if (waiting.filter((w) => w.whos.has(who)).length >= mostWaiting) return no(slower(Math.ceil(waitMs / 1000)));
+      const wait = buckets.take(who);
+      if (wait) return no(slower(Math.ceil(wait / 1000)));
+    }
+    f.late = setTimeout(() => { waiting.splice(waiting.indexOf(f), 1); no(may(who) ? busy() : slower(5)); }, waitMs);
+    f.start = (as) => {
+      clearTimeout(f.late); f.whos = null; running++; held.set(as, (held.get(as) ?? 0) + 1); served.set(as, ++turns);
+      ok(() => {
+        running--; if (held.get(as) > 1) held.set(as, held.get(as) - 1); else held.delete(as);
+        next();
+        if (!held.has(as) && !waiting.some((w) => w.whos.has(as))) served.delete(as);
+      });
+    };
+    waiting.push(f); next();
+  });
+  /** One job at a time for each key, shared by every ask that comes meanwhile; one that still waits for the room of the
+   *  address that asked first also takes the room of whoever asks next. */
+  const once = (key, data, who, keep) => {
+    const had = flights.get(key);
+    if (had) { if (had.whos) { had.whos.add(who); next(); } return had.made; }
+    const f = { whos: new Set([who]) };
+    flights.set(key, f);
+    return f.made = room(f, who).then((over) => job(data, over)).then(keep).finally(() => flights.delete(key));
+  };
+  const list = async (world, who = null) => {
     const had = lists.get(world.key);
-    if (had && had.stream === world.stream && Date.now() - had.at < keepMs) return had;
-    return once(`list ${world.key}`, async () => {
-      const { things } = await job({ do: 'list', world });
-      for (const [k, v] of lists) if (Date.now() - v.at >= keepMs) lists.delete(k);
-      const got = { stream: world.stream, at: Date.now(), readAt: new Date().toISOString(), things };
+    if (had && had.stream === world.stream && now() - had.at < keepMs) return had;
+    return once(`list ${world.key}`, { do: 'list', world }, who, ({ things }) => {
+      for (const [k, v] of lists) if (now() - v.at >= keepMs) lists.delete(k);
+      const got = { stream: world.stream, at: now(), readAt: new Date().toISOString(), things };
       lists.set(world.key, got);
       return got;
     });
   };
   return {
     list,
-    async glb(world, place, parts) {
+    async glb(world, place, parts, who = null) {
       const key = `glb ${world.key} ${JSON.stringify([place.name, place.outline, parts])}`, had = files.get(key);
       if (had) { files.delete(key); files.set(key, had); return had; }
-      return once(key, async () => {
-        const m = await job({ do: 'glb', world, place: { name: place.name, about: place.about, outline: place.outline }, parts });
+      return once(key, { do: 'glb', world, place: { name: place.name, about: place.about, outline: place.outline }, parts }, who, (m) => {
         const got = { bytes: Buffer.from(m.bytes.buffer, m.bytes.byteOffset, m.bytes.byteLength), etag: m.etag, left: m.left };
         files.set(key, got);
         for (let sum = [...files.values()].reduce((n, f) => n + f.bytes.length, 0); sum > keepBytes && files.size > 1;) { const [k, f] = files.entries().next().value; files.delete(k); sum -= f.bytes.length; }
