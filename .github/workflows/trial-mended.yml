@@ -1,0 +1,74 @@
+name: trial-10234-clock
+on:
+  push:
+    branches: [trial/10234-clock]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_INCREMENTAL: '0'
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
+          restore-keys: v2-cargo-deps-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Format
+        working-directory: v2
+        run: cargo fmt --check || echo "FORMAT differs" | tee -a "$RUNNER_TEMP/exits"
+      - name: It compiles
+        working-directory: v2
+        run: cargo clippy -p worldd --test edit_served --locked -- -D warnings
+      - name: The act, quiet and on a busy machine
+        working-directory: v2
+        run: |
+          set +e
+          T=mended_fork::a_soul_puts_into_the_mended_place_what_had_no_room_there
+          F=crates/worldd/tests/edit_served/named_things.rs
+          many() { # name, how many, busy loops beside it
+            local name=$1 n=$2 busy=$3 pids=() ok=0 k t0
+            for k in $(seq "$busy"); do nice -n 0 sh -c 'while :; do :; done' & pids+=($!); done
+            for k in $(seq "$n"); do
+              t0=$SECONDS
+              if cargo test -p worldd --locked --test edit_served -- --exact "$T" --nocapture > "$RUNNER_TEMP/$name-$k.log" 2>&1; then ok=$((ok+1)); r=ok; else r=FAILED; fi
+              echo "RUN $name $k $r $((SECONDS-t0)) s: $(grep -E '^(test .*)?named: Soul|panicked|^assertion|^error' "$RUNNER_TEMP/$name-$k.log" | sed 's/.*named: //' | cut -c1-90 | tr '\n' '|')"
+            done
+            [ "$busy" = 0 ] || kill "${pids[@]}"
+            echo "MANY $name: $ok of $n" | tee -a "$RUNNER_TEMP/exits"
+          }
+          cargo test -p worldd --locked --test edit_served --no-run 2>&1 | tail -2
+          nproc
+          many clock-quiet 3 0
+          many clock-busy 6 24
+          sed -i 's/self._s = serve_clocked(&self.w, &socket);/self._s = serve_with(\&self.w, \&socket, None);/' $F
+          git diff --stat; grep -n 'self._s = serve' $F
+          cargo test -p worldd --locked --test edit_served --no-run 2>&1 | tail -2
+          many wall-quiet 3 0
+          many wall-busy 6 24
+          git checkout $F
+      - name: The tests beside it
+        working-directory: v2
+        run: |
+          cargo test -p worldd --locked --test edit_served -- mended_fork room_in_a_place second_cup clear_place named_things 2>&1 | tail -40
+      - name: The answer
+        if: ${{ !cancelled() }}
+        run: cat "$RUNNER_TEMP/exits"; grep -q 'MANY clock-busy: 6 of 6' "$RUNNER_TEMP/exits" && ! grep -q differs "$RUNNER_TEMP/exits"
