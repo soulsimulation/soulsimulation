@@ -1,0 +1,43 @@
+# Trial, never merged (#10491): the camera's map from a served world's own messages, before and after. A world of its own.
+name: trial-n23-open-water
+on: { push: { branches: [trial/n23-open-water] } }
+permissions: { contents: read }
+concurrency: { group: trial-n23-open-water, cancel-in-progress: true }
+env: { BRAIN_MODE: fake }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: Packages
+        run: |
+          pnpm install --frozen-lockfile 2>&1 | tail -3
+      - name: Engine programs
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update --target wasm32-unknown-unknown
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld 2>&1 | tail -2
+          cargo build --release --locked -p directoryd --bin register-world 2>&1 | tail -1
+          cargo build --release --locked -p assets --bin assets-check 2>&1 | tail -1
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked 2>&1 | tail -1
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_REPLICA_PKG=$PWD/target/wasm-load/pkg"; echo "V2_BIN=$PWD/target/release"; } >> "$GITHUB_ENV"
+      - run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: Serve and keep the messages
+        run: |
+          for s in 1200 4000; do node --import=./tools/test-harness/web-loader.mjs .trial/grab.mjs $s "$RUNNER_TEMP/$s.told"; done
+      - name: Measure
+        run: |
+          r=0; m() { for s in 1200 4000; do node --max-old-space-size=8000 .trial/measure.mjs "$RUNNER_TEMP/$s.told" "$1" || r=1; done; }
+          m now
+          git checkout -q 2adb8d9fe69364340ca19a476878c481543c0848 -- apps/web/src/camera/space-map
+          m before; exit $r
