@@ -7756,6 +7756,8 @@ impl Engine {
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
         let mut occupied = None;
+        // Neither the world nor who is in the controller changes in this look: asked once for all its places.
+        let missing = std::cell::OnceCell::new();
         for (n, place) in places.into_iter().enumerate() {
             carry.aside = place;
             carry.bend = place.and_then(|d| bends.get(&d).copied());
@@ -7766,7 +7768,16 @@ impl Engine {
                     planned.ok().flatten().ok_or(None)?;
                     // At this point one grip can still be leaving. Check
                     // the planned landing for the remaining assignment.
-                    let there = self.physical_blockers(tree, &plan, c, now, 0);
+                    let missing = || {
+                        let of = |t: &Tree| self.body_missing(t, c, ground);
+                        let known = *missing.get_or_init(|| of(tree));
+                        debug_assert_eq!(known, of(&tree.frozen()));
+                        known
+                    };
+                    let there = match plan.ground == ground {
+                        true => self.blockers_unless(missing, tree, &plan, c, now, 0),
+                        false => self.physical_blockers(tree, &plan, c, now, 0),
+                    };
                     if let Some(id) = there.map_err(|_| None)?.first() {
                         return Err(Some(*id));
                     }

@@ -19,9 +19,9 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy --no-self-update
       - name: Format, as a patch
         run: cd v2 && cargo fmt -p sim -p worldd && git diff -- . ; git checkout -- .
-      - name: All of the library
-        run: cd v2 && cargo test --locked -p worldd --lib -- --nocapture
-      - name: Without the one reading each look is red
+      - name: The two looks
+        run: cd v2 && cargo test --locked -p worldd --lib i10083_a_look -- --nocapture
+      - name: The ground read for each place, each look is red
         if: always()
         env:
           RUSTFLAGS: --cap-lints warn
@@ -32,8 +32,22 @@ jobs:
           done
           git diff -- crates/worldd | grep '^[-+]'
           if cargo test --locked -p worldd --lib i10083_a_look -- --nocapture > out.txt 2>&1; then cat out.txt; exit 1; fi
-          grep -E "^error|K10083|panicked|nodes|test result" out.txt; grep -q "0 passed; 2 failed" out.txt
+          grep -E "^error|K10083|panicked|test result" out.txt; grep -q "0 passed; 2 failed" out.txt
           git checkout -- crates
+      - name: The bodies asked for at each place, each look is red
+        if: always()
+        run: |
+          cd v2 && sed -i 's/let known = \*missing.get_or_init(|| of(tree));/let known = of(tree); let _ = missing.set(known);/' crates/worldd/src/engine.rs
+          git diff -- crates/worldd | grep '^[-+]'
+          if cargo test --locked -p worldd --lib i10083_a_look -- --nocapture > out.txt 2>&1; then cat out.txt; exit 1; fi
+          grep -E "^error|K10083|panicked|test result" out.txt; grep -q "0 passed; 2 failed" out.txt
+          git checkout -- crates
+      - name: The legs
+        if: always()
+        run: cd v2 && cargo test --locked -p sim --lib legs
+      - name: All of the library
+        if: always()
+        run: cd v2 && cargo test --locked -p worldd --lib
       - name: Clippy
         if: always()
         run: cd v2 && cargo clippy --locked -p worldd --all-targets -- -D warnings

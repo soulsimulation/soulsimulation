@@ -291,8 +291,22 @@ impl Engine {
         now: Micros,
         shift: i64,
     ) -> R<Vec<Id>> {
+        let missing = || self.body_missing(live, c, carry.ground);
+        self.blockers_unless(missing, live, carry, c, now, shift)
+    }
+
+    /// [`Engine::physical_blockers`], `missing` saying what [`Engine::body_missing`] does for the carry's ground.
+    pub(super) fn blockers_unless(
+        &self,
+        missing: impl FnOnce() -> bool,
+        live: &Tree,
+        carry: &Carry,
+        c: &Controller,
+        now: Micros,
+        shift: i64,
+    ) -> R<Vec<Id>> {
         let h = carry.hoist.ok_or_else(missing_position)?;
-        if h.rest.0 != carry.ground || self.retirement_checks(live, c, carry, None).1 {
+        if h.rest.0 != carry.ground || missing() {
             return Err(missing_position());
         }
         let (ring, [y0, y1]) = carry.lowering_outline(h.to, 0)?;
