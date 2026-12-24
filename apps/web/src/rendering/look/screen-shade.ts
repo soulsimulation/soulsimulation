@@ -21,6 +21,7 @@
  *  least counts, so the two are never multiplied. A material that already scales its light from the sky would be. */
 import * as THREE from 'three';
 import { passMaterial } from './scene-passes.ts';
+import { REST_GLSL } from './body-rest.ts';
 import type { LookPassContext } from './registry.ts';
 
 export const screenShade = {
@@ -49,6 +50,9 @@ export const screenShade = {
   lampReach: 2.2, lampWide: 0.35, lampRise: 0.25,
   /** How much more than its share a thing takes close to itself, up to half a metre off: 0 is the truth. */
   lampClose: 0,
+  /** At night: how much of the lamps' light a floating body (`subjects.bodies`) keeps from the ground below it. 1: as much as a
+   *  ball of its size hides; 0: none; more is a stand-in that can be seen (body-rest.ts). */
+  underBodies: 0,
 };
 
 // A texel of the small maps stands for one pixel of the scene. Its middle falls just between pixels, where rounding would
@@ -83,7 +87,7 @@ float shadeOn( ivec2 cell, vec3 at, vec3 side ) {
 	return max( 1e-4, 1.0 - abs( dot( side, shadeAt( cell, shadeAway( cell ) ) - at ) ) / ( 0.01 - at.z * shadeTexel() * 3.0 ) );
 }`;
 
-const WALK = /* glsl */`${CELLS}
+const WALK = /* glsl */`${CELLS}${REST_GLSL}
 uniform sampler2D tSide;
 uniform float uThick, uStrength; uniform int uLines, uSteps;
 const float PI = 3.14159265;
@@ -101,14 +105,15 @@ uniform vec4 uLampWalk; uniform float uLampRise; uniform int uLampSteps; // how 
 // light on the ground at night that no lamp gives, in the volume's unit: where the lamps give less, their shade fades
 const float ELSEWHERE = 0.35;
 uniform sampler3D uVolume; uniform vec3 uVolumeMin, uVolumeSize, uVolumePush, uVolumeLight;
-// the share of all soft light left at a point when what stands towards the lamps takes theirs
-float shadeLamps( vec3 at, vec3 side, float low, float k ) {
-	mat3 turn = mat3( uLookToWorld ); vec3 up = normalize( turn * side ), p = ( lookWorld( at ) + up * uVolumePush - uVolumeMin ) / uVolumeSize;
-	if ( any( notEqual( p, clamp( p, 0.0, 1.0 ) ) ) ) return 1.0;
+// the share of all soft light left at a point when what stands towards the lamps takes theirs, and when what floats over it does
+vec2 shadeLamps( vec3 at, vec3 side, float low, float k ) {
+	mat3 turn = mat3( uLookToWorld ); vec3 up = normalize( turn * side ), here = lookWorld( at ), p = ( here + up * uVolumePush - uVolumeMin ) / uVolumeSize;
+	if ( any( notEqual( p, clamp( p, 0.0, 1.0 ) ) ) ) return vec2( 1.0 );
 	vec4 from = textureLod( uVolume, p, 0.0 ); float one = length( from.xyz );
 	float lit = max( 0.0, 0.25 * from.w + 0.5 * dot( from.xyz, up ) ) * max( uVolumeLight.r, max( uVolumeLight.g, uVolumeLight.b ) );
-	float much = uLampWalk.x * min( 1.0, one / max( from.w, 1e-6 ) ) * lit / ( lit + ELSEWHERE ); // one: all from one side
-	if ( much < 0.02 ) return 1.0;
+	lit /= lit + ELSEWHERE; float over = uRestBodies > 0 ? 1.0 - lit * ( 1.0 - restLeaves( here, up, from ) ) : 1.0;
+	float much = uLampWalk.x * min( 1.0, one / max( from.w, 1e-6 ) ) * lit; // one: all from one side
+	if ( much < 0.02 ) return vec2( 1.0, over );
 	vec3 to = from.xyz / one; float rise = dot( to, up ); to = normalize( to + up * ( max( rise, uLampRise ) - rise ) );
 	to = normalize( to + normalize( cross( to, up ) + 1e-4 ) * ( ( k + 0.5 ) / 16.0 - 0.5 ) * uLampWalk.z ) * turn;
 	vec3 start = at + side * low; vec4 p0 = uLookProjection * vec4( start, 1.0 ), p1 = uLookProjection * vec4( to, 0.0 ); // on the screen too it is a straight line
@@ -120,9 +125,9 @@ float shadeLamps( vec3 at, vec3 side, float low, float k ) {
 		float before = deep - shadeAway( ivec2( uv * vec2( uCells ) ) );
 		if ( before < 0.25 * low || before > 0.25 + 0.35 * gone ) continue;
 		vec3 there = lookShown( uv ).rgb; if ( min( there.r, there.g ) > 0.85 ) continue; // a lamp is in nobody's way
-		return 1.0 - min( 1.0, much * ( 1.0 + uLampWalk.w * ( 1.0 - smoothstep( 0.1, 0.5, gone ) ) ) ) * ( 1.0 - smoothstep( 0.4, 1.0, gone / uLampWalk.y ) );
+		return vec2( 1.0 - min( 1.0, much * ( 1.0 + uLampWalk.w * ( 1.0 - smoothstep( 0.1, 0.5, gone ) ) ) ) * ( 1.0 - smoothstep( 0.4, 1.0, gone / uLampWalk.y ) ), over );
 	}
-	return 1.0;
+	return vec2( 1.0, over );
 }
 void main() {
 	ivec2 cell = ivec2( gl_FragCoord.xy ); float away = shadeAway( cell );
@@ -176,7 +181,10 @@ void main() {
 	float left = clamp( 1.0 - hidden / max( all, 1e-3 ) * smoothstep( 1.5, 6.0, reach ), 0.0, 1.0 );
 	// the last pass raises all of it to the strength; what the lamps lose is known and must come out as it is
 	// where a thing stands on the ground the evened side is neither's, and would turn the ground away from its lamp: there the triangle's own counts
-	if ( uLampWalk.x > 0.0 ) left *= pow( shadeLamps( at, dot( side, own ) > 0.95 ? side : own, low, float( k ) ), 1.0 / uStrength );
+	if ( uLampWalk.x > 0.0 || uRestBodies > 0 ) { // under a floating body the stronger shade counts, not both
+		vec2 lamps = pow( shadeLamps( at, dot( side, own ) > 0.95 ? side : own, low, float( k ) ), vec2( 1.0 / uStrength ) );
+		left = min( left * lamps.x, lamps.y );
+	}
 	gl_FragColor = vec4( left );
 }`;
 

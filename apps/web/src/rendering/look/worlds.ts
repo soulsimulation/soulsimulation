@@ -27,8 +27,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     },
 
     // the sun against the fill, #9592
-    // shadows: #10211. underBodies is a stand-in: for one head 1.2 m up in even light four percent is the truth, and nobody sees it
-    light: { sun: 1.45, hemi: 0.72, wholeShadows: true, underBodies: 40 },
+    light: { sun: 1.45, hemi: 0.72, wholeShadows: true }, // shadows: #10211
 
     // light from the sky and the ground, #9591
     environment: { on: tiered(true, false), strength: 0.72, skyHue: 0.4, ground: '#b79a6f', bounce: 0.4, nightSky: 2.1, anisotropy: tiered(8, 0) },
@@ -90,7 +89,9 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     bloom: { strength: 0.06 },
 
     // soft darkening where things meet, #9943
-    occlusion: { strength: 2, wideReach: 10, wide: 1.2, thickness: 2, fine: 0.334, lamps: 1, lampClose: 0.2 }, // lampClose: a stand-in, a fifth more than the light really loses
+    occlusion: { strength: 2, wideReach: 10, wide: 1.2, thickness: 2, fine: 0.334, lamps: 1,
+      // two stand-ins, #10211: a fifth more close to a thing than the light really loses; and under one head 1.2 m up in even light four percent is the truth, which nobody sees: raised to about a quarter
+      lampClose: 0.2, underBodies: 15 },
 
     // air, #9944
     air: { tint: '#ffe2c4', beams: 4, open: 0.03, sky: 0.12, glow: 0.015, specks: 800, haze: 5000 },

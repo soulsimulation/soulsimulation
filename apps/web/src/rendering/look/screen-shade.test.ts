@@ -40,6 +40,13 @@ void test('a sharp screen costs no more, and a page that had to draw fewer pixel
   assert.deepEqual([shadeLean('auto', 1, false), shadeLean('auto', 0.85, false), shadeLean('auto', 0.85, true), shadeLean('full', 0.5, false), shadeLean('lean', 2, true)], [false, true, false, false, true]);
 });
 
+void test('under a floating body the stronger shade counts, not both; the bodies are reckoned in no pass of their own', () => {
+  const texts: string[] = [], ctx = { renderer: { extensions: { has: () => true }, getPixelRatio: () => 1 }, uniforms: {}, shot: false, record: { occlusion: { ...screenShade, strength: 1 } },
+    map: () => new THREE.WebGLRenderTarget(4, 4, { count: 2 }), fill: (m: THREE.ShaderMaterial) => { texts.push(m.fragmentShader); } } as unknown as LookPassContext;
+  const shade = new ScreenShade(ctx); shade.draw(ctx, true); shade.dispose(); const own = texts.filter((t) => t.includes('restLeaves('));
+  assert.equal(texts.length, 4); assert.equal(own.length, 1); assert.match(own[0], /left = min\( left \* lamps\.x, lamps\.y \);/); assert.equal(screenShade.underBodies, 0);
+});
+
 void test('towards the lamps is walked only at night, in a world that asks for it, and in no pass of its own', () => {
   const walks: number[] = [], passes: number[] = [], ctx = (lamps: number): LookPassContext => ({
     renderer: { extensions: { has: () => true }, getPixelRatio: () => 1 }, uniforms: {}, shot: false, record: { occlusion: { ...screenShade, strength: 1, lamps } },
