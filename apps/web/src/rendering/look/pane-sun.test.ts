@@ -82,6 +82,8 @@ void test('a pale body gets no more of clear sunlight than any other, and in a p
   sun.position.set(40, 5, 0); frame(); assert.ok(Math.abs(paneSunUniforms.uPaneSunOnThings.value.x - 0.7 / 2.2) < 1e-6);
   assert.equal(on(1), 1); assert.ok(Math.abs(on(0.75) - 1.05) < 1e-6);
   for (let left = 0.75; left < 1; left += 0.05) assert.ok(on(left) > 0.99 && on(left) < 1.06, `no bright line at the edge of a patch: ${on(left)}`);
+  look.values({ glass: { ...glass, lowSunBright: 1.1 } }); frame(); // where the ground's patches are brighter than clear sunlight
+  assert.deepEqual([on(0.5), on(1)], [0.5, 1]); assert.ok(Math.abs(on(1.1) - 1.05) < 1e-6); assert.ok(on(1.05) > 1 && on(1.05) < 1.05);
   look.dispose();
 });
 
