@@ -357,8 +357,8 @@ parts are the log's` (a fork's: records), or with 1 and why:
 | `archive-older-epoch` | the archive also holds records of an older epoch, which this tool does not know. Keep it and file an issue |
 
 On the machine of the worlds, start this and the remake below under a memory limit of its own, so that a peak ends this
-command (`Killed`) and never a world: `systemd-run --scope -p MemoryMax=1G ops archive-compare <instance> --dir <the
-world's folder>`.
+command (`Killed`) and never a world, as root: `systemd-run --scope -p MemoryMax=1G -p MemorySwapMax=0 ops
+archive-compare <instance> --dir <the world's folder>`. Without the second limit the command goes on in swap instead.
 
 **Before a release** whose worlds look at their archive more strictly than the last one's, run it once for each world: one
 that differs is found while it still runs as before.
