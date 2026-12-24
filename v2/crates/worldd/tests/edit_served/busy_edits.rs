@@ -437,8 +437,8 @@ fn i10418_everybody_has_their_turn() {
     });
 }
 
-/// Seven Souls change their bodies all the while, and each change is a new map for the walkers. An eighth carries a stool
-/// meanwhile: the way to it is found on one map, and the next one waits for that when many went by before.
+/// Seven Souls change their bodies while an eighth carries a stool about: each has its answer, and the stool is picked up
+/// and set down at the first asking.
 #[test]
 fn i10418_who_change_their_bodies_hold_up_nobody() {
     let row = |preset: &str, hash: &str, size: &str| {
