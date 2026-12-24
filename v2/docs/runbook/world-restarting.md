@@ -66,21 +66,28 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   (`worldd: entries.shown: …`). To show such a kind again, put an entry for it back into the stopped world's `entries/`,
   without the `closed` section and with no `audience` on its state fields, and start the world.
 - **A world on an old library entry** (#7412). `health.json` has `"entries_held":[{"kind":"…","why":"…"}]` for each kind
-  whose new entry the last deploy, or the last `entries take`, did not give the world, and `"entries_pinned":<n>` for a
-  fork, whose start pins its own. The world runs well on what it has. The reason says what holds it: a value on that many
-  things, or an entry of the world's own that reads it. Neither field: the world is on the release's entries, or a deploy or
-  a rollback put its entries back, and then what it holds is asked again at the next stage. The list is the last
-  stage's: after a deploy that staged and did not swap, or rolled back and left the entries, a start shows it until the
-  next stage. A deploy or a rollback that put the world's entries back (#9512) removes it, a fork's count with it, and
-  says `entries: entries.held removed`: the world is then on its earlier entries, whole or for the kinds that rollback
-  named.
-- **A changed entry file in a world made from a template** (#10024). Such a world's `boot` names each entry file it was made
-  with by its hash. A start that finds one changed or gone looks for the same bytes in the world's `entries.before`, the
-  machine's templates and the ones set aside beside them, puts the file back and says so: `worldd: entries.mended: <file>:
-  …`. The changed file is kept in the world's `entries.damaged/`, under the time of that start. Nothing is to be done; the
-  folder may be removed once somebody has looked at it. Without such a copy the start is refused,
-  `served-fork-support-mismatch`, with the file's name: [restore](restore.md) into a new folder, copy only the named files
-  from its `entries/` into the stopped world, and start the world.
+  whose new entry the last deploy, or the last `entries take`, did not give the world. The world runs well on what it
+  has. The reason says what holds it: a value on that many things, or an entry of the world's own that reads it; in a
+  world made from a template also a kind that would get another hash, or an entry somebody else changed (#10234). No such
+  field: the world is on the release's entries, or a deploy or a rollback put its entries back, and then what it holds
+  is asked again at the next stage. The list is the last stage's: after a deploy that staged and did not swap, or rolled
+  back and left the entries, a start shows it until the next stage. A deploy or a rollback that put the world's entries
+  back (#9512) removes it and says `entries: entries.held removed`: the world is then on its earlier entries, whole or
+  for the kinds that rollback named.
+- **A changed entry file in a world made from a template** (#10024). Such a world's `boot` names each entry file it was
+  made with by its hash, and `entries.made/changes` each text a release put in its place since (#10234). A start that
+  finds one that is neither, or gone, looks in the world's `entries.made/left/`, `entries.made/` and `entries.before`,
+  the machine's templates and the ones set aside beside them: first for a text a release put there, by its hash and the
+  last first, then for the bytes `boot` names. It puts the file back and says so: `worldd: entries.mended: <file>: …`.
+  A file put back that a release had changed keeps the rule that stood for its kind (`entries.made/stood`), until the
+  next release or an operator gives it another text. The changed file is kept in the world's `entries.damaged/`, under
+  the time of that start.
+  Nothing is to be done; the folder may be removed once somebody has looked at it. Without such a copy the start is
+  refused, `served-fork-support-mismatch`, with the file's name: [restore](restore.md) the newest backup into a new folder,
+  copy only the named files from its `entries/` into the stopped world, and start the world. A file from before a
+  release goes by its own words: it shows again what that release closed, until a release changes it. A file a release
+  added, which `boot` does not name, is never put back: changed by hand, it is served as it is, and no release changes it
+  (`entries.changed-here`).
 - **A full disk** (O10, #2806). The running world exits 87 at the first write the disk refuses; nothing unwritten
   was acknowledged. Its restart waits for room before it writes anything: `worldd: disk.full: <free> bytes free under
   the world, <need> to start (<short> short); the start waits for room` (`need` is 4 MiB and the largest checkpoint's
