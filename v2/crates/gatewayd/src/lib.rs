@@ -314,6 +314,9 @@ struct Held {
     /// #5924: the grant's last [`CLOSED_KEPT`] messages whose close the directory took, and when (the steady clock,
     /// µs): one reply sent after the close is told to the owner's page within [`CLOSED_REPLY_US`].
     closed: std::collections::VecDeque<(String, u64)>,
+    /// #10276: the grant's last [`CLOSED_KEPT`] messages whose close went to the directory with no answer in time, and
+    /// when: it may have taken that close. Kept as long as those in `closed`.
+    unsure: std::collections::VecDeque<(String, u64)>,
     /// Whether the view sockets were last told the grant's agent listens ([`Held::listening`]): a socket let go for a
     /// full queue leaves without a word, so a change is found against what was said, not what was.
     said_listening: bool,
@@ -882,10 +885,38 @@ impl Gateway {
         }
     }
 
+    /// #10276: `grant`'s close of message `id` went to the directory and no answer came in time. One whose close it
+    /// took before is not unsure: that frame was the reply after it, and is still allowed.
+    pub fn close_unsure(&self, grant: Grant, id: &str) {
+        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(held) = hub.grants.get_mut(&grant.key())
+            && !held.closed.iter().any(|(c, _)| c == id)
+        {
+            held.unsure.retain(|(c, _)| c != id);
+            held.unsure.push_back((id.to_owned(), times::stamp()));
+            while held.unsure.len() > CLOSED_KEPT {
+                held.unsure.pop_front();
+            }
+        }
+    }
+
+    /// #10276: whether message `id`, found closed already, is one whose close by `grant` was unsure
+    /// ([`Gateway::close_unsure`]) within [`CLOSED_REPLY_US`]: then that close was taken, and this one is its repeat.
+    pub fn was_unsure(&self, grant: Grant, id: &str) -> bool {
+        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        let now = times::stamp();
+        hub.grants.get(&grant.key()).is_some_and(|held| {
+            held.unsure
+                .iter()
+                .any(|(c, at)| c == id && now.saturating_sub(*at) < CLOSED_REPLY_US)
+        })
+    }
+
     /// #5924: the directory took `grant`'s close of message `id`: kept, the newest [`CLOSED_KEPT`], for a reply after it.
     pub fn closed_mail(&self, grant: Grant, id: &str) {
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(held) = hub.grants.get_mut(&grant.key()) {
+            held.unsure.retain(|(c, _)| c != id);
             held.closed.retain(|(c, _)| c != id);
             held.closed.push_back((id.to_owned(), times::stamp()));
             while held.closed.len() > CLOSED_KEPT {
