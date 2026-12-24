@@ -743,7 +743,7 @@ impl Terrain {
                         {
                             continue;
                         }
-                        if crossed[n].is_none() {
+                        if crossed[n].is_none() || crate::spent::anew() {
                             crossed[n] = Some(chord_crossings(ring, from, to)?);
                         }
                         for &at in crossed[n].iter().flatten() {

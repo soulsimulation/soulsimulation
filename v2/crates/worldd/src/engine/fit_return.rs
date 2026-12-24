@@ -54,7 +54,9 @@ pub(super) struct Around {
 impl Around {
     /// [`Engine::body_missing`].
     fn missing(&self, e: &Engine, tree: &Tree, c: &Controller, ground: Id) -> bool {
-        let of = |t: &Tree| e.body_missing(t, c, ground);
+        use sim::spent::{MISS, MISS_ASKS, add, time};
+        add(MISS_ASKS, 1);
+        let of = |t: &Tree| time(MISS, || e.body_missing(t, c, ground));
         let missing = *self.missing.get_or_init(|| of(tree));
         debug_assert_eq!(missing, of(&tree.frozen()));
         missing
@@ -68,7 +70,9 @@ impl Around {
         c: &Controller,
         ground: Id,
     ) -> Option<&[crate::setdown::Standing]> {
-        let of = || crate::setdown::bodies_on(tree, with, c, ground).ok();
+        use sim::spent::{STAND, STAND_ASKS, add, time};
+        add(STAND_ASKS, 1);
+        let of = || time(STAND, || crate::setdown::bodies_on(tree, with, c, ground).ok());
         let standing = self.standing.get_or_init(of);
         debug_assert!(*standing == of());
         standing.as_deref()
