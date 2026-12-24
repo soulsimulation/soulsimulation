@@ -1474,6 +1474,28 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
         "motion history: {} records, {motions} motion samples, effect hash {hash}",
         records.len()
     );
+    for r in records.iter().filter(|r| !sim::recorder::is_input(r)) {
+        let part = Part::read(r).unwrap();
+        let tick = match part.rest.get(&answers::TICK) {
+            Some(Value::Uint(t)) => *t,
+            _ => 0,
+        };
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (id, pose, stance) in rows.iter().filter_map(worldd::bodies::read_row) {
+                let at = pose.position;
+                println!("DIAG B {tick} {} {} {} {stance:?}", replica::world_model::show(id), at.x / 1_000, at.z / 1_000);
+            }
+        }
+        for ev in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+            if [answers::MOVE_STARTED, answers::MOVE_ENDED].contains(&ev.name.as_str()) {
+                println!("DIAG E {tick} {} {:?}", ev.name.as_str(), ev.fields);
+            }
+        }
+    }
+    for i in 0..SOULS {
+        println!("DIAG P {i} {} {:?} {:?}", replica::world_model::show(soul(i)), point(i), point(i + 100));
+    }
+    println!("DIAG P 200 {:?} {:?} chair {}", point(200), point(201), replica::world_model::show(chair()));
     assert!(motions > 500, "the run wrote motion: {motions}");
     // #9310: a sit can start after the mover has stepped. The restart row and the handoff
     // must already face the unturned chair's +z, even though this body walked up at an angle.
