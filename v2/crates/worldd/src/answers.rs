@@ -4080,6 +4080,7 @@ impl Clock {
             return;
         };
         self.walks.remove(&id);
+        self.steps.remove(&id);
         self.chosen.remove(&id);
         self.listed.remove(&id);
         self.in_flight.remove(&(o.key.clone(), o.sequence));
@@ -4199,9 +4200,9 @@ impl Clock {
         let mut ids = Vec::new();
         replica::unnamed::ids(&intent.to_value(), &mut |id| ids.push(id));
         self.arriving = Some((key.clone(), sequence, ids));
-        // #8271, #10197: an edit, an undo or a check-only edit from anyone but a creator or a creator's helper is refused
-        // here, before a Soul's act asks for its birth or wakes its body.
-        if edits && !matches!(actor, Actor::Creator(_)) {
+        // #8271: a check-only edit from anyone but a creator is refused here, before a Soul's act asks for its birth or
+        // wakes its body: a check writes nothing.
+        if check && !matches!(actor, Actor::Creator(_)) {
             let a = self.refusal(actor, sequence, "edit.not-the-creator");
             return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
         }
@@ -5211,6 +5212,10 @@ impl Clock {
                 self.forming.push((id, act, i, form_args));
             }
             Taken::Engine(a) => self.engine_acts.push(a),
+            // #10197: who asks is looked at before the line, as for a check-only edit: a creator or a creator's helper.
+            Taken::Edit(_) | Taken::Undo(_) if !matches!(actor, Actor::Creator(_)) => {
+                self.end(id, |c| c.refusal(actor, sequence, "edit.not-the-creator"));
+            }
             // #5216: the checker's line has its own limit; past it an edit, an undo or a redo is refused by name, never
             // left to wait. Nothing of it is kept, so it is sent again as it was.
             Taken::Edit(_) | Taken::Undo(_) if self.edits.as_ref().is_some_and(EditQueue::full) => {

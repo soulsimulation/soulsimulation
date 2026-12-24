@@ -35,7 +35,7 @@ jobs:
           p='crates/worldd/src/answers.rs'
           def r(a,b,n):
               s=open(p).read(); assert s.count(a)==n,(s.count(a),a); open(p,'w').write(s.replace(a,b,1))
-          if sys.argv[1]=='1': r("if edits && !matches!(actor, Actor::Creator(_)) {","if check && !matches!(actor, Actor::Creator(_)) {",1)
+          if sys.argv[1]=='1': r("Taken::Edit(_) | Taken::Undo(_) if !matches!(actor, Actor::Creator(_)) => {","Taken::Edit(_) if false => {",1)
           else: r("|p| Err(check_panicked(&mut town, p.as_ref()))","|p| std::panic::resume_unwind(p)",2)
           P
           for n in 1 2; do
