@@ -22,7 +22,8 @@ test('a record with no walk, or an emptied one, is no such thing', () => {
   // it is one only when the world's replica can say where it is
   const one = () => ({ id: 'a', ...roamOf(walks, bytes) });
   assert.deepEqual(ifRead(one(), roamAt), one());
-  assert.deepEqual(ifRead({ id: 'b' }, undefined), { id: 'b' });
+  const still = { id: 'b', roam: undefined };
+  assert.equal(ifRead(still, undefined), still, 'any other thing is as it is');
   assert.deepEqual(ifRead(one(), undefined), { id: 'a' }, 'an older one has no such reading');
   assert.deepEqual(ifRead(one(), () => { throw Error('roam-malformed'); }), { id: 'a' }, 'it refuses the walk');
   assert.deepEqual(ifRead(one(), () => []), { id: 'a' }, 'it answers nothing');
