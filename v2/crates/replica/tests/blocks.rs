@@ -110,7 +110,13 @@ impl World {
             records: Records::default(),
             copy: Copy::default(),
         };
-        w.create(root, w.ground, kind, audience, BTreeMap::from([(TILES, tiles)]));
+        w.create(
+            root,
+            w.ground,
+            kind,
+            audience,
+            BTreeMap::from([(TILES, tiles)]),
+        );
         w
     }
 
@@ -206,7 +212,10 @@ impl World {
         let kept = t.state_hashes().unwrap();
         assert_eq!(kept, t.state_hashes_whole().unwrap());
         let sealed = t.seal().unwrap();
-        assert_eq!(kept.into_iter().collect::<BTreeMap<_, _>>(), sealed.hashes());
+        assert_eq!(
+            kept.into_iter().collect::<BTreeMap<_, _>>(),
+            sealed.hashes()
+        );
         self.records.keep(&sealed);
         sealed
     }
@@ -278,7 +287,10 @@ fn a_ground_is_records_of_a_bounded_size_whatever_its_heights() {
         let sealed = w.seal();
         let most = sealed.nodes.iter().map(|(_, b)| b.len()).max().unwrap();
         let all: usize = sealed.nodes.iter().map(|(_, b)| b.len()).sum();
-        println!("{name}: {raw} bytes of tiles, {all} in {} records, the largest {most}", sealed.nodes.len());
+        println!(
+            "{name}: {raw} bytes of tiles, {all} in {} records, the largest {most}",
+            sealed.nodes.len()
+        );
         // Sixteen tiles of 21 KB that do not pack, and what names them.
         assert!(most < 345_000, "{name}: {most}");
         same_when_read_back(&w);
@@ -299,7 +311,10 @@ fn rough_ground_is_asked_for_a_frame_at_a_time() {
             records: &w.records,
         };
         let hashes = from.hashes(ids).unwrap();
-        hashes.into_iter().map(|h| h.map(|h| h.to_bytes())).collect()
+        hashes
+            .into_iter()
+            .map(|h| h.map(|h| h.to_bytes()))
+            .collect()
     };
     let scope = [w.root, w.ground];
     let hashes = served(&w, &scope);
@@ -326,7 +341,10 @@ fn rough_ground_is_asked_for_a_frame_at_a_time() {
     println!("{asks} requests, the largest answer {most} bytes");
     assert!(most as u64 <= ASK_BYTES, "{most}");
     let ground = map(copy.record(&copy.roots()[&w.ground]).unwrap());
-    assert!(copy.field(&ground, TILES) == Some(w.tiles()), "read whole from its blocks");
+    assert!(
+        copy.field(&ground, TILES) == Some(w.tiles()),
+        "read whole from its blocks"
+    );
 }
 
 #[test]
@@ -466,9 +484,15 @@ fn a_tree_read_back_goes_on_as_the_one_it_was_read_from() {
         back.apply(w.replica.header(), &p).unwrap();
         w.apply(w.ground, Audience::Everyone, vec![change]).unwrap();
         w.seal();
-        assert_eq!(back.state_hashes().unwrap(), w.replica.tree().state_hashes_whole().unwrap());
+        assert_eq!(
+            back.state_hashes().unwrap(),
+            w.replica.tree().state_hashes_whole().unwrap()
+        );
         // What a seal of the tree read back gives is what a whole one says it holds.
-        assert_eq!(back.seal().unwrap().hashes(), back.seal_whole().unwrap().hashes());
+        assert_eq!(
+            back.seal().unwrap().hashes(),
+            back.seal_whole().unwrap().hashes()
+        );
     }
 }
 
@@ -508,7 +532,13 @@ fn an_index_and_its_blocks_have_their_nodes_audience() {
     let group = Audience::Of(Id::new(Scope([9; 16]), 1).unwrap());
     let thing = Id::new(w.root.scope(), 11).unwrap();
     let theirs = ground(8, &noise);
-    w.create(w.ground, thing, kind, group, BTreeMap::from([(TILES, theirs)]));
+    w.create(
+        w.ground,
+        thing,
+        kind,
+        group,
+        BTreeMap::from([(TILES, theirs)]),
+    );
     let sealed = w.seal();
     let of = |a: Audience| match a {
         Audience::Everyone => Value::Map(BTreeMap::from([(1, Value::Uint(1))])),
@@ -516,7 +546,11 @@ fn an_index_and_its_blocks_have_their_nodes_audience() {
     };
     let (mut public, mut private) = (0, 0);
     for ((_, b), (id, _)) in sealed.nodes.iter().zip(&sealed.ids) {
-        let want = if *id == thing { group } else { Audience::Everyone };
+        let want = if *id == thing {
+            group
+        } else {
+            Audience::Everyone
+        };
         assert_eq!(map(b)[&5], of(want));
         if *id == thing {
             private += 1;
@@ -538,7 +572,11 @@ fn an_index_and_its_blocks_have_their_nodes_audience() {
     assert!(theirs.iter().all(|h| !reached.contains(h)));
     for h in &reached {
         let text = replica::encode::to_hex(w.copy.record(h).unwrap());
-        assert!(theirs.iter().all(|t| !text.contains(&replica::encode::to_hex(t))));
+        assert!(
+            theirs
+                .iter()
+                .all(|t| !text.contains(&replica::encode::to_hex(t)))
+        );
     }
     same_when_read_back(&w);
 }
@@ -548,9 +586,15 @@ fn a_checkpoint_from_before_blocks_stays_in_its_form() {
     let mut old = World::new(Audience::Everyone, false, ground(8, &hills));
     let sealed = old.seal();
     let m = map(&sealed.nodes[sealed.ids.iter().position(|(_, n)| *n == TILES).unwrap()].1);
-    assert!(m.contains_key(&6) && !replica::tree::is_index(&m), "one record, as it was");
+    assert!(
+        m.contains_key(&6) && !replica::tree::is_index(&m),
+        "one record, as it was"
+    );
     let mut back = old.reopened();
-    assert_eq!(back.state_hashes().unwrap(), old.replica.tree().state_hashes_whole().unwrap());
+    assert_eq!(
+        back.state_hashes().unwrap(),
+        old.replica.tree().state_hashes_whole().unwrap()
+    );
     // And after a change to the ground: the hashes the older build would give, and logged.
     let e = Effect {
         envelope: Envelope {
@@ -576,7 +620,14 @@ fn a_checkpoint_from_before_blocks_stays_in_its_form() {
     let p = replica::effects::Part::of_effects(old.header_hash.clone(), vec![e]).unwrap();
     back.apply(old.replica.header(), &p).unwrap();
     old.write(vec![tile(0, 0, &flat)], None);
-    assert_eq!(back.state_hashes().unwrap(), old.seal().audiences.iter().map(|(a, h, _)| (*a, *h)).collect::<Vec<_>>());
+    assert_eq!(
+        back.state_hashes().unwrap(),
+        old.seal()
+            .audiences
+            .iter()
+            .map(|(a, h, _)| (*a, *h))
+            .collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -644,7 +695,9 @@ fn a_block_that_is_gone_is_let_go() {
     let mut w = World::new(Audience::Everyone, true, ground(8, &hills));
     w.follow();
     let n = rows(&w.tiles()).len() as u64;
-    let far: Vec<Value> = (0..16).map(|k| tile(80 + k % 4, 80 + k / 4, &hills)).collect();
+    let far: Vec<Value> = (0..16)
+        .map(|k| tile(80 + k % 4, 80 + k / 4, &hills))
+        .collect();
     w.write(far, Some(n + 16));
     let sealed = w.seal();
     let given: Vec<Vec<u8>> = sealed
@@ -667,7 +720,11 @@ fn a_block_that_is_gone_is_let_go() {
     w.follow();
     w.write(Vec::new(), Some(n));
     w.follow();
-    assert_eq!(served(&w), Ok(()), "kept a while for a sync still under way");
+    assert_eq!(
+        served(&w),
+        Ok(()),
+        "kept a while for a sync still under way"
+    );
     // Past every window a replaced record is kept for, with nothing changed but a small field.
     for k in 0..replica::sync::SMALL_SEALS + 2 {
         let change = Change::Set {

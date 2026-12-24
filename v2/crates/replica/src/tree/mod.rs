@@ -29,8 +29,8 @@ mod check;
 mod orphan_tests;
 mod seal;
 
-pub use check::{F_BORROWS, Rules, Sizes, lent_by, lent_takes};
 pub use blocks::{in_blocks, is_index};
+pub use check::{F_BORROWS, Rules, Sizes, lent_by, lent_takes};
 pub use seal::{BIG_FIELD, CHUNK, CHUNK_KEY, CHUNKED, CUT, FIELD_APART, FIELDS_APART, Sealed};
 
 use crate::effects::{

@@ -25,6 +25,7 @@ use crate::encode::{Value, decode, encoded_len};
 use crate::ids::{Hash, Id};
 use crate::stream::lz;
 use crate::world_model::Audience;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Places along a block's side: a block of terrain is 4 by 4 tiles, 256 m, the square the page draws at once.
@@ -140,7 +141,7 @@ fn key(field: u64, level: u64, at: At) -> u64 {
 fn side(len: usize) -> Option<usize> {
     let n = len / 4;
     let w = n.isqrt();
-    (len % 4 == 0 && w >= 2 && w * w == n).then_some(w)
+    (len.is_multiple_of(4) && w >= 2 && w * w == n).then_some(w)
 }
 
 /// What a height is foretold from: its neighbours one back, one row up and across, 0 at the corner. Exact on a slope.
@@ -276,7 +277,10 @@ impl Record {
             .map(|p| packed(&rows[*p as usize]).map(Value::Bytes))
             .collect::<R<Vec<_>>>()?;
         let places = places.iter().map(|p| Value::Uint(*p)).collect();
-        Record::of(of, [(PLACE, Value::Array(places)), (ROWS, Value::Array(packed))])
+        Record::of(
+            of,
+            [(PLACE, Value::Array(places)), (ROWS, Value::Array(packed))],
+        )
     }
 
     fn index(of: &Of, level: u64, named: &[(At, Hash, u64)]) -> R<Record> {
@@ -354,9 +358,9 @@ impl Kept {
         self.blocks
             .retain(|at, (stood, _)| places.get(at) == Some(stood));
         for (at, places) in places {
-            if !self.blocks.contains_key(&at) {
+            if let Entry::Vacant(e) = self.blocks.entry(at) {
                 let record = Record::block(&of, rows, &places)?;
-                self.blocks.insert(at, (places, record));
+                e.insert((places, record));
             }
         }
         let mut old = std::mem::take(&mut self.indexes);
@@ -475,7 +479,10 @@ struct Reading {
 fn list(m: &mut BTreeMap<u64, Value>, k: u64) -> R<Vec<Value>> {
     match m.remove(&k) {
         Some(Value::Array(a)) => Ok(a),
-        _ => refuse("checkpoint-record", format!("a field's block or index: {k}")),
+        _ => refuse(
+            "checkpoint-record",
+            format!("a field's block or index: {k}"),
+        ),
     }
 }
 
@@ -563,7 +570,8 @@ impl Reading {
                 return bad("a block's row");
             };
             let row = unpacked(&r)?;
-            let in_square = matches!(&row, Value::Array(r) if r.len() >= 2 && square(&r[0], &r[1]) == Some(at));
+            let in_square =
+                matches!(&row, Value::Array(r) if r.len() >= 2 && square(&r[0], &r[1]) == Some(at));
             if !in_square || self.rows.insert(p, row).is_some() {
                 return bad("a block's row is not in its square, or stands where another does");
             }
@@ -640,12 +648,17 @@ pub fn cut_again(one: &BTreeMap<u64, Value>) -> Option<Vec<(Hash, Vec<u8>)>> {
         audience: read_audience(a).ok()?,
         field: *field,
     };
-    records(of, v).ok()?.map(|r| r.into_iter().map(|(_, h, b)| (h, b)).collect())
+    records(of, v)
+        .ok()?
+        .map(|r| r.into_iter().map(|(_, h, b)| (h, b)).collect())
 }
+
+/// A record with the key it is kept under and its hash.
+type Keyed = (u64, Hash, Vec<u8>);
 
 /// Every record of the field `of`, worked out whole and nothing kept, each with the key it is kept under, the top
 /// index last; none when the field is not cut.
-pub fn records(of: Of, v: &Value) -> R<Option<Vec<(u64, Hash, Vec<u8>)>>> {
+pub fn records(of: Of, v: &Value) -> R<Option<Vec<Keyed>>> {
     let Some(at) = squares(of.field, v) else {
         return Ok(None);
     };
