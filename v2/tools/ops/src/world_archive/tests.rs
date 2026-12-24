@@ -242,7 +242,10 @@ fn an_archive_of_another_life_is_set_aside_and_made_again() {
         assert!(said.starts_with("made again"), "{said}");
         let whole = Compared::Same(ours.len() as u64);
         assert_eq!(log.compared(&store, all), Ok(whole), "fork {fork}");
-        assert_eq!(store.under(&format!("aside/archive-none-1/{PREFIX}")), before);
+        assert_eq!(
+            store.under(&format!("aside/archive-none-1/{PREFIX}")),
+            before
+        );
         // Once it is the log's, nothing is written.
         let now = store.under("");
         store.left.set(Some(0));
@@ -439,7 +442,10 @@ fn a_remake_goes_on_over_requests_that_get_no_answer() {
         let store = &lossy.0.store;
         let whole = Compared::Same(log.numbered().len() as u64);
         assert_eq!(log.compared(store, all), Ok(whole), "fork {fork}");
-        assert_eq!(store.under(&format!("aside/archive-none-1/{PREFIX}")), before);
+        assert_eq!(
+            store.under(&format!("aside/archive-none-1/{PREFIX}")),
+            before
+        );
         // Another's bytes under the key are no write of this one.
         let taken = lossy.put(&format!("{PREFIX}archive/head"), b"x", When::Absent);
         assert_eq!(taken.unwrap_err().name, "precondition-failed");
@@ -494,7 +500,10 @@ fn an_archive_without_its_head_is_named() {
     let none = |store: &Kept| again(store, 1, log.pieces(all)).map_err(|e| e.name);
     assert!(none(&store).unwrap().starts_with("no archive yet"));
     // Another generation's copy, or another world's, is not this one's.
-    for key in ["archive-g-1/h/w/l/archive/head", "archive-none-1/h/v/l/archive/head"] {
+    for key in [
+        "archive-g-1/h/w/l/archive/head",
+        "archive-none-1/h/v/l/archive/head",
+    ] {
         let key = format!("aside/{key}");
         store.put(&key, b"x", When::Absent).unwrap();
     }
@@ -533,7 +542,10 @@ fn a_damaged_archive_that_was_ahead_is_told_of() {
         let object = store.list(&format!("{PREFIX}archive/obj/")).unwrap()[1].clone();
         store.objects.borrow_mut().remove(&object);
         let said = again(&store, 1, log.pieces(all - 3)).unwrap();
-        let told = format!("reached {reach}: what is past the log's end, {}, is only", reach - 3);
+        let told = format!(
+            "reached {reach}: what is past the log's end, {}, is only",
+            reach - 3
+        );
         assert!(said.contains(&told), "fork {fork}: {said}");
     }
 }
@@ -550,7 +562,9 @@ fn an_archive_of_two_epochs_is_left_alone() {
     let mut manifest = archive::Manifest::read(&list.bytes).unwrap();
     manifest.rows[0].epoch += 1;
     let manifest = manifest.to_bytes().unwrap();
-    history.put(&head.newest, &manifest, When::Is(&list.etag)).unwrap();
+    history
+        .put(&head.newest, &manifest, When::Is(&list.etag))
+        .unwrap();
     let before = store.under("");
     let refused = again(&store, 1, log.pieces(log.records.len()));
     assert_eq!(refused.unwrap_err().name, "archive-older-epoch");

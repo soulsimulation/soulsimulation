@@ -183,7 +183,9 @@ fn to_the_mark(
         match mark {
             Some(mark) if found.is_none() && at <= mark => refuse(
                 "log-ends-early",
-                format!("no piece at record {at}, and the world's record says that {mark} is stored"),
+                format!(
+                    "no piece at record {at}, and the world's record says that {mark} is stored"
+                ),
             ),
             _ => Ok(found),
         }
