@@ -2429,3 +2429,58 @@ pub fn course_at(field: &[u8], t: i64) -> Result<Vec<i64>, JsError> {
     out.extend(table.yaw(t).map_err(js)?);
     Ok(out)
 }
+
+/// The values of one row [`roam_at`] gives.
+const ROAM_ROW: usize = 10;
+
+/// Where a thing the world itself moves is (#10179): `walk` and `change` are its node's fields
+/// [`crate::roam::F_ROAM`] (112) and [`crate::roam::F_ROAM_NOW`] (113; empty when it has none) as its record holds them
+/// (the values' canonical bytes). Gives `count` rows (at most 4096) from world time `from` on, `step` µs apart, each ten
+/// whole numbers (a `BigInt64Array`): x, y, z (µm, in its parent's frame), the way it faces (x, z, millionths), its speed
+/// (µm a second), what it walked on this way (µm), what it is doing (0 walks, 1 turns, 2 stands, 3 looks, 4 hurries,
+/// 5 waits) and the direction it sees somebody in (x, z, millionths; 0, 0 for nobody). Read by the same formula the
+/// world reads ([`crate::roam::Moved`]). Throws (`roam-malformed`) when the walk is none the world would move the thing
+/// by; it then stands where it was placed.
+#[wasm_bindgen(js_name = roamAt)]
+pub fn roam_at(
+    walk: &[u8],
+    change: &[u8],
+    from: i64,
+    step: i64,
+    count: usize,
+) -> Result<Vec<i64>, JsError> {
+    use crate::roam::{Doing, Moved};
+    let walk = decode(walk).map_err(js)?.value;
+    let change = match change {
+        [] => None,
+        bytes => Some(decode(bytes).map_err(js)?.value),
+    };
+    let moved = Moved::read(&walk, change.as_ref())
+        .ok_or_else(|| JsError::new("roam-malformed: not a walk"))?;
+    let mut out = Vec::with_capacity(count.min(4096) * ROAM_ROW);
+    for r in moved.window(from, step, count.min(4096)) {
+        let doing = match r.doing {
+            Doing::Walks => 0,
+            Doing::Turns => 1,
+            Doing::Stands => 2,
+            Doing::Looks => 3,
+            Doing::Hurries => 4,
+            Doing::Waits => 5,
+        };
+        let [sx, sz] = r.sees.unwrap_or([0, 0]);
+        let row: [i64; ROAM_ROW] = [
+            r.at.x,
+            r.at.y,
+            r.at.z,
+            r.facing[0],
+            r.facing[1],
+            r.speed,
+            r.went,
+            doing,
+            sx,
+            sz,
+        ];
+        out.extend(row);
+    }
+    Ok(out)
+}

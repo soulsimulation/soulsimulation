@@ -73,6 +73,7 @@ and are covered by its hash; 20 and up sit beside it under their own hash.
 | 9 | `closed` | The fields and children that take the container's audience until it is opened (SA-F8, [#2849](https://github.com/soulsimulation/soulsimulation/issues/2849)) |
 | 10 | (referenced kinds) | Engine v2 T3's table of the kinds this one names, written by the encoder, never in the file |
 | 11 | `children` | Kinds it holds as child nodes, `{kind, most}`: a sign-up sheet's slots, a board's squares (below) |
+| 12 | `roams` | A thing the world itself moves: it wanders round where a creator put it (below) |
 | 13 | `vehicle` | A thing a Soul sits in or on and steers (below) |
 | 14 | `ride` | A set trip between stops that nobody steers (below) |
 | 15 | `stock` | The things a container is known to hold, yielded when taken (below) |
@@ -171,6 +172,18 @@ sequence with `receipt <sequence>`. Declaring a recipe does not make its full te
 The chosen act's authoritative receipt or refusal determines what actually happened.
 
 Not defined yet, and refused with the name of the task that adds it: `reactions` (SA-F15, section 12).
+
+**A thing the world itself moves** (section 12, `roams`, [#10179](https://github.com/soulsimulation/soulsimulation/issues/10179)).
+`{"within_mm", "speed_mm_s", "hurry_mm_s"?, "rest_us": [shortest, longest], "body"?}`: how far from where a creator put
+it it goes, how fast it walks, how fast it gets out of somebody's way (left out: twice as fast), its shortest and its
+longest rest, and the released body it is drawn with (left out: its own look). It is a thing, never a Soul: no mind, no
+owner, in no list and no count of Souls, and nobody can tell it what to do. It walks on ground a grown body may stand on,
+clear of doors, stairs and places where somebody stands to use a thing, and makes way for everybody. The entry says
+`geometry.bounds_mm` (no side over 1.5 m), `motion.how: "fixed"`, no solids, no slots and nothing it holds. The world
+keeps its walk in fields 112 and 113 of the thing, which nobody else writes; its place in the tree stays its home, and
+moving it there moves its home. Placed where neither its place nor the ground right beside it (0.6 m) is such ground, on a
+roof or next to where somebody stands to use a thing, it stays there and has no walk: field 112 is an empty map and field
+113 says why, `{8: "souls:no-open-ground"}`. The world tries again once a minute and whenever the ground there changes.
 
 **How it moves and how long it lasts loose** (sections 18 and 19, SA-F10, [#2882](https://github.com/soulsimulation/soulsimulation/issues/2882)).
 Every kind of thing states both. `motion.how` is one closed list, shared with Engine v2 E5

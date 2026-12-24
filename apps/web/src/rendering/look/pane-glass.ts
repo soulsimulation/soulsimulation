@@ -70,7 +70,8 @@ export const paneGlass = {
   rimDepth: 1,
   rimWidth: 0.7,
   /** How much more of its colour a pane shows to an eye outside, as a share: half of it looking straight on, all of it at a flat
-   *  angle. Seen from the light, thick glass is deep; from within, and for the sunlight that comes through, nothing changes. */
+   *  angle. Seen from the light, thick glass is deep; from within, and for the sunlight that comes through, nothing changes. It
+   *  goes with the day: at night lit windows shine out as they are. */
   outside: 0,
   /** How much of the panes' colour sunlight takes with it on its way in (./pane-sun.ts); 1 is physical. */
   sunlight: 0,
@@ -412,8 +413,9 @@ registerLookFrame({
       const c = new THREE.Color(v.dustColour);
       paneUniforms.uPane.value.set(Math.max(v.thickness, 1e-3), v.edge, Math.max(v.edgeWidth, 1e-3), v.roughness);
       paneUniforms.uPaneBend.value.set(Math.tan(v.tilt * THREE.MathUtils.DEG2RAD), Math.tan(v.waves * THREE.MathUtils.DEG2RAD), v.lip, Math.max(v.lipWidth, 1e-4));
-      paneUniforms.uPaneDust.value.set(c.r, c.g, c.b, v.dust); paneUniforms.uPaneMore.value.set(Math.max(v.dustWidth, 1e-3), v.body, v.shine, tone.curve === 'neutral' ? 0.1 : 0); paneUniforms.uPaneCovered.value = v.covered; paneUniforms.uPaneOutside.value = v.outside; paneUniforms.uPaneDepth.value.set(v.middle, v.rimDepth, Math.max(v.rimWidth, 1e-3)); paneUniforms.uPaneLamps.value = v.lamps;
+      paneUniforms.uPaneDust.value.set(c.r, c.g, c.b, v.dust); paneUniforms.uPaneMore.value.set(Math.max(v.dustWidth, 1e-3), v.body, v.shine, tone.curve === 'neutral' ? 0.1 : 0); paneUniforms.uPaneCovered.value = v.covered; paneUniforms.uPaneDepth.value.set(v.middle, v.rimDepth, Math.max(v.rimWidth, 1e-3)); paneUniforms.uPaneLamps.value = v.lamps;
     }
+    paneUniforms.uPaneOutside.value = v.outside * (1 - THREE.MathUtils.smoothstep(night || 0, 0, 0.5));
     const picture = inside.uPaneInside.value = v.inside > 0 ? insidePicture() : null;
     inside.uPaneRoom.value.set(picture ? v.inside : 0, mirrorLevels(mirror.size) - 1, v.insideSoft);
     // a merged batch or a second copy wears the same material: what was drawn last names them all
