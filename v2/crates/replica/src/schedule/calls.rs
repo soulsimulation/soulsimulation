@@ -6,7 +6,7 @@
 //!   one lap in the order it makes them, each the station of its course and the thing it stands at there (there and back,
 //!   a stop between the ends comes twice); 2, the call it stands at, by its place in 1, absent on its way; 3, the call it
 //!   makes next; 4, the body it waits for, and until when at most (no `until`: as long as that body gets on or off, or
-//!   is in its way); 5 and 6, why it runs no line, in a refusal's name and words, with nothing else.
+//!   is in its way); 5 and 6, why it runs no line, in a refusal's name and words, both as bytes, with nothing else.
 //!   A line that stands between two stops says for whom or what (4): with an `until`, it is put down there then, if it
 //!   still stands; without one it has been, and its riders may get off.
 //! - **Ids only.** A stop's name is its own, read from its node by who may see it.
@@ -68,7 +68,7 @@ impl Calls {
             m.insert(4, Value::Array(row));
         }
         if let Some((name, words)) = &self.fault {
-            m.insert(5, Value::Text(name.clone()));
+            m.insert(5, Value::Bytes(name.as_str().as_bytes().to_vec()));
             m.insert(6, Value::Bytes(words.clone().into_bytes()));
         }
         Value::Map(m)
@@ -114,8 +114,9 @@ impl Calls {
             Some(_) => return None,
         };
         let fault = match (m.get(&5), m.get(&6)) {
-            (Some(Value::Text(name)), Some(Value::Bytes(words))) => {
-                Some((name.clone(), String::from_utf8(words.clone()).ok()?))
+            (Some(Value::Bytes(name)), Some(Value::Bytes(words))) => {
+                let text = |b: &Vec<u8>| String::from_utf8(b.clone()).ok();
+                Some((Name::new(&text(name)?)?, text(words)?))
             }
             (None, None) => None,
             _ => return None,
