@@ -16,9 +16,11 @@
 //!    refused because the name exists is this claim's own earlier ship when the bytes are the same, else `part-exists`.
 //! 4. **Two marks.** On the provider's success the shipper moves `landed` (records off the machine) and the log's
 //!    off-machine gauge. The directory record's mark (`Directory::ship`, one more write) is moved only when a landed
-//!    record holds an act that cannot be undone, and whenever the checkpoint pointer moves (O3b, #3458), to the last
-//!    record landed; [`Mark::recorded`] is what such an act waits for (T11 rule 2). A piece past the record's mark is
-//!    still history for a restore of the claim in force; a takeover's `from` cuts it. A takeover that landed nothing
+//!    record holds an act that cannot be undone, whenever the checkpoint pointer moves (O3b, #3458), and once
+//!    [`MARK_BYTES`] have landed past it ([`MARK_BYTES_LOW`] on a low disk; #10460), as the log on the disk is given
+//!    back only up to it. It always moves to the last record landed; a move the store refuses stays owed, and the next
+//!    piece tries again. [`Mark::recorded`] is what such an act waits for (T11 rule 2). A piece past the record's mark
+//!    is still history for a restore of the claim in force; a takeover's `from` cuts it. A takeover that landed nothing
 //!    at its own `from` cuts nothing ([`piece_at`]): a restore that died before its first upload loses no records.
 //! 5. **Checkpoints** (K5's files, one file each, so one object each) are shipped from the world's checkpoint folder:
 //!    the newest whose records are all landed, at most one each [`CHECKPOINT_GAP_US`], at
@@ -77,6 +79,11 @@ pub const SEAL_AGE_LEAST_US: u64 = 1_000_000;
 pub const MEASURED: usize = 16;
 /// A checkpoint is shipped at most this often (µs): ten minutes.
 pub const CHECKPOINT_GAP_US: u64 = 600_000_000;
+/// The directory's mark moves once this many bytes of records have landed past it (#10460), so the log it holds on the
+/// disk is bounded by weight, not only by the time between two checkpoints.
+pub const MARK_BYTES: u64 = 64 << 20;
+/// [`MARK_BYTES`] while the disk is low.
+pub const MARK_BYTES_LOW: u64 = 1 << 20;
 /// How often the shipper's thread looks at its records and the checkpoint folder.
 pub const POLL: Duration = Duration::from_millis(50);
 
@@ -382,6 +389,12 @@ impl Waits {
     }
 }
 
+/// Whether the directory's mark moves with the piece that has just landed: an act that cannot be undone waits for it,
+/// or `past` bytes have landed since it moved (#10460).
+fn mark_due(waits: bool, past: u64, low: bool) -> bool {
+    waits || past >= if low { MARK_BYTES_LOW } else { MARK_BYTES }
+}
+
 /// The seal age for an upload time (µs).
 pub fn seal_age(upload_us: u64) -> u64 {
     LOSS_BAR_US
@@ -414,6 +427,12 @@ pub struct Shipper<S: Store, C: Clock> {
     oldest: Option<u64>,
     first: u64,
     stakes: bool,
+    /// Bytes of records landed past the directory's mark (#10460).
+    past: u64,
+    /// A landed act that cannot be undone waits for the directory's mark.
+    waits: bool,
+    /// Whether the disk is low.
+    low: fn() -> bool,
     recent: VecDeque<u64>,
     starts: BTreeMap<u64, u64>,
     checkpoints: Option<PathBuf>,
@@ -475,6 +494,9 @@ impl<S: Store, C: Clock> Shipper<S, C> {
             oldest: None,
             first,
             stakes: false,
+            past: 0,
+            waits: false,
+            low: || crate::measures::DISK.is_low(),
             recent: VecDeque::new(),
             starts: BTreeMap::new(),
             checkpoints: None,
@@ -593,7 +615,8 @@ impl<S: Store, C: Clock> Shipper<S, C> {
         let count = self.pending.len() as u64;
         self.starts.insert(self.first, count);
         self.first += count;
-        let stakes = std::mem::take(&mut self.stakes);
+        self.waits |= std::mem::take(&mut self.stakes);
+        self.past += self.pending_bytes as u64;
         self.pending.clear();
         self.pending_bytes = 0;
         self.pending_acts = 0;
@@ -608,13 +631,19 @@ impl<S: Store, C: Clock> Shipper<S, C> {
             m.uploads.pieces += 1;
             m.upload_us = self.recent.iter().copied().max().unwrap_or(took);
         }
-        if stakes {
-            // The directory's mark names the last record stored (inclusive, rule 9).
-            self.dir.ship(&mut self.claim, self.first - 1)?;
-            let mut m = self.mark.lock();
-            m.recorded = self.first;
-            m.uploads.marks += 1;
+        if mark_due(self.waits, self.past, (self.low)()) {
+            self.move_mark()?;
         }
+        Ok(())
+    }
+
+    /// Moves the directory's mark to the last record landed (inclusive, T11 rule 9). Refused, it stays owed.
+    fn move_mark(&mut self) -> R<()> {
+        self.dir.ship(&mut self.claim, self.first - 1)?;
+        (self.past, self.waits) = (0, false);
+        let mut m = self.mark.lock();
+        m.recorded = self.first;
+        m.uploads.marks += 1;
         Ok(())
     }
 
@@ -702,10 +731,7 @@ impl<S: Store, C: Clock> Shipper<S, C> {
         // checkpoint, so a takeover's `from` is never before the pointer and a reader from record 0 still reads this
         // claim's pieces up to it.
         if self.first > 0 && self.mark.recorded() < self.first {
-            self.dir.ship(&mut self.claim, self.first - 1)?;
-            let mut m = self.mark.lock();
-            m.recorded = self.first;
-            m.uploads.marks += 1;
+            self.move_mark()?;
         }
         Ok(())
     }

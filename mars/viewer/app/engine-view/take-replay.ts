@@ -913,7 +913,8 @@ export class TakePeople {
     const back = Math.ceil(GESTURE_FADE / dt);
     for (let k = Math.floor(tick); k >= Math.floor(tick) - back; k--) {
       if (walkWeightAt(seg, k, dt) > 0.02) continue;
-      const a = this.acts.get(id), r = this.restAge(id, a, this.runAt(a, k), k, 'idle').restAge;
+      // (#10441: the ease of a walk may begin before the first record the page has: what the body did there says whether it rested)
+      const a = this.acts.get(id), at = Math.max(k, a?.t[0] ?? k), r = this.restAge(id, a, this.runAt(a, at), at, 'idle').restAge;
       return { walkAge: (tick - k) * dt, ...(r !== undefined ? { restAgeAtWalk: r } : {}) };
     }
     return {};
