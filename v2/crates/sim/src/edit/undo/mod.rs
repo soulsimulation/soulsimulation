@@ -820,17 +820,16 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Inverse {
             }
         }
         let none = unset.of(&n);
-        // The entry a thing borrows for the first time stays, and with it what the edit gave the thing by it.
         let added = |k: &u64| n.fields().contains_key(k) && !w.fields.contains_key(k);
-        if added(&F_BORROWS) && none(F_BORROWS).is_none() {
-            has_none(*id, Fact::Field(F_BORROWS));
-            continue;
-        }
+        // The entry a thing borrows for the first time stays, and with it what the edit gave the thing by it: all but
+        // the engine's own fields, which mean the same with any entry.
+        let borrows = added(&F_BORROWS) && none(F_BORROWS).is_none();
+        let goes = |k: u64| !borrows || replica::edit::claims::neutral(k).is_some();
         for k in n.fields().keys().filter(|k| added(k)) {
             // A field the batch added is set back to the value that reads as unset, where its reader has one (a
             // claim list, a plan; a state of the thing's kind; on the world's root, a creator's weather end or
             // strike); any other has no inverse, since T6 has no unset.
-            let Some(to) = none(*k) else {
+            let Some(to) = none(*k).filter(|_| goes(*k)) else {
                 has_none(*id, Fact::Field(*k));
                 continue;
             };
@@ -859,6 +858,10 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Inverse {
                 None => (here, to),
             };
             if here == Some(was) {
+                continue;
+            }
+            if !goes(*field) {
+                has_none(*id, Fact::Field(*field));
                 continue;
             }
             // #8380: a field the batch wrote as rows goes back as the rows it changed.

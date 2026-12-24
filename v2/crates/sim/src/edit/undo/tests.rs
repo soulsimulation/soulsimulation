@@ -917,27 +917,54 @@ fn i10422_what_has_no_undo_stays_and_is_named_and_shuts_nothing() {
 }
 
 /// #10422: the entry a thing borrows for the first time has no way back, and with it stays what the edit gave the thing
-/// by it: one word for the thing. Its place goes back.
+/// by it: both are named. Its place goes back, and so do its title, its owner and its hours, there before or not.
 #[test]
 fn i10422_a_first_borrowed_entry_stays_with_what_came_by_it() {
     let mut w = W::new(KEPT_MOST);
     let (_, cr, _, _) = w.furnish(None);
     let entry = Value::Text(Name::new("souls:crate").expect("a name"));
+    let title = |t: &str| Value::Bytes(t.as_bytes().to_vec());
+    let hours = replica::schedule::F_HOURS;
+    use replica::who_may::F_OWNER;
+    const F_TITLE: u64 = 4;
+    let owner = Id::new(Scope([0x50; 16]), 1).expect("an id").to_value();
+    w.edit(first_set(cr, F_TITLE, title("A")), None);
     let mut ops = first_set(cr, F_BORROWS, entry.clone());
-    ops.extend(first_set(cr, FIELD, Value::Uint(4)));
+    for (k, to) in [
+        (F_TITLE, title("B")),
+        (F_OWNER, owner),
+        (hours, Value::Array(Vec::new())),
+        (FIELD, Value::Uint(4)),
+        (77, Value::Uint(1)),
+    ] {
+        ops.extend(first_set(cr, k, to));
+    }
     let (node, at) = (Ref::Node(cr), spot(7, None));
     ops.push(Op::Move { node, at });
     w.edit(ops, None);
-    let r = w.undo(&mut ok()).expect("undone");
-    assert_eq!(facts(&r), [(cr, Fact::Field(F_BORROWS))]);
-    assert_eq!(field(&w, cr, F_BORROWS), Some(entry));
-    assert_eq!(
-        field(&w, cr, FIELD),
-        Some(Value::Uint(4)),
-        "it goes with it"
-    );
-    assert!(!r.part.effects.is_empty(), "its place goes back");
-    assert_eq!(facts(&w.undo(&mut ok()).expect("the one before")), []);
+    let set = w.hashes(&[cr]);
+    let stays = [F_BORROWS, 77, FIELD].map(|k| (cr, Fact::Field(k)));
+    for round in 0..2 {
+        let r = w.undo(&mut ok()).expect("undone");
+        let named: BTreeSet<_> = facts(&r).into_iter().collect();
+        assert_eq!(named, BTreeSet::from(stays), "round {round}");
+        assert!(r.stays.iter().all(|s| s.why == Why::Never), "{:?}", r.stays);
+        let of = |k| field(&w, cr, k);
+        assert_eq!(of(F_BORROWS).as_ref(), Some(&entry));
+        assert_eq!(of(FIELD), Some(Value::Uint(4)), "it goes with it");
+        assert_eq!(of(F_TITLE), Some(title("A")));
+        let none = Some(Value::Uint(0));
+        assert_eq!((of(F_OWNER), of(hours)), (none.clone(), none));
+        let t = w.live.tree();
+        let at = t.node(t.handle(cr).unwrap()).unwrap().place();
+        assert_eq!(at.unwrap().position.x, 2, "its place goes back");
+        assert_eq!(facts(&w.redo().expect("redone")), []);
+        assert_eq!(w.hashes(&[cr]), set, "round {round}");
+    }
+    w.undo(&mut ok()).expect("undone");
+    for before in ["its title", "it is placed"] {
+        assert_eq!(facts(&w.undo(&mut ok()).expect(before)), [], "{before}");
+    }
 }
 
 /// #10422: a thing taken away while it was in motion comes back at rest where it was then, and is named so.
@@ -1018,7 +1045,9 @@ fn i10422_a_removal_as_large_as_an_edit_may_be_is_undone() {
     let old = w.hashes(&all);
     let node = Ref::Node(room);
     w.edit(vec![Op::Remove { node }], None);
+    let from = std::time::Instant::now();
     let r = w.undo(&mut ok()).expect("undone");
+    println!("{MANY} things and as many links back in {:?}", from.elapsed());
     assert_eq!(facts(&r), []);
     assert!(w.hashes(&all) == old, "each is back with its link");
     let tree = w.live.tree();
