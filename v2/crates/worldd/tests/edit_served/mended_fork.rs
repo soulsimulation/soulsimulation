@@ -84,7 +84,9 @@ fn looked_back(bucket: &Path, dir: &Path, at: i64) -> Result<replica::effects::S
     // A fork's index names its bundles within the world's own part of the store.
     let own = folder(bucket.join(&key[..key.find("/bundles/").unwrap()]));
     let seeked = archive::seek(&own, "", &header, at);
-    Ok(seeked.map_err(|e| format!("{}: {}", e.name, e.detail))?.state)
+    Ok(seeked
+        .map_err(|e| format!("{}: {}", e.name, e.detail))?
+        .state)
 }
 
 /// The first of the log's moments at which the kept history shows `thing`, and the moments before it that it has.
@@ -134,8 +136,8 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     // The release before: a rack with a place 300 mm wide, a crate, a cup, a stool and a stand of one place.
     let stand = rack(700, 400, "stand").replace("eden:trial_rack", "eden:trial_stand");
     let two = stand.replace(
-        "\"slots\": { \"low\"",
-        "\"slots\": { \"high\": { \"admits\": \"thing\", \"most\": 1, \"at_mm\": [300, 700, 200] }, \"low\"",
+        "\"stand\": \"front\" } }",
+        "\"stand\": \"front\" }, \"high\": { \"admits\": \"thing\", \"most\": 1, \"at_mm\": [300, 700, 200] } }",
     );
     assert_ne!(two, stand);
     let old = library(
