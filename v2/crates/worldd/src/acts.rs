@@ -8607,12 +8607,7 @@ impl Acts {
                 to_stand = at.map(|at| (key, on, name, at));
             }
             let r = self.with(tree, bodies.as_deref_mut(), (tick, now), |forms, w| {
-                if !picked
-                    && hatched.is_none()
-                    && args.things.is_empty()
-                    && args.slots.is_empty()
-                    && args.values.is_empty()
-                {
+                if !picked && hatched.is_none() && all.is_empty() {
                     return forms.commit(
                         w,
                         &audiences,
