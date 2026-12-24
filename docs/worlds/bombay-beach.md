@@ -9,6 +9,8 @@ is −z, east is +x, metres, the camp at 0, 0.
 | Camp Road | from the camp's west end | a dirt road, 1.5 km, to 1st Street |
 | North Road | from the camp's west end | a dirt road, 0.8 km, past the tyre ring to Highway 111 |
 | Bombay Beach | 1.9 km south-west | avenues A to H and Aisle of Palms, 1st to 5th Street, of old worn asphalt, 108 trailers, houses, shacks, caravans and roofless walls |
+| The Inn | Avenue A, below 1st Street | a low terracotta bar behind an open lot, with a terrace, an old sign and letterboxes at the road, a dark tree and a mast |
+| The Drive-In | Avenue E, below 3rd Street | 18 old wrecked cars and caravans in rows before a white wall, a long low house beside them |
 | The Inn | 2.0 km | Avenue A at 1st Street: a counter with stools, tables, a kitchen |
 | The Café | 1.8 km | 2nd Street: a counter and tables |
 | The Beach, the Pier | 2.2 km | the shore of the Salton Sea, south of the town |
