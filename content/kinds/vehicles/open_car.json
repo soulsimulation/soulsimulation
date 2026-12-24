@@ -34,8 +34,12 @@
     "shape": {
       "shapes": [
         {"kind": "box", "at": [0, 300, 0], "size": [1700, 160, 3700], "round": 0, "tint": "dark"},
-        {"kind": "box", "at": [790, 580, -190], "size": [80, 520, 2160], "round": 0, "tint": "paint"},
-        {"kind": "box", "at": [-790, 580, -190], "size": [80, 520, 2160], "round": 0, "tint": "paint"},
+        {"kind": "box", "at": [800, 400, -180], "size": [100, 40, 1640], "round": 0, "tint": "paint"},
+        {"kind": "box", "at": [-800, 400, -180], "size": [100, 40, 1640], "round": 0, "tint": "paint"},
+        {"kind": "box", "at": [790, 580, 765], "size": [80, 520, 250], "round": 0, "tint": "paint"},
+        {"kind": "box", "at": [-790, 580, 765], "size": [80, 520, 250], "round": 0, "tint": "paint"},
+        {"kind": "box", "at": [790, 580, -1135], "size": [80, 520, 270], "round": 0, "tint": "paint"},
+        {"kind": "box", "at": [-790, 580, -1135], "size": [80, 520, 270], "round": 0, "tint": "paint"},
         {"kind": "box", "at": [0, 620, 1350], "size": [1500, 600, 900], "round": 60, "tint": "paint"},
         {"kind": "box", "at": [0, 620, -1540], "size": [1500, 600, 580], "round": 60, "tint": "paint"},
         {"kind": "box", "at": [0, 1130, 880], "size": [1400, 460, 30], "round": 0, "tint": "glass", "pitch": -22000},
