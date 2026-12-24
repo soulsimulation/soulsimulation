@@ -658,16 +658,14 @@ fn asks_all_the_while(
     let (mut maker, author) = (connect_socket(&l.socket), l.author);
     let (mut seq, mut basis, mut edits, mut edit) = (0, 0, true, Vec::new());
     // Each who asks, what is not answered yet, and whether they still ask: until they are told anything else than that it
-    // has not come to a stand. A rise that has begun is taken over by the next one asked for.
+    // has not come to a stand.
     let mut asks: Vec<_> = (riders.iter_mut())
-        .map(|(soul, _)| (&mut **soul, "eden:rise", None))
-        .chain([(other, "eden:board", Some(thing))])
+        .map(|(soul, body)| (&mut **soul, "eden:stand", *body))
+        .chain([(other, "eden:board", thing)])
         .map(|(soul, verb, on)| (soul, verb, on, Vec::new(), true))
         .collect();
     let mut rises = 0;
-    while asks.iter().any(|a| a.2.is_none() && a.4)
-        || bodies.iter().any(|&b| l.seat(b).0 != l.w.ground)
-    {
+    while bodies.iter().any(|&b| l.seat(b).0 != l.w.ground) {
         assert!(l.now() - from < 90 * M, "each of them gets off");
         if edits && edit.is_empty() {
             seq += 1;
@@ -680,9 +678,9 @@ fn asks_all_the_while(
             edit.push(seq);
         }
         for (soul, verb, on, sent, _) in asks.iter_mut().filter(|a| a.4) {
-            soul.send_to(verb, *on, BTreeMap::new());
+            soul.send(verb, *on, BTreeMap::new());
             sent.push(soul.sequence);
-            rises += i64::from(on.is_none());
+            rises += i64::from(*on != thing);
         }
         pass(&l.w, Duration::from_millis(50));
         for (soul, verb, _, sent, still) in &mut asks {
