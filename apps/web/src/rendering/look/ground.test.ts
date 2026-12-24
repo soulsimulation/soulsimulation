@@ -13,7 +13,8 @@ import { AROUND, CUTS, RockFeet, rockFeet } from './ground/rock-foot.ts';
 import { FarDesk, farBy } from './ground/far-desk.ts';
 import { SEATS, seat } from './worker-seats.ts';
 import { farBuffers, farShape, plainShape, risesAt, shadowOver, walkedOf, type FarAsk, type PlainAsk } from './ground/far-shapes.ts';
-import { airBefore, plainGeometry, rangesOf, Skyline } from './ground/skyline.ts';
+import { airBefore, DOUBLINGS, farGround, plainGeometry, rangesOf, Skyline, SLICE, SLICE_LONG } from './ground/skyline.ts';
+import { BEFORE_SKY, SKY_DEPTH, skyDepth, viewPast } from '../../atmosphere/sky-depth.ts';
 const whole = <T>(work: Generator<unknown, T, void>): T => { let r = work.next(); while (!r.done) r = work.next(); return r.value; };
 const plainOf = (ask: Partial<PlainAsk>) => plainGeometry(whole(plainShape({ cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0], ...ask })));
 import { GROUND_MAIN, groundUniforms } from './ground/surface.ts';
@@ -178,6 +179,14 @@ void test('a stone that the world moves takes its finer copy along in the same f
 });
 void test('the shade behind a small stone is as light as other shade: the sky still shines there', () => {
   const noon = stoneShade(3, 1.2); assert.ok(noon > 0.5 && noon < 0.75, `${noon}`); assert.ok(stoneShade(0.6, 1) < noon); assert.equal(stoneShade(0, 1), 0); assert.ok(stoneShade(100, 0) <= 0.9);
+});
+void test('the far land stands behind the last of the land and before the sky, in a usual view and in a long one', () => {
+  const m = new THREE.MeshStandardMaterial(), shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }; farGround(m); m.onBeforeCompile(shader as never, null as never);
+  assert.equal(shader.uniforms.uSkyDepth, SKY_DEPTH, 'the page moves both at once'); assert.ok(shader.vertexShader.includes('uniform float uSkyDepth;'));
+  const near = 0.1, depth = (away: number, end: number) => (end + near) / (end - near) - 2 * end * near / ((end - near) * away), STEP = 2 / 2 ** 24;
+  for (const [end, land, slice] of [[2400, 1700, SLICE], [viewPast(4600), 4600, SLICE_LONG], [viewPast(5500), 5500, SLICE_LONG]]) {
+    const sky = skyDepth(end), first = sky - BEFORE_SKY, last = first - DOUBLINGS * slice; assert.ok(sky - first > 10 * STEP); assert.ok(slice > 6 * STEP); assert.ok(last > depth(land, end), `${land} m of land`);
+  }
 });
 void test('sand at rocks is laid a few a frame, the nearest first, and what lies there stays while the ground is made anew', () => {
   const feet = [{ x: 0, z: 0, reach: Array(AROUND).fill(0.6) }], at = (x: number) => ({ feet, matrix: new THREE.Matrix4().makeTranslation(x, 0, 0) }), laid = new RockFeet(), group = new THREE.Group(), sand = new THREE.MeshStandardMaterial(); let high = 0;
