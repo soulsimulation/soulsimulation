@@ -547,3 +547,13 @@ fn i10418_what_is_set_down_where_one_waits_to_be_put_goes_after_it() {
     }
     assert!(beside > 0, "the put is written first in some");
 }
+
+/// #10418: two Souls a metre apart each set down, in one tick, something walkers go round. Both lie there: neither is told
+/// that the ground changed because the other was written first.
+#[test]
+fn i10418_two_that_walkers_go_round_are_set_down_in_one_moment() {
+    let made = table_of([1200, 700], 2, (false, true));
+    let ended = acted_in(&made, &[Does::Here; 2], |_| {});
+    assert_eq!(ended.answers, vec![Ok(()), Ok(())]);
+    assert_eq!(ended.held, vec![None, None]);
+}
