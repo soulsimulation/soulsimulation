@@ -8939,7 +8939,8 @@ impl Engine {
         let (_, behind) = ends_at(carry, center, turn)?;
         // Where it lay, or beside it: a place the crew is not getting to in ten seconds (another part lies there
         // now, or beside it) is given up for the next one across the part's line, 250 mm further each side in turn.
-        // All given up, the first is tried again once something that was there has moved or gone, or a minute on.
+        // All given up, the first is tried again once something that was there has moved or gone. A minute on the crew
+        // sets the part down where it stands (#7794): nobody is left holding it without an end.
         let tries = self.lay_tries.entry(crew).or_default();
         tries.pile = Some([at, behind]);
         let tried = tries.tried;
@@ -8953,20 +8954,39 @@ impl Engine {
                     |(o, q): &(Id, Vec3)| o == id && apart(*q, *p) < crate::assembly::MOVED_OFF;
                 round.iter().any(same)
             };
-            if now - *since >= crate::assembly::STALLED_CLEARABLE || !was.iter().all(there) {
+            let over = now - *since >= crate::assembly::STALLED_CLEARABLE;
+            if !was.iter().all(there) || (over && kept.kept_down.is_some()) {
                 self.lay_tries.remove(&crew);
                 self.told_walks.remove(&crew);
                 self.lay_ways.remove(&crew);
+            } else if over {
+                let a = at_member(&m, crew, Verb::SetDown, BTreeMap::new());
+                let c = &mut b.runner.controller;
+                match self.act(tree, c, &mut b.slots, &b.town, &a, now) {
+                    Ok(()) => return Ok(None),
+                    // Neither there nor here: the count begins again, and what keeps it up here is said.
+                    Err(r) => {
+                        let kept = self.lay_tries.entry(crew).or_default();
+                        (kept.blocked, kept.kept_down) = (None, Some(r));
+                    }
+                }
             }
             let why = match self.lay_tries.get(&crew).and_then(|t| t.why.as_ref()) {
                 Some(r) => format!(" ({}: {})", r.name, r.detail),
                 None => String::new(),
             };
+            let here = match self.lay_tries.get(&crew).and_then(|t| t.kept_down.as_ref()) {
+                Some(r) => format!(
+                    "or a minute on; it cannot be set down where they stand ({}: {})",
+                    r.name, r.detail
+                ),
+                None => "and a minute on sets it down where they stand".to_owned(),
+            };
             return Err(refusal(
                 "member.lay-blocked",
                 format!(
-                    "{} cannot be laid where it lay, nor up to {} mm beside it: its crew holds it, and tries again once \
-                     something there has moved, or a minute on{why}",
+                    "{} cannot be laid where it lay, nor up to {} mm beside it: its crew holds it, tries again once \
+                     something there has moved, {here}{why}",
                     show(stock),
                     LAY_BESIDE.iter().copied().max().unwrap_or(0)
                 ),

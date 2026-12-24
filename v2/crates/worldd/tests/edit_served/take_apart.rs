@@ -609,7 +609,10 @@ fn all_down(y: &Yard, standing: &str) {
     }
     for (k, id, _) in standing {
         let (on, slot, _) = where_is(&y.w, *id);
-        assert!(on != Some(y.w.ground) && slot.is_some(), "{k} stands in its place");
+        assert!(
+            on != Some(y.w.ground) && slot.is_some(),
+            "{k} stands in its place"
+        );
     }
 }
 
@@ -618,6 +621,7 @@ fn all_down(y: &Yard, standing: &str) {
 fn i7794_four_joins_take_a_bay_down_to_its_frames() {
     let y = Yard::prepare("take-down-bay", BeforeJoining::Whole);
     assert_eq!(y.beams.len(), 13);
+    assert_eq!(inside_its_outline(&y), 2);
     all_down(&y, "frame_");
 }
 
@@ -627,6 +631,14 @@ fn i7794_four_joins_take_a_shades_rails_down() {
     let y = Yard::prepare("take-down-shade", BeforeJoining::Shade);
     assert_eq!(y.beams.len(), 4);
     all_down(&y, "bent_");
+}
+
+/// How many of the parts lay inside the bay's own outline before it was built: while its frames stand no crew gets
+/// there, so they are laid beside it (#7794).
+fn inside_its_outline(y: &Yard) -> usize {
+    let o = at(0, 0);
+    let inside = |p: &Vec3| (p.x - o.x).abs() < 572_000 && (p.z - o.z).abs() < 1_448_000;
+    y.beams.iter().filter(|(_, _, lay)| inside(lay)).count()
 }
 
 /// Who is in `activity`, by body.
@@ -701,6 +713,42 @@ fn i7793_a_beam_whose_ground_is_taken_comes_down_once_it_is_clear() {
         Some(y.w.ground),
         "the obstructed beam came down"
     );
+}
+
+/// #7794: a beam that finds no ground where it lay nor beside it is set down where its crew stands, a minute on, and
+/// the build says so before: nobody is left holding it, and the next beam comes down.
+#[test]
+fn i7794_a_beam_with_no_ground_at_its_pile_is_set_down_where_its_crew_stands() {
+    let y = Yard::prepare("take-apart-nowhere", BeforeJoining::CoveredPile);
+    let (beam, crew, _) = y.in_hands(0);
+    y.covered(beam, crew);
+    let says = super::teardown::build_says(&y.w, y.apart).unwrap_or_default();
+    assert!(
+        says.contains("a minute on sets it down where they stand"),
+        "{says}"
+    );
+    let from = world_tick(&y.w);
+    let within = |s: u64, what: &str| {
+        assert!(
+            world_since(&y.w, from) < Duration::from_secs(s),
+            "{what}:{}",
+            y.seen()
+        );
+        pass(&y.w, Duration::from_secs(1));
+    };
+    while where_is(&y.w, beam).0 != Some(y.w.ground) {
+        within(90, "the beam is set down");
+    }
+    let lay = y.beams.iter().find(|b| b.1 == beam).unwrap().2;
+    let p = where_is(&y.w, beam).2;
+    let off = (i128::from(p.x - lay.x).pow(2) + i128::from(p.z - lay.z).pow(2)).isqrt() / 1000;
+    println!(
+        "set down {:?} after nothing was free, {off} mm from where it lay",
+        world_since(&y.w, from)
+    );
+    while y.down().len() < 2 {
+        within(240, "the next beam comes down");
+    }
 }
 
 /// A standing frame cannot be assigned to holders or named in a shared wait if it is private.
