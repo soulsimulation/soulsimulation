@@ -36,6 +36,11 @@ const THINGS: [(&str, [i64; 3], &str); 9] = [
 fn world() -> Eden {
     let mut e = built();
     e.live = true;
+    // One of the weight's kind, as each table here is, may have a thing standing in it.
+    let weight = e.names[3].as_str().to_owned();
+    let kinds = &mut e.town.doors.rules.kinds;
+    let children = &mut kinds.get_mut(&weight).expect("the weight").children;
+    children.insert("thing".to_owned());
     for (name, size, on) in THINGS {
         let text = format!(
             r#"{{"motion": {{"how": "one_hand"}}, "geometry": {{"bounds_mm": {size:?}}}{on}}}"#
@@ -282,10 +287,11 @@ fn what_is_left_behind_comes_down_amid_mugs() {
     }
 }
 
-/// A thing placed at a scale past counting has no size: it keeps nothing off, and it is set down as one of no size is.
+/// A thing placed at a scale past counting (the most a record holds is `i64::MAX`) has no size: it keeps nothing off, and
+/// it is set down as one of no size is.
 #[test]
 fn a_size_too_large_to_count_is_no_size() {
-    for scale in [u64::MAX, 1_000_000_000_000_000, 20_000_000_000] {
+    for scale in [i64::MAX as u64, 1_000_000_000_000_000, 20_000_000_000] {
         let mut e = world();
         let (holder, table) = tiered(&mut e, spot(), &[LOW_TOP], 760);
         let first = on(&mut e, holder, "mug", table);
