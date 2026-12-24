@@ -45,6 +45,7 @@ format's whole vocabulary; this page explains them. Examples: [the kettle](../..
    What a number is, its name says, and that has a most of its own (#10440): a length (`_mm`) 100 km, one of the thing
    itself (in `geometry`, `points`, `slots`, `areas` or `crew`) 1 km, a speed (`_mm_s`) 100 m/s, a time (`us`, `_us`)
    a year, a wait in a step and a time in `_ms` or `_s` a day. A point in time (`set_us`, `from_us`, `to_us`) has none.
+   How far off somebody may be (`within_mm`) is 1 mm or more.
 2. **Nothing in ticks.** A key or unit that counts ticks is refused (contract T5).
 3. **A relation is a link, never an id in a field.** A field cannot hold a Soul, body or node, and no value may be a
    Soul's id. Who speaks, who owns, whose turn it is: a typed link (contract T2).

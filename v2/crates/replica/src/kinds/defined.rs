@@ -602,9 +602,9 @@ pub fn full_name(kind: &str, bytes: &[u8]) -> String {
 }
 
 /// Reads a record as sent (JSON text, any key order), checks it and gives its canonical form (see the module's notes).
-/// `boot` holds the namespaces the world's boot kinds use. Its entry's numbers are each within the most of its
-/// kind ([`most_of`]): one past it, in a record a world holds from before, is read as that; its bytes and its full name
-/// stay as they are.
+/// `boot` holds the namespaces the world's boot kinds use. Its entry's amounts are each within the most of its
+/// kind ([`most_of`]): one past it, in a record a world holds from before, is read as that; its bytes, its full name
+/// and the numbers its fields and links go by stay as they are.
 pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     read_as(sent, boot, false)
 }
@@ -725,11 +725,11 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
     let full = full_name(name, &bytes);
     let name = name.to_owned();
     let name = name.as_str();
-    // From here on every number is within its most, so the kind and the entry say the same.
+    // From here on every amount is within its most, so the kind and the entry say the same.
     if new {
         numbers_within(&entry, "", TOP)?;
     }
-    within_most(&mut entry, TOP);
+    within_most(&mut entry);
     // The meaning the kind loader reads: the record less its forms, its roles and what sits beside it.
     let meaning = Json::Obj(
         entry
@@ -932,8 +932,17 @@ pub fn most_of(at: Under) -> (i128, &'static str) {
     }
 }
 
-/// `kind.invalid` (#10434, #10440): every number of a record is within the most of its kind ([`most_of`]); one that is
-/// not is named by where it stands (`forms.pour.needs.0.at_least`). `on` is [`Under`].
+/// The least such a number of a new record is: as far below 0 as its most is above, but for how far off somebody or
+/// something may be (`within_mm`), which is 1 mm or more.
+pub fn least_of(at: Under) -> i128 {
+    match at.key {
+        "within_mm" => 1,
+        _ => -most_of(at).0,
+    }
+}
+
+/// `kind.invalid` (#10434, #10440): every number of a record is within the range of its kind ([`least_of`],
+/// [`most_of`]); one that is not is named by where it stands (`forms.pour.needs.0.at_least`). `on` is [`Under`].
 fn numbers_within(v: &Json, at: &str, on: Under) -> Result<(), Why> {
     let under = |k: &str| match at {
         "" => k.to_owned(),
@@ -941,11 +950,14 @@ fn numbers_within(v: &Json, at: &str, on: Under) -> Result<(), Why> {
     };
     match v {
         Json::Int(n) => {
-            let (most, what) = most_of(on);
-            if (-most..=most).contains(n) {
+            let ((most, what), least) = (most_of(on), least_of(on));
+            if (least..=most).contains(n) {
                 return Ok(());
             }
-            invalid(format!("{at}: {n} is not {what}, from -{most} to {most}"))
+            invalid(format!(
+                "{at}: {n} is not {what}, from {least} to {most}; next: write a number in that \
+                 range"
+            ))
         }
         Json::Arr(a) => {
             for (i, v) in a.iter().enumerate() {
@@ -962,18 +974,41 @@ fn numbers_within(v: &Json, at: &str, on: Under) -> Result<(), Why> {
     }
 }
 
-/// Each number of a record past the most of its kind ([`most_of`]) as that ([`read`]).
-fn within_most(v: &mut Json, on: Under) {
+/// The sections that number what is in them: the `n` of a state field and of a link type is what the world knows it by,
+/// no amount, so a stored record's stays as it is.
+const NUMBERED: [&str; 2] = ["state", "links"];
+
+/// Each number of a record past the most of its kind ([`most_of`]) as that ([`read`]), but for the numbers its fields
+/// and links go by ([`NUMBERED`]).
+fn within_most(entry: &mut Json) {
+    let Json::Obj(sections) = entry else { return };
+    for (section, v) in sections {
+        let on = TOP.named(section, false);
+        match v {
+            Json::Obj(all) if NUMBERED.contains(&section.as_str()) => {
+                for (name, v) in all {
+                    at_most(v, on.named(name, false), Some("n"));
+                }
+            }
+            _ => at_most(v, on, None),
+        }
+    }
+}
+
+/// [`within_most`] of `v`, which stands at `on`, but for the number `but` of it.
+fn at_most(v: &mut Json, on: Under, but: Option<&str>) {
     let step = v.get("step").is_some();
     match v {
         Json::Int(n) => {
             let (most, _) = most_of(on);
             *n = (*n).clamp(-most, most);
         }
-        Json::Arr(a) => a.iter_mut().for_each(|v| within_most(v, on)),
-        Json::Obj(o) => o
-            .iter_mut()
-            .for_each(|(k, v)| within_most(v, on.named(k, step))),
+        Json::Arr(a) => a.iter_mut().for_each(|v| at_most(v, on, None)),
+        Json::Obj(o) => {
+            for (k, v) in o.iter_mut().filter(|(k, _)| Some(k.as_str()) != but) {
+                at_most(v, on.named(k, step), None);
+            }
+        }
         _ => {}
     }
 }
@@ -2418,13 +2453,80 @@ mod tests {
         for (bad, at, most) in [
             (sent(past, 0), "state.left.max", NUMBER_MOST),
             (sent(9, past), "points.grip.at_mm.0", OWN_LENGTH_MOST_MM),
-            (sent(9, i128::MAX), "points.grip.at_mm.0", OWN_LENGTH_MOST_MM),
+            (
+                sent(9, i128::MAX),
+                "points.grip.at_mm.0",
+                OWN_LENGTH_MOST_MM,
+            ),
         ] {
             let (name, detail) = read_new(bad.as_bytes(), &|_| false).unwrap_err();
             assert_eq!(name, "kind.invalid", "{detail}");
             assert!(detail.starts_with(&format!("{at}: ")), "{detail}");
-            assert!(detail.ends_with(&format!("to {most}")), "{detail}");
+            let says = format!(", from -{most} to {most}; next: ");
+            assert!(detail.contains(&says), "{detail}");
         }
+    }
+
+    /// The number a field and a link go by is no amount: a stored record's is read as it is, and the amounts beside it as
+    /// the most. A new record's has its range, as any number.
+    #[test]
+    fn a_stored_records_fields_and_links_keep_their_numbers() {
+        let of = |n: i128, more: i128| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:urn", "owner": "thing", "state": {{"left": {{"n": {n}, "type": "int", "min": 0, "max": {n}, "default": 9, "audience": {{"rule": "owner"}}}}, "right": {{"n": {more}, "type": "int", "min": 0, "max": 9, "default": 9, "audience": {{"rule": "everyone"}}}}}}, "links": {{"guest": {{"n": {n}, "from": "body", "most": 4, "audience": {{"rule": "everyone"}}}}, "host": {{"n": {more}, "from": "body", "most": 1, "audience": {{"rule": "everyone"}}}}}}}}"#
+            )
+        };
+        let past = NUMBER_MOST + 1;
+        for (n, more) in [(past + 1, 28), (past, past + 1), (28, past)] {
+            let sent = of(n, more);
+            let d = read(sent.as_bytes(), &|_| false).expect("a stored record is read");
+            let numbers = [n, more].map(|n| u64::try_from(n).unwrap());
+            for section in NUMBERED {
+                let all = d.entry.get(section).and_then(Json::obj).unwrap();
+                let read = all.iter().map(|(_, v)| v.get("n").cloned());
+                let same = [n, more].map(|n| Some(Json::Int(n)));
+                assert_eq!(read.collect::<Vec<_>>(), same);
+            }
+            let kept = crate::unnamed::kept_fields(&d.entry);
+            assert_eq!(kept, [numbers[0]].into(), "the owner's field alone");
+            let left = &d.state[&numbers[0]];
+            assert_eq!(left.max.map(i128::from), Some(n.min(NUMBER_MOST)));
+            assert!(d.state.contains_key(&numbers[1]));
+            let (name, detail) = read_new(sent.as_bytes(), &|_| false).unwrap_err();
+            assert_eq!(name, "kind.invalid", "{detail}");
+            assert!(detail.contains(".n: "), "{detail}");
+        }
+    }
+
+    /// #10440: which numbers have which range, by name and place, is one list, and the entry check's test reads it too
+    /// (`tools/entry/format.test.mjs`).
+    #[test]
+    fn each_number_has_the_range_the_entry_check_gives_it() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let at = root.join("packages/form-rules/cases/words/numbers.json");
+        let doc = json::parse(&std::fs::read_to_string(at).unwrap()).unwrap();
+        let rows = doc.get("numbers").and_then(Json::arr).expect("numbers");
+        assert!(rows.len() > 20);
+        for row in rows {
+            let is = |k: &str| matches!(row.get(k), Some(Json::Bool(true)));
+            let at = Under {
+                key: row.get("name").and_then(Json::str).expect("a name"),
+                step: is("step"),
+                part: match (is("own"), is("drawn")) {
+                    (true, _) => Part::Own,
+                    (_, true) => Part::Drawn,
+                    _ => Part::Other,
+                },
+            };
+            let (most, what) = most_of(at);
+            let listed = |k: &str| row.get(k).cloned();
+            assert_eq!(listed("least"), Some(Json::Int(least_of(at))), "{at:?}");
+            assert_eq!(listed("most"), Some(Json::Int(most)), "{at:?}");
+            assert_eq!(row.get("what").and_then(Json::str), Some(what), "{at:?}");
+        }
+        let own = doc.get("own").and_then(Json::arr).expect("own");
+        let own: Vec<&str> = own.iter().filter_map(Json::str).collect();
+        assert_eq!(own, OWN_SECTIONS);
     }
 
     /// #10440: a length of a thing itself is at most 1 km, wherever in its own sections it stands: more is refused by where
@@ -2438,9 +2540,8 @@ mod tests {
                 r#"{{"format": "souls-entry/1", "kind": "yard:urn", "owner": "thing", {own}, "links": {{"guest": {{"n": 1, "from": "body", "most": 4, "audience": {{"rule": "everyone"}}, "within_mm": {LENGTH_MOST_MM}}}}}}}"#
             )
         };
-        let point = |n: i128| {
-            format!(r#""points": {{"grip": {{"role": "grip", "at_mm": [0, 0, {n}]}}}}"#)
-        };
+        let point =
+            |n: i128| format!(r#""points": {{"grip": {{"role": "grip", "at_mm": [0, 0, {n}]}}}}"#);
         let slot = |n: i128| {
             format!(
                 r#""slots": {{"on": {{"admits": "thing", "most": 2, "places_mm": [[0, 0, 0], [{n}, 0, 0]], "fits_mm": [90, 90, 90]}}}}"#
