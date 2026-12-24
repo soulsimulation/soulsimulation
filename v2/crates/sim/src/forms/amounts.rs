@@ -1768,10 +1768,8 @@ fn point_there(view: &View, rules: &replica::tree::Rules, into: Id, slot: u64) -
     let Some(holder) = sizes(view, rules, Some(into), &of) else {
         return Ok(());
     };
-    let borrows = matches!(view.field(into, F_ENTRY),
-        Some(Value::Text(t)) if plain(t.as_str()) != plain(of.as_str()));
     let listed = view.field(into, crate::ground::scene::F_SLOTS);
-    match no_point(&holder, listed.as_ref(), borrows, slot) {
+    match no_point(&holder, listed.as_ref(), slot) {
         Some(why) => refuse(
             "slot-unknown",
             format!("slot {slot} of {}: {why}", show(into)),
@@ -1783,17 +1781,17 @@ fn point_there(view: &View, rules: &replica::tree::Rules, into: Id, slot: u64) -
 /// Why a thing goes in no slot `slot` of one whose entry states `holder` and whose slots field is `listed`: the entry
 /// gives the place a point and this thing lists none for it (a smaller one of its kind), so what went there would stand
 /// at the thing's own origin. None where the entry gives the slot no point (a hand, a carry), and none for a thing with no
-/// slots field yet that goes by its own entry: the world gives it every point with the next thing taken
-/// (`worldd`'s resting geometry).
+/// slots field at all: the world gives it every point with the next thing taken (`worldd`'s resting geometry), or it goes
+/// by another kind's entry, whose places it has without a point.
 pub fn no_point(
     holder: &replica::tree::Sizes,
     listed: Option<&Value>,
-    borrows: bool,
     slot: u64,
 ) -> Option<String> {
     use crate::ground::scene::slot_most;
-    let has = |n: u64| listed.is_some_and(|v| slot_most(v, n).is_some());
-    if !holder.pointed.contains(&slot) || has(slot) || (listed.is_none() && !borrows) {
+    let listed = listed?;
+    let has = |n: u64| slot_most(listed, n).is_some();
+    if !holder.pointed.contains(&slot) || has(slot) {
         return None;
     }
     let others: Vec<String> = (holder.pointed.iter().filter(|n| has(**n)).take(5))

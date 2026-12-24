@@ -302,7 +302,7 @@ async fn a_place_a_release_adds_is_a_place_of_what_stands_and_of_what_comes() {
     let mut r = Site::open("added-place").await;
     r.again("r", |dir| {
         for (name, admits) in [("shelf", "thing"), ("bench", "body"), ("rack", "thing")] {
-            let file = dir.join("entries").join(format!("{name}.json"));
+            let file = dir.join("entries").join(format!("test.{name}.json"));
             assert!(file.exists(), "the world's own entry");
             std::fs::write(file, entry(&format!("test:{name}"), admits, 3)).unwrap();
         }

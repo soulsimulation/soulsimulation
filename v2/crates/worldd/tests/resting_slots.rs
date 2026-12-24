@@ -377,9 +377,10 @@ fn slots_field(tree: &Tree, node: Id) -> Option<Value> {
 }
 
 /// A shelf of three places, 1.2 m, 1.6 m and 2 m up, and a hook with a rail of two places that hangs what it holds: two
-/// kinds that hold in different ways, each with a last place that a release added.
+/// kinds that hold in different ways, each with a last place that a release added. (Their places are in the order of their
+/// names, as the world numbers those of a creator's kind.)
 fn shelf_of_three() -> Json {
-    json::parse(r#"{"format":"souls-entry/1","kind":"test:shelf","owner":"thing","geometry":{"bounds_mm":[900,1800,300]},"slots":{"lower":{"admits":"thing","at_mm":[0,1200,0]},"upper":{"admits":"thing","at_mm":[0,1600,0],"yaw_mdeg":90000,"most":2},"over":{"admits":"thing","at_mm":[-100,2000,0]}},"motion":{"how":"fixed"}}"#).unwrap()
+    json::parse(r#"{"format":"souls-entry/1","kind":"test:shelf","owner":"thing","geometry":{"bounds_mm":[900,1800,300]},"slots":{"lower":{"admits":"thing","at_mm":[0,1200,0]},"upper":{"admits":"thing","at_mm":[0,1600,0],"yaw_mdeg":90000,"most":2},"west":{"admits":"thing","at_mm":[-100,2000,0]}},"motion":{"how":"fixed"}}"#).unwrap()
 }
 fn hook_and_rail() -> Json {
     json::parse(r#"{"format":"souls-entry/1","kind":"test:rail","owner":"thing","geometry":{"bounds_mm":[3600,1900,50]},"slots":{"hook":{"admits":"thing","at_mm":[0,1000,0]},"rail":{"admits":"thing","kinds":["test:cloth"],"most":2,"at_mm":[0,1500,0],"hang":true,"places_mm":[[-600,1794,0],[600,1794,0]],"fits_mm":[400,400,300]}},"motion":{"how":"fixed"}}"#).unwrap()
@@ -507,7 +508,8 @@ fn only_a_thing_with_all_the_places_of_its_kind_gets_an_added_one() {
 
 /// Whether a thing goes to a place it lists no point for is told by what its entry says of that place, never by a number
 /// or a name: one the entry gives no point (a hand, a carry) holds what is in it without; one it gives a point is
-/// refused, with the places the thing has. A thing with no slots field yet is given its points with the next take.
+/// refused, with the places the thing has. A thing with no slots field at all is not asked: most are given their points
+/// with the next take.
 #[test]
 fn a_place_without_a_point_is_told_from_a_hand_by_its_entry() {
     use sim::forms::amounts::no_point;
@@ -517,26 +519,27 @@ fn a_place_without_a_point_is_told_from_a_hand_by_its_entry() {
         r#"{"kind":"test:porter","slots":{"over":{"admits":"thing"},"seat":{"admits":"body","at_mm":[0,450,0]}}}"#,
     );
     let one = listed(&[&[1, 0, 1200, 0, 0, 1]]);
-    assert_eq!(no_point(&shelf, Some(&one), false, 1), None, "listed");
-    let why = no_point(&shelf, Some(&one), false, 3).expect("no point for it");
+    assert_eq!(no_point(&shelf, Some(&one), 1), None, "listed");
+    let why = no_point(&shelf, Some(&one), 3).expect("no point for it");
     assert!(
         why.ends_with("next: name a place it has (1), or put it somewhere else"),
         "{why}"
     );
     for slot in [1, 2, 3] {
         assert_eq!(
-            no_point(&hand, Some(&one), true, slot),
+            no_point(&hand, Some(&one), slot),
             None,
             "a hand, a seat, none"
         );
     }
-    assert_eq!(no_point(&shelf, None, false, 3), None, "not given any yet");
-    let why = no_point(&shelf, None, true, 3).expect("by another's entry: never given any");
+    assert_eq!(no_point(&shelf, None, 3), None, "it lists none yet");
+    let why = no_point(&shelf, Some(&listed(&[])), 3).expect("somebody said it has none");
     assert!(why.ends_with("next: put it somewhere else"), "{why}");
 }
 
 /// A world with some thousand things of one kind: its first start after such a release writes each one's points once, in
 /// a part the log takes with room to spare, and the start after writes none.
+#[allow(clippy::disallowed_methods)] // It says how long the machine took; nothing of the world reads it.
 #[test]
 fn thousands_of_one_kind_get_an_added_place_in_one_start() {
     const MANY: u64 = 4000;
@@ -594,6 +597,7 @@ fn thousands_of_one_kind_get_an_added_place_in_one_start() {
 /// `cargo test -p worldd --release --test resting_slots eden -- --ignored --nocapture` from `v2/`.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file (EDEN_FACTS; tests/eden.rs)"]
+#[allow(clippy::disallowed_methods)] // It says how long the machine took; nothing of the world reads it.
 fn eden_s_next_start_counts_the_places_its_things_get() {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let facts = std::env::var("EDEN_FACTS")
@@ -652,8 +656,7 @@ fn eden_s_next_start_counts_the_places_its_things_get() {
         }
         let sizes = replica::tree::Sizes::of(entry);
         let less = |n: &u64| {
-            let of = replica::world_model::plain(node.kind().as_str());
-            sim::forms::amounts::no_point(&sizes, now.as_ref(), name != of, *n).is_some()
+            sim::forms::amounts::no_point(&sizes, now.as_ref(), *n).is_some()
         };
         if sizes.pointed.iter().any(less) {
             *counts

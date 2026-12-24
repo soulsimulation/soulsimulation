@@ -3891,7 +3891,7 @@ pub fn places_there(
         let listed = fields.get(&sim::ground::scene::F_SLOTS);
         let why = sizes
             .as_ref()
-            .and_then(|s| sim::forms::amounts::no_point(s, listed, borrows, slot));
+            .and_then(|s| sim::forms::amounts::no_point(s, listed, slot));
         if let Some(why) = why {
             return Err(replica::edit::Refused {
                 op: Some(i),
