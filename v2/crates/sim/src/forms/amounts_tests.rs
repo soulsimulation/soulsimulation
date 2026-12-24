@@ -2616,31 +2616,27 @@ fn i10484_a_count_held_back_is_worked_out_as_it_is_written() {
             }
             b.tick();
         }
-        let [(held, mut effects)] = std::mem::take(&mut b.p.forms.map_effects)
+        let [(held, effects)] = std::mem::take(&mut b.p.forms.map_effects)
             .try_into()
             .unwrap();
         assert_eq!(held, it.id);
         b.commit(vec![set(stand, AMOUNT, Value::Uint(meanwhile))]);
         let got = {
             let (w, forms) = b.world();
-            forms.landing(&w, it.id, &mut effects)
+            forms.landing(&w, it.id, &effects)
         };
-        let counts = effects.iter().flat_map(|e| match &e.body {
-            Body::Changes(cs) => cs.as_slice(),
-            _ => &[],
-        });
-        let counts: Vec<_> = counts
-            .filter_map(|c| match &c.change {
-                Change::Set { node, to, .. } if *node == stand => Some(to.clone()),
-                _ => None,
-            })
-            .collect();
-        println!("#10484 meanwhile {meanwhile}: {got:?}, {counts:?}");
+        let counts = |effects: &[Effect]| -> Vec<Value> {
+            (effects.iter().flat_map(Effect::changes))
+                .filter_map(|c| match &c.change {
+                    Change::Set { node, to, .. } if *node == stand => Some(to.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let got = got.map(|effects| counts(&effects));
+        println!("#10484 meanwhile {meanwhile}: {got:?}");
         match lands {
-            Some(n) => {
-                assert_eq!(got, Ok(()));
-                assert_eq!(counts, vec![Value::Uint(n)]);
-            }
+            Some(n) => assert_eq!(got, Ok(vec![Value::Uint(n)])),
             None => assert_eq!(got.expect_err("no room").name, "out-of-range"),
         }
     }

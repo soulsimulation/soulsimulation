@@ -9133,9 +9133,9 @@ impl Acts {
         tree: &Tree,
         bodies: Option<&mut Bodies>,
         intent: Id,
-        effects: &mut Vec<Effect>,
+        effects: &[Effect],
         now: Micros,
-    ) -> R<()> {
+    ) -> R<Vec<Effect>> {
         self.with(tree, bodies, (0, now), |forms, w| {
             forms.landing(w, intent, effects)
         })

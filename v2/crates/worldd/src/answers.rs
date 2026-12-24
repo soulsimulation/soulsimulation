@@ -10288,14 +10288,14 @@ impl Clock {
             effects.extend(e.out());
             assembled = e.assembled();
         }
-        self.recounted(&mut effects, now);
+        let counted = self.recounted(&mut effects, now);
         // #5730: a run's entries keep the time their step was due (#3991: a timer's at its own due time, even after a
         // late wake), but that can be before what this tick already wrote (a place's hand-off of the body at `now`,
         // then the form's link stamped a tick earlier). There the effect happens at its commit, as a delayed part's
         // does (`crews_parts`): never before an entry the log already holds, so its world time never runs backward.
         // ([`Clock::commit_forms`]: so is each part of its own when the acts are written one by one, and a refused
         // one's end.)
-        if !effects.is_empty() && self.commit_free(effects.clone()).is_err() {
+        if !effects.is_empty() && self.commit_free(counted).is_err() {
             // Whose intent an effect belongs to, or, #4932, the thing on its way whose own the world writes it for: what is
             // written of one such thing stands or falls by itself.
             type Of = (Option<Id>, Option<Id>);
@@ -10312,14 +10312,11 @@ impl Clock {
                     None => groups.push((of, vec![e])),
                 }
             }
-            for ((of, _), mut group) in groups {
+            for ((of, _), group) in groups {
                 // #10484: a count is worked out without what a refused act before this one would have made of it.
-                let r = match (self.forms.forms).recount(self.replica.tree(), &mut group) {
-                    Some((_, r)) => r,
-                    None => match self.commit_free(group.clone()) {
-                        Ok(()) => continue,
-                        Err(r) => r,
-                    },
+                let counted = (self.forms.forms).recount(self.replica.tree(), &group);
+                let Err(r) = (counted.map_err(|(_, r)| r)).and_then(|c| self.commit_free(c)) else {
+                    continue;
                 };
                 // #8867: a give refused here keeps its offer.
                 if let (Some(id), Some(e)) = (of, self.engine.as_mut()) {
@@ -10412,10 +10409,14 @@ impl Clock {
         }
     }
 
-    /// The forms' `effects`, about to be written, each count they move worked out again where a held back act changed
-    /// it since ([`sim::forms::Forms::recount`]); an act its count has no room for any more is refused.
-    fn recounted(&mut self, effects: &mut Vec<Effect>, now: Micros) {
-        while let Some((id, r)) = (self.forms.forms).recount(self.replica.tree(), effects) {
+    /// The forms' `effects` as they are to be written, each count they move worked out again where it was changed since
+    /// ([`sim::forms::Forms::recount`]); an act its count has no room for any more is refused, and taken out of `effects`.
+    fn recounted(&mut self, effects: &mut Vec<Effect>, now: Micros) -> Vec<Effect> {
+        loop {
+            let (id, r) = match (self.forms.forms).recount(self.replica.tree(), effects) {
+                Ok(counted) => return counted,
+                Err(refused) => refused,
+            };
             let its = |e: &Effect| e.envelope.cause == Cause::Intent(id);
             let (group, rest) = std::mem::take(effects).into_iter().partition(its);
             *effects = rest;
@@ -10497,16 +10498,20 @@ impl Clock {
             }
             // #8725: taken by a body while the maps were prepared: refused, not prepared again. So is one whose thing
             // no longer has what the act needs of it; a count it moves is the one there is now (`Forms::landing`).
-            if checked.is_ok()
-                && let Err(r) = self.still_free(&h.first, &[]).and_then(|()| {
+            if checked.is_ok() {
+                let landing = self.still_free(&h.first, &[]).and_then(|()| {
                     let (tree, bodies) = (self.replica.tree(), self.bodies.as_mut());
-                    self.forms.landing(tree, bodies, id, &mut effects, now)
-                })
-            {
-                if let Ok(Some(m)) = &mut checked {
-                    kept.push(std::mem::take(&mut m.surfaces));
+                    self.forms.landing(tree, bodies, id, &effects, now)
+                });
+                match landing {
+                    Ok(landing) => effects = landing,
+                    Err(r) => {
+                        if let Ok(Some(m)) = &mut checked {
+                            kept.push(std::mem::take(&mut m.surfaces));
+                        }
+                        checked = Err(r);
+                    }
                 }
-                checked = Err(r);
             }
             let stale = match (&checked, &self.bodies) {
                 (Ok(Some(maps)), Some(b)) => b.check_map(maps).err().map(|r| Refusal {
