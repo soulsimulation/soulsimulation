@@ -17,10 +17,12 @@
 //!   way's end, and when nobody drives it any more. A steer whose way is still searched is overtaken by a stop, and by a
 //!   later steer, whether it stands or goes ([`Road::overtaken`]).
 //! - **Put down** ([`crate::carrier::put_down`]) it is an ordinary standing thing again: its places are where it stands,
-//!   and there is room beside it for each of its riders to step off, since its way had that all along.
+//!   and there is room beside it for each of its riders to step off, since its way had that all along: but for the
+//!   metre or so about where it set off, where they got on.
 //! - **What it says.** [`F_STEER`] on the thing: who drives it, where to, and, while it waits, since when, until when at
 //!   most before it does something about it, and for whom ([`Order`]); once put down short of there, that, and who was in
-//!   the way (`{5: [x, z], 6: 3, 9: whom}`).
+//!   the way (`{5: [x, z], 6: 3, 9: whom}`). Nobody is named there who is kept from anybody ([`Engine::noted`]).
+//! - **Nothing is put down where it stands or is about to go** (`ground-in-use`, [`Engine::clear_of_driven`]).
 //! - **A restart** reads the course and that field again ([`Engine::drives_restored`]) and goes on from there; the ticks
 //!   the world owes are stepped one by one, each with its booking.
 
@@ -82,8 +84,8 @@ pub enum Does {
 }
 
 /// Who drives a thing and where to: `{1: the body, 5: [x, z] µm, 6: 0 goes, 1 waits, 2 stops, 7: since µs, 8: until µs,
-/// 9: whom it waits for}`, the last three only while it waits. A boat's steer has a wake (4) and this has none, so
-/// neither is read as the other.
+/// 9: whom it waits for}`, the last three only while it waits, and 9 only where everybody may be told of that one. A
+/// boat's steer has a wake (4) and this has none, so neither is read as the other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Order {
     pub by: Id,
@@ -153,8 +155,9 @@ pub struct DriveAsk {
     over: Arc<AtomicBool>,
 }
 
-/// How many poses the way thread tries before it turns to what else is asked of it.
-const SLICE: usize = 32;
+/// How many poses the way thread tries, each with its share of the ground read, before it turns to what else is asked
+/// of it.
+const SLICE: usize = 8;
 
 impl DriveAsk {
     /// Searches on: what it came to, once that is known.
@@ -454,6 +457,11 @@ impl Engine {
         })
     }
 
+    /// The things that have gone on from where they were put down last: the walkers are owed the ground there.
+    pub(crate) fn gone_on(&self) -> impl Iterator<Item = Id> + '_ {
+        self.road.on.keys().copied()
+    }
+
     /// What the walkers' ground is now, for the things on it ([`Engine::drive_on`]).
     pub(crate) fn road_ground(&mut self, town: &Town) {
         if self.road.on.is_empty() && self.road.parked.is_empty() {
@@ -605,6 +613,20 @@ impl Engine {
         });
     }
 
+    /// Whether a note everybody reads may name `by` ([`crate::closed::Closed::tells_of`]).
+    fn told_to_all(&self, live: &Tree, by: Id) -> bool {
+        let closed = crate::closed::Closed::of(self.entries.obj().unwrap_or(&[]));
+        closed.tells_of(live, by, None)
+    }
+
+    /// What everybody reads of `order`: it waits for somebody who is not named where that one is kept from anybody.
+    fn noted(&self, live: &Tree, mut order: Order) -> Value {
+        if let Does::Waits { on, .. } = &mut order.does {
+            *on = on.filter(|&on| self.told_to_all(live, on));
+        }
+        order.to_value()
+    }
+
     /// It stands at `phase` of its course and waits.
     fn drive_waits(&self, c: &Controller, id: Id, d: &mut Drive, phase: Micros, at: Micros) {
         if d.looks != Looks::No {
@@ -662,6 +684,65 @@ impl Engine {
         }
     }
 
+    /// Whether anything is driven or was just put down: what is written then is asked of [`Engine::clear_of_driven`].
+    pub(crate) fn any_booked(&self) -> bool {
+        !self.road.on.is_empty() || !self.road.parked.is_empty()
+    }
+
+    /// Whether what stands anew on the ground in `preview`, of the things `changed` in it, leaves each driven thing its
+    /// room at `now`: where it stands, where it is about to go, and beside it for each of its riders to step off.
+    pub(crate) fn clear_of_driven(
+        &self,
+        live: &Tree,
+        preview: &Tree,
+        changed: &[Id],
+        now: Micros,
+    ) -> R<()> {
+        let booked = self.booked(now);
+        let Some((ground, _, _, tops)) = &self.road.ground else {
+            return Ok(());
+        };
+        let boxes = |t: &Tree, id: Id| {
+            let on = t.handle(*ground).zip(t.handle(id));
+            on.filter(|&(g, h)| sim::ground::scene::fixed(t, g, h))
+                .and_then(|(g, h)| solids_under(t, h, g).ok())
+                .unwrap_or_default()
+        };
+        let own = |t: &Tree| {
+            let n = t.handle(*ground).and_then(|h| t.node(h));
+            n.and_then(|n| n.fields().get(&sim::ground::scene::F_SOLIDS).cloned())
+        };
+        for &id in changed {
+            // The whole ground is read only where its own boxes change, not for its tiles.
+            if id == *ground && own(live) == own(preview) {
+                continue;
+            }
+            // One just put down stands on ground it has booked itself, and so does what is put on it.
+            let up = |n: &Id| preview.node(preview.handle(*n)?)?.parent();
+            let its: BTreeSet<Id> = std::iter::successors(Some(id), up).take(64).collect();
+            let others: Vec<&Swept> = (booked.by.iter())
+                .filter(|(k, _)| !its.contains(k))
+                .map(|(_, s)| s)
+                .collect();
+            let key = |b: &sim::ground::scene::Solid| (b.ring, b.y0, b.y1);
+            let was: BTreeSet<_> = boxes(live, id).iter().map(key).collect();
+            for b in boxes(preview, id) {
+                let [x, z] = [0, 1].map(|k| b.ring.iter().map(|p| p[k] / 4).sum::<i64>());
+                let floor = tops.as_ref().and_then(|t| t.height_at(x, z)).unwrap_or(0);
+                if !was.contains(&key(&b))
+                    && sim::ground::blocks(b.y0, b.y1, true, floor)
+                    && others.iter().any(|s| s.needs(&b.ring))
+                {
+                    return Err(refusal(
+                        "ground-in-use",
+                        "something that is driven stands there or is about to go there; next: put it elsewhere, or ask again once that has gone on",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The driven things' part of the engine's tick: the ways come back are taken, those that have to be are asked for,
     /// those at their end are put down, and what changed is written.
     pub(super) fn drives_tick(
@@ -685,7 +766,8 @@ impl Engine {
         }
         let place = |t: &Tree, id: Id| {
             let n = t.node(t.handle(id)?)?;
-            Some((n.parent(), n.slot(), n.place()))
+            let gone = sim::ground::scene::under_way(n.fields());
+            Some((n.parent(), n.slot(), n.place(), gone))
         };
         self.road
             .parked
@@ -735,7 +817,7 @@ impl Engine {
             } else if std::mem::take(&mut d.unwritten) {
                 let what = vec![
                     set(id, F_COURSE, d.course.to_value()),
-                    set(id, F_STEER, d.order.to_value()),
+                    set(id, F_STEER, self.noted(live, d.order)),
                 ];
                 let written = entry(live, id, what, now, Cause::World, Actor::World)
                     .and_then(|e| slots.drives(id, &d.course).map(|()| e));
@@ -773,7 +855,8 @@ impl Engine {
             (5, Value::Array(d.order.to.map(int).to_vec())),
             (6, Value::Uint(3)),
         ]);
-        why.extend(d.short.map(|on| (9, on.to_value())));
+        let on = d.short.filter(|&on| self.told_to_all(live, on));
+        why.extend(on.map(|on| (9, on.to_value())));
         let what = vec![
             set(id, F_COURSE, Value::Map(BTreeMap::new())),
             set(
@@ -886,7 +969,7 @@ impl Engine {
         d.unwritten = false;
         let what = vec![
             set(id, F_COURSE, d.course.to_value()),
-            set(id, F_STEER, d.order.to_value()),
+            set(id, F_STEER, self.noted(live, d.order)),
         ];
         let e = entry(live, id, what, now, cause, actor)?;
         slots.drives(id, &d.course)?;
@@ -975,11 +1058,15 @@ impl Engine {
             ));
         }
         if let Some(who) = slots.unsettled(id) {
+            let closed = crate::closed::Closed::of(self.entries.obj().unwrap_or(&[]));
+            let who = match closed.tells_of(live, who, Some(a.body)) {
+                true => show(who),
+                false => "somebody".to_owned(),
+            };
             return Err(refusal(
                 "somebody-getting-on",
                 format!(
-                    "{} is getting on or off {}; next: wait 2 s, then ask again",
-                    show(who),
+                    "{who} is getting on or off {}; next: wait 2 s, then ask again",
                     show(id)
                 ),
             ));
