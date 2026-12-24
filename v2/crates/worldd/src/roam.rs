@@ -659,9 +659,7 @@ impl Roaming {
             return;
         };
         let fields = node.fields();
-        let walks = [F_ROAM, F_ROAM_NOW]
-            .iter()
-            .any(|f| !empty(fields.get(f)));
+        let walks = [F_ROAM, F_ROAM_NOW].iter().any(|f| !empty(fields.get(f)));
         let Some((wants, home, placed)) = self.fits(tree, b, id) else {
             // One that no longer roams (its kind changed, somebody took it) is where the tree has it again.
             if walks {
@@ -683,7 +681,11 @@ impl Roaming {
         // its circle.
         let was = was.filter(|m| {
             let places = &m.roam.walk().places;
-            let past = if places.len() == 1 { ROUND_IT } else { BESIDE[3] };
+            let past = if places.len() == 1 {
+                ROUND_IT
+            } else {
+                BESIDE[3]
+            };
             let round = |p: &Vec3| dist(flat(*p), flat(home)) <= wants.within + past;
             places.iter().all(round)
         });

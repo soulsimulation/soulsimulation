@@ -325,7 +325,10 @@ fn stands_there(w: &mut W, id: Id, was: Vec3, effects: &[Effect]) {
     let mut written = w.tick(effects).0;
     let at = w.at(id);
     let gone = dist(flat(was), flat(at));
-    println!("{gone} um in the tick its floor went, {} um from its home", dist(flat(at), flat(w.home(id))));
+    println!(
+        "{gone} um in the tick its floor went, {} um from its home",
+        dist(flat(at), flat(w.home(id)))
+    );
     // No farther than it goes in a tick.
     assert!(gone <= 40_000, "it was at {was:?} and is at {at:?}");
     let said = Some(Value::Text(Name::new(NO_GROUND).expect("a name")));
@@ -399,7 +402,9 @@ fn on_a_thing_under_way_they_stand_and_after_it_they_go_on() {
         to,
     };
     let tree = w.live.tree();
-    let n = tree.node(tree.handle(building).expect("a node")).expect("a node");
+    let n = tree
+        .node(tree.handle(building).expect("a node"))
+        .expect("a node");
     let here = n.place().expect("placed").position;
     let stop = |x: i64| Station {
         at: Vec3::new(here.x + x, here.y, here.z),
@@ -414,10 +419,15 @@ fn on_a_thing_under_way_they_stand_and_after_it_they_go_on() {
         going: Going::default(),
     };
     let was = far_out(&mut w, id);
-    let done = w.commits(vec![set(course.to_value())]).expect("on a course");
+    let done = w
+        .commits(vec![set(course.to_value())])
+        .expect("on a course");
     stands_there(&mut w, id, was, &done.part.effects);
     let at = w.at(id);
-    let late = put(&mut w, &[("building/floor-1", false, [2_000_000, UP, -3_500_000])])[0];
+    let late = put(
+        &mut w,
+        &[("building/floor-1", false, [2_000_000, UP, -3_500_000])],
+    )[0];
     // The world is told of it as of any other: a start finds it.
     w.roaming = Roaming::default();
     w.tick(&[]);
@@ -445,9 +455,7 @@ fn a_floor_let_down_under_it_leaves_it_and_it_says_so() {
         };
         let row = |r: &Value| match r {
             Value::Array(r) => match &r[..] {
-                [Value::Uint(y), ring] => {
-                    Value::Array(vec![Value::Uint(y - 400), ring.clone()])
-                }
+                [Value::Uint(y), ring] => Value::Array(vec![Value::Uint(y - 400), ring.clone()]),
                 other => panic!("a surface: {other:?}"),
             },
             other => panic!("a surface: {other:?}"),
@@ -467,7 +475,10 @@ fn a_floor_let_down_under_it_leaves_it_and_it_says_so() {
     for _ in 0..90 * M / TICK {
         w.tick(&[]);
     }
-    assert!(dist(flat(at), flat(w.at(id))) <= 300_000, "it glides to a stand");
+    assert!(
+        dist(flat(at), flat(w.at(id))) <= 300_000,
+        "it glides to a stand"
+    );
     assert!(why(&w, id).is_some(), "its node says why");
     let at = w.at(id);
     let (_, effects) = w.build(vec![set(had)]);
@@ -514,13 +525,22 @@ fn what_they_cost_upstairs() {
     println!("things people   mean us  most us a tick   records an hour");
     for (crowd, for_min) in [(0u64, 20), (8, 20), (200, 5)] {
         let mut w = W::new(0, 0);
-        let on = |k: i64| ("building/floor-1", false, [some(k, 1, -6 * M, 6 * M), UP, some(k, 2, -4 * M, 4 * M)]);
+        let on = |k: i64| {
+            (
+                "building/floor-1",
+                false,
+                [some(k, 1, -6 * M, 6 * M), UP, some(k, 2, -4 * M, 4 * M)],
+            )
+        };
         let ids = put(&mut w, &(0..12).map(on).collect::<Vec<_>>());
         let homes: Vec<[i64; 2]> = ids.iter().map(|id| w.home(*id)).map(flat).collect();
         let round = homes[0];
         for k in 0..crowd {
             let at = (0..).find_map(|n| {
-                let p = [some(k as i64 * 1_000 + n, 5, -20 * M, 20 * M), some(k as i64 * 1_000 + n, 6, -20 * M, 20 * M)];
+                let p = [
+                    some(k as i64 * 1_000 + n, 5, -20 * M, 20 * M),
+                    some(k as i64 * 1_000 + n, 6, -20 * M, 20 * M),
+                ];
                 let p = outside(&w, "building/floor-1", [round[0] + p[0], round[1] + p[1]]);
                 w.stands(p).map(|_| p)
             });
@@ -531,7 +551,13 @@ fn what_they_cost_upstairs() {
         for _ in 0..for_min * 60 * M / TICK {
             w.tick(&[]);
         }
-        let Cost { ticks, ns, most, records, .. } = w.cost;
+        let Cost {
+            ticks,
+            ns,
+            most,
+            records,
+            ..
+        } = w.cost;
         println!(
             "{goes:6} {crowd:6} {:9.2} {:8.1} {:18}",
             ns as f64 / 1_000.0 / f64::from(ticks),
