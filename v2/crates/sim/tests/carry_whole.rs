@@ -419,7 +419,9 @@ fn i10083_a_ground_is_read_once_at_one_time() {
             held(&copy, ground, &format!("change {k}, the copy"));
             other += usize::from(Fixed::of(&copy, ground).unwrap() != was);
             // A time within it, for the copy, leaves this one as it was.
-            Fixed::at_one_time(&copy, || held(&copy, ground, &format!("change {k}, within")));
+            Fixed::at_one_time(&copy, || {
+                held(&copy, ground, &format!("change {k}, within"))
+            });
             assert_eq!(nodes(tree, 3), 0, "change {k}: still read");
             held(tree, ground, &format!("change {k}, the tree"));
         });
