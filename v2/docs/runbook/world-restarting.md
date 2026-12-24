@@ -369,10 +369,10 @@ world is stopped meanwhile. A request that the store does not answer it makes ag
 It holds the lock of the log in the world's folder all the while, so a world that runs is refused (`log-locked`), and so is
 a second remake, and the world cannot start meanwhile. A folder without a log has no lock: that is refused too
 (`log-missing`). `claim-taken` says that the world last ran from another folder: use that one, with the world stopped
-there. `--without-lock` skips that check too. It goes on without it, also with `--generation` in place of `--dir`: then nothing here
-tells a running world for sure. A running world writes its directory record only with a checkpoint, at most once in ten
-minutes; a remake that sees it written stops (`archive-world-runs`), but a shorter one passes over it. So first make sure
-that the world is stopped on every machine.
+there. `--without-lock` goes on without the lock and without that check, also with `--generation` in place of `--dir`:
+then nothing here tells a running world for sure. A running world writes its directory record only with a checkpoint, at
+most once in ten minutes; a remake that sees it written stops (`archive-world-runs`), but a shorter one passes over it.
+So first make sure that the world is stopped on every machine.
 
 One run at a time. Cut off at any place, it is finished by running it again; when only the connection dropped, first make
 sure that the run has ended on the machine. Without the lock a second run takes over, and the first stops
