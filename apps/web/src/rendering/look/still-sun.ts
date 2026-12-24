@@ -10,7 +10,7 @@
  *  round again. Until the first one is complete the page keeps its own. What moves keeps its shadow in the sun's own map. */
 import * as THREE from 'three';
 import type { StillShadow } from '../SunShadowCache.ts';
-import { StillThings } from './still-things.ts';
+import { holdsAll, standOf, StillThings, type Stand } from './still-things.ts';
 import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
 
 type Box = readonly [number, number, number, number, number, number];
@@ -22,7 +22,7 @@ export const SUN_STEP = 0.03;
 const JUMP = 0.3;
 /** Triangles a frame; the most, for the first map and for a sun that is ahead of its shadows; and how long a round may be
  *  begun again before it is finished with what it has, ms. */
-const PORTION = 150_000, MOST = 1_000_000, PATIENCE = 1000;
+const PORTION = 150_000, MOST = 1_000_000, PATIENCE = 300;
 /** Blur of the edge and the step off a surface, metres. */
 const BLUR = 0.15, OFF = 0.1;
 /** How far behind the box a shadow is still known, metres. */
@@ -76,7 +76,9 @@ export function castersOf(roots: readonly THREE.Object3D[], portion = PORTION): 
   return out;
 }
 
-const NONE: readonly THREE.Object3D[] = [];
+/** Still things in a map, as they stood when it was drawn. */
+type Holds = Map<THREE.Object3D, Stand>;
+const NONE: readonly THREE.Object3D[] = [], NOTHING: Holds = new Map();
 export class StillSun implements StillShadow {
   /** `aim` and `draw`: the longest the page was held by them, ms. */
   readonly stats = { rounds: 0, begun: 0, parts: 0, triangles: 0, frames: 0, texel: 0, aim: 0, draw: 0 };
@@ -91,6 +93,15 @@ export class StillSun implements StillShadow {
   /** What the round under way draws: what cast when it began. */
   private round: readonly Part[] = [];
   private held: readonly THREE.Object3D[] = NONE;
+  /** Of those, the ones that cast: as they stand now, in the round under way, and in the map shown. The page leaves out of
+   *  the sun's own map only what the map shown holds as it stands now (`out`); whatever came, moved or grew since is drawn
+   *  there until this map has it, so that nothing stands without a shadow. */
+  private cast: Holds = NOTHING;
+  private roundOf: Holds = NOTHING;
+  private shownOf: Holds = NOTHING;
+  private out: readonly THREE.Object3D[] = NONE;
+  /** Something came or went, not only the sun turned: the round takes the largest portions, so that no shadow of a thing that went stays. */
+  private hurry = false;
   private revision = NaN;
   private box = '';
   private readonly dir = new THREE.Vector3();
@@ -123,25 +134,29 @@ export class StillSun implements StillShadow {
     const source = this.baked.userData.shadowSource as { statics(): readonly THREE.Object3D[]; revision(): number } | undefined, key = box.join();
     if (!source || !(sun.intensity > 0)) return;
     const top = topOf(this.baked), revision = source.revision() + ((this.baked.userData.stillChanged as number | undefined) ?? 0), other = key !== this.box, anew = this.things.changed(top, now) || revision !== this.revision || other;
-    if (anew) { this.revision = revision; this.box = key; this.collect(top, source.statics(), now); this.stale = true; }
+    if (anew) { this.revision = revision; this.box = key; this.collect(top, source.statics(), now); this.stale = this.hurry = true; }
+    if (!this.shown && !this.parts.length) return;   // a world still on its way: an empty map would take the place of the page's own
     const behind = this.shown ? THREE.MathUtils.radToDeg(this.dir.angleTo(this.shownFor)) : Infinity;
     if (this.at < 0 && !this.stale && behind < SUN_STEP) return;
     if (this.at < 0) this.since = now;
     const late = now - this.since > PATIENCE;   // begun again and again: this round is finished with what it has, and the next follows
     if (this.at < 0 || other || (!late && (anew || THREE.MathUtils.radToDeg(this.dir.angleTo(this.drawnFor)) > JUMP))) this.begin(box);
     // a sun that is ahead of its shadows gets larger portions, so that no edge lags behind for long
-    this.portion = atOnce ? Infinity : Math.min(MOST, PORTION * Math.max(late ? 3 : 1, behind / (2 * SUN_STEP)));
+    this.portion = atOnce ? Infinity : this.hurry ? MOST : Math.min(MOST, PORTION * Math.max(1, behind / (2 * SUN_STEP)));
   }
   private collect(top: THREE.Object3D, roots: readonly THREE.Object3D[], now: number) {
     // the stand-ins for heavy models are shown to the shadow pass alone: their hook says which of them cast (shadow-proxy.ts)
     const hook = top.getObjectByName('shadow-proxy hook') as THREE.Mesh | undefined, ask = (h: 'onBeforeShadow' | 'onBeforeRender') => (hook?.[h] as ((r: THREE.WebGLRenderer) => void) | undefined)?.(this.renderer);
-    ask('onBeforeShadow'); this.held = this.things.gather(top, roots, now); this.parts = castersOf(this.held); ask('onBeforeRender');
+    ask('onBeforeShadow'); this.held = this.things.gather(top, roots, now); const parts: Part[] = [], cast: Holds = new Map();
+    for (const o of this.held) { const of = castersOf([o]); if (of.length) cast.set(o, standOf(o, of.reduce((n, p) => n + p.triangles, 0))); for (const p of of) parts.push(p); }
+    this.parts = parts; this.cast = cast; ask('onBeforeRender'); this.leaveOut();
   }
+  private leaveOut() { this.out = [...this.shownOf].filter(([o, was]) => { const now = this.cast.get(o); return now && holdsAll(was, now); }).map(([o]) => o); }
   private begin(box: Box) {
     const l = (this.spare ??= this.light()), { shadow } = l, cam = shadow.camera, { texel, up, deep, far } = fitSun(box, this.dir.toArray()); cam.up.set(...up);
     l.target.position.set((box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2); l.position.copy(l.target.position).addScaledVector(this.dir, deep);
     Object.assign(cam, { left: -WIDE / 2 * texel, right: WIDE / 2 * texel, top: HIGH / 2 * texel, bottom: -HIGH / 2 * texel, near: 0, far }); cam.updateProjectionMatrix();
-    l.updateMatrixWorld(); l.target.updateMatrixWorld(); this.drawnFor.copy(this.dir); this.at = 0; this.stale = false; this.round = this.parts;
+    l.updateMatrixWorld(); l.target.updateMatrixWorld(); this.drawnFor.copy(this.dir); this.at = 0; this.stale = false; this.round = this.parts; this.roundOf = this.cast;
     this.stats.begun++; this.stats.texel = texel;
   }
 
@@ -154,34 +169,34 @@ export class StillSun implements StillShadow {
       if (this.at >= this.round.length) this.swap();
       this.stats.draw = Math.max(this.stats.draw, performance.now() - began);
     }
-    return this.shown ? this.held : undefined;
+    return this.shown ? this.out : undefined;
   }
   private drawParts(from: number, to: number, render: THREE.WebGLRenderer['shadowMap']['render'], camera: THREE.Camera) {
-    const { renderer } = this, map = renderer.shadowMap, { autoUpdate, needsUpdate } = map, clear = renderer.clear, undo: (() => void)[] = [], draw: THREE.Object3D[] = [];
-    const flush = () => { this.root.children = draw; map.needsUpdate = true; render.call(map, [this.spare!], this.root as unknown as THREE.Scene, camera); draw.length = 0; renderer.clear = () => {}; };
+    const { renderer } = this, map = renderer.shadowMap, { autoUpdate, needsUpdate } = map, clear = renderer.clear, top = topOf(this.baked), undo: (() => void)[] = [], draw: THREE.Object3D[] = []; let cleared = from > 0;
+    const flush = () => { this.root.children = draw; map.needsUpdate = true; render.call(map, [this.spare!], this.root as unknown as THREE.Scene, camera); draw.length = 0; renderer.clear = () => {}; cleared = true; };
     try {
       map.autoUpdate = false; if (from > 0) renderer.clear = () => {};
       for (let i = from; i < to; i++) {
-        const { mesh, start, count } = this.round[i], { visible, castShadow, children } = mesh;
+        const { mesh, start, count } = this.round[i], { visible, castShadow, children } = mesh; if (topOf(mesh) !== top) continue;   // gone since the round began
         // drawn alone: whatever hangs on it has a part of its own
         mesh.visible = mesh.castShadow = true; mesh.children = []; undo.push(() => { mesh.visible = visible; mesh.castShadow = castShadow; mesh.children = children; });
         draw.push(mesh);
         if (start < 0) continue;
         const range = mesh.geometry.drawRange, { start: s, count: c } = range; mesh.geometry.setDrawRange(start, count); flush(); mesh.geometry.setDrawRange(s, c);
       }
-      if (draw.length || from === to) flush();
+      if (draw.length || !cleared) flush();
     } finally { for (const u of undo.reverse()) u(); this.root.children = []; renderer.clear = clear; map.autoUpdate = autoUpdate; map.needsUpdate = needsUpdate; }
   }
   private swap() {
     const next = this.spare!, { shadow } = this.baked, { texel } = this.stats; if (!this.shown) this.was = shadow.map as THREE.WebGLRenderTarget | null;
-    this.spare = this.shown; this.shown = next; this.shownFor.copy(this.drawnFor); this.at = -1; this.stats.rounds++; this.stats.parts = this.round.length;
+    this.spare = this.shown; this.shown = next; this.shownFor.copy(this.drawnFor); this.at = -1; this.stats.rounds++; this.stats.parts = this.round.length; this.shownOf = this.roundOf; this.hurry = this.stale; this.leaveOut();
     shadow.map = next.shadow.map; shadow.matrix.copy(next.shadow.matrix); shadow.mapSize.set(WIDE, HIGH); shadow.radius = Math.max(1, BLUR / texel); shadow.normalBias = OFF; shadow.bias = -0.03 / next.shadow.camera.far;
     shadow.needsUpdate = false;   // the page asks for the first pass of all to draw into this light's map (daylight.ts): not into ours
     tellSunAt({ sun: this.baked, baked: this.baked });   // the picture just being drawn already asks
   }
   dispose() {
     const { shadow, userData } = this.baked; if (userData.stillShadow === this) delete userData.stillShadow;
-    if (this.shown) shadow.map = this.was; for (const l of [this.shown, this.spare]) l?.shadow.dispose(); this.shown = this.spare = null; this.parts = []; this.held = NONE;
+    if (this.shown) shadow.map = this.was; for (const l of [this.shown, this.spare]) l?.shadow.dispose(); this.shown = this.spare = null; this.parts = []; this.held = this.out = NONE; this.cast = this.roundOf = this.shownOf = NOTHING;
   }
 }
 function topOf(o: THREE.Object3D) { let p = o; while (p.parent) p = p.parent; return p; }

@@ -75,23 +75,61 @@ void test('a small turn of the sun is drawn a portion a frame, and shown when it
   assert.deepEqual(frame(66, false), []);
 });
 
-void test('a still thing that comes or goes in between begins the round again; one that keeps changing does not hold it up', () => {
-  const { frame, keeper, state, still, mesh } = rig(); frame(0); state.up += SUN_STEP * 1.2; frame(16, false);
-  still.push(mesh('stone')); state.revision++;
-  assert.deepEqual(frame(33, false), [{ light: 'still', cleared: true, drawn: ['house 0+450000'] }]);
-  for (let t = 50; t <= 1000; t += 50) { state.revision++; frame(t, false); }
-  assert.equal(keeper.stats.rounds, 1);
-  state.revision++; assert.ok(frame(1050, false).flatMap((p) => p.drawn).includes('stone')); assert.equal(keeper.stats.rounds, 2, 'all at once after a second');
-});
-
 /** A model of so many triangles, by its own word: nothing here reads its corners. */
 const heavy = (mesh: ReturnType<typeof rig>['mesh'], name: string, triangles: number) => { const m = mesh(name); Object.assign(m.geometry.attributes.position, { count: triangles * 3 }); return m; };
 
+const into = (all: { light: string; drawn: string[] }[], light: string) => all.filter((p) => p.light === light).flatMap((p) => p.drawn);
+
+void test('a change in between begins the round again, in large portions; changes without end do not hold it up', () => {
+  const { frame, keeper, state, still, mesh } = rig(); still.push(heavy(mesh, 'hill', 900_000), heavy(mesh, 'ridge', 900_000)); for (let t = 0; t < 64; t += 16) frame(t); assert.equal(keeper.stats.rounds, 1);
+  still.push(mesh('stone')); state.revision++; const first = frame(80, false); assert.deepEqual(first.map((p) => p.cleared).indexOf(true), 0); assert.ok(into(first, 'still').length > 1);
+  let t = 80; while (t + 16 <= 80 + 300) { state.revision++; assert.equal(frame(t += 16, false)[0].cleared, true, 'from the start'); }
+  for (let i = 0; i < 3; i++) { state.revision++; frame(t += 16, false); } assert.equal(keeper.stats.rounds, 2, 'then it is finished all the same');
+});
+
+void test('what comes is in the sun\'s own map at once, and leaves it when this map has it', () => {
+  const { frame, keeper, state, still, mesh } = rig(); still.push(heavy(mesh, 'hill', 900_000)); frame(0); frame(16); assert.deepEqual(into(frame(33), 'sun'), ['Soul']);
+  still.push(heavy(mesh, 'tower', 900_000)); state.revision++; let t = 33, frames = 0;
+  while (keeper.stats.rounds < 2) { const all = frame(t += 16); assert.deepEqual(into(all, 'sun'), keeper.stats.rounds < 2 ? ['Soul', 'tower'] : ['Soul'], `frame ${++frames}`); }
+  assert.ok(frames > 1, 'the round took more than one frame, or this proves nothing');
+  assert.deepEqual(into(frame(t += 16), 'sun'), ['Soul']);
+});
+
+void test('a still thing that stands elsewhere, or has become more, is drawn in the sun\'s own map until this one has it so', () => {
+  const { frame, keeper, state, still, mesh, scene } = rig(), stone = mesh('stone'); still.push(heavy(mesh, 'hill', 900_000), stone); frame(0); frame(16); assert.deepEqual(into(frame(33), 'sun'), ['Soul']);
+  const changes: (() => void)[] = [() => { stone.position.x = 3; scene.updateMatrixWorld(true); }, () => { const more = mesh('moss'); stone.add(more); }];
+  let t = 33; for (const change of changes) { change(); state.revision++; const { rounds } = keeper.stats; assert.ok(into(frame(t += 16), 'sun').includes('stone')); assert.equal(keeper.stats.rounds, rounds); frame(t += 16); assert.equal(keeper.stats.rounds, rounds + 1); assert.deepEqual(into(frame(t += 16), 'sun'), ['Soul']); }
+});
+
+void test('one more copy of a model drawn together is in the sun\'s own map at once; one taken out changes nothing there', () => {
+  const { frame, keeper, still, mesh, scene } = rig(); still.push(heavy(mesh, 'hill', 900_000)); const shape = new THREE.BufferGeometry(); shape.setAttribute('position', new THREE.BufferAttribute(new Float32Array(18), 3));
+  const trees = new THREE.InstancedMesh(shape, new THREE.MeshBasicMaterial(), 3), none = new THREE.Matrix4().makeScale(0, 0, 0), put = (i: number, m: THREE.Matrix4) => { trees.setMatrixAt(i, m); trees.instanceMatrix.needsUpdate = true; }; trees.name = 'trees'; trees.castShadow = true; scene.add(trees); put(2, none);
+  frame(0); frame(16); assert.equal(keeper.stats.rounds, 1); assert.deepEqual(into(frame(33), 'sun'), ['Soul']);
+  put(2, new THREE.Matrix4().makeTranslation(5, 0, 0)); assert.ok(into(frame(50), 'sun').includes('trees')); assert.equal(keeper.stats.rounds, 1); frame(66); assert.equal(keeper.stats.rounds, 2); assert.deepEqual(into(frame(83), 'sun'), ['Soul']);
+  put(0, none); assert.deepEqual(into(frame(100), 'sun'), ['Soul']); assert.equal(keeper.stats.rounds, 2); frame(116); assert.equal(keeper.stats.rounds, 3);
+});
+
+void test('the shadow of what goes is out of the map a few frames later, also while other things keep changing', () => {
+  for (const restless of [false, true]) {
+    const { frame, keeper, state, still, mesh, scene } = rig(), hill = heavy(mesh, 'hill', 900_000), tower = heavy(mesh, 'tower', 900_000); still.push(hill, tower); for (let t = 0; t < 64; t += 16) frame(t); assert.equal(keeper.stats.rounds, 1);
+    let t = 64; if (restless) for (let i = 0; i < 8; i++) { state.revision++; frame(t += 16); }
+    scene.remove(tower); still.splice(still.indexOf(tower), 1); state.revision++; const went = t; let clean = false;   // a map begun after it went, and shown
+    while (!clean) { const rounds = keeper.stats.rounds, all = frame(t += 16); if (restless) state.revision++; assert.ok(!into(all, 'still').some((n) => n.startsWith('tower')), 'not drawn again'); clean = keeper.stats.rounds > rounds; }
+    assert.ok(t - went <= (restless ? 350 : 33), `${restless}: ${t - went} ms`);
+  }
+});
+
+void test('a world still on its way: no empty map takes the place of the page\'s own', () => {
+  const { frame, keeper, state, still, scene, baked } = rig(), late = still.splice(0); for (const m of late) scene.remove(m);
+  for (let t = 0; t < 200; t += 16) frame(t); assert.equal(keeper.ready, false); assert.notEqual(baked.shadow.mapSize.x, WIDE);
+  for (const m of late) scene.add(m); still.push(...late); state.revision++; const all = frame(216); assert.equal(keeper.ready, true); assert.ok(into(all, 'still').includes('tree')); assert.deepEqual(into(all, 'sun'), ['Soul']);
+});
+
 void test('until its first map is complete the page goes on with its own; from then on nobody else draws into it', () => {
-  const { frame, keeper, still, mesh, baked, cache } = rig(); still.push(heavy(mesh, 'hill', 900_000)); const into = (all: ReturnType<typeof frame>, light: string) => all.filter((p) => p.light === light);
-  const first = frame(0); assert.equal(keeper.ready, false); assert.equal(into(first, 'page').length, 1); assert.ok(into(first, 'page')[0].drawn.includes('hill')); assert.deepEqual(into(first, 'sun').map((p) => p.drawn), [['Soul']]);
-  assert.ok(into(first, 'still').length > 1 && baked.shadow.mapSize.x !== WIDE, 'under way, and not shown');
-  const second = frame(16), matrix = baked.shadow.matrix.clone(); assert.equal(keeper.ready, true); assert.equal(baked.shadow.mapSize.x, WIDE); assert.deepEqual(into(second, 'page'), []);
+  const { frame, keeper, still, mesh, baked, cache } = rig(); still.push(heavy(mesh, 'hill', 900_000)); const passesInto = (all: ReturnType<typeof frame>, light: string) => all.filter((p) => p.light === light);
+  const first = frame(0); assert.equal(keeper.ready, false); assert.equal(passesInto(first, 'page').length, 1); assert.ok(passesInto(first, 'page')[0].drawn.includes('hill')); assert.deepEqual(passesInto(first, 'sun').map((p) => p.drawn), [['Soul']]);
+  assert.ok(passesInto(first, 'still').length > 1 && baked.shadow.mapSize.x !== WIDE, 'under way, and not shown');
+  const second = frame(16), matrix = baked.shadow.matrix.clone(); assert.equal(keeper.ready, true); assert.equal(baked.shadow.mapSize.x, WIDE); assert.deepEqual(passesInto(second, 'page'), []);
   for (let i = 2; i < 40; i++) assert.deepEqual(frame(i * 16).map((p) => [p.light, p.drawn]), [['sun', ['Soul']]]);
   assert.ok(baked.shadow.matrix.equals(matrix)); assert.equal(cache.stats.bakes, 1);
 });
@@ -108,7 +146,7 @@ void test('the clock set to another hour: a few large portions, the old map mean
 
 void test('a large model that begins to move leaves the still ones, and its shadow goes with it; at rest it comes back', () => {
   const { frame, scene, mesh } = rig(), ship = heavy(mesh, 'ship', 120_000); scene.updateMatrixWorld(true);
-  const into = (all: ReturnType<typeof frame>, light: string) => all.filter((p) => p.light === light).flatMap((p) => p.drawn), sails = (t: number) => { ship.position.x += 1; scene.updateMatrixWorld(true); return frame(t); };
+  const sails = (t: number) => { ship.position.x += 1; scene.updateMatrixWorld(true); return frame(t); };
   assert.ok(into(frame(0), 'still').includes('ship')); assert.deepEqual(into(frame(16), 'sun'), ['Soul']);
   let t = 16; for (let i = 0; i < 30; i++) sails(t += 16); assert.ok(into(sails(t += 16), 'sun').includes('ship'), 'drawn every frame, where it is');
   for (let i = 0; i < 120; i++) frame(t += 16); assert.deepEqual(into(frame(t += 16), 'sun'), ['Soul']);
@@ -136,7 +174,6 @@ void test('casters: what is hidden or throws none is left out, copies are drawn 
 void test('copies the page draws together throw their shadow in the whole box too, and keep it while one of them is exchanged', () => {
   const { frame, keeper, scene } = rig(), shape = new THREE.BufferGeometry(); shape.setAttribute('position', new THREE.BufferAttribute(new Float32Array(18), 3));
   const trees = new THREE.InstancedMesh(shape, new THREE.MeshBasicMaterial(), 2); trees.name = 'trees'; trees.castShadow = true; scene.add(trees);
-  const into = (all: ReturnType<typeof frame>, light: string) => all.filter((p) => p.light === light).flatMap((p) => p.drawn);
   let all = frame(0); assert.ok(into(all, 'still').includes('trees')); assert.deepEqual(into(all, 'sun'), ['Soul'], 'and not in the square as well');
   // one tree gives its place to a nearer model: until the new map is complete, the old one stands
   trees.setMatrixAt(0, new THREE.Matrix4().makeScale(0, 0, 0)); trees.instanceMatrix.needsUpdate = true; all = [];

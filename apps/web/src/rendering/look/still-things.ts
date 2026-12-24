@@ -22,11 +22,24 @@ const isMany = (o: THREE.Object3D): o is Many => (o as THREE.InstancedMesh).isIn
 const movesOf = (m: Many) => (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).instanceMatrix.version : (m as unknown as { _matricesTexture: THREE.Texture | null })._matricesTexture?.version ?? 0;
 const countOf = (m: Many) => (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).count : (m as THREE.BatchedMesh).instanceCount;
 
+/** Places in the list of copies, taken out ones included. */
+const slotsOf = (m: Many) => (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).count : (m as unknown as { _instanceInfo: unknown[] })._instanceInfo.length;
+const matricesOf = (m: Many): THREE.TypedArray | Float32Array => (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).instanceMatrix.array : (m as unknown as { _matricesTexture: THREE.DataTexture | null })._matricesTexture?.image.data ?? new Float32Array();
 const isLarge = (o: THREE.Object3D): o is THREE.Mesh => { const m = o as THREE.Mesh; return m.isMesh && !isMany(m) && !(m as THREE.SkinnedMesh).isSkinnedMesh && ((m.geometry?.index ?? m.geometry?.attributes.position)?.count ?? 0) > LARGE * 3; };
 
 type Watched = { print: number; since: number; changes: number; last: number; moves: boolean };
 /** One number for where a thing stands and how it is turned. */
 const printOf = ({ elements: e }: THREE.Matrix4) => e[0] * 3.1 + e[2] * 5.3 + e[5] * 7.7 + e[12] * 11.9 + e[13] * 13.3 + e[14] * 17.1;
+/** How a still thing stands in a map: where, with how many triangles, and where each copy of it is. */
+export type Stand = { at: number; triangles: number; places?: ArrayLike<number> };
+export const standOf = (o: THREE.Object3D, triangles: number): Stand => ({ at: printOf(o.matrixWorld), triangles, places: isMany(o) ? matricesOf(o).slice(0, slotsOf(o) * 16) : undefined });
+/** Does a map that holds it as it was hold all there is of it now? A copy that was taken out since (shrunk to nothing) says nothing against it. */
+export function holdsAll(was: Stand, now: Stand): boolean {
+  if (was.at !== now.at) return false;
+  const a = was.places, b = now.places; if (!a || !b) return now.triangles <= was.triangles;
+  for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) { const k = i - i % 16; if (b[k] || b[k + 5] || b[k + 10]) return false; i = k + 15; }
+  return true;
+}
 const rootOf = (o: THREE.Object3D) => { let p = o; while (p.parent) p = p.parent; return p; };
 export function shownIn(o: THREE.Object3D): boolean { for (let p = o.parent; p; p = p.parent) if (!p.visible) return false; return true; }
 
