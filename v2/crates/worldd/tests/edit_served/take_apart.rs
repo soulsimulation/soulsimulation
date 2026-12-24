@@ -560,15 +560,11 @@ fn i7793_four_joins_take_the_shipped_bays_beams_down_in_the_batterys_yard() {
     }
 }
 
-/// Every part of `y` that does not itself stand comes down by the four joins, each to where it lay; what stands
-/// (`standing`) is still in its place.
-fn all_down(y: &Yard, standing: &str) {
-    let (standing, parts): (Vec<_>, Vec<_>) =
-        y.beams.iter().partition(|b| b.0.starts_with(standing));
-    assert_eq!(standing.len(), 2);
+/// Every part of what stands in `y` comes down by the four joins, each to where it lay.
+fn all_down(y: &Yard) {
     let from = world_tick(&y.w);
     let (mut seen, mut last, mut said) = (BTreeSet::new(), from, None);
-    while seen.len() < parts.len() {
+    while seen.len() < y.beams.len() {
         pass(&y.w, Duration::from_secs(2));
         // One copy for each look: a copy reads the world's whole log.
         let (copy, _) = served_copy(&y.w);
@@ -578,8 +574,8 @@ fn all_down(y: &Yard, standing: &str) {
             println!("{:?}: {why:?}", world_since(&y.w, from));
             said = why;
         }
-        for (k, id, lay) in &parts {
-            // Down is out of its place, out of everybody's hands and at its pile.
+        for (k, id, lay) in &y.beams {
+            // Down is out of its place, out of everybody's hands and at its pile: a standing part is laid down first.
             let (on, _, p) = place_in(t, y.w.ground, *id);
             let off = (i128::from(p.x - lay.x).pow(2) + i128::from(p.z - lay.z).pow(2)).isqrt();
             if on == Some(y.w.ground)
@@ -595,11 +591,11 @@ fn all_down(y: &Yard, standing: &str) {
             world_since(&y.w, last) <= Duration::from_secs(120),
             "{} of the {} parts down, no progress for two minutes, last wait {said:?}:{}",
             seen.len(),
-            parts.len(),
+            y.beams.len(),
             y.seen()
         );
     }
-    for (k, id, lay) in &parts {
+    for (k, id, lay) in &y.beams {
         let (on, _, p) = where_is(&y.w, *id);
         assert_eq!(on, Some(y.w.ground), "{k} still on the ground");
         assert_eq!(joints_at(&y.w, *id), 0, "{k} detached");
@@ -607,26 +603,22 @@ fn all_down(y: &Yard, standing: &str) {
         println!("{k} lies {off} mm from where it lay");
         assert!(off <= 1_000, "{k} {off} mm from where it lay");
     }
-    for (k, id, _) in standing {
-        let (on, slot, _) = where_is(&y.w, *id);
-        assert!(on != Some(y.w.ground) && slot.is_some(), "{k} stands in its place");
-    }
 }
 
-/// #7794: a whole bay comes down to its two frames by the four joins.
+/// #7794: a whole bay comes down by the four joins.
 #[test]
-fn i7794_four_joins_take_a_bay_down_to_its_frames() {
-    let y = Yard::prepare("take-down-bay", BeforeJoining::Whole);
+fn i7794_four_joins_take_the_whole_bay_down() {
+    let y = Yard::prepare("take-down-whole", BeforeJoining::Whole);
     assert_eq!(y.beams.len(), 13);
-    all_down(&y, "frame_");
+    all_down(&y);
 }
 
-/// #7794, the same on what is no rack: a timber shade's two rails.
+/// #7794, the same on what is no rack: a timber shade's rails, then its bents, which are carried standing.
 #[test]
-fn i7794_four_joins_take_a_shades_rails_down() {
+fn i7794_four_joins_take_a_shades_timbers_down() {
     let y = Yard::prepare("take-down-shade", BeforeJoining::Shade);
     assert_eq!(y.beams.len(), 4);
-    all_down(&y, "bent_");
+    all_down(&y);
 }
 
 /// Who is in `activity`, by body.

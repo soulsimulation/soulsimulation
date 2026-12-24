@@ -939,6 +939,8 @@ pub(crate) struct LayTries {
     pub(crate) why: Option<Refusal>,
     /// All given up: when, and what stood or lay round them then, each where it was.
     pub(crate) blocked: Option<(Micros, Vec<(Id, Vec3)>)>,
+    /// How often its part was taken up again on the way back.
+    pub(crate) taken_on: u8,
 }
 
 /// The engine's systems, with their own due list, moves and minter.
