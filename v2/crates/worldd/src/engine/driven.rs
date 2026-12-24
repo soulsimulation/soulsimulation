@@ -557,7 +557,8 @@ impl Engine {
             }
         }
         out.extend(self.loads_about(ground).map(|(_, at, r)| (at, r + ROOM)));
-        let unmapped = self.road.unmapped.iter().filter(|(id, _)| *id != thing);
+        let own = |id: Id| id == thing || self.lines.of(id) == Some(thing);
+        let unmapped = self.road.unmapped.iter().filter(|(id, _)| !own(*id));
         for ring in unmapped.flat_map(|(_, boxes)| boxes) {
             let middle = [0, 1].map(|k| ring.iter().map(|p| p[k] / 4).sum::<i64>());
             let far = |p: &Xz| {
@@ -725,8 +726,10 @@ impl Engine {
                 }
             }
         }
+        // What a line hauls goes with it: neither it nor who is on it is in its way.
+        let own = |id: Id| id == thing || self.lines.of(id) == Some(thing);
         for (body, on, points) in &self.road.upon {
-            if *on != thing {
+            if !own(*on) {
                 for &q in points {
                     nearest(&mut met, way.meets(q, radius(c, *body) + ROOM), Some(*body));
                 }
@@ -754,7 +757,7 @@ impl Engine {
         for (id, s) in self.lines.booked(at, Some(way.bounds)) {
             other(id, &s);
         }
-        for (id, boxes) in self.road.unmapped.iter().filter(|(id, _)| *id != thing) {
+        for (id, boxes) in self.road.unmapped.iter().filter(|(id, _)| !own(*id)) {
             for ring in boxes {
                 nearest(&mut met, way.before(ring), Some(*id));
             }
@@ -829,11 +832,16 @@ impl Engine {
         if (self.road.looked).is_none_or(|l| !(0..OLD).contains(&(at - l))) {
             self.look_upon(live, c, at);
         }
+        let mut nears: BTreeMap<Id, bool> = BTreeMap::new();
         for &(id, p, far) in &all {
+            if nears.get(&id).is_some_and(|near| *near) {
+                continue;
+            }
             let close = |q: Xz, r: i64| (0..2).all(|k| (p[k] - q[k]).abs() < far + r);
-            let rides = |b: Id| c.body(b).is_some_and(|b| b.pose.frame.node == id);
+            let own = |thing: Id| self.lines.of(thing) == Some(id);
+            let rides = |b: Id| c.body(b).is_some_and(|b| own(b.pose.frame.node));
             let about = c.near().bodies_within(ground, p, far);
-            let mut upon = self.road.upon.iter().filter(|(_, on, _)| *on != id);
+            let mut upon = self.road.upon.iter().filter(|(_, on, _)| !own(*on));
             let near = about.iter().any(|&(b, _)| !rides(b))
                 || upon.any(|(b, _, points)| points.iter().any(|&q| close(q, radius(c, *b))))
                 || c.crossers().any(|b| close(sim::index::place_of(b).1, 0))
@@ -852,6 +860,9 @@ impl Engine {
                     .parked
                     .values()
                     .any(|s| close(s.bounds[0], 0) || close(s.bounds[1], 0));
+            nears.insert(id, near);
+        }
+        for (id, near) in nears {
             if near && self.road.looked != Some(at) {
                 self.look_upon(live, c, at);
             }
@@ -889,7 +900,7 @@ impl Engine {
             });
             let tops = self.road.ground.as_ref().and_then(|g| g.3.as_deref());
             let upon = self.on_things(live, c, (ground, tops), now).into_iter();
-            let upon = upon.filter(|(_, on, _)| !self.lines.has(*on));
+            let upon = upon.filter(|(_, on, _)| self.lines.of(*on).is_none());
             let all = on.chain(upon.map(|(b, _, points)| (b, points)));
             all.flat_map(|(b, points)| {
                 let room = radius(c, b) + ROOM;

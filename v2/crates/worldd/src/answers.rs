@@ -11164,16 +11164,7 @@ impl Clock {
             .retain(|&(a, f), (order, led, .., place)| {
                 let open = b.orders.open(f).is_some_and(|o| o.intent == *order);
                 // Stopped early in a turn, its place has swung further from it than a follower keeps up with.
-                let unreached = [
-                    skills::close::NO_WAY,
-                    skills::close::LOST_PLACE,
-                    sim::orders::TARGET_GONE,
-                ];
-                if !open
-                    && unreached
-                        .iter()
-                        .any(|&n| b.orders.ended(f) == Some((*order, n)))
-                {
+                if !open && engine::steps::short_of_its_place(b.orders.ended(f), *order) {
                     let (front, place) = (led.front, *place);
                     let wait = CarryWait {
                         front,

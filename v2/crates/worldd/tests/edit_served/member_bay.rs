@@ -98,13 +98,18 @@ fn four_bodies_two_metres_tall_fill_every_place_of_a_shade() {
 /// #8145: two of them with two of the usual height, who walk and stand under what the others go round: each is judged by
 /// its own head, in whichever order they joined.
 #[test]
-#[ignore = "nightly: two whole joined builds (#8145)"]
+#[ignore = "nightly: three whole joined builds (#8145)"]
 fn two_tall_and_two_usual_bodies_fill_every_place_of_a_bay() {
     tall("mixed-bay", BAY, ["tall", "usual", "tall", "usual"]);
     tall(
         "mixed-bay-tall-last",
         BAY,
         ["usual", "usual", "tall", "tall"],
+    );
+    tall(
+        "mixed-bay-tall-first",
+        BAY,
+        ["tall", "tall", "usual", "usual"],
     );
 }
 
@@ -130,6 +135,18 @@ fn four_wide_bodies_two_metres_tall_fill_every_place_of_a_bay() {
 #[ignore = "gap: #8145"]
 fn four_wide_bodies_two_metres_tall_fill_every_place_of_a_shade() {
     tall("four-tall-wide-shade", ROOF, ["medium"; 4]);
+}
+
+/// The shade by the two tall ones first: it stops before the cloth. The tall ones stand between the end frames, the usual
+/// ones walk to and fro between two pairs of places at the cloth, and nobody takes it up. Why is not known yet.
+#[test]
+#[ignore = "gap: #8145"]
+fn two_tall_bodies_first_and_two_usual_ones_fill_every_place_of_a_shade() {
+    tall(
+        "mixed-shade-tall-first",
+        ROOF,
+        ["tall", "tall", "usual", "usual"],
+    );
 }
 
 type Whole = (&'static str, &'static str, (usize, usize));

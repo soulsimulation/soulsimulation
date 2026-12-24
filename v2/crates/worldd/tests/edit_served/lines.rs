@@ -14,6 +14,9 @@ use sim::courses::driven::{Make, Swept, pose_of};
 use sim::ground::scene::Solid;
 use std::collections::BTreeSet;
 
+#[path = "line_hauled.rs"]
+mod hauled;
+
 /// The way's edges, least and most x and z, mm: a rectangle with round corners on the ground south of everything of the
 /// test world.
 const EDGES: [i64; 4] = [-50_000, 50_000, -130_000, -70_000];
@@ -97,25 +100,6 @@ fn seeded_with(tag: &str, stops: &[&str], more: &[(&str, String)]) -> Line {
 
 /// [`seeded_with`], among `small` small things in the town.
 fn seeded_among(tag: &str, stops: &[&str], more: &[(&str, String)], small: usize) -> Line {
-    let d = scratch(tag);
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
-    let entries = d.join("entries");
-    std::fs::create_dir_all(&entries).unwrap();
-    for f in [
-        "body/humanoid.json",
-        "vehicles/open_bus.json",
-        "vehicles/tram_stop.json",
-        "rest/sleeping_mat.json",
-        "floors/round_carpet.json",
-    ] {
-        let name = Path::new(f).file_name().unwrap();
-        std::fs::copy(root.join(f), entries.join(name)).expect("a shipped entry");
-    }
-    let town = testworld::generate(1, small).expect("the test world");
-    let mut f = json::parse(&town.text).unwrap();
-    let json::Value::Obj(top) = &mut f else {
-        panic!("facts")
-    };
     let mut things = vec![
         road("way", &way(EDGES)),
         thing("bus", [EDGES[1], -84_000], 180_000),
@@ -136,6 +120,49 @@ fn seeded_among(tag: &str, stops: &[&str], more: &[(&str, String)], small: usize
         ("sleeping-mat", "point"),
         ("round-carpet", "point"),
     ];
+    let ids = stops.iter().copied().chain(["way", "bus", "box"]);
+    let ids: Vec<&str> = ids.chain(more.iter().map(|(k, _)| *k)).collect();
+    let entries = [
+        "vehicles/open_bus.json",
+        "vehicles/tram_stop.json",
+        "rest/sleeping_mat.json",
+        "floors/round_carpet.json",
+    ];
+    made(
+        tag,
+        &entries,
+        &kinds,
+        &things,
+        &ids,
+        "bus",
+        ((56, -96), 2, small),
+    )
+}
+
+/// The test world with `small` small things, `things` of `kinds` and the shipped `entries`, `souls` Souls near `near` (m),
+/// and what has the names `ids` in it; `first` is the line's.
+fn made(
+    tag: &str,
+    shipped: &[&str],
+    kinds: &[(&str, &str)],
+    things: &[String],
+    ids: &[&str],
+    first: &str,
+    (near, souls, small): ((i64, i64), u64, usize),
+) -> Line {
+    let d = scratch(tag);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    for f in ["body/humanoid.json"].iter().chain(shipped) {
+        let name = Path::new(f).file_name().unwrap();
+        std::fs::copy(root.join(f), entries.join(name)).expect("a shipped entry");
+    }
+    let town = testworld::generate(1, small).expect("the test world");
+    let mut f = json::parse(&town.text).unwrap();
+    let json::Value::Obj(top) = &mut f else {
+        panic!("facts")
+    };
     let kinds = kinds.iter().zip(0x1018_2000_u64..).map(|((k, form), n)| {
         let row = format!(
             r#"{{"ref":"core-{k}@1","hash":"{n:064x}","name":"core:{}","form":"{form}"}}"#,
@@ -157,14 +184,11 @@ fn seeded_among(tag: &str, stops: &[&str], more: &[(&str, String)], small: usize
     }
     let text = f.to_json();
     let nodes = import_eden::load(&text).expect("the facts load").nodes;
-    let ids: BTreeMap<String, Id> = (stops.iter().copied().chain(["way", "bus", "box"]))
-        .chain(more.iter().map(|(k, _)| *k))
-        .map(|k| (k.to_owned(), nodes[k]))
-        .collect();
-    let w = seed_entries(&d, &text, 2, (56, -96), Some(&entries));
+    let ids: BTreeMap<String, Id> = (ids.iter()).map(|&k| (k.to_owned(), nodes[k])).collect();
+    let w = seed_entries(&d, &text, souls, near, Some(&entries));
     let author = creator(0xc9);
     static_creator(&w, author.0);
-    let bus = ids["bus"];
+    let bus = ids[first];
     Line {
         socket: d.join("s"),
         w,
@@ -208,9 +232,13 @@ impl Line {
     }
 
     fn field(&self, f: u64) -> Option<Value> {
+        self.field_of(self.bus, f)
+    }
+
+    fn field_of(&self, thing: Id, f: u64) -> Option<Value> {
         let (copy, _) = served_copy(&self.w);
         let t = copy.tree();
-        t.node(t.handle(self.bus)?)?.fields().get(&f).cloned()
+        t.node(t.handle(thing)?)?.fields().get(&f).cloned()
     }
 
     /// What the line says of itself.
@@ -358,7 +386,7 @@ impl Line {
                 }
             }
         }
-        let make = self.make();
+        let make = self.make(HALF);
         let from = courses.iter().map(|c| c[0].0).max().expect("two");
         const FAR: i64 = 20 * M;
         let mut near = FAR;
@@ -376,9 +404,8 @@ impl Line {
         near
     }
 
-    /// The thing's size, as the ground it goes over has it.
-    fn make(&self) -> Make {
-        let [x, z] = HALF;
+    /// The size of a thing `half` so wide and long, µm, as the ground it goes over has it.
+    fn make(&self, [x, z]: [i64; 2]) -> Make {
         let size = Solid {
             ring: [[-x, -z], [x, -z], [x, z], [-x, z]],
             y0: 0,
@@ -391,7 +418,12 @@ impl Line {
 
     /// How near the thing came to `body` while that was on the ground, µm, at every tick the log has of the two.
     fn nearest(&self, body: Id) -> i64 {
-        let make = self.make();
+        self.near_of(self.bus, HALF, body)
+    }
+
+    /// The same of `thing`, that is on a course of its own and `half` its width and length, µm.
+    fn near_of(&self, thing: Id, half: [i64; 2], body: Id) -> i64 {
+        let make = self.make(half);
         let (mut table, mut on, mut last) = (None::<Table>, None::<[i64; 2]>, 0);
         let mut near = i64::MAX;
         for p in logged_all(&self.w) {
@@ -421,7 +453,7 @@ impl Line {
                     if let Change::Set {
                         node, field, to, ..
                     } = &c.change
-                        && (*node, *field) == (self.bus, F_COURSE)
+                        && (*node, *field) == (thing, F_COURSE)
                     {
                         table = Course::read(to).map(|c| c.load().expect("it loads"));
                     }
@@ -447,12 +479,15 @@ impl Line {
     }
 }
 
-/// What was said of the walkers' maps cut since it was asked last: none of them other than a start's.
+/// What was said of the walkers' maps cut since it was asked last: none of them other than a start's, once no other
+/// thing is owed its own.
 fn maps(server: &Served) -> usize {
     let said = server.lines.try_iter();
     let maps: Vec<String> = said.filter(|l| l.contains("test-map ")).collect();
-    let same = |l: &&String| l.contains("differ=0 ");
-    assert!(maps.iter().all(|l| same(&l)), "a start's map: {maps:#?}");
+    let same = |l: &String| l.contains("differ=0 ") || !l.ends_with(" others=0");
+    assert!(maps.iter().all(same), "a start's map: {maps:#?}");
+    let last = maps.last().is_none_or(|l| l.ends_with(" others=0"));
+    assert!(last, "the last of them is whole: {maps:#?}");
     maps.len()
 }
 
@@ -579,10 +614,14 @@ fn again(l: &Line, soul: &Hand) -> Hand {
 
 /// `soul` gets on, and its seat.
 fn boards(l: &Line, soul: &mut Hand, body: Id) -> u64 {
-    let got = soul.act("eden:board", l.bus, BTreeMap::new());
+    boards_on(l, l.bus, soul, body)
+}
+
+fn boards_on(l: &Line, thing: Id, soul: &mut Hand, body: Id) -> u64 {
+    let got = soul.act("eden:board", thing, BTreeMap::new());
     assert_eq!(got.kind, 1, "aboard: {got:?}");
     let (on, slot, _) = l.seat(body);
-    assert_eq!(on, l.bus, "aboard");
+    assert_eq!(on, thing, "aboard");
     slot.expect("in a seat")
 }
 
