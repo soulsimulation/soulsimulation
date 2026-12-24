@@ -1,4 +1,6 @@
 // #9592: how strong the sun is against the fill. Multipliers on what daylight.ts computes.
+import { arrivalGate } from '../../../gen-mesh/lazy-assets.ts';
+import { BodyShadows } from '../body-shadows.ts';
 import { registerLookFrame } from '../registry.ts';
 export const light = {
   /** The sun. */
@@ -12,4 +14,12 @@ registerLookFrame({
   id: 'light', order: -100,
   start: ({ light: daylight }) => () => daylight.setLookScale(1, 1, 1),
   frame: ({ light: lights, daylight, record: { light: k } }) => lights.setLookScale(k.sun, 1 + (k.hemi - 1) * (daylight ?? 1), k.fill),
+});
+
+// #10211: who throws a shadow in it that the page draws without one (`subjects.bodies`).
+const bodies = new WeakMap<object, BodyShadows>();
+registerLookFrame({
+  id: 'body-shadows', order: -30,
+  start: ({ scene }) => { const all = new BodyShadows(scene); bodies.set(scene, all); return () => { bodies.delete(scene); all.dispose(); }; },
+  frame: ({ scene, record }) => { bodies.get(scene)!.update(record.subjects.bodies, arrivalGate.pending()); },
 });

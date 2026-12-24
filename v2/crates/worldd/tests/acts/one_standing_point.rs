@@ -34,10 +34,7 @@ fn comers() -> Vec<(Id, Vec3)> {
 }
 
 /// Those of `who` on the test world's open ground with the board there, those of `staying` by their own orders to stay.
-fn about_board(
-    who: &[(Id, Vec3)],
-    staying: &[Id],
-) -> Result<Bodies, replica::effects::Refusal> {
+fn about_board(who: &[(Id, Vec3)], staying: &[Id]) -> Result<Bodies, replica::effects::Refusal> {
     let town = super::blocked_by_whom::town_walled(board_at(), &[[0, 0, 800, 50]]);
     super::blocked_by_whom::standing(town, who, staying)
 }
@@ -107,8 +104,13 @@ fn posts(tick: i64, who: Id) -> Asked {
     (tick, who, "test:post", vessel(), BTreeMap::new())
 }
 
-/// Everyone who comes uses the board, one after the other, and stays where it ended.
-fn in_turn(make: fn() -> Result<Bodies, replica::effects::Refusal>) {
+/// Everyone who comes uses the board, one after the other, and stays where it ended: the first `first` do, and any later
+/// one that does not is refused by one of `names`.
+fn in_turn(
+    make: fn() -> Result<Bodies, replica::effects::Refusal>,
+    first: usize,
+    names: &[&str],
+) {
     let who = comers();
     let asks = (who.iter().enumerate())
         .map(|(k, (b, _))| posts(1 + 400 * k as i64, *b))
@@ -125,8 +127,8 @@ fn in_turn(make: fn() -> Result<Bodies, replica::effects::Refusal>) {
         .map(|(_, _, p)| *p)
         .collect();
     assert!(
-        all[..5].iter().all(|(_, a, _)| a.is_ok()),
-        "the first five use it, the one from behind it among them"
+        all[..first].iter().all(|(_, a, _)| a.is_ok()),
+        "the first {first} use it, the one from behind it among them"
     );
     assert!(
         used.iter().all(|p| p[1] > 65),
@@ -140,40 +142,58 @@ fn in_turn(make: fn() -> Result<Bodies, replica::effects::Refusal>) {
     }
     for (b, answer, _) in &all {
         if let Err(name) = answer {
-            assert_eq!(name, "place.none-free", "{b:?}");
+            assert!(names.contains(&name.as_str()), "{b:?}: {name}");
         }
     }
 }
 
 #[test]
 fn whoever_comes_to_a_board_with_one_standing_point_uses_it_beside_those_who_stay() {
-    in_turn(|| about_board(&comers(), &[]));
+    in_turn(|| about_board(&comers(), &[]), 5, &["place.none-free"]);
 }
 
-/// As above, and nobody who stands there makes way for anyone.
+/// As above, and nobody who stands there makes way for anyone: a walk to a free place may then be stopped by one of them,
+/// as any walk is. Nobody is refused as out of reach.
 #[test]
 fn whoever_comes_uses_it_beside_those_who_stay_by_their_own_orders() {
-    in_turn(|| about_board(&comers(), &comers().iter().map(|(b, _)| *b).collect::<Vec<_>>()));
+    in_turn(
+        || {
+            about_board(
+                &comers(),
+                &comers().iter().map(|(b, _)| *b).collect::<Vec<_>>(),
+            )
+        },
+        4,
+        &["place.none-free", "walk.blocked"],
+    );
 }
 
-/// The front of the board full of those who stay, half a metre apart, one of them on its point; and one who comes.
+/// The front of the board full of those who stay, one of them on its point; and one who comes. No place before the board
+/// that the move reaches from is further than 0.33 m from one of them, and a walk passes a body 0.365 m off.
 fn front_full() -> Vec<(Id, Vec3)> {
     let b = board_at();
-    let place = |x: i64, z: i64| Vec3::new(b.x + x * 1000, 0, b.z + z * 1000);
-    let mut all: Vec<(Id, Vec3)> = (-3..=3)
-        .flat_map(|x| [(x * 500, 800), (x * 500, 300)])
-        .enumerate()
-        .map(|(k, (x, z))| (id(330 + k as u64), place(x, z)))
-        .collect();
-    all.push((id(360), place(0, 5_000)));
-    all
+    let mut places: Vec<(i64, i64)> = (-3..=3).map(|k| (k * 500, 800)).collect();
+    places.extend([-750, -250, 250, 750].map(|x| (x, 380)));
+    places.extend([(1_200, 430), (1_550, 330), (1_250, 80), (1_600, 0)]);
+    places.extend([(-1_200, 430), (-1_550, 330), (-1_250, 80), (-1_600, 0)]);
+    places.push((0, 5_000));
+    (places.into_iter().enumerate())
+        .map(|(k, (x, z))| {
+            let at = Vec3::new(b.x + x * 1000, 0, b.z + z * 1000);
+            (id(330 + k as u64), at)
+        })
+        .collect()
 }
 
 /// With no place left the act is refused at once, by name and with who stands on the point, and nobody walks.
 #[test]
 fn with_no_place_left_before_it_the_act_is_refused_and_says_who_stands_there() {
     let who = front_full();
-    let on_point = who.iter().find(|(_, p)| of_board(*p) == [0, 800]).unwrap().0;
+    let on_point = who
+        .iter()
+        .find(|(_, p)| of_board(*p) == [0, 800])
+        .unwrap()
+        .0;
     let (comer, from) = *who.last().unwrap();
     let make = || {
         let who = front_full();
@@ -212,6 +232,9 @@ fn a_point_taken_while_somebody_walks_to_it_is_passed_over_too() {
     let [p, o] = [poster, other].map(|b| of_board(at[&b]));
     println!("{said:?}: poster at {p:?}, the other at {o:?} mm of the board");
     assert!(said.iter().all(Result::is_ok), "{said:?}");
-    assert!(o[0].abs() <= 60 && (o[1] - 800).abs() <= 60, "on its point: {o:?}");
+    assert!(
+        o[0].abs() <= 60 && (o[1] - 800).abs() <= 60,
+        "on its point: {o:?}"
+    );
     assert!(p[1] > 65, "before the board: {p:?}");
 }
