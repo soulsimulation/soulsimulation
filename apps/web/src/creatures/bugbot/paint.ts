@@ -10,7 +10,7 @@ export type Glazes = {
   limb: string; bandDark: string; bandWarm: string; tip: string; under: string; underLit: string; eye: string; eyeLit: string; mask: string;
 };
 export const COLOURINGS: Record<string, Glazes> = {
-  amber: { body: '#e8850f', deep: '#c4500a', rust: '#7d2408', pale: '#efe6cd', spot: '#2ba6d6', spotDeep: '#0d5c9c', spotEdge: '#0a1030', lip: '#ef8a16', limb: '#e9dcc0', bandDark: '#1c0d0b', bandWarm: '#8c2c0c', tip: '#e87a1c', under: '#04100f', underLit: '#1f5a52', eye: '#050609', eyeLit: '#16243c', mask: '#ece4cb' },
+  amber: { body: '#e4770b', deep: '#bd4407', rust: '#74200a', pale: '#efe6cd', spot: '#2ba6d6', spotDeep: '#0d5c9c', spotEdge: '#0a1030', lip: '#ef8a16', limb: '#e9dcc0', bandDark: '#1c0d0b', bandWarm: '#8c2c0c', tip: '#e87a1c', under: '#04100f', underLit: '#1f5a52', eye: '#050609', eyeLit: '#16243c', mask: '#ece4cb' },
   violet: { body: '#4f7fc4', deep: '#6a3f9e', rust: '#3a1a58', pale: '#d9d3ea', spot: '#12121c', spotDeep: '#07070d', spotEdge: '#2b1746', lip: '#e2622a', limb: '#ef7a2c', bandDark: '#a3300e', bandWarm: '#d9551a', tip: '#f08a34', under: '#0a0714', underLit: '#45306e', eye: '#0a2f38', eyeLit: '#2fb3b0', mask: '#9a5fae' },
   lemon: { body: '#f0b21c', deep: '#dc860e', rust: '#94560c', pale: '#f6f0dc', spot: '#1c66a8', spotDeep: '#0c3566', spotEdge: '#e9efe9', lip: '#f3efe0', limb: '#d99a3a', bandDark: '#1d120a', bandWarm: '#7a4712', tip: '#2a1a0c', under: '#0b0a08', underLit: '#4a4530', eye: '#060608', eyeLit: '#2a2a36', mask: '#f3ecd4' },
   rose: { body: '#dd4a6c', deep: '#b8244e', rust: '#5f0f2c', pale: '#f3dfd6', spot: '#151018', spotDeep: '#08060a', spotEdge: '#5a1230', lip: '#f0a02c', limb: '#ef9a3e', bandDark: '#8a2a12', bandWarm: '#d8601e', tip: '#d43a78', under: '#04130f', underLit: '#1f7a5e', eye: '#0a1c34', eyeLit: '#3f8fd0', mask: '#efb04a' },
@@ -30,12 +30,13 @@ const mist = (P: V, k: number, o = 0) => 0.62 * cloud(P[0] * k + o, P[1] * k, P[
 
 /** What the glaze is at one point: colour (linear), relief in metres, roughness, how open to the light, how it glows. */
 type Dab = { c: V; h: number; r: number; o: number; g: number };
-const over = (d: Dab, c: V, k: number) => { d.c[0] = mix(d.c[0], c[0], k); d.c[1] = mix(d.c[1], c[1], k); d.c[2] = mix(d.c[2], c[2], k); };
+/** Glazes mix as pigments do, each taking light away: ivory under a thin dark glaze turns brown, never grey. */
+const over = (d: Dab, c: V, k: number) => { if (k <= 0) return; if (k >= 1) { d.c[0] = c[0]; d.c[1] = c[1]; d.c[2] = c[2]; return; } for (let i = 0; i < 3; i++) d.c[i] = Math.pow(Math.max(d.c[i], 0.0015), 1 - k) * Math.pow(Math.max(c[i], 0.0015), k); };
 
 /** The shell's spots: angle round (0 front, 90 its left), how far out (0 crown, 1 rim), half width and height in metres,
  *  turned by, drawn in or only dark. Placed by eye after the artwork on its left, freely on its right. */
 export const SPOTS: { a: number; s: number; w: number; h: number; t: number; dark?: boolean; at?: V; x?: V; y?: V }[] = [
-  { a: 52, s: 0.50, w: 0.0200, h: 0.0135, t: -0.35 }, { a: 60, s: 0.74, w: 0.0125, h: 0.0165, t: 0.5, dark: true },
+  { a: 52, s: 0.48, w: 0.0225, h: 0.0145, t: -0.35 }, { a: 58, s: 0.74, w: 0.0150, h: 0.0215, t: 0.45, dark: true },
   { a: 118, s: 0.42, w: 0.0165, h: 0.0110, t: 0.8 }, { a: 128, s: 0.80, w: 0.0135, h: 0.0190, t: 0.15 },
   { a: 8, s: 0.26, w: 0.0190, h: 0.0110, t: 0.1 }, { a: -46, s: 0.55, w: 0.0165, h: 0.0145, t: 0.4 },
   { a: -92, s: 0.66, w: 0.0140, h: 0.0180, t: -0.2 }, { a: -138, s: 0.50, w: 0.0175, h: 0.0130, t: 0.5 },
@@ -57,25 +58,26 @@ function brushes(pot: Pots, shell: Form): Record<string, Brush> {
   marks ??= PITS.map(([a, s, r]) => ({ at: shellPoint(shell, a, s).p, r }));
   const pit = (d: Dab, k: number, depth: number, c: V) => { over(d, c, k * 0.92); d.h -= depth * k; d.r = mix(d.r, 0.5, k); d.o *= 1 - 0.6 * k; };
   const banded = (d: Dab, P: V, at: number, centre: number, half: number, salt: number, around: number) => { // a brushed ring: dark at its edges, warm where it is thin
-    const wob = 0.35 * mist(P, 95, salt) + 0.10 * Math.sin(around + salt), x = Math.abs(at - centre) / half + wob, k = 1 - smooth(0.72, 1.02, x);
-    over(d, pot.bandDark, k); over(d, pot.bandWarm, k * (1 - smooth(0.18, 0.62, x + 0.45 * mist(P, 60, salt + 7))) * 0.85); d.h += 0.00012 * k;
+    const open = smooth(-0.35, 0.75, Math.sin(around + salt * 2.4) + 0.9 * mist(P, 45, salt + 3)); // where the brush ran dry the ring stays open
+    const wob = 0.62 * mist(P, 70, salt) + 0.16 * mist(P, 190, salt) + 0.55 * (1 - open), x = Math.abs(at - centre) / (half * (0.75 + 0.5 * open)) + wob, k = (1 - smooth(0.62, 1.02, x)) * smooth(0.06, 0.40, open), warm = smooth(-0.25, 0.45, mist(P, 38, salt + 7) + 0.25 * Math.sin(salt * 1.9));
+    over(d, pot.bandDark, k * (1 - 0.35 * warm)); over(d, pot.bandWarm, k * warm * (1 - smooth(0.25, 0.80, x)) * 0.95); over(d, pot.bandWarm, 0.30 * (1 - smooth(0.9, 1.7, x)) * (1 - k)); d.h += 0.00012 * k;
   };
   return {
     shell(d, P, _n, p, q) {
       const s = Math.hypot(p, q), a = Math.atan2(p, q), t = s / 0.86, m = mist(P, 26, 3), f = mist([P[0] * 1.7, P[1] * 0.55, P[2] * 1.7], 40, 9), fine = mist(P, 150, 5);
       over(d, pot.body, 1); over(d, pot.deep, clamp(0.10 + 0.55 * smooth(0.45, 1.0, t + 0.25 * m) * (0.4 + 0.6 * smooth(0.2, 2.6, Math.abs(a))) + 0.20 * m));
-      over(d, pot.rust, 0.50 * smooth(0.20, 0.55, f + 0.35 * bell(angleTo(a, 1.9), 0.7) * bell(t - 0.82, 0.22) - 0.05) * smooth(0.3, 0.7, t));
+      over(d, pot.rust, 0.62 * smooth(0.16, 0.62, 0.75 * f + 0.35 * mist(P, 85, 14) + 0.40 * bell(angleTo(a, 1.9), 0.7) * bell(t - 0.82, 0.22) - 0.05) * smooth(0.3, 0.7, t));
       // where the glaze ran thin the pale clay shows: over the shoulders at the front, and along the rim
       const thin = 1.05 * bell(angleTo(a, 0.72), 0.42) * bell(t - 0.60, 0.30) + 0.95 * bell(angleTo(a, -0.60), 0.40) * bell(t - 0.62, 0.27) + 0.60 * bell(a, 0.35) * bell(t - 0.86, 0.18) + 0.42 * bell(angleTo(a, 1.55), 0.20) * bell(t - 0.70, 0.12) + 0.35 * bell(angleTo(a, -2.2), 0.3) * bell(t - 0.55, 0.14);
-      const pale = smooth(0.34, 0.74, thin + 0.42 * f + 0.05 * fine), halo = smooth(0.20, 0.42, thin + 0.42 * f) * (1 - pale);
-      over(d, pot.rust, 0.18 * halo); over(d, pot.pale, 0.94 * pale);
+      const lie = thin + 0.30 * f + 0.14 * m, pale = Math.pow(smooth(0.24, 0.88, lie), 1.25), halo = smooth(0.12, 0.36, lie) * (1 - smooth(0.36, 0.70, lie));
+      over(d, pot.deep, 0.30 * halo); over(d, pot.pale, 0.95 * pale);
       const rim = smooth(0.885, 0.975, t + 0.030 * f + 0.012 * Math.sin(a * 7 + 3 * Math.sin(a * 2))); over(d, pot.rust, 0.30 * smooth(0.86, 0.93, t + 0.03 * f) * (1 - rim)); over(d, pot.pale, 0.92 * rim);
       d.h += -0.00022 * pale + 0.00010 * m; d.r = 0.15 + 0.05 * fine + 0.05 * pale;
       if (s > 0.93) { const k = smooth(0.935, 0.965, s); over(d, pot.under, k); d.r = mix(d.r, 0.4, k); d.o = mix(1, 0.35, k); return; }
       for (const o of SPOTS) {
         const x = P[0] - o.at![0], y = P[1] - o.at![1], z = P[2] - o.at![2]; if (x * x + y * y + z * z > 0.0011) continue;
         let u = (x * o.x![0] + y * o.x![1] + z * o.x![2]) / o.w, v = (x * o.y![0] + y * o.y![1] + z * o.y![2]) / o.h;
-        if (o.dark) u *= 1 + 0.42 * v; // a drop with its point down
+        if (o.dark) u *= 1 - 0.42 * v; // a drop with its point down
         const w = Math.atan2(v, u), e = Math.hypot(u, v) * (1 + 0.05 * Math.sin(2 * w + o.a) + 0.035 * Math.sin(3 * w + o.s * 9)) + 0.05 * f, line = 0.5 + 0.5 * Math.sin(w * 34 + 2.2 * Math.sin(w * 9 + o.a) + 5 * mist(P, 120, o.a));
         const all = 1 - smooth(0.97, 1.05, e); if (all <= 0 && e > 1.4) continue;
         over(d, pot.rust, 0.35 * (1 - smooth(1.0, 1.30, e)) * (1 - all)); over(d, pot.spotEdge, all);
@@ -121,12 +123,12 @@ function brushes(pot: Pots, shell: Form): Record<string, Brush> {
     },
     limb(d, P, _n, p, q, form) {
       const t = along(q), leg = form.leg!, part = form.part!, m = mist(P, 48, leg), f = mist(P, 190, leg), up = 0.5 + 0.5 * Math.cos((p - 0.25) * 6.283);
-      over(d, pot.limb, 1); if (part === 'femur') { over(d, pot.tip, 0.85 * smooth(0.25, 0.85, up + 0.5 * m)); over(d, pot.bandWarm, 0.6 * smooth(0.25, 0.6, m + 0.25 * f)); }
-      over(d, pot.bandWarm, 0.55 * smooth(0.26, 0.52, m + 0.25 * f));
-      const w = { femur: 0.050, tibia: 0.045, tarsus: 0.055 }[part]; ringsOf(leg, part).forEach((c, i) => { const at = part === 'femur' ? mix(0.10, 0.96, c) : mix(0.09, 0.97, c); banded(d, P, t, at, w * (1 + 0.35 * Math.sin(i * 2.3 + leg * 1.7)), leg * 5 + i, p * 6.283); });
+      over(d, pot.limb, 1); if (part === 'femur') { over(d, pot.tip, 0.92 * smooth(0.10, 0.70, up + 0.6 * m)); over(d, pot.bandWarm, 0.75 * smooth(0.12, 0.42, m + 0.2 * f)); }
+      const patch = mist(P, 62, leg + 20); over(d, pot.tip, 0.70 * smooth(0.10, 0.34, patch + 0.12 * f)); over(d, pot.bandWarm, 0.92 * smooth(0.20, 0.40, patch + 0.12 * f)); over(d, pot.bandDark, 0.90 * smooth(0.36, 0.52, patch + 0.15 * f));
+      const w = { femur: 0.046, tibia: 0.040, tarsus: 0.055 }[part]; ringsOf(leg, part).forEach((c, i) => { const at = part === 'femur' ? mix(0.10, 0.96, c) : mix(0.09, 0.97, c); banded(d, P, t, at, w * (1 + 0.35 * Math.sin(i * 2.3 + leg * 1.7)), leg * 5 + i, p * 6.283); });
       if (part === 'femur') { over(d, pot.under, 1 - smooth(0.13, 0.22, t + 0.03 * m)); d.o = mix(0.5, 1, smooth(0.08, 0.25, t)); }
-      if (part === 'tibia') over(d, pot.bandDark, 0.96 * (1 - smooth(0.125, 0.155, t + 0.02 * m)));             // the dark collar at the knee
-      if (part === 'tarsus') { over(d, pot.bandDark, 0.9 * (1 - smooth(0.13, 0.17, t + 0.02 * m))); over(d, pot.bandDark, 0.85 * smooth(0.90, 0.985, t + 0.03 * m)); }
+      if (part === 'tibia') over(d, pot.bandDark, (1 - smooth(0.125, 0.155, t + 0.02 * m)));             // the dark collar at the knee
+      if (part === 'tarsus') { over(d, pot.bandDark, (1 - smooth(0.13, 0.17, t + 0.02 * m))); over(d, pot.bandDark, 0.85 * smooth(0.90, 0.985, t + 0.03 * m)); }
       d.h += 0.00010 * m; d.r = 0.17 + 0.05 * f;
     },
     under(d, P, _n, p, q, form) {
