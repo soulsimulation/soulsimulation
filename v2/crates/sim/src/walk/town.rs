@@ -3373,6 +3373,12 @@ impl Town {
         };
     }
 
+    /// The world's entry as another town of the same world took it ([`Town::entry`]): for a copy its places are filed on
+    /// off the clock, so ground sealed off there is sealed off here.
+    pub fn enter(&mut self, entry: Option<(Id, Vec3)>) {
+        self.entry = entry;
+    }
+
     /// Whether `at` (µm, `node`'s frame) is dry ground no walk from `from` reaches, for a body of `size`: [`Floors::sealed`]
     /// with `from` for the world's entry. The edit checker's copy of the town has no entry of its own: a creator's
     /// arrival place is judged there from the served town's ([`Town::entry`], #5006).

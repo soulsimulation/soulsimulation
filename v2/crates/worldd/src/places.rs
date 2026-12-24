@@ -88,51 +88,10 @@ pub fn register_on(
         }
         out.push(place);
     }
-    // Each boarded seat's solids, in its floor's frame: the thing's own, and every solid on its floor near enough to lie
-    // across a boarding step (the floor's own, read once per floor).
-    let mut on_floor: std::collections::BTreeMap<Id, Vec<Solid>> = Default::default();
-    let solids: Vec<(Vec<Solid>, Vec<Solid>)> = boarded
-        .iter()
-        .map(|&(i, board, _)| {
-            let tree = &town.tree;
-            let (thing, floor, at) = (out[i].thing, out[i].floor, out[i].point);
-            let under = |h| {
-                tree.handle(h)
-                    .zip(tree.handle(floor))
-                    .and_then(|(h, f)| sim::ground::scene::solids_under(tree, h, f).ok())
-                    .unwrap_or_default()
-            };
-            let all = on_floor.entry(floor).or_insert_with(|| under(floor));
-            let far = board + BOARD_NEAR;
-            let near = all
-                .iter()
-                .filter(|s| {
-                    s.ring
-                        .iter()
-                        .any(|c| (c[0] - at.x).abs() <= far && (c[1] - at.z).abs() <= far)
-                })
-                .cloned()
-                .collect();
-            (under(thing), near)
-        })
-        .collect();
     let view = town.view();
-    for (&(i, board, stand), (own, near)) in boarded.iter().zip(&solids) {
-        let place = &mut out[i];
-        let floor = place.floor;
-        let [w, x, y, z] = place.facing.parts();
-        // Its turn back; a half turn (w 0) is its own, with every sign changed (#5629).
-        let Ok(back) = Quat::new(w, -x, -y, -z).or_else(|_| Quat::new(-w, x, y, z)) else {
-            continue;
-        };
-        let slot = Vec3::new(place.point.x, stand.y, place.point.z);
-        let passage = |p: Vec3| view.in_passage(floor, p);
-        if let Some(clear) = board_from(&view, floor, slot, stand, board, (own, near), &passage)
-            && let Ok(d) = back.rotate(Vec3::new(clear.x - slot.x, 0, clear.z - slot.z))
-        {
-            place.place.stand = [d.x, d.z];
-            moved += 1;
-        }
+    let mut floors = Floors::default();
+    for (i, reach, stand) in boarded {
+        moved += usize::from(board(&view, &mut out[i], (reach, stand), &mut floors));
     }
     let left = found.len() - out.len();
     let mut things: Vec<Id> = out.iter().map(|p| p.thing).collect();
@@ -168,18 +127,88 @@ fn judge_place(
         floor,
         more: s.more.clone(),
     };
+    let floor_y = point.y - s.at.y;
+    let (moved, board) = stand_or_board(view, ground, &mut place, (floor_y, s.board), boxes);
+    Some((place, moved, board))
+}
+
+/// Where `place`, as its entry declares it, is taken from at the floor's height `floor_y` under it: its stand point is
+/// stepped clear when it must be ([`stand_clear`]). Whether it was, and, for one whose stand point no body can stand on or
+/// near but whose slot has a boarding reach `reach`, that reach and its stand point on the floor ([`board`]).
+fn stand_or_board(
+    view: &sim::walk::town::View<'_>,
+    ground: Id,
+    place: &mut PlaceAt,
+    (floor_y, reach): (i64, i64),
+    boxes: &mut Boxes,
+) -> (bool, Option<(i64, Vec3)>) {
     // The stand point on the floor, at the floor's height under the seat.
-    let stand = place.stand().map(|p| Vec3::new(p.x, point.y - s.at.y, p.z));
-    if stand_clear(view, ground, &mut place, point.y - s.at.y, boxes) {
-        return Some((place, true, None));
+    let stand = place.stand().map(|p| Vec3::new(p.x, floor_y, p.z));
+    if stand_clear(view, ground, place, floor_y, boxes) {
+        return (true, None);
     }
-    let board = match stand {
-        Ok(stand) if s.board > 0 && view.stand_near(floor, stand, 1, None).is_none() => {
-            Some((s.board, stand))
-        }
-        _ => None,
+    let stand = stand.ok().filter(|_| reach > 0);
+    let stand = stand.filter(|p| view.stand_near(place.floor, *p, 1, None).is_none());
+    (false, stand.map(|p| (reach, p)))
+}
+
+/// Each floor's boxes, in its frame, read once and only for a place that is boarded ([`board`]).
+pub type Floors = std::collections::BTreeMap<Id, Vec<Solid>>;
+
+/// `place`, whose stand point `stand` (on its floor) no body can stand on or near, is boarded from the clear ground
+/// nearest it within its slot's boarding reach `reach` ([`board_from`]): its stand point is moved there. Whether there is
+/// any. The boxes a boarding step may cross are the thing's own, and all on its floor near enough to lie across one.
+fn board(
+    view: &sim::walk::town::View<'_>,
+    place: &mut PlaceAt,
+    (reach, stand): (i64, Vec3),
+    floors: &mut Floors,
+) -> bool {
+    let (floor, at) = (place.floor, place.point);
+    let [w, x, y, z] = place.facing.parts();
+    // Its turn back; a half turn (w 0) is its own, with every sign changed (#5629).
+    let Ok(back) = Quat::new(w, -x, -y, -z).or_else(|_| Quat::new(-w, x, y, z)) else {
+        return false;
     };
-    Some((place, false, board))
+    let far = reach + BOARD_NEAR;
+    let by = |c: &[i64; 2]| (c[0] - at.x).abs() <= far && (c[1] - at.z).abs() <= far;
+    let near: Vec<Solid> = (floors.entry(floor))
+        .or_insert_with(|| solids_in(view.tree, floor, floor))
+        .iter()
+        .filter(|s| s.ring.iter().any(by))
+        .cloned()
+        .collect();
+    let own = solids_in(view.tree, place.thing, floor);
+    let slot = Vec3::new(at.x, stand.y, at.z);
+    let passage = |p: Vec3| view.in_passage(floor, p);
+    let clear = board_from(view, floor, slot, stand, reach, (&own, &near), &passage);
+    let off = clear.and_then(|c| {
+        back.rotate(Vec3::new(c.x - slot.x, 0, c.z - slot.z)).ok()
+    });
+    let Some(d) = off else {
+        return false;
+    };
+    place.place.stand = [d.x, d.z];
+    true
+}
+
+/// #10384: `place`, as its entry declares it, filed as a start files it ([`register`]), for a creator's edit or an undo
+/// on the ground it leaves (`edit_places::Projection`): its stand point stepped clear, or, for one whose slot has a
+/// boarding reach `reach` and that nobody can stand beside, moved to the ground it is boarded from. `false`: it is such a
+/// one and has no such ground. The search for it asks for up to thousands of points, so with no `floors`, on the clock,
+/// it is not made, and such a place has none.
+pub fn file(
+    view: &sim::walk::town::View<'_>,
+    ground: Id,
+    place: &mut PlaceAt,
+    reach: i64,
+    (boxes, floors): (&mut Boxes, Option<&mut Floors>),
+) -> bool {
+    let floor_y = place.point.y - place.place.height;
+    match stand_or_board(view, ground, place, (floor_y, reach), boxes) {
+        (_, Some(from)) => floors.is_some_and(|f| board(view, place, from, f)),
+        _ => true,
+    }
 }
 
 /// Each place's line of holds (#7373) on the things of `town` whose entries `kinds` (or a creator's kind) declare one, by

@@ -23,16 +23,21 @@ struct Seats {
 impl Seats {
     fn new(tag: &str) -> Seats {
         let (text, chair) = seat_world();
-        let im = import_eden::load(&text).unwrap();
-        let source = im.tree.handle(im.nodes[chair]).unwrap();
+        let at = clear_row(&text);
+        Seats::of(tag, &text, chair, at)
+    }
+
+    /// The world of `text`, whose thing `named` is the one to place more of, its Souls starting at `at`, m.
+    fn of(tag: &str, text: &str, named: &str, at: (i64, i64)) -> Seats {
+        let im = import_eden::load(text).unwrap();
+        let source = im.tree.handle(im.nodes[named]).unwrap();
         let source = im.tree.node(source).unwrap();
         let (kind, fields) = (source.kind().clone(), source.fields().clone());
         let by = import_eden::entry_name(kind.as_str(), &fields);
         let by = Name::new(by.split('@').next().unwrap_or(by)).unwrap();
-        let at = clear_row(&text);
         let d = scratch(tag);
         let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
-        let w = seed_entries(&d, &text, 2, at, Some(&entries));
+        let w = seed_entries(&d, text, 2, at, Some(&entries));
         let author = creator(0xda);
         static_creator(&w, author.0);
         Seats {
@@ -158,6 +163,19 @@ impl Seats {
         if !stays {
             self.rises(soul);
         }
+    }
+
+    /// `soul` boards `boat` from the shore, west of 8 m, and gets off onto it again.
+    fn boards(&self, what: &str, (soul, body): (&mut Hand, Id), boat: Id) {
+        soul.send("eden:ride", boat, BTreeMap::new());
+        let got = socket_end(&mut soul.s);
+        println!("#10384 a boat {what}: {} {}", got.reason, got.detail);
+        assert_eq!(got.kind, 1, "a boat {what} is boarded: {got:?}");
+        assert_eq!(self.on(body), boat, "a boat {what}: it sits in that one");
+        self.rises(soul);
+        let off = body_at(&self.w, body);
+        let shore = 6 * M..=8 * M;
+        assert!(shore.contains(&off.x), "a boat {what}: off it at {off:?}");
     }
 
     fn rises(&self, soul: &mut Hand) {
@@ -289,4 +307,67 @@ fn i10360_a_chair_in_a_room_is_sat_on_after_an_undo() {
     s.does("its removal done again", &Asked::Redo);
     s.does("and undone again", &Asked::Undo);
     s.sits((&mut ada, a), chair, None, false);
+}
+
+/// Flat ground with a pond 1.5 m deep from 8 to 28 m east, and a canoe on it by the shore.
+fn pond() -> String {
+    // 17 x 17 heights of four bytes and 16 x 16 classes of one, all 0.
+    let (heights, classes) = ("A".repeat(1_542) + "==", "A".repeat(342) + "==");
+    let tiles: Vec<String> = (-2..2)
+        .flat_map(|z| (-2..2).map(move |x| (x, z)))
+        .map(|(x, z)| {
+            format!(r#"{{"tx":{x},"tz":{z},"heights":"{heights}","classes":"{classes}"}}"#)
+        })
+        .collect();
+    format!(
+        r#"{{"format":"souls/import-eden/1","kinds":[{{"ref":"core-canoe@1","hash":"{}","name":"eden:canoe",
+        "form":"point"}}],"things":[{{"id":"moored","def":"core-canoe@1","ref":"core-canoe@1","parent":null,
+        "pose":[10000,0,-14000,0],"world":[10000,0,-14000,0],"scale_ppm":1000000,"name":"moored",
+        "entry":"eden:canoe","solids":[[0,0,408,2100,0,0,500]]}}],"doors":[],"places":[{{"id":"w0.water",
+        "of":"water","kind":"pond","name":"w0","level":1500,"polygon":[[8000,-20000],[28000,-20000],
+        [28000,20000],[8000,20000]]}}],"bake":{{}},"byRef":{{}},"ground":{{"tileM":16,"tiles":[{}]}}}}"#,
+        "ca".repeat(32),
+        tiles.join(",")
+    )
+}
+
+/// #10384: a boat on the water has no ground beside it, so it is boarded from the shore. That ground was looked for at a
+/// start only: one a creator placed, moved or brought back by an undo could not be boarded until the next.
+#[test]
+fn i10384_a_boat_is_boarded_where_an_edit_or_an_undo_leaves_it() {
+    let s = Seats::of("i10384-boat", &pond(), "moored", (0, 0));
+    let served = s.serve();
+    let (mut ada, a) = s.soul(0);
+    s.boards("there at the start", (&mut ada, a), s.im.nodes["moored"]);
+    let boat = s.edit(&[s.chair([10, 0])])[&1];
+    let node = Ref::Node(boat);
+    s.boards("a creator placed", (&mut ada, a), boat);
+    s.edit(&[Op::Move {
+        node,
+        at: s.spot([10, 10]),
+    }]);
+    s.boards("they moved", (&mut ada, a), boat);
+    s.does("its move undone", &Asked::Undo);
+    s.boards("whose move is undone", (&mut ada, a), boat);
+    s.does("its move done again", &Asked::Redo);
+    s.boards("whose move is done again", (&mut ada, a), boat);
+    s.edit(&[Op::Remove { node }]);
+    s.does("its removal undone", &Asked::Undo);
+    s.boards("whose removal is undone", (&mut ada, a), boat);
+    // Out of reach of any ground it is refused at once, and brought back it is boarded again.
+    s.edit(&[Op::Move {
+        node,
+        at: s.spot([18, 0]),
+    }]);
+    let got = ada.act("eden:ride", boat, BTreeMap::new());
+    println!("#10384 a boat far out: {} {}", got.reason, got.detail);
+    assert_eq!((got.kind, got.reason.as_str()), (2, sim::slots::PLACE_NO_GROUND));
+    s.does("its move far out undone", &Asked::Undo);
+    s.boards("brought back from far out", (&mut ada, a), boat);
+    drop(served);
+    let _served = s.serve();
+    let sequence = ada.sequence;
+    let mut ada = Hand::new(&s.socket, &s.w, s.w.souls[0]);
+    ada.sequence = sequence;
+    s.boards("after a restart", (&mut ada, a), boat);
 }

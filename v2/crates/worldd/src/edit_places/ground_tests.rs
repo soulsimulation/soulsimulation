@@ -20,6 +20,8 @@ use sim::controller::Controller;
 use sim::slots::{PLACE_JUDGING, PLACE_NO_GROUND, PlaceAt, Slots};
 use sim::walk::town::Town;
 
+mod filed;
+
 /// One thing of the world: its name, its kind (`wall`, or a file of `content/kinds`), its place on the ground, mm, its
 /// turn, millidegrees, and its boxes.
 #[derive(Clone)]
@@ -353,13 +355,14 @@ fn a_creators_seat_by_a_door_between_two_rooms_is_taken_from_its_own_side() {
             let mut edit = super::Projection(
                 vec![(
                     Ref::Node(thing),
-                    vec![(at, Ref::Node(floor))],
+                    vec![(at, Ref::Node(floor), 0)],
                     Vec::new(),
                     Vec::new(),
                     Vec::new(),
                     Vec::new(),
                 )],
                 Vec::new(),
+                None,
                 None,
             );
             edit.passages(&town.view(), reach)

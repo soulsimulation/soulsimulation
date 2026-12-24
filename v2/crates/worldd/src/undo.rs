@@ -145,10 +145,11 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
     // Each body class on the town's kept basis, as an edit's (#6285): no class's whole ground cut.
     let sizes: BTreeSet<Size> = a.sizes.values().copied().collect();
     a.stages.end(measures::EDIT_CHECK);
+    let entry = town.entry;
     let t = town.on(a.copy, ground, false);
     a.stages.end(measures::EDIT_TOWN);
     // The ground the guard cut is kept for the walkers' maps, as an edit's is (#3743, #8714).
-    let (guard, classes, kept) = match t {
+    let (guard, classes, kept) = match t.as_deref() {
         Some(t) => {
             let known = Known::of(t);
             safety::guard_kept_classes(a.copy.tree(), header, &part, &known, sizes)
@@ -166,12 +167,21 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
     .map_err(unchecked)?;
     a.stages.end(measures::EDIT_PLAN);
     judge(&guard, &classes, a.sizes, &souls)?;
-    let places = Projection::of_undo(a.copy, &part, a.entries)?;
+    let mut places = Projection::of_undo(a.copy, &part, a.entries)?;
     a.stages.end(measures::EDIT_PLACES);
+    let part = Arc::new(part);
     let maps = a
         .source
-        .map(|s| PreparedMaps::prepare_undo(a.copy, Arc::new(part), kept, s, a.movers))
+        .map(|s| PreparedMaps::prepare_undo(a.copy, Arc::clone(&part), kept, s, a.movers))
         .transpose()?;
+    // #10384: where each place it brings back is taken from, on the ground it leaves.
+    if let Some(t) = t {
+        let live = maps.as_ref().and_then(|m| m.live.as_ref());
+        // An undo is never refused for this: where the ground can't be tried here, the commit finds what it can on it.
+        if let Err(e) = places.stands_after(t, &part, live, entry, None) {
+            eprintln!("worldd: undo places not found off the clock: {}", e.detail);
+        }
+    }
     a.stages.end(measures::EDIT_MAPS);
     if let Some(live) = maps.as_ref().and_then(|m| m.live.as_ref()) {
         a.stages.ground_of(live);

@@ -1455,6 +1455,9 @@ pub struct TownCopy {
     classes: BTreeSet<Size>,
     /// Whether the town is another than when [`TownCopy::if_changed`] was last asked.
     changed: bool,
+    /// The world's entry as the walkers' town took it ([`Town::entry`]). The town above keeps none: only the copy places
+    /// are filed on is given it ([`crate::edit_places::Projection::stands_after`], #10384).
+    pub entry: Option<(Id, Vec3)>,
 }
 
 /// `part` with its entries numbered from `next`.
@@ -1474,6 +1477,7 @@ impl TownCopy {
             pending: Vec::new(),
             classes: BTreeSet::new(),
             changed: false,
+            entry: None,
         }
     }
 

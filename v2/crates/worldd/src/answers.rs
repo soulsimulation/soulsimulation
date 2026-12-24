@@ -14030,7 +14030,7 @@ pub fn start<S: Storage + 'static>(
                 // Lockstep waits for the bodies with no deadline (S10c); a free-running clock at most FRESH_WAIT.
                 (!cfg.lockstep).then_some(FRESH_WAIT),
                 // A world with births judges a creator's arrival place, from the town's entry (#5006).
-                life.as_ref().map(|_| cfg.main_entry),
+                (life.is_some(), cfg.main_entry),
                 place_classes,
                 cfg.kept_ways.take(),
                 #[cfg(any(test, debug_assertions))]
@@ -14994,8 +14994,9 @@ fn way_searcher(events: Sender<Event>) -> std::io::Result<Sender<engine::Search>
 /// With `kept_ways` (#9127), the list of the crossings kept open with no room for a whole body is made again on that town
 /// while no edit waits, after each that changed it.
 ///
-/// With `arrive` (a world with births; in it, the town's entry when one is known), a set of the world's arrival naming a
-/// place Souls born at could not walk away from is refused by name (#5006, [`arrival_stands`]).
+/// With `births`, a set of the world's arrival naming a place Souls born at could not walk away from is refused by name
+/// (#5006, [`arrival_stands`]), judged from the town's `entry` when one is known. From it too, places are filed where a
+/// start files them (#10384).
 #[allow(clippy::too_many_arguments)]
 fn edit_checker(
     mut world: Option<edit::World>,
@@ -15006,7 +15007,7 @@ fn edit_checker(
     events: Sender<Event>,
     (entries, closed): (Arc<replica::rules::json::Value>, Arc<crate::closed::Closed>),
     fresh_wait: Option<Duration>,
-    arrive: Option<Option<(Id, Vec3)>>,
+    (births, entry): (bool, Option<(Id, Vec3)>),
     mut place_classes: Option<crate::place_classes::Served>,
     mut kept_ways: Option<crate::kept_ways::List>,
     #[cfg(any(test, debug_assertions))] part_checked: Option<PartCheckHook>,
@@ -15038,6 +15039,7 @@ fn edit_checker(
             let _gone = Gone(events.clone());
             let rx = rx;
             let mut town = buildsafe::TownCopy::new(kinds.clone());
+            town.entry = entry;
             let mut catalog: Option<(Vec<String>, engine::Physical)> = None;
             // The kinds a form makes where a body stands, with their outlines (#6520), loaded as the forms load them.
             let mut made_kinds = acts::loaded(&entries);
@@ -15674,7 +15676,7 @@ fn edit_checker(
                 };
                 let who = creator.as_ref().map_or(Some(world.creator), |c| c.get());
                 // #5006: the place a set of the world's arrival names, judged once the check takes the edit.
-                let arriving = arrive.zip(arrival_named(&e));
+                let arriving = births.then_some(entry).zip(arrival_named(&e));
                 // #3958: a panic in the check or the plan answers the edit by name and keeps the thread (and every
                 // edit after it) going, on a town built again.
                 let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -15801,11 +15803,12 @@ fn edit_checker(
                                 .transpose()?;
                             // #7820 A4: final stand admission on this batch's geometry, including new doorways.
                             if let Some(t) = town.on(&copy, ground, false) {
-                                places.passages_after(
+                                places.stands_after(
                                     t,
                                     &places_part,
                                     maps.as_ref().and_then(|m| m.live.as_ref()),
-                                    seat_reach,
+                                    entry,
+                                    Some(seat_reach),
                                 )?;
                             }
                             stages.end(measures::EDIT_MAPS);

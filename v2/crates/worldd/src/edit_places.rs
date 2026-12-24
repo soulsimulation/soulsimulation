@@ -41,12 +41,13 @@ fn metres(v: i64) -> String {
     format!("{sign}{}.{:02}", a / 1_000_000, a % 1_000_000 / 10_000)
 }
 
-/// One affected thing: its places, each with its floor, its own boxes (E11d), the runs of those that move with
-/// their cabins (N14), and what its trip's end sets back when it is a ride that flies a loop from its stop (a balloon:
-/// its seats do not move, the thing does), and each of its places' line of holds (#7373) and that line's grips (#7525).
+/// One affected thing: its places, each with its floor and its slot's boarding reach, its own boxes (E11d), the runs of
+/// those that move with their cabins (N14), and what its trip's end sets back when it is a ride that flies a loop from
+/// its stop (a balloon: its seats do not move, the thing does), and each of its places' line of holds (#7373) and that
+/// line's grips (#7525).
 type Delta = (
     Ref,
-    Vec<(PlaceAt, Ref)>,
+    Vec<(PlaceAt, Ref, i64)>,
     sim::slots::Footprint,
     Vec<sim::courses::rides::SeatRun>,
     Vec<(u64, replica::encode::Value)>,
@@ -59,7 +60,15 @@ type Delta = (
 ///
 /// And the free places near the edit (#8544): the planned guard, and each thing near the boxes it newly stands that the
 /// edit does not itself register again, with its kind's plain name; [`Projection::check`] judges their stand points.
-pub struct Projection(Vec<Delta>, Vec<(Id, sim::slots::Footprint)>, Option<Near>);
+///
+/// And, once their stand points are found on the ground the edit leaves ([`Projection::stands_after`]), the places that
+/// have to be boarded and have no ground to board them from (#10384).
+pub struct Projection(
+    Vec<Delta>,
+    Vec<(Id, sim::slots::Footprint)>,
+    Option<Near>,
+    Option<BTreeSet<(Ref, u64)>>,
+);
 
 /// The planned guard, and each thing near the edit with its kind in words (#8544).
 type Near = (Arc<sim::edit::safety::Guard>, Vec<(Id, String)>);
@@ -260,7 +269,7 @@ fn declared(
     kind: &str,
     fields: &BTreeMap<u64, replica::encode::Value>,
     entry: &Json,
-) -> (Vec<PlaceAt>, sim::slots::Footprint, Lines) {
+) -> (Vec<(PlaceAt, i64)>, sim::slots::Footprint, Lines) {
     let entry_kind = import_eden::entry_name(kind, fields);
     let slots = import_eden::body_slots_of(
         thing,
@@ -277,7 +286,7 @@ fn declared(
             own = crate::places::footprint(tree, thing, floor);
         }
         holds.push((slot.slot, slot.holds.clone(), slot.grips.clone()));
-        places.push(PlaceAt {
+        let place = PlaceAt {
             turns: slot.turns,
             yaw: slot.yaw,
             thing,
@@ -290,7 +299,8 @@ fn declared(
             facing,
             floor,
             more: slot.more,
-        });
+        };
+        places.push((place, slot.board));
     }
     (places, own, holds)
 }
@@ -395,12 +405,30 @@ fn read_where_they_rest(
         }
         let on = town.ground;
         let view = town.view();
-        for p in &mut places {
+        let mut unboarded = Vec::new();
+        for (p, reach) in &mut places {
+            // #10384: one with a boarding reach that rests where it was filed keeps the ground it is boarded from, or that
+            // there is none: that was looked for off the clock ([`Projection::stands_after`]) or at the start.
+            let filed = slots.place_in(thing, p.place.slot).filter(|was| {
+                (was.floor, was.point, was.facing, was.yaw) == (p.floor, p.point, p.facing, p.yaw)
+            });
+            if *reach > 0
+                && let Some(was) = filed
+            {
+                if slots.no_ground(thing, p.place.slot) {
+                    unboarded.push(p.place.slot);
+                }
+                *p = was.clone();
+                continue;
+            }
             let floor_y = p.point.y - p.place.height;
             crate::places::stand_clear(&view, on, p, floor_y, boxes);
         }
-        if !slots.follow(thing, places) {
+        if !slots.follow(thing, places.into_iter().map(|(p, _)| p).collect()) {
             continue;
+        }
+        for slot in unboarded {
+            slots.set_ground(thing, slot, false);
         }
         slots.footprint(thing, own);
         for (slot, line, grips) in holds {
@@ -599,9 +627,10 @@ impl GroundDue {
 /// A place by changed ground that nobody can stand at, or could not before, or whose step from there something solid now
 /// stands across (#8852), has its thing's places read again first, as a start reads them, so it is taken from wherever it
 /// now can be; one that still has its ground costs its lookups alone. Clear ground to board a place from is looked for at
-/// a start only ([`crate::places::register`]), so one with a boarding reach keeps its stand point and is offered or not
-/// as it was, until somebody can stand there. Nothing here is stored: a start works the same out from the same ground. Returns the things registered again or no longer offered as
-/// they were.
+/// a start ([`crate::places::register`]) and where a creator's edit or an undo is checked
+/// ([`Projection::stands_after`]), so one with a boarding reach keeps its stand point and is offered or not as it was,
+/// until somebody can stand there. Nothing here is stored: a start works the same out from the same ground. Returns the
+/// things registered again or no longer offered as they were.
 ///
 /// #8871: the places are put in `due` and judged from it, in the order they came, until the tick's walk map lookups are
 /// spent ([`GroundDue::at_tick`], [`GROUND_LOOKS`]); the last judged may go past it by its own looks, and a thing's
@@ -976,9 +1005,9 @@ impl Projection {
                     places = found
                         .0
                         .into_iter()
-                        .map(|p| {
+                        .map(|(p, reach)| {
                             let floor = named(p.floor);
-                            (p, floor)
+                            (p, floor, reach)
                         })
                         .collect();
                     // A balloon on its course ends its trips at home again (`places::ride_trips`, as at start-up).
@@ -999,7 +1028,7 @@ impl Projection {
                         let floor = places[0].0.floor;
                         let registered = places
                             .iter()
-                            .map(|(p, _)| (p.place.slot, p.clone()))
+                            .map(|(p, ..)| (p.place.slot, p.clone()))
                             .collect();
                         let to_floor = |p: Vec3| {
                             on_floor(tree, ground, thing, p)
@@ -1022,7 +1051,7 @@ impl Projection {
             }
             deltas.push((named(thing), places, own, runs, trips, holds));
         }
-        Self(deltas, refresh, near)
+        Self(deltas, refresh, near, None)
     }
 
     /// Rechecked on the commit tick, before any replica or slot mutation. A thing a body is in, or climbs down the
@@ -1089,14 +1118,18 @@ impl Projection {
         Ok(())
     }
 
-    /// Judge on the same post-edit geometry that installation uses. A private town shares the prepared geometry;
-    /// it never advances the checker's committed town. With no map worker, build this preview off the clock.
-    pub fn passages_after(
+    /// Finds each place's stand point on the very ground the edit's commit installs, off the clock ([`Projection::stand`]);
+    /// with the actor's `reach`, places by a passage are judged first ([`Projection::passages`]): an undo's are not, since
+    /// what it brings back stood there. A private town shares the prepared geometry; it never advances the checker's
+    /// committed town, `before`. With no map worker, this preview is built here. `entry`: the world's
+    /// ([`sim::walk::town::Town::entry`]), which the checker's town does not know.
+    pub fn stands_after(
         &mut self,
         before: &sim::walk::town::Town,
         part: &replica::effects::Part,
         maps: Option<&sim::walk::town::Rebuilt>,
-        reach: i64,
+        entry: Option<(Id, Vec3)>,
+        reach: Option<i64>,
     ) -> Result<(), Refused> {
         if self.0.iter().all(|d| d.1.is_empty()) {
             return Ok(());
@@ -1120,7 +1153,35 @@ impl Projection {
         };
         let mut after = before.duplicate();
         after.install(maps, part).map_err(|r| bad(r.detail))?;
-        self.passages(&after.view(), reach)
+        if let Some(reach) = reach {
+            self.passages(&after.view(), reach)?;
+        }
+        after.enter(entry);
+        self.stand(&after.view(), true);
+        Ok(())
+    }
+
+    /// Each place taken from where a start has it taken from on the ground of `view` ([`crate::places::file`]): its stand
+    /// point moved where a body can stand on it, or to the ground it is boarded from; and the stops of its run that stand
+    /// a rider there. So a god-placed table's place whose stand point lies in its own box is walked to and risen from as
+    /// the same table's is in a world seeded with it. Ground to board from is searched for only with `boards`: never on
+    /// the clock.
+    fn stand(&mut self, view: &sim::walk::town::View<'_>, boards: bool) {
+        let ground = view.ground();
+        let mut boxes = crate::places::Boxes::default();
+        let mut floors = boards.then(crate::places::Floors::default);
+        let mut unboarded = BTreeSet::new();
+        for (thing, places, _, runs, ..) in &mut self.0 {
+            for (p, _, reach) in places {
+                if !crate::places::file(view, ground, p, *reach, (&mut boxes, floors.as_mut())) {
+                    unboarded.insert((*thing, p.place.slot));
+                }
+                for r in runs.iter_mut().filter(|r| r.slot == p.place.slot) {
+                    r.stands_at(p);
+                }
+            }
+        }
+        self.3 = Some(unboarded);
     }
 
     /// A passage may displace a declared stand point. First apply the same adjustment as installation, then ask
@@ -1135,7 +1196,7 @@ impl Projection {
         let ground = view.ground();
         let mut boxes = crate::places::Boxes::default();
         for (thing, places, ..) in &mut self.0 {
-            for (p, _) in places {
+            for (p, ..) in places {
                 let Ok(s) = p.stand() else { continue };
                 let floor_y = p.point.y - p.place.height;
                 let at = Vec3::new(s.x, floor_y, s.z);
@@ -1175,9 +1236,6 @@ impl Projection {
         Ok(())
     }
 
-    /// `town`: the walkers' town with this edit installed. Each place's stand point is moved where a body can stand
-    /// on it, as start-up's are (`places::stand_clear`): a god-placed table's seat whose stand point lies in its own
-    /// box is walked to and risen from, as the same table's is in a world seeded with it.
     /// The things whose places this edit registers again (made, moved or removed), as the commit names them (#7688).
     pub fn things(&self, names: &BTreeMap<u64, Id>) -> BTreeSet<Id> {
         self.0
@@ -1189,11 +1247,14 @@ impl Projection {
             .collect()
     }
 
+    /// Files the places as they were read, their stand points as they were found off the clock
+    /// ([`Projection::stands_after`]). `town`: the walkers' town with this edit installed, on which they are found here
+    /// when they were not, all but ground to board one from.
     pub fn install(
-        self,
+        mut self,
         slots: &mut Slots,
         names: &BTreeMap<u64, Id>,
-        mut town: Option<&mut sim::walk::town::Town>,
+        town: Option<&mut sim::walk::town::Town>,
     ) -> Result<(), replica::effects::Refusal> {
         // Canonical slots have unique numbers, names come from this exact commit, and check() just confirmed
         // occupancy on this tick. No body step interleaves commit and install, so legal prepared input cannot
@@ -1207,30 +1268,26 @@ impl Projection {
                 slots.footprint(thing, own);
             }
         }
-        let mut boxes = crate::places::Boxes::default();
-        for (thing, places, own, runs, trips, holds) in self.0 {
-            let thing = id(thing);
-            slots.footprint(thing, own);
-            let floor = places.first().map(|(_, f)| id(*f));
-            let mut places: Vec<PlaceAt> = places
-                .into_iter()
-                .map(|(mut p, floor)| {
-                    p.thing = thing;
-                    p.floor = id(floor);
-                    p
-                })
-                .collect();
-            if let Some(t) = town.as_deref_mut()
-                && !places.is_empty()
-            {
-                let ground = t.ground;
-                let view = t.view();
-                for p in &mut places {
-                    let floor_y = p.point.y - p.place.height;
-                    crate::places::stand_clear(&view, ground, p, floor_y, &mut boxes);
-                }
+        for (thing, places, ..) in &mut self.0 {
+            for (p, floor, _) in places {
+                p.thing = id(*thing);
+                p.floor = id(*floor);
             }
-            slots.replace(thing, places)?;
+        }
+        if let (None, Some(t)) = (&self.3, town) {
+            self.stand(&t.view(), false);
+        }
+        let unboarded = self.3.unwrap_or_default();
+        for (named, places, own, runs, trips, holds) in self.0 {
+            let thing = id(named);
+            slots.footprint(thing, own);
+            let floor = places.first().map(|(p, ..)| p.floor);
+            let boarded = places.iter().filter(|(.., reach)| *reach > 0);
+            let boarded: Vec<u64> = boarded.map(|(p, ..)| p.place.slot).collect();
+            slots.replace(thing, places.into_iter().map(|(p, ..)| p).collect())?;
+            for slot in boarded {
+                slots.set_ground(thing, slot, !unboarded.contains(&(named, slot)));
+            }
             for (slot, line, grips) in holds {
                 slots.set_holds(thing, slot, line);
                 slots.set_grips(thing, slot, grips);
@@ -1395,13 +1452,14 @@ mod tests {
             Projection(
                 vec![(
                     Ref::Node(thing),
-                    vec![(place.clone(), Ref::Node(ground))],
+                    vec![(place.clone(), Ref::Node(ground), 0)],
                     Vec::new(),
                     Vec::new(),
                     Vec::new(),
                     Vec::new(),
                 )],
                 Vec::new(),
+                None,
                 None,
             )
         };
@@ -1485,6 +1543,7 @@ mod tests {
                             yaw: 0,
                         },
                         Ref::Node(ground),
+                        0,
                     )],
                     Vec::new(),
                     Vec::new(),
@@ -1492,6 +1551,7 @@ mod tests {
                     Vec::new(),
                 )],
                 Vec::new(),
+                None,
                 None,
             )
         };
@@ -1689,6 +1749,7 @@ mod tests {
                             yaw: 0,
                         },
                         Ref::Node(ground),
+                        0,
                     )],
                     Vec::new(),
                     Vec::new(),
@@ -1696,6 +1757,7 @@ mod tests {
                     Vec::new(),
                 )],
                 Vec::new(),
+                None,
                 None,
             )
         };
@@ -1744,7 +1806,7 @@ mod tests {
         for maps in [None, Some(&rebuilt)] {
             let mut projected = make_place();
             projected
-                .passages_after(&before, &part, maps, reach)
+                .stands_after(&before, &part, maps, None, Some(reach))
                 .unwrap();
             let checked = projected.0[0].1[0].0.stand().unwrap();
             assert_ne!(checked, at, "new doorway changed the stand before commit");
@@ -1777,7 +1839,7 @@ mod tests {
         );
         let mut projected = make_place();
         projected
-            .passages_after(&before, &removed, None, reach)
+            .stands_after(&before, &removed, None, None, Some(reach))
             .unwrap();
         assert_eq!(
             projected.0[0].1[0].0.stand().unwrap(),
@@ -1913,13 +1975,14 @@ mod tests {
             Projection(
                 vec![(
                     Ref::Node(lift),
-                    vec![(place, Ref::Node(ground))],
+                    vec![(place, Ref::Node(ground), 0)],
                     Vec::new(),
                     runs,
                     Vec::new(),
                     Vec::new(),
                 )],
                 Vec::new(),
+                None,
                 None,
             )
         };
