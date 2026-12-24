@@ -7,6 +7,7 @@ import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { recordedTakeChunkSchema } from '@souls/protocol';
 import { V2Bridge, type CourseAt } from './bridge.ts';
+import { drivenThings } from './course-samples.ts';
 import { setKindEntries } from './kind-entries.ts';
 import { DT, TICK_US } from './takes.ts';
 import { defaultLookOf, entityWithLook } from './take-bodies.ts';
@@ -260,6 +261,10 @@ test('#4932: a Soul in the saddle of a thing that is driven off stays seated, go
     // a body's heading is that of its front from +x toward +z: ahead (+z) is a quarter turn, +x none
     const off = Math.atan2(Math.sin(who.yaw - (90 - turned) * Math.PI / 180), Math.cos(who.yaw - (90 - turned) * Math.PI / 180));
     assert.ok(Math.abs(off) < 0.05, `faces ${turned} degrees round at ${s} s: ${who.yaw}`);
-    if (s >= 1 && s < 4) assert.deepEqual([thing.p[0], thing.p[2]].map((x) => +x.toFixed(2)), [0, z], `the thing at ${s} s`);
+    if (s >= 1 && s < 4) {
+      assert.deepEqual([thing.p[0], thing.p[2]].map((x) => +x.toFixed(2)), [0, z], `the thing at ${s} s`);
+      assert.ok(Math.abs(thing.yaw + turned * Math.PI / 180) < 0.05, `the thing turned at ${s} s: ${thing.yaw}`);
+    }
   }
+  assert.deepEqual([...drivenThings()], ['e_bicycle'], 'the layer draws it where the takes have it; a balloon it draws as before');
 });
