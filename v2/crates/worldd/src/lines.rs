@@ -599,9 +599,10 @@ fn made(live: &Tree, h: Handle, turn: Option<i64>, speed: i64) -> Option<(Make, 
 }
 
 /// Every line of the world, by its thing, with what it is laid from: of the things that stand on the open ground.
-fn find(live: &Tree, ground: Id, kinds: &Json) -> BTreeMap<Id, Found> {
+fn find(on: &On<'_>) -> BTreeMap<Id, Found> {
+    let (live, kinds) = (on.live, on.kinds);
     let mut out = BTreeMap::new();
-    let Some(ground) = live.handle(ground) else {
+    let Some(ground) = live.handle(on.town.ground) else {
         return out;
     };
     // The kinds that go so, first: in most worlds there is none.
@@ -639,8 +640,10 @@ fn find(live: &Tree, ground: Id, kinds: &Json) -> BTreeMap<Id, Found> {
         {
             ways.push((name.clone(), d));
         }
+        // Its stops are told to everybody, so one that not everybody may be told of is none of them.
         if calls_at.contains(&name)
             && let Some(p) = n.place()
+            && (on.told)(n.id())
         {
             stops.push((name.clone(), n.id(), [p.position.x, p.position.z]));
         }
@@ -1135,12 +1138,12 @@ impl Lines {
         }
     }
 
-    /// The ground each one has booked at `at`: of those with somebody near, or of those that could come to `way`.
-    pub(crate) fn booked(&self, at: Micros, way: Option<&Swept>) -> Vec<(Id, Swept)> {
-        let asked = |u: &Under| match way {
+    /// The ground each one has booked at `at`: of those with somebody near, or of those that could come between the two
+    /// corners `about`.
+    pub(crate) fn booked(&self, at: Micros, about: Option<[Xz; 2]>) -> Vec<(Id, Swept)> {
+        let asked = |u: &Under| match about {
             None => u.near,
-            Some(way) => {
-                let [lo, hi] = way.bounds;
+            Some([lo, hi]) => {
                 let meets = |(p, far): (Xz, i64)| {
                     (0..2).all(|k| p[k] + far >= lo[k] && p[k] - far <= hi[k])
                 };
@@ -1183,7 +1186,7 @@ impl Lines {
 
     /// Reads what every line is laid from: a new one is to be laid, one whose way, stops or own things changed again.
     fn read_again(&mut self, on: &On<'_>, slots: &mut Slots) {
-        let mut found = find(on.live, on.town.ground, on.kinds);
+        let mut found = find(on);
         let strays = &mut self.strays;
         self.kept.retain(|thing, kept| {
             if on.live.handle(*thing).is_none() {

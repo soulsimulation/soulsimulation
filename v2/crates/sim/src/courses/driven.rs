@@ -17,7 +17,7 @@
 //! Integers only (µm, µs, millidegrees), so every machine finds the same way.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap};
+use std::collections::{BTreeMap, BinaryHeap, VecDeque};
 use std::sync::Arc;
 
 use replica::effects::Refusal;
@@ -497,6 +497,27 @@ impl Swept {
         Some(self.poses[k.saturating_sub(1)].0)
     }
 
+    /// Whether the walkers' ground, cut round a box that stands on `ring`, would leave the thing no room somewhere on it,
+    /// or no place there for one of its riders to step off to.
+    pub fn needs(&self, ring: &[Xz; 4]) -> bool {
+        let far = self.make.stands.iter().map(|s| len(*s)).max();
+        let far = far.unwrap_or(0) + 1_000_000;
+        let [lo, hi] = self.bounds;
+        let off = |k: usize| {
+            let on = ring.iter().map(|p| p[k]);
+            on.clone().min() > Some(hi[k] + far) || on.max() < Some(lo[k] - far)
+        };
+        if off(0) || off(1) {
+            return false;
+        }
+        let body = Size::Standard.radius_mm();
+        let all = || self.make.spots.iter().chain(&self.make.stands);
+        let on = |(_, p, a): &(Micros, Pose, [Xz; 2])| {
+            all().any(|&s| cut_round(ring, put(p.at, *a, s), body))
+        };
+        self.poses.iter().any(on)
+    }
+
     /// Points that cover all of it, and how far about each it reaches at most, µm.
     pub fn points(&self) -> (Vec<Xz>, i64) {
         // Every second pose and the last: the ground between two is within one step of a pose of one of them.
@@ -541,6 +562,20 @@ const ROUND: [Square; 8] = [
     (-1, 1),
     (-1, -1),
 ];
+
+/// How many squares the guide may still read: in all, and before the search lets others have their turn.
+struct May {
+    left: usize,
+    now: usize,
+}
+
+/// What the guide says of a square: that; that there is no way there, or none within what it may read; or that it has to
+/// read on first, in the next slice.
+enum Read<T> {
+    Is(T),
+    No,
+    Later,
+}
 
 /// How far each square of the ground about a point is from it, the way the thing's middle can go: read from the point
 /// toward where it is asked for, and no farther.
@@ -634,23 +669,28 @@ impl Guide {
         free
     }
 
-    /// Reads on until square `s` is reached: how far it is, in thousandths of a square's side. `None` when there is no
-    /// way, or none within what the guide may read.
-    fn far(
-        &mut self,
-        ground: &Ground,
-        make: &Make,
-        s: (i64, i64),
-        left: &mut usize,
-    ) -> Option<i64> {
-        if let Some(d) = self.done.get(&s) {
-            return Some(*d);
-        }
-        while let Some(Reverse((_, g, at))) = self.open.pop() {
+    /// Reads on until square `s` is reached: how far it is, in thousandths of a square's side.
+    fn far(&mut self, ground: &Ground, make: &Make, s: Square, may: &mut May) -> Read<i64> {
+        loop {
+            if let Some(d) = self.done.get(&s) {
+                return Read::Is(*d);
+            }
+            let Some(&Reverse((_, g, at))) = self.open.peek() else {
+                return Read::No;
+            };
             if self.done.contains_key(&at) {
+                self.open.pop();
                 continue;
             }
-            *left = left.checked_sub(1)?;
+            if may.left == 0 {
+                return Read::No;
+            }
+            if may.now == 0 {
+                return Read::Later;
+            }
+            may.left -= 1;
+            may.now -= 1;
+            self.open.pop();
             self.done.insert(at, g);
             // Beside a wall a thing has room as it is turned there and a round has none: from such a point it is read on
             // from the nearest squares that have.
@@ -673,33 +713,28 @@ impl Guide {
                 self.open
                     .push(Reverse((g + least(next, self.toward), g, next)));
             }
-            if at == s {
-                return Some(g);
-            }
         }
-        None
     }
 
-    /// How far `p` is, µm, by its square or the nearest one beside it that is reached.
-    fn at(
-        &mut self,
-        ground: &Ground,
-        make: &Make,
-        p: Xz,
-        left: &mut usize,
-    ) -> Option<(i64, (i64, i64))> {
+    /// How far `p` is, µm, by its square or the nearest one beside it that is reached, and that square.
+    fn at(&mut self, ground: &Ground, make: &Make, p: Xz, may: &mut May) -> Read<(i64, Square)> {
         let s = self.square(p);
         // A pose with room can lie on a square whose middle has none, or where a round as wide as the thing has none.
         for (x, z) in [(0, 0)].into_iter().chain(within(beyond(make))) {
             let s = (s.0 + x, s.1 + z);
-            if (s == (0, 0) || self.free(ground, make, s))
-                && let Some(d) = self.far(ground, make, s, left)
-            {
-                let m = self.middle(s);
-                return Some((d * (SQUARE / 1000) + len([p[0] - m[0], p[1] - m[1]]), s));
+            if s != (0, 0) && !self.free(ground, make, s) {
+                continue;
+            }
+            match self.far(ground, make, s, may) {
+                Read::Is(d) => {
+                    let m = self.middle(s);
+                    return Read::Is((d * (SQUARE / 1000) + len([p[0] - m[0], p[1] - m[1]]), s));
+                }
+                Read::Later => return Read::Later,
+                Read::No => {}
             }
         }
-        None
+        Read::No
     }
 
     /// The points down the way from square `s`, 4, 8, 16, 32 and 64 m on, the last first.
@@ -739,13 +774,21 @@ struct Tried {
     back: bool,
 }
 
+/// A step from a pose tried, by its number: the poses on, how far it had come with what turning round costs, and whether
+/// it goes backward.
+type Step = (usize, Vec<Pose>, i64, bool);
+
 /// What a search came to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Found {
     /// A way to the point asked for: the poses it goes through, the first where the thing stands.
     Way(Vec<Pose>),
-    /// None; the nearest place to it that the thing can come to, where there is one farther on than it stands.
+    /// None; and about the nearest place to it that the thing can come to: one it was found a way to, within its own
+    /// length of the nearest square of ground that is joined to where it stands. That may be where it stands.
     None(Option<Xz>),
+    /// None within what one search may read and try, so there may be one all the same; and a place on the ground read
+    /// that the thing can come to, the nearest it was found a way to.
+    Unsure(Option<Xz>),
 }
 
 /// The search for a way, in slices ([`Seek::go`]).
@@ -755,16 +798,24 @@ pub struct Seek {
     from: Pose,
     to: Xz,
     guide: Guide,
-    /// The squares the guide may still read.
-    left: usize,
+    may: May,
     tried: Vec<Tried>,
+    /// Steps there is room for, in the order they were found, until the guide has said how far their ends are.
+    new: VecDeque<Step>,
     open: BinaryHeap<Reverse<(i64, usize)>>,
     been: BTreeMap<(i64, i64, i64), i64>,
     tries: usize,
     /// Set once no way to the point asked for was found: the search is for the nearest place, and this says so.
     short: bool,
+    /// Set once it was not for want of room that nothing was found, but because one search may read and try no more.
+    cut: bool,
     nearest: Option<(i64, Xz)>,
+    /// The ground read from where the thing stands, once nothing is left to try, and what may be read of it.
+    out: Option<(Guide, May)>,
 }
+
+/// How many squares a slice of the search reads at most for each of its poses.
+const SQUARES_A_POSE: usize = 128;
 
 impl Seek {
     pub fn new(ground: Ground, make: Make, from: Pose, to: Xz) -> Seek {
@@ -774,13 +825,19 @@ impl Seek {
             make,
             from,
             to,
-            left: SQUARES_MOST,
+            may: May {
+                left: SQUARES_MOST,
+                now: 0,
+            },
             tried: Vec::new(),
+            new: VecDeque::new(),
             open: BinaryHeap::new(),
             been: BTreeMap::new(),
             tries: TRIES_MOST,
             short: false,
+            cut: false,
             nearest: None,
+            out: None,
         };
         s.tried.push(Tried {
             pose: from,
@@ -792,37 +849,72 @@ impl Seek {
         s
     }
 
-    /// Goes on by `slice` poses: what it came to, once that is known.
+    /// Goes on by `slice` poses at most, and by [`SQUARES_A_POSE`] squares of the ground for each: what it came to, once
+    /// that is known. Where a slice ends changes nothing of what is found.
     pub fn go(&mut self, slice: usize) -> Option<Found> {
+        let mut now = slice * SQUARES_A_POSE;
         for _ in 0..slice {
+            if self.out.is_some() {
+                return self.ended(now);
+            }
+            self.may.now = now;
+            while let Some(new) = self.new.pop_front() {
+                if let Err(new) = self.step(new) {
+                    self.new.push_front(new);
+                    return None;
+                }
+            }
             let next = self.open.pop().filter(|_| self.tries > 0);
-            let Some(Reverse((_, k))) = next else {
-                return self.ended();
+            let Some(Reverse((rest, k))) = next else {
+                return self.ended(self.may.now);
+            };
+            let pose = self.tried[k].pose;
+            let way = if self.there(pose) {
+                Some(self.way(k, Vec::new()))
+            } else {
+                let read = (self.guide).at(&self.ground, &self.make, pose.at, &mut self.may);
+                match read {
+                    Read::Is((far, square)) => self.onward(k, far, square),
+                    Read::No => None,
+                    Read::Later => {
+                        self.open.push(Reverse((rest, k)));
+                        return None;
+                    }
+                }
             };
             self.tries -= 1;
-            if let Some(way) = self.onward(k) {
+            if let Some(way) = way {
                 return Some(if self.short {
-                    Found::None(way.last().map(|p| p.at))
+                    self.none(way.last().map(|p| p.at))
                 } else {
                     Found::Way(way)
                 });
             }
+            now = self.may.now;
         }
         None
     }
 
     /// Nothing left to try. The first time it is searched again for the nearest place to the point asked for that is
-    /// joined to where the thing stands; that failing too, for the nearest pose the way was tried from.
-    fn ended(&mut self) -> Option<Found> {
-        let tried = self.nearest.take().map(|(_, at)| at);
+    /// joined to where the thing stands; that failing too, for the nearest pose the way was tried from. It reads `now`
+    /// squares at most before it goes on in the next slice.
+    fn ended(&mut self, now: usize) -> Option<Found> {
+        let tried = self.nearest.map(|(_, at)| at);
+        self.cut |= self.tries == 0 || self.may.left == 0;
         if self.short {
-            return Some(Found::None(tried));
+            return Some(self.none(tried));
         }
         // From where it stands, square by square toward the point, as far as it goes.
-        let mut out = Guide::new(self.from.at, self.to);
-        let mut left = SQUARES_MOST / 8;
+        let (out, may) = self.out.get_or_insert_with(|| {
+            let left = SQUARES_MOST / 8;
+            (Guide::new(self.from.at, self.to), May { left, now })
+        });
+        may.now = now;
         let aim = out.toward;
-        let _ = out.far(&self.ground, &self.make, aim, &mut left);
+        if let Read::Later = out.far(&self.ground, &self.make, aim, may) {
+            return None;
+        }
+        self.cut |= may.left == 0;
         let near = out
             .done
             .keys()
@@ -830,28 +922,34 @@ impl Seek {
             .copied();
         let near = near.filter(|s| *s != (0, 0)).map(|s| out.middle(s));
         let Some(near) = near.or(tried) else {
-            return Some(Found::None(None));
+            return Some(self.none(None));
         };
+        let cut = self.cut;
         *self = Seek::new(self.ground.clone(), self.make.clone(), self.from, near);
-        self.short = true;
+        (self.short, self.cut) = (true, cut);
         self.tries = TRIES_MOST / 4;
         None
     }
 
-    /// Whether the thing standing at `p` has come to the point asked for.
-    fn there(&self, p: Pose) -> bool {
-        len([p.at[0] - self.to[0], p.at[1] - self.to[1]]) <= SQUARE / 2
+    fn none(&self, near: Option<Xz>) -> Found {
+        if self.cut {
+            Found::Unsure(near)
+        } else {
+            Found::None(near)
+        }
     }
 
-    /// Tries on from pose `k`: the whole way, when one step from it ends there.
-    fn onward(&mut self, k: usize) -> Option<Vec<Pose>> {
+    /// Whether the thing standing at `p` has come to the point asked for. The nearest place is only named: it lies
+    /// beside what is in the way, where the middle of a long thing may never come, so its own length from there will do.
+    fn there(&self, p: Pose) -> bool {
+        let near = if self.short { self.make.reach() } else { 0 };
+        len([p.at[0] - self.to[0], p.at[1] - self.to[1]]) <= near + SQUARE / 2
+    }
+
+    /// Tries on from pose `k`, which is `far` from the point by the guide's `square`: the whole way, when one step from
+    /// it ends there.
+    fn onward(&mut self, k: usize, far: i64, square: Square) -> Option<Vec<Pose>> {
         let (pose, gone, back) = (self.tried[k].pose, self.tried[k].gone, self.tried[k].back);
-        if self.there(pose) {
-            return Some(self.way(k));
-        }
-        let (far, square) = self
-            .guide
-            .at(&self.ground, &self.make, pose.at, &mut self.left)?;
         if self.nearest.is_none_or(|(d, _)| far < d) && k > 0 {
             self.nearest = Some((far, pose.at));
         }
@@ -864,10 +962,10 @@ impl Seek {
                 continue;
             };
             if self.goes(pose, &line) {
-                let new = self.step(k, line, gone, false);
                 if n == 0 {
-                    return new.map(|k| self.way(k));
+                    return Some(self.way(k, line));
                 }
+                self.new.push_back((k, line, gone, false));
                 break;
             }
         }
@@ -877,7 +975,7 @@ impl Seek {
                 let line = self.piece(pose, side, backward);
                 if self.goes(pose, &line) {
                     let turned = if backward == back { 0 } else { 2_000_000 };
-                    self.step(k, line, gone + turned, backward);
+                    self.new.push_back((k, line, gone + turned, backward));
                 }
             }
         }
@@ -895,9 +993,12 @@ impl Seek {
         })
     }
 
-    /// Notes a step from pose `k` along `line`, unless its end was come to as cheaply before: the new pose's number.
-    fn step(&mut self, k: usize, line: Vec<Pose>, gone: i64, back: bool) -> Option<usize> {
-        let end = *line.last()?;
+    /// Notes a step from pose `k` along `line`, unless its end was come to as cheaply before or is on no way; given back
+    /// while the guide has not read that far.
+    fn step(&mut self, (k, line, gone, back): Step) -> Result<(), Step> {
+        let Some(&end) = line.last() else {
+            return Ok(());
+        };
         let mut at = self.tried[k].pose.at;
         let mut far = 0;
         for p in &line {
@@ -905,33 +1006,36 @@ impl Seek {
             at = p.at;
         }
         // Backward costs three times its way: a driver goes back only where it must.
-        let gone = gone + if back { 3 * far } else { far };
+        let come = gone + if back { 3 * far } else { far };
         let cell = |v: i64| v.div_euclid(SQUARE / 2);
         let key = (
             cell(end.at[0]),
             cell(end.at[1]),
             end.yaw.rem_euclid(360_000) / 15_000,
         );
-        if self.been.get(&key).is_some_and(|g| *g <= gone) {
-            return None;
+        if self.been.get(&key).is_some_and(|g| *g <= come) {
+            return Ok(());
         }
-        let (rest, _) = self
-            .guide
-            .at(&self.ground, &self.make, end.at, &mut self.left)?;
-        self.been.insert(key, gone);
+        let read = (self.guide).at(&self.ground, &self.make, end.at, &mut self.may);
+        let rest = match read {
+            Read::Is((rest, _)) => rest,
+            Read::No => return Ok(()),
+            Read::Later => return Err((k, line, gone, back)),
+        };
+        self.been.insert(key, come);
         self.tried.push(Tried {
             pose: end,
             from: Some((k, line)),
-            gone,
+            gone: come,
             back,
         });
-        let k = self.tried.len() - 1;
-        self.open.push(Reverse((gone + rest, k)));
-        Some(k)
+        self.open.push(Reverse((come + rest, self.tried.len() - 1)));
+        Ok(())
     }
 
-    fn way(&self, mut k: usize) -> Vec<Pose> {
-        let mut lines = Vec::new();
+    /// The poses to pose `k`, and `last` on from there.
+    fn way(&self, mut k: usize, last: Vec<Pose>) -> Vec<Pose> {
+        let mut lines = vec![&last];
         while let Some((from, line)) = &self.tried[k].from {
             lines.push(line);
             k = *from;

@@ -40,12 +40,15 @@
 //! - **One pass.** The other things are read in one walk down from the open ground carrying each node's place; a node
 //!   whose rows cannot reach the new boxes' bounds (a tilted row's height counted as plan reach) has its own boxes
 //!   left unread, though what it holds is still walked. A box whose plan bounds miss the new boxes' is not tested.
-//!   Carried things (in a slot with no point) are left out with what they hold.
+//!   Carried things (in a slot with no point) are left out with what they hold, and so are things that are driven
+//!   ([`under_way`]): where one was put last is not where it is.
 //! - **A set-down** is judged by the same rule: it is refused only where the thing would rest inside another's box.
 //!
 //! Not here: a body (the safety rule's bury), the ground itself, or overlaps that stood before the change.
 
-use crate::ground::scene::{F_SOLIDS, F_TILES, Xform, carried, slot_point, under_top, xform_to};
+use crate::ground::scene::{
+    F_SOLIDS, F_TILES, Xform, carried, slot_point, under_top, under_way, xform_to,
+};
 use replica::effects::{Body, Change, Header, Part, TransferRec};
 use replica::encode::Value;
 use replica::ids::Id;
@@ -497,6 +500,7 @@ fn near(
                     Some(v) => v,
                     None => continue,
                 },
+                None if under_way(cn.fields()) => continue,
                 None => Vec3::ZERO,
             };
             let Some(cpos) = point.plus(p.position).ok().and_then(|l| x.point(l).ok()) else {

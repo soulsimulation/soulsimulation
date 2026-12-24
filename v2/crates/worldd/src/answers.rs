@@ -2965,11 +2965,15 @@ fn said(name: &str, detail: &str) -> Option<String> {
 /// create a solid through the last pose the crew still occupies.
 /// Inspect only changed subtrees on a private preview. Skip the crew
 /// being transferred by its own landing and every unrelated clock tick.
+///
+/// Nor does it stand anything where a driven thing stands at `now` or is about to go (#4932,
+/// [`engine::Engine::clear_of_driven`]): that thing is on no map while it is under way.
 fn outside_lowering(
     engine: Option<&engine::Engine>,
     live: &Replica,
     effects: &[Effect],
     landing: Option<Id>,
+    now: Micros,
 ) -> R<()> {
     let Some(e) = engine else {
         return Ok(());
@@ -2978,15 +2982,21 @@ fn outside_lowering(
         .lowering_poses()
         .filter(|c| Some(c.activity) != landing)
         .peekable();
-    if active.peek().is_none() {
+    if active.peek().is_none() && !e.any_booked() {
         return Ok(());
     }
     let mut preview = live.frozen();
-    let part = applied(&mut preview, effects.to_vec()).map_err(|_| engine::lowering_occupied())?;
+    let part = match applied(&mut preview, effects.to_vec()) {
+        Ok(part) => part,
+        // With nothing lowered its own commit refuses it, by its own name.
+        Err(_) if active.peek().is_none() => return Ok(()),
+        Err(_) => return Err(engine::lowering_occupied()),
+    };
     let changed = sim::ground::changed_itself(live.tree(), &part);
     if changed.is_empty() {
         return Ok(());
     }
+    e.clear_of_driven(live.tree(), preview.tree(), &changed, now)?;
     for carry in active {
         engine::clear_of_lowering(carry, preview.tree(), &changed)?;
     }
@@ -5326,7 +5336,7 @@ impl Clock {
                 crate::setdown::verdict(&c.guard.judge(&bodies))?;
                 let header = self.replica.header().clone();
                 let p = sim::setdown::part(&header, 0, now, soul, Cause::Intent(id), c.entries)?;
-                outside_lowering(self.engine.as_ref(), &self.replica, &p.effects, None)?;
+                outside_lowering(self.engine.as_ref(), &self.replica, &p.effects, None, now)?;
                 let replica = &mut self.replica;
                 let write = || {
                     applied(replica, p.effects)
@@ -5881,7 +5891,7 @@ impl Clock {
                     .and_then(|m| m.checker.take())
                     .filter(|_| none_owed);
                 let owner = (r.step == crate::assembly::Step::GenericLanding).then_some(r.activity);
-                outside_lowering(self.engine.as_ref(), &self.replica, &r.effects, owner)?;
+                outside_lowering(self.engine.as_ref(), &self.replica, &r.effects, owner, now)?;
                 let (replica, structure) = (&mut self.replica, &self.structure);
                 // #5374 review: the bay's waits as this part leaves it, from the world at its commit.
                 let mut effects =
@@ -6243,7 +6253,7 @@ impl Clock {
                     Change::Remove { node } => Some((None, *node)),
                     _ => None,
                 }))?;
-                outside_lowering(self.engine.as_ref(), &self.replica, &effects, None)
+                outside_lowering(self.engine.as_ref(), &self.replica, &effects, None, now)
                     .map_err(edit_lowering)?;
                 let sizes = self
                     .bodies
@@ -6471,6 +6481,7 @@ impl Clock {
                         &self.replica,
                         &maps.part.effects,
                         None,
+                        now,
                     )
                     .map_err(edit_lowering)?;
                 }
@@ -9649,7 +9660,11 @@ impl Clock {
                 .unwrap_or_default();
             for id in waiting {
                 let steer = self.engine.as_ref().is_some_and(|e| e.steer_waits(id));
-                let why = if steer { "way-search-off" } else { "carry-way-off" };
+                let why = if steer {
+                    "way-search-off"
+                } else {
+                    "carry-way-off"
+                };
                 if let Some(e) = self.engine.as_mut() {
                     e.way_late(id);
                 }
@@ -10072,7 +10087,7 @@ impl Clock {
             }
             let first = std::mem::take(&mut h.first);
             let done = checked.and_then(|maps| {
-                outside_lowering(self.engine.as_ref(), &self.replica, &first, None)?;
+                outside_lowering(self.engine.as_ref(), &self.replica, &first, None, now)?;
                 let (replica, structure) = (&mut self.replica, &self.structure);
                 let mut effects = first.clone();
                 for (k, e) in effects.iter_mut().enumerate() {
@@ -14704,7 +14719,7 @@ fn way_searcher(events: Sender<Event>) -> std::io::Result<Sender<engine::Search>
                         Event::CrewWay(Box::new((*ask, way)))
                     }
                     engine::Search::Drive(mut ask) => {
-                        let none = sim::courses::driven::Found::None(None);
+                        let none = sim::courses::driven::Found::Unsure(None);
                         let found = caught(|| Ok(ask.go_on())).unwrap_or(Some(none));
                         let Some(found) = found else {
                             waiting.push_back(engine::Search::Drive(ask));
