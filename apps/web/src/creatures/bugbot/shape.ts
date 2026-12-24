@@ -2,7 +2,7 @@
 // A part is a surface P(p, q). `disc` parts are read over a round disc (p, q in -1..1), `tube` parts along and around
 // (q along, p around, 0..1). All levels of detail read the same surfaces and share one picture, `region` being the
 // part's place on it (in 1/1024 of its side).
-import { type Curve, type V, add, angleTo, at, bell, clamp, cross, deg, dot, ellipsoid, frame, join, len, mad, mix, mul, smooth, spline, spline3, sub, unit } from './math.ts';
+import { type Curve, type V, add, angleTo, at, bell, clamp, cross, deg, dot, ellipsoid, frame, join, len, mad, mix, mix3, mul, smooth, spline, spline3, sub, unit } from './math.ts';
 import { ANTENNA_BONES, bones, FEMUR, HEAD, LEGS, TARSUS, TIBIA } from './rig.ts';
 
 const PI = Math.PI;
@@ -38,7 +38,7 @@ function skin(t: number, a: number) {
   const out = unit(rimFlat(a));
   return mad(p, out, 0.0055 * Math.pow(smooth(0.78, 1, t), 2));                              // the last turn outward at the rim
 }
-const OUTER = 0.86, ROLL = 0.93;
+const OUTER = 0.86, ROLL = 0.93, LINED = 0.985;
 function shellAt(p: number, q: number): V {
   const s = Math.min(1, Math.hypot(p, q)), a = Math.atan2(p, q);
   if (s <= OUTER) return skin(s / OUTER, a);
@@ -47,8 +47,9 @@ function shellAt(p: number, q: number): V {
   const r = SHELL.roll * (1 + 0.18 * Math.sin(2 * a + 0.7) + 0.35 * bell(angleTo(a, PI), 0.3));
   const c = mad(R, o, -r);
   if (s <= ROLL) { const k = (s - OUTER) / (ROLL - OUTER) * PI; return add(c, add(mul(o, r * Math.cos(k)), mul(d, r * Math.sin(k) * 1.15))); }
-  const k = (s - ROLL) / (1 - ROLL), up = 0.030 * k, inward = 0.004 * k + 0.050 * k * k;
-  return add(mad(c, o, -r - inward), mul(d, -up));
+  const k = Math.min(1, (s - ROLL) / (LINED - ROLL)), up = 0.030 * k, inward = 0.004 * k + 0.050 * k * k;
+  const lining = add(mad(c, o, -r - inward), mul(d, -up)); if (s <= LINED) return lining;
+  return mix3(lining, mad(SHELL.o, U, SHELL.high * 0.72), (s - LINED) / (1 - LINED));       // closed, or one would look through it
 }
 
 // ---------------------------------------------------------------------------------------------------- head
@@ -250,14 +251,14 @@ const feelerSkin = (side: number): Skin => (p, q) => {
 /** Grid of each part, by level: [rings, around]. For a disc, rings are counted out from its middle. */
 export type Level = 'near' | 'middle' | 'far';
 const GRID: Record<Level, Record<string, number | number[]>> = {
-  near: { shell: 32, head: 24, ball: 7, ring: [11, 44], belly: 24, stream: [26, 8], coil: [36, 8], feeler: [66, 14], femur: [17, 18], tibia: [26, 18], tarsus: [17, 14], toe: [11, 12] },
+  near: { shell: 33, head: 24, ball: 7, ring: [11, 44], belly: 24, stream: [26, 8], coil: [36, 8], feeler: [66, 14], femur: [17, 18], tibia: [26, 18], tarsus: [17, 14], toe: [11, 12] },
   middle: { shell: 16, head: 12, ball: 4, ring: [6, 20], belly: 10, stream: [10, 5], coil: [16, 5], feeler: [30, 7], femur: [8, 9], tibia: [12, 9], tarsus: [8, 7], toe: [5, 6] },
   far: { shell: 7, head: 5, ball: 2, ring: [3, 10], belly: 4, stream: [3, 3], coil: [5, 3], feeler: [9, 4], femur: [3, 5], tibia: [5, 5], tarsus: [3, 4], toe: [2, 3] },
 };
 export function parts(): Form[] {
   const headAt0 = frame(HEAD, [1, 0, 0], [0, 1, 0], [0, 0, 1]), out: Form[] = [];
   out.push({ name: 'shell', kind: 'disc', region: [0, 0, 600, 600], f: shellAt, to: WHOLE, skin: only('body'), grid: 'shell',
-    rows: (k: number, n: number) => { const m = Math.round(n * 0.82), r = Math.max(2, Math.round(n * 0.11)); return k <= m ? OUTER * k / m : k <= m + r ? mix(OUTER, ROLL, (k - m) / r) : mix(ROLL, 1, (k - m - r) / (n - m - r)); } });
+    rows: (k: number, n: number) => { const r = Math.max(1, Math.round(n * 0.11)), m = Math.min(Math.round(n * 0.82), n - 2 - r); return k <= m ? OUTER * k / m : k <= m + r ? mix(OUTER, ROLL, (k - m) / r) : k === n ? 1 : mix(ROLL, LINED, (k - m - r) / Math.max(1, n - m - r - 1)); } });
   out.push({ name: 'head', kind: 'disc', region: [604, 0, 340, 340], f: headAt, to: headAt0, skin: only('head'), grid: 'head' });
   out.push({ name: 'belly', kind: 'disc', region: [604, 344, 126, 126], f: bellyAt, to: WHOLE, skin: only('body'), grid: 'belly' });
   flows().forEach((line, i) => {
