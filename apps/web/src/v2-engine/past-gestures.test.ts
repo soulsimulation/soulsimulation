@@ -36,7 +36,7 @@ function live(): RecordedChunk[] {
   const b = new V2Bridge({ rulesVersion: 'fixture' }, undefined, TICKS), got = new Map<number, RecordedChunk>();
   b.receive({ t: 'snapshot', s: { nodes: [place, body], removed: [] } } as never);
   for (let at = 0; at < 80; at += .5) { const did: Gestures = { moves: [], runEnds: [] }; for (const [t, type, f] of EVENTS) if (at < t && t <= at + .5) gestureEvent(did, type, f, T0 + t * S);
-    b.receive({ t: 'part', p: { number: at * 2, from: T0 + at * S, to: T0 + (at + .5) * S, hash: null, nodes: at ? [] : [place, body], removed: [], samples: [], ...did } }); for (const c of b.view.takes.chunks) got.set(c.fromTick, c); }
+    b.receive({ t: 'part', p: { number: at * 2, from: T0 + at * S, to: T0 + (at + .5) * S, nodes: at ? [] : [place, body], removed: [], samples: [], ...did } }); for (const c of b.view.takes.chunks) got.set(c.fromTick, c); }
   return [...got.values()];
 }
 const reader = () => {
