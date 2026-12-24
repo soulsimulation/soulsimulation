@@ -11680,6 +11680,44 @@ mod tests {
         }
     }
 
+    /// #9963: a part laid on a floor that is not the ground its crew's node is in (a building's upper floor) leaves that
+    /// node there, at rest under the part (`frame-mismatch`, as it was: the node was said to be on the floor).
+    #[test]
+    fn i9963_a_part_laid_on_a_floor_leaves_its_crews_node_on_the_open_ground() {
+        let (stranger, open) = (
+            Vec3::new(20_000_000, 3_500_000, 20_000_000),
+            sim::ground::scene::GROUND,
+        );
+        let mut w = PutWorld::resting(open, stranger, [1_000_000, 0], Rests::Floor);
+        let (floor, part) = (w.holders[0], w.asm.held[&w.crew]);
+        let by = (w.mint.mint().expect("an id"), w.mint.mint().expect("an id"));
+        // The floor's middle is at 20.3, 3, 20 m of the ground.
+        let at = Vec3::new(5_000_000, 0, -1_000_000);
+        w.asm
+            .settle(
+                &mut w.tree,
+                &w.acts,
+                &mut w.mint,
+                w.now,
+                by,
+                w.crew,
+                part,
+                floor,
+                (at, Quat::IDENTITY),
+                false,
+                (0, 2_060_000),
+                &|_| 280,
+            )
+            .expect("laid on the floor");
+        let is = |id: Id| {
+            let node = w.tree.node(w.tree.handle(id).expect("there")).expect("there");
+            (node.parent(), node.place().expect("placed").position)
+        };
+        assert_eq!(is(part), (Some(floor), at));
+        let under = Vec3::new(25_300_000, 3_000_000, 19_000_000);
+        assert_eq!(is(w.crew), (Some(w.ground), under));
+    }
+
     /// Both carriers cut off, 906 mm out, their places 935 mm out: either steps to 955 mm when nothing is in its way.
     const BOTH: (i64, [i64; 2]) = (1_870_000, [906_000, 906_000]);
 

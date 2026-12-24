@@ -593,6 +593,15 @@ impl Seating {
                 .and_then(|h| tree.node(h))
                 .and_then(|n| n.place())
                 .map_or(Quat::IDENTITY, |p| p.orientation);
+            // Said in the node it is in: the open ground, for a crew on a building's floor too (#8784, #9963).
+            let mut pose = on(self.ground, target.at, turn, Support::Track);
+            if let Some((parent, x)) =
+                crate::activity::carry::node_frame(tree, activity, self.ground)
+            {
+                pose = crate::activity::carry::onto(&x, parent, pose)?;
+                // Its turn was read there already.
+                pose.orientation = turn;
+            }
             out.push((
                 activity,
                 a,
@@ -601,7 +610,7 @@ impl Seating {
                     at,
                     from: self.tracks.get(&activity).copied().unwrap_or(Owner::Mover),
                     to: Owner::Track(Track::Rest),
-                    pose: on(self.ground, target.at, turn, Support::Track),
+                    pose,
                     linear: Vec3::ZERO,
                     angular: Vec3::ZERO,
                 })]),
