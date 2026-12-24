@@ -29,6 +29,7 @@ fn left(live: &Replica, hidden: Hidden<'_>, stays: Vec<Stays>) -> Said {
         stays,
         beside: Default::default(),
         stopped: Vec::new(),
+        unshown: BTreeSet::new(),
     };
     said(live.tree(), &parse(ENTRIES).unwrap(), hidden, &r, false).expect("it left something")
 }
@@ -97,17 +98,89 @@ fn i10401_nothing_hidden_is_named() {
         holds.words
     );
     assert!(!holds.words.contains(&show(b)) && holds.stays[0].other.is_none());
+    // The thing itself is counted and not named, nor told as a fact; what goes with it keeps silent on it.
     let changed = |hidden: Hidden<'_>| {
         let by = Some(Actor::World);
-        left(&live, hidden, vec![stays(a, Fact::Place, Why::Changed(by))])
+        let all = vec![
+            stays(a, Fact::Place, Why::Changed(by)),
+            stays(b, Fact::There, Why::With(a)),
+        ];
+        left(&live, hidden, all)
     };
-    let [seen, not] = [changed(&|_, _| false), changed(&|_, _| true)];
+    let seen = changed(&|_, _| false);
+    let place = format!("{}'s place (by the world); ", show(a));
+    assert!(seen.words.contains(&place), "{}", seen.words);
+    assert_eq!((seen.stays.len(), seen.stays[1].other), (2, Some(a)));
+    let not = changed(&|_, id| id == a);
+    let want = "(it goes with something that stays); one that is not for everyone; next: ";
+    assert!(not.words.contains(want), "{}", not.words);
+    assert!(!not.words.contains(&show(a)), "{}", not.words);
+    assert_eq!((not.stays.len(), not.stays[0].other), (1, None));
+    let none = changed(&|_, _| true);
     assert!(
-        seen.words.contains("'s place (by the world); next: "),
+        none.words.ends_with("stays: 2 that are not for everyone"),
         "{}",
-        seen.words
+        none.words
     );
-    assert!(not.words.contains("'s place; next: "), "{}", not.words);
+    assert_eq!((none.stays.len(), none.left.len()), (0, 1));
+}
+
+/// One that is gone by now is told of as it was when the edit was made.
+#[test]
+fn i10401_what_is_gone_is_told_of_as_it_was() {
+    let (live, on) = world();
+    let gone = Id::new(Scope([0x66; 16]), 9).unwrap();
+    let part = crate::undo::part_on(&live, Vec::new()).expect("a part");
+    let mut r = Reversed {
+        part: part.into(),
+        reverses: 0,
+        weather_stays: false,
+        stays: vec![
+            stays(gone, Fact::There, Why::Gone),
+            stays(on[0], Fact::There, Why::With(gone)),
+        ],
+        beside: Default::default(),
+        stopped: Vec::new(),
+        unshown: BTreeSet::new(),
+    };
+    let open = |_: &Tree, _: Id| false;
+    let says = |r: &Reversed| said(live.tree(), &parse(ENTRIES).unwrap(), &open, r, false).unwrap();
+    assert!(says(&r).words.contains(&show(gone)));
+    r.unshown.insert(gone);
+    let not = says(&r);
+    assert!(!not.words.contains(&show(gone)), "{}", not.words);
+    assert_eq!((not.stays.len(), not.stays[0].other), (1, None));
+}
+
+/// What went behind another on its line, which has gone on: whether it stays or is back, and what to do.
+#[test]
+fn i10401_what_went_behind_another_is_said_with_what_to_do() {
+    let (live, on) = world();
+    let [a, first] = [on[0], on[1]];
+    let open = |_: &Tree, _: Id| false;
+    let says = |fact| left(&live, &open, vec![stays(a, fact, Why::GoneOn(first))]);
+    let [stood, back] = [says(Fact::Place), says(Fact::There)];
+    println!("{}\n{}", stood.words, back.words);
+    let begins = format!(
+        "nothing is taken back; the place {} stays where it is: the ",
+        show(a)
+    );
+    assert!(stood.words.starts_with(&begins), "{}", stood.words);
+    let begins = format!("the place {} is back by itself: the ", show(a));
+    assert!(back.words.starts_with(&begins), "{}", back.words);
+    for (said, fact) in [(stood, "place"), (back, "there")] {
+        let ends = format!(
+            "{} it went behind has gone on; next: put it behind the other at a stop",
+            show(first)
+        );
+        assert!(said.words.ends_with(&ends), "{}", said.words);
+        assert_eq!(said.left, [name(GONE_ON)]);
+        let s = &said.stays[0];
+        assert_eq!(
+            (s.fact.as_str(), s.why.as_str(), s.other),
+            (fact, "gone-on", Some(first))
+        );
+    }
 }
 
 /// Many are counted: the words name three and stay within what an answer takes, and the facts are cut too.
@@ -151,6 +224,7 @@ fn i10422_what_has_no_undo_and_what_was_in_motion_are_said_too() {
         stays: Vec::new(),
         beside: Default::default(),
         stopped: vec![b],
+        unshown: BTreeSet::new(),
     };
     let entries = parse(ENTRIES).unwrap();
     let all = said(live.tree(), &entries, &open, &r, false).expect("it says so");
@@ -164,4 +238,38 @@ fn i10422_what_has_no_undo_and_what_was_in_motion_are_said_too() {
     let fact = &all.stays[0];
     let fact = (fact.thing, fact.fact.as_str(), fact.why.as_str());
     assert_eq!(fact, (b, "place", "stopped"));
+}
+
+/// What stands beside its place is named with what stands there; where that is not for everyone it is counted alone, and
+/// where the other is not, it is something.
+#[test]
+fn i10415_what_stands_beside_its_place_is_named_unless_it_is_not_for_everyone() {
+    use replica::pose::Vec3;
+    let (live, on) = world();
+    let [a, b, by] = [on[0], on[1], on[2]];
+    let (from, at) = (Vec3::ZERO, Vec3::new(2_000_000, 0, 0));
+    let part = crate::undo::part_on(&live, Vec::new()).expect("a part");
+    let r = Reversed {
+        part: part.into(),
+        reverses: 0,
+        weather_stays: false,
+        stays: Vec::new(),
+        beside: [a, b].map(|id| (id, Aside { from, at, by })).into(),
+        stopped: Vec::new(),
+        unshown: BTreeSet::new(),
+    };
+    let entries = parse(ENTRIES).unwrap();
+    let says = |hidden: Hidden<'_>| said(live.tree(), &entries, hidden, &r, false).unwrap();
+    let first = a.min(b);
+    let open = says(&|_, _| false);
+    assert!(open.words.contains("is 2.0 m beside its place"), "{}", open.words);
+    assert!(open.words.contains(&show(first)) && open.words.contains("(and 1 more"));
+    assert_eq!((open.stays.len(), open.stays[0].other), (2, Some(by)));
+    let one = says(&|_, id| id == first || id == by);
+    assert!(!one.words.contains(&show(first)) && !one.words.contains(&show(by)));
+    assert!(one.words.contains(&show(a.max(b))), "{}", one.words);
+    assert_eq!((one.stays.len(), one.stays[0].other), (1, None));
+    let none = says(&|_, _| true);
+    let all = "2 that are not for everyone stand beside their places";
+    assert_eq!((none.words.as_str(), none.stays.len()), (all, 0));
 }

@@ -161,6 +161,10 @@ test('a said sentence, and a name and description, reach the page through the wo
   const texts = readdirSync(dir).filter((f) => f.endsWith('.text'));
   assert.ok(texts.length > 0 && fetched.some((f) => f.endsWith('.text')));
   assert.ok(refusedOnce.size > 0, '#7986: words reads were refused once, and the words still came');
-  for (const f of readdirSync(dir)) assert.ok(!readFileSync(join(dir, f)).includes(secret), `${f} holds no whispered words`);
+  // The world still writes: a file is `<name>.tmp` until it is renamed, and gone under that name a moment later. The page
+  // never asks for one. Any other file that is listed stays, so one that is gone fails here.
+  const whole = readdirSync(dir).filter((f) => !f.endsWith('.tmp'));
+  for (const f of whole) assert.ok(!readFileSync(join(dir, f)).includes(secret), `${f} holds no whispered words`);
+  assert.deepEqual(fetched.filter((f) => f.endsWith('.tmp')), []);
   assert.ok(answers.length > 0);
 });
