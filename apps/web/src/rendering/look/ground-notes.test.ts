@@ -63,6 +63,7 @@ void test('whoever walks on keeps what is known, and gets the strip ahead and wh
 });
 void test('what is near the camera comes first, and what is not there yet is said to be missing', () => {
   const { ground, standing } = place(), notes = new GroundNotes(); notes.start({ x: 0, z: 0, size: 256, base: 0 }, SIDE, ground, standing, SCALES, [EVERYWHERE], { x: 5, z: 5 }); assert.equal(notes.knows(5, 5, 8), false);
+  while (!notes.knows(5, 5, 8)) notes.step(-Infinity); assert.ok(notes.busy && !notes.knows(5, 5, 100) && notes.height(5, 5) !== null, 'the first square answers before it is in use');
   notes.turn(); while (!notes.knows(5, 5, 18)) notes.step(-Infinity); assert.ok(notes.busy && !notes.knows(5, 5, 100)); assert.notEqual(notes.height(5, 5), null);
   while (notes.busy) notes.step(-Infinity); assert.ok(notes.knows(5, 5, 1000));
   // a coarser one, for a wide square, in larger tiles

@@ -118,6 +118,9 @@ export class GroundMap {
   private whole = AT_ONCE;
   /** Goes up with every finished map. */
   version = 0;
+  /** Goes up when what is known of the ground (`height`, `mark`, `stands`, `tint`) is that of another square: with every finished map,
+   *  but for the first one, which is known tile by tile while its pictures are made. */
+  edition = 0;
   /** Where the wind blows to: its share along x and z. */
   readonly wind = new THREE.Vector2();
   /** Where the wide picture has its middle. */
@@ -147,15 +150,24 @@ export class GroundMap {
   }
   get colour() { return this.shown.colour; } get field() { return this.shown.field; } get land() { return this.shown.land; } get bend() { return this.shown.bend; }
   get region() { return this.shown.region; }
+  /** The square whose ground is known: the one in use, and before there is one, the one in the making. */
+  get noted() { return this.shown.region ?? this.next.region; }
   /** The square in the making, or the one in use. */
   get aim() { return this.next.region ?? this.shown.region; }
   get busy() { return !!this.work || this.notes.busy; }
   /** Begins a new set of pictures; `step` makes them. `changed`: where things are other than the last time; `eye`: what is near it comes first. */
   start(renderer: THREE.WebGLRenderer, region: Region, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, detail: THREE.Texture, changed: readonly Square[] = [EVERYWHERE], eye: { x: number; z: number } = region) {
-    this.next.region = region; this.notes.start(region, SIDE, grounds, standing, scales, changed, eye); this.work = this.make(renderer, region, grounds, standing, scales, detail);
+    this.next.region = region; if (!this.shown.region) this.edition++; this.notes.start(region, SIDE, grounds, standing, scales, changed, eye); this.work = this.make(renderer, region, grounds, standing, scales, detail);
   }
-  /** The next piece, and the page's own part of it until `until`. A failed one gives the attempt up, and the pictures in use stay. */
-  step(until = Infinity, whole: LookFrameContext['whole'] = AT_ONCE): void { if (!this.busy) return; this.whole = whole; try { this.notes.step(until); if (this.work?.next().done) this.work = null; } catch (e) { this.work = null; this.notes.stop(); this.next.region = null; console.warn('look: ground map not made:', e); } }
+  /** The next piece, or the next few as long as each has its programs, and the page's own part of it until `until`. A failed one gives
+   *  the attempt up, and the pictures in use stay. */
+  step(until = Infinity, whole: LookFrameContext['whole'] = AT_ONCE, pieces = 1): void {
+    if (!this.busy) return; let stuck = false; this.whole = (draw, when) => { const done = whole(draw, when); stuck ||= !done; return done; };
+    this.attempt(() => { this.notes.step(until); for (let k = 0; k < pieces && this.work && !stuck; k++) if (this.work.next().done) this.work = null; });
+  }
+  /** The page's own part alone. */
+  note(until: number): void { if (this.notes.busy) this.attempt(() => this.notes.step(until)); }
+  private attempt(work: () => void) { try { work(); } catch (e) { this.work = null; this.notes.stop(); this.next.region = null; console.warn('look: ground map not made:', e); } }
   private *make(renderer: THREE.WebGLRenderer, region: Region, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, detail: THREE.Texture): Generator<void, void> {
     const { x, z, size, base } = region, half = size / 2, texel = size / SIDE, to = this.next, wind = this.wind.set(Math.cos(scales.wind), Math.sin(scales.wind));
     // looking straight down, with +x to the right and +z up in the picture, so that a place's texel is its share of the square
@@ -208,7 +220,7 @@ export class GroundMap {
     const l = this.lay.uniforms; l.uGroundDetail.value = detail; l.uWind.value.copy(wind); l.uRegion.value.set(x, z, 1 / size); l.uWhat.value = 0; yield* pass(to.land, this.lay, STRIPS);
     l.uWhat.value = 2; yield* pass(to.bend, this.lay, 2);
     if (this.farOld || Math.max(Math.abs(x - this.farAt.x), Math.abs(z - this.farAt.y)) > FAR_STEP) { l.uWhat.value = 1; l.uRegion.value.set(x, z, 1 / FAR); this.farAt.set(x, z); this.farOld = false; yield* pass(this.far, this.lay); }
-    this.notes.turn(); this.next = this.shown; this.shown = to; this.next.region = null; this.version++;
+    this.notes.turn(); this.next = this.shown; this.shown = to; this.next.region = null; if (this.version++) this.edition++;
   }
   get ready() { return !!this.shown.region; }
   get side() { return SIDE; }
@@ -222,7 +234,7 @@ export class GroundMap {
   /** Covered, gathered, plants or tended there, 0 to 1. */
   mark(x: number, z: number, channel: 0 | 1 | 2 | 3): number { return this.notes.mark(x, z, channel); }
   /** Does something stand in this square of the map? */
-  stands(i: number, j: number): boolean { const r = this.shown.region, c = r ? r.size / SIDE : 0; return !!r && this.notes.stands(r.x - r.size / 2 + (i + 0.5) * c, r.z - r.size / 2 + (j + 0.5) * c); }
+  stands(i: number, j: number): boolean { const r = this.noted, c = r ? r.size / SIDE : 0; return !!r && this.notes.stands(r.x - r.size / 2 + (i + 0.5) * c, r.z - r.size / 2 + (j + 0.5) * c); }
   /** The ground's own colour there, linear, into `out`. */
   tint(x: number, z: number, out: THREE.Color): THREE.Color { return this.notes.tint(x, z, out); }
   dispose() {

@@ -76,6 +76,22 @@ export function tailGeometry(): THREE.BufferGeometry {
 export const quiet = (mesh: THREE.Mesh, name: string) => { mesh.name = name; mesh.frustumCulled = false; mesh.castShadow = false; mesh.receiveShadow = true; mesh.raycast = () => {}; mesh.userData.cameraTransparent = true; mesh.userData.lookGround = true; };
 const shared = { uStoneSun: { value: new THREE.Vector4(1, 0, 1, 1) }, uStoneDust: { value: new THREE.Color(1, 1, 1) } };
 
+/** The first field of a class comes up out of the ground from the eye outwards, each stone at a moment of its own and all of them equally
+ *  long: a front goes on by the same share of its way in every moment, and a stone grows while it passes. Metres it begins at, seconds
+ *  in which it gets 2.7 times as far, how many times a stone's own distance it is on when that stone is whole; and a frame counts for no more than so long. */
+const FRONT = 1.5, OVER = 0.33, WIDE = 2.2, STEADY = 0.1, ALL = 1e6;
+/** Metres the tails of sand lie below their place at first, and seconds until they are up. */
+const SUNK = 0.05, UP = 1.2;
+/** How far the front is after so many seconds; ALL: past every stone of such a reach. */
+export const front = (seconds: number, reach: number) => { const at = FRONT * Math.exp(seconds / OVER); return at > reach * 1.3 * WIDE ? ALL : at; };
+const COME = `uniform float uStoneCome;
+float stoneCome( vec3 o ) { float d = max( 0.5, distance( cameraPosition, o ) ) * ( 0.7 + 0.6 * fract( sin( dot( floor( o.xz * 50.0 ), vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ) ); return smoothstep( d, d * ${WIDE.toFixed(1)}, uStoneCome ); }`;
+function growing<M extends THREE.Material>(m: M, come: THREE.IUniform<number>): M {
+  const own = m.onBeforeCompile;
+  m.onBeforeCompile = (shader, renderer) => { own.call(m, shader, renderer); shader.uniforms.uStoneCome = come; shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${COME}`).replace(/(\* s|transformed \*= s);/, '$1 * stoneCome( o );'); };
+  return m;
+}
+
 /** Rock: a skin, dust on what faces up. `reach`: gone at this many metres; 0: a shape that brings its own `stoneOwn` and `stoneKind`.
  *  `near`: copies within `eye.w` metres of `eye` are drawn by the finer of two such materials, the others by the coarser. */
 export function stoneMaterial(reach: number, near?: { eye: { value: THREE.Vector4 }; fine: boolean }): THREE.MeshStandardMaterial {
@@ -145,7 +161,7 @@ function shadeMaterial(reach: number): THREE.ShadowMaterial {
 
 /** Only what is in use goes to the card. */
 const send = (a: THREE.InstancedBufferAttribute, count: number) => { a.clearUpdateRanges(); a.addUpdateRange(0, count * a.itemSize); a.needsUpdate = true; };
-type Laid = { spec: StoneClass; meshes: THREE.InstancedMesh[]; shade: THREE.InstancedMesh | null; stone: THREE.InstancedBufferAttribute | null; tails: THREE.InstancedMesh | null; /** Where the camera was when they were laid, and for which map. */ at: THREE.Vector2; made: string };
+type Laid = { spec: StoneClass; meshes: THREE.InstancedMesh[]; shade: THREE.InstancedMesh | null; stone: THREE.InstancedBufferAttribute | null; tails: THREE.InstancedMesh | null; /** How far its first stones have come up, metres, and how many seconds they have been at it (-1: none lie yet). */ come: { value: number }; since: number; /** Where the camera was when they were laid, and for which map. */ at: THREE.Vector2; made: string };
 export class GroundStones {
   readonly group = new THREE.Group();
   private readonly laid: Laid[] = [];
@@ -154,29 +170,39 @@ export class GroundStones {
   constructor(sand: THREE.Material) {
     this.group.name = 'look ground stones'; this.group.userData.cameraTransparent = true;
     CLASSES.forEach((spec, k) => {
-      const wear = stoneMaterial(spec.reach), meshes = Array.from({ length: spec.shapes * 2 }, (_, s) => { const m = new THREE.InstancedMesh(stoneGeometry(k * 10 + s % spec.shapes + 1, spec.detail, false, s >= spec.shapes), wear, Math.ceil(CAP / spec.shapes)); m.setColorAt(0, new THREE.Color(1, 1, 1)); m.count = 0; quiet(m, `look ground stones ${k}.${s}`); this.group.add(m); return m; });
+      const come = { value: ALL }, wear = growing(stoneMaterial(spec.reach), come), meshes = Array.from({ length: spec.shapes * 2 }, (_, s) => { const m = new THREE.InstancedMesh(stoneGeometry(k * 10 + s % spec.shapes + 1, spec.detail, false, s >= spec.shapes), wear, Math.ceil(CAP / spec.shapes)); m.setColorAt(0, new THREE.Color(1, 1, 1)); m.count = 0; quiet(m, `look ground stones ${k}.${s}`); this.group.add(m); return m; });
       let shade: THREE.InstancedMesh | null = null, stone: THREE.InstancedBufferAttribute | null = null;
-      if (spec.shade) { const plane = new THREE.PlaneGeometry(2, 1).rotateX(-Math.PI / 2); plane.attributes.position.needsUpdate = true; stone = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 2), 2); plane.setAttribute('stone', stone); shade = new THREE.InstancedMesh(plane, shadeMaterial(spec.reach), CAP); shade.count = 0; quiet(shade, `look ground shade ${k}`); this.group.add(shade); }
+      if (spec.shade) { const plane = new THREE.PlaneGeometry(2, 1).rotateX(-Math.PI / 2); plane.attributes.position.needsUpdate = true; stone = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 2), 2); plane.setAttribute('stone', stone); shade = new THREE.InstancedMesh(plane, growing(shadeMaterial(spec.reach), come), CAP); shade.count = 0; quiet(shade, `look ground shade ${k}`); this.group.add(shade); }
       const tails = spec.tail ? new THREE.InstancedMesh(tailGeometry(), sand, CAP) : null; if (tails) { tails.count = 0; quiet(tails, `look ground tails ${k}`); this.group.add(tails); }
-      this.laid.push({ spec, meshes, shade, stone, tails, at: new THREE.Vector2(Infinity, Infinity), made: '' });
+      this.laid.push({ spec, meshes, shade, stone, tails, come, since: -1, at: new THREE.Vector2(Infinity, Infinity), made: '' });
     });
   }
   /** `sun`: towards it; `share`: how much of the light on level ground is the sun's, 0 to 1. */
   light(sun: THREE.Vector3, share: number, dust: THREE.Color) { shared.uStoneDust.value.copy(dust); const flat = Math.hypot(sun.x, sun.z) || 1; shared.uStoneSun.value.set(sun.x / flat, sun.z / flat, Math.min(9, flat / Math.max(0.05, sun.y)), share); }
   /** Lay them again when the camera has gone on by a part of a class's reach, or the map or the amount is another one: one
-   *  class at a time, and no longer in a frame than `until`. */
-  update(map: GroundMap, eye: THREE.Vector3, amount: number, palette: readonly THREE.Color[], wind: number, until = Infinity) {
-    if (!map.ready) return;
+   *  class at a time, and no longer in a frame than `until`. True: a class was finished, and another may be due. */
+  update(map: GroundMap, eye: THREE.Vector3, amount: number, palette: readonly THREE.Color[], wind: number, until = Infinity): boolean {
+    if (!map.noted) return false;
     if (!this.work) {
-      const key = `${map.version}|${amount}|${wind}`, k = this.laid.findIndex((l) => (l.made !== key || Math.hypot(eye.x - l.at.x, eye.z - l.at.y) > l.spec.reach * 0.1) && map.knows(eye.x, eye.z, l.spec.reach)); if (k < 0) return;
+      const key = `${map.edition}|${amount}|${wind}`, k = this.laid.findIndex((l) => (l.made !== key || Math.hypot(eye.x - l.at.x, eye.z - l.at.y) > l.spec.reach * 0.1) && map.knows(eye.x, eye.z, l.spec.reach)); if (k < 0) return false;
       const due = this.laid[k]; due.made = key; due.at.set(eye.x, eye.z); this.work = this.lay(due, k, map, eye.clone(), amount, palette, wind);
     }
-    do { if (this.work.next().done) { this.work = null; return; } } while (performance.now() < until);
+    do { if (this.work.next().done) { this.work = null; return true; } } while (performance.now() < until); return false;
   }
+  /** Before anything else of a frame: what lies for the first time comes up a little further. `seconds`: since the last frame; `atOnce`: nobody sees it. */
+  grow(seconds: number, atOnce: boolean) {
+    for (const l of this.laid) {
+      if (l.since < 0 || l.come.value === ALL) continue;
+      l.since += Math.min(STEADY, seconds); l.come.value = atOnce ? ALL : front(l.since, l.spec.reach);
+      if (l.tails) l.tails.position.y = l.come.value === ALL ? 0 : -SUNK * (1 - smooth(0, UP, l.since));
+    }
+  }
+  /** Do all classes lie? */
+  get laidOut() { return !this.work && this.laid.every((l) => l.since >= 0); }
   /** Works out where they lie, then hands all of a class over in one go, so that no half-laid field is seen. */
   private *lay(due: Laid, k: number, map: GroundMap, eye: THREE.Vector3, amount: number, palette: readonly THREE.Color[], wind: number): Generator<void, void> {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), turn = new THREE.Quaternion(), turnTo = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), n = new THREE.Vector3(), p = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color(), one = new THREE.Vector3(1, 1, 1), axis = new THREE.Vector3(), lee = new THREE.Quaternion().setFromAxisAngle(up, -wind), long = new THREE.Vector3();
-      const { spec, meshes, shade, stone, tails } = due, counts = meshes.map(() => 0), most = meshes[0].instanceMatrix.count, high = Math.max(0, eye.y - (map.height(eye.x, eye.z) ?? map.region!.base)), flat = Math.sqrt(Math.max(0, spec.reach ** 2 - high * high)); let shades = 0, tailed = 0;
+      const { spec, meshes, shade, stone, tails } = due, counts = meshes.map(() => 0), most = meshes[0].instanceMatrix.count, high = Math.max(0, eye.y - (map.height(eye.x, eye.z) ?? map.noted!.base)), flat = Math.sqrt(Math.max(0, spec.reach ** 2 - high * high)); let shades = 0, tailed = 0;
       const each = Math.max(1, Math.round(spec.dense * amount * spec.cell * spec.cell)), i0 = Math.floor((eye.x - flat) / spec.cell), i1 = Math.floor((eye.x + flat) / spec.cell), j0 = Math.floor((eye.z - flat) / spec.cell), j1 = Math.floor((eye.z + flat) / spec.cell);
       const lie: number[] = [], stone_: number[][] = meshes.map(() => []), tint: number[][] = meshes.map(() => []), shadeAt: number[] = [], tailAt: number[] = [], sizes: number[] = []; // place, cell and number of each
       if (amount > 0 && flat > 0) for (let j = j0; j <= j1; j++, yield) for (let i = i0; i <= i1; i++) for (let e = 0; e < each; e++) {
@@ -204,6 +230,7 @@ export class GroundStones {
         counts[shape]++; tint[shape].push(c.r, c.g, c.b);
       }
       meshes.forEach((mesh, a) => { mesh.instanceMatrix.array.set(stone_[a]); mesh.instanceColor!.array.set(tint[a]); mesh.count = counts[a]; mesh.visible = counts[a] > 0; send(mesh.instanceMatrix, counts[a]); send(mesh.instanceColor!, counts[a]); });
+      if (due.since < 0) { due.since = 0; due.come.value = 0; }
       if (tails) { tails.instanceMatrix.array.set(tailAt); tails.count = tailed; tails.visible = tailed > 0; send(tails.instanceMatrix, tailed); }
       if (shade && stone) { shade.instanceMatrix.array.set(shadeAt); stone.array.set(sizes); shade.count = shades; shade.visible = shades > 0; send(shade.instanceMatrix, shades); send(stone, shades); }
   }

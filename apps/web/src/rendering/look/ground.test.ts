@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { regionFor } from './ground/map.ts';
 import { GroundMap } from './ground/map.ts';
-import { AT_WALL, driftGeometry, driftTile, UNDERFOOT } from './ground/drift.ts';
+import { AT_WALL, Drift, driftGeometry, driftTile, UNDERFOOT } from './ground/drift.ts';
 import { patience, Still } from './ground/still.ts';
-import { CLASSES, hash, STEP, stoneGeometry, tailGeometry, thickness } from './ground/stones.ts';
+import { CLASSES, front, GroundStones, hash, STEP, stoneGeometry, tailGeometry, thickness } from './ground/stones.ts';
 import { bodiesOf, restone, Strewn } from './ground/strewn.ts';
 import { massif, sunlit } from './ground/massif.ts';
 import { FarDesk, farBy } from './ground/far-desk.ts';
@@ -13,7 +13,7 @@ import { SEATS, seat } from './worker-seats.ts';
 import { farBuffers, farShape, plainShape, risesAt, shadowOver, walkedOf, type FarAsk, type PlainAsk } from './ground/far-shapes.ts';
 import { airBefore, plainGeometry, rangesOf, Skyline } from './ground/skyline.ts';
 import { GROUND_MAIN, groundUniforms } from './ground/surface.ts';
-import { findGround, ground, laidOn, overPicture } from './groups/ground.ts';
+import { findGround, firstMs, firstPieces, ground, laidOn, overPicture } from './groups/ground.ts';
 const whole = <T>(work: Generator<unknown, T, void>): T => { let r = work.next(); while (!r.done) r = work.next(); return r.value; };
 const plainOf = (ask: Partial<PlainAsk>) => plainGeometry(whole(plainShape({ cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0], ...ask })));
 import { chooseSubjects } from './groups/reflections.ts';
@@ -76,7 +76,7 @@ void test('nothing is drawn by default, nor on phones; the shader text it edits 
 /** A map of flat ground, 32 squares of a quarter metre, on which these squares hold something. */
 function flatMap(solid: (i: number, j: number) => boolean, gathered = 1, wind = 0): GroundMap {
   const side = 32, size = 8, cell = (v: number) => Math.floor((v / size + 0.5) * side);
-  return { region: { x: 0, z: 0, size, base: 0 }, ready: true, side, height: () => 0, mark: (_x: number, _z: number, c: number) => c === 1 ? gathered : 0, stands: solid, wind: { x: 0, y: wind }, cell } as unknown as GroundMap;
+  return { noted: { x: 0, z: 0, size, base: 0 }, edition: 1, side, height: () => 0, mark: (_x: number, _z: number, c: number) => c === 1 ? gathered : 0, stands: solid, wind: { x: 0, y: wind }, cell } as unknown as GroundMap;
 }
 const highest = (g: THREE.BufferGeometry | null, where: (i: number, j: number) => boolean) => { let top = -1; const p = g?.attributes.position; for (let k = 0; p && k < p.count; k++) if (where(Math.round((p.getX(k) / 8 + 0.5) * 32 - 0.5), Math.round((p.getZ(k) / 8 + 0.5) * 32 - 0.5))) top = Math.max(top, p.getY(k)); return top; };
 
@@ -279,8 +279,8 @@ test('the plain keeps clear of the land one walks on, whatever its size, and a s
 test('while the pictures from above are made anew, the wide one stays in use and keeps its place', async () => {
   const drawn: string[] = [], renderer = { autoClear: true, shadowMap: { autoUpdate: true, needsUpdate: false }, info: { autoReset: true }, getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, getClearColor: (c: THREE.Color) => c, getClearAlpha: () => 1, setClearColor() {}, setRenderTarget(t: THREE.WebGLRenderTarget | null) { if (t === map.far) drawn.push('far'); }, render() {}, readRenderTargetPixelsAsync: () => Promise.resolve() } as unknown as THREE.WebGLRenderer;
   const map = new GroundMap(), scales = { contact: 0.3, gather: 1.25, growth: 0.95, border: 1, wind: 0 }, begin = (x: number) => map.start(renderer, { x, z: 0, size: 256, base: 0 }, [], [], scales, new THREE.Texture()), finish = async (seen: () => void = () => {}) => { for (let i = 0; i < 300 && map.busy; i++) { map.step(); seen(); await Promise.resolve(); } assert.ok(!map.busy); };
-  begin(0); await finish(); assert.deepEqual([map.farAt.x, map.version, drawn.length], [0, 1, 1]);
-  map.renewFar(); begin(64); await finish(() => assert.ok(Number.isFinite(map.farAt.x), 'the ground beyond the square is read there in every frame')); assert.deepEqual([map.farAt.x, map.version, drawn.length], [64, 2, 2]);
+  begin(0); assert.deepEqual([map.region, map.noted!.x, map.edition], [null, 0, 1], 'what is known of the first square can be asked while it is made'); await finish(); assert.deepEqual([map.farAt.x, map.version, map.edition, drawn.length], [0, 1, 1, 1], 'and stays known: nothing is laid twice');
+  map.renewFar(); begin(64); await finish(() => assert.ok(Number.isFinite(map.farAt.x), 'the ground beyond the square is read there in every frame')); assert.deepEqual([map.farAt.x, map.version, map.edition, drawn.length], [64, 2, 2, 2]);
   begin(128); await finish(); assert.deepEqual([map.farAt.x, drawn.length], [64, 2], 'a small step keeps it'); map.dispose();
 });
 
@@ -297,4 +297,24 @@ void test('what the worker hands over is each in memory of its own, so all of it
   for (const ask of [{ plain: { cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0] } as PlainAsk }, { side: { heights: new Float32Array(64).fill(20), step: 40, rows: 12, seed: 17 } }] as FarAsk[]) {
     const out = whole(farShape(ask)), give = farBuffers(out); assert.equal(new Set(give).size, give.length); assert.ok(structuredClone(out, { transfer: give as ArrayBuffer[] })); assert.ok(give.every((b) => b.byteLength === 0), 'handed over, not copied');
   }
+});
+
+void test('the first stones come up from the eye outwards, the last within two seconds, and what stands later is there at once', () => {
+  let was = 0; for (let t = 0; t < 2; t += 0.05) { const at = front(t, 78); assert.ok(at > was || at === was && at > 1e5); was = at; }
+  assert.ok(front(0, 78) < 2 && front(1.8, 60) > 1e5, 'all within 60 m are whole');
+  const map = { ...flatMap(() => false, 0.2), knows: () => true, known: () => true, tint: (_x: number, _z: number, c: THREE.Color) => c } as unknown as GroundMap, eye = new THREE.Vector3(0, 1.6, 0), stones = new GroundStones(new THREE.MeshStandardMaterial()), come: { value: number }[] = [];
+  for (const o of stones.group.children) for (const m of [(o as THREE.Mesh).material as THREE.Material]) if (m.name.startsWith('look ground')) { const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }; m.onBeforeCompile(shader as never, null as never); assert.match(shader.vertexShader, /\* s \* stoneCome\( o \);|\*= s \* stoneCome\( o \);/, m.name); come.push(shader.uniforms.uStoneCome as { value: number }); }
+  assert.ok(come.length > 10 && !stones.laidOut); stones.grow(1, true); for (let k = 0; k < 9; k++) stones.update(map, eye, 1, [], 0); assert.ok(stones.laidOut && come.every((u) => u.value === 0), 'none of them stands there in the frame it was laid');
+  stones.grow(9, false); assert.ok(come.every((u) => u.value > 0 && u.value < 3), 'a long frame does not skip it'); for (let k = 0; k < 25; k++) stones.grow(0.1, false); assert.ok(come.every((u) => u.value > 1e5));
+  stones.update({ ...map, edition: 2 } as unknown as GroundMap, eye, 1, [], 0); assert.ok(come.every((u) => u.value > 1e5), 'laid again they stay'); stones.dispose();
+});
+void test('the first sand of a tile comes up out of the ground, and at once behind the cover', () => {
+  const map = { ...flatMap((i) => i === 16), noted: { x: 0, z: 0, size: 64, base: 0 }, side: 256, known: () => true } as unknown as GroundMap;
+  for (const covered of [false, true]) {
+    const drift = new Drift(new THREE.MeshStandardMaterial()); while (drift.update(map, 0.6, { x: 0, z: 0 })); const tiles = drift.group.children; assert.ok(tiles.length > 0 && tiles.every((t) => t.position.y === -AT_WALL));
+    drift.grow(0.1, covered); assert.ok(tiles.every((t) => covered ? t.position.y === 0 : t.position.y > -AT_WALL && t.position.y < -AT_WALL / 2)); for (let k = 0; k < 10; k++) drift.grow(0.1, false); assert.ok(tiles.every((t) => t.position.y === 0)); drift.dispose();
+  }
+});
+void test('what is left of the first ground counts by time: a long frame is followed by more of it, within bounds', () => {
+  assert.deepEqual([16, 100, 4000].map((ms) => firstMs(ms, true)), [6, 20, 30]); assert.equal(firstMs(4000, false), 12); assert.deepEqual([16, 66, 4000].map((ms) => firstPieces(ms, true)), [1, 2, 4]); assert.equal(firstPieces(16, false), 4);
 });
