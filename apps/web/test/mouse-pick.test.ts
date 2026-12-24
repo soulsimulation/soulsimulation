@@ -93,3 +93,9 @@ test('before the mouse comes, the cells of every large model are made in slices,
  assert.equal(hover.pick(800,500),null);for(const x of[1,31,51]){const ray=new THREE.Raycaster(new THREE.Vector3(x,40,2),new THREE.Vector3(0,-1,0));assert.ok(new WorldVisibilityInstances().nearest([root],ray).length>0);}
  assert.equal(reads,0,'the press goes by the cells');
 });
+
+test('readyAll: the largest and nearest model has its cells first',()=>{
+ const make=(x:number,n:number)=>{const m=new THREE.Mesh(dome(9,n,210),mat());m.position.x=x;m.updateMatrixWorld(true);return m;},small=make(-30,60),far=make(400,420),near=make(20,420),rays=new WorldVisibilityInstances(),eye=new THREE.Vector3(0,2,0),order:THREE.Mesh[]=[];
+ for(const m of[small,far,near]){const index=m.geometry.index!,array=index.array;Object.defineProperty(index,'array',{get:()=>{if(order.at(-1)!==m)order.push(m);return array;}});}
+ let steps=0;while(!rays.readyAll([small,far,near],eye,0))assert.ok(++steps<200);assert.deepEqual(order.map(m=>m.position.x),[20,-30,400]);
+});

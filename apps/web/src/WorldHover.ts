@@ -13,7 +13,7 @@ export function containingPlace(point:THREE.Vector3,places:readonly HoverPlace[]
 }
 /** #10189: the mouse's rays go by the page's triangle cells: a model of a few million triangles took 200 to 300 ms a pick.
  *  Cells still missing are made this many ms at a time, under a resting mouse first and then for every large model in view,
- *  before anyone presses: a press makes the rest at once, and that was 140 ms for a dome. Only with a mouse, once the arrival
+ *  before anyone presses: a press makes the rest at once, and that was 140 ms for a dome (its every triangle, 200 to 300 ms at every press). Only with a mouse, once the arrival
  *  card has gone, and not while somebody drags or goes faster than FAST m/s. New models are looked for every 2 s. */
 const RAYS=new WorldVisibilityInstances(),MAKE_MS=6,LOOK_AGAIN_MS=2000,FAST=4;
 let arrived=false;void whenMarked('card-done').then(()=>{arrived=true;});
@@ -66,7 +66,7 @@ export class WorldHover{
  get hoveredSoul():string|null{return this.target?.kind==='soul'?this.target.id:null;}
  update(now:number){if(this.held||now-this.last<34)return;const from=performance.now(),fast=this.was.distanceTo(this.camera.position)>FAST*(now-this.last)/1000;this.last=now;this.was.copy(this.camera.position);
   if(this.pointer){const t=this.under(this.pointer.x,this.pointer.y,MAKE_MS);if(t)this.show(t,this.pointer.x,this.pointer.y);else this.clear();}
-  if(arrived&&this.mouse&&!fast&&now>=this.lookAt&&this.o.available()&&RAYS.ready(this.o.roots(),null,MAKE_MS-(performance.now()-from)))this.lookAt=now+LOOK_AGAIN_MS;}
+  if(arrived&&this.mouse&&!fast&&now>=this.lookAt&&this.o.available()&&RAYS.readyAll(this.o.roots(),this.camera.position,MAKE_MS-(performance.now()-from)))this.lookAt=now+LOOK_AGAIN_MS;}
  clear(){this.target=null;this.marker.visible=false;this.tooltip.hidden=true;this.canvas.style.cursor='';if(this.timer)clearTimeout(this.timer);this.timer=null;}
  dispose(){this.clear();for(const [t,n,f] of this.listeners)t.removeEventListener(n,f);this.tooltip.remove();this.marker.removeFromParent();this.marker.geometry.dispose();(this.marker.material as THREE.Material).dispose();}
 }
