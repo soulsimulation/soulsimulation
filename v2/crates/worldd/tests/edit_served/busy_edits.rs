@@ -69,6 +69,14 @@ fn yard() -> String {
     )
 }
 
+/// How long the world's ticks took since it started, as it says itself.
+fn ticks(w: &Seeded) -> String {
+    let said = std::fs::read_to_string(w.dir.join("health.json")).unwrap_or_default();
+    let from = said.find("\"ticks\"").unwrap_or(0);
+    let to = said.find(",\"inverted_stamps\"").unwrap_or(from);
+    said[from..to.max(from)].to_owned()
+}
+
 /// How often an edit is sent again before the creator gives it up.
 const TRIES: usize = 5;
 
@@ -186,7 +194,7 @@ impl std::fmt::Display for Told {
 }
 
 /// `many` chairs in one edit, close together in the middle, as the yard's own is.
-fn chairs(w: &Seeded, im: &import_eden::Imported, many: usize) -> Vec<Op> {
+fn chairs(w: &Seeded, im: &import_eden::Import, many: usize) -> Vec<Op> {
     let source = im.tree.node(im.tree.handle(im.nodes["chair"]).unwrap());
     let (kind, fields) = source
         .map(|n| (n.kind().clone(), n.fields().clone()))
@@ -239,7 +247,7 @@ fn carries(
 }
 
 /// The yard served, with `souls` Souls in it and its creator.
-fn busy(name: &str, souls: usize) -> (Seeded, import_eden::Imported, Actor, PathBuf, Served) {
+fn busy(name: &str, souls: usize) -> (Seeded, import_eden::Import, Actor, PathBuf, Served) {
     let text = yard();
     let d = scratch(name);
     let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -250,7 +258,7 @@ fn busy(name: &str, souls: usize) -> (Seeded, import_eden::Imported, Actor, Path
     let socket = d.join("s");
     let served = serve_with(&w, &socket, None);
     served.line("listening ", 120);
-    (w, im, author, socket, served)
+    (w, im, author.1, socket, served)
 }
 
 /// Waits until `there` counts `all` of those at work, two minutes at most.
@@ -340,7 +348,7 @@ impl Drop for Stops<'_> {
     }
 }
 
-/// Twenty times each: one chair, and 200 close together, put down in one edit and taken away by its undo, while fifty
+/// Fifty times each: one chair, and 200 close together, put down in one edit and taken away by its undo, while fifty
 /// Souls are at work round them; first with about five seconds of rest between two things each does, then with none. And
 /// what the Souls are told, and how long one that sets down what walkers go round waits: the checker has one thread.
 #[test]
@@ -424,11 +432,12 @@ fn i10384_how_often_an_edit_is_refused_in_a_busy_world() {
             std::thread::sleep(Duration::from_secs(30));
             let said = told(&deeds.lock().unwrap(), (quiet, Instant::now()));
             println!("#10384 {pace}, no edit asked, in 30 s:{said}");
+            println!("#10384 {pace}, no edit asked: {}", ticks(w));
             for many in [1, chairs.len()] {
                 let some = &chairs[..many];
                 let (mut placed, mut undone) = (Told::default(), Told::default());
                 let from = Instant::now();
-                for _ in 0..20 {
+                for _ in 0..50 {
                     if !placed.until_done(&mut version, |on| {
                         asks(&|n| edit_batch_intent(w, author, n, on, some.to_vec()))
                     }) || undone.until_done(&mut version, |on| asks(&|n| undo(n, on)))
@@ -455,6 +464,7 @@ fn i10384_how_often_an_edit_is_refused_in_a_busy_world() {
                 println!("#10384 {pace}, {many} taken away: {undone}");
                 let said = told(&deeds.lock().unwrap(), (from, to));
                 println!("#10384 {pace}, meanwhile, in {:?}:{said}", to - from);
+                println!("#10384 {pace}, {many}: {}", ticks(w));
             }
         }
     });

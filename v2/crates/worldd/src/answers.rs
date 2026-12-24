@@ -19611,6 +19611,7 @@ mod tests {
             held: None,
             gone: std::cell::Cell::new(false),
             waiting: std::cell::Cell::new(EDITS_WAITING_MOST),
+            turns: Default::default(),
         };
         // #8788: a full line is empty once the checker's thread is gone.
         assert!(queue.full());
