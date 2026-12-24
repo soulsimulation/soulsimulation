@@ -2549,7 +2549,9 @@ fn on_top(w: &mut World, a: &Ask, held: &Held, by: Option<By>) -> R<Choice> {
                 continue;
             };
             if near.iter().any(|f| f.meets(lo, hi))
-                || bodies.iter().any(|(b, size)| !keeps_clear(lo, hi, *b, *size))
+                || bodies
+                    .iter()
+                    .any(|(b, size)| !keeps_clear(lo, hi, *b, *size))
             {
                 continue;
             }

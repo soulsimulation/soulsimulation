@@ -4,6 +4,7 @@ use super::sized::{apart, lying, puts, spot, world};
 use super::stated::{LEGS, TABLE, solids, stands, with_tops};
 use super::*;
 use crate::ground::scene::F_SOLIDS;
+use crate::setdown::keeps_clear;
 use replica::tree::Sizes;
 use replica::world_model::plain;
 
@@ -291,10 +292,7 @@ fn what_does_not_go_on_a_table_goes_on_the_ground_by_it() {
 /// A table whose top is in two halves of one height, a gap between them: beside a mug is on the half the mug stands on.
 #[test]
 fn beside_on_a_top_of_two_halves_is_on_the_same_half() {
-    let halves = [
-        [0, 0, 150, 300, 0, 0, 760],
-        [400, 0, 150, 300, 0, 0, 760],
-    ];
+    let halves = [[0, 0, 150, 300, 0, 0, 760], [400, 0, 150, 300, 0, 0, 760]];
     // At the edge of each that looks at the other.
     for x in [80_000, 320_000] {
         let mut e = world();
