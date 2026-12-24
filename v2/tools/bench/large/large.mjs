@@ -97,9 +97,17 @@ async function measure({ size, layout, arm, repeat }, o) {
     const startAgain = async () => {
       const from = read(wlog).length, old = p.worldd, t0 = Date.now();
       process.kill(world.pid, 'SIGUSR1');
-      while (!(p = programs(world.pid)).worldd || p.worldd === old || !/^start-up: listening/m.test(read(wlog).slice(from))) { if (Date.now() - t0 > 900_000) throw new Error('not back in 15 min'); await sleep(250); }
-      const s = stages(wlog, from); await sleep(20_000);
-      return { wallS: Math.round((Date.now() - t0 - 20_000) / 100) / 10, stages: s, rssMb: rss(p.worldd), peakMb: peak(p.worldd) };
+      while (!(p = programs(world.pid)).worldd || p.worldd === old) { if (Date.now() - t0 > 900_000) throw new Error('not back in 15 min'); await sleep(20); }
+      // Its memory every 20 ms, so that each stage has the most it held in it, and what comes after it listens too.
+      const t1 = Date.now(), held = []; let up = 0;
+      for (let n = 0; !up || Date.now() - up < 20_000; n++) {
+        held.push([Date.now() - t1, rss(p.worldd)]);
+        if (!up && n % 10 === 0 && /^start-up: listening/m.test(read(wlog).slice(from))) up = Date.now();
+        if (!up && Date.now() - t0 > 900_000) throw new Error('not back in 15 min');
+        await sleep(20);
+      }
+      const s = stages(wlog, from), most = (a, b) => held.reduce((m, [t, v]) => (t >= a && t < b && v > m ? v : m), 0);
+      return { wallS: Math.round((up - t0) / 100) / 10, stages: s.map(([name, at], i) => [name, at, most(i ? s[i - 1][1] : 0, at)]), afterMb: [1, 2, 5, 10, 20].map((x, i, l) => most((s.at(-1)?.[1] ?? 0) + (l[i - 1] ?? 0) * 1000, (s.at(-1)?.[1] ?? 0) + x * 1000)), rssMb: rss(p.worldd), peakMb: peak(p.worldd) };
     };
     await tried('startAgain', startAgain);
     note('worldFolderMb', mb(Number(execFileSync('du', ['-sb', join(dir, 'w/world')], { encoding: 'utf8' }).split('\t')[0])));
