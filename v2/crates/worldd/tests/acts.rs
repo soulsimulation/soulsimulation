@@ -2773,6 +2773,39 @@ fn a_walk_a_whole_body_gesture_takes_the_legs_from_ends_claim_taken() {
     run.world.stop();
 }
 
+/// The records of move `mv` in the world's log so far, in its order.
+fn records_of_move(run: &Run, mv: &str) -> Vec<Value> {
+    said(run, "souls:form-move")
+        .iter()
+        .filter_map(|f| f.get(&3).cloned())
+        .filter(|r| matches!(r, Value::Map(m) if m.get(&2) == Some(&Value::Bytes(mv.as_bytes().to_vec()))))
+        .collect()
+}
+
+/// The limbs the record of move `mv` names, the one after `seen` earlier ones, waited for on the world: the log is
+/// written after the answer.
+// A real world on the real clock: its log is waited for in real time.
+#[allow(clippy::disallowed_methods)]
+fn limbs_of_move(run: &Run, mv: &str, seen: usize) -> Vec<String> {
+    let records = || records_of_move(run, mv);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while records().len() <= seen && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let last = records().into_iter().nth(seen).expect("its record");
+    let Value::Map(m) = last else { panic!("a map") };
+    let Some(Value::Array(limbs)) = m.get(&4) else {
+        panic!("its limbs")
+    };
+    limbs
+        .iter()
+        .filter_map(|l| match l {
+            Value::Bytes(b) => String::from_utf8(b.clone()).ok(),
+            _ => None,
+        })
+        .collect()
+}
+
 /// #5608 through the gateway: a Soul with a thing in its left hand waves with its right, and with the thing in its
 /// right hand, with its left. Before, it waved with its left either way (the first hand no running move holds). The
 /// first wave is made with the vessel taken into the left hand; the second once the near can is taken into the right
@@ -2785,32 +2818,7 @@ fn i5608_a_wave_with_a_thing_in_one_hand_names_the_other_hand() {
     let store = Mem::with(Vec::new());
     let (run, mut a, _) = serve_on("i5608a", store.clone());
     let none = BTreeMap::new;
-    // The newest record of move `mv`, waited for on the world: the log is written after the answer.
-    let moved = |run: &Run, mv: &str, seen: usize| -> Vec<String> {
-        let records = || -> Vec<Value> {
-            said(run, "souls:form-move")
-                .iter()
-                .filter_map(|f| f.get(&3).cloned())
-                .filter(|r| matches!(r, Value::Map(m) if m.get(&2) == Some(&Value::Bytes(mv.as_bytes().to_vec()))))
-                .collect()
-        };
-        let until = std::time::Instant::now() + Duration::from_secs(10);
-        while records().len() <= seen && std::time::Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let last = records().into_iter().nth(seen).expect("its record");
-        let Value::Map(m) = last else { panic!("a map") };
-        let Some(Value::Array(limbs)) = m.get(&4) else {
-            panic!("its limbs")
-        };
-        limbs
-            .iter()
-            .filter_map(|l| match l {
-                Value::Bytes(b) => String::from_utf8(b.clone()).ok(),
-                _ => None,
-            })
-            .collect()
-    };
+    let moved = limbs_of_move;
     a.act("test:take", Some(vessel()), none())
         .expect("the vessel taken");
     assert_eq!(
@@ -2872,6 +2880,62 @@ fn i5608_a_wave_with_a_thing_in_one_hand_names_the_other_hand() {
     let second = moved(&run, "souls:wave", 1);
     println!("#5608 the can in the right hand: the wave names {second:?}");
     assert_eq!(second, ["souls:hand-left"], "the empty left hand");
+    run.stop();
+}
+
+/// #10386: with a can in its left hand and the vessel in its right, a Soul's sip from the vessel, and a press whose form
+/// needs the vessel in a hand, are made with the right hand, which holds it, not with the first free one, and are
+/// recorded so. With the left empty the sip still is; a move that needs nothing held takes the left, as before.
+#[test]
+fn i10386_a_move_made_with_a_held_thing_names_the_hand_that_holds_it() {
+    let (run, mut a, _) = serve_on("i10386", Mem::with(Vec::new()));
+    let none = BTreeMap::new;
+    let held = |run: &Run, thing: Id| parent(&run.replay(), thing);
+    a.act("test:take", Some(near_can()), none())
+        .expect("the can taken");
+    a.act("test:take", Some(vessel()), none())
+        .expect("the vessel taken");
+    assert_eq!(
+        (held(&run, near_can()), held(&run, vessel())),
+        ((Some(w1()), Some(1)), (Some(w1()), Some(2))),
+        "the can in the left hand, the vessel in the right"
+    );
+    a.act("test:sip", Some(vessel()), none())
+        .expect("the sip lands");
+    let sip = limbs_of_move(&run, "souls:consume", 0);
+    let hands = |limbs: &[String]| -> Vec<String> {
+        let hand = |l: &&String| l.starts_with("souls:hand-");
+        limbs.iter().filter(hand).cloned().collect()
+    };
+    assert_eq!(hands(&sip), ["souls:hand-right"], "the hand it sips from");
+    // The takes' own presses are in the log by now, as the sip after them is.
+    let seen = records_of_move(&run, "souls:press").len();
+    a.act("test:ring_holding", Some(rack()), none())
+        .expect("the ring lands");
+    let ring = limbs_of_move(&run, "souls:press", seen);
+    assert_eq!(
+        ring,
+        ["souls:hand-right"],
+        "the hand that holds what it needs"
+    );
+    let item = Value::Array(vec![Value::Array(vec![
+        Value::Bytes(b"item".to_vec()),
+        near_can().to_value(),
+    ])]);
+    a.act("test:put", Some(rack()), p(&[(1, item)]))
+        .expect("the can put down");
+    a.act("test:sip", Some(vessel()), none())
+        .expect("the sip lands");
+    let sip = limbs_of_move(&run, "souls:consume", 1);
+    assert_eq!(
+        hands(&sip),
+        ["souls:hand-right"],
+        "with the left hand empty"
+    );
+    a.act("test:wave", Some(w1()), none())
+        .expect("the wave lands");
+    let wave = limbs_of_move(&run, "souls:wave", 0);
+    assert_eq!(wave, ["souls:hand-left"], "a move that needs nothing held");
     run.stop();
 }
 
