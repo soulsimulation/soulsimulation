@@ -428,11 +428,8 @@ impl Seating {
                 ),
             );
         }
-        if !held
-            && let Some((parent, x)) =
-                crate::activity::carry::node_frame(tree, activity, self.ground)
-        {
-            pose = crate::activity::carry::onto(&x, parent, pose)?;
+        if !held {
+            pose = self.said(tree, activity, pose)?;
         }
         if held {
             let id = minted(mint)?;
@@ -491,6 +488,15 @@ impl Seating {
         self.write(tree, at, out)?;
         self.tracks.remove(&activity);
         Ok(())
+    }
+
+    /// `pose` of crew `activity`'s node, on the ground the crew works on, said in the node its node is in: the open
+    /// ground for a crew on a building's floor (#8784), `pose` itself for one whose node is on its ground.
+    fn said(&self, tree: &Tree, activity: Id, pose: Pose) -> R<Pose> {
+        match crate::activity::carry::node_frame(tree, activity, self.ground) {
+            Some((parent, x)) => crate::activity::carry::onto(&x, parent, pose),
+            None => Ok(pose),
+        }
     }
 
     /// Hands the crew's node from its mover to a straight track at constant orientation `turn`, from `from` at `t0` to
@@ -593,15 +599,12 @@ impl Seating {
                 .and_then(|h| tree.node(h))
                 .and_then(|n| n.place())
                 .map_or(Quat::IDENTITY, |p| p.orientation);
-            // Said in the node it is in: the open ground, for a crew on a building's floor too (#8784, #9963).
-            let mut pose = on(self.ground, target.at, turn, Support::Track);
-            if let Some((parent, x)) =
-                crate::activity::carry::node_frame(tree, activity, self.ground)
-            {
-                pose = crate::activity::carry::onto(&x, parent, pose)?;
-                // Its turn was read there already.
-                pose.orientation = turn;
-            }
+            // #9963: its turn is its node's own already.
+            let at_rest = on(self.ground, target.at, turn, Support::Track);
+            let pose = Pose {
+                orientation: turn,
+                ..self.said(tree, activity, at_rest)?
+            };
             out.push((
                 activity,
                 a,
