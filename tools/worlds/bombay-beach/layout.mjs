@@ -18,6 +18,10 @@ const at = (e, s) => [TOWN[0] + e, TOWN[1] + s];
  *  everything on the plan; `first` is 2.45 km square with the camp, the road and the town. */
 export const STAGES = { whole: [-2000, -2000, 2000, 2000], first: [-1950, -650, 500, 1800] };
 export const STAGE = 'first';
+const unit = (a, b) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; };
+const r1 = (v) => Math.round(v * 10) / 10;
+/** The same line with a point at every `step` metres or less. */
+export const dense = (path, step) => [path[0], ...path.slice(1).flatMap((b, i) => { const a = path[i], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step); return Array.from({ length: n }, (_, k) => [0, 1].map((j) => a[j] + ((b[j] - a[j]) * (k + 1)) / n)); })];
 
 export const RING = { at: [-170, -104], rx: 52, rz: 104, yaw: -0.087 };
 
@@ -51,6 +55,23 @@ export const POWER = beside(RAILWAY, 22);
 /** The camp's road: a dirt road from the camp, south of the tyre ring, to the east end of 1st Street. */
 export const CAMP_ROAD = [[-30, 25], [-130, 62], [-300, 165], [-520, 335], [-740, 540], [-930, 720], [-1010, 795], at(E, N)];
 
+/** The way to the highway: a dirt road from the camp's west end north, between the tyre ring and the camp, then straight
+ *  over the flats to the highway where it comes nearest. */
+export const HIGHWAY_JOINT = [-484, -609];
+const NORTH = [[-95, 49], [-92, -190], HIGHWAY_JOINT];
+/** The page draws a road as a curve through its points; close together they keep it straight up to its corner. */
+export const NORTH_ROAD = dense(NORTH, 15).map((p) => p.map(r1));
+/** How wide the ways are, metres: dirt roads, paved streets (the bus's wheels run 3.7 m from the middle), the highway. */
+export const WIDTH = { dirt: 8, street: 8, highway: 12 };
+/** From the camp to the town by car: the middle line, [x, z, width of the road from here on]. Between two points the
+ *  straight line stays on the road. It ends on Avenue A before the inn. */
+export const CAR_WAY = (() => {
+  const line = [[NORTH[0][0], NORTH[0][1] - 6, WIDTH.dirt], ...NORTH.slice(1).map((p) => [...p, WIDTH.dirt])], here = HIGHWAY.findIndex((p) => p[0] > HIGHWAY_JOINT[0]), out = HIGHWAY.findIndex((p) => p[0] === ENTRY.at(-1)[0] && p[1] === ENTRY.at(-1)[1]);
+  line.at(-1)[2] = WIDTH.highway;
+  for (let i = here - 1; i >= out; i--) line.push([...HIGHWAY[i], i === out ? WIDTH.street : WIDTH.highway]);
+  return [...line, [...ENTRY[1], WIDTH.street], [...ENTRY[0], WIDTH.street], [ENTRY[0][0], ENTRY[0][1] + 27, WIDTH.street]];
+})();
+
 // --- the bus's round -----------------------------------------------------------------------------------------------------
 /** A bus is 10 m long and turns on a middle line of 10 m radius or more. LANE: how far its line lies from the road's
  *  middle. TURN: the radius of the round at the camp and of the one at the beach. The stops stand on the door's side.
@@ -58,8 +79,6 @@ export const CAMP_ROAD = [[-30, 25], [-130, 62], [-300, 165], [-520, 335], [-740
  *  the round about and the stops stay where they are. */
 export const DOOR = 'right';
 export const LANE = 2.5, TURN = 15, CORNER = 14;
-const unit = (a, b) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; };
-const r1 = (v) => Math.round(v * 10) / 10;
 /** The round in whole centimetres: its bends are pieces 1 m long, and 10 cm on those makes corners too sharp for a bus. */
 const r2 = (v) => Math.round(v * 100) / 100;
 /** The line `d` metres to the right of `path` as it is driven, its corners where the two moved sides meet. */
@@ -107,6 +126,8 @@ export const BUS_ROUND = (() => {
   const line = all.filter((p, i) => !i || Math.hypot(p[0] - all[i - 1][0], p[1] - all[i - 1][1]) > 0.8);
   return DOOR === 'right' ? [...line, line[0]] : [...line, line[0]].reverse();
 })();
+/** The two rounds at its ends, off the roads. */
+export const TURNS = [[BUS_ROAD[0], BUS_ROAD[1]], [BEACH_ROAD.at(-1), BEACH_ROAD.at(-2)]].map((e) => turnRound(...e).map(([x, z]) => [r2(x), r2(z)]));
 /** The stops: at the road's outer edge, `STOP` metres from the bus's line; `drives` is the way of a bus with its door on
  *  the right, and turns the shelter's open side to the road. */
 export const STOP = 3.5;
@@ -142,8 +163,6 @@ function curve(path) {
   return path.map(whole);
 }
 const whole = ([x, z]) => [Math.round(x), Math.round(z)];
-/** The same line with a point at every `step` metres or less. */
-const dense = (path, step) => [path[0], ...path.slice(1).flatMap((b, i) => { const a = path[i], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step); return Array.from({ length: n }, (_, k) => [0, 1].map((j) => a[j] + ((b[j] - a[j]) * (k + 1)) / n)); })];
 /** What the water drew is never even: a sway of up to about 1 to either side, different for every line `d`. */
 const sway = (i, d) => 0.6 * Math.sin(i * 1.13 + d * 0.7) + 0.4 * Math.sin(i * 2.41 + d * 1.9);
 /** The old shore: from the town's east side it swings up north of 1st Street's level and comes down again at the green
@@ -217,13 +236,13 @@ function spread(count) {
   return taken.sort((a, b) => a.p[0] - b.p[0] || a.p[1] - b.p[1]).map(({ p, front, kind, tone, jog }) => ({ p: /[ew]/.test(front) ? [p[0], p[1] + jog] : [p[0] + jog, p[1]], front, kind, tone }));
 }
 
-/** What stands on the lots: a fence round every fourth, and at every other house one thing at the roadside in front of it, some of
+/** What stands on the lots: a fence round every third, and at every other house one thing at the roadside in front of it, some of
  *  them wrecks. */
-export const PARKED = ['car', 'estate', 'none', 'wreck', 'none', 'car', 'palm', 'boat', 'none', 'wreck-caravan', 'none', 'estate', 'palm', 'none', 'wreck'];
-export const fenced = (h, i) => i % 4 === 1 && h.kind !== 'ruin';
+export const PARKED = ['car', 'estate', 'none', 'wreck', 'car', 'car', 'palm', 'boat', 'none', 'wreck-caravan', 'estate', 'estate', 'palm', 'none', 'wreck'];
+export const fenced = (h, i) => i % 3 === 1 && h.kind !== 'ruin';
 /** Palms on both sides of the Aisle of Palms, and the lines of poles through the town. */
 export const PALMS = [...[-1, 1].flatMap((side) => Array.from({ length: 13 }, (_, i) => [X('palms') + side * 9, Z('1st') + 35 + i * 44])), ...[['c', 48], ['d', 15], ['d', 53]].map(([id, along]) => [X(id) + along, Z('5th') + 15])];
-export const TOWN_POWER = [...['b', 'd', 'f'].map((id) => [[X(id) - 7, Z('1st') + 12], [X(id) - 7, Z('5th') - 12]]), [[X('a') + 12, Z('5th') + 7], [X('h') - 12, Z('5th') + 7]]];
+export const TOWN_POWER = [...['b', 'd', 'f', 'h'].map((id) => [[X(id) - 7, Z('1st') + 12], [X(id) - 7, Z('5th') - 12]]), [[X('a') + 12, Z('3rd') + 7], [X('h') - 12, Z('3rd') + 7]], [[X('a') + 12, Z('5th') + 7], [X('h') - 12, Z('5th') + 7]]];
 
 /** The beach: lines of old posts that walk out into the water, and what the water left. [what, at, yaw] */
 export const POSTS = [[[-1660, 1628], [-1668, 1690]], [[-1395, 1652], [-1382, 1712]], [[-1290, 1655], [-1284, 1715]]];

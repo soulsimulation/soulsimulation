@@ -7,7 +7,8 @@ is −z, east is +x, metres, the camp at 0, 0.
 | --- | --- | --- |
 | Tyre ring | 200 m north-west | the oval ring of tyres |
 | Camp Road | from the camp's west end | a dirt road, 1.5 km, to 1st Street |
-| Bombay Beach | 1.9 km south-west | avenues A to H and Aisle of Palms, 1st to 5th Street, 108 trailers, houses, shacks, caravans and roofless walls |
+| North Road | from the camp's west end | a dirt road, 0.8 km, past the tyre ring to Highway 111 |
+| Bombay Beach | 1.9 km south-west | avenues A to H and Aisle of Palms, 1st to 5th Street, of old worn asphalt, 108 trailers, houses, shacks, caravans and roofless walls |
 | The Inn | 2.0 km | Avenue A at 1st Street: a counter with stools, tables, a kitchen |
 | The Café | 1.8 km | 2nd Street: a counter and tables |
 | The Beach, the Pier | 2.2 km | the shore of the Salton Sea, south of the town |
@@ -15,11 +16,15 @@ is −z, east is +x, metres, the camp at 0, 0.
 | The Bushy Wash, the Green Basin | 1.0 to 2 km east | green strands of bushes that meet above the flats (whole size only) |
 
 A bus's round is drawn as one closed way (`bus-round`), with stops at the camp, the inn, the beach and the café.
-An open bus drives it by itself, in that order from the camp: inn, beach, café and back. A round takes about a quarter of an hour.
+It is only a line: the camp road's or the street's own surface shows. An open bus drives it by itself, in that order from the camp: inn, beach, café and back. A round takes about a quarter of an hour.
 
 A small train, an engine with two open wagons, goes there and back on the railway, 1.7 km, between two halts: one across
 the highway from the top of Avenue A, and one where the rails come nearest to the camp. A track leads there from the tyre
 ring.
+
+By car the way to town is 3 km: North Road, Highway 111 south-west, and in by Avenue A. It is level, 8 m wide and more, and
+crosses neither the railway nor the wash; the foot track to the camp's halt crosses the highway near (−540, −565).
+`CAR_WAY` in the layout holds its middle line, and `tools/template-clear/car-way.test.mjs` sweeps a car along it.
 
 ## How it is made
 
@@ -37,7 +42,7 @@ Open Database License (ODbL). 24 features of one small extract gave the places o
 and the café, rounded to 5 m. The extract is not in the repository. Taking more from the map, or taking it again, can
 bring the licence's share-alike rule with it: read it first.
 
-Every house is invented, and so is where it stands. The power line's place, the camp road, the flats, the bus's round
+Every house is invented, and so is where it stands. The power line's place, the camp road, the north road, the flats, the bus's round
 and the train's halts with their paths are not from map data. The tyre ring, the middle strand of the wash and the shore are those of `mars-two`.
 
 ## Known
