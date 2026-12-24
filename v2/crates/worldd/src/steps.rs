@@ -1935,7 +1935,14 @@ impl Engine {
                 if let Some(a) = child {
                     self.lift_waits(&mut tree, c, (activity, a), now);
                     // #9242: a lift that was ended waits for whoever stands beneath it, too.
+                    if let Some(k) = self.carries.get(&a) {
+                        eprintln!("DBG kept {:?} free {:?} goal {:?} land {:?} ends {}", self.kept_from(a),
+                            free.iter().map(|m| (m.body, self.may_send(&tree, c, (plan, k.board), m), c.input(m.body).map(|i| i.stance == sim::controller::Stance::Stand))).collect::<Vec<_>>(),
+                            goal_of(&tree, a), k.release_landing(None).map(|q| q.is_some()).map_err(|r| r.name), self.ends_now(&tree, c, a).is_some());
+                        eprintln!("DBG members {:?}", members.iter().map(|m| (m.body, self.activities.holder(m.body).is_none(), c.carried(m.body), b.asking(m.body), b.moving(m.body) == Some(m.intent), b.moving(m.body).is_none(), assigned.contains(&m.body), busy(activity, m.body))).collect::<Vec<_>>());
+                    }
                     let off = self.member_under_kept(&tree, b, a, &mut free);
+                    eprintln!("DBG off {:?}", off.as_ref().map(|v| v.len()).map_err(|r| r.name));
                     for (m, (node, point, facing)) in free.iter().zip(off.unwrap_or_default()) {
                         let key = (activity, m.body);
                         assigned.insert(m.body);
@@ -7380,6 +7387,7 @@ impl Engine {
         {
             self.led_near.remove(&crew);
         }
+        eprintln!("DBG2 crew {} led {:?} stall {:?} wait {:?} held_by {} walking {} retrying", show(crew), led_goal.map(|g| apart(front, g)), self.led_stalls.get(&crew).map(|l| now - l.2), self.build_waits.get(&crew).map(|w| w.said().0.name), self.held_by.contains_key(&crew), walking.contains(&(crew, m.body)));
         if given_up.is_none()
             && walking.contains(&(crew, m.body))
             && let Some(led) = self
@@ -7505,7 +7513,9 @@ impl Engine {
         // (#8717 part 1b). A set-down refused (a body where the part would rest) leaves the crew holding: that refusal
         // is the build's wait, asked again each pass.
         if let Some((_, why)) = given_up {
-            if let Err(r) = act(self, c, Verb::SetDown, BTreeMap::new()) {
+            let tried = act(self, c, Verb::SetDown, BTreeMap::new());
+            eprintln!("DBG2 given up {:?} unsettles {} fixed {} off {:?}: set-down {:?} lowering {} front {:?}", why.name, unsettles, fixed_stop, off_walk.is_some(), tried.as_ref().map_err(|r| (r.name, r.detail.clone())), self.carries.get(&crew).is_some_and(|k| k.lowering()), front);
+            if let Err(r) = tried {
                 // An upright stalled over a single edge still needs its hands.
                 // Once the recorded obstruction really clears, retry the walk
                 // from here under all the ordinary checks, with those same hands.
