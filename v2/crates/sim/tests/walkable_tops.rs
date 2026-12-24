@@ -2149,3 +2149,165 @@ fn headroom_rechecks_alternate_ends_against_the_current_cut() {
     assert!(c.step(&t.surfaces, TICK, TICK).refused.is_empty());
     assert_eq!(c.body(who).unwrap().pose.position, free);
 }
+
+/// How somebody of a height walks from `from` (mm) past somebody at `at`, turned by `turned` degrees, who lies along that
+/// way, or stands.
+struct Passed {
+    there: bool,
+    ticks: u32,
+    /// The nearest it came to their middle, or to their head or feet as they lie there, um.
+    nearest: i64,
+    /// The farthest off the line x = 0, um, and whether it was ever under a rail.
+    out: i64,
+    under: bool,
+}
+
+struct Past<'a> {
+    things: &'a [Placed],
+    height: i64,
+    at: [i64; 2],
+    turned: i64,
+    lying: bool,
+}
+
+impl Past<'_> {
+    /// Along the way to the first of `goals`, and from one to the next on a route the world gives it 0.3 m before.
+    fn goes(&self, from: [i64; 2], goals: &[[i64; 2]]) -> Passed {
+        use replica::bodies::{Class, SkillShape, Want};
+        use sim::controller::{Part, Stance};
+        let (mut t, g, _) = yard(self.things, [-7000, -7000, 7000, 7000]);
+        let build = of_height(self.height);
+        let frame = Frame {
+            node: g,
+            slot: None,
+        };
+        let on = |[x, z]: [i64; 2]| Vec3::new(x * 1000, 0, z * 1000);
+        let along = Quat::from_yaw_mdeg(self.turned * 1000).unwrap();
+        let walker = t.surfaces_for(build.size).unwrap()[&g]
+            .place_built(id(2), frame, on(from), Quat::IDENTITY, build)
+            .unwrap();
+        let other = t.surfaces[&g]
+            .place(id(3), frame, on(self.at), along)
+            .unwrap();
+        let mut r = Runner::new(TICK);
+        let c = &mut r.controller;
+        c.add_built(common::humanoid(), walker, build).unwrap();
+        c.add(common::humanoid(), other).unwrap();
+        if self.lying {
+            let legs = SkillShape {
+                name: replica::encode::Name::new("test:lie").unwrap(),
+                claims: vec![Want::All(Class::Locomotion)],
+                blocks: Vec::new(),
+                cancelled_by: Vec::new(),
+            };
+            let held = c.claim(id(3), &legs).unwrap();
+            c.set(id(3), held, Part::Stance(Stance::Lie)).unwrap();
+        }
+        let end = along.rotate(Vec3::new(570_000, 0, 0)).unwrap();
+        let mut goals = goals.iter().map(|p| on(*p));
+        let mut to = goals.next().unwrap();
+        walk(&mut r, &mut t, walker, SPEED, g, to).expect("a plan");
+        let mut w = Passed {
+            there: false,
+            ticks: 0,
+            nearest: i64::MAX,
+            out: 0,
+            under: false,
+        };
+        while !r.runs.is_empty() && w.ticks < 600 {
+            r.tick(&mut t).unwrap();
+            w.ticks += 1;
+            let body = *r.controller.body(id(2)).unwrap();
+            let p = body.pose.position;
+            w.under |= under_a_rail(p);
+            w.out = w.out.max(p.x.abs());
+            let q = r.controller.body(id(3)).unwrap().pose.position;
+            for k in [-1, 0, 1] {
+                let d = [p.x - q.x - k * end.x, p.z - q.z - k * end.z];
+                w.nearest = w.nearest.min((d[0].pow(2) + d[1].pow(2)).isqrt());
+            }
+            if common::dist(p, to) < 300_000
+                && let Some(next) = goals.next()
+            {
+                to = next;
+                r.route(id(2), &t.plan(&body, g, to).expect("a plan"));
+            }
+        }
+        w.there = arrived(&r, id(2)).is_some();
+        w
+    }
+}
+
+/// #10258 beside #8145: a body of 2.00 m goes through the strip between two rails too low for it, where somebody lies.
+/// Never under a rail; and wherever it comes through past one who stands there, it does past one who lies: a step that
+/// their head or feet bend at a rail is refused, and that ends no walk. One who lies along a rail it passes without
+/// stepping over them, and it goes along the edge itself where that is what is left.
+#[test]
+fn headroom_along_a_rail_past_somebody_who_lies_beside_it() {
+    let things = [boxes("rails", [0, 0], [900, 1550], 2000, RAILS)];
+    // As far off the strip's middle as it can walk: up to its room from a rail.
+    const EDGE: i64 = 457_000;
+    let (mut n, mut wrong, mut edge, mut late) = (0, Vec::new(), 0, 0);
+    let (mut along, mut nearest) = (0, i64::MAX);
+    for lies in (-460..=460_i64).step_by(40) {
+        for turned in [0, 10, 20, 30, 45, 60, 75, 90, 105, 120, 135, 150, 160, 170] {
+            let goes = |lying| {
+                let past = Past {
+                    things: &things,
+                    height: 2000,
+                    at: [lies, 0],
+                    turned,
+                    lying,
+                };
+                past.goes([0, -1833], &[[0, 1740]])
+            };
+            let (w, stood) = (goes(true), goes(false));
+            n += 1;
+            let beside = (75..=105).contains(&turned) && (100..=340).contains(&lies.abs());
+            if beside {
+                along += 1;
+                nearest = nearest.min(w.nearest);
+            }
+            edge += u32::from(w.there && w.out > EDGE && w.nearest >= 300_000);
+            late += u32::from(w.ticks > stood.ticks + 40);
+            if w.under || stood.there && !w.there || beside && w.nearest < 300_000 {
+                wrong.push(format!(
+                    "lying at {lies} turned {turned}: there {}, {} ticks ({} past one who stands), nearest {} um, out to {} um, under {}",
+                    w.there, w.ticks, stood.ticks, w.nearest, w.out, w.under
+                ));
+            }
+        }
+    }
+    println!(
+        "#10258 {n} ways to lie between two rails: {} wrong, {late} over 2 s longer, {edge} along a rail's edge and clear of \
+         them; {along} along a rail, nearest {nearest} um",
+        wrong.len()
+    );
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(edge >= 3 && along >= 20, "{edge} {along}");
+}
+
+/// #10258: the world gives a walk another route, to a goal farther on, before somebody who lies. How near it came to the old
+/// goal is no measure for the new one: it goes round their head and feet as one sent there at first does.
+#[test]
+fn i10258_on_a_new_route_it_goes_round_who_lies_as_on_its_first() {
+    for x in [-300, -100, 100, 300] {
+        for turned in [0, 20, 160] {
+            let past = Past {
+                things: &[],
+                height: 1750,
+                at: [x, 0],
+                turned,
+                lying: true,
+            };
+            let first = past.goes([0, -3000], &[[0, 3000]]);
+            let again = past.goes([0, -3000], &[[0, -1400], [0, 3000]]);
+            println!(
+                "#10258 lying at {x} turned {turned}: {} ticks, nearest {} um; on a second route {} ticks, {} um",
+                first.ticks, first.nearest, again.ticks, again.nearest
+            );
+            assert!(first.there && again.there, "{x} {turned}");
+            assert!(first.nearest.min(again.nearest) >= 300_000, "{x} {turned}");
+        }
+    }
+}

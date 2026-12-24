@@ -1450,6 +1450,21 @@ impl Controller {
         Ok(b)
     }
 
+    /// Whether the next step of `body` on `surface`, its own, by `input` would be refused: a dry run of the step it takes
+    /// ([`Surface::step_beside`]), with everybody near as the last tick left them.
+    pub fn refuses(
+        &self,
+        surface: &Surface,
+        body: Id,
+        input: ControllerInput,
+        dt: Micros,
+    ) -> bool {
+        self.body(body).is_some_and(|me| {
+            let (mut b, ground) = (*me, self.ground(body));
+            beside(surface, &mut b, input, ground, dt, 0, (&self.near, body)).is_err()
+        })
+    }
+
     /// Carries `body` along `track` from the next step, if `driver` holds its locomotion; its velocity input goes to
     /// still. `crossing-under-way` when it is already carried.
     pub fn cross(&mut self, body: Id, driver: Driver, track: Track) -> R<()> {
@@ -2646,6 +2661,27 @@ pub(crate) fn gait_cut(v: Vec3, ground: Ground) -> Vec3 {
     Vec3::new(cut(v.x), v.y, cut(v.z))
 }
 
+/// One step of `moved` on its surface `on` across `ground`, by `input`, cut to that ground's gait, for `dt` µs, along the
+/// edge of what is too low for it where it must ([`Surface::step_beside`]), clear of everybody near `id` ([`keeps_apart`]).
+fn beside(
+    on: &Surface,
+    moved: &mut Moved,
+    input: ControllerInput,
+    ground: Ground,
+    dt: Micros,
+    at: Micros,
+    (near, id): (&Index, Id),
+) -> R<Option<HandOff>> {
+    let input = ControllerInput {
+        velocity: gait_cut(input.velocity, ground),
+        ..input
+    };
+    let (node, _) = crate::index::place_of(moved);
+    let from = moved.pose.position;
+    let keeps = |asked: [i64; 2], to: [i64; 2]| keeps_apart(near, id, (node, from), asked, to);
+    on.step_beside(moved, input, dt, at, &keeps)
+}
+
 /// Whether a step along an edge keeps `body` clear of everybody `near` as the walk skill's guard does (#8145, #4215):
 /// from `from` on `node` to `to`, where the step it asked for would have ended at `asked` (both x and z). What of it goes
 /// toward another is at most half of what is between them beyond two personal radii and slack ([`LANDING_ROOM`]), for the
@@ -2874,13 +2910,10 @@ impl Slot {
             return false;
         };
         let input = ControllerInput {
-            velocity: gait_cut(self.input.velocity, self.ground),
+            velocity: self.input.velocity,
             mode: self.input.mode,
         };
-        let (node, _) = crate::index::place_of(&self.moved);
-        let from = self.moved.pose.position;
-        let keeps = |asked: [i64; 2], to: [i64; 2]| keeps_apart(near, id, (node, from), asked, to);
-        match on.step_beside(&mut self.moved, input, dt, at, &keeps) {
+        match beside(on, &mut self.moved, input, self.ground, dt, at, (near, id)) {
             Ok(Some(h)) => o.samples.push(h),
             Ok(None) => {}
             Err(r) => o.refused.push((id, r)),
