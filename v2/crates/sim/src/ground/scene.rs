@@ -504,6 +504,31 @@ fn chord_inside(ring: &[Xz], p: [i128; 2], denominator: i128) -> Result<bool, ()
     Ok(inside)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many edges [`chord_crossings`] was asked about.
+    static EDGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Where along the chord its line meets the line of each edge of `ring` that has not the whole chord on one side.
+fn chord_crossings(ring: &[Xz], from: [i128; 2], to: [i128; 2]) -> Result<Vec<ChordAt>, ()> {
+    #[cfg(test)]
+    EDGES.set(EDGES.get() + ring.len());
+    let mut out = Vec::new();
+    for k in 0..ring.len() {
+        let a = ring[k].map(i128::from);
+        let b = ring[(k + 1) % ring.len()].map(i128::from);
+        let f = chord_side(a, b, from)?;
+        let t = chord_side(a, b, to)?;
+        // Along the chord's line, or with the whole chord on one side of it: no crossing.
+        if f == t || f.signum() * t.signum() > 0 {
+            continue;
+        }
+        out.push(ChordAt::new(f, f.checked_sub(t).ok_or(())?)?);
+    }
+    Ok(out)
+}
+
 /// Exact union coverage of the triangles visited by the mover. Seam traversal rounds
 /// its working point to micrometres; this check prevents that rounding bridging a gap.
 pub(crate) fn chord_covered(from: [i128; 2], to: [i128; 2], triangles: &[[[i128; 2]; 3]]) -> bool {
@@ -669,6 +694,9 @@ impl Terrain {
             let near: Vec<_> = (self.tops.list.iter())
                 .filter(|(_, _, b)| all || meets(0, b) && meets(1, b))
                 .collect();
+            // Where the chord's line crosses the edges of each: the same for every cell, so found once, for the first
+            // cell that asks.
+            let mut crossed: Vec<Option<Vec<ChordAt>>> = vec![None; near.len()];
             for j in cells(1, along) {
                 let Some(row) = between(span, 1, edges(1, j))? else {
                     continue;
@@ -689,22 +717,16 @@ impl Terrain {
                         return Ok(false);
                     }
                     let mut cuts = vec![cell[0], cell[1]];
-                    for (ring, top, _) in &near {
+                    for ((ring, top, _), crossed) in near.iter().zip(&mut crossed) {
                         if i128::from(*top) <= i128::from(base)
                             || i128::from(*top) - i128::from(base) > i128::from(STEP) * 1000
                         {
                             continue;
                         }
-                        for k in 0..ring.len() {
-                            let a = ring[k].map(i128::from);
-                            let b = ring[(k + 1) % ring.len()].map(i128::from);
-                            let f = chord_side(a, b, from)?;
-                            let t = chord_side(a, b, to)?;
-                            // Along the chord's line, or with the whole chord on one side of it: no crossing.
-                            if f == t || f.signum() * t.signum() > 0 {
-                                continue;
-                            }
-                            let at = ChordAt::new(f, f.checked_sub(t).ok_or(())?)?;
+                        if crossed.is_none() {
+                            *crossed = Some(chord_crossings(ring, from, to)?);
+                        }
+                        for &at in crossed.iter().flatten() {
                             if at.cmp(cell[0])? != Less && at.cmp(cell[1])? != Greater {
                                 cuts.push(at);
                             }
@@ -3954,6 +3976,23 @@ mod legs {
             println!("{name}: refused, certified, only too long to reckon with before: {seen:?}");
             assert!(seen[..2].iter().all(|n| *n > 400), "{name}: {seen:?}");
         }
+    }
+
+    /// The edges of the covers near a leg are the leg's, not each cell's: every one is looked at once a tile.
+    #[test]
+    fn a_leg_looks_at_each_edge_near_it_once_a_tile() {
+        let grounds = grounds();
+        let (_, land, _) = &grounds[2];
+        let huge = [[-90, -90], [90, -90], [0, 90]].map(|p: [i128; 2]| p.map(|v| v * 1_000_000));
+        // In one tile, over six cells or more, on two covers that meet and beside a third, of four edges each.
+        let (from, to) = ([500_000, -1_000_000], [9_000_000, -1_000_000]);
+        EDGES.set(0);
+        assert!(land.check_level_chord(from, to, &huge, 150_000));
+        assert_eq!(EDGES.get(), 12);
+        // On from there into the next tile, where the third is as near and the first two reach too.
+        EDGES.set(0);
+        assert!(land.check_level_chord([-5_000_000, from[1]], to, &huge, 150_000));
+        assert_eq!(EDGES.get(), 24);
     }
 
     #[test]
