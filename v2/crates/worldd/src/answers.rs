@@ -14701,7 +14701,7 @@ fn way_searcher(events: Sender<Event>) -> std::io::Result<Sender<engine::Search>
                         Event::CrewWay(Box::new((*ask, way)))
                     }
                     engine::Search::Drive(mut ask) => {
-                        let none = sim::courses::driven::Found::None(None);
+                        let none = sim::courses::driven::Found::Unsure(None);
                         let found = caught(|| Ok(ask.go_on())).unwrap_or(Some(none));
                         let Some(found) = found else {
                             waiting.push_back(engine::Search::Drive(ask));
