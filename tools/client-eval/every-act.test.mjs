@@ -70,6 +70,7 @@ test('argDefect: an optional argument refused as missing, a part whose names not
   assert.equal(argDefect('arg-missing', 'stand', 'act park:x [bike=<id>] [stand=<slot>]').why, 'optional-arg-required');
   assert.equal(argDefect('arg-type', 'room', 'act go_to_room:x room=<part>').why, 'part-names-unlisted');
   assert.equal(argDefect('arg-missing', 'drawer', 'act open:x drawer=<part>').why, 'part-names-unlisted');
+  assert.equal(argDefect('arg-missing', 'it needs drawer (one of top, bottom); next: ask again with, for example, drawer=top', 'act open:x drawer=<part>').why, 'part-names-unlisted');
   assert.deepEqual(argDefect('arg-missing', 'thing', 'act take_out:x thing=<id>'), {}, 'an id the Soul must find is a stated rule');
 });
 
