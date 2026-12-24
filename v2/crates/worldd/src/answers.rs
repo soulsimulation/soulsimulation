@@ -4199,9 +4199,9 @@ impl Clock {
         let mut ids = Vec::new();
         replica::unnamed::ids(&intent.to_value(), &mut |id| ids.push(id));
         self.arriving = Some((key.clone(), sequence, ids));
-        // #8271: a check-only edit from anyone but a creator is refused here, before a Soul's act asks for its birth or
-        // wakes its body: a check writes nothing.
-        if check && !matches!(actor, Actor::Creator(_)) {
+        // #8271, #10197: an edit, an undo or a check-only edit from anyone but a creator or a creator's helper is refused
+        // here, before a Soul's act asks for its birth or wakes its body.
+        if edits && !matches!(actor, Actor::Creator(_)) {
             let a = self.refusal(actor, sequence, "edit.not-the-creator");
             return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
         }
@@ -15089,17 +15089,23 @@ fn edit_checker(
                             (None, _) => None,
                             (Some(w), c) => c.as_ref().map_or(Some(w.creator), |c| c.get()),
                         };
-                        let checked = if late || copy.version() < needed {
-                            Err(Refused {
-                                op: None,
-                                name: "edit.stale",
-                                detail: if late {
-                                    "the bodies at the job's tick were not built in time".into()
-                                } else {
-                                    "the published copy has not reached the map basis".into()
-                                },
-                            })
-                        } else {
+                        // A panic in it is answered by name, as in an edit's (#3958).
+                        let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            #[cfg(test)]
+                            if world.as_ref().is_some_and(|w| tests::breaks(w.creator)) {
+                                panic!("a test's panic in an undo's check");
+                            }
+                            if late || copy.version() < needed {
+                                return Err(Refused {
+                                    op: None,
+                                    name: "edit.stale",
+                                    detail: if late {
+                                        "the bodies at the job's tick were not built in time".into()
+                                    } else {
+                                        "the published copy has not reached the map basis".into()
+                                    },
+                                });
+                            }
                             crate::undo::check(
                                 crate::undo::Ask {
                                     actor,
@@ -15116,7 +15122,8 @@ fn edit_checker(
                                 },
                                 &mut town,
                             )
-                        };
+                        }))
+                        .unwrap_or_else(|p| Err(check_panicked(&mut town, p.as_ref())));
                         measures::EDIT_CHECKS.checked(&stages);
                         if events.send(Event::Undone(Box::new((id, checked)))).is_err() {
                             break;
@@ -15693,15 +15700,7 @@ fn edit_checker(
                             ))
                         })
                 }))
-                .unwrap_or_else(|p| {
-                    // Built whole again for the next edit, its classes prepared (#6285).
-                    town.reset();
-                    Err(Refused {
-                        op: None,
-                        name: EDIT_FAILED,
-                        detail: panic_text(p.as_ref()),
-                    })
-                });
+                .unwrap_or_else(|p| Err(check_panicked(&mut town, p.as_ref())));
                 measures::EDIT_CHECKS.checked(&stages);
                 if events.send(Event::Edited(Box::new((id, checked)))).is_err() {
                     break;
@@ -15728,10 +15727,21 @@ struct Held {
 
 /// #8271: a check-only edit that carries words (an event's): refused, since a check keeps none in the text store.
 const CHECK_WORDS: &str = "edit.check-has-words";
-/// An edit whose check panicked (#3958): answered by this name, the checker kept.
+/// An edit, an undo or a redo whose check panicked (#3958): answered by this name, the checker kept.
 const EDIT_FAILED: &str = "edit.failed";
 /// An edit sent when the checker's thread is gone (#3958): answered by this name, never left open.
 const EDIT_NO_CHECKER: &str = "edit.no-checker";
+
+/// What an edit, an undo or a redo whose check panicked is answered: `town` is built whole again for the next one, its
+/// classes prepared (#6285).
+fn check_panicked(town: &mut buildsafe::TownCopy, p: &(dyn std::any::Any + Send)) -> Refused {
+    town.reset();
+    Refused {
+        op: None,
+        name: EDIT_FAILED,
+        detail: panic_text(p),
+    }
+}
 
 /// A panic's message, as far as it has one.
 fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
@@ -17356,6 +17366,17 @@ mod tests {
         HELD.lock()
             .unwrap_or_else(|p| p.into_inner())
             .contains(&creator)
+    }
+
+    /// The creators whose worlds' edit checkers panic in the next undo they check (#10197).
+    static BREAKS: Mutex<BTreeSet<Id>> = Mutex::new(BTreeSet::new());
+
+    /// Whether the edit checker of `creator`'s world panics now ([`BREAKS`]): once each time it is asked to.
+    pub(super) fn breaks(creator: Id) -> bool {
+        BREAKS
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&creator)
     }
 
     /// How many checked edits the edit checker of each creator's world has put on its clock's queue (#8670), and the
@@ -19107,6 +19128,7 @@ mod tests {
         world: World,
         let_go: Arc<std::sync::atomic::AtomicUsize>,
         creator: Id,
+        root: Id,
         room: Id,
         item: Name,
         tick: i64,
@@ -19116,6 +19138,7 @@ mod tests {
         fn new(n: u64) -> Placing {
             let w = toggles::World::build(1, 0, 0);
             let tree = w.replica.tree();
+            let root = tree.node(tree.root()).unwrap().id();
             let room = tree.children(tree.root()).unwrap()[0];
             let room = tree.node(room).unwrap().id();
             let kinds = toggles::kinds();
@@ -19132,6 +19155,7 @@ mod tests {
                 world: start(w.replica, toggles::rules(), store, cfg).unwrap(),
                 let_go,
                 creator,
+                root,
                 room,
                 item,
                 tick: 0,
@@ -19181,10 +19205,23 @@ mod tests {
             expiry: Micros,
             parameters: BTreeMap<u64, Value>,
         ) -> Receiver<Vec<u8>> {
+            let creator = Actor::Creator(self.creator);
+            self.send_by(creator, sequence, planned, expiry, parameters)
+        }
+
+        /// The same, sent by `actor`.
+        fn send_by(
+            &self,
+            actor: Actor,
+            sequence: u64,
+            planned: u64,
+            expiry: Micros,
+            parameters: BTreeMap<u64, Value>,
+        ) -> Receiver<Vec<u8>> {
             send(
                 &self.world,
                 &Intent {
-                    actor: Actor::Creator(self.creator),
+                    actor,
                     verb: Name::new(replica::edit::wire::VERB).unwrap(),
                     target: None,
                     parameters,
@@ -19267,6 +19304,86 @@ mod tests {
             assert_eq!(name, ends, "undo {k}");
             version = now;
         }
+        p.world.stop();
+    }
+
+    /// #10197: who asks is looked at before the line: a Soul's edits and undos are refused by name, the creator's edit
+    /// sent in the same tick is taken, and so is one of the creator's helper under its claim.
+    #[test]
+    fn only_a_creators_edits_and_its_helpers_wait_in_the_checkers_line() {
+        use replica::edit::claims::F_CLAIMS;
+        use replica::edit::wire::{Asked, parameters_of, with_claim};
+        let mut p = Placing::new(3);
+        let soul = Actor::Soul(Id::new(Scope([0xdd; 16]), 1).unwrap());
+        let sent: Vec<_> = (1..=20)
+            .map(|k| {
+                let asked = match k % 2 {
+                    0 => parameters_of(&Asked::Undo),
+                    _ => p.place(k as i64),
+                };
+                p.send_by(soul, k, 0, Micros::MAX, asked)
+            })
+            .collect();
+        let placed = p.send(1, 0, Micros::MAX, p.place(1));
+        p.ticks(2);
+        let (name, version) = named(&answer(&placed));
+        assert_eq!(name, "receipt", "the creator's is taken");
+        for rx in &sent {
+            assert_eq!(named(&answer(rx)).0, "edit.not-the-creator");
+        }
+        // The creator gives a helper an area, 20 m to 40 m along the room, and the helper places a thing there.
+        let helper = Id::new(Scope([0xc9; 16]), 7).unwrap();
+        let name = |n: &str| Name::new(n).unwrap();
+        let int = replica::sky::int;
+        let claim = Value::Array(vec![
+            Value::Text(name("c:a")),
+            Value::Text(name("part:a")),
+            int(20_000),
+            int(-20_000),
+            int(40_000),
+            int(20_000),
+            Value::Text(name(&format!("helper:h{}-7", "c9".repeat(16)))),
+        ]);
+        let given = replica::edit::wire::parameters(&[replica::edit::Op::Set {
+            node: replica::edit::Ref::Node(p.root),
+            field: F_CLAIMS,
+            to: Value::Array(vec![claim]),
+        }]);
+        let given = p.send(2, version, Micros::MAX, given);
+        p.ticks(2);
+        let (ends, version) = named(&answer(&given));
+        assert_eq!(ends, "receipt", "the claim stands");
+        let under = with_claim(p.place(30), Some(&name("c:a")));
+        let built = p.send_by(Actor::Creator(helper), 1, version, Micros::MAX, under);
+        p.ticks(2);
+        assert_eq!(named(&answer(&built)).0, "receipt", "the helper's is taken");
+        p.world.stop();
+    }
+
+    /// #10197: an undo's check is contained like an edit's: answered by name, and the same undo sent again takes the
+    /// edit back.
+    #[test]
+    fn an_undo_whose_check_panics_is_answered_by_name_and_the_next_is_checked() {
+        use replica::edit::wire::{Asked, parameters_of};
+        let mut p = Placing::new(4);
+        let undo = || parameters_of(&Asked::Undo);
+        let mut version = 0;
+        let mut ends = Vec::new();
+        for (k, asked) in [p.place(1), undo(), undo(), p.place(2)]
+            .into_iter()
+            .enumerate()
+        {
+            if k == 1 {
+                let mut breaks = BREAKS.lock().unwrap_or_else(|p| p.into_inner());
+                breaks.insert(p.creator);
+            }
+            let sent = p.send(k as u64 + 1, version, Micros::MAX, asked);
+            p.ticks(2);
+            let (name, now) = named(&answer(&sent));
+            version = version.max(now);
+            ends.push(name);
+        }
+        assert_eq!(ends, ["receipt", EDIT_FAILED, "receipt", "receipt"]);
         p.world.stop();
     }
 
