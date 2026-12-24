@@ -704,16 +704,17 @@ fn i7793_a_beam_whose_ground_is_taken_comes_down_once_it_is_clear() {
     );
 }
 
-/// #7794: a beam that finds no ground where it lay nor beside it is set down where its crew stands, a minute on, and
-/// the build says so before: nobody is left holding it, and the next beam comes down.
+/// #7794: a beam that finds no ground where it lay nor beside it is set down, a minute on, where its crew stands or
+/// farther off (here they stand over what covers the pile, where it would tip), and the build says so before: nobody is
+/// left holding it, and the next beam comes down.
 #[test]
-fn i7794_a_beam_with_no_ground_at_its_pile_is_set_down_where_its_crew_stands() {
+fn i7794_a_beam_with_no_ground_at_its_pile_is_set_down_farther_off() {
     let y = Yard::prepare("take-apart-nowhere", BeforeJoining::CoveredPile);
     let (beam, crew, _) = y.in_hands(0);
     y.covered(beam, crew);
     let says = super::teardown::build_says(&y.w, y.apart).unwrap_or_default();
     assert!(
-        says.contains("a minute on sets it down where they stand"),
+        says.contains("a minute on sets it down where they stand or farther off"),
         "{says}"
     );
     let from = world_tick(&y.w);
@@ -726,7 +727,7 @@ fn i7794_a_beam_with_no_ground_at_its_pile_is_set_down_where_its_crew_stands() {
         pass(&y.w, Duration::from_secs(1));
     };
     while where_is(&y.w, beam).0 != Some(y.w.ground) {
-        within(90, "the beam is set down");
+        within(150, "the beam is set down");
     }
     let lay = y.beams.iter().find(|b| b.1 == beam).unwrap().2;
     let p = where_is(&y.w, beam).2;
@@ -736,7 +737,7 @@ fn i7794_a_beam_with_no_ground_at_its_pile_is_set_down_where_its_crew_stands() {
         world_since(&y.w, from)
     );
     while y.down().len() < 2 {
-        within(240, "the next beam comes down");
+        within(300, "the next beam comes down");
     }
 }
 

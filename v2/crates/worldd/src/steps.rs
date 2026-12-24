@@ -1824,6 +1824,19 @@ const TAKE_ROUND_KEPT: Micros = 5_000_000;
 
 /// How far beside where it lay a part taken down is laid, in mm across its line, tried in this order.
 const LAY_BESIDE: [i64; 7] = [0, 250, -250, 500, -500, 750, -750];
+/// #7794: the same farther off, once none of those was free for a minute and the part cannot be set down where its crew
+/// stands either.
+const LAY_FARTHER: [i64; 8] = [1000, -1000, 1500, -1500, 2000, -2000, 2500, -2500];
+
+/// The places a crew tries now to lay its part at.
+fn lay_places(tries: &crate::engine::LayTries) -> &'static [i64] {
+    if tries.kept_down.is_some() {
+        &LAY_FARTHER
+    } else {
+        &LAY_BESIDE
+    }
+}
+
 /// Whether what lies turned `q` in its ground's frame is turned as that ground is, within a degree.
 fn turned_as_its_ground(q: Quat) -> bool {
     [Vec3::new(1_000_000, 0, 0), Vec3::new(0, 1_000_000, 0)]
@@ -1852,6 +1865,7 @@ fn i7794_a_part_on_its_side_is_not_turned_as_its_ground() {
 /// How often a take-apart's crew takes up again a part that lies on the way back to where it lay: laid down out of its
 /// place first, or set down on the way. After that it stays where it is.
 const TAKEN_ON: u8 = 3;
+
 /// #7793: how far round where a part lay counts as beside it, µm: the farthest place tried, half a long part and a
 /// thing's own size.
 const LAY_NEAR: i64 = 4_000_000;
@@ -4367,7 +4381,7 @@ impl Engine {
             // is occupied. Try the next one once the same crew has its load back.
             if r.name == sim::edit::safety::OVERLAPS
                 && let Some(tries) = self.lay_tries.get(&crew)
-                && tries.tried < LAY_BESIDE.len()
+                && tries.tried < lay_places(tries).len()
             {
                 self.next_lay_place(crew, tries.tried, Some(r.clone()));
             }
@@ -9277,11 +9291,12 @@ impl Engine {
         // Where it lay, or beside it: a place the crew is not getting to in ten seconds (another part lies there
         // now, or beside it) is given up for the next one across the part's line, 250 mm further each side in turn.
         // All given up, the first is tried again once something that was there has moved or gone. A minute on the crew
-        // sets the part down where it stands (#7794): nobody is left holding it without an end.
+        // sets the part down where it stands, and where it cannot, farther off (#7794): nobody is left holding it.
         let tries = self.lay_tries.entry(crew).or_default();
         tries.pile = Some([at, behind]);
         let tried = tries.tried;
-        let Some(off) = LAY_BESIDE.get(tried).copied() else {
+        let (farther, places) = (tries.kept_down.is_some(), lay_places(tries));
+        let Some(off) = places.get(tried).copied() else {
             let c = &b.runner.controller;
             let round = self.lies_round(tree, c, ground, lay.position, &hands);
             let kept = self.lay_tries.entry(crew).or_default();
@@ -9292,23 +9307,22 @@ impl Engine {
                 round.iter().any(same)
             };
             let over = now - *since >= crate::assembly::STALLED_CLEARABLE;
-            if !was.iter().all(there) || (over && kept.kept_down.is_some()) {
+            if !was.iter().all(there) || (over && farther) {
                 self.lay_tries.remove(&crew);
                 self.told_walks.remove(&crew);
                 self.lay_ways.remove(&crew);
             } else if over {
+                // Where it is laid now it stays: the crew does not take it up again for the same pile.
+                kept.taken_on = TAKEN_ON;
                 let a = at_member(&m, crew, Verb::SetDown, BTreeMap::new());
                 let c = &mut b.runner.controller;
                 match self.act(tree, c, &mut b.slots, &b.town, &a, now) {
-                    Ok(()) => {
-                        // It stays there: the crew does not take it up again for the same pile.
-                        self.lay_tries.entry(crew).or_default().taken_on = TAKEN_ON;
-                        return Ok(None);
-                    }
-                    // Neither there nor here: the count begins again, and what keeps it up here is said.
+                    Ok(()) => return Ok(None),
+                    // Neither there nor here: farther off.
                     Err(r) => {
                         let kept = self.lay_tries.entry(crew).or_default();
                         (kept.blocked, kept.kept_down) = (None, Some(r));
+                        (kept.tried, kept.again) = (0, false);
                     }
                 }
             }
@@ -9318,10 +9332,10 @@ impl Engine {
             };
             let here = match self.lay_tries.get(&crew).and_then(|t| t.kept_down.as_ref()) {
                 Some(r) => format!(
-                    "or a minute on; it cannot be set down where they stand ({}: {})",
+                    "or a minute on; it cannot be set down where they stand either ({}: {})",
                     r.name, r.detail
                 ),
-                None => "and a minute on sets it down where they stand".to_owned(),
+                None => "and a minute on sets it down where they stand or farther off".to_owned(),
             };
             return Err(refusal(
                 "member.lay-blocked",
@@ -9329,7 +9343,7 @@ impl Engine {
                     "{} cannot be laid where it lay, nor up to {} mm beside it: its crew holds it, tries again once \
                      something there has moved, {here}{why}",
                     show(stock),
-                    LAY_BESIDE.iter().copied().max().unwrap_or(0)
+                    places.iter().copied().max().unwrap_or(0)
                 ),
             ));
         };
