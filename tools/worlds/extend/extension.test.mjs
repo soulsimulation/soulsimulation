@@ -45,7 +45,7 @@ function client(w, { refuse = () => null } = {}) {
     log.push(req); const names = {}, ref = (r) => names[r] ?? r;
     for (const o of req.ops) {
       if (o.op === 'define') { const e = JSON.parse(o.entry); kinds[`${e.kind}@1`] = { admits: Object.values(e.children).map((c) => c.kind) }; }
-      else if (o.op === 'rows') by(o.node).fields[o.field].push(...o.rows);
+      else if (o.op === 'rows') (by(o.node).fields[o.field] ??= []).push(...o.rows);
       else if (o.op === 'set') by(ref(o.node)).fields[o.field] = o.value;
       else if (o.op === 'place') {
         const id = names[o.name] = `a-${k++}`, parent = by(ref(o.in)), child = o.kind.includes('floor') ? 'eden:floor' : 'thing';
@@ -119,6 +119,22 @@ test('where the world pins two revisions of a kind, the new things take the one 
 test('what a template has standing in each other is left out by its kind and what holds it, and counted', () => {
   const all = ext(), x = ext({ without: ['eden:floor/eden:bed'] }); assert.deepEqual(x.left_out, { 'eden:floor/eden:bed': all.nodes.filter((n) => n.kind === 'eden:bed').length });
   assert.ok(x.left_out['eden:floor/eden:bed'] > 0); assert.equal(x.nodes.some((n) => n.kind === 'eden:bed'), false); assert.equal(x.nodes.length, all.nodes.length - x.left_out['eden:floor/eden:bed']);
+});
+test('what a template draws by definitions of its own comes along, and the colours of the ground are an old thing that changes', async () => {
+  const look = (ref, born) => [hex(ref), hex(JSON.stringify({ ref, born }))], on = (w, palette, ...looks) => { Object.assign(groundOf(w).fields, { [F.PALETTE]: palette, [F.LOOKS]: looks }); return w; };
+  const from = () => on(small(), 'souls:playa', look('seat@1', 10)), to = () => on(large(), 'souls:clay', look('seat@1', 11), look('yard-hut@1', 11)), e = ext({ from: from(), to: to() });
+  assert.deepEqual([e.looks, e.changed.map((c) => [c.kind, c.field, c.to]).at(-1)], [[look('yard-hut@1', 11)], ['eden:ground', F.PALETTE, 'souls:clay']]);
+  const c = client(from()), before = structuredClone(c.world), said = await send(e, { call: c.call, importOf, library }), g = groundOf(c.world);
+  assert.deepEqual([said.ok, said.the_same, said.changed_that_should_not, g.fields[F.PALETTE], g.fields[F.LOOKS]], [true, 4, [], 'souls:clay', [look('seat@1', 10), look('yard-hut@1', 11)]], JSON.stringify(said));
+  assert.deepEqual(planOf(e, c.world, new Map(Object.entries(PINNED).map(([k, v]) => [k, v.admits])), library).looks, [], 'and not a second time');
+  assert.deepEqual(unchanged(before, c.world, []).differ.map((d) => d.what).sort(), [`field ${F.PALETTE}`, `field ${F.PARAMS}`].sort(), 'without the list both changes are seen');
+  assert.deepEqual(c.log[0].ops.map((o) => o.op), ['rows', 'set'], 'both in the first edit');
+  const older = client(from(), { refuse: (r) => (r.ops.some((o) => o.value === 'souls:clay') ? { code: 'edit.ground-palette-unknown', detail: 'no such palette' } : null) }), no = await send(e, { call: older.call, importOf, library });
+  assert.deepEqual([no.code, no.edits, older.log.length], ['edit.ground-palette-unknown', 0, 0], 'a version without that palette: nothing stands');
+  g.fields[F.LOOKS][0] = look('seat@1', 12); assert.equal(unchanged(before, c.world, changesOf(e, before).changes).differ[0].what, 'its old definitions');
+  assert.throws(() => guard([{ op: 'rows', node: 'g', field: F.LOOKS, rows: [look('seat@1', 11)] }], { ground: 'g', tiles: new Set(), looks: new Set(['seat@1']), changes: [], made: new Set() }), { code: 'extend.touches' });
+  const painted = from(); groundOf(painted).fields[F.PALETTE] = 'souls:sand'; assert.deepEqual(changesOf(e, painted).kept.map((k) => k.kind), ['eden:ground'], 'colours somebody chose stay');
+  const wide = to(); groundOf(wide).fields[31] = 1; assert.throws(() => ext({ from: from(), to: wide }), { code: 'extend.old-differs' });
 });
 test('an edit that would touch an old thing is not sent', () => {
   const lists = { ground: 'a-2', tiles: new Set(['0,0']), changes: [{ id: 'a-4', field: F.PARAMS, from: hex('1'), to: hex('2') }], made: new Set(['a-9']) };

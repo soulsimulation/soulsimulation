@@ -20,7 +20,7 @@ import { deflateRawSync, inflateRawSync } from 'node:zlib';
 
 export const FORMAT = 'souls-extension/1';
 /** The importer's fields (`v2/tools/import-eden/src/lib.rs`), and a thing's words: aliases and what it is. */
-export const F = { ORIGIN: 1, DEF: 2, NAME: 4, OUTLINE: 11, SOLIDS: 12, SLOTS: 13, LINE: 16, LINE_WIDTH: 17, WATER: 18, PARAMS: 19, PLACE_OF: 20, SCALE: 23, TILE_SIZE: 24, TILES: 25, BORROWS: 27, COURSE: 80, ALIASES: 101, WHAT: 106, CALLS: 114 };
+export const F = { ORIGIN: 1, DEF: 2, NAME: 4, OUTLINE: 11, SOLIDS: 12, SLOTS: 13, LINE: 16, LINE_WIDTH: 17, WATER: 18, PARAMS: 19, PLACE_OF: 20, SCALE: 23, TILE_SIZE: 24, TILES: 25, BORROWS: 27, COURSE: 80, ALIASES: 101, LOOKS: 102, PALETTE: 103, WHAT: 106, CALLS: 114 };
 /** The class of a cell beyond the world's extent (packages/ground `MEDIUM.outside`). */
 export const OUTSIDE = 4;
 /** The most bytes of tiles one edit carries: about 96 tiles. A creator's edit may have 8 MiB, but the world commits an edit
@@ -235,7 +235,12 @@ export function compile({ name, from, to, about = [], library = new Map(), witho
   }
   const land = tilesOf(g1), old = tilesOf(g0);
   for (const [k, t] of old.at) { const u = land.at.get(k); if (u && !same([...t.h], [...u.h])) throw no('extend.old-differs', `the larger world shapes the old ground at tile ${k}`); }
-  return { format: FORMAT, name, tile: { side: land.side, n: land.n }, extent: extentOf(land), tiles: [...land.at.values()].map((t) => [t.tx, t.tz, pack(t.h), pack(t.c)]), changed, nodes: out, left_out: Object.fromEntries(leftOut), words, kinds: needs(out), revisions: revisionsOf(nodes),
+  // the ground itself: its colours are one more old thing that changes, and what a template draws by a definition of its own (`define`) comes along
+  const other = [...new Set([...Object.keys(g0.fields), ...Object.keys(g1.fields)])].map(Number).filter((k) => ![F.ORIGIN, F.TILES, F.LOOKS, F.PALETTE].includes(k) && !same(g0.fields[k] ?? null, g1.fields[k] ?? null));
+  if (other.length) throw no('extend.old-differs', `the larger world's ground differs from the old one's in field ${other.join(', ')}`);
+  if (g1.fields[F.PALETTE] !== undefined && !same(g0.fields[F.PALETTE] ?? null, g1.fields[F.PALETTE])) changed.push({ kind: plain(g0.kind), def: null, field: F.PALETTE, from: g0.fields[F.PALETTE] ?? null, to: g1.fields[F.PALETTE] });
+  const had = new Set((g0.fields[F.LOOKS] ?? []).map(([ref]) => textOf(ref))), looks = (g1.fields[F.LOOKS] ?? []).filter(([ref]) => !had.has(textOf(ref)));
+  return { format: FORMAT, name, tile: { side: land.side, n: land.n }, extent: extentOf(land), tiles: [...land.at.values()].map((t) => [t.tx, t.tz, pack(t.h), pack(t.c)]), changed, looks, nodes: out, left_out: Object.fromEntries(leftOut), words, kinds: needs(out), revisions: revisionsOf(nodes),
     goes: nodes.filter((n) => n.fields[F.COURSE] !== undefined && textOf(n.fields[F.ORIGIN])).map((n) => originFor(name, textOf(n.fields[F.ORIGIN]))),
     beside: [...new Set(crossing(out.filter((n) => n.parent === 'ground'), from.nodes.filter((n) => n.parent === g0.id), library).map(([, o]) => seenAs(o)))] };
 }
@@ -360,12 +365,15 @@ export function underWay(ext, live) {
 export function changesOf(ext, live) {
   const changes = [], kept = [];
   for (const c of ext.changed) {
-    const all = live.nodes.filter((n) => plain(n.kind) === c.kind && textOf(n.fields[F.DEF]) === c.def), n = all.find((x) => same(x.fields[c.field], c.from));
+    const all = live.nodes.filter((n) => plain(n.kind) === c.kind && same(textOf(n.fields[F.DEF]) ?? null, c.def)), n = all.find((x) => same(x.fields[c.field] ?? null, c.from));
     if (n) changes.push({ id: n.id, kind: c.kind, field: c.field, from: c.from, to: c.to });
     else for (const x of all) if (!same(x.fields[c.field], c.to)) kept.push({ id: x.id, kind: c.kind });
   }
   return { changes, kept };
 }
+
+/** The definitions that new things are drawn by and `live` has none of that name for: rows for its ground, where the page looks them up. */
+export const looksFor = (ext, live) => { const there = new Set((groundOf(live).fields[F.LOOKS] ?? []).map(([ref]) => textOf(ref))); return (ext.looks ?? []).filter(([ref]) => !there.has(textOf(ref))); };
 
 /** The new things as a file the client's import takes (`creator/genesis.mjs` importOf), for `live`; `lift` from `landOf`.
  *  What has its geometry in the world's own frame (a road, an area) stands at the origin and is not lifted. */
@@ -424,11 +432,12 @@ export function inTheWay(ext, live, library) {
 
 /** Throws unless `ops` leave alone all that was there: they may add tiles the ground has not, set what is listed in
  *  `changes`, place things on the ground or in things of this run (`made`), and link those. */
-export function guard(ops, { ground, tiles, changes, made }) {
+export function guard(ops, { ground, tiles, looks = new Set(), changes, made }) {
   const names = new Set(ops.filter((o) => o.op === 'place').map((o) => o.name)), mine = (id) => names.has(id) || made.has(id);
   const stop = (o, what) => { throw no('extend.touches', `${o.op} would touch ${what}, which was there and is not on the list: nothing of this edit is sent`); };
   for (const o of ops) {
     if (o.op === 'rows' && o.node === ground && o.field === F.TILES) { const old = o.rows.find(([x, z]) => tiles.has(`${x},${z}`)); if (old) stop(o, `the ground's tile ${old[0]},${old[1]}`); }
+    else if (o.op === 'rows' && o.node === ground && o.field === F.LOOKS) { const old = o.rows.find(([ref]) => looks.has(textOf(ref))); if (old) stop(o, `what the world draws ${textOf(old[0])} by`); }
     else if (o.op === 'set') { if (!mine(o.node) && !changes.some((c) => c.id === o.node && c.field === o.field && (same(c.to, o.value) || same(c.from, o.value)))) stop(o, `${o.node} (field ${o.field})`); }
     else if (o.op === 'define') continue; // a kind of the extension's own: nothing in the world is of it yet
     else if (o.op === 'place') { if (o.in !== ground && !mine(o.in)) stop(o, o.in); }

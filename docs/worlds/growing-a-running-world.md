@@ -19,7 +19,8 @@ What it holds to:
 
 - **Old things are not touched.** They are matched by what they are and where they stand, never by id. Each edit is
   checked before it is sent: one that would change, move or remove a thing that was there, or lay an old tile again, is
-  not sent (`extend.touches`). The one old thing that changes is the far backdrop, which begins at the new edge.
+  not sent (`extend.touches`). What may change is listed first (`changes`): the far backdrop, which begins at the new
+  edge, and the colours of the ground where the larger template has others. Colours somebody chose are left as they are.
 - **The land joins as it is.** New tiles start at the height the old edge has now and ease to the template's, so a hill
   somebody raised at the edge has no step behind it. The land goes in pieces of about 96 tiles, so that no edit takes
   the world longer than a step.
@@ -28,6 +29,9 @@ What it holds to:
   the entry of the kind it stands for, so a bus finds its road. `on_the_way` in the answer counts what goes on a course
   of its own (a bus, a train) and says why one stands. A library kind that the world lacks comes with a release
   (`extend.kind-missing`).
+- **Looks.** What a template draws by definitions of its own (`define`) comes with them in one edit (`looks_of_its_own`).
+  The ground's colours are set with them, first of all: a palette that the world's version has not is refused by name
+  before anything stands, and comes with a release.
 - **Far from the middle.** No floor or box of a thing is over 2 km across: more is refused (`edit.shape-too-large`). Where
   a road, a fence or a pier lies does not matter. Draw a longer road as two, and leave out the floors of wide painted
   ground as below.
