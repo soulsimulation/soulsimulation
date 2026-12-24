@@ -72,23 +72,21 @@ export const SEEN = 48;
 export const LOOKS: readonly (readonly [number, number, number])[] = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0]];
 export const upFor = (n: number): readonly [number, number, number] => (n < 4 ? [0, 1, 0] : [0, 0, 1]);
 
-export type ShellSeen = { /** How much of what is seen over the floor is frame. */ share: number; /** Its own colour, times that share. */ frame: THREE.Color; /** The share of the light behind the panes that comes through, times theirs. */ pane: THREE.Color; /** What thick panes give, inside, of the light that falls on them from without, times their share. */ glow?: THREE.Color };
-/** Sums up those pictures: four numbers a pixel, own colour and cover. */
-export function sumShell(data: ArrayLike<number>): ShellSeen {
-  const eye = new THREE.PerspectiveCamera(90, 1), dir = new THREE.Vector3(), frame = new THREE.Color(0, 0, 0), pane = new THREE.Color(0, 0, 0); let all = 0, share = 0;
-  for (let n = 0; n < 6; n++) {
-    eye.up.set(...upFor(n)); eye.lookAt(...LOOKS[n]); eye.updateMatrixWorld();
-    for (let j = 0; j < SEEN; j++) for (let i = 0; i < SEEN; i++) {
-      const u = (i + 0.5) / SEEN * 2 - 1, v = (j + 0.5) / SEEN * 2 - 1, w = (1 + u * u + v * v) ** -1.5;
-      if (dir.set(u, v, -1).normalize().applyQuaternion(eye.quaternion).y < 0) continue;   // the floor's half
-      const f = (j * SEEN * 6 + n * SEEN + i) * 4, p = f + SEEN * SEEN * 6 * 4, cover = Math.min(1, data[f + 3]), veil = Math.min(1, data[p + 3]), through = w * (1 - cover);
-      all += w; share += w * cover;
-      frame.r += w * cover * data[f]; frame.g += w * cover * data[f + 1]; frame.b += w * cover * data[f + 2];
-      pane.r += through * (1 - veil + veil * data[p]); pane.g += through * (1 - veil + veil * data[p + 1]); pane.b += through * (1 - veil + veil * data[p + 2]);
-    }
+/** GLSL, for the pass that sums those pictures up into two pixels: the frame's own colour times its share of all that is seen
+ *  over the floor, with that share; and the share of the light behind the panes that comes through, times theirs. It is done
+ *  on the card, as reading the pictures back would hold the page. Needs `ownColour`, which takes the page's tone off. */
+export const SUM_SHELL_GLSL = /* glsl */`
+float shellWeight( int n, float u, float v ) { return n == 4 || ( n < 4 && v >= 0.0 ) ? pow( 1.0 + u * u + v * v, -1.5 ) : 0.0; } // the floor's half is left out
+void sumShell( sampler2D seen, out vec4 frame, out vec4 pane ) {
+  float all = 0.0; frame = pane = vec4( 0.0 );
+  for ( int n = 0; n < 5; n ++ ) for ( int j = 0; j < ${SEEN}; j ++ ) for ( int i = 0; i < ${SEEN}; i ++ ) {
+    float w = shellWeight( n, ( float( i ) + 0.5 ) / ${(SEEN / 2).toFixed(1)} - 1.0, ( float( j ) + 0.5 ) / ${(SEEN / 2).toFixed(1)} - 1.0 );
+    if ( w <= 0.0 ) continue;
+    vec4 f = texelFetch( seen, ivec2( n * ${SEEN} + i, j ), 0 ), p = texelFetch( seen, ivec2( n * ${SEEN} + i, j + ${SEEN} ), 0 ); float cover = min( f.a, 1.0 );
+    all += w; frame += w * cover * vec4( ownColour( f ), 1.0 ); pane.rgb += w * ( 1.0 - cover ) * mix( vec3( 1.0 ), ownColour( p ), min( p.a, 1.0 ) );
   }
-  return { share: share / all, frame: frame.multiplyScalar(1 / all), pane: pane.multiplyScalar(1 / all) };
-}
+  frame /= all; pane /= all;
+}`;
 type Glass = { thickness?: number; body?: number };
 /** Thick coloured panes, each corner with its glass's metres in `_pane` and its colour (the record's `glass`): what they leave
  *  of light that comes through, and what glows in them of light that falls on them. Null: there are none, they are a film. */
@@ -106,19 +104,15 @@ export function thickPanes(meshes: readonly THREE.Mesh[], { thickness = 0, body 
   }
   return n ? { through: through.multiplyScalar(0.92 / n), glow: glow.multiplyScalar(1 / n) } : null;
 }
-/** The same shell with panes like that. */
-export const withThickPanes = (seen: ShellSeen, panes: ReturnType<typeof thickPanes>): ShellSeen => panes
-  ? { ...seen, pane: panes.through.clone().multiplyScalar(1 - seen.share), glow: panes.glow.clone().multiplyScalar(1 - seen.share) } : seen;
-/** What clean glass throws back of light from all sides. */
-const GLASS_BACK = 0.09;
-/** The light the shell sends to a side that sees nothing but the shell, for one of each light that comes to it: `floor`, what the
- *  floor sends up; `lamps`, what the lamps throw on the shell; `sky`, what is behind the panes; all as light on a flat side; and
- *  `sun`, its light on the panes, the mean of all of them. The hall's light is the sum of these times what is there. */
-export function hallGives({ share, frame, pane, glow }: ShellSeen, { floor, high }: Pick<HallPlan, 'floor' | 'high'>): Record<'floor' | 'lamps' | 'sky' | 'sun', THREE.Color> {
-  const sees = 1 / (1 + (high * high * Math.PI) / floor);   // the floor's part of what the shell looks at, for a cap of that height over it
-  const out = { floor: new THREE.Color(), lamps: new THREE.Color(), sky: new THREE.Color(), sun: new THREE.Color() };
-  for (const c of ['r', 'g', 'b'] as const) { const back = frame[c] + GLASS_BACK * (1 - share), all = 1 - back * (1 - sees), glows = glow?.[c] ?? 0; out.floor[c] = back * sees / all; out.lamps[c] = back / all; out.sky[c] = (pane[c] + glows) / all; out.sun[c] = glows / all; }
-  return out;
-}
+/** GLSL: the light a shell sends to a side that sees nothing but the shell, one colour channel of it. `frame`, `share`, `behind`:
+ *  the shell's (above), `behind` being all that comes in through the panes; `ground`, what the floor sends up; `lamps`, what
+ *  the lamps throw on the shell; all as light on a flat side. `sees`: the floor's part of what the shell looks at. */
+export const HALL_GLSL = /* glsl */`
+float hallLit( float frame, float share, float behind, float ground, float lamps, float sees ) {
+  float back = frame + 0.09 * ( 1.0 - share ); // clean glass throws back a little, too
+  return ( back * ( sees * ground + lamps ) + behind ) / ( 1.0 - back * ( 1.0 - sees ) );
+}`;
+/** That part, for a cap of the hall's height over its floor. */
+export const floorSeen = ({ floor, high }: Pick<HallPlan, 'floor' | 'high'>) => 1 / (1 + (high * high * Math.PI) / floor);
 /** The mean over the panes of a dome of the sun's light on them; `up`: the sine of its height. */
 export const onDome = (up: number) => Math.max(0, 1 + up) / 4;

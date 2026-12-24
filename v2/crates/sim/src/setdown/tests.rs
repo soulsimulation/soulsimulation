@@ -2045,6 +2045,7 @@ fn a_place_is_not_taken_where_the_thing_would_rest_in_a_box_under_its_footprint(
 }
 
 mod beside;
+mod choice;
 mod sized;
 mod stated;
 

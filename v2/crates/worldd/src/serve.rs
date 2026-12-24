@@ -28,6 +28,8 @@
 //! - `entries/`: the Soul Actions entries (`souls-entry/1`), one file each, read into the checkers' rules by kind.
 //!   An entry whose `roles` name two or more roles is also an activity kind (C30, [`activity_kinds`]).
 //!   `moves.json`, when there, is each move's reach (`{<move>: {reach_mm}}`).
+//! - `entries.shown`: what each kind the world has had keeps from view, so that what was hidden stays hidden
+//!   ([`worldd::closed::kept`]). Written by each start.
 //! - `log`: K4's log. Its first record is the import's part (`seed_parts`: its first few, for a large ground), every node and link the loader committed, so the log
 //!   holds the world from empty and a stream written from it draws the whole world. Once compacted (`compactor`,
 //!   #3837), the bytes before `log.cut` are a hole and the log is read from the cut.
@@ -1685,6 +1687,47 @@ pub(crate) fn template_pins(dir: &Path) -> R<(Vec<Name>, String)> {
     Ok((parent.kinds, built.kinds_text))
 }
 
+/// The world's kinds by full name, each with its owner, by this build's rules or by `header.kinds`: those its header
+/// pins, and those an earlier start defined in it. A creator's own have their records in the world and are left out.
+fn own_kinds(
+    dir: &Path,
+    built: &Built,
+    tree: &replica::tree::Tree,
+) -> Vec<(String, Option<String>)> {
+    use replica::kinds::defined;
+    let owners = owners(dir);
+    let pins = built.header.kinds.iter().map(|k| k.as_str().to_owned());
+    let earlier = defined::nodes(tree)
+        .into_iter()
+        .filter(|(_, full, bytes)| defined::stored(full, bytes).is_none())
+        .map(|(_, full, _)| full);
+    let owner = |k: &String| match built.rules.kinds.get(k) {
+        Some(rules) => Some(rules.owner.to_string()),
+        None => owners.get(k).cloned(),
+    };
+    pins.chain(earlier)
+        .map(|k| (k.clone(), owner(&k)))
+        .collect()
+}
+
+/// The plain kinds of the floors and rooms of the world, and of what they are in, at any depth.
+fn with_floors(tree: &replica::tree::Tree) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    let mut todo = vec![tree.root()];
+    while let Some(h) = todo.pop() {
+        todo.extend(tree.children(h).unwrap_or_default());
+        let Some(n) = tree.node(h) else { continue };
+        if [import_eden::FLOOR, import_eden::ROOM].contains(&plain(n.kind().as_str())) {
+            let mut at = Some(n);
+            while let Some(n) = at {
+                out.insert(plain(n.kind().as_str()).to_owned());
+                at = n.parent().and_then(|id| tree.node(tree.handle(id)?));
+            }
+        }
+    }
+    out
+}
+
 /// A world creator's principal as `world.json` and `seed --creator` write it, `<32 hex>-<counter>` (its grant is
 /// `creator-<32 hex>-<counter>`, G7b).
 fn creator_of(text: &str) -> R<Id> {
@@ -1706,6 +1749,16 @@ fn instance(root: Id) -> String {
 
 /// Every `souls-entry/1` file under `dir`, by kind.
 pub(crate) fn entries(dir: &Path, out: &mut Vec<(String, Json)>) -> R<()> {
+    let mut text = |p: &Path| std::fs::read_to_string(p).map(Some).map_err(io(p));
+    entries_by(dir, out, &mut text)
+}
+
+/// [`entries`], each file's text as `text` reads it: none passes the file over.
+fn entries_by(
+    dir: &Path,
+    out: &mut Vec<(String, Json)>,
+    text: &mut dyn FnMut(&Path) -> R<Option<String>>,
+) -> R<()> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(io(dir))?
         .filter_map(|e| Some(e.ok()?.path()))
@@ -1713,9 +1766,9 @@ pub(crate) fn entries(dir: &Path, out: &mut Vec<(String, Json)>) -> R<()> {
     paths.sort();
     for p in paths {
         if p.is_dir() {
-            entries(&p, out)?;
+            entries_by(&p, out, text)?;
         } else if p.extension().is_some_and(|x| x == "json") {
-            let text = std::fs::read_to_string(&p).map_err(io(&p))?;
+            let Some(text) = text(&p)? else { continue };
             let Ok(v) = json::parse(&text) else { continue };
             if v.get("format").and_then(Json::str) != Some("souls-entry/1") {
                 continue;
@@ -4395,12 +4448,14 @@ fn archive_parts(
             feed.cut
         );
     }
-    // How far its closed objects reach, for the log's compactor (#3837), and what the open one holds (#9795).
-    let publish = |a: &Archiver<Again>| {
+    // How far its closed objects reach, for the log's compactor (#3837), and no farther than the parts taken since it
+    // began: each of those was found to be the one that is archived ([`Archiver::push`]). And what the open one holds
+    // (#9795).
+    let publish = |a: &Archiver<Again>, place: &Place| {
         measures::ARCHIVE_OPEN.set(a.packer.open_records());
-        closed(a.durable_cursor())
+        closed(a.durable_cursor().min(place.at))
     };
-    publish(&a);
+    publish(&a, &feed.place);
     let mut indexed = a.shelf.writes.bundles;
     // One that began anew publishes nothing of the day it is in until it has taken every part it had taken before, so what
     // viewers have stays as long as it was; then at once, also when no part comes, and has caught up
@@ -4430,7 +4485,7 @@ fn archive_parts(
             }
             a.publish_open()?;
             a.shelf.flush()?;
-            publish(&a);
+            publish(&a, &feed.place);
             last.done.store(true, std::sync::atomic::Ordering::Release);
             loop {
                 std::thread::park();
@@ -4473,7 +4528,7 @@ fn archive_parts(
             a.shelf.flush()?;
             indexed = a.shelf.writes.bundles;
         }
-        publish(&a);
+        publish(&a, &feed.place);
         let due = match feed.place.ended {
             0 => viewed.elapsed() >= VIEWS_EVERY,
             _ => feed.place.at >= feed.place.furthest,
@@ -4527,10 +4582,11 @@ struct Feed {
 
 impl Feed {
     /// #9833: for an archiver that began anew as `a`: every part it needs is read from the log again, before any the
-    /// world hands on from here. A fork's needs those its closed objects do not hold. Any other makes its public history
-    /// again, so it needs every part from the log's cut as that is now, and takes those before it from its closed objects
-    /// ([`Archiver::resume_public`], which refuses a log that starts after they end). The channel's parts are let go: each
-    /// is in the log.
+    /// world hands on from here. A fork's needs those its closed objects do not hold, and of those they hold the ones
+    /// not compared with them yet since the world's start, the last one taken too: it may be the one that ended it. Any
+    /// other makes its public history again, so it needs every part from the log's cut as that is now, and takes those
+    /// before it from its closed objects ([`Archiver::resume_public`], which refuses a log that starts after they end).
+    /// The channel's parts are let go: each is in the log.
     fn read_again(&mut self, a: &Archiver<Again>) -> Result<(), Refusal> {
         let cut =
             sim::log::compact::read_cut(&self.log.path)?.map_or((0, 0), |c| (c.at.record, c.note));
@@ -4545,7 +4601,9 @@ impl Feed {
                     ),
                 });
             }
-            (at, at)
+            let compared = self.place.at.saturating_sub(1).max(self.base);
+            let from = at.min(compared).max(cut.0);
+            (from, from)
         } else {
             self.cut = cut.1;
             cut
@@ -5213,9 +5271,22 @@ fn serve(args: &[String]) -> R<()> {
     if meta.get("fork") == Some(&Json::Bool(true)) && crate::entries_mend::at_start(&dir)? {
         read = supervisor::deploy::entries_digest(&dir.join("entries"));
     }
+    let mut unread = Vec::new();
     if dir.join("entries").is_dir() {
-        entries(&dir.join("entries"), &mut kinds)?;
+        entries_by(&dir.join("entries"), &mut kinds, &mut |p| {
+            Ok(crate::missing_entries::text(p, &mut unread))
+        })?;
+        crate::missing_entries::tell(&unread);
     }
+    let lost = {
+        use worldd::closed::kept::Lost;
+        let name = |(p, _): &(PathBuf, String)| Some(p.file_name()?.to_string_lossy().into_owned());
+        match read {
+            _ if !unread.is_empty() => Lost::Files(unread.iter().filter_map(name).collect()),
+            None if kinds.is_empty() && crate::missing_entries::had(&dir) => Lost::Set,
+            _ => Lost::Nothing,
+        }
+    };
     stamp("entries");
     let _ = COURSES_CACHE.set(dir.join("facts.courses"));
     // S5: a world's newest checkpoint is read while its facts are built, once (#5513): the engine takes what is read,
@@ -5509,6 +5580,20 @@ fn serve(args: &[String]) -> R<()> {
     // planner commit the edits that change the ground (BUILDSAFE) under their doors' rules, made before: each takes the
     // rules as they are now, a changed added kind at the world's revision included.
     let mut define = added_kinds(&mut built, &town.tree, &kinds);
+    {
+        use worldd::closed::kept::{Lost, Read, start};
+        let places = match lost {
+            Lost::Nothing => Default::default(),
+            _ => with_floors(&town.tree),
+        };
+        let read = Read {
+            entries: &kinds,
+            kinds: &own_kinds(&dir, &built, &town.tree),
+            lost: &lost,
+            places: &places,
+        };
+        start(&dir, &read);
+    }
     let kind_bindings = served_kind_bindings(
         &built,
         replica::kinds::defined::nodes(&town.tree)
@@ -5778,7 +5863,8 @@ fn serve(args: &[String]) -> R<()> {
     .map_err(|e| format!("the text store: {}", refusal(e)))?;
     let text = Arc::new(text);
     worldd::words::tell(&text, 0);
-    let mend = worldd::words::mend(&text);
+    let first = resumed.is_none() && !answers::ticked(&found.records);
+    let mend = worldd::words::mend(&text, first);
     // A removal of a person's words asked while the world runs, taken on a thread of its own (W7, `worldd::removal`).
     worldd::removal::watch(dir.clone(), Arc::clone(&text)).map_err(|e| e.to_string())?;
     let (mut off, with) = match &bucket {
@@ -6200,6 +6286,7 @@ fn serve(args: &[String]) -> R<()> {
     let stream_history = disk.clone();
     // What a closed container holds stays out of the public stream too (#3948).
     let stream_closed = closed_kinds.clone();
+    let stream_hides = closed_kinds.digest();
     let (stream_tx, stream_rx) = channel::<(u64, Vec<u8>)>();
     // At most [`STREAM_WINDOW`] of records wait in that channel; past it they stay in the log for the stream to read.
     let stream_hand = Handover::gauged(STREAM_WINDOW, &measures::STREAM_QUEUE);
@@ -6351,6 +6438,7 @@ fn serve(args: &[String]) -> R<()> {
                                     &stream_header,
                                     &stream_store,
                                     &fault,
+                                    &stream_hides,
                                     answers::now() / 1000,
                                 ) {
                                     Ok(a) => {
@@ -8059,6 +8147,11 @@ mod tests {
 
         /// [`Staged::new`], only its first `most` parts in its log yet.
         fn logging(name: &str, fork: bool, most: usize) -> Staged {
+            Self::living(name, fork, most, u64::MAX)
+        }
+
+        /// [`Staged::logging`], a life of the same world that goes another way from tick `alike` on.
+        fn living(name: &str, fork: bool, most: usize, alike: u64) -> Staged {
             use archive::script;
             use sim::checkpoint::{Blobs, Checkpoints};
             let dir = std::env::temp_dir().join(format!("{name}-{fork}-{}", std::process::id()));
@@ -8084,7 +8177,7 @@ mod tests {
                 ArchiveBase::read(w.header.stored(), &bytes).unwrap()
             });
             for t in 0..180u64 {
-                script::tick(&mut w, t * 60, 2, 30 * 20);
+                script::tick(&mut w, t * 60, if t < alike { 2 } else { 3 }, 30 * 20);
             }
             let parts = made.borrow().clone();
             let most = most.min(parts.len());
@@ -8789,6 +8882,116 @@ mod tests {
             let _ = std::fs::remove_dir_all(&first.dir);
             let _ = std::fs::remove_dir_all(&second.dir);
         }
+    }
+
+    /// #9833: the archive holds what another life of the world wrote after a start they share. The archiver finds it at
+    /// the first part that differs: it ends for good and `health.json` says so, nothing is added, and the compactor is
+    /// never told that those parts are archived, so the log keeps its own.
+    #[test]
+    fn i9833_an_archive_of_another_life_is_told_and_the_log_keeps_its_own() {
+        use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        for fork in [false, true] {
+            let other = Staged::new("archiver-other", fork);
+            let own = Staged::living("archiver-own", fork, usize::MAX, 90);
+            let both = other.parts.iter().zip(&own.parts);
+            let shared = both.take_while(|(a, b)| a == b).count();
+            assert!(shared > 0 && shared < own.parts.len(), "{shared}");
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let mut work = other.at_work(&s, "w");
+            for (n, p) in other.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            work.ends().1.expect("the other life is archived");
+            let private = || -> Vec<String> {
+                let keys = s.paths().into_iter();
+                keys.filter(|k| k.contains("/archive/")).collect()
+            };
+            let held = private();
+            let reach = Arc::new(AtomicU64::new(0));
+            let told = Arc::clone(&reach);
+            let closed = move |n| {
+                told.fetch_max(n, SeqCst);
+            };
+            let mut work = own.at_work_with(&s, "w", Box::new(|| Ok(())), closed);
+            for (n, p) in own.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            until("it ends", || work.thread.is_finished());
+            let e = work.ends().1.expect_err("it ends");
+            let want = format!("record {shared} is archived with other bytes");
+            assert_eq!((e.name, e.detail), ("archive-source-mismatch", want));
+            let said = measures::ARCHIVE.said();
+            let want = "{\"state\":\"stopped\",\"fault\":\"archive-source-mismatch: ";
+            assert!(said.starts_with(want), "fork {fork}: {said}");
+            assert_eq!(private(), held, "fork {fork}: nothing is added");
+            let reach = reach.load(SeqCst);
+            assert!(reach <= shared as u64, "fork {fork}: {reach} of {shared}");
+            let _ = std::fs::remove_dir_all(&other.dir);
+            let _ = std::fs::remove_dir_all(&own.dir);
+        }
+    }
+
+    /// #9833: an archiver that begins anew before it has compared all that its closed objects hold goes on comparing where
+    /// it was: another life's archive is told as it is without a fault, wherever the panic came.
+    #[test]
+    fn i9833_an_archiver_that_begins_anew_compares_what_it_had_not_yet() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        let other = Staged::new("archiver-other-anew", true);
+        let own = Staged::living("archiver-own-anew", true, usize::MAX, 90);
+        let both = other.parts.iter().zip(&own.parts);
+        let shared = both.take_while(|(a, b)| a == b).count();
+        let archived = shared + 20;
+        assert!(shared > 0 && archived < own.parts.len(), "{shared}");
+        let mut panicked = 0;
+        for k in 0..12 {
+            let name = format!("w{k}");
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let mut work = other.at_work(&s, &name);
+            for (n, p) in other.parts[..archived].iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            work.ends().1.expect("the other life is archived");
+            // It asks for its claim as it begins anew: only once the world has handed on all its parts.
+            let handed = Arc::new(AtomicBool::new(false));
+            let ours = {
+                let handed = Arc::clone(&handed);
+                move || {
+                    until("all is handed on", || handed.load(SeqCst));
+                    Ok(())
+                }
+            };
+            let reach = Arc::new(AtomicU64::new(0));
+            let told = Arc::clone(&reach);
+            let closed = move |n| {
+                told.fetch_max(n, SeqCst);
+            };
+            let public = own.dir.join(&name).join("history");
+            STAGED_PANICS.lock().unwrap().insert(public.clone(), k);
+            let mut work = own.at_work_with(&s, &name, Box::new(ours), closed);
+            for (n, p) in own.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            handed.store(true, SeqCst);
+            until("it ends", || work.thread.is_finished());
+            if STAGED_PANICS.lock().unwrap().remove(&public).is_none() {
+                assert_eq!(work.opens(), 2, "{name}: it began anew");
+                panicked += 1;
+            }
+            let e = work.ends().1.expect_err("it ends");
+            let want = format!("record {shared} is archived with other bytes");
+            assert_eq!(
+                (e.name, e.detail),
+                ("archive-source-mismatch", want),
+                "{name}"
+            );
+            let reach = reach.load(SeqCst);
+            assert!(reach <= shared as u64, "{name}: {reach} of {shared}");
+        }
+        assert!(panicked >= 4, "{panicked} panics before it was told");
+        let _ = std::fs::remove_dir_all(&other.dir);
+        let _ = std::fs::remove_dir_all(&own.dir);
     }
 
     /// #9833: a public file that is there with other bytes is written over only by the process that holds the claim.
