@@ -25,14 +25,14 @@ export function reach(leg: Leg, hip: V, foot: V, toe = 0) {
   const flat = unit([foot[0] - hip[0], 0, foot[2] - hip[2]]), up = [0, 1, 0];
   const slant = 0.20 + toe, L1 = FEMUR * leg.long, L2 = TIBIA * leg.long, L3 = TARSUS * leg.long;
   const down = unit(add(mul(flat, Math.sin(slant)), mul(up, -Math.cos(slant))));
-  const ankle = mad(mad(foot, up, -SOLE), down, -L3);
+  const tip = mad(foot, up, -SOLE), ankle = mad(tip, down, -L3);
   const d = sub(ankle, hip), D = clamp(len(d), Math.abs(L1 - L2) + 1e-4, L1 + L2 - 1e-4), dir = unit(d);
   const a = (L1 * L1 - L2 * L2 + D * D) / (2 * D), h = Math.sqrt(Math.max(0, L1 * L1 - a * a));
   const side = unit(cross(up, flat)), lift = unit(add(cross(dir, side), mul(side, leg.lean * leg.side)));
   const rise = unit(sub(lift, mul(dir, dot(lift, dir)))), sign = rise[1] < 0 ? -1 : 1;
   const knee = add(mad(hip, dir, a), mul(rise, h * sign));
   const bone = (from: V, to: V) => { const x = unit(sub(to, from)), z = unit(cross(x, mad(up, flat, 0.9))), y = cross(z, x); return frame(from, x, y, z); };
-  return { femur: bone(hip, knee), tibia: bone(knee, ankle), tarsus: bone(ankle, foot), knee, ankle, stretch: len(d) / (L1 + L2) };
+  return { femur: bone(hip, knee), tibia: bone(knee, ankle), tarsus: bone(ankle, tip), knee, ankle, stretch: len(d) / (L1 + L2) };
 }
 
 /** Bone list, parents first. Each has its frame in the standing pose, in the model's space. */

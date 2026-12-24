@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as THREE from 'three';
+import { loadLook, type State } from '../looks.ts';
+import { at as put, deg } from './math.ts';
+import { LEGS, SOLE, TARSUS } from './rig.ts';
+import { level, RIG, type Level } from './shape.ts';
+import { Walk } from './walk.ts';
+
+/** A way with a rest, a turn on the spot, a sudden start at a run, a curve and a stop, in the form of the engine's rows. */
+function way() {
+  const rows: State[] = []; let x = 0, z = 0, h = 0, went = 0;
+  for (let t = 0; t <= 14000; t += 20) {
+    const s = t / 1000, doing = s < 1 ? 'looks' : s < 2 ? 'turns' : s < 5 ? 'hurries' : s < 10 ? 'walks' : 'waits';
+    const speed = doing === 'hurries' ? Math.min(600, (s - 2) * 1100) : doing === 'walks' ? Math.max(250, 600 - (s - 5) * 900) * Math.min(1, (10 - s) * 3) : 0;
+    h += doing === 'turns' ? 135 * 0.02 : doing === 'walks' ? 25 * 0.02 : 0; went += speed * 0.02; x += speed * 0.02 * Math.sin(h * deg); z += speed * 0.02 * Math.cos(h * deg);
+    rows.push({ t, x, y: 0, z, heading: (h * 1000) % 360000, speed, went, doing, sees: doing === 'waits' ? 90000 : null, fresh: t === 0 });
+  }
+  const mid = (a: number, b: number, u: number) => a + (b - a) * u;
+  return (t: number): State | null => {
+    const f = t / 20, i = Math.floor(f), a = rows[i], b = rows[i + 1]; if (!a || !b) return null; const u = f - i;
+    return { ...a, t, x: mid(a.x, b.x, u), z: mid(a.z, b.z, u), heading: a.heading + ((b.heading - a.heading + 540000) % 360000 - 180000) * u, speed: mid(a.speed, b.speed, u), went: mid(a.went, b.went, u) };
+  };
+}
+
+for (const size of [1, 0.7]) test(`feet hold the ground, size ${size}`, () => {
+  const at = way(), walk = new Walk(RIG, 7, size), held: (number[] | null)[] = LEGS.map(() => null); let steps = 0;
+  for (let t = 0; t < 13900; t += 1000 / 60) {
+    const pose = walk.step(at(t)!, 1 / 60, at), g = walk.place, c = Math.cos(g.yaw), s = Math.sin(g.yaw);
+    assert.ok(pose.every((m) => m.every(Number.isFinite)), `numbers at ${t}`);
+    assert.ok(walk.stretch < 0.99, `a leg drawn out to ${walk.stretch} at ${t}`);
+    assert.ok(walk.feet.filter((f) => !f.up).length >= 3, `three feet down at ${t}`);
+    LEGS.forEach((leg, i) => {
+      const p = put(pose[RIG.findIndex((b) => b.name === `${leg.id}-tarsus`)], [TARSUS * leg.long, 0, 0]), tip = [g.x + (p[0] * c + p[2] * s) * size, (p[1] + SOLE) * size, g.z + (-p[0] * s + p[2] * c) * size];
+      assert.ok(tip[1] > -1e-5, `${leg.id} under the ground at ${t}`);
+      if (walk.feet[i].up) { held[i] = null; return; }
+      if (!held[i]) steps++; held[i] ??= tip;
+      assert.ok(Math.hypot(...tip.map((v, k) => v - held[i]![k])) < 1e-5, `${leg.id} slides at ${t}`);
+    });
+  }
+  assert.ok(steps > 60, `it walks: ${steps} steps`);
+});
+
+test('each level is whole and within its count', () => {
+  for (const [name, most] of [['near', 44000], ['middle', 10500], ['far', 2100]] as [Level, number][]) {
+    const m = level(name), n = m.position.length / 3;
+    assert.ok(m.index.length / 3 <= most && n < 65536, `${name}: ${m.index.length / 3} triangles, ${n} points`);
+    assert.ok([m.position, m.normal, m.uv, m.weight].every((a) => a.every(Number.isFinite)) && m.index.every((i) => i < n) && m.joint.every((j) => j < RIG.length));
+    for (let i = 0; i < n; i++) assert.ok(Math.abs(m.weight[4 * i] + m.weight[4 * i + 1] + m.weight[4 * i + 2] + m.weight[4 * i + 3] - 1) < 1e-6);
+  }
+});
+
+test('the look is found by its name and makes a body for the page', async () => {
+  assert.equal(await loadLook('look:nothing'), null); assert.equal(await loadLook('toString'), null);
+  const look = (await loadLook('look:bugbot'))!, a = look.make(1, { colouring: 'amber' }), b = look.make(2, { size: 0.8, colouring: 'amber' }), at = way();
+  assert.ok(a.size >= 0.7 && a.size <= 1); assert.equal(b.size, 0.8);
+  await Promise.all([a.ready, b.ready]); assert.equal(a.object.visible, false);
+  a.step({ ...at(5000)!, fresh: true }, 1 / 60, at); assert.equal(a.object.visible, true);
+  const meshes = (a.object as THREE.LOD).levels.map((l) => l.object as THREE.SkinnedMesh); assert.equal(meshes.length, 3);
+  a.object.updateMatrixWorld(true); meshes[0].skeleton.update();
+  const box = new THREE.Box3(), v = new THREE.Vector3(); for (let i = 0; i < meshes[0].geometry.attributes.position.count; i += 3) { meshes[0].getVertexPosition(i, v); assert.ok(meshes[0].boundingSphere!.containsPoint(v), 'inside its bounds'); box.expandByPoint(v.applyMatrix4(a.object.matrixWorld)); }
+  const s = box.getSize(v); assert.ok(s.x < 0.5 && s.z < 0.5 && s.y > 0.25 && s.y < 0.46 && Math.abs(box.min.y) < 0.003, `drawn ${s.toArray()} from ${box.min.y}`);
+  a.dispose(); b.dispose();
+});

@@ -3,7 +3,7 @@
 // it cannot slide; where it comes down is worked out from where the body WILL be, by reading the way ahead (`at`).
 // The step runs on ground covered, not on time: `went`, and the arc the feet turn through while it turns on the spot.
 import { angleTo, at as put, clamp, deg, euler, len, mix, mix3, smooth, sub, times, undo, type V } from './math.ts';
-import { ANTENNA_BONES, BODY, LEGS, reach, type Bone } from './rig.ts';
+import { ANTENNA_BONES, BODY, FEMUR, LEGS, reach, TIBIA, type Bone } from './rig.ts';
 
 /** One moment of a body the world moves. Millimetres, millidegrees (0 faces +z, 90000 faces +x), milliseconds. */
 export type State = { t: number; x: number; y: number; z: number; heading: number; speed: number; went: number; doing: string; sees: number | null; fresh?: boolean };
@@ -12,13 +12,15 @@ export type Ground = (x: number, z: number, y: number) => number;
 
 /** Metres of one full cycle of all legs at size 1; it stretches when the body hurries. */
 export const CYCLE = 0.140, CYCLE_HURRY = 0.185;
+const REACH = 0.26;                   // cycles a standing foot may fall behind its place before the others have to be down
 const HOLD = 0.56;                    // the part of a cycle a foot is down
 const TURN_R = 0.150;                 // turning by one radian counts as this much ground
 const DROP = 0.10;                    // seconds a lifted foot takes to come down when the ground stops passing
+const FULL = 0.965;                   // the longest a leg is ever drawn out
 const LIFT = 0.024, SEE = 1400, EVERY = 50;
 const GROUP = [0, 0.5, 0, 0.5, 0, 0.5]; // left front, right middle, left back go together; then the others
 
-type Foot = { at: V; up: boolean; from: V; to: V; p0: number; p1: number; k: number; clock: number; toe: number };
+type Foot = { at: V; up: boolean; from: V; to: V; p0: number; p1: number; k: number; clock: number; toe: number; most: number };
 type Glimpse = { x: number; z: number; yaw: number; p: number };
 /** A value that follows its aim like a sprung thing: `w` how fast, `d` how much it swings past (1 not at all). */
 class Spring {
@@ -40,7 +42,7 @@ export class Walk {
   stretch = 0;
   readonly size: number;
   private readonly seed: number; private readonly list: Bone[]; private readonly rest: V[]; private readonly ground: Ground;
-  private p = 0; private last: State | null = null; private speed = 0; private still = 0;
+  private p = 0; private last: State | null = null; private speed = 0; private still = 0; private sunk = 0;
   private readonly head = [new Spring(15, 0.82), new Spring(13, 0.85), new Spring(11, 0.75)];
   private readonly body = [new Spring(9, 0.9), new Spring(10, 0.7), new Spring(10, 0.8), new Spring(6, 0.9)]; // height, pitch, roll, yaw
   private readonly slope = [new Spring(7, 1), new Spring(7, 1), new Spring(9, 1)];
@@ -87,9 +89,9 @@ export class Walk {
     const g = this.place = { x: s.x / 1000, y: s.y / 1000, z: s.z / 1000, yaw: yawOf(s) };
     g.y = this.ground(g.x, g.z, g.y); this.p = HOLD - 0.01 + (chance(this.seed, 5) < 0.5 ? 0 : 0.5); this.speed = s.speed / 1000; this.still = 1;
     this.feet.length = 0;
-    LEGS.forEach((_, i) => { const at = this.stand(i, g); this.feet.push({ at, up: false, from: at, to: at, p0: 0, p1: 0, k: Math.floor(this.p + GROUP[i]) - 1, clock: 0, toe: 0 }); });
+    LEGS.forEach((_, i) => { const at = this.stand(i, g); this.feet.push({ at, up: false, from: at, to: at, p0: 0, p1: 0, k: Math.floor(this.p + GROUP[i]) - 1, clock: 0, toe: 0, most: 1 }); });
     for (const q of [...this.head, ...this.body, ...this.slope, ...this.feeler, this.push]) q.set(0);
-    this.last = s;
+    this.last = s; this.sunk = 0;
   }
 
   step(now: State, dt: number, at: Ahead): V[] {
@@ -106,15 +108,30 @@ export class Walk {
     return this.pose;
   }
 
+  /** How far (in cycles) a group's feet stand behind their places, seen along the way the body goes; below 0 ahead of them. */
+  private behind(group: number, list: Glimpse[]) {
+    const here = list[0], next = this.when(list, here.p + 0.12); let most = -1;
+    this.feet.forEach((f, i) => {
+      if (GROUP[i] !== group) return;
+      const a = this.stand(i, here), b = this.stand(i, next), x = b[0] - a[0], z = b[2] - a[2], l = Math.hypot(x, z); if (l < 1e-5) return;
+      most = Math.max(most, ((a[0] - f.at[0]) * x + (a[2] - f.at[2]) * z) / (l * l) * 0.12);
+    });
+    return most;
+  }
+
   private walk(list: Glimpse[], rest: number, resting: boolean, dt: number) {
     const F = this.feet, here = list[0], swings = [0, 0.5].map((g) => F.some((f, i) => GROUP[i] === g && f.up));
     F.forEach((f, i) => {
       const c = this.p + GROUP[i], k = Math.floor(c);
       // It is due once its hold is over; if the way was too short then, it goes later in the same turn, never while the others are up.
-      if (!f.up && !resting && c - k >= HOLD && f.k !== k && rest - this.p > 0.05 && !swings[GROUP[i] ? 0 : 1]) { f.k = k; f.up = true; f.clock = 0; f.from = f.at; f.p0 = this.p; }
+      if (!f.up && !resting && c - k >= HOLD && f.k !== k && rest - this.p > 0.05 && !swings[GROUP[i] ? 0 : 1]) {
+        f.k = k; f.up = true; f.clock = 0; f.from = f.at; f.p0 = this.p;
+        // From a standing start the feet that carry are not ahead of the body as they are in full walk: then this step is a short one.
+        f.most = clamp(REACH - this.behind(GROUP[i] ? 0 : 0.5, list), 0.18, 1 - HOLD);
+      }
       if (!f.up) { f.toe = 0; return; }
       if (f.clock === 0) {
-        f.p1 = Math.min(Math.max(f.k + 1 - GROUP[i], f.p0 + 0.26), Math.max(rest, f.p0 + 0.03));
+        f.p1 = Math.min(Math.max(f.k + 1 - GROUP[i], f.p0 + 0.18), f.p0 + f.most, Math.max(rest, f.p0 + 0.03));
         f.to = this.stand(i, this.when(list, Math.min(f.p1 + HOLD / 2, rest)));
         if (resting) { f.clock = DROP; f.from = f.at; f.p0 = 0; } // the ground stopped passing: come down by the clock
       }
@@ -149,9 +166,10 @@ export class Walk {
     } else if (doing === 'waits') {
       hy = now.sees === null ? 0 : clamp(angleTo(now.sees / 1000 * deg, g.yaw), -0.72, 0.72); hp = -0.17; hr = 0.20 * glance(1.7, 3); low = -0.006; lean = -0.05; turnBody = hy * 0.16;
     } else if (doing === 'turns') { hy = clamp(soon(0.30) * 1.1, -0.5, 0.5); hr = -hy * 0.15; }
-    else if (doing === 'hurries') { hp = -0.05; hy = clamp(soon(0.45), -0.35, 0.35); low = -0.010; lean = 0.035; }
+    else if (doing === 'hurries') { hp = -0.05; hy = clamp(soon(0.45), -0.35, 0.35); lean = 0.035; }
     else if (doing === 'walks') { hy = clamp(clamp(soon(0.7) * 1.2, -0.4, 0.4) + 0.12 * glance(1.6, 1), -0.45, 0.45); hp = 0.05 + 0.04 * glance(1.3, 2); }
     else { hy = 0.22 * glance(1.8, 1); hp = 0.05 * glance(1.8, 2); hr = 0.08 * glance(2.7, 3); }
+    low -= 0.015 * smooth(0.28, 0.66, this.speed / k); // the faster, the closer to the ground
     const c = 2 * Math.PI * this.p, slow = this.push.to(clamp(push / k, -3, 3), dt);
     hy = this.head[0].to(hy, dt); hp = this.head[1].to(hp + 0.018 * moves * Math.sin(2 * c + 0.8), dt); hr = this.head[2].to(hr, dt);
 
@@ -179,7 +197,15 @@ export class Walk {
       }
     }
     // Legs last: from the hips the body carries to the feet the ground holds.
-    const carried = times(M[1], undo(this.list[1].bind)); this.stretch = 0;
+    let carried = times(M[1], undo(this.list[1].bind)); this.stretch = 0;
+    // A leg is never pulled longer than it is: before that the body sinks, and rises again without haste.
+    let need = 0;
+    LEGS.forEach((leg, i) => {
+      const hip = put(carried, leg.hip), q = reach(leg, hip, own[i], this.feet[i].toe), full = FULL * (FEMUR + TIBIA) * leg.long, away = Math.hypot(q.ankle[0] - hip[0], q.ankle[2] - hip[2]);
+      need = Math.max(need, hip[1] - q.ankle[1] - Math.sqrt(Math.max(0, full * full - away * away)));
+    });
+    this.sunk = Math.max(Math.min(need, 0.06), this.sunk * Math.exp(-dt * 7));
+    if (this.sunk > 1e-5) { M[1][13] -= this.sunk; for (let b = 2; b < bone; b++) M[b][13] -= this.sunk; carried = times(M[1], undo(this.list[1].bind)); }
     LEGS.forEach((leg, i) => {
       const q = reach(leg, put(carried, leg.hip), own[i], this.feet[i].toe);
       this.stretch = Math.max(this.stretch, q.stretch); M[bone++] = q.femur; M[bone++] = q.tibia; M[bone++] = q.tarsus;

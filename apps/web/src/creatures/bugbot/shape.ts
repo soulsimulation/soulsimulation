@@ -68,7 +68,7 @@ function headField(p: V) {
   const under = dot(sub(p, [0, -0.0520 + 5.0 * p[0] * p[0], 0.030]), UNDER);
   return cutBy(d, under, 0.0045);                                                            // the mask's lower edge, curving up at the sides
 }
-const UNDER = unit([0, -1, -0.50]);
+export const UNDER = unit([0, -1, -0.50]);
 function cast(field: (p: V) => number, o: V, dir: V, far: number): V {
   let lo = 0, hi = far;
   for (let i = 0; i < 22; i++) { const m = (lo + hi) / 2; if (field(mad(o, dir, m)) < 0) lo = m; else hi = m; }
