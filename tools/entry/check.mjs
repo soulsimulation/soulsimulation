@@ -297,9 +297,9 @@ export function warnings(entry) {
     // moves made where the body stands, once it has walked to a standing place, are the body's own (a dancer's)
     const walked = steps.findLastIndex(s => s.step === 'walk_to'), stands = !steps.some(s => s.step === 'sit');
     const ownStep = (s, i) => ['walk_to', 'sit', 'rise', 'wait'].includes(s.step) || (s.step === 'move' && stands && i > walked && s.at === undefined && s.on === undefined);
-    // #10388: one taken from a count that a need of the act keeps high enough, and that is asked again as it is taken (not in a form that begins with a rise)
+    // #10388: one taken from a count that a need of the act keeps high enough, and that is asked again as it is taken (not in a form that begins with a rise, nor where the act also sets that count to a value)
     const taken = n => effects.reduce((sum, e) => sum + (e.change === 'set' && e.field === n && typeof e.by === 'number' ? e.by : 0), 0);
-    const kept = n => steps[0]?.step !== 'rise' && (f.needs ?? []).some(q => q.need === 'state' && q.field === n && q.of === undefined && q.link === undefined && Number.isInteger(q.at_least) && q.at_least + taken(n) >= (entry.state?.[n]?.min ?? 0));
+    const kept = n => steps[0]?.step !== 'rise' && !effects.some(e => e.change === 'set' && e.field === n && e.by === undefined) && (f.needs ?? []).some(q => q.need === 'state' && q.field === n && q.of === undefined && q.link === undefined && Number.isInteger(q.at_least) && q.at_least + taken(n) >= (entry.state?.[n]?.min ?? 0));
     const ownEffect = e => (e.change === 'reparent' && e.what === 'actor') || (e.change === 'set' && e.by === undefined)
       || (e.change === 'set' && e.by < 0 && kept(e.field)) || (e.change === 'create' && e.into === 'actor_hand') || (e.change === 'timer' && e.keep_pending === true)
       || (e.change === 'link' && !(isObj(e.from) && 'next' in e.from)) || (e.change === 'unlink' && e.from !== 'all' && e.to === undefined);

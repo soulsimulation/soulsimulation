@@ -76,6 +76,8 @@ test('#9210: an act that gives a Soul a place and also changes its thing is warn
   // but it is where the act's need asks for too little, or the act begins with a rise: whoever came too late could not be told
   const low = (at_least, rises) => C.checkText(bench(e => { const f = e.forms.sit; f.needs.push({need: 'state', field: 'sat', at_least}); f.effects.push(...takes); if (rises) f.steps.unshift({step: 'rise'}); })).warnings.map(w => w.rule);
   assert.deepEqual([low(1, false), low(0, false), low(1, true)], [[], ['seat-holds-thing'], ['seat-holds-thing']]);
+  // and where the act also sets that count to a value
+  assert.deepEqual(C.checkText(bench(e => { const f = e.forms.sit; f.needs.push({need: 'state', field: 'sat', at_least: 1}); f.effects.push(...takes, {change: 'set', field: 'sat', to: 1, event: 'counted'}); })).warnings.map(w => w.rule), ['seat-holds-thing']);
   const file = join(dir, 'counting-bench.json');
   writeFileSync(file, bench(e => { e.forms.sit.effects.push(count); }));
   const r = run(file);

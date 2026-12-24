@@ -240,9 +240,9 @@ fn fits(name: &str, needs: &[Json], state: &[(String, Json)], effects: &[Effect]
             && says("field", name)
             && n.get("of").is_none()
             && n.get("link").is_none();
-        let low = whole(n.get("at_least")).is_some_and(|a| a + by >= least);
-        let high = whole(n.get("at_most")).zip(most);
-        let high = high.is_some_and(|(a, m)| a + by <= m);
+        let after = |k: &str| whole(n.get(k)).and_then(|a| a.checked_add(by));
+        let low = after("at_least").is_some_and(|a| a >= least);
+        let high = after("at_most").zip(most).is_some_and(|(a, m)| a <= m);
         own && if by < 0 { low } else { high }
     })
 }
@@ -635,6 +635,18 @@ mod tests {
                 walk,
                 3,
                 true,
+            ),
+            (
+                r#"{"need": "state", "field": "left", "at_most": 170141183460469231731687303715884105727}"#,
+                walk,
+                1,
+                false,
+            ),
+            (
+                r#"{"need": "state", "field": "left", "at_least": -170141183460469231731687303715884105728}"#,
+                walk,
+                -1,
+                false,
             ),
             (one, walk, 3, false),
         ] {
