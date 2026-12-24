@@ -410,11 +410,13 @@ impl Engine {
         // #9142: where nobody may stand at a pose (a ladder ends there), its walk ends beside it, and one sent again ends
         // there too. From there the crew goes on to the next pose where that is clear; else its way is searched anew.
         let beside = !near(to.0, ends.0, AT_SPOT) && near(to.0, ends.0, ON_PLACE);
-        let sent = matches!(self.routes.get(&crew).map(|r| &r.state), Some(State::Walking(.., [_, _, true])));
+        let sent = matches!(
+            self.routes.get(&crew).map(|r| &r.state),
+            Some(State::Walking(.., [_, _, true]))
+        );
         if beside && sent {
-            let on = after.filter(|on| {
-                self.way_clear(tree, c, crew, errand, at, *on) == Some(true)
-            });
+            let on =
+                after.filter(|on| self.way_clear(tree, c, crew, errand, at, *on) == Some(true));
             match (on, self.routes.get_mut(&crew).map(|r| &mut r.state)) {
                 (Some(on), Some(State::Walking(_, next, done))) => {
                     (*next, *done) = (*next + 1, [false; 3]);

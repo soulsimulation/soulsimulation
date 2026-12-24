@@ -8274,8 +8274,7 @@ impl Engine {
                 .get(&crew)
                 .is_some_and(|l| led_stalled(l.2, now) > Stalled::Going);
             match led_goal.filter(|g| {
-                let walks =
-                    walking.contains(&(crew, m.body)) || b.retrying_place(crew, m.body, *g);
+                let walks = walking.contains(&(crew, m.body)) || b.retrying_place(crew, m.body, *g);
                 led_on(apart(front, *g), walks || said)
             }) {
                 Some(goal) => {
