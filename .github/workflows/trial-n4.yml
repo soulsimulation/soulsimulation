@@ -1,0 +1,192 @@
+name: n4-real-things
+on:
+  push:
+    branches: [trial/n4-real-things]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      BRAIN_MODE: fake
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - name: Pull media (web, runtime)
+        timeout-minutes: 15
+        run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - run: pnpm --filter web build
+      - run: pnpm build:viewer
+      - working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+      - name: Build
+        timeout-minutes: 40
+        working-directory: v2
+        run: |
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p assets --bin assets-check
+          cargo build --release --locked -p directoryd --bin register-world
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/release"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; echo "V2_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+      - run: |
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && npx vite build --logLevel warn)
+      - run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: Try
+        run: |
+          mkdir -p .local/n4 && cat > .local/n4/real.mjs <<'EOS'
+          // A real world of Eden's template with fake minds: several Souls act at one thing, one after the other, and stay.
+          import { readFileSync, readdirSync } from 'node:fs';
+          import { join, resolve } from 'node:path';
+          import { run, finish, judge, heldIds } from '../../tools/client-eval/every-act.mjs';
+          import { streamViewer, closeViewers, clientKey } from '../../tools/playtest/observer/new-engine/stream.mjs';
+          
+          const only = (process.env.N4_CASES ?? '').split(',').filter(Boolean), dir = resolve(process.argv[2]);
+          const entries = new Map();
+          const read = (d) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) read(p); else if (e.name.endsWith('.json')) { try { const j = JSON.parse(readFileSync(p, 'utf8')); if (typeof j.kind === 'string') entries.set(j.kind, j); } catch { /* not one */ } } } };
+          read('content/kinds');
+          const plain = (k) => String(k ?? '').split('@')[0];
+          const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+          function turned(rot, v) {
+            const q = rot ?? [1, 0, 0, 0], n = Math.hypot(...q) || 1, [w, x, y, z] = q.map((r) => r / n);
+            const t = [2 * (y * v[2] - z * v[1]), 2 * (z * v[0] - x * v[2]), 2 * (x * v[1] - y * v[0])];
+            return [v[0] + w * t[0] + y * t[2] - z * t[1], v[1] + w * t[1] + z * t[0] - x * t[2], v[2] + w * t[2] + x * t[1] - y * t[0]];
+          }
+          const back = (rot, v) => { const q = rot ?? [1, 0, 0, 0]; return turned([q[0], -q[1], -q[2], -q[3]], v); };
+          let viewer = null;
+          /** A point of node `n`'s own frame (µm) in the world; null when a frame on the way is not in the copy. */
+          function out(n, p) {
+            for (let depth = 0; n; depth++) {
+              if (depth > 32) return null;
+              p = turned(n.rot, p).map((x, i) => x + n.pos[i]);
+              if (n.parent == null) return p;
+              const up = viewer.nodes.get(n.parent);
+              if (!up) return null;
+              if (n.slot != null) {
+                const at = up.slots?.find((r) => r[0] === n.slot)?.slice(1, 4) ?? Object.values(entries.get(plain(up.kind))?.slots ?? {})[n.slot - 1]?.at_mm;
+                if (!at) return null;
+                p = p.map((x, i) => x + at[i] * 1000);
+              }
+              n = up;
+            }
+            return null;
+          }
+          /** The world's point `p` in node `n`'s own frame, across x and z, mm. */
+          function into(n, p) {
+            const o = out(n, [0, 0, 0]), x = out(n, [1e6, 0, 0]), z = out(n, [0, 0, 1e6]);
+            if (!o || !p) return null;
+            const d = [p[0] - o[0], p[2] - o[2]], dot = (a) => (d[0] * (a[0] - o[0]) + d[1] * (a[2] - o[2])) / 1e6;
+            return [Math.round(dot(x) / 1000), Math.round(dot(z) / 1000)];
+          }
+          const flat = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+          const m = (mm) => (mm == null ? '?' : (mm / 1000).toFixed(2));
+          
+          const CASES = [
+            { name: 'signpost', kind: 'eden:signpost', words: 'street-signpost-6', acts: ['read'], from: [[0, 10700], [2500, 9000], [-3000, 11000], [1500, 15000]] },
+            { name: 'bookcase', kind: 'eden:bookcase', words: 'library-window-shelf-east', acts: ['read', 'dust', 'take'], from: null },
+            { name: 'counter', kind: 'eden:counter', words: 'kitchen-counter', acts: ['wipe', 'take'], from: null },
+            { name: 'shelving', kind: 'eden:shop_shelving', words: 'cafe-back-shelves', acts: ['browse'], from: null },
+            { name: 'totem', kind: 'eden:totem', words: 'artists-green-totem', acts: ['study'], from: [[0, 11500], [2500, 9000], [-3000, 11000], [1500, 15000]] },
+          ];
+          
+          async function script({ seats, log }) {
+            const rows = [];
+            for (const s of seats) {
+              const st = await s.cli('status');
+              s.body = typeof st.body === 'string' ? st.body : st.body?.id;
+              if (!s.body) log(`no body in status: ${JSON.stringify(st).slice(0, 400)}`);
+            }
+            const place = (s) => { const n = viewer.node(s.body); return n && out(n, [0, 0, 0]); };
+            const still = async (s) => { let was = null; for (let i = 0; i < 40; i++) { const p = place(s); if (p && was && Math.hypot(p[0] - was[0], p[2] - was[2]) < 5000) return p; was = p; await pause(700); } return was; };
+            for (const c of CASES) {
+              if (only.length && !only.includes(c.name)) continue;
+              const found = (await seats[0].cli('find', c.words)).found ?? [];
+              const hit = found.find((r) => r.kind === c.kind && r.id);
+              if (!hit) { log(`${c.name}: no thing found: ${JSON.stringify(found).slice(0, 300)}`); rows.push({ case: c.name, result: 'no-thing' }); continue; }
+              const thing = viewer.node(hit.id);
+              log(`== ${c.name}: ${hit.name} (${c.kind}), ${thing ? 'seen' : 'NOT in the stream'}`);
+              const e = entries.get(c.kind), walk = e.forms[c.acts[0]].steps.find((x) => x.step === 'walk_to');
+              const point = [e.points[walk.point].at_mm[0], e.points[walk.point].at_mm[2]];
+              const at = async (s) => { await still(s); return thing ? into(thing, place(s)) : null; };
+              // to the start places before the thing (by the world's coordinates), or into its room
+              await Promise.all(seats.map(async (s, i) => {
+                let a;
+                if (c.from && thing) {
+                  const p = out(thing, [c.from[i][0] * 1000, 0, c.from[i][1] * 1000]);
+                  a = await finish(s, await s.cli('walk', `${(p[0] / 1e6).toFixed(2)},${(p[2] / 1e6).toFixed(2)}`, '--wait'));
+                } else a = await finish(s, await s.cli('act', `walk:${hit.id}`, 'gait=run', '--wait'));
+                const j = judge(a);
+                log(`   ${s.name} walks there: ${j.result} ${j.code ?? ''} at ${JSON.stringify(await at(s))} mm`);
+              }));
+              for (const [round, act] of [...c.acts, c.acts[0]].entries()) {
+                const again = round === c.acts.length;
+                log(`-- ${act}${again ? ' (once more)' : ''}, one after the other; the point is ${JSON.stringify(point)} mm`);
+                for (const s of seats) {
+                  const before = await at(s), t = Date.now();
+                  const a = await finish(s, await s.cli('act', `${act}:${hit.id}`, '--wait')), j = judge(a);
+                  const after = await at(s), others = [];
+                  for (const o of seats) if (o !== s) { const p = thing && into(thing, place(o)); if (p && after) others.push(flat(p, after)); }
+                  const row = { case: c.name, act, again, soul: s.name, result: j.result, code: j.code ?? null, before, after, moved: before && after ? Math.round(flat(before, after)) : null,
+                    toPoint: after ? Math.round(flat(after, point)) : null, nearest: others.length ? Math.round(Math.min(...others)) : null, s: Math.round((Date.now() - t) / 1000) };
+                  rows.push(row);
+                  log(`   ${s.name}: ${row.result} ${row.code ?? ''} ${j.result === 'done' ? '' : String(j.reason ?? j.why ?? '').replace(/[0-9a-f]{32}-\d+/g, '<id>').slice(0, 220)} | ${m(row.toPoint)} m from the point (was ${m(before && flat(before, point))}), moved ${m(row.moved)} m, nearest other ${m(row.nearest)} m, at ${JSON.stringify(after)}, ${row.s} s`);
+                }
+                log(`   all at the end: ${seats.map((s) => `${s.name} ${JSON.stringify(thing && into(thing, place(s)))}`).join(', ')}`);
+                for (const s of seats) for (const h of heldIds((await s.cli('look')).holding)) await s.cli('set-down', h, 'here');
+              }
+              log(`-- ${c.acts[0]}, all four at once`);
+              await Promise.all(seats.map(async (s) => {
+                const j = judge(await finish(s, await s.cli('act', `${c.acts[0]}:${hit.id}`, '--wait')));
+                const after = await at(s);
+                rows.push({ case: c.name, act: c.acts[0], atOnce: true, soul: s.name, result: j.result, code: j.code ?? null, after });
+                log(`   ${s.name}: ${j.result} ${j.code ?? ''}, at ${JSON.stringify(after)}`);
+              }));
+              for (const s of seats) await s.cli('stop');
+            }
+            return { rows };
+          }
+          
+          const r = await run({ dir, seats: 4,
+            setup: async ({ world }) => { viewer = await streamViewer({ world, pkg: process.env.SOULS_REPLICA_PKG }); await viewer.until(() => viewer.nodes.size > 100, 60_000); console.log(`${viewer.nodes.size} nodes seen, errors: ${viewer.errors.join('; ') || 'none'}`); return null; },
+            instead: script });
+          closeViewers();
+          const n = (f) => r.rows.filter(f).length;
+          console.log(`REAL rows=${r.rows.length} done=${n((x) => x.result === 'done')} refused=${n((x) => x.result === 'refused')} defect=${n((x) => x.result === 'defect')} other=${n((x) => !['done', 'refused', 'defect'].includes(x.result))} in ${Math.round(r.ms / 1000)} s`);
+          const far = r.rows.filter((x) => x.result === 'done' && !x.atOnce && x.toPoint > 3050);
+          console.log(`done from over 3 m off the point: ${far.length}${far.length ? `: ${JSON.stringify(far)}` : ''}`);
+          process.exit(0);
+          EOS
+          rc=0
+          timeout 2400 node .local/n4/real.mjs .local/n4/a || rc=$?
+          tail -5 .local/n4/a/world/run.log | cut -c1-300 || true
+          echo "=== without near"
+          
+          python3 - <<'P'
+          p='v2/crates/sim/src/spots/mod.rs'; s=open(p).read(); a='        && crate::reach::flat([at.x, at.z], stand) <= taken.about(stand)\n'; assert s.count(a)==1; open(p,'w').write(s.replace(a,''))
+          P
+          (cd v2 && cargo build --release --locked -p worldd 2>&1 | tail -2)
+          rb=0; N4_CASES=signpost timeout 1200 node .local/n4/real.mjs .local/n4/b || rb=$?
+          echo "EXITS real=$rc without=$rb"
+          [ $rc = 0 ]
