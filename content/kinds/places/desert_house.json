@@ -1,0 +1,521 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:desert_house",
+  "owner": "thing",
+  "points": {
+    "bedside": {
+      "role": "stand",
+      "at_mm": [
+        1650,
+        0,
+        -2100
+      ],
+      "yaw_mdeg": 90000
+    },
+    "by_bench": {
+      "role": "stand",
+      "at_mm": [
+        -3300,
+        0,
+        400
+      ],
+      "yaw_mdeg": 270000
+    }
+  },
+  "slots": {
+    "bed": {
+      "admits": "body",
+      "posture": "lie",
+      "most": 1,
+      "at_mm": [
+        3100,
+        530,
+        -2100
+      ],
+      "yaw_mdeg": 270000,
+      "stand": "bedside"
+    },
+    "bench": {
+      "admits": "body",
+      "posture": "sit",
+      "most": 1,
+      "at_mm": [
+        -3950,
+        440,
+        400
+      ],
+      "yaw_mdeg": 90000,
+      "stand": "by_bench"
+    }
+  },
+  "links": {
+    "sleeper": {
+      "n": 1,
+      "from": "body",
+      "most": 1,
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "geometry": {
+    "bounds_mm": [
+      10000,
+      3150,
+      7600
+    ]
+  },
+  "forms": {
+    "lie": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "slot_free",
+          "slot": "bed"
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": "bed"
+        },
+        {
+          "step": "sit",
+          "slot": "bed"
+        }
+      ],
+      "effects": [
+        {
+          "change": "reparent",
+          "what": "actor",
+          "into": "bed",
+          "event": "lay_down"
+        },
+        {
+          "change": "link",
+          "link": "sleeper",
+          "from": "actor",
+          "event": "lying_in"
+        }
+      ]
+    },
+    "sleep": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "slot_free",
+          "slot": "bed"
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": "bed"
+        },
+        {
+          "step": "sit",
+          "slot": "bed"
+        }
+      ],
+      "effects": [
+        {
+          "change": "reparent",
+          "what": "actor",
+          "into": "bed",
+          "event": "fell_asleep"
+        },
+        {
+          "change": "link",
+          "link": "sleeper",
+          "from": "actor",
+          "event": "lying_in"
+        }
+      ]
+    },
+    "get_up": {
+      "who": {
+        "link": "sleeper"
+      },
+      "starts": "act",
+      "needs": [
+        {
+          "need": "linked",
+          "link": "sleeper"
+        }
+      ],
+      "steps": [
+        {
+          "step": "rise"
+        }
+      ],
+      "effects": [
+        {
+          "change": "unlink",
+          "link": "sleeper",
+          "from": "actor",
+          "event": "got_up"
+        },
+        {
+          "change": "reparent",
+          "what": "actor",
+          "into": "here",
+          "event": "stood_by"
+        }
+      ]
+    },
+    "sit": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "slot_free",
+          "slot": "bench"
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": "bench"
+        },
+        {
+          "step": "sit",
+          "slot": "bench"
+        }
+      ],
+      "effects": [
+        {
+          "change": "reparent",
+          "what": "actor",
+          "into": "bench",
+          "event": "sat_down"
+        }
+      ]
+    }
+  },
+  "motion": {
+    "how": "fixed"
+  },
+  "loose": {
+    "ever": true
+  },
+  "looks": {
+    "model": "look:desert_house",
+    "shape": {
+      "shapes": [
+        {
+          "kind": "box",
+          "at": [
+            0,
+            1250,
+            -3240
+          ],
+          "size": [
+            9000,
+            2500,
+            120
+          ],
+          "round": 0,
+          "tint": "wall"
+        },
+        {
+          "kind": "box",
+          "at": [
+            -2887,
+            1250,
+            3240
+          ],
+          "size": [
+            3225,
+            2500,
+            120
+          ],
+          "round": 0,
+          "tint": "wall"
+        },
+        {
+          "kind": "box",
+          "at": [
+            2088,
+            1250,
+            3240
+          ],
+          "size": [
+            4825,
+            2500,
+            120
+          ],
+          "round": 0,
+          "tint": "wall"
+        },
+        {
+          "kind": "box",
+          "at": [
+            -800,
+            2290,
+            3240
+          ],
+          "size": [
+            950,
+            420,
+            120
+          ],
+          "round": 0,
+          "tint": "wall"
+        },
+        {
+          "kind": "box",
+          "at": [
+            4440,
+            1250,
+            0
+          ],
+          "size": [
+            120,
+            2500,
+            6360
+          ],
+          "round": 0,
+          "tint": "wall"
+        },
+        {
+          "kind": "box",
+          "at": [
+            -4440,
+            1250,
+            0
+          ],
+          "size": [
+            120,
+            2500,
+            6360
+          ],
+          "round": 0,
+          "tint": "wall"
+        },
+        {
+          "kind": "box",
+          "at": [
+            2400,
+            1450,
+            3310
+          ],
+          "size": [
+            2000,
+            1000,
+            30
+          ],
+          "round": 0,
+          "tint": "glass"
+        },
+        {
+          "kind": "box",
+          "at": [
+            -3000,
+            1450,
+            3310
+          ],
+          "size": [
+            1200,
+            750,
+            30
+          ],
+          "round": 0,
+          "tint": "glass"
+        },
+        {
+          "kind": "box",
+          "at": [
+            4510,
+            1450,
+            500
+          ],
+          "size": [
+            30,
+            750,
+            1400
+          ],
+          "round": 0,
+          "tint": "glass"
+        },
+        {
+          "kind": "box",
+          "at": [
+            -4510,
+            1450,
+            800
+          ],
+          "size": [
+            30,
+            750,
+            1200
+          ],
+          "round": 0,
+          "tint": "glass"
+        },
+        {
+          "kind": "box",
+          "at": [
+            1000,
+            1450,
+            -3310
+          ],
+          "size": [
+            1600,
+            750,
+            30
+          ],
+          "round": 0,
+          "tint": "glass"
+        },
+        {
+          "kind": "box",
+          "at": [
+            0,
+            15,
+            0
+          ],
+          "size": [
+            8980,
+            30,
+            6580
+          ],
+          "round": 0,
+          "tint": "floor"
+        },
+        {
+          "kind": "box",
+          "at": [
+            0,
+            2570,
+            0
+          ],
+          "size": [
+            10000,
+            140,
+            7600
+          ],
+          "round": 0,
+          "tint": "roof"
+        },
+        {
+          "kind": "box",
+          "at": [
+            3100,
+            280,
+            -2100
+          ],
+          "size": [
+            2000,
+            500,
+            1600
+          ],
+          "round": 0,
+          "tint": "cloth"
+        },
+        {
+          "kind": "box",
+          "at": [
+            -3200,
+            380,
+            -2300
+          ],
+          "size": [
+            1800,
+            760,
+            900
+          ],
+          "round": 0,
+          "tint": "floor"
+        },
+        {
+          "kind": "box",
+          "at": [
+            -4000,
+            220,
+            400
+          ],
+          "size": [
+            600,
+            440,
+            1800
+          ],
+          "round": 0,
+          "tint": "cloth"
+        },
+        {
+          "kind": "box",
+          "at": [
+            2000,
+            2900,
+            -1000
+          ],
+          "size": [
+            750,
+            500,
+            750
+          ],
+          "round": 0,
+          "tint": "trim"
+        },
+        {
+          "kind": "box",
+          "at": [
+            -1740,
+            1040,
+            3340
+          ],
+          "size": [
+            900,
+            2000,
+            50
+          ],
+          "round": 0,
+          "tint": "trim"
+        }
+      ],
+      "round": 0,
+      "palette": {
+        "wall": "#e6e3da",
+        "glass": "#3a444a",
+        "floor": "#8a7a66",
+        "roof": "#a9a59b",
+        "cloth": "#8fa3ad",
+        "trim": "#8d9a98"
+      },
+      "tags": [
+        "building",
+        "home"
+      ]
+    }
+  },
+  "text": {
+    "card": "A low small house of the desert: one room with a bed, a table and a bench.",
+    "building": "building",
+    "home": "home",
+    "word": "house",
+    "howto_rest": "Go in and lie down on the bed; get up when you have rested."
+  },
+  "card": {
+    "text": "card",
+    "category": "building",
+    "synonyms": [
+      "home",
+      "word"
+    ]
+  },
+  "howtos": {
+    "rest": {
+      "text": "howto_rest",
+      "steps": [
+        {
+          "form": "lie"
+        },
+        {
+          "form": "get_up"
+        }
+      ]
+    }
+  }
+}

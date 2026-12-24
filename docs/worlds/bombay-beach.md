@@ -9,14 +9,14 @@ is −z, east is +x, metres, the camp at 0, 0.
 | Camp Road | from the camp's west end | a dirt road, 1.5 km, to 1st Street |
 | North Road | from the camp's west end | a dirt road, 0.8 km, past the tyre ring to Highway 111 |
 | Bombay Beach | 1.9 km south-west | avenues A to H and Aisle of Palms, 1st to 5th Street, of old worn asphalt, about 300 homes on lots: trailers, low houses, caravans and a few fallen walls, with sheds, cars, fences and heaps; two small dirt lanes behind the lots, First Lane and Second Lane |
-| The Drive-In | 1.8 km | Avenue E, below 3rd Street: 18 old wrecked cars and caravans in rows before a white wall, a long low house beside them |
+| The Drive-In | 1.9 km | Avenue E, below 3rd Street: 18 old wrecked cars and caravans in rows before a white wall, a long low house beside them |
 | The Inn | 2.0 km | Avenue A between 1st and 2nd Street, behind an open lot: a counter with stools, tables, a kitchen; a terrace, an old sign at the road |
-| The Market | 1.8 km | Avenue A at 3rd Street: a low orange-red shop with a wide forecourt |
+| The Market | 2.1 km | Avenue A at 3rd Street: a low orange-red shop with a wide forecourt |
 | The Welcome Sign | 2.0 km | a painted board under a small roof beside Avenue A, near the highway |
 | The Community Hall and its park | 1.9 km | 3rd Street at Avenue C, round trees down the avenue |
 | The Wall of Old Televisions | 1.7 km | 4th Street between Avenues G and H |
 | The Church | 1.7 km | 4th Street at Avenue H, plain and white |
-| The Fire House, the Mast | 1.9 km | 3rd Street near Avenue B; 2nd Street |
+| The Fire House, the Mast | 2.0 km | 3rd Street near Avenue B; 2nd Street |
 | The Veterans’ Hall | 1.4 km | north of 1st Street, long, low and white, with a flagpole |
 | The Café | 1.8 km | 2nd Street: a counter and tables |
 | The Beach, the Pier | 2.2 km | the shore of the Salton Sea, south of the town |
