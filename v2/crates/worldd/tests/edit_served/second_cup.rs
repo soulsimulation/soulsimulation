@@ -95,5 +95,6 @@ async fn what_an_act_makes_comes_down_among_things_that_leave_no_room() {
     let mut r = room_of("among-tubs", &kinds, &things).await;
     r.done(0, "eden:quarter", "loaf", &[]);
     r.done(0, "eden:cut_half", "sheet", &[]);
+    r.done(0, "eden:sit_in", "cards", &[]);
     r.done(0, "eden:draw_a_hand", "cards", &[]);
 }
