@@ -63,15 +63,15 @@ registerLookPatch({
   },
 });
 // A film's alpha is its cover, and most of that is the light it shows. Blending it into alpha a constant times makes that
-// constant its brightness, thinned by the cover; the colour is blended as before.
+// constant its brightness, thinned by the cover; the colour is blended as before, also where a body has a blend of its own.
 const films = { orbs: new Set<THREE.Material>(), glass: new Set<THREE.Material>() };
 for (const group of ['orbs', 'glass'] as const) registerLookPatch({
   id: `bloom-${group}`, order: 996,
   applies: (m, object, record, tier) => on(record, tier) && isFilm(group, m, object, record),
   enter: (m) => {
     const { blending, blendSrc, blendDst, blendEquation, blendSrcAlpha, blendDstAlpha, blendAlpha } = m;
-    Object.assign(m, { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      blendSrcAlpha: THREE.ConstantAlphaFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor, blendAlpha: 1 });
+    if (blending !== THREE.CustomBlending) Object.assign(m, { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
+    Object.assign(m, { blendSrcAlpha: THREE.ConstantAlphaFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor, blendAlpha: 1 });
     films[group].add(m);
     return () => { films[group].delete(m); Object.assign(m, { blending, blendSrc, blendDst, blendEquation, blendSrcAlpha, blendDstAlpha, blendAlpha }); };
   },
