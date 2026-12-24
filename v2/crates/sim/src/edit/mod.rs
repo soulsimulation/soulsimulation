@@ -1384,7 +1384,13 @@ mod doorway_lowering_tests {
     #[test]
     fn rows_after_a_set_of_their_field_go_into_what_was_set() {
         let (tree, header, node) = counted();
-        let all = |one| Value::Array((0..4).map(|k| count(k, if k == 1 { one } else { 7 })).collect());
+        let all = |one| {
+            Value::Array(
+                (0..4)
+                    .map(|k| count(k, if k == 1 { one } else { 7 }))
+                    .collect(),
+            )
+        };
         let ops = vec![set(node, all(7)), rows(node, vec![count(1, 0)])];
         let (changes, after) = lowered(&tree, &header, ops);
         assert_eq!(changes.len(), 2, "{changes:?}");
