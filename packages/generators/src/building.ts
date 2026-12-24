@@ -34,6 +34,7 @@ export const buildingParams = {
   porch: { type: 'number', min: 0, max: 4, default: 0, doc: 'porch depth in metres (0 = none)' },
   balcony: { type: 'bool', default: false },
   windows: { type: 'number', min: 0, max: 1, default: 0.6, doc: 'window density along exterior walls' },
+  wear: { type: 'number', min: 0, max: 1, default: 0, doc: 'how neglected it looks: sand on the floor, faded rooms and woodwork (0 = kept up)' },
   plan: { type: 'json', doc: 'optional explicit plan: {floors:[{rooms:[{id,name,rect:[x0,z0,x1,z1]}],doors:[…],exterior:[…]}],stairs:[…]}' },
   wallThickness: { type: 'number', min: 0.1, max: 0.6, default: 0.22 },
   // XP8 hook: drawn only by the viewer (no physics); world-compiler/src/faces.ts checks slots and images.

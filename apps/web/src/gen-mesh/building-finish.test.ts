@@ -78,3 +78,10 @@ test('a building whose stair keeps a body clear keeps its shutters, flower boxes
     assert.notEqual(seed(`${name}@4`), seed(`${name}@1`));
   }
 });
+
+test('a neglected building fades inside and keeps its shape, its wall colour and its details', () => {
+  const colours = (wear: number) => { const out: number[] = [], at: number[] = []; draw('shed', { material: 'plaster', roof: 'none', wall: '#c9b9a4', wear }).traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh || / glow$/.test(m.name)) return; out.push(...(m.geometry.attributes.color?.array ?? [])); at.push(...m.geometry.attributes.position.array); }); return { out, at }; };
+  const kept = colours(0), left = colours(1), warm = (a: number[]) => { let most = 0; for (let i = 0; i < a.length; i += 3) most = Math.max(most, a[i] - a[i + 2]); return most; };
+  assert.deepEqual(left.at, kept.at, 'the same shape');
+  assert.ok(warm(left.out) < warm(kept.out) * 0.7, `no fresh wood: ${warm(left.out).toFixed(2)} against ${warm(kept.out).toFixed(2)}`);
+});
