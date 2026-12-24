@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { steeringHands } from '../../../../mars/viewer/app/engine-view/recorded-games.ts';
+import { pedallingFeet, steeringHands } from '../../../../mars/viewer/app/engine-view/recorded-games.ts';
 import { recordedTakeChunkSchema } from '@souls/protocol';
 import { V2Bridge, type CourseAt } from './bridge.ts';
 import { drivenThings } from './driven-things.ts';
@@ -307,16 +307,21 @@ test('#4932: the hands of whoever sits where a thing is driven from are on what 
     return (s: number) => {
       const tick = T0 / TICK_US + Math.round(s / DT), c = b.view.takes.chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!;
       const e = sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT).entities[E];
-      return steeringHands(e.state, tick * TICK_US, e.p, e.yaw);
+      return { ...steeringHands(e.state, tick * TICK_US, e.p, e.yaw)!, feet: pedallingFeet(e.state, tick * TICK_US, e.p, e.yaw, new Map()) };
     };
   };
   const near = (a: readonly number[], b: readonly number[]) => a.forEach((x, k) => assert.ok(Math.abs(x - b[k]) < 0.02, `${a} is not ${b}`));
   const bicycle = drawn('eden:bicycle@1', 'vehicles/bicycle.json', 1);
   // its bar is 0.42 m ahead of its middle and 0.95 m up; whoever faces +z has the right hand toward -x
-  const still = bicycle(0.8)!;
+  const still = bicycle(0.8);
   near(still.hands.left, [0.2, 0.95, 0.42]); near(still.hands.right, [-0.2, 0.95, 0.42]);
-  const goesOn = bicycle(3)!;
+  const goesOn = bicycle(3);
   near(goesOn.hands.left, [0.42, 0.95, 4 - 0.2]); near(goesOn.hands.right, [0.42, 0.95, 4 + 0.2]);
   assert.equal(goesOn.carryWeight, 1);
-  assert.equal(drawn('eden:piano_bench@1', 'music/piano_bench.json', 1)(0.8), null, 'a bench is driven by nobody');
+  // #10414: its feet are on the pedals its entry has on its cranks, each foot on its own side
+  near(still.feet!.left, [0.15, 0.345, -0.23]); near(still.feet!.right, [-0.15, 0.345, 0.11]);
+  near(goesOn.feet!.left, [-0.23, 0.345, 4 - 0.15]); near(goesOn.feet!.right, [0.11, 0.345, 4 + 0.15]);
+  assert.equal(goesOn.feet!.weight, 1);
+  const bench = drawn('eden:piano_bench@1', 'music/piano_bench.json', 1)(0.8);
+  assert.deepEqual([bench.hands, bench.feet], [undefined, null], 'a bench is driven by nobody');
 });
