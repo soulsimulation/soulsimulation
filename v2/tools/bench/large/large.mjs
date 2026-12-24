@@ -10,10 +10,12 @@
 //
 // `even`: the Souls walk to places all over the camp. `uneven`: they all walk to one place at once.
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inflateRawSync } from 'node:zlib';
 import { isMain } from '../../../../tools/lib/is-main.mjs';
 import { startWorld, stopWorld } from '../../../../tools/playtest/arena/new-engine/world.mjs';
 import { pairSeat, seatClient } from '../../../../tools/playtest/arena/new-engine/seat.mjs';
@@ -189,9 +191,21 @@ async function measure({ size, layout, arm, repeat }, o) {
     note('memoryAtEndMb', Object.fromEntries(Object.entries(programs(world.pid)).map(([k, pid]) => [k, [rss(pid), peak(pid)]])));
     // The world's public history: a bundle for each busy minute, the newest written again every few seconds.
     if (o.history) await tried('history', async () => {
-      const files = execFileSync('find', ['-L', join(dir, 'w'), '-type', 'f', '-path', '*/bundles/*', '-printf', '%s %P\\n'], { encoding: 'utf8', maxBuffer: 1 << 28 }).split('\n').filter(Boolean).map((l) => [Number(l.split(' ')[0]), l.slice(l.indexOf(' ') + 1)]);
-      const bundles = files.filter(([, f]) => !f.endsWith('/index')), said = [...read(wlog).matchAll(/^.*(?:history|archive|store).*$/gmi)].map((m) => m[0].slice(0, 300));
-      return { bundles: bundles.length, mb: mb(bundles.reduce((n, [b]) => n + b, 0)), largest: bundles.sort((x, y) => y[0] - x[0]).slice(0, 4).map(([b, f]) => [mb(b), f.slice(-90)]), said: [said.length, ...said.slice(0, 6), ...said.slice(-6)], threads: execFileSync('ps', ['-L', '-o', 'comm=,time=', '-p', String(p.worldd)], { encoding: 'utf8' }).split('\n').filter(Boolean).sort().slice(0, 60) };
+      // `under`'s files whose path has `what`: when written, bytes, path.
+      const list = (under, what) => execFileSync('find', ['-L', under, '-type', 'f', '-path', what, '-printf', '%T@ %s %P\\n'], { encoding: 'utf8', maxBuffer: 1 << 28 }).split('\n').filter(Boolean).map((l) => { const [t, n, ...f] = l.split(' '); return { t: Number(t), n: Number(n), f: f.join(' ') }; });
+      const sum = (l) => mb(l.reduce((n, x) => n + x.n, 0)), store = list(join(dir, 'w/store'), '*/bundles/*').filter((x) => !x.f.endsWith('/index')), minutes = {};
+      for (const x of store) (minutes[/\/(\d{20})(?:-|$)/.exec(x.f)?.[1] ?? '?'] ??= []).push(x);
+      const busiest = Object.entries(minutes).map(([m, l]) => [m, l.length, sum(l)]).sort((x, y) => y[2] - x[2]).slice(0, 4), all = list(join(dir, 'w/store'), '*');
+      const got = { storeMb: sum(all), bundles: store.length, bundlesMb: sum(store), minutes: Object.keys(minutes).length, busiest, groundFiles: all.filter((x) => /\/history\/f\//.test(x.f)).length, groundMb: sum(all.filter((x) => /\/history\/f\//.test(x.f))), publicMb: sum(list(join(dir, 'w/world/history'), '*')),
+        said: [...read(wlog).matchAll(/^.*(?:history|archive).*$/gmi)].map((m) => m[0].slice(0, 300)).slice(-8), threads: execFileSync('ps', ['-L', '-o', 'time=,comm=', '-p', String(p.worldd)], { encoding: 'utf8' }).split('\n').filter(Boolean).sort().slice(-12) };
+      // The last finished minute with something in it, read as a page reads it (history-worker.ts).
+      const at = join(dir, 'w/world/history'), last = list(at, '*/bundles/*').filter((x) => /\/\d{20}(?:-|$)/.test(x.f)).sort((x, y) => (x.f < y.f ? 1 : -1)), starts = [...new Set(last.map((x) => /\/(\d{20})/.exec(x.f)[1]))], one = last.find((x) => x.f.includes(starts[1] ?? starts[0]));
+      if (one) {
+        const t0 = Date.now(), raw = inflateRawSync(readFileSync(join(at, one.f)), { maxOutputLength: 2 ** 31 }), t1 = Date.now(), pkg = process.env.V2_REPLICA_PKG, r = await import(join(pkg, 'replica.js')); r.initSync({ module: readFileSync(join(pkg, 'replica_bg.wasm')) });
+        const t2 = Date.now(), from = BigInt(/\/(\d{20})/.exec(one.f)[1]);
+        try { const out = r.historyTimeline(readFileSync(join(at, 'header')), raw, createHash('sha256').update(raw).digest(), from, from + 60_000_000n); got.lookedBack = { file: one.f, storedMb: mb(one.n), rawMb: mb(raw.length), outMb: mb(out.length), inflateMs: t1 - t0, readMs: Date.now() - t2 }; } catch (e) { got.lookedBack = { file: one.f, storedMb: mb(one.n), rawMb: mb(raw.length), failed: String(e).slice(0, 300) }; }
+      }
+      return got;
     });
     note('wholeBuilds', [...read(wlog).matchAll(/^.*(?:ground-whole|whole).*$/gm)].map((m) => m[0]).slice(-12));
   } catch (e) { note('failed', String(e.stack ?? e).slice(0, 1500)); } finally {
