@@ -881,8 +881,11 @@ export class V2Bridge {
         const half = (row?.[4] ?? 0) / 1000 * Math.PI / 360, out = rotate(mul(f.q, [Math.cos(half), 0, Math.sin(half), 0]), [0, 0, 1]);
         seat.heading = Math.atan2(out[2], out[0]);
         // #4932: whoever sits where the thing is driven from holds what it is steered by
-        const grip = this.declaredSlot(thing, slot)?.holds;
-        if (grip && row && !row[4]) seat.holds = [(grip[2] - row[3]) / 1000, (grip[1] - row[2] + seat.height) / 1000, (row[1] - grip[0]) / 1000];
+        const declared = this.declaredSlot(thing, slot), high = seat.height;
+        const from = (at: readonly number[]): [number, number, number] => [(at[2] - row![3]) / 1000, (at[1] - row![2] + high) / 1000, (row![1] - at[0]) / 1000];
+        if (declared?.holds && row && !row[4]) seat.holds = from(declared.holds);
+        // #10414: and has its feet on the pedals, if the thing has any
+        if (declared?.pedals && row && !row[4]) seat.pedals = { at: [from(declared.pedals[0]), from(declared.pedals[1])], of: [-row[3] / 1000, row[1] / 1000] };
         // #4932: and turns with it once somebody drives it off, which writes no row of whoever sits in it
         const out0 = rotate([f.q[0], -f.q[1], -f.q[2], -f.q[3]], out);
         seat.turns = (t) => { const w = this.places.has(facingKey(frame)) ? this.world(frame, 0, t) : null; if (!w) return null; const o = rotate(w.q, out0); return Math.atan2(o[2], o[0]); };
