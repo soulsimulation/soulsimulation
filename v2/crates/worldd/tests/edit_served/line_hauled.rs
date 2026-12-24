@@ -19,6 +19,11 @@ fn seeded(tag: &str) -> Line {
 
 /// The same with `cars` behind the first one, and `souls` Souls.
 fn seeded_long(tag: &str, cars: &[&str], souls: u64) -> Line {
+    seeded_as(tag, cars, souls, (APART, false))
+}
+
+/// The same with their middles so far `apart`, and those behind put into the world before the `first` one where that is last.
+fn seeded_as(tag: &str, cars: &[&str], souls: u64, (apart, last): ([i64; 2], bool)) -> Line {
     let rails: Vec<String> = RAILS
         .iter()
         .map(|[x, z]| format!("[{x}000,{z}000]"))
@@ -34,19 +39,18 @@ fn seeded_long(tag: &str, cars: &[&str], souls: u64) -> Line {
     };
     let solid = |[x, z]: [i64; 2], y: i64| format!("[0,0,{},{},0,0,{y},0,0]", x / 1000, z / 1000);
     // A hand's breadth from where it stands at the near stop, with the doors of them all abreast of it.
-    let mut x = if cars.len() > 2 { -35_000 } else { -41_000 };
-    add(
-        "engine",
-        "locomotive",
-        [x, -100_000],
-        90_000,
-        solid(FIRST, 3_200),
-    );
-    let [first, others] = APART;
+    let at = if cars.len() > 2 { -35_000 } else { -41_000 };
+    let mut all = vec![("engine", "locomotive", at, solid(FIRST, 3_200))];
+    let mut x = at;
     for (k, id) in cars.iter().enumerate() {
-        let apart = if k == 0 { first } else { others };
-        x -= apart;
-        add(id, "rail-wagon", [x, -100_000], 90_000, solid(CAR, 1_450));
+        x -= apart[k.min(1)];
+        all.push((id, "rail-wagon", x, solid(CAR, 1_450)));
+    }
+    if last {
+        all.rotate_left(1);
+    }
+    for (id, kind, x, solid) in all {
+        add(id, kind, [x, -100_000], 90_000, solid);
     }
     let shelter = "[880,0,20,1400,0,0,2500,0,0]";
     add("near", "tram-stop", NEAR, 90_000, shelter.into());
@@ -367,6 +371,25 @@ fn i10182_what_loses_its_first_stands_and_locks_nobody_in() {
     maps(&server);
 }
 
+/// The same with two riders in one of those it hauled, who both ask to get off all the while, and somebody at the stop
+/// they got on at who asks to get on it: nobody is anywhere but where they are.
+#[test]
+fn i4932_whoever_asks_all_the_while_as_it_loses_its_first_gets_off_where_it_stands() {
+    let l = seeded_long("line-lost-asks", &CARS, 3);
+    let (_server, _) = l.serve(&[]);
+    let [mut ada, mut bea, mut cid] = [0, 1, 2].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
+    let a = goes(&l, &mut ada, [-45_000, -103_000]);
+    let b = goes(&l, &mut bea, [-46_000, -103_000]);
+    let c = goes(&l, &mut cid, [-44_000, -103_000]);
+    let car = l.ids[CARS[0]];
+    l.at("near");
+    boards_on(&l, car, &mut ada, a);
+    boards_on(&l, car, &mut bea, b);
+    l.between(6_000);
+    let riders = vec![(&mut ada, a), (&mut bea, b)];
+    asks_all_the_while(&l, l.bus, (car, CAR), riders, (&mut cid, c));
+}
+
 /// One of those behind it is a Soul's own, which not everybody may be told of: the others go without it, it stands where
 /// it did, on the rails, and on the way back they stop before it and do not say for whom.
 #[test]
@@ -655,4 +678,68 @@ fn i10182_two_on_one_ring_never_take_each_others() {
     let rose = alone(&mut ada, "eden:rise");
     assert_eq!(rose.kind, 1, "she gets off there: {rose:?}");
     assert!(off(&l, a, THERE) < 8_000, "by the stop");
+}
+
+/// Somebody stands between two of them as they stand at a stop, coupled with room for one: none of them starts while she
+/// is there, none touches her, and they go on once she has gone.
+#[test]
+fn i10182_somebody_between_two_of_them_is_never_touched() {
+    let l = seeded_as("line-between", &CARS, 2, ([APART[0], 5_000], false));
+    let (_server, _) = l.serve(&[]);
+    let mut bea = Hand::new(&l.socket, &l.w, l.w.souls[1]);
+    goes(&l, &mut bea, [-52_000, -104_000]);
+    l.at("near");
+    let now = l.now();
+    let [_, one, two] = tables(&l).map(|on| on.at(now).expect("where it is").0.x / 1000);
+    let b = goes(&l, &mut bea, [(one + two) / 2, -100_000]);
+    let stood = l.seat(b);
+    let hers = |c: &Calls| c.waits.is_some_and(|(w, _)| w == Some(b));
+    l.until("it waits for her", hers);
+    pass(&l.w, Duration::from_secs(25));
+    assert!(hers(&l.says()), "still: {:?}", l.says());
+    assert_eq!(l.seat(b), stood, "nobody moved her");
+    let near = all(&l).map(|id| l.near_of(id, if id == l.bus { FIRST } else { CAR }, b));
+    println!("#10182 between two of them: {near:?} um");
+    assert!(
+        near.iter().all(|&n| n >= 280_000),
+        "none touched her: {near:?}"
+    );
+    goes(&l, &mut bea, [-52_000, -106_000]);
+    l.until("it goes on", |c| c.at.is_none() && c.waits.is_none());
+}
+
+/// The entry of the first one says no line any more when the world is served again, and those behind it came into the world
+/// before it: all of them come to a stand together, each put down once and in its place behind the other.
+#[test]
+fn i10182_those_behind_one_whose_entry_lost_its_line_stand_with_it() {
+    let l = seeded_as("line-behind-no-entry", &CARS, 2, (APART, true));
+    let (server, _) = l.serve(&[]);
+    let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+    let a = goes(&l, &mut ada, [-45_000, -103_000]);
+    l.at("near");
+    boards_on(&l, l.ids[CARS[0]], &mut ada, a);
+    l.between(3_000);
+    drop(server);
+    loses_its_line(&l, "locomotive");
+    let from = logged_all(&l.w).len();
+    let (_server, _) = l.serve(&[]);
+    l.until("it runs no line", |c| *c == Calls::default());
+    pass(&l.w, Duration::from_secs(3));
+    for id in all(&l) {
+        let changes = l.entries_of(id, from).into_iter().flatten();
+        let ends = changes.filter(|c| match c {
+            Change::Set { field, to, .. } => *field == F_COURSE && Course::read(to).is_none(),
+            _ => false,
+        });
+        assert_eq!(ends.count(), 1, "put down once: {id:?}");
+    }
+    let stand = all(&l).map(|id| where_is(&l.w, id).2);
+    println!("#10182 without a line they stand at {stand:?}");
+    for (two, is) in stand.windows(2).zip(APART) {
+        let far = (two[0].x - two[1].x) / 1000 - is;
+        assert!(far.abs() <= 100, "{far} mm out of its place");
+    }
+    let mut ada = again(&l, &ada);
+    let rose = alone(&mut ada, "eden:rise");
+    assert_eq!(rose.kind, 1, "she gets off where it stands: {rose:?}");
 }

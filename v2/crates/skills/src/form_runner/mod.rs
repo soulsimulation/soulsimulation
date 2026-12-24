@@ -2484,6 +2484,9 @@ pub enum Woke {
     Moved(Name),
     /// The move the runner asked for reached its contact instant (B2: the end of its first phase).
     Contact,
+    /// Others keep the body from the place it walks to (#10315): that walk is planned again from where it stands
+    /// ([`Runner::place_walk`]).
+    Crowded,
     /// The Soul leaves the run.
     Leave,
 }
@@ -2807,6 +2810,18 @@ impl Runner {
     pub fn last_walk(&self) -> bool {
         !self.again
             && matches!(self.ahead(), [Step::WalkTo { point, .. }] if point.as_str() == TO_THING)
+    }
+
+    /// The walk to the place the run takes (#10315): the step in progress, or the one just ended before the step in
+    /// progress, which takes the place. None anywhere else in the run, and once the Soul leaves.
+    pub fn place_walk(&self) -> Option<usize> {
+        let walk = match self.step()? {
+            Step::WalkTo { .. } => self.at,
+            _ => self.at.checked_sub(1)?,
+        };
+        let steps = (self.steps.get(walk), self.steps.get(walk + 1));
+        (!self.leaving && matches!(steps, (Some(Step::WalkTo { .. }), Some(Step::Sit { .. }))))
+            .then_some(walk)
     }
 
     /// The steps still to come, the one in progress first; none once the run has ended.
@@ -3283,6 +3298,18 @@ impl Runner {
         match (why, step) {
             (Woke::Planning, Some(Step::WalkTo { .. }) | None) if self.planning => self.begin(host),
             (Woke::Start, _) if self.at == 0 && self.timer.is_none() => self.begin(host),
+            // The walk again, a whole one: its plan is asked at the next wake, once the world aims it at the place.
+            (Woke::Crowded, _) => {
+                let Some(walk) = self.place_walk() else {
+                    return Next::Sleep;
+                };
+                if let Some(t) = self.timer.take() {
+                    host.clear_timer(t);
+                }
+                self.at = walk;
+                (self.again, self.arm, self.planning) = (false, ArmPlan::Here, true);
+                Next::Planning
+            }
             // The places for what the run makes were not given in time (#6520).
             (Woke::Timer(id), None) if self.timer == Some(id) => {
                 self.timer = None;

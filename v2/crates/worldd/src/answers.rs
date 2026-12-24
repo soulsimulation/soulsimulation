@@ -3851,7 +3851,8 @@ impl Clock {
             Some(l) => l.life.body_of(*soul)?,
             None => *soul,
         };
-        let words = crate::needs::legs_held(&self.bodies.as_ref()?.slots, body)?;
+        let b = self.bodies.as_ref()?;
+        let words = crate::needs::legs_held(&b.slots, body, b.runner.now)?;
         let mut out = answer.clone();
         if let Answer::Refused { detail, .. } = &mut out {
             *detail = said(reason.as_str(), &words);
@@ -6277,7 +6278,9 @@ impl Clock {
             }
         }
         // #8726: a thing that moved while its places could not follow is read again once they can.
-        let follow = !moved.is_empty() || !b.slots.to_read_again(&b.runner.controller).is_empty();
+        let follow = !moved.is_empty()
+            || b.slots.any_put_down()
+            || !b.slots.to_read_again(&b.runner.controller).is_empty();
         self.ground_due
             .at_tick(self.tick, crate::edit_places::GROUND_LOOKS);
         let waiting = (!self.ground_due.is_empty() && self.ground_due.left() > 0)
@@ -6504,7 +6507,7 @@ impl Clock {
                                 eprintln!("worldd: undo places {}", e.name);
                             }
                         }
-                        b.file_seats(self.replica.tree(), replaced.iter().copied());
+                        b.refile_seats(self.replica.tree(), &replaced);
                     }
                     self.places_edited.extend(replaced.iter().copied());
                     let mut touched = replaced;
@@ -6798,8 +6801,9 @@ impl Clock {
                                 eprintln!("worldd: edit places {}", e.name);
                             }
                         }
-                        // A seat the edit made is found by a sit by kind too (#3178).
-                        b.file_seats(self.replica.tree(), c.names.values().copied());
+                        // A seat the edit made is found by a sit by kind too (#3178), and one it gave another entry by
+                        // that one's (#4932).
+                        b.refile_seats(self.replica.tree(), &replaced);
                     }
                     // #7688: the places the edit touched, and those near ground it cut again, judged again off the
                     // clock (handed to the checker after `committed` below, which its town installs first).
@@ -10110,18 +10114,23 @@ impl Clock {
         // ([`Clock::commit_forms`]: so is each part of its own when the acts are written one by one, and a refused
         // one's end.)
         if !effects.is_empty() && self.commit_free(effects.clone()).is_err() {
-            let mut groups: Vec<(Option<Id>, Vec<Effect>)> = Vec::new();
-            for e in effects {
+            // Whose intent an effect belongs to, or, #4932, the thing on its way whose own the world writes it for: what is
+            // written of one such thing stands or falls by itself.
+            type Of = (Option<Id>, Option<Id>);
+            let whose = (self.engine.as_ref()).map(|e| e.each_on_its_way(&effects));
+            let whose = whose.unwrap_or_else(|| vec![None; effects.len()]);
+            let mut groups: Vec<(Of, Vec<Effect>)> = Vec::new();
+            for (e, thing) in effects.into_iter().zip(whose) {
                 let of = match e.envelope.cause {
-                    Cause::Intent(id) => Some(id),
-                    _ => None,
+                    Cause::Intent(id) => (Some(id), None),
+                    _ => (None, thing),
                 };
                 match groups.iter_mut().find(|(g, _)| *g == of) {
                     Some((_, g)) => g.push(e),
                     None => groups.push((of, vec![e])),
                 }
             }
-            for (of, group) in groups {
+            for ((of, _), group) in groups {
                 let Err(r) = self.commit_free(group.clone()) else {
                     continue;
                 };
@@ -11658,7 +11667,9 @@ impl Clock {
         }
         // #10315: a rise asked while its body's form still brings it to its place is told to wait until it is in it.
         let rises = |a: &crate::bodies::Asked| {
-            a.ask == replica::move_check::Ask::Rise && self.forms.forms.to_a_place(a.body)
+            a.ask == replica::move_check::Ask::Rise
+                && self.forms.forms.to_a_place(a.body)
+                && b.slots.held_by(a.body).is_none()
         };
         let early: BTreeSet<Id> = (asks.iter().filter(|(_, a)| rises(a)))
             .map(|(id, _)| *id)
@@ -12578,6 +12589,7 @@ impl Clock {
             && self.engine.as_ref().is_none_or(|e| !e.withdrawing())
             // #4932: nor while anything is driven: it looks where it goes at every tick.
             && self.engine.as_ref().is_none_or(|e| !e.driving())
+            && self.bodies.as_ref().is_none_or(|b| !b.slots.any_put_down())
             // #10182: nor while what goes from stop to stop could come to a body that stands on its way.
             && self.engine.as_ref().zip(self.bodies.as_ref()).is_none_or(|(e, b)| {
                 !e.lines_awake(

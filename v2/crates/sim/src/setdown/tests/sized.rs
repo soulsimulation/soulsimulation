@@ -8,7 +8,7 @@ pub(super) fn spot() -> Vec3 {
 }
 
 /// Things as their entries state them: width, height and depth, mm, whether a hand carries it, and what it is lain on.
-const THINGS: [(&str, [i64; 3], &str); 9] = [
+const THINGS: [(&str, [i64; 3], &str); 11] = [
     ("mug", [130, 100, 90], ""),
     ("saucer", [150, 15, 150], ""),
     ("tray", [400, 40, 300], ""),
@@ -30,6 +30,8 @@ const THINGS: [(&str, [i64; 3], &str); 9] = [
     ),
     ("tub", [760, 360, 700], ""),
     ("crate", [570, 570, 470], ""),
+    ("chair", [440, 915, 418], ""),
+    ("kettle", [560, 260, 200], ""),
 ];
 
 /// The built world whose set-downs know the sizes of [`THINGS`], as a running world's do.
