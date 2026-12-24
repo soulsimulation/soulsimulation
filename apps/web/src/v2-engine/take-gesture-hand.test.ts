@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { LOOPED, ONE_HAND_GESTURES, activityFrame, onRecordedHand } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
-import { GESTURES, HAND_RETURN, gestureFrom, gestureHandAt, loopHandAt, reachAt } from './take-gestures.ts';
+import { GESTURES, HAND_RETURN, gestureFrom, gestureHandAt, moveHandAt, loopHandAt, reachAt } from './take-gestures.ts';
 import { chunkOf, TICK_US, type Body } from './takes.ts';
 
 const FROM = 2000, t0 = FROM * TICK_US, frame = { rulesVersion: 'test/1', datetime: null };
@@ -35,6 +35,19 @@ test('the recorded hand names the arm while the gesture plays and returns, and t
   assert.equal(gestureHandAt([left, wave(undefined, end + 100_000)], end + 200_000), null, 'a newer wave naming no hand: as before');
 });
 
+test('#10451: a move has its hand while it goes on, not while the arm comes back; two moves have each their own', () => {
+  const left = wave(['souls:hand-left']);
+  assert.equal(moveHandAt([left], left.start - 1), null);
+  assert.equal(moveHandAt([left], left.start), 'left');
+  assert.equal(moveHandAt([left], left.end - 1), 'left');
+  assert.equal(moveHandAt([left], left.end), null);
+  assert.equal(moveHandAt([wave(['souls:hand-left', 'souls:hand-right'])], left.start), null, 'two hands: none of its own');
+  assert.equal(moveHandAt([{ ...left, activity: 'reach' }], left.start), null, 'the page draws a reach, the world names no move for it');
+  const nod = gestureFrom({ name: 'souls:nod@1', start: left.start, ends: [left.end] })!;
+  assert.equal(moveHandAt([left, nod], left.start), 'left', 'a newer move that names no hand takes none away');
+  assert.equal(moveHandAt([left, wave(['souls:hand-right'], left.start + 1)], left.start + 1), 'both');
+});
+
 test('a look, a nod, a point or a handshake over a one-hand gesture leaves it on its recorded arm', () => {
   // A wave over 0-1.2 s with another move over 0.2-0.75 s: at 0.9 s, and while it lowers, the wave keeps its arm.
   const waveOn = (hand: string) => gestureFrom({ name: 'souls:wave@1', start: t0, ends: [t0 + 1_200_000], limbs: [hand] })!;
@@ -59,10 +72,11 @@ test('a take names the recorded hand while a one-hand wave plays and returns; on
   const right = takeOf([wave(['souls:hand-right'])]);
   assert.equal(sampleTake(right, 0.5).entities.v2_a.state.gestureHand, 'right');
   // Records naming no hand give the take with no new field, change for change the take of the same wave named right
-  // but for that field.
+  // but for that field and #10451's: the hand the move is made with, only while it goes on.
+  assert.deepEqual(right.changes.filter((c) => c[2] === 'moveHand').map((c) => c[3]), ['right']);
   const old = takeOf([wave()]);
-  assert.ok(!old.changes.some((c) => c[2] === 'gestureHand'));
-  assert.deepEqual({ ...right, changes: right.changes.filter((c) => c[2] !== 'gestureHand') }, old);
+  assert.ok(!old.changes.some((c) => c[2] === 'gestureHand' || c[2] === 'moveHand'));
+  assert.deepEqual({ ...right, changes: right.changes.filter((c) => c[2] !== 'gestureHand' && c[2] !== 'moveHand') }, old);
 });
 
 test('each one-hand gesture recorded on the left is posed on the left arm; on the right, or two-handed, as before', () => {

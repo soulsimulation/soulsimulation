@@ -342,6 +342,15 @@ export function loopHandAt(gestures: readonly Gesture[] | undefined, t: number):
   return g?.hand && t < g.end + HAND_RETURN ? g.hand : null;
 }
 
+/** #10451: the hands the world's moves under way at `t` are made with, whatever is drawn for them: a hand that holds a thing
+ *  leaves its hold for its own move only. A move that names two hands, or none, says nothing of one, nor
+ *  does a reach, which the page draws and the world does not name. Null with none. */
+export function moveHandAt(gestures: readonly Gesture[] | undefined, t: number): 'left' | 'right' | 'both' | null {
+  let hand: 'left' | 'right' | 'both' | null = null;
+  for (const g of gestures ?? []) if (g.activity && g.activity !== REACH && g.hand && g.start <= t && t < g.end) hand = hand && hand !== g.hand ? 'both' : g.hand;
+  return hand;
+}
+
 /** The activity of the gesture playing at world time t, or null (none, or a hand hold). */
 export function gestureAt(gestures: readonly Gesture[] | undefined, t: number): string | null {
   return gestureNow(gestures, t)?.activity ?? null;
