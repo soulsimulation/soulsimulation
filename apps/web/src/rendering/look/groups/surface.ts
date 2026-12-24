@@ -26,6 +26,8 @@ function bodyOf(object: THREE.Object3D | null): string | null {
   for (let o = object; o; o = o.parent) if (typeof o.userData.bodyModel === 'string') return `body:${o.userData.bodyModel}`;
   return null;
 }
+/** Does a pattern (`body:<model>`) name the floating body this is part of? */
+export const namesBody = (patterns: readonly string[], object: THREE.Object3D | null): boolean => { const body = patterns.length ? bodyOf(object) : null; return !!body && lookMatches(patterns, { name: body } as THREE.Material, null); };
 export function mapsFor(maps: readonly SubjectMaps[], material: THREE.Material, object: THREE.Object3D | null): MapSizes | null {
   if (!maps.length) return null;
   const body = bodyOf(object), named = body && { name: body } as THREE.Material;

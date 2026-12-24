@@ -30,7 +30,12 @@ fn stand(k: usize) -> Vec3 {
 
 /// The first `souls` walkers, each with a mug in the hand, at a table 700 mm high whose top is `top` mm and has one place
 /// in its middle.
-fn at_a_table([w, d]: [u64; 2], souls: usize) -> Replica {
+fn at_a_table(top: [u64; 2], souls: usize) -> Replica {
+    table_with(top, souls, false)
+}
+
+/// [`at_a_table`], the first walker's mug standing in the middle of the table when it is `down`.
+fn table_with([w, d]: [u64; 2], souls: usize, down: bool) -> Replica {
     let g = ground();
     let mut all = built();
     if souls > 2 {
@@ -55,6 +60,18 @@ fn at_a_table([w, d]: [u64; 2], souls: usize) -> Replica {
     }
     all.push(high);
     for (mug, who) in mugs().into_iter().zip(walkers()).take(souls) {
+        if down && mug == mugs()[0] {
+            let at = Vec3::new(spot().x, 700_000, spot().z);
+            let (on, mut change) = create(mug, VESSEL, g, at);
+            if let Change::Create { pose, .. } = &mut change {
+                pose.support = Support::Surface {
+                    surface: table(),
+                    height: 0,
+                };
+            }
+            all.push((on, change));
+            continue;
+        }
         let (on, mut change) = create(mug, VESSEL, who, Vec3::ZERO);
         if let Change::Create { pose, .. } = &mut change {
             pose.frame.slot = Some(1);
@@ -71,7 +88,9 @@ fn with_mugs() -> Json {
     let mug = format!(
         r#"{{ "format": "souls-entry/1", "kind": "{VESSEL}", "owner": "thing",
       "points": {{ "grip": {{ "role": "grip", "at_mm": [0, 100, 0] }} }},
-      "geometry": {{ "bounds_mm": [{MUG}, 120, {MUG}] }}, "motion": {{ "how": "one_hand" }}, "forms": {{}} }}"#
+      "geometry": {{ "bounds_mm": [{MUG}, 120, {MUG}] }}, "motion": {{ "how": "one_hand" }},
+      "forms": {{ "take": {{ "who": "anyone", "starts": "act", "needs": [{{ "need": "hand", "free": true }}], "steps": [],
+        "effects": [{{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }}] }} }} }}"#
     );
     let high = format!(
         r#"{{ "format": "souls-entry/1", "kind": "{RACK}", "owner": "thing",
@@ -104,6 +123,8 @@ enum Does {
 struct Ended {
     /// Each one's answer, or its refusal's name.
     answers: Vec<Result<(), String>>,
+    /// The words of the refusals, in their order.
+    words: Vec<String>,
     /// Whose hand each mug is in, if any.
     held: Vec<Option<Id>>,
     /// Where each mug is in the root's frame, mm.
@@ -193,6 +214,7 @@ fn acted(top: [u64; 2], does: &[Does], with: impl FnOnce(&mut Config)) -> Ended 
     let to = answers::Event::RunTo { tick: 100, done };
     run.world.events.send(to).unwrap();
     ran.recv().unwrap();
+    let mut words = Vec::new();
     let got: Vec<_> = answers
         .iter()
         .map(|rx| {
@@ -201,16 +223,17 @@ fn acted(top: [u64; 2], does: &[Does], with: impl FnOnce(&mut Config)) -> Ended 
             assert!(ends.next().is_none(), "one final answer");
             let got = answer_in(&end).1.map(|_| ());
             if got.is_err() {
-                println!("[words] {}", super::place_on_another::detail_in(&end));
+                words.push(super::place_on_another::detail_in(&end));
             }
             got
         })
         .collect();
     let (held, at) = mugs_in(&run.replay_on(made.frozen()), does.len());
     run.world.stop();
-    println!("[ended] {top:?}: {got:?}, {held:?}, {at:?}");
+    println!("[ended] {top:?}: {got:?} {words:?}, {held:?}, {at:?}");
     Ended {
         answers: got,
+        words,
         held,
         at,
     }
@@ -244,8 +267,10 @@ fn i10296_past_the_last_plan_a_mug_stays_in_the_hand_and_is_never_put_into_anoth
     let ended = acted([1200, 700], &[Does::On; 3], |cfg| {
         cfg.test_set_down_again(1);
     });
-    let again = Err("edit.body-stale".to_owned());
-    assert_eq!(ended.answers, vec![Ok(()), Ok(()), again]);
+    let taken = Err("setdown.place-taken".to_owned());
+    assert_eq!(ended.answers, vec![Ok(()), Ok(()), taken]);
+    let words = "others keep putting things down where it would go; next: ask again";
+    assert_eq!(ended.words, vec![words]);
     assert_eq!(ended.held, vec![None, None, Some(walkers()[2])]);
     let at = ended.at;
     assert!(clear(at[0], at[1]), "one in the other: {at:?}");
@@ -295,6 +320,39 @@ fn i10296_a_mug_set_down_goes_beside_one_put_into_a_place_of_the_top_meanwhile()
     assert_eq!(held, vec![None, None]);
     assert!(clear(at[0], at[1]), "one in the other: {at:?}");
     assert_eq!(again, 1, "planned again once");
+}
+
+/// #10338: a mug put beside one on the table, which is taken away while the place is being worked out, goes on the table
+/// all the same, and never on the ground.
+#[test]
+fn i10338_the_mug_it_is_put_beside_is_taken_away_meanwhile() {
+    let made = table_with([1200, 700], 2, true);
+    let mut cfg = set_up(2);
+    let (planned, plans) = std::sync::mpsc::channel();
+    let (taken, wait) = std::sync::mpsc::channel::<()>();
+    cfg.test_set_down_planned(move || {
+        let _ = planned.send(());
+        let _ = wait.recv();
+    });
+    let store = Mem::with(Vec::new());
+    let (run, mut first, mut second) =
+        serve_world("mugs-taken", made.frozen(), with_mugs(), cfg, store);
+    let set = std::thread::spawn(move || {
+        let word = Value::Text(name("place:next_to"));
+        let by = p(&[(1, word), (2, mugs()[0].to_value())]);
+        second.act("hands:set-down", Some(mugs()[1]), by)
+    });
+    let wait = Duration::from_secs(20);
+    plans.recv_timeout(wait).expect("the set-down is planned");
+    let take = first.act("test:take", Some(mugs()[0]), BTreeMap::new());
+    drop(taken);
+    let set = set.join().expect("the second Soul's answer");
+    let (held, at) = mugs_in(&run.replay_on(made.frozen()), 2);
+    run.stop();
+    println!("[ended] {take:?} {set:?}, {held:?}, {at:?}");
+    assert!(take.is_ok() && set.is_ok());
+    assert_eq!(held, vec![Some(w1()), None]);
+    assert_eq!(at[1].y, 700, "on the table");
 }
 
 /// Two mugs set down a metre apart in one moment are both written as planned: here nothing may be planned again.

@@ -5842,6 +5842,31 @@ impl<'a> View<'a> {
         })
     }
 
+    /// [`crate::spots::past_taken`] over this town's ground: where a walk of `from` right before a move ends when another
+    /// body rests on `at` (µm, floor `node`'s frame), the stand point it goes to.
+    pub fn stand_past(
+        &self,
+        node: Id,
+        at: Vec3,
+        taken: &crate::spots::Taken,
+        from: &Body,
+    ) -> Option<Vec3> {
+        let mut scratch = self.scratch.borrow_mut();
+        let mut g = Grounds {
+            tree: self.tree,
+            map: MapRef::Shared(self.map, &mut scratch),
+            surfaces: self.surfaces,
+            buildings: self.buildings,
+            ground: self.ground,
+            passages: self.passages,
+            door: None,
+            mouths: true,
+            water: self.water,
+        };
+        let from = (node_of(from), from.pose.position);
+        crate::spots::past_taken(&mut g, Target::new(node, at), taken, from)
+    }
+
     /// [`crate::spots::within_any`] over this town's ground: a place within `reach` of `at` (µm, `node`'s frame) for
     /// any walker of this view's class, a doorway's mouth included.
     fn stand_near_any(&self, node: Id, at: Vec3, reach: i64, door: Option<Id>) -> Option<Vec3> {
@@ -6109,7 +6134,7 @@ impl<'a> View<'a> {
         let mut by: Vec<[i64; 2]> = corners.filter_map(|(c, u)| out(c, u)).collect();
         by.extend(points[1..points.len() - 1].iter().filter(|p| stands(p)));
         // A walker turns for the next point within [`AT_CORNER`] of the one before, on either side of it: a step under
-        // something is refused, not slid along as a wall is, so all of that goes clear.
+        // something goes along its edge at best, not on to that point, so all of that goes clear.
         let walks = |a: [i64; 2], b: [i64; 2]| {
             let [x, z] = [b[0] - a[0], b[1] - a[1]];
             let l = (sq(x) + sq(z)).isqrt().max(1);

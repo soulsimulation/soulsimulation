@@ -63,7 +63,7 @@ pub(super) fn town_walled(at: Vec3, walls: &[[i64; 4]]) -> (Town, Id) {
 }
 
 /// `who` standing on `town`'s ground, those of `staying` by their own orders to stay.
-fn standing(
+pub(super) fn standing(
     (town, ground): (Town, Id),
     who: &[(Id, Vec3)],
     staying: &[Id],

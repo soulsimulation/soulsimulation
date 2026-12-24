@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { SkyDome } from '../../../atmosphere/sky.ts';
 import { resolveLook } from '../record.ts';
 import { WORLD_LOOKS } from '../worlds.ts';
+import { LookNext, type LookFrameContext } from '../index.ts';
 import { applyAnisotropy, raiseAnisotropy } from './anisotropy.ts';
 import { readSky, skyColours, type SkyNow } from './sky-colours.ts';
 import { duskShare, skyShares } from './sky-light.ts';
@@ -52,6 +53,21 @@ void test('the hemisphere light gives way and comes back, and a photo at another
   const undo = light.photo('2026-06-21T12:00:00'); assert.deepEqual([light.hemi.intensity, scene.environmentIntensity], [whole, 0]);
   undo(); assert.ok(Math.abs(light.hemi.intensity - whole * 0.12) < 1e-9); assert.equal(scene.environmentIntensity, 0.8);
   light.setSkyShare(1); assert.equal(light.hemi.intensity, whole); light.dispose();
+});
+
+void test('the map that lights the scene is there before the first link, and the first frame draws that very one', () => {
+  const drawn: number[] = [], state = { target: null as unknown, face: 0 };
+  const renderer = { autoClear: true, toneMapping: THREE.NoToneMapping, outputColorSpace: THREE.LinearSRGBColorSpace, coordinateSystem: THREE.WebGLCoordinateSystem, xr: { enabled: false }, capabilities: { getMaxAnisotropy: () => 16 }, renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) },
+    getContext: () => ({ getExtension: () => null }), getRenderTarget: () => state.target, getActiveCubeFace: () => state.face, getActiveMipmapLevel: () => 0, setRenderTarget: (t: unknown) => { state.target = t; }, getClearColor: (c: THREE.Color) => c, getClearAlpha: () => 1, setClearColor() {}, clear() {}, compile() {}, state: { buffers: { depth: { getReversed: () => false } } }, properties: { get: () => ({}) }, render: () => { drawn.push(1); } } as unknown as THREE.WebGLRenderer;
+  const scene = new THREE.Scene(), light = new Daylight(scene), was = new THREE.Texture(); light.update('2026-06-21T12:00:00'); scene.environment = was; scene.environmentIntensity = 0.5;
+  // what a lit program's key takes from the map (three's WebGLPrograms.js)
+  const key = () => { const t = scene.environment as THREE.Texture & { isPMREMTexture?: boolean; mipmaps: { width: number }[] }; return [t.uuid, t.mapping, t.isPMREMTexture, t.mipmaps.length, t.mipmaps[0]?.width]; };
+  const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer, scene, available: true, worlds: { w: { environment: { on: true } } } }), before = key(), shapes = drawn.length;
+  assert.deepEqual(before.slice(2), [true, 5, 128]); assert.notEqual(scene.environment, was);
+  look.scan(scene); assert.deepEqual([key(), drawn.length], [before, shapes], 'asked again, nothing is made twice');
+  look.frame({ light, daylight: 1, shot: false } as unknown as LookFrameContext); assert.deepEqual(key(), before, 'the same program'); assert.equal(drawn.length - shapes, 30, 'all of it in the first frame, not a black start');
+  look.set(false); assert.deepEqual([scene.environment, scene.environmentIntensity], [was, 0.5]);
+  look.set(true); look.set(false); assert.deepEqual([scene.environment, scene.environmentIntensity], [was, 0.5], 'also where no frame ran'); look.dispose(); light.dispose();
 });
 
 void test('a shared texture keeps the higher anisotropy until its last material lets go, and an uploaded one is set in place', () => {
