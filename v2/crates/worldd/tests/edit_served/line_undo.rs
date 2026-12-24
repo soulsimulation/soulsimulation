@@ -373,7 +373,7 @@ fn i4932_another_line_is_in_its_way() {
     let (_server, _) = l.serve(&[]);
     l.between(4_000);
     let (here, _) = l.table().at(l.now()).expect("where it is");
-    let to = spot(&l, [here.x / 1000, (here.z - HALF[1]) / 1000 - 6_000], 90_000);
+    let to = spot(&l, [here.x / 1000, (here.z - HALF[1]) / 1000 - 3_000], 90_000);
     let node = Ref::Node(l.ids["other"]);
     let ops = [Op::Move { node, at: to }];
     let got = member_bay::try_edit_from(&l.w, &l.socket, l.author, 1, &ops, true);
