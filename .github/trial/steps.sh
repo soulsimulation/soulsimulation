@@ -1,6 +1,7 @@
 case "$1" in
   core)
-    say sim-lib cargo test -p sim --lib --locked --no-fail-fast -- courses --nocapture ;;
+    say sim-debug cargo test -p sim --lib --locked --no-fail-fast -- trial_past past_another --nocapture --test-threads=1
+    say sim-release cargo test --release -p sim --lib --locked --no-fail-fast -- trial_past --nocapture --test-threads=1 ;;
   held) say lines-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932 --nocapture --test-threads=4 ;;
   wheels)
     cd ..
