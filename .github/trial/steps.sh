@@ -21,7 +21,7 @@ case "$1" in
     say sim-driven cargo test --release -p sim --lib --locked -- courses::driven no_area --skip it_says_no_way --nocapture
     say judge judge ;;
   ride)
-    say edit-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- held_for_long --nocapture --test-threads=2
+    say edit-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- look_ --nocapture --test-threads=4
     say worldd-driven cargo test -p worldd --test driven --locked --no-fail-fast -- two_cars --nocapture --test-threads=4 ;;
   town)
     cp ../.github/trial/town_cost.rs crates/worldd/tests/town_cost.rs
