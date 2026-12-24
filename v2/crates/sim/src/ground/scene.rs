@@ -548,8 +548,8 @@ impl Terrain {
             }
         }
         // Only what this part of the chord can meet is asked: the tiles its box meets, in each of their rows the cells
-        // between where it enters the row and where it leaves, and the tops over that box. Whole µm outwards, so a
-        // cell or a tile it only touches is among them.
+        // between where it enters the row and where it leaves, and the tops that meet those cells. Whole µm outwards, so
+        // a cell, a tile or a top it only touches is among them.
         let reach = |span: &[ChordAt; 2], k: usize| -> Result<[i128; 2], ()> {
             let mut out = [i128::MAX, i128::MIN];
             for at in span {
@@ -570,14 +570,6 @@ impl Terrain {
                 last.try_into().map_err(|_| ())?,
             ))
         };
-        let near: Vec<_> = (self.tops.list.iter())
-            .filter(|(_, _, b)| {
-                i128::from(b[0]) <= across[1]
-                    && i128::from(b[2]) >= across[0]
-                    && i128::from(b[1]) <= along[1]
-                    && i128::from(b[3]) >= along[0]
-            })
-            .collect();
         let ((x0, x1), (z0, z1)) = (met(across, side)?, met(along, side)?);
         let mut covered = Vec::new();
         for (tx, tz) in (z0..=z1).flat_map(|z| (x0..=x1).map(move |x| (x, z))) {
@@ -616,7 +608,18 @@ impl Terrain {
                     && chord_clip(&mut span, past(hi, from[k])?, past(hi, to[k])?)?;
                 Ok::<_, ()>(met.then_some(span))
             };
-            for j in cells(1, along) {
+            // A top away from these cells changes nothing under the chord; the lines of its edges, prolonged to the
+            // chord, would only make the exact fractions longer.
+            let (rows, columns) = (cells(1, along), cells(0, across));
+            let x = [edges(0, *columns.start())[0], edges(0, *columns.end())[1]];
+            let z = [edges(1, *rows.start())[0], edges(1, *rows.end())[1]];
+            let near: Vec<_> = (self.tops.list.iter())
+                .filter(|(_, _, b)| {
+                    let b = b.map(i128::from);
+                    b[0] <= x[1] && b[2] >= x[0] && b[1] <= z[1] && b[3] >= z[0]
+                })
+                .collect();
+            for j in rows {
                 let Some(row) = between(span, 1, edges(1, j))? else {
                     continue;
                 };
@@ -3689,6 +3692,25 @@ mod legs {
                     [4_000_000, 0],
                 ],
             ),
+            // Touching others and lines of cells with a corner and with an edge only.
+            cover(
+                150_000,
+                &[
+                    [-9_000_000, -9_000_000],
+                    [-6_000_000, -9_000_000],
+                    [-6_000_000, -6_000_000],
+                    [-9_000_000, -6_000_000],
+                ],
+            ),
+            cover(
+                90_000,
+                &[
+                    [0, SIDE],
+                    [3 * CELL, SIDE],
+                    [3 * CELL, SIDE + 2 * CELL],
+                    [0, SIDE + 2 * CELL],
+                ],
+            ),
             // Too high to step on, and one far from every leg.
             cover(
                 2_000_000,
@@ -3782,7 +3804,10 @@ mod legs {
             // corner; a leg of no length at each.
             for &a in &marks {
                 for &b in &marks {
-                    for at in [0, 3 * CELL, SIDE, -SIDE + 3 * CELL, 5_000_000] {
+                    let lines = [0, 3 * CELL, SIDE, -SIDE + 3 * CELL, 5_000_000];
+                    // Along the edges of covers, and 1 µm beside them.
+                    let beside = [-6_000_000, -6_000_001, 4_000_000, 4_000_001, SIDE - 1];
+                    for at in lines.into_iter().chain(beside) {
                         ask([a, at], [b, at], huge);
                         ask([at, a], [at, b], huge);
                     }
