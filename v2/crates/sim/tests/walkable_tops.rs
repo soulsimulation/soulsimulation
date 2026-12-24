@@ -1871,7 +1871,7 @@ fn headroom_beside_a_step_keeps_two_apart_who_both_go_along_an_edge() {
         gap > 100_000 && toward <= (gap - LANDING_ROOM).max(0) / 2 - 10
     };
     let (mut some, mut both, mut kept_off, mut nearer) = (0, 0, 0, 0);
-    for _ in 0..300_000 {
+    for _ in 0..1_200_000 {
         let me = Vec3::new(n(900_000), 0, n(1_500_000));
         let them = Vec3::new(me.x + n(600_000), 0, me.z + n(600_000));
         let [v, w] = [(); 2].map(|()| Vec3::new(n(3_000_000), 0, n(3_000_000)));
