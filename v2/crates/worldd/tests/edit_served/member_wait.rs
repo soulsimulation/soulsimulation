@@ -3644,6 +3644,12 @@ fn waits_since(w: &Seeded, from: usize, build: Id) -> Vec<(i64, Wait)> {
         .collect()
 }
 
+/// The names of the reasons [`waits_since`] finds, in order.
+pub(super) fn reasons_since(w: &Seeded, from: usize, node: Id) -> Vec<String> {
+    let said = waits_since(w, from, node).into_iter();
+    said.map(|(_, s)| s.name).collect()
+}
+
 /// What part `p` of the log says of `build`'s wait, each with its world time.
 fn waits_in(p: &replica::effects::Part, build: Id) -> impl Iterator<Item = (i64, Wait)> + '_ {
     p.effects
