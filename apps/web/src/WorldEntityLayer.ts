@@ -283,8 +283,8 @@ export class WorldEntityLayer {
   /** Draws from what the page holds of a large world's ground, and hears of what comes. */
   private landFrom(land: SheetGround | null) {
     if (this.land) this.land.on = null; this.land = land; this.landChanged.clear(); if (!land) return;
-    // a square that is not drawn from its tiles yet is made by groundStep
-    land.on = (tiles, what) => { for (const k of tiles) { const [x, z] = k.split(',').map(Number); if (what === 'sheet' || this.sectors.has(`${Math.floor(x / SECTOR_TILES)},${Math.floor(z / SECTOR_TILES)}`)) this.landChanged.add(k); } };
+    // a square that is not drawn from its tiles yet is made by groundStep; one it is making is begun again, not finished from two grounds
+    land.on = (tiles, what) => { for (const k of tiles) { const square = k.split(',').map((v) => Math.floor(Number(v) / SECTOR_TILES)).join(','); if (this.groundWork?.key === square) this.dropGroundWork(); if (what === 'sheet' || this.sectors.has(square)) this.landChanged.add(k); } };
   }
   private tileRange(): [number, number, number, number] { const [x0, z0, x1, z1] = this.model!.ground().extent; return [Math.floor(x0 / TILE_M), Math.floor(z0 / TILE_M), Math.ceil(x1 / TILE_M) - 1, Math.ceil(z1 / TILE_M) - 1]; }
   private sectorTiles(key: string): [number, number][] {
