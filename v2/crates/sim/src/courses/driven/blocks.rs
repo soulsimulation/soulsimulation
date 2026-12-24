@@ -246,6 +246,12 @@ impl Blocks {
 
     /// Every block that has a point in the box `lo` to `hi`, and whether it is free.
     pub fn over(&mut self, ground: &Ground, lo: Xz, hi: Xz) -> Vec<(Block, bool)> {
+        let all = self.over_to(ground, lo, hi, DEEPEST).into_iter();
+        all.map(|(b, is)| (b, is == Is::Free)).collect()
+    }
+
+    /// The same, a block quartered `deepest` times at most: one that is free in part is [`Is::Split`].
+    fn over_to(&mut self, ground: &Ground, lo: Xz, hi: Xz, deepest: u8) -> Vec<(Block, Is)> {
         let on = |v: i64| v.div_euclid(SIDE);
         let mut out = Vec::new();
         let mut rest: Vec<Block> = (on(lo[0]) - 1..=on(hi[0]))
@@ -257,14 +263,14 @@ impl Blocks {
                 continue;
             }
             match self.is(ground, b) {
-                Is::Split => {
+                Is::Split if b.0 < deepest => {
                     let (d, x, z) = (b.0 + 1, b.1 * 2, b.2 * 2);
                     rest.extend([(d, x, z), (d, x + 1, z), (d, x, z + 1), (d, x + 1, z + 1)]);
                 }
-                is => out.push((b, is == Is::Free)),
+                is => out.push((b, is)),
             }
         }
-        out.sort_unstable();
+        out.sort_unstable_by_key(|(b, _)| *b);
         out
     }
 
@@ -274,6 +280,13 @@ impl Blocks {
         let mut out = self.over(ground, lo, hi);
         out.retain(|(n, _)| *n != b);
         out
+    }
+
+    /// Every block that touches `b`, quartered `deepest` times at most.
+    pub fn about(&mut self, ground: &Ground, b: Block, deepest: u8) -> Vec<Block> {
+        let [lo, hi] = bounds(b);
+        let all = self.over_to(ground, lo, hi, deepest).into_iter();
+        all.map(|(n, _)| n).filter(|n| *n != b).collect()
     }
 
     /// Whether the straight line from `a` to `b` goes over free blocks alone.

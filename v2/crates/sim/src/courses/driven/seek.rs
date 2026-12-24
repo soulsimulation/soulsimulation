@@ -24,6 +24,8 @@ pub(super) const BLOCKS_A_POSE: usize = 128;
 /// What is left of a way counts this much more than what is gone, in a hundredth part each: so the search goes on
 /// rather than about, and a way may be a few hundredths longer than the shortest.
 const ON: i64 = 150;
+/// How often a block is quartered at most where the nearest place is looked for: to half a metre.
+const NAMED: u8 = 4;
 /// The squares the ground is asked in whether a thing has room all over them, µm a side.
 const EASY: i64 = 4_000_000;
 
@@ -237,15 +239,34 @@ impl Seek {
             at.push([0, 1].map(|k| (a[k].max(c[k]) + b[k].min(d[k])) / 2));
         }
         at.push(self.to);
-        // Taut, from the one end and then from the other.
+        // Taut, from the one end and then from the other: on from each point to a far one that is seen from there, looked
+        // for twice as far each time and then between the last seen and the first not seen. So few long looks are taken.
         for _ in 0..2 {
-            let mut taut = vec![at[0]];
-            for k in 1..at.len() - 1 {
-                if !blocks.sees(ground, taut[taut.len() - 1], at[k + 1]) {
-                    taut.push(at[k]);
+            let last = at.len() - 1;
+            let (mut taut, mut k) = (vec![at[0]], 0);
+            while k < last {
+                let (mut seen, mut by) = (k + 1, 2);
+                let mut past = loop {
+                    let to = (k + by).min(last);
+                    if to == seen {
+                        break to + 1;
+                    }
+                    if !blocks.sees(ground, at[k], at[to]) {
+                        break to;
+                    }
+                    (seen, by) = (to, by * 2);
+                };
+                while past - seen > 1 {
+                    let mid = (seen + past) / 2;
+                    if blocks.sees(ground, at[k], at[mid]) {
+                        seen = mid;
+                    } else {
+                        past = mid;
+                    }
                 }
+                taut.push(at[seen]);
+                k = seen;
             }
-            taut.push(at[at.len() - 1]);
             taut.reverse();
             at = taut;
         }
@@ -656,8 +677,15 @@ impl Near {
             }
             return None;
         }
+        // The thing's own side in turns with that: where it is small it is read soon, and has the answer.
+        self.turn = !self.turn;
+        if self.turn {
+            self.all = self.here.on(blocks, ground).is_none();
+            return None;
+        }
+        // Ground that is free only in pieces smaller than half a metre is gone past, not asked: a place is named to that.
         let Reverse((_, b)) = self.out.pop()?;
-        for (n, _) in blocks.beside(ground, b) {
+        for n in blocks.about(ground, b, NAMED) {
             if self.seen.insert(n) {
                 self.out.push(Reverse((nearest_in(n, to).0, n)));
             }
