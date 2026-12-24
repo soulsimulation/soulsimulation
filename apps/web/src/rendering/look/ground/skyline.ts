@@ -64,7 +64,7 @@ export function farAir(shader: LookShader, rock = false): boolean {
 if ( uFarAir.x > 0.0 && ! isOrthographic ) {
   vec3 farTo = vEdenAtmosW - cameraPosition; float farAway = length( farTo ), farUp = max( farTo.y, 0.0 ) * uFarAir.z;
   // under a low sun the dust that lies on the ground shines, and the more of it one looks through: the last kilometres go over into the sky
-  float farLow = ( 1.0 - smoothstep( 0.06, 0.42, uSun.y ) ) * smoothstep( - 0.25, - 0.05, uSun.y ), farIn = clamp( farAway - ${NEAR_CAP.toFixed(1)}, 0.0, 10000.0 ), farDust = exp( - farLow * farIn * farIn / ( farIn + 4000.0 ) / 6000.0 );
+  float farLow = ( 1.0 - smoothstep( 0.06, 0.42, uSun.y ) ) * smoothstep( - 0.25, - 0.05, uSun.y ), farIn = clamp( farAway - 2600.0, 0.0, 10000.0 ), farDust = exp( - farLow * farIn * farIn / ( farIn + 1500.0 ) / 4000.0 );
 ${rock ? /* glsl */`float farLeft = min( 1.0, 1.3 * exp( - vRock.w * uFarAir.x * 0.33 ) );
   farLeft = mix( min( farLeft, 0.72 * farDust * exp( - min( vRock.w, ${HAZE.toFixed(1)} ) * uFarAir.x ) ), farLeft, smoothstep( 0.0, 1.0, farUp ) );` // more of a flank comes through than of the ground at its foot
     : `float farLeft = farDust * exp( - clamp( farAway - ${NEAR_CAP.toFixed(1)}, 0.0, ${HAZE.toFixed(1)} ) * uFarAir.x );`}
