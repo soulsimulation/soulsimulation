@@ -8,9 +8,10 @@
 //! - **What a change cuts again** ([`Index::recut`]): the children holding the nodes a part changes, read again from
 //!   the tree it leaves, and the squares that meet their old or new bounds, grown by [`affect`] and by the reach of
 //!   any doorway near them (a box beside a doorway sets how deep it is). Each changed child's squares are found from
-//!   its own bounds (#5216): changes whose squares meet are cut together as one box of squares, and changes far apart
-//!   leave the squares between them as they are. Each box of squares is cut from a scene of the parts that meet it,
-//!   grown by [`SELECT`] and twice the widest doorway, on the terrain under it alone.
+//!   its own bounds (#5216), a road's or another ground cover's along its outline and over its inside ([`reaches`],
+//!   #10541): changes whose squares meet are cut together, and the squares that no change meets are left as they are.
+//!   Those cut together are cut from a scene of the parts that meet the box about them, grown by [`SELECT`] and twice
+//!   the widest doorway, on the terrain under it alone.
 //! - **What it gives back**: each square's dry pieces, its doorways' meets and its wet pieces. A thing standing on a
 //!   shore takes its ground from the water as from the dry ground, so a square's water is cut again with it (#5602),
 //!   each piece with its water's index in the whole scene; the shores and wet portals between the new pieces and
@@ -373,6 +374,92 @@ fn bounds(s: &Scene) -> Option<[i64; 4]> {
     bb
 }
 
+/// Boxes that together hold all that [`bounds`] holds of a scene, close about it: ground cover along its outline and
+/// over its inside ([`along`]), so a long road is cut again where it lies and not over all the ground between its ends
+/// (#10541); every other thing in its own bounds.
+fn reaches(s: &Scene) -> Vec<[i64; 4]> {
+    let mut out: Vec<[i64; 4]> = Vec::new();
+    out.extend(s.solids.iter().filter_map(|b| ring_bounds(&b.ring)));
+    for f in s.footprints.iter().chain(&s.covers) {
+        along(&f.ring, &mut out);
+    }
+    out.extend(s.doorways.iter().map(door_bb));
+    for w in &s.waters {
+        let mut bb = ring_bounds(&w.ring);
+        ring_bb(&mut bb, &w.line);
+        out.extend(bb.map(|b| grow(b, w.width / 2)));
+    }
+    out.extend(s.areas.iter().filter_map(|a| ring_bounds(a)));
+    out
+}
+
+/// Boxes that hold the outline `ring` and what it encloses, none much larger than a square: its bounds when a square
+/// would hold them, else each of its edges in stretches of at most a square, and every square that no edge comes
+/// into and that lies inside.
+fn along(ring: &[Xz], out: &mut Vec<[i64; 4]>) {
+    let sq = SQUARE * 1000;
+    let Some(bb) = ring_bounds(ring) else {
+        return;
+    };
+    if bb[2] - bb[0] <= sq && bb[3] - bb[1] <= sq {
+        out.push(bb);
+        return;
+    }
+    let first = out.len();
+    for (k, a) in ring.iter().enumerate() {
+        let b = ring[(k + 1) % ring.len()];
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let n = i128::from(d[0].abs().max(d[1].abs()) / sq + 1);
+        // The stretches meet end to end at the same points, each 1 µm wider than its ends for their rounding.
+        let at = |m: i128| [0, 1].map(|c| a[c] + (i128::from(d[c]) * m).div_euclid(n) as i64);
+        for m in 0..n {
+            out.extend(ring_bounds(&[at(m), at(m + 1)]).map(|b| grow(b, 1)));
+        }
+    }
+    let edges: BTreeSet<(i64, i64)> = out[first..]
+        .iter()
+        .flat_map(|b| {
+            let [i0, j0, i1, j1] = b.map(|v| v.div_euclid(sq));
+            (j0..=j1).flat_map(move |j| (i0..=i1).map(move |i| (i, j)))
+        })
+        .collect();
+    let [i0, j0, i1, j1] = bb.map(|v| v.div_euclid(sq));
+    for j in j0..=j1 {
+        // Along a row, squares that no edge comes into are all inside or all outside until the next that one does.
+        let mut within = None;
+        for i in i0..=i1 {
+            if edges.contains(&(i, j)) {
+                within = None;
+                continue;
+            }
+            let at = [i * sq + sq / 2, j * sq + sq / 2];
+            if *within.get_or_insert_with(|| wound(ring, at)) {
+                out.push([i * sq, j * sq, (i + 1) * sq - 1, (j + 1) * sq - 1]);
+            }
+        }
+    }
+}
+
+/// Whether the outline `ring` goes round `p`, in either direction: where it lies over itself too, as a road that
+/// crosses itself does.
+fn wound(ring: &[Xz], p: Xz) -> bool {
+    let mut turns = 0;
+    for (k, a) in ring.iter().enumerate() {
+        let b = ring[(k + 1) % ring.len()];
+        if (a[1] > p[1]) != (b[1] > p[1]) {
+            let up = b[1] > a[1];
+            let side = i128::from(p[0] - a[0]) * i128::from(b[1] - a[1])
+                - i128::from(b[0] - a[0]) * i128::from(p[1] - a[1]);
+            if up && side < 0 {
+                turns += 1;
+            } else if !up && side > 0 {
+                turns -= 1;
+            }
+        }
+    }
+    turns != 0
+}
+
 /// The ground's children (the ground at `gh` in `tree`) whose parts of the scene in `parts` hold waters, in the
 /// ground's order, each with how many: the order the whole scene lists its waters in.
 fn water_order(tree: &Tree, gh: Handle, parts: &BTreeMap<Id, Part>) -> Vec<(Id, usize)> {
@@ -710,7 +797,7 @@ impl Index {
                 // A place's outline only widens the squares cut (`OpenGround::squares`), which the town's edge check
                 // reads ([`crate::walk::town`]'s `inner`); a water is cut with its squares when every other water
                 // keeps its index (below); ground cover within its outline, and its neighbours' edges (below).
-                changed_bbs.extend(p.bb);
+                changed_bbs.extend(reaches(&p.scene));
             }
             if let Some(p) = new {
                 parts.insert(k, p);
@@ -758,8 +845,8 @@ impl Index {
                     fills.push(may_fill(after, gh, h));
                 }
                 reread.push(k);
-                again.extend(old.bb);
-                again.extend(new.bb);
+                again.extend(reaches(&old.scene));
+                again.extend(reaches(&new.scene));
                 parts.insert(k, new);
             }
             if fills.len() == known {
@@ -857,11 +944,12 @@ impl Index {
             });
         }
         // Each change, grown, and every doorway near it (a box beside one sets its depth), as the squares it meets
-        // (least i, least j, most i, most j). Changes whose squares meet are cut together, as one box of squares;
-        // changes apart are cut apart, so the squares between them are left as they are (#5216).
+        // (least i, least j, most i, most j). Changes whose squares meet are cut together, from one scene of the box
+        // about them; changes apart are cut apart. The squares that no change meets are left as they are, between two
+        // changes (#5216) and beside a long one (#10541).
         let doors = index.doorways(gh, after);
         let sq = SQUARE * 1000;
-        let mut groups: Vec<[i64; 4]> = Vec::new();
+        let mut groups: Vec<([i64; 4], BTreeSet<(i64, i64)>)> = Vec::new();
         for bb in changed_bbs {
             let mut affect = grow(bb, affect(radius));
             for d in &doors {
@@ -871,24 +959,32 @@ impl Index {
                 }
             }
             let mut group = affect.map(|v| v.div_euclid(sq));
-            while let Some(k) = groups.iter().position(|g| meets(g, &group)) {
-                group = join(Some(group), groups.swap_remove(k));
+            // By row, then along it, as they are cut.
+            let [i0, j0, i1, j1] = group;
+            let mut met: BTreeSet<_> = (j0..=j1)
+                .flat_map(|j| (i0..=i1).map(move |i| (j, i)))
+                .collect();
+            while let Some(k) = groups.iter().position(|(g, _)| meets(g, &group)) {
+                let (g, mut of) = groups.swap_remove(k);
+                group = join(Some(group), g);
+                if of.len() > met.len() {
+                    std::mem::swap(&mut of, &mut met);
+                }
+                met.append(&mut of);
             }
-            groups.push(group);
+            groups.push((group, met));
         }
         let edges = Edges::of(&index.parts, index.terrain.as_deref());
         let mut out = Vec::new();
         let mut headroom = super::Headroom::default();
-        for g in groups {
+        for (_, met) in groups {
             let mut squares = Vec::new();
             let mut window: Option<[i64; 4]> = None;
-            for j in g[1]..=g[3] {
-                for i in g[0]..=g[2] {
-                    let s = (i as i32, j as i32);
-                    cut(s).ok_or("a square not cut before")?;
-                    window = Some(join(window, square_bb(s)));
-                    squares.push(s);
-                }
+            for (j, i) in met {
+                let s = (i as i32, j as i32);
+                cut(s).ok_or("a square not cut before")?;
+                window = Some(join(window, square_bb(s)));
+                squares.push(s);
             }
             let window = grow(window.ok_or("no square")?, SELECT + 2 * self.widest);
             let mut scene = Scene {
@@ -967,5 +1063,70 @@ impl Index {
         }
         out.extend(self.gates.iter().cloned());
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #10541: whatever an outline encloses, and the outline itself, lies in the boxes it is cut again by, also where
+    /// it crosses itself; and a long narrow one is cut along its line, not over the box between its ends.
+    #[test]
+    fn the_boxes_along_an_outline_hold_all_of_it_and_little_more() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut drawn = |m: i64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % (2 * m as u64 + 1)) as i64 - m
+        };
+        let held = |boxes: &[[i64; 4]], p: Xz| {
+            boxes
+                .iter()
+                .any(|b| b[0] <= p[0] && p[0] <= b[2] && b[1] <= p[1] && p[1] <= b[3])
+        };
+        let (mut enclosed, mut on) = (0, 0);
+        for case in 0..400 {
+            let wide = [4_000_000, 40_000_000, 200_000_000][case % 3];
+            let ring: Vec<Xz> = (0..3 + case % 9)
+                .map(|_| [drawn(wide), drawn(wide)])
+                .collect();
+            let mut boxes = Vec::new();
+            along(&ring, &mut boxes);
+            for _ in 0..60 {
+                let p = [drawn(wide), drawn(wide)];
+                if wound(&ring, p) {
+                    enclosed += 1;
+                    assert!(held(&boxes, p), "case {case}: {p:?} of {ring:?}");
+                }
+            }
+            for (k, a) in ring.iter().enumerate() {
+                let (b, t) = (ring[(k + 1) % ring.len()], drawn(500) + 500);
+                let p = [0, 1].map(|c| a[c] + (b[c] - a[c]) * t / 1000);
+                on += 1;
+                assert!(held(&boxes, p), "case {case}: {p:?} on {ring:?}");
+            }
+        }
+        assert!(
+            enclosed > 5_000 && on > 2_000,
+            "{enclosed} enclosed, {on} on an edge"
+        );
+        // A road 8 m wide and 2 km by 1.5 km from end to end.
+        let road = [[0, 0], [2_000, 1_500], [1_995, 1_507], [-5, 7]].map(|p| p.map(|m| m * 1_000_000));
+        let mut boxes = Vec::new();
+        along(&road, &mut boxes);
+        let squares: BTreeSet<_> = boxes
+            .iter()
+            .flat_map(|b| {
+                let [i0, j0, i1, j1] = b.map(|v| v.div_euclid(SQUARE * 1000));
+                (i0..=i1).flat_map(move |i| (j0..=j1).map(move |j| (i, j)))
+            })
+            .collect();
+        assert!(
+            (200..700).contains(&squares.len()),
+            "{} squares of the box's 11,750",
+            squares.len()
+        );
     }
 }
