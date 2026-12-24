@@ -5302,7 +5302,8 @@ impl<'a> View<'a> {
     fn open(&self, body: &Body, to: Vec3) -> Result<bool, Refusal> {
         let (p, on) = (body.pose.position, [to.x, to.z]);
         Ok(self.clear(body, on, 0)?
-            || (dist2_xz([p.x, p.z], on) <= sq(ASIDE)
+            || (!crate::host::old_way()
+                && dist2_xz([p.x, p.z], on) <= sq(ASIDE)
                 && self.surface_of(body).is_some_and(|s| s.leads_to(body, on))))
     }
 
@@ -5312,6 +5313,19 @@ impl<'a> View<'a> {
             .borrow_mut()
             .get_mut(body)
             .map_or(Vec::new(), |l| l.points[l.next + 1..].to_vec())
+    }
+
+    /// Check continuous level support for a possible leg around a stationary obstacle.
+    pub(crate) fn clear_level_from(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> bool {
+        let Some(surface) = self.surface_of(body) else {
+            return false;
+        };
+        let y = body.pose.position.y;
+        let start = Vec3::new(from[0], y, from[1]);
+        let end = Vec3::new(to[0], y, to[1]);
+        surface.land(body, start).is_ok_and(|placed| {
+            placed.pose.position == start && surface.check_level_chord(&placed, end).is_ok()
+        })
     }
 
     /// Whether `body`, were it at `from`, is led straight to `to` by the surface it stands on (x and z, µm): the ground a

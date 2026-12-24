@@ -85,6 +85,7 @@ pub(super) fn corner(
         holders.extend(load.carriers.iter().copied());
     }
     let still = standing(controller, town, me);
+    let still_low = !still.is_empty();
     holders.extend(still);
     for id in holders {
         let (Some(other), Some(build)) = (controller.body(id), controller.build(id)) else {
@@ -96,7 +97,31 @@ pub(super) fn corner(
         }
     }
     let ahead = town.corners_ahead(me.id);
-    past(from, aim, &ahead, &obstacles, |a, b| town.leads(me, a, b))
+    past(from, aim, &ahead, &obstacles, |a, b| match (super::old_way(), still_low) {
+        (false, _) => town.leads(me, a, b),
+        (true, true) => town.walks(me, a, b),
+        (true, false) => town.clear_level_from(me, a, b),
+    })
+}
+
+/// Trial only: how far `p` is from `ring` (0 inside).
+pub(super) fn n5_off(ring: Quad, p: Point) -> i64 {
+    let s = [0, 1, 2, 3].map(|k| side(ring[k], ring[(k + 1) % 4], p));
+    if s.iter().all(|v| *v >= 0) || s.iter().all(|v| *v <= 0) {
+        return 0;
+    }
+    (0..4)
+        .map(|k| {
+            let (a, b) = (ring[k], ring[(k + 1) % 4]);
+            let (d, e) = (delta(b, a), delta(p, a));
+            let t = dot(d, e).clamp(0, dot(d, d));
+            let l = dot(d, d).max(1);
+            let q = [0, 1].map(|c| a[c] + (i128::from(d[c]) * t / l) as i64);
+            let o = delta(p, q);
+            dot(o, o).isqrt() as i64
+        })
+        .min()
+        .unwrap()
 }
 
 /// The way round `obstacles` to `aim`, the walk's next corner. A corner of the ground that lies in the room of a load
