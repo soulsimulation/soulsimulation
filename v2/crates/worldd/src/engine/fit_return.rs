@@ -717,6 +717,11 @@ impl Engine {
             Judged::Refused(_) => {
                 return Err(egress());
             }
+            Judged::Failed => {
+                return Err(wait(
+                    "the landing could not be worked out, and is tried again. Clear the way back",
+                ));
+            }
             Judged::Clear => {}
         }
         // Stage the handoff and release together. A failed effect must not
@@ -1010,6 +1015,25 @@ mod tests {
         let fresh = e.assembled().0.pop().unwrap();
         assert_eq!(release_hands(&fresh.effects, a).unwrap().holds, hands.holds);
         assert!(!e.fit_landing_occupied(&tree, &fresh, Some(&c), end + 50_000));
+    }
+
+    /// #10427: a leave that waits for a lift going back down runs again when that is not looked at again yet, too.
+    #[test]
+    fn i10427_a_leave_runs_again_though_the_way_back_down_is_not_looked_at_yet() {
+        let (mut e, tree, _, act, mut carry) = interrupted_pickup();
+        let a = carry.activity;
+        let (_, end) = carry
+            .release(&tree, 6_000_000, carry.ground, None, LIFT_RETURN)
+            .unwrap()
+            .unwrap();
+        e.prepare_landing(&tree, a, carry, end).unwrap();
+        let ready = e.assembled().0.pop().unwrap();
+        e.hold(a, &act);
+        assert!(e.reruns().is_empty(), "it waits for the landing");
+        assert!(e.goes_back_later(&ready));
+        assert!(e.carries.contains_key(&a), "the crew holds on");
+        let again: Vec<Id> = e.reruns().iter().map(|a| a.id).collect();
+        assert_eq!(again, [act.id]);
     }
 
     #[test]

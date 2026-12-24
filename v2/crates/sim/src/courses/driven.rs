@@ -9,8 +9,8 @@
 //!   each rider steps off to must hold a body as well, so wherever it stops everybody can get out. Only the ground its
 //!   own standing cut out of that map is judged by what else is about it.
 //! - **Level enough** ([`SLOPE`], [`EDGE`]), over its own length and width.
-//! - **The way** ([`Seek`]). Bends no tighter than its turning circle, and wider for its speed where there is room, and
-//!   straights, backing where it must, searched in slices off the clock along a line over the open ground. There is said to be no way only where the ground does not join
+//! - **The way** ([`Seek`]). Bends no tighter than its turning circle and straights, backing where it must, searched in
+//!   slices off the clock along a line over the open ground. There is said to be no way only where the ground does not join
 //!   the two; then the nearest it can come to is found and said.
 //! - **The course** ([`course`]): the way with its headings and its paces, from a stand to a stand, slower in a bend
 //!   ([`BRAKE`], [`SIDEWAYS`]).
@@ -292,9 +292,18 @@ impl Ground {
         self.apart(make, p) && self.room(make, p, axes) && self.level(make, p, axes)
     }
 
+    /// Of what stands about on no map, all that comes within `by` of `p`, and little that does not: told by its place
+    /// alone, so what is farther off is never measured. A thing on its way is there with a thousand points and more.
+    fn about_near(&self, p: Xz, by: i64) -> impl Iterator<Item = (Xz, i64)> + '_ {
+        let near = move |(q, r): &(Xz, i64)| (0..2).all(|k| (p[k] - q[k]).abs() < r + by);
+        self.about.iter().copied().filter(near)
+    }
+
     /// Whether it keeps off all that stands about on the ground and is on no map.
     fn apart(&self, make: &Make, p: Pose) -> bool {
-        self.about.iter().all(|(q, r)| make.off(p, *q) >= *r)
+        // A millimetre more than its farthest corner, for what its axes are rounded by.
+        let mut near = self.about_near(p.at, make.reach() + 1_000);
+        near.all(|(q, r)| make.off(p, q) >= r)
     }
 
     /// Whether the walkers' ground has room for it, and for those who step off it.
@@ -647,104 +656,12 @@ pub fn course(
     y: impl Fn(Xz) -> i64,
     t0: Micros,
 ) -> Result<Course, Refusal> {
-    let (stations, ways) = laid(poses, make, y, 0).ok_or_else(|| Refusal {
+    let none = || Refusal {
         name: "way-too-short",
         detail: "it stands there already".into(),
-    })?;
-    timed(Course {
-        stations,
-        shape: Shape::Once,
-        speed: make.speed,
-        t0,
-        within: 0,
-        going: Going { ways, clock: None },
-    })
-}
-
-/// `c`, run once, with the time it comes to its end as the one within which it always stops.
-fn timed(mut c: Course) -> Result<Course, Refusal> {
-    c.within = Micros::MAX / 8;
-    c.within = c.load()?.legs.last().map_or(1, |l| l.start.max(1));
-    Ok(c)
-}
-
-/// `course`, on `table`, with `poses` laid on from its end: a thing under way on it then goes on there without a stand.
-/// What it goes of it up to the course's own time `by` stays as it is, with its times and its clock; from its first station
-/// after that it goes as if both ways had been one from the start. `None` where it ends before that, and where `poses` do
-/// not begin at its end.
-pub fn join(
-    course: &Course,
-    table: &Table,
-    by: Micros,
-    poses: &[Pose],
-    make: &Make,
-    y: impl Fn(Xz) -> i64,
-) -> Option<Course> {
-    let (ways, n) = (&course.going.ways, course.stations.len());
-    // One leg a station, the stand at its end among them: so is every course laid here.
-    if course.shape != Shape::Once || ways.len() != n || table.legs.len() != n {
-        return None;
-    }
-    let k = table.legs.iter().position(|l| l.start >= by.max(1))?;
-    let pose = |k: usize| Pose {
-        at: [course.stations[k].at.x, course.stations[k].at.z],
-        yaw: ways[k].yaw,
     };
-    if k + 1 >= n || *poses.first()? != pose(n - 1) {
-        return None;
-    }
-    let rest: Vec<Pose> = (k..n - 1).map(pose).chain(poses.iter().copied()).collect();
-    let (on, paced) = laid(&rest, make, y, ways[k - 1].pace.min(ways[k].pace))?;
-    let mut c = course.clone();
-    c.stations.truncate(k);
-    c.stations.extend(on);
-    c.going.ways.truncate(k);
-    c.going.ways.extend(paced);
-    timed(c).ok()
-}
-
-/// Whether `to` lies onward of a thing that stands at `p`: at most 120 degrees off its front.
-pub fn onward(p: Pose, to: Xz) -> bool {
-    let [_, ahead] = axes(p.yaw);
-    let d = [to[0] - p.at[0], to[1] - p.at[1]];
-    let on = i128::from(ahead[0]) * i128::from(d[0]) + i128::from(ahead[1]) * i128::from(d[1]);
-    2 * on >= -i128::from(ONE) * i128::from(len(d))
-}
-
-/// `course`, on `table`, without the legs that were over by world time `t`, so that one that is joined again and again does
-/// not grow: from `t` on it is at the same places at the same times. All of it while its clock does not run as the
-/// world's.
-pub fn since(course: &Course, table: &Table, t: Micros) -> Course {
-    let clock = course.going.clock;
-    let runs = clock.is_none_or(|k| k.to == FULL_RATE && t >= k.since.saturating_add(k.over));
-    let (Ok((phase, _)), true) = (table.phase(t), runs) else {
-        return course.clone();
-    };
-    let k = table.legs.partition_point(|l| l.start <= phase) - 1;
-    let whole = course.shape == Shape::Once
-        && table.legs.len() == course.stations.len()
-        && course.going.ways.len() == course.stations.len();
-    if !whole || k == 0 || k + 1 >= course.stations.len() {
-        return course.clone();
-    }
-    let mut c = course.clone();
-    c.stations.drain(..k);
-    c.going.ways.drain(..k);
-    c.going.clock = None;
-    c.t0 = t - (phase - table.legs[k].start);
-    timed(c).unwrap_or_else(|_| course.clone())
-}
-
-/// The stations of the way `poses`, over the heights `y` gives, and how it goes from each: from the speed `from`, µm/s, to
-/// a stand. `None` for a way that goes nowhere, and for one on which it would have to brake harder than at [`BRAKE`].
-fn laid(
-    poses: &[Pose],
-    make: &Make,
-    y: impl Fn(Xz) -> i64,
-    from: i64,
-) -> Option<(Vec<Station>, Vec<Way>)> {
     // Pieces of a metre at most: where each ends, how fast it may go, and whether it goes backward.
-    let mut ends: Vec<Pose> = vec![*poses.first()?];
+    let mut ends: Vec<Pose> = vec![*poses.first().ok_or_else(none)?];
     let mut most: Vec<(i64, bool)> = Vec::new();
     for w in poses.windows(2) {
         let [a, b] = [w[0], w[1]];
@@ -779,12 +696,11 @@ fn laid(
         }
     }
     if most.is_empty() {
-        return None;
+        return Err(none());
     }
-    // The speed at each end: `from` at the first, a stand at the last and where it changes between forward and back, and
+    // The speed at each end: a stand at the first and the last and where it changes between forward and back, and
     // nowhere more than braking from there or speeding up to there allows.
     let mut at: Vec<i64> = vec![0; ends.len()];
-    at[0] = from;
     for k in 1..most.len() {
         if most[k - 1].1 == most[k].1 {
             at[k] = most[k - 1].0.min(most[k].0);
@@ -800,10 +716,6 @@ fn laid(
     }
     for k in (0..at.len() - 1).rev() {
         at[k] = at[k].min(up(at[k + 1], far[k]));
-    }
-    // Between two pieces it slows down by no more than over one of them.
-    if up(at[0], 1_000_000) < from {
-        return None;
     }
     let paces: Vec<i64> = (0..most.len())
         .map(|k| ((at[k] + at[k + 1]) / 2).clamp(CREEP.min(make.speed), most[k].0))
@@ -827,15 +739,31 @@ fn laid(
         }
     }
     keep.push(most.len());
-    let stations = keep.iter().map(|&k| Station {
-        at: Vec3::new(ends[k].at[0], heights[k], ends[k].at[1]),
-        dwell: 0,
-    });
-    let ways = keep.iter().map(|&k| Way {
-        yaw: ends[k].yaw,
-        pace: paces[k.min(paces.len() - 1)],
-    });
-    Some((stations.collect(), ways.collect()))
+    let mut c = Course {
+        stations: keep
+            .iter()
+            .map(|&k| Station {
+                at: Vec3::new(ends[k].at[0], heights[k], ends[k].at[1]),
+                dwell: 0,
+            })
+            .collect(),
+        shape: Shape::Once,
+        speed: make.speed,
+        t0,
+        within: Micros::MAX / 8,
+        going: Going {
+            ways: keep
+                .iter()
+                .map(|&k| Way {
+                    yaw: ends[k].yaw,
+                    pace: paces[k.min(paces.len() - 1)],
+                })
+                .collect(),
+            clock: None,
+        },
+    };
+    c.within = c.load()?.legs.last().map_or(1, |l| l.start.max(1));
+    Ok(c)
 }
 
 #[cfg(test)]
