@@ -588,8 +588,26 @@ fn hand_in(
         detail: "a place's offset".into(),
     })?;
     let h = c.slot_in_turned(body, d, frame, spot, turn, now)?;
-    c.mark_held(body, at.floor, [at.point.x + o.x, at.point.z + o.z]);
+    mark_held(c, at, key.2, body, o);
     Ok(h)
+}
+
+/// Marks `body`, held in place `k` of seat `at` (`o` from its point), among the near on the seat's floor, with the way it
+/// would lie there ([`Controller::mark_held`]).
+fn mark_held(c: &mut Controller, at: &PlaceAt, k: u32, body: Id, o: Vec3) {
+    let front = at.front().and_then(|f| {
+        at.turn(k)?.rotate(f).map_err(|e| Refusal {
+            name: e.name(),
+            detail: "a place's front".into(),
+        })
+    });
+    let front = front.map_or([0, 0], |f| [f.x, f.z]);
+    c.mark_held(
+        body,
+        at.floor,
+        [at.point.x + o.x, at.point.z + o.z],
+        front,
+    );
 }
 
 /// The world's reach for a body moving over to another place of the thing it sits in (#7265): its sit is made in the
@@ -4609,7 +4627,7 @@ impl Slots {
                 match &h {
                     Ok(_) => {
                         if let Ok(o) = at.facing.rotate(at.spot(key.2)) {
-                            c.mark_held(body, at.floor, [at.point.x + o.x, at.point.z + o.z]);
+                            mark_held(c, &at, key.2, body, o);
                         }
                         self.held.remove(&left);
                         self.changed.push(left.0);
