@@ -680,13 +680,14 @@ fn i10487_an_act_that_waited_names_a_holder_only_to_one_who_may_see_it() {
                 ([-9_000, 0], Some((2, at + 2))),
                 ([-3_000, -600], Some((1, 1))),
             ];
-            let then = [(1, Then::Joins(2), at)];
+            // (the act that counts who came: one of the meal already joins it no second time)
+            let then = [(1, Then::JoinsAndCounts(2), at)];
             let (_, said) = played_with(&meal(), &all, &then, 1_200, hidden);
-            println!("#10487 asked again at {at}: {said:?}");
             let Some((_, Err(why), words)) = said[0].as_ref() else {
                 continue;
             };
-            if why == "place-taken" {
+            println!("#10487 asked again at {at}: {why}");
+            if ["place-taken", "thing-reserved"].contains(&why.as_str()) {
                 waited += 1;
                 names(words, hidden, "waited");
             }
