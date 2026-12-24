@@ -8,9 +8,13 @@ import { patience, Still } from './ground/still.ts';
 import { CLASSES, hash, STEP, stoneGeometry, tailGeometry, thickness } from './ground/stones.ts';
 import { bodiesOf, restone, Strewn } from './ground/strewn.ts';
 import { massif, sunlit } from './ground/massif.ts';
-import { airBefore, plainGeometry, rangesOf, risesAt, shadowOver, Skyline, walkedOf } from './ground/skyline.ts';
+import { FarDesk, farBy } from './ground/far-desk.ts';
+import { farBuffers, farShape, plainShape, risesAt, shadowOver, walkedOf, type FarAsk, type PlainAsk } from './ground/far-shapes.ts';
+import { airBefore, plainGeometry, rangesOf, Skyline } from './ground/skyline.ts';
 import { GROUND_MAIN, groundUniforms } from './ground/surface.ts';
 import { findGround, ground, overPicture } from './groups/ground.ts';
+const whole = <T>(work: Generator<unknown, T, void>): T => { let r = work.next(); while (!r.done) r = work.next(); return r.value; };
+const plainOf = (ask: Partial<PlainAsk>) => plainGeometry(whole(plainShape({ cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0], ...ask })));
 import { chooseSubjects } from './groups/reflections.ts';
 import { lookFrames, lookPatches, type LookPatchContext, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -172,7 +176,6 @@ function farPicture(water = 0): THREE.Mesh {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3)); g.setAttribute('far', new THREE.Float32BufferAttribute(far, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(colour, 3));
   const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { uBase: { value: 0 }, uVis: { value: 45000 } } })); m.name = 'panorama'; return m;
 }
-const whole = <T>(w: Generator<void, T>) => { for (;;) { const s = w.next(); if (s.done) return s.value; } };
 
 void test('the ranges are read from the page\'s picture, over north too; one end stands free, the other behind its neighbour', () => {
   const [a, b] = rangesOf(farPicture().geometry)!; assert.equal(a.away, 60000); assert.equal(b.away, 40000);
@@ -191,14 +194,28 @@ void test('a range seen from the front: beds, gullies and rubble under the outli
   assert.ok(lit([0, 0.9, -0.43]) > 0.85, 'a high sun before it reaches nearly all'); const low = lit([0.95, 0.3, -0.05]); assert.ok(low > 0.15 && low < 0.8, `a low one from the side throws shadows: ${low}`); assert.equal(lit([0, -0.1, -1]), 0);
 });
 void test('the plain is flat where feet are, and rises beyond by what a ruled horizon lacks', () => {
-  const g = plainGeometry(500, 0, 0, 1800, () => 0, 90), p = g.attributes.position; let most = 0;
+  const g = plainOf({}), p = g.attributes.position; let most = 0;
   for (let i = 0; i < p.count; i++) { const away = Math.hypot(p.getX(i) - 500, p.getZ(i)); if (away < 1240) assert.ok(Math.abs(p.getY(i)) < 0.5); else most = Math.max(most, p.getY(i)); }
   assert.ok(most > 40 && most < 400, `${most}`); const seen = new Set<number>(); for (let b = 0; b < 360; b += 3) { let up = -1; for (let r = 1300; r < 40000; r *= 1.05) { const x = r * Math.sin(b / 57.3), z = -r * Math.cos(b / 57.3); up = Math.max(up, (risesAt(x, z, r) - 3) / r - r * 6.8e-8); } seen.add(Math.round(up / 0.0007)); }
   assert.ok(seen.size >= 4, `the horizon keeps to ${seen.size} pixel rows`);
 });
+void test('a worker works the far land out as the page would; where none starts or it fails, the page does', () => {
+  const ask: FarAsk = { side: { heights: Float32Array.from({ length: 60 }, (_, i) => 900 + 300 * Math.sin(i / 7)), step: 60, rows: 20, seed: 5 } }, own = whole(farShape(ask)); let asked = 0, ended = 0;
+  const real = globalThis.Worker; class Told { onmessage: ((ev: unknown) => void) | null = null; onerror: (() => void) | null = null; terminate() { ended++; } postMessage(m: { id: number; ask: FarAsk }) { asked++; queue.push(() => this.reply(m)); } reply(m: { id: number; ask: FarAsk }) { this.onmessage?.({ data: { id: m.id, out: whole(farShape(m.ask)) } }); } }
+  class Broken extends Told { override reply() { this.onerror?.(); } } const queue: (() => void)[] = []; globalThis.Worker = Told as unknown as typeof Worker;
+  try {
+    const run = (desk: FarDesk) => { const work = desk.ask(ask); let waits = 0, r = work.next(); while (!r.done) { if (r.value) waits++; queue.shift()?.(); r = work.next(); } return { out: r.value, waits }; };
+    farBy.value = ''; const told = run(new FarDesk(() => new Told() as unknown as Worker)); assert.equal(told.waits, 1); assert.equal(farBy.value, 'worker'); assert.deepEqual(told.out, own); assert.equal(asked, 1);
+    const broken = run(new FarDesk(() => new Broken() as unknown as Worker)); assert.deepEqual(broken.out, own); assert.equal(farBy.value, 'page', 'the probe says who did it'); assert.equal(ended, 1, 'a worker that fails is ended');
+    assert.deepEqual(run(new FarDesk(() => { throw Error('no'); })).out, own); const now = new FarDesk(() => { throw Error('asked for one'); }); now.hurry = true; assert.deepEqual(run(now), { out: own, waits: 0 });
+  } finally { globalThis.Worker = real; }
+});
 void test('the land itself takes the place of the page\'s picture only once all of it is there, and gives it back', () => {
   const scene = new THREE.Scene(), picture = farPicture(), plain = new THREE.MeshStandardMaterial(), s = new Skyline(picture, rangesOf(picture.geometry)!.map((r) => ({ ...r, crest: r.crest.map((y) => y / 20) })), plain, null, false), sun = new THREE.Vector3(0.3, 0.8, 0.2).normalize(); scene.add(s.group);
-  s.step(sun, 0); assert.equal(s.ready, false); for (let i = 0; i < 1e5 && !s.ready; i++) s.step(sun, performance.now() + 1); assert.ok(s.ready); assert.equal(s.rocks.length, 2);
+  // without a frame drawn it is never shown: it would come bare
+  for (let i = 0; i < 1e5 && !s.group.children.length; i++) s.step(sun, performance.now() + 0.2); for (let i = 0; i < 9; i++) s.step(sun, 0); assert.ok(!s.ready && !s.plainReady && s.group.children.every((m) => !((m as THREE.Mesh).material as THREE.Material).colorWrite)); const draw = () => { for (const m of s.group.children) (m.onBeforeRender as () => void)(); };
+  let plainFirst = 0, bare = 0; for (let i = 0; i < 1e5 && !s.ready; i++) { const were = new Set(s.group.children); if (i % 3) draw(); s.step(sun, performance.now() + 1); if (s.plainReady && !s.ready) plainFirst++; for (const m of s.group.children) if (!were.has(m) && ((m as THREE.Mesh).material as THREE.Material).colorWrite) bare++; } assert.ok(s.ready); assert.equal(s.rocks.length, 2);
+  assert.ok(plainFirst > 0, 'the plain is there before the ranges'); assert.equal(bare, 0, 'nothing new is seen before it wears the look'); for (const m of [plain, ...s.rocks]) assert.ok(m.colorWrite && m.depthWrite);
   for (const m of s.group.children) assert.ok(m.userData.cameraTransparent && !m.frustumCulled);
   assert.ok(!findGround(scene, [''], []).ground.length && !findGround(scene, [], []).standing.length, 'the far land is neither ground to be dressed nor a thing sand gathers at');
   s.dispose(); assert.equal(picture.visible, true); assert.equal(s.group.parent, null);
@@ -223,7 +240,7 @@ test('the plain keeps clear of the land one walks on, whatever its size, and a s
   for (const half of [1600, 2000]) {
     const land = walkedOf(ring(half, half, 2300), 500, 0); assert.ok(Math.abs(land[0] - half) < 1 && Math.abs(land[1] - half) < 1, `${land}`);
     for (const inner of [half + 100, half * 0.9]) {
-      const p = plainGeometry(500, 0, 0, inner, () => 0, 360, land).attributes.position; let side = 0, corner = 0;
+      const p = plainOf({ inner, sectors: 360, land }).attributes.position; let side = 0, corner = 0;
       for (let i = 0; i < p.count; i++) {
         const x = Math.abs(p.getX(i) - 500), z = Math.abs(p.getZ(i)), off = Math.hypot(Math.max(x - half, 0), Math.max(z - half, 0)), y = p.getY(i);
         if (off < 100) assert.ok(y <= 0, `${half}: ${y} m high ${off.toFixed(0)} m from the land`); else if (off > 1100 && off < 2500) { if (Math.min(x, z) < half * 0.5) side = Math.max(side, y); else if (Math.abs(x - z) < half * 0.2) corner = Math.max(corner, y); }
@@ -248,4 +265,9 @@ void test('the land far off comes in over the picture of it: first unseen and wi
 });
 void test('the ground asks how fast it changes across the screen once, before any branch: within one, the answer is not defined', () => {
   const asks = [...GROUND_MAIN.matchAll(/dFd[xy]|fwidth/g)].map((m) => m.index); assert.equal(asks.length, 2); assert.ok(Math.max(...asks) < GROUND_MAIN.search(/\bif \(/));
+});
+void test('what the worker hands over is each in memory of its own, so all of it can be handed over', () => {
+  for (const ask of [{ plain: { cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0] } as PlainAsk }, { side: { heights: new Float32Array(64).fill(20), step: 40, rows: 12, seed: 17 } }] as FarAsk[]) {
+    const out = whole(farShape(ask)), give = farBuffers(out); assert.equal(new Set(give).size, give.length); assert.ok(structuredClone(out, { transfer: give as ArrayBuffer[] })); assert.ok(give.every((b) => b.byteLength === 0), 'handed over, not copied');
+  }
 });
