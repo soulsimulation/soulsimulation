@@ -632,6 +632,24 @@ fn what_an_edit_named_that_is_not_for_everyone_is_kept_with_it() {
     assert_eq!(now, only);
 }
 
+/// One that its tick has no room for is refused in words that lead on: it changes nothing, and is done when it is asked
+/// again.
+#[test]
+fn i10422_an_undo_its_tick_has_no_room_for_is_done_when_it_is_asked_again() {
+    let mut w = W::new(KEPT_MOST);
+    let (_, cr, _, _) = w.furnish(None);
+    let first = x(&w, cr);
+    w.edit(vec![moved(cr, 5)], None);
+    crate::commit::open_room(10);
+    let no = w.undo(&mut |_, _| Ok(())).expect_err("no room");
+    println!("{}", no.detail);
+    assert_eq!((no.name, x(&w, cr)), ("undo.conflict", Some(5)));
+    let next = format!("; next: ask again; if it is refused as before, {BY_HAND}");
+    assert!(no.detail.contains("room for") && no.detail.ends_with(&next));
+    crate::commit::open_room(crate::commit::TICK_PARTS_MOST);
+    assert_eq!((facts(&undo(&mut w)), x(&w, cr)), (vec![], first));
+}
+
 /// A history keeps who changed what of the things its edits name, and of no other: nothing once it names none.
 #[test]
 fn a_history_watches_the_things_its_edits_name_and_no_others() {
