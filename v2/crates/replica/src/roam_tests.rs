@@ -367,6 +367,18 @@ fn what_is_stored_is_what_is_read() {
         assert_eq!((&read.roam, read.change.as_ref()), (&roam, Some(&change)));
     }
     assert_eq!(Moved::of(&BTreeMap::new()), None);
+    // One of another formula, or that names none, is no walk here: the thing is at its home.
+    let home = Vec3::new(1, 2, 3);
+    for says in [None, Some(FORMULA + 1)] {
+        let Value::Map(mut walk) = made_up(1).walk().to_value() else {
+            unreachable!("a map")
+        };
+        walk.remove(&6);
+        walk.extend(says.map(|n| (6, Value::Uint(n))));
+        let fields = BTreeMap::from([(F_ROAM, Value::Map(walk))]);
+        assert_eq!(Moved::of(&fields), None);
+        assert_eq!(place_at(&fields, home, 60 * S), home);
+    }
 }
 
 #[test]
