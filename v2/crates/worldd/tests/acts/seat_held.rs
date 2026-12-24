@@ -154,7 +154,10 @@ fn i10315_a_walk_asked_while_seated_says_what_holds_the_legs_and_the_rise() {
     let seat = replica::world_model::show(sofa());
     assert_eq!(
         detail.as_deref(),
-        Some(format!("you are sitting in {seat}, which holds your legs; next: rise, then ask again").as_str())
+        Some(
+            format!("you are sitting in {seat}, which holds your legs; next: rise, then ask again")
+                .as_str()
+        )
     );
     rise.expect("the rise it names is done");
     again.expect("and the walk, asked again, is done");
@@ -173,18 +176,24 @@ fn i10315_a_rise_asked_on_the_way_to_a_seat_says_to_wait_until_it_is_in_it() {
     let on_way = a.detail();
     let flop = a.answer();
     let rise = a.act("test:rise", None, BTreeMap::new());
-    println!("#10315 rise: {idle:?} {nowhere:?}, on the way {early:?} {on_way:?}, {flop:?}, {rise:?}");
+    println!(
+        "#10315 rise: {idle:?} {nowhere:?}, on the way {early:?} {on_way:?}, {flop:?}, {rise:?}"
+    );
     run.stop();
     for r in [&idle, &early] {
         assert_eq!(r, &Err("not-seated".to_owned()));
     }
     assert_eq!(
         nowhere.as_deref(),
-        Some("you are in no place to get up from; next: walk as you are, or sit or lie down somewhere first")
+        Some(
+            "you are in no place to get up from; next: walk as you are, or sit or lie down somewhere first"
+        )
     );
     assert_eq!(
         on_way.as_deref(),
-        Some("you are still on your way into your place; next: wait until you are in it, then rise")
+        Some(
+            "you are still on your way into your place; next: wait until you are in it, then rise"
+        )
     );
     flop.expect("it is seated all the same");
     rise.expect("in its seat, it rises");

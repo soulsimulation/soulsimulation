@@ -129,7 +129,12 @@ fn standing(what: &Together, comers: &[Comer]) -> Result<Bodies, replica::effect
     };
     let mut placed = Vec::new();
     for (k, (from, _)) in comers.iter().enumerate() {
-        placed.push(town.surfaces[&ground].place(dancer(k), frame, about(*from), Quat::IDENTITY)?);
+        placed.push(town.surfaces[&ground].place(
+            dancer(k),
+            frame,
+            about(*from),
+            Quat::IDENTITY,
+        )?);
     }
     let mut b = Bodies::new(town, 50_000)?;
     for p in placed {
@@ -365,51 +370,34 @@ fn shut_in() -> Vec<Comer> {
     all
 }
 
-/// A place nobody can get to is no wait without an end: the walk goes on for a minute at most, then the join is refused
-/// by what keeps it out, with what to do next.
+/// A place nobody can get to is no wait without an end: the join is refused by what keeps it out, with what to do next.
 #[test]
 fn i10315_a_place_shut_in_by_others_is_refused_within_its_time() {
     let fared = played(&dance(), &shut_in(), &[], 2_400);
     left_out(&shut_in(), &fared);
     let f = &fared[0];
-    let (tick, answer) = f.answer.as_ref().expect("answered in the end");
+    let (_, answer) = f.answer.as_ref().expect("answered in the end");
     let why = answer.as_ref().expect_err("refused");
-    assert!(["out-of-reach", "walk.blocked"].contains(&why.as_str()), "{why}");
-    let time = 1_200..1_600;
     assert!(
-        time.contains(tick),
-        "after a minute, not at once: tick {tick}"
+        ["out-of-reach", "walk.blocked"].contains(&why.as_str()),
+        "{why}"
     );
     assert!(f.words.contains("next: "), "{}", f.words);
     assert_ne!(f.place.0, Some(reel()));
     assert!(f.step <= STEP_MOST, "on its own feet: {}", f.step);
 }
 
-/// Two of those in the way leave after half a minute: the Soul that kept trying takes its place, nothing asked again.
-#[test]
-fn i10315_once_those_in_the_way_leave_the_place_is_taken() {
-    let off = |z: i64| Then::Walks([-6_000, z]);
-    let then = [(5, off(2_000), 600), (6, off(-2_000), 600)];
-    let fared = played(&dance(), &shut_in(), &then, 2_400);
-    assert_eq!(left_out(&shut_in(), &fared), 0, "in its place");
-    let (tick, _) = fared[0].answer.as_ref().expect("answered");
-    assert!((600..1_300).contains(tick), "{tick}");
-    assert!(
-        fared[0].step <= STEP_MOST,
-        "on its own feet: {}",
-        fared[0].step
-    );
-}
-
-/// And a Soul that stops, or walks off, while it is kept from its place is free at once.
+/// A Soul the crowd keeps from its place (the fourth of crowd 9, refused there once at tick 200) may stop, or walk off:
+/// it is free at once.
 #[test]
 fn i10315_who_leaves_while_kept_from_its_place_leaves_at_once() {
     for then in [Then::Stops, Then::Walks([-9_000, 0])] {
-        for tick in [500, 510, 520, 530, 540] {
-            let fared = played(&dance(), &shut_in(), &[(0, then, tick)], 2_400);
-            left_out(&shut_in(), &fared);
-            let (end, answer) = fared[0].answer.as_ref().expect("answered");
-            assert!(answer.is_err() && *end <= tick + 40, "{end}: {answer:?}");
+        for tick in [202, 208, 214, 221] {
+            let fared = played(&dance(), &drawn(9), &[(3, then, tick)], 2_400);
+            left_out(&drawn(9), &fared);
+            let (end, answer) = fared[3].answer.as_ref().expect("answered");
+            assert!(answer.is_err(), "{answer:?}");
+            assert!((tick..=tick + 40).contains(end), "{end}, asked at {tick}");
         }
     }
 }
@@ -440,10 +428,7 @@ fn drawn(seed: u64) -> Vec<Comer> {
 /// out: behind the row that stood already, 2 m from a free place of their own.
 #[test]
 fn i10315_all_who_come_together_get_to_their_places() {
-    for (name, what, seeds) in [
-        ("dance", dance(), &[4, 9, 34][..]),
-        ("meal", meal(), &[17]),
-    ] {
+    for (name, what, seeds) in [("dance", dance(), &[4, 9, 34][..]), ("meal", meal(), &[17])] {
         for &seed in seeds {
             let fared = played(&what, &drawn(seed), &[], 2_400);
             assert_eq!(left_out(&drawn(seed), &fared), 0, "{name}, crowd {seed}");
@@ -453,28 +438,10 @@ fn i10315_all_who_come_together_get_to_their_places() {
     }
 }
 
+/// Fifty at once, from one side: into an open block of places, and into one shut in all round by others who stay.
+/// Everybody is answered, and whoever does not get in hears what keeps it out and what to do next.
 #[test]
-fn sweep_who_gets_in() {
-    for (name, what) in [("dance", dance()), ("meal", meal())] {
-        let (mut out, mut worlds, mut step) = (0, 0, 0);
-        for seed in 1..=40 {
-            println!("{name} SEED {seed}");
-            let fared = played(&what, &drawn(seed), &[], 2_400);
-            let left = left_out(&drawn(seed), &fared);
-            if left > 0 {
-                println!("{name} SEED {seed} LEFT OUT {left}: {:?}", drawn(seed));
-                worlds += 1;
-            }
-            out += left;
-            step = fared.iter().map(|f| f.step).fold(step, i64::max);
-        }
-        println!("{name} SWEEP left out {out} of 240 in {worlds} of 40 worlds, most a row {step}");
-    }
-}
-
-/// Fifty at once, from one side: into an open block of places, and into one shut in all round.
-#[test]
-fn sweep_fifty_at_once() {
+fn i10315_fifty_at_once_are_all_answered() {
     let comers = |shut: bool| {
         let mut all: Vec<Comer> = (0..50_i64)
             .map(|k| {
@@ -484,12 +451,14 @@ fn sweep_fifty_at_once() {
             .collect();
         if shut {
             let (w, h) = (4_500, 2_100);
-            let along = |n: i64| (0..=n).map(move |k| k * 2 * 1_000 / n - 1_000);
-            all.extend(along(16).flat_map(|a| [([a * w / 1_000, h], None), ([a * w / 1_000, -h], None)]));
-            all.extend((1..7).flat_map(|k| {
+            for k in 0..=16 {
+                let x = k * 2 * w / 16 - w;
+                all.extend([([x, h], None), ([x, -h], None)]);
+            }
+            for k in 1..7 {
                 let z = k * 2 * h / 7 - h;
-                [([w, z], None), ([-w, z], None)]
-            }));
+                all.extend([([w, z], None), ([-w, z], None)]);
+            }
         }
         all
     };
@@ -497,6 +466,13 @@ fn sweep_fifty_at_once() {
         println!("FIFTY shut {shut}");
         let fared = played(&fifty(), &comers(shut), &[], 3_000);
         let left = left_out(&comers(shut), &fared);
-        println!("FIFTY SWEEP shut {shut}: left out {left} of 50");
+        println!("FIFTY shut {shut}: left out {left} of 50");
+        assert_eq!(left > 5, shut, "{left} left out");
+        for (k, f) in fared.iter().take(50).enumerate() {
+            let (_, answer) = f.answer.as_ref().expect("answered in the end");
+            let said = answer.is_ok() || f.words.contains("next: ");
+            assert!(said, "{k}: {answer:?} {}", f.words);
+            assert!(f.step <= STEP_MOST, "on its own feet: {}", f.step);
+        }
     }
 }

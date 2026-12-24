@@ -991,9 +991,9 @@ struct Crowded {
 fn ended_short(emits: &[Emit], body: Id) -> bool {
     emits.iter().any(|e| {
         e.body == body
-            && e.changes.iter().any(
-                |c| matches!(c, Change::Set { node, field: F_SHORT, .. } if *node == body),
-            )
+            && e.changes
+                .iter()
+                .any(|c| matches!(c, Change::Set { node, field: F_SHORT, .. } if *node == body))
     })
 }
 
@@ -1731,9 +1731,7 @@ impl Forms {
     /// Whether `body`'s run has a place still to take, or is taking it now (#10315).
     pub fn to_a_place(&self, body: Id) -> bool {
         let run = self.by_body.get(&body).and_then(|r| self.runs.get(r));
-        run.is_some_and(|fr| {
-            (fr.runner.ahead().iter()).any(|s| matches!(s, Step::Sit { .. }))
-        })
+        run.is_some_and(|fr| (fr.runner.ahead().iter()).any(|s| matches!(s, Step::Sit { .. })))
     }
 
     /// Whether `body` has a run open, or an act waiting for one (#4187).
@@ -3896,7 +3894,9 @@ impl Forms {
         let from = now.saturating_add(WALK_ON_AFTER);
         let Some(c) = self.crowded.get_mut(&run) else {
             let until = now.saturating_add(WAY_WAIT);
+            // A last walk planned just before then has its whole time, and ends by what stops it, not by the deadline.
             fr.due = until
+                .saturating_add(fr.runner.limits().walk)
                 .saturating_add(span(fr.runner.ahead(), fr.runner.limits()))
                 .min(fr.intent.expiry);
             self.late.push(run);
@@ -3923,21 +3923,20 @@ impl Forms {
         true
     }
 
-    /// The walk of `body`'s run stalled (C21), with somebody in its way or not (`by`): on its way to a place in a crowd
-    /// it walks on instead of ending (#10315, [`Forms::walks_on`]). Whether it does; if not, [`Forms::stall`] ends it.
-    /// A walk that a thing or an edge stops is not the crowd's, unless the crowd kept the same run before.
+    /// The walk of `body`'s run stalled (C21): one the crowd kept from its place before walks on instead of ending
+    /// (#10315, [`Forms::walks_on`]). Whether it does; if not, [`Forms::stall`] ends it. The first walk to a place that
+    /// stalls ends there and then, as every walk: its act may name another thing to go on to (#8276).
     pub fn stalled_in_crowd<G: Geometry, R: Reach>(
         &mut self,
         w: &mut World<'_, G, R>,
         body: Id,
-        by: bool,
         now: Micros,
     ) -> bool {
         let Some(&run) = self.by_body.get(&body) else {
             return false;
         };
         let walks = |fr: &FormRun| fr.walk.is_some() && !fr.rounding;
-        if !(by || self.crowded.contains_key(&run))
+        if !self.crowded.contains_key(&run)
             || !self.runs.get(&run).is_some_and(walks)
             || !self.walks_on(run, now)
         {

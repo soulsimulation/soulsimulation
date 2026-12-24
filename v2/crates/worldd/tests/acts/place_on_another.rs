@@ -1886,7 +1886,10 @@ fn i9480_walk_to_it_says_where_and_the_act_is_in_reach_from_there() {
     assert_eq!((name.as_str(), said.as_str()), ("out-of-reach", words));
     let side = taken.expect("another side of it, where nobody stands");
     let apart = |k: usize| (side.at[k] - s.at[k]).pow(2);
-    assert!(apart(0) + apart(2) > 500_000_i64.pow(2), "{side:?}, not {s:?}");
+    assert!(
+        apart(0) + apart(2) > 500_000_i64.pow(2),
+        "{side:?}, not {s:?}"
+    );
     w.one(1_450, 2_400, w1(), "test:walk", side.on, to(side))
         .expect("the world takes the walk it named");
     let (name, ..) = ask(&mut w, 2_500);

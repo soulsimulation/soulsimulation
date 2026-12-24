@@ -3041,11 +3041,11 @@ impl Bodies {
                     }
                     _ => None,
                 };
-                // #10315: a rise says what to do next, as the seats word it, also while its own sit waits to start.
+                // #10315: a rise says what to do next, as the seats word it, also while its own sit walks or waits to start.
                 let why = ground.unwrap_or_else(|| match &ask {
                     Ask::Rise if n == "not-seated" => {
                         let sits = |w: &Waiting| w.body == a.body && w.stance.is_some();
-                        let on_way = self.waiting.iter().any(sits);
+                        let on_way = self.waiting.iter().chain(self.approach.values()).any(sits);
                         sim::slots::not_seated(on_way.then_some(sim::slots::ON_ITS_WAY))
                     }
                     _ => {

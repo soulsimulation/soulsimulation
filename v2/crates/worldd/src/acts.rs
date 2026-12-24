@@ -9023,11 +9023,11 @@ impl Acts {
                     stalled.push((body, step, node, here, aim, to));
                     continue;
                 }
-                let by = closers(w.controller, body, node, here, aim);
-                // #10315: others in the way of one on its way to its place do not end it: it walks on for its time.
-                if forms.stalled_in_crowd(w, body, !by.is_empty(), now) {
+                // #10315: one the crowd kept from its place before walks on to it for its time.
+                if forms.stalled_in_crowd(w, body, now) {
                     watch.forget(body);
                 } else if forms.stall(w, body, BLOCKED, now) {
+                    let by = closers(w.controller, body, node, here, aim);
                     blocked.push((body, by, blocker(w.tree, node, here)));
                     if approaching {
                         approached.insert(body);
@@ -9067,13 +9067,14 @@ impl Acts {
             }
             let approaching = self.forms.approaching(body);
             let ended = self.with(tree, bodies.as_deref_mut(), (tick, now), |forms, w| {
-                let by = closers(w.controller, body, node, here, aim);
-                if forms.stalled_in_crowd(w, body, !by.is_empty(), now) {
+                if forms.stalled_in_crowd(w, body, now) {
                     watch.forget(body);
                     return None;
                 }
-                let ended = forms.stall(w, body, BLOCKED, now);
-                ended.then(|| (by, blocker(w.tree, node, here)))
+                forms.stall(w, body, BLOCKED, now).then(|| {
+                    let by = closers(w.controller, body, node, here, aim);
+                    (by, blocker(w.tree, node, here))
+                })
             });
             if let Some((by, why)) = ended {
                 // Its walk is over: none of its legs set aside resume.
