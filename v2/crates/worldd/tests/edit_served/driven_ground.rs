@@ -385,9 +385,9 @@ fn i4932_a_crews_load_is_not_set_down_where_one_that_waits_needs_the_ground() {
     let (after, does) = (world_since(&y.w, from), y.does());
     println!("#4932 it lies there {after:?} after it was asked for, as the bicycle does {does:?}");
     println!("#4932 it waited at {stood:?}, the load was held at {LOAD:?}");
+    assert_ne!(does, Some(1), "set down beside it as it waits");
     let beside = stood.is_some_and(|s| (s[1] - LOAD[1]).abs() < 500);
     assert!(beside, "SETUP: it waited beside the load");
-    assert_ne!(does, Some(1), "set down beside it as it waits");
     let why = Value::Bytes(b"ground-in-use".to_vec());
     let told = logged(&y.w)
         .iter()
