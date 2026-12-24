@@ -453,6 +453,19 @@ pub(super) struct Retirement<'a> {
     pub unmapped: u64,
 }
 
+/// Whether a node may be on the same open ground as `ground`: also where either's is not known.
+fn same_ground(tree: &Tree, ground: Id) -> impl Fn(Id) -> bool {
+    let scene = |mut id: Id| loop {
+        let n = tree.node(tree.handle(id)?)?;
+        if replica::world_model::plain(n.kind().as_str()) == sim::ground::scene::GROUND {
+            return Some(id);
+        }
+        id = n.parent()?;
+    };
+    let root = scene(ground);
+    move |id| root.is_none() || scene(id).is_none_or(|v| Some(v) == root)
+}
+
 impl Engine {
     /// A body left out of the controller at restart can still
     /// appear on the tree. It has no build for checking a new path.
@@ -464,22 +477,9 @@ impl Engine {
         carry: &Carry,
         retiring: Option<Retirement<'_>>,
     ) -> (bool, bool, bool) {
-        let scene = |mut id: Id| loop {
-            let n = tree.node(tree.handle(id)?)?;
-            if replica::world_model::plain(n.kind().as_str()) == sim::ground::scene::GROUND {
-                return Some(id);
-            }
-            id = n.parent()?;
-        };
-        let root = scene(carry.ground);
-        let affected = |id| root.is_none() || scene(id).is_none_or(|v| Some(v) == root);
+        let affected = same_ground(tree, carry.ground);
         let Some(r) = retiring else {
-            // Gone and withdrawn leave the body in the world. Include it
-            // at its controlled position. No prior judgment is available
-            // for any affected body missing from the controller.
-            let missing = crate::buildsafe::souls_in(tree, &self.rules.kinds)
-                .iter()
-                .any(|w| c.body(w.body).is_none() && affected(w.pose.frame.node));
+            let missing = self.body_missing(tree, c, carry.ground);
             let others = missing
                 || c.ids()
                     .any(|id| c.body(id).is_none_or(|b| affected(b.pose.frame.node)));
@@ -503,6 +503,16 @@ impl Engine {
             })
         });
         (others, missing, prior)
+    }
+
+    /// Whether a body that may matter to a landing on `ground` is not in the controller. Gone and withdrawn leave the
+    /// body in the world. Include it at its controlled position. No prior judgment is available for any affected body
+    /// missing from the controller. It goes over every node of the world: a look at many places asks it once.
+    pub(super) fn body_missing(&self, tree: &Tree, c: &Controller, ground: Id) -> bool {
+        let affected = same_ground(tree, ground);
+        crate::buildsafe::souls_in(tree, &self.rules.kinds)
+            .iter()
+            .any(|w| c.body(w.body).is_none() && affected(w.pose.frame.node))
     }
 
     /// No holder survives this tick (#7270). Check the current track
@@ -1306,9 +1316,10 @@ mod tests {
         }
     }
 
-    /// How often one `look` for a place, at which three are refused already and a fourth is asked about, reads each of
-    /// the ground's things that it has nothing to do with, in readings of the whole ground: it is made with and without
-    /// 1,000 of them far off.
+    /// How often one `look` for a place, at which three are refused already and a fourth is asked about, goes over each
+    /// of the ground's things that it has nothing to do with: it is made with and without 1,000 of them far off.
+    /// Readings of the ground's fixed things ([`Fixed::of`]) and passes over the world for its bodies
+    /// ([`Engine::body_missing`]) count alike, one node a thing.
     fn readings(look: impl Fn(&mut Engine, &mut Tree, &Controller, (Id, Id))) -> f64 {
         let [few, many] = [0, 1_000].map(|more| {
             let (mut e, mut tree, c, town, crews) = on_their_way(&[0]);
@@ -1340,22 +1351,22 @@ mod tests {
         (many[0] - few[0]) as f64 / (many[1] - few[1]) as f64
     }
 
-    /// #10083: however many places a look tries, it reads the ground's fixed things once ([`Fixed::at_one_time`]);
-    /// each of the four landings that is judged is planned on a copy of the world, which is read for itself.
+    /// #10083: however many places a look tries, it reads the ground's fixed things once ([`Fixed::at_one_time`]) and
+    /// goes over the world for its bodies once.
     #[test]
-    fn i10083_a_look_for_another_place_reads_the_ground_once() {
+    fn i10083_a_look_for_another_place_goes_over_the_ground_twice() {
         let times = readings(|e, tree, c, (a, who)| {
             let found = e.look_elsewhere(c, tree, a, NOW, BTreeSet::from([who]));
             assert!(!found, "SETUP: its place is judged first");
         });
-        println!("K10083 elsewhere: the ground read {times} times");
-        assert!(times < 6.0, "{times}");
+        println!("K10083 elsewhere: over the ground {times} times");
+        assert!(times <= 2.0, "{times}");
     }
 
-    /// #10083: so does the look for a place beside a load whose carry ends, after the reading that says whether the
-    /// load can go straight down. (That landing's own judging, the first of the four, reads no fixed things.)
+    /// #10083: so does the look for a place beside a load whose carry ends, after the one reading that says whether the
+    /// load can go straight down.
     #[test]
-    fn i10083_a_look_for_a_place_beside_reads_the_ground_once() {
+    fn i10083_a_look_for_a_place_beside_goes_over_the_ground_three_times() {
         let times = readings(|e, tree, c, (a, _)| {
             let mut carry = e.carries.remove(&a).unwrap();
             let here = carry.lowering_here().or_else(|| e.kept.get(&a)?.1);
@@ -1366,8 +1377,8 @@ mod tests {
             let down = e.gone_down(c, tree, carry, here, "souls:partner-left", by, true);
             assert!(down.is_none(), "SETUP: its place is judged first");
         });
-        println!("K10083 beside: the ground read {times} times");
-        assert!(times < 6.0, "{times}");
+        println!("K10083 beside: over the ground {times} times");
+        assert!(times <= 3.0, "{times}");
     }
 
     /// What [`down`] saw: when the last load was down, in ticks since [`NOW`], and each question whether a load may rest

@@ -7657,12 +7657,15 @@ impl Engine {
         };
         let entries = Arc::clone(&self.entries);
         let with = (&*entries, by.0);
-        let rests = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
-            let there = crate::setdown::landing_blockers(t, with, c, ground, q, band);
+        let around = fit_return::Around::default();
+        let rests = |q: &sim::activity::carry::Quad, [y0, y1]: [i64; 2]| {
+            let q = replica::kinds::solid::Solid { ring: *q, y0, y1 };
+            let there = (around.standing(t, with, c, ground))
+                .and_then(|standing| crate::setdown::blockers_among(standing, &[q], 0).ok());
             let mut barred = barred.borrow_mut();
-            barred.more |= there.is_err();
+            barred.more |= there.is_none();
             barred.by.extend(there.iter().flatten());
-            there.is_ok_and(|v| v.is_empty())
+            there.is_some_and(|v| v.is_empty())
         };
         // #7353: straight down when no body outside the crew is there, then the nearest places beside: each judged in
         // turn by its landing's own guard, off the clock, before the load goes down (a Soul it would cut off too). The
@@ -7766,7 +7769,10 @@ impl Engine {
                     planned.ok().flatten().ok_or(None)?;
                     // At this point one grip can still be leaving. Check
                     // the planned landing for the remaining assignment.
-                    let there = self.physical_blockers(tree, &plan, c, now, 0);
+                    let there = match plan.ground == ground {
+                        true => self.blockers_about(&around, tree, &plan, c, now, 0),
+                        false => self.physical_blockers(tree, &plan, c, now, 0),
+                    };
                     if let Some(id) = there.map_err(|_| None)?.first() {
                         return Err(Some(*id));
                     }
