@@ -23,7 +23,7 @@ const [[wx, nz], [ex, sz]] = L.TOWN_BOX;
 o.push(`<rect x="${X(wx)}" y="${Y(nz)}" width="${(ex - wx) * K}" height="${(sz - nz) * K}" fill="#e9dfcd"/>`);
 for (const [, e] of L.AVENUES) o.push(line([[L.TOWN[0] + e, nz], [L.TOWN[0] + e, sz]], '#6d6b68', 2.6));
 for (const [, s] of L.STREETS) o.push(line([[wx, L.TOWN[1] + s], [ex, L.TOWN[1] + s]], '#6d6b68', 2.6));
-for (const hh of L.houses()) o.push(`<rect x="${X(hh.p[0] - 5)}" y="${Y(hh.p[1] - 5)}" width="${10 * K}" height="${10 * K}" fill="${{ trailer: '#5f8f8a', caravan: '#c46a43', cabin: '#8a5a3a', cottage: '#a83c2e' }[hh.kind]}"/>`);
+for (const hh of L.houses()) o.push(`<rect x="${X(hh.p[0] - 5)}" y="${Y(hh.p[1] - 5)}" width="${10 * K}" height="${10 * K}" fill="${{ trailer: '#5f8f8a', shack: '#a5793f', ruin: '#9b9486', caravan: '#c46a43', cabin: '#8a5a3a', cottage: '#a83c2e' }[hh.kind]}"/>`);
 o.push(line(L.BEACH_ROAD, '#a3835a', 4), line(L.BUS_ROUND, '#d9822b', 1.6), ...L.STOPS.map((s) => `<rect x="${X(s.at[0]) - 3}" y="${Y(s.at[1]) - 3}" width="6" height="6" fill="#d9822b" stroke="#fff"/>`));
 const dot = (p, s, dx, dz, a = 'start', c = '#c0392b') => o.push(`<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="5" fill="${c}" stroke="#fff" stroke-width="1.5"/>`, text(p[0] + dx, p[1] + dz, s, { a, b: 1, size: 14 }));
 o.push(`<g transform="rotate(${(-L.RING.yaw * 180) / Math.PI} ${X(L.RING.at[0])} ${Y(L.RING.at[1])})"><ellipse cx="${X(L.RING.at[0])}" cy="${Y(L.RING.at[1])}" rx="${L.RING.rx * K}" ry="${L.RING.rz * K}" fill="none" stroke="#2b2a27" stroke-width="3" stroke-dasharray="3 2"/></g>`);

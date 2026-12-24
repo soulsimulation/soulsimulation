@@ -17,7 +17,7 @@ const at = (e, s) => [TOWN[0] + e, TOWN[1] + s];
 /** How much of the land the world holds: one choice. Bounds are [west, north, east, south] in metres. `whole` is 4 km square with
  *  everything on the plan; `first` is 2.45 km square with the camp, the road and the town. */
 export const STAGES = { whole: [-2000, -2000, 2000, 2000], first: [-1950, -650, 500, 1800] };
-export const STAGE = 'whole';
+export const STAGE = 'first';
 
 export const RING = { at: [-170, -104], rx: 52, rz: 104, yaw: -0.087 };
 
@@ -125,28 +125,35 @@ export const SEA_LEVEL = -1.2;
 /** A line's corners cut off twice (Chaikin), so that it runs as a curve. */
 function curve(path) {
   for (let k = 0; k < 2; k++) path = [path[0], ...path.slice(1).flatMap((b, i) => { const a = path[i]; return [0.25, 0.75].map((t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }), path.at(-1)];
-  return path.map(([x, z]) => [Math.round(x), Math.round(z)]);
+  return path.map(whole);
 }
+const whole = ([x, z]) => [Math.round(x), Math.round(z)];
+/** The same line with a point at every `step` metres or less. */
+const dense = (path, step) => [path[0], ...path.slice(1).flatMap((b, i) => { const a = path[i], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step); return Array.from({ length: n }, (_, k) => [0, 1].map((j) => a[j] + ((b[j] - a[j]) * (k + 1)) / n)); })];
+/** What the water drew is never even: a sway of up to about 1 to either side, different for every line `d`. */
+const sway = (i, d) => 0.6 * Math.sin(i * 1.13 + d * 0.7) + 0.4 * Math.sin(i * 2.41 + d * 1.9);
 /** The old shore: from the town's east side it swings up north of 1st Street's level and comes down again at the green
  *  basin, with dark bushes along it. The pale flats lie between it and the water. */
 export const OLD_SHORE = curve([[-1060, 1490], [-1040, 1200], [-900, 1000], [-650, 850], [-350, 730], [0, 640], [350, 585], [750, 610], [1100, 700], [1270, 765]]);
 /** The flats below it lie in bands along its curve, [from, to] metres from its middle, dark, pale and salt-white in turn. */
-export const BANDS = [[-15, 15, 'dark'], [15, 60, 'flat'], [60, 69, 'salt'], [69, 95, 'flat'], [95, 111, 'salt'], [111, 150, 'flat'], [150, 157, 'salt']];
-const below = (d) => right(OLD_SHORE, d).map(([x, z]) => [Math.round(x), Math.round(z)]);
+export const BANDS = [[-10, 10, 'dark'], [10, 58, 'flat'], [58, 66, 'salt'], [66, 92, 'flat'], [92, 106, 'salt'], [106, 146, 'flat'], [146, 152, 'salt']];
+const WAY = dense(OLD_SHORE, 40);
+/** The line `d` metres below the old shore's middle; near its two ends the dark ground runs out to a point. */
+const below = (d) => { const line = right(WAY, 1); return WAY.map((p, i) => { const e = Math.abs(d) > 10 ? d + sway(i, d) * 3 : (d + sway(i, d) * 4) * Math.min(1, (i + 0.2) / 3, (WAY.length - 0.8 - i) / 3); return whole([p[0] + (line[i][0] - p[0]) * e, p[1] + (line[i][1] - p[1]) * e]); }); };
 export const band = ([from, to]) => [...below(from), ...below(to).reverse()];
 /** The salt crust: how far up the beach it reaches from the water. */
-export const CRUST = 22;
-const upBeach = (d) => SHORE.map(([x, z]) => [x, z - d]);
-/** The rest of the flats, down to the crust: a rim along the last band, and the wide open part in an outline of few points
- *  (the page measures every point of the ground against every side of it). */
-const inner = right(OLD_SHORE, 230).filter((_, i, l) => i % 5 === 0 || i === l.length - 1).map(([x, z]) => [Math.round(x), Math.round(z)]);
-export const FLATS_RIM = [...below(157), ...inner.slice().reverse()];
-const meet = (() => { const [a, b] = upBeach(CRUST).slice(1, 3), x = inner[0][0]; return [x, Math.round(a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]))]; })();
-export const FLATS = [...inner, [1450, 965], [1700, 965], [1930, 915], [2700, 890], ...upBeach(CRUST).slice(2).reverse(), meet];
-export const FLATS_WEST = [[-2800, 1490], below(-15)[0], below(157)[0], inner[0], meet, ...upBeach(CRUST).slice(0, 2).reverse()];
+export const CRUST = 16;
+const upBeach = (d) => SHORE.map(([x, z]) => [x, z - d]), crust = dense(upBeach(CRUST), 45).map(([x, z], i) => whole([x, z + sway(i, 5) * 9]));
+export const SALT_CRUST = [...crust, ...upBeach(-30).reverse()];
+/** The rest of the flats: a rim along the last band, one along the crust, the ground below the town, and the wide open
+ *  part in an outline of few points (the page measures every point of the ground against every side of it). */
+const OPEN = 40, LAST = BANDS.at(-1)[1], inner = right(OLD_SHORE, 230).filter((_, i, l) => i % 5 === 0 || i === l.length - 1).map(whole);
+const meet = (() => { const [a, b] = upBeach(OPEN).slice(1, 3), x = inner[0][0]; return [x, Math.round(a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]))]; })();
+export const FLATS = [...inner, [1450, 965], [1700, 965], [1930, 915], [2700, 890], ...upBeach(OPEN).slice(2).reverse(), meet];
+const townSide = dense([[-2800, 1490], [-1075, 1490]], 60).map(([x, z], i) => whole([x, z + sway(i, 2) * 9]));
+export const FLATS_RIMS = [[...below(LAST), ...inner.slice().reverse()], [...upBeach(OPEN), ...crust.slice().reverse()], [...townSide, ...BANDS.map(([d]) => below(d)[0]), below(LAST)[0], inner[0], meet, ...upBeach(OPEN).slice(0, 2).reverse()]];
 /** All of them in one outline, for the land past the bounds. */
 export const FAR_FLATS = [[-2800, 1490], ...OLD_SHORE, [1450, 965], [1700, 965], [1930, 915], [3200, 880], [3200, 2400], [-2800, 2400]];
-export const SALT_CRUST = [...upBeach(CRUST), ...upBeach(-30).reverse()];
 export const PIER = { from: [avenueX('e') + 30, 1640], to: [avenueX('e') + 45, 1760] };
 export const BEACH = [avenueX('e') - 60, 1625];
 /** The bushy wash: dark strands side by side from the highway down, [line, width]; the first is mars-two's own line. */
@@ -164,35 +171,45 @@ export const INN = { at: [avenueX('a') + 24, streetZ('1st') + 26], front: 'w' };
 export const CAFE = { at: [TOWN[0] - 85, streetZ('2nd') + 20], front: 'n' };
 
 // --- the houses -------------------------------------------------------------------------------------------------------
-export const HOUSES = 42;
-/** Lots: both sides of every avenue, 25 m apart, 15 m off its middle. The houses take lots spread over the whole grid,
- *  closer together toward the inn and the café. The same numbers every time: no randomness but this small hash. */
+export const HOUSES = 102;
+/** The streets a visitor walks are lived in most: Avenues C, D and E and 5th Street. */
+const WALKED = ['c', 'd', 'e'];
+/** Lots: both sides of every avenue, 25 m apart, 17 m off its middle, and one or two between every two avenues
+ *  on 1st Street and on both sides of 5th Street. The houses take lots spread over the whole grid, closer together in the walked streets and
+ *  toward the inn and the café; the others lie empty. The same every time: no randomness but this small hash. */
 const hash = (i, k) => { let h = Math.imul(i + 11, 374761393) ^ Math.imul(k + 7, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
-export const KINDS = ['trailer', 'caravan', 'cabin', 'trailer', 'cottage', 'caravan', 'trailer', 'trailer'];
+export const KINDS = ['trailer', 'caravan', 'shack', 'trailer', 'cottage', 'ruin', 'trailer', 'caravan', 'trailer', 'shack', 'cabin', 'trailer', 'ruin', 'caravan', 'trailer', 'cottage', 'shack', 'ruin'];
 export function houses(count = HOUSES) {
-  const lots = [], xs = AVENUES.slice(0, 8).map(([, e]) => TOWN[0] + e), rows = STREETS.map(([, s]) => TOWN[1] + s);
+  const lots = [], xs = AVENUES.slice(0, 8), rows = STREETS.map(([id]) => Z(id));
   let i = 0;
-  for (const x of xs) for (let r = 0; r + 1 < rows.length; r++) for (let z = rows[r] + 25; z <= rows[r + 1] - 22; z += 25) for (const side of [-1, 1]) {
-    i++;
-    if (x === xs[0] && side < 0) continue;                                             // west of Avenue A is desert
-    const p = [x + side * 17, z], near = Math.min(...[INN.at, CAFE.at].map((q) => Math.hypot(q[0] - p[0], q[1] - p[1])));
-    if (near < 32) continue;
-    lots.push({ p, front: side < 0 ? 'e' : 'w', key: hash(i, 1) + near / 1500, i });
+  const lot = (p, front, walked = 0) => {
+    const near = Math.min(...[INN.at, CAFE.at].map((q) => Math.hypot(q[0] - p[0], q[1] - p[1])));
+    i++; if (near >= 32) lots.push({ p, front, key: hash(i, 1) + near / 1500 - walked, i });
+  };
+  for (const [id] of xs) for (let r = 0; r + 1 < rows.length; r++) for (let z = rows[r] + 25; z <= rows[r + 1] - 22; z += 25) for (const side of [-1, 1]) {
+    if (id !== 'a' || side > 0) lot([X(id) + side * 17, z], side < 0 ? 'e' : 'w', WALKED.includes(id) ? 0.4 : 0);   // west of Avenue A is desert
   }
+  for (const [id] of xs) { if (id === 'h') continue; lot([X(id) + 50, rows[0] + 17], 'n'); for (const e of [37, 63]) { lot([X(id) + e, rows.at(-1) - 17], 's', 0.6); lot([X(id) + e, rows.at(-1) + 19], 'n', 0.2); } }
   const taken = [];
   for (const l of lots.sort((a, b) => a.key - b.key)) {
     if (taken.length === count) break;
     if (taken.some((t) => Math.hypot(t.p[0] - l.p[0], t.p[1] - l.p[1]) < 24)) continue;
-    taken.push({ ...l, kind: KINDS[taken.length % KINDS.length], tone: hash(l.i, 2), jog: Math.round((hash(l.i, 3) - 0.5) * 4) });
+    taken.push({ ...l, kind: KINDS[taken.length % KINDS.length], tone: hash(l.i, 2), jog: Math.round((hash(l.i, 3) - 0.5) * 3) });
   }
-  return taken.sort((a, b) => a.p[0] - b.p[0] || a.p[1] - b.p[1]).map(({ p, front, kind, tone, jog }) => ({ p: [p[0], p[1] + jog], front, kind, tone }));
+  return taken.sort((a, b) => a.p[0] - b.p[0] || a.p[1] - b.p[1]).map(({ p, front, kind, tone, jog }) => ({ p: /[ew]/.test(front) ? [p[0], p[1] + jog] : [p[0] + jog, p[1]], front, kind, tone }));
 }
 
-/** What stands about in the yards: at every other house one parked thing, beside it along the avenue. */
-export const PARKED = ['car', 'pickup', 'none', 'boat', 'none', 'car', 'none', 'pickup', 'none'];
-/** Palms on both sides of the Aisle of Palms, and the two lines of poles through the town. */
+/** What stands on the lots: a fence round every fourth, and at every other house one thing at the roadside in front of it, some of
+ *  them wrecks. */
+export const PARKED = ['car', 'pickup', 'none', 'wreck', 'none', 'car', 'palm', 'boat', 'none', 'wreck-van', 'none', 'pickup', 'palm', 'none', 'wreck'];
+export const fenced = (h, i) => i % 4 === 1 && h.kind !== 'ruin';
+/** Palms on both sides of the Aisle of Palms, and the lines of poles through the town. */
 export const PALMS = [-1, 1].flatMap((side) => Array.from({ length: 13 }, (_, i) => [X('palms') + side * 9, Z('1st') + 35 + i * 44]));
-export const TOWN_POWER = ['b', 'f'].map((id) => [[X(id) - 7, Z('1st') - 12], [X(id) - 7, Z('5th') - 12]]);
+export const TOWN_POWER = [...['b', 'd', 'f'].map((id) => [[X(id) - 7, Z('1st') + 12], [X(id) - 7, Z('5th') - 12]]), [[X('a') + 12, Z('5th') + 7], [X('h') - 12, Z('5th') + 7]]];
+
+/** The beach: lines of old posts that walk out into the water, and what the water left. [what, at, yaw] */
+export const POSTS = [[[-1660, 1628], [-1668, 1690]], [[-1395, 1652], [-1382, 1712]], [[-1290, 1655], [-1284, 1715]]];
+export const LEFT_THERE = [['boat', [-1600, 1636], 0.5], ['boat', [-1352, 1648], 2.2], ['wreck-van', [-1690, 1612], 1.2], ['swings', [-1505, 1645], 0.2], ['log', [-1478, 1634], 0.9], ['log', [-1570, 1641], 2.4], ['debris', [-1640, 1622], 0], ['debris', [-1340, 1630], 1], ['tire', [-1500, 1625], 0.3], ['tire', [-1535, 1643], 1.3], ['tire', [-1380, 1634], 2]];
 
 /** Clip a path to a box [x0, z0, x1, z1] (its longest run inside), ends cut at the box. */
 export function clip(path, [x0, z0, x1, z1]) {
