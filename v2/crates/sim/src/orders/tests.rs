@@ -1457,25 +1457,23 @@ fn i9076_a_follows_record_is_the_followers_own_where_its_leader_is_hidden() {
 }
 
 /// #3915: a follow ends by the rule it is accepted by, told to its own body alone: along a trail, beside its leader and at
-/// an offset from it. One whose Soul sees its leader goes on, along a trail and beside it.
+/// an offset from it. One whose Soul sees its leader goes on, in each of the three.
 #[test]
 fn i3915_a_follow_ends_by_the_rule_it_is_accepted_by() {
     use replica::world_model::Audience;
     let mut w = world();
     let leader = w.body(3_000, -6_000);
     let beside = || vec![(3, Value::Uint(500_000))];
-    let offset = vec![(
-        4,
-        Value::Array(vec![Value::Uint(1_000_000), Value::Uint(0)]),
-    )];
+    let offset = |x| vec![(4, Value::Array(vec![Value::Uint(x), Value::Uint(0)]))];
     let kept = [
         (w.body(-3_000, -6_000), Vec::new()),
         (w.body(-3_000, -3_000), beside()),
-        (w.body(5_000, -3_000), offset),
+        (w.body(5_000, -3_000), offset(1_000_000)),
     ];
     let sees = [
         (w.body(3_000, -3_000), Vec::new()),
         (w.body(0, -3_000), beside()),
+        (w.body(9_000, -6_000), offset(3_000_000)),
     ];
     let mut ids = BTreeMap::new();
     for (b, place) in kept.iter().chain(&sees) {
