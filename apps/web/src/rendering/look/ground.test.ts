@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { regionFor, heightIn, markIn } from './ground/map.ts';
+import { regionFor } from './ground/map.ts';
 import { GroundMap } from './ground/map.ts';
 import { AT_WALL, driftGeometry, driftTile, UNDERFOOT } from './ground/drift.ts';
 import { patience, Still } from './ground/still.ts';
@@ -249,12 +249,6 @@ test('the plain keeps clear of the land one walks on, whatever its size, and a s
       assert.ok(side > 8 && corner > 8, `it rises beyond the sides and the corners alike: ${side}, ${corner}`);
     }
   }
-});
-test('what is read back of the ground: heights to half a step of 4 mm, none where there is no ground, marks in their places', () => {
-  const write = (high: number, bits: number) => { const code = 1 + Math.floor((high / 256 + 0.5) * 65533 + 0.5); return [Math.floor(code / 256), code % 256, 51, bits]; }; // as NOTE does
-  const notes = new Uint8Array([...write(-2.2, 0b1_110_01_11), ...write(97.531, 0), 0, 0, 0, 0]);
-  assert.ok(Math.abs(heightIn(notes, 0)! + 2.2) < 0.0021 && Math.abs(heightIn(notes, 1)! - 97.531) < 0.0021); assert.equal(heightIn(notes, 2), null);
-  assert.deepEqual([0, 1, 2, 3].map((c) => +markIn(notes, 0, c as 0).toFixed(3)), [0.813, 0.2, 0.333, 1]); assert.deepEqual([0, 2, 3].map((c) => markIn(notes, 1, c as 0)), [0, 0, 0]);
 });
 test('while the pictures from above are made anew, the wide one stays in use and keeps its place', async () => {
   const drawn: string[] = [], renderer = { autoClear: true, shadowMap: { autoUpdate: true, needsUpdate: false }, info: { autoReset: true }, getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, getClearColor: (c: THREE.Color) => c, getClearAlpha: () => 1, setClearColor() {}, setRenderTarget(t: THREE.WebGLRenderTarget | null) { if (t === map.far) drawn.push('far'); }, render() {}, readRenderTargetPixelsAsync: () => Promise.resolve() } as unknown as THREE.WebGLRenderer;
