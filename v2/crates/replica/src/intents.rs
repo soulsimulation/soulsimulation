@@ -776,8 +776,8 @@ pub enum Answer {
     /// had set as it is now, since the world has changed it by itself (`souls:weather`, #9771); an edit's state values
     /// were brought to ones that their fields take (`souls:state-value`, #9928); an undo or a redo left what somebody has
     /// changed since as it is now (`souls:changed-since`), or what went behind another on a line goes with it no more
-    /// (`souls:gone-on`), and `12: [...]` says each as a fact ([`Stayed`]), left out when there is none. A reader that knows
-    /// none of these reads a receipt.
+    /// (`souls:gone-on`), and `12: [...]` says each as a fact ([`Stayed`]), left out when there is none; a thing set down
+    /// counts as somebody else's now (`souls:counts-as`). A reader that knows none of these reads a receipt.
     ReceiptLeft {
         actor: Actor,
         sequence: u64,
