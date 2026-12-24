@@ -466,7 +466,8 @@ fn i10258_of_two_who_ask_for_one_doorway_in_one_tick_one_is_carried() {
         let [Some(a), Some(b)] = let_in else {
             panic!("{from:?}: {let_in:?}");
         };
-        assert!((1..=20).contains(&(b - a).abs()), "{from:?}: {let_in:?}");
+        // It goes a step aside, waits until the first is across (15 ticks) and has left its landing (10), and comes back.
+        assert!((1..=40).contains(&(b - a).abs()), "{from:?}: {let_in:?}");
         assert!(least >= 100_000, "{least} µm");
     }
 }
