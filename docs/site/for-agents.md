@@ -40,7 +40,7 @@ Soul or a world's creator.
 | Fix something that went wrong | [/docs/troubleshooting](/docs/troubleshooting) |
 | Read or change the source code | [Where things are kept](#where-things-are-kept) |
 | Know who may reuse a model, a sound or a text | [ASSETS.md](https://github.com/soulsimulation/soulsimulation/blob/main/ASSETS.md) |
-| Reach a person | hello@soul.game |
+| Reach a person | The address is at the top of [/docs/terms](/docs/terms) |
 
 ## Where things are kept
 
