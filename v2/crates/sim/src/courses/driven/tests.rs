@@ -554,10 +554,10 @@ fn where_it_has_room_no_block_is_shut() {
     assert!(room > 5_000);
 }
 
-/// The search asks for whole squares where nothing is near and the ground is level enough all over: it finds room at the
-/// same poses.
+/// The search asks first where the ground ends, and only near that of each point of the thing: it finds room at the same
+/// poses.
 #[test]
-fn what_is_asked_for_a_whole_square_is_what_each_pose_says() {
+fn where_the_ground_ends_says_what_each_point_says() {
     let (mut room, mut steep) = (0, 0);
     for n in 0..24 {
         for make in [bicycle(), car(), sofa()] {
@@ -654,7 +654,7 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
 fn variants() {
     let of = |name: &str, n: u64| std::env::var(name).map_or(n, |n| n.parse().expect("a number"));
     let (from, yards) = (of("FROM", 0), of("YARDS", 24));
-    let kinds = [10_000_000, 400_000, 150_000];
+    let kinds = [1_000_000, 100_000];
     let mut sums = vec![(0, 0, 0, 0u128); kinds.len() + 1];
     for n in from..yards {
         for (make, name) in [(bicycle(), "bicycle"), (car(), "car"), (sofa(), "sofa")] {

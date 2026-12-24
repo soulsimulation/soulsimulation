@@ -8,6 +8,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::sync::Arc;
 
 use super::blocks::{Block, Blocks, Front, Is, LEAST, WIDE, bounds, middle, nearest_in};
 use super::*;
@@ -30,7 +31,7 @@ const ASKS_MOST: usize = 1_000_000;
 const NAMED: u8 = 4;
 /// How far off a place is at most that a way is laid straight to in one step, µm.
 const AIM: i64 = 64_000_000;
-/// The squares the ground is asked in whether a thing has room all over them, µm a side.
+/// The squares by which it is kept where the ground ends near them, µm a side.
 const EASY: i64 = 4_000_000;
 
 /// A pose a way was tried from: where, how it came there, how far it has come, and the point of the line it goes toward.
@@ -86,8 +87,8 @@ pub struct Seek {
     from: Pose,
     to: Xz,
     pub(super) blocks: Blocks,
-    /// The squares where the thing has room however it stands, and where the ground is level enough all over.
-    easy: BTreeMap<(i64, i64), (bool, bool)>,
+    /// By square of [`EASY`]: where the ground ends within the thing's reach of it, and whether its middle is ground.
+    easy: BTreeMap<(i64, i64), (Arc<Vec<[Xz; 2]>>, bool)>,
     stage: Stage,
     tried: Vec<Tried>,
     open: BinaryHeap<Reverse<(i64, usize)>>,
@@ -468,38 +469,41 @@ impl Seek {
         })
     }
 
-    /// [`Ground::clear`], asked for whole squares at once where nothing is near and where the ground is level.
+    /// [`Ground::clear`], asked first of where the ground ends: where no end of it comes to the thing, and its middle is
+    /// on the ground, all of it is. Only else is each of its points asked.
     pub(super) fn clear(&mut self, p: Pose) -> bool {
         self.asked += 1;
         let at = p.at.map(|v| v.div_euclid(EASY));
-        let (open, level) = match self.easy.get(&(at[0], at[1])) {
-            Some(e) => *e,
-            None => {
-                let e = self.eases(at);
-                self.easy.insert((at[0], at[1]), e);
-                e
-            }
-        };
+        let near = self.easy.get(&(at[0], at[1])).cloned();
+        let (ends, open) = near.unwrap_or_else(|| self.eases(at));
         let axes = axes(p.yaw);
         let (ground, make) = (&self.ground, &self.make);
-        ground.apart(make, p)
-            && (open || ground.room(make, p, axes))
-            && (level || ground.level(make, p, axes))
+        if !ground.apart(make, p) {
+            return false;
+        }
+        let room = if ends.is_empty() && open {
+            true
+        } else if ends.iter().any(|e| make.meets(p, axes, e)) || !ground.open(make.mid(p)) {
+            ground.room(make, p, axes)
+        } else {
+            ground.beside(make, p, axes)
+        };
+        room && ground.level(make, p, axes)
     }
 
-    /// Whether a body could stand all over the square `at` of [`EASY`] and as far about it as the thing reaches, and
-    /// whether that is known to be level.
-    fn eases(&mut self, at: Xz) -> (bool, bool) {
+    /// Where the ground ends in the square `at` of [`EASY`] and as far about it as the thing reaches, and whether the
+    /// square's middle is ground.
+    fn eases(&mut self, at: Xz) -> (Arc<Vec<[Xz; 2]>>, bool) {
         let make = &self.make;
         let far = (make.stands.iter().map(|s| len(*s)))
             .chain([make.reach()])
             .max();
-        let far = far.unwrap_or(0) + 1_000;
+        let far = far.unwrap_or(0) + 2_000;
         let (lo, hi) = (at.map(|v| v * EASY), at.map(|v| (v + 1) * EASY));
-        let open = self.blocks.edges(&self.ground, lo, hi, far).is_empty()
-            && self.ground.surface.holds(at.map(|v| v * EASY + EASY / 2));
-        // Ground with heights is read pose by pose.
-        (open, self.ground.tops.is_none())
+        let ends = Arc::new(self.blocks.edges(&self.ground, lo, hi, far));
+        let open = self.ground.surface.holds(at.map(|v| v * EASY + EASY / 2));
+        self.easy.insert((at[0], at[1]), (ends.clone(), open));
+        (ends, open)
     }
 
     /// Notes a step from pose `k` along `line`, unless its end was come to as cheaply before.
