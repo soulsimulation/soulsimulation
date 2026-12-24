@@ -1,0 +1,50 @@
+name: trial-10258-lying
+on:
+  push:
+    branches: [trial/10258-lying-9]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo fmt --all; f=$?
+          echo "FMT-PATCH-BEGIN"; git diff | gzip -9 | base64 -w 160; echo "FMT-PATCH-END"
+          bash -c 'source <(sed -n "/^ENGINE_OWN=/,/^no_kind_names/p" tools/ci.sh | sed "\$d"); kind_names'; kn=$?
+          node tools/arch/check.mjs 2>&1 | tail -2; k=${PIPESTATUS[0]}
+          cargo check --workspace --all-targets 2>&1 | grep -v 'Checking\|Compiling' | grep -A12 '^error' | head -80; h=${PIPESTATUS[0]}; test $h = 0 || { echo "EXITS check=$h"; exit 1; }
+          cargo test --release -p worldd --test acts -- lying_room --nocapture --test-threads=1 2>&1 | grep -v Compiling | tail -120; l=${PIPESTATUS[0]}
+          cargo test --release -p sim --lib -- i10258 --nocapture 2>&1 | grep -v Compiling | tail -60; n=${PIPESTATUS[0]}
+          cargo test --release -p worldd --lib -- i10258 i9097 --nocapture 2>&1 | grep -v Compiling | tail -40; q=${PIPESTATUS[0]}
+          cargo test --release -p skills 2>&1 | grep -v 'Compiling\| ok$' | tail -80; s=${PIPESTATUS[0]}
+          cargo test --release -p sim --no-fail-fast 2>&1 | grep -v 'Compiling\| ok$\|^$\|Running\|running\|0 failed' | tail -200; m=${PIPESTATUS[0]}
+          cargo test --release -p worldd --no-fail-fast --test acts --test moves --test roam --test slot_exits --test step_off_restart --test standing_restart --test resting_slots --test buildsafe_rise 2>&1 | grep -v 'Compiling\| ok$\|^$\|running' | tail -200; w=${PIPESTATUS[0]}
+          cargo clippy -p replica -p skills -p sim -p worldd --all-targets -- -D warnings 2>&1 | grep -v 'Checking\|Compiling' | tail -120; c=${PIPESTATUS[0]}
+          echo "EXITS fmt=$f kinds=$kn arch=$k lying=$l near=$n crew=$q skills=$s sim=$m worldd=$w clippy=$c"
+          test "$f$kn$k$l$n$q$s$m$w$c" = 0000000000

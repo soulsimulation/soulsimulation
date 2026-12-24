@@ -1581,7 +1581,8 @@ pub(crate) fn near_points(
     let ends = controller.lies_along(b).and_then(|along| {
         let build = controller.build(b.id)?;
         let far = (build.height_mm / 2 - build.size.radius_mm()) * 1000;
-        let far = far.clamp(0, LYING_ENDS);
+        // One no longer than wide has no ends.
+        let far = (far > 0).then(|| far.min(LYING_ENDS))?;
         let [x, z] = along.map(|k| k * (far / 1000) / 1000);
         Some([(x, z), (-x, -z)])
     });
@@ -1589,7 +1590,8 @@ pub(crate) fn near_points(
     std::iter::once((false, at)).chain(ends.into_iter().flatten().map(end))
 }
 
-/// The other bodies not carried across a link on `node` within `radius` of `p`, in id order.
+/// The other bodies not carried across a link on `node` within `radius` of `p`, in id order: by the middle, and somebody
+/// lying by any of the three points ([`near_points`]), then by all of them (#10258).
 pub(crate) fn near_bodies(
     controller: &Controller,
     body: Id,
@@ -1597,25 +1599,43 @@ pub(crate) fn near_bodies(
     p: [i64; 2],
     radius: i64,
 ) -> Vec<Near> {
-    let found = controller.near().bodies_within(node, p, radius);
+    let found = controller.near().bodies_within(node, p, radius + LYING_ENDS);
+    let within = |q: Vec3| {
+        let d = [i128::from(q.x - p[0]), i128::from(q.z - p[1])];
+        d[0] * d[0] + d[1] * d[1] < i128::from(radius).pow(2)
+    };
     // Sized once: in a crowd each walker has many near it, every tick.
     let mut out = Vec::with_capacity(found.len());
-    for (id, _) in found {
+    for (id, far) in found {
         if id == body {
             continue;
         }
         if let Some(b) = controller.body(id) {
             // A body held in a slot (seated) is near where the index holds it, its place's point on the floor, not
             // at its slot frame's origin read in the walker's (#6185): [`near_point`], as walkers across a frame see it.
-            out.extend(near_points(controller, b).map(|(end, position)| Near {
-                id: b.id,
-                position,
-                velocity: b.linear,
-                end,
-            }));
+            let points = || {
+                near_points(controller, b).map(move |(end, position)| Near {
+                    id: b.id,
+                    position,
+                    velocity: b.linear,
+                    end,
+                })
+            };
+            if far < radius || points().any(|n| n.end && within(n.position)) {
+                out.extend(points());
+            }
         }
     }
     out
+}
+
+/// Of `all`, those near by `within`, with every point of somebody lying who is near by any ([`near_bodies`]).
+pub fn of_near(all: &[Near], within: impl Fn(Vec3) -> bool) -> Vec<Near> {
+    let lies = |n: &Near, m: &Near| m.id == n.id && (m.end || n.end) && within(m.position);
+    all.iter()
+        .filter(|n| within(n.position) || all.iter().any(|m| lies(n, m)))
+        .copied()
+        .collect()
 }
 
 impl Runner {
