@@ -7,7 +7,7 @@
 //! The bodies are stand-ins (a thing with two hand slots, a Soul's each) placed where the case needs them; walking to
 //! the spot and taking the thing up are N9's and B4's, so the things are put in the hands by B4's transfer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use import_eden::Import;
