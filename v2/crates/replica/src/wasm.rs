@@ -1848,7 +1848,9 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                         "edit.rows",
                         "rows go into a field of rows, each at least two values".to_owned(),
                     ))?;
-                    let more = crate::edit::rows_size(now, rows, &to);
+                    // The world says for good: it alone knows whether it keeps the field in blocks.
+                    let blocks = now.is_some_and(|v| crate::tree::in_blocks(*field, v));
+                    let more = crate::edit::rows_size(now, rows, &to, blocks);
                     written = crate::edit::write_size(None, written, more)
                         .map_err(|r| (r.name, r.detail))?;
                     fields.insert((*node, *field), to);

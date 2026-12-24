@@ -4631,7 +4631,8 @@ fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_
 /// #9726: `worldd schemas` names the format of each thing a world's folder keeps beside its records, for a rollback's
 /// check, and each older one it still reads. 0.197 names none and reads the first of each. A build that raises one of
 /// them fails here: from then on no world it wrote goes back to a build before it. Checkpoint 2 holds the ground's
-/// terrain in blocks, which a build before it does not read.
+/// terrain in blocks, which a build before it does not read; a world that holds none, as one made before it, still goes
+/// back (`supervisor::deploy::as_kept`).
 #[test]
 fn i9726_a_build_names_the_formats_it_keeps_a_world_in() {
     use supervisor::deploy::{FIRST_KEPT, rollback_check, schemas_said};

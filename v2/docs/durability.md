@@ -112,7 +112,8 @@ and rolling builds (O1, O7) are not here.
     **Format 2** holds a field of tiles, the ground's terrain, as blocks of 4 by 4 tiles under an index
     (`v2/crates/replica/src/tree/blocks.rs`), each packed and hashed alone: the largest record is a third of a MiB
     whatever the ground's size, and an edited tile writes its block and the index. A checkpoint of format 1 is read,
-    and its world goes on in that form, one record for the field.
+    and its world goes on in that form, one record for the field: a build from before format 2 reads its checkpoints and
+    its log as ever, so it can go back to one. A world made since with a ground over 64 KiB cannot (`rollback.kept-unread`).
     A served checkpoint may include field 11 of that carry for a lift that changes tilt (#9359). Version 1
     records the crew, load, accepted order and hands, the pickup and slot poses, the admitted track's interval
     and its first and latest samples. On an interrupted return it also keeps the point where the turn reversed

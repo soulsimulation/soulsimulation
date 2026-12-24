@@ -330,12 +330,16 @@ pub const LINK_ROW_MOST: usize = 16;
 pub const WRITTEN_MOST: usize = 16 << 20;
 
 /// The most encoded bytes that `rows` put into the field `now`, making it `to`, write: those rows as they then stand
-/// ([`changed_to`]), so a small edit of a large ground is a small one. The whole field where its rows are not told apart
-/// by their first two values, or it has none: it is then set whole.
-pub(crate) fn rows_size(now: Option<&Value>, rows: &[Value], to: &Value) -> usize {
+/// ([`changed_to`]), so a small edit of a large ground is a small one. The whole field where it is set whole: its rows
+/// are not told apart by their first two values, it has none, or a row is added and the field does not stand in blocks
+/// (`blocks`; [`crate::tree::Tree::changed_to`]).
+pub(crate) fn rows_size(now: Option<&Value>, rows: &[Value], to: &Value, blocks: bool) -> usize {
     let (Some(Value::Array(now)), Value::Array(made)) = (now, to) else {
         return encoded_len(to);
     };
+    if made.len() != now.len() && !blocks {
+        return encoded_len(to);
+    }
     let mut keys = BTreeSet::new();
     let mut apart = !now.is_empty();
     for r in now {
@@ -892,7 +896,10 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 if let Err(why) = crate::tint::check(*field, &to) {
                     return refuse(here, "edit.tint-malformed", why);
                 }
-                written = write_size(here, written, rows_size(now.as_ref(), rows, &to))?;
+                let blocks = now
+                    .as_ref()
+                    .is_some_and(|v| copy.tree().keeps_in_blocks(*field, v));
+                written = write_size(here, written, rows_size(now.as_ref(), rows, &to, blocks))?;
                 if let Ref::Node(id) = node {
                     reads.push((i, *id));
                 }

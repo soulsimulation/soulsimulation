@@ -625,6 +625,34 @@ impl Tree {
         self.kept = None;
     }
 
+    /// Whether this tree keeps the field `n`, being `v`, in blocks: its world was made since there are any
+    /// ([`Tree::cut_fields`]), and the field is one of tiles.
+    pub fn keeps_in_blocks(&self, n: u64, v: &Value) -> bool {
+        self.cut && blocks::in_blocks(n, v)
+    }
+
+    /// The form this tree's world is in, for a build from before blocks that is to go on from it: `Some(true)` when a
+    /// field stands in blocks, which that build cannot read, `Some(false)` when the world keeps its fields of tiles as one
+    /// record each, as that build does, and none when it holds no such field yet.
+    pub fn in_blocks_now(&self) -> Option<bool> {
+        if !self.cut {
+            return Some(false);
+        }
+        let mut fields = self.nodes.iter().flat_map(|n| n.fields.iter());
+        fields
+            .any(|(n, v)| blocks::in_blocks(*n, v))
+            .then_some(true)
+    }
+
+    /// The rows, and the length when it changes, that make `to` of the field `n`, now `now`
+    /// ([`crate::edit::changed_to`]). A length is written only for a field in blocks: a build from before them reads
+    /// neither, and a world made before them is one it must be able to go on with. There a field that grows or shrinks is
+    /// set whole, as it always was.
+    pub fn changed_to(&self, n: u64, now: &Value, to: &Value) -> Option<(Vec<Value>, Option<u64>)> {
+        crate::edit::changed_to(now, to)
+            .filter(|(_, len)| len.is_none() || self.keeps_in_blocks(n, now))
+    }
+
     /// Nodes [`Tree::state_hashes`] has hashed again since the tree was built: a measure of its work.
     pub fn rehashed(&self) -> u64 {
         self.rehashed

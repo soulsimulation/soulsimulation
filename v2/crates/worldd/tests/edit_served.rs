@@ -321,6 +321,23 @@ fn seed_entries(
     at: (i64, i64),
     entries: Option<&Path>,
 ) -> Seeded {
+    seed_by(this_build(), d, text, souls, at, entries)
+}
+
+/// The build under test.
+fn this_build() -> &'static Path {
+    Path::new(env!("CARGO_BIN_EXE_worldd"))
+}
+
+/// [`seed_entries`], by the build `worldd`.
+fn seed_by(
+    worldd: &Path,
+    d: &Path,
+    text: &str,
+    souls: u64,
+    at: (i64, i64),
+    entries: Option<&Path>,
+) -> Seeded {
     let facts = d.join("facts.json");
     std::fs::write(&facts, text).expect("facts");
     let im = import_eden::load(text).expect("loads");
@@ -337,7 +354,7 @@ fn seed_entries(
         .map(|n| n.kind().clone())
         .expect("a thing with solids on the open ground");
     let dir = d.join("w");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_worldd"));
+    let mut command = Command::new(worldd);
     command
         .args(["seed", "--facts"])
         .arg(&facts)
@@ -472,7 +489,19 @@ fn serve_args(
     args: &[&str],
     envs: &[(&str, &str)],
 ) -> Served {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_worldd"));
+    serve_by(this_build(), w, socket, store, args, envs)
+}
+
+/// [`serve_args`], by the build `worldd`.
+fn serve_by(
+    worldd: &Path,
+    w: &Seeded,
+    socket: &Path,
+    store: Option<&str>,
+    args: &[&str],
+    envs: &[(&str, &str)],
+) -> Served {
+    let mut command = Command::new(worldd);
     command.envs(envs.iter().copied());
     command
         .args(["serve", "--dir"])
@@ -6217,6 +6246,131 @@ fn an_oversize_rows_edit_is_refused_by_name_and_the_world_keeps_answering() {
     );
     let got = edit(vec![wall(&w, -30 * M, 30 * M)]);
     assert_eq!(got.kind, 1, "the world still answers and edits: {got:?}");
+}
+
+/// #10197: a world an older build made, with a field of tiles over 64 KiB, runs here through two checkpoints and through
+/// a row added, taken off and put back after them. The rollback's check lets it go back, and the older build itself reads
+/// the checkpoint and the log this one wrote: it starts in the state this build starts a copy in, and takes an edit and
+/// its undo. A world made here, the same way, is refused by name; what the older build does with it is printed.
+///
+/// `OLDER_WORLDD=<the worldd of world kit 2.48> cargo test -p worldd --test edit_served i10197 -- --ignored --nocapture`
+#[test]
+#[ignore = "needs OLDER_WORLDD, a released build from before checkpoint format 2"]
+fn i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it() {
+    use supervisor::deploy::{as_kept, rollback_check, schemas};
+    const FIELD: u64 = 90;
+    let older = PathBuf::from(std::env::var_os("OLDER_WORLDD").expect("OLDER_WORLDD"));
+    let row = |k: u64, b: u8| {
+        let bytes = Value::Bytes(vec![b; 4096]);
+        Value::Array(vec![Value::Uint(k), Value::Uint(0), bytes])
+    };
+    for (name, by) in [("back-old", older.as_path()), ("back-new", this_build())] {
+        let made_before = by == older;
+        let d = scratch(name);
+        let text = testworld::generate(1, 0).unwrap().text;
+        let w = seed_by(by, &d, &text, 1, (-40, 30), None);
+        let (id, actor) = creator(0xc3);
+        static_creator(&w, id);
+        let socket = d.join("s");
+        let (mut sequence, mut planned) = (0, 0);
+        let mut go = |world: &mut UnixStream, asked: Asked| loop {
+            sequence += 1;
+            let bytes = asked_intent(&w, actor, sequence, planned, &asked);
+            world
+                .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+                .unwrap();
+            world.write_all(&bytes).unwrap();
+            let got = socket_answer(world);
+            planned = planned.max(got.version);
+            if got.reason != "edit.stale" {
+                assert_eq!(got.kind, 1, "{name}: {got:?}");
+                return;
+            }
+        };
+        let set = |n: u64| {
+            let to = Value::Array((0..n).map(|k| row(k, 1)).collect());
+            let node = Ref::Node(w.ground);
+            Asked::Batch(vec![Op::Set { node, field: FIELD, to }], None)
+        };
+        let rows = |rows: Vec<Value>| {
+            let node = Ref::Node(w.ground);
+            Asked::Batch(vec![Op::Rows { node, field: FIELD, rows }], None)
+        };
+        let up = |by: &Path, args: &[&str]| {
+            let s = serve_by(by, &w, &socket, None, args, &[]);
+            s.line("listening ", 60);
+            let world = connect_socket(&socket);
+            world.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+            (s, world)
+        };
+        let newest = || {
+            let kept = std::fs::read_dir(w.dir.join("checkpoints")).into_iter().flatten();
+            let names = kept.flatten().filter_map(|e| e.file_name().into_string().ok());
+            names.filter(|n| n.starts_with("ckpt-") && n.len() == 25).max()
+        };
+        // The build that made it lays the tiles, 256 KiB.
+        let (s, mut world) = up(by, &["--checkpoint-every", "4096"]);
+        go(&mut world, set(64));
+        drop((s, world));
+        // This build: rows changed until two checkpoints of its own are kept.
+        let (s, mut world) = up(this_build(), &["--checkpoint-every", "4096"]);
+        for b in 2..4 {
+            let was = newest();
+            go(&mut world, rows(vec![row(5, b)]));
+            let end = Instant::now() + Duration::from_secs(60);
+            while newest() == was {
+                assert!(Instant::now() < end, "{name}: a checkpoint after {was:?}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        drop((s, world));
+        // And none after a row added, taken off and put back: the older build replays those from the log.
+        let (s, mut world) = up(this_build(), &["--checkpoint-every", "67108864"]);
+        let last = newest();
+        go(&mut world, rows(vec![row(64, 9)]));
+        go(&mut world, Asked::Undo);
+        go(&mut world, Asked::Redo);
+        drop((s, world));
+        assert_eq!(newest(), last, "{name}");
+
+        let (this, old) = (schemas(this_build()).unwrap(), schemas(&older).unwrap());
+        let said = rollback_check(&old, &as_kept(this, &old, &w.dir), true);
+        println!("{name}: going back: {said:?}");
+        let started = |s: &Served| s.line("worldd: started at tick", 60);
+        if made_before {
+            assert_eq!(said, Ok(()));
+            // A copy of it started by each.
+            let twin = |by: &Path, name: &str| {
+                let dir = d.join(name);
+                let copied = Command::new("cp").arg("-R").arg(&w.dir).arg(&dir).status();
+                assert!(copied.expect("cp").success());
+                let (souls, wall) = (w.souls.clone(), w.wall.clone());
+                let twin = Seeded { dir, souls, wall, ..w };
+                started(&serve_by(by, &twin, &d.join(format!("{name}.s")), None, &[], &[]))
+            };
+            let (here, there) = (twin(this_build(), "a"), twin(&older, "b"));
+            println!("{name}: this build: {here}\n{name}: the older: {there}");
+            assert_eq!(here, there, "the same world on both");
+            // And the world itself goes on there.
+            let (_s, mut world) = up(&older, &[]);
+            go(&mut world, rows(vec![row(64, 4)]));
+            go(&mut world, Asked::Undo);
+        } else {
+            let why = said.unwrap_err();
+            assert!(why.starts_with("rollback.kept-unread"), "{why}");
+            assert!(why.contains("checkpoint 2"), "{why}");
+            let mut s = serve_by(&older, &w, &socket, None, &[], &[]);
+            let end = Instant::now() + Duration::from_secs(20);
+            while Instant::now() < end && s.child.try_wait().unwrap().is_none() {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            println!("{name}: the older build ended {:?}", s.child.try_wait());
+            for l in s.lines.try_iter().filter(|l| !l.starts_with("start-up")) {
+                println!("{name}: it said {}", l.chars().take(400).collect::<String>());
+            }
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 
 /// The newest state of the public stream the world writes under `views/`, read by the normal public reader from its
