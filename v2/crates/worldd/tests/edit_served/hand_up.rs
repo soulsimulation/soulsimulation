@@ -471,6 +471,7 @@ impl Deck {
         let (mut least, mut far, mut high, mut jump) = (usize::MAX, 0, 0, 0);
         // The nearest it comes beside a body at the body's height, and over its head, µm.
         let (mut beside, mut over) = (i64::MAX, i64::MAX);
+        let mut stood_by: BTreeMap<usize, i64> = BTreeMap::new();
         let mut tick = |t: &replica::tree::Tree,
                         pose: sim::ground::scene::Xform,
                         feet: &BTreeMap<Id, Vec3>,
@@ -532,8 +533,11 @@ impl Deck {
                 let out = |v: i64, h: i64| (v.abs() - h).max(0);
                 let gap = (out(q.x, half(0)).pow(2) + out(q.z, half(2)).pow(2)).isqrt();
                 let head = pose.pos.y - (f.y + BODY.1);
-                // One who carries it stands by its end, a walk's end from it at most.
-                if k <= 1 && head < 0 && gap + 60_000 < BODY.0 {
+                // One who carries it stands no farther under it than as it set off, a walk's end more at most, until it
+                // is over its head.
+                let edge = (q.x.abs() - half(0)).max(q.z.abs() - half(2));
+                let first = *stood_by.entry(k).or_insert(edge);
+                if k <= 1 && head < 0 && gap < BODY.0 && edge + 60_000 < first {
                     bad.push(format!("Soul {k}, who carries it, is under it at {:?}", mm(pose.pos)));
                 }
                 if gap < BODY.0 && head >= 0 {
