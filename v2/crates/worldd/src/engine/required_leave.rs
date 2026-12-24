@@ -12,6 +12,8 @@ pub(in crate::engine) struct Departures {
     /// Why a crew that cannot rest its load where it stands is not walked back either, when that is known
     /// ([`NoBack`]): said with its leave's wait, and gone with it.
     no_back: BTreeMap<Id, NoBack>,
+    /// The build's crews whose part has no rest where it is laid down to be raised ([`Unrested`]).
+    unrested: BTreeMap<Id, Unrested>,
     /// When each kept leave is next told that it waits ([`Engine::departure_notices`]), by intent.
     told: BTreeMap<Id, Micros>,
 }
@@ -75,6 +77,30 @@ struct Return {
     /// either. The crew holds, as with no such place.
     over: bool,
 }
+
+/// A build's crew whose part has no rest where it is laid down to be raised, though none of them asks to leave
+/// (#6503). Held so for [`LED_GIVEN_UP`], the part is carried back as for a leave ([`Return`]), or, where that is not
+/// possible, to the nearest place beside the crew that is clear and bears it, and is put down there.
+struct Unrested {
+    part: Id,
+    /// Since when its set-down is refused without a break, and when it last was.
+    since: Micros,
+    last: Micros,
+    /// How many ways to another place ended with the part still in hand: the next one goes to the next place.
+    tries: usize,
+    /// What lies in the way where it is to be laid down, by id, each with whether it can be carried away, and when that
+    /// was read.
+    lies: Vec<(Id, bool)>,
+    read: Micros,
+    /// The same in words, with what can be done about it.
+    next: String,
+}
+
+/// A set-down not refused for this long is no longer refused without a break (a leave waited meanwhile, say).
+const REFUSED_ANEW: Micros = 2_000_000;
+
+/// How often what lies in a part's way is read anew while its set-down is refused.
+const LIES_READ: Micros = 1_000_000;
 
 /// What a crew whose load cannot rest where it stands does about it.
 enum Back {
@@ -219,11 +245,13 @@ impl Departures {
     }
 
     /// A crew's way back ends with the leave it was made for: once none of its members' leaves waits, its record goes,
-    /// given up or not. A leave asked again starts anew.
+    /// given up or not. A leave asked again starts anew. One that a build's crew goes on with by itself stays
+    /// ([`Unrested`]).
     fn back_ended(&mut self) {
-        let waiting = &self.waiting;
-        self.returning
-            .retain(|crew, _| waiting.values().any(|w| w.crew == *crew));
+        let (waiting, unrested) = (&self.waiting, &self.unrested);
+        self.returning.retain(|crew, r| {
+            waiting.values().any(|w| w.crew == *crew) || !r.over && unrested.contains_key(crew)
+        });
         self.no_back
             .retain(|crew, _| waiting.values().any(|w| w.crew == *crew));
     }
@@ -235,6 +263,47 @@ impl Departures {
             r.over = true;
         }
         does
+    }
+
+    /// Crew `crew`'s part is laid down to be raised after all.
+    pub(super) fn rested(&mut self, crew: Id) {
+        if self.unrested.remove(&crew).is_some() {
+            self.back_ended();
+        }
+    }
+
+    /// Whether what lies in the way of `crew`'s part is to be read (again).
+    pub(super) fn lies_unread(&self, crew: Id, now: Micros) -> bool {
+        self.unrested
+            .get(&crew)
+            .is_none_or(|u| now - u.read >= LIES_READ || now - u.last > REFUSED_ANEW)
+    }
+
+    /// Another place for `crew`'s part came to nothing: its set-down is asked again, and refused still it goes to the
+    /// next place. Where there was none to go to, or all were tried, that is after as long again.
+    fn next_place(&mut self, crew: Id, now: Micros) {
+        let none = self.returning.remove(&crew).is_none();
+        if let Some(u) = self.unrested.get_mut(&crew) {
+            (u.last, u.tries) = (now, u.tries + 1);
+            if none || u.tries.is_multiple_of(PROBE_PLACES + 1) {
+                u.since = now;
+            }
+        }
+    }
+
+    /// What the build says while `crew` carries its part to another place.
+    pub(super) fn put_elsewhere_said(&self, crew: Id) -> Option<Refusal> {
+        let u = self.unrested.get(&crew)?;
+        self.returning.contains_key(&crew).then(|| {
+            refusal(
+                sim::activity::carry::UNBALANCED,
+                format!(
+                    "the load would tip where it is laid down to be raised. The crew carries it to a clear place and \
+                     puts it down there.{}",
+                    u.next
+                ),
+            )
+        })
     }
 
     pub(in crate::engine) fn lost(&mut self, crew: Id, body: Id) {
@@ -567,6 +636,173 @@ impl Engine {
                 .and_then(|h| h.transfer)
                 == Some(d.transfer)
         });
+        let carries = &self.carries;
+        let before = self.departures.unrested.len();
+        self.departures
+            .unrested
+            .retain(|a, u| carries.get(a).is_some_and(|k| k.board == u.part));
+        if self.departures.unrested.len() < before {
+            self.departures.back_ended();
+        }
+    }
+
+    /// Crew `crew` of a build holds its part `part` where it is to be laid down to be raised, and that set-down is
+    /// refused, `why`: it would tip there. Counted ([`Unrested`]), and what the build says of it: what lies there
+    /// (`lies`, where it was read anew) and what can be done about it.
+    pub(super) fn no_rest_said(
+        &mut self,
+        tree: &Tree,
+        (crew, part): (Id, Id),
+        lies: Option<Vec<(Id, bool)>>,
+        why: Refusal,
+        now: Micros,
+    ) -> Refusal {
+        let next = lies.as_ref().map(|lies| self.in_the_way_said(tree, lies));
+        let hands = self.activities.members(crew).map_or(0, <[Member]>::len);
+        let held = self.departures.unrested.remove(&crew);
+        let mut u = held.filter(|u| u.part == part).unwrap_or(Unrested {
+            part,
+            since: now,
+            last: now,
+            tries: 0,
+            lies: Vec::new(),
+            read: now,
+            next: String::new(),
+        });
+        if now - u.last > REFUSED_ANEW {
+            u.since = now;
+        }
+        u.last = now;
+        if let Some((lies, next)) = lies.zip(next) {
+            (u.lies, u.next, u.read) = (lies, next, now);
+        }
+        let mut detail = format!("{}{}", why.detail, u.next);
+        if hands > 2 {
+            detail.push_str(&format!(
+                ". A crew of {hands} is not led to another place with its part: it holds it until the ground is clear"
+            ));
+        } else if u.tries > 0 {
+            detail.push_str(&format!(
+                ". The crew has found no other place to put it down yet and looks again every {} s",
+                LED_GIVEN_UP / 1_000_000
+            ));
+        }
+        self.departures.unrested.insert(crew, u);
+        refusal(why.name, detail)
+    }
+
+    /// The things `lies` that are in a part's way, in words, with who can take them out of it. Empty for none.
+    fn in_the_way_said(&self, tree: &Tree, lies: &[(Id, bool)]) -> String {
+        let crew = |id: Id| {
+            let node = tree.handle(id).and_then(|h| tree.node(h))?;
+            let kind = node.kind();
+            Some(self.loads.get(plain(kind.as_str()))?.crew)
+        };
+        let each: Vec<String> = lies
+            .iter()
+            .map(|(id, loose)| match crew(*id).filter(|_| *loose) {
+                Some(1) => format!("{} (one can carry it)", show(*id)),
+                Some(n) => format!("{} (it takes {n} to carry it)", show(*id)),
+                None => show(*id),
+            })
+            .collect();
+        match each.is_empty() {
+            true => String::new(),
+            false => format!(
+                " In the way: {}. Whoever may move it can take it aside: the build then goes on here by itself",
+                each.join(", ")
+            ),
+        }
+    }
+
+    /// One pass of a build's crew whose part has no rest where it is laid down to be raised ([`Unrested`]), for its
+    /// place `place`: None while its set-down is asked again where it stands, else what the pass comes to. The way and
+    /// the walk are a waiting leave's ([`Engine::walk_back`]); there, the ordinary set-down is asked. Once the part is
+    /// on its way down the place is passed over: until the first thing that lies in the way is moved, or for a minute
+    /// where none can be named.
+    pub(super) fn put_elsewhere(
+        &mut self,
+        t: &Tree,
+        b: &mut crate::bodies::Bodies,
+        (parent, crew): (Id, Id),
+        place: (Id, u64),
+        now: Micros,
+        busy: &impl Fn(Id, Id) -> bool,
+    ) -> R<Option<Option<ApproachWalk>>> {
+        let Some(u) = self.departures.unrested.get(&crew) else {
+            return Ok(None);
+        };
+        let under_way = self.departures.returning.get(&crew);
+        if under_way.is_none() && (now - u.since < LED_GIVEN_UP || now - u.last > REFUSED_ANEW) {
+            return Ok(None);
+        }
+        let c = &b.runner.controller;
+        let hands = self.activities.members(crew).unwrap_or_default().to_vec();
+        let still = hands.iter().all(|m| {
+            !busy(crew, m.body)
+                && !b.asking(m.body)
+                && b.moving(m.body).is_none()
+                && c.body(m.body).is_some_and(|v| v.linear == Vec3::ZERO)
+        });
+        if still && under_way.is_some_and(|r| !r.over && self.back_there(t, c, crew, r)) {
+            let Some(m) = hands.first() else {
+                return Ok(None);
+            };
+            let ask = at_member(m, crew, Verb::SetDown, BTreeMap::new());
+            let c = &mut b.runner.controller;
+            if self.act(t, c, &mut b.slots, &b.town, &ask, now).is_err() {
+                self.departures.next_place(crew, now);
+                return Ok(None);
+            }
+            // Where it would rest may still be judged off the clock: the next pass asks it again.
+            if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
+                return Ok(Some(None));
+            }
+            let u = self.departures.unrested.remove(&crew);
+            self.departures.back_ended();
+            let (lies, next) = u.map(|u| (u.lies, u.next)).unwrap_or_default();
+            let reason = crate::assembly::Stated {
+                refusal: refusal(
+                    sim::activity::carry::UNBALANCED,
+                    format!(
+                        "its part would tip where it is laid down to be raised, and its crew has put it down again.{next}"
+                    ),
+                ),
+                tested: lies
+                    .first()
+                    .map(|&(thing, loose)| sim::activity::Tested::AtRest {
+                        thing: Some(thing),
+                        loose,
+                    }),
+            };
+            let joins = self.build_joins(parent);
+            let asm = self
+                .asm
+                .as_mut()
+                .ok_or_else(|| refusal("seating-off", "the world's kinds join no parts"))?;
+            return Err(asm.skip(t, place, reason, joins, None, now));
+        }
+        // Nothing counts its walk there as one to its place.
+        self.led_stalls.remove(&crew);
+        self.led_near.remove(&crew);
+        let does = self.walk_back(t, b, crew, now, busy);
+        // Its front stood that long on its way: somebody is in it.
+        let held = |r: &Return| now - r.seen.1 >= LED_GIVEN_UP;
+        match does {
+            Back::Go(..) if self.departures.returning.get(&crew).is_some_and(held) => {
+                self.departures.next_place(crew, now);
+                Ok(None)
+            }
+            Back::Hold => {
+                self.departures.next_place(crew, now);
+                Ok(None)
+            }
+            Back::Looking | Back::Turning => Ok(Some(None)),
+            Back::Go((_, body, _, ground, point, face), ..) => {
+                let m = hands.into_iter().find(|m| m.body == body);
+                Ok(m.map(|m| Some(ApproachWalk::Leg(m, ground, point, face))))
+            }
+        }
     }
 
     pub(super) fn rest_before_leave(
@@ -731,14 +967,12 @@ impl Engine {
         now: Micros,
         why: &mut Option<NoBack>,
     ) -> Option<Return> {
-        let c = &b.runner.controller;
         let k = self.carries.get(&crew)?;
         let ground = k.ground;
         let origin = sim::activity::carry::origin(t, k.board)?;
         if origin.frame.node != ground || origin.frame.slot.is_some() {
             return None;
         }
-        let ((f, front), (_, back)) = self.ends_now(t, c, crew)?;
         let (_, p, q) = *k.track.last()?;
         let slot = t.handle(k.board).and_then(|h| t.node(h))?.place()?;
         let held_at = p.plus(q.rotate(slot.position).ok()?).ok()?;
@@ -765,6 +999,64 @@ impl Engine {
                 origin.position.z + off.z,
             ))
         };
+        self.place_at(t, b, (crew, now), (&there, origin.position), why)
+    }
+
+    /// The nearest places beside `crew` where its load would rest, clear and borne, as it is held: found as a load
+    /// whose carry breaks off finds its place ([`sim::activity::carry::Carry::clear_asides`]), then checked as the place
+    /// where it lay is ([`Engine::place_at`]).
+    fn places_beside(
+        &self,
+        t: &Tree,
+        b: &crate::bodies::Bodies,
+        crew: Id,
+        now: Micros,
+    ) -> Option<Vec<Return>> {
+        let c = &b.runner.controller;
+        let k = self.carries.get(&crew)?;
+        let ((_, front), (_, back)) = self.ends_now(t, c, crew)?;
+        let slot = t.handle(k.board).and_then(|h| t.node(h))?.place()?;
+        let (_, p, q) = *k.track.last()?;
+        let held_at = p.plus(q.rotate(slot.position).ok()?).ok()?;
+        let fixed = sim::activity::carry::Fixed::of(t, k.ground).ok()?;
+        let hands = self.activities.members(crew)?;
+        let points = self.slot_points();
+        let places = carry_room::PlacesNow {
+            points: &*points,
+            now,
+        };
+        let on = (k.ground, (front.y + back.y) / 2);
+        let bodies = |q: &sim::activity::carry::Quad| under(c, t, on, q, &[], places);
+        // Its carriers go with it.
+        let rests = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
+            crate::setdown::landing_blockers(t, (&self.entries, now), c, k.ground, q, band)
+                .is_ok_and(|v| v.iter().all(|id| hands.iter().any(|m| m.body == *id)))
+        };
+        let beside = k
+            .clear_asides(None, &fixed, bodies, rests, PROBE_PLACES)
+            .ok()?;
+        let at = |d: [i64; 2]| {
+            let by = move |p: Vec3| Some(Vec3::new(p.x + d[0], p.y, p.z + d[1]));
+            self.place_at(t, b, (crew, now), (&by, by(held_at)?), &mut None)
+        };
+        Some(beside.into_iter().filter_map(at).collect())
+    }
+
+    /// `crew`'s way to where it has its load at `rests`, its carriers standing where `there` takes each from where it
+    /// stands: within the walk-back's bound, each one's straight way there ground it may stand on, the load's set-down
+    /// there as things are planned on a copy, and nobody else where it would come down. None otherwise.
+    fn place_at(
+        &self,
+        t: &Tree,
+        b: &crate::bodies::Bodies,
+        (crew, now): (Id, Micros),
+        (there, rests): (&dyn Fn(Vec3) -> Option<Vec3>, Vec3),
+        why: &mut Option<NoBack>,
+    ) -> Option<Return> {
+        let c = &b.runner.controller;
+        let k = self.carries.get(&crew)?;
+        let ground = k.ground;
+        let ((f, front), (_, back)) = self.ends_now(t, c, crew)?;
         let (front_there, back_there) = (there(front)?, there(back)?);
         let way = apart(front, front_there);
         if way <= skills::route::AT_SPOT || way > BACK_MOST {
@@ -778,7 +1070,7 @@ impl Engine {
                 return None;
             }
         }
-        // The whole of it at rest there: the set-down itself, planned on a copy, and that it lies where it lay.
+        // The whole of it at rest there: the set-down itself, planned on a copy, and that it lies where it should.
         let mut trial = k.planning_copy();
         let planned = trial.set_down(
             t,
@@ -794,7 +1086,7 @@ impl Engine {
             return None;
         }
         let rest = trial.hoist?.rest;
-        if rest.0 != ground || apart(rest.1, origin.position) > sim::activity::carry::ORIGIN_NEAR {
+        if rest.0 != ground || apart(rest.1, rests) > sim::activity::carry::ORIGIN_NEAR {
             return None;
         }
         // Nobody outside the crew stands where it would come down.
@@ -926,7 +1218,19 @@ impl Engine {
         }
         if !self.departures.returning.contains_key(&crew) {
             let mut why = None;
-            let Some(r) = self.place_back(t, b, crew, now, &mut why) else {
+            let mut found: Vec<_> = self
+                .place_back(t, b, crew, now, &mut why)
+                .into_iter()
+                .collect();
+            // A build's crew that nobody leaves is led to the next place each time (#6503).
+            let leaves = self.departures.waiting.values().any(|w| w.crew == crew);
+            if !leaves && let Some(u) = self.departures.unrested.get(&crew) {
+                let beside = self.places_beside(t, b, crew, now).unwrap_or_default();
+                found.extend(beside);
+                let next = u.tries % found.len().max(1);
+                found.drain(..next);
+            }
+            let Some(r) = found.into_iter().next() else {
                 if let Some(why) = why {
                     self.departures.no_back.insert(crew, why);
                 }
