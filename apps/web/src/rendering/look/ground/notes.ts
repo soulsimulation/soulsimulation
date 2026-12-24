@@ -129,9 +129,9 @@ export class GroundNotes {
       }
     };
     yield* mark();
-    // tiles are drawn with those around them, which their marks need
+    // tiles are drawn with those around them, which their marks need; at the very first only the nearest, so that something is known soon
     for (;;) {
-      const batch: number[] = []; for (const k of order) { if (batch.length >= BATCH) break; for (const n of around(k)) if (n !== null && !drawn.has(n) && !batch.includes(n)) batch.push(n); }
+      const batch: number[] = []; for (const k of order) { if (batch.length >= (drawn.size ? BATCH : 1)) break; for (const n of around(k)) if (n !== null && !drawn.has(n) && !batch.includes(n)) batch.push(n); }
       if (!batch.length) break;
       for (const [k, d] of yield* draw(batch, squares, solids, within, cell, drawn, page)) drawn.set(k, d);
       yield* mark();
