@@ -82,7 +82,10 @@ fn under(dir: &Path) -> BTreeMap<String, Vec<u8>> {
                 todo.push(e.path());
             } else {
                 let name = e.path().strip_prefix(dir).unwrap().to_owned();
-                out.insert(name.to_str().unwrap().to_owned(), fs::read(e.path()).unwrap());
+                out.insert(
+                    name.to_str().unwrap().to_owned(),
+                    fs::read(e.path()).unwrap(),
+                );
             }
         }
     }
@@ -159,7 +162,9 @@ fn run(tag: &str, h: &Header, first: &[Effect], packets: &[Effect], restarts: &[
     let open = || {
         let mut initial = Replica::start(h.stored()).unwrap();
         for e in first {
-            initial.apply_bytes(&w3e_packet(h, vec![e.clone()])).unwrap();
+            initial
+                .apply_bytes(&w3e_packet(h, vec![e.clone()]))
+                .unwrap();
         }
         let start = PublicStart {
             names: None,
@@ -220,7 +225,10 @@ fn ground_with(rows: &[Vec<Value>], side: i64) -> BTreeMap<At, Value> {
         Value::Nint(n) => -1 - *n as i64,
         _ => panic!("a place"),
     };
-    for row in tiles(side).into_iter().chain(rows.iter().flatten().cloned()) {
+    for row in tiles(side)
+        .into_iter()
+        .chain(rows.iter().flatten().cloned())
+    {
         let Value::Array(r) = &row else {
             panic!("a tile")
         };
@@ -313,7 +321,10 @@ fn a_large_ground_is_read_from_its_files_at_every_part_and_in_older_generations(
         if let Some(hex) = name.strip_prefix("f/") {
             let named = |p| replica::encode::to_hex(&Hash::of(p, bytes).to_bytes()) == hex;
             use replica::ids::Purpose;
-            assert!(named(Purpose::Sheet) || named(Purpose::StatePublic), "{name}");
+            assert!(
+                named(Purpose::Sheet) || named(Purpose::StatePublic),
+                "{name}"
+            );
         }
     }
     // A writer opened again after every record writes the same generations, files and all.
@@ -400,9 +411,14 @@ fn any_other_ground_is_given_as_it_was() {
         assert!(files.keys().all(|n| !n.starts_with("f/")), "{what}");
         let mut p = PublicPlayer::start(h.stored(), &files["baseline"]).unwrap();
         p.play(&files["0"]).unwrap();
-        world.apply_bytes(&w3e_packet(&h, packets.to_vec())).unwrap();
+        world
+            .apply_bytes(&w3e_packet(&h, packets.to_vec()))
+            .unwrap();
         let now = replica::stream::public::project(&h, &world.tree().to_state()).unwrap();
-        assert!(*p.state() == now, "{what}: the part's state holds the tiles");
+        assert!(
+            *p.state() == now,
+            "{what}: the part's state holds the tiles"
+        );
     }
 }
 

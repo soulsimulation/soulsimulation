@@ -140,7 +140,9 @@ fn a_sheet_says_what_the_tiles_do() {
         sheets.keys().copied().collect::<Vec<_>>(),
         [(-1, -1), (-1, 0), (0, -1), (0, 0)]
     );
-    let inside = |x: i64, z: i64| (-20 * TILE..=16 * TILE).contains(&x) && (-16 * TILE..=16 * TILE).contains(&z);
+    let inside = |x: i64, z: i64| {
+        (-20 * TILE..=16 * TILE).contains(&x) && (-16 * TILE..=16 * TILE).contains(&z)
+    };
     let mut squares = 0;
     for (at, s) in &sheets {
         let from = (at.0 * 2048, at.1 * 2048);
@@ -157,7 +159,10 @@ fn a_sheet_says_what_the_tiles_do() {
             let (i, j) = ((c % CELLS) as i64, (c / CELLS) as i64);
             let (x, z) = (from.0 + i * STEP, from.1 + j * STEP);
             if !(inside(x, z) && inside(x + STEP, z + STEP)) {
-                assert_eq!((s.lowest[c], s.highest[c], s.classes[c]), (NONE, NONE, OUTSIDE));
+                assert_eq!(
+                    (s.lowest[c], s.highest[c], s.classes[c]),
+                    (NONE, NONE, OUTSIDE)
+                );
                 continue;
             }
             let step = TILE / cells;
@@ -243,13 +248,22 @@ fn an_edit_makes_anew_only_what_it_touched_and_the_same_files_as_a_start() {
     let raised = |by: i32| move |x: i64, z: i64| hills(x, z) + by;
     // The tile's place, and the sheets it gives points to.
     for (at, touched) in [((5, 5), 1), ((0, 5), 2), ((0, 0), 4), ((-20, 15), 1)] {
-        let i = rows.iter().position(|r| matches!(r, Value::Array(r) if r[0] == int(at.0) && r[1] == int(at.1)));
+        let i = rows
+            .iter()
+            .position(|r| matches!(r, Value::Array(r) if r[0] == int(at.0) && r[1] == int(at.1)));
         rows[i.unwrap()] = tile(at, cells, &raised(1_000));
         let field = far.field(id(), &fields(rows.clone()), true).unwrap();
         let new = kept(far.take(), &mut files);
-        assert_eq!(new.len(), 1 + touched, "one square and {touched} sheets for {at:?}");
+        assert_eq!(
+            new.len(),
+            1 + touched,
+            "one square and {touched} sheets for {at:?}"
+        );
         let mut anew = Far::default();
-        assert_eq!(anew.field(id(), &fields(rows.clone()), true).unwrap(), field);
+        assert_eq!(
+            anew.field(id(), &fields(rows.clone()), true).unwrap(),
+            field
+        );
         assert_eq!(anew.named(), far.named(), "the same names as a start's");
         assert!(far.named().iter().all(|h| files.contains_key(h)));
         sheets(&field.unwrap(), &files);
@@ -271,7 +285,11 @@ fn an_edit_makes_anew_only_what_it_touched_and_the_same_files_as_a_start() {
         let field = far.field(id(), &fields(rows.clone()), true).unwrap();
         kept(far.take(), &mut files);
         let mut anew = Far::default();
-        assert_eq!(anew.field(id(), &fields(rows.clone()), true).unwrap(), field, "step {k}");
+        assert_eq!(
+            anew.field(id(), &fields(rows.clone()), true).unwrap(),
+            field,
+            "step {k}"
+        );
         assert_eq!(anew.named(), far.named(), "step {k}");
         assert!(far.named().iter().all(|h| files.contains_key(h)));
     }
@@ -318,17 +336,34 @@ fn a_file_that_is_not_the_one_asked_for_is_refused() {
     refused(read_square(node(11), q.at, &name, file));
     let mut torn = file.clone();
     torn[40] ^= 1;
-    assert_eq!(refused(read_square(id(), q.at, &name, &torn)), "ground-file");
-    assert_eq!(refused(read_square(id(), q.at, &name, &file[..40])), "ground-file");
+    assert_eq!(
+        refused(read_square(id(), q.at, &name, &torn)),
+        "ground-file"
+    );
+    assert_eq!(
+        refused(read_square(id(), q.at, &name, &file[..40])),
+        "ground-file"
+    );
     // A sheet's file is no square's, whatever name it is asked by; and a sheet at another place is not this one.
     let sheet = sheets[&(0, 0)].file().unwrap();
     let hash = Hash::of(Purpose::Sheet, &sheet).to_bytes();
-    assert_eq!(refused(read_square(id(), q.at, &hash, &sheet)), "ground-file");
+    assert_eq!(
+        refused(read_square(id(), q.at, &hash, &sheet)),
+        "ground-file"
+    );
     assert!(Sheet::read((0, 0), &hash, &sheet).is_ok());
-    assert_eq!(Sheet::read((0, 1), &hash, &sheet).expect_err("refused").name, "ground-file");
+    assert_eq!(
+        Sheet::read((0, 1), &hash, &sheet)
+            .expect_err("refused")
+            .name,
+        "ground-file"
+    );
     let mut torn = sheet.clone();
     torn[100] ^= 1;
-    assert_eq!(Sheet::read((0, 0), &hash, &torn).expect_err("refused").name, "ground-file");
+    assert_eq!(
+        Sheet::read((0, 0), &hash, &torn).expect_err("refused").name,
+        "ground-file"
+    );
 }
 
 /// What a page fetches before its first picture: a whole sheet of tiles in cells of a metre, on even ground, on hills and
