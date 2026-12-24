@@ -23,6 +23,8 @@ jobs:
         run: cd v2 && cargo test --locked -p worldd --lib -- --nocapture i10083_a_look i9440 i9665
       - name: Without the one reading each look is red
         if: always()
+        env:
+          RUSTFLAGS: --cap-lints warn
         run: |
           cd v2 && for f in engine.rs engine/lowering.rs; do
             sed -i 's/let beside = Fixed::at_one_time(still, || {/let beside = (|| {/' crates/worldd/src/$f

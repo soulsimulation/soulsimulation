@@ -1284,14 +1284,58 @@ mod tests {
         assert!(!e.landings_unmapped.contains(&a));
     }
 
-    /// How often `look` reads each of a ground's fixed things that it has nothing to do with, in readings of the whole
-    /// ground: `look` is made with and without 1,000 of them far off.
-    fn readings(look: impl Fn(i64) -> (Tree, Id, u64)) -> f64 {
+    /// Of those who hold crew `a`'s load, only the first still does.
+    fn one_holds(e: &mut Engine, tree: &mut Tree, a: Id) {
+        let mut held = super::super::holds_on(tree, a).unwrap();
+        held.holds.truncate(1);
+        e.activities.next = tree.next();
+        let world = (NOW, Actor::World, Cause::World);
+        (e.activities.carry_grips(tree, a, &held, world)).unwrap();
+    }
+
+    /// The answer that a load may not rest somewhere, for `who`.
+    fn cuts_off(who: Id, node: Id) -> replica::edit::Unsafe {
+        replica::edit::Unsafe {
+            name: replica::edit::CUTS_OFF,
+            soul: who,
+            node,
+            at: Vec3::ZERO,
+            thing: None,
+            slot: None,
+            place_unknown: false,
+        }
+    }
+
+    /// How often one `look` for a place, at which three are refused already and a fourth is asked about, reads each of
+    /// the ground's things that it has nothing to do with, in readings of the whole ground: it is made with and without
+    /// 1,000 of them far off.
+    fn readings(look: impl Fn(&mut Engine, &mut Tree, &Controller, (Id, Id))) -> f64 {
         let [few, many] = [0, 1_000].map(|more| {
-            let (mut tree, ground, by_look) = look(more);
-            tree.reset_reads();
-            drop(Fixed::of(&tree, ground).unwrap());
-            [by_look, tree.reads().0]
+            let (mut e, mut tree, c, town, crews) = on_their_way(&[0]);
+            let (a, who) = crews[0];
+            far_boxes(&e, &mut tree, &e.carries[&a], more);
+            one_holds(&mut e, &mut tree, a);
+            let mut e = e.with_judges(true);
+            let whole = |tree: &Tree| {
+                tree.reset_reads();
+                drop(Fixed::of(tree, town.ground).unwrap());
+                tree.reads().0
+            };
+            let mut by_look = 0;
+            for refused in 0..4 {
+                whole(&tree);
+                tree.reset_reads();
+                look(&mut e, &mut tree, &c, crews[0]);
+                by_look = tree.reads().0;
+                let ready = e.assembled().0.into_iter();
+                let asked: Vec<_> = ready
+                    .filter(|r| r.step == crate::assembly::Step::Probe)
+                    .collect();
+                assert_eq!(asked.len(), 1, "SETUP: place {refused} is asked about");
+                let no = Err(vec![cuts_off(who, town.ground)]);
+                e.probe_answered(&asked[0], Some(no), None, NOW);
+            }
+            [by_look, whole(&tree)]
         });
         (many[0] - few[0]) as f64 / (many[1] - few[1]) as f64
     }
@@ -1299,44 +1343,27 @@ mod tests {
     /// #10083: however many places a look tries, it reads the ground's fixed things once ([`Fixed::at_one_time`]).
     #[test]
     fn i10083_a_look_for_another_place_reads_the_ground_once() {
-        let times = readings(|more| {
-            let (mut e, mut tree, c, _, crews) = on_their_way(&[0]);
-            let (a, who) = crews[0];
-            let ground = e.carries[&a].ground;
-            far_boxes(&e, &mut tree, &e.carries[&a], more);
-            drop(Fixed::of(&tree, ground).unwrap());
-            tree.reset_reads();
-            let found = e.look_elsewhere(&c, &mut tree, a, NOW, BTreeSet::from([who]));
-            assert!(found, "SETUP: another place is found");
-            let read = tree.reads().0;
-            (tree, ground, read)
+        let times = readings(|e, tree, c, (a, who)| {
+            let found = e.look_elsewhere(c, tree, a, NOW, BTreeSet::from([who]));
+            assert!(!found, "SETUP: its place is judged first");
         });
         println!("K10083 elsewhere: the ground read {times} times");
         assert!(times < 2.0, "{times}");
     }
 
-    /// #10083: so does the look for a place beside a load whose carry ends with somebody under it, after the reading
-    /// that says whether it can go straight down.
+    /// #10083: so does the look for a place beside a load whose carry ends, after the reading that says whether the
+    /// load can go straight down.
     #[test]
     fn i10083_a_look_for_a_place_beside_reads_the_ground_once() {
-        use super::super::turning::support_tests::crews_fixture;
-        let times = readings(|more| {
-            let under = Some(Vec3::ZERO);
-            let (mut e, mut tree, c, acts) =
-                crews_fixture(under, 400_000, 0, &[0], false, false, None, None);
-            let carry = e.carries.remove(&acts[0].target.unwrap()).unwrap();
-            let ground = carry.ground;
-            far_boxes(&e, &mut tree, &carry, more);
-            drop(Fixed::of(&tree, ground).unwrap());
-            tree.reset_reads();
+        let times = readings(|e, tree, c, (a, _)| {
+            let mut carry = e.carries.remove(&a).unwrap();
+            let here = carry.lowering_here().or_else(|| e.kept.get(&a)?.1);
+            assert!(here.is_some(), "SETUP: it hangs");
+            (carry.hoist, carry.aside) = (None, None);
+            carry.track.clear();
             let by = (NOW, Actor::World, Cause::World);
-            let down = e.gone_down(&c, &mut tree, carry, None, "souls:partner-left", by, false);
-            assert!(
-                down.is_none_or(|k| k.aside.is_some()),
-                "SETUP: not straight down"
-            );
-            let read = tree.reads().0;
-            (tree, ground, read)
+            let down = e.gone_down(c, tree, carry, here, "souls:partner-left", by, true);
+            assert!(down.is_none(), "SETUP: its place is judged first");
         });
         println!("K10083 beside: the ground read {times} times");
         assert!(times < 3.0, "{times}");
@@ -1357,11 +1384,7 @@ mod tests {
         use sim::activity::carry::HOIST_TICK;
         let (mut e, mut tree, mut c, town, crews) = on_their_way(zs);
         for (a, _) in &crews {
-            let mut held = super::super::holds_on(&tree, *a).unwrap();
-            held.holds.truncate(1);
-            e.activities.next = tree.next();
-            let world = (NOW, Actor::World, Cause::World);
-            (e.activities.carry_grips(&mut tree, *a, &held, world)).unwrap();
+            one_holds(&mut e, &mut tree, *a);
         }
         e.activities.next = tree.next();
         e.activities.stream.clear();
@@ -1378,16 +1401,8 @@ mod tests {
             let now = NOW + n * HOIST_TICK;
             for (_, asked, yes) in out.extract_if(.., |x| x.0 <= n) {
                 let who = crews.iter().find(|x| x.0 == asked.activity).unwrap().1;
-                let no = replica::edit::Unsafe {
-                    name: replica::edit::CUTS_OFF,
-                    soul: who,
-                    node: town.ground,
-                    at: Vec3::ZERO,
-                    thing: None,
-                    slot: None,
-                    place_unknown: false,
-                };
-                let answer = if yes { Ok(()) } else { Err(vec![no]) };
+                let no = || vec![cuts_off(who, town.ground)];
+                let answer = if yes { Ok(()) } else { Err(no()) };
                 e.probe_answered(&asked, Some(answer), None, now);
             }
             e.tick(&tree, &mut c, &mut slots, &town, now);
