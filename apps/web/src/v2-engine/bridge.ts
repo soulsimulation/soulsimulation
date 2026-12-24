@@ -332,7 +332,7 @@ export class V2Bridge {
       this.publish('word');
       return;
     }
-    if (m.t === 'snapshot') { delete this.view.catching; delete this.view.outOfStep; this.nodesChanged(m.s.nodes, m.s.removed, this.view.newestTo ?? 0); this.standingChanged(m.s.nodes, this.view.newestTo ?? 0); this.publish('state'); return; }
+    if (m.t === 'snapshot') { delete this.view.catching; delete this.view.outOfStep; this.nodesChanged(m.s.nodes, m.s.removed, this.view.newestTo ?? 0); this.movers.remove(m.s.removed, this.view.newestTo ?? 0); this.standingChanged(m.s.nodes, this.view.newestTo ?? 0); this.publish('state'); return; }
     const p = m.p;
     this.liveFrom ??= p.from;
     keepPlaces(this.places, p.courses);

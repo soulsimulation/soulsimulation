@@ -32,8 +32,11 @@ test('a thing the world itself moves is drawn where it goes, not here; one that 
   const at = (x: number, roam = {}) => world(node('c', 'x:cart', [x, 0, 0], roam)), goes = { roam: { walk: new Uint8Array(1) } };
   assert.deepEqual(said(at(1, goes), at(2, goes)), {});
   // it stands today, and went about then: today's picture is hidden; the other way about it shows where it stood
-  assert.deepEqual(said(at(1, goes), at(2))[entityId('c')], [null, true]);
-  assert.deepEqual(said(at(1), at(2, goes))[entityId('c')], [[1, 0, 0], true]);
+  assert.deepEqual(said(at(1, goes), at(2))[entityId('c')], [null, false]);
+  assert.deepEqual(said(at(1), at(2, goes))[entityId('c')], [[1, 0, 0], false], 'with a picture of then: today it has none here');
+  // its home is where it was: it differs all the same
+  assert.deepEqual(said(at(1, goes), at(1))[entityId('c')], [null, false]);
+  assert.deepEqual(said(at(1), at(1, goes))[entityId('c')], [[1, 0, 0], false]);
 });
 
 const KIT = { format: 'souls-entry/1', kind: 'x:bath', owner: 'thing', geometry: { bounds_mm: [600, 900, 600], parts: [{ kind: 'cyl', at: [0, 400, 0], r: 80, h: 800, tint: 'stone' }], palette: { stone: '#9a9488' } } };

@@ -143,7 +143,7 @@ async function seek(base: URL, seq: number, at: number, now: number, floor?: num
   const transitions:HistoryTransition[]=(out.get(3) as Map<number,unknown>[]).map(t=>{const at=num(t.get(1)),nodes=(t.get(2) as Map<number,unknown>[]).map(read);return{at,nodes,removed:(t.get(3) as IdValue[]).map(key),samples:motion(nodes,at)};});
   const samples=motion(nodes,from),later=await found.later(),start=num(out.get(4)),length=num(out.get(5));
   const courses=replica.courseAt?coursesOver(replica.courseAt,nodes,transitions,start,start+length):{};
-  const moved=rowsOver(replica.roamAt,nodes,transitions,num(out.get(1)),Math.max(start+length,Math.min(later??until,until)));
+  const moved=rowsOver(replica.roamAt,nodes,transitions,Math.max(num(out.get(1)),at),Math.max(start+length,Math.min(later??until,until)));
   const steps=(out.get(3) as Map<number,unknown>[]).flatMap(t=>groundIn(t.get(2) as Map<number,unknown>[],num(t.get(1)))),ground=sender.news([...groundIn(out.get(2) as Map<number,unknown>[],num(out.get(1))),...steps]);
   post({t:'seeked',s:{...(ground?{ground}:{}),seq,at,start,length,next:later,nodes,samples,timeline:{from:num(out.get(1)),transitions},carryChanges:bundleCarryChanges(extent),gestures:gesturesOf(extent),...(Object.keys(courses).length?{courses}:{}),...(moved?{moved}:{})}},buffersOf(ground));
 }

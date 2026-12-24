@@ -1,6 +1,7 @@
 // #10179: looking back, a thing the world itself moves is drawn where it was at the moment the page shows, not where it is now.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { V2Bridge } from './bridge.ts';
 import { V2History } from './history.ts';
 import type { HistoryNode, HistoryTransition, Seeked } from './history-worker.ts';
 import { movedBodies, setMovedBodies, MovedBodies } from './moved-bodies.ts';
@@ -48,6 +49,33 @@ test('a look back has each moment of it as it was: placed in it, changed in it, 
   assert.deepEqual(movedBodies(at(1) / 1000), [], 'what is live says nothing of the past');
   setMovedBodies(null);
   assert.ok(movedBodies(0) === movedBodies(1), 'with none of them nothing is made for a picture');
+});
+
+test('a look back at a quiet world shows a thing whose last word is long past, and is handed its rows once a bundle', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/quiet/' };
+  const at = (s: number) => T0 + s * S, asked: number[] = [], limited: RoamAt = (w, c, from, step, count) => (asked.push(Number(from)), roamAt(w, c, from, step, Math.min(count, 4096)));
+  // the bundle's changes end after 3 s; the window is an hour on
+  const changes: HistoryTransition[] = [1, 2, 3].map((s) => ({ at: at(s), nodes: [node('b.1', 'w.0', { roam: { ...roam, ...(s > 1 ? { change: Uint8Array.of(1), since: at(s) } : {}) } })], removed: [], samples: [] }));
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number; until?: number }) {
+    const nodes = [node('w.0', null), node('a.1', 'w.0', { roam })];
+    const s: Seeked = { seq: m.seq, at: m.at, start: T0, length: 10 * S, next: null, nodes, samples: [], timeline: { from: T0, transitions: changes }, moved: rowsOver(limited, nodes, changes, Math.max(T0, m.at), m.until!) };
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const h = new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' }), keep = MovedBodies.prototype.keep, handed: string[][] = [];
+  MovedBodies.prototype.keep = function (more, of) { if (more) handed.push(Object.keys(more)); return keep.call(this, more, of); };
+  try { await h.chunks(at(3600) / TICK_US, at(3620) / TICK_US, 200); } finally { MovedBodies.prototype.keep = keep; }
+  const shown = Object.fromEntries(movedBodies(at(3610) / 1000, h).map((b) => { const is = b.at(at(3610) / 1000); return [b.id, [Math.round(is.x), Math.round(is.z)]]; }));
+  assert.deepEqual(shown, { 'a.1': [3610 * SPEED, 0], 'b.1': [3610 * SPEED, 2000] });
+  assert.ok(asked.length > 0 && Math.min(...asked) >= at(3590), 'rows are read from the window on');
+  assert.deepEqual(handed, [['a.1'], ['b.1']], 'not once a change');
+});
+
+test('a whole copy of the world takes away what is not in it', () => {
+  const b = new V2Bridge({ rulesVersion: 'test/1' }), nodes = [node('w.0', null), node('a.1', 'w.0', { roam })], rows = rowsOver(roamAt, nodes, [], T0, T0 + 5 * S);
+  b.receive({ t: 'part', p: { number: 0, from: T0, to: T0 + S, nodes, removed: [], samples: [], moved: rows } } as never);
+  assert.deepEqual(b.movers.at(T0 / 1000 + 900).map((x) => x.id), ['a.1']);
+  b.receive({ t: 'snapshot', s: { nodes: [nodes[0]], removed: ['a.1'] } } as never);
+  assert.deepEqual([b.movers.at(T0 / 1000 + 900).length, b.movers.at(T0 / 1000 + 1_000).length], [1, 0], 'drawn until the picture is there');
 });
 
 test('one whose walk is taken from it, or that is taken away and put back, is there only while it walks', () => {
