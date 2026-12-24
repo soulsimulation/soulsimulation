@@ -1674,8 +1674,11 @@ moved, a thing made or taken away, a timer, a link passed on) holds the whole th
 so of four Souls who set off for one card table together three were refused. An act that only takes the place holds that
 place alone. So does one that also takes from a count (`set` with `by` below 0) and makes a thing into the actor's own
 hand, with a `keep_pending` timer that fills the count again (#10388: the meal's cook and its ladle, a ticket with a place
-in a queue): its needs are asked again in the tick it takes, so of two at the last one, one gets it and the other is told. The way out: let the act only seat the Soul, and make the change in an act of its own, offered to whoever
-sits there (the card table's `sit_in`, then `draw_a_hand`).
+in a queue), when its own `state` need says `at_least` what it takes: its needs are asked again in the tick it takes, so of
+two at the last one, one gets it and the other is told. Without that need, or in a form that begins with a rise, it holds the
+whole thing. By decision, a counted stock taken from so no longer keeps the whole thing for who is on the way to it. The way
+out for the rest: let the act only seat the Soul, and make the change in an act of its own, offered to whoever sits there
+(the card table's `sit_in`, then `draw_a_hand`).
 
 While a body is still on its way to a place it only takes, an act by another at the same thing goes ahead unless it
 could make that walk end wrong (#9214): it moves, takes or removes the thing, takes or fills that place or one the
