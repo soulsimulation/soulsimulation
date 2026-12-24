@@ -80,7 +80,7 @@ export const shortKind = (k: string) => (plain(k).split(':').pop() ?? k).replace
  *  building's door or window) and each creator-defined kind, by their full names (`ns:name@hash`), in the order of
  *  their short names. */
 export function buildKinds(nodes: Nodes): string[] {
-  const out = new Set<string>(), ground = followGround(nodes);
+  const out = new Set<string>(), ground = groundOf(nodes);
   for (const n of nodes.values()) {
     if (isThing(n) && n.parent === ground && n.slot == null) out.add(n.kind);
     else if (plain(n.kind) === 'souls:kind' && n.defines && !n.id.startsWith('entry:')) out.add(n.defines);
@@ -89,7 +89,7 @@ export function buildKinds(nodes: Nodes): string[] {
 }
 
 /** Where a new thing goes: the open ground (`*:ground`), else the world's root. */
-export function followGround(nodes: Nodes): string | null {
+export function groundOf(nodes: Nodes): string | null {
   let root: string | null = null;
   for (const n of nodes.values()) {
     if (/:ground$/.test(plain(n.kind)) && n.pos && n.rot) return n.id;
@@ -118,7 +118,7 @@ export const placedAt = (nodes: Nodes, id: string): [number, number, number] | n
 
 /** The place of one thing of `kind` at `at` (metres, the world's frame) on the open ground, or why not. */
 export function placeOp(nodes: Nodes, kind: string, at: [number, number, number]): Op | { why: string } {
-  const parent = followGround(nodes);
+  const parent = groundOf(nodes);
   const spot = parent ? spotIn(nodes, parent, at) : null;
   if (!parent || !spot) return { why: 'The world\'s ground is not loaded yet.' };
   return { op: 'place', name: 1, kind, parent, at: spot };
@@ -294,7 +294,7 @@ export function placeKind(nodes: Nodes, pinned: readonly string[] = []): string 
 export function namePlaceOp(nodes: Nodes, kind: string, area: [number, number][], w: Naming, at: { in?: string; level?: number } = {}): Op | { why: string } {
   const t = tidy(w, true);
   if ('why' in t) return t;
-  const ground = followGround(nodes);
+  const ground = groundOf(nodes);
   if (!ground || !/:ground$/.test(plain(nodes.get(ground)?.kind ?? ''))) return { why: 'This world has no open ground: a named place stands on it.' };
   const fields = new Map<number, unknown>([[NAMED.NAME, wordsValue(t.name)]]);
   if (t.aliases.length) fields.set(NAMED.ALIASES, wordsValue(t.aliases.join('\n')));

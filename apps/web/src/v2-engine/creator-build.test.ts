@@ -26,7 +26,7 @@ test('the kinds offered are those of the things on the ground and the creator-de
 });
 
 test('a place goes on the open ground, at the clicked point in its frame, µm', () => {
-  assert.equal(followGround(nodes), `${S}.2`);
+  assert.equal(groundOf(nodes), `${S}.2`);
   assert.deepEqual(placeOp(nodes, `eden:park_bench@${HASH}`, [1.5, 0.25, -3]), { op: 'place', name: 1, kind: `eden:park_bench@${HASH}`, parent: `${S}.2`, at: { x: 1_500_000, y: 250_000, z: -3_000_000 } });
   assert.deepEqual(placeOp(new Map(), 'eden:x', [0, 0, 0]), { why: 'The world\'s ground is not loaded yet.' });
 });
