@@ -4196,7 +4196,11 @@ mod waters_near_edges {
         assert_eq!(three.tiles_within((-500, 500), (-500, 500)), all);
         assert_eq!(three.tiles_within((-500, 4), (-500, 500)), all[..2]);
         assert_eq!(three.tiles_within((-1, 0), (0, 0)), all[..2]);
-        let huge = [[-9_000_000, -9_000_000], [9_000_000, -9_000_000], [0, 9_000_000]];
+        let huge = [
+            [-9_000_000, -9_000_000],
+            [9_000_000, -9_000_000],
+            [0, 9_000_000],
+        ];
         let mut seen = [0, 0];
         for land in [one, three] {
             for (from, to) in [
