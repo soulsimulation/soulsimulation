@@ -1482,6 +1482,21 @@ impl Town {
             .is_none_or(|s| s.check_headroom_at(body, to).is_ok())
     }
 
+    /// Where `body` is to stand to work at `to` of `node`: there, or, where that lies under the edge of something too
+    /// low for its head, beside that edge, if it is no farther off than a walk's end may be
+    /// ([`crate::orders::ARRIVED`], #8145).
+    pub fn beside_low(&self, body: &Body, node: Id, to: Vec3) -> Vec3 {
+        let on = self.surfaces_for(self.size_of(body.id));
+        let Some(s) = on.and_then(|s| s.get(&node)).filter(|_| !self.head_fits(body, node, to))
+        else {
+            return to;
+        };
+        let at = |[x, z]: [i64; 2]| Vec3::new(x, to.y, z);
+        let rings = s.low_over(body, [to.x, to.z, to.x, to.z]);
+        let fits = |p: &[i64; 2]| self.may_walk_to(body, at(*p));
+        super::under::out_from(&rings, [to.x, to.z], crate::orders::ARRIVED, fits).map_or(to, at)
+    }
+
     /// Where a walk of `body` to the point `to` of floor `node` (µm, its frame) ends (#9184): dry ground there for its
     /// size, on the part of the map it stands on (a walk joins them, [`Map::may_reach`]; not asked of a body off the map,
     /// one in a seat) and clear of every doorway and stair, at the ground's own height. None otherwise. Lookups alone,
@@ -5959,10 +5974,9 @@ impl<'a> View<'a> {
     }
 
     /// The line `points` of a body whose head is higher than its ground is cut for, led round what hangs too low for it
-    /// ([`super::under`], #8145), and whether it goes all the way: to `to`, or to where the line ends. All the way is as
-    /// near to `to` as a walk to it ends ([`crate::orders::ARRIVED`]), where `to` itself lies under the edge of
-    /// something. None where nothing hangs over the line, and where no such way is found: then it goes on as it did, and
-    /// a step it cannot take is refused by name.
+    /// ([`super::under`], #8145), and whether it goes all the way: to `to`, or to where the line ends. None where nothing
+    /// hangs over the line, and where no such way is found: then it goes on as it did, and a step it cannot take is
+    /// refused by name.
     fn round_low(
         &self,
         body: &Body,
@@ -5981,31 +5995,26 @@ impl<'a> View<'a> {
         if points.windows(2).all(|w| head(w[0], w[1])) {
             return None;
         }
-        let low = |points: &[[i64; 2]], about: i64| {
-            let [x, z] = [0, 1].map(|i| {
-                let on = || points.iter().map(|p| p[i]);
-                [on().min().unwrap_or(0) - about, on().max().unwrap_or(0) + about]
-            });
-            s.low_over(body, [x[0], z[0], x[1], z[1]])
-        };
         let stands = |p: &[i64; 2]| {
             let on = s.land(body, v(*p));
             on.is_ok_and(|b| [b.pose.position.x, b.pose.position.z] == *p)
         };
-        let (from, last, mut to) = (*points.first()?, *points.last()?, [to.x, to.z]);
-        let ends_at_it = last == to;
-        if !head(to, to) {
-            let within = crate::orders::ARRIVED;
-            to = super::under::out_from(&low(&[to], 0), to, within, stands).unwrap_or(to);
-        }
+        let (from, last, to) = (*points.first()?, *points.last()?, [to.x, to.z]);
         let mut ends = vec![to];
-        if !ends_at_it {
+        if last != to {
             let near = dist2_xz(from, to) <= sq(NEAR);
             ends.insert(usize::from(near), last);
         }
         let mut line = points.to_vec();
-        line.extend((ends[0] == to).then_some(to));
-        let rings = super::under::nearest(low(&line, ABOUT), &line);
+        line.extend((ends[0] == to && last != to).then_some(to));
+        let [[x, u], [z, w]] = [0, 1].map(|i| {
+            let on = || line.iter().map(|p| p[i]);
+            [
+                on().min().unwrap_or(0) - ABOUT,
+                on().max().unwrap_or(0) + ABOUT,
+            ]
+        });
+        let rings = super::under::nearest(s.low_over(body, [x, z, u, w]), &line);
         // As far out from a corner as a walker's own ([`View::round`]).
         let out = |c: [i64; 2], u: [i128; 2]| {
             let by = |r: i64| [0, 1].map(|i| c[i] + (u[i] * i128::from(r) / UNIT) as i64);

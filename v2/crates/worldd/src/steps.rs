@@ -1885,6 +1885,16 @@ impl Engine {
                     .map_err(crate::assembly::Stated::from),
                 None => {
                     let off = self.stations_off.get(&activity);
+                    // #8145: a place under the edge of what hangs too low for the one who is to stand there is
+                    // beside that edge.
+                    let beside = |(job, mut places): Work, free: &[&Member]| {
+                        for (m, (node, at, _)) in free.iter().zip(&mut places) {
+                            if let Some(body) = c.body(m.body) {
+                                *at = b.town.beside_low(body, *node, *at);
+                            }
+                        }
+                        (job, places)
+                    };
                     let work = |free: &[&Member]| {
                         around_stations(
                             off.map_or(&[][..], Vec::as_slice),
@@ -1898,6 +1908,7 @@ impl Engine {
                                     (&members, free),
                                     avoid,
                                 )
+                                .map(|work| beside(work, free))
                             },
                             |work| self.crossing_station(c, activity, free, work),
                         )

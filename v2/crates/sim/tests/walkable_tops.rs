@@ -1207,7 +1207,7 @@ fn headroom_follows_support_and_stature_in_both_directions() {
                 assert_eq!(step.unwrap_err().name, "no-route");
                 assert_eq!(probe, body);
                 // A goal under it is refused. One past it is not, whatever hangs over the straight line (#9691): the
-                // body sets out, and is held before it.
+                // body goes round it (#8145; it was held before it).
                 let path = walk(&mut runner, &mut town, body, SPEED, g, Vec3::ZERO);
                 assert_eq!(path.unwrap_err().name, "no-route");
                 walk(&mut runner, &mut town, body, SPEED, g, to).unwrap();
@@ -1219,7 +1219,7 @@ fn headroom_follows_support_and_stature_in_both_directions() {
                     let p = runner.controller.body(who).unwrap().pose.position;
                     assert!(p.x.abs() > 1_200_000 || p.z.abs() > 1_200_000, "{p:?}");
                 }
-                assert!(arrived(&runner, who).is_none());
+                assert!(arrived(&runner, who).is_some(), "{height}, {side}, {build:?}");
                 continue;
             }
             walk(&mut runner, &mut town, body, SPEED, g, to).unwrap();
@@ -1582,9 +1582,9 @@ fn headroom_is_gone_round_where_the_ground_under_it_is_open() {
 }
 
 /// The same round a beam on two pairs of posts, from beside it to a place on its other side: every turn is taken wide
-/// enough that no step of it ends under the beam. And to a place 20 mm under its edge: the walk ends beside it.
+/// enough that no step of it ends under the beam.
 #[test]
-fn headroom_is_gone_round_from_close_by_and_to_the_edge_itself() {
+fn headroom_is_gone_round_from_close_by() {
     let posts = "[-850,-1500,50,50,0,0,1800],[-850,1500,50,50,0,0,1800],[850,-1500,50,50,0,0,1800],\
                  [850,1500,50,50,0,0,1800]";
     let beam = "[-850,0,50,1550,0,1900,2000]";
@@ -1597,7 +1597,6 @@ fn headroom_is_gone_round_from_close_by_and_to_the_edge_itself() {
         ([edge - 10, -960], [1900, 960]),
         ([1900, 960], [-300, 960]),
         ([-300, 960], [600, -960]),
-        ([-2000, 960], [edge + 20, 0]),
     ] {
         let w = went(&things, 2000, from, to);
         assert!(w.arrived, "{from:?} to {to:?}: {:?} {}", w.ended, w.skill);
@@ -1648,11 +1647,18 @@ fn headroom_preflights_track_and_glide_landings_before_departure() {
                 .unwrap();
             assert_eq!(t.stands(&body, g, Vec3::ZERO), fits);
             assert!(t.stands(&body, g, from));
-            // #8145: nor is it a place its walk could end at.
+            // #8145: nor is it a place its walk could end at. One 20 mm under its edge is taken to be beside it.
             for (at, fits) in [(Vec3::ZERO, fits), (from, true)] {
                 assert_eq!(t.may_walk_to(&body, at), fits, "{at:?}");
                 assert_eq!(t.walk_spot(&body, g, at).is_some(), fits, "{at:?}");
+                assert_eq!(t.beside_low(&body, g, at), at);
             }
+            let edge = -(1_200 + 341) * 1000;
+            let under = Vec3::new(edge + 20_000, 0, 0);
+            let beside = if fits { under } else { Vec3::new(edge - 2_000, 0, 0) };
+            assert_eq!(t.may_walk_to(&body, under), fits);
+            assert_eq!(t.beside_low(&body, g, under), beside);
+            assert!(t.may_walk_to(&body, beside));
             let launch = || {
                 let mut r = Runner::new(TICK);
                 let c = &mut r.controller;
