@@ -175,12 +175,7 @@ fn a_part_whose_owner_has_left_the_crew_is_set_down_not_put_in() {
     );
     m.mark(frame, 3, 2);
     let crew = m.y.crew(1, &[2]);
-    m.refused(
-        (1, "part:take", crew),
-        Yard::part(frame),
-        (frame, 3),
-        None,
-    );
+    m.refused((1, "part:take", crew), Yard::part(frame), (frame, 3), None);
     let stay = Value::Text(Name::new("mars:stay").unwrap());
     let stay = BTreeMap::from([(1, stay)]);
     m.y.ok(3, "activity:join", crew, stay, "the owner joins apart");
