@@ -152,7 +152,8 @@ vec4 stoneSkin( vec3 p, float px ) {${reach ? `
   float foot = 0.75 * ( 1.0 - smoothstep( 0.0, 0.30, vStoneHigh.x + 0.30 * broad + 0.12 * less - 0.10 * low ) ); dusty = dusty + foot - dusty * foot; // sand blown against it, thinning upwards
   diffuseColor.rgb *= ( 1.0 + 0.45 * broad ) * mix( vec3( 1.0 ), vec3( 1.10, 0.97, 0.86 ), smoothstep( -0.1, 0.2, less + 0.6 * broad ) ); // no stone has one colour
   diffuseColor.rgb *= clamp( 1.0 - 0.55 * max( 0.0, vStoneHigh.y ), 0.4, 1.0 );`}
-  diffuseColor.rgb *= mix( 1.0, ${reach ? '0.78 + 0.55 * clamp( skin + 0.1, 0.0, 1.0 )' : 'clamp( 0.92 + 0.85 * ( skin - 0.30 ), 0.35, 1.25 )'}, near ); diffuseColor.rgb = mix( diffuseColor.rgb, stoneDust(), dusty * 0.8 );
+  diffuseColor.rgb *= mix( 1.0, ${reach ? '0.78 + 0.55 * clamp( skin + 0.1, 0.0, 1.0 )' : 'clamp( 0.92 + 0.85 * ( skin - 0.30 ), 0.35, 1.25 )'}, near ); diffuseColor.rgb = mix( diffuseColor.rgb, stoneDust(), dusty * 0.8 );${reach ? '' : `
+  diffuseColor.rgb *= 1.0 - 0.32 * ( 1.0 - smoothstep( 0.0, 0.20, vStoneHigh.x + 0.10 * broad ) ); // where it stands little of the sky reaches it, as the ground before it`}
 }`);
   };
   m.customProgramCacheKey = () => `look-ground-stone:${reach}:${near ? near.fine : ''}`; return m;

@@ -188,9 +188,10 @@ export class Strewn {
       if (!c || c.mesh.instanceMatrix.count < found.length) { if (c) { c.mesh.removeFromParent(); c.mesh.dispose(); this.close.splice(this.close.indexOf(c), 1); } const m = new THREE.InstancedMesh(shape, this.fine, Math.max(8, found.length * 2)); quiet(m, 'look ground strewn near'); m.matrixAutoUpdate = false; this.group.add(m); this.close.push(c = { pool, mesh: m }); }
       c.mesh.matrix.copy(pool.matrixWorld); c.mesh.count = found.length; c.mesh.visible = found.length > 0; found.forEach((i, k) => { pool.getMatrixAt(i, one); c.mesh.setMatrixAt(k, one); }); c.mesh.instanceMatrix.needsUpdate = true;
     }
+    const off = (p: Placed) => Math.hypot(p.matrix.elements[12] - eye.x, p.matrix.elements[14] - eye.z); this.placed.sort((p, q) => off(p) - off(q)); // sand is laid at the nearest first
   }
   /** Sand at the feet of those that are near; `sand`: what the ground wears. */
-  sandAt(map: GroundMap, wind: number, sand: THREE.Material | null) { this.feet.update(this.group, this.placed, map, wind, sand); }
+  sandAt(map: GroundMap, wind: number, sand: THREE.Material | null, until = Infinity) { this.feet.update(this.group, this.placed, map, wind, sand, until); }
   /** A pool made meanwhile from a dressed field wears the stone too: `scene` finds those. */
   undress(scene?: THREE.Object3D) {
     const back = new Map(this.swapped.map((s) => [`${s.mesh.geometry.uuid}`, s]));

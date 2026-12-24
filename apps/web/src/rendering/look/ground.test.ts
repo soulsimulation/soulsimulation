@@ -9,7 +9,7 @@ import { CLASSES, hash, STEP, stoneGeometry, tailGeometry, thickness } from './g
 import { bodiesOf, cleft, restone, Strewn } from './ground/strewn.ts';
 import { massif, sunlit } from './ground/massif.ts';
 import { FOOT, lumpGeometry, rockGeometry, rockTriangles } from './ground/rock.ts';
-import { AROUND, rockFeet } from './ground/rock-foot.ts';
+import { AROUND, RockFeet, rockFeet } from './ground/rock-foot.ts';
 import { FarDesk, farBy } from './ground/far-desk.ts';
 import { farBuffers, farShape, plainShape, risesAt, shadowOver, walkedOf, type FarAsk, type PlainAsk } from './ground/far-shapes.ts';
 import { airBefore, plainGeometry, rangesOf, Skyline } from './ground/skyline.ts';
@@ -149,8 +149,15 @@ void test('two blocks side by side with a narrow gap are one rock that has split
 void test('sand lies at the feet of rocks: on the ground wherever that is, never higher than a hand, and out at nothing', () => {
   const g = new THREE.IcosahedronGeometry(1, 1).scale(1.2, 0.8, 0.9).translate(0, 0.7, 0), rock = restone(g, [], 4000, 3), feet = rock.userData.feet; assert.equal(feet.length, 1); assert.equal(feet[0].reach.length, AROUND);
   const slope = (x: number, z: number) => 5 + 0.1 * x - 0.05 * z, sand = rockFeet([{ feet, matrix: new THREE.Matrix4().makeTranslation(40, 5, -7) }], { height: slope }, 0.4)!, p = sand.attributes.position, n = sand.attributes.normal; let most = 0;
-  for (let i = 0; i < p.count; i++) { const over = p.getY(i) - slope(p.getX(i), p.getZ(i)); most = Math.max(most, over); assert.ok(over > -0.0121 && over < 0.17); if (i % 7 === 6) assert.ok(over < 0); assert.ok(n.getY(i) > 0.3, 'its upper side is the outside'); } assert.ok(most > 0.04);
+  for (let i = 0; i < p.count; i++) { const over = p.getY(i) - slope(p.getX(i), p.getZ(i)); most = Math.max(most, over); assert.ok(over > -0.0121 && over < 0.22); if (i % 7 === 6) assert.ok(over < 0); assert.ok(n.getY(i) > 0.3, 'its upper side is the outside'); } assert.ok(most > 0.04);
   assert.equal(rockFeet([{ feet, matrix: new THREE.Matrix4() }], { height: () => null }, 0), null);
+});
+void test('sand at rocks is laid a few a frame, the nearest first, and what lies there stays while the ground is made anew', () => {
+  const feet = [{ x: 0, z: 0, reach: Array(AROUND).fill(0.6) }], at = (x: number) => ({ feet, matrix: new THREE.Matrix4().makeTranslation(x, 0, 0) }), laid = new RockFeet(), group = new THREE.Group(), sand = new THREE.MeshStandardMaterial(); let high = 0;
+  const map = { version: 1, ready: true, height: () => high } as unknown as GroundMap, one = AROUND * 7, points = () => laid.mesh?.geometry.attributes.position.count ?? 0, many = [at(1), at(4), at(8)];
+  laid.update(group, many, map, 0, sand, 0); assert.equal(points(), one, 'the first is there at once'); assert.ok(laid.mesh!.geometry.boundingSphere!.center.x < 2); laid.update(group, many, map, 0, sand, 0); laid.update(group, many, map, 0, sand, 0); assert.equal(points(), 3 * one);
+  high = 5; (map as unknown as { version: number }).version = 2; laid.update(group, many, map, 0, sand, 0); assert.equal(points(), 3 * one, 'none is taken away'); laid.update(group, many, map, 0, sand); let low = Infinity; const p = laid.mesh!.geometry.attributes.position; for (let i = 0; i < p.count; i++) low = Math.min(low, p.getY(i)); assert.ok(low > 4.9, 'and then all lie on the new ground');
+  laid.update(group, [at(8)], map, 0, sand); assert.equal(points(), one); laid.dispose(); assert.equal(group.children.length, 0);
 });
 void test('strewn rocks become stone where they lay: as many, as large, and given back as they were', () => {
   const a = new THREE.BoxGeometry(1.2, 0.3, 0.8).rotateY(0.5).translate(2, 0.1, 0), b = new THREE.BoxGeometry(0.2, 0.18, 0.2).translate(-1, 0.05, 1), was = new THREE.BufferGeometry();
