@@ -10,8 +10,10 @@ use replica::effects::{Body, Change};
 use replica::schedule::F_COURSE;
 use replica::schedule::calls::{Calls, F_CALLS};
 use replica::schedule::course::{Course, Table};
+use replica::speech::{SAID, Said};
 use sim::courses::driven::{Make, Swept, pose_of};
 use sim::ground::scene::Solid;
+use std::collections::BTreeSet;
 
 /// The way's edges, least and most x and z, mm: a rectangle with round corners on the ground south of everything of the
 /// test world.
@@ -461,6 +463,31 @@ fn opens(l: &Line, server: &Served) {
         pass(&l.w, Duration::from_millis(250));
     }
     println!("#10182 open after {} ms more", (l.now() - from) / 1_000);
+}
+
+/// Who hears it, as the log has it, when `soul`, whose body is `body`, says `words` to nobody by name.
+fn heard_by(l: &Line, soul: &mut Hand, body: Id, words: &str) -> BTreeSet<Id> {
+    let from = logged_all(&l.w).len();
+    let said = Value::Bytes(words.as_bytes().to_vec());
+    let said = Value::Map([(worldd::words::WORDS, said)].into());
+    soul.send_to("eden:say", None, BTreeMap::from([(1, said)]));
+    let got = socket_end(&mut soul.s);
+    assert_eq!(got.kind, 1, "{words}: {got:?}");
+    let log = logged_all(&l.w);
+    let mine = log[from..].iter().flat_map(|p| &p.effects);
+    let mine = mine.filter(|e| e.envelope.node == body);
+    let mut said = mine.flat_map(|e| {
+        let events = e.events.iter().flatten();
+        let events = events.filter(|ev| ev.name.as_str() == SAID);
+        events.map(|ev| {
+            let v = Value::Map(BTreeMap::from([
+                (1, Value::Text(ev.name.clone())),
+                (2, Value::Map(ev.fields.clone())),
+            ]));
+            Said::read(&v, e.envelope.audience).expect("a said line")
+        })
+    });
+    said.next().expect("said").hearers
 }
 
 /// `soul`'s intent with no target.
@@ -1157,6 +1184,42 @@ fn i10182_the_ground_it_has_left_is_open_with_somebody_aboard() {
     println!("#10182 she went {aside} mm aside at most");
     assert!(aside < 500, "straight over where it stood");
     assert_eq!(l.seat(a).0, l.bus, "with Ada still aboard");
+    // At a stop where only its own riders are none is cut.
+    maps(&server);
+    l.at("stop_2");
+    pass(&l.w, Duration::from_secs(3));
+    assert_eq!(maps(&server), 0, "nobody is about but Ada");
+}
+
+/// Whoever rides is heard where the thing is, not where they got on: by those who sit beside them, wherever those got on,
+/// after a restart too, and not by whoever stayed at the stop.
+#[test]
+fn i10182_riders_hear_each_other_on_the_way() {
+    let l = seeded("line-heard", &ALL);
+    let (server, _) = l.serve(&[]);
+    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
+    let a = goes(&l, &mut ada, [EDGES[1] + 6_000, -98_000]);
+    let b = goes(&l, &mut bea, [EDGES[1] + 6_000, -101_000]);
+    l.at("stop_1");
+    boards(&l, &mut ada, a);
+    l.between(3_000);
+    let hear = heard_by(&l, &mut ada, a, "on the way");
+    assert!(!hear.contains(&b), "Bea stayed at the stop: {hear:?}");
+    // She gets on at the last stop of the lap.
+    goes(&l, &mut bea, [6_000, EDGES[3] + 6_000]);
+    l.at("stop_4");
+    boards(&l, &mut bea, b);
+    l.between(3_000);
+    let hear = heard_by(&l, &mut ada, a, "side by side");
+    assert!(hear.contains(&b), "she sits beside Ada: {hear:?}");
+    let hear = heard_by(&l, &mut bea, b, "and back");
+    assert!(hear.contains(&a), "and Ada beside her: {hear:?}");
+    drop(server);
+    let (_server, _) = l.serve(&[]);
+    assert!(l.says().at.is_none(), "between two stops");
+    let mut ada = again(&l, &ada);
+    let hear = heard_by(&l, &mut ada, a, "served again");
+    assert!(hear.contains(&b), "still beside her: {hear:?}");
 }
 
 /// What the walkers' maps at its stops cost in a town of ten thousand things: a measurement.
