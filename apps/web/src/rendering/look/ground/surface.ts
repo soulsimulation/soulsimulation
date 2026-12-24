@@ -185,7 +185,7 @@ float groundSparkle = 0.0, groundTouch = 0.0;
     // an edge is as wide as a pixel is long on the ground: seen flat over the land, plates melt into the soil and do not end in stairs
     float soft_ = 0.04 + 0.10 * smoothstep( 0.004, 0.03, gPixel ) + 0.36 * smoothstep( 0.05, 0.80, max( length( groundDx ), length( groundDy ) ) );
     float over_ = smoothstep( 0.30, 0.80, land.z + ( wisp - 0.5 ) * 1.1 + ( fine.x - 0.5 ) * 0.35 ); // the sand stands higher there
-    float stands_ = rock.z - 0.32 * over_ - 0.80 + 0.52 * bare - 0.30 * ( lumps2.z - 0.45 ) - 0.30 * ( fine.x - 0.5 ) - 0.5 * ( soft.w - 0.5 ) + 0.10 * ( grains.z - 0.45 );
+    float stands_ = rock.z - 0.42 * over_ - 0.78 + 0.52 * bare - 0.30 * ( lumps2.z - 0.45 ) - 0.30 * ( fine.x - 0.5 ) - 0.5 * ( soft.w - 0.5 ) + 0.10 * ( grains.z - 0.45 );
     rocky = smoothstep( - soft_, soft_, stands_ );
     // a plate has a thickness: where it breaks off steeply, a dark line lies at its foot, darkest on the side away from the sun; none where it goes down into the sand
     float steep_ = length( rock.xy );
@@ -246,6 +246,7 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   gBase = mix( gBase, mix( dust, uGroundRock, 0.45 ) * ( 0.88 + 0.3 * crust.z ), crusted * crust.w * 0.35 );
   if ( rocky > 0.0 ) { // stone: beds of slightly different tone; in its joints and on its flat top lies what lies round it, so none shines out of dark sand
     vec3 stone = mix( groundTint( uGroundRock, gOwn, uGroundOwn.x * 0.4 ), gBase, 0.35 ) * ( 0.70 + 0.48 * rock.w ) * ( 0.90 + 0.22 * grains.z );
+    stone = mix( stone, dark, 0.65 * gDark ); // where dark sand blows, a film of it lies on the plates too
     float dusty = smoothstep( 0.30, 0.66, fine.x * 0.35 + soft.x * 0.2 + lumps.z * 0.25 + ( 1.0 - rock.z ) * 0.5 );
     stone = mix( stone, dark * 0.75, 0.70 * smoothstep( 0.22, 0.80, length( rock.xy ) ) ); // its cracks and steps hold dark sand
     gBase = mix( gBase, mix( stone, gBase * ( 0.90 + 0.20 * rock.w ), 0.60 * dusty ), rocky ); gLight = mix( gLight, 1.0, 0.2 * rocky );
