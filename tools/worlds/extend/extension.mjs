@@ -286,13 +286,17 @@ const byOrigin = (world) => { const m = new Map(); for (const n of world.nodes) 
 export const broughtBy = (ext, live) => { const o = byOrigin(live); return ext.nodes.flatMap((n) => o.get(textOf(n.fields[F.ORIGIN])) ?? []); };
 
 /** The most houses and roads whose rooms or doors one edit brings: the world reads each again, 64 together at most. */
-const BUILDINGS_MOST = 32;
+const BUILDINGS_MOST = 16;
+/** The most other things (a fence, a pole, a lake) one edit stands on the ground: each changes the ground round it. */
+const THINGS_MOST = 48;
 /**
  * The edits that place what `things` holds (the client's import of `thingsOf`'s file), each a list of operations with
  * names of its own (`@1:7`) for what it places, for `bound`. First the houses and roads as shells; then the floors, one
  * house's an edit, for two new ones in one edit the world builds all its walking ground again, which takes a large world
  * longer than an edit may wait; then what is on the floors, level by level, since a thing rests on one the world has
- * given an id; then their doors. The rest goes last, so a bus finds its street and its stops.
+ * given an id. A door goes with the room or the fence it is written on: on one that an earlier edit placed it is the
+ * first value of a field, and the world has no undo for that (`undo.no-inverse`). The rest goes last, so a bus finds
+ * its street and its stops.
  */
 export function editsOf(things) {
   const all = [], topOf = new Map(), depth = new Map(), floored = new Set();
@@ -303,7 +307,7 @@ export function editsOf(things) {
   }
   if (things.left() || things.counts?.dropped) throw no('extend.unplaced', `${things.left()} things name one that is not there, ${things.counts?.dropped ?? 0} fields cannot be sent`);
   for (const o of all) if (o.op === 'place') { topOf.set(o.name, topOf.get(o.in) ?? o.name); depth.set(o.name, (depth.get(o.in) ?? -1) + 1); if (plain(o.kind) === 'eden:floor') floored.add(topOf.get(o.name)); }
-  const of = (o) => (o.op === 'place' ? o.name : o.op === 'set' ? o.node : o.ends[o.owner]), LINKS = 1000;
+  const of = (o) => (o.op === 'place' ? o.name : o.op === 'set' ? o.node : o.ends[o.owner]);
   /** Whole groups of `ops` by what `key` gives, at most OPS_MOST operations and `most` groups an edit. */
   const packed = (ops, key, most = Infinity) => {
     const edits = []; let groups = Infinity;
@@ -314,11 +318,12 @@ export function editsOf(things) {
     }
     return edits;
   };
-  const level = (o) => (o.op === 'link' ? LINKS : depth.get(of(o))), top = (o) => topOf.get(of(o)), edits = [];
+  const level = (o) => (o.op === 'link' ? Math.max(...[...o.ends, o.door].map((x) => depth.get(x) ?? 0)) : depth.get(of(o))), top = (o) => topOf.get(of(o)), edits = [];
   for (const housed of [true, false]) {
     const levels = Map.groupBy(all.filter((o) => floored.has(top(o)) === housed), level);
-    for (const l of [...levels.keys()].sort((x, y) => x - y)) edits.push(...packed(levels.get(l), l ? top : of, !housed || !l ? Infinity : l === 1 ? 1 : BUILDINGS_MOST));
+    for (const l of [...levels.keys()].sort((x, y) => x - y)) edits.push(...packed(levels.get(l), l ? top : of, l ? (housed && l === 1 ? 1 : BUILDINGS_MOST) : housed ? Infinity : THINGS_MOST));
   }
+  for (const ops of edits) { const here = new Set(ops.map((o) => o.name)); for (const o of ops) if (o.op === 'link' && !here.has(o.ends[o.owner])) throw no('extend.no-undo', `a door of ${o.ends[o.owner]} would come after it, and no undo would reach it`); }
   return edits;
 }
 /** `ops` of `editsOf` as the world takes them: what this edit places by number, what an earlier one placed by its id (`ids`). */

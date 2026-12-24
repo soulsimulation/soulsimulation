@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { F, OUTSIDE, changesOf, compile, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, originFor, outside, plain, textOf, tilesOf } from './extension.mjs';
+import { bound, editsOf, F, OUTSIDE, changesOf, compile, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, originFor, outside, plain, textOf, tilesOf } from './extension.mjs';
 import { back, planOf, send, unchanged, undo } from './extend.mjs';
 
 const N = 4, SIDE = 64_000, UP = [1073741824, 0, 0, 0];
@@ -138,6 +138,15 @@ test('sent: what was there is the same in every field, the new things stand as p
   assert.ok(c.log.every((r) => r.ops.every((o) => ![o.in, o.support?.node].some((x) => String(x).startsWith('@')))), 'no name of the plan reaches the world');
   assert.equal((await send(ext(), { call: c.call, importOf, library })).code, 'extend.there');
   c.world.nodes[2].fields[4] = hex('x'); assert.deepEqual(unchanged(before, c.world, changesOf(ext(), before).changes).differ.map((d) => d.what), ['field 4']);
+});
+test('a door goes in the edit of the room or the fence it is written on, and one house\'s floors an edit', () => {
+  const place = (name, kind, into, o = {}) => ({ op: 'place', name, kind, in: into, ...o }), hut = (n) => [place(n, 'eden:hut', 'g')], took = [];
+  const steps = [() => [...hut(1), ...hut(2), place(3, 'eden:fence', 'g'), place(4, 'eden:fence', 'g')], ([a, b]) => [place(1, 'eden:floor', a), place(2, 'eden:floor', b)], (_, [a, b]) => [place(1, 'eden:room', a), place(2, 'eden:room', b)],
+    ([,, f], _, [a]) => [{ op: 'link', name: 1, type: 'eden:doorway', ends: [a, 'g'], owner: 0 }, { op: 'link', name: 2, type: 'eden:doorway', ends: [f, 'g'], owner: 0 }]];
+  const things = { next: () => steps[took.length]?.(...took) ?? null, took: (n) => took.push(Object.values(n)), left: () => 0, counts: { dropped: 0 } };
+  const edits = editsOf(things), kinds = edits.map((e) => e.map((o) => (o.kind ?? o.op).replace('eden:', '')));
+  assert.deepEqual(kinds, [['hut', 'hut'], ['floor'], ['floor'], ['room', 'link', 'room'], ['fence', 'link', 'fence']]);
+  const { ops } = bound(edits[3], new Map([['@1:1', 'a-7'], ['@1:2', 'a-8']])); assert.deepEqual(ops.map((o) => [o.name, o.in ?? o.ends]), [[1, 'a-7'], [2, [1, 'g']], [3, 'a-8']]);
 });
 test('somebody\'s thing where a road or a house would go is listed, and nothing is sent; --anyway sends', async () => {
   const lived = world('a', [-1, -1, 1, 1], [chair, far('{"a":1}'), { ...chair, origin: 'e_cccc0001', at: [-61, 0, 10] }]), c = client(lived);
