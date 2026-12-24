@@ -266,7 +266,11 @@ fn i9142_six_joins_build_two_bays_of_two_storeys() {
             let part = Part::read(&bytes).unwrap();
             if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
                 for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
-                    feet.insert(body, pose.position);
+                    // One on a floor of the build: where that is on the site's ground.
+                    let at = (copy.tree().handle(pose.frame.node))
+                        .zip(copy.tree().node(copy.tree().handle(site).unwrap()).and_then(|s| copy.tree().handle(s.parent()?)))
+                        .and_then(|(f, g)| sim::ground::scene::xform_to(copy.tree(), f, g).ok()?.point(pose.position).ok());
+                    feet.insert(body, at.unwrap_or(pose.position));
                 }
             }
             if part.effects.is_empty() {
