@@ -36,6 +36,9 @@ const SIZE = 1024;
 /** Radians the sun goes before the picture is drawn anew, about every four seconds. Under a pane 50 m up its patch has then
  *  moved by 1.5 cm, a small part of one of the picture's pixels. */
 const MOVED = 3e-4;
+/** Sines of the sun's height between which a low sun's numbers go over to a high one's. Half way patches are grey on red
+ *  ground, so it is short: some ten minutes. */
+const LOW_TO_HIGH = [0.34, 0.48] as const;
 /** Strength of the lamps between which the picture gives way to the mean colour, and between which the lamps are let in. */
 const PICTURE_ENDS = [0.38, 0.55] as const, LAMPS_BEGIN = [0.55, 0.75] as const;
 /** For another shader that lights something with the sun (shafts in the air): spread these into its uniforms, put PANE_SUN_GLSL
@@ -230,7 +233,7 @@ registerLookFrame({
     sun.copy(light.sun.position).sub(light.sun.target.position).normalize();
     if (!target || sun.distanceToSquared(drawnAt) > MOVED ** 2) {
       deep = lookFromSun(box, sun, eye); paneSunUniforms.uPaneSun.value.multiplyMatrices(UNIT, eye.projectionMatrix).multiply(eye.matrixWorldInverse);
-      const high = THREE.MathUtils.smoothstep(sun.y, 0.25, 0.7), at = (low: number, noon: number) => THREE.MathUtils.lerp(low, noon, high);
+      const high = THREE.MathUtils.smoothstep(sun.y, ...LOW_TO_HIGH), at = (low: number, noon: number) => THREE.MathUtils.lerp(low, noon, high);
       bright.value = at(v.lowSunBright, v.sunBright); paneSunUniforms.uPaneSunPale.value = at(v.lowSunPale, v.sunPale);
       const middle = at(v.lowSunMiddle, v.sunMiddle), thinner = v.sunOnThings !== 0 && middle > v.sunOnThings;
       paneSunUniforms.uPaneSunOnThings.value.set(thinner ? v.sunOnThings / middle : 1, v.sunBright / Math.max(bright.value, 1e-3) - 1, Math.max(1 - bright.value, 1e-3));
