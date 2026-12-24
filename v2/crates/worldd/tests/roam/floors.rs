@@ -2,6 +2,8 @@
 //! which stands turned 33 degrees: they live where they were put, and make way for who is on their floor alone.
 
 use super::*;
+use replica::schedule::F_COURSE;
+use replica::schedule::course::{Course, Going, Shape, Station};
 use sim::ground::scene::F_SURFACES;
 
 /// A small one or a large one in each of `at`: its parent and the place there, µm.
@@ -296,7 +298,61 @@ fn it_makes_way_for_one_who_comes_in() {
     assert!(overlap <= 0, "nobody walked into it");
 }
 
-/// The roof taken from under one that lives on it: it stands from that tick on. Given back, it goes on.
+/// Ticks on until `id` walks at least 1.5 m from its home, so that where it stops is not its home: where it then is.
+fn far_out(w: &mut W, id: Id) -> Vec3 {
+    let home = flat(w.home(id));
+    for _ in 0..1_200 * M / TICK {
+        w.tick(&[]);
+        let goes = w.walk(id).is_some_and(|m| m.at(w.now).speed > 200_000);
+        if goes && dist(home, flat(w.at(id))) >= 1_500_000 {
+            return w.at(id);
+        }
+    }
+    panic!("{id:?} never goes 1.5 m from its home");
+}
+
+/// What its node says of why it has nowhere to go.
+fn why(w: &W, id: Id) -> Option<Value> {
+    match w.field(id, F_ROAM_NOW)? {
+        Value::Map(m) => m.get(&WHY).cloned(),
+        _ => None,
+    }
+}
+
+/// `effects` leave `id`, last at `was`, no floor to live on: from that tick on it stands there, its node says why once, and a
+/// start changes nothing of it.
+fn stands_there(w: &mut W, id: Id, was: Vec3, effects: &[Effect]) {
+    let mut written = w.tick(effects).0;
+    let at = w.at(id);
+    let gone = dist(flat(was), flat(at));
+    println!("{gone} um in the tick its floor went, {} um from its home", dist(flat(at), flat(w.home(id))));
+    // No farther than it goes in a tick.
+    assert!(gone <= 40_000, "it was at {was:?} and is at {at:?}");
+    let said = Some(Value::Text(Name::new(NO_GROUND).expect("a name")));
+    for half in 0..2 {
+        for _ in 0..90 * M / TICK {
+            written += w.tick(&[]).0;
+            assert_eq!(w.at(id), at, "it stands");
+        }
+        assert_eq!(why(w, id), said, "its node says why");
+        assert_eq!(written, 1, "said once ({half})");
+        w.roaming = Roaming::default();
+    }
+}
+
+/// It goes on from where it stood, and its node says nothing more of why.
+fn goes_on_from(w: &mut W, id: Id, at: Vec3, effects: &[Effect]) {
+    w.tick(effects);
+    assert_eq!(w.at(id), at);
+    w.settle();
+    let m = w.walk(id).expect("a walk");
+    assert!(m.roam.walk().places.len() > 1, "it goes on");
+    assert_eq!(why(w, id), None);
+    walks_well(w, id, &m, w.now, 600);
+}
+
+/// The roof taken from under one that walks on it, in a building that stands turned: it stands from that tick on. Given
+/// back, it goes on.
 #[test]
 fn a_floor_that_is_gone_carries_none_and_one_given_back_does_again() {
     let mut w = W::new(0, 0);
@@ -314,30 +370,173 @@ fn a_floor_that_is_gone_carries_none_and_one_given_back_does_again() {
         to,
     };
     let kept = w.field(other, F_ROAM);
+    let was = far_out(&mut w, id);
     let (_, effects) = w.build(vec![set(Value::Array(Vec::new()))]);
-    println!(
-        "still a floor: {}",
-        w.bodies.town.surfaces.contains_key(&roof)
-    );
-    w.tick(&effects);
-    let was = w.at(id);
-    for _ in 0..90 * M / TICK {
-        w.tick(&[]);
-        let gone = dist(flat(was), flat(w.at(id)));
-        assert!(
-            gone <= 400_000,
-            "{gone} um from where the roof was taken away"
-        );
-    }
-    assert_eq!(w.walk(id).map_or(1, |m| m.roam.walk().places.len()), 1);
+    assert!(!w.bodies.town.surfaces.contains_key(&roof));
+    stands_there(&mut w, id, was, &effects);
+    let at = w.at(id);
     let (_, effects) = w.build(vec![set(had)]);
-    w.tick(&effects);
-    assert_eq!(w.settle(), 2, "it goes on");
-    let m = w.walk(id).expect("a walk");
-    walks_well(&w, id, &m, w.now, 600);
+    goes_on_from(&mut w, id, at, &effects);
     assert_eq!(
         w.field(other, F_ROAM),
         kept,
         "the one a storey below never minded"
     );
+}
+
+/// The building sets out on a course: what lives in it stands where it is, and so does one put there now. The course over, both
+/// walk.
+#[test]
+fn on_a_thing_under_way_they_stand_and_after_it_they_go_on() {
+    let mut w = W::new(0, 0);
+    let above = [5_000_000, UP, 3_000_000];
+    let id = put(&mut w, &[("building/floor-1", false, above)])[0];
+    assert_eq!(w.settle(), 1);
+    let building = w.nodes["building"];
+    let set = |to: Value| Op::Set {
+        node: Ref::Node(building),
+        field: F_COURSE,
+        to,
+    };
+    let tree = w.live.tree();
+    let n = tree.node(tree.handle(building).expect("a node")).expect("a node");
+    let here = n.place().expect("placed").position;
+    let stop = |x: i64| Station {
+        at: Vec3::new(here.x + x, here.y, here.z),
+        dwell: 60 * M,
+    };
+    let course = Course {
+        stations: vec![stop(0), stop(20 * M)],
+        shape: Shape::ThereAndBack,
+        speed: M,
+        t0: w.now,
+        within: 90 * M,
+        going: Going::default(),
+    };
+    let was = far_out(&mut w, id);
+    let done = w.commits(vec![set(course.to_value())]).expect("on a course");
+    stands_there(&mut w, id, was, &done.part.effects);
+    let at = w.at(id);
+    let late = put(&mut w, &[("building/floor-1", false, [2_000_000, UP, -3_500_000])])[0];
+    // The world is told of it as of any other: a start finds it.
+    w.roaming = Roaming::default();
+    w.tick(&[]);
+    assert_eq!((w.walk(late), w.at(late)), (None, w.home(late)));
+    assert_eq!(why(&w, late), why(&w, id));
+    // As the world ends one.
+    let none = Value::Map(BTreeMap::new());
+    let done = w.commits(vec![set(none)]).expect("its end");
+    goes_on_from(&mut w, id, at, &done.part.effects);
+    assert!(w.walk(late).is_some_and(|m| m.roam.walk().places.len() > 1));
+}
+
+/// The floor let down by 0.4 m under it, where it is and no longer near enough: it stands at its height, says why, and goes on
+/// once the floor is back.
+#[test]
+fn a_floor_let_down_under_it_leaves_it_and_it_says_so() {
+    let mut w = W::new(0, 0);
+    let id = put(&mut w, &[("building/floor-2", true, [0, 2 * UP, 0])])[0];
+    assert_eq!(w.settle(), 1);
+    let roof = w.nodes["building/floor-2"];
+    let had = w.field(roof, F_SURFACES).expect("its surfaces");
+    let low = {
+        let Value::Array(rows) = &had else {
+            panic!("its surfaces: {had:?}")
+        };
+        let row = |r: &Value| match r {
+            Value::Array(r) => match &r[..] {
+                [Value::Uint(y), ring] => {
+                    Value::Array(vec![Value::Uint(y - 400), ring.clone()])
+                }
+                other => panic!("a surface: {other:?}"),
+            },
+            other => panic!("a surface: {other:?}"),
+        };
+        Value::Array(rows.iter().map(row).collect())
+    };
+    let set = |to: Value| Op::Set {
+        node: Ref::Node(roof),
+        field: F_SURFACES,
+        to,
+    };
+    let was = far_out(&mut w, id);
+    let (_, effects) = w.build(vec![set(low)]);
+    w.tick(&effects);
+    let at = w.at(id);
+    assert!(dist(flat(was), flat(at)) <= 150_000, "{was:?} {at:?}");
+    for _ in 0..90 * M / TICK {
+        w.tick(&[]);
+    }
+    assert!(dist(flat(at), flat(w.at(id))) <= 300_000, "it glides to a stand");
+    assert!(why(&w, id).is_some(), "its node says why");
+    let at = w.at(id);
+    let (_, effects) = w.build(vec![set(had)]);
+    goes_on_from(&mut w, id, at, &effects);
+}
+
+/// The plot it stands on turned, on the open ground: it stands where that takes it. Turned back, it goes on.
+#[test]
+fn a_plot_that_is_turned_carries_none() {
+    let mut w = W::new(0, 0);
+    let home = (0..)
+        .map(|k| [some(k, 1, -25 * M, 25 * M), some(k, 2, -25 * M, 25 * M)])
+        .find_map(|p| w.stands(p).map(|y| Vec3::new(p[0], y, p[1])))
+        .expect("a place");
+    // A thing that is no floor and has no boxes.
+    let op = w.place(1, w.solid.as_str(), home);
+    let plot = w.edit(vec![op]).expect("placed")[&1];
+    w.nodes.insert("plot".into(), plot);
+    let id = put(&mut w, &[("plot", false, [M, 0, M])])[0];
+    w.settle();
+    let was = far_out(&mut w, id);
+    let turn = |orientation: Quat| Op::Move {
+        node: Ref::Node(plot),
+        at: Spot {
+            slot: None,
+            position: home,
+            orientation,
+            support: Support::None,
+        },
+    };
+    let turned = Quat::from_yaw_mdeg(30_000).expect("a turn");
+    let done = w.commits(vec![turn(turned)]).expect("turned");
+    stands_there(&mut w, id, was, &done.part.effects);
+    let at = w.at(id);
+    let done = w.commits(vec![turn(Quat::IDENTITY)]).expect("turned back");
+    goes_on_from(&mut w, id, at, &done.part.effects);
+}
+
+/// What they cost upstairs, with people on the ground below and round the building, who may come up at any time: twelve in a
+/// building, with nobody, 8 and 200 about. As `what_they_cost`, which has them on the open ground.
+#[test]
+#[ignore = "a measurement"]
+fn what_they_cost_upstairs() {
+    println!("things people   mean us  most us a tick   records an hour");
+    for (crowd, for_min) in [(0u64, 20), (8, 20), (200, 5)] {
+        let mut w = W::new(0, 0);
+        let on = |k: i64| ("building/floor-1", false, [some(k, 1, -6 * M, 6 * M), UP, some(k, 2, -4 * M, 4 * M)]);
+        let ids = put(&mut w, &(0..12).map(on).collect::<Vec<_>>());
+        let homes: Vec<[i64; 2]> = ids.iter().map(|id| w.home(*id)).map(flat).collect();
+        let round = homes[0];
+        for k in 0..crowd {
+            let at = (0..).find_map(|n| {
+                let p = [some(k as i64 * 1_000 + n, 5, -20 * M, 20 * M), some(k as i64 * 1_000 + n, 6, -20 * M, 20 * M)];
+                let p = outside(&w, "building/floor-1", [round[0] + p[0], round[1] + p[1]]);
+                w.stands(p).map(|_| p)
+            });
+            somebody(&mut w, k + 1, "ground", at.expect("a place"));
+        }
+        let goes = w.settle();
+        w.cost = Cost::default();
+        for _ in 0..for_min * 60 * M / TICK {
+            w.tick(&[]);
+        }
+        let Cost { ticks, ns, most, records, .. } = w.cost;
+        println!(
+            "{goes:6} {crowd:6} {:9.2} {:8.1} {:18}",
+            ns as f64 / 1_000.0 / f64::from(ticks),
+            most as f64 / 1_000.0,
+            records * 60 / u64::try_from(for_min).unwrap()
+        );
+    }
 }
