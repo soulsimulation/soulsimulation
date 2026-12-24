@@ -200,7 +200,8 @@ pub struct Spent {
     /// `corner` calls, and their time.
     pub corners: u64,
     pub corner_ns: u64,
-    /// Straight-walk checks (`clear`), and their time.
+    /// Straight-walk checks (`clear`), and their time. What a step aside and a leg round a held load ask of the ground
+    /// beside them ([`Surface::leads_to`]) is not counted here.
     pub clears: u64,
     pub clear_ns: u64,
     /// Route searches (`Map::route`), and their time.

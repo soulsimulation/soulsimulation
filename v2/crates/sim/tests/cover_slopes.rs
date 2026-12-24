@@ -497,3 +497,76 @@ fn a_walk_past_a_covers_low_end_never_sinks_or_rises_more_than_a_step_in_a_tick(
         );
     }
 }
+
+/// #9252: a walker who goes round somebody on ground cover never leaves it over an edge more than a step high. From the
+/// low end of [`SLOPE`]'s deck, 230 to 500 mm over the slope beside it, and from the end of a pier 300 mm over a lake:
+/// past one who stands in the way it goes on the deck, and where a row of them shuts the deck from edge to edge it
+/// stays there, though the ground beside is free.
+#[test]
+fn i9252_a_way_round_somebody_never_leaves_over_a_covers_high_edge() {
+    let pier = lakeside(
+        |i, j| match (i, j) {
+            (2..=16, 2..=30) => -1000,
+            _ => 0,
+        },
+        [2000, 2000, 16000, 30000],
+        -200,
+        [6000, 14000, 22000, 16000],
+        100,
+    );
+    // From, to, the row across the way, its middle first; the deck's sides (z) and where its edge is no longer high (x).
+    let slope: (&str, [[i64; 2]; 2], Vec<[i64; 2]>, [i64; 2], i64) = (
+        "a slope",
+        [[-4600, 0], [3000, 0]],
+        [0, -450, 450].map(|z| [-3500, z]).into(),
+        [-1000, 1000],
+        -2300,
+    );
+    let water = (
+        "a pier",
+        [[7000, 15_000], [20_000, 15_000]],
+        [0, -400, 400, -800, 800]
+            .map(|z| [11_000, 15_000 + z])
+            .into(),
+        [14_000, 16_000],
+        15_500,
+    );
+    for (text, (what, [from, to], row, sides, low)) in [(SLOPE, slope), (&pier, water)] {
+        for many in [1, row.len()] {
+            let im = import_eden::load(text).expect("the world loads");
+            let (mut t, nodes) = common::town_of(im, b"souls/cover-slopes-test/6");
+            let ground = nodes["ground"];
+            let mut r = Runner::new(50_000);
+            for (k, [x, z]) in (100..).zip(&row[..many]) {
+                let still = stand(&t, id(k), ground, Vec3::new(x * 1000, 0, z * 1000));
+                r.add_body(common::humanoid(), still).unwrap();
+            }
+            let me = stand(
+                &t,
+                id(1),
+                ground,
+                Vec3::new(from[0] * 1000, 0, from[1] * 1000),
+            );
+            let goal = Vec3::new(to[0] * 1000, 0, to[1] * 1000);
+            walk(&mut r, &mut t, me, 1_400_000, ground, goal).expect("a plan");
+            let (mut last, mut ticks) = (me.pose.position, 0);
+            while r.running(id(1)) && ticks < 1000 {
+                r.tick(&mut t)
+                    .unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail));
+                let p = r.controller.body(id(1)).unwrap().pose.position;
+                assert!(
+                    (p.y - last.y).abs() <= STEP * 1000,
+                    "{what}, {many} in the way: from {last:?} to {p:?}"
+                );
+                assert!(
+                    p.x > low * 1000 || (sides[0] * 1000..=sides[1] * 1000).contains(&p.z),
+                    "{what}, {many} in the way: beside the deck at {p:?}"
+                );
+                (last, ticks) = (p, ticks + 1);
+            }
+            let there = arrived(&r, id(1)).is_some();
+            println!("I9252 {what}, {many} in the way: arrived {there} after {ticks} ticks, at {last:?}");
+            assert_eq!(there, many == 1, "{what}, {many} in the way");
+        }
+    }
+}
