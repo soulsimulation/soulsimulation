@@ -6,7 +6,7 @@
 import init, { historyTimeline } from 'replica';
 import * as replica from 'replica';
 import { decode } from './source/profile.ts';
-import { nodesOf } from './history-nodes.ts';
+import { lateWords, nodesOf } from './history-nodes.ts';
 import { coursePlaces, type CoursePlaces } from './course-samples.ts';
 import {nativeId as key,bundleCarryChanges,type CarryChange} from './source/carry-fields.ts';
 import type {NodeRec} from './source/source.ts';
@@ -106,6 +106,7 @@ function readAhead(base: URL, at: number, now: number, floor?: number) {
   }).catch(() => null);
 }
 
+const saidLate = new Set<string>();
 async function seek(base: URL, seq: number, at: number, now: number, floor?: number) {
   round++;
   if (under && under.from <= at && at < under.to) under.wanted = true;
@@ -125,6 +126,7 @@ async function seek(base: URL, seq: number, at: number, now: number, floor?: num
   if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||to<from)throw Error('history: invalid bundle extent');
   if(typeof historyTimeline!=='function')throw Error('history: served replica lacks validated node timeline');
   const out=decode(historyTimeline(await head,inflated,found.sha,BigInt(from),BigInt(to))) as Map<number,unknown>;
+  const late=lateWords(saidLate,found.key,out.get(8));if(late)console.warn(late);
   const read=nodesOf(extent),nodes=(out.get(2) as Map<number,unknown>[]).map(read);
   const motion=(nodes:HistoryNode[],at:number):HistorySample[]=>nodes.flatMap(n=>n.parent&&n.at===at?[[n.id,n.parent,n.slot,at,...n.pos,n.rot] as HistorySample]:[]);
   const transitions:HistoryTransition[]=(out.get(3) as Map<number,unknown>[]).map(t=>{const at=num(t.get(1)),nodes=(t.get(2) as Map<number,unknown>[]).map(read);return{at,nodes,removed:(t.get(3) as IdValue[]).map(key),samples:motion(nodes,at)};});

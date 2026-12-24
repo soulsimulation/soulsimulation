@@ -148,7 +148,8 @@ const LEVEL: i64 = 1_000_000;
 /// round the target, those among its table's places (#6776: a body beside a far asker shuts nothing, the line there is
 /// not yet the walk). So the places deep in a crowd go to those who can still walk in, in the order they arrive,
 /// whatever order their walks were sent in; a walker asking again from inside a crowd keeps a place beside it; and a
-/// walk granted again from outside a crowd is given a place at its edge, never one across it.
+/// walk granted again from outside a crowd is given a place at its edge, or one farther in where one body alone shuts
+/// the way and may be walked round.
 pub const LANE: i64 = 6_000_000;
 /// How often a walk round a body ([`way_in_shut`]) is looked at along its legs for ground to stand on, µm.
 const ROUND_STEP: i64 = 250_000;

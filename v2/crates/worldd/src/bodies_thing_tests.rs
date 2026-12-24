@@ -1218,8 +1218,14 @@ fn a_walk_to_a_desk_ends_at_the_desk_past_the_body_beside_its_start() {
     let outside = solid("desk", (-30_000, 27_000), (700, 350), 750);
     // In the room's own frame: its middle is at (5.5, 0) m of the building's.
     let inside = outside
-        .replace(r#""parent": null"#, r#""parent": "building", "slot": {"room": "r0d"}"#)
-        .replace(r#""pose": [-30000, 0, 27000, 0], "world": [-30000, 0, 27000, 0]"#, r#""pose": [-700, 0, -1200, 0]"#);
+        .replace(
+            r#""parent": null"#,
+            r#""parent": "building", "slot": {"room": "r0d"}"#,
+        )
+        .replace(
+            r#""pose": [-30000, 0, 27000, 0], "world": [-30000, 0, 27000, 0]"#,
+            r#""pose": [-700, 0, -1200, 0]"#,
+        );
     let places = [
         (&outside, "ground", (-30_000, 27_000), 1),
         (&inside, "building/floor-0", (4_800, -1_200), -1),
@@ -1229,8 +1235,7 @@ fn a_walk_to_a_desk_ends_at_the_desk_past_the_body_beside_its_start() {
         for (dx, dz) in [(1_300, -3_000), (2_000, 3_000)] {
             let start = (x + 2_259, z + side * 3_572);
             let other = (x + dx, z + side * dz);
-            let (mut b, live, closed) =
-                bench_on(std::slice::from_ref(desk), floor, [start, other]);
+            let (mut b, live, closed) = bench_on(std::slice::from_ref(desk), floor, [start, other]);
             b.closed = Arc::new(closed);
             let walker = live.nodes["walker"];
             let id = Id::new(Scope([0x88; 16]), 31).unwrap();
@@ -1257,5 +1262,46 @@ fn a_walk_to_a_desk_ends_at_the_desk_past_the_body_beside_its_start() {
             assert!(off < 1_100, "{what}: {off} mm from the desk's middle");
             assert!(told.is_some_and(|mm| mm < 500), "{what}: {told:?}");
         }
+    }
+}
+
+/// #8145: a place under something too low for one's head alone. A usual body is told to wait for it by the clock, as is a
+/// tall one, though no walk leads that one there; a place walled off waits for the ground, whoever asks.
+#[test]
+fn a_place_too_low_for_a_head_is_tried_again_by_the_clock() {
+    use replica::kinds::sizes::Build;
+    let hung = r#"{"id": "low", "def": "core-small@1", "ref": "core-small@1", "parent": null,
+        "pose": [0, 0, 22000, 0], "world": [0, 0, 22000, 0], "scale_ppm": 1000000, "name": "low",
+        "solids": [[0, 0, 600, 600, 0, 1850, 1950, 0, 0]]}"#;
+    let more = [
+        hung.to_owned(),
+        solid("north", (10_000, 20_900), (1_000, 50), 2_000),
+        solid("east", (10_900, 20_000), (50, 1_000), 2_000),
+        solid("west", (9_100, 20_000), (50, 1_000), 2_000),
+        solid("south", (10_000, 19_100), (1_000, 50), 2_000),
+    ];
+    let (mut b, live, _) = bench_with(&more);
+    let (ground, walker) = (b.town.ground, live.nodes["walker"]);
+    let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
+    let header = replica::effects::Header::read(&fixture).unwrap();
+    let e = crate::engine::Engine::new(header, live.rules.clone(), Vec::new(), Scope([0x81; 16]));
+    let (build, under, shut) = (
+        Id::new(Scope([0x81; 16]), 1).unwrap(),
+        Vec3::new(0, 0, 22 * M),
+        Vec3::new(10 * M, 0, 20 * M),
+    );
+    for height_mm in [1_750, 2_000] {
+        let size = Build {
+            height_mm,
+            ..Build::STANDARD
+        };
+        b.runner.controller.admit_height(walker, size).unwrap();
+        let m = b.runner.controller.body(walker).unwrap();
+        assert_eq!(b.town.may_walk_to(m, under), height_mm == 1_750);
+        assert_eq!(b.town.low_at(m, ground, under), height_mm == 2_000);
+        let kept = |at| e.kept_off(&live.tree, &b, (build, walker), (ground, at), 0, true);
+        let (low, wall) = (kept(under), kept(shut));
+        assert!(!low.due(59_999_999) && low.due(60 * M), "{height_mm} mm");
+        assert!(!wall.due(i64::MAX), "{height_mm} mm");
     }
 }

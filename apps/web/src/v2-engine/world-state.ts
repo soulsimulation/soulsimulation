@@ -302,7 +302,7 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
   for (const id of look ? new Set([...look, ...stash.keys()]) : new Set([...things.keys(), ...moved.keys(), ...stash.keys()])) {
     if (hidden.has(id) || (only && !only.has(id)) || (look && !things.has(id) && !moved.has(id) && !stash.has(id))) continue;
     const back = !m.entities.has(id), e = m.entities.get(id) ?? stash.get(id), to = moved.get(id);
-    if (!e) continue;
+    if (!e || (back && !e.p && !('shape' in e) && !to)) continue; // #10185: one known from a hand has no place before it is set down
     const want = asDrawn(things.get(id), e, m);
     let next: EntityLike = e;
     if (want && !Object.entries(want).every(([k, v]) => e.state?.[k] === v)) next = { ...next, state: { ...e.state, ...want } };
@@ -494,6 +494,12 @@ export class WorldState {
       else if (inHand(this.nodes, n.id)) { if (!this.hidden.has(o)) this.hidden.set(o, tick); this.holding.add(o); }
       else { if (this.hidden.delete(o)) this.again.add(o); this.holding.delete(o); }
     }
+  }
+
+  /** #10185: the things in a hand in the scene made from the stream: the layer draws none of them, and they are kept as any
+   *  other in a hand is, to be drawn where the world has them once they are set down. */
+  knows(held: readonly EntityLike[]): void {
+    for (const e of held) { this.stash.set(e.id, e); if (this.holding.has(e.id)) this.handOut.add(e.id); }
   }
 
   /** Every thing's state read again from its fields (the kinds' state table has arrived: `setKindFields`). */
