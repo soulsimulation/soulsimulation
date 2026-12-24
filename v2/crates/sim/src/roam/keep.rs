@@ -10,7 +10,8 @@ use std::cell::Cell;
 
 use replica::pose::Vec3;
 use replica::roam::{
-    self, APART_MOST, Change, GLIDE, Moved, ONE, Reading, Rest, Roam, Run, TURN, Walk, unit,
+    self, APART_MOST, Change, GLIDE, Moved, ONE, Reading, Rest, Roam, Run, TURN, Walk, between, mix,
+    unit,
 };
 use replica::time::Micros;
 
@@ -43,6 +44,16 @@ const BETTER: i64 = 100_000;
 const PASSED: i64 = 300_000;
 /// How much way is asked for, in one look, for a way back to its walk, µm: past that its walk is chosen again.
 const BACK_MOST: i64 = 100_000_000;
+/// The longest a thing that stands waits before it turns to go when it is given a walk, µs: each its own time, so many
+/// placed in one moment do not set out as one.
+const PAUSE: Micros = 2_000_000;
+/// How many clocks (seeds) are looked at for a walk that takes it away from where it stands at once.
+const CLOCKS: i64 = 32;
+/// A rest nearer than this is where the thing stands already, µm: no two places of a walk are so near.
+const AWAY: i64 = 300_000;
+/// What a new walk's hashes are for.
+const TAG_PAUSE: u64 = 23;
+const TAG_CLOCK: u64 = 24;
 /// How far aside it may go, µm.
 const ASIDE: [i64; 3] = [600_000, 1_000_000, 1_500_000];
 /// Eight ways round, thousandths.
@@ -289,9 +300,9 @@ pub fn look(
         i128::from(sees[0]) - i128::from(to.x),
         i128::from(sees[1]) - i128::from(to.z),
     ]));
-    match rejoin(c, &moved.roam, wants, movers, ground) {
-        Some(c) => Look::Change(c),
-        None => Look::Lost,
+    match rejoin(c, [moved.roam.clone()], wants, movers, ground) {
+        Some(Moved { change: Some(c), .. }) => Look::Change(c),
+        _ => Look::Lost,
     }
 }
 
@@ -359,15 +370,16 @@ fn past(movers: &[Mover], a: Vec3, c: Vec3, half: i64) -> bool {
     })
 }
 
-/// `change` with its way back to `roam`: to the first rest it can be at while the thing rests there, straight from where
-/// its runs end or by where it began, through nobody of `movers` who stands.
+/// `change` with its way back to a walk: to the first rest it can be at while the thing rests there, straight from where
+/// its runs end or by where it began, through nobody of `movers` who stands. The walk is the first of `roams`, all of the
+/// same places, on which that rest is elsewhere than where its runs end, or the first with any.
 fn rejoin(
     change: Change,
-    roam: &Roam,
+    roams: impl IntoIterator<Item = Roam>,
     wants: &Wants,
     movers: &[Mover],
     ground: &impl Ground,
-) -> Option<Change> {
+) -> Option<Moved> {
     let begins = change.stands();
     let from = change.runs.last().map_or(begins, |r| r.to);
     let run = |to: Vec3| Run {
@@ -391,57 +403,93 @@ fn rejoin(
     let mut round = None;
     // The same few places come again and again: each asked once.
     let mut by: Vec<(Vec3, Option<Vec<Run>>)> = Vec::new();
-    for rest in roam.rests(change.since) {
-        let known = by.iter().position(|(p, _)| *p == rest.at);
-        let k = known.unwrap_or_else(|| {
-            let runs = if reaches(from, rest.at) {
-                Some(vec![run(rest.at)])
-            } else if *round.get_or_insert_with(|| reaches(from, begins))
-                && reaches(begins, rest.at)
-            {
-                Some(vec![run(begins), run(rest.at)])
-            } else {
-                None
-            };
-            by.push((rest.at, runs));
-            by.len() - 1
-        });
-        let Some(runs) = &by[k].1 else { continue };
-        let mut c = change.clone();
-        c.runs.extend(runs);
-        c.last = rest.facing;
-        if c.until() <= rest.until - TURN {
-            let early = rest.from - c.until();
-            if let Some(last) = c.runs.last_mut() {
-                last.stay = early.max(0);
+    let mut back = |roam: &Roam| {
+        for rest in roam.rests(change.since) {
+            let known = by.iter().position(|(p, _)| *p == rest.at);
+            let k = known.unwrap_or_else(|| {
+                let runs = if reaches(from, rest.at) {
+                    Some(vec![run(rest.at)])
+                } else if *round.get_or_insert_with(|| reaches(from, begins))
+                    && reaches(begins, rest.at)
+                {
+                    Some(vec![run(begins), run(rest.at)])
+                } else {
+                    None
+                };
+                by.push((rest.at, runs));
+                by.len() - 1
+            });
+            let Some(runs) = &by[k].1 else { continue };
+            let mut c = change.clone();
+            c.runs.extend(runs);
+            c.last = rest.facing;
+            if c.until() <= rest.until - TURN {
+                let early = rest.from - c.until();
+                if let Some(last) = c.runs.last_mut() {
+                    last.stay = early.max(0);
+                }
+                return Some((c.load().ok()?, dist(flat(rest.at), flat(from)) >= AWAY));
             }
-            return c.load().ok();
         }
+        None
+    };
+    let mut stays = None;
+    for roam in roams {
+        let Some((change, goes)) = back(&roam) else {
+            continue;
+        };
+        let moved = Moved {
+            roam,
+            change: Some(change),
+        };
+        if goes {
+            return Some(moved);
+        }
+        stays.get_or_insert(moved);
     }
-    None
+    stays
 }
 
-/// The change that takes a thing that is as `now` at `t` onto the walk `roam`: by `first`, when it does not stand on the
-/// walk's ground and that is the ground beside it. `None` when none of its places can be walked to straight, past
+/// The thing that is as `now` at `t` taken onto the walk `roam`, just chosen for it: by `first`, when it does not stand on
+/// the walk's ground and that is the ground beside it. `None` when none of its places can be walked to straight, past
 /// everybody of `movers` who stands.
+///
+/// It turns to go within [`PAUSE`]. A walk is read from the world's time, so it may be most of a minute from coming by
+/// where the thing stands: then the same places are given another clock ([`CLOCKS`]), here, before the walk is written.
 pub fn onto(
     now: &Reading,
     t: Micros,
     first: Option<Vec3>,
-    roam: &Roam,
+    roam: Roam,
     wants: &Wants,
     movers: &[Mover],
     ground: &impl Ground,
-) -> Option<Change> {
+) -> Option<Moved> {
+    let walk = roam.walk().clone();
     let mut change = beginning(now, t, ground);
-    change.runs.extend(first.map(|to| Run {
+    let run = |to: Vec3, stay: Micros| Run {
         to,
         speed: wants.speed,
-        stay: 0,
+        stay,
         hurries: false,
         sees: None,
-    }));
-    rejoin(change, roam, wants, movers, ground)
+    };
+    let goes = walk.places.len() > 1;
+    if goes && now.speed == 0 {
+        let pause = between(mix(walk.seed, 0, 0, TAG_PAUSE), 0, PAUSE);
+        change.runs.push(run(change.stands(), pause));
+    }
+    change.runs.extend(first.map(|to| run(to, 0)));
+    let clocks = if goes { CLOCKS } else { 1 };
+    let others = (1..clocks).filter_map(|k| {
+        let walk = Walk {
+            seed: roam::seed(mix(walk.seed, k, 0, TAG_CLOCK)),
+            ..walk.clone()
+        };
+        walk.load().ok()
+    });
+    let roams = std::iter::once(roam).chain(others);
+    rejoin(change, roams, wants, movers, ground)
 }
 
 /// Whether a thing on `moved` may go on for the next `for_s` µs from `t` on: that much of its way, straight, is open
