@@ -1,0 +1,34 @@
+# Trial, never merged (#10474): the runbook's count of writes, before and after the mark's smaller step.
+name: trial-n25-count
+on: { push: { branches: ['trial/n25-count*'] } }
+permissions: { contents: read }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+env: { CARGO_PROFILE_DEV_DEBUG: line-tables-only, BRAIN_MODE: fake }
+jobs:
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 4 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Count
+        working-directory: v2
+        run: |
+          set +e; bad=
+          count() { echo "COUNT $1 $(git rev-parse HEAD:v2/crates/worldd/src/shipping.rs)"; cargo run --locked -q -p ops --bin ops --release -- ship-count "$RUNNER_TEMP/count-$1" 2>&1 | tail -40; [ "${PIPESTATUS[0]}" = 0 ] || bad="$bad $1"; }
+          count after
+          git checkout -q --detach HEAD~2 && count before
+          echo "EXITS bad='$bad'"; test -z "$bad"
