@@ -6,7 +6,9 @@ import * as THREE from 'three';
 import { insertShaderText } from '../material-hooks.ts';
 import { registerLookFrame, registerLookPatch, type LookFrameContext } from '../registry.ts';
 import { lampClusters, VolumeFill, volumeGrid, type LampCluster, type VolumeLamp } from '../light-volume.ts';
+import { panesNow } from '../pane-glass.ts';
 import { ShellMask, type ShellPart } from '../shell-mask.ts';
+import { WindowLight, type PanePart } from '../window-light.ts';
 import { lightKey, publishedLights, shareNightLights, type NightShare } from '../../../WorldNightLights.ts';
 import { lookMatches } from './subjects.ts';
 
@@ -35,6 +37,10 @@ export const volume = {
   shell: [] as string[],
   /** Metres: an opening of the shell narrower than this counts as closed. */
   seal: 10,
+  /** Lit windows and open doors light the ground outside the shell, in the colour of their panes (../window-light.ts): how
+   *  much of the light behind them comes out (1 is physical; 0: none), and how far it goes, metres. */
+  windows: 0,
+  windowReach: 14,
   /** Under a lamp the volume does not show (on phones, and outside the shell): how bright its painted pool is, and how
    *  wide (metres). 0: no pools. */
   pool: 0.2,
@@ -64,8 +70,11 @@ if ( uVolumeLight.r + uVolumeLight.g + uVolumeLight.b > 0.0 ) {
   vec3 volumeAt = ( vEdenNightWorld + transformNormalByInverseViewMatrix( nonPerturbedNormal, viewMatrix ) * uVolumePush - uVolumeMin ) / uVolumeSize;
   if ( all( equal( volumeAt, clamp( volumeAt, 0.0, 1.0 ) ) ) ) {
     vec4 volumeCell = textureLod( uVolume, volumeAt, 0.0 );
+    // inside the shell 1; outside, where a cell holds the light of the windows itself as a colour, -1; in the wall through 0
+    float volumeSide = clamp( volumeCell.w / max( length( volumeCell.xyz ), 1e-6 ), - 1.0, 1.0 );
+    irradiance += volumeCell.rgb * ( max( 0.0, - volumeSide ) * uVolumeLight );
     // straight from the lamps; and what the lit ground sends back up, in its own warm colour, so a body in front of a lamp is no black hole
-    irradiance += ( max( 0.0, 0.25 * volumeCell.w + 0.5 * dot( volumeCell.xyz, volumeN ) ) + volumeCell.w * 0.07 * ( 1.0 - 0.8 * volumeN.y ) * vec3( 1.0, 0.62, 0.42 ) ) * uVolumeLight;
+    irradiance += ( max( 0.0, 0.25 * volumeCell.w + 0.5 * dot( volumeCell.xyz, volumeN ) ) + volumeCell.w * 0.07 * ( 1.0 - 0.8 * volumeN.y ) * vec3( 1.0, 0.62, 0.42 ) ) * max( 0.0, volumeSide ) * uVolumeLight;
   }
 }
 #endif`, 'before'),
@@ -76,7 +85,7 @@ const LOOK_AGAIN_MS = 2000;
 /** What a frame spends on filling, so dusk does not hold one. A `?shot` page fills at once. */
 const FILL_MS = 2;
 const FADE_IN_S = 1.5;
-let lamps: readonly VolumeLamp[] = [], found = '', lookedAt = -Infinity, filling: { fill: VolumeFill; lamps: VolumeLamp[]; outside: VolumeLamp[] } | null = null, fade = 0, version = 0;
+let lamps: readonly VolumeLamp[] = [], found = '', lookedAt = -Infinity, filling: { fill: VolumeFill; lamps: VolumeLamp[]; outside: VolumeLamp[]; windows?: WindowLight } | null = null, fade = 0, version = 0;
 let walls: ShellMask | null = null, building: ShellMask | null = null, shellFound = '', handed: string | null = null;
 /** For the features that light the same lamps in another way: what the volume shows (on phones: what is painted for
  *  it). `version` goes up with every change of the lamps. */
@@ -177,7 +186,7 @@ registerLookFrame({
       if (!building) refill(all, record, box);
     }
     if (building?.step(until - performance.now())) { if (building.closed) walls = building; building = null; found = ''; refill(findLamps(scene, record), record, box); }
-    if (filling?.fill.step(until - performance.now())) {
+    if (filling?.fill.step(until - performance.now()) && lightWindows(filling, record, box)?.step(until - performance.now()) !== false) {
       show(filling.fill, box, v.push); lamps = filling.lamps; version++; hand(lamps, filling.outside, v); filling = null;
     }
     if (!uniforms.uVolume.value) return;
@@ -185,9 +194,26 @@ registerLookFrame({
     light.set(v.color).multiplyScalar(v.strength * night * fade * Math.PI);
   },
 });
+/** After the lamps, what comes out through the windows; undefined when there are none. */
+function lightWindows(now: NonNullable<typeof filling>, { volume: v, glass }: LookFrameContext['record'], box: NonNullable<LookFrameContext['record']['subjects']['box']>): WindowLight | undefined {
+  if (!(v.windows > 0) || !walls) return undefined;
+  return now.windows ??= new WindowLight(box, now.fill.grid, now.fill.cells, walls, panesNow.meshes.flatMap((m) => paneParts(m, glass.thickness)), { strength: v.windows, reach: v.windowReach }, now.fill.half, THREE.DataUtils.toHalfFloat);
+}
+/** Deep glass takes nearly all light; the panes' own glow, drawn at their edges, stands for more of it. So much comes through at least. */
+const THROUGH = 0.5;
+/** A mesh of panes, with what each corner lets through: its colour, as deep as the pane is thick. */
+function paneParts(mesh: THREE.Mesh, thickness: number): PanePart[] {
+  const { color, _pane: pane } = mesh.geometry.attributes, own = (mesh.material as THREE.MeshStandardMaterial).color, { index } = mesh.geometry;
+  if (!color || !own) return [];
+  return shellParts([mesh]).map((part) => ({ ...part, through: (i, out) => {
+    const at = index ? index.getX(i) : i, way = pane && thickness > 0 ? (pane.getX(at) || thickness) / thickness : 1, one = (c: number) => Math.max(c, 0.002) ** way;
+    const r = one(color.getX(at) * own.r), g = one(color.getY(at) * own.g), b = one(color.getZ(at) * own.b), k = Math.max(1, THROUGH / Math.max(1e-6, 0.2126 * r + 0.7152 * g + 0.0722 * b));
+    out[0] = r * k; out[1] = g * k; out[2] = b * k;
+  } }));
+}
 /** Add the lamps up again if they changed. A lamp outside the shell is the painted map's, not the volume's. */
 function refill(all: readonly VolumeLamp[], { volume: v }: LookFrameContext['record'], box: NonNullable<LookFrameContext['record']['subjects']['box']>) {
-  const shell = walls, out = (l: VolumeLamp) => !!shell?.outside(l.x, l.y, l.z), next = all.filter((l) => !out(l)), key = `${lampsKey(all)}|${shell ? shellFound : ''}`;
+  const shell = walls, out = (l: VolumeLamp) => !!shell?.outside(l.x, l.y, l.z), next = all.filter((l) => !out(l)), key = `${lampsKey(all)}|${shell ? shellFound : ''}|${v.windows > 0 ? panesNow.version : ''}`;
   if (key === found) return;
   found = key;
   filling = { lamps: next, outside: all.filter(out), fill: new VolumeFill(box, next, { ...v, ...(shell && { mask: (x: number, y: number, z: number) => shell.share(x, y, z) }) }, THREE.DataUtils.toHalfFloat) };
