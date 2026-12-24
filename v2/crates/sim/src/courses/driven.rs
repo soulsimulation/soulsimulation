@@ -26,6 +26,7 @@ use replica::pose::{Quat, Vec3};
 use replica::schedule::course::{Course, FULL_RATE, Going, Shape, Station, Table, Way, turn};
 use replica::time::Micros;
 
+use crate::ground::cut_round;
 use crate::ground::scene::{Solid, Terrain, Xz};
 use crate::mover::Surface;
 
@@ -223,10 +224,10 @@ fn off_ring(ring: &[Xz; 4], p: Xz) -> i64 {
 impl Ground {
     /// Whether a body could stand at `p`, the thing itself out of the way.
     fn open(&self, p: Xz) -> bool {
-        let body = Size::Standard.radius_mm() * 1000;
+        let body = Size::Standard.radius_mm();
         self.surface.holds(p)
-            || (self.own.iter().any(|r| off_ring(r, p) <= body + 1_000)
-                && self.near.iter().all(|s| off_ring(&s.ring, p) >= body))
+            || (self.own.iter().any(|r| cut_round(r, p, body))
+                && self.near.iter().all(|s| off_ring(&s.ring, p) >= body * 1000))
     }
 
     /// The ground's height at `p`, µm.

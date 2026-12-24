@@ -210,6 +210,41 @@ fn a_body_in_the_way_is_gone_round_and_its_own_place_is_no_wall() {
     assert!(near >= 299_000, "{near} um from the body");
 }
 
+/// The same on ground cut as the world cuts it, round the thing itself (its box a hand narrower than its outline, as an
+/// entry's is) and round a wall half a metre beside it: it drives off whichever way it is to go.
+#[test]
+fn it_drives_off_out_of_its_own_cut_in_the_walkers_ground() {
+    use crate::ground::{HUMAN_RADIUS, Turn, cut_floor, scene};
+    let far = 20 * M;
+    for (make, name) in [(bicycle(), "bicycle"), (car(), "car"), (sofa(), "sofa")] {
+        let own = solid(0, 0, make.half[0] - 100_000, make.half[1] - 50_000);
+        let wall = solid(-make.half[0] - 600_000, 0, 100_000, 3 * M);
+        let s = scene::Scene {
+            surfaces: vec![scene::Surface {
+                y: 0,
+                ring: vec![[-far, -far], [far, -far], [far, far], [-far, far]],
+            }],
+            solids: vec![own.clone(), wall.clone()],
+            ..Default::default()
+        };
+        let cut = cut_floor(&s, HUMAN_RADIUS, Turn::NONE).unwrap();
+        let ground = Ground {
+            surface: Surface::new(Id::new(Scope([1; 16]), 1).unwrap(), cut.pieces),
+            tops: None,
+            own: vec![own.ring],
+            near: vec![wall],
+            about: Vec::new(),
+            from: Some(([0, 0], make.reach() + M)),
+        };
+        for to in [[0, 12 * M], [0, -12 * M], [12 * M, 0], [-12 * M, 0]] {
+            let Found::Way(way) = seek(&ground, &make, at(0, 0, 0), to) else {
+                panic!("the {name} does not drive off to {to:?}");
+            };
+            drives(&ground, &make, &way);
+        }
+    }
+}
+
 /// It books what it needs to come to a stand, and braking begun a step later ends within it; one that waits books only
 /// where it stands; told of something in front it brakes short of it.
 #[test]

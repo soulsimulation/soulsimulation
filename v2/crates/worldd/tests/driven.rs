@@ -165,8 +165,10 @@ fn connect(dir: &Path, n: u64, seq: u64, lineage: Scope) -> Client {
 }
 
 /// The boxes on the ground, by name: the middle and half of each, mm, all 2 m high. The wall lies across the way south
-/// of the square; the pen has no gate; the alley is 2.2 m wide and 10 m long.
-const BOXES: [(&str, [i64; 2], [i64; 2]); 7] = [
+/// of the square; the pen has no gate; the alley is 2.2 m wide and 10 m long; the post stands at the far end of the
+/// world's ground, which goes no farther than what stands on it.
+const BOXES: [(&str, [i64; 2], [i64; 2]); 8] = [
+    ("post", [45_000, -300_000], [100, 100]),
     ("wall", [20_000, -100_000], [30_000, 200]),
     ("pen-north", [-20_000, -60_000], [4_000, 100]),
     ("pen-south", [-20_000, -68_000], [4_000, 100]),
