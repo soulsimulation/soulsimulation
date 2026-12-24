@@ -46,7 +46,7 @@ fn bytes<'a>(files: &'a Files, name: &str) -> &'a [u8] {
     &files.iter().find(|(n, _)| n == name).expect("the file").1
 }
 
-fn current<S>(w: &PublicWriter<S>) -> String {
+fn current<S: ObjectStore>(w: &PublicWriter<S>) -> String {
     let dir = w.generation_dir();
     dir.file_name().unwrap().to_str().unwrap().to_owned()
 }
