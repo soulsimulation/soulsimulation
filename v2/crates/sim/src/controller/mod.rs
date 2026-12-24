@@ -2832,8 +2832,7 @@ impl Slot {
             mode: self.input.mode,
         };
         let (node, from) = crate::index::place_of(&self.moved);
-        let keeps =
-            |asked: [i64; 2], to: [i64; 2]| keeps_apart(near, id, (node, from), asked, to);
+        let keeps = |asked: [i64; 2], to: [i64; 2]| keeps_apart(near, id, (node, from), asked, to);
         match on.step_beside(&mut self.moved, input, dt, at, &keeps) {
             Ok(Some(h)) => o.samples.push(h),
             Ok(None) => {}
