@@ -489,7 +489,7 @@ fn strewn(n: u64, make: &Make) -> (Ground, String) {
             let by = [-8, 8].map(|x| gate(&mut d, &mut walls, x * M));
             if n % 4 == 3 {
                 let (run, at) = (d.roll(4, 12), d.roll(-15, 15) * M);
-                hill = Some(Terrain::shaped(&move |x: i64, z: i64| {
+                hill = Some(Terrain::shaped(move |x: i64, z: i64| {
                     (3 * M - (x + z / 2 - at).abs() / run).max(0)
                 }));
             }
@@ -578,7 +578,8 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
             let mut s = Seek::new(ground.clone(), make.clone(), from, to);
             let new = (0..100_000).find_map(|_| s.go(8)).expect("it ends");
             let took = begun.elapsed().as_micros();
-            let mut s = judge::Seek::new(ground.clone(), make.clone(), from, to);
+            let s = judge::Seek::new(ground.clone(), make.clone(), from, to);
+            let mut s = s.at_most(1_000);
             let old = (0..100_000).find_map(|_| s.go(8)).expect("it ends");
             let took_old = begun.elapsed().as_micros() - took;
             (quick, slow, longest) = (quick + took, slow + took_old, longest.max(took));

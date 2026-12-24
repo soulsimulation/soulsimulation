@@ -271,6 +271,11 @@ pub struct Seek {
 const SQUARES_A_POSE: usize = 128;
 
 impl Seek {
+    /// The same, giving up after `tries` poses.
+    pub fn at_most(self, tries: usize) -> Seek {
+        Seek { tries, ..self }
+    }
+
     pub fn new(ground: Ground, make: Make, from: Pose, to: Xz) -> Seek {
         let mut s = Seek {
             guide: Guide::new(to, from.at),

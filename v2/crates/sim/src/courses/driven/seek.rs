@@ -18,7 +18,7 @@ const TRIES_MOST: usize = 6_000;
 /// How many lines are tried.
 const LINES: usize = 3;
 /// How many poses are tried on a line without coming on by half a metre before the next is.
-const STUCK: usize = 300;
+const STUCK: usize = 400;
 /// How many blocks a slice judges at most for each of its poses.
 pub(super) const BLOCKS_A_POSE: usize = 128;
 /// What is left of a way counts this much more than what is gone, in a hundredth part each: so the search goes on
@@ -343,9 +343,10 @@ impl Seek {
         len([p.at[0] - self.to[0], p.at[1] - self.to[1]]) <= near + SQUARE / 2
     }
 
-    /// How far it is from `p` to the end along the line, whose point `next` a way there goes toward: straight to the
-    /// farthest point of it that is seen from there, and that point.
-    fn left(&mut self, p: Xz, next: usize) -> (i64, usize) {
+    /// How far it is from `pose` to the end along the line, whose point `next` a way there goes toward: straight to the
+    /// farthest point of it that is seen from there, with what turning toward it takes, and that point.
+    fn left(&mut self, pose: Pose, next: usize) -> (i64, usize) {
+        let p = self.make.mid(pose);
         let Stage::Way(line) = &self.stage else {
             return (0, next);
         };
@@ -353,7 +354,7 @@ impl Seek {
         let last = line.at.len() - 1;
         for k in (next.saturating_sub(1).max(1)..=(next + 4).min(last)).rev() {
             if self.blocks.sees(&self.ground, p, line.at[k]) {
-                return (far(k), k);
+                return (far(k) + turning(&self.make, pose, p, line.at[k]), k);
             }
         }
         // Behind a corner: only when there is nothing better.
@@ -373,8 +374,11 @@ impl Seek {
             let far = [64, 32, 16, 8, 4].map(|m| m * 1_000_000);
             aims.extend(ahead(line, self.make.mid(pose), next, far.into_iter()));
         }
-        aims.dedup();
+        let mid = self.make.mid(pose);
         for (n, aim) in aims.into_iter().enumerate() {
+            if !self.blocks.sees(&self.ground, mid, aim) {
+                continue;
+            }
             let Some(line) = self.toward(pose, aim) else {
                 continue;
             };
@@ -468,7 +472,7 @@ impl Seek {
             return;
         }
         self.been.insert(key, come);
-        let (left, next) = self.left(self.make.mid(end), self.tried[k].next);
+        let (left, next) = self.left(end, self.tried[k].next);
         if self.nearest.is_none_or(|(l, ..)| left < l) {
             if self.nearest.is_none_or(|(l, ..)| left / SQUARE < l / SQUARE) {
                 self.since = 0;
@@ -646,6 +650,26 @@ impl Near {
         }
         None
     }
+}
+
+/// How much farther than straight the way from `pose`, its middle at `p`, to a point `to` well off is, for it has to turn
+/// toward that on its turning circle: for an angle a, a - sin a of the circle's radius.
+fn turning(make: &Make, pose: Pose, p: Xz, to: Xz) -> i64 {
+    // In thousandths of the radius, at each eighth of 1 - cos a, which goes from 0 to 2.
+    const MORE: [i64; 9] = [0, 61, 181, 350, 571, 855, 1_228, 1_757, 3_142];
+    let d = [to[0] - p[0], to[1] - p[1]];
+    let l = len(d);
+    if l < SQUARE {
+        return 0;
+    }
+    let [_, front] = axes(pose.yaw);
+    let dot = i128::from(front[0]) * i128::from(d[0]) + i128::from(front[1]) * i128::from(d[1]);
+    // 1 - cos a, in millionths.
+    let by = 1_000_000 - ((dot * 1_000_000 / i128::from(l)) >> 20) as i64;
+    let by = by.clamp(0, 1_999_999);
+    let (k, on) = ((by / 250_000) as usize, by % 250_000);
+    let more = MORE[k] + (MORE[k + 1] - MORE[k]) * on / 250_000;
+    make.turn / 1_000 * more
 }
 
 /// The points of `line` that are each so `far` along it from `p`, which goes toward its point `next`; none past its end.
