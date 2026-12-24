@@ -1132,6 +1132,9 @@ pub struct Engine {
     joined_clearances: BTreeMap<Id, steps::JoinedClearance>,
     /// The working places of each joined build that a body kept a member off (#9185).
     stations_off: BTreeMap<Id, Vec<steps::StationOff>>,
+    /// #9983: the builds in which what a leaving member holds could not be laid down, and what each goes on to bring
+    /// instead ([`Engine::decide_bracing`]).
+    bracing: BTreeMap<Id, steps::Bracing>,
     /// The turns of the joined builds' members at their work, by body: whose is next ([`steps::by_turn`]). In memory
     /// only: after a restart nobody has worked yet.
     turns: BTreeMap<Id, steps::Turn>,
@@ -4070,6 +4073,7 @@ impl Engine {
             build_waits: BTreeMap::new(),
             room_checks: BTreeMap::new(),
             stations_off: BTreeMap::new(),
+            bracing: BTreeMap::new(),
             turns: BTreeMap::new(),
             joined_clearances: BTreeMap::new(),
             kept_leaves: BTreeSet::new(),
@@ -5373,7 +5377,11 @@ impl Engine {
                     self.activities.stream.truncate(said);
                     // The fifth order: a holder whose part would stand held by too few (B18) is not refused. Its leave
                     // is kept and the part is laid down first, under the leave, as its holder would lay it.
+                    // #9983: once that was refused and its build brings what braces the part, it holds on instead.
                     if matches!(r.name, "support.none" | "support.holders") {
+                        if self.leaves_once_braced(live, activity, a, now)? {
+                            return Ok(());
+                        }
                         let step = Some(Verb::Unseat);
                         return self
                             .holder_leave_step(live, c, slots, town, activity, a, step, now);
