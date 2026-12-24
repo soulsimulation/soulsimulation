@@ -3383,7 +3383,7 @@ fn sweep() -> (BTreeMap<String, Vec<String>>, Vec<String>) {
                         now += 50_000;
                         tick += 1;
                         let _ = bodies.step(now);
-                        acts.tick(&tree, Some(&mut bodies), tick, now);
+                        acts.tick(&tree, Some(&mut bodies), tick, now, |_| false);
                         let _ = acts.out();
                         how = acts
                             .ended(&tree)
@@ -4849,11 +4849,15 @@ fn a_soul_walks_to_a_bed_lies_in_it_and_gets_up() {
     }
 }
 
-/// The commons shore pond's punt (the one nearest (-57.5, -6.0) m) as `worldd seed` from `facts` placed it: its number,
-/// its home and plank `[hx, hz, px, pz]` m, its loop's period and start, µs.
-fn commons_punt(facts: &str) -> (u64, [f64; 4], i64, i64) {
+/// Where the commons shore pond's punt is moored, x and z m: at the end of the west shore path, the pond's one bank with
+/// a place for its plank and both its exits.
+const COMMONS_MOORING: [f64; 2] = [-37.0, 0.0];
+
+/// The commons shore pond's punt as `worldd seed` from `facts` placed it: its number, its home and plank (x, z m), its
+/// loop's period and start. Asked by its place (#10448): with no punt there the nearest one is another water's.
+fn commons_punt(facts: &str, tag: &str) -> (u64, [f64; 4], i64, i64) {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
-    let probe = std::env::temp_dir().join(format!("eden-punt-probe-{}", std::process::id()));
+    let probe = std::env::temp_dir().join(format!("eden-{tag}-probe-{}", std::process::id()));
     let seeded = Command::new(env!("CARGO_BIN_EXE_worldd"))
         .args(["seed", "--facts", facts, "--dir"])
         .arg(&probe)
@@ -4866,7 +4870,7 @@ fn commons_punt(facts: &str) -> (u64, [f64; 4], i64, i64) {
         .output()
         .unwrap();
     let _ = std::fs::remove_dir_all(&probe);
-    String::from_utf8_lossy(&seeded.stdout)
+    let punts: Vec<_> = String::from_utf8_lossy(&seeded.stdout)
         .lines()
         .filter_map(|l| {
             let l = l
@@ -4883,8 +4887,21 @@ fn commons_punt(facts: &str) -> (u64, [f64; 4], i64, i64) {
             };
             Some((k.parse().ok()?, [hx, hz, px, pz], period as i64, t0 as i64))
         })
-        .min_by_key(|(_, h, _, _)| (((h[0] + 57.5).abs() + (h[1] + 6.0).abs()) * 1000.0) as i64)
-        .expect("a punt on Eden")
+        .collect();
+    let [x, z] = COMMONS_MOORING;
+    let ours = punts
+        .iter()
+        .find(|(_, h, _, _)| (h[0] - x).hypot(h[1] - z) < 1.0);
+    *ours.unwrap_or_else(|| panic!("no punt at the commons pond ({x}, {z}) m; moored: {punts:?}"))
+}
+
+/// #10448: the commons shore pond has its punt. `ci.sh walk` runs it when a world's template changes: the search moors
+/// one only where a rider can step off, so a path laid otherwise takes the punt away without a word.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn the_commons_pond_has_its_punt() {
+    let (k, home, ..) = commons_punt(&facts_path(), "moored");
+    println!("the commons punt: rowing-punt-{k}, home and plank {home:?} m");
 }
 
 /// Each body's last logged place in the world's log in `dir`: its frame's node and slot, and x and z m.
@@ -4913,6 +4930,64 @@ fn last_places(dir: &Path) -> BTreeMap<Id, (Id, Option<u64>, f64, f64)> {
     out
 }
 
+/// #10448: how many times a body stood below what it stands on (`walk.body-sunk`) in the world served from `dir`, by
+/// its `health.json`, written every two seconds.
+fn sunk(dir: &Path) -> i128 {
+    use replica::rules::json::Value as J;
+    let health = std::fs::read_to_string(dir.join("health.json")).expect("the world's health");
+    let health = replica::rules::json::parse(&health).expect("reads");
+    match health.get("sunk").and_then(|s| s.get("total")) {
+        Some(J::Int(n)) => *n,
+        n => panic!("the count of sunk bodies: {n:?}"),
+    }
+}
+
+/// #10448: each body on the ground of the world served from `dir`, where it was last logged: its height, and that of
+/// the ground a body stands on there, m; none where nobody can stand. Asked of the town as the world cuts it.
+fn heights(facts: &str, dir: &Path) -> Vec<(f64, Option<f64>)> {
+    let im = import_eden::load(&std::fs::read_to_string(facts).unwrap()).expect("Eden loads");
+    let ground = im.nodes["ground"];
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let doors = sim::links::Doors::new(header, im.rules, next);
+    let mut town = sim::walk::town::Town::new(im.tree, ground, doors).expect("the town");
+    let view = town.view();
+    let mut at = BTreeMap::new();
+    for r in sim::log::recover(&std::fs::read(dir.join("log")).unwrap())
+        .unwrap()
+        .records
+    {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        if let Some(Value::Array(rows)) = Part::read(&r).unwrap().rest.get(&answers::BODIES) {
+            at.extend(
+                rows.iter()
+                    .filter_map(worldd::bodies::read_row)
+                    .map(|(id, pose, _)| (id, pose)),
+            );
+        }
+    }
+    at.into_values()
+        .filter(|pose| pose.frame.node == ground)
+        .map(|pose| {
+            let stands = view.stand_near(ground, pose.position, 0, None);
+            let m = |y: i64| y as f64 / 1e6;
+            (m(pose.position.y), stands.map(|p| m(p.y)))
+        })
+        .collect()
+}
+
+/// #10448: whoever got off stands on something, within a hand's breadth (0.1 m) of it.
+fn stand_on_something(heights: &[(f64, Option<f64>)]) {
+    for (y, on) in heights {
+        assert!(
+            on.is_some_and(|on| (on - y).abs() < 0.1),
+            "feet at {y:.2} m, what one stands on there at {on:?} m"
+        );
+    }
+}
+
 /// #3603 A2 and A3, served full Eden through the gateway. One Soul boards the commons punt in its boarding stop and
 /// steers it out over the pond. A second Soul on the bank asks to board while the punt stands out on the water, away
 /// from its stop: refused `boarding-frame-away`, and its body has not moved. The rider lands the punt; standing at
@@ -4925,7 +5000,7 @@ fn p2_only_the_driver_steers_and_nobody_boards_the_punt_offshore() {
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
     let lineage = im.nodes["world"].scope();
-    let (k1, [hx, hz, px, pz], period, t0) = commons_punt(&facts);
+    let (k1, [hx, hz, px, pz], period, t0) = commons_punt(&facts, "p2");
     println!(
         "the commons punt: rowing-punt-{k1}, home ({hx:.1}, {hz:.1}) m, plank ({px:.2}, {pz:.2}) m, lap {:.1} s",
         period as f64 / 1e6
@@ -5010,8 +5085,11 @@ fn p2_only_the_driver_steers_and_nobody_boards_the_punt_offshore() {
         }
     }
     println!("both rise at the plank: {off:?}");
-    std::thread::sleep(Duration::from_secs(2));
+    // Both have walked to the plank by then, and the world's health was written since.
+    std::thread::sleep(Duration::from_secs(6));
     let end = last_places(&dir);
+    let (below, on) = (sunk(&dir), heights(&facts, &dir));
+    println!("bodies below what they stand on: {below}; feet and ground, m: {on:?}");
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
     boarded.expect("the first Soul boarded seat 1");
@@ -5037,6 +5115,8 @@ fn p2_only_the_driver_steers_and_nobody_boards_the_punt_offshore() {
         end.values().all(|f| f.0 == ground),
         "both on the ground: {end:?}"
     );
+    assert_eq!((below, on.len()), (0, 2), "nobody below what it stands on");
+    stand_on_something(&on);
 }
 
 /// Every set of a course field on `punt` in the parts `records` hold: (world time µs, the course's shape and stations).
@@ -5136,46 +5216,7 @@ fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
     let lineage = im.nodes["world"].scope();
-    // The commons shore pond's punt, the punt nearest (-57.5, -6.0) m, as the server's search placed it: its home, its
-    // plank, its loop's period and start, from the lines `worldd serve` printed.
-    let seen = |l: &str| -> Option<(u64, [f64; 4], i64, i64)> {
-        let l = l
-            .trim()
-            .trim_start_matches("seed: ")
-            .strip_prefix("punt: rowing-punt-")?;
-        let (k, rest) = l.split_once(" on ")?;
-        let nums: Vec<f64> = rest
-            .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
-            .filter_map(|w| w.parse().ok())
-            .collect();
-        let [.., hx, hz, px, pz, period, t0] = nums[..] else {
-            return None;
-        };
-        Some((k.parse().ok()?, [hx, hz, px, pz], period as i64, t0 as i64))
-    };
-    // Born by the commons punt's plank: found from the seed's own lines.
-    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
-    let seeded = std::process::Command::new(env!("CARGO_BIN_EXE_worldd"))
-        .args(["seed", "--facts", &facts, "--dir"])
-        .arg(std::env::temp_dir().join(format!("eden-p1-probe-{}", std::process::id())))
-        .args([
-            "--entries",
-            &format!("{root}/content/kinds"),
-            "--souls",
-            "0",
-        ])
-        .output()
-        .unwrap();
-    let probe = String::from_utf8_lossy(&seeded.stdout).to_string();
-    let _ = std::fs::remove_dir_all(
-        std::env::temp_dir().join(format!("eden-p1-probe-{}", std::process::id())),
-    );
-    let (k1, [hx, hz, px, pz], period, t0) = probe
-        .lines()
-        .filter_map(seen)
-        .min_by_key(|(_, h, _, _)| (((h[0] + 57.5).abs() + (h[1] + 6.0).abs()) * 1000.0) as i64)
-        .expect("a punt on Eden");
-    let k = (k1 - 1) as usize;
+    let (k1, [hx, hz, px, pz], period, t0) = commons_punt(&facts, "p1");
     println!(
         "the commons punt: rowing-punt-{k1}, home ({hx:.1}, {hz:.1}) m, plank ({px:.2}, {pz:.2}) m, lap {:.1} s",
         period as f64 / 1e6
@@ -5183,7 +5224,7 @@ fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
     // Born 1 m east of the plank's dry end.
     let at = format!("{:.2},{:.2}", px - 1.0, pz);
     let (served, mut soul, dir, lines) = serve_lines(&facts, &at, "p1", lineage);
-    let tag = format!("punt: rowing-punt-{} is ", k + 1);
+    let tag = format!("punt: rowing-punt-{k1} is ");
     let shown = lines
         .iter()
         .find_map(|l| l.trim().strip_prefix(tag.as_str()).map(str::to_owned))
@@ -5254,9 +5295,12 @@ fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
     }
     println!("rise at the plank: {off:?}");
     // The step off to the plank, 3.75 m, is walked (#6823): 2.7 s from the rise's contact.
-    std::thread::sleep(Duration::from_secs(4));
+    // And the world's health is written every two.
+    std::thread::sleep(Duration::from_secs(6));
     let stood = track(&dir).last().copied();
     println!("the body's last logged place: {stood:?}");
+    let (below, on) = (sunk(&dir), heights(&facts, &dir));
+    println!("bodies below what they stand on: {below}; feet and ground, m: {on:?}");
     let log = sim::log::recover(&std::fs::read(dir.join("log")).unwrap())
         .unwrap()
         .records;
@@ -5318,6 +5362,8 @@ fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
     assert_eq!(node, im.nodes["ground"], "on the ground again");
     let d = ((x - px).powi(2) + (z - pz).powi(2)).sqrt();
     assert!(d < 1.5, "at the plank: {d:.2} m from it");
+    assert_eq!((below, on.len()), (0, 1), "never below what it stands on");
+    stand_on_something(&on);
     let shapes: Vec<u64> = logged.iter().map(|c| c.1).collect();
     assert_eq!(
         shapes,

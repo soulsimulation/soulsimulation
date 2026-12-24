@@ -3238,6 +3238,18 @@ impl Bodies {
         }
     }
 
+    /// #10423: who is in the way of the bare sit or lie that act `id` still waits to begin, with what to do next, named by
+    /// the hiding rule of the wait's own words. None for any other act, or with nobody in its way.
+    pub fn sit_held_by(&self, tree: &Tree, id: Id) -> Option<String> {
+        let w = self
+            .waiting
+            .iter()
+            .find(|w| w.id == id && w.stance.is_some())?;
+        let r = (self.slots).way_refused(&self.runner.controller, w.body, w.place?)?;
+        let words = sim::forms::way_waited(r).detail;
+        Some(self.way_unnamed(tree, w.body, (w.place?, None), words))
+    }
+
     /// Commits the sits and rises whose reach the planner has found since they were asked: the rises in the order
     /// asked, then the sits together in B3's stable order. A sit that waits on a body in its way reads who may see whom
     /// in `world`, the world's tree now, else in the walking map's (#8941: a body in a closed container now, not only
@@ -3352,9 +3364,10 @@ impl Bodies {
                         && self.still_sit.get(&id).is_some_and(|(end, _)| now >= *end) =>
                 {
                     let tree = world.map_or(&self.town.tree, |w| w.tree);
+                    let e = sim::forms::way_waited(e);
                     Err(Refusal {
-                        name: "place-way-taken",
                         detail: self.way_unnamed(tree, body, (thing, slot), e.detail),
+                        ..e
                     })
                 }
                 // #8746: a sit out of reach names the body in its way by the same rule.

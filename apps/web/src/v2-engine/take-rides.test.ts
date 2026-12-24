@@ -283,6 +283,81 @@ test('#4932: a Soul in the saddle of a thing that is driven off stays seated, go
   assert.deepEqual([...drivenThings()], ['e_bicycle'], 'the layer draws it where the takes have it; a balloon it draws as before');
 });
 
+test('#4932: whoever sits in a thing that is driven faces as it stands, under way, parked, as they get up and after it, also when they stay seated for long or sit down in it again', async () => {
+  const { coursePlaces } = await import('./course-samples.ts'), start = T0 + 2_000_000, end = T0 + 5_000_000;
+  // `by`: they sit down and get up by the world's records of it, half a second each; else they sit in it from the first and are out at once
+  for (const kind of ['eden:open_car@1', 'eden:bicycle@1']) for (const turn of [90, 180]) for (const [up, by] of [[5, false], [7, false], [7, true], [96, true]] as const) {
+    const name = `${kind}, turned by ${turn} degrees, up at ${up} s${by ? ' by its record' : ''}`, turned = (s: number) => Math.min(1, Math.max(0, s - 2) / 3) * turn;
+    const goes: CourseAt = (_f, t) => {
+      if (Number(t) < start) throw new Error('before-track-start');
+      const s = Math.min(5, (Number(t) - T0) / 1e6);
+      return [0n, 0n, BigInt(Math.round((s - 2) * 2e6)), 0n, 0n, 2_000_000n, BigInt(Math.round(turned(s) * 1000))];
+    };
+    const thing = { id: 'w.5', kind, parent: 'w.0', slot: null, pos: [0, 0, 0] as [number, number, number], rot, at: null, origin: 'e_thing', slots: [[1, 0, 800, 0, 0, 1]] };
+    const driven = { ...thing, course: new Uint8Array([3]), turns: true as const }, half = turn * Math.PI / 360;
+    const put = { ...thing, pos: [0, 0, 6_000_000] as [number, number, number], rot: [Math.round(Math.cos(half) * Q), 0, Math.round(Math.sin(half) * Q), 0] as [number, number, number, number], at: end };
+    const sits = (s: number) => ({ ...body, parent: 'w.5', slot: 1, at: T0 + s * 1e6 }), stands = (s: number, z: number) => ({ ...body, parent: 'w.0', slot: null, pos: [1_000_000, 0, z] as [number, number, number], at: T0 + s * 1e6 });
+    const move = (name: string, to: number) => ({ body: 'b.7', name, target: 'w.5', run: `${name}${to}`, start: T0 + (to - 0.5) * 1e6, ends: [T0 + to * 1e6, T0 + (to + 0.3) * 1e6] });
+    const b = new V2Bridge({ rulesVersion: 'test/1' }), got = new Map<number, (typeof b.view.takes.chunks)[number]>();
+    b.receive({ t: 'snapshot', s: { nodes: [world, thing, by ? stands(0, 0) : sits(0)], removed: [] } });
+    // what the world says in the half second up to `s`
+    const says: Record<number, { nodes: object[]; moves?: object[] }> = {
+      ...(by ? { 1: { nodes: [sits(1)], moves: [move('souls:sit', 1)] } } : {}), 2.5: { nodes: [driven] }, 5: { nodes: [put, ...(up === 5 ? [stands(5, 6_000_000)] : [])] },
+      ...(up > 5 ? { [up]: { nodes: [stands(up, 6_000_000)], moves: by ? [move('souls:rise', up)] : [] } } : {}), ...(by ? { [up + 2]: { nodes: [sits(up + 2)], moves: [move('souls:sit', up + 2)] } } : {}) };
+    for (let n = 0; n < 2 * up + 12; n++) {
+      const p = part(n).p, said = says[(n + 1) / 2] as { nodes: []; moves?: [] } | undefined;
+      b.receive({ t: 'part', p: { ...p, ...said, ...(p.to > start && p.from < end ? { courses: coursePlaces(goes, [driven], p.from, p.to) } : {}) } });
+      for (const c of b.view.takes.chunks) got.set(c.fromTick, c);
+    }
+    let last: number | null = null;
+    for (let tick = T0 / TICK_US + (by ? 20 : 10); tick < T0 / TICK_US + (up + 4) / DT; tick++) {
+      const c = [...got.values()].find((x) => x.fromTick <= tick && tick < x.toTick)!, s = (tick - T0 / TICK_US) * DT;
+      const { yaw } = sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT).entities[E];
+      const apart = (a: number) => Math.abs(Math.atan2(Math.sin(yaw - a), Math.cos(yaw - a))) * 180 / Math.PI;
+      assert.ok(apart((90 - turned(s)) * Math.PI / 180) < 1, `${name}: at ${s.toFixed(2)} s it is turned by ${turned(s).toFixed(0)}, they face ${(90 - yaw * 180 / Math.PI).toFixed(0)}`);
+      if (last !== null) assert.ok(apart(last) <= turn / 3 * DT + 1, `${name}: no turn in one frame at ${s.toFixed(2)} s`);
+      last = yaw;
+    }
+  }
+});
+
+test('#4932: with a replica from before the headings, which refuses such a course, the thing and whoever is on it stand where the ride began, and both are where it is put down after that', async () => {
+  const { coursePlaces, coursesOver } = await import('./course-samples.ts'), { feedBundle } = await import('./history-feed.ts');
+  const start = T0 + 1_000_000, end = T0 + 4_000_000, refuses: CourseAt = () => { throw new Error('schedule-malformed: not a course'); };
+  const bicycle = { id: 'w.5', kind: 'eden:bicycle@1', parent: 'w.0', slot: null, pos: [0, 0, 0] as [number, number, number], rot, at: null,
+    origin: 'e_bicycle', slots: [[1, 0, 800, 0, 0, 1]] };
+  const h = Math.round(Math.SQRT1_2 * Q), driven = { ...bicycle, course: new Uint8Array([3]), turns: true as const };
+  const put = { ...bicycle, pos: [0, 0, 6_000_000] as [number, number, number], rot: [h, 0, h, 0] as [number, number, number, number], at: end };
+  const rider = { ...body, parent: 'w.5', slot: 1 }, nodes = [world, bicycle, rider];
+  const live = new V2Bridge({ rulesVersion: 'test/1' });
+  live.receive({ t: 'snapshot', s: { nodes, removed: [] } });
+  for (let n = 0; n < 16; n++) {
+    const p = part(n).p, courses = coursePlaces(refuses, p.to > start && p.from < end ? [driven] : [], p.from, p.to);
+    assert.deepEqual(courses, {}, 'it has no places to give');
+    live.receive({ t: 'part', p: { ...p, nodes: n === 2 ? [driven] : n === 7 ? [put] : [], removed: [], courses } });
+  }
+  const past = new V2Bridge({ rulesVersion: 'test/1' }, undefined, TICKS), got = new Map<number, (typeof live.view.takes.chunks)[number]>();
+  const change = (at: number, nodes: object[], removed: string[] = []) => ({ at, nodes, removed, samples: [] });
+  const transitions = [change(start, [driven]), change(end, [], ['w.5']), change(end, [put])] as unknown as HistoryTransition[];
+  const s = { seq: 1, at: T0, start: T0, length: 8_000_000, next: null, nodes, samples: [], timeline: { from: T0, transitions }, courses: coursesOver(refuses, nodes, transitions, T0, T0 + 8_000_000) };
+  const take = () => { for (const c of past.view.takes.chunks) got.set(c.fromTick, c); };
+  feedBundle(s as unknown as Seeked, past, undefined, take, true, 6 * TICKS * TICK_US);
+  for (let t = end; t <= T0 + 8_000_000; t += 500_000) { past.receive({ t: 'pointer', p: { newest: null, newestTo: null, period: 0, anchorWorld: 0, anchorWallMs: 0, quietUntil: t } }); take(); }
+  for (const [name, chunks] of [['live', live.view.takes.chunks], ['the past', [...got.values()]]] as const) {
+    const at = (s: number) => {
+      const tick = T0 / TICK_US + Math.round(s / DT), c = chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!;
+      return sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT).entities;
+    };
+    for (const [s, z, turned] of [[0.5, 0, 0], [2, 0, 0], [3.9, 0, 0], [5, 6, 90]] as const) {
+      const who = at(s)[E];
+      assert.deepEqual([who.p[0], who.p[2]].map((x) => +x.toFixed(2)), [0, z], `${name}: the rider at ${s} s`);
+      assert.equal((who.state as { seatHeight?: number }).seatHeight?.toFixed(2), '0.80', `${name}: seated at ${s} s`);
+      const off = Math.atan2(Math.sin(who.yaw - (90 - turned) * Math.PI / 180), Math.cos(who.yaw - (90 - turned) * Math.PI / 180));
+      assert.ok(Math.abs(off) < 0.05, `${name}: faces as the thing does at ${s} s: ${who.yaw}`);
+    }
+  }
+});
+
 // #4932: the entries of the content, as the world sends them.
 const said = (kind: string, file: string) => ({ id: `w.k.${kind}`, kind: 'souls:kind', parent: null, slot: null, pos: [0, 0, 0] as [number, number, number], rot, at: null,
   defines: kind, entry: new Uint8Array(readFileSync(new URL(`../../../../content/kinds/${file}`, import.meta.url))) });

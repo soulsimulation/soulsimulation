@@ -112,7 +112,13 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    The world takes the field off when the walk ends, however it ends. A form's walk (a `walk_to` step) reads and
    sets these marks (fields 41, 49 and 51) as a body's own walk does, and reads a link's turns (fields 42 and 43):
    it waits its turn at a narrow place, takes a pass another gives it, and its own marks are on its body for the
-   turns and every other walk (#7273). A walk held near its goal by a body at rest nearer it sets field 49 (1)
+   turns and every other walk (#7273). **Letting something by (#4932).** A walker that wants to go on and is kept where it
+   stands for half a second because a thing on its way (one that is driven, a bus or a train on its line) needs the ground
+   before it shows field 52 on its own body: `{1: that thing, 2: since when, 3: until when at most}`, world time µs. 1 is
+   left out where not everybody may be told of that thing, and 3 where no end is known: the thing stands for something else
+   and does not know for how long, or looks for another way. It is written again only when one of them changes, and is empty
+   once the walker may go on or no longer wants to. While an end is known the walk does not count as making no progress;
+   after it, or with none, it climbs and ends as any other. Whoever has a part in an activity does not show it. A walk held near its goal by a body at rest nearer it sets field 49 (1)
    on its own body and is done short of it (a form's walk before a sit, a move or a hand's contact only within 0.3 m of
    its goal, or 0.465 m when a body at rest stands on the goal, so that step still reaches; farther off it stays held, #7261); the world writes its `souls:move-ended` as
    `done.as-near-as-the-crowd-allows` and takes the field off; so does a walk that reached the place it was granted
