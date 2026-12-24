@@ -3259,7 +3259,8 @@ fn a_copy_let_go_since_the_start_is_sent_again_when_it_is_made_again() {
 
 #[allow(clippy::disallowed_methods)] // A start for made-up times; no clock is read after it.
 fn a_copy_let_go_is_sent_again(lost: bool) {
-    let (_scratch, mut fork, base) = w3c_fork("let-go");
+    let tag = if lost { "let-go-lost" } else { "let-go" };
+    let (_scratch, mut fork, base) = w3c_fork(tag);
     let mut raws = vec![fork.head.clone()];
     for second in 1..=3u64 {
         let at = 60_000_000 + second as i64 * 1_000_000;
@@ -3299,7 +3300,11 @@ fn a_copy_let_go_is_sent_again(lost: bool) {
         gone.map_err(|e| e.name)
     };
     assert_eq!(go(&mut a, began), Ok(0));
-    let answer = if lost { Err("store-unreachable") } else { Ok(1) };
+    let answer = if lost {
+        Err("store-unreachable")
+    } else {
+        Ok(1)
+    };
     assert_eq!(go(&mut a, began + grace), answer);
     assert!(!bundles_and_rows(&store.store).0.contains(&last), "it went");
     assert_eq!(push(&mut a, 2..4), last, "and is made again");
