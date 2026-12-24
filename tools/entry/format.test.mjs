@@ -171,6 +171,7 @@ const ENGINE_V2_WORDS = {
   lie: 'E3 (#2777): where a body can sit, lie, stand or lean', stand: 'E3 (#2777); F1 (#2766): the thing\'s stand point',
   point: 'K3 (#2667): points, named places', schedule: 'E7 (#2756) and SA-F16: schedules are data',
   form: 'K3 (#2667) and F1 (#2766): a form, what can be done with a kind', body: 'T9 on #2635: bodies and behaviour',
+  size: 'SA-P4 (#2863): a part of `looks.shape` says its size in whole mm; here since its most is stated (#10471)',
   category: 'SA-C1 (#2865): a card names the category a search ranks a kind on',
   synonyms: 'SA-C1 (#2865): a card lists the other words a search finds a kind by',
   stairs: 'E12 (#2783) and SA-F14 (#2884): a spot a rider may not step onto is stairs, a door or a ladder',
@@ -529,20 +530,25 @@ test('#10440: a length, a speed, a wait and a time have a most each, the world\'
   // Which name has which range is one list, which the world's test reads too (each_number_has_the_range_the_entry_check_gives_it).
   const {numbers, own: sections} = JSON.parse(read('packages/form-rules/cases/words/numbers.json'));
   assert.ok(numbers.length > 20); assert.deepEqual(sections, F.OWN_SECTIONS);
-  for (const {name, step = false, own = false, least, most, what} of numbers) assert.deepEqual([F.leastOf(name, step, own), ...F.mostOf(name, step, own)], [least, most, what], name);
+  for (const {name, step = false, own, drawn, least, most, what} of numbers) { const part = own ? 'own' : drawn ? 'drawn' : 'other'; assert.deepEqual([F.leastOf(name, step, part), ...F.mostOf(name, step, part)], [least, most, what], name); }
   const hearth = load('content/kinds/camp/hearth.json');
   const over = change => { const e = copy(hearth); change(e); return F.validateEntry(e).filter(f => f.reason.includes('at most, from')).map(f => f.path); };
   const wait = e => Object.entries(e.forms).flatMap(([n, f]) => (f.steps ?? []).map((s, i) => [`forms.${n}.steps.${i}.us`, s])).find(([, s]) => s.step === 'wait');
   assert.deepEqual(over(() => {}), []);
   assert.deepEqual(over(e => { wait(e)[1].us = 86_400_000_001; }), [wait(hearth)[0]]);
   assert.deepEqual(over(e => { e.geometry.bounds_mm[0] = F.OWN_LENGTH_MOST_MM + 1; }), ['geometry.bounds_mm.0']);
+  const list = name => JSON.parse(rust.match(new RegExp(`const ${name}: \\[&str; \\d+\\] = (\\[[^\\]]*\\]);`))[1].replace(/,\s*\]/, ']'));
+  assert.deepEqual(list('DRAWN_LENGTHS'), F.DRAWN_LENGTHS); has('DRAWN_SCALE_MOST', '10_000');
+  const page = read('apps/web/src/v2-engine/creator-kinds.ts').match(/SHAPE_LENGTH = new Set\((\[[^\]]*\])\)/)[1];
+  assert.deepEqual(JSON.parse(page.replaceAll("'", '"')).filter(k => !F.DRAWN_LENGTHS.includes(k)), []);
+  assert.deepEqual(over(e => { Object.assign(e.looks.shape.shapes[0], {size: [F.OWN_LENGTH_MOST_MM, 1, F.OWN_LENGTH_MOST_MM + 1], scale: [10_001, 1, 1]}); }), ['looks.shape.shapes.0.size.2', 'looks.shape.shapes.0.scale.0']);
   const chest = (far, own) => { const e = load('content/kinds/storage/chest.json'); e.links.looker.within_mm = far; e.points.stand.at_mm = [0, 0, -own]; return F.validateEntry(e).filter(f => f.reason.includes('at most, from')).map(f => f.path).sort(); };
   assert.deepEqual(chest(F.LENGTH_MOST_MM, F.OWN_LENGTH_MOST_MM), []);
   assert.deepEqual(chest(F.LENGTH_MOST_MM + 1, F.OWN_LENGTH_MOST_MM + 1), ['links.looker.within_mm', 'points.stand.at_mm.2']);
-  const near = [], walk = (v, key, step, at, own = false) => {
-    if (typeof v === 'number') { const [most] = F.mostOf(key, step, own); if (most < Number.MAX_SAFE_INTEGER && Math.abs(v) * (key === 'bounds_mm' ? 2 : 10) > most && key !== 'for_s') near.push(`${at} ${v}`); }
-    else if (Array.isArray(v)) v.forEach((x, i) => walk(x, key, step, `${at}.${i}`, own));
-    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, k, 'step' in v, `${at}.${k}`, own || (key === '' && F.OWN_SECTIONS.includes(k)));
+  const near = [], walk = (v, key, step, at, part = 'whole') => {
+    if (typeof v === 'number') { const [most] = F.mostOf(key, step, part); if (most < Number.MAX_SAFE_INTEGER && Math.abs(v) * (key === 'bounds_mm' || part === 'drawn' ? 2 : 10) > most && key !== 'for_s') near.push(`${at} ${v}`); }
+    else if (Array.isArray(v)) v.forEach((x, i) => walk(x, key, step, `${at}.${i}`, part));
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, k, 'step' in v, `${at}.${k}`, F.partOf(part, k));
   };
   const files = readdirSync(root + 'content/kinds', {recursive: true}).filter(f => f.endsWith('.json'));
   assert.ok(files.length > 400);
