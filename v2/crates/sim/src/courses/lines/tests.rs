@@ -790,7 +790,7 @@ fn a_thing_drawn_onto_its_way_goes_over_all_the_ground_between() {
 #[test]
 fn every_number_of_a_line_at_its_most_and_least_is_run_or_refused() {
     use crate::courses::driven::Moving;
-    use replica::kinds::defined::most_of;
+    use replica::kinds::defined::{TOP, most_of};
     let ride = |n: [i128; 4]| {
         parse(&format!(
             r#"{{"ride":{{"line":{{"along":["w"],"calls_at":["s"],"stands_ms":{},"waits_ms":{}}},"returns":false,"speed_mm_s":{},"turn_mm":{},"ground":"level"}}}}"#,
@@ -798,7 +798,8 @@ fn every_number_of_a_line_at_its_most_and_least_is_run_or_refused() {
         ))
         .unwrap()
     };
-    let most = ["stands_ms", "waits_ms", "speed_mm_s", "turn_mm"].map(|k| most_of(k, false).0);
+    let of = |k| most_of(TOP.named(k, false)).0;
+    let most = ["stands_ms", "waits_ms", "speed_mm_s", "turn_mm"].map(of);
     let plain = [20_000, 60_000, 8_000, 10_000];
     let mut tried = vec![most, [1; 4]];
     for k in 0..4 {
