@@ -9044,9 +9044,9 @@ impl Clock {
             e.lockstep = self.lockstep;
             // #10182: what goes from stop to stop comes to its stops and leaves them, or waits for whoever gets on.
             let (forms, live) = (&self.forms.forms, self.replica.tree());
+            e.lines_asked(&b.runner.controller, now);
             e.lines_tick(
                 live,
-                &b.runner.controller,
                 &mut b.slots,
                 &b.town,
                 (now, self.tick_us),
