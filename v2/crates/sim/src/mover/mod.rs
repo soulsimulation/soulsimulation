@@ -804,14 +804,17 @@ impl Surface {
             return refuse("level-chord.unsupported", "endpoint is outside the surface");
         }
         let mut crossed = Vec::new();
+        let mut leg = self.cut.terrain.as_ref().map(|land| land.leg(from, to));
         let check = |q: u32, t: u32| {
             let (v, idx, _) = &self.cut.pieces[q as usize].tris[t as usize];
             if orient(v[0], v[1], v[2]) <= 0 {
                 return false;
             }
             crossed.push(*v);
-            if let Some(terrain) = self.cut.terrain_at(q, t) {
-                return terrain.check_level_chord(from, to, v, y);
+            if self.cut.terrain_at(q, t).is_some()
+                && let Some(leg) = &mut leg
+            {
+                return leg.level(v, y);
             }
             // A plane's height along a line is affine: equality at both ends proves
             // every point in each traversed triangle, without rounding the plane.
