@@ -52,7 +52,7 @@ export const paneSunUniforms = {
   /** `pale` of the record. */
   uPaneSunPale: { value: 0 },
   /** For pale bodies: the power of the light's colour, 1 for as it is; how much stronger it is than the others' light where a
-   *  patch is as dark as its middle, and how much darker than clear sunlight that is. */
+   *  patch is as dark as its middle, and how much darker than clear sunlight that is (below 0: brighter). */
   uPaneSunOnThings: { value: new THREE.Vector3(1, 0, 1) },
   /** The panes' mean colour, and the box all of them stand in. */
   uPaneSunMean: { value: new THREE.Color(1, 1, 1) }, uPaneSunMin: { value: new THREE.Vector3() }, uPaneSunMax: { value: new THREE.Vector3() },
@@ -236,7 +236,7 @@ registerLookFrame({
       const high = THREE.MathUtils.smoothstep(sun.y, ...LOW_TO_HIGH), at = (low: number, noon: number) => THREE.MathUtils.lerp(low, noon, high);
       bright.value = at(v.lowSunBright, v.sunBright); paneSunUniforms.uPaneSunPale.value = at(v.lowSunPale, v.sunPale);
       const middle = at(v.lowSunMiddle, v.sunMiddle), thinner = v.sunOnThings !== 0 && middle > v.sunOnThings;
-      paneSunUniforms.uPaneSunOnThings.value.set(thinner ? v.sunOnThings / middle : 1, v.sunBright / Math.max(bright.value, 1e-3) - 1, Math.max(1 - bright.value, 1e-3));
+      paneSunUniforms.uPaneSunOnThings.value.set(thinner ? v.sunOnThings / middle : 1, v.sunBright / Math.max(bright.value, 1e-3) - 1, 1 - bright.value || 1e-3);
       depth.value.set(middle, v.rimDepth, Math.max(v.sunRimWidth, 1e-3));
       toSun.value.copy(sun); draw(renderer); drawnAt.copy(sun);
     }
