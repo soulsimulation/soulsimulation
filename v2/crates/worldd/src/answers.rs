@@ -8783,16 +8783,20 @@ impl Clock {
                 continue;
             };
             match h.daylight.fire(&t.name, t.due, &announced) {
-                Ok(w) => self.put_sky(t.due, w),
+                // One due between this tick and the next is written now, at this tick's time: what the tick writes after
+                // it is never earlier (#10251).
+                Ok(w) => self.put_sky(t.due.min(now), w),
                 Err(r) => eprintln!("worldd: the sky's {} did not fire: {r}", t.name.as_str()),
             }
         }
     }
 
-    /// Step 1 for loose things (F10b, #3476): each end due before the next tick's start, written at its due time.
+    /// Step 1 for loose things (F10b, #3476): each end due before the next tick's start, written at its due time, or at
+    /// this tick's when that is earlier (#10251: what the tick writes after it is never earlier).
     fn fire_loose(&mut self, now: Micros) {
         let before = now + self.tick_us;
-        while let Some(e) = self.loose.next(self.replica.tree(), before) {
+        while let Some(mut e) = self.loose.next(self.replica.tree(), before) {
+            e.envelope.at = e.envelope.at.min(now);
             self.write_own(vec![e], "a loose thing's end");
         }
     }
@@ -9826,7 +9830,7 @@ impl Clock {
         // late wake), but that can be before what this tick already wrote (a place's hand-off of the body at `now`,
         // then the form's link stamped a tick earlier). There the effect happens at its commit, as a delayed part's
         // does (`crews_parts`): never before an entry the log already holds, so its world time never runs backward.
-        self.never_back(&mut effects);
+        // ([`Clock::commit_free`]: each part of its own too, when the acts are written one by one.)
         if !effects.is_empty() && self.commit_free(effects.clone()).is_err() {
             let mut groups: Vec<(Option<Id>, Vec<Effect>)> = Vec::new();
             for e in effects {
@@ -10167,8 +10171,10 @@ impl Clock {
         })
     }
 
-    /// [`Clock::commit_forms`] for what is still free ([`Clock::still_free`]).
+    /// [`Clock::commit_forms`] for what is still free ([`Clock::still_free`]), never before what the tick already wrote
+    /// ([`Clock::never_back`]).
     fn commit_free(&mut self, mut effects: Vec<Effect>) -> R<()> {
+        self.never_back(&mut effects);
         self.forms
             .record_membership(self.replica.tree(), &mut effects);
         self.still_free(&effects, &[])?;
