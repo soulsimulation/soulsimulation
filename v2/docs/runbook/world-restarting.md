@@ -340,8 +340,9 @@ settings the machine's worlds start with, and the world's store generation from 
 
 **Look.** `ops archive-compare <instance> --dir <the world's folder>` reads the archive and the shipped log from record 0
 and compares them, record by record, as far as the archive reaches. It writes nothing and the world may run meanwhile; a
-read-only key is enough. It reads as much as the world has ever logged, one piece after the other: reckon with about 20
-minutes for each day the world has run (reckoned at 0.14 s a piece, not measured on a real world). It ends with 0 and `the archive's <n> closed
+read-only key is enough. It reads as much as the world has ever logged, 16 pieces at once, and says once a minute
+how far it is: reckon with two to three minutes for each day the world has run (9,400 pieces, about a day, took 137 s from
+a stand-in store that answers after 0.14 s; not measured on a real world). It ends with 0 and `the archive's <n> closed
 parts are the log's` (a fork's: records), or with 1 and why:
 
 | it says | what to do |
@@ -367,10 +368,11 @@ world is stopped meanwhile. A request that the store does not answer it makes ag
 
 It holds the lock of the log in the world's folder all the while, so a world that runs is refused (`log-locked`), and so is
 a second remake, and the world cannot start meanwhile. A folder without a log has no lock: that is refused too
-(`log-missing`). `--without-lock` goes on without it, also with `--generation` in place of `--dir`: then nothing here
-tells a running world for sure. A running world writes its directory record only with a checkpoint, at most once in ten
-minutes; a remake that sees it written stops (`archive-world-runs`), but a shorter one passes over it. So first make sure
-that the world is stopped on every machine.
+(`log-missing`). `claim-taken` says that the world last ran from another folder: use that one, with the world stopped
+there. `--without-lock` goes on without the lock and without that check, also with `--generation` in place of `--dir`:
+then nothing here tells a running world for sure. A running world writes its directory record only with a checkpoint, at
+most once in ten minutes; a remake that sees it written stops (`archive-world-runs`), but a shorter one passes over it.
+So first make sure that the world is stopped on every machine.
 
 One run at a time. Cut off at any place, it is finished by running it again; when only the connection dropped, first make
 sure that the run has ended on the machine. Without the lock a second run takes over, and the first stops
