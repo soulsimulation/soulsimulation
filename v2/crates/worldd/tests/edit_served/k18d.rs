@@ -1,7 +1,7 @@
 //! Committed creator geometry must reach the already-running planner before the next ordinary move.
 use super::*;
 
-fn row(values: &[i64]) -> Value {
+pub(super) fn row(values: &[i64]) -> Value {
     Value::Array(values.iter().copied().map(int).collect())
 }
 
