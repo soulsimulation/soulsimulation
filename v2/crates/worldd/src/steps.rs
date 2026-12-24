@@ -245,7 +245,10 @@ fn laid(stands: Quat, yaw: i64) -> Result<Quat, replica::pose::PoseRefusal> {
 
 /// Whether `p` lies on the ground behind one who looks from `at` along `toward`, less than `far` µm away.
 fn behind((at, toward): (Vec3, Vec3), p: Vec3, far: i64) -> bool {
-    let (x, z) = (i128::from(p.x) - i128::from(at.x), i128::from(p.z) - i128::from(at.z));
+    let (x, z) = (
+        i128::from(p.x) - i128::from(at.x),
+        i128::from(p.z) - i128::from(at.z),
+    );
     x * i128::from(toward.x) + z * i128::from(toward.z) < 0
         && x * x + z * z < i128::from(far).pow(2)
 }
@@ -7880,8 +7883,8 @@ impl Engine {
             return None;
         };
         let turn = crate::assembly::slot_turn(&self.asm.as_ref()?.slot_turns, kind, slot).ok()?;
-        let toward = laid(turn, yaw).ok()?.rotate(Vec3::new(0, 1 << 20, 0));
-        let toward = toward.ok()?;
+        let raised = laid(turn, i64::try_from(yaw).ok()?).ok()?;
+        let toward = raised.rotate(Vec3::new(0, 1 << 20, 0)).ok()?;
         let point = |n| sim::ground::scene::slot_point(tree, ph, n);
         let at = point(slot)?;
         let admits = &self.rules.kinds.get(kind)?.slots;

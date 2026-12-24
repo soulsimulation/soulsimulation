@@ -288,13 +288,7 @@ fn i9142_the_last_frame_of_a_row_is_raised_from_outside_it() {
 /// the build went on with an end.
 #[test]
 fn i9142_the_ends_of_a_row_wait_for_the_middle_while_its_ground_is_barred() {
-    let row = row(
-        "middle",
-        &[],
-        (4, -9),
-        &EAST,
-        &[(0, 1_000), (0, -1_000)],
-    );
+    let row = row("middle", &[], (4, -9), &EAST, &[(0, 1_000), (0, -1_000)]);
     let ends = || {
         let (copy, _) = served_copy(&row.w);
         [2, 7].map(|k| in_slot(copy.tree(), row.site, k))
@@ -323,5 +317,10 @@ fn i9142_the_ends_of_a_row_wait_for_the_middle_while_its_ground_is_barred() {
         .collect();
     super::member_wait::edit_more(&row.w, &row.socket, row.author, &gone);
     row.fills(1, Duration::from_secs(700));
-    assert_eq!(ends(), [None; 2], "the middle is the first; said {:?}", row.said());
+    assert_eq!(
+        ends(),
+        [None; 2],
+        "the middle is the first; said {:?}",
+        row.said()
+    );
 }
