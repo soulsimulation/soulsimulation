@@ -610,7 +610,8 @@ impl<S: Store> Packer<S> {
         Ok(p)
     }
 
-    fn open_based(store: S, prefix: &str, base: &Base) -> R<Self> {
+    /// A packer for a based archive, from `base` or after the newest object its head reaches.
+    pub fn open_based(store: S, prefix: &str, base: &Base) -> R<Self> {
         let header = Header::read(&base.header)?;
         let tree = base.tree()?;
         let root = tree.node(tree.root()).ok_or_else(|| Refusal {
@@ -2288,6 +2289,56 @@ fn get<S: Store>(store: &S, key: &str) -> R<Vec<u8>> {
     }
 }
 
+/// The base `head` names, checked; none for an archive that has none.
+pub fn stored_base<S: Store>(store: &S, prefix: &str, head: &Head) -> R<Option<Base>> {
+    let Some(hash) = head.base else {
+        return Ok(None);
+    };
+    let bytes = get(
+        store,
+        &format!("{prefix}archive/base/{}", replica::encode::to_hex(&hash)),
+    )?;
+    if sha256(&bytes) != hash {
+        return refuse("archive-base-hash", "base digest differs");
+    }
+    let base = Base::stored(&bytes)?;
+    let tree = base.tree()?;
+    let root = tree.node(tree.root()).ok_or_else(|| Refusal {
+        name: "archive-base",
+        detail: "root missing".into(),
+    })?;
+    if root.id() != head.root || *root.kind() != head.kind {
+        return refuse("archive-base-mismatch", "head root differs");
+    }
+    Ok(Some(base))
+}
+
+/// The row of each closed object that `head` reaches, of every epoch, the oldest first; no object is read.
+pub fn closed_rows<S: Store>(store: &S, head: &Head) -> R<Vec<Row>> {
+    let mut rows: Vec<Row> = Vec::new();
+    let mut visited = BTreeSet::new();
+    let mut next = Some(head.newest.clone()).filter(|k| !k.is_empty());
+    while let Some(k) = next {
+        if !visited.insert(k.clone()) {
+            return refuse("archive-gap", "manifest cycle");
+        }
+        let m = Manifest::read(&get(store, &k)?)?;
+        rows.extend(m.rows.into_iter().rev());
+        next = m.previous;
+    }
+    rows.reverse();
+    Ok(rows)
+}
+
+/// The closed object of `row`, checked against the SHA-256 the row names and its CRC-32C.
+pub fn closed_object<S: Store>(store: &S, row: &Row) -> R<Segment> {
+    let bytes = get(store, &row.key)?;
+    if sha256(&bytes) != row.sha256 {
+        return refuse("archive-hash", row.key.clone());
+    }
+    Segment::read(&bytes)
+}
+
 /// Reads a world's archive from the store alone (rule 5): the head, each manifest back to the first, and each object,
 /// checked against the SHA-256 its manifest names and its CRC-32C; records must run on without a gap in each epoch.
 pub fn fetch<S: Store>(store: &S, prefix: &str) -> R<Fetched> {
@@ -2299,28 +2350,7 @@ pub fn fetch<S: Store>(store: &S, prefix: &str) -> R<Fetched> {
         head.newest
     ));
     let mut manifests = Vec::new();
-    let base = match head.base {
-        Some(hash) => {
-            let bytes = get(
-                store,
-                &format!("{prefix}archive/base/{}", replica::encode::to_hex(&hash)),
-            )?;
-            if sha256(&bytes) != hash {
-                return refuse("archive-base-hash", "base digest differs");
-            }
-            let base = Base::stored(&bytes)?;
-            let tree = base.tree()?;
-            let root = tree.node(tree.root()).ok_or_else(|| Refusal {
-                name: "archive-base",
-                detail: "root missing".into(),
-            })?;
-            if root.id() != head.root || *root.kind() != head.kind {
-                return refuse("archive-base-mismatch", "head root differs");
-            }
-            Some(base)
-        }
-        None => None,
-    };
+    let base = stored_base(store, prefix, &head)?;
     let mut next = (!head.newest.is_empty()).then(|| head.newest.clone());
     let mut visited = std::collections::BTreeSet::new();
     while let Some(k) = next {
