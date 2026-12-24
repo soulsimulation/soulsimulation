@@ -76,6 +76,7 @@
 //!     publishes the same bytes. The current and previous generations are always kept; older ones are removed once
 //!     their last write is `SOULS_STREAM_PRUNE_GRACE_S` (600) seconds old. World time and the tick are untouched.
 
+pub mod far;
 pub mod lz;
 pub mod public;
 #[cfg(any(test, all(target_arch = "wasm32", not(feature = "checker"))))]

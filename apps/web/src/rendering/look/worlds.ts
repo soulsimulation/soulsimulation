@@ -18,6 +18,9 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
       // lamps
       lamps: ['entity garden-bubble-*'],
 
+      // bodies that throw a sun shadow, #10211
+      bodies: tiered(['body:*'], []),
+
       // box
       box: [-108, -3, -76, 108, 58, 76],
 
@@ -89,7 +92,8 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // air, #9944
     air: { tint: '#ffe2c4', beams: 4, open: 0.03, sky: 0.12, glow: 0.015, specks: 800, haze: 5000 },
 
-    // bounce, #9945
+    // light from the ground, #9945
+    bounce: { strength: 1, lamps: 0.5, across: 256 },
 
     // motion, #9946
 

@@ -4674,13 +4674,15 @@ impl Clock {
                 self.places_follow();
             }
             // #9143: an order to wait in line for a role names the role's link and how many it takes; both are checked
-            // against the thing's entry here, where the entries are, before the order is read.
+            // against the thing's entry here, where the entries are, before the order is read. A thing that is not there has
+            // no entry to check against: the order itself answers that (#3915).
+            let there = |t: Id| !hidden && self.replica.tree().handle(t).is_some();
             let role = match (
                 intent.verb.as_str(),
                 &intent.target,
                 intent.parameters.get(&2),
             ) {
-                ("souls:queue", Some(Target::Node(t)), Some(Value::Text(link))) if !hidden => {
+                ("souls:queue", Some(Target::Node(t)), Some(Value::Text(link))) if there(*t) => {
                     let most = self.forms.role_most(self.replica.tree(), *t, link.as_str());
                     match (most, intent.parameters.get(&3)) {
                         (Some(m), Some(Value::Uint(n))) if m == *n => Ok(()),
@@ -8198,8 +8200,22 @@ impl Clock {
         }
     }
 
-    /// [`Clock::write_own`], the refusal handed back.
-    fn try_own(&mut self, effects: Vec<Effect>) -> R<()> {
+    /// Raises the time of each of `effects`, about to be written, to the latest this tick's entries already have, and to
+    /// the one before it: the world's time in the log never runs back (#5730, #10251). A reader of a minute of the past
+    /// refuses the whole minute for one entry that does.
+    fn never_back(&self, effects: &mut [Effect]) {
+        let written = self.effects.iter().map(|e| e.envelope.at);
+        let mut floor = written.max().unwrap_or(Micros::MIN);
+        for e in effects {
+            e.envelope.at = e.envelope.at.max(floor);
+            floor = e.envelope.at;
+        }
+    }
+
+    /// [`Clock::write_own`], the refusal handed back. A seat move, or the ladder's record, has the time of the bodies'
+    /// step it began in, a tick before what the tick's acts already wrote (#10251): [`Clock::never_back`].
+    fn try_own(&mut self, mut effects: Vec<Effect>) -> R<()> {
+        self.never_back(&mut effects);
         let first = self.replica.version();
         let effects: Vec<Value> = effects
             .into_iter()
@@ -8792,16 +8808,20 @@ impl Clock {
                 continue;
             };
             match h.daylight.fire(&t.name, t.due, &announced) {
-                Ok(w) => self.put_sky(t.due, w),
+                // One due between this tick and the next is written now, at this tick's time: what the tick writes after
+                // it is never earlier (#10251).
+                Ok(w) => self.put_sky(t.due.min(now), w),
                 Err(r) => eprintln!("worldd: the sky's {} did not fire: {r}", t.name.as_str()),
             }
         }
     }
 
-    /// Step 1 for loose things (F10b, #3476): each end due before the next tick's start, written at its due time.
+    /// Step 1 for loose things (F10b, #3476): each end due before the next tick's start, written at its due time, or at
+    /// this tick's when that is earlier (#10251: what the tick writes after it is never earlier).
     fn fire_loose(&mut self, now: Micros) {
         let before = now + self.tick_us;
-        while let Some(e) = self.loose.next(self.replica.tree(), before) {
+        while let Some(mut e) = self.loose.next(self.replica.tree(), before) {
+            e.envelope.at = e.envelope.at.min(now);
             self.write_own(vec![e], "a loose thing's end");
         }
     }
@@ -9197,9 +9217,9 @@ impl Clock {
             parameters: BTreeMap::new(),
             ..asked.clone()
         });
-        // #8920: hiding before privacy. A seat kept from the Soul in a closed container is not there for it: never
-        // bound, named as the nearest, counted as a seat of the kind there, or told how far it is.
-        let seen = |t: Id| !self.forms.hides_from(tree, t, body);
+        // #8920: hiding before privacy. A seat not everyone may see is sat on by nobody (#8878, #3915), whoever sees it:
+        // never bound, named as the nearest, counted as a seat of the kind there, or told how far it is.
+        let seen = |t: Id| !self.closed.hidden_from_all(tree, t);
         let mine = |t: Id| seen(t) && replica::who_may::private_to(tree, t, soul).is_none();
         let fits = |t: Id| {
             probe.borrow_mut().target = Some(Target::Node(t));
@@ -9890,16 +9910,8 @@ impl Clock {
         // late wake), but that can be before what this tick already wrote (a place's hand-off of the body at `now`,
         // then the form's link stamped a tick earlier). There the effect happens at its commit, as a delayed part's
         // does (`crews_parts`): never before an entry the log already holds, so its world time never runs backward.
-        let mut floor = self
-            .effects
-            .iter()
-            .map(|e| e.envelope.at)
-            .max()
-            .unwrap_or(Micros::MIN);
-        for e in &mut effects {
-            e.envelope.at = e.envelope.at.max(floor);
-            floor = e.envelope.at;
-        }
+        // ([`Clock::commit_forms`]: so is each part of its own when the acts are written one by one, and a refused
+        // one's end.)
         if !effects.is_empty() && self.commit_free(effects.clone()).is_err() {
             let mut groups: Vec<(Option<Id>, Vec<Effect>)> = Vec::new();
             for e in effects {
@@ -10250,8 +10262,10 @@ impl Clock {
         })
     }
 
-    /// [`Clock::commit_forms`] for what is still free ([`Clock::still_free`]).
+    /// [`Clock::commit_forms`] for what is still free ([`Clock::still_free`]), never before what the tick already wrote
+    /// ([`Clock::never_back`]).
     fn commit_free(&mut self, mut effects: Vec<Effect>) -> R<()> {
+        self.never_back(&mut effects);
         self.forms
             .record_membership(self.replica.tree(), &mut effects);
         self.still_free(&effects, &[])?;
@@ -10259,7 +10273,8 @@ impl Clock {
     }
 
     /// `effects` numbered from the replica's next sequence and applied as one part, each handed to the forms as
-    /// logged; or the world's refusal, nothing written.
+    /// logged; or the world's refusal, nothing written. None is before what the tick already wrote, a refused run's
+    /// end too ([`Clock::never_back`]).
     fn commit_forms(&mut self, mut effects: Vec<Effect>) -> R<()> {
         // A kept leave's answer is part of its acceptance: written in the same part that keeps it.
         engine::steps::append_member_leave_answers(&mut effects, |intent| {
@@ -10271,6 +10286,7 @@ impl Clock {
                 request: Intent::read(&encode(&open.intent).ok()?).ok()?,
             })
         })?;
+        self.never_back(&mut effects);
         for (k, e) in effects.iter_mut().enumerate() {
             e.envelope.sequence = self.replica.version() + k as u64;
         }
