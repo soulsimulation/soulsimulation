@@ -87,11 +87,9 @@ export const paneGlass = {
   sunPale: 0,
   /** The same under a low sun. */
   lowSunPale: 0,
-  /** The depth of the middle for that light on pale bodies, at the strength of a high sun: they show all of its colour, where red
-   *  ground takes most of it away. 0: as on everything else. And from where to where a body's darkest channel makes it pale. */
-  sunOnPale: 0,
-  sunPaleFrom: 0.2,
-  sunPaleTo: 0.4,
+  /** The depth of the middle for that light on all but the ground, at the strength of a high sun: ceramic, stems and skin show
+   *  all of its colour, where red ground takes most of it away. 0: as on the ground. */
+  sunOnThings: 0,
 };
 
 /** As many bodies with panes as a world is drawn with; more than that, and the smallest go by the box they stand in. */
