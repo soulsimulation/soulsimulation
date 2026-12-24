@@ -205,13 +205,15 @@ fn boxes(driven: &[Thing]) -> Vec<(&'static str, [i64; 2], [i64; 2])> {
 /// Where the first driven thing stands at the start, mm.
 const START: [i64; 2] = [20_000, 22_000];
 
-/// A thing of the library that is driven, as it stands in the seeded world: its name, its kind there, where, its own
-/// box there (none: it lies on no walkers' map), and what its entry says of its size, its turn and its speed, mm.
+/// A thing of the library that is driven, as it stands in the seeded world: its name, its kind there, where and how it is
+/// turned, its own box there (none: it lies on no walkers' map), and what its entry says of its size, its turn and its
+/// speed, mm.
 #[derive(Clone, Copy)]
 struct Thing {
     name: &'static str,
     kind: &'static str,
     at: [i64; 2],
+    yaw: i64,
     solid: &'static str,
     half: [i64; 2],
     turn: Option<i64>,
@@ -222,6 +224,7 @@ const BICYCLE: Thing = Thing {
     name: "bicycle",
     kind: "core-bicycle",
     at: START,
+    yaw: 0,
     solid: "[0, 0, 100, 850, 0, 0, 1000, 0, 0]",
     half: [275, 900],
     turn: None,
@@ -232,6 +235,7 @@ const CAR: Thing = Thing {
     name: "car",
     kind: "core-open-car",
     at: START,
+    yaw: 0,
     solid: "[0, 0, 850, 1850, 0, 0, 1400, 0, 0]",
     half: [850, 1_850],
     turn: Some(4_500),
@@ -243,6 +247,7 @@ const SOFA: Thing = Thing {
     name: "sofa",
     kind: "core-castor_sofa",
     at: START,
+    yaw: 0,
     solid: "[0, 0, 1000, 450, 0, 0, 900, 0, 0]",
     half: [1_000, 450],
     turn: None,
@@ -289,10 +294,10 @@ fn world(driven: &[Thing]) -> String {
     let Json::Obj(top) = &mut f else {
         panic!("facts")
     };
-    let on_ground = |id: &str, kind: &str, [x, z]: [i64; 2], solids: &str| {
+    let on_ground = |id: &str, kind: &str, [x, z]: [i64; 2], yaw: i64, solids: &str| {
         json::parse(&format!(
             r#"{{"id": "{id}", "def": "{kind}@1", "ref": "{kind}@1", "parent": null,
-                "pose": [{x}, 0, {z}, 0], "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "{id}",
+                "pose": [{x}, 0, {z}, {yaw}], "world": [{x}, 0, {z}, {yaw}], "scale_ppm": 1000000, "name": "{id}",
                 "solids": [{solids}]}}"#
         ))
         .unwrap()
@@ -313,12 +318,12 @@ fn world(driven: &[Thing]) -> String {
             }
             ("things", Json::Arr(a)) => {
                 for d in driven {
-                    a.push(on_ground(d.name, d.kind, d.at, d.solid));
+                    a.push(on_ground(d.name, d.kind, d.at, d.yaw, d.solid));
                 }
-                a.push(on_ground(LOAD.0, "testworld-rack-upright", LOAD.1, ""));
+                a.push(on_ground(LOAD.0, "testworld-rack-upright", LOAD.1, 0, ""));
                 for (id, at, half) in boxes(driven) {
                     let solid = format!("[0, 0, {}, {}, 0, 0, 2000, 5, 0]", half[0], half[1]);
-                    a.push(on_ground(id, "testworld-box", at, &solid));
+                    a.push(on_ground(id, "testworld-box", at, 0, &solid));
                 }
             }
             _ => {}
@@ -504,6 +509,12 @@ fn make(of: Thing) -> Make {
     Make::new(&[size], Vec::new(), turn, of.speed * 1_000).unwrap()
 }
 
+/// The yaw of something turned so, mdeg.
+fn turned(q: replica::pose::Quat) -> i64 {
+    let front = q.rotate(Vec3::new(1 << 20, 0, 0)).unwrap();
+    sim::activity::places::yaw_of(front.x, front.z).unwrap()
+}
+
 impl Ride {
     fn read(dir: &Path, thing: Id, of: Thing) -> Ride {
         let mut ride = Ride {
@@ -530,7 +541,7 @@ impl Ride {
                         for c in cs {
                             match c.change {
                                 Change::Create { node, pose, .. } if node == thing => {
-                                    ride.legs.push((at, pose.position, 0, None));
+                                    ride.legs.push((at, pose.position, turned(pose.orientation), None));
                                 }
                                 Change::Set {
                                     node, field, to, ..
@@ -550,9 +561,7 @@ impl Ride {
                         }
                     }
                     Body::Transfer(TransferRec::Leave { node, pose, .. }) if node == thing => {
-                        let front = pose.orientation.rotate(Vec3::new(1 << 20, 0, 0)).unwrap();
-                        let yaw = sim::activity::places::yaw_of(front.x, front.z).unwrap();
-                        ride.legs.push((at, pose.position, yaw, None));
+                        ride.legs.push((at, pose.position, turned(pose.orientation), None));
                     }
                     _ => {}
                 }
@@ -1165,7 +1174,12 @@ fn two_cars_that_wait_for_each_other_both_come_to_a_stand() {
         at: [20_000, -70_000],
         ..CAR
     };
-    let place = Place::with("two-cars", &[CAR, other]);
+    // Its front toward the lane, as the other's is.
+    let first = Thing {
+        yaw: 180_000,
+        ..CAR
+    };
+    let place = Place::with("two-cars", &[first, other]);
     let served = serve(&place.dir);
     let ids = [place.thing, place.im.nodes["car-2"]];
     let (mut a, one) = place.join(1);
