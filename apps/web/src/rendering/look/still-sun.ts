@@ -14,6 +14,7 @@ import type { StillShadow } from '../SunShadowCache.ts';
 import { dress, passOver, StillSides, type Box, type Sides } from './still-sides.ts';
 import { holdsAll, standOf, StillThings, type Stand } from './still-things.ts';
 import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
+import { tellSunRim } from './sun-shade.ts';
 
 /** The map's size in texels, and texels left free at its sides for the filter. */
 const WIDE = 3840, HIGH = 2880, FREE = 8;
@@ -142,7 +143,10 @@ export class StillSun implements StillShadow {
     if (!source || !(sun.intensity > 0)) return;
     const top = topOf(this.baked), revision = source.revision() + ((this.baked.userData.stillChanged as number | undefined) ?? 0), other = key !== this.box, anew = this.things.changed(top, now) || revision !== this.revision || other;
     if (other) this.shownOf = NOTHING;   // of another box: the page draws all until this one's map is there
-    if (anew) { this.revision = revision; this.box = key; this.collect(top, source.statics(), now, box); this.stale = this.hurry = true; }
+    if (anew) {
+      this.revision = revision; this.box = key; this.collect(top, source.statics(), now, box); this.stale = this.hurry = true;
+      if (this.shown) this.renderer.shadowMap.needsUpdate = true;   // the page draws its shadows in every second picture only: what came has its own in this one
+    }
     if (!this.shown && !this.parts.length) return;   // a world still on its way: an empty map would take the place of the page's own
     const behind = this.shown ? THREE.MathUtils.radToDeg(this.dir.angleTo(this.shownFor)) : Infinity;
     if (this.at < 0 && !this.stale && behind < SUN_STEP) return;
@@ -243,7 +247,7 @@ export function stillSun(): LookFrame {
     id: 'still-sun', order: -95, // after the sun's own strength, before whoever reads its maps
     start() { const unask = lookProbe('__stillSun', () => still?.stats); return () => { unask(); stop(); sunAtUniforms.tSunStill.value = null; }; },
     frame({ renderer, light, tier, shot, record: { light: { wholeShadows }, subjects: { box } } }: LookFrameContext) {
-      tellSunAt(light);
+      tellSunAt(light); tellSunRim(light.sun.shadow);
       if (!wholeShadows || !box || tier !== 'full' || !light.baked || renderer.capabilities.maxTextureSize < WIDE) { if (still) stop(); return; }
       (still ??= new StillSun(renderer, light.baked)).aim(box, light.sun, performance.now(), shot);
     },

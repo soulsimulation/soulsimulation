@@ -27,8 +27,9 @@
 //! world's directory record is written meanwhile, but a running world writes that only with a checkpoint, at most once in
 //! ten minutes. From before the first removal until the new one is compared the store holds a mark ([`MARK`]) with the run's
 //! own token; a run that was cut off is finished by the next, which takes the mark over, unless the archive that is there
-//! by then is ahead of the log. One run at a time: one whose mark is no longer its own removes nothing more. Two at once
-//! can leave an archive without its head, and no mark: `--from-copy` makes it again by the head of a copy put aside.
+//! by then is ahead of the log. One run at a time: one whose mark is no longer its own removes nothing more. An archive
+//! without its head or its base and with no mark, as a remake that was disturbed can leave it, is made again by those of a
+//! copy put aside: `--from-copy`.
 //!
 //! The store is `--store`, else `$WORLDD_STORE`, else `$DIRECTORY_STORE_URL`, as `ops world-restore` reads it. The world's
 //! store generation has to be said, by its folder (whose `generation` file names it) or by its label: without it the tool
@@ -43,18 +44,20 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use archive::{Head, Packer, R, Row, refuse};
+use archive::{Head, Packer, R, Row, Segment, refuse};
 use directoryd::directory::store::{Object, Store, When};
 use replica::directory::WorldRecord;
 use replica::effects::Header;
 use replica::encode::to_hex;
 use supervisor::bucket::{Bucket, Generation, Under};
+use worldd::backup_claim;
 use worldd::shipping::{self, Piece};
 
 use crate::world::err;
 use crate::world_restore::{ReadOnly, support_world};
 
-/// Beside the archive while it is made again: the label under `aside/` that holds the one before, and the run's token.
+/// Beside the archive while it is made again: the label under `aside/` of the copy whose head and base it goes by, that of
+/// the copy of the one before, and the run's token.
 const MARK: &str = "archive.remake";
 
 struct Asked {
@@ -321,7 +324,8 @@ pub fn compare(args: &[String]) -> R<()> {
 
 pub fn remake(args: &[String]) -> R<()> {
     // Before the world's record is read: nothing the world wrote until it stopped is missing from that.
-    let _log = match (
+    // Held to the end of the run.
+    let lock = match (
         args.iter().any(|a| a == "--without-lock"),
         arg(args, "--dir"),
     ) {
@@ -330,6 +334,9 @@ pub fn remake(args: &[String]) -> R<()> {
         (false, None) => return Err(err("usage", REMAKE)),
     };
     let a = asked(args, REMAKE)?;
+    if let (Some(_), Some(dir)) = (&lock, arg(args, "--dir")) {
+        last_ran_from(Path::new(&dir), &a.record)?;
+    }
     let store = Tried(&a.store);
     let pieces = Ahead::over(&store, &a.pieces)?;
     let piece = to_the_mark(a.record.mark, |at| {
@@ -391,6 +398,34 @@ fn held_log(dir: &Path) -> R<File> {
         }
     }
     refuse("log-moved", "the log is replaced each time: the world runs")
+}
+
+/// The lock in a folder tells of a world that runs from that folder only: the claim in force on the world has to be the
+/// last one made from it. A folder that never claimed, as a restored one, cannot be told by that.
+fn last_ran_from(dir: &Path, record: &WorldRecord) -> R<()> {
+    match (backup_claim::kept(dir), record.current()) {
+        (Some(kept), Some(now)) if kept != now.token => refuse(
+            backup_claim::TAKEN,
+            format!(
+                "{}: the world was last claimed from another folder (epoch {}, machine {}): use that one, with the world \
+                 stopped there",
+                dir.display(),
+                now.epoch,
+                now.machine.as_str()
+            ),
+        ),
+        (None, Some(now)) => {
+            eprintln!(
+                "archive-remake: WARNING: {} holds no claim, so nothing here tells whether the world runs elsewhere: it \
+                 was last claimed on machine {} (epoch {})",
+                dir.display(),
+                now.machine.as_str(),
+                now.epoch
+            );
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 fn counted(n: u64, head: &Head) -> String {
@@ -570,7 +605,7 @@ struct Run {
     copies: String,
     at: u64,
     token: String,
-    /// The label of a copy put aside, for an archive that has lost its head.
+    /// The label of a copy put aside, for an archive that has lost its head or its base.
     from_copy: Option<String>,
 }
 
@@ -581,7 +616,8 @@ fn none_begun<S: Store>(store: &S, prefix: &str, copies: &str) -> R<()> {
     let head = format!("/{prefix}archive/head");
     let aside = store.list(&format!("aside/{copies}"))?;
     let of = |k: &String| Some(k.strip_prefix("aside/")?.strip_suffix(&head)?.to_owned());
-    let labels: Vec<String> = aside.iter().filter_map(of).collect();
+    let mut labels: Vec<String> = aside.iter().filter_map(of).collect();
+    labels.retain(|l| is_copy(l, copies));
     if left == 0 && labels.is_empty() {
         return Ok(());
     }
@@ -598,6 +634,33 @@ fn none_begun<S: Store>(store: &S, prefix: &str, copies: &str) -> R<()> {
             ),
         },
     )
+}
+
+/// Whether `label` is a copy of this generation's archive: `copies` and the seconds, nothing else. Another generation's
+/// label may begin with the same.
+fn is_copy(label: &str, copies: &str) -> bool {
+    let at = label.strip_prefix(copies).unwrap_or_default();
+    !at.is_empty() && at.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// How far the closed objects under `archive/` reach, by their names and the last one's records: also without a head.
+fn objects_reach<S: Store>(history: &S) -> R<Option<u64>> {
+    let first = |k: &String| -> Option<u64> {
+        let name = k.strip_prefix("archive/obj/")?;
+        name.split('-').nth(1)?.parse().ok()
+    };
+    let keys = history.list("archive/obj/")?;
+    let Some(last) = keys.iter().filter_map(first).max() else {
+        return Ok(None);
+    };
+    let mut reach = last;
+    for key in keys.iter().filter(|k| first(k) == Some(last)) {
+        let object = history.get(key)?.map(|o| Segment::read(&o.bytes));
+        if let Some(Ok(object)) = object {
+            reach = reach.max(last.saturating_add(object.records.len() as u64));
+        }
+    }
+    Ok(Some(reach))
 }
 
 /// The refusals of an archive with an object or a list of it missing or damaged: it can be made again. Its base cannot.
@@ -667,23 +730,27 @@ fn remade<S: Store>(
             Err(e) => return Err(e),
         },
     };
-    // The mark: the copy's label, and the token of the run that goes on with it.
-    let label = match (&mark, &run.from_copy) {
-        (Some(m), _) => std::str::from_utf8(&m.bytes)
-            .ok()
-            .and_then(|m| Some(m.rsplit_once(' ')?.0.to_owned()))
-            .ok_or_else(|| err("archive-bad", "the remake's mark names no label"))?,
-        (None, Some(copy)) if able || !copy.starts_with(&run.copies) => {
+    // The mark: the label of the copy whose head and base it goes by, that of the copy of what it takes away (the same
+    // one but with `--from-copy`), and the token of the run that goes on with it.
+    let (label, taken) = match (&mark, &run.from_copy) {
+        (Some(m), _) => {
+            let text = std::str::from_utf8(&m.bytes).unwrap_or_default();
+            match text.split(' ').collect::<Vec<_>>()[..] {
+                [label, taken, _] => (label.to_owned(), taken.to_owned()),
+                _ => return refuse("archive-bad", "the remake's mark names no labels"),
+            }
+        }
+        (None, Some(copy)) if able || !is_copy(copy, &run.copies) => {
             return refuse(
                 "usage",
                 format!(
-                    "--from-copy {copy}: only for an archive without its head or its base, and a copy {}...",
+                    "--from-copy {copy}: only for an archive without its head or its base, and a copy {}<seconds>",
                     run.copies
                 ),
             );
         }
-        (None, Some(copy)) => copy.clone(),
-        (None, None) => fresh.clone(),
+        (None, Some(copy)) => (copy.clone(), fresh.clone()),
+        (None, None) => (fresh.clone(), fresh.clone()),
     };
     let aside = under(format!("aside/{label}/{prefix}"));
     if let Some(live) = &live {
@@ -705,19 +772,29 @@ fn remade<S: Store>(
             Err(e) => return Err(e),
         }
     }
-    if mark.is_none() && !able {
-        if run.from_copy.is_none() {
-            none_begun(patient, prefix, &run.copies)?;
-            return Ok("no archive yet: the world's next start begins one".into());
-        }
-        let Some(head) = head_of(&aside)? else {
-            return refuse("archive-missing", format!("aside/{label}/ holds no head"));
-        };
-        archive::stored_base(&aside, "", &head)?;
+    if mark.is_none() && !able && run.from_copy.is_none() {
+        none_begun(patient, prefix, &run.copies)?;
+        return Ok("no archive yet: the world's next start begins one".into());
     }
+    // What the new archive goes by: its own head and base, or the copy's.
+    let by = if mark.is_none() && able {
+        &history
+    } else {
+        &aside
+    };
+    let Some(head) = head_of(by)? else {
+        return refuse("archive-missing", format!("aside/{label}/ holds no head"));
+    };
+    let base = archive::stored_base(by, "", &head)?;
     // Every piece is read once before anything is taken away.
     let mut log = Shipped::new(&mut piece, true)?;
     while log.next()?.is_some() {}
+    if base.as_ref().is_some_and(|b| b.header != log.header) {
+        return refuse(
+            "archive-base-mismatch",
+            "the base's header is not the log's: nothing was taken away",
+        );
+    }
     if mark.is_none() {
         put_aside(patient, prefix, &fresh)?;
         let now = history.get("archive/head")?;
@@ -729,7 +806,7 @@ fn remade<S: Store>(
         }
     }
     still()?;
-    let ours = format!("{label} {}", run.token);
+    let ours = format!("{label} {taken} {}", run.token);
     let when = mark.as_ref().map_or(When::Absent, |m| When::Is(&m.etag));
     let other = || {
         err(
@@ -764,8 +841,6 @@ fn remade<S: Store>(
         })
     };
     // From here on every object under `archive/` has its copy, or was made of the shipped records by a run cut off.
-    let head = head_of(&aside)?.ok_or_else(|| err("archive-missing", "the copied head"))?;
-    let base = archive::stored_base(&aside, "", &head)?;
     remove("archive/head")?;
     for key in history.list("archive/")? {
         remove(&key)?;
@@ -786,17 +861,25 @@ fn remade<S: Store>(
         return refuse("archive-gap", format!("made again to {reach}, not {end}"));
     }
     remove(MARK)?;
-    let rows = archive::closed_rows(&aside, &head).ok();
-    let before = match rows.as_ref().and_then(|rows| rows.last()) {
-        None => "; how far it reached is not readable".into(),
-        Some(r) if r.first.saturating_add(r.count) > end => format!(
-            " and reached {}: what is past the log's end, {end}, is only there",
-            r.first.saturating_add(r.count)
-        ),
-        Some(r) => format!(" and reached {}", r.first.saturating_add(r.count)),
+    let past = |reach: u64| match reach > end {
+        true => format!(" and reached {reach}: what is past the log's end, {end}, is only there"),
+        false => format!(" and reached {reach}"),
+    };
+    let unread = "; how far it reached is not readable".to_owned();
+    let before = if label == taken {
+        let rows = archive::closed_rows(&aside, &head).ok();
+        let last = rows.as_ref().and_then(|rows| rows.last());
+        last.map_or(unread, |r| past(r.first.saturating_add(r.count)))
+    } else {
+        // Told only: the remake is done.
+        let left = objects_reach(&under(format!("aside/{taken}/{prefix}")));
+        format!(
+            "{}. Its head and base are those of the copy aside/{label}/",
+            left.ok().flatten().map_or(unread, past)
+        )
     };
     Ok(format!(
-        "made again from the shipped log: {}; the one before is under aside/{label}/{before}",
+        "made again from the shipped log: {}; the one before is under aside/{taken}/{before}",
         counted(reach, &new)
     ))
 }

@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { ONE_HAND_GESTURES, activityFrame, onRecordedHand } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
-import { GESTURES, HAND_RETURN, gestureFrom, gestureHandAt } from './take-gestures.ts';
+import { LOOPED, ONE_HAND_GESTURES, activityFrame, onRecordedHand } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
+import { GESTURES, HAND_RETURN, gestureFrom, gestureHandAt, loopHandAt, reachAt } from './take-gestures.ts';
 import { chunkOf, TICK_US, type Body } from './takes.ts';
 
 const FROM = 2000, t0 = FROM * TICK_US, frame = { rulesVersion: 'test/1', datetime: null };
@@ -96,4 +96,26 @@ test('every gesture the page draws on one arm follows the recorded hand (the poi
     const left = takeOf([gestureFrom({ name: `souls:${activity.replace('-', '_')}@1`, start: t0 + 200_000, ends: [t0 + 1_500_000], limbs: ['souls:hand-left'] })!]);
     assert.ok(!left.changes.some((c) => c[2] === 'gestureHand'), `a ${activity} recorded on the left names no arm`);
   }
+});
+
+// #10373: a move that goes on (a diner's eating) keeps the hand its record names for as long as it goes on.
+const dine = (limbs?: string[], start = t0 + 200_000) => gestureFrom({ name: 'souls:dine@1', start, ends: [start + 400_000, start + 60_000_000], ...(limbs ? { limbs } : {}) })!;
+test('eating is posed on the recorded hand while the other rests; on the right, or with no hand named, as before', () => {
+  for (const base of ['idle', 'sit', 'sit-ground']) for (const at of [0.2, 1.2, 1.7]) {
+    const f = activityFrame('eat', base, at, 'v2_a', { since: at })!, moved = onRecordedHand(f, 'left')!;
+    assert.deepEqual([moved.hands, moved.rest], [[f.hands![1], f.hands![0]], [false, true]], `${base} at ${at}`);
+    assert.equal(moved.mouth, f.mouth); assert.equal(onRecordedHand(f, 'right'), f); assert.equal(onRecordedHand(f, undefined), f);
+  }
+  const both = [...LOOPED].filter((a) => { const f = activityFrame(a, 'idle', 1.2, 'v2_a', { since: 0.6 }); return !!f && onRecordedHand(f, 'left') !== f; });
+  assert.deepEqual(both, ['eat'], 'the only drawing of a move that goes on that works with one hand today');
+});
+
+test('the hand of a move that goes on is named while the other hand takes a thing, and after it; then while the arm comes back', () => {
+  const eat = dine(['souls:hand-left']), reach = { ...reachAt(t0 + 5_000_000, [0, 0, 0], 1), hand: 'right' as const }, wave1 = wave(['souls:hand-right'], t0 + 20_000_000);
+  for (const s of [0.3, 5, 6, 9, 20.5, 40]) assert.equal(loopHandAt([eat, reach, wave1], t0 + s * 1e6), 'left', `at ${s} s`);
+  assert.equal(gestureHandAt([eat, reach], t0 + 5_000_000), 'right', 'the reach has its own');
+  assert.equal(loopHandAt([eat], t0), null); assert.equal(loopHandAt([eat], eat.end + HAND_RETURN - 1), 'left'); assert.equal(loopHandAt([eat], eat.end + HAND_RETURN), null);
+  for (const limbs of [undefined, ['souls:hand-left', 'souls:hand-right']]) assert.equal(loopHandAt([dine(limbs)], t0 + 1_000_000), null);
+  const take = takeOf([eat]); assert.equal(sampleTake(take, 0.5).entities.v2_a.state.loopHand, 'left'); assert.deepEqual(take.changes.filter((c) => c[2] === 'loopHand').map((c) => c[3]), ['left']);
+  assert.ok(!takeOf([dine()]).changes.some((c) => c[2] === 'loopHand' || c[2] === 'gestureHand'), 'a record that names none gives the take it always gave');
 });
