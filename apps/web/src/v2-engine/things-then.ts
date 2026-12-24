@@ -73,7 +73,9 @@ export function* thingsThen(then: Nodes, now: Nodes): Generator<void, Map<string
     const a = there(then.get(id)), b = there(now.get(id)), n = (a ?? b)!;
     if (isFrame(n.kind) || n.kind.startsWith('souls:') || isBody(n as never) || n.course || (b && b.course)) return;
     const like = !!a && !!b && shaped(a, b);
-    if (like && !elsewhere(id)) return;
+    // #10179: one that roams is drawn by its walk, so whether it did then or does now is another picture of it
+    const alike = !a?.roam === !b?.roam;
+    if (like && alike && !elsewhere(id)) return;
     const at = (nodes: Nodes, r: NodeRec | undefined) => (r && !r.roam && !inHand(nodes as never, id) ? placedOf(nodes as never, id) : null), p = at(then, a), q = at(now, b);
     if (!p && !q) return;
     const turn = (x: number, y: number) => Math.abs(((x - y) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
@@ -81,7 +83,7 @@ export function* thingsThen(then: Nodes, now: Nodes): Generator<void, Map<string
     const eid = n.origin && layerDraws(n as { kind: string; origin: string }) ? n.origin : entityId(id);
     // two records of one thing (removed, and put back under its name): the one that is somewhere then
     if (out.has(eid) && !p) return;
-    out.set(eid, { node: id, pose: p && { p: p.p, q: quat(p.yaw, p.tilt) }, same: like });
+    out.set(eid, { node: id, pose: p && { p: p.p, q: quat(p.yaw, p.tilt) }, same: like && alike });
   };
   let k = 0;
   for (const [id, n] of then) { if (there(n)) look(id); if (++k % STEP === 0) yield; }

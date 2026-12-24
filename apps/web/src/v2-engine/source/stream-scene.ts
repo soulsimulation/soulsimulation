@@ -162,6 +162,7 @@ export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: 
   const defs = new Map<string, StoredDef>(), entities: Entity[] = [], held: Entity[] = [], plain = new Set<string>();
   const own = worldDefs(nodes);
   for (const n of nodes) {
+    if (n.roam) continue; // #10179: the world itself moves it, and the page draws it where it goes (WorldMovedBodies.ts)
     const o = n.origin;
     if (!o || o.includes('/') || o.includes('.') || isBody(n) || NOT_THINGS.has(plainKind(n.kind).split(':').pop() ?? '')) continue;
     if (!/^[eh]_[a-z0-9]{4,12}$/.test(o)) continue;

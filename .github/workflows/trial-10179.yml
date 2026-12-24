@@ -1,0 +1,47 @@
+name: trial-10179-walk
+on:
+  push:
+    branches: [trial/10179-page-34]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - name: Page
+        run: |
+          set +e
+          (cd apps/web && npx tsc --noEmit -p .) 2>&1 | tail -40; t=${PIPESTATUS[0]}
+          mapfile -t files < <(node .github/scripts/tool-tests.mjs list | grep .)
+          BRAIN_MODE=fake node --test --test-concurrency=4 "${files[@]}" > /tmp/tools.txt 2>&1; a=$?
+          grep '^✖\|^ℹ \(pass\|fail\)' /tmp/tools.txt | sort | uniq | head -20
+          node --import=./tools/test-harness/web-loader.mjs --test --test-reporter=spec apps/web/src/*.test.ts apps/web/src/v2-engine/*.test.ts apps/web/src/v2-engine/source/*.test.ts apps/web/src/rendering/look/*.test.ts > /tmp/page.txt 2>&1; p=$?
+          grep '^✖\|^ℹ \(pass\|fail\)' /tmp/page.txt | head -40; grep -A25 'failing tests' /tmp/page.txt | head -160 | cut -c1-400
+          pnpm --filter @souls/web build 2>&1 | tail -3; w=${PIPESTATUS[0]}
+          node tools/test-harness/bundle-budget/budget.mjs --check 2>&1 | tail -30; g=${PIPESTATUS[0]}
+          bash tools/test-harness/web-suite.sh 1 > /tmp/web.txt 2>&1; l=$?
+          grep '^ *not ok\|FAILED\|^# \(pass\|fail\)' /tmp/web.txt | head -20
+          grep -A40 '^ *not ok' /tmp/web.txt | cut -c1-400 | head -120
+          echo "PAGE types=$t tools=$a tests=$p build=$w budget=$g web1=$l"
+          test "$t$a$p$w$g$l" = 000000

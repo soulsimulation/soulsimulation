@@ -77,4 +77,31 @@ test('#10179: a look that fails, and one this page does not know, leave the plai
   } finally { console.warn = said; }
 });
 
+test('#10179: a look that did not load is asked for again later, for all its bodies at once', async () => {
+  const said = console.warn; let warned = 0; console.warn = () => { warned++; };
+  try {
+    const { asked, load } = page(), see = { camera: camera(), scenery: null }, all = [body(), body({ id: 'b' })];
+    let tries = 0;
+    // the page's own file fails first, then the look's
+    const drawn = new WorldMovedBodies(async () => { if (++tries === 1) throw new Error('offline'); const p = await load(); return tries === 2 ? { ...p, loadLook: async () => { throw new Error('offline'); } } as unknown as Page : p; });
+    const go = async (now: number) => { drawn.update(all, now, see, now); await soon(); return drawn.group.children.map((r) => r.children[0].children.length); };
+    assert.deepEqual(await go(0), [2, 2], 'plain');
+    for (const now of [16, 5_000, 29_000]) await go(now);
+    assert.deepEqual([tries, warned], [1, 1], 'not in each frame');
+    await go(30_100); assert.deepEqual([tries, warned], [2, 2], 'half a minute later');
+    await go(60_200); await go(60_300);
+    assert.deepEqual([tries, warned, asked.looks], [2, 3, []], 'the file that came is kept; its look failed again');
+  } finally { console.warn = said; }
+});
+
+test('#10179: the ground is read only under what is in the picture', () => {
+  let read = 0;
+  const { load } = page(), drawn = new WorldMovedBodies(load), s = { ...scenery(), groundAt: () => { read++; return 0; } } as unknown as Scenery;
+  const far = body({ id: 'far', look: null, at: (t) => ({ ...at(t), x: 400_000 }) }), behind = body({ id: 'behind', look: null, at: (t) => ({ ...at(t), z: 60_000 }) });
+  drawn.update([far, behind], 0, { camera: camera(), scenery: s }, 0);
+  assert.deepEqual([read, drawn.group.children.map((r) => r.visible)], [0, [false, false]]);
+  drawn.update([body({ look: null }), far, behind], 16, { camera: camera(), scenery: s }, 16);
+  assert.equal(read, 1);
+});
+
 test('#10179: a body mirrors the scene where no space has a picture of its own', () => assert.equal(mirrorAt(0, 0, 0), null));

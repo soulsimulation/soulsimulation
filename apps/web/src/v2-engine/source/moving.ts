@@ -22,6 +22,8 @@ export const STEP_US = 100_000;
 export const AHEAD_US = 3_000_000;
 /** The most rows read of one thing at a time, the newest: a generation's first part runs from the world's beginning. */
 export const MOST = 300;
+/** The most rows the replica's `roamAt` gives in one call, some seven minutes of them: more are asked for in pieces. */
+const PIECE = 4096;
 
 /** Rows by node id: from when (a whole number of steps), and the rows, flat. A row of NaN: from then on it is no such thing
  *  (its walk was taken from it, or it from the world), until a row that is one. */
@@ -36,6 +38,17 @@ export function roamOf(f: ReadonlyMap<number, unknown>, encode: (v: unknown) => 
 }
 
 const none = new Uint8Array(), nowhere = () => new Float64Array(ROW).fill(NaN);
+/** `count` rows from step `first` on. */
+function readRows(roamAt: RoamAt, { walk, change }: Roam, first: number, count: number): Float64Array {
+  const out = new Float64Array(count * ROW);
+  for (let k = 0; k < count;) {
+    const some = roamAt(walk, change ?? none, BigInt((first + k) * STEP_US), BigInt(STEP_US), Math.min(PIECE, count - k));
+    if (!some.length || some.length % ROW || k + some.length / ROW > count) throw Error(`roamAt: ${some.length} numbers for ${count - k} rows`);
+    out.set(Float64Array.from(some as ArrayLike<never>, Number), k * ROW);
+    k += some.length / ROW;
+  }
+  return out;
+}
 const same = (a?: Uint8Array, b?: Uint8Array) => a === b || (!!a && !!b && a.length === b.length && a.every((v, i) => v === b[i]));
 
 /** The things the world moves, as the reader's worker keeps them. */
@@ -76,9 +89,7 @@ export class Moving {
       const first = Math.max(Math.floor(h.read / STEP_US) + 1, end - most + 1), count = end - first + 1;
       if (count <= 0) continue;
       try {
-        const rows = roamAt(h.roam.walk, h.roam.change ?? none, BigInt(first * STEP_US), BigInt(STEP_US), count);
-        if (rows.length !== count * ROW) continue;
-        out[id] = { from: first * STEP_US, rows: Float64Array.from(rows as ArrayLike<never>, Number) };
+        out[id] = { from: first * STEP_US, rows: readRows(roamAt, h.roam, first, count) };
         h.read = end * STEP_US;
       } catch { this.held.delete(id); /* no walk the world would move it by: it stands where it was placed */ }
     }
@@ -86,12 +97,13 @@ export class Moving {
   }
 }
 
-/** Every row of a stretch of the past, from world time `from` to `to`: of what was there as it began (`nodes`) and of what
- *  each change in it brought, put and took away. Undefined when the world moved nothing. */
+/** Every row of a stretch of the past, from world time `from` to `to`: of `nodes`, as they were at `from` or at a time before
+ *  it, and of what each change since then brought, put and took away. Undefined when the world moved nothing. */
 export function rowsOver(roamAt: RoamAt | undefined, nodes: Iterable<{ id: string; roam?: Roam }>, changes: Iterable<{ at: number; nodes: Iterable<{ id: string; roam?: Roam }>; removed: Iterable<string> }>, from: number, to: number): MovedRows | undefined {
-  const moving = new Moving(), all = { has: () => true }, out: MovedRows = {};
+  // None from before `from`: a thing that walks writes nothing, so what holds then can have been said a day before.
+  const moving = new Moving(), all = { has: () => true }, out: MovedRows = {}, first = Math.floor(from / STEP_US), most = Math.ceil(to / STEP_US) - first + 1;
   const read = () => {
-    for (const [id, more] of Object.entries(moving.rows(roamAt, all, to, 0, Infinity) ?? {})) {
+    for (const [id, more] of Object.entries(moving.rows(roamAt, all, to, 0, most) ?? {})) {
       const had = out[id], before = had ? Math.round((more.from - had.from) / STEP_US) * ROW : 0;
       if (!had || before <= 0) { out[id] = more; continue; }
       const rows = new Float64Array(before + more.rows.length).fill(NaN);
@@ -99,7 +111,13 @@ export function rowsOver(roamAt: RoamAt | undefined, nodes: Iterable<{ id: strin
       out[id] = { from: had.from, rows };
     }
   };
-  moving.know(nodes, [], from); read();
-  for (const c of changes) { moving.know(c.nodes, c.removed, c.at); read(); }
+  moving.know(nodes, [], from);
+  let begun = false;
+  for (const c of changes) {
+    if (!begun && c.at > first * STEP_US) { begun = true; read(); }
+    moving.know(c.nodes, c.removed, c.at);
+    if (begun) read();
+  }
+  if (!begun) read();
   return Object.keys(out).length ? out : undefined;
 }
