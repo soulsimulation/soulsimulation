@@ -2786,7 +2786,8 @@ impl Engine {
                     // A line kept from another walk leads elsewhere.
                     let way = way
                         .filter(|w| {
-                            w.last().is_some_and(|e| apart(*e, *to) <= skills::route::AT_SPOT)
+                            w.last()
+                                .is_some_and(|e| apart(*e, *to) <= skills::route::AT_SPOT)
                         })
                         .or_else(|| {
                             let straight = b.town.walks_straight(c.body(m.body)?, *to);
@@ -5152,11 +5153,7 @@ impl Engine {
             }
         }
         let first = ask(&hands[0]);
-        let by = (
-            now,
-            Actor::Soul(first.soul),
-            Cause::Intent(first.intent),
-        );
+        let by = (now, Actor::Soul(first.soul), Cause::Intent(first.intent));
         let held = self.hold_on_part(&mut tr, (&*c, town), crew, &[], true, by);
         // They are of the crew from here on, whether or not their hands are on the part yet.
         *tree = tr;

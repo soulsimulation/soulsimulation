@@ -474,8 +474,8 @@ pub struct Assembly {
     /// its way back began.
     returning: BTreeMap<Id, (Setting, Micros, (Vec3, Quat), Micros)>,
     /// #7793: the crews whose way back is held where it is (a body in its way, a walker that cannot walk beside it, a
-    /// hold out of reach): since when, without a tick's break, and why.
-    held_back: BTreeMap<Id, (Micros, Refusal)>,
+    /// hold out of reach), and why.
+    held_back: BTreeMap<Id, Refusal>,
     /// Whether the start's pass over the bays' waits ran ([`Assembly::start_waits`]).
     waits_started: bool,
 }
@@ -6102,14 +6102,7 @@ impl Assembly {
 
     /// #7793: why crew `activity`'s way back is held where it is now, if it is.
     pub(crate) fn return_held(&self, activity: Id) -> Option<&Refusal> {
-        self.held_back.get(&activity).map(|(_, why)| why)
-    }
-
-    /// #7793: the crews whose way back has been held where it is for `bound` without a break.
-    #[cfg(test)]
-    pub(crate) fn overdue_returns(&self, now: Micros, bound: Micros) -> Vec<Id> {
-        let due = |(a, (since, _)): (&Id, &(Micros, Refusal))| (now - since >= bound).then_some(*a);
-        self.held_back.iter().filter_map(due).collect()
+        self.held_back.get(&activity)
     }
 
     pub(crate) fn paused_fit(&self, key: Id) -> Option<(Id, Micros)> {
@@ -6203,9 +6196,8 @@ impl Assembly {
                 held_back.remove(activity);
                 continue;
             };
-            let since = held_back.get(activity).map_or(now, |(at, _)| *at);
             if !s.explicit {
-                held_back.insert(*activity, (since, why));
+                held_back.insert(*activity, why);
             }
             let dt = now.saturating_sub(delay).max(0);
             *end = end.saturating_add(dt);
@@ -9528,22 +9520,9 @@ mod tests {
             guard_wide_passes(&mut world.asm, &mut c, &world.tree, &town, true, t);
             assert!(!c.carried(front) && !c.carried(back));
         }
-        // #7793: held where it is since the first tick it did not move, by name; overdue a minute on, not before.
+        // #7793: held where it is, by name.
         let held = world.asm.return_held(world.crew).expect("held");
         assert_eq!(held.name, "part.way-back-held");
-        let since = t0 + 50_000;
-        assert!(
-            world
-                .asm
-                .overdue_returns(since + STALLED_CLEARABLE - 1, STALLED_CLEARABLE)
-                .is_empty()
-        );
-        assert_eq!(
-            world
-                .asm
-                .overdue_returns(since + STALLED_CLEARABLE, STALLED_CLEARABLE),
-            [world.crew]
-        );
         // A retired carrier cannot keep extending a paused return. Retain
         // the other path and let normal return/leave recovery finish it.
         let paused = world.asm.returning[&world.crew].clone();
@@ -9575,16 +9554,9 @@ mod tests {
         assert!(!c.carried(back));
         world.asm.keep_returns(t0 + 150_000);
         assert_eq!(world.asm.asides(t0 + 150_000).len(), 1);
-        // #7793: moving again, it is held no more, however long ago it was.
+        // #7793: moving again, it is held no more.
         world.asm.keep_returns(t0 + 200_000);
         assert!(world.asm.return_held(world.crew).is_none());
-        let later = t0 + 2 * STALLED_CLEARABLE;
-        assert!(
-            world
-                .asm
-                .overdue_returns(later, STALLED_CLEARABLE)
-                .is_empty()
-        );
     }
 
     #[test]
