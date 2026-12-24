@@ -9,7 +9,7 @@
 use std::cell::Cell;
 
 use replica::pose::Vec3;
-use replica::roam::{self, Change, Moved, ONE, Reading, Rest, Roam, Run, TURN, Walk, unit};
+use replica::roam::{self, APART_MOST, Change, GLIDE, Moved, ONE, Reading, Rest, Roam, Run, TURN, Walk, unit};
 use replica::time::Micros;
 
 use super::choose::BOW;
@@ -230,6 +230,14 @@ pub fn look(
             hurries: true,
             sees: None,
         });
+        // It sets out before it has glided out: straight across that corner is open ground too.
+        let across = || {
+            let on = c.read(t + GLIDE).map_or(to, |r| r.at);
+            ground.way(now.at, flat(on)).is_some()
+        };
+        if c.glide > 0 && to != stands && !across() {
+            continue;
+        }
         let at = |dt| flat(c.read(t + dt).map_or(to, |r| r.at));
         let room = room(at, &near, half, WEIGHED, ground);
         if best.as_ref().is_none_or(|(b, _)| room > *b) {
@@ -314,7 +322,7 @@ fn beginning(now: &Reading, t: Micros, ground: &impl Ground) -> Change {
         facing: now.facing,
         heads: now.heads,
         glide: now.speed,
-        went: now.went,
+        went: now.went.min(APART_MOST),
         runs: Vec::new(),
         last: now.facing,
     };
