@@ -2482,7 +2482,8 @@ impl Bodies {
     /// What the world knows of `ask` by `body`, for `replica::move_check::check`, the check a client runs (R8).
     /// #8513: whether its target is there is read from the world (a thing made after the walking map was built is in
     /// it); one out of sight in a closed container is not. Its owner may walk to one (#8812), and no more: a body sat or
-    /// lying on a thing names it to everybody by its own pose.
+    /// lying on a thing names it to everybody by its own pose. Nor does it sit or lie on one that is shown to somebody
+    /// else alone ([`crate::closed::Closed::sight`]).
     fn seen(&self, world: Option<&World<'_>>, body: Id, ask: &Ask) -> Seen {
         let t = ask.target();
         Seen {
@@ -2490,7 +2491,10 @@ impl Bodies {
                 Some(w) => {
                     let hidden = match ask {
                         Ask::Walk { .. } => w.hides(t, body),
-                        _ => w.closed.hides(w.tree, t),
+                        _ => {
+                            let soul = crate::closed::Closed::soul_of(w.tree, body);
+                            w.closed.hides(w.tree, t) || w.closed.hidden_from_soul(w.tree, t, soul)
+                        }
                     };
                     !hidden && (self.slots.place(t).is_some() || w.tree.handle(t).is_some())
                 }
