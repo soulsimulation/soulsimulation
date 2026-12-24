@@ -2335,7 +2335,7 @@ fn e11d_a_restart_mid_climb_climbs_on_by_the_climbs_rule_not_through_another_hul
     let build = replica::kinds::sizes::Build::STANDARD;
     let r = w
         .slots
-        .resume(&wet, &floor, b, frame, at, Quat::IDENTITY, build);
+        .resume(&wet, &floor, b, frame, at, Quat::IDENTITY, build, &|_| false);
     let super::Resumed::Climbs(to) = r else {
         panic!("climbs on: {r:?}")
     };
@@ -2359,7 +2359,7 @@ fn e11d_a_restart_mid_climb_climbs_on_by_the_climbs_rule_not_through_another_hul
     };
     let r = w
         .slots
-        .resume(&dry, &floor, b, frame, at, Quat::IDENTITY, build);
+        .resume(&dry, &floor, b, frame, at, Quat::IDENTITY, build, &|_| false);
     assert_eq!(r, super::Resumed::Held, "no clean way: left where it is");
     assert_eq!(r.name(), "resume-held");
     let p = super::placed_off(&floor, b, frame, at, Quat::IDENTITY, build).unwrap();
@@ -5123,6 +5123,7 @@ fn i5695_a_restart_mid_rise_carries_the_body_down_to_its_floor() {
         p.position,
         p.orientation,
         STANDARD_BUILD,
+        &|_| false,
     );
     let to = Vec3::new(p.position.x, 0, p.position.z);
     assert_eq!(r, super::Resumed::Climbs(to));
