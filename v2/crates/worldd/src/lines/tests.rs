@@ -7,6 +7,11 @@ const STEP: Micros = 50_000;
 
 /// Ten metres long, going round a block of 200 m by 100 m with a stop on each of two sides, its way read once whole.
 fn kept() -> Kept {
+    kept_at(0)
+}
+
+/// The same `by` µm further along x.
+fn kept_at(by: i64) -> Kept {
     let [x, z] = [1_250_000, 5 * M];
     let solid = Solid {
         ring: [[-x, -z], [x, -z], [x, z], [-x, z]],
@@ -29,13 +34,13 @@ fn kept() -> Kept {
     };
     let way = Drawn {
         line: [[0, 0], [0, 100], [-200, 100], [-200, 0], [0, 0]]
-            .map(|p| p.map(|v| v * M))
+            .map(|[x, z]| [x * M + by, z * M])
             .to_vec(),
         width: 7 * M,
     };
-    let stops = [[3_500_000, 50 * M], [-203_500_000, 40 * M]];
+    let stops = [[3_500_000 + by, 50 * M], [-203_500_000 + by, 40 * M]];
     let from = Pose {
-        at: [0, 20 * M],
+        at: [by, 20 * M],
         yaw: 0,
     };
     let first = Car {
@@ -55,6 +60,7 @@ fn kept() -> Kept {
         put: Vec3::ZERO,
         others: Vec::new(),
         wrote: None,
+        draws: Vec::new(),
         rest: Micros::MIN,
     }
 }
@@ -102,4 +108,63 @@ fn i10182_a_line_keeps_the_world_awake_for_who_stands_on_its_way() {
     let one = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
     k.under.as_mut().unwrap().wall = Some((30 * M, one));
     assert!(k.awake(&|| Vec::new()));
+}
+
+/// Somebody stands so near before a stop that the thing cannot leave it: it comes to a stand inside its stop, never past
+/// it, however far ahead they stand, and goes on once they are gone.
+#[test]
+fn i10182_it_brakes_at_a_stop_before_its_stand_is_over() {
+    let who = Id::new(replica::ids::Scope([7; 16]), 9).unwrap();
+    let mut at_stop = 0;
+    for ahead in 1..=24 {
+        let mut u = kept().under.unwrap();
+        let first = u.table().next(0, None, 1)[0];
+        let (stop, _) = u.table().at(first.arrives).unwrap();
+        let before = [stop.x, stop.z + 5 * M + ahead * M / 2];
+        let met = |way: &Swept| -> Met { Some((way.meets(before, 300_000)?, Some(who))) };
+        let mut last = 0;
+        for t in (0..first.leaves + 20 * M).step_by(STEP as usize) {
+            u.step(t, &met).unwrap();
+            let (p, _, _) = u.here(t).unwrap();
+            assert!(p.z >= last, "it never goes back");
+            last = p.z;
+        }
+        let end = first.leaves + 20 * M;
+        assert!(u.stood().is_some_and(|s| s < end), "{ahead}: it stands");
+        let (p, _, still) = u.here(end).unwrap();
+        assert!(
+            still && p.z + 5 * M + 300_000 <= before[1] + 1_000,
+            "{ahead}: before them"
+        );
+        let phase = u.table().phase(end).unwrap().0;
+        // At the stop, or before it: or it left before they were in its way at all.
+        let left = u.stand(phase).is_none() && p.z > stop.z;
+        assert!(
+            !left || before[1] - stop.z > 10 * M,
+            "{ahead}: rolled off its stop to {}",
+            p.z
+        );
+        at_stop += i32::from(p == stop);
+        let held = u.held.expect("for them");
+        assert_eq!((held.who, held.free), (who, None));
+        u.step(end + STEP, &|_| None).unwrap();
+        assert!(
+            u.held.is_some_and(|h| h.free.is_some()),
+            "{ahead}: its way is free"
+        );
+    }
+    assert!(at_stop > 5, "it stood at its stop {at_stop} times");
+}
+
+/// Two whose ways cross keep the world awake: asleep each would go by its course alone, into the other.
+#[test]
+fn i10182_two_lines_whose_ways_cross_keep_the_world_awake() {
+    let one = |n: u64| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let mut lines = Lines::default();
+    lines.kept.insert(one(1), kept());
+    assert!(!lines.meet(), "one alone");
+    lines.kept.insert(one(2), kept_at(300 * M));
+    assert!(!lines.meet(), "a street away");
+    lines.kept.insert(one(3), kept_at(100 * M));
+    assert!(lines.meet(), "one crosses both");
 }

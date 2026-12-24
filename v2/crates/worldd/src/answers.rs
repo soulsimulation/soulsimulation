@@ -9046,6 +9046,7 @@ impl Clock {
             let (forms, live) = (&self.forms.forms, self.replica.tree());
             e.lines_tick(
                 live,
+                &b.runner.controller,
                 &mut b.slots,
                 &b.town,
                 (now, self.tick_us),

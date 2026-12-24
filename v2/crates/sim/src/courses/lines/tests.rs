@@ -743,3 +743,27 @@ fn an_entry_says_it_and_one_that_says_half_of_it_has_no_line() {
     let aloft = r#"{"ride":{"stops":["x","x"],"returns":false,"speed_mm_s":6000,"ground":"air"}}"#;
     assert_eq!(read(aloft), None);
 }
+
+#[test]
+fn two_ways_that_cross_come_together_and_two_side_by_side_stay_apart() {
+    let a = [[0, 0], [100 * M, 0]];
+    assert_eq!(apart(&a, &[[50 * M, -50 * M], [50 * M, 50 * M]]), 0);
+    assert_eq!(apart(&a, &[[0, 7 * M], [100 * M, 7 * M]]), 7 * M);
+    assert_eq!(apart(&a, &[[103 * M, 4 * M], [200 * M, 40 * M]]), 5 * M);
+}
+
+#[test]
+fn a_thing_drawn_onto_its_way_goes_over_all_the_ground_between() {
+    let c = road();
+    let pose = |x: i64, yaw: i64| Pose { at: [x, 0], yaw };
+    let way = Swept::drawn(&c.make, pose(0, 0), pose(2 * M, 0));
+    // Beside it on the side it goes to, a rider who has just stepped off; and one on the side it leaves.
+    let side = c.make.half[0];
+    assert!(way.nearer([side + 600_000, 0], 300_000).is_some());
+    assert!(way.nearer([-side - 300_000, 0], 300_000).is_none());
+    // Turned on the spot its ends sweep a circle.
+    let round = Swept::drawn(&c.make, pose(0, 0), pose(0, 90_000));
+    assert!(round.nearer([3 * M, 3 * M], 300_000).is_some());
+    let stays = Swept::drawn(&c.make, pose(0, 0), pose(0, 0));
+    assert!(stays.nearer([3 * M, 3 * M], 300_000).is_none());
+}
