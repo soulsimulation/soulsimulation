@@ -1560,7 +1560,7 @@ impl Across<'_> {
 /// Where body `b` is among the near, in the frame of the node the index holds it on: where it stands, or, held in a
 /// slot (seated), its place's point on the floor the index holds it at (#6995), at its own height. A seated body's
 /// position is in its slot's frame; read in the floor's it would put it at that frame's origin (#6185, #7406).
-fn near_point(controller: &Controller, b: &Moved) -> Vec3 {
+pub(crate) fn near_point(controller: &Controller, b: &Moved) -> Vec3 {
     match (b.pose.support, controller.near().body(b.id)) {
         (replica::pose::Support::Slot, Some((_, at))) => Vec3::new(at[0], b.pose.position.y, at[1]),
         _ => b.pose.position,
@@ -1573,7 +1573,7 @@ const LYING_ENDS: i64 = 570_000;
 
 /// Where others keep off `b`: its middle ([`near_point`]), and for one that lies a point toward the head and one toward
 /// the feet, a body's radius short of either (#10258): who walks by goes round the legs, not over them. True for those.
-fn near_points(controller: &Controller, b: &Moved) -> impl Iterator<Item = (bool, Vec3)> {
+pub(crate) fn near_points(controller: &Controller, b: &Moved) -> impl Iterator<Item = (bool, Vec3)> {
     let at = near_point(controller, b);
     let ends = controller.lies_along(b).and_then(|along| {
         let build = controller.build(b.id)?;
