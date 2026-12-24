@@ -399,6 +399,36 @@ fn a3_undoing_a_removal_brings_back_the_same_ids_and_redo_gives_back_the_same_id
     );
 }
 
+/// #10182, #4932: a thing that was on its way as it was removed, from stop to stop or driven, comes back where it was put
+/// down last without the course it was on, which has gone on since; and one that keeps to a course by itself with it.
+#[test]
+fn i10182_a_removed_thing_comes_back_without_the_way_it_was_on() {
+    let on_its_way = Value::Map([(5, Value::Array(vec![])), (6, Value::Uint(0))].into());
+    let course = Value::Map([(1, Value::Uint(7))].into());
+    for (says, keeps) in [
+        (Some((F_CALLS, Value::Map([(3, Value::Uint(1))].into()))), false),
+        (Some((F_STEER, on_its_way)), false),
+        (None, true),
+    ] {
+        let mut w = W::new(KEPT_MOST);
+        let (room, cr, ..) = w.furnish(None);
+        let said = [(F_COURSE, course.clone())].into_iter().chain(says.clone());
+        for (field, to) in said {
+            let by = None;
+            let node = cr;
+            w.foreign(cr, Change::Set { node, field, to, by });
+        }
+        let node = Ref::Node(room);
+        w.edit(vec![Op::Remove { node }], None);
+        w.undo(&mut ok()).expect("undone");
+        assert_eq!(field(&w, cr, FIELD), Some(Value::Uint(1)), "what it had");
+        for f in [F_COURSE, F_CALLS, F_STEER] {
+            let has = keeps && f == F_COURSE;
+            assert_eq!(field(&w, cr, f), has.then(|| course.clone()), "{f} of {says:?}");
+        }
+    }
+}
+
 // --- A4 ---------------------------------------------------------------------------------------------------------------
 
 #[test]
