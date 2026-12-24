@@ -5,7 +5,7 @@
 // corner, and land edits with their undos. Linux (it reads /proc). Local worlds only; no model.
 //
 //   node v2/tools/bench/large/large.mjs --sizes 1200,4000,8000 [--layouts camp,far] [--souls 20] [--arms even,uneven]
-//        [--rest 60] [--walk 120] [--repeats 1] [--out <folder>] [--work <short folder>]
+//        [--rest 60] [--walk 120] [--repeats 1] [--ground flat|rolling] [--out <folder>] [--work <short folder>]
 //
 // `even`: the Souls walk to places all over the camp. `uneven`: they all walk to one place at once.
 import { execFileSync } from 'node:child_process';
@@ -55,7 +55,7 @@ async function measure({ size, layout, arm, repeat }, o) {
   };
   const souls = []; let world = null, god = null;
   try {
-    const facts = makeFacts({ size, layout, out: join(dir, 'facts.json') });
+    const facts = makeFacts({ size, layout, ground: o.ground, out: join(dir, 'facts.json') });
     note('factsMb', mb(statSync(facts).size));
     world = await startWorld({ facts, dir: join(dir, 'w'), log: join(out, 'run.log'), readyMs: 1_800_000 });
     note('seedStartReadyS', Math.round(world.bootMs / 100) / 10);
@@ -82,7 +82,7 @@ async function measure({ size, layout, arm, repeat }, o) {
         if (!f) { all[name] = null; continue; }
         const url = `${world.page}views/${f.p}`, got = (enc) => execFileSync('curl', ['-s', '-H', `Accept-Encoding: ${enc}`, '-o', '/dev/null', '-w', '%{http_code} %{size_download} %{time_total}', url], { encoding: 'utf8' }).split(' ').map(Number);
         const [code, wire, first] = got('br'), [, raw] = got('identity'), [, , again] = got('br');
-        all[name] = { code, fileMb: mb(f.n), wireMb: mb(wire), rawMb: mb(raw), firstS: first, againS: again };
+        all[name] = { code, fileKb: Math.round(f.n / 1024), wireKb: Math.round(wire / 1024), rawKb: Math.round(raw / 1024), firstS: first, againS: again };
       }
       return { all, largest: files.sort((x, y) => y.n - x.n).slice(0, 5).map((f) => [mb(f.n), f.p.slice(-60)]), viewsMb: mb(files.reduce((n, f) => n + f.n, 0)) };
     });
@@ -101,12 +101,24 @@ async function measure({ size, layout, arm, repeat }, o) {
     await tried('look', async () => { const t = Date.now(), a = await souls[0].seat.cli('look'); return { ms: Date.now() - t, at: a.at ?? a.you ?? null, here: (a.here ?? []).length }; });
 
     // From end to end: one Soul is sent to a far corner, and to a far point where nothing stands.
-    const walk = async (s, to) => { const t = Date.now(), a = await s.seat.cli('act', `walk:${to}`); return { to, ms: Date.now() - t, ok: a.ok !== false && a.phase !== 'refused', code: a.code ?? a.reason ?? null, said: JSON.stringify(a).slice(0, 500) }; };
+    // `ms`: the command's answer; `worldMs`: from its sending to the world's own first answer; `answers`: how it went, by `waitMs`.
+    const walk = async (s, to, waitMs = 0) => {
+      const t = Date.now(), a = await s.seat.cli('act', `walk:${to}`), r = { to, ms: Date.now() - t, ok: a.ok !== false && a.phase !== 'refused', code: a.code ?? null };
+      if (!r.ok) r.said = JSON.stringify(a).slice(0, 400);
+      for (const end = Date.now() + waitMs; r.ok && a.sequence && Date.now() < end; await sleep(200)) {
+        const got = (await request(runtimeOf(s.seat.home, s.seat.soul).socket, { op: 'receipt', sequence: a.sequence, quiet: true }, 20_000).catch(() => null))?.receipt, one = got?.answers ?? [];
+        if (!one.length) continue;
+        Object.assign(r, { worldMs: Date.parse(one[0].at) - Date.parse(got.sentAt), answers: one.map((x) => [x.answer, x.reason ?? null, x.expected_by ?? null]).slice(0, 4) });
+        if (one.at(-1).answer !== 'accepted') break;
+      }
+      return r;
+    };
     const c = size / 2 - 60;
     await tried('longWalks', async () => {
       const got = [];
-      if (layout === 'far') for (const [name] of Object.entries(corners(size)).slice(0, 2)) { const f = await souls[0].seat.cli('find', name, '--limit', '1'); got.push({ find: name, metres: f.found?.[0]?.metres ?? null }); if (f.found?.[0]) got.push(await walk(souls[0], f.found[0].id)); }
-      for (const at of [`${c},${-c}`, `${-c},${c}`, '30,-30']) got.push(await walk(souls[0], at));
+      if (layout === 'far') for (const [name] of Object.entries(corners(size)).slice(0, 2)) { const f = await souls[0].seat.cli('find', name, '--limit', '1'); got.push({ find: name, metres: f.found?.[0]?.metres ?? null }); if (f.found?.[0]) got.push(await walk(souls[0], f.found[0].id, 12_000)); }
+      for (const at of [`${c},${-c}`, `${-c},${c}`, '30,-30']) got.push(await walk(souls[0], at, 12_000));
+      await sleep(2500);
       const h = await health(); got.push({ parts: h.parts, ticksMaxMs: h.ticks.max_us / 1000 });
       return got;
     });
@@ -154,7 +166,7 @@ async function measure({ size, layout, arm, repeat }, o) {
 async function main(argv) {
   const opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; }, list = (k, d) => String(opt(k, d)).split(',').filter(Boolean);
   if (process.platform !== 'linux') throw new Error('Linux only: it reads /proc');
-  const o = { rest: Number(opt('rest', 60)), walk: Number(opt('walk', 120)), souls: Number(opt('souls', 20)), out: resolve(opt('out', join(REPO, '.local/large/out'))), work: resolve(opt('work', existsSync('/dev/shm') ? '/dev/shm' : tmpdir())) };
+  const o = { ground: opt('ground', 'flat'), rest: Number(opt('rest', 60)), walk: Number(opt('walk', 120)), souls: Number(opt('souls', 20)), out: resolve(opt('out', join(REPO, '.local/large/out'))), work: resolve(opt('work', existsSync('/dev/shm') ? '/dev/shm' : tmpdir())) };
   mkdirSync(o.out, { recursive: true });
   for (let repeat = 1; repeat <= Number(opt('repeats', 1)); repeat++) for (const size of list('sizes', '1200,4000,8000').map(Number)) for (const layout of list('layouts', 'camp,far')) for (const arm of list('arms', 'even')) appendFileSync(join(o.out, 'rows.jsonl'), JSON.stringify(await measure({ size, layout, arm, repeat }, o)) + '\n');
   return 0;
