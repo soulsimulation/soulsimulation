@@ -7384,7 +7384,10 @@ impl Assembly {
         let Some(s) = self.sent.get_mut(&activity) else {
             return;
         };
-        let failed = s.orders.iter().any(|(body, (order, _))| failed(*body, *order));
+        let failed = s
+            .orders
+            .iter()
+            .any(|(body, (order, _))| failed(*body, *order));
         if !s.waits_on(front, further, failed) {
             self.sent.remove(&activity);
         }
