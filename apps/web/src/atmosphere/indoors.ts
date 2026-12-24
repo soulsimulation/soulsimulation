@@ -1,4 +1,3 @@
-import {NEW_BUILDINGS,worldRect,FLOOR} from '../../../../mars/viewer/app/engine-view/content/assets/eden-interiors/buildings.ts';
 /** Enclosed buildings (indoors) as xz rectangles + the height below which a camera is inside.
  * Snapshot of World W1 place data (worlds/eden/places.v1.json, enclosed buildings; the classroom "venue"
  * polygon includes its open forecourt, so it is left out; tops
@@ -18,9 +17,17 @@ export const INDOOR_RECTS:readonly (readonly [string,number,number,number,number
  ['eden-a-frame',74,-28.5,79,-22.5,3.3],
  ['eden-yurt',64.5,-21.5,70.5,-15.5,3.3],
  ['eden-tower-house',67.3,18.3,70.7,21.7,9.0],
+ // The Buildings & Interiors lane's new buildings (café, music room, games room, bakery, chapel, clinic, bathhouse, potting
+ // shed): footprint and ceiling from their plans (eden-interiors/buildings.ts). Written down here because the plans draw
+ // whole rooms and this file is in the page's first load; indoors.test.ts holds the two together.
+ ['int-cafe',98.5,21,104.5,29,3.27],
+ ['int-music-room',98.6,55.5,103.6,62.5,3.37],
+ ['int-games-room',84,-21.5,89,-17.5,3.17],
+ ['int-bakery',75.5,-18,79.5,-13,3.17],
+ ['int-chapel',83.8,79.8,89.2,84.2,3.67],
+ ['int-clinic',62.3,-11.2,66.7,-5.8,3.17],
+ ['int-bathhouse',81.3,-13.2,85.7,-7.8,3.17],
+ ['int-potting-shed',41.8,80.3,46.2,84.7,3.02],
 ];
-/** The Buildings & Interiors lane's new buildings (café, music room, games room, bakery, chapel, clinic,
- * bathhouse, potting shed): footprint and ceiling from their plans. */
-for(const k of NEW_BUILDINGS){const [x0,z0,x1,z1]=worldRect(k,-k.w/2,-k.d/2,k.w/2,k.d/2);(INDOOR_RECTS as (readonly [string,number,number,number,number,number])[]).push([k.id,x0,z0,x1,z1,FLOOR+k.h+.12]);}
 /** Is a world point inside one of the known enclosed buildings? */
 export function insideBuilding(x:number,y:number,z:number){for(const r of INDOOR_RECTS)if(x>r[1]&&x<r[3]&&z>r[2]&&z<r[4]&&y<r[5])return true;return false;}
