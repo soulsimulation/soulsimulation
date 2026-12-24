@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { GROUND_LIGHT_GLSL, GroundLight, groundLight } from '../ground-light.ts';
 import { insertShaderText } from '../material-hooks.ts';
-import { lookPatches, registerLookFrame, registerLookPatch } from '../registry.ts';
+import { lookPatches, registerLookFrame, registerLookPatch, type LookPatch } from '../registry.ts';
 import { lookMatches } from './subjects.ts';
 import { volumeShell } from './volume.ts';
 
@@ -34,10 +34,13 @@ registerLookPatch({
   applies: (m: Lit & { roughnessMap?: THREE.Texture | null; metalnessMap?: THREE.Texture | null }, _object, { bounce: k }, tier) => tier === 'full' && k.strength > 0 && !!m.roughnessMap && m.roughnessMap === m.metalnessMap,
   patch: (shader) => insertShaderText(shader, 'fragmentShader', METAL, '#define metalnessMap roughnessMap', 'before') && insertShaderText(shader, 'fragmentShader', METAL, '#undef metalnessMap'),
 });
+/** The ground's own patch knows what it is drawn on (./ground.ts). */
+const wearsGround: LookPatch['applies'] = (...of) => !!lookPatches().find((p) => p.id === 'ground')?.applies(...of);
 registerLookPatch({
   id: 'bounce', order: 140, uniforms: groundLight,
-  // the ground itself looks up, and its surface (#9942) has no sampler to spare
-  applies: (m: Lit, object, { bounce: k, ground }, tier) => tier === 'full' && k.strength > 0 && !lookMatches(ground.of, m, object) && !!(m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial || m.isMeshToonMaterial),
+  // the ground itself looks up, and its surface (#9942) has no sampler to spare: what the world calls ground, and whatever
+  // the page lays on it that wears the ground's look, sand at the foot of a wall; else it would end in an edge there
+  applies: (m: Lit, object, record, tier) => tier === 'full' && record.bounce.strength > 0 && !lookMatches(record.ground.of, m, object) && !wearsGround(m, object, record, tier) && !!(m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial || m.isMeshToonMaterial),
   // vEdenNightWorld is the world position the page's painted night map reads (WorldNightLights.installNightLighting)
   patch: (shader) => THREE.ShaderChunk.common.includes('varying vec3 vEdenNightWorld;')
     && insertShaderText(shader, 'fragmentShader', '#include <common>', GROUND_LIGHT_GLSL)

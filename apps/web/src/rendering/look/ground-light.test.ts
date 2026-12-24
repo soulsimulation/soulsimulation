@@ -18,6 +18,15 @@ void test('the map lies in front of the viewer, on whole steps, and stays until 
   assert.deepEqual(groundMiddle({ x: 0, z: 0 }, { x: 8, z: 0 }, 128, null), { x: 8, z: 0 }, 'not past what it looks at');
 });
 
+void test('whatever wears the look of the ground is ground, also a mesh no record names', () => {
+  const [bounce, ground] = ['bounce', 'ground'].map((id) => lookPatches().find((p) => p.id === id)!), record = resolveLook('full', { bounce: { strength: 1 }, ground: { of: ['land *'] } });
+  const sand = new THREE.MeshStandardMaterial(), stone = new THREE.MeshStandardMaterial(), mesh = (m: THREE.Material, name: string) => Object.assign(new THREE.Mesh(new THREE.BufferGeometry(), m), { name });
+  const lit = (m: THREE.Material, name: string) => bounce.applies(m, mesh(m, name), record, 'full'), was = ground.applies;
+  assert.ok(lit(sand, 'a bank nobody has heard of')); assert.ok(!lit(sand, 'land 3'));
+  ground.applies = (m) => m === sand;
+  try { assert.ok(!lit(sand, 'a bank nobody has heard of')); assert.ok(lit(stone, 'a stone on it')); } finally { ground.applies = was; }
+});
+
 void test('the light has faded out before the end of the map, wherever the viewer is when the map moves on', () => {
   let at: ReturnType<typeof groundMiddle> | null = null, most = 0;
   for (let i = 0; i < 4000; i++) {
