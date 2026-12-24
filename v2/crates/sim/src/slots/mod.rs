@@ -1633,7 +1633,10 @@ impl Slots {
 
     /// #4932: where thing `thing` is at `now` while it is driven, in the open ground's frame.
     pub fn driven_at(&self, thing: Id, now: Micros) -> Option<Vec3> {
-        let (table, _) = self.moving.get(&thing).filter(|_| self.driven.contains(&thing))?;
+        let (table, _) = self
+            .moving
+            .get(&thing)
+            .filter(|_| self.driven.contains(&thing))?;
         Some(table.pose(table.phase(now).ok()?.0).0)
     }
 
