@@ -105,19 +105,26 @@ void main() {
 const FRAGMENT = /* glsl */`
 uniform vec3 uColour, uToSun; uniform float uRipple, uBright, uHue;
 varying vec3 vColour, vFacing, vPaneAt; varying vec4 vPane;
-${PARS}${SHARED}
+${PARS}${SHARED}float paneHash( vec3 p ) { p = fract( p * vec3( 0.1031, 0.1030, 0.0973 ) ); p += dot( p, p.yxz + 33.33 ); return fract( ( p.x + p.y ) * p.z ); }
+float paneNoise( vec3 p ) {
+	vec3 i = floor( p ), f = p - i; f *= f * ( 3.0 - 2.0 * f );
+	return mix( mix( mix( paneHash( i ), paneHash( i + vec3( 1, 0, 0 ) ), f.x ), mix( paneHash( i + vec3( 0, 1, 0 ) ), paneHash( i + vec3( 1, 1, 0 ) ), f.x ), f.y ),
+		mix( mix( paneHash( i + vec3( 0, 0, 1 ) ), paneHash( i + vec3( 1, 0, 1 ) ), f.x ), mix( paneHash( i + vec3( 0, 1, 1 ) ), paneHash( i + 1.0 ), f.x ), f.y ), f.z );
+}
 void main() {
 	if ( vPane.w <= 0.0 ) discard; // the first face of a slab that a ray meets; where it leaves the shell it is not counted again
 	vec3 n = normalize( vFacing ); float cosine = clamp( dot( uToSun, n ), 0.0, 1.0 ), px = max( fwidth( vPane.z ), 1e-5 );
 	float mirrored = 0.04 + 0.96 * pow( 1.0 - cosine, 5.0 );
-	vec3 left = paneThrough( vColour * uColour, vPane.xyz, cosine, px, paneStreak( vPaneAt, vPane.y, length( fwidth( vPaneAt ) ) ) ) * ( 1.0 - mirrored ) * ( 1.0 - mirrored );
+	vec3 left = paneThrough( vColour * uColour, vPane.xyz, cosine, px ) * ( 1.0 - mirrored ) * ( 1.0 - mirrored );
 	left *= 1.0 - paneDust( vPaneAt, n, paneInward( vPaneAt, n, vPane.z ), vPane.z, px );
 	// the hue of the pane at (nearly) the strength of white light
 	left *= max( 1.0, uBright / max( dot( left, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.02 ) ); left = mix( vec3( dot( left, vec3( 0.2126, 0.7152, 0.0722 ) ) ), left, uHue );
 	// brightest in the middle, and soft towards the frame: the sun is not a point
 	left *= mix( 0.45, 1.05, smoothstep( 0.0, 1.2, vPane.z ) );
-	// glass is not quite even: some rays come closer together, others apart
-	left *= 1.0 + uRipple * ( 3.0 * paneNoise( 0.9 * vPaneAt + 40.0 + vPane.y ) - 1.5 );
+	// melted glass is a little uneven: rays come together along a soft net, as on the floor of a pool
+	vec3 net = 0.55 * vPaneAt + 40.0 + 7.0 * vPane.y; net += 0.9 * ( vec3( paneNoise( net + 5.0 ), paneNoise( net + 17.0 ), paneNoise( net + 31.0 ) ) - 0.5 );
+	float fold = 1.0 - abs( 2.0 * paneNoise( 1.3 * net ) - 1.0 );
+	left *= 1.0 + uRipple * ( 1.9 * fold * fold * fold * fold - 0.45 );
 	gl_FragColor = vec4( left, gl_FragCoord.z );
 }`;
 const flat = new THREE.Scene(), eye = new THREE.OrthographicCamera(), toSun = { value: new THREE.Vector3(0, 1, 0) }, ripple = { value: 0 }, bright = { value: 0 }, hue = { value: 1 };

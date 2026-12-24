@@ -56,12 +56,10 @@ export const paneGlass = {
   /** Strength of what the inner faces mirror, and are lit by, of the inside (#9596: its picture); 1 is physical. 0, or no
    *  picture: they mirror the sky. */
   inside: 1,
-  /** Smears in the melt, along the way each pane was poured: by how much the colour is deeper in them, and thinner between. */
-  streaks: 0,
   /** How much of the panes' colour sunlight takes with it on its way in (./pane-sun.ts); 1 is physical. */
   sunlight: 0,
-  /** By how much the uneven thickness gathers and thins that light, as a share. */
-  ripple: 0.35,
+  /** The uneven glass gathers that light into a soft net of brighter light: by how much, as a share. */
+  ripple: 0.4,
   /** Coloured light keeps at least this share of the luminance white light would have there; 0: what the glass leaves. */
   sunBright: 0,
   /** How much of its hue it shows: 1 is the pane's own, 0 is white. */
@@ -83,35 +81,18 @@ export const paneUniforms = {
   uPaneMore: { value: new THREE.Vector4(1, 0, 1, 0) },
   /** The boxes of the bodies that have panes, least corner and most corner in turn, the smallest body first. */
   uPaneBody: { value: Array.from({ length: BODIES * 2 }, (_, i) => new THREE.Vector3().setScalar(i % 2 ? -1e9 : 1e9)) },
-  uPaneCovered: { value: 0 }, uPaneStreaks: { value: 0 },
+  uPaneCovered: { value: 0 },
 };
 /** The picture of the inside, its strength, and its last level, where all of a half space is one colour. */
 const inside = { uPaneInside: { value: null as THREE.Texture | null }, uPaneRoom: { value: new THREE.Vector2() }, ...mirrorPlace };
 export const PARS = /* glsl */`
-uniform vec4 uPane, uPaneBend, uPaneDust, uPaneMore; uniform float uPaneStreaks;
+uniform vec4 uPane, uPaneBend, uPaneDust, uPaneMore;
 `;
 /** What both draws work out the same way. `p`: place in the world, `n`: the surface there, towards the eye. */
 export const SHARED = /* glsl */`
-float paneHash( vec3 p ) { p = fract( p * vec3( 0.1031, 0.1030, 0.0973 ) ); p += dot( p, p.yxz + 33.33 ); return fract( ( p.x + p.y ) * p.z ); }
-float paneNoise( vec3 p ) {
-	vec3 i = floor( p ), f = p - i; f *= f * ( 3.0 - 2.0 * f );
-	return mix( mix( mix( paneHash( i ), paneHash( i + vec3( 1, 0, 0 ) ), f.x ), mix( paneHash( i + vec3( 0, 1, 0 ) ), paneHash( i + vec3( 1, 1, 0 ) ), f.x ), f.y ),
-		mix( mix( paneHash( i + vec3( 0, 0, 1 ) ), paneHash( i + vec3( 1, 0, 1 ) ), f.x ), mix( paneHash( i + vec3( 0, 1, 1 ) ), paneHash( i + 1.0 ), f.x ), f.y ), f.z );
-}
-// how much more or less colour there is at a place of this pane: smears drawn out along the way the melt ran, few of them
-// deep; foot: metres in one pixel, for what is finer than that is not drawn
-float paneStreak( vec3 p, float number, float foot ) {
-	if ( uPaneStreaks <= 0.0 ) return 1.0;
-	float own = 6.2832 * fract( sin( floor( number + 0.5 ) * 0.129898 ) * 4375.85453 );
-	vec3 way = vec3( cos( own ), 0.0, sin( own ) );
-	p += way * dot( p, way ) * -0.8 + 7.0 * own + 100.0; // five times as long as wide
-	float broad = paneNoise( 0.22 * p + 3.0 ); p += 2.6 * ( broad - 0.5 ) * vec3( 1.0, -1.0, 1.3 );
-	float v = 0.62 * paneNoise( 0.5 * p ) + 0.38 * broad;
-	return 1.0 + uPaneStreaks * smoothstep( 1.4, 0.5, foot ) * ( 2.2 * smoothstep( 0.42, 0.95, v ) + 1.1 * ( v - 0.5 ) - 0.12 );
-}
 // what is left of white light on its way through; px: metres of the pane in one pixel
-vec3 paneThrough( vec3 colour, vec3 pane, float cosine, float px, float streak ) {
-	float way = streak * ( pane.x > 0.0 ? pane.x : uPane.x ) / uPane.x / sqrt( 1.0 - ( 1.0 - cosine * cosine ) / 2.31 ); // bent on entering, glass is 1.52
+vec3 paneThrough( vec3 colour, vec3 pane, float cosine, float px ) {
+	float way = ( pane.x > 0.0 ? pane.x : uPane.x ) / uPane.x / sqrt( 1.0 - ( 1.0 - cosine * cosine ) / 2.31 ); // bent on entering, glass is 1.52
 	float wide = max( uPane.z, px ), rim = uPane.y * exp( - max( pane.z, 0.0 ) / wide ) * uPane.z / wide;
 	return pow( max( colour, vec3( 0.002 ) ), vec3( way ) ) * pow( vec3( 0.36, 0.68, 0.56 ), vec3( rim ) );
 }
@@ -170,7 +151,7 @@ const ROUGH = 'roughnessFactor = uPane.w;';
  *  What falls on the glass is spread in it, so no shadow has an edge there: the sun counts without its shadows. */
 const LIGHT = (phone: boolean, volume: boolean) => /* glsl */`
 	float paneCos = clamp( abs( dot( ${phone ? 'normal' : 'paneFlat'}, geometryViewDir ) ), 0.0, 1.0 ), paneShown = min( diffuseColor.a * uPaneWhole, 1.0 );
-	vec3 paneLeft = paneThrough( diffuseColor.rgb, vPane.xyz, paneCos, ${phone ? 'max( fwidth( vPane.z ), 1e-5 ), 1.0' : 'panePx, paneStreak( vPaneAt, vPane.y, paneFoot )'} );
+	vec3 paneLeft = paneThrough( diffuseColor.rgb, vPane.xyz, paneCos, ${phone ? 'max( fwidth( vPane.z ), 1e-5 )' : 'panePx'} );
 	vec3 paneOut = ( vPane.w > 0.0 ? 1.0 : - 1.0 ) * ${phone ? 'normalize( transformNormalByInverseViewMatrix( normal, viewMatrix ) )' : 'paneN'}; // out of the shell, in the world
 	vec3 paneFall = vec3( 0.0 ), paneMirror = reflectedLight.indirectSpecular; // light on the outer face, as a white one would show it
 	#if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM )
@@ -279,7 +260,7 @@ void main() {
 	if ( vPane.w * uFar > 0.0 ) discard; // an inner face is seen where the eye is within
 	vec3 eye = normalize( cameraPosition - vPaneAt ), n = normalize( vFacing ); float cosine = clamp( dot( eye, n ), 0.0, 1.0 ), px = max( fwidth( vPane.z ), 1e-5 );
 	float mirrored = 0.04 + 0.96 * pow( 1.0 - cosine, 5.0 ) * paneSound( vPaneAt, n );
-	vec3 left = paneThrough( vColour * uColour, vPane.xyz, cosine, px, paneStreak( vPaneAt, vPane.y, length( fwidth( vPaneAt ) ) ) ) * ( 1.0 - mirrored ) * ( 1.0 - mirrored );
+	vec3 left = paneThrough( vColour * uColour, vPane.xyz, cosine, px ) * ( 1.0 - mirrored ) * ( 1.0 - mirrored );
 	left *= 1.0 - paneDust( vPaneAt, n, paneInward( vPaneAt, n, vPane.z ), vPane.z, px );
 	float shown = uShown;
 	gl_FragColor = vec4( 1.0 );
@@ -384,7 +365,7 @@ registerLookFrame({
       const c = new THREE.Color(v.dustColour);
       paneUniforms.uPane.value.set(Math.max(v.thickness, 1e-3), v.edge, Math.max(v.edgeWidth, 1e-3), v.roughness);
       paneUniforms.uPaneBend.value.set(Math.tan(v.tilt * THREE.MathUtils.DEG2RAD), Math.tan(v.waves * THREE.MathUtils.DEG2RAD), v.lip, Math.max(v.lipWidth, 1e-4));
-      paneUniforms.uPaneDust.value.set(c.r, c.g, c.b, v.dust); paneUniforms.uPaneMore.value.set(Math.max(v.dustWidth, 1e-3), v.body, v.shine, tone.curve === 'neutral' ? 0.1 : 0); paneUniforms.uPaneCovered.value = v.covered; paneUniforms.uPaneStreaks.value = v.streaks;
+      paneUniforms.uPaneDust.value.set(c.r, c.g, c.b, v.dust); paneUniforms.uPaneMore.value.set(Math.max(v.dustWidth, 1e-3), v.body, v.shine, tone.curve === 'neutral' ? 0.1 : 0); paneUniforms.uPaneCovered.value = v.covered;
     }
     const picture = inside.uPaneInside.value = v.inside > 0 ? insidePicture() : null;
     inside.uPaneRoom.value.set(picture ? v.inside : 0, mirrorLevels(mirror.size) - 1);
