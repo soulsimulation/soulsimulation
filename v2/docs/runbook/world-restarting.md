@@ -48,8 +48,9 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
 - **A low disk** (`disk.low`, #2806 follow-up). Before the disk is full: under `WORLDD_DISK_LOW_BYTES` (1 GiB) or
   `WORLDD_DISK_LOW_PCT` (5 %) free, the world says `worldd: disk.low: …` once, with what it sheds, and `health.json`
   has `"disk":{"state":"low",…}`; `disk.low cleared` once it is back past both by a tenth. Nothing is refused. With
-  a store, the compactor gives back the log's bytes the store holds once 1 MiB has passed every reader; with none,
-  nothing is shed and the line says so. What to do: [operations](../../../docs/operations.md) (low disk).
+  a store, the compactor gives back the log's bytes the store holds once 1 MiB has passed every reader (the shipper
+  moves its mark as often then, #10460); with none, nothing is shed and the line says so. What to do:
+  [operations](../../../docs/operations.md) (low disk).
 - **A world with no entries** (#9483). A start that finds no `entries/` in the world's folder never refuses. When
   `entries.before` holds exactly the set the world last served (`entries.served` keeps its digest), it puts that back and
   says it once: `worldd: entries.put-back`. Otherwise it moves nothing and runs without those kinds: it says `worldd:
