@@ -2644,42 +2644,52 @@ fn headroom_along_a_rail_past_somebody_who_lies_beside_it() {
     assert!(edge >= 3 && along >= 20, "{edge} {along}");
 }
 
-/// #10258 beside #8145: between the same rails, with a second person lying 1.7 m on, at the strip's end. Who has just come
-/// into sight of them is pushed aside for a moment, toward a rail it may be: a step only that push bent, and refused,
-/// ends no walk either.
+/// #10258 beside #8145: between the same rails, with a second person lying farther on. Who has just come into sight pushes
+/// a walker aside for a moment, toward a rail it may be: a step only that push bent, and refused, ends no walk either.
+/// These are the 19 of 40,000 such ways chosen by chance that ended so before, within 4 s of setting off.
 #[test]
 fn headroom_along_a_rail_past_one_who_lies_and_another_farther_on() {
     let things = [boxes("rails", [0, 0], [900, 1550], 2000, RAILS)];
-    let (mut n, mut wrong) = (0, Vec::new());
-    for lies in (-400..=400_i64).step_by(100) {
-        for turned in [0, 30, 60, 90, 120, 150] {
-            for beyond in [-400, 0, 400].map(|x| ([x, 1700], turned + 90)) {
-                let goes = |lying| {
-                    let past = Past {
-                        things: &things,
-                        height: 2000,
-                        at: [lies, 0],
-                        turned,
-                        beyond: Some(beyond),
-                        lying,
-                    };
-                    past.goes([0, -1833], &[[0, 3400]])
-                };
-                let (w, stood) = (goes(true), goes(false));
-                n += 1;
-                if w.under || stood.there && !w.there {
-                    wrong.push(format!(
-                        "lying at {lies} turned {turned}, another at {beyond:?}: there {}, {} ticks ({} past two who stand), under {}",
-                        w.there, w.ticks, stood.ticks, w.under
-                    ));
-                }
-            }
+    // From x, where the one lies and turned by how much, the other likewise, and to x (mm, degrees).
+    let ways: [(i64, [i64; 2], i64, [i64; 2], i64, i64); 19] = [
+        (339, [-426, 216], 91, [124, 2373], 48, 141),
+        (100, [216, 614], 18, [-185, 2477], 77, -394),
+        (337, [130, -874], 72, [30, 68], 25, -319),
+        (-71, [-100, 347], 74, [109, 2391], 147, 252),
+        (254, [183, -177], 162, [-194, 1012], 89, -260),
+        (299, [58, -898], 87, [-84, 1283], 72, -239),
+        (355, [144, 543], 72, [-142, 2407], 121, -199),
+        (-328, [-132, -874], 86, [-472, 80], 48, -133),
+        (-336, [-118, -870], 86, [-204, -110], 86, -399),
+        (380, [82, 571], 102, [205, 2550], 124, 317),
+        (72, [28, 564], 179, [-189, 2432], 88, -219),
+        (-231, [-115, -870], 86, [-334, 18], 173, -303),
+        (-308, [302, 454], 113, [-68, 2415], 107, -194),
+        (391, [-473, 427], 107, [103, 2422], 139, 13),
+        (125, [210, 379], 93, [-209, 2547], 4, -249),
+        (379, [68, -876], 92, [-379, 1308], 150, -300),
+        (-282, [-124, 598], 115, [97, 2423], 137, 141),
+        (-328, [-120, -888], 83, [466, 822], 155, -383),
+        (283, [214, 603], 84, [-45, 2410], 176, -347),
+    ];
+    let mut wrong = Vec::new();
+    for (from, at, turned, beyond, beyond_turned, to) in ways {
+        let past = Past {
+            things: &things,
+            height: 2000,
+            at,
+            turned,
+            beyond: Some((beyond, beyond_turned)),
+            lying: true,
+        };
+        let w = past.goes([from, -1833], &[[to, 3600]]);
+        if w.under || !w.there {
+            wrong.push(format!(
+                "from {from} past {at:?} and {beyond:?}: there {}, {} ticks, under {}",
+                w.there, w.ticks, w.under
+            ));
         }
     }
-    println!(
-        "#10258 {n} ways past two between the rails: {} wrong",
-        wrong.len()
-    );
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 

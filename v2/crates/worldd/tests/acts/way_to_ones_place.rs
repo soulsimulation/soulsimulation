@@ -499,21 +499,22 @@ fn shut_in() -> Vec<Comer> {
     all
 }
 
-/// Eight places in a ring, 0.84 m from one to the next, nobody within it, and two more before it: one on either side of
-/// the way that comes from the west, 0.8 m off it.
+/// Nine places in a ring as close as [`shut_in`]'s, nobody within it, and two more before it: one on either side of the way
+/// that comes from the west, 0.8 m off it.
 fn ring() -> Together {
     Together {
         places: [
-            [-1_100, 0],
-            [-778, 778],
-            [0, 1_100],
-            [778, 778],
-            [1_100, 0],
-            [778, -778],
-            [0, -1_100],
-            [-778, -778],
-            [-1_500, 800],
-            [-1_500, -800],
+            [-800, 0],
+            [-613, 514],
+            [-139, 788],
+            [400, 693],
+            [752, 274],
+            [752, -274],
+            [400, -693],
+            [-139, -788],
+            [-613, -514],
+            [-1_200, 800],
+            [-1_200, -800],
         ]
         .to_vec(),
         seats: false,
@@ -523,7 +524,7 @@ fn ring() -> Together {
 
 /// #10423: a walk of its own to a point within a ring of those in their places comes no nearer than the ring. They step
 /// aside for nobody, so it is told who they are and to walk to another point first, as a first walk of an act is. The two
-/// it walks between, each nearer to it than a metre, are not in its way and are not named.
+/// it walks between, each nearer to it than a metre, are not in its way and are not named; the nearest are named first.
 #[test]
 fn i10423_a_walk_closed_off_by_those_in_their_places_names_them() {
     let of = ring();
@@ -531,8 +532,8 @@ fn i10423_a_walk_closed_off_by_those_in_their_places_names_them() {
         .map(|(k, [x, z])| ([x * 5 / 2, z * 5 / 2], Some((k + 1, 1))))
         .collect();
     all.push(([-6_000, 0], None));
-    let (fared, said) = played_on(&of, &all, &[(10, Then::Walks([0, 0]), 300)], 1_600);
-    for (k, f) in fared[..10].iter().enumerate() {
+    let (fared, said) = played_on(&of, &all, &[(11, Then::Walks([0, 0]), 300)], 1_600);
+    for (k, f) in fared[..11].iter().enumerate() {
         let (tick, answer) = f.answer.as_ref().expect("answered");
         assert!(answer.is_ok() && *tick < 300, "{k}: {tick}, {}", f.words);
     }
@@ -540,12 +541,12 @@ fn i10423_a_walk_closed_off_by_those_in_their_places_names_them() {
     println!("#10423 a walk into the ring: {how:?} at {tick}: {words}");
     assert_eq!(*how, Err("goal-unreachable".to_owned()), "{words}");
     let show = replica::world_model::show;
-    let named: Vec<usize> = (0..10)
+    let named: Vec<usize> = (0..11)
         .filter(|k| words.contains(&show(dancer(*k))))
         .collect();
-    assert!(named.contains(&0) && named.iter().all(|k| *k < 8), "{words}");
-    let beside = of.places[8..].iter().map(|p| {
-        let (at, p) = (fared[10].at.expect("on the ground"), about(*p));
+    assert!(named.contains(&0) && named.iter().all(|k| *k < 9), "{words}");
+    let beside = of.places[9..].iter().map(|p| {
+        let (at, p) = (fared[11].at.expect("on the ground"), about(*p));
         i128::from(p.x - at.x).pow(2) + i128::from(p.z - at.z).pow(2)
     });
     let beside: Vec<i128> = beside.map(|d| d.isqrt() / 1000).collect();
