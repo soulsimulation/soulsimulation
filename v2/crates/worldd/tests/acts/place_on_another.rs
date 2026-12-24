@@ -3618,6 +3618,7 @@ fn i8991_one_aboard_a_hidden_carrier_steers_it_and_one_not_aboard_is_told_it_is_
         speed: sim::courses::punts::ROWING,
         t0: 0,
         within: i64::MAX / 8,
+        going: Default::default(),
     };
     course.within = course.load().expect("a lap").period;
     let mut changes: Vec<_> = built()

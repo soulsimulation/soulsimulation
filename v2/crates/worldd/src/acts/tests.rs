@@ -5244,6 +5244,7 @@ fn a_ride_carrying(yaw: i64, on_a_box: bool) -> (replica::tree::Tree, Json, Id, 
         speed: 1_000_000,
         t0: 0,
         within: 1_000 * S,
+        going: Default::default(),
     };
     let runs = Value::Map(BTreeMap::from([(1, course.to_value())]));
     let effect = Effect {
