@@ -10,9 +10,9 @@
 //!   frames are its slots, so they go with it, and nothing is written per tick.
 //! - **It books the ground it needs to come to a stand** ([`Moving::span`]) at every step of the bodies, before they step
 //!   ([`Engine::drive_on`]), and goes on only while no body, no other booked ground, no load and no change of the ground
-//!   lies there. Else it brakes, stands and waits: [`CLEAR`] after its way is free it goes on; after [`WAITS`] it looks
-//!   for a way round; after [`WAYS_MOST`] of those it is put down there. No walker steps onto booked ground
-//!   ([`Booked`]), and a thing that waits has booked only what it stands on.
+//!   lies there. Else it brakes, stands and waits: every [`LOOKS`] it looks, and goes on once its way is free; after
+//!   [`WAITS`] it looks for a way round; after [`WAYS_MOST`] of those it is put down there. No walker steps onto booked
+//!   ground ([`Booked`]), and a thing that waits has booked only what it stands on.
 //! - **`carrier:stop`** (or `carrier:land`) from any rider, always taken: it brakes and is put down. So it is at its
 //!   way's end, and when nobody drives it any more. A steer whose way is still searched is overtaken by a stop, and by a
 //!   later steer, whether it stands or goes ([`Road::overtaken`]).
@@ -21,10 +21,12 @@
 //!   metre or so about where it set off, where they got on.
 //! - **What it says.** [`F_STEER`] on the thing: who drives it, where to, and, while it waits, since when, until when at
 //!   most before it does something about it, and for whom ([`Order`]); once put down short of there, that, and who was in
-//!   the way (`{5: [x, z], 6: 3, 9: whom}`). Nobody is named there who is kept from anybody ([`Engine::noted`]).
+//!   the way (`{5: [x, z], 6: 3, 9: whom}`). Nobody is named there who is kept from anybody
+//!   ([`Engine::told_to_all`]).
 //! - **Nothing is put down where it stands or is about to go** (`ground-in-use`, [`Engine::clear_of_driven`]).
-//! - **A restart** reads the course and that field again ([`Engine::drives_restored`]) and goes on from there; the ticks
-//!   the world owes are stepped one by one, each with its booking.
+//! - **A restart** reads the course and that field again ([`Engine::drives_restored`]) and goes on from there: the two
+//!   hold all it decides by, so it writes what the world would have written. The ticks the world owes are stepped one by
+//!   one, each with its booking.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -486,6 +488,12 @@ impl Engine {
             })
             .collect();
         out.extend(self.loads_about(ground).map(|(_, at, r)| (at, r + ROOM)));
+        for ring in self.road.unmapped.iter().flat_map(|(_, boxes)| boxes) {
+            let middle = [0, 1].map(|k| ring.iter().map(|p| p[k] / 4).sum::<i64>());
+            let far = |p: &Xz| (i128::from(p[0] - middle[0]).pow(2) + i128::from(p[1] - middle[1]).pow(2)).isqrt();
+            let r = ring.iter().map(far).max().unwrap_or(0) as i64;
+            out.push((middle, r + ROOM));
+        }
         let others = self.road.on.iter().filter(|(id, _)| **id != thing);
         let others = others.map(|(_, d)| d.going.over(d.going.span(now)));
         let parked = self.road.parked.iter().filter(|(id, _)| **id != thing);
@@ -711,8 +719,9 @@ impl Engine {
 
     /// `on`, where a note everybody reads may name it ([`crate::closed::Closed::tells_of`]).
     fn told_to_all(&self, live: &Tree, on: Option<Id>) -> Option<Id> {
+        let on = on?;
         let closed = crate::closed::Closed::of(self.entries.obj().unwrap_or(&[]));
-        on.filter(|&on| closed.tells_of(live, on, None))
+        closed.tells_of(live, on, None).then_some(on)
     }
 
     /// It stands at `phase` of its course and waits: every [`LOOKS`] it looks whether it can go on.
