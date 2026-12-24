@@ -1,0 +1,20 @@
+diff --git a/v2/crates/sim/src/controller/mod.rs b/v2/crates/sim/src/controller/mod.rs
+index 31d615fb6b..561b8c1e57 100644
+--- a/v2/crates/sim/src/controller/mod.rs
++++ b/v2/crates/sim/src/controller/mod.rs
+@@ -2657,7 +2657,14 @@ fn keeps_apart(
+         .all(|(gap, other)| {
+             // Each toward them, times what is between the two.
+             let most = (gap - i128::from(LANDING_ROOM)).max(0) * gap / 2;
+-            dot(step, other) <= most.max(dot(asked, other))
++            let left = |s: [i128; 2]| {
++                let d = [other[0] - s[0], other[1] - s[1]];
++                dot(d, d)
++            };
++            let _ = most;
++            left(step) >= left([0, 0])
++                || left(step) >= left(asked)
++                || left(step).isqrt() * 2 > gap + i128::from(LANDING_ROOM)
+         })
+ }
+ 
