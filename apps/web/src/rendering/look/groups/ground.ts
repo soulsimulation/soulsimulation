@@ -44,7 +44,11 @@ export const ground = {
   stonesNear: 0.5,
   /** Their colours, the commonest first; none: like the ground, darker. */
   stoneColors: [] as string[],
-  /** Metres: how far two grounds run into one another. */
+  /** How dark it is behind a small stone: 1 as other shade is there, 0 no shade of its own. */
+  stoneShade: 1,
+  /** Rocks throw their shadow with the side the sun sees; false: with the far one, as the page does by itself. */
+  sunSideCasts: true,
+  /** Metres: how far two grounds run into one another; 0: they meet in a line. */
   border: 0,
   /** What the ground is made of: fine bright dust, dark sand, rock; how much sand lies over the dust, and how much the
    *  mesh's own colour still tints both, on open land and on tended ground. */
@@ -215,6 +219,7 @@ registerLookFrame({
     let anew = false;
     if (now - lookedAt >= LOOK_AGAIN_MS || breaking) {
       breaking = (v.rocks.length || v.instead.length || strewn) ? (strewn ??= newStrewn()).dress(named(scene, v.rocks), named(scene, v.instead), v.stoneColors, `${v.rocks}|${v.instead}`, shot ? Infinity : now + (map.version ? ROCK_MS : FIRST_ROCK_MS)) : false; if (strewn && !strewn.group.parent) scene.add(strewn.group); if (!breaking) tellExchanged(); anew = true;
+      strewn?.cast(v.sunSideCasts);
       if (now - lookedAt >= LOOK_AGAIN_MS) {
         lookedAt = now; const found = findGround(scene, v.of, v.plants); dress(found.ground, v.tended); paintSkyline(scene, v.skyline > 0);
         still.look([...found.ground, ...found.standing.map((t) => t.object)], found.ground.length, now); standing = found.standing.filter((t) => !still.restless(t.object)); changes = still.changed();
@@ -255,7 +260,7 @@ registerLookFrame({
     u.uGroundOwn.value.z = skyline?.plainReady ? 0 : 1;
     if (v.stones > 0) {
       if (!stones) { tail = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); tail.name = 'look ground tail'; tail.defines = { ...tail.defines, GROUND_TAIL: '' }; grounds.add(tail); stones = new GroundStones(tail); scene.add(stones.group); }
-      stones.light(sun, stoneShade(direct, rest), u.uGroundDust.value);
+      stones.light(sun, v.stoneShade * stoneShade(direct, rest), u.uGroundDust.value);
       stones.update(map, camera.position, v.stones / Math.max(1, v.coarse), v.stoneColors.map((c) => new THREE.Color(c)), wind, until, v.stonesNear);
     } else if (stones) { stones.dispose(); tail?.dispose(); stones = null; }
     took = performance.now() - now;
