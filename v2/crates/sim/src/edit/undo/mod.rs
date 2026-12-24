@@ -31,8 +31,6 @@
 //!   field holding the value that reads as unset (the values above) reads as an absent one, so an unset value an undo
 //!   left where the field was absent before is never a later change: undo, undo again, redo, redo. What stayed is asked
 //!   again, and named again where it stays, by the undo after a redo and the redo after that ([`Turned`]).
-//! - **Beside what stands there by now ([`Asides`]).** The caller, who knows the solids, says which thing of an undo stands
-//!   in another's way, and where it stands instead; [`Reversed::beside`] says so in turn.
 //! - **The sky changes by itself (#9771).** The timers of the light, the day and the weather write on the world's root,
 //!   where a creator's claims, zones and arrival point are too. What they wrote is no change to such an edit. An edit
 //!   that set the weather does compare it. A creator's weather ends by itself, though, and the timer writes only then:
@@ -73,7 +71,7 @@ use replica::effects::{
 };
 use replica::encode::{Name, Value, encode};
 use replica::ids::Id;
-use replica::pose::{Frame, Pose, Vec3};
+use replica::pose::{Frame, Pose};
 use replica::schedule::calls::F_CALLS;
 use replica::schedule::{F_COURSE, F_STEER};
 use replica::sky;
@@ -92,6 +90,10 @@ pub const KEPT_MOST: usize = 64 << 20;
 pub const BEFORE_START: &str = "undo.before-start";
 const BEFORE_START_SAYS: &str = "the world has started again since: undo and redo reach only edits made after its last \
      start. What was edited before stands: change it by hand, naming the thing to move, set or remove";
+
+/// What a refused undo says to do. Never to change something first and to ask again: that change is the creator's newest
+/// edit then, so the next undo takes it back, and the one after is refused as before.
+pub const BY_HAND: &str = "bring it back by hand at another place";
 
 /// The named events of an undo's and a redo's effects (#5006 row 14).
 pub const EV_UNDONE: &str = "souls:undone";
@@ -989,31 +991,9 @@ pub struct Reversed {
     /// What the batch had written and somebody changed since: left as it is now, everything else taken back
     /// ([`left`]). And what is back but goes with the others of its line no more ([`Why::GoneOn`]).
     pub stays: Vec<Stays>,
-    /// What it put beside its place.
-    pub beside: Asides,
     /// Those of the batch's things that not everybody may be told of, as they were when it was made.
     pub unshown: BTreeSet<Id>,
 }
-
-/// What an undo or a redo would write ([`History::preview`]).
-#[derive(Clone, Debug)]
-pub struct Preview {
-    pub effects: Vec<Effect>,
-    /// Those of its things that fit nowhere but where they go: they go with others on a line there.
-    pub exact: BTreeSet<Id>,
-}
-
-/// Where a thing that an undo or a redo brings back or moves back stands instead: at `at` and not at `from`, both in the
-/// frame of what it is in, for `by` stands there by now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Aside {
-    pub from: Vec3,
-    pub at: Vec3,
-    pub by: Id,
-}
-
-/// The things put beside their place, by their ids.
-pub type Asides = BTreeMap<Id, Aside>;
 
 /// The encoded size of `writes`.
 fn size(writes: &[Write]) -> usize {
@@ -1036,9 +1016,8 @@ struct Admitted {
     /// [`Reversed::stays`] and [`Reversed::weather_stays`].
     stays: Vec<Stays>,
     weather_stays: bool,
-    /// What its redo writes besides, and what fits nowhere else ([`left::Admits`]).
+    /// What its redo writes besides ([`left::Admits`]).
     again: Vec<Write>,
-    exact: BTreeSet<Id>,
     turned: Turned,
 }
 
@@ -1060,8 +1039,6 @@ pub struct History {
     states: States,
     /// Who changed what since of the things the batches kept name.
     since: Since,
-    /// The things that an undo or a redo put beside their places and that still stand there.
-    beside: Asides,
     /// The `first` the next edit that writes nothing is told by (#8380): counted down from 2^53 - 1, the largest whole
     /// number a JavaScript reader holds exactly, so it is never an effect's sequence nor another kept edit's.
     nothing: u64,
@@ -1096,7 +1073,6 @@ impl History {
             limit,
             states: States::default(),
             since: Since::default(),
-            beside: Asides::new(),
             nothing: NOTHING_TOP,
             earlier: BTreeSet::new(),
         }
@@ -1200,7 +1176,7 @@ impl History {
             self.nothing -= 1;
         }
         let own: (&Part, &[Write]) = (part, &[]);
-        let mut batch = self.batch(before, live, own, step, told, nothing, &self.beside);
+        let mut batch = self.batch(before, live, own, step, told, nothing);
         batch.goes_with(before);
         batch.kept += batch.rows_size();
         batch.unshown = unshown(batch.ids(), before, live.tree(), closes);
@@ -1225,18 +1201,15 @@ impl History {
         world: &World,
         actor: Actor,
         at: Micros,
-    ) -> Result<Preview, Refused> {
+    ) -> Result<Vec<Effect>, Refused> {
         let b = if redo {
             self.undone.last()
         } else {
             self.done.back()
         };
         let b = b.ok_or_else(|| self.none(redo, actor))?;
-        let admitted = self.admit(b, live, world, actor, at)?;
-        Ok(Preview {
-            effects: b.effects(&admitted.writes, live, at, actor, named(redo)),
-            exact: admitted.exact,
-        })
+        let writes = self.admit(b, live, world, actor, at)?.writes;
+        Ok(b.effects(&writes, live, at, actor, named(redo)))
     }
 
     /// The step names of the batches that can be undone, oldest first (a build's steps, as `history` lists them).
@@ -1275,7 +1248,17 @@ impl History {
         at: Micros,
         rule: Rule<'_>,
     ) -> Result<Reversed, Refused> {
-        self.turn(false, live, world, actor, at, &Asides::new(), rule)
+        let Some(b) = self.done.back() else {
+            return Err(self.none(false, actor));
+        };
+        let (r, next) = self.reverse(b, live, world, actor, at, rule, named(false))?;
+        self.since.watch(next.ids());
+        if let Some(b) = self.done.pop_back() {
+            self.since.forget(b.ids());
+        }
+        self.undone.push(next);
+        self.trim();
+        Ok(r)
     }
 
     /// Redoes the newest undo, giving back the same ids, or refuses and changes nothing.
@@ -1287,47 +1270,16 @@ impl History {
         at: Micros,
         rule: Rule<'_>,
     ) -> Result<Reversed, Refused> {
-        self.turn(true, live, world, actor, at, &Asides::new(), rule)
-    }
-
-    /// [`History::undo`], or with `redo` [`History::redo`], each thing of `asides` put where they say.
-    #[allow(clippy::too_many_arguments)]
-    pub fn turn(
-        &mut self,
-        redo: bool,
-        live: &mut Replica,
-        world: &World,
-        actor: Actor,
-        at: Micros,
-        asides: &Asides,
-        rule: Rule<'_>,
-    ) -> Result<Reversed, Refused> {
-        let newest = match redo {
-            true => self.undone.last(),
-            false => self.done.back(),
+        let Some(u) = self.undone.last() else {
+            return Err(self.none(true, actor));
         };
-        let Some(b) = newest else {
-            return Err(self.none(redo, actor));
-        };
-        let (r, next) = self.reverse(b, live, world, actor, at, asides, rule, named(redo))?;
+        let (r, next) = self.reverse(u, live, world, actor, at, rule, named(true))?;
         self.since.watch(next.ids());
-        let was = match redo {
-            true => self.undone.pop(),
-            false => self.done.pop_back(),
-        };
-        if let Some(b) = was {
-            self.since.forget(b.ids());
+        if let Some(u) = self.undone.pop() {
+            self.since.forget(u.ids());
         }
-        match redo {
-            true => self.done.push_back(next),
-            false => self.undone.push(next),
-        }
+        self.done.push_back(next);
         self.trim();
-        self.beside.extend(&r.beside);
-        let tree = live.tree();
-        let at = |id| tree.node(tree.handle(id)?)?.place();
-        self.beside
-            .retain(|id, a| at(*id).is_some_and(|p| p.position == a.at));
         Ok(r)
     }
 
@@ -1380,31 +1332,17 @@ impl History {
         world: &World,
         actor: Actor,
         at: Micros,
-        asides: &Asides,
         rule: Rule<'_>,
         event: &str,
     ) -> Result<(Reversed, Batch), Refused> {
         let Admitted {
-            mut writes,
+            writes,
             stays,
             weather_stays,
             again,
             turned,
-            ..
         } = self.admit(b, live, world, actor, at)?;
         let tree = live.tree();
-        let mut beside = Asides::new();
-        for w in &mut writes {
-            let (Change::Create { node, pose, .. } | Change::Reparent { node, pose, .. }) =
-                &mut w.change
-            else {
-                continue;
-            };
-            if let Some(a) = asides.get(node) {
-                pose.position = a.at;
-                beside.insert(*node, *a);
-            }
-        }
         let list = b.effects(&writes, live, at, actor, event);
         rule(live, &list)?;
         let before = Before::of(tree, reads(tree, &writes));
@@ -1412,15 +1350,13 @@ impl History {
             op: None,
             name: "undo.conflict",
             detail: format!(
-                "it can't go back as it was: {} ({}); next: change it by hand",
+                "it can't go back as it was: {} ({}); next: {BY_HAND}",
                 r.detail, r.name
             ),
         })?;
         let told = b.told.turned(event == EV_REDONE, at, actor);
-        let mut stand = self.beside.clone();
-        stand.extend(&beside);
         let own: (&Part, &[Write]) = (&part, &again);
-        let mut next = self.batch(&before, live, own, b.step.clone(), told, b.first, &stand);
+        let mut next = self.batch(&before, live, own, b.step.clone(), told, b.first);
         if let (Ok(back), Ok(writes)) = (&mut next.inverse, &b.inverse) {
             left::where_it_was_put(back, writes, &b.left);
         }
@@ -1437,7 +1373,6 @@ impl History {
                 reverses: b.first,
                 weather_stays,
                 stays,
-                beside,
                 unshown: b.unshown.clone(),
             },
             next,
@@ -1475,14 +1410,7 @@ impl History {
             mut stays,
             again,
             kept,
-            exact,
-        } = left::admit(
-            &unset,
-            inverse,
-            (&b.left, &b.rows),
-            &self.since,
-            &self.beside,
-        )?;
+        } = left::admit(&unset, inverse, (&b.left, &b.rows), &self.since)?;
         let mut weather_stays = b.weather_stays;
         let mut sky_stays = b.sky_stays.clone();
         for Sky {
@@ -1531,7 +1459,6 @@ impl History {
             stays,
             weather_stays,
             again,
-            exact,
             turned: Turned {
                 kept,
                 timers,
@@ -1541,9 +1468,7 @@ impl History {
         })
     }
 
-    /// The history's record of a committed part, whose inverse writes `again` too, on a tree on which `beside` are the
-    /// things put beside their places.
-    #[allow(clippy::too_many_arguments)]
+    /// The history's record of a committed part, whose inverse writes `again` too.
     fn batch(
         &self,
         before: &Before,
@@ -1552,7 +1477,6 @@ impl History {
         step: Option<Step>,
         told: Told,
         nothing: u64,
-        beside: &Asides,
     ) -> Batch {
         let tree = live.tree();
         let unset = Unset::on(tree, &self.states);
@@ -1561,7 +1485,7 @@ impl History {
             all.extend_from_slice(again);
         }
         let writes = inverse.as_deref().unwrap_or_default();
-        let left = left::left(&unset, writes, part, beside);
+        let left = left::left(&unset, writes, part);
         let root = tree.node(tree.root()).map(|n| n.id());
         let was = root.and_then(|r| before.nodes.get(&r)).map(|w| &*w.fields);
         let sky = (0..SKY.len())

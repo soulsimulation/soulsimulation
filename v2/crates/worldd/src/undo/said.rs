@@ -3,7 +3,6 @@
 //! client that knows neither still reads that the rest is taken back. What is in a closed container, or is not for
 //! everyone, is counted and not named, nor is who was at it: a creator hears of it no more than anybody else.
 
-use super::aside::metres;
 use replica::edit::claims::{F_CLAIMS, F_DISTRICTS};
 use replica::effects::Actor;
 use replica::encode::{Name, Value};
@@ -15,7 +14,7 @@ use replica::sky;
 use replica::tree::{F_BORROWS, Tree};
 use replica::who_may::{F_ACCESS, F_OWNER};
 use replica::world_model::{Audience, named, plain, show};
-use sim::edit::undo::{Aside, Fact, Reversed, Stays, Why};
+use sim::edit::undo::{Fact, Reversed, Stays, Why};
 use sim::slots::hands::kind_words;
 use std::collections::BTreeSet;
 
@@ -28,8 +27,6 @@ pub const WEATHER: &str = "souls:weather";
 pub const WEATHER_WORDS: &str =
     "the weather this edit set has ended since, so the weather of now stays";
 pub const CHANGED: &str = "souls:changed-since";
-/// And what stands beside its place, for something else stands there by now.
-pub const BESIDE: &str = "souls:put-beside";
 /// What went behind another on its line, and does no more: that has gone on.
 pub const GONE_ON: &str = "souls:gone-on";
 
@@ -68,30 +65,11 @@ pub fn said(
         out.left.push(name(WEATHER));
         out.words.push_str(WEATHER_WORDS);
     }
+    if r.stays.is_empty() {
+        return r.weather_stays.then_some(out);
+    }
     // One that is gone is told of as it was when the edit was made.
     let hidden: Hidden<'_> = &|tree, id| r.unshown.contains(&id) || hidden(tree, id);
-    if !r.beside.is_empty() {
-        out.left.push(name(BESIDE));
-        let shown = r.beside.iter().filter(|(thing, _)| !hidden(tree, **thing));
-        let shown: Vec<(&Id, &Aside)> = shown.collect();
-        let sep = if out.words.is_empty() { "" } else { "; " };
-        let more = r.beside.len() - shown.len().min(1);
-        let all = beside(tree, hidden, shown.first().copied(), more);
-        let all = format!("{}{sep}{all}", out.words);
-        out.words = answer_detail(&all).unwrap_or(all);
-        let facts = shown.into_iter().take(STAYED_MOST);
-        let facts = facts.map(|(thing, a)| Stayed {
-            thing: *thing,
-            fact: name("place"),
-            field: None,
-            why: name("taken"),
-            other: Some(a.by).filter(|by| !hidden(tree, *by)),
-        });
-        out.stays = facts.collect();
-    }
-    if r.stays.is_empty() {
-        return (!out.left.is_empty()).then_some(out);
-    }
     let (kept, shown): (Vec<&Stays>, Vec<&Stays>) =
         r.stays.iter().partition(|s| hidden(tree, s.thing));
     let went = |s: &&Stays| matches!(s.why, Why::GoneOn(_));
@@ -141,33 +119,9 @@ pub fn said(
     };
     let all = format!("{}{next}", says.join("; "));
     out.words = answer_detail(&all).unwrap_or(all);
-    let facts = shown.iter().take(STAYED_MOST - out.stays.len());
-    out.stays.extend(facts.map(|s| fact(tree, hidden, s)));
+    let facts = shown.iter().take(STAYED_MOST);
+    out.stays = facts.map(|s| fact(tree, hidden, s)).collect();
     Some(out)
-}
-
-/// Which `thing` stands beside its place, how far and for what, and how many `more` do; none that may be named: how many.
-fn beside(tree: &Tree, hidden: Hidden<'_>, thing: Option<(&Id, &Aside)>, more: usize) -> String {
-    let Some((thing, a)) = thing else {
-        return match more {
-            1 => "one that is not for everyone stands beside its place".to_owned(),
-            n => format!("{n} that are not for everyone stand beside their places"),
-        };
-    };
-    let by = match hidden(tree, a.by) {
-        true => "something".to_owned(),
-        false => the(tree, a.by, None),
-    };
-    let more = match more {
-        0 => String::new(),
-        n => format!(" (and {n} more beside theirs)"),
-    };
-    let [x, z] = [a.at.x, a.at.z].map(|v| v as f64 / 1e6);
-    format!(
-        "{} is {:.1} m beside its place, at ({x:.2}, {z:.2}), where nothing is in its way: {by} stands there by now{more}",
-        the(tree, *thing, None),
-        metres(a.from, a.at)
-    )
 }
 
 /// Whether `s` is a thing that is back, but by itself.

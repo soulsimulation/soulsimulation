@@ -237,7 +237,9 @@ fn the_place_of_a_thing_that_goes_by_itself_is_always_taken_back() {
     let load = w.puts(cr, "souls:key", spot(0, Some(1)));
     let refused = w.undo(&mut |_, _| Ok(())).expect_err("a load is on it");
     assert_eq!(refused.name, "edit.in-use", "{refused:?}");
-    assert!(refused.detail.contains("next:"), "{refused:?}");
+    // To take the load off first is an edit of the creator's too, which the next undo would take back.
+    let next = format!("; next: {BY_HAND}");
+    assert!(refused.detail.ends_with(&next), "{refused:?}");
     w.foreign(load, Change::Remove { node: load });
     assert_eq!((facts(&undo(&mut w)), x(&w, cr)), (vec![], Some(11)));
     assert_eq!(facts(&undo(&mut w)), []);
@@ -399,40 +401,6 @@ fn things_that_take_turns_in_one_slot_go_together() {
                 assert_eq!(why, [(new, theirs), (key, Why::With(new))]);
             }
         }
-    }
-}
-
-/// What an undo put beside its place stands at its place for the older edits, which are taken back as well, until
-/// somebody moves it from there. A redo and the undo after it are of the place too.
-#[test]
-fn i10415_a_thing_put_beside_its_place_is_where_the_older_edit_put_it() {
-    for carried in [false, true] {
-        let mut w = W::new(KEPT_MOST);
-        let (room, cr, key, _) = w.furnish(None);
-        let first = x(&w, cr);
-        w.edit(vec![moved(cr, 5)], None);
-        w.edit(vec![moved(cr, 9)], None);
-        let [from, at] = [5, 6].map(|x| spot(x, None).pose(room).position);
-        let asides = Asides::from([(cr, Aside { from, at, by: key })]);
-        let beside = |w: &mut W| {
-            let r = w.turn(false, &asides).expect("undone");
-            assert_eq!((facts(&r), &r.beside, x(w, cr)), (vec![], &asides, Some(6)));
-        };
-        beside(&mut w);
-        assert_eq!(facts(&w.redo().expect("redone")), []);
-        assert_eq!(x(&w, cr), Some(9));
-        // Where nothing is in its way any more it goes to its place.
-        assert_eq!((facts(&undo(&mut w)), x(&w, cr)), (vec![], Some(5)));
-        assert_eq!(facts(&w.redo().expect("redone")), []);
-        beside(&mut w);
-        let (stays, to) = match carried {
-            false => (vec![], first),
-            true => {
-                carries(&mut w, cr, room, 7);
-                (vec![(cr, Fact::Place)], Some(7))
-            }
-        };
-        assert_eq!((facts(&undo(&mut w)), x(&w, cr)), (stays, to));
     }
 }
 
