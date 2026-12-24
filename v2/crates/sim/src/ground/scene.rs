@@ -3870,6 +3870,54 @@ mod legs {
             assert!(seen[..2].iter().all(|n| *n > 400), "{name}: {seen:?}");
         }
     }
+
+    #[test]
+    fn a_ground_of_few_small_tiles_is_asked_tile_by_tile() {
+        let side = 1_000;
+        let tile = || {
+            let (heights, classes) = (vec![0; 4], vec![0]);
+            std::sync::Arc::new(Tile {
+                n: 1,
+                heights,
+                classes,
+            })
+        };
+        let of = |at: &[(i64, i64)]| Terrain {
+            side,
+            tiles: at.iter().map(|t| (*t, tile())).collect(),
+            tops: Default::default(),
+        };
+        let (one, three) = (of(&[(0, 0)]), of(&[(5, 1), (-1, 0), (0, 0)]));
+        assert_eq!(one.tiles_within((-500, 500), (-500, 500)), [(0, 0)]);
+        // Row by row, as the places are where they are few.
+        let all = [(-1, 0), (0, 0), (5, 1)];
+        assert_eq!(three.tiles_within((-500, 500), (-500, 500)), all);
+        assert_eq!(three.tiles_within((-500, 4), (-500, 500)), all[..2]);
+        assert_eq!(three.tiles_within((-1, 0), (0, 0)), all[..2]);
+        let huge = [
+            [-9_000_000, -9_000_000],
+            [9_000_000, -9_000_000],
+            [0, 9_000_000],
+        ];
+        let mut seen = [0, 0];
+        for land in [one, three] {
+            for (from, to) in [
+                ([-500_000, -500_000], [500_000, 500_000]),
+                ([500_000, 300], [-500_000, 700]),
+                ([100, 100], [900, 800]),
+                ([-900, 500], [900, 500]),
+                ([0, 0], [side, side]),
+                ([side, 0], [side, side]),
+            ] {
+                let (a, b) = (from.map(i128::from), to.map(i128::from));
+                let now = land.check_level_chord(a, b, &huge, 0);
+                let was = every_cell(&land, a, b, &huge, 0).unwrap_or(false);
+                assert_eq!(now, was, "{from:?} to {to:?}");
+                seen[usize::from(now)] += 1;
+            }
+        }
+        assert!(seen.iter().all(|n| *n > 1), "{seen:?}");
+    }
 }
 
 #[cfg(test)]
@@ -4171,53 +4219,5 @@ mod waters_near_edges {
             waters.iter().any(|w| wet([w], [4_030_000, 1_500_000])),
             "a near water is wet at the edge"
         );
-    }
-
-    #[test]
-    fn a_ground_of_few_small_tiles_is_asked_tile_by_tile() {
-        let side = 1_000;
-        let tile = || {
-            let (heights, classes) = (vec![0; 4], vec![0]);
-            std::sync::Arc::new(Tile {
-                n: 1,
-                heights,
-                classes,
-            })
-        };
-        let of = |at: &[(i64, i64)]| Terrain {
-            side,
-            tiles: at.iter().map(|t| (*t, tile())).collect(),
-            tops: Default::default(),
-        };
-        let (one, three) = (of(&[(0, 0)]), of(&[(5, 1), (-1, 0), (0, 0)]));
-        assert_eq!(one.tiles_within((-500, 500), (-500, 500)), [(0, 0)]);
-        // Row by row, as the places are where they are few.
-        let all = [(-1, 0), (0, 0), (5, 1)];
-        assert_eq!(three.tiles_within((-500, 500), (-500, 500)), all);
-        assert_eq!(three.tiles_within((-500, 4), (-500, 500)), all[..2]);
-        assert_eq!(three.tiles_within((-1, 0), (0, 0)), all[..2]);
-        let huge = [
-            [-9_000_000, -9_000_000],
-            [9_000_000, -9_000_000],
-            [0, 9_000_000],
-        ];
-        let mut seen = [0, 0];
-        for land in [one, three] {
-            for (from, to) in [
-                ([-500_000, -500_000], [500_000, 500_000]),
-                ([500_000, 300], [-500_000, 700]),
-                ([100, 100], [900, 800]),
-                ([-900, 500], [900, 500]),
-                ([0, 0], [side, side]),
-                ([side, 0], [side, side]),
-            ] {
-                let (a, b) = (from.map(i128::from), to.map(i128::from));
-                let now = land.check_level_chord(a, b, &huge, 0);
-                let was = every_cell(&land, a, b, &huge, 0).unwrap_or(false);
-                assert_eq!(now, was, "{from:?} to {to:?}");
-                seen[usize::from(now)] += 1;
-            }
-        }
-        assert!(seen.iter().all(|n| *n > 1), "{seen:?}");
     }
 }
