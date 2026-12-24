@@ -17,7 +17,8 @@ import { airBefore, DOUBLINGS, farAir, farGround, plainGeometry, rangesOf, Skyli
 import { BEFORE_SKY, SKY_DEPTH, skyDepth, viewPast } from '../../atmosphere/sky-depth.ts';
 const whole = <T>(work: Generator<unknown, T, void>): T => { let r = work.next(); while (!r.done) r = work.next(); return r.value; };
 const plainOf = (ask: Partial<PlainAsk>) => plainGeometry(whole(plainShape({ cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0], ...ask })));
-import { GROUND_MAIN, groundUniforms } from './ground/surface.ts';
+import { GROUND_LIT, GROUND_MAIN, GROUND_PARS, groundUniforms } from './ground/surface.ts';
+import { DUSTY, dustyAt, dustyBy, dustyFits } from './ground/dusty.ts';
 import { findGround, ground, laidOn, overPicture, stoneShade } from './groups/ground.ts';
 import { chooseSubjects } from './groups/reflections.ts';
 import { lookFrames, lookPatches, type LookPatchContext, type LookShader } from './registry.ts';
@@ -414,4 +415,21 @@ void test('far rocks cost next to nothing: a thousand heaps of small stones take
   const heap = new THREE.BufferGeometry(), pos: number[] = []; for (let k = 0; k < 9; k++) pos.push(...new THREE.IcosahedronGeometry(0.1 + 0.02 * k, 0).translate(k, 0, 0).attributes.position.array); heap.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   const far = restone(heap, [], farTriangles(1200, 0.52), undefined, 0.025); assert.ok(far.index!.count / 3 <= 9 * 40, `${far.index!.count / 3}`);
   const stone = lumpGeometry(31, 4, true); assert.ok(stone.attributes.position.count / 3 <= 40);
+});
+
+void test('under a low sun dust sends back more of its light, most with the sun behind one, none against it, and nothing at noon', () => {
+  const d = Math.PI / 180, dir = (az: number, up: number) => new THREE.Vector3(Math.cos(up * d) * Math.cos(az * d), Math.sin(up * d), Math.cos(up * d) * Math.sin(az * d));
+  const by = (sunUp: number, eyeUp: number, turned: number) => { const s = dir(0, sunUp), e = dir(turned, eyeUp); return dustyBy(s.y, e.y, s.dot(e), dustyAt(1, s.y)); };
+  for (let eye = 1; eye < 90; eye += 4) for (let turned = 0; turned <= 180; turned += 15) {
+    assert.equal(by(66.6, eye, turned), 1, 'noon'); assert.equal(dustyBy(0.2, Math.sin(eye * d), 0.5, dustyAt(0, 0.2)), 1, 'off');
+    for (const sun of [1, 5, 11, 25, 40]) { const f = by(sun, eye, turned); assert.ok(f >= 1 && f <= 2.5, `${sun} ${eye} ${turned}: ${f}`); }
+  }
+  assert.ok(by(11, 10, 0) > 2 && by(11, 10, 90) > 1.3 && by(11, 10, 180) < 1.01); assert.equal(dustyAt(1, -0.1), 0);
+  assert.ok(Math.abs(by(11, 1, 0) - by(11, 6, 0)) < 0.05, 'no bright line at the horizon');
+});
+
+void test('that factor is on the sun alone, by its direction, and three still asks for a light as the ground does', () => {
+  assert.ok(dustyFits()); assert.ok(GROUND_PARS.includes(DUSTY));
+  const names = GROUND_MAIN.indexOf('#define getDirectionalLightInfo( from, light )'); assert.ok(names > 0 && GROUND_MAIN.slice(names).includes('dot( from.direction, groundToSun )') && GROUND_MAIN.endsWith('\n'));
+  assert.ok(GROUND_LIT.startsWith('#undef getDirectionalLightInfo\n')); assert.ok(!/texture/.test(DUSTY), 'reads nothing');
 });

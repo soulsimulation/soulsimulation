@@ -9,6 +9,7 @@ import { lookProbe, registerLookFrame, registerLookPatch, type LookFrameContext 
 import { GroundDetail } from '../ground/detail.ts';
 import { GroundMap, regionFor, type MapThing } from '../ground/map.ts';
 import { Drift } from '../ground/drift.ts';
+import { dustyAt, dustyFits } from '../ground/dusty.ts';
 import { meets, Still, type Square } from '../ground/still.ts';
 import { GroundStones, landBase } from '../ground/stones.ts';
 import { arrivalOver } from '../../../arrival-marks.ts';
@@ -34,6 +35,8 @@ export const ground = {
   ripples: 0, crust: 0, lumps: 0, grains: 0,
   /** How much of it is left while the sun stands at 10 degrees or lower; all of it from 30 degrees on. */
   lowSun: 1,
+  /** How much more of a low sun's light it sends back than a matt surface, as real dust does: 1 as measured, 0 not at all. Nothing at noon. */
+  dusty: 0,
   /** Grains that flash against the sun. */
   sparkle: 0,
   /** Flat slabs of rock that the sand leaves bare here and there. */
@@ -74,7 +77,7 @@ const grounds = new WeakSet<THREE.Material>();
 registerLookPatch({
   id: 'ground', order: 60, uniforms: groundUniforms,
   applies: (material, _object, _record, tier) => tier === 'full' && grounds.has(material),
-  patch: (shader) => THREE.ShaderChunk.common.includes('varying vec3 vEdenNightWorld;')
+  patch: (shader) => THREE.ShaderChunk.common.includes('varying vec3 vEdenNightWorld;') && dustyFits()
     && insertShaderText(shader, 'fragmentShader', '#include <common>', GROUND_PARS)
     && insertShaderText(shader, 'fragmentShader', '#include <color_fragment>', GROUND_OWN)
     && insertShaderText(shader, 'fragmentShader', '#include <normal_fragment_maps>', GROUND_MAIN)
@@ -215,7 +218,7 @@ registerLookFrame({
       u.uGroundRelief.value.set(v.ripples, v.crust, v.lumps, v.grains); u.uGroundMix.value.set(v.border, v.dust, v.lowSun, v.sand); u.uGroundMore.value.set(v.sparkle, Math.cos(wind), Math.sin(wind), v.bedrock);
       u.uGroundCoarse.value = v.coarse; u.uGroundDust.value.set(v.dustColor); u.uGroundSand.value.set(v.sandColor); u.uGroundRock.value.set(v.rockColor); u.uGroundOwn.value.set(v.own, v.ownTended, 1, v.tendedLight); lookedAt = -Infinity; afresh = true;
     }
-    sun.copy(light.sun.position).sub(light.sun.target.position).normalize(); u.uGroundSun.value.copy(sun);
+    sun.copy(light.sun.position).sub(light.sun.target.position).normalize(); u.uGroundSun.value.copy(sun); u.uGroundDusty.value = dustyAt(v.dusty, sun.y);
     let anew = false;
     if (now - lookedAt >= LOOK_AGAIN_MS || breaking) {
       breaking = (v.rocks.length || v.instead.length || strewn) ? (strewn ??= newStrewn()).dress(named(scene, v.rocks), named(scene, v.instead), v.stoneColors, `${v.rocks}|${v.instead}`, shot ? Infinity : now + (map.version ? ROCK_MS : FIRST_ROCK_MS)) : false; if (strewn && !strewn.group.parent) scene.add(strewn.group); if (!breaking) tellExchanged(); anew = true;

@@ -2,6 +2,7 @@
 // on one another (a floor over a plain) draw the same sand, and their border is where the colours mix, not where a mesh ends.
 import * as THREE from 'three';
 import { LAYER, SLOPE, TILE } from './detail.ts';
+import { DUSTY, DUSTY_OFF, DUSTY_ON } from './dusty.ts';
 
 export const groundUniforms = {
   uGroundDetail: { value: null as THREE.Texture | null },
@@ -26,6 +27,8 @@ export const groundUniforms = {
   /** 1; larger: every layer goes at a shorter distance, as if pixels were that much larger. */
   uGroundCoarse: { value: 1 },
   uGroundSun: { value: new THREE.Vector3(0, 1, 0) },
+  /** How much more of a low sun's light dust sends back than a matt surface (dusty.ts). */
+  uGroundDusty: { value: 0 },
   /** Fine bright dust, dark sand, bedrock: what the ground is made of. */
   uGroundDust: { value: new THREE.Color(1, 1, 1) },
   uGroundSand: { value: new THREE.Color(1, 1, 1) },
@@ -85,7 +88,8 @@ vec4 groundBend( vec2 gp ) { return vec4( ( groundSoft( gp, 19.0, vec2( 0.37, 0.
 `;
 /** A share of the page's own hue at a colour's own brightness. */
 export const GROUND_TINT = /* glsl */`vec3 groundTint( vec3 what, vec3 own, float share ) { const vec3 k = vec3( 0.2126, 0.7152, 0.0722 ); return mix( what, own * dot( what, k ) / max( dot( own, k ), 0.02 ), share ); }`;
-export const GROUND_PARS = GROUND_READ + /* glsl */`
+export const GROUND_PARS = GROUND_READ + DUSTY + /* glsl */`
+uniform float uGroundDusty;
 uniform sampler2D uGroundColour, uGroundField, uGroundLand, uGroundFar, uGroundBend;
 uniform vec4 uGroundRegion, uGroundRelief, uGroundMix, uGroundMore; uniform vec3 uGroundSun, uGroundDust, uGroundSand, uGroundRock; uniform vec4 uGroundOwn; uniform vec2 uGroundFarAt; uniform float uGroundCoarse;
 /** A material tinted by the ground's own colour, as bright as it was. */
@@ -96,13 +100,14 @@ export const GROUND_OWN = 'vec3 groundOwn = diffuseColor.rgb;';
 /** After the page's own surface detail, which it replaces: colour, normal and roughness of ground. What is smaller than a
  *  pixel is neither read nor drawn: every layer fades by its size on the screen, so far land costs little and is still. */
 export const GROUND_MAIN = /* glsl */`
-float groundSparkle = 0.0, groundTouch = 0.0;
+float groundSparkle = 0.0, groundTouch = 0.0, groundDusty = 1.0; vec3 groundToSun = vec3( 0.0 );
 {
   vec3 gP = vEdenNightWorld; vec2 gp = gP.xz; float gFar = length( vViewPosition );
   groundDx = dFdx( gp ); groundDy = dFdy( gp );
   float gPixel = max( length( groundDx ), length( groundDy ) ) * uGroundCoarse;
   #define SEEN( size ) smoothstep( size, 0.45 * size, gPixel )
   vec3 gN = inverseTransformDirection( nonPerturbedNormal, viewMatrix ); if ( gN.y < 0.0 ) gN = - gN;
+  if ( uGroundDusty > 0.0 ) { vec3 gEye = normalize( cameraPosition - gP ); groundToSun = normalize( ( viewMatrix * vec4( uGroundSun, 0.0 ) ).xyz ); groundDusty = groundDustyBy( dot( gN, uGroundSun ), dot( gN, gEye ), dot( gEye, uGroundSun ), uGroundDusty ); }
   vec2 wind = uGroundMore.yz; mat2 toWind = mat2( wind.x, - wind.y, wind.y, wind.x ); vec2 inWind = toWind * gp;
   // slow changes over the land, stored: a cell of them is 4 metres and less than one
   vec4 soft = groundRaw( gp, 1.0 / 81.0, vec2( 0.8829, 0.4695 ) ), fine = vec4( 0.5 );
@@ -267,6 +272,6 @@ float groundSparkle = 0.0, groundTouch = 0.0;
     vec3 facet = normalize( vec3( r.x - 0.5, 0.55, r.y - 0.5 ) ), half_ = normalize( uGroundSun + normalize( cameraPosition - gP ) );
     groundSparkle = gNear * step( 0.93, r.z ) * ( 0.3 + 0.7 * fract( r.z * 57.0 ) ) * smoothstep( 0.3, 0.7, soft.x ) * smoothstep( 0.972, 0.996, dot( facet, half_ ) );
   }
-}`;
+}` + DUSTY_ON;
 /** With the sun's share of light known (shadows and all), the flashing grains. */
-export const GROUND_LIT = 'reflectedLight.directDiffuse *= 1.0 - groundTouch; reflectedLight.directSpecular += groundSparkle * reflectedLight.directDiffuse / max( vec3( 0.02 ), diffuseColor.rgb ) * 2.2;';
+export const GROUND_LIT = DUSTY_OFF + 'reflectedLight.directDiffuse *= 1.0 - groundTouch; reflectedLight.directSpecular += groundSparkle * reflectedLight.directDiffuse / max( vec3( 0.02 ), diffuseColor.rgb ) * 2.2;';
