@@ -75,8 +75,9 @@ registerLookPatch({ id: 'far-rock', order: 60, uniforms: rockUniforms, applies: 
 registerLookPatch({ id: 'far-air', order: 965, uniforms: farUniforms, applies: (material) => farLand.has(material), patch: (shader) => farAir(shader) });
 registerLookPatch({ id: 'far-air-rock', order: 965, uniforms: farUniforms, applies: (material) => material.name === 'look far rock', patch: (shader) => farAir(shader, true) }); // after 'air-distance'
 
-/** Between two looks at what stands there; and how long a frame works on sand and stones. */
-const LOOK_AGAIN_MS = 2000, WORK_MS = 1.2, FAR_MS = 2;
+/** Between two looks at what stands there; how long a frame works on sand and stones, on the land, and on what they must
+ *  know of the ground, before the first picture of it too. */
+const LOOK_AGAIN_MS = 2000, WORK_MS = 1.2, FAR_MS = 2, NOTES_MS = 2, FIRST_MS = 6;
 let skyline: Skyline | null = null, plain: THREE.MeshStandardMaterial | null = null, refused: THREE.BufferGeometry | null = null;
 type Worn = { mesh: THREE.Mesh; was: THREE.Material; now: THREE.Material };
 let detail: GroundDetail | null = null, map: GroundMap | null = null, stones: GroundStones | null = null, drift: Drift | null = null, wear: THREE.MeshStandardMaterial | null = null, tail: THREE.MeshStandardMaterial | null = null;
@@ -145,7 +146,7 @@ const luminance = (c: THREE.Color, k: number) => (0.2126 * c.r + 0.7152 * c.g + 
 
 registerLookFrame({
   id: 'ground', order: 60,
-  start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ maps: map?.version ?? 0, making: !!map?.busy, ms: took, why })); return () => { unask(); forget(scene); }; },
+  start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ maps: map?.version ?? 0, making: !!map?.busy, ms: took, why, get notes() { return map?.checked; } })); return () => { unask(); forget(scene); }; },
   frame({ renderer, scene, camera, record, tier, changed, light, target, shot }: LookFrameContext) {
     const v = record.ground;
     if (tier !== 'full' || !v.of.length) { if (detail) forget(scene); return; }
@@ -157,7 +158,7 @@ registerLookFrame({
       u.uGroundCoarse.value = v.coarse; u.uGroundDust.value.set(v.dustColor); u.uGroundSand.value.set(v.sandColor); u.uGroundRock.value.set(v.rockColor); u.uGroundOwn.value.set(v.own, v.ownTended, 1, v.tendedLight); lookedAt = -Infinity; afresh = true;
     }
     sun.copy(light.sun.position).sub(light.sun.target.position).normalize(); u.uGroundSun.value.copy(sun);
-    const until = now + WORK_MS; let anew = false;
+    let anew = false;
     if (now - lookedAt >= LOOK_AGAIN_MS || breaking) {
       breaking = (v.rocks.length || v.instead.length || strewn) ? (strewn ??= new Strewn()).dress(named(scene, v.rocks), named(scene, v.instead), v.stoneColors, `${v.rocks}|${v.instead}`) : false; if (strewn && !strewn.group.parent) scene.add(strewn.group); anew = true;
       if (now - lookedAt >= LOOK_AGAIN_MS) {
@@ -171,19 +172,19 @@ registerLookFrame({
       const last = map.region, region = regionFor(camera.position, camera.getWorldDirection(forward), last ? map.height(target.x, target.z) ?? last.base : target.y, v.square, last), h = region.size / 2;
       if (region !== last || afresh || changes.some((c) => meets(c, { x0: region.x - h, z0: region.z - h, x1: region.x + h, z1: region.z + h }))) {
         why = afresh ? 'first' : region !== last ? 'on' : `changed ${changes.length}`; if (afresh) { changes = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; map.renewFar(); } afresh = false;
-        map.start(renderer, region, worn.map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) })), standing, { contact: 0.3, gather: 1.25, growth: 0.95, wind }, detail.texture);
+        map.start(renderer, region, worn.map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) })), standing, { contact: 0.3, gather: 1.25, growth: 0.95, wind }, detail.texture, changes, camera.position);
         if (!wear) { wear = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); wear.name = 'look ground drift'; grounds.add(wear); }
         if (!drift) { drift = new Drift(wear); scene.add(drift.group); }
         drift.touch(changes); still.drew(); changes = [];
       }
     }
-    map.step();
+    map.step(shot ? Infinity : now + (map.version ? NOTES_MS : FIRST_MS));
     if (map.version !== shown) {
       shown = map.version; const r = map.region;
       if (r) { u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundLand.value = map.land.texture; u.uGroundBend.value = map.bend.texture; u.uGroundRegion.value.set(r.x, r.z, 1 / r.size, 1); }
     }
     if (map.region) { u.uGroundFar.value = map.far.texture; u.uGroundFarAt.value.copy(map.farAt); }
-    drift?.update(map, v.drift, until);
+    const until = performance.now() + WORK_MS; drift?.update(map, v.drift, camera.position, until);
     const direct = luminance(light.sun.color, light.sun.intensity) * Math.max(0, sun.y), rest = luminance(light.hemi.color, light.hemi.intensity);
     if (skyline) {
       skyline.step(sun, shot ? Infinity : now + FAR_MS); skyline.group.visible = skyline.ready; skyline.picture.visible = !skyline.ready;
