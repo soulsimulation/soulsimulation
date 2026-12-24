@@ -1,0 +1,39 @@
+name: trial-10258-lying
+on:
+  push:
+    branches: [trial/10179-floors-cost-1]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          mkdir ../../side; rsync -a --exclude /v2/target --exclude /.git ../ ../../side/
+          git fetch -q --depth 1 origin dc190bac927d334483ed9f07cb07c83f833e68a3; echo "side: roam.rs of $(git rev-parse FETCH_HEAD)"
+          git show FETCH_HEAD:v2/crates/worldd/src/roam.rs > ../../side/v2/crates/worldd/src/roam.rs
+          diff -rq crates ../../side/v2/crates
+          x=0
+          for v in with before; do echo "== cost, $v"; if [ $v = with ]; then p=.; else p=../../side/v2; fi
+            (cd $p && CARGO_TARGET_DIR=$PWD/target cargo test --release -p worldd --test roam -- what_they_cost --exact --ignored --nocapture 2>&1 | grep -v 'Compiling\|^$\|running\|Running\|Finished' | cut -c1-300 | tail -40; exit ${PIPESTATUS[0]}) || x=1; done
+          echo "EXITS cost=$x"; test $x = 0
