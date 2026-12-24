@@ -914,8 +914,9 @@ fn reads(v: &Value, key: &str) -> bool {
     }
 }
 
-/// Every form of every shipped kind: each thing given to it that one of its effects names is among those asked whose
-/// they are, so a new kind's effect cannot use a thing without the question. A form that puts what is in the hand where a
+/// Every form of every shipped kind and of the form cases': each thing given to it that one of its effects names is among
+/// those asked whose they are, so a new kind's effect cannot use a thing without the question. A tie (`link`) only says
+/// which thing the act's own is tied to, and changes nothing of that one. A form that puts what is in the hand where a
 /// placement says is no run of effects but a set-down, which asks for itself.
 #[test]
 fn each_thing_given_to_a_shipped_form_is_asked_whose_it_is() {
@@ -926,11 +927,13 @@ fn each_thing_given_to_a_shipped_form_is_asked_whose_it_is() {
     for (kind, entry) in kinds.obj().expect("kinds") {
         for (form, f) in entry.get("forms").and_then(Value::obj).unwrap_or(&[]) {
             let takes = f.get("takes").and_then(Value::obj).unwrap_or(&[]);
-            let Some(effects) = f.get("effects") else {
-                continue;
+            let effects = f.get("effects").and_then(Value::arr).unwrap_or(&[]);
+            let uses = |key: &str| {
+                let ties = |e: &Value| e.get("change").and_then(Value::str) == Some("link");
+                effects.iter().any(|e| !ties(e) && reads(e, key))
             };
             let given: Vec<(usize, &str)> = (takes.iter().enumerate())
-                .filter(|(_, (key, take))| is(take, "thing") && reads(effects, key))
+                .filter(|(_, (key, take))| is(take, "thing") && uses(key))
                 .map(|(n, (key, _))| (n + 1, key.as_str()))
                 .collect();
             if given.is_empty() || takes.iter().any(|(_, take)| is(take, "placement")) {

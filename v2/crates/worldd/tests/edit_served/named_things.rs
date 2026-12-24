@@ -670,6 +670,7 @@ async fn a_thing_given_to_an_act_is_asked_whose_it_is() {
             ("there", mug, At::In("stand", 1)),
             ("locked_up", mug, At::In("shut", 0)),
             ("jug", "test:jug", At::Ground(-30, 28)),
+            ("far_jug", "test:jug", At::Ground(-30, 56)),
         ],
     )
     .await;
@@ -689,6 +690,13 @@ async fn a_thing_given_to_an_act_is_asked_whose_it_is() {
     // One in a closed chest is a thing that never was, whoever's it is.
     let locked = [("thing", "locked_up")];
     r.refused("eden:pick_up", "me", &locked, "thing-missing", "");
+    // Before any walk: the Soul stays where it stands, 12 m off. With none named the world passes over it for another.
+    r.walk(0, -30, 40);
+    let stood = r.stands(0);
+    r.refused("test:draw", "stand", &[("jug", "jug")], private, &whose);
+    assert_eq!(r.stands(0), stood, "no walk");
+    r.done(0, "test:draw", "stand", &[]);
+    assert_eq!(r.places()["far_jug"].2, Some(int(4)), "drawn there");
     r.walk(0, -30, 29);
     r.refused(
         "test:take_off",
