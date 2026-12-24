@@ -52,12 +52,15 @@ export const tileKey = (tx: number, tz: number) => ((tx + 8192) * KEY_SPAN + (tz
 /** The tile (tx, tz) of a key. */
 export const tileOf = (k: number): [number, number] => [Math.floor(k / KEY_SPAN) - KEY_SPAN / 2, (k % KEY_SPAN) - KEY_SPAN / 2];
 
+/** An array that is only read. A tile's arrays are never written once it is drawn, as tiles of open water share theirs
+ *  (`openWater`): an edit gives a tile that is drawn anew, with arrays of its own. */
+type Fixed<A extends Int16Array | Uint16Array | Uint8Array | Float32Array> = Omit<A, 'fill' | 'set' | 'sort' | 'reverse' | 'copyWithin' | number> & { readonly [i: number]: number };
 export type Tile = {
   tx: number; tz: number; base: number;
-  ground: Int16Array; bottom: Int16Array; top: Int16Array; flags: Uint8Array; room: Uint16Array;
-  c2: Float32Array; c8: Float32Array; c32: number;
+  ground: Fixed<Int16Array>; bottom: Fixed<Int16Array>; top: Fixed<Int16Array>; flags: Fixed<Uint8Array>; room: Fixed<Uint16Array>;
+  c2: Fixed<Float32Array>; c8: Fixed<Float32Array>; c32: number;
   /** The rooms that reach this tile (room table indices). */
-  rooms: Uint16Array;
+  rooms: Fixed<Uint16Array>;
 };
 
 /** Rooms by index (0 unused): floor, ceiling and roof heights, outlines and node ids. */
@@ -134,7 +137,7 @@ export class SpaceMap {
     return this.last;
   }
 
-  /** The arrays of open water at each level, which its tiles share: nobody writes into a tile. */
+  /** The arrays of open water at each level, which its tiles share (a tile's arrays are only read, `Fixed`). */
   private readonly open = new Map<number, Omit<Tile, 'tx' | 'tz'>>();
 
   /** Takes a worker's update: whole tiles replace their old selves. */
@@ -155,7 +158,7 @@ export class SpaceMap {
   /** Bytes held by the tiles, the room table and the terrain copy. */
   bytes(): number {
     let b = 0;
-    const seen = new Set<Int16Array>();
+    const seen = new Set<Tile['ground']>();
     for (const t of this.tiles.values()) if (seen.has(t.ground)) b += 64; else { seen.add(t.ground); b += t.ground.byteLength * 3 + t.flags.byteLength + t.room.byteLength + t.c2.byteLength + t.c8.byteLength + t.rooms.byteLength + 64; }
     const r = this.rooms;
     b += r.y0.byteLength * 3 + r.rings.reduce((a, x) => a + x.byteLength, 0);

@@ -39,6 +39,17 @@ test('a map with open water says what one drawn cell by cell says, tile by tile:
     for (const k of ['bottom', 'top', 'flags', 'room', 'c2', 'c8', 'c32', 'rooms'] as const) assert.ok(k === 'c32' ? t.c32 === w.c32 : Buffer.from(t[k].buffer).equals(Buffer.from(w[k].buffer)), `${where}: ${k}`);
     for (let i = 0; i < t.ground.length; i++) if (Math.abs(t.base * 100 + t.ground[i] - w.base * 100 - w.ground[i]) > 1e-6) assert.fail(`${where}: ground ${i}`);
   }
+  // and the camera's questions have the same answers
+  const drawn = new SpaceMap(), seen = new Set<number>(); let seed = 7;
+  drawn.apply({ tiles: [...map.tiles.values()].map((t) => drawTile(t.tx, t.tz, items, terrain, () => 0, emptyRooms())!), gone: [], terrain });
+  const r = (a: number, b: number) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return a + ((seed >>> 8) / 2 ** 24) * (b - a); };
+  for (let k = 0; k < 20_000; k++) {
+    const a = [r(-320, 320), r(-1, 6), r(-320, 320)] as const, b = [a[0] + r(-60, 60), r(-1, 6), a[2] + r(-60, 60)] as const, s = map.sight(...a, ...b); seen.add(s);
+    assert.equal(s, drawn.sight(...a, ...b), `sight ${a} to ${b}`);
+    assert.ok(Math.abs(map.clearance(...a) - drawn.clearance(...a)) < 1e-9, `clearance ${a}`);
+    assert.ok(Math.abs(map.groundAt(a[0], a[2]) - drawn.groundAt(a[0], a[2])) < 1e-9, `ground ${a}`);
+  }
+  assert.ok(seen.size >= 2, 'some seen, some not');
 });
 
 test('a lake 4 km across is quick, small and sent with no array of its own for the open water; its level can change, and it can go', () => {
@@ -55,4 +66,21 @@ test('a lake 4 km across is quick, small and sent with no array of its own for t
   assert.ok(Math.abs(map.groundAt(100, 100) - 0.9) < 1e-9);
   map.apply(st.receive({ t: 'part', p: { nodes: [], removed: ['sea'] } })!);
   assert.equal(map.tiles.size, 0);
+});
+
+test('a boat put on one tile of open water gives that tile arrays of its own: its neighbours and the shared ones are as they were', () => {
+  const st = new SpaceWorkerState(), map = new SpaceMap();
+  map.apply(st.receive({ t: 'part', p: { nodes: [lake('lake', 500, [[-200, -200], [200, -200], [200, 200], [-200, 200]])], removed: [] } })!);
+  const at = map.tileAt(1, 1)!, next = map.tileAt(2, 1)!, bytes = (t: typeof at) => (['ground', 'bottom', 'top', 'flags', 'room', 'c2', 'c8', 'rooms'] as const).map((k) => Buffer.from(t[k].buffer.slice(0)).toString('base64'));
+  assert.equal(at.top, next.top, 'they share');
+  const was = bytes(next), boat = (removed: boolean) => map.apply(st.receive({ t: 'part', p: removed ? { nodes: [], removed: ['boat'] } : { nodes: [node('boat', 'eden:boat', { pos: [48e6, 0.5e6, 48e6], solids: [[0, 0, 2000, 900, 0, 0, 1500, 1, 0]] })], removed: [] } })!);
+  boat(false);
+  const drawn = map.tileAt(1, 1)!;
+  assert.ok(drawn !== at && drawn.top !== next.top && drawn.top.some((v) => v > -32768), 'the boat is in a tile of its own');
+  assert.equal(map.tileAt(2, 1), next); assert.deepEqual(bytes(next), was);
+  boat(true);
+  assert.equal(map.tileAt(1, 1)!.top, next.top, 'the boat has gone: open water again'); assert.deepEqual(bytes(next), was);
+  // @ts-expect-error a tile's arrays are only read: writing into one does not compile
+  const write = () => { next.top[0] = 0; };
+  assert.equal(typeof write, 'function'); // never called
 });
