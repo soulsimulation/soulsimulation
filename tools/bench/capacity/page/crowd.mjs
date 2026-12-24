@@ -5,7 +5,7 @@
 // and how much processor time the page's process and the browser's graphics process used. One arm of each speed more is
 // profiled: the first 20 s, a steady 10 s, and a 4 s trace. `away` looks from the same place with the crowd behind it.
 //   node tools/bench/capacity/page/crowd.mjs --souls 200 [--plan desktop:free,laptop:free,...] [--out <dir>] [--browser-cpus 24-31]
-// A plan's arm is <desktop|laptop>:<free|away>[:profile|nogap|turns]. Needs what page.mjs needs. Loopback only, never a live world.
+// A plan's arm is <desktop|laptop>:<free|away>[:profile|nogap|turns|plain]. Needs what page.mjs needs. Loopback only, never a live world.
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { serialize } from 'node:v8';
@@ -24,7 +24,7 @@ const { values: o } = parseArgs({ options: { souls: { type: 'string', default: '
   seconds: { type: 'string', default: '60' }, radius: { type: 'string', default: '30' }, out: { type: 'string' }, 'browser-cpus': { type: 'string' }, hour: { type: 'string', default: '12:00' }, 'gather-sec': { type: 'string', default: '120' }, 'allow-software': { type: 'boolean', default: false } } });
 const SECONDS = Number(o.seconds), VIEWPORT = { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 };
 const TIER = { desktop: { slow: 1 }, laptop: { slow: 2 } }, CAMERA = { free: 'eye=0,16,36&at=0,0,0', away: 'eye=0,16,36&at=0,0,120' };
-const PLAN = o.plan.split(',').map((x) => { const [tier, camera, profile] = x.split(':'); if (!TIER[tier] || !CAMERA[camera] || (profile && !['profile', 'nogap', 'turns'].includes(profile))) throw new Error(`--plan: ${x}`); return { tier, camera, profile: profile === 'profile', what: profile === 'profile' ? undefined : profile }; });
+const PLAN = o.plan.split(',').map((x) => { const [tier, camera, profile] = x.split(':'); if (!TIER[tier] || !CAMERA[camera] || (profile && !['profile', 'nogap', 'turns', 'plain'].includes(profile))) throw new Error(`--plan: ${x}`); return { tier, camera, profile: profile === 'profile', what: profile === 'profile' ? undefined : profile }; });
 const OUT = resolve(o.out ?? join(ROOT, '.local/bench/page', new Date().toISOString().replace(/[:.]/g, '-')));
 mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms))), log = (s) => console.error(`[page ${new Date().toISOString().slice(11, 19)}] ${s}`);
@@ -90,7 +90,7 @@ function walkers(world, targets) {
 // ------------------------------------------------------------------ the page
 // Before the app loads: frame timestamps, draws and triangles a frame, long tasks, and when a stream part arrives.
 const INIT = `(() => {
-  const P = window.__pageBench = { frames: [], perFrame: [], long: [], parts: [], ran: [], bodies: [], skinned: 0, shades: 0, calls: [], took: {}, kept: [], keep: false, gap: true, turns: false, on: true, draws: 0, tris: 0, moved: null, plain: [], followed: null, near: null, group: null, looked: 0 };
+  const P = window.__pageBench = { frames: [], perFrame: [], long: [], parts: [], ran: [], bodies: [], skinned: 0, shades: 0, calls: [], took: {}, kept: [], keep: false, gap: true, turns: false, same: false, on: true, draws: 0, tris: 0, moved: null, plain: [], followed: null, near: null, group: null, looked: 0 };
   try { new PerformanceObserver((l) => { for (const e of l.getEntries()) P.long.push([e.startTime, e.duration]); }).observe({ type: 'longtask', buffered: true }); } catch {}
   const first = new Map();
   const tick = (t) => { if (P.on) { P.frames.push(t); if (P.draws) P.perFrame.push([t, P.draws, P.tris]); } P.draws = 0; P.tris = 0;
@@ -127,8 +127,8 @@ const INIT = `(() => {
   const raf = window.requestAnimationFrame.bind(window);
   window.requestAnimationFrame = (f) => raf((t) => { const a = performance.now(); try { f(t); } finally { const ms = performance.now() - a, last = P.ran.at(-1); if (last && last[0] === t) last[1] += ms; else P.ran.push([t, ms]); if (P.after && ms > 5) P.after(ms); } });
   raf(function own(t) { tick(t); });
-  // Two what-ifs, in the bench alone (the page's code is not changed): \`nogap\`, the 30 ms the page waits after a slow picture (frame-pacing.ts) left out;
-  // \`turns\`, that and the steps in which a new look is prepared (people.ts yieldTemplate) let in, once the card has lifted, only after a picture and for at most 0.7 of the time the picture took.
+  // Three what-ifs, in the bench alone (the page's code is not changed): \`nogap\`, the 30 ms the page waits after a slow picture (frame-pacing.ts) left out;
+  // \`turns\`, that and the steps in which a new look is prepared (people.ts yieldTemplate) let in, once the card has lifted, only after a picture and for at most 0.7 of the time the picture took; and \`plain\` (below, where the worker's messages come in): every Soul in one of two plain looks, none of its own.
   if (!P.gap) { const later = window.setTimeout.bind(window); window.setTimeout = (f, ms, ...a) => { if (ms === 30 && typeof f === 'function' && String(f).includes('requestAnimationFrame')) { f(); return 0; } return later(f, ms, ...a); }; }
   if (P.turns) {
     const C = window.MessageChannel, wait = [], own = new C(); let until = 0, open = false, last = 0, lifted = false;
@@ -138,7 +138,7 @@ const INIT = `(() => {
     P.after = (ms) => { last = performance.now(); until = last + Math.max(8, 0.7 * ms); if (!open) { open = true; own.port2.postMessage(1); } };
     setInterval(() => { if (performance.now() - last > 250) P.after(0); }, 100);
   }
-  const W = window.Worker; window.Worker = class extends W { constructor(...a) { super(...a); this.addEventListener('message', (e) => { const t = e.data?.t; if (t === 'part') P.parts.push(performance.now()); if (P.keep && (t === 'part' || t === 'snapshot') && P.kept.length < 160) P.kept.push(e.data); }); } };
+  const W = window.Worker; window.Worker = class extends W { constructor(...a) { super(...a); this.addEventListener('message', (e) => { const t = e.data?.t; if (P.same && (t === 'part' || t === 'snapshot')) for (const n of (e.data.p ?? e.data.s).nodes) if (!n.body && String(n.kind).startsWith('souls:body')) n.look = Number(n.id.split('.').pop()) % 2 ? '{"preset":"casual"}' : '{"preset":"woman"}'; if (t === 'part') P.parts.push(performance.now()); if (P.keep && (t === 'part' || t === 'snapshot') && P.kept.length < 160) P.kept.push(e.data); }); } };
   const p = WebGL2RenderingContext.prototype, wrap = (o, name, f) => { const orig = o[name]; if (orig) o[name] = function (...a) { f(a); return orig.apply(this, a); }; };
   const draw = (mode, count, n) => { P.draws++; if (mode === 4) P.tris += (count / 3) * n; };
   wrap(p, 'drawElements', (a) => draw(a[0], a[1], 1)); wrap(p, 'drawArrays', (a) => draw(a[0], a[2], 1)); wrap(p, 'drawRangeElements', (a) => draw(a[0], a[3], 1));
@@ -207,7 +207,7 @@ function split(profile, name) {
 async function arm(browser, url, { tier, camera, profile, what }, file) {
   const ctx = await browser.newContext({ ...VIEWPORT, locale: 'en-US' });
   try {
-    await ctx.addInitScript(INIT.replace('keep: false', `keep: ${profile && camera === 'free'}`).replace('gap: true', `gap: ${!what}`).replace('turns: false', `turns: ${what === 'turns'}`));
+    await ctx.addInitScript(INIT.replace('keep: false', `keep: ${profile && camera === 'free'}`).replace('gap: true', `gap: ${!['nogap', 'turns'].includes(what)}`).replace('same: false', `same: ${what === 'plain'}`).replace('turns: false', `turns: ${what === 'turns'}`));
     const page = await ctx.newPage(), cdp = await ctx.newCDPSession(page), sys = await browser.newBrowserCDPSession(), errors = [];
     page.on('pageerror', (e) => errors.push(String(e?.message ?? e).slice(0, 200)));
     if (TIER[tier].slow > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: TIER[tier].slow });
