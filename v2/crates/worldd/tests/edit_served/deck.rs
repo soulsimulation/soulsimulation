@@ -528,7 +528,7 @@ pub(super) fn body_on(w: &Seeded, body: Id) -> (Id, Vec3) {
 /// The last tick the served world has logged.
 /// Every row of body `body` in the log, in order, from every part (those with no effect too): the tick, the node it
 /// was on and its place there.
-fn body_ticks(w: &Seeded, body: Id) -> Vec<(u64, Id, Vec3)> {
+pub(super) fn body_ticks(w: &Seeded, body: Id) -> Vec<(u64, Id, Vec3)> {
     let mut out = Vec::new();
     for r in sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
         .unwrap()

@@ -458,6 +458,13 @@ impl Engine {
         }
         for (a, mut why, s) in due {
             if let Some(s) = s {
+                // #9142: handed between levels, the part can be stopped where its crew does not reach it: nobody can
+                // rest it there by hand, and it ends as one that nobody holds.
+                if s.handed() && !(s.explicit && self.crew_has_it(tree, c, slots, a, &s)) {
+                    self.way_let_down(tree, c, a, now);
+                    self.return_notice(tree, a, now, None);
+                    continue;
+                }
                 match self.rest_return(tree, c, slots, town, now, a, &s) {
                     Ok(true) => {
                         self.return_notice(tree, a, now, None);
