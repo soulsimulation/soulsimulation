@@ -352,9 +352,11 @@ pub(crate) fn find_rise(
     }
     // #7647: a seated body is stood on its seat's exit at once, way or none (above), and its sit was admitted for that
     // ([`Slots::can_rise`]). Where bodies take every point there and nothing else holds it (no way out, no climb out), it
-    // is stood instead at a point beside the exit's, within the same bound, that the floor reaches from it with no cut
-    // between ([`Climb::way_out`] from that point): so an admitted sit can rise wherever bodies leave it room, never
-    // refused `off-surface` because the seat's own point has no straight way to the side.
+    // is stood instead at a point beside the exit's, nearest first, that the floor reaches from it with no cut between
+    // ([`Climb::way_out`] from that point): so an admitted sit can rise wherever bodies leave it room, never refused
+    // `off-surface` because the seat's own point has no straight way to the side. As far out as a rise looks for a point
+    // clear of its place ([`rise_clear`]), so room for two: a body at rest on the exit's own point takes every point
+    // within `bound` of it, and kept the next rider of the same boat seated for as long as it stood there (#10448).
     if r.holds || r.stood {
         return Ok(None);
     }
@@ -365,7 +367,9 @@ pub(crate) fn find_rise(
         from: Vec3::new(e.x, 0, e.z),
         ..clear
     };
-    Ok(search(&|q| free(q) && beside.way_out(q))?.map(|(p, _)| Risen::Beside(p)))
+    let bound = r.build.size.room_mm(Size::Standard) * 1000 + bound;
+    let to = rise_search(&r.from, bound, &|q| free(q) && beside.way_out(q))?;
+    Ok(to.map(|(p, _)| Risen::Beside(p)))
 }
 
 /// A point for the body of `r` to step off to that leaves its place free for the next body (#8853): a body standing

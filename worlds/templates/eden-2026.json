@@ -116089,6 +116089,35 @@
           }
         }
       ]
+    },
+    {
+      "note": "#10448: a path down to the West Lake where its shore is gentle, for its punt: it lay below the jetty, two metres under the deck and behind the rail.",
+      "ops": [
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "land-west-lake-landing",
+          "shape": {
+            "path": [
+              [
+                -117.5,
+                45.2
+              ],
+              [
+                -124.2,
+                32.7
+              ]
+            ]
+          },
+          "params": {
+            "width": 2.6,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        }
+      ]
     }
   ]
 }

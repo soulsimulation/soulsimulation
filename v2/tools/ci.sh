@@ -852,11 +852,11 @@ if on crowd-gate && [[ -n $full ]]; then crowd_gate; fi
 # Every committed template walked against its baseline, for a pull request that changes one (#10160). Named by its leg, not
 # `on`: a run of every leg has it above, with the faults it plants (facts-sim-1), and in the gate's V3-walk.
 if [[ $leg == walk ]]; then step walk node tools/walk-gate/walk.mjs; fi
-# And two of worldd's facts tests on Eden's export (#10448), which a change of its template alone turns red: the commons pond
+# And two of worldd's facts tests on Eden's export (#10448), which a change of its template alone turns red: each water
 # has its punt, and a medium body can use what a standard one can.
 eden_uses() {
   (cd .. && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json) &&
-    cargo test -p worldd --release --locked --test eden -- --ignored --exact the_commons_pond_has_its_punt uses_by_class |
+    cargo test -p worldd --release --locked --test eden -- --ignored --exact every_punt_lies_at_its_landing uses_by_class |
     tee /dev/stderr | grep "^test result: ok. 2 passed" >/dev/null
 }
 if [[ $leg == walk ]]; then step eden-uses eden_uses; fi

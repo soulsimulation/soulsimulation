@@ -3336,6 +3336,48 @@ fn an_admitted_large_sit_rises_beside_its_exit_when_a_body_stands_on_it() {
     );
 }
 
+/// #10448: two riders of a boat whose seats have no straight way to the bank are stood on one stand point, one after the
+/// other. The first stands at rest exactly there, so every point within a standard body's own bound of it is taken: the
+/// second is stood beside it, with room for both. Before: refused `off-surface`, seated for as long as the first stood
+/// there.
+#[test]
+fn a_second_rise_is_stood_beside_a_body_at_rest_on_the_exits_own_point() {
+    let stood = |first: bool| {
+        let chair = chair();
+        let point = Vec3::new(0, chair.height, 0);
+        let mut w = world_with(chair, point, 200, 2_000_000);
+        let b = w.bodies[0];
+        let at = w.slots.place(w.chair).unwrap().stand().unwrap();
+        assert!(w.sit(&[0], &mv("souls:sit"))[0].1.is_ok(), "seated");
+        run_near(&mut w, i64::MAX);
+        assert_eq!(w.c.body(b).unwrap().pose.support, Support::Slot);
+        if first {
+            let id = w.mint.mint().expect("id");
+            let frame = Frame {
+                node: fixture(1),
+                slot: None,
+            };
+            let placed = w.floors[&fixture(1)]
+                .place(id, frame, at, Quat::IDENTITY)
+                .expect("placed");
+            w.c.add(family(), placed).expect("added");
+        }
+        let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
+        assert!(matches!(handed, Some(Ok(_))), "it rises: {handed:?}");
+        let p = landing(&mut w, b);
+        run_near(&mut w, i64::MAX);
+        assert_eq!(w.slots.holder(w.chair), None, "let go");
+        (i128::from(p.x - at.x).pow(2) + i128::from(p.z - at.z).pow(2)).isqrt() as i64
+    };
+    assert_eq!(stood(false), 0, "alone, on the stand point");
+    let (two, room) = (stood(true), Size::Standard.room_mm(Size::Standard) * 1000);
+    let bound = super::rise_bound(replica::kinds::sizes::Build::STANDARD);
+    assert!(
+        (room - 1_000..=room + bound).contains(&two),
+        "beside the first, clear of it: {two} µm"
+    );
+}
+
 /// #7647, the other way: as [`an_admitted_large_sit_rises_beside_its_exit_when_a_body_stands_on_it`], but once seated
 /// the floor beside the exit is cut off from it (a box's cut each side of a strip 200 mm wide along the exit, every point
 /// of it within landing room of the other body): the points beside are free of bodies, but no floor reaches them from
