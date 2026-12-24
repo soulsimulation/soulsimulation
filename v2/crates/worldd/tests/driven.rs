@@ -625,8 +625,25 @@ fn stopped_in_a_narrow_alley_with_somebody_in_front_its_rider_gets_off() {
     let (mut a, me) = place.join(1);
     let (mut b, other) = place.join(2);
     a.form("ride", place.bicycle);
-    a.done("carrier:steer", place.bicycle, there([0, -40_000]));
-    place.stands(Duration::from_secs(60));
+    // While it stands, too, a stop holds against the steer before it, and of two steers the later: the first is for the
+    // pen, whose search is long, and is answered as soon as it is overtaken.
+    let pen = there([-20_000, -64_000]);
+    let asked = Instant::now();
+    a.send("carrier:steer", Some(place.bicycle), pen.clone());
+    a.send("carrier:stop", Some(place.bicycle), BTreeMap::new());
+    a.send("carrier:steer", Some(place.bicycle), pen);
+    a.send(
+        "carrier:steer",
+        Some(place.bicycle),
+        there([0, -40_000]),
+    );
+    let mut said = [(); 4].map(|()| a.answer("steer, stop, steer, steer"));
+    said.sort();
+    let names = said.map(|r| r.map_or_else(|e| e.split(':').next().unwrap().to_owned(), |()| "ok".into()));
+    assert_eq!(names, ["ok", "not-moving", "steer-overtaken", "steer-overtaken"]);
+    println!("the later steer answered after {:?}", asked.elapsed());
+    let ride = place.stands(Duration::from_secs(60));
+    assert!(beside(ride.now().at, [0, -40_000_000], 300), "{:?}", ride.now());
     b.done("eden:walk", place.ground, on_foot([-1_600, -56_500]));
     a.done("carrier:steer", place.bicycle, there([0, -70_000]));
     b.done("eden:walk", place.ground, on_foot([0, -54_000]));
