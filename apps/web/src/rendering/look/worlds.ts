@@ -27,7 +27,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     light: { sun: 1.45, hemi: 0.72 },
 
     // light from the sky and the ground, #9591
-    environment: { on: tiered(true, false), strength: 0.72, skyHue: 0.4, nightHue: 1.8, ground: '#b79a6f', bounce: 0.4, nightSky: 8, anisotropy: tiered(8, 0) },
+    environment: { on: tiered(true, false), strength: 0.72, skyHue: 0.4, nightColour: '#6f9cff', ground: '#b79a6f', bounce: 0.4, nightSky: 6, anisotropy: tiered(8, 0) },
 
     // tone curve, #9593
     tone: { curve: 'neutral', exposure: 1.15, nightExposure: 1.96 },
