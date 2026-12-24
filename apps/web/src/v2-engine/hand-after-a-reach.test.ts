@@ -681,6 +681,8 @@ test('#9684: a body that sits has each hand at its thing at each moment, whateve
     for (const at of [500, 900, 1400]) for (const sits of [{}, S]) cases.push([`speaks and nods${'seated' in sits ? ', seated' : ''}`, { mode: 'take', hand, ...a, ...sits, move: ['souls:nod', at * 1000, 700_000] }, [[0, own, a.ahead, a.aside]], true]);
     for (const sits of [{}, S]) cases.push([`speaks and lays down${'seated' in sits ? ', seated' : ''}`, { mode: 'put', hand, ...a, ...sits }, [[0, own, a.ahead, a.aside]], true]);
   }
+  // It nods in the tick its free hand sets out (0.4 s before that hand's moment), or just before: the hand goes out by its own clock.
+  for (const [at, after] of [[500, 400], [500, 450], [700, 400], [900, 400]]) for (const hand of [1, 2] as const) { const [own, other, a, b] = sides(hand); cases.push(['seated, nods as the free hand sets out', { mode: 'take', hand, ...a, ...S, move: ['souls:nod', at * 1000, 1_500_000], then: { after: (at + after) * 1000, ...b } }, [[0, own, a.ahead, a.aside], [at + after, other, b.ahead, b.aside]]]); }
   try {
     const rigs: [string, Awaited<ReturnType<typeof template>>][] = []; for (const name of Object.keys(CHARACTER_WIRE)) rigs.push([name, await template(name)]);
     for (const [n, [what, r, at, speaks]] of cases.entries()) { const [name, tpl] = rigs[n % rigs.length], phase = [0, 5, 17.5][Math.floor(n / 3) % 3]; await t.test(`${name}: ${what}, ${at.map(([ms, side]) => `${side} ${ms} ms`).join(', ')}${r.move ? `, ${r.move[1] / 1000} ms` : ''}`, () => {
