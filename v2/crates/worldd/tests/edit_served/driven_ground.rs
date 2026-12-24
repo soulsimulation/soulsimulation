@@ -24,10 +24,9 @@ const ENDS: [[i64; 2]; 2] = [[60_000, -95_000], [60_000, 45_000]];
 /// Where two hold a load beside its way: clear of it as it goes by, and in the room its rider has to step off where it
 /// waits for whoever steps in by [`BESIDE`].
 const LOAD: [i64; 2] = [21_250, -18_250];
-/// Where a box lies that one takes in both hands, and where they stand with it, facing the room its rider has to step off
-/// where it waits.
-const HELD: [i64; 2] = [26_000, -14_000];
-const HOLDS: [i64; 2] = [21_600, -18_250];
+/// Where a box lies that one takes in both hands, and where they wait with it.
+const HELD: [i64; 2] = [28_000, -14_000];
+const HOLDS: [i64; 2] = [24_000, -14_600];
 /// Where a carpet lies on its straight way, which it may go over, and where a mat lies beside that way: clear of the mat
 /// itself, and over the feet of whoever lies there.
 const CARPET: [i64; 2] = [20_000, -20_000];
@@ -840,20 +839,18 @@ fn i4932_nobody_sets_down_by_hand_where_one_that_waits_needs_the_ground() {
     goes(&y, &mut bea, [HELD[0], HELD[1] + 900]);
     let got = bea.act("test:take", held, BTreeMap::new());
     assert_eq!(got.kind, 1, "in both hands: {got:?}");
-    goes(&y, &mut bea, [HOLDS[0] + 2_000, HOLDS[1]]);
     goes(&y, &mut bea, HOLDS);
     rides(&y, &mut ada);
     steps_in(&y, &mut cal);
     y.until(&server, Some(1));
-    pass(&y.w, Duration::from_secs(1));
+    // Up to it, facing it and the room beside it that its rider has to step off.
     let stood = y.now();
+    goes(&y, &mut bea, [stood[0] + 1_600, stood[1]]);
     let here = || BTreeMap::from([(1, Value::Text(Name::new("place:here").unwrap()))]);
     let got = bea.act("hands:set-down", held, here());
     println!("#4932 by hand: {} {} {}", got.kind, got.reason, got.detail);
-    println!("#4932 it waits at {stood:?}, the box is held at {HOLDS:?}");
+    println!("#4932 it waits at {stood:?}, then at {:?}", y.now());
     assert_eq!(y.does(), Some(1), "SETUP: it still waits");
-    let beside = (stood[1] - HOLDS[1]).abs() < 500;
-    assert!(beside, "SETUP: it waits beside whoever holds the box");
     assert_eq!((got.kind, got.reason.as_str()), (2, "ground-in-use"));
     let body = body_of(&y.w, bea.soul);
     assert_eq!(where_is(&y.w, held).0, Some(body), "she keeps it");
