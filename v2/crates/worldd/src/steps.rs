@@ -2471,7 +2471,7 @@ impl Engine {
                 let on = if holds { stock } else { places[0].0 };
                 let result = self.start_work(
                     &mut tree,
-                    &mut b.runner.controller,
+                    (&mut b.runner.controller, &b.town),
                     &crews,
                     (activity, on, plan, (!out).then_some(slot), stock),
                     &free[..places.len()],
@@ -3527,7 +3527,7 @@ impl Engine {
     fn start_work(
         &mut self,
         tree: &mut Tree,
-        c: &mut Controller,
+        (c, town): (&mut Controller, &sim::walk::town::Town),
         kind: &Name,
         (parent, ground, plan, slot, part): (Id, Id, Id, Option<u64>, Id),
         hands: &[&Member],
@@ -3586,7 +3586,7 @@ impl Engine {
             self.activities.start(&mut tr, c, first, child)?;
             if ground == part {
                 let by = (now, Actor::Soul(first.soul), Cause::Intent(first.intent));
-                self.hold_on_part(&mut tr, c, child, &[], true, by)?;
+                self.hold_on_part(&mut tr, (&*c, town), child, &[], true, by)?;
             }
             Ok(())
         })();
