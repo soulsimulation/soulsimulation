@@ -66,6 +66,7 @@ impl Fixture {
                 dir: "fixture".into(),
                 lineage: [8; 16],
                 zone: Id::new(Scope([8; 16]), 1).unwrap(),
+                hash: format!("1220{}", "e0".repeat(32)),
             },
         )]);
         let mut worlds = Worlds::new(
