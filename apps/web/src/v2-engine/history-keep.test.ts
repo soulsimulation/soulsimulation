@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { dayKeeper, named, once } from './history-keep.ts';
+import { lateWords } from './history-nodes.ts';
 
 test('once: a load that fails is not kept, so the next call loads again and that answer is kept', async () => {
   let calls = 0;
@@ -65,4 +66,12 @@ test('#10267: an index that names a copy the world has let go is read again, onc
   await assert.rejects(seek(), /404/);
   assert.deepEqual([reads, indexes], [['new', 'new'], 3]);
   assert.equal(await named(async () => null, async () => 1, day.forget), null);
+});
+
+test('#10251: a bundle with records older than the one before them says so once, with the first one\'s number', () => {
+  const said = new Set<string>();
+  assert.equal(lateWords(said, 'b1', undefined), null, 'nothing late, nothing said');
+  assert.match(lateWords(said, 'b1', [2, 23587]) ?? '', /^history: 2 of the records in b1 .*record 23587/);
+  assert.equal(lateWords(said, 'b1', [2, 23587]), null, 'a second look at the same minute says nothing');
+  assert.match(lateWords(said, 'b2', [1, 9]) ?? '', /b2/);
 });

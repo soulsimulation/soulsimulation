@@ -13,7 +13,7 @@ import { TILE_M } from '@souls/ground';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { terrainColorFor } from './ground-palette.ts';
 import { waterMaterial, waterMesh } from './water.ts';
-import { largeGround, LAND_BEYOND_M } from '../FarGround.ts';
+import { largeGround, LAND_BEYOND_M } from '../ground-size.ts';
 import { BEFORE_SKY, RANGE_STEP, SKY_DEPTH } from '../atmosphere/sky-depth.ts';
 import { GRADE_A, GRADE_B, GRADE_GLSL, GRADE_PARS } from '../atmosphere/grade.ts';
 import { NOISE_MAP } from '../atmosphere/chunks.ts';
