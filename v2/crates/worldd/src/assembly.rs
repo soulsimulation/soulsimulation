@@ -5519,9 +5519,7 @@ impl Assembly {
                                     &reads,
                                     asks,
                                 )?;
-                                return Some(
-                                    found.map(|p| (p, front_toward(p, end))).or_else(fed),
-                                );
+                                return Some(found.map(|p| (p, front_toward(p, end))).or_else(fed));
                             }
                             let along: Vec<_> = spots_along(from.0, end, feed).collect();
                             let arrived = along.first().is_some_and(|&[x, z]| {

@@ -132,8 +132,7 @@ pub(crate) fn holds_from<T>(
 ) -> bool {
     let at = (at, to.1);
     carriers_at(carriers, from, at).is_ok_and(|crew| {
-        crew.iter()
-            .all(|c| (feed.walk)(t, c.body, c.feet, c.feet))
+        crew.iter().all(|c| (feed.walk)(t, c.body, c.feet, c.feet))
             && fed_stating(t, &crew, at, to, feed, under, &mut None).is_ok()
     })
 }
@@ -273,13 +272,20 @@ mod tests {
         let crew = below(-500 * MM);
         let straight = put(false, i64::MAX, |f, to| fed(&(), &crew, from, to, f));
         let why = straight.expect_err("not straight up");
-        assert!([UNHELD, "part.grip-out-of-reach"].contains(&why.name), "{why}");
+        assert!(
+            [UNHELD, "part.grip-out-of-reach"].contains(&why.name),
+            "{why}"
+        );
         let f = put(true, i64::MAX, |f, to| fed(&(), &crew, from, to, f)).expect("in steps");
         println!("{f:?}");
         let [(up, t1), (over, t2)] = f.before[..] else {
             panic!("two turns before it rises: {f:?}");
         };
-        assert_eq!(up.0, Vec3::new(0, 1_800 * MM, -500 * MM), "over their heads");
+        assert_eq!(
+            up.0,
+            Vec3::new(0, 1_800 * MM, -500 * MM),
+            "over their heads"
+        );
         // 0.4 m behind their grips, with 0.7 m of reach on the plan: 0.3 m in, less what is spared.
         let step = over.0.z - up.0.z;
         assert!((280 * MM..=290 * MM).contains(&step), "{step}");
@@ -328,6 +334,9 @@ mod tests {
         let at = |y: i64| (Vec3::new(0, y, 0), Quat::IDENTITY);
         let turns = [(at(10), 100), (at(30), 200)];
         let y = |t| on_legs((at(0), 0), &turns, t).unwrap().0.y;
-        assert_eq!([-5, 0, 50, 100, 150, 200, 900].map(y), [0, 0, 5, 10, 20, 30, 30]);
+        assert_eq!(
+            [-5, 0, 50, 100, 150, 200, 900].map(y),
+            [0, 0, 5, 10, 20, 30, 30]
+        );
     }
 }

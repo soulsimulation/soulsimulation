@@ -367,10 +367,18 @@ impl Deck {
         self.carry_once(crew, away);
         // One above is too few from everywhere: every place is asked for, and it takes this long.
         self.join_apart(crew, 1);
-        let to = BTreeMap::from([(1, self.row.to_value()), (2, Value::Uint(self.number(name)))]);
+        let to = BTreeMap::from([
+            (1, self.row.to_value()),
+            (2, Value::Uint(self.number(name))),
+        ]);
         let real = Instant::now();
         let got = self.hands[0].act("part:put", crew, to);
-        println!("TOLD {name}, one above, after {} ms: {} {}", real.elapsed().as_millis(), got.kind, got.reason);
+        println!(
+            "TOLD {name}, one above, after {} ms: {} {}",
+            real.elapsed().as_millis(),
+            got.kind,
+            got.reason
+        );
         assert_eq!(got.kind, 2, "{name}: one above: {got:?}");
         self.join_apart_from(crew, 3..2 + up);
         let place = self.told_place(crew, name);
@@ -378,7 +386,10 @@ impl Deck {
         let at = self.node(crew);
         let off = (at.0 - place.0, at.1 - place.1);
         println!("FOUND {name}: told {place:?} at {away:?}, there but for {off:?} mm");
-        assert!(off.0.abs() <= 60 && off.1.abs() <= 60, "a walk's end: {off:?}");
+        assert!(
+            off.0.abs() <= 60 && off.1.abs() <= 60,
+            "a walk's end: {off:?}"
+        );
         let before = super::deck::node_samples(&self.w, crew).len();
         self.goes_up(crew, part, name, above);
         let way = super::deck::node_samples(&self.w, crew).split_off(before);
@@ -544,7 +555,10 @@ impl Deck {
                 let edge = (q.x.abs() - half(0)).max(q.z.abs() - half(2));
                 let first = *stood_by.entry(k).or_insert(edge);
                 if k <= 1 && head < 0 && gap < BODY.0 && edge + 60_000 < first {
-                    bad.push(format!("Soul {k}, who carries it, is under it at {:?}", mm(pose.pos)));
+                    bad.push(format!(
+                        "Soul {k}, who carries it, is under it at {:?}",
+                        mm(pose.pos)
+                    ));
                 }
                 if gap < BODY.0 && head >= 0 {
                     over = over.min(head);
@@ -820,10 +834,16 @@ fn found_on_the_first_try(tag: &str, n: i64) {
     );
     let in_steps = |way: &[[i64; 2]]| {
         let level = |y: std::ops::Range<i64>| {
-            let on = way.windows(2).filter(|w| y.contains(&w[0][1]) && w[0][1] == w[1][1]);
+            let on = way
+                .windows(2)
+                .filter(|w| y.contains(&w[0][1]) && w[0][1] == w[1][1]);
             on.map(|w| (w[1][0] - w[0][0]).abs()).sum::<i64>()
         };
-        println!("STEPS {} mm in under 2.1 m, {} mm above", level(1_500..2_100), level(2_100..9_000));
+        println!(
+            "STEPS {} mm in under 2.1 m, {} mm above",
+            level(1_500..2_100),
+            level(2_100..9_000)
+        );
         level(1_500..2_100) > 50
     };
     k.walk(&WAIT, "outside the end frame");
@@ -889,7 +909,10 @@ fn i9142_a_joist_is_held_whichever_step_those_above_leave_in() {
             k.hands[soul].send("activity:leave", crew, BTreeMap::new());
         }
         let got = socket_end(&mut k.hands[0].s);
-        println!("LEFT as it {step}: {} {} {}", got.kind, got.reason, got.detail);
+        println!(
+            "LEFT as it {step}: {} {} {}",
+            got.kind, got.reason, got.detail
+        );
         assert_eq!(got.kind, 2, "as it {step}: {got:?}");
         for soul in [2, 3, 4] {
             let gone = socket_end(&mut k.hands[soul].s);
@@ -907,7 +930,10 @@ fn i9142_a_joist_is_held_whichever_step_those_above_leave_in() {
 /// carries its inner end: it comes down from there, on nobody.
 #[test]
 fn i9142_a_sheet_stepped_in_over_a_head_comes_down_on_nobody() {
-    let mut k = Deck::serve("9142-up-over-gone", &[("mars:plywood_sheet", -4_500, -2_060)]);
+    let mut k = Deck::serve(
+        "9142-up-over-gone",
+        &[("mars:plywood_sheet", -4_500, -2_060)],
+    );
     k.fill(&[
         "beam_1_upper_l",
         "beam_1_upper_r",
