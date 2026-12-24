@@ -2,8 +2,8 @@
 // The ground's versions: read from the tiles of a node, live and out of the past, each sharing what did not change.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TILE_N } from '@souls/ground';
-import { groundTime, heightsOf, type GroundField } from './ground-time.ts';
+import { TILE_M, TILE_N, tileKey as libraryKey } from '@souls/ground';
+import { groundTime, heightsOf, ownTiles, tileKey, type GroundField } from './ground-time.ts';
 import { GroundPast, GroundSender, MOST_TILES, MOST_WINDOWS, differs, streamed } from './ground-versions.ts';
 
 const S = 1_000_000;
@@ -40,10 +40,20 @@ test('a new worker begins from nothing; a tile that is gone is said', () => {
   assert.deepEqual([seen(span.base), span.steps[0].tiles], [[2, 2], [['1,0', null]]]);
 });
 
-test('what is kept is bounded: windows, tiles, and a stretch with an edit in every step', () => {
-  const t = new GroundPast(), w = new GroundSender(), none: number[] = Array(16).fill(0); groundTime.now = heights(...none);
+test('whatever is done to it, one ground is kept', () => {
+  const none: number[] = Array(16).fill(0); groundTime.now = heights(...none);
   for (let e = 1; e <= 200; e++) streamed(field(...none.map((v, k) => (k === e % 16 ? e : v))));
-  assert.equal(t.tilesKept(), 0, 'the present keeps one ground, whatever was done to it');
+  assert.equal(groundTime.now!.size, 16); assert.deepEqual([...groundTime.now!].filter(([, h]) => h[0]).map(([k, h]) => [k, +h[0].toFixed(3)]), [['8,0', 0.2]], 'the last edit\'s tile, and the others as they were');
+});
+
+test('a tile is the ground library\'s tile', () => {
+  const tile = (side: number, n: number): GroundField => ({ tileSize: side, tiles: [[-1, 2, new Uint8Array(n * n * 4), new Uint8Array()]] });
+  assert.equal(ownTiles(tile(TILE_M * 1000, TILE_N)).length, 1); assert.equal(ownTiles(tile(TILE_M * 500, TILE_N)).length, 0); assert.equal(ownTiles(tile(TILE_M * 1000, TILE_N - 1)).length, 0);
+  assert.equal(heightsOf(new Uint8Array(TILE_N * TILE_N * 4)).length, TILE_N * TILE_N); assert.equal(tileKey(-1, 2), libraryKey(-1, 2));
+});
+
+test('what is kept of the past is bounded: windows, tiles, and a stretch with an edit in every step', () => {
+  const t = new GroundPast(), w = new GroundSender(), none: number[] = Array(16).fill(0); groundTime.now = heights(...none);
   for (let i = 0; i < 30; i++) t.window(i * S, (i + 1) * S, [{ at: i * S, span: t.told(w.news([{ at: i * S, ground: field(...none.map(() => i + 1)) }]))! }]);
   assert.equal([...Array(30).keys()].filter((i) => t.at((i + 0.5) * S)).length, MOST_WINDOWS); assert.equal(t.at(5 * S), null);
   const news = w.news(Array.from({ length: 1200 }, (_, i) => ({ at: 100 * S + i * S / 10, ground: field(...none.map((v, k) => (k === i % 16 ? i + 100 : v))) })))!;

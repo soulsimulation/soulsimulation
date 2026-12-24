@@ -2,9 +2,8 @@
 // bundle holds it. A version shares every tile that did not change with the one before it. WorldEntityLayer asks for the one
 // of the moment shown in each frame and exchanges only the tiles that differ (ground-maker.ts). Loaded with the first edit or
 // the first look back; the history worker has its half here too.
-import { tileKey } from '@souls/ground';
 import { same } from './source/same-record.ts';
-import { groundTime, heightsOf, ownTiles, type GroundField, type Heights } from './ground-time.ts';
+import { groundTime, heightsOf, ownTiles, tileKey, type GroundField, type Heights } from './ground-time.ts';
 
 /** What a ground differs in from the one before it: the new heights of a tile, or null where it has none any more. */
 export type GroundChange = [key: string, heights: Float32Array | null][];
