@@ -198,6 +198,19 @@ impl Life {
     }
 }
 
+/// A remake by run `at`, of a world that stays stopped.
+fn again<S: Store>(store: &S, at: u64, piece: impl FnMut(u64) -> R<Option<Piece>>) -> R<String> {
+    remade(store, PREFIX, &run(at), || Ok(()), piece)
+}
+
+fn run(at: u64) -> Run {
+    Run {
+        copies: "archive-none-".into(),
+        at,
+        token: format!("run-{at}"),
+    }
+}
+
 fn history(store: &Kept) -> Under<&Kept> {
     Under {
         store,
@@ -225,15 +238,15 @@ fn an_archive_of_another_life_is_set_aside_and_made_again() {
             }
             found => panic!("fork {fork}: {found:?}"),
         }
-        let said = remade(&store, PREFIX, "archive-1", log.pieces(all)).unwrap();
+        let said = again(&store, 1, log.pieces(all)).unwrap();
         assert!(said.starts_with("made again"), "{said}");
         let whole = Compared::Same(ours.len() as u64);
         assert_eq!(log.compared(&store, all), Ok(whole), "fork {fork}");
-        assert_eq!(store.under(&format!("aside/archive-1/{PREFIX}")), before);
+        assert_eq!(store.under(&format!("aside/archive-none-1/{PREFIX}")), before);
         // Once it is the log's, nothing is written.
         let now = store.under("");
         store.left.set(Some(0));
-        let said = remade(&store, PREFIX, "archive-2", log.pieces(all)).unwrap();
+        let said = again(&store, 2, log.pieces(all)).unwrap();
         assert!(said.starts_with("nothing changed"), "{said}");
         assert_eq!(store.under(""), now);
     }
@@ -255,7 +268,7 @@ fn an_archive_ahead_of_the_log_is_left_alone() {
         };
         assert_eq!(log.compared(&store, all - 3), Ok(short));
         let before = store.under("");
-        let refused = remade(&store, PREFIX, "archive-1", log.pieces(all - 3));
+        let refused = again(&store, 1, log.pieces(all - 3));
         assert_eq!(refused.unwrap_err().name, "archive-ahead");
         assert_eq!(store.under(""), before);
         // The log goes on after the archive's last object.
@@ -292,10 +305,10 @@ fn a_damaged_archive_is_made_again_only_from_a_whole_log() {
                 }
                 Ok(whole)
             };
-            let refused = remade(&store, PREFIX, "archive-1", gap);
+            let refused = again(&store, 1, gap);
             assert_eq!(refused.unwrap_err().name, "piece-gap");
             assert_eq!(store.under(""), before);
-            remade(&store, PREFIX, "archive-1", log.pieces(all)).unwrap();
+            again(&store, 1, log.pieces(all)).unwrap();
             let whole = Compared::Same(log.numbered().len() as u64);
             assert_eq!(log.compared(&store, all), Ok(whole), "fork {fork}");
         }
@@ -315,17 +328,17 @@ fn a_remake_cut_off_anywhere_is_finished_by_the_next() {
             other.archived(&store);
             let before = store.under(PREFIX);
             store.left.set(Some(cut));
-            let done = remade(&store, PREFIX, "archive-1", log.pieces(all));
+            let done = again(&store, 1, log.pieces(all));
             store.left.set(None);
             if let Err(e) = &done {
                 assert_eq!(e.name, "killed", "fork {fork}, after {cut} writes");
-                remade(&store, PREFIX, "archive-2", log.pieces(all))
+                again(&store, 2, log.pieces(all))
                     .unwrap_or_else(|e| panic!("fork {fork}, after {cut} writes: {e}"));
             }
             let whole = Compared::Same(log.numbered().len() as u64);
             assert_eq!(log.compared(&store, all), Ok(whole), "after {cut} writes");
             assert!(
-                ["archive-1", "archive-2"]
+                ["archive-none-1", "archive-none-2"]
                     .iter()
                     .any(|l| store.under(&format!("aside/{l}/{PREFIX}")) == before),
                 "fork {fork}, after {cut} writes: the one before is whole"
@@ -338,4 +351,208 @@ fn a_remake_cut_off_anywhere_is_finished_by_the_next() {
         }
         assert!(cut > 10, "it was cut off at each of its {cut} writes");
     }
+}
+
+/// A log that ends before its mark has lost a piece: neither command takes its end for the log's, and nothing is written.
+#[test]
+fn a_log_that_ends_before_its_mark_is_refused() {
+    for fork in [false, true] {
+        let (log, other) = (life(fork, 80), life(fork, 50));
+        let all = log.records.len();
+        for archived in [&log, &other] {
+            let store = Kept::default();
+            archived.archived(&store);
+            let before = store.under("");
+            let lost = || {
+                let mut whole = log.pieces(all);
+                let piece = move |at| if at == 14 { Ok(None) } else { whole(at) };
+                to_the_mark(Some(all as u64 - 1), piece)
+            };
+            let history = history(&store);
+            let head = head_of(&history).unwrap().unwrap();
+            let refused = compared(&history, &head, lost()).unwrap_err();
+            assert_eq!(refused.name, "log-ends-early", "fork {fork}");
+            let refused = again(&store, 1, lost()).unwrap_err();
+            assert_eq!(refused.name, "log-ends-early", "fork {fork}");
+            assert_eq!(store.under(""), before);
+            // The whole log goes past its mark, and so does one that was shipped on since the mark was read.
+            for mark in [None, Some(3), Some(all as u64 - 1)] {
+                again(&store, 1, to_the_mark(mark, log.pieces(all))).unwrap();
+            }
+        }
+    }
+}
+
+/// A store that gives no answer to every other request, half of them done all the same.
+struct Lossy {
+    store: Kept,
+    asked: Cell<u32>,
+}
+
+impl Lossy {
+    fn lossy<T>(&self, f: impl Fn() -> R<T>) -> R<T> {
+        let n = self.asked.get();
+        self.asked.set(n + 1);
+        if n.is_multiple_of(2) {
+            if n.is_multiple_of(4) {
+                let _ = f();
+            }
+            return refuse("store-unreachable", "staged");
+        }
+        f()
+    }
+}
+
+impl Store for Lossy {
+    fn get(&self, key: &str) -> R<Option<Object>> {
+        self.lossy(|| self.store.get(key))
+    }
+
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> R<String> {
+        self.lossy(|| self.store.put(key, bytes, when))
+    }
+
+    fn list(&self, prefix: &str) -> R<Vec<String>> {
+        self.lossy(|| self.store.list(prefix))
+    }
+
+    fn delete(&self, key: &str) -> R<()> {
+        self.lossy(|| self.store.delete(key))
+    }
+}
+
+/// A request that gets no answer is made again; a write that was done without one is read back, not refused.
+#[test]
+fn a_remake_goes_on_over_requests_that_get_no_answer() {
+    for fork in [false, true] {
+        let (log, other) = (life(fork, 50), life(fork, 80));
+        let all = log.records.len();
+        let store = Kept::default();
+        other.archived(&store);
+        let before = store.under(PREFIX);
+        let lossy = Tried(Lossy {
+            store,
+            asked: Cell::new(0),
+        });
+        let said = again(&lossy, 1, log.pieces(all)).unwrap();
+        assert!(said.starts_with("made again"), "{said}");
+        let store = &lossy.0.store;
+        let whole = Compared::Same(log.numbered().len() as u64);
+        assert_eq!(log.compared(store, all), Ok(whole), "fork {fork}");
+        assert_eq!(store.under(&format!("aside/archive-none-1/{PREFIX}")), before);
+        // Another's bytes under the key are no write of this one.
+        let taken = lossy.put(&format!("{PREFIX}archive/head"), b"x", When::Absent);
+        assert_eq!(taken.unwrap_err().name, "precondition-failed");
+    }
+}
+
+/// A second run takes the mark over while the first still runs, at any of the first's reads after its removal: the first
+/// stops, the archive is whole, and no mark is left.
+#[test]
+fn of_two_remakes_at_once_one_stops() {
+    for fork in [false, true] {
+        let (log, other) = (life(fork, 50), life(fork, 80));
+        let all = log.records.len();
+        let mut at = 0;
+        loop {
+            let store = Kept::default();
+            other.archived(&store);
+            let (mut whole, mut reads, mut second) = (log.pieces(all), 0, false);
+            let first = again(&store, 1, |record| {
+                if store.under(PREFIX).contains_key(MARK) {
+                    if reads == at {
+                        second = true;
+                        again(&store, 2, log.pieces(all)).unwrap();
+                    }
+                    reads += 1;
+                }
+                whole(record)
+            });
+            if !second {
+                break;
+            }
+            let stopped = first.unwrap_err().name;
+            assert!(
+                ["archive-remake-other", "precondition-failed"].contains(&stopped),
+                "fork {fork}, read {at}: {stopped}"
+            );
+            let whole = Compared::Same(log.numbered().len() as u64);
+            assert_eq!(log.compared(&store, all), Ok(whole), "fork {fork}, {at}");
+            assert!(!store.under(PREFIX).contains_key(MARK));
+            at += 1;
+        }
+        assert!(at > 10, "{at} reads");
+    }
+}
+
+/// No head, but objects of an archive or a copy put aside: neither command calls that a world without an archive.
+#[test]
+fn an_archive_without_its_head_is_named() {
+    let log = life(false, 80);
+    let all = log.records.len();
+    let store = Kept::default();
+    let none = |store: &Kept| again(store, 1, log.pieces(all)).map_err(|e| e.name);
+    assert!(none(&store).unwrap().starts_with("no archive yet"));
+    // Another generation's copy, or another world's, is not this one's.
+    for key in ["archive-g-1/h/w/l/archive/head", "archive-none-1/h/v/l/archive/head"] {
+        let key = format!("aside/{key}");
+        store.put(&key, b"x", When::Absent).unwrap();
+    }
+    assert!(none(&store).unwrap().starts_with("no archive yet"));
+    let aside = format!("aside/archive-none-1/{PREFIX}archive/head");
+    for key in [format!("{PREFIX}archive/obj/1"), aside] {
+        store.put(&key, b"x", When::Absent).unwrap();
+        let before = store.under("");
+        assert_eq!(none(&store), Err("archive-head-missing"), "{key}");
+        assert_eq!(store.under(""), before);
+        store.delete(&key).unwrap();
+    }
+}
+
+/// A world that runs after all is told of before anything is taken away.
+#[test]
+fn a_remake_stops_when_the_world_runs() {
+    let (log, other) = (life(false, 50), life(false, 80));
+    let store = Kept::default();
+    other.archived(&store);
+    let before = store.under(PREFIX);
+    let runs = || refuse("archive-world-runs", "staged");
+    let refused = remade(&store, PREFIX, &run(1), runs, log.pieces(log.records.len()));
+    assert_eq!(refused.unwrap_err().name, "archive-world-runs");
+    assert_eq!(store.under(PREFIX), before);
+}
+
+/// One that is damaged and reached past the log is made again, and the answer says that the copy alone holds the rest.
+#[test]
+fn a_damaged_archive_that_was_ahead_is_told_of() {
+    for fork in [false, true] {
+        let log = life(fork, 80);
+        let (all, reach) = (log.records.len(), log.numbered().len());
+        let store = Kept::default();
+        log.archived(&store);
+        let object = store.list(&format!("{PREFIX}archive/obj/")).unwrap()[1].clone();
+        store.objects.borrow_mut().remove(&object);
+        let said = again(&store, 1, log.pieces(all - 3)).unwrap();
+        let told = format!("reached {reach}: what is past the log's end, {}, is only", reach - 3);
+        assert!(said.contains(&told), "fork {fork}: {said}");
+    }
+}
+
+/// An archive that also holds records of an older epoch is refused by name, and left as it is.
+#[test]
+fn an_archive_of_two_epochs_is_left_alone() {
+    let log = life(false, 80);
+    let store = Kept::default();
+    log.archived(&store);
+    let history = history(&store);
+    let head = head_of(&history).unwrap().unwrap();
+    let list = history.get(&head.newest).unwrap().unwrap();
+    let mut manifest = archive::Manifest::read(&list.bytes).unwrap();
+    manifest.rows[0].epoch += 1;
+    let manifest = manifest.to_bytes().unwrap();
+    history.put(&head.newest, &manifest, When::Is(&list.etag)).unwrap();
+    let before = store.under("");
+    let refused = again(&store, 1, log.pieces(log.records.len()));
+    assert_eq!(refused.unwrap_err().name, "archive-older-epoch");
+    assert_eq!(store.under(""), before);
 }

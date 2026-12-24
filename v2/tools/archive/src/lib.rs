@@ -2288,8 +2288,8 @@ pub fn stored_base<S: Store>(store: &S, prefix: &str, head: &Head) -> R<Option<B
     Ok(Some(base))
 }
 
-/// The row of each closed object of `epoch` that `head` reaches, the oldest first; no object is read.
-pub fn closed_rows<S: Store>(store: &S, head: &Head, epoch: u64) -> R<Vec<Row>> {
+/// The row of each closed object that `head` reaches, of every epoch, the oldest first; no object is read.
+pub fn closed_rows<S: Store>(store: &S, head: &Head) -> R<Vec<Row>> {
     let mut rows: Vec<Row> = Vec::new();
     let mut visited = BTreeSet::new();
     let mut next = Some(head.newest.clone()).filter(|k| !k.is_empty());
@@ -2298,7 +2298,7 @@ pub fn closed_rows<S: Store>(store: &S, head: &Head, epoch: u64) -> R<Vec<Row>> 
             return refuse("archive-gap", "manifest cycle");
         }
         let m = Manifest::read(&get(store, &k)?)?;
-        rows.extend(m.rows.into_iter().rev().filter(|r| r.epoch == epoch));
+        rows.extend(m.rows.into_iter().rev());
         next = m.previous;
     }
     rows.reverse();

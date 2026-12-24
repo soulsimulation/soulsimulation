@@ -566,7 +566,12 @@ fn rebuild_log(
             cut.record
         }
         None => {
-            write_whole_log(&to.join("log"), &records_from(pieces, 0, end)?)?;
+            let records = records_from(pieces, 0, end)?;
+            if !fork {
+                let parts = records.iter().filter(|r| !sim::recorder::is_input(r));
+                parts_not_ahead(archived, parts.count() as u64, end)?;
+            }
+            write_whole_log(&to.join("log"), &records)?;
             0
         }
     })
@@ -805,6 +810,12 @@ fn kept_log(
             crc,
         };
     }
+    parts_not_ahead(archived, parts, end)?;
+    Ok((from.0, from.1, kept))
+}
+
+/// An archive whose next part, `archived`, is past the `parts` the shipped pieces hold is refused.
+fn parts_not_ahead(archived: u64, parts: u64, end: u64) -> R<()> {
     if archived > parts {
         return refuse(
             "restore-archive-ahead",
@@ -814,7 +825,7 @@ fn kept_log(
             ),
         );
     }
-    Ok((from.0, from.1, kept))
+    Ok(())
 }
 
 /// The log as the compactor leaves it: the header, a hole to `place`, the records from there chained from its
@@ -1245,6 +1256,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// With no checkpoint shipped the log is kept whole, and an archive past its last part is refused all the same.
+    #[test]
+    fn a_whole_log_is_refused_when_the_archive_is_ahead_of_it() {
+        let (records, _, _) = world();
+        let world_ = supervisor::World::parse(&format!("{0}-{0}-0", "11".repeat(16))).unwrap();
+        let pieces = [Piece {
+            header: vec![1],
+            first: 0,
+            records,
+        }];
+        let rebuilt = |archived: u64| {
+            let (to, (_, _, piece)) = (scratch("whole"), world());
+            let first = rebuild_log(&to, &world_, None, false, &pieces, piece, archived);
+            let _ = std::fs::remove_dir_all(&to);
+            first.map_err(|e| e.name)
+        };
+        // Ten records, two of them inputs.
+        assert_eq!(rebuilt(8), Ok(0));
+        assert_eq!(rebuilt(9), Err("restore-archive-ahead"));
     }
 
     /// How far an archive reaches is read from its head and its newest manifest; one that names a manifest the store does

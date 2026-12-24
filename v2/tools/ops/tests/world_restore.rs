@@ -390,8 +390,7 @@ fn another_life(history: &impl Store, bucket: &impl Store, root: Id) {
     let head = archive::Head::read(&read("archive/head").bytes).unwrap();
     let f = worldd::shipping::fetch(bucket, &root.scope().0, root).unwrap();
     let header = f.pieces[0].header.clone();
-    let epoch = replica::effects::Header::read(&header).unwrap().epoch;
-    let row = archive::closed_rows(history, &head, epoch).unwrap().pop();
+    let row = archive::closed_rows(history, &head).unwrap().pop();
     let next = row.map_or(0, |r| (r.first + r.count) as usize);
     let (mut parts, mut at) = (Vec::new(), 0);
     while let Some((_, piece, _)) = worldd::shipping::piece_at(bucket, &f.record, at).unwrap() {
