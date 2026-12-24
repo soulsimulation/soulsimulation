@@ -68,7 +68,7 @@ const holds=(s:SampledHuman,hand:'left'|'right')=>JSON.stringify(heldProjections
 /** #8856: a place a reach goes to, from tick `t`, and the hand. */
 type ActStreams={ t: number[]; v: string[]; pt: number[]; pv: string[]; bt: number[]; bv: (string | null)[]; it?:number[];iv?:(string|null)[];
   /** #10503: the hands the world recorded for what it did, as they were named. */
-  ht?:number[];hv?:('left'|'right')[] };
+  ht?:number[];hv?:('left'|'right'|null)[] };
 /** `start`: when that reach began (tick); `own`: as the take says it, where hands reach at once (#9685). */
 type ReachPlace={t:number;at:[number,number,number];hand:'left'|'right';start:number;own?:true;sits?:true};
 const lastOf=(places:readonly ReachPlace[],hand:'left'|'right')=>places.filter(p=>p.hand===hand).at(-1);
@@ -480,7 +480,7 @@ export class TakePeople {
       history.prevActivityDuration=(a.t[k]-a.t[k-1])*this.take.dt;if(k>1)history.prevActivityFrom=a.v[k-2];
     }
     // #10503: a move drawn with one arm goes out on the arm that made it
-    if(a.ht)for(let i=a.ht.length-1;i>=0&&a.ht[i]>=a.t[k-1];i--)if(a.ht[i]<a.t[k]){history.prevMoveHand=a.hv![i];break;}
+    if(a.ht){let i=a.ht.length-1;while(i>=0&&a.ht[i]>=a.t[k])i--;history.prevMoveHand=a.hv![i]??undefined;}
     if(age<PIANO_FADE&&(history.prevActivity==='play-piano'||history.prevActivity==='play-music'&&a.it)){
       let instrument:string|null=null;for(let i=(a.it?.length??0)-1;i>=0;i--)if(a.it![i]<a.t[k]){instrument=a.iv![i];break;}
       if(history.prevActivity==='play-piano'||instrument==='piano'||instrument==='keyboard'){
@@ -845,7 +845,7 @@ export class TakePeople {
           continue;
         }
         if(field==='seatMove'){let m=this.seatMoves.get(id);if(!m)this.seatMoves.set(id,(m={t:[],v:[]}));m.t.push(tick+offset);m.v.push(seatMoveRecOf(value));continue;}
-        if(field==='moveHand'){if(value!=='left'&&value!=='right')continue;let a=this.acts.get(id);if(!a)this.acts.set(id,(a={t:[],v:[],pt:[],pv:[],bt:[],bv:[]}));(a.ht??=[]).push(tick+offset);(a.hv??=[]).push(value);continue;}
+        if(field==='moveHand'){let a=this.acts.get(id);if(!a)this.acts.set(id,(a={t:[],v:[],pt:[],pv:[],bt:[],bv:[]}));(a.ht??=[]).push(tick+offset);(a.hv??=[]).push(value==='left'||value==='right'?value:null);continue;}
         if(field!=='activity'&&field!=='baseActivity'&&field!=='instrument')continue;
         if(field==='instrument'&&value!=='piano'&&value!=='keyboard'&&!this.acts.get(id)?.it)continue;
         let a=this.acts.get(id);if(!a)this.acts.set(id,(a={t:[],v:[],pt:[],pv:[],bt:[],bv:[]}));

@@ -33,7 +33,7 @@ type Side='left'|'right';
 type Move={move:string;start:number;end:number;hand?:Side|'both';aimed?:boolean};
 const side=(hand:Side)=>hand==='left'?0:1;
 /** Both palms (left, right) at each frame from `from` to `to`, s, by the take path: the world's record of the moves and of what is held. */
-function film(source:Awaited<ReturnType<typeof template>>,name:string,id:string,moves:readonly Move[],held:readonly ReturnType<typeof holds>[],[from,to,fps]:readonly [number,number,number],clock=40){
+function film(source:Awaited<ReturnType<typeof template>>,name:string,id:string,moves:readonly Move[],held:readonly ReturnType<typeof holds>[],[from,to,fps]:readonly [number,number,number],clock=40,feet=false){
   const gestures=moves.map(m=>{const g=gestureFrom({name:'souls:'+m.move,start:m.start*1e6,ends:[m.end*1e6],...(m.hand?{limbs:(m.hand==='both'?['left','right']:[m.hand]).map(l=>'souls:hand-'+l)}:{})});assert(g,m.move);if(m.aimed)g.target='other';return g;});
   const body={entity:id,node:id,soul:'s',name:'P',heading:0,samples:[{at:0,p:[0,0,0] as [number,number,number]}],held:[],heldEntries:held,gestures,look:{family:'humanoid',model:name,params:{},nativeBody:'b',nativeKindHash:kindHash,nativeResources:resources}};
   const other={...body,entity:'other',node:'other',samples:[{at:0,p:[1500,0,0]}],heldEntries:[holds([])],gestures:[],look:{...body.look,nativeBody:'c'}};
@@ -41,7 +41,9 @@ function film(source:Awaited<ReturnType<typeof template>>,name:string,id:string,
   people.setTemplates([source]);people.setBodyTemplates(new Map([[name,source]]));
   const out:THREE.Vector3[][]=[];
   try {
-    for(let at=from;at<to;at+=1/fps){people.show(at,clock+at);const arms=(people as unknown as {humans:HumanViews}).humans.bones()[id].arms as {side:Side;palm:number[]}[];out.push((['left','right'] as const).map(w=>new THREE.Vector3(...arms.find(a=>a.side===w)!.palm)));}
+    for(let at=from;at<to;at+=1/fps){people.show(at,clock+at);
+      if(feet){const rig=(people as unknown as {humans:{views:Map<string,{rig:{holder:THREE.Object3D}}>}}).humans.views.get(id)!.rig.holder;rig.updateWorldMatrix(true,true);out.push(['FootL','FootR'].map(b=>new THREE.Vector3().setFromMatrixPosition(rig.getObjectByName(b)!.matrixWorld)));continue;}
+      const arms=(people as unknown as {humans:HumanViews}).humans.bones()[id].arms as {side:Side;palm:number[]}[];out.push((['left','right'] as const).map(w=>new THREE.Vector3(...arms.find(a=>a.side===w)!.palm)));}
   } finally {people.dispose();}
   return out;
 }
@@ -63,12 +65,20 @@ test('#10503: the mirrored copy of an animation has every bone where the mirror 
         mixer.stopAllAction();mixer.uncacheRoot(scene);return out;
       };
       for(const clipName of new Set(CLIPS.map(c=>c.clip))){
-        const clip=THREE.AnimationClip.findByName(source.gltf.animations,clipName)!,copy=mirrorClip(clip,scene);
-        assert.equal(copy.name,clipName+MIRRORED);assert(mirrorClip(clip,scene)===copy,'one copy for the model, whoever plays it');
+        const clip=THREE.AnimationClip.findByName(source.gltf.animations,clipName)!,idle=THREE.AnimationClip.findByName(source.gltf.animations,'Idle')!,copy=mirrorClip(clip,scene,idle);
+        assert.equal(copy.name,clipName+MIRRORED);assert(mirrorClip(clip,scene,idle)===copy,'one copy for the model, whoever plays it');
         assert.equal(copy.duration,clip.duration);assert.equal(copy.tracks.length,clip.tracks.length);
+        // the legs of one that stands as the idle does are left where they stand; from the chest upwards it is mirrored
+        const stand=pose(idle,0),keeps=['FootL','FootR'].every(b=>pose(clip,0).get(b)!.distanceTo(stand.get(b)!)<.03),legs=/Leg|Foot|Hips|Body|Root|PT[LR]$/;
+        assert.equal(keeps,clipName==='Interact',clipName);
         for(let at=0;at<clip.duration;at+=clip.duration/9){
-          const own=pose(clip,at),seen=pose(copy,at);
-          for(const [bone,p] of own){const q=seen.get(mate(bone))!,off=Math.hypot(p.x+q.x,p.y-q.y,p.z-q.z);assert(off<.004,`${clipName} at ${at.toFixed(2)} s: ${mate(bone)} is ${off.toFixed(3)} m off`);}
+          const own=pose(clip,at),seen=pose(copy,at),chest=own.get('Chest')!,moved=keeps?seen.get('Chest')!.clone().sub(new THREE.Vector3(-chest.x,chest.y,chest.z)):new THREE.Vector3();
+          assert(moved.length()<.04,`${clipName}: the chest is ${moved.length().toFixed(3)} m beside its place`);
+          for(const [bone,p] of own){
+            if(keeps&&legs.test(bone)){assert(seen.get(bone)!.distanceTo(p)<.001,`${clipName} at ${at.toFixed(2)} s: ${bone} moved`);continue;}
+            if(keeps&&/Abdomen|Torso/.test(bone))continue;
+            const q=seen.get(mate(bone))!.clone().sub(moved),off=Math.hypot(p.x+q.x,p.y-q.y,p.z-q.z);assert(off<.004,`${clipName} at ${at.toFixed(2)} s: ${mate(bone)} is ${off.toFixed(3)} m off`);
+          }
         }
       }
     });
@@ -123,13 +133,27 @@ test('#10503: no hand jumps as such a move begins, ends or goes over into anothe
   } finally {setHumanGround(null);}
 });
 
+test('#10503: the feet stay where they stand while the left hand makes a move that is made standing as the body idles', async () => {
+  setHumanGround(()=>0);
+  try {
+    for(const [name,id] of [['casual','ab'],['woman','soul-7']] as const){
+      const source=await template(name);
+      for(const {move,clip} of CLIPS){
+        const way=(hand:Side)=>{const f=film(source,name,id,[{move,start:1,end:3,hand}],[holds([])],[.8,4.5,30],10,true);return Math.max(...f.flatMap(p=>p.map((q,k)=>q.distanceTo(f[0][k]))));};
+        const left=way('left'),right=way('right');
+        if(clip==='Interact')assert(left<.01,`${name}, ${move}: a foot goes ${left.toFixed(3)} m`);else assert(left<=right+.01,`${name}, ${move}: a foot goes ${left.toFixed(3)} m, with the right hand ${right.toFixed(3)}`);
+      }
+    }
+  } finally {setHumanGround(null);}
+});
+
 test('#10503: such a move goes out on the arm that made it: the other hand does not stir as it ends', async () => {
   setHumanGround(()=>0);
   try {
     const source=await template('casual');
-    for(const {move} of CLIPS)for(const end of [2.8,3.2]){
-      const f=film(source,'casual','ab',[{move,start:1,end,hand:'left'},{move:'shrug',start:end,end:end+1.5}],[holds([])],[end,end+.11,20],10),off=f.at(-1)![1].distanceTo(f[0][1]);
-      assert(off<.05,`${move} until ${end} s: 0.1 s later the right hand is ${off.toFixed(3)} m from where it was`);
+    for(const {move} of CLIPS)for(const end of [2.8,3.2])for(const before of [[],[{move:move==='pour'?'fill':'pour',start:.5,end:1,hand:'left' as const}]]){
+      const f=film(source,'casual','ab',[...before,{move,start:1,end,hand:'left'},{move:'shrug',start:end,end:end+1.5}],[holds([])],[end,end+.11,20],10),off=f.at(-1)![1].distanceTo(f[0][1]);
+      assert(off<.05,`${move} until ${end} s${before.length?', after another of the same hand':''}: 0.1 s later the right hand is ${off.toFixed(3)} m from where it was`);
     }
   } finally {setHumanGround(null);}
 });

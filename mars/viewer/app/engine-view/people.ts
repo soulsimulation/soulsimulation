@@ -59,7 +59,7 @@ export function libAction(rig: Rig, name: string): THREE.AnimationAction | null 
   let a = rig.lib.get(name);
   if (a === undefined) {
     const other = name.endsWith(MIRRORED), c = THREE.AnimationClip.findByName(rig.template.gltf.animations, other ? name.slice(0, -MIRRORED.length) : name);
-    a = c ? rig.mixer.clipAction(other ? mirrorClip(c, rig.template.gltf.scene) : c) : null;
+    a = c ? rig.mixer.clipAction(other ? mirrorClip(c, rig.template.gltf.scene, THREE.AnimationClip.findByName(rig.template.gltf.animations, 'Idle')) : c) : null;
     rig.lib.set(name, a);
   }
   return a;
