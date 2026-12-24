@@ -99,8 +99,10 @@ pub struct Seek {
     short: bool,
     /// Set once nothing more can be proven.
     cut: bool,
-    /// The pose tried with the least way left: how much, where, and the point of the line it goes toward.
-    nearest: Option<(i64, Xz, usize)>,
+    /// The pose tried with the least way left: how much, and where.
+    nearest: Option<(i64, Xz)>,
+    /// The same along the line that is tried now, and the point of it that it goes toward.
+    came: Option<(i64, Xz, usize)>,
 }
 
 impl Seek {
@@ -128,6 +130,7 @@ impl Seek {
             short: false,
             cut: false,
             nearest: None,
+            came: None,
         }
     }
 
@@ -280,6 +283,7 @@ impl Seek {
         self.stage = Stage::Way(Line { at, left });
         self.lines += 1;
         self.since = 0;
+        self.came = None;
         self.tried = vec![Tried {
             pose: self.from,
             from: None,
@@ -323,14 +327,16 @@ impl Seek {
             return Some(self.none(near));
         }
         // The narrowest place of the line within its own length and a bend of the pose that came farthest.
-        let (at, next) = (self.nearest).map_or((self.from.at, 1), |(_, at, next)| (at, next));
+        let (at, next) = (self.came).map_or((self.from.at, 1), |(_, at, next)| (at, next));
         let far = 2 * self.make.reach() + self.make.turn;
         let points = ahead(line, at, next, (0..=far / 250_000).map(|k| k * 250_000));
         let most = 4_000_000;
         let (blocks, ground) = (&mut self.blocks, &self.ground);
         let room = points.map(|p| (blocks.room(ground, p, most), p));
         let narrow = room.collect::<Vec<_>>();
-        let (room, p) = narrow.into_iter().min_by_key(|r| r.0)?;
+        let Some((room, p)) = narrow.into_iter().min_by_key(|r| r.0) else {
+            return Some(self.none(near));
+        };
         self.blocks
             .plug(p, (room - self.blocks.round()).max(0) + 2 * LEAST);
         let joined = Joined::new(
@@ -484,11 +490,14 @@ impl Seek {
         }
         self.been.insert(key, come);
         let (left, next) = self.left(end, self.tried[k].next);
-        if self.nearest.is_none_or(|(l, ..)| left < l) {
-            if self.nearest.is_none_or(|(l, ..)| left / SQUARE < l / SQUARE) {
+        if self.came.is_none_or(|(l, ..)| left < l) {
+            if self.came.is_none_or(|(l, ..)| left / SQUARE < l / SQUARE) {
                 self.since = 0;
             }
-            self.nearest = Some((left, end.at, next));
+            self.came = Some((left, end.at, next));
+        }
+        if self.nearest.is_none_or(|(l, _)| left < l) {
+            self.nearest = Some((left, end.at));
         }
         self.tried.push(Tried {
             pose: end,
