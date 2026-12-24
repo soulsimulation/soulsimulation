@@ -1592,12 +1592,17 @@ fn a_spare_holder_apart_leaves_mid_way_and_the_part_is_seated() {
 }
 
 /// #9131: a part that comes back is held by its carriers alone. Soul 2, apart from the crew, stands beside the 2x4 where
-/// it is held and takes its third grip as the way in starts. Soul 1, no member, then steps where Soul 3 walks the 2x4 in: the way
-/// is stopped and the 2x4 comes back. Soul 2 is a member still, and no holder: before, it was said to hold the 2x4 from then
-/// on, and the next put read it as a carrier.
+/// it is held and takes its third grip as the way in starts. Soul 1, no member, sets out once Soul 2 is said to hold it,
+/// and steps where Soul 3 walks the 2x4 in: the way is stopped and the 2x4 comes back. Soul 2 is a member still, and no
+/// holder: before, it was said to hold the 2x4 from then on, and the next put read it as a carrier.
+///
+/// On the test clock, each wait for a word of the world's (#9252): a second of the machine's own time put Soul 1 beside
+/// the 2x4 on one run and under it, raised, on another, where it cannot come down.
 #[test]
 fn a_part_that_comes_back_is_held_by_its_carriers_alone() {
-    let mut k = Bay::serve_world("deck-back-alone", 4, (true, true), &[]);
+    use sim::activity::carry::grips::{CARRY, SET_IN};
+    let clocked = super::serve_clocked_env;
+    let mut k = Bay::serve_by("deck-back-alone", 4, (true, true), &[], clocked);
     k.frame();
     const PLACE: i64 = 1_082;
     let (high, j, dz) = (k.high, k.fed[1], FED_Z[1]);
@@ -1636,44 +1641,21 @@ fn a_part_that_comes_back_is_held_by_its_carriers_alone() {
         (2, Value::Uint(k.slots["j2"])),
         (4, Value::Array(high.iter().map(|h| h.to_value()).collect())),
     ]);
-    // TRIAL, never merged: the wait varied, and where everybody stands when Soul 1's walk ends.
-    let wait: u64 = std::env::var("L2WAIT").map_or(1_000, |v| v.parse().unwrap());
-    let bodies: Vec<Id> = (0..4).map(|n| body_of(&k.w, k.w.souls[n])).collect();
-    let o = Bay::at(0, 0);
-    let mm = |p: Vec3| ((p.x - o.x) / 1000, (p.z - o.z) / 1000);
-    eprintln!(
-        "BODIES {:?} middle {:?}",
-        bodies.iter().map(|b| b.counter()).collect::<Vec<_>>(),
-        (o.x / 1000, o.z / 1000)
-    );
+    let [stepper, helper, a, b] = [0, 1, 2, 3].map(|n| body_of(&k.w, k.w.souls[n]));
     k.hands[2].send("part:put", c, put);
-    std::thread::sleep(Duration::from_millis(wait));
-    let (g, t0) = (k.w.ground, std::time::Instant::now());
-    k.hands[0].walk_to(g, Bay::at(1_700, dz));
-    let walk = socket_end(&mut k.hands[0].s);
-    eprintln!(
-        "WALK ENDS kind {} '{}' '{}' after {} ms, wait {wait}",
-        walk.kind,
-        walk.reason,
-        walk.detail,
-        t0.elapsed().as_millis()
+    grips_said(&k.w, c, |phase, h| phase == SET_IN && h.contains(&helper));
+    k.walk(
+        &[(0, Bay::at(1_700, dz))],
+        "Soul 1 steps in the walker's way",
     );
-    for (n, b) in bodies.iter().enumerate() {
-        eprintln!("AT Soul {} {:?}", n + 1, mm(body_at(&k.w, *b)));
-    }
-    eprintln!("AT part {:?}", mm(where_is(&k.w, j).2));
-    assert_eq!(walk.kind, 1, "Soul 1 steps in the walker's way");
+    let stood = body_at(&k.w, stepper);
     let got = socket_end(&mut k.hands[2].s);
-    eprintln!(
-        "PUT ENDS kind {} '{}' '{}'",
-        got.kind, got.reason, got.detail
-    );
     println!("the put ends {got:?}");
     assert_eq!(got.kind, 2, "Soul 1 stands in the walker's way");
-    // The way back takes as long as the way there.
-    std::thread::sleep(Duration::from_secs(10));
+    // The way back takes as long as the way there. It ends when the crew is said to carry the 2x4 again.
+    grips_said(&k.w, c, |phase, _| phase == CARRY);
+    assert_eq!(body_at(&k.w, stepper), stood, "nobody moved Soul 1");
     assert_eq!(where_is(&k.w, j).0, Some(c), "it rides its crew");
-    let [helper, a, b] = [1, 2, 3].map(|n| body_of(&k.w, k.w.souls[n]));
     let said = holders_said(&k.w, c);
     println!("held by, word by word: {said:?}");
     assert!(
@@ -1689,6 +1671,183 @@ fn a_part_that_comes_back_is_held_by_its_carriers_alone() {
     k.walk(&[(1, Bay::at(2_600, dz + 1_500))], "Soul 2 walks off");
     k.leave(3, c);
     k.leave(2, c);
+}
+
+/// TRIAL, never merged.
+#[test]
+fn l2_probe() {
+    use sim::activity::carry::grips::{CARRY, SET_IN};
+    let clocked = super::serve_clocked_env;
+    let mut k = Bay::serve_by("deck-l2-probe", 4, (true, true), &[], clocked);
+    k.frame();
+    const PLACE: i64 = 1_082;
+    let (high, j, dz) = (k.high, k.fed[1], FED_Z[1]);
+    k.walk(
+        &[
+            (0, Bay::at(1_700, dz + 1_500)),
+            (1, Bay::at(2_600, dz + 1_500)),
+        ],
+        "Souls 1 and 2 east of the bay",
+    );
+    k.walk(
+        &[
+            (2, Bay::at(FED_PILE + PLACE, dz)),
+            (3, Bay::at(FED_PILE - PLACE, dz)),
+        ],
+        "Souls 3 and 4 to a 2x4's ends",
+    );
+    let c = k.crew(2, &[3]);
+    let got = k.act(2, "part:take", c, j);
+    k.ok(got, "a 2x4 taken");
+    const FROM: i64 = 2_200;
+    let env = |k: &str| std::env::var(k).map_or(0u64, |v| v.parse().unwrap());
+    let (late, skew) = (env("L2LATE"), env("L2SKEW"));
+    let g = k.w.ground;
+    k.hands[3].walk_to(g, Bay::at(FROM - PLACE, dz));
+    if skew > 0 {
+        pass(&k.w, Duration::from_millis(50 * skew));
+    }
+    k.hands[2].walk_to(g, Bay::at(FROM + PLACE, dz));
+    for n in [3, 2] {
+        let got = socket_end(&mut k.hands[n].s);
+        assert_eq!(got.kind, 1, "carried: {got:?}");
+    }
+    k.walk(
+        &[(1, Bay::at(2_600, dz + 600))],
+        "Soul 2 beside the 2x4's third grip",
+    );
+    k.apart(1, c);
+    let put = BTreeMap::from([
+        (1, k.bay.to_value()),
+        (2, Value::Uint(k.slots["j2"])),
+        (4, Value::Array(high.iter().map(|h| h.to_value()).collect())),
+    ]);
+    let [stepper, helper, a, b] = [0, 1, 2, 3].map(|n| body_of(&k.w, k.w.souls[n]));
+    let all = [stepper, helper, a, b];
+    let o = Bay::at(0, 0);
+    let mm = |p: Vec3| ((p.x - o.x) / 1000, (p.z - o.z) / 1000);
+    let places = |k: &Bay, what: &str| {
+        let at: Vec<_> = all.iter().map(|b| mm(body_at(&k.w, *b))).collect();
+        eprintln!("PLACES {what} at tick {} {at:?}", world_tick(&k.w));
+    };
+    places(&k, "put");
+    let t0 = world_tick(&k.w);
+    k.hands[2].send("part:put", c, put);
+    grips_said(&k.w, c, |phase, h| phase == SET_IN && h.contains(&helper));
+    if late > 0 {
+        pass(&k.w, Duration::from_millis(50 * late));
+    }
+    eprintln!(
+        "BODIES [{}] SETS OUT {} late {late} skew {skew}",
+        stepper.counter(),
+        world_tick(&k.w) - t0
+    );
+    k.hands[0].walk_to(g, Bay::at(1_700, dz));
+    let walk = socket_end(&mut k.hands[0].s);
+    eprintln!(
+        "WALK ENDS kind {} '{}' at {}",
+        walk.kind,
+        walk.reason,
+        world_tick(&k.w) - t0
+    );
+    places(&k, "walk's end");
+    let stood = body_at(&k.w, stepper);
+    let got = socket_end(&mut k.hands[2].s);
+    println!("the put ends {got:?}");
+    assert_eq!(got.kind, 2, "Soul 1 stands in the walker's way");
+    // The way back takes as long as the way there. It ends when the crew is said to carry the 2x4 again.
+    eprintln!(
+        "PUT ENDS kind {} '{}' '{}' at {}",
+        got.kind,
+        got.reason,
+        got.detail,
+        world_tick(&k.w) - t0
+    );
+    let mut carried = false;
+    for _ in 0..200 {
+        carried = l2_words(&k.w, c).last().is_some_and(|w| w.1 == CARRY);
+        if carried {
+            break;
+        }
+        pass(&k.w, Duration::from_millis(100));
+    }
+    places(&k, "end");
+    for (at, phase, h, n) in l2_words(&k.w, c) {
+        eprintln!("WORD at {} {phase} {h:?} x{n}", at / TICK_US - t0);
+    }
+    for (at, p) in l2_samples(&k.w, c) {
+        if at / TICK_US >= t0 {
+            eprintln!("NODE at {} {:?} y {}", at / TICK_US - t0, mm(p), p.y / 1000);
+        }
+    }
+    eprintln!(
+        "CARRIED {carried} at {} SOUL 1 MOVED {}",
+        world_tick(&k.w) - t0,
+        body_at(&k.w, stepper) != stood
+    );
+    assert_eq!(walk.kind, 1, "Soul 1 steps in the walker's way");
+    assert!(carried, "carried again");
+    assert_eq!(body_at(&k.w, stepper), stood, "nobody moved Soul 1");
+    assert_eq!(where_is(&k.w, j).0, Some(c), "it rides its crew");
+    let said = holders_said(&k.w, c);
+    println!("held by, word by word: {said:?}");
+    assert!(
+        said.iter().any(|h| h.contains(&helper)),
+        "Soul 2 held it on the way"
+    );
+    let mut last = said.last().unwrap().clone();
+    last.sort();
+    let mut crew = [a, b];
+    crew.sort();
+    assert_eq!(last, crew, "its carriers hold it again, and nobody else");
+    k.leave(1, c);
+    k.walk(&[(1, Bay::at(2_600, dz + 1_500))], "Soul 2 walks off");
+    k.leave(3, c);
+    k.leave(2, c);
+}
+
+/// TRIAL, never merged: the words of who holds crew `crew`'s part: when, the phase, the bodies, and how many alike in a row.
+fn l2_words(w: &Seeded, crew: Id) -> Vec<(i64, String, Vec<u64>, u32)> {
+    use sim::activity::carry::grips::{GRIPS, Holds};
+    let mut out: Vec<(i64, String, Vec<u64>, u32)> = Vec::new();
+    for p in logged(w) {
+        for e in &p.effects {
+            for ev in e.events.iter().flatten() {
+                if ev.name.as_str() != GRIPS || ev.fields.get(&1) != Some(&crew.to_value()) {
+                    continue;
+                }
+                let Some(h) = Holds::read(&Value::Map(ev.fields.clone())) else {
+                    continue;
+                };
+                let who: Vec<u64> = h.holds.iter().map(|x| x.body.counter()).collect();
+                match out.last_mut() {
+                    Some(l) if l.1 == h.phase && l.2 == who => l.3 += 1,
+                    _ => out.push((e.envelope.at, h.phase, who, 1)),
+                }
+            }
+        }
+    }
+    out
+}
+
+/// TRIAL, never merged: [`node_samples`] with their times.
+fn l2_samples(w: &Seeded, node: Id) -> Vec<(i64, Vec3)> {
+    use replica::effects::{Body, Change};
+    let mut out = Vec::new();
+    for p in logged(w) {
+        for e in &p.effects {
+            if let Body::Changes(cs) = &e.body {
+                for c in cs {
+                    if let Change::Motion(h) = &c.change
+                        && h.node == node
+                    {
+                        out.push((e.envelope.at, h.pose.position));
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// FOR-FABLE 6, in a served world by Souls' intents, each on its own connection: a 2x4 brought into a standing bay.
