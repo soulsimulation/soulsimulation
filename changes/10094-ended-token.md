@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-After you hand a world to a new owner, the directory no longer recognises the token your computer held for it. Your other worlds stay paired.
+Handing a world to a new owner ends the earlier creator's sign-in for that world everywhere. Their other worlds stay paired.
