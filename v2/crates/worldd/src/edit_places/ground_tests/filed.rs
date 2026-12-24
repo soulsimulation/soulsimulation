@@ -17,12 +17,21 @@ fn flat(kinds: &[(String, Json)], things: &[String]) -> String {
     let (heights, classes) = (zeros(17 * 17 * 4), zeros(256));
     let tiles: Vec<String> = (-2..2)
         .flat_map(|z| (-2..2).map(move |x| (x, z)))
-        .map(|(x, z)| format!(r#"{{"tx":{x},"tz":{z},"heights":"{heights}","classes":"{classes}"}}"#))
+        .map(|(x, z)| {
+            format!(r#"{{"tx":{x},"tz":{z},"heights":"{heights}","classes":"{classes}"}}"#)
+        })
         .collect();
-    let mut rows = vec![r#"{"ref":"core-wall@1","hash":"HASH","name":"eden:wall","form":"point"}"#
-        .replace("HASH", &"07".repeat(32))];
+    let mut rows = vec![
+        r#"{"ref":"core-wall@1","hash":"HASH","name":"eden:wall","form":"point"}"#
+            .replace("HASH", &"07".repeat(32)),
+    ];
     rows.extend(kinds.iter().map(|(k, _)| kind_row(k)));
-    let mut all = vec![thing_row("wall", "eden:wall", -2_000, "[0,0,2000,8000,0,0,2000]")];
+    let mut all = vec![thing_row(
+        "wall",
+        "eden:wall",
+        -2_000,
+        "[0,0,2000,8000,0,0,2000]",
+    )];
     all.extend(things.iter().cloned());
     format!(
         r#"{{"format":"souls/import-eden/1","kinds":[{}],"things":[{}],"doors":[],"places":[{{"id":"w0.water",
@@ -58,7 +67,9 @@ fn with_places() -> Vec<(String, Json)> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds");
     entries_in(std::path::Path::new(root), &mut found);
     let body = |v: &Json| v.get("admits").and_then(Json::str) == Some("body");
-    let has = |v: &Json| (v.get("slots").and_then(Json::obj)).is_some_and(|s| s.iter().any(|(_, v)| body(v)));
+    let has = |v: &Json| {
+        (v.get("slots").and_then(Json::obj)).is_some_and(|s| s.iter().any(|(_, v)| body(v)))
+    };
     let of = found.into_iter().map(|(k, _, v)| (k, v));
     of.filter(|(_, v)| has(v)).collect()
 }
@@ -94,7 +105,10 @@ impl Field {
             .collect();
         let all = import_eden::load(&flat(&kinds, &rows)).expect("the kinds' things load");
         let thing = |k: &String| {
-            let n = all.tree.node(all.tree.handle(all.nodes[k.as_str()]).unwrap()).unwrap();
+            let n = all
+                .tree
+                .node(all.tree.handle(all.nodes[k.as_str()]).unwrap())
+                .unwrap();
             (k.clone(), (n.kind().clone(), n.fields().clone()))
         };
         let things = kinds.iter().map(|(k, _)| thing(k)).collect();
@@ -173,7 +187,14 @@ impl Field {
         if moved {
             let tree = w.town.tree.frozen();
             let (slots, town) = (&mut w.slots, &mut w.town);
-            judged.extend(follow(slots, town, &w.c, &tree, &w.entries, &BTreeSet::from([thing])));
+            judged.extend(follow(
+                slots,
+                town,
+                &w.c,
+                &tree,
+                &w.entries,
+                &BTreeSet::from([thing]),
+            ));
         }
         w.judge(&judged, false);
         beside
@@ -197,7 +218,9 @@ impl Field {
             slots.set_grips(t, slot, grips);
         }
         for (t, r) in &runs {
-            slots.run(*t, r.slot, &r.course, r.stops.clone(), &r.own).unwrap();
+            slots
+                .run(*t, r.slot, &r.course, r.stops.clone(), &r.own)
+                .unwrap();
         }
         let ends = trips.into_iter().filter(|(t, _)| *t == thing);
         let beside = (
@@ -238,7 +261,11 @@ impl Field {
             let line = |s: &Slots| read(s, &|p| of(s, p.place.slot));
             same(what, line(book), line(&start));
         }
-        same("footprint", format!("{:?}", filed.0), format!("{:?}", beside.0));
+        same(
+            "footprint",
+            format!("{:?}", filed.0),
+            format!("{:?}", beside.0),
+        );
         same("each run", filed.1, beside.1);
         same("trips", format!("{:?}", filed.2), format!("{:?}", beside.2));
         out
@@ -290,7 +317,9 @@ fn i10384_an_undo_files_every_shipped_kinds_places_as_a_start_does() {
         let reach = |f: &Field| {
             let tree = &f.w.town.tree;
             let slots = import_eden::body_slots(tree, &f.w.kinds).0;
-            let boarded = slots.into_iter().filter(|s| s.thing == thing && s.board > 0);
+            let boarded = slots
+                .into_iter()
+                .filter(|s| s.thing == thing && s.board > 0);
             boarded.map(|s| s.slot).collect::<Vec<_>>()
         };
         let mut was = None;
@@ -303,7 +332,14 @@ fn i10384_an_undo_files_every_shipped_kinds_places_as_a_start_does() {
                         slot: None,
                     };
                     let pose = pose(ground, to);
-                    (thing, Change::Reparent { node: thing, from, pose })
+                    (
+                        thing,
+                        Change::Reparent {
+                            node: thing,
+                            from,
+                            pose,
+                        },
+                    )
                 }
             };
             let filed = f.writes(thing, change);
@@ -332,7 +368,10 @@ fn i10384_an_undo_files_every_shipped_kinds_places_as_a_start_does() {
         }
         // Taken away and brought back.
         let filed = f.writes(thing, (thing, Change::Remove { node: thing }));
-        assert!(f.w.slots.places_of(thing).next().is_none(), "{kind} is gone");
+        assert!(
+            f.w.slots.places_of(thing).next().is_none(),
+            "{kind} is gone"
+        );
         let gone = f.differs(thing, filed);
         wrong.extend(gone.iter().map(|d| format!("{kind} taken away: {d}")));
         let back = f.create(thing, kind, ground, BY_THE_SHORE);
@@ -341,9 +380,21 @@ fn i10384_an_undo_files_every_shipped_kinds_places_as_a_start_does() {
         wrong.extend(again.iter().map(|d| format!("{kind} brought back: {d}")));
         f.writes(thing, (thing, Change::Remove { node: thing }));
     }
-    println!("{} kinds, {boats} places of boats boarded from the shore", kinds.len());
-    let first: Vec<_> = wrong.iter().take(40).map(|w| w.chars().take(900).collect::<String>()).collect();
-    assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), first.join("\n"));
+    println!(
+        "{} kinds, {boats} places of boats boarded from the shore",
+        kinds.len()
+    );
+    let first: Vec<_> = wrong
+        .iter()
+        .take(40)
+        .map(|w| w.chars().take(900).collect::<String>())
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "{} differ:\n{}",
+        wrong.len(),
+        first.join("\n")
+    );
     assert!(boats >= 4, "{boats} places of boats");
 }
 
@@ -366,7 +417,10 @@ fn i10384_what_filing_an_edits_places_costs_on_the_clock() {
     let Some((_, Json::Arr(rows))) = rows else {
         panic!("kinds")
     };
-    let named = |k: &str, rows: &[Json]| rows.iter().any(|r| r.get("name").and_then(Json::str) == Some(k));
+    let named = |k: &str, rows: &[Json]| {
+        rows.iter()
+            .any(|r| r.get("name").and_then(Json::str) == Some(k))
+    };
     for (k, _) in &kinds {
         if !named(k, rows) {
             rows.push(json::parse(&kind_row(k)).unwrap());
@@ -379,7 +433,9 @@ fn i10384_what_filing_an_edits_places_costs_on_the_clock() {
     let id = |n: i64| Id::new(Scope([0x7e; 16]), n as u64 + 1).unwrap();
     let grid = |f: &Field, pitch: i64| -> Vec<(Id, Change)> {
         let at = |n: i64| [(n % 20 - 10) * pitch, (n / 20 - 5) * pitch];
-        (0..200).map(|n| f.create(id(n), "eden:chair", floor, at(n))).collect()
+        (0..200)
+            .map(|n| f.create(id(n), "eden:chair", floor, at(n)))
+            .collect()
     };
     let (close, apart) = (grid(&house, 500), grid(&house, 1_300));
     let boat = vec![pond.create(id(0), "eden:canoe", ground, FAR_OUT)];
@@ -399,16 +455,22 @@ fn i10384_what_filing_an_edits_places_costs_on_the_clock() {
             let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
             let (on_the_clock, mut off) = (read(), read());
             let started = Instant::now();
-            on_the_clock.install(&mut Slots::new(), &BTreeMap::new(), Some(&mut town)).unwrap();
+            on_the_clock
+                .install(&mut Slots::new(), &BTreeMap::new(), Some(&mut town))
+                .unwrap();
             let before = ms(started);
             let started = Instant::now();
-            off.stands_after(&f.w.town, &part, Some(&cut), entry, None).unwrap();
+            off.stands_after(&f.w.town, &part, Some(&cut), entry, None)
+                .unwrap();
             let search = ms(started);
             let mut slots = Slots::new();
             let started = Instant::now();
-            off.install(&mut slots, &BTreeMap::new(), Some(&mut town)).unwrap();
+            off.install(&mut slots, &BTreeMap::new(), Some(&mut town))
+                .unwrap();
             let after = ms(started);
-            let none = slots.every_place().filter(|p| slots.no_ground(p.thing, p.place.slot));
+            let none = slots
+                .every_place()
+                .filter(|p| slots.no_ground(p.thing, p.place.slot));
             println!(
                 "{what}: {} places ({} with no ground to board from): {before:.3} ms on the clock, now {after:.3} ms; \
                  {search:.1} ms off it",

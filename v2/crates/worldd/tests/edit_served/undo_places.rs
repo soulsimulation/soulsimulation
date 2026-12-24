@@ -361,7 +361,10 @@ fn i10384_a_boat_is_boarded_where_an_edit_or_an_undo_leaves_it() {
     }]);
     let got = ada.act("eden:ride", boat, BTreeMap::new());
     println!("#10384 a boat far out: {} {}", got.reason, got.detail);
-    assert_eq!((got.kind, got.reason.as_str()), (2, sim::slots::PLACE_NO_GROUND));
+    assert_eq!(
+        (got.kind, got.reason.as_str()),
+        (2, sim::slots::PLACE_NO_GROUND)
+    );
     s.does("its move far out undone", &Asked::Undo);
     s.boards("brought back from far out", (&mut ada, a), boat);
     drop(served);

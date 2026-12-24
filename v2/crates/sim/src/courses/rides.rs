@@ -154,7 +154,10 @@ fn own_stand(base: &PlaceAt, at: Vec3) -> Option<[i64; 2]> {
     let [w, x, y, z] = base.facing.parts();
     // Its turn back; a half turn (w 0) is its own, with every sign changed (#5629).
     let back = Quat::new(w, -x, -y, -z).or_else(|_| Quat::new(-w, x, y, z));
-    let d = back.ok()?.rotate(Vec3::new(s.x - at.x, 0, s.z - at.z)).ok()?;
+    let d = back
+        .ok()?
+        .rotate(Vec3::new(s.x - at.x, 0, s.z - at.z))
+        .ok()?;
     Some([d.x, d.z])
 }
 

@@ -1263,11 +1263,6 @@ impl Projection {
             Ref::Node(id) => id,
             Ref::New(n) => names[&n],
         };
-        for (thing, own) in self.1 {
-            if slots.place(thing).is_some() {
-                slots.footprint(thing, own);
-            }
-        }
         for (thing, places, ..) in &mut self.0 {
             for (p, floor, _) in places {
                 p.thing = id(*thing);
@@ -1276,6 +1271,11 @@ impl Projection {
         }
         if let (None, Some(t)) = (&self.3, town) {
             self.stand(&t.view(), false);
+        }
+        for (thing, own) in self.1 {
+            if slots.place(thing).is_some() {
+                slots.footprint(thing, own);
+            }
         }
         let unboarded = self.3.unwrap_or_default();
         for (named, places, own, runs, trips, holds) in self.0 {

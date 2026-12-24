@@ -182,9 +182,7 @@ fn board(
     let slot = Vec3::new(at.x, stand.y, at.z);
     let passage = |p: Vec3| view.in_passage(floor, p);
     let clear = board_from(view, floor, slot, stand, reach, (&own, &near), &passage);
-    let off = clear.and_then(|c| {
-        back.rotate(Vec3::new(c.x - slot.x, 0, c.z - slot.z)).ok()
-    });
+    let off = clear.and_then(|c| back.rotate(Vec3::new(c.x - slot.x, 0, c.z - slot.z)).ok());
     let Some(d) = off else {
         return false;
     };
