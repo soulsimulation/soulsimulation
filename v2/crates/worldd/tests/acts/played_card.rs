@@ -168,6 +168,49 @@ fn refused(g: &mut Game, k: usize, verb: &str) -> String {
     why
 }
 
+/// #10005: with no round on, before the first deal and again after a win, a play, a fourth play and a take of the pile
+/// each name the deal as the next step, and the deal is done. The pile is taken by who played the card on top, so its
+/// words say that first. One who sits at no table is told to sit in, which is what the deal needs.
+#[test]
+fn i10005_with_no_round_on_every_act_of_a_round_names_the_deal() {
+    let mut g = Game::shipped();
+    g.ok(2, "test:leave", 200);
+    let mut wrong = Vec::new();
+    for when in ["before a deal", "after a win"] {
+        for (verb, part) in [
+            ("play_card", "its turn, "),
+            ("play_fourth_card", "its turn, "),
+            ("take_the_pile", "its top, "),
+        ] {
+            let why = refused(&mut g, 1, &format!("test:{verb}"));
+            println!("#9990 {when}, {verb}: {why}");
+            if !why.contains(part) || !why.ends_with("; next: deal") {
+                wrong.push(format!("{when}, {verb}: {why}"));
+            }
+        }
+        let why = refused(&mut g, 2, "test:play_card");
+        println!("#9990 {when}, not at the table: {why}");
+        if !why.ends_with("; next: sit_in") {
+            wrong.push(format!("{when}, not at the table: {why}"));
+        }
+        g.ok(1, "test:deal", 20);
+        // While the round is on, the turn is another's: the deal is no way to it.
+        let why = refused(&mut g, 0, "test:play_card");
+        println!("#9990 a round is on, off its turn: {why}");
+        if why.ends_with("; next: deal") {
+            wrong.push(format!("off its turn: {why}"));
+        }
+        for _ in 0..4 {
+            let turn = holders(&g.now(), ":turn")[0];
+            play(&mut g, turn);
+        }
+        let top = holders(&g.now(), ":top")[0];
+        g.ok(top, "test:take_the_pile", 20);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    g.world.stop();
+}
+
 /// #8880: a player who sits in again is refused, with cards in hand and with none, and the way on it is told works: it
 /// leaves, its cards go back, and it sits in and draws afresh. A second draw is refused: one hand for one player, also
 /// when two are asked in one tick.

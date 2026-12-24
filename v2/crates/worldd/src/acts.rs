@@ -3966,6 +3966,7 @@ struct Tie {
 }
 
 mod membership;
+mod ways;
 
 /// #9221: a link a body holds only while it is about the thing: its type says how far it may be (`within_mm`, a
 /// question's asker at its stand). The world ends it once the body is farther or its Soul is away.
@@ -7166,7 +7167,7 @@ impl Acts {
 
     /// The sets form `form`'s code hatch answers for `node`, if the form has one (F8, #3713): its declared reads from
     /// the node's fields and the act's arguments, run in the module the world ships under its hash. A no refuses the
-    /// act `hatch-said-no` with the hatch's `why`; a module the world does not ship is `hatch-module-missing`.
+    /// act `hatch-said-no` with the words of its `why`; a module the world does not ship is `hatch-module-missing`.
     fn hatch_sets(
         &self,
         tree: &Tree,
@@ -7194,7 +7195,7 @@ impl Acts {
         )?;
         let v = skills::form_runner::run_hatch(&hatch, module, entry, &reads)?;
         if !v.yes {
-            return Err(skills::form_runner::hatch_no(&hatch));
+            return Err(skills::form_runner::hatch_no(entry, &hatch));
         }
         Ok(Some(
             v.sets
@@ -7530,6 +7531,9 @@ impl Acts {
         // says to walk to.
         let mut next = None;
         let mut place = None;
+        // #9990: the candidate refused first, and the arguments it had by then.
+        let mut asked = None;
+        let mut bound = skills::form_runner::Args::new();
         // #7417: the Soul a tie's links from the Soul end at (the body itself without joins), as the forms link it.
         let soul = match intent.actor {
             Actor::Soul(s) => s,
@@ -7546,6 +7550,9 @@ impl Acts {
         // Outside a held batch, the places are read afresh for this start, at its first `here` selector.
         let near = self.here.clone().unwrap_or_default();
         for (node, form) in candidates {
+            if first.is_none() {
+                asked = Some((node, form));
+            }
             let found = tree
                 .handle(*node)
                 .and_then(|h| tree.node(h))
@@ -7613,6 +7620,8 @@ impl Acts {
                 first.get_or_insert(refusal("arg-ambiguous", key));
                 continue;
             }
+            // #10154: an argument left out that states its value has it, for the needs, the steps and the effects alike.
+            skills::form_runner::fill_stated(entry, form, &mut all);
             // A body's slot the caller left out, which the form selects from the thing's free slots, is the free one
             // whose stand point is nearest the body (C19's pick); a thing with none free is refused by name (#3802).
             // One the caller named that another body holds is refused `place-taken`, also before any walk. A seat
@@ -8355,6 +8364,9 @@ impl Acts {
                 });
                 continue;
             }
+            if first.is_none() {
+                bound.clone_from(&all);
+            }
             let incompatible = entry
                 .get("forms")
                 .and_then(|f| f.get(form))
@@ -8595,12 +8607,7 @@ impl Acts {
                 to_stand = at.map(|at| (key, on, name, at));
             }
             let r = self.with(tree, bodies.as_deref_mut(), (tick, now), |forms, w| {
-                if !picked
-                    && hatched.is_none()
-                    && args.things.is_empty()
-                    && args.slots.is_empty()
-                    && args.values.is_empty()
-                {
+                if !picked && hatched.is_none() && all.is_empty() {
                     return forms.commit(
                         w,
                         &audiences,
@@ -8739,11 +8746,76 @@ impl Acts {
                 }
             }
         }
-        Err(Told {
+        let told = Told {
             refusal: first.unwrap_or_else(|| refusal("no_candidate", "")),
             place,
             next,
-        })
+        };
+        let entry = asked.filter(|_| by_soul).and_then(|(node, form)| {
+            let n = tree.node(tree.handle(*node)?)?;
+            Some((*node, form, entry_in(&self.kinds, tree, &n)?))
+        });
+        let Some((node, form, entry)) = entry else {
+            return Err(told);
+        };
+        let act = ways::Act {
+            body,
+            node,
+            entry: &entry,
+            form,
+            args: &bound,
+        };
+        let on = ways::On {
+            tree,
+            bodies: bodies.as_deref(),
+            near: &near,
+            now,
+            out: &Default::default(),
+            asked: &Default::default(),
+            deep: 0,
+        };
+        Err(self.with_a_way(on, act, told))
+    }
+
+    /// #9990: what the act form `form` of `node` left out, for a put that names a place, refused before a start: what
+    /// each takes and an example, and what stands in the way, if anything does.
+    pub(crate) fn put_left_out(
+        &self,
+        tree: &Tree,
+        bodies: Option<&Bodies>,
+        (body, node, form): (Id, Id, &str),
+        args: &Args,
+        now: Micros,
+    ) -> Told {
+        let missing = |detail: String| Told::from(refusal("arg-missing", detail));
+        let entry = (tree.handle(node))
+            .and_then(|h| tree.node(h))
+            .and_then(|n| entry_in(&self.kinds, tree, &n));
+        let Some(entry) = entry else {
+            return missing(String::new());
+        };
+        let mut given = args.values.clone();
+        let things = args.things.iter();
+        given.extend(things.map(|(k, id)| (k.clone(), skills::form_runner::Arg::Node(*id))));
+        let act = ways::Act {
+            body,
+            node,
+            entry: &entry,
+            form,
+            args: &given,
+        };
+        // What is near is read once for a batch, as a start reads it.
+        let near = self.here.clone().unwrap_or_default();
+        let on = ways::On {
+            tree,
+            bodies,
+            near: &near,
+            now,
+            out: &Default::default(),
+            asked: &Default::default(),
+            deep: 0,
+        };
+        self.with_a_way(on, act, missing(String::new()))
     }
 
     /// The Soul's leave: the run on `body` ends `left` at its next stable moment; or, when `intent` names the act

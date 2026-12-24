@@ -203,7 +203,10 @@ fn a1_a2_the_chess_check_through_the_form_runner_and_its_table_for_the_daemon_an
         assert_eq!(refused.name, "hatch-over-budget", "case {i}");
         lines.push_str(&format!("{SMALL} {i} refused {}\n", refused.name));
     }
-    assert_eq!(hatch_no(&hatch).detail, "why_chess");
+    // #10154: a no is told in the entry's own words, or by their key where it has none.
+    let words = entry.get("text").and_then(|t| t.get("why_chess")?.str());
+    assert_eq!(Some(hatch_no(&entry, &hatch).detail.as_str()), words);
+    assert_eq!(hatch_no(&json::Value::Null, &hatch).detail, "why_chess");
 
     // The document the daemon and the page run, through the same library function, natively here.
     let words: Vec<String> = cases
@@ -353,7 +356,7 @@ fn position(rows: [&str; 8]) -> Vec<(u64, u64)> {
 /// #7974: a legal castle, either way and either colour, is accepted within the table's own budget, from the opening,
 /// from the rehearsal's game (the move it refused `hatch-over-budget`) and from a crowded middlegame; the rook lands
 /// beside the king and the side's castling bits are cleared. A castle through or out of check, onto an attacked
-/// square, after the rook has moved or with a piece between is refused `hatch-said-no` by its `why`.
+/// square, after the rook has moved or with a piece between is refused `hatch-said-no`.
 #[test]
 fn i7974_a_legal_castle_fits_the_budget_and_an_illegal_one_is_refused_by_name() {
     let entry = chess_table();
@@ -471,11 +474,7 @@ fn i7974_a_legal_castle_fits_the_budget_and_an_illegal_one_is_refused_by_name() 
             .unwrap_or_else(|r| panic!("{why}: refused {}", r.name));
         assert!(!v.yes && v.sets.is_empty(), "{why}: refused");
     }
-    let refused = hatch_no(&white.0);
-    assert_eq!(
-        (refused.name, refused.detail.as_str()),
-        ("hatch-said-no", "why_chess")
-    );
+    assert_eq!(hatch_no(&entry, &white.0).name, "hatch-said-no");
     println!(
         "castles both ways, both colours, from {} positions: at most {most} of {} steps",
         positions.len(),

@@ -29,6 +29,19 @@
         { "change": "set", "field": "timber", "by": -1, "event": "timber_used" },
         { "change": "create", "kind": "eden:trail_sign", "into": "out", "event": "sign_assembled" }
       ]
+    },
+    "bring_timber": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "timber", "at_most": 0, "says": "still_enough" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "stand" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [{ "change": "set", "field": "timber", "to": 1, "event": "timber_brought" }]
     }
   },
   "motion": { "how": "fixed" },
@@ -47,7 +60,8 @@
     "assemble": "assemble",
     "no_timber": "This site has no supplied timber left to arrange.",
     "site_occupied": "The marked sign site is occupied; clear it before assembling a trail sign.",
-    "put_down_first": "Put down what you are holding before assembling the trail sign."
+    "put_down_first": "Put down what you are holding before assembling the trail sign.",
+    "still_enough": "Timber lies here already: assemble the sign."
   },
   "card": { "text": "card", "category": "field", "synonyms": ["sign", "assemble"] }
 }

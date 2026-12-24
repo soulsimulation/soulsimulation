@@ -1038,6 +1038,9 @@ pub struct Engine {
     in_air: lowering::LeftInAir,
     /// #9665: the loads somebody stops on their way down: when another place is looked for.
     elsewhere: BTreeMap<Id, lowering::Elsewhere>,
+    /// When another place was looked for last, by a load that begins to and by one that goes on with it: one of each at
+    /// a tick, however many are stopped.
+    looked_elsewhere: [Option<Micros>; 2],
     /// Interrupted lift origins and holds already announced for them.
     pub(crate) turn_origins: tilt::Turns,
     pub(crate) turn_notices: tilt::Notices,
@@ -4027,6 +4030,7 @@ impl Engine {
             barred: None,
             in_air: lowering::LeftInAir::default(),
             elsewhere: BTreeMap::new(),
+            looked_elsewhere: [None; 2],
             turn_origins: tilt::Turns::new(),
             turn_notices: tilt::Notices::new(),
             retried: BTreeMap::new(),
@@ -8207,12 +8211,14 @@ impl Engine {
     }
 
     /// The ground crew `activity`'s holds are read on: its carry's own (#8784: its carriers' floor, whose frame its
-    /// node's pose is read in), else its node's, as on a set-in (its carry ends where its part's track starts).
+    /// node's pose is read in), its set-in's own (its carry ends where its part's track starts; #9963: on a building's
+    /// floor too, while its node lives on the open ground), else its node's.
     fn crew_ground(&self, tree: &Tree, activity: Id) -> Option<Id> {
         self.carries
             .get(&activity)
             .or_else(|| self.carry_landings.get(&activity).map(|(carry, _)| carry))
             .map(|k| k.ground)
+            .or_else(|| self.asm.as_ref()?.set_in_ground(activity))
             .or_else(|| {
                 tree.handle(activity)
                     .and_then(|n| tree.node(n))
@@ -9790,7 +9796,9 @@ impl Engine {
                 if !carry.adjust_descent(now, change) {
                     // #9914: told as a kept load is, by the one rule, however often it stops and goes on again.
                     let stops = carry.lift_wait().is_some();
-                    if !self.looks_who_stops(a, stops, now) {
+                    // #9665: one that is due to look for another place does at once, not at its next look at who stops it.
+                    let elsewhere = self.elsewhere_due(tr, a, now);
+                    if !self.looks_who_stops(a, stops, now) && !elsewhere {
                         continue;
                     }
                     let carry = &self.carries[&a];
@@ -9813,7 +9821,7 @@ impl Engine {
                             eprintln!("worldd: could not say why lowering waits: {e}");
                         }
                     }
-                    if self.elsewhere_due(tr, a, now) {
+                    if elsewhere {
                         if let Some(shift) = met.filter(|_| in_way.is_empty()) {
                             in_way = self.in_way_of_release(tr, &self.carries[&a], c, now, shift);
                         }
@@ -13317,11 +13325,14 @@ impl Engine {
                 (copy.ground, at, turn)
             }
         };
+        // #9665: what was refused stands until a load that looks for another place has been through them all, or the first
+        // would be asked again before the last was.
+        let round = self.goes_through_places(activity);
         let probes = self.probes.entry(activity).or_default();
         probes.retain(|p| {
             p.answer
                 .as_ref()
-                .is_none_or(|(at, _)| now < at + PROBE_KEPT)
+                .is_none_or(|(at, v)| now < at + PROBE_KEPT || round && v.is_err())
         });
         if let Some(p) = probes
             .iter()
@@ -17439,6 +17450,28 @@ mod joint_tests {
             ),
         );
         assert_eq!(e.crew_ground(&im.tree, crew), Some(floor));
+    }
+
+    /// #9963: a set-in's holders are read on the ground its way runs on. On open ground that is the ground its crew's
+    /// node lives on, so nothing is read elsewhere than before; on a building's floor it is the floor.
+    #[test]
+    fn i9963_a_set_ins_holders_are_read_on_the_ground_its_way_runs_on() {
+        let im = import_eden::load(seated_floor_tests::FACTS).unwrap();
+        let mut e = engine();
+        // Stands for a crew: a node on the open ground, as a crew's is.
+        let (crew, part) = (im.nodes["e_hall"], im.nodes["e_part"]);
+        let (open, floor) = (im.nodes["ground"], im.nodes["e_hall/floor-1"]);
+        assert_eq!(e.crew_ground(&im.tree, crew), Some(open), "no set-in");
+        e.asm = Some(crate::assembly::Assembly::new(
+            e.header.clone(),
+            e.rules.clone(),
+            Default::default(),
+        ));
+        for on in [open, floor] {
+            let asm = e.asm.as_mut().unwrap();
+            asm.sets_in_on(crew, part, on);
+            assert_eq!(e.crew_ground(&im.tree, crew), Some(on));
+        }
     }
 
     /// A `carry:set-down` of crew `activity`.
