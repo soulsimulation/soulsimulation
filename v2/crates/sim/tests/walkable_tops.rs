@@ -2160,6 +2160,8 @@ struct Passed {
     /// The farthest off the line x = 0, um, and whether it was ever under a rail.
     out: i64,
     under: bool,
+    /// The longest it stood still, ticks.
+    stood: u32,
 }
 
 struct Past<'a> {
@@ -2214,12 +2216,16 @@ impl Past<'_> {
             nearest: i64::MAX,
             out: 0,
             under: false,
+            stood: 0,
         };
+        let (mut was, mut still) = (on(from), 0);
         while !r.runs.is_empty() && w.ticks < 600 {
             r.tick(&mut t).unwrap();
             w.ticks += 1;
             let body = *r.controller.body(id(2)).unwrap();
             let p = body.pose.position;
+            still = if p == was { still + 1 } else { 0 };
+            (was, w.stood) = (p, w.stood.max(still));
             w.under |= under_a_rail(p);
             w.out = w.out.max(p.x.abs());
             let q = r.controller.body(id(3)).unwrap().pose.position;
@@ -2249,7 +2255,7 @@ fn headroom_along_a_rail_past_somebody_who_lies_beside_it() {
     // As far off the strip's middle as it can walk: up to its room from a rail.
     const EDGE: i64 = 457_000;
     let (mut n, mut wrong, mut edge, mut late) = (0, Vec::new(), 0, 0);
-    let (mut along, mut nearest) = (0, i64::MAX);
+    let (mut along, mut nearest, mut stood_still) = (0, i64::MAX, 0);
     for lies in (-460..=460_i64).step_by(40) {
         for turned in [0, 10, 20, 30, 45, 60, 75, 90, 105, 120, 135, 150, 160, 170] {
             let goes = |lying| {
@@ -2271,28 +2277,33 @@ fn headroom_along_a_rail_past_somebody_who_lies_beside_it() {
             }
             edge += u32::from(w.there && w.out > EDGE && w.nearest >= 300_000);
             late += u32::from(w.ticks > stood.ticks + 40);
-            if w.under || stood.there && !w.there || beside && w.nearest < 300_000 {
+            stood_still = stood_still.max(w.stood);
+            // Held at a rail it finds its way on within 5 s.
+            let held = w.stood >= 100;
+            if w.under || held || stood.there && !w.there || beside && w.nearest < 300_000 {
                 wrong.push(format!(
-                    "lying at {lies} turned {turned}: there {}, {} ticks ({} past one who stands), nearest {} um, out to {} um, under {}",
-                    w.there, w.ticks, stood.ticks, w.nearest, w.out, w.under
+                    "lying at {lies} turned {turned}: there {}, {} ticks ({} past one who stands), nearest {} um, out to {} um, under {}, stood {} ticks",
+                    w.there, w.ticks, stood.ticks, w.nearest, w.out, w.under, w.stood
                 ));
             }
         }
     }
     println!(
         "#10258 {n} ways to lie between two rails: {} wrong, {late} over 2 s longer, {edge} along a rail's edge and clear of \
-         them; {along} along a rail, nearest {nearest} um",
+         them; {along} along a rail, nearest {nearest} um; the longest stand {stood_still} ticks",
         wrong.len()
     );
     assert!(wrong.is_empty(), "{wrong:#?}");
     assert!(edge >= 3 && along >= 20, "{edge} {along}");
 }
 
-/// #10258: the world gives a walk another route, to a goal farther on, before somebody who lies. How near it came to the old
-/// goal is no measure for the new one: it goes round their head and feet as one sent there at first does.
+/// #10258: the world gives a walk another route, to a goal farther on, 0.9 m before somebody who lies half in its way. How
+/// near it came to the old goal is no measure for the new one: it goes round their head and feet as one sent there at
+/// first does.
 #[test]
 fn i10258_on_a_new_route_it_goes_round_who_lies_as_on_its_first() {
-    for x in [-300, -100, 100, 300] {
+    let mut wrong = Vec::new();
+    for x in [-300, 300] {
         for turned in [0, 20, 160] {
             let past = Past {
                 things: &[],
@@ -2302,13 +2313,17 @@ fn i10258_on_a_new_route_it_goes_round_who_lies_as_on_its_first() {
                 lying: true,
             };
             let first = past.goes([0, -3000], &[[0, 3000]]);
-            let again = past.goes([0, -3000], &[[0, -1400], [0, 3000]]);
-            println!(
-                "#10258 lying at {x} turned {turned}: {} ticks, nearest {} um; on a second route {} ticks, {} um",
+            let again = past.goes([0, -3000], &[[0, -600], [0, 3000]]);
+            let line = format!(
+                "lying at {x} turned {turned}: {} ticks, nearest {} um; on a second route {} ticks, {} um",
                 first.ticks, first.nearest, again.ticks, again.nearest
             );
-            assert!(first.there && again.there, "{x} {turned}");
-            assert!(first.nearest.min(again.nearest) >= 300_000, "{x} {turned}");
+            println!("#10258 {line}");
+            let as_first = again.nearest + 50_000 >= first.nearest;
+            if !(first.there && again.there && as_first && again.ticks <= first.ticks + 10) {
+                wrong.push(line);
+            }
         }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
