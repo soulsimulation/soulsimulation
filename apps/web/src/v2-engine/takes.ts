@@ -632,7 +632,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let baseActivity: string | null | undefined;
     let activity = '', speedQ: number | null = -1, heading = b.heading, p: [number, number, number] = b.samples[0].p;
     let pressKey: string | undefined, pointKey: string | undefined, touchKey: string | undefined, otherKey: string | undefined, takenKey: string | undefined, reachKey: string | undefined, seatMoveKey: string | undefined, spanKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined;
-    let steersKey: string | undefined, juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined;
+    let steersKey: string | undefined, pedalsKey: string | undefined, juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
     let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined;
@@ -740,6 +740,9 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const steers = posture === 'sit' && seat?.holds && !(move && (move.kind !== 'sit' || t < move.land)) && !g && !nextProp && !nextHeldSet?.entries.length ? seat.holds : null;
       const nextSteers = steers ? { at: steers, since: (b.gestures ?? []).reduce((s, x) => x.end <= t ? Math.max(s, x.end) : s, move?.land ?? 0) } : null, steersNow = JSON.stringify(nextSteers);
       if (k < ticks && steersNow !== (steersKey ?? 'null')) { changes.push([k, b.entity, 'steersBy', nextSteers]); steersKey = steersNow; }
+      // #10414: and its feet on the pedals, whatever its hands do: from when it sits there until it begins to get up
+      const pedalled = pedalledBy(b, t), pedalsNow = JSON.stringify(pedalled);
+      if (k < ticks && pedalsNow !== (pedalsKey ?? 'null')) { changes.push([k, b.entity, 'pedals', pedalled]); pedalsKey = pedalsNow; }
       const climb = climbs.length ? climbAt(climbs, b.samples, t) : null;
       if (climb?.way) way = climb.way;
       const nextOn = climb?.on ?? null;
@@ -824,6 +827,16 @@ function seatNow(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): Seat | null
   if (live && m!.kind === 'rise') return seat?.lie ? seat : null;
   if (seat || !live || m!.kind !== 'sit') return seat;
   return sitSeat(b.samples, m!)?.seat ?? null;
+}
+
+/** #10414: the pedals under a body that sits where its thing is driven from, and when its feet go to them (`since`: it has
+ *  sat down) and off them (`until`: it begins to get up, still in the seat until its rise's contact), world µs. Pure. */
+function pedalledBy(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): (NonNullable<Seat['pedals']> & { since: number; until?: number }) | null {
+  const seat = seatAt(b.samples, t); if (!seat?.pedals || seat.ride || seat.lie) return null;
+  const m = seatMoveRec(b.seatMoves, t);
+  if (m && t < m.land && m.kind !== 'rise') return null;
+  if (m?.kind === 'rise' && m.cut === undefined && t < m.land) return { ...seat.pedals, since: 0, until: m.start };
+  return { ...seat.pedals, since: m ? m.cut ?? m.land : 0 };
 }
 
 /** P5d: the newest seat move begun by t as the take records it (world µs): `land` is where its clip ends, the rise's

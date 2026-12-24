@@ -237,6 +237,7 @@ type View = {
   /** Grip slot on that part (engine/construction: lift-far, foot-l/r, hold-N, lift-end/edge/corner-*, lift-station, handup-*). */
   gripSlot?: string;
   carryWeight?: number;
+  pedals?: SampledHuman['pedals'];
   stoop?: Stoop;
   /** Rack-structure link stood on (engine human.on; readout). */
   on?: string;
@@ -432,6 +433,8 @@ export type SampledHuman = {
   stoop?: Stoop;
   /** Engine hand points (take field `hands`): arms, posture and held items follow them as in the lab. */
   hands?: Hands;
+  /** #10414: the tops of the pedals under its feet (world m), and how far the feet have come to them, 0–1. */
+  pedals?: { left: readonly number[]; right: readonly number[]; weight: number };
   /** Activity an eat / serve overlay is layered on (take field `baseActivity`; 'sit' = seated). */
   baseActivity?: string;
   /** Rack-structure link the person stands on (take field `on`: `beam:…` / `climb:…`); readout only. */
@@ -1186,7 +1189,7 @@ export class HumanViews {
       v.base = base;
       v.grip = f.grip;
       v.gripSlot = f.gripSlot;
-      v.carryWeight = f.carryWeight; v.stoop = f.stoop;
+      v.carryWeight = f.carryWeight; v.stoop = f.stoop; v.pedals = f.pedals;
       v.on = f.on;
       v.frame = frameCtx(f.on, act, (id) => parts[id], this.climbs);
       v.holdLine = f.holdLine; v.holdTime = f.holdTime;
@@ -1678,7 +1681,7 @@ export class HumanViews {
     const lean = Math.min(Math.max(REACH_LEAN_MAX, ...leans.map((l) => l.bend)), Math.max(...SIDES.map((hand) => bendOf(leans, hand)))), leanTurn = leans.reduce((sum, l) => sum + (l.hand === 'left' ? 1 : -1) * l.turns * reachTurn(l.bend), 0);
     // (a walk draws no activity's frame: the reach's own small lean straightens here too)
     const leanLeft = v.activity !== 'reach' && !own && leans.length ? REACH_LEAN * Math.max(...leans.map((l) => l.k)) : 0;
-    if (!(lean > 0 || down > 0 || leanLeft > 0 || v.formPress || footFit || freeFootFit || runFallback || waterFrom || water || expression || Math.abs(gaze) > 1e-5 || sitW > 0 || warmW > 0 || gripping || hasHands || posed || gait || fp || proneW > 0 || act || lib.cur || lib.prev || lib.talk || wantProp || canonicalHeld || handGame || floorTransition || freeStandingContacts)) return;
+    if (!(v.pedals || lean > 0 || down > 0 || leanLeft > 0 || v.formPress || footFit || freeFootFit || runFallback || waterFrom || water || expression || Math.abs(gaze) > 1e-5 || sitW > 0 || warmW > 0 || gripping || hasHands || posed || gait || fp || proneW > 0 || act || lib.cur || lib.prev || lib.talk || wantProp || canonicalHeld || handGame || floorTransition || freeStandingContacts)) return;
     for (const s of v.saved) { s.p.copy(s.o.position); s.q.copy(s.o.quaternion); }
     v.layered = true;
     const faces = () => { _fwd.set(Math.cos(yaw), 0, Math.sin(yaw)); _right.set(-Math.sin(yaw), 0, Math.cos(yaw)); }; // engine yaw 0 faces +x; holder.rotation.y = -yaw
@@ -1816,6 +1819,7 @@ export class HumanViews {
         }
       } else if (v.bike) v.bike.visible = false;
     }
+    if (v.pedals && v.pedals.weight > 0 && v.dims && v.legs.length >= 2) pedalLegs(v, v.pedals);
     if (expression && v.spine) {
       if (expression.kind === 'planted-dance') expressionLegs(v,expression);
       turn(v.spine.hips ?? v.spine.abdomen,UP,-expression.torsoYaw);
@@ -3871,6 +3875,20 @@ function sitPose(v: View, w: number, ground: number) {
     legTo(l, v.ankle[i], goal, kp, 0.995);
     if (crossW <= 0 || l.side > 0) fitSeatedFoot(v, i, w);
   }
+}
+
+/** How far a pedalling leg stretches: a pedal farther off is reached for, with the knee still bent. */
+const PEDAL_REACH = .97;
+/** #10414: the balls of the feet on the pedals, soles level, knees ahead and up. */
+function pedalLegs(v: View, pedals: NonNullable<View['pedals']>) {
+  const { weight } = pedals, ball = Math.max(0, ...v.dims!.foot.map((p) => p[0])) * .6;
+  v.rig.holder.updateMatrixWorld(true);
+  v.legs.forEach((leg, i) => {
+    const goal = V().fromArray(leg.side > 0 ? pedals.left : pedals.right).addScaledVector(UP, v.dims!.ankleH).addScaledVector(_fwd, -ball);
+    const from = leg.foot.getWorldPosition(V()), flat = leg.foot.getWorldQuaternion(new THREE.Quaternion()).slerp(footPitch(v, i, 0), weight);
+    legTo(leg, v.ankle[i], from.lerp(goal, weight), V().copy(_fwd).addScaledVector(UP, .35), .995 + (PEDAL_REACH - .995) * weight, flat);
+  });
+  v.rig.holder.updateMatrixWorld(true);
 }
 
 /** Seated hand resting on its thigh (arm i). */
