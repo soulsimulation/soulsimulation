@@ -37,15 +37,22 @@ jobs:
         run: |
           set +e
           X=v2/tools/import-eden/export/export.ts
-          node $X && node $X --template worlds/templates/mars-camp.json --map content/worlds/mars/map.json --out .local/import-eden/mars-camp.facts.json
-          F=$PWD/.local/import-eden; export MARS_CAMP_FACTS=$F/mars-camp.facts.json EDEN_FACTS=$F/eden-2026.facts.json
+          node $X > /dev/null && node $X --template worlds/templates/mars-camp.json --map content/worlds/mars/map.json --out .local/import-eden/mars-camp.facts.json > /dev/null
+          F=$PWD/.local/import-eden; export MARS_CAMP_FACTS=$F/mars-camp.facts.json
+          git fetch -q --depth=1 origin 3724f7552c2820b922d6f60e35ab87ac7deb45c2 218c7ef8a2a015df73614e3e369acf04a5583752
+          for t in old=3724f7552c2820b922d6f60e35ab87ac7deb45c2 mid=218c7ef8a2a015df73614e3e369acf04a5583752; do d=/tmp/${t%%=*}; mkdir -p $d; git show ${t#*=}:worlds/templates/eden-2026.json > $d/eden-2026.json; node $X --template $d/eden-2026.json --out $d/eden.facts.json > /dev/null; done
           cd v2; cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
-          run() { cargo test -p sim --release --locked --no-fail-fast --test spots -- --ignored --nocapture --test-threads=1 known_cost > ../out.txt 2>&1; c=$?
-            grep -E '#5592|^error|^test .*(FAILED|ok)$|^(FAILED|ok)$|panicked|left:|right:|test result' ../out.txt | cut -c1-300; return $c; }
-          run; k=$?
-          echo "=== the older town, first set only (stops after it)"
-          (cd .. && git fetch -q --depth=1 origin 3724f7552c2820b922d6f60e35ab87ac7deb45c2 && mkdir -p /tmp/old && git show 3724f7552c2820b922d6f60e35ab87ac7deb45c2:worlds/templates/eden-2026.json > /tmp/old/eden-2026.json && node v2/tools/import-eden/export/export.ts --template /tmp/old/eden-2026.json --out /tmp/old/eden.facts.json > /dev/null)
-          EDEN_FACTS=/tmp/old/eden.facts.json cargo test -p sim --release --locked --test spots -- --ignored --nocapture --test-threads=1 known_cost_one_of_four 2>&1 | grep -E '^test .*#5592|^#5592|left:|right:'
-          cargo clippy -p sim --tests --locked -- -D warnings > ../clippy.txt 2>&1; l=$?; tail -5 ../clippy.txt
-          echo "EXITS known=$k clippy=$l"
-          [ $k$l = 00 ]
+          known() { EDEN_FACTS=$1 cargo test -p sim --release --locked --no-fail-fast --test spots -- --ignored --nocapture --test-threads=1 known_cost > ../out.txt 2>&1; c=$?
+            grep -E '#5592|^error|^(eden|mars-camp) |panicked|test result' ../out.txt | cut -c1-240 | tail -${2:-60}; return $c; }
+          made() { cargo test -p sim --lib --locked -- the_last_of_four > ../out.txt 2>&1; c=$?; grep -E '^error|^  *-->|panicked|left:|right:|test result' ../out.txt | cut -c1-300; return $c; }
+          cargo clippy -p sim --all-targets --locked -- -D warnings > ../clippy.txt 2>&1; l=$?; [ $l = 0 ] || tail -60 ../clippy.txt
+          echo "=== made up"; made; m=$?
+          echo "=== today's town"; known $F/eden-2026.facts.json; k=$?
+          echo "=== the town after the first tree"; known /tmp/mid/eden.facts.json; j=$?
+          echo "=== the town before both"; known /tmp/old/eden.facts.json; i=$?
+          echo "=== without the gap's weight"; sed -i 's/^pub const WEIGHT: i64 = 3;/pub const WEIGHT: i64 = 0;/' crates/sim/src/spots/mod.rs; git diff --stat | tail -1
+          made; a=$?; known $F/eden-2026.facts.json 90; b=$?
+          EDEN_FACTS=$F/eden-2026.facts.json cargo test -p sim --release --locked --test spots -- --ignored --exact known_cost_the_six_changed_crowds_at_every_size > /dev/null 2>&1; e=$?
+          EDEN_FACTS=$F/eden-2026.facts.json cargo test -p sim --release --locked --test spots -- --ignored --exact known_cost_one_of_four_ends_farther_off_in_some_orders > /dev/null 2>&1; f=$?
+          echo "EXITS clippy=$l made=$m today=$k mid=$j old=$i without: made=$a sizes=$e orders=$f"
+          [ $l$m$k$j$i = 00000 ] && [ $a != 0 ] && [ $e != 0 ] && [ $f != 0 ]
