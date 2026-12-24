@@ -1,7 +1,7 @@
 //! #10384: what an undo or a creator's edit files for a thing's places is what a start would file: every shipped kind
 //! that has places (`content/kinds`, as they are), on open ground, hard by a wall, on the water by the shore and far out.
-//! Before, a boat's place was filed with the stand point of its entry, on the water, and nobody could board it until the
-//! world started again.
+//! Before, the place of a boat further from the shore than a walk's reach was filed with the stand point of its entry, on
+//! the water, and nobody could board it until the world started again.
 
 use super::super::Projection;
 use super::*;
@@ -295,7 +295,7 @@ fn pose(node: Id, [x, z]: [i64; 2]) -> Pose {
 }
 
 /// On the water, how far from the bank: near enough to board from it, and out of any boarding reach.
-const BY_THE_SHORE: [i64; 2] = [10_000, 0];
+const BY_THE_SHORE: [i64; 2] = [11_000, 0];
 const FAR_OUT: [i64; 2] = [18_000, 0];
 
 #[test]

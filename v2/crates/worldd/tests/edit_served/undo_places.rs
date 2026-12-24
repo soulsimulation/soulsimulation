@@ -309,7 +309,8 @@ fn i10360_a_chair_in_a_room_is_sat_on_after_an_undo() {
     s.sits((&mut ada, a), chair, None, false);
 }
 
-/// Flat ground with a pond 1.5 m deep from 8 to 28 m east, and a canoe on it by the shore.
+/// Flat ground with a pond 1.5 m deep from 8 to 28 m east, and a canoe on it, its seats 3 m
+/// from the shore and its own stand point 1.8 m, too far for a walk to that point to end on the shore.
 fn pond() -> String {
     // 17 x 17 heights of four bytes and 16 x 16 classes of one, all 0.
     let (heights, classes) = ("A".repeat(1_542) + "==", "A".repeat(342) + "==");
@@ -322,7 +323,7 @@ fn pond() -> String {
     format!(
         r#"{{"format":"souls/import-eden/1","kinds":[{{"ref":"core-canoe@1","hash":"{}","name":"eden:canoe",
         "form":"point"}}],"things":[{{"id":"moored","def":"core-canoe@1","ref":"core-canoe@1","parent":null,
-        "pose":[10000,0,-14000,0],"world":[10000,0,-14000,0],"scale_ppm":1000000,"name":"moored",
+        "pose":[11000,0,-14000,0],"world":[11000,0,-14000,0],"scale_ppm":1000000,"name":"moored",
         "entry":"eden:canoe","solids":[[0,0,408,2100,0,0,500]]}}],"doors":[],"places":[{{"id":"w0.water",
         "of":"water","kind":"pond","name":"w0","level":1500,"polygon":[[8000,-20000],[28000,-20000],
         [28000,20000],[8000,20000]]}}],"bake":{{}},"byRef":{{}},"ground":{{"tileM":16,"tiles":[{}]}}}}"#,
@@ -332,7 +333,8 @@ fn pond() -> String {
 }
 
 /// #10384: a boat on the water has no ground beside it, so it is boarded from the shore. That ground was looked for at a
-/// start only: one a creator placed, moved or brought back by an undo could not be boarded until the next.
+/// start only: one a creator placed, moved or brought back by an undo, its stand point further from the shore than a
+/// walk's reach, could not be boarded until the next.
 #[test]
 fn i10384_a_boat_is_boarded_where_an_edit_or_an_undo_leaves_it() {
     let s = Seats::of("i10384-boat", &pond(), "moored", (0, 0));
@@ -342,17 +344,17 @@ fn i10384_a_boat_is_boarded_where_an_edit_or_an_undo_leaves_it() {
     s.boards("there at the start", (&mut ada, a), moored);
     s.edit(&[Op::Move {
         node: Ref::Node(moored),
-        at: s.spot([10, -8]),
+        at: s.spot([11, -8]),
     }]);
     s.boards("there at the start, and moved", (&mut ada, a), moored);
     s.does("its move undone", &Asked::Undo);
     s.boards("there at the start, its move undone", (&mut ada, a), moored);
-    let boat = s.edit(&[s.chair([10, 0])])[&1];
+    let boat = s.edit(&[s.chair([11, 0])])[&1];
     let node = Ref::Node(boat);
     s.boards("a creator placed", (&mut ada, a), boat);
     s.edit(&[Op::Move {
         node,
-        at: s.spot([10, 10]),
+        at: s.spot([11, 10]),
     }]);
     s.boards("they moved", (&mut ada, a), boat);
     s.does("its move undone", &Asked::Undo);

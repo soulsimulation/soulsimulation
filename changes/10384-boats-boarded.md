@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A boat that a creator places on the water, moves, or brings back by an undo can be boarded from the shore at once. Until now nobody could board it until the world started again. One too far from any ground to be boarded is refused at once, with what to do instead (#10384).
+A boat that a creator places on the water, moves, or brings back by an undo is boarded from the shore, wherever a boat that was there from the start is. Until now one that lay more than a step from the shore could not be boarded until the world started again. One too far from any ground is refused at once, with what to do instead (#10384).
