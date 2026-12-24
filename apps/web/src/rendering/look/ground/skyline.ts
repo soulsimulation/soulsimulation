@@ -161,7 +161,7 @@ export function shadowOver(x: number, z: number, ranges: readonly Range[], sun: 
 const past = (shadow: number, y: number) => 1 - ease(-250, 250, shadow - y);
 
 /** A material wears the look only after it was drawn once (../runtime.ts, `collect`), and then its program is made: until then it
- *  would stand there bare and grey. So what is new is drawn unseen for so many frames. */
+ *  would stand there bare and grey. So what is new is drawn unseen so many times. */
 const UNSEEN = 3;
 /** The far land of one page's picture. Worked out a little a frame: first the plain, `ready` once the ranges stand there too. */
 export class Skyline {
@@ -173,6 +173,8 @@ export class Skyline {
   readonly air: number;
   private readonly shown = new Map<Range, Shown>();
   private readonly unseen = new Map<THREE.Material, number>();
+  /** Drawn since the last step: behind the arrival card many steps go by without a frame. */
+  private readonly drawn = new Set<THREE.Material>();
   private work: Generator<Turn, void, void> | null;
   private readonly desk: FarDesk;
   private readonly sun = new THREE.Vector3(0, 0, 0);
@@ -188,7 +190,7 @@ export class Skyline {
     this.picture = picture; this.plain = plain; this.ranges = ranges; this.group.name = 'look far land'; this.group.userData.lookFar = true; this.group.userData.cameraTransparent = true;
     this.work = this.make(ranges, ring, atOnce);
   }
-  private put(mesh: THREE.Mesh, order: number) { mesh.frustumCulled = false; mesh.renderOrder = order; mesh.castShadow = mesh.receiveShadow = false; mesh.raycast = () => {}; mesh.userData.lookFar = true; mesh.userData.cameraTransparent = true; mesh.matrixAutoUpdate = false; const m = mesh.material as THREE.Material; m.colorWrite = m.depthWrite = false; this.unseen.set(m, UNSEEN); this.group.add(mesh); return mesh; }
+  private put(mesh: THREE.Mesh, order: number) { mesh.frustumCulled = false; mesh.renderOrder = order; mesh.castShadow = mesh.receiveShadow = false; mesh.raycast = () => {}; mesh.userData.lookFar = true; mesh.userData.cameraTransparent = true; mesh.matrixAutoUpdate = false; const m = mesh.material as THREE.Material; m.colorWrite = m.depthWrite = false; this.unseen.set(m, UNSEEN); mesh.onBeforeRender = () => { this.drawn.add(m); }; this.group.add(mesh); return mesh; }
   /** The plain is there, with its shadows and its own look; the ranges may still be the picture's. It lies before the picture. */
   get plainReady() { return !!this.floor?.parent && !this.unseen.has(this.plain); }
   private *make(ranges: Range[], ring: THREE.Mesh | null, atOnce: boolean): Generator<Turn, void, void> {
@@ -251,7 +253,8 @@ export class Skyline {
   private *shadeAll(): Generator<void, void, void> { yield* this.shadePlain(); for (const s of this.shown.values()) yield* this.shade(this.sun, s); }
   /** `sun`: towards it. `until`: work until then; Infinity: all of it now. */
   step(sun: THREE.Vector3, until: number) {
-    for (const [m, left] of this.unseen) if (left > 0) this.unseen.set(m, left - 1); else { m.colorWrite = m.depthWrite = true; this.unseen.delete(m); }
+    for (const [m, left] of this.unseen) if (left > 0) { if (this.drawn.has(m)) this.unseen.set(m, left - 1); } else { m.colorWrite = m.depthWrite = true; this.unseen.delete(m); }
+    this.drawn.clear();
     if (!this.work && this.sun.angleTo(sun) > 1.2 * DEG && sun.lengthSq() > 0) { this.sun.copy(sun); this.work = this.shadeAll(); }
     if (!this.ready && this.sun.lengthSq() === 0) this.sun.copy(sun);
     this.desk.hurry = until === Infinity;
