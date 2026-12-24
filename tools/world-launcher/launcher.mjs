@@ -373,19 +373,20 @@ export async function openLauncher(cfg = {}) {
     if (isUnlisted(w)) { json(res, 404, { ok: false, code: 'world.unlisted' }); return true; }
     const url = `${publicOrigin}${wp(w.slug)}/`, open = { 'access-control-allow-origin': '*' };   // any page may load them, as any viewer may
     const world = { key: w.slug, name: w.name ?? w.slug, url, stream: new URL(stream, cfg.soulNamesOrigin ?? publicOrigin).href, uploads: `http://${gateway.host}:${gateway.port}/v2/uploads/`, replica };
+    const who = behindProxy ? addressKey(req.headers['x-forwarded-for']) : null;   // #2543
     try {
-      const { things, readAt } = await thingsReader.list(world);
+      const { things, readAt } = await thingsReader.list(world, who);
       if (file === null) { json(res, 200, thingsJson(things, { name: world.name, url, readAt }), { ...open, 'cache-control': 'public, max-age=60' }); return true; }
       const { by, names } = addresses(things), hit = by.get(slugOf(file));
       if (!hit) { json(res, 404, { ok: false, code: 'things.unknown', message: `Nothing here is called ${slugOf(file) || 'that'}. These places are: ${[...names].filter(([v]) => v.outline).map(([, n]) => n).join(', ') || 'none'}. Every thing is in ${url}things.json.` }, open); return true; }
       if (hit.kind) { res.writeHead(302, { ...open, location: `${wp(w.slug)}/v2/uploads/${hit.kind.model}`, 'cache-control': 'no-cache' }).end(); return true; }
-      const got = await thingsReader.glb(world, hit.place, partsOf(things, hit.place)), etag = `"${got.etag}"`, left = got.left.reduce((n, x) => n + x.count, 0);
+      const got = await thingsReader.glb(world, hit.place, partsOf(things, hit.place), who), etag = `"${got.etag}"`, left = got.left.reduce((n, x) => n + x.count, 0);
       const head = { ...open, etag, 'cache-control': 'public, max-age=60', 'access-control-expose-headers': 'x-left-out', ...(left ? { 'x-left-out': `${left}; see things.json` } : {}) };
       if (req.headers['if-none-match'] === etag) { res.writeHead(304, head).end(); return true; }
       res.writeHead(200, { ...head, 'content-type': 'model/gltf-binary', 'content-length': got.bytes.length, 'content-disposition': `inline; filename="${names.get(hit.place)}.glb"` }).end(req.method === 'HEAD' ? undefined : got.bytes);
     } catch (e) {
       if (!e?.code || !e.status) throw e;
-      json(res, e.status, { ok: false, code: e.code, message: e.message }, { ...open, ...(e.status === 503 ? { 'retry-after': '5' } : {}) });
+      json(res, e.status, { ok: false, code: e.code, message: e.message }, { ...open, 'cache-control': 'no-store', ...(e.retryS ? { 'retry-after': String(e.retryS), 'access-control-expose-headers': 'retry-after' } : {}) });
     }
     return true;
   }
