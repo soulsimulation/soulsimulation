@@ -157,6 +157,9 @@ void test('sand lies at the feet of rocks: on the ground wherever that is, never
   // where two bodies meet sand is heaped into the angle; on the far sides nothing changes
   const round = (x: number) => ({ x, z: 0, reach: Array(AROUND).fill(0.6) }), top = (list: ReturnType<typeof round>[], way: number) => { const p = rockFeet([{ feet: list, matrix: new THREE.Matrix4() }], { height: () => 0 }, 0.4)!.attributes.position; return p.getY(way * (p.count / list.length / AROUND)); };
   assert.ok(top([round(0), round(1.25)], 0) > top([round(0)], 0) + 0.08); assert.equal(top([round(0), round(1.25)], AROUND / 2), top([round(0)], AROUND / 2));
+  // it is heaped higher, not wider: the edge stays within a hand, or sand would come out beyond a small neighbour
+  const edge = (list: ReturnType<typeof round>[]) => rockFeet([{ feet: list, matrix: new THREE.Matrix4() }], { height: () => 0 }, 0.4)!.attributes.position.getX(6);
+  assert.ok(edge([round(0), round(1.25)]) < edge([round(0)]) + 0.1, `${edge([round(0), round(1.25)])} ${edge([round(0)])}`);
   const bare = rockFeet([{ feet: feet.map((f: object) => ({ ...f, open: true })), matrix: new THREE.Matrix4() }], { height: () => 0 }, 0.4)!.attributes.shade; for (let i = 0; i < bare.count; i++) assert.equal(bare.getW(i), 0, 'none at a rock that lies in the open');
 });
 void test('sand meets a leaning side at the height it lies there, and leaves no trench', () => {
