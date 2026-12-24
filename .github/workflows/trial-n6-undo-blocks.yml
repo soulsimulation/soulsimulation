@@ -25,18 +25,17 @@ jobs:
         run: |
           cargo test -p replica --locked --test blocks --test state_hash 2>&1 | tail -n 40
           cargo test -p sim --locked --lib edit::undo -- --nocapture 2>&1 | tail -n 160
-  cost:
+  older:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    defaults: { run: { shell: 'bash -eo pipefail {0}', working-directory: v2 } }
+    timeout-minutes: 60
+    defaults: { run: { shell: 'bash -eo pipefail {0}' } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - name: The cost, by blocks
+      - name: A world the last released engine made runs here and goes back to it
+        env: { GH_TOKEN: '${{ github.token }}' }
+        working-directory: v2
         run: |
-          cat ../.trial/cost.rs >> crates/sim/src/edit/undo/tests.rs
-          cargo test -p sim --release --locked --lib n6_cost -- --ignored --nocapture 2>&1 | grep -v "^ *Compiling" | tail -n 60
-      - name: The cost, as before
-        run: |
-          (cd .. && git apply -R .trial/mend.patch)
-          cargo test -p sim --release --locked --lib n6_cost -- --ignored --nocapture 2>&1 | grep -v "^ *Compiling" | tail -n 60
+          OLDER_WORLDD=$(tools/older-worldd.sh "$(mktemp -d)"); export OLDER_WORLDD
+          "$OLDER_WORLDD" schemas
+          cargo test -p worldd --locked --test edit_served -- --ignored --nocapture --exact i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it 2>&1 | tail -n 160

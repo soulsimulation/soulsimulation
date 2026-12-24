@@ -99,7 +99,7 @@ index cebaca0e73..a0808f9c0d 100644
      hash_of(tree, id, v)
  }
 diff --git a/v2/crates/replica/src/tree/blocks.rs b/v2/crates/replica/src/tree/blocks.rs
-index 464f95c210..6ce70e782c 100644
+index 464f95c210..f68150ff03 100644
 --- a/v2/crates/replica/src/tree/blocks.rs
 +++ b/v2/crates/replica/src/tree/blocks.rs
 @@ -72,7 +72,8 @@ pub struct Of {
@@ -112,16 +112,13 @@ index 464f95c210..6ce70e782c 100644
      match v {
          Value::Uint(n) => i64::try_from(*n).ok(),
          Value::Nint(n) => i64::try_from(*n).ok().map(|n| -1 - n),
-@@ -369,6 +370,22 @@ impl Kept {
+@@ -369,6 +370,19 @@ impl Kept {
          self.top.as_ref().filter(|_| self.whole).map(|t| t.hash)
      }
  
 +    /// These with no record's bytes: all that naming the field again needs ([`Kept::cut`]).
 +    pub fn names(&self) -> Kept {
-+        let name = |r: &Record| Record {
-+            bytes: None,
-+            ..*r
-+        };
++        let name = |r: &Record| Record { bytes: None, ..*r };
 +        let blocks = self.blocks.iter();
 +        Kept {
 +            of: self.of,
