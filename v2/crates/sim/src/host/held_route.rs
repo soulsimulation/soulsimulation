@@ -97,10 +97,35 @@ pub(super) fn corner(
         }
     }
     let ahead = town.corners_ahead(me.id);
-    past(from, aim, &ahead, &obstacles, |a, b| match low {
-        true => town.walks(me, a, b),
-        false => town.clear_level_from(me, a, b),
-    })
+    let asked = std::cell::RefCell::new(Vec::new());
+    let found = past(from, aim, &ahead, &obstacles, |a, b| {
+        asked.borrow_mut().push((a, b));
+        match low {
+            true => town.walks(me, a, b),
+            false => town.clear_level_from(me, a, b),
+        }
+    });
+    let mut asked = asked.into_inner();
+    if found.is_none() && !asked.is_empty() && !low && crate::spent::eighth() {
+        asked.sort_unstable();
+        asked.dedup();
+        let mut all = [0; 4];
+        let mut last = [0; 4];
+        let mut seen = None;
+        for &(a, b) in &asked {
+            let (why, h) = town.leg_why(me, a, b);
+            all[why] += 1;
+            if b == aim {
+                last[why] += 1;
+                seen = Some(h[1]);
+            }
+        }
+        eprintln!(
+            "way-none: me {:?} at {from:?} y {} aim {aim:?} aim-off {:?} obstacles {} legs {} [ok, start off, end off, between] {all:?} into the aim {last:?}",
+            me.id, at.y, seen, obstacles.len(), asked.len()
+        );
+    }
+    found
 }
 
 /// The way round `obstacles` to `aim`, the walk's next corner. A corner of the ground that lies in the room of a load

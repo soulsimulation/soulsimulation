@@ -1,11 +1,11 @@
-name: trial-n5-way2
+name: trial-n5-way3
 on:
   push:
-    branches: [trial/n5-way2]
+    branches: [trial/n5-way3]
 permissions:
   contents: read
 concurrency:
-  group: trial-n5-way2
+  group: trial-n5-way3
   cancel-in-progress: true
 jobs:
   check:

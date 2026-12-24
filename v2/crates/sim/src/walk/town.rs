@@ -5276,6 +5276,27 @@ impl<'a> View<'a> {
             .map_or(Vec::new(), |l| l.points[l.next + 1..].to_vec())
     }
 
+    /// Trial only. Why a leg is refused: 1 its start is not at the body's height, 2 its end is not, 3 something between;
+    /// and the ground's height at both, less the body's.
+    pub(crate) fn leg_why(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> (usize, [i64; 2]) {
+        let y = body.pose.position.y;
+        let at = |p: [i64; 2]| {
+            let s = self.surface_of(body)?;
+            Some(s.land(body, Vec3::new(p[0], y, p[1])).ok()?.pose.position.y - y)
+        };
+        let [a, b] = [from, to].map(|p| at(p).unwrap_or(i64::MIN));
+        let why = if self.clear_level_from(body, from, to) {
+            0
+        } else if a != 0 {
+            1
+        } else if b != 0 {
+            2
+        } else {
+            3
+        };
+        (why, [a, b])
+    }
+
     /// Check continuous level support for a possible leg around a stationary obstacle.
     pub(crate) fn clear_level_from(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> bool {
         let Some(surface) = self.surface_of(body) else {
