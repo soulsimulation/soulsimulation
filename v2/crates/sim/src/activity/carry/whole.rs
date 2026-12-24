@@ -382,6 +382,7 @@ fn again(tree: &Tree, gh: Handle, was: Option<Kept>) -> Result<Kept, String> {
     let mut old = std::mem::take(&mut kept.children);
     // How far what has changed may have reached, and may reach now.
     let mut about: Vec<[i64; 4]> = Vec::new();
+    let t0 = std::time::Instant::now();
     for &c in kids {
         let child = match old.remove(&c) {
             Some(k) if k.unchanged(tree, c) => k,
@@ -402,10 +403,13 @@ fn again(tree: &Tree, gh: Handle, was: Option<Kept>) -> Result<Kept, String> {
         kept.children.insert(c, child);
     }
     about.extend(old.values().filter(|k| k.shaped).map(|k| k.fill));
-    let doorways = Scene::ground_doorways(tree, gh)?;
+    crate::spent::add(crate::spent::WALK, t0.elapsed().as_nanos() as u64);
+    let doorways = crate::spent::time(crate::spent::DOORS, || Scene::ground_doorways(tree, gh))?;
     let everywhere = changed || doorways != kept.doorways;
     changed = everywhere || !about.is_empty();
     if changed {
+        crate::spent::add(crate::spent::CHANGED, 1);
+        let t1 = std::time::Instant::now();
         // A sheet that is a floor while nothing lies over it is changed by what has come over it, or gone.
         about.extend(over(&about, kept.children.values()));
         for k in kept.children.values_mut() {
@@ -436,6 +440,8 @@ fn again(tree: &Tree, gh: Handle, was: Option<Kept>) -> Result<Kept, String> {
                 l.asked = asked.get();
             }
         }
+        crate::spent::add(crate::spent::FLOORS, t1.elapsed().as_nanos() as u64);
+        let t2 = std::time::Instant::now();
         // As a reading afresh has them: each child's own, in their order, then the lowest floors' by who holds them.
         let mut lowest: Vec<&Lowest> = kept.children.values().flat_map(|k| &k.lowest).collect();
         lowest.sort_by_key(|l| l.of);
@@ -449,6 +455,7 @@ fn again(tree: &Tree, gh: Handle, was: Option<Kept>) -> Result<Kept, String> {
         let (quads, heights) = own.chain(on_floors).unzip();
         kept.fixed = Fixed::with_heights(quads, heights);
         kept.doorways = doorways;
+        crate::spent::add(crate::spent::BUILD, t2.elapsed().as_nanos() as u64);
     }
     Ok(kept)
 }
