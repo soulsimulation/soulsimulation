@@ -252,6 +252,39 @@ fn where_there_is_no_way_it_names_the_nearest_place_it_can_come_to() {
     assert!(len([near[0] - 10 * M, near[1] - 5 * M]) < 3 * M, "{near:?}");
 }
 
+/// Shut in on wide ground, all of which is read before that is known; and a way round a wall. No slice reads more of
+/// the ground than its share, so what else is asked has its turn, and where slices end changes nothing of what is found.
+#[test]
+fn a_slice_reads_its_share_of_the_ground_and_changes_nothing() {
+    let shut = yard(120, &[solid(10 * M, 0, 200_000, 21 * M)]);
+    let round = yard(60, &[solid(10 * M, -2 * M, 200_000, 18 * M)]);
+    for (ground, to, wide) in [(&shut, [100 * M, 0], true), (&round, [40 * M, 0], false)] {
+        let found = [1, 5, 100_000].map(|slice| {
+            let mut s = Seek::new(ground.clone(), bicycle(), at(0, 0, 0), to);
+            let read = |s: &Seek| {
+                let out = s.out.as_ref().map_or(0, |o| o.0.done.len());
+                s.guide.done.len() + out
+            };
+            let (mut most, mut all) = (0, 0);
+            let found = loop {
+                let was = read(&s);
+                let found = s.go(slice);
+                let now = read(&s).saturating_sub(was);
+                (most, all) = (most.max(now), all + now);
+                if let Some(found) = found {
+                    break found;
+                }
+            };
+            println!("driven: {slice} poses a slice: {most} squares in one, {all} in all");
+            assert!(most <= slice * SQUARES_A_POSE, "{most} squares in a slice");
+            assert!(all > 10_000 || !wide, "all of the ground: {all}");
+            found
+        });
+        assert!(matches!(found[0], Found::None(Some(_))) == wide);
+        assert!(found.iter().all(|f| *f == found[0]), "{found:?}");
+    }
+}
+
 #[test]
 fn a_body_in_the_way_is_gone_round_and_its_own_place_is_no_wall() {
     let make = bicycle();
@@ -369,7 +402,7 @@ fn braked_at(c: &Course, t: Micros, by: Micros, m: &Moving) -> Course {
 #[ignore = "a measure"]
 #[allow(clippy::disallowed_methods)]
 fn what_a_search_costs_in_a_town() {
-    use crate::ground::{HUMAN_RADIUS, Turn, cut_floor, scene};
+    use crate::ground::{HUMAN_RADIUS, scene};
     let mut solids = Vec::new();
     for i in 0..10 {
         for j in 0..10 {
@@ -384,30 +417,30 @@ fn what_a_search_costs_in_a_town() {
             }
         }
     }
-    let mut pieces = Vec::new();
-    let side = 16 * M;
+    // A yard whose gate it is not too wide for, with a wall behind the gate it is too long to turn before.
+    solids.retain(|s| s.ring[0] != [(33 - 8) * M, (55 - 8) * M]);
+    let (x, z) = (33 * M, 55 * M);
+    solids.push(solid(x, z - 7_900_000, 8 * M, 100_000));
+    solids.push(solid(x, z + 7_900_000, 8 * M, 100_000));
+    solids.push(solid(x + 7_900_000, z, 100_000, 8 * M));
+    solids.push(solid(x - 7_900_000, z - 4_650_000, 100_000, 3_350_000));
+    solids.push(solid(x - 7_900_000, z + 4_650_000, 100_000, 3_350_000));
+    solids.push(solid(x - 5_100_000, z, 100_000, 5 * M));
     let begun = std::time::Instant::now();
-    for a in -3..45_i64 {
-        for b in -3..45_i64 {
-            let [x0, z0, x1, z1] = [a * side, b * side, (a + 1) * side, (b + 1) * side];
-            let near = solids.iter().filter(|s| {
-                let on = |k: usize, lo: i64, hi: i64| {
-                    let all = s.ring.iter().map(|p| p[k]);
-                    all.clone().min().unwrap() <= hi + M && all.max().unwrap() >= lo - M
-                };
-                on(0, x0, x1) && on(1, z0, z1)
-            });
-            let s = scene::Scene {
-                surfaces: vec![scene::Surface {
-                    y: 0,
-                    ring: vec![[x0, z0], [x1, z0], [x1, z1], [x0, z1]],
-                }],
-                solids: near.cloned().collect(),
-                ..Default::default()
-            };
-            pieces.extend(cut_floor(&s, HUMAN_RADIUS, Turn::NONE).unwrap().pieces);
-        }
-    }
+    let far = [-48 * M, 720 * M];
+    let town = crate::ground::OpenGround::prepare(
+        &scene::Scene {
+            surfaces: vec![scene::Surface {
+                y: 0,
+                ring: vec![[far[0], far[0]], [far[1], far[0]], [far[1], far[1]], [far[0], far[1]]],
+            }],
+            solids,
+            ..Default::default()
+        },
+        HUMAN_RADIUS,
+    )
+    .unwrap();
+    let pieces: Vec<Piece> = (town.cut_all(4).into_iter()).flat_map(|(_, p)| p.pieces).collect();
     println!("COST the town is cut in {} ms, {} pieces", begun.elapsed().as_millis(), pieces.len());
     let ground = Ground {
         surface: Surface::new(Id::new(Scope([1; 16]), 1).unwrap(), pieces),
@@ -429,13 +462,14 @@ fn what_a_search_costs_in_a_town() {
             ("into a closed yard", street(1, 1), yard),
             ("into a house", street(1, 1), [77 * M, 99 * M]),
             ("out of a closed yard", within, to(1, 1)),
+            ("through a gate and round a corner", street(1, 1), [36 * M, 55 * M]),
         ] {
             let begun = std::time::Instant::now();
             let mut s = Seek::new(ground.clone(), make.clone(), from, to);
             let (mut n, mut most) = (0, 0);
             let found = loop {
                 let one = std::time::Instant::now();
-                let f = s.go(32);
+                let f = s.go(8);
                 most = most.max(one.elapsed().as_micros());
                 n += 1;
                 if let Some(f) = f {

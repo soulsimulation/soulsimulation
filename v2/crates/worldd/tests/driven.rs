@@ -485,25 +485,23 @@ struct Ride {
     clock: (u64, Micros),
 }
 
+/// A thing of half sizes `x` and `z`, µm, with no turning circle of its own unless `turn`, µm, and `speed`, µm/s.
+fn make([x, z]: [i64; 2], turn: Option<i64>, speed: i64) -> Make {
+    let size = Solid {
+        ring: [[-x, -z], [x, -z], [x, z], [-x, z]],
+        y0: 0,
+        y1: 0,
+        loose: false,
+        lying: false,
+    };
+    Make::new(&[size], Vec::new(), turn, speed).unwrap()
+}
+
 impl Ride {
     fn read(dir: &Path, thing: Id, of: Thing) -> Ride {
         let [x, z] = of.half.map(|v| v * 1_000);
-        let size = Solid {
-            ring: [[-x, -z], [x, -z], [x, z], [-x, z]],
-            y0: 0,
-            y1: 0,
-            loose: false,
-            lying: false,
-        };
-        let make = Make::new(
-            &[size],
-            Vec::new(),
-            of.turn.map(|t| t * 1_000),
-            of.speed * 1_000,
-        )
-        .unwrap();
         let mut ride = Ride {
-            make,
+            make: make([x, z], of.turn.map(|t| t * 1_000), of.speed * 1_000),
             legs: Vec::new(),
             said: Vec::new(),
             clock: (0, 0),
@@ -820,7 +818,8 @@ fn stopped_in_a_narrow_alley_with_somebody_in_front_its_rider_gets_off() {
 }
 
 /// The world is killed in mid-ride and served again: the bicycle and its rider are where the course has them, go on to
-/// the place, and the rider gets off there. So from its log alone, and from a checkpoint taken under way.
+/// the place, and the rider gets off there. So from its log alone, and from a checkpoint taken under way. Another Soul
+/// that walks straight at it then goes round it: what stands there is in its way.
 #[test]
 fn a_ride_goes_on_after_a_restart() {
     goes_on("restart", &[], |_| {
@@ -868,6 +867,9 @@ fn goes_on(name: &str, args: &[&str], under_way: impl Fn(&Place)) {
     drop(served);
     let served = serve(&place.dir);
     let mut a = connect(&place.dir, 1, seq, lineage);
+    let (mut b, other) = place.join(2);
+    let [west, east] = [-3_000, 3_000].map(|x| on_foot([to[0] + x, to[1]]));
+    b.send("eden:walk", Some(place.ground), west);
     let ride = place.stands(Duration::from_secs(90));
     ride.check(&[]);
     let end = ride.now();
@@ -887,6 +889,21 @@ fn goes_on(name: &str, args: &[&str], under_way: impl Fn(&Place)) {
         jumps(off).0
     );
     assert!(flat(off[0].at, off[off.len() - 1].at) < 1_500_000);
+    // The other Soul, from one side of it to the other.
+    assert_eq!(b.answer("eden:walk"), Ok(()));
+    let first = place.on_foot(other).len();
+    b.done("eden:walk", place.ground, east);
+    let rows = place.on_foot(other);
+    let last = last_at(&rows);
+    assert!(beside(last, [to[0] * 1_000 + 3_000_000, to[1] * 1_000], 300));
+    // Its own box, narrower than all of it: what a walker keeps clear of.
+    let its = Swept::standing(&make([100_000, 850_000], None, 5_000_000), end);
+    let near = (rows[first..].iter())
+        .filter_map(|r| its.nearer([r.at.x, r.at.z], 10_000_000))
+        .min();
+    println!("the other Soul came {near:?} um from it");
+    let round = 270_000..1_500_000;
+    assert!(near.is_some_and(|n| round.contains(&n)), "round it, not through it: {near:?}");
     drop(served);
     place.end();
 }
