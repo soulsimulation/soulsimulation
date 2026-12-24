@@ -141,7 +141,7 @@ float paneDust( vec3 p, vec3 n, vec3 inward, float edge, float px ) {
 
 export const CORNER = /* glsl */`
 attribute vec3 _pane; uniform vec3 uPaneBody[ ${BODIES * 2} ]; uniform float uPaneCovered;
-varying vec4 vPane; // _pane, and above 0 on faces turned outwards
+varying vec4 vPane; // _pane with the plain number, and above 0 on faces turned outwards
 varying vec3 vPaneAt;
 void paneCorner( vec3 at, vec3 n ) {
 	// outside is what faces away from the middle of its body, taken near the foot: of the smallest body it stands in
@@ -150,8 +150,8 @@ void paneCorner( vec3 at, vec3 n ) {
 		vec3 least = uPaneBody[ i ], most = uPaneBody[ i + 1 ];
 		if ( all( greaterThan( at, least - 0.05 ) ) && all( lessThan( at, most + 0.05 ) ) ) from = at - mix( least, most, vec3( 0.5, 0.25, 0.5 ) );
 	}
-	vPaneAt = at; float side = _pane.y - floor( _pane.y + 0.5 ); // a quarter off the number: the whole face was asked (./pane-sides.ts)
-	vPane = vec4( _pane.xy, _pane.z - uPaneCovered, abs( side ) > 0.1 ? side : dot( n, from ) );
+	vPaneAt = at; float number = floor( _pane.y + 0.5 ), side = _pane.y - number; // a quarter off the number: the whole face was asked (./pane-sides.ts)
+	vPane = vec4( _pane.x, number, _pane.z - uPaneCovered, abs( side ) > 0.1 ? side : dot( n, from ) );
 }`;
 const VERTEX = 'paneCorner( ( modelMatrix * vec4( position, 1.0 ) ).xyz, mat3( modelMatrix ) * normal );';
 /** The surface as glass is: not quite flat, and rounded beside the seal. After it `normal` is the bent one. */

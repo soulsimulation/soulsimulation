@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { CORNER } from './pane-glass.ts';
 import { markPaneSides } from './pane-sides.ts';
 import { LookNext, tiered, type LookFrameContext } from './index.ts';
 import type { LookTier } from './tiered.ts';
@@ -171,6 +172,8 @@ void test('a pane that bends far round, or stands askew, has one outer face and 
   assert.equal(new Set(told().slice(0, half)).size, 1); assert.equal(new Set(told().slice(half)).size, 1);
   assert.equal(Math.abs(told()[0] - 7), 0.25); assert.equal(told()[0] + told()[half], 14, 'one is outside, the other inside');
   const before = told(), version = (g.attributes._pane as THREE.BufferAttribute).version; for (const _ of markPaneSides(mesh, middle)); assert.deepEqual(told(), before); assert.equal((g.attributes._pane as THREE.BufferAttribute).version, version, 'once for each geometry');
+  // the quarter is for the side alone: every shader gets the plain number, so nothing drawn by it jumps when the faces are told apart
+  assert.match(CORNER, /number = floor\( _pane\.y \+ 0\.5 \)/); assert.match(CORNER, /vPane = vec4\( _pane\.x, number,/);
   // a single sheet is no slab, and keeps its number
   const flat = new THREE.PlaneGeometry(); flat.setAttribute('_pane', new THREE.Float32BufferAttribute([0.1, 3, 1, 0.1, 3, 1, 0.1, 3, 1, 0.1, 3, 1], 3));
   for (const _ of markPaneSides(new THREE.Mesh(flat), middle)); assert.equal(flat.attributes._pane.getY(0), 3);
