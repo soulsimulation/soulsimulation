@@ -443,8 +443,12 @@ fn braked_at(c: &Course, t: Micros, by: Micros, m: &Moving) -> Course {
 
 /// A yard cut as the world cuts its ground, 30 m to every side, and heights where it has some.
 fn cut_yard(walls: &[Solid], tops: Option<Terrain>) -> Ground {
+    cut_square(30 * M, walls, tops)
+}
+
+/// The same, `far` to every side.
+fn cut_square(far: i64, walls: &[Solid], tops: Option<Terrain>) -> Ground {
     use crate::ground::{HUMAN_RADIUS, Turn, cut_floor, scene};
-    let far = 30 * M;
     let s = scene::Scene {
         surfaces: vec![scene::Surface {
             y: 0,
@@ -478,6 +482,80 @@ impl Dice {
 /// Yard `n`: walls with gates a little narrower or wider than `make` needs, streets between houses, boxes strewn about
 /// with a pen, or walls on a hillside; and a body or two standing in it.
 fn strewn(n: u64, make: &Make) -> (Ground, String) {
+    let (walls, hill, about, what) = plan(n, make);
+    let mut ground = cut_yard(&walls, hill);
+    ground.about = about;
+    (ground, what)
+}
+
+/// A box in the frame of what stands at `p`: its middle `at`, `half` to its sides, turned by `by` besides.
+fn beside(p: Pose, at: Xz, half: Xz, by: i64) -> Solid {
+    let (to, own) = (put(p.at, axes(p.yaw), at), axes(p.yaw + by));
+    let corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+    Solid {
+        ring: corners.map(|c| put(to, own, [c[0] * half[0], c[1] * half[1]])),
+        ..solid(0, 0, 1, 1)
+    }
+}
+
+/// `ground` cut round `make` where it stands at `p` too (its boxes a hand narrower than its outline, as an entry's are),
+/// as a driver has it who sets off from there; `solids` is every other box.
+fn cut_round_it(far: i64, solids: &[Solid], hill: Option<Terrain>, make: &Make, p: Pose) -> Ground {
+    let own = [make.half[0] - 100_000, make.half[1] - 50_000];
+    let own = beside(p, make.middle, own, 0);
+    let mut all = solids.to_vec();
+    all.push(own.clone());
+    let span = |r: &[Xz; 4], k: usize| {
+        let on = r.map(|q| q[k]);
+        (on.into_iter().min().unwrap(), on.into_iter().max().unwrap())
+    };
+    let meets = |s: &&Solid| {
+        (0..2).all(|k| {
+            let ((a, b), (c, d)) = (span(&own.ring, k), span(&s.ring, k));
+            c <= b + M && d >= a - M
+        })
+    };
+    Ground {
+        near: solids.iter().filter(meets).cloned().collect(),
+        from: Some((p.at, make.reach() + M)),
+        own: vec![own.ring],
+        ..cut_square(far, &all, hill)
+    }
+}
+
+/// Yard `n` with the thing standing in it, its own boxes cut out of the ground, and one or two more close beside it,
+/// from where they touch what it needs to 70 cm off: where it stands, or nothing where the yard has no room for it.
+fn parked(n: u64, make: &Make) -> Option<(Ground, Pose, String)> {
+    let (mut walls, hill, about, what) = plan(n, make);
+    let (free, _) = strewn(n, make);
+    let mut d = Dice(n * 104_729 + 41);
+    let mut stand = || Pose {
+        at: [0, 1].map(|_| d.roll(-25_000, 25_000) * 1_000),
+        yaw: d.roll(0, 359) * 1_000,
+    };
+    let p = (0..200).map(|_| stand()).find(|p| free.clear(make, *p))?;
+    let mut said = Vec::new();
+    for _ in 0..d.roll(1, 2) {
+        let half = [d.roll(75, 400), d.roll(75, 1_200)].map(|v| v * 1_000);
+        let (k, by) = (d.roll(0, 1) as usize, d.roll(-20, 20) * 1_000);
+        let gap = [100, 130, 160, 200, 250, 300, 400, 550, 700][d.roll(0, 8) as usize] * 1_000;
+        let mut at = make.middle;
+        at[k] += (make.half[k] + half[k] + gap) * (2 * d.roll(0, 1) - 1);
+        let slide = make.half[1 - k] + half[1 - k];
+        at[1 - k] += d.roll(-slide / 1_000, slide / 1_000) * 1_000;
+        walls.push(beside(p, at, half, by));
+        said.push(gap / 1_000);
+    }
+    let mut ground = cut_round_it(30 * M, &walls, hill, make, p);
+    ground.about = about;
+    let stands = ground.clear(make, p);
+    stands.then(|| (ground, p, format!("{what}, beside it {said:?} mm")))
+}
+
+type Plan = (Vec<Solid>, Option<Terrain>, Vec<(Xz, i64)>, String);
+
+/// What stands in yard `n`.
+fn plan(n: u64, make: &Make) -> Plan {
     let mut d = Dice(n * 7_919 + 13);
     let mut walls = Vec::new();
     // What a gate leaves room for: each point of the thing, a body's room about it, and whoever steps off.
@@ -532,12 +610,21 @@ fn strewn(n: u64, make: &Make) -> (Ground, String) {
             "strewn".to_owned()
         }
     };
-    let mut ground = cut_yard(&walls, hill);
+    let mut about = Vec::new();
     for _ in 0..d.roll(0, 2) {
         let at = [0, 1].map(|_| d.roll(-25_000, 25_000) * 1_000);
-        ground.about.push((at, 380_000));
+        about.push((at, 380_000));
     }
-    (ground, what)
+    (walls, hill, about, what)
+}
+
+/// Poses about `p`, up to `by` off it, the most of them turned nearly as it is.
+fn about(d: &mut Dice, p: Pose, by: i64) -> Pose {
+    let wide = [2, 10, 180][d.roll(0, 2) as usize] * 1_000;
+    Pose {
+        at: [0, 1].map(|k| p.at[k] + d.roll(-by, by)),
+        yaw: (p.yaw + d.roll(-wide, wide)).rem_euclid(360_000),
+    }
 }
 
 /// Whatever ground a thing has room on, however it stands, is in no block that is shut to it: only so is it a proof that
@@ -565,6 +652,36 @@ fn where_it_has_room_no_block_is_shut() {
     }
     println!("driven: room at {room} poses");
     assert!(room > 5_000);
+}
+
+/// The same where it stands, in what its own boxes cut out of the ground and close by, with something beside it.
+#[test]
+fn beside_something_no_block_it_has_room_in_is_shut() {
+    let (mut yards, mut room, mut shut) = (0, 0, 0);
+    for n in 0..60 {
+        for make in [bicycle(), car(), sofa()] {
+            let Some((ground, from, what)) = parked(n, &make) else {
+                continue;
+            };
+            yards += 1;
+            let mut blocks = blocks::Blocks::new(&make);
+            let mut d = Dice(n + 5);
+            for k in 0..400 {
+                let p = match k {
+                    0 => from,
+                    _ => about(&mut d, from, [50_000, 400_000, 1_500_000][k % 3]),
+                };
+                let (b, free) = blocks.find(&ground, make.mid(p));
+                if ground.clear(&make, p) {
+                    room += 1;
+                    assert!(free, "{n} ({what}): {p:?} is in {b:?}");
+                }
+                shut += u32::from(!free);
+            }
+        }
+    }
+    println!("driven: {yards} parked, room at {room} poses, {shut} in blocks that are shut");
+    assert!(yards > 100 && room > 10_000 && shut > 1_000);
 }
 
 /// The search asks first where the ground ends, and only near that of each point of the thing: it finds room at the same
@@ -602,6 +719,67 @@ fn where_the_ground_ends_says_what_each_point_says() {
     assert!(room > 5_000 && steep > 5_000);
 }
 
+/// The same where it stands, in what its own boxes cut out of the ground and close by, with something beside it.
+#[test]
+fn beside_something_it_is_asked_what_each_point_says() {
+    let (mut room, mut none) = (0, 0);
+    for n in 0..60 {
+        for make in [bicycle(), car(), sofa()] {
+            let Some((ground, from, what)) = parked(n, &make) else {
+                continue;
+            };
+            let mut s = Seek::new(ground.clone(), make.clone(), from, [M, M]);
+            let mut d = Dice(n + 9);
+            for k in 0..400 {
+                let p = about(&mut d, from, [50_000, 400_000, 1_500_000][k % 3]);
+                let is = ground.clear(&make, p);
+                assert_eq!(s.clear(p), is, "{n} ({what}): {p:?}");
+                room += u32::from(is);
+                none += u32::from(!is);
+            }
+        }
+    }
+    println!("driven: room at {room} poses, none at {none}");
+    assert!(room > 10_000 && none > 5_000);
+}
+
+/// The middle one of three that stand side by side, close to one another, goes straight on or back, wherever on the
+/// ground's own squares they stand.
+#[test]
+fn the_middle_one_of_a_row_drives_off() {
+    for (make, gaps) in [(bicycle(), [70, 150]), (car(), [160, 300])] {
+        for gap in gaps {
+            for k in 0..64 {
+                let place = [k % 8, k / 8].map(|v| v * 1_015_625);
+                let p = Pose { at: place, yaw: 0 };
+                let half = [make.half[0] - 100_000, make.half[1] - 50_000];
+                let next = 2 * make.half[0] + gap * 1_000;
+                let row = [-next, next].map(|x| beside(p, [x, 0], half, 0));
+                let ground = cut_round_it(24 * M, &row, None, &make, p);
+                assert!(ground.clear(&make, p), "{gap} mm apart it has no room at all");
+                for to in [10 * M, -10 * M] {
+                    let to = [place[0], place[1] + to];
+                    match seek(&ground, &make, p, to) {
+                        Found::Way(way) => drop(drives(&ground, &make, &way)),
+                        other => panic!("{gap} mm apart, at {place:?}, to {to:?}: {other:?}"),
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Shut in before and behind and free to its side, where it cannot go: it has no room to move off, and that is said.
+#[test]
+fn what_has_not_one_step_to_go_is_told_so() {
+    let (make, p) = (car(), at(0, 0, 0));
+    let ends = [-1, 1].map(|s| beside(p, [0, s * (make.half[1] + 700_000)], [M, 500_000], 0));
+    let ground = cut_round_it(24 * M, &ends, None, &make, p);
+    assert!(ground.clear(&make, p));
+    let found = seek(&ground, &make, p, [10 * M, 0]);
+    assert!(matches!(found, Found::None(None)), "{found:?}");
+}
+
 /// Against the search as it was before, on yards and streets of every kind (`YARDS` of them): each way found is driven;
 /// where that one finds a way it is never said that there is none; and wherever the two differ it is printed.
 #[test]
@@ -610,15 +788,24 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
     let of = |name: &str, n: u64| std::env::var(name).map_or(n, |n| n.parse().expect("a number"));
     let mut count: std::collections::BTreeMap<(&str, &str), usize> = Default::default();
     let (mut quick, mut slow, mut longest) = (0, 0, 0);
-    for n in of("FROM", 0)..of("YARDS", 12) {
+    // `PARKED`: only the yards it stands in with its own boxes cut out of the ground and others beside them, or none.
+    let (from, to, only) = (of("FROM", 0), of("YARDS", 12), of("PARKED", 2));
+    let yards = (0..2).filter(|p| only == 2 || *p == only);
+    for (parked_in, n) in yards.flat_map(|p| (from..to).map(move |n| (p == 1, n))) {
         for (make, name) in [(bicycle(), "bicycle"), (car(), "car"), (sofa(), "sofa")] {
-            let (ground, what) = strewn(n, &make);
             let mut d = Dice(n + 77);
             let mut stand = || Pose {
                 at: [0, 1].map(|_| d.roll(-27_000, 27_000) * 1_000),
                 yaw: d.roll(0, 359) * 1_000,
             };
-            let Some(from) = (0..200).map(|_| stand()).find(|p| ground.clear(&make, *p)) else {
+            let begins = if parked_in {
+                parked(n, &make)
+            } else {
+                let (ground, what) = strewn(n, &make);
+                let from = (0..200).map(|_| stand()).find(|p| ground.clear(&make, *p));
+                from.map(|p| (ground, p, what))
+            };
+            let Some((ground, from, what)) = begins else {
                 continue;
             };
             let to = stand().at;

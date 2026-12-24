@@ -380,8 +380,12 @@ fn in_use() -> Refusal {
 
 /// Whether nobody passes under or over `b` on the open ground, whose heights are `tops` (none: flat at 0).
 fn in_the_way(b: &Solid, tops: Option<&Terrain>) -> bool {
-    let [x, z] = [0, 1].map(|k| b.ring.iter().map(|p| p[k] / 4).sum::<i64>());
-    let floor = tops.and_then(|t| t.height_at(x, z)).unwrap_or(0);
+    in_the_way_at(b, [0, 1].map(|k| b.ring.iter().map(|p| p[k] / 4).sum()), tops)
+}
+
+/// The same by how high the ground lies at `p`.
+fn in_the_way_at(b: &Solid, p: Xz, tops: Option<&Terrain>) -> bool {
+    let floor = tops.and_then(|t| t.height_at(p[0], p[1])).unwrap_or(0);
     sim::ground::blocks(b.y0, b.y1, true, floor)
 }
 
@@ -616,7 +620,13 @@ impl Engine {
             Some([lo, hi]) => {
                 let far = 1_000_000;
                 let bb = [lo[0] - far, lo[1] - far, hi[0] + far, hi[1] + far];
-                town.ground_solids_near(bb, thing)
+                // What hangs over it all, or is stepped over, is no more in its way than in a walker's.
+                let mut near = town.ground_solids_near(bb, thing);
+                let tops = tops.as_deref();
+                near.retain(|b| {
+                    in_the_way(b, tops) || b.ring.iter().any(|p| in_the_way_at(b, *p, tops))
+                });
+                near
             }
             None => Vec::new(),
         };

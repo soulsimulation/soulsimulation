@@ -95,6 +95,43 @@ fn over(e: &mut Engine, town: &Town) {
     e.road.ground = Some((town.ground, 0, surface, tops));
 }
 
+/// One that stands under a roof, a post of it close by, has only the post beside it: it has room there, and is told of no
+/// box that hangs over it.
+#[test]
+fn i4932_a_roof_over_it_is_not_beside_it() {
+    let (e, mut tree, _c, act) = board_fixture(None, 400_000, 0, 0, true, false);
+    let ground = e.carries[&act.target.unwrap()].ground;
+    let (thing, roof) = (mint_id(700), mint_id(701));
+    let at = [0, 2_500_000];
+    for (id, has) in [
+        (thing, &[[0, 0, 175, 850, 0, 0, 900]][..]),
+        (
+            roof,
+            &[
+                [0, 0, 1_000, 1_500, 0, 2_500, 2_600],
+                [700, 0, 50, 50, 0, 0, 2_500],
+            ],
+        ),
+    ] {
+        put(&e, &mut tree, (id, ground), Vec3::new(at[0], 0, at[1]));
+        let solids = Change::Set {
+            node: id,
+            field: F_SOLIDS,
+            to: boxes(has),
+            by: None,
+        };
+        taken(&e, &mut tree, vec![does(id, 5_500_000, solids)]);
+    }
+    let town = town(&e, &tree, &act);
+    let from = Pose { at, yaw: 0 };
+    let ground = e.ground_for(&town, thing, &make(), from);
+    let ground = ground.ok().expect("a ground");
+    assert_eq!(ground.own.len(), 1);
+    assert!(ground.near.iter().any(|b| b.y0 == 0), "the post");
+    assert!(ground.near.iter().all(|b| b.y0 < 2 * M), "not the roof");
+    assert!(ground.clear(&make(), from));
+}
+
 /// Two let go of a load that has a second box 1.5 m beside what they hold; a thing was put down just beyond that one.
 /// They keep holding it and are told why, once, whether its landing goes through the walkers' maps or, as one that
 /// could not be prepared, on the clock; once the thing has gone it goes down.
