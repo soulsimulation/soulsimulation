@@ -331,12 +331,12 @@ fn i9142_the_ends_of_a_row_wait_for_the_middle_while_its_ground_is_barred() {
 /// that place, which the others wait for, and the third goes in.
 #[test]
 fn i9142_each_loose_frame_is_tried_for_the_place_the_others_wait_for() {
-    // Beside each frame at both ends of its length, and before its foot and its head.
-    let about = |out: i64| {
-        [(1_650, 0), (4_000, 1_550), (4_000, -1_550), (7_400, 1_550), (7_400, -1_550), (10_250, 0)]
-            .map(|(x, z)| (out * x, -3_048 + z))
+    // Each lies along z, 6.1 m from the site's middle on: two beside it on either side, one before each end.
+    let shut = |x: i64| {
+        let sides = [-1_260, 1_260].map(|dx| [(x + dx, -1_100), (x + dx, -5_000)]);
+        [sides[0], sides[1], [(x, 1_350), (x, -7_450)]].concat()
     };
-    let pallets = [about(-1), about(1)].concat();
+    let pallets = [shut(-2_900), shut(2_900)].concat();
     let row = row("each-tried", &[], (4, -9), &EAST, &pallets);
     assert_eq!(row.fills(1, Duration::from_secs(700)), row.frames[2]);
     println!("said {:?}", row.said());

@@ -8762,7 +8762,10 @@ mod tests {
                 (w.asm).skip_no_way(&w.tree, (plan, slot), reason, joins.clone(), None, about)
             };
             let said = pass(first, 0).detail;
-            assert_eq!(said.contains("until a minute has passed, something"), awaited);
+            assert_eq!(
+                said.contains("until a minute has passed, something"),
+                awaited
+            );
             assert_eq!(said.contains("other places wait for it"), awaited);
             let open = |asm: &mut Assembly, now| {
                 asm.retry_skipped(&w.tree, plan, &joins, &|_| None, now);
