@@ -2089,6 +2089,23 @@ struct Made {
 /// A tree as a checkpoint's records, `{1: [[audience, state hash], ...], 2: [[hash, record], ...]}`: field 10 of a
 /// generation's seed.
 fn sealed(tree: &replica::tree::Tree) -> R<Value> {
+    // MUTATION: the seed in blocks whatever the header says.
+    let whole = tree.seal_whole()?;
+    let mut all: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
+    for (h, b) in &whole.nodes {
+        all.insert(h.to_bytes(), b.clone());
+    }
+    for (_, h, b) in &whole.audiences {
+        all.insert(h.to_bytes(), b.clone());
+    }
+    let tops: Vec<_> = whole
+        .audiences
+        .iter()
+        .map(|(a, h, _)| (*a, h.to_bytes()))
+        .collect();
+    let mut again = replica::tree::Tree::unseal(&tops, &mut |h| Ok(all[h].clone()))?;
+    again.cut_fields(true);
+    let tree = &again;
     let sealed = tree.seal_whole()?;
     let audience = |a: Audience| match a {
         Audience::Everyone => Value::Map(BTreeMap::from([(1, Value::Uint(1))])),
