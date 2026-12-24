@@ -2,6 +2,7 @@
 //! which stands turned 33 degrees: they live where they were put, and make way for who is on their floor alone.
 
 use super::*;
+use replica::effects::{Cause, Envelope, Rest, TransferRec};
 use replica::schedule::F_COURSE;
 use replica::schedule::course::{Course, Going, Shape, Station};
 use sim::ground::scene::F_SURFACES;
@@ -387,25 +388,11 @@ fn a_floor_that_is_gone_carries_none_and_one_given_back_does_again() {
     );
 }
 
-/// The building sets out on a course: what lives in it stands where it is, and so does one put there now. The course over, both
-/// walk.
-#[test]
-fn on_a_thing_under_way_they_stand_and_after_it_they_go_on() {
-    let mut w = W::new(0, 0);
-    let above = [5_000_000, UP, 3_000_000];
-    let id = put(&mut w, &[("building/floor-1", false, above)])[0];
-    assert_eq!(w.settle(), 1);
-    let building = w.nodes["building"];
-    let set = |to: Value| Op::Set {
-        node: Ref::Node(building),
-        field: F_COURSE,
-        to,
-    };
+/// `node` from where it is 20 m to the side and back, a minute at each end.
+fn there_and_back(w: &W, node: Id) -> Value {
     let tree = w.live.tree();
-    let n = tree
-        .node(tree.handle(building).expect("a node"))
-        .expect("a node");
-    let here = n.place().expect("placed").position;
+    let n = tree.node(tree.handle(node).expect("a node"));
+    let here = n.expect("a node").place().expect("placed").position;
     let stop = |x: i64| Station {
         at: Vec3::new(here.x + x, here.y, here.z),
         dwell: 60 * M,
@@ -418,10 +405,30 @@ fn on_a_thing_under_way_they_stand_and_after_it_they_go_on() {
         within: 90 * M,
         going: Going::default(),
     };
+    course.to_value()
+}
+
+/// `node` given the course `to`; an empty map ends the one it is on, as the world ends one.
+fn course(node: Id, to: Value) -> Op {
+    Op::Set {
+        node: Ref::Node(node),
+        field: F_COURSE,
+        to,
+    }
+}
+
+/// The building sets out on a course: what lives in it stands where it is, and so does one put there now. The course over, both
+/// walk.
+#[test]
+fn on_a_thing_under_way_they_stand_and_after_it_they_go_on() {
+    let mut w = W::new(0, 0);
+    let above = [5_000_000, UP, 3_000_000];
+    let id = put(&mut w, &[("building/floor-1", false, above)])[0];
+    assert_eq!(w.settle(), 1);
+    let building = w.nodes["building"];
     let was = far_out(&mut w, id);
-    let done = w
-        .commits(vec![set(course.to_value())])
-        .expect("on a course");
+    let set_out = course(building, there_and_back(&w, building));
+    let done = w.commits(vec![set_out]).expect("on a course");
     stands_there(&mut w, id, was, &done.part.effects);
     let at = w.at(id);
     let late = put(
@@ -433,9 +440,8 @@ fn on_a_thing_under_way_they_stand_and_after_it_they_go_on() {
     w.tick(&[]);
     assert_eq!((w.walk(late), w.at(late)), (None, w.home(late)));
     assert_eq!(why(&w, late), why(&w, id));
-    // As the world ends one.
-    let none = Value::Map(BTreeMap::new());
-    let done = w.commits(vec![set(none)]).expect("its end");
+    let ends = course(building, Value::Map(BTreeMap::new()));
+    let done = w.commits(vec![ends]).expect("its end");
     goes_on_from(&mut w, id, at, &done.part.effects);
     assert!(w.walk(late).is_some_and(|m| m.roam.walk().places.len() > 1));
 }
@@ -515,6 +521,144 @@ fn a_plot_that_is_turned_carries_none() {
     let at = w.at(id);
     let done = w.commits(vec![turn(Quat::IDENTITY)]).expect("turned back");
     goes_on_from(&mut w, id, at, &done.part.effects);
+    // And as the plot sets out, which is no floor itself: the ground it lay on is not its own any more.
+    let was = far_out(&mut w, id);
+    let set_out = course(plot, there_and_back(&w, plot));
+    let done = w.commits(vec![set_out]).expect("on a course");
+    stands_there(&mut w, id, was, &done.part.effects);
+    let at = w.at(id);
+    let ends = course(plot, Value::Map(BTreeMap::new()));
+    let done = w.commits(vec![ends]).expect("its end");
+    goes_on_from(&mut w, id, at, &done.part.effects);
+}
+
+/// `id` carried to another parent and put down at `to` of it, as the world records that: it leaves and arrives.
+fn carried(w: &mut W, id: Id, on: Id, to: Vec3) -> Vec<Effect> {
+    let header = w.live.header();
+    let transfer = Id::new(Scope([0x71; 16]), 1).expect("an id");
+    let at = Spot {
+        slot: None,
+        position: to,
+        orientation: Quat::IDENTITY,
+        support: Support::None,
+    };
+    let leave = TransferRec::Leave {
+        transfer,
+        node: id,
+        lineage: header.lineage,
+        zone: header.zone,
+        pose: at.pose(on),
+    };
+    let arrive = TransferRec::Arrive {
+        transfer,
+        carried: Vec::new(),
+    };
+    let effect = |(node, t): (Id, TransferRec)| Effect {
+        envelope: Envelope {
+            sequence: 0,
+            at: w.now,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node,
+        },
+        body: Rec::Transfer(t),
+        events: None,
+        rest: Rest::new(),
+    };
+    let effects: Vec<Effect> = [(id, leave), (on, arrive)].map(effect).into();
+    w.write(effects.clone()).expect("carried there");
+    effects
+}
+
+/// One that walks on the open ground, carried onto a plot: it is there in that tick, and walks from there.
+#[test]
+fn one_carried_to_another_parent_is_there() {
+    let mut w = W::new(0, 0);
+    let mut places = (0..)
+        .map(|k| [some(k, 1, -25 * M, 25 * M), some(k, 2, -25 * M, 25 * M)])
+        .filter_map(|p| w.stands(p).map(|y| Vec3::new(p[0], y, p[1])))
+        .take(200)
+        .collect::<Vec<_>>()
+        .into_iter();
+    let first = places.next().expect("a place");
+    let near = |p: &Vec3| dist(flat(first), flat(*p));
+    let plot_at = places
+        .find(|p| (2 * M..5 * M).contains(&near(p)))
+        .expect("a place near");
+    let op = w.place(1, w.solid.as_str(), plot_at);
+    let plot = w.edit(vec![op]).expect("placed")[&1];
+    let id = put(&mut w, &[("ground", false, [first.x, first.y, first.z])])[0];
+    assert_eq!(w.settle(), 1);
+    far_out(&mut w, id);
+    let effects = carried(&mut w, id, plot, Vec3::ZERO);
+    w.tick(&effects);
+    assert_eq!(w.at(id), Vec3::ZERO, "it is where it was put");
+    w.settle();
+    let m = w.walk(id).expect("a walk");
+    assert!(m.roam.walk().places.len() > 1, "it walks there");
+    walks_well(&w, id, &m, w.now, 600);
+}
+
+/// One that stands for want of a floor, put elsewhere: it is there in that tick, whether it is known from the ticks before or
+/// this is the first after a start. Where there is no floor either it says so and stays; on the floor below it walks.
+#[test]
+fn one_that_lost_its_floor_is_where_it_is_put() {
+    for (below, ticks) in [(false, 0), (false, 1), (true, 0), (true, 1)] {
+        let mut w = W::new(0, 0);
+        let id = put(
+            &mut w,
+            &[("building/floor-2", false, [2 * M, 2 * UP, -2 * M])],
+        )[0];
+        assert_eq!(w.settle(), 1);
+        let (roof, floor) = (w.nodes["building/floor-2"], w.nodes["building/floor-1"]);
+        let had = w.field(roof, F_SURFACES).expect("its surfaces");
+        let set = |to: Value| Op::Set {
+            node: Ref::Node(roof),
+            field: F_SURFACES,
+            to,
+        };
+        let was = far_out(&mut w, id);
+        let (_, effects) = w.build(vec![set(Value::Array(Vec::new()))]);
+        // Its last tick is one before a start.
+        stands_there(&mut w, id, was, &effects);
+        for _ in 0..ticks {
+            w.tick(&[]);
+        }
+        let home = w.home(id);
+        let to = match below {
+            true => Vec3::new(2 * M, UP, -3_500_000),
+            false => Vec3::new(home.x + 1_200_000, home.y, home.z + 1_600_000),
+        };
+        // Near enough to where it stands for its walk to be taken for one round the new place.
+        assert!(dist(flat(w.at(id)), flat(to)) <= 6_400_000);
+        let effects = match below {
+            true => carried(&mut w, id, floor, to),
+            false => {
+                let done = w.commits(vec![to_place(id, to)]).expect("moved");
+                done.part.effects.clone()
+            }
+        };
+        w.tick(&effects);
+        assert_eq!(w.at(id), to, "it is where it was put");
+        if below {
+            for _ in 0..5 * M / TICK {
+                w.tick(&[]);
+            }
+            let m = w.walk(id).expect("a walk");
+            assert!(m.roam.walk().places.len() > 1, "it walks there");
+            assert_eq!(why(&w, id), None);
+            walks_well(&w, id, &m, w.now, 600);
+            continue;
+        }
+        let said = Some(Value::Text(Name::new(NO_GROUND).expect("a name")));
+        assert_eq!((w.walk(id), why(&w, id)), (None, said));
+        for _ in 0..90 * M / TICK {
+            assert_eq!(w.tick(&[]).0, 0, "said once");
+        }
+        let (_, effects) = w.build(vec![set(had)]);
+        goes_on_from(&mut w, id, to, &effects);
+    }
 }
 
 /// What they cost upstairs, with people on the ground below and round the building, who may come up at any time: twelve in a
