@@ -11,7 +11,7 @@ function place(tier: LookTier = 'full', renderer: object = {}) {
   const scene = new THREE.Scene(), glass = new THREE.MeshStandardMaterial({ transparent: true, name: 'glass' }), ball = (r: number) => new THREE.Mesh(new THREE.SphereGeometry(r), glass);
   const thing = (name: string, x: number) => { const t = new THREE.Group(); t.name = `entity ${name}`; t.userData.entity = name; t.position.set(x, 2, 0); t.scale.setScalar(2); t.add(ball(1), ball(0.4)); scene.add(t); return t; };
   const lamps = [thing('lamp-1', 0), thing('lamp-2', 1)]; thing('marble-1', 5);
-  const look = new LookNext({ worldId: 'w', tier, search: '?look=next', renderer: renderer as THREE.WebGLRenderer, scene, available: true, worlds: { w: VALUES } });
+  const look = new LookNext({ worldId: 'w', tier, search: '?look=next', renderer: { renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) }, ...renderer } as unknown as THREE.WebGLRenderer, scene, available: true, worlds: { w: VALUES } });
   const frame = (night = 1) => { scene.updateMatrixWorld(true); look.frame({ camera: new THREE.PerspectiveCamera(), light: { setLookScale() {} } as never, daylight: 1 - night, night, hour: 22, dt: 0.016, seconds: 0, target: new THREE.Vector3(), shot: false, groundHeight: () => null }); };
   const mesh = () => scene.getObjectByName('look: lamp halos') as THREE.Mesh<THREE.InstancedBufferGeometry> | undefined;
   const at = (i: number) => [...(mesh()!.geometry.attributes.aLamp.array as Float32Array).slice(i * 4, i * 4 + 4)].map((v) => Math.round(v * 1000) / 1000);

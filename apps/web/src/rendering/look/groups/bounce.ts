@@ -61,14 +61,14 @@ let mine: GroundLight | null = null;
 registerLookFrame({
   id: 'bounce', order: 20,   // after the sky's light and the lamps, before what mirrors them
   start: () => () => { mine?.dispose(); mine = null; volumeShell.wanted = false; },
-  frame({ renderer, scene, camera, target, light, dt, seconds, shot, changed, tier, daylight, groundHeight, record: { bounce: k, tone, volume: v, glass } }) {
+  frame({ renderer, whole, scene, camera, target, light, dt, seconds, shot, changed, tier, daylight, groundHeight, record: { bounce: k, tone, volume: v, glass } }) {
     if (tier !== 'full' || !(k.strength > 0) || daylight === null) { mine?.dispose(); mine = null; volumeShell.wanted = false; return; }
     volumeShell.wanted = k.walls > 0;
     mine ??= new GroundLight();
     if (changed) mine.forget();
     mine.tone = tone;
     const lamps = v.strength > 0 ? lookPatches().find((p) => p.id === 'volume')?.uniforms : null;
-    mine.frame({ renderer, scene, eye: camera.position, target, light, dt, seconds, shot, tuning: k, glass, groundHeight, lamps: (lamps ?? null) as Parameters<GroundLight['frame']>[0]['lamps'],
+    mine.frame({ whole, renderer, scene, eye: camera.position, target, light, dt, seconds, shot, tuning: k, glass, groundHeight, lamps: (lamps ?? null) as Parameters<GroundLight['frame']>[0]['lamps'],
       shell: volumeShell.now && k.walls > 0 ? { mask: volumeShell.now, is: (mesh) => lookMatches(v.shell, Array.isArray(mesh.material) ? mesh.material[0] : mesh.material, mesh) } : null });
   },
 });

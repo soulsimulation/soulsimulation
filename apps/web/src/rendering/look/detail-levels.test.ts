@@ -33,7 +33,7 @@ function view(t: import('node:test').TestContext, gltf: GLTF, { finer = true, le
   const placed: PlacedModel = { gltf, object, model }; placeModel(placed);
   let fed = 0; const target = { current: null as unknown };
   const renderer = { domElement: { clientHeight: 1000 }, getRenderTarget: () => target.current, setRenderTarget: (x: unknown) => { target.current = x; }, render: () => { fed++; } } as unknown as THREE.WebGLRenderer;
-  const feature = detailLevels(), detail = { levels, edgePx: 8, hysteresis: 0.25, ahead: 1.5, finer }, ctx = { renderer, scene, camera, record: { detail }, changed: true } as unknown as LookFrameContext;
+  const feature = detailLevels(), detail = { levels, edgePx: 8, hysteresis: 0.25, ahead: 1.5, finer }, ctx = { renderer, scene, camera, record: { detail }, changed: true, link: async () => {} } as unknown as LookFrameContext;
   let stop = feature.start!(ctx) as () => void; t.after(() => { stop(); object.removeFromParent(); levelSource.load = null; });
   const run = async (x: number, frames = 80) => { camera.position.set(x, 0, 0); for (let i = 0; i < frames; i++) { feature.frame!(ctx); ctx.changed = false; if (i % 10 === 0) await new Promise((r) => setTimeout(r)); } };
   return { scene, thing, object, model, run, off: () => stop(), on: () => { stop = feature.start!(ctx) as () => void; ctx.changed = true; }, fed: () => fed, drawn: () => object.children[0] };

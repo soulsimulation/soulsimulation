@@ -137,24 +137,26 @@ export class GroundNotes {
       yield* mark();
     }
   }
+  /** The square in use; before there is one, the one in the making answers as far as it has come. */
+  private get page(): Page | null { return this.shown ?? this.next; }
   /** Is everything within so many metres of a place worked out, as far as the square goes? */
   knows(x: number, z: number, reach: number): boolean { return this.known({ x0: x - reach, z0: z - reach, x1: x + reach, z1: z + reach }); }
   known(at: Square): boolean {
-    const p = this.shown; if (!p) return false; const length = p.cell * N, i0 = Math.max(0, Math.floor(at.x0 / length + 1e-6) - p.a), i1 = Math.min(p.wide, Math.ceil(at.x1 / length - 1e-6) - p.a), j1 = Math.min(p.wide, Math.ceil(at.z1 / length - 1e-6) - p.b);
+    const p = this.page; if (!p) return false; const length = p.cell * N, i0 = Math.max(0, Math.floor(at.x0 / length + 1e-6) - p.a), i1 = Math.min(p.wide, Math.ceil(at.x1 / length - 1e-6) - p.a), j1 = Math.min(p.wide, Math.ceil(at.z1 / length - 1e-6) - p.b);
     for (let j = Math.max(0, Math.floor(at.z0 / length + 1e-6) - p.b); j < j1; j++) for (let i = i0; i < i1; i++) { const t = p.tiles[j * p.wide + i]; if (!t || t.old) return false; }
     return true;
   }
   /** The tile of a square counted from the middle of the world, and where in it. */
-  private tile(i: number, j: number): Tile | null { const p = this.shown; if (!p) return null; const a = Math.floor(i / N) - p.a, b = Math.floor(j / N) - p.b; return a < 0 || b < 0 || a >= p.wide || b >= p.wide ? null : p.tiles[b * p.wide + a]; }
+  private tile(i: number, j: number): Tile | null { const p = this.page; if (!p) return null; const a = Math.floor(i / N) - p.a, b = Math.floor(j / N) - p.b; return a < 0 || b < 0 || a >= p.wide || b >= p.wide ? null : p.tiles[b * p.wide + a]; }
   private level(i: number, j: number): number { const t = this.tile(i, j); return t ? t.drawn.heights[(j & N - 1) * N + (i & N - 1)] : NONE; }
   height(x: number, z: number): number | null {
-    if (!this.shown) return null; const u = x / this.shown.cell - 0.5, v = z / this.shown.cell - 0.5, i = Math.floor(u), j = Math.floor(v), a = this.level(i, j), b = this.level(i + 1, j), c = this.level(i, j + 1), d = this.level(i + 1, j + 1);
+    if (!this.page) return null; const u = x / this.page.cell - 0.5, v = z / this.page.cell - 0.5, i = Math.floor(u), j = Math.floor(v), a = this.level(i, j), b = this.level(i + 1, j), c = this.level(i, j + 1), d = this.level(i + 1, j + 1);
     if (Math.min(a, b, c, d) <= NONE) return null; const p = u - i, q = v - j; return (a * (1 - p) + b * p) * (1 - q) + (c * (1 - p) + d * p) * q;
   }
   /** Covered, gathered, plants or tended at the nearest square, 0 to 1. */
-  mark(x: number, z: number, channel: 0 | 1 | 2 | 3): number { if (!this.shown) return 0; const i = Math.floor(x / this.shown.cell), j = Math.floor(z / this.shown.cell), m = this.tile(i, j)?.marks; return m ? m[((j & N - 1) * N + (i & N - 1)) * 4 + channel] / 255 : 0; }
-  stands(x: number, z: number): boolean { if (!this.shown) return false; const i = Math.floor(x / this.shown.cell), j = Math.floor(z / this.shown.cell), s = this.tile(i, j)?.drawn.split; return !!s && s[((j & N - 1) * N + (i & N - 1)) * 4 + 1] > 80; }
-  tint(x: number, z: number, out: THREE.Color): THREE.Color { if (!this.shown) return out; const i = Math.floor(x / this.shown.cell), j = Math.floor(z / this.shown.cell), t = this.tile(i, j); if (!t) return out; const k = (((j & N - 1) >> 2) * HUES + ((i & N - 1) >> 2)) * 3, h = t.drawn.hues; return out.setRGB(h[k], h[k + 1], h[k + 2]); }
+  mark(x: number, z: number, channel: 0 | 1 | 2 | 3): number { if (!this.page) return 0; const i = Math.floor(x / this.page.cell), j = Math.floor(z / this.page.cell), m = this.tile(i, j)?.marks; return m ? m[((j & N - 1) * N + (i & N - 1)) * 4 + channel] / 255 : 0; }
+  stands(x: number, z: number): boolean { if (!this.page) return false; const i = Math.floor(x / this.page.cell), j = Math.floor(z / this.page.cell), s = this.tile(i, j)?.drawn.split; return !!s && s[((j & N - 1) * N + (i & N - 1)) * 4 + 1] > 80; }
+  tint(x: number, z: number, out: THREE.Color): THREE.Color { if (!this.page) return out; const i = Math.floor(x / this.page.cell), j = Math.floor(z / this.page.cell), t = this.tile(i, j); if (!t) return out; const k = (((j & N - 1) >> 2) * HUES + ((i & N - 1) >> 2)) * 3, h = t.drawn.hues; return out.setRGB(h[k], h[k + 1], h[k + 2]); }
   /** Gives up what is being made. The next start makes everything new. */
   stop() { this.work = null; this.next = null; this.marked = ''; }
   dispose() { this.work = null; this.shown = this.next = null; }

@@ -19,7 +19,7 @@ const LEAST = 0.012, SINK = 0.016;
 /** The squares `i0..i1`, `j0..j1` of the map: where the sand is at least a finger high. It sinks into the ground at its
  *  foot, and wears the ground's own look, so no border shows; neighbours meet with the same heights and slopes. */
 export function* driftTile(map: GroundMap, most: number, i0: number, j0: number, i1: number, j1: number): Generator<void, THREE.BufferGeometry | null> {
-  const r = map.region; if (!r || !map.ready || !(most > 0)) return null;
+  const r = map.noted; if (!r || !(most > 0)) return null;
   const n = map.side, step = r.size / n, wide = i1 - i0 + 4, high = new Float32Array(wide * (j1 - j0 + 4)), ids = new Map<number, number>(), pos: number[] = [], normal: number[] = [], index: number[] = [];
   const x = (i: number) => r.x + ((i + 0.5) / n - 0.5) * r.size, z = (j: number) => r.z + ((j + 0.5) / n - 0.5) * r.size, stands = (i: number, j: number) => map.stands(i, j);
   // is something within two metres this way? and is this a way through: something on both sides, and nothing ahead or behind
@@ -58,32 +58,34 @@ export function* driftTile(map: GroundMap, most: number, i0: number, j0: number,
 /** The whole map at once. */
 export function driftGeometry(map: GroundMap, most: number): THREE.BufferGeometry | null { const w = driftTile(map, most, 0, 0, map.side, map.side); for (;;) { const s = w.next(); if (s.done) return s.value; } }
 
-type Tile = { at: Square; mesh: THREE.Mesh | null; /** Something near it changed since. */ old: boolean };
+/** The first sand of a tile comes up out of the ground in so many seconds; a frame counts for no more than so long. */
+const UP = 1, STEADY = 0.1;
+type Tile = { at: Square; mesh: THREE.Mesh | null; /** Seconds since it is there. */ since: number; /** Something near it changed since. */ old: boolean };
 export class Drift {
   readonly group = new THREE.Group();
   private tiles = new Map<string, Tile>();
   private work: { key: string; at: Square; rows: Generator<void, THREE.BufferGeometry | null> } | null = null;
   private touched: Square[] = [];
-  private version = -1; private most = 0; private settled = false; /** For a tile the map has not worked out yet. */ private waits = false;
+  private edition = -1; private most = 0; private settled = false; /** For a tile the map has not worked out yet. */ private waits = false;
   private readonly wear: THREE.Material;
   constructor(wear: THREE.Material) { this.wear = wear; this.group.name = 'look ground drift'; this.group.userData.cameraTransparent = true; this.group.userData.lookGround = true; }
   /** Something changed in these squares of the world; the map that shows it comes later. */
   touch(where: readonly Square[]) { this.touched.push(...where); }
   /** Works until `until`, on the tile nearest to `eye` first; true while something is left to do. */
   update(map: GroundMap, most: number, eye: { x: number; z: number }, until = Infinity): boolean {
-    const r = map.region; if (!r || !map.ready) return false;
-    if (map.version !== this.version || most !== this.most) { if (most !== this.most) this.clear(); for (const t of this.tiles.values()) t.old ||= this.touched.some((w) => meets(w, t.at, NEAR)); this.touched = []; this.version = map.version; this.most = most; this.work = null; this.settled = false; }
+    const r = map.noted; if (!r) return false;
+    if (map.edition !== this.edition || most !== this.most) { if (most !== this.most) this.clear(); for (const t of this.tiles.values()) t.old ||= this.touched.some((w) => meets(w, t.at, NEAR)); this.touched = []; this.edition = map.edition; this.most = most; this.work = null; this.settled = false; }
     while (!this.settled) {
       if (!this.work && !this.begin(map, eye)) { if (this.waits) break; this.settled = true; for (const [k, t] of this.tiles) if (!meets(t.at, { x0: r.x - r.size / 2, z0: r.z - r.size / 2, x1: r.x + r.size / 2, z1: r.z + r.size / 2 })) { this.drop(t); this.tiles.delete(k); } break; }
       const { key, at, rows } = this.work!, s = rows.next();
-      if (s.done) { const had = this.tiles.get(key); if (had) this.drop(had); let mesh: THREE.Mesh | null = null; if (s.value) { mesh = new THREE.Mesh(s.value, this.wear); quiet(mesh, 'look ground drift'); mesh.frustumCulled = true; this.group.add(mesh); } this.tiles.set(key, { at, mesh, old: false }); this.work = null; }
+      if (s.done) { const had = this.tiles.get(key); if (had) this.drop(had); let mesh: THREE.Mesh | null = null; if (s.value) { mesh = new THREE.Mesh(s.value, this.wear); quiet(mesh, 'look ground drift'); mesh.frustumCulled = true; this.group.add(mesh); } this.tiles.set(key, { at, mesh, since: had ? had.since : 0, old: false }); this.lift(this.tiles.get(key)!); this.work = null; }
       if (performance.now() >= until) break;
     }
     return !this.settled;
   }
   /** Of the tiles that lie well inside the map and are not there yet, or are old, the nearest whose surroundings are worked out. */
   private begin(map: GroundMap, eye: { x: number; z: number }): boolean {
-    const r = map.region!, side = r.size / 8, cells = map.side / 8, half = r.size / 2, first = (v: number) => Math.ceil((v - half + NEAR) / side), last = (v: number) => Math.floor((v + half - NEAR) / side);
+    const r = map.noted!, side = r.size / 8, cells = map.side / 8, half = r.size / 2, first = (v: number) => Math.ceil((v - half + NEAR) / side), last = (v: number) => Math.floor((v + half - NEAR) / side);
     let next: { key: string; at: Square } | null = null, least = Infinity; this.waits = false;
     for (let b = first(r.z); b < last(r.z); b++) for (let a = first(r.x); a < last(r.x); a++) {
       const key = `${a},${b}`, had = this.tiles.get(key), far = Math.hypot((a + 0.5) * side - eye.x, (b + 0.5) * side - eye.z); if ((had && !had.old) || far >= least) continue;
@@ -94,6 +96,9 @@ export class Drift {
     const { at } = next, i = Math.round((at.x0 - r.x + half) / r.size * map.side), j = Math.round((at.z0 - r.z + half) / r.size * map.side);
     this.work = { ...next, rows: driftTile(map, this.most, i, j, i + cells, j + cells) }; return true;
   }
+  /** Before anything else of a frame: the new ones come up a little further. `seconds`: since the last frame; `atOnce`: nobody sees it. */
+  grow(seconds: number, atOnce: boolean) { for (const t of this.tiles.values()) if (t.since < UP) { t.since = atOnce ? UP : t.since + Math.min(STEADY, seconds); this.lift(t); } }
+  private lift(t: Tile) { if (t.mesh) t.mesh.position.y = -Math.min(AT_WALL, this.most) * (1 - smooth(0, UP, t.since)); }
   private drop(t: Tile) { t.mesh?.removeFromParent(); t.mesh?.geometry.dispose(); }
   private clear() { for (const t of this.tiles.values()) this.drop(t); this.tiles.clear(); this.work = null; }
   dispose() { this.clear(); this.group.removeFromParent(); }

@@ -6,6 +6,7 @@ import { InsideMirror } from '../inside-mirror.ts';
 import { insertShaderText } from '../material-hooks.ts';
 import { registerLookFrame, registerLookPatch, type LookFrameContext } from '../registry.ts';
 import type { LookRecord } from '../record.ts';
+import { arrivalOver } from '../../../arrival-marks.ts';
 import { lookMatches } from './subjects.ts';
 
 export const reflections = {
@@ -35,7 +36,7 @@ type Box = NonNullable<LookRecord['subjects']['box']>;
 /** Where the picture was taken and what it shows stands: MEET reads them. */
 export const mirrorPlace = {
   uMirrorAt: { value: new THREE.Vector3() },
-  /** Middle of the floor; w is 1 while there is a picture and it is to be seen as near. */
+  /** Middle of the floor; w is 1 while there is a picture and it is to be seen as near, and rises to that with the first one. */
   uMirrorMiddle: { value: new THREE.Vector4() },
   uMirrorSpan: { value: new THREE.Vector3(1, 1, 1) },
 };
@@ -47,10 +48,12 @@ uniform vec3 uMirrorAt, uMirrorSpan; uniform vec4 uMirrorMiddle;
 vec3 mirrorMeet( vec3 ray ) {
   vec3 p = ( vEdenNightWorld - uMirrorMiddle.xyz ) / uMirrorSpan, d = ray / uMirrorSpan;
   float a = dot( d, d ), b = dot( p, d ), q = b * b - a * ( dot( p, p ) - 1.0 );
-  if ( uMirrorMiddle.w < 0.5 || q <= 0.0 ) return ray;
+  if ( uMirrorMiddle.w <= 0.0 || q <= 0.0 ) return ray;
   float t = ( sqrt( q ) - b ) / a, high = vEdenNightWorld.y - uMirrorMiddle.y;
   if ( ray.y < 0.0 && high > 0.0 ) t = min( t, - high / ray.y );
-  return t > 0.0 ? vEdenNightWorld + ray * t - uMirrorAt : ray;
+  if ( t <= 0.0 ) return ray;
+  vec3 met = vEdenNightWorld + ray * t - uMirrorAt;
+  return uMirrorMiddle.w < 1.0 ? mix( ray * ( length( met ) / max( length( ray ), 1e-6 ) ), met, uMirrorMiddle.w ) : met;
 }`;
 const wanted = (group: 'orbs' | 'glass', { reflections: v, subjects }: LookRecord) => v[group] && !!subjects.box;
 registerLookPatch({
@@ -104,11 +107,13 @@ function across(mesh: THREE.InstancedMesh, at: THREE.Vector3, step: number): num
 
 type Taken = { sun: THREE.Vector3; light: number; night: number; key: string };
 let mirror: InsideMirror | null = null, subjects: ReturnType<typeof chooseSubjects> | null = null, taken: Taken | null = null, next: Taken | null = null;
+/** The first picture comes over this many seconds, in steps this far apart: what mirrors it has been seen with the sky's light. */
+const RISES = 1.2, STEP = 0.05; let rose = 0, stepped = 0;
 let lookedAt = -Infinity, takenAt = -Infinity, seenKey = '', settled = 0, anew = false;
 function forget() {
   if (!mirror) return;
   setFilmReflection('orbs', null); setFilmReflection('glass', null);
-  mirror.dispose(); mirror = subjects = taken = next = null; lookedAt = takenAt = -Infinity; seenKey = ''; settled = 0; mirrorPlace.uMirrorMiddle.value.w = 0;
+  mirror.dispose(); mirror = subjects = taken = next = null; lookedAt = takenAt = -Infinity; seenKey = ''; settled = rose = stepped = 0; mirrorPlace.uMirrorMiddle.value.w = 0;
 }
 function place(v: Values, box: Box) {
   const [x0, y0, z0, x1, y1, z1] = box, floor = v.floor ?? y0;
@@ -117,6 +122,8 @@ function place(v: Values, box: Box) {
   if (v.at) mirrorPlace.uMirrorAt.value.fromArray(v.at); else mirrorPlace.uMirrorAt.value.set((x0 + x1) / 2, floor + (y1 - floor) / 4, (z0 + z1) / 2);
 }
 /** The last whole picture of the inside, filtered as three filters an environment; null while there is none. */
+/** How far the first of them has come up, 0 to 1. */
+export const insideShare = () => taken && mirror ? mirror.share : 0;
 export const insidePicture = (): THREE.Texture | null => taken && mirror ? mirror.texture : null;
 const lightNow = ({ light, night }: LookFrameContext, key: string): Taken => ({ sun: toSun.copy(light.sun.position).sub(light.sun.target.position).normalize().clone(), light: light.sun.intensity, night, key });
 /** Far enough from the light and the things of the last picture to show. */
@@ -131,6 +138,7 @@ registerLookFrame({
     if (tier !== 'full' || !box || !sky?.isPMREMTexture || daylight === null || !(wanted('orbs', record) || wanted('glass', record))) { forget(); return; }
     if (changed) { if (mirror && mirror.size !== v.size) forget(); place(v, box); lookedAt = takenAt = -Infinity; settled = 0; anew = true; }
     mirror ??= new InsideMirror(v.size);
+    if (taken && rose < 1) { rose = Math.min(1, rose + ctx.dt / RISES); if (rose >= 1 || rose - stepped >= STEP / RISES) mirror.rise(renderer, sky, (stepped = rose) * rose * (3 - 2 * rose)); }
     if (!mirror.busy) {
       // a still picture holds the clock: there frames count, and the picture is taken whole, again until the page has settled
       if (shot ? ++settled % (settled > 60 ? 60 : 2) : seconds - lookedAt < LOOK_AGAIN) return show(record);
@@ -142,11 +150,12 @@ registerLookFrame({
       anew = false; mirror.begin(mirrorPlace.uMirrorAt.value);
       if (!shot) return show(record); // looking and drawing are not for one frame
     }
-    do if (mirror.step(renderer, scene, sky, daylight, subjects!.left, subjects!.still, record.tone)) { taken = next; takenAt = seconds; } while (shot && mirror.busy);
+    if (!taken) mirror.share = rose = shot || !arrivalOver() ? 1 : 0;
+    do if (mirror.step(renderer, scene, sky, daylight, subjects!.left, subjects!.still, record.tone, ctx.whole)) { taken = next; takenAt = seconds; } while (shot && mirror.busy);
     show(record);
   },
 });
 function show(record: LookRecord) {
-  mirrorPlace.uMirrorMiddle.value.w = taken && record.reflections.near ? 1 : 0; // until then the sky's light is looked up, and that has no place
-  for (const g of ['orbs', 'glass'] as const) { const on = taken && wanted(g, record); setFilmReflection(g, on ? mirror!.texture : null, on ? record.reflections.strength : 1); }
+  mirrorPlace.uMirrorMiddle.value.w = taken && record.reflections.near ? mirror!.share : 0; // until then the sky's light is looked up, and that has no place
+  for (const g of ['orbs', 'glass'] as const) { const on = taken && wanted(g, record); setFilmReflection(g, on ? mirror!.texture : null, on ? 1 + (record.reflections.strength - 1) * mirror!.share : 1); }
 }

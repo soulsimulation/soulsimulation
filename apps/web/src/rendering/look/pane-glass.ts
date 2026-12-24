@@ -24,7 +24,7 @@ import * as THREE from 'three';
 import type { Daylight } from '../../daylight.ts';
 import { isPane, paneWears as wears } from './glass-film.ts';
 import { mirrorLevels } from './inside-mirror.ts';
-import { insidePicture, MEET, mirrorPlace } from './groups/reflections.ts';
+import { insidePicture, insideShare, MEET, mirrorPlace } from './groups/reflections.ts';
 import type { LookRecord } from './record.ts';
 import { insertShaderText } from './material-hooks.ts';
 import { markPaneSides } from './pane-sides.ts';
@@ -203,7 +203,7 @@ const LIGHT = (phone: boolean, volume: boolean) => /* glsl */`
 			vec3 ray = mirrorMeet( transformNormalByInverseViewMatrix( reflect( - geometryViewDir, normal ), viewMatrix ) );
 			// no finer than the pixels: beside a rim neighbours look into quite other corners of the room
 			float lod = max( uPaneRoom.y * roughnessFactor * ( 2.0 - roughnessFactor ), min( uPaneRoom.y, log2( max( length( fwidth( normalize( ray ) ) ), 1e-6 ) ) + uPaneRoom.y + 2.0 ) );
-			float far = uMirrorMiddle.w > 0.5 ? distance( uMirrorAt + ray, vPaneAt ) / max( length( ray ), 1.0 ) : 0.0; // as the glaze has it (groups/ceramic.ts)
+			float far = uMirrorMiddle.w * distance( uMirrorAt + ray, vPaneAt ) / max( length( ray ), 1.0 ); // as the glaze has it (groups/ceramic.ts)
 			lod = min( uPaneRoom.y, lod + uPaneRoom.z * log2( 1.0 + far ) );
 			paneMirror = textureLod( uPaneInside, ray, lod ).rgb * uPaneRoom.x
 				* ( 0.04 + 0.96 * pow( 1.0 - clamp( dot( normal, geometryViewDir ), 0.0, 1.0 ), 5.0 ) );
@@ -413,7 +413,7 @@ registerLookFrame({
     }
     paneUniforms.uPaneOutside.value = v.outside * (1 - THREE.MathUtils.smoothstep(night || 0, 0, 0.5));
     const picture = inside.uPaneInside.value = v.inside > 0 ? insidePicture() : null;
-    inside.uPaneRoom.value.set(picture ? v.inside : 0, mirrorLevels(mirror.size) - 1, v.insideSoft);
+    inside.uPaneRoom.value.set(picture ? v.inside * insideShare() : 0, mirrorLevels(mirror.size) - 1, v.insideSoft);
     // a merged batch or a second copy wears the same material: what was drawn last names them all
     for (const { object, material } of renderer.renderLists.get(scene, 0).transparent) if (material && wears.has(material) && (object as THREE.Mesh).isMesh) found.add(object as THREE.Mesh);
     const here: THREE.Mesh[] = [];

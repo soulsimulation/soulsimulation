@@ -16,7 +16,6 @@
 import * as THREE from 'three';
 import type { EntityInstancer } from '../../EntityInstancer.ts';
 import { pickLevel } from './detail-levels.ts';
-import { compileObject } from '../../gen-mesh/texture-budget.ts';
 import { lookMatches } from './groups/subjects.ts';
 import { arrivalOver } from '../../arrival-marks.ts';
 import { BEHIND_MS, behindCard } from './behind-card.ts';
@@ -205,7 +204,7 @@ export function grownPlants(): LookFrame {
     for (const def of instancer.coming() as (Def | null)[]) { const rule = ruleOf(def); if (rule && shapesOf(def!.make?.args)) (away ??= new GrowAway()).begin(def!.make!.args, rule, LEVELS); }
   };
   /** Every pool of a kind that is to be grown, from the moment it holds a plant; and a while of growing. True: there is more to draw. */
-  const tend = (instancer: EntityInstancer, shot: boolean, until: number) => {
+  const tend = (instancer: EntityInstancer, shot: boolean, until: number, link: LookFrameContext['link']) => {
     material ??= Object.assign(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0 }), { name: 'grown', userData: { [GROWN]: true } });
     if (seen !== instancer.revision) for (const pool of instancer.placed()) {
       if (kinds.has(pool.key) || !pool.slots.size) continue;
@@ -213,15 +212,15 @@ export function grownPlants(): LookFrame {
     }
     let fresh = false;
     // the largest first: it is the one a visitor would see change
-    for (const k of [...kinds.values()].filter((k) => k.growing).sort((a, b) => instancer.radius(b.pool.key) - instancer.radius(a.pool.key))) { const had = k.mesh; if (k.step(until)) fresh = true; const { mesh } = k; if (mesh && !had) { instancer.group.add(mesh); if (!shot) { mesh.visible = false; void compileObject(mesh).finally(() => { mesh.visible = true; }); } } if (performance.now() >= until) break; }
+    for (const k of [...kinds.values()].filter((k) => k.growing).sort((a, b) => instancer.radius(b.pool.key) - instancer.radius(a.pool.key))) { const had = k.mesh; if (k.step(until)) fresh = true; const { mesh } = k; if (mesh && !had) { instancer.group.add(mesh); if (!shot) { mesh.visible = false; void link(mesh).finally(() => { mesh.visible = true; }); } } if (performance.now() >= until) break; }
     return fresh;
   };
   return {
     id: 'grown-plants', order: -20,
-    start({ scene, record, shot, tier }) {
+    start({ scene, record, shot, tier, link }) {
       const unask = lookProbe('__grownPlants', () => { const view = new THREE.Frustum(); if (seer) view.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(seer.projectionMatrix, seer.matrixWorldInverse)); return [...kinds.values()].map((k) => k.tally(view)); });
       wanted = record.plants.kinds;
-      const stop = shot || !wanted.length ? () => {} : behindCard('start', (until) => { const instancer = instancerIn(scene); if (!instancer || !wanted?.length) return; if (tier !== 'phone') foresee(instancer); if (tend(instancer, false, until)) seen = -1; });
+      const stop = shot || !wanted.length ? () => {} : behindCard('start', (until) => { const instancer = instancerIn(scene); if (!instancer || !wanted?.length) return; if (tier !== 'phone') foresee(instancer); if (tend(instancer, false, until, link)) seen = -1; });
       return () => { stop(); unask(); clear(); seer = null; const i = instancerIn(scene); if (i) i.revision++; };   // the kept sun shadow is drawn again
     },
     frame(ctx: LookFrameContext) {
@@ -230,7 +229,7 @@ export function grownPlants(): LookFrame {
       if (!plants.kinds.length) return;
       seer = camera;
       const instancer = instancerIn(scene); if (!instancer) return;
-      const moved = seen !== instancer.revision, fresh = tend(instancer, shot, performance.now() + (shot ? Infinity : arrivalOver() ? GROW_MS : BEHIND_MS));
+      const moved = seen !== instancer.revision, fresh = tend(instancer, shot, performance.now() + (shot ? Infinity : arrivalOver() ? GROW_MS : BEHIND_MS), ctx.link);
       const ppu = renderer.domElement.clientHeight / (2 * Math.tan((camera.fov * Math.PI) / 360)) * (camera.zoom || 1);
       for (const k of kinds.values()) { k.cover(); if (moved || fresh) k.place(instancer); k.levels(camera.position, ppu, plants.strayPx); }
       if (fresh) instancer.revision++;

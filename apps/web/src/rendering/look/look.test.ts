@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import * as THREE from 'three';
+import { WebGLRenderLists } from 'three/src/renderers/webgl/WebGLRenderLists.js';
 import { insertShaderText, LookNext, lookMatches, lookNextWanted, registerLookFrame, registerLookPatch, tiered, hourOfDay, type LookFrameContext } from './index.ts';
 import { compileUnderLook, keyValueUnderLook, LOOK_ON, versionUnderLook } from './first-load.ts';
 import { LOOK_DEFAULTS, resolveLook } from './record.ts';
@@ -97,6 +99,31 @@ void test('frame features start with the look, hear of a changed record and are 
     look.frame(now); look.frame(now); look.values({}); look.frame(now); look.set(false);
     assert.deepEqual(log, ['start', 'changed', 'frame', 'changed', 'undo']);
   } finally { off(); }
+});
+
+type List = { opaque: { object: THREE.Object3D | null; material: THREE.Material | null }[]; init(): void; push(...item: unknown[]): void; finish(): void; sort(opaque: null, transparent: null): void };
+void test('whatever is new in a frame, the look\'s own or the world\'s, has one program: patched before its first draw, and nobody has to say so', () => {
+  const own = () => new THREE.MeshStandardMaterial(), late = mesh(own(), 'late'), dressed = mesh(own(), 'dressed'), offs = [comment('p', 1), registerLookFrame({ id: 'maker', frame({ scene }) {
+    if (scene.getObjectByName('made')) return;
+    const group = new THREE.Group(); group.add(mesh(own(), 'made')); scene.add(group, mesh(own(), 'made too')); dressed.material = own();
+  } })];
+  // three's own draw list, filled, closed, sorted and drawn in the order of WebGLRenderer.render; a program for each key a material comes with
+  const lists = new (WebGLRenderLists as unknown as new () => { get(scene: THREE.Scene, depth: number): List; dispose(): void })(), scene = new THREE.Scene(), linked = new Map<string, string[]>();
+  const renderer = { renderLists: lists } as unknown as THREE.WebGLRenderer, look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer, scene, available: true, worlds: {} });
+  const frame = (tell = true) => {
+    if (tell) look.frame({ shot: true } as Parameters<LookNext['frame']>[0]);
+    const list = lists.get(scene, 0); list.init(); scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) list.push(m, m.geometry, m.material as THREE.Material, 0, 0, null, { reversedDepth: false }); }); list.finish(); list.sort(null, null);
+    for (const { object, material } of list.opaque) { const programs = linked.get(object!.name) ?? [], text = compile(material!).fragmentShader; if (!programs.includes(text)) programs.push(text); linked.set(object!.name, programs); }
+    if (look.on) look.collect();
+  };
+  try {
+    scene.add(dressed); frame(); frame(); scene.add(late); frame(); frame();
+    const once = ['#include <common>/p']; assert.deepEqual(Object.fromEntries(linked), { dressed: once, made: once, 'made too': once, late: once });
+    lists.dispose(); scene.add(mesh(own(), 'after a lost context')); frame(); assert.deepEqual(linked.get('after a lost context'), once);
+    look.set(false); linked.clear(); const bare = mesh(own(), 'bare'); scene.add(bare); frame(); assert.deepEqual(linked.get('bare'), ['#include <common>'], 'off: nothing is touched'); assert.ok(!Object.hasOwn(bare.material, 'onBeforeCompile'));
+    look.dispose();
+  } finally { for (const off of offs) off(); }
+  for (const file of readdirSync(import.meta.dirname, { recursive: true, encoding: 'utf8' })) if (file.endsWith('.ts') && !/\.test\.ts$|^runtime\.ts$/.test(file)) assert.ok(!/import \{[^}]*compile(?:Object|Model)/.test(readFileSync(`${import.meta.dirname}/${file}`, 'utf8')), `${file}: ctx.link links with the look's patches`);
 });
 
 void test('the sun and the fill take the record\'s numbers by day; the night\'s fill stays the page\'s own', () => {

@@ -164,12 +164,15 @@ const box = new THREE.Box3(), part = new THREE.Box3(), corner = new THREE.Vector
 const UNIT = new THREE.Matrix4().makeScale(0.5, 0.5, 0.5).setPosition(0.5, 0.5, 0.5);
 
 function letGo() {
+  drop();
   for (const m of flat.children as THREE.Mesh[]) (m.material as THREE.Material).dispose(); flat.clear();
   target?.dispose(); target = null; drawnFor = -1; paneSunUniforms.uPaneSunHow.value.set(0, 0, 0);
 }
+/** The last panes' materials, until the new ones are drawn: they hold the program both use. */
+const before: THREE.Material[] = [], drop = () => { for (const m of before.splice(0)) m.dispose(); };
 /** One draw of each mesh of panes, as the sun sees them. */
 function setUp(panes: readonly THREE.Mesh[]) {
-  for (const m of flat.children as THREE.Mesh[]) (m.material as THREE.Material).dispose(); flat.clear(); box.makeEmpty();
+  before.push(...(flat.children as THREE.Mesh[]).map((m) => m.material as THREE.Material)); flat.clear(); box.makeEmpty();
   for (const { geometry, matrixWorld, material } of panes) {
     const mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({ name: 'panes from the sun', vertexShader: VERTEX, fragmentShader: FRAGMENT, side: THREE.FrontSide, transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
       uniforms: { ...paneUniforms, uPaneDepth: depth, uColour: { value: (material as THREE.MeshStandardMaterial).color }, uToSun: toSun, uRipple: ripple, uBright: bright, uHue: hue },
@@ -223,7 +226,7 @@ registerLookFrame({ id: 'pane-sun-before', order: -90, frame: handBack });
 registerLookFrame({
   id: 'pane-sun', order: 61, // after the panes, and the volume
   start: () => () => { handBack(); letGo(); },
-  frame({ renderer, light, night, tier, changed, record: { glass: v, volume, subjects } }) {
+  frame({ renderer, light, night, tier, changed, whole, record: { glass: v, volume, subjects } }) {
     const { meshes: panes, version } = panesNow, lamps = volumeUniforms();
     if (!(v.sunlight > 0) || !(v.thickness > 0) || !subjects.box || !(volume.strength > 0) || tier !== 'full' || !panes.length || !lamps) { if (drawnFor >= 0) letGo(); return; }
     const dark = night || 0, picture = 1 - THREE.MathUtils.smoothstep(dark, ...PICTURE_ENDS), anew = version !== drawnFor || changed;
@@ -239,7 +242,8 @@ registerLookFrame({
       const middle = at(v.lowSunMiddle, v.sunMiddle), thinner = v.sunOnThings !== 0 && middle > v.sunOnThings;
       paneSunUniforms.uPaneSunOnThings.value.set(thinner ? v.sunOnThings / middle : 1, v.sunBright / Math.max(bright.value, 1e-3) - 1, 1 - bright.value || 1e-3);
       depth.value.set(middle, v.rimDepth, Math.max(v.sunRimWidth, 1e-3));
-      toSun.value.copy(sun); draw(renderer); drawnAt.copy(sun);
+      toSun.value.copy(sun); if (!whole(() => draw(renderer), 'first')) { paneSunUniforms.uPaneSunHow.value.set(0, 0, 0); return; } // its cover stays till then
+      drop(); drawnAt.copy(sun);
     }
     paneSunUniforms.uPaneSunHow.value.y = 0.15 / deep;
     kept = { texture: lamps.uVolume.value }; lamps.uVolume.value = target!.texture as unknown as THREE.Data3DTexture;

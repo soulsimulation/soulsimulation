@@ -89,7 +89,12 @@ registerLookPatch({ id: 'far-air-rock', order: 965, uniforms: farUniforms, appli
 /** Between two looks at what stands there; how long a frame works on sand and stones, on the land, and on what they must
  *  know of the ground, before the first picture of it too. The land far off is wanted soon: what the workers have ready is put up
  *  in the frame before the page's cover goes, and what is ready later comes in softly. */
-const LOOK_AGAIN_MS = 2000, WORK_MS = 1.2, FAR_MS = 2, COVERED_MS = 24, SEEN_MS = 4, SOFT_MS = 1000, NOTES_MS = 2, FIRST_MS = 6, ROCK_MS = 2.5, FIRST_ROCK_MS = 14;
+const LOOK_AGAIN_MS = 2000, WORK_MS = 1.2, FAR_MS = 2, COVERED_MS = 24, SEEN_MS = 4, SOFT_MS = 1000, NOTES_MS = 2, ROCK_MS = 2.5, FIRST_ROCK_MS = 14;
+/** Until the first ground is all there a frame gives it more: so long behind the page's cover; then a share of what the last frame took,
+ *  for what is left counts by time and not by frames, within these two. And the pictures from above so many pieces at once. */
+const FIRST_COVERED_MS = 12, FIRST_SHARE = 0.2, FIRST_LEAST_MS = 6, FIRST_MOST_MS = 30, PIECES = 4;
+export const firstMs = (last: number, seen: boolean) => seen ? Math.min(FIRST_MOST_MS, Math.max(FIRST_LEAST_MS, last * FIRST_SHARE)) : FIRST_COVERED_MS;
+export const firstPieces = (last: number, seen: boolean) => seen ? Math.min(PIECES, Math.max(1, Math.round(last / 33))) : PIECES;
 let skyline: Skyline | null = null, plain: THREE.MeshStandardMaterial | null = null, refused: THREE.BufferGeometry | null = null;
 type Worn = { mesh: THREE.Mesh; was: THREE.Material; now: THREE.Material };
 let detail: GroundDetail | null = null, map: GroundMap | null = null, stones: GroundStones | null = null, drift: Drift | null = null, wear: THREE.MeshStandardMaterial | null = null, tail: THREE.MeshStandardMaterial | null = null;
@@ -99,6 +104,8 @@ let stood = -1, drawn = 0, began = 0, since = 0, came = '';
 const smoothed = (t: number) => t * t * (3 - 2 * t);
 /** For the probe: script time of the last frame, and why the last picture from above was begun. */
 let took = 0, why = '';
+/** The last frame, and whether the first ground is all there: known, laid and drawn. */
+let before = 0, settled = false;
 const copies = new Map<THREE.Material, THREE.Material>(), above = new Map<THREE.Material, THREE.Material>();
 let worn: Worn[] = [], lookedAt = -Infinity, standing: MapThing[] = [];
 const forward = new THREE.Vector3(), sun = new THREE.Vector3();
@@ -186,7 +193,7 @@ function forget(scene?: THREE.Scene) {
   if (strewn) { strewn.dispose(scene); tellExchanged(); strewn = null; }
   if (skyline) skyline.picture.renderOrder = PICTURE_ORDER; skyline?.dispose(); skyline = null; refused = null; plain?.dispose(); plain = null;
   undress(); stones?.dispose(); drift?.dispose(); wear?.dispose(); tail?.dispose(); map?.dispose(); detail?.dispose();
-  detail = null; map = null; stones = null; drift = null; wear = tail = null; standing = []; changes = []; still = new Still(); breaking = false; afresh = true; shown = -1; laidAt = 0; lookedAt = -Infinity; stood = -1; since = 0; came = '';
+  detail = null; map = null; stones = null; drift = null; wear = tail = null; standing = []; changes = []; still = new Still(); breaking = false; afresh = true; shown = -1; laidAt = 0; lookedAt = -Infinity; stood = -1; since = 0; came = ''; before = 0; settled = false;
   const u = groundUniforms; u.uGroundDetail.value = u.uGroundColour.value = u.uGroundField.value = u.uGroundLand.value = u.uGroundFar.value = u.uGroundBend.value = null; u.uGroundRegion.value.w = 0;
 }
 /** The first pictures of the ground come seconds after the page shows the world: laid on over this time, not from one frame to the next. */
@@ -196,21 +203,29 @@ export const laidOn = (ms: number, atOnce: boolean) => atOnce ? 1 : THREE.MathUt
 export const stoneShade = (direct: number, rest: number) => direct > 0 ? Math.min(0.9, direct / (direct + rest + 0.25)) : 0;
 const luminance = (c: THREE.Color, k: number) => (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) * k;
 
+/** The fine texture of the ground, drawn once. */
+function fine(renderer: THREE.WebGLRenderer): GroundDetail {
+  if (!detail) { detail = new GroundDetail(1024, Math.min(4, renderer.capabilities.getMaxAnisotropy())); detail.draw(renderer); groundUniforms.uGroundDetail.value = detail.texture; }
+  return detail;
+}
+
 registerLookFrame({
   id: 'ground', order: 60,
   beforeLink({ renderer, scene, record: { ground: v }, tier }) {
-    if (tier !== 'full' || !v.of.length || !v.skyline) return;
-    if (behind) { soughtAt = -Infinity; readySkyline(renderer, scene, performance.now() + BEHIND_MS); skyline?.linked(); } else behind = behindCard('start', (until) => readySkyline(renderer, scene, until));
+    if (tier !== 'full' || !v.of.length) return;
+    fine(renderer); // now, before a hundred programs are asked for: this one is waited for
+    if (!v.skyline) return () => forget(scene);
+    if (behind) { soughtAt = -Infinity; readySkyline(renderer, scene, performance.now() + BEHIND_MS); skyline?.linked(); } else behind = behindCard('start', (until) => { map?.note(until - BEHIND_MS / 2); readySkyline(renderer, scene, until); if (performance.now() < until) map?.note(until); });
     return () => { behind?.(); behind = lamp = null; soughtAt = -Infinity; forget(scene); };
   },
   start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ maps: map?.version ?? 0, making: !!map?.busy, ms: took, why, get notes() { return map?.checked; }, far: came, farBy: farBy.value })); return () => { unask(); forget(scene); }; },
   frame(ctx: LookFrameContext) {
-    const { renderer, scene, camera, record, tier, changed, light, target, shot } = ctx; reshaped = ctx.reshaped ?? nobody; // made here, it would keep this frame's scene
+    const { renderer, scene, camera, record, tier, changed, light, target, shot, link, whole } = ctx; reshaped = ctx.reshaped ?? nobody; // made here, it would keep this frame's scene
     const v = record.ground;
     if (tier !== 'full' || !v.of.length) { if (detail) forget(scene); return; }
     const u = groundUniforms, now = performance.now(), wind = v.wind * Math.PI / 180;
-    if (!detail) { detail = new GroundDetail(1024, Math.min(4, renderer.capabilities.getMaxAnisotropy())); detail.draw(renderer); u.uGroundDetail.value = detail.texture; }
-    map ??= new GroundMap();
+    const { texture } = fine(renderer), seen = arrivalOver(), last = before ? now - before : 0; before = now;
+    map ??= new GroundMap(); stones?.grow(last / 1000, shot || !seen); drift?.grow(last / 1000, shot || !seen);
     if (changed) {
       u.uGroundRelief.value.set(v.ripples, v.crust, v.lumps, v.grains); u.uGroundMix.value.set(v.border, v.dust, v.lowSun, v.sand); u.uGroundMore.value.set(v.sparkle, Math.cos(wind), Math.sin(wind), v.bedrock);
       u.uGroundCoarse.value = v.coarse; u.uGroundDust.value.set(v.dustColor); u.uGroundSand.value.set(v.sandColor); u.uGroundRock.value.set(v.rockColor); u.uGroundOwn.value.set(v.own, v.ownTended, 1, v.tendedLight); lookedAt = -Infinity; afresh = true;
@@ -231,23 +246,25 @@ registerLookFrame({
       const last = map.region, region = regionFor(camera.position, camera.getWorldDirection(forward), last ? map.height(target.x, target.z) ?? last.base : target.y, v.square, last), h = region.size / 2;
       if (region !== last || afresh || changes.some((c) => meets(c, { x0: region.x - h, z0: region.z - h, x1: region.x + h, z1: region.z + h }))) {
         why = afresh ? 'first' : region !== last ? 'on' : `changed ${changes.length}`; if (afresh) { changes = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; map.renewFar(); } afresh = false;
-        map.start(renderer, region, worn.map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) })), standing, { contact: 0.3, gather: 1.25, growth: 0.95, border: v.border, wind }, detail.texture, changes, camera.position);
-        if (!wear) { wear = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); wear.name = 'look ground drift'; grounds.add(wear); }
+        map.start(renderer, region, worn.map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) })), standing, { contact: 0.3, gather: 1.25, growth: 0.95, border: v.border, wind }, texture, changes, camera.position);
+        if (!wear) { wear = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); wear.name = 'look ground drift'; grounds.add(wear); void link(new THREE.Mesh(new THREE.PlaneGeometry(), wear)); } // the first of it lies there seconds later, and its program is ready then
         if (!drift) { drift = new Drift(wear); scene.add(drift.group); }
         drift.touch(changes); still.drew(); changes = [];
       }
     }
-    map.step(shot ? Infinity : now + (map.version ? NOTES_MS : FIRST_MS));
+    const first = settled ? 0 : firstMs(last, seen);
+    map.step(shot ? Infinity : now + (first ? first * 0.67 : NOTES_MS), whole, map.version ? 1 : firstPieces(last, seen));
+    if (!u.uGroundRegion.value.w) for (const m of [wear, tail]) if (m) map.tint(camera.position.x, camera.position.z, m.color); // until the picture of its colours is there
     if (map.version !== shown) {
       shown = map.version; const r = map.region;
       if (r) { u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundLand.value = map.land.texture; u.uGroundBend.value = map.bend.texture; u.uGroundRegion.value.set(r.x, r.z, 1 / r.size, u.uGroundRegion.value.w); landBase.value = r.base; laidAt ||= now; }
     }
-    if (laidAt && u.uGroundRegion.value.w < 1) u.uGroundRegion.value.w = laidOn(now - laidAt, shot);
+    if (laidAt && u.uGroundRegion.value.w < 1) u.uGroundRegion.value.w = laidOn(now - laidAt, shot || !seen);
     if (map.region) { u.uGroundFar.value = map.far.texture; u.uGroundFarAt.value.copy(map.farAt); }
-    strewn?.sandAt(map, wind, wear, performance.now() + WORK_MS); const until = performance.now() + WORK_MS; drift?.update(map, v.drift, camera.position, until);
+    strewn?.sandAt(map, wind, wear, performance.now() + WORK_MS); let until = performance.now() + WORK_MS; if (settled) drift?.update(map, v.drift, camera.position, until);
     const direct = luminance(light.sun.color, light.sun.intensity) * Math.max(0, sun.y), rest = luminance(light.hemi.color, light.hemi.intensity) / (record.environment.on ? Math.max(0.05, record.environment.hemi) : 1); // where the sky's map lights the scene, the page's own sky light is turned down to a part
     if (skyline) {
-      const seen = arrivalOver(); since ||= now; skyline.send = (t) => renderer.initTexture(t); skyline.step(sun, shot ? Infinity : performance.now() + (skyline.ready ? FAR_MS : seen ? SEEN_MS : COVERED_MS), seen); // the plain is there first, before the picture
+      since ||= now; skyline.send = (t) => renderer.initTexture(t); skyline.step(sun, shot ? Infinity : performance.now() + (skyline.ready ? FAR_MS : seen ? SEEN_MS : COVERED_MS), seen); // the plain is there first, before the picture
       if (!skyline.ready) { stood = -1; skyline.picture.visible = true; }
       else if (stood !== 1) {
         if (stood < 0) stood = drawn = 0;
@@ -258,11 +275,13 @@ registerLookFrame({
       readFarSky(scene, skyline.air, record.sky.kind, record.sky.drawn);
     }
     u.uGroundOwn.value.z = skyline?.plainReady ? 0 : 1;
+    if (!settled) until = Math.max(performance.now() + first / 3, now + first);
     if (v.stones > 0) {
-      if (!stones) { tail = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); tail.name = 'look ground tail'; tail.defines = { ...tail.defines, GROUND_TAIL: '' }; grounds.add(tail); stones = new GroundStones(tail); scene.add(stones.group); }
+      if (!stones) { tail = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); tail.name = 'look ground tail'; tail.defines = { ...tail.defines, GROUND_TAIL: '' }; grounds.add(tail); stones = new GroundStones(tail); scene.add(stones.group); void link(stones.group); }
       stones.light(sun, v.stoneShade * stoneShade(direct, rest), u.uGroundDust.value);
-      stones.update(map, camera.position, v.stones / Math.max(1, v.coarse), v.stoneColors.map((c) => new THREE.Color(c)), wind, until, v.stonesNear);
+      const colours = v.stoneColors.map((c) => new THREE.Color(c)); while (stones.update(map, camera.position, v.stones / Math.max(1, v.coarse), colours, wind, until, v.stonesNear) && !settled && performance.now() < until);
     } else if (stones) { stones.dispose(); tail?.dispose(); stones = null; }
+    if (!settled) { const left = drift?.update(map, v.drift, camera.position, until); settled = !!map.version && !map.busy && !left && (!stones || stones.laidOut); } // the nearest first: stones, then sand
     took = performance.now() - now;
   },
 });

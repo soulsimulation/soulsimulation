@@ -1,4 +1,6 @@
 import type * as THREE from 'three';
+import { Vector3 } from 'three';
+import { compileObject, waitForPrograms } from '../../gen-mesh/texture-budget.ts';
 import { sceneFinish } from '../WorldLook.ts';
 import { lookNextWanted } from './first-load.ts';
 import { lookFrames, lookPatches, lookRegistryVersion, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
@@ -6,6 +8,8 @@ import { lookHookCurrent, lookWarn, releaseMaterial, setMaterialPatches } from '
 import { resolveLook, type LookRecord, type LookValues, type WorldLookEntry } from './record.ts';
 import { drawsHalfFloat, ScenePasses } from './scene-passes.ts';
 import type { LookTier } from './tiered.ts';
+import { arrivalOver, whenMarked } from '../../arrival-marks.ts';
+import { Unhurried, type When } from './unhurried.ts';
 import { WORLD_LOOKS } from './worlds.ts';
 
 export type LookNextOptions = { worldId: string; tier: LookTier; search: string; renderer: THREE.WebGLRenderer; scene: THREE.Scene;
@@ -34,13 +38,20 @@ export class LookNext {
   /** The undo of what was done before the first link, by feature. */
   private readonly early = new Map<string, () => void>();
   private recordChanged = false;
-  private readonly passes = new ScenePasses();
+  private readonly unhurried = new Unhurried();
+  private readonly passes: ScenePasses;
+  /** The first picture is not whole yet: programs it needs are still being linked beside the page. The page's cover stays till then. */
+  waiting = false;
+  private waitedFrom = 0; private rest = 0; /** All that was left to ask for is there; and when the first picture was. The look's own pictures begin later, so it goes on for a while. */ private rested = false; private shownAt = 0; private readonly eye = new Vector3();
   private halfFloat: boolean | null = null;
+  private list: { list: DrawList; undo: () => void } | null = null;
+  private gathered = false;
 
   constructor(options: LookNextOptions) {
     this.options = options;
     this.world = (options.worlds ?? WORLD_LOOKS)[options.worldId] ?? {};
     this.record = resolveLook(options.tier, this.world);
+    this.passes = new ScenePasses(options.scene, this.unhurried);
     this.set(lookNextWanted(options.search, this.world.on === true));
   }
 
@@ -49,7 +60,7 @@ export class LookNext {
     on = on && this.options.available;
     if (on === this.on) return;
     this.on = on;
-    if (!on) this.stopFeatures();
+    if (!on) { this.stopFeatures(); this.list?.undo(); this.list = null; this.hurry(); }
     this.reevaluate();
     if (on) this.scan(this.options.scene);
   }
@@ -72,17 +83,65 @@ export class LookNext {
     const { renderer, scene, tier, worldId } = this.options, ctx = { renderer, scene, tier, worldId, record: this.record };
     for (const f of this.features) if (f.beforeLink) try { const undo = f.beforeLink(ctx); if (undo) this.early.set(f.id, undo); } catch (e) { lookWarn(f.id, e); }
   }
-  /** After a draw: the renderer's own list of what it just drew names every material in use, whether it was loaded,
-   *  cloned, instanced or merged into a batch. New ones are patched for the next frame. */
-  collect() {
+  private readonly link = (root: THREE.Object3D) => { this.scan(root); return compileObject(root); };
+  private readonly whole = (draw: () => void, when?: When) => this.unhurried.whole(draw, when);
+  /** The renderer's own list of what it draws names every material in use, whether it was loaded, cloned, instanced or merged into
+   *  a batch. three closes that list when it knows what is in view and before it draws any of it: there new ones are patched, so
+   *  that a program is linked once, with the look's patches, and not first without them. The list is the scene's as long as the
+   *  renderer keeps it. */
+  private gatherFirst() {
+    const list = this.options.renderer.renderLists.get(this.options.scene, 0) as DrawList;
+    if (this.on && this.list?.list === list) return;
+    this.list?.undo(); this.list = null; if (!this.on || !list.finish) return;
+    const finish = list.finish, mine = () => { finish(); this.gathered = true; try { this.gather(list); } catch (e) { lookWarn('list', e); } };
+    list.finish = mine; this.list = { list, undo: () => { if (list.finish === mine) list.finish = finish; } };
+  }
+  /** After a draw: what was not looked at before it (a draw without `frame`) is patched for the next one. */
+  collect() { if (!this.gathered) this.gather(this.options.renderer.renderLists.get(this.options.scene, 0)); this.gathered = false; if (this.waiting) this.arrive(); else if (this.unhurried.on) { this.unhurried.count(); if (this.rested && performance.now() - this.shownAt > LONGEST_MS) this.unhurried.stop(); } }
+
+  /** Before the page's first picture, its cover still up. True: the frames ask for the programs themselves, each draw for its own, and
+   *  nothing is held up for one; nobody need link the whole scene first, and `waiting` ends with the first whole picture. What is
+   *  not in it is asked for once the cover is gone. False: link the scene as ever. */
+  asksItself(): boolean {
+    if (!this.on || this.options.tier !== 'full' || arrivalOver() || sceneFinish.get(this.options.scene) !== this.passes || !this.unhurried.start(this.options.renderer)) return false;
+    this.waitedFrom = 0; return this.waiting = true;
+  }
+  private arrive() {
+    const now = performance.now(); this.waitedFrom ||= now;
+    const left = this.unhurried.count();
+    if (left) { if (now - this.waitedFrom > LONGEST_MS) { this.unhurried.stop(); console.warn(`look: ${left} draws of the first picture had no program after ${LONGEST_MS / 1000} s, the page waits for them now`); } return; } // the next frame is whole
+    this.waiting = this.rested = false; this.shownAt = now; if (!this.unhurried.on) return;
+    const late = new Set<THREE.Material>(), turn = ++this.rest; this.unhurried.watched(late);
+    void whenMarked('card-done').then(() => this.askRest(late, () => turn === this.rest && this.on));
+  }
+  /** Everything of the scene that no picture has shown yet: its programs are asked for, the nearest first, a few in a turn, and it is
+   *  drawn once they are there. What is hidden may be there to take the place of something seen: it is asked for, last, and never left out. */
+  private async askRest(late: Set<THREE.Material>, current: () => boolean) {
+    if (!current()) return;
+    const { scene, renderer } = this.options, eye = this.eye, todo = new Map<THREE.Material, { object: THREE.Object3D; away: number }>();
+    const look = (o: THREE.Object3D, seen: boolean) => {
+      seen &&= o.visible; const m = (o as THREE.Mesh).material;
+      if (m) { const away = seen ? awayFrom(o, eye) : Infinity; for (const one of Array.isArray(m) ? m : [m]) if (!this.unhurried.wore(one)) { const had = todo.get(one); if (!had || away < had.away) todo.set(one, { object: o, away }); } }
+      for (const c of o.children) look(c, seen);
+    };
+    look(scene, true);
+    const all = [...todo].sort((a, b) => a[1].away - b[1].away); for (const [m, { away }] of all) if (away < Infinity) late.add(m);
+    for (let i = 0; i < all.length;) {
+      await new Promise((r) => { setTimeout(r, REST_MS); }); if (!current()) return; if (this.unhurried.busy) continue;
+      for (const from = performance.now(); i < all.length && performance.now() - from < ASK_MS; i++) { const [m, { object }] = all[i]!; this.visit(m, object); void compileObject(Object.create(object, { children: { value: [] } }) as THREE.Object3D); } // it alone, without what hangs on it
+    }
+    await waitForPrograms(renderer, new Set(todo.keys()), current, LONGEST_MS); if (current()) this.rested = true;
+  }
+  private hurry() { this.waiting = false; this.rest++; this.unhurried.stop(); }
+  private gather(list: DrawList) {
     if (this.registry !== lookRegistryVersion()) this.reevaluate();
-    const list = this.options.renderer.renderLists.get(this.options.scene, 0);
     let last: THREE.Material | null = null;
     for (const items of [list.opaque, list.transmissive, list.transparent]) for (const { material, object } of items) if (material !== last) { last = material; this.visit(material, object); }
   }
   /** Before a draw: the registered features, in order. One that throws is dropped, not the frame. */
-  frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed'>) {
-    const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false };
+  frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed' | 'link' | 'whole'>) {
+    const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false, link: this.link, whole: this.whole };
+    this.gatherFirst(); if (this.unhurried.on) this.eye.setFromMatrixPosition(now.camera.matrixWorld);
     if (this.registry !== lookRegistryVersion()) this.reevaluate();
     const changed = this.recordChanged;
     for (const feature of this.features) {
@@ -135,5 +194,14 @@ export class LookNext {
     setMaterialPatches(material, mine.filter((p) => p.patch || p.uniforms), { record, tier });
   }
 }
+/** How long the cover may stay for programs, how long a turn asks for the rest, and what the page has to itself between two; ms. */
+const LONGEST_MS = 20_000, ASK_MS = 3, REST_MS = 16;
+/** Metres from the eye to the nearest of it. */
+function awayFrom(o: THREE.Object3D, eye: THREE.Vector3): number {
+  const ball = (o as THREE.InstancedMesh).boundingSphere ?? (o as THREE.Mesh).geometry?.boundingSphere; if (!ball) return 0;
+  const e = o.matrixWorld.elements; return Math.max(0, at.copy(ball.center).applyMatrix4(o.matrixWorld).distanceTo(eye) - ball.radius * Math.hypot(e[0], e[1], e[2]));
+}
+const at = new Vector3();
+type DrawList = ReturnType<THREE.WebGLRenderer['renderLists']['get']>;
 const DROPPED: LookFrame = { id: 'dropped' };
 function undoAll(all: readonly ((() => void) | void)[]) { for (const undo of all) if (undo) try { undo(); } catch (e) { console.warn('look: undo', e); } }

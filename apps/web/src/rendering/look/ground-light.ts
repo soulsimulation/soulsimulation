@@ -23,6 +23,7 @@ import { GRADE_A } from '../../atmosphere/grade.ts';
 import type { Daylight } from '../../daylight.ts';
 import { floorSeen, HALL_GLSL, planHall, LOOKS, SEEN, onDome, SUM_SHELL_GLSL, thickPanes, upFor, type HallPlan } from './hall-light.ts';
 import { UNDO_TONE } from './inside-mirror.ts';
+import type { LookFrameContext } from './registry.ts';
 import type { ShellMask } from './shell-mask.ts';
 
 export type GroundLightTuning = { strength: number; lamps: number; walls: number; across: number; cut: number; roof: number; high: number };
@@ -173,7 +174,7 @@ vec3 groundLightFor( vec3 world, vec3 n, bool hasSkyMap ) {
   return ( ( c.rgb + granted ) * ( 0.5 - 0.5 * n.y ) + walls * hall * ( 0.5 + 0.5 * n.y ) ) * near * uGroundLightOn;
 }`;
 
-export type GroundLightNow = { renderer: THREE.WebGLRenderer; scene: THREE.Scene; eye: THREE.Vector3; target: THREE.Vector3; light: Daylight; dt: number; seconds: number; shot: boolean; tuning: GroundLightTuning; /** Numbers of thick panes, where the record has them. */ glass?: { thickness?: number; body?: number };
+export type GroundLightNow = { whole: LookFrameContext['whole']; renderer: THREE.WebGLRenderer; scene: THREE.Scene; eye: THREE.Vector3; target: THREE.Vector3; light: Daylight; dt: number; seconds: number; shot: boolean; tuning: GroundLightTuning; /** Numbers of thick panes, where the record has them. */ glass?: { thickness?: number; body?: number };
   /** The lamps' grid (groups/volume.ts), or null. */
   lamps: { uVolume: { value: THREE.Data3DTexture | null }; uVolumeMin: { value: THREE.Vector3 }; uVolumeSize: { value: THREE.Vector3 }; uVolumeLight: { value: THREE.Color } } | null;
   /** The walls of a closed hall as far as they are worked out (groups/volume.ts), and which meshes they are. */
@@ -284,12 +285,15 @@ export class GroundLight {
       if (!this.ready) return;
       if (now.shell?.mask !== this.hall?.mask) this.enter(now);
       if (this.hall && this.hall.next < 12 && !this.work) do this.lookRound(now); while (shot && this.hall.next < 12);
-      const all = settling || !this.filled;
-      if (all || shot || this.awake(now)) {
+      const all = settling || !this.filled, light = () => {
         this.relight(now);
         this.follow(now, settling);
         for (let i = 0; i < (all ? LAYERS : 2); i++) this.nextLayer(now, all || shot ? 1 : EASE);
-      } else if (this.rested++ % RESTS === 0) { // one of the parts in turn
+      };
+      // the first time none of its programs is there; those a hall needs later are asked for with them, into maps nothing has read yet
+      if (!this.filled) { if (!now.whole(() => { this.fill(renderer, this.sums, this.shell); this.fill(renderer, this.sends, this.sent); light(); })) { this.noted = null; this.follows = this.walled = 0; if (this.hall) this.hall.lit = false; return; } }
+      else if (all || shot || this.awake(now)) light();
+      else if (this.rested++ % RESTS === 0) { // one of the parts in turn
         const part = this.turn = (this.turn + 1) % (LAYERS + 2);
         if (part === 0) this.relight(now); else if (part === 1) this.follow(now, false, true); else this.nextLayer(now, EASE);
       }
@@ -330,15 +334,17 @@ export class GroundLight {
   private step(now: GroundLightNow) {
     const w = this.work!, { renderer, tuning } = now, half = tuning.across / 2;
     // a quarter at a time: first what lies on the ground, then the roofs over it
+    if (w.part === 8) return this.understood(now);
     const quarter = w.part % 4, px = (w.part < 4 ? DRAWN : LIT) / 2, i = quarter % 2, j = quarter >> 1, top = w.level + tuning.cut;
     const left = -half + i * half, bottom = -half + j * half, part = [i * px, j * px, px, px] as const;
-    if (w.part < 4) { this.aim(w.middle.x, w.middle.z, top, tuning.cut + DEEP, left, left + half, bottom, bottom + half); this.draw(now, this.next.colour, w.sorted.left, null, part, w.sorted.lights, w.sorted.hooked); }
-    else { this.aim(w.middle.x, w.middle.z, top + tuning.roof, tuning.roof, left, left + half, bottom, bottom + half); this.draw(now, this.roof, [...w.sorted.left, ...w.sorted.clear], this.fromUnder, part, [], w.sorted.hooked); }
-    if (++w.part < 8) return;
-    this.understand(renderer, tuning);
+    if (w.part < 4) { this.aim(w.middle.x, w.middle.z, top, tuning.cut + DEEP, left, left + half, bottom, bottom + half); if (!this.draw(now, this.next.colour, w.sorted.left, null, part, w.sorted.lights, w.sorted.hooked)) return; }
+    else { this.aim(w.middle.x, w.middle.z, top + tuning.roof, tuning.roof, left, left + half, bottom, bottom + half); if (!this.draw(now, this.roof, [...w.sorted.left, ...w.sorted.clear], this.fromUnder, part, [], w.sorted.hooked)) return; }
+    if (++w.part === 8) this.understood(now);
+  }
+  private understood({ renderer, tuning, whole }: GroundLightNow) {
+    if (!whole(() => { this.understand(renderer, tuning); this.move(renderer, tuning); })) return;
     this.work = null; this.drawings++; this.ready = true;
-    [this.seen, this.next] = [this.next, this.seen];
-    this.move(renderer, tuning);
+    [this.seen, this.next] = [this.next, this.seen]; [this.grid, this.other] = [this.other, this.grid];
   }
   /** A camera `y` metres up looks straight down; right is +x, up in the picture is -z. */
   private aim(x: number, z: number, y: number, far: number, left: number, right: number, bottom: number, top: number) {
@@ -347,9 +353,9 @@ export class GroundLight {
     c.updateProjectionMatrix(); c.updateMatrixWorld(true);
   }
 
-  /** The page's scene from above, with its own programs under one even white light, or with `over` for its heights. As
+  /** The page's scene from above (false: not all of it yet), with its own programs under one even white light, or with `over` for its heights. As
    *  InsideMirror does it: no hook of the page runs, its shadow maps stay, and everything set here is put back. */
-  private draw({ renderer, scene, lamps }: GroundLightNow, to: THREE.WebGLRenderTarget, left: readonly THREE.Object3D[], over: THREE.Material | null, part: readonly [number, number, number, number] | null, lights: readonly THREE.Light[], hooked: readonly THREE.Object3D[], by: THREE.Camera = this.down) {
+  private draw({ renderer, scene, lamps, whole }: GroundLightNow, to: THREE.WebGLRenderTarget, left: readonly THREE.Object3D[], over: THREE.Material | null, part: readonly [number, number, number, number] | null, lights: readonly THREE.Light[], hooked: readonly THREE.Object3D[], by: THREE.Camera = this.down): boolean {
     const { shadowMap } = renderer, { autoUpdate, needsUpdate } = shadowMap, { background, matrixWorldAutoUpdate, onBeforeRender, onAfterRender, overrideMaterial, environmentIntensity } = scene, exposure = renderer.toneMappingExposure, { autoClear } = renderer;
     const fog = scene.fog as THREE.FogExp2 & THREE.Fog | null, density = fog?.density, far = fog?.far, grade = GRADE_A.x, clear = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha();
     const masks = left.map((o) => o.layers.mask), hooks = hooked.map((o) => Object.getOwnPropertyDescriptor(o, 'onBeforeRender'));
@@ -368,7 +374,7 @@ export class GroundLight {
       shadowMap.autoUpdate = shadowMap.needsUpdate = false;
       renderer.toneMappingExposure = DIMMED; renderer.autoClear = true; renderer.setClearColor(0, 0); if (over) depth.setClear(0);
       to.viewport.set(...(part ?? [0, 0, to.width, to.height])); to.scissor.copy(to.viewport); to.scissorTest = part !== null;
-      renderer.setRenderTarget(to); renderer.render(scene, by);
+      renderer.setRenderTarget(to); return whole(() => renderer.render(scene, by));
     } finally {
       left.forEach((o, i) => { o.layers.mask = masks[i]; });
       hooked.forEach((o, i) => { const had = hooks[i]; if (had) Object.defineProperty(o, 'onBeforeRender', had); else delete (o as Partial<THREE.Object3D>).onBeforeRender; });
@@ -465,10 +471,10 @@ export class GroundLight {
       if (!m.isMesh || !shell!.is(m) || transmission > 0 || transparent !== panes) left.push(m); else if (panes) glass.push(m as THREE.Mesh);
     });
     this.eye.up.set(...upFor(n)); this.eye.lookAt(new THREE.Vector3(...LOOKS[n]).add(this.eye.position)); this.eye.updateMatrixWorld(true);
-    this.draw(now, h.views, left, null, [n * SEEN, panes ? SEEN : 0, SEEN, SEEN], lights, hooked, this.eye);
-    if (++h.next < 12) return;
+    if (!this.draw(now, h.views, left, null, [n * SEEN, panes ? SEEN : 0, SEEN, SEEN], lights, hooked, this.eye) || ++h.next < 12) return;
+    const u = this.sums.uniforms; u.uSeen.value = h.views.texture; u.uNeutral.value = this.tone.curve === 'neutral' ? 1 : 0; u.uVeil.value = this.tone.veil;
+    if (!now.whole(() => this.fill(renderer, this.sums, this.shell))) { h.next--; return; }
     h.thick = thickPanes(glass, now.glass ?? {}); h.seen = true;
-    const u = this.sums.uniforms; u.uSeen.value = h.views.texture; u.uNeutral.value = this.tone.curve === 'neutral' ? 1 : 0; u.uVeil.value = this.tone.veil; this.fill(renderer, this.sums, this.shell);
   }
   /** What the hall's light is made of just now, that light, and what the materials read of it. */
   private follow(now: GroundLightNow, settling: boolean, due = false) {
@@ -541,13 +547,12 @@ export class GroundLight {
       gl_FragColor = all( equal( at.xy, clamp( at.xy, 0.0, 1.0 ) ) ) ? textureLod( uGroundLight, at, 0.0 ) : vec4( 0.0 );
     }`);
   private move(renderer: THREE.WebGLRenderer, { across, high }: GroundLightTuning) {
-    const { x, z, level } = this.seen.place, to = this.other, from = this.grid;
+    const { x, z, level } = this.next.place, to = this.other, from = this.grid;
     to.min.set(x - across / 2, level - UNDER, z - across / 2); to.size.set(across, high, across);
     // the first time there is nothing to take over yet: done all the same, or its program is made while somebody walks
     if (!this.filled) renderer.initRenderTarget(from.target);
     const u = this.carry.uniforms; u.uGroundLight.value = from.target.texture; u.uFromMin.value.copy(from.min); u.uFromSize.value.copy(from.size); u.uMin.value.copy(to.min); u.uSize.value.copy(to.size);
     for (let i = 0; i < LAYERS; i++) { u.uHigh.value = to.min.y + layerHeight(i, high); this.fill(renderer, this.carry, to.target, i); }
-    this.grid = to; this.other = from;
   }
 
   private readonly shine = Object.assign(screen({

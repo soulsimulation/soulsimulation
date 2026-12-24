@@ -40,6 +40,10 @@ export class LookSwitch {
     }
     this.look?.scan(scene);
   }
+  /** The look asks for its programs with its frames, and holds nothing up for them: the scene need not be linked first. */
+  asksItself(): boolean { return this.look?.asksItself() ?? false; }
+  /** The first picture is not whole yet. */
+  get waiting(): boolean { return this.look?.waiting ?? false; }
   dispose() { this.closed = true; this.look?.dispose(); this.look = null; }
 
   /** What a `?shot` page offers the proof tool as `window.__soulsLookNext`: off against on, and value against value, in one

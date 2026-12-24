@@ -183,9 +183,10 @@ const MIRROR = /* glsl */`
 		// the floor is seen from inside: what faces away from the middle has the ground before it, even where the space, as an ellipse, reaches past its wall
 		float cFaces = 1.0 - smoothstep( 0.1, 0.5, dot( transformNormalByInverseViewMatrix( geometryClearcoatNormal, viewMatrix ), cOutward ) );
 		cIn = max( cIn, cFaces * smoothstep( 0.02, 0.3, - cRay.y ) * ( 1.0 - smoothstep( 0.8, 1.1, length( cLands ) ) ) );
+		cIn *= min( uMirrorMiddle.w, 1.0 ); // the first picture comes up softly
 		if ( cIn > 0.0 ) {
 			// a soft mirror blurs what is far away more than what is near, and the picture was taken from its middle: what lies as far from here as from there takes one step more, or the lamps' light on the floor stands in the glaze like a sign
-			vec3 cMet = mirrorMeet( cRay ); float cFar = uMirrorMiddle.w > 0.5 ? distance( uMirrorAt + cMet, vEdenNightWorld ) / max( length( cMet ), 1.0 ) : 0.0;
+			vec3 cMet = mirrorMeet( cRay ); float cFar = uMirrorMiddle.w * distance( uMirrorAt + cMet, vEdenNightWorld ) / max( length( cMet ), 1.0 );
 			cSeen = mix( cSeen, textureLod( uCeramicInside, cMet, roughnessToMip( material.clearcoatRoughness ) + log2( 1.0 + cFar ) ).rgb * uCeramicMirror.z, cIn );
 		}
 	}

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { LookNext, tiered, type LookFrameContext } from './index.ts';
 import { InsideMirror, mirrorLevels } from './inside-mirror.ts';
-import { chooseSubjects, mirrorStale } from './groups/reflections.ts';
+import { arrivalMark } from '../../arrival-marks.ts';
+import { chooseSubjects, mirrorPlace, mirrorStale } from './groups/reflections.ts';
 import { resolveLook, type WorldLookEntry } from './record.ts';
 import { WORLD_LOOKS } from './worlds.ts';
 import { GRADE_A } from '../../atmosphere/grade.ts';
@@ -86,4 +87,14 @@ void test('round glass gets the picture in place of the sky\'s light once it is 
 void test('off unless a world asks, and never on a phone', () => {
   assert.equal(resolveLook('full').reflections.orbs, false);
   for (const [id, w] of Object.entries(WORLD_LOOKS)) { const { reflections: r } = resolveLook('phone', w); assert.deepEqual([r.orbs, r.glass], [false, false], id); }
+});
+
+void test('once the page shows the world, the first picture comes up over a second in the map that is mirrored, from the sky\'s light; the next ones are there at once', () => {
+  const { scene } = place(), sky = scene.environment = Object.assign(new THREE.CubeTexture(), { isPMREMTexture: true }), shares: number[] = []; arrivalMark('card-done');
+  const r = fake(() => {}), own = r.render.bind(r); (r as { render: unknown }).render = (s: THREE.Scene, c: THREE.Camera) => { const u = ((s.children[0] as THREE.Mesh).material as THREE.ShaderMaterial).uniforms; if (u?.uShare && u.uSky.value === sky) shares.push(u.uShare.value); own(s, c); };
+  const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer: r, scene, available: true, worlds: { w: world } }); look.scan(scene);
+  const go = (seconds: number) => { const sun = new THREE.DirectionalLight(0xffffff, 2); sun.position.set(1, 2, 0); look.frame({ light: { sun, setSkyShare() {} }, daylight: 1, night: 0, seconds, dt: 1 / 60, shot: false } as unknown as LookFrameContext); return mirrorPlace.uMirrorMiddle.value.w; };
+  go(0); for (let i = 0; i < 7; i++) go(3 + i / 60); assert.equal(shares.at(-1), 0, 'whole, and nothing has changed yet');
+  let was = 0; for (let i = 0; i < 80; i++) { const now = go(3.2 + i / 60); assert.ok(now >= was && now - was < 0.1, `${was} ${now}`); was = now; }
+  assert.equal(was, 1); assert.equal(shares.at(-1), 1); const many = shares.length; go(5); assert.equal(shares.length, many, 'and then nothing is filtered any more'); look.dispose();
 });
