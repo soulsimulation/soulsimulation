@@ -524,6 +524,71 @@ fn a_refused_part_leaves_the_records_as_they_were() {
     assert_eq!(w.seal().hashes(), before);
 }
 
+/// #10197: a change of rows is made once for all the trees that hold the same fields. A refused part's is not given for
+/// what was written since: the tree then holds other fields, where the refused part had them or not.
+#[test]
+fn a_refused_change_is_not_what_a_later_one_gives() {
+    let mut w = World::new(Audience::Everyone, true, ground(8, &hills));
+    let (node, field) = (w.ground, TILES);
+    let dug = |at| Change::Rows {
+        node,
+        field,
+        rows: vec![tile(at, 1, &flat)],
+        len: None,
+    };
+    let small = |n| Change::Set {
+        node,
+        field: 24,
+        to: int(n),
+        by: None,
+    };
+    for n in 0..4 {
+        let e = w.apply(node, Audience::Everyone, vec![dug(n - 2), dug(90)]);
+        assert_eq!(e.unwrap_err().name, "rows-not-in-field");
+        w.apply(node, Audience::Everyone, vec![small(n)]).unwrap();
+        w.apply(node, Audience::Everyone, vec![dug(n - 2)]).unwrap();
+        let t = w.replica.tree();
+        let now = t.node(t.handle(node).unwrap()).unwrap().fields().clone();
+        assert_eq!(now[&24], int(n), "the field set since the refusal");
+        assert!(rows(&now[&TILES]).contains(&tile(n - 2, 1, &flat)));
+        w.seal();
+    }
+}
+
+/// #10197: two copies of a world take one land edit, and its undo: they hold one ground, and each one's hashes are those
+/// worked out from nothing.
+#[test]
+fn copies_that_take_one_change_share_its_ground_and_hash_alike() {
+    let mut w = World::new(Audience::Everyone, true, ground(8, &hills));
+    w.seal();
+    let mut other = World {
+        replica: w.replica.frozen(),
+        header_hash: w.header_hash.clone(),
+        records: Records::default(),
+        copy: Copy::default(),
+        ..w
+    };
+    let one = |a: &World, b: &World| {
+        let of = |w: &World| {
+            let t = w.replica.tree();
+            std::sync::Arc::clone(t.node(t.handle(w.ground).unwrap()).unwrap().shared_fields())
+        };
+        std::sync::Arc::ptr_eq(&of(a), &of(b))
+    };
+    // Another test of this process may push the change out between the two, never every time.
+    let mut shared = 0;
+    for n in 0..20 {
+        let was: &dyn Fn(i64, i64) -> i64 = if n % 2 == 0 { &flat } else { &hills };
+        let to = vec![tile(1, 1, was), tile(2, -3, was)];
+        w.write(to.clone(), None);
+        other.write(to, None);
+        shared += usize::from(one(&w, &other));
+        assert_eq!(w.tiles(), other.tiles());
+        assert_eq!(w.seal().hashes(), other.seal().hashes());
+    }
+    assert!(shared > 0, "no change was made once for both");
+}
+
 /// #10197: the copies of a world share one ground, and an edit gives those that take it another. One that reads on, on
 /// another thread, while the edit and its undo land has the old ground, whole, to the end.
 #[test]
