@@ -253,14 +253,15 @@ fn i4932_nothing_is_put_where_a_driven_thing_stands_or_is_about_to_go() {
     );
     let got = ada.act("eden:stand", body_of(&y.w, ada.soul), BTreeMap::new());
     assert_eq!(got.kind, 1, "off it: {got:?}");
-    // The walkers' maps cut meanwhile are those a start builds.
+    // The walkers' map is cut again about where it stands, as a start builds it. Where the ride began it was cut with the
+    // box the creator put there.
     pass(&y.w, Duration::from_secs(2));
     let maps: Vec<String> = (server.lines.try_iter())
         .filter(|l| l.contains("test-map "))
         .collect();
     println!("#4932 maps: {maps:#?}");
     assert!(maps.iter().all(|l| l.contains("differ=0 ")), "{maps:#?}");
-    assert!(maps.len() >= 2, "where it began and where it stands");
+    assert!(!maps.is_empty(), "it is on no map where it stands");
 }
 
 /// Somebody whose body is marked private stands in its way: it waits for them as for anybody, and its note, which
