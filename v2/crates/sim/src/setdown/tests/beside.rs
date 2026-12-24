@@ -1,7 +1,11 @@
 //! #10338: what is put down beside a thing that stands on a table goes on that table, clear of what is there, or is
 //! refused with what to do instead; it never goes down on the floor unsaid. On N2's small built world.
 use super::sized::{apart, lying, puts, spot, world};
+use super::stated::{LEGS, TABLE, solids, stands, with_tops};
 use super::*;
+use crate::ground::scene::F_SOLIDS;
+use replica::tree::Sizes;
+use replica::world_model::plain;
 
 /// Two boards 600 by 400 mm, at 500 and 1000 mm: a shelf's.
 const BOARDS: [[u64; 7]; 2] = [
@@ -38,7 +42,7 @@ fn beside_a_mug_on_a_table_is_on_the_table() {
             _ => {
                 let solid = [0, 0, 65, 45, 0, 0, 100].map(Value::Uint).to_vec();
                 let solids = Value::Array(vec![Value::Array(solid)]);
-                let fields = BTreeMap::from([(crate::ground::scene::F_SOLIDS, solids)]);
+                let fields = BTreeMap::from([(F_SOLIDS, solids)]);
                 let kind = e.names[4].clone();
                 e.create_with(kind, table, on_top, table, fields)
             }
@@ -136,11 +140,18 @@ fn beside_on_a_shelf_is_on_the_same_board_and_a_full_board_refuses() {
 }
 
 /// A mug in a table's own place has others put beside it on the table. In a place that is on no top (a crate's inside)
-/// there is nothing beside it: refused, and never down on the floor.
+/// there is nothing beside it: refused, and never down on the floor. In such a place made for it alone (one that states
+/// no room for things in general) it has them put on the ground by the crate, as before.
 #[test]
 fn beside_a_mug_in_a_place_of_the_table() {
-    for (inside, top) in [(false, 760), (true, 1200)] {
+    for (inside, general, top) in [(false, false, 760), (true, true, 1200), (true, false, 1200)] {
         let mut e = world();
+        if general {
+            let entry = r#"{"slots": {"in": {"admits": "thing", "fits_mm": [400, 400, 400]}}}"#;
+            let entry = Sizes::of(&replica::rules::json::parse(entry).unwrap());
+            let name = plain(e.names[3].as_str()).to_owned();
+            e.town.doors.rules.sizes.insert(name, entry);
+        }
         let rows = [[0, 0, 600, 900, 0, 0, top]];
         let (holder, table) = tiered(&mut e, spot(), &rows, 760);
         // The table's place takes a thing.
@@ -164,6 +175,11 @@ fn beside_a_mug_in_a_place_of_the_table() {
             let [x, z] = apart(by, e.pos(mug));
             assert_eq!(by.y, 760_000);
             assert!(x >= 90_000 || z >= 90_000, "({x}, {z})");
+            continue;
+        }
+        if !general {
+            let (_, by) = got.unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+            assert_eq!(by.y, 0, "by the crate");
             continue;
         }
         let r = got.expect_err("no top beside it");
@@ -244,4 +260,148 @@ fn beside_a_mug_out_of_reach_names_a_point_it_is_reached_from() {
         (x >= 90_000 || z >= 90_000) && x <= 400_000 && z <= 400_000,
         "beside it: ({x}, {z})"
     );
+}
+
+/// A thing too high for a table, or too large for the top with nothing on it, goes on the ground by the table, as before;
+/// a kettle goes on it.
+#[test]
+fn what_does_not_go_on_a_table_goes_on_the_ground_by_it() {
+    for word in [Word::NextTo, Word::Against] {
+        for (name, y) in [("chair", 0), ("rug", 0), ("crate", 0), ("kettle", 760_000)] {
+            let mut e = world();
+            let (holder, table) = tiered(&mut e, spot(), &[LOW_TOP], 760);
+            let mug = standing_on(&mut e, "mug", table, Vec3::new(0, 760_000, 0));
+            let (_, at) = puts(&mut e, holder, name, word, Some(mug))
+                .unwrap_or_else(|r| panic!("{name}: {}: {}", r.name, r.detail));
+            assert_eq!(at.y, y, "{name} {} a mug on a table", word.name());
+        }
+    }
+    // A top too small for a tray with nothing on it: the tray goes on the ground. A mug would go on it alone, and is
+    // told that beside the other there is no room.
+    let small = [0, 0, 150, 100, 0, 0, 760];
+    let mut e = world();
+    let (holder, table) = tiered(&mut e, spot(), &[small], 760);
+    let mug = standing_on(&mut e, "mug", table, Vec3::new(0, 760_000, 0));
+    let (_, tray) = puts(&mut e, holder, "tray", Word::NextTo, Some(mug)).unwrap();
+    assert_eq!(tray.y, 0);
+    let r = puts(&mut e, holder, "mug", Word::NextTo, Some(mug)).expect_err("full");
+    assert_eq!(r.name, "setdown.no-room", "{}", r.detail);
+}
+
+/// A table whose top is in two halves of one height, a gap between them: beside a mug is on the half the mug stands on.
+#[test]
+fn beside_on_a_top_of_two_halves_is_on_the_same_half() {
+    let halves = [
+        [0, 0, 150, 300, 0, 0, 760],
+        [400, 0, 150, 300, 0, 0, 760],
+    ];
+    // At the edge of each that looks at the other.
+    for x in [80_000, 320_000] {
+        let mut e = world();
+        let (holder, table) = tiered(&mut e, spot(), &halves, 760);
+        let mug = standing_on(&mut e, "mug", table, Vec3::new(x, 760_000, 0));
+        let by = beside(&mut e, holder, Word::NextTo, mug);
+        let [dx, dz] = apart(by, e.pos(mug));
+        assert_eq!(by.y, 760_000);
+        assert!(dx <= 160_000 && dz <= 200_000, "from {x}: ({dx}, {dz})");
+    }
+}
+
+/// On a table turned an eighth and larger than its entry says, beside a mug is on the top as it is drawn.
+#[test]
+fn beside_on_a_turned_and_larger_table() {
+    let turned = Quat::from_yaw_mdeg(45_000).unwrap();
+    let mut e = world();
+    let entry = with_tops(TABLE);
+    let (holder, table) = stands(&mut e, &entry, solids(&LEGS), (turned, 0), 1_200_000);
+    let (mug, at) = puts(&mut e, holder, "mug", Word::On, Some(table)).unwrap();
+    assert_eq!(at.y, 900_000);
+    let mut mugs = vec![at];
+    for _ in 0..6 {
+        mugs.push(beside(&mut e, holder, Word::NextTo, mug));
+    }
+    for (n, a) in mugs.iter().enumerate() {
+        assert_eq!(a.y, 900_000, "{mugs:?}");
+        for b in &mugs[n + 1..] {
+            let far = a.apart(*b);
+            assert!(far >= 90_000, "{mugs:?}");
+        }
+    }
+}
+
+/// Beside a mug on a table with somebody asleep on it, the thing keeps clear of the sleeper as it would on the ground.
+#[test]
+fn beside_on_a_top_somebody_lies_on_is_clear_of_them() {
+    let table_and_mug = || {
+        let mut e = world();
+        let kind = e.names[3].as_str().to_owned();
+        let kinds = &mut e.town.doors.rules.kinds;
+        let body = kinds[e.holder.as_str()].owner.clone();
+        kinds.get_mut(&kind).unwrap().children.insert(body);
+        let (holder, table) = tiered(&mut e, spot(), &[LOW_TOP], 760);
+        let mug = standing_on(&mut e, "mug", table, Vec3::new(0, 760_000, 0));
+        (e, holder, table, mug)
+    };
+    let clear = |mug: Vec3, body: Vec3| {
+        let lo = [mug.x - 65_000, mug.z - 45_000];
+        keeps_clear(lo, [lo[0] + 130_000, lo[1] + 90_000], body, Size::Standard)
+    };
+    // With nobody there it goes to one side of the mug; then somebody lies there.
+    let (mut e, holder, _, mug) = table_and_mug();
+    let free = beside(&mut e, holder, Word::NextTo, mug);
+    let [dx, dz] = [free.x - e.pos(mug).x, free.z - e.pos(mug).z].map(|d| d * 3);
+    let (mut e, holder, table, mug) = table_and_mug();
+    let sleeper = e.body(table, Vec3::new(dx, 760_000, dz), table);
+    let sleeper = e.pos(sleeper);
+    assert!(!clear(free, sleeper), "{free:?}, {sleeper:?}");
+    let by = beside(&mut e, holder, Word::NextTo, mug);
+    assert_eq!(by.y, 760_000);
+    assert!(clear(by, sleeper), "{by:?}, {sleeper:?}");
+}
+
+/// Beside a mug on a thing that is under way, or on one that its Soul may not use, is on the ground, as before.
+#[test]
+fn beside_on_a_thing_under_way_or_not_ones_to_use_is_on_the_ground() {
+    let to = Value::Array(vec![Value::Uint(0); 2]);
+    let goes = BTreeMap::from([(5, to), (6, Value::Uint(1))]);
+    let private = (replica::who_may::F_ACCESS, Value::Uint(2));
+    let under_way = (replica::schedule::F_STEER, Value::Map(goes));
+    for (field, value) in [private, under_way] {
+        let mut e = world();
+        let row = LOW_TOP.map(|n| n as i64);
+        let fields = BTreeMap::from([(F_SOLIDS, solids(&[row])), (field, value)]);
+        let holder = e.on_ground(spot());
+        let (kind, g) = (e.names[3].clone(), e.ground);
+        let at = spot().plus(Vec3::new(3_000_000, 0, 0)).unwrap();
+        let table = e.create_with(kind, g, at, g, fields);
+        let mug = standing_on(&mut e, "mug", table, Vec3::new(0, 760_000, 0));
+        let by = beside(&mut e, holder, Word::NextTo, mug);
+        assert_eq!(by.y, 0, "field {field}");
+    }
+}
+
+/// Asked to face the mug it is put beside, a thing does so from where it stands, whatever part of the table that is.
+#[test]
+fn beside_a_mug_and_facing_it() {
+    for (x, z) in [(400_000, 0), (-400_000, 500_000), (0, 0)] {
+        let mut e = world();
+        let (holder, table) = tiered(&mut e, spot(), &[LOW_TOP], 760);
+        let mug = standing_on(&mut e, "mug", table, Vec3::new(x, 760_000, z));
+        let at = e.pos(holder);
+        let new = lying(&mut e, "mug", Vec3::new(at.x, 0, at.z));
+        e.take(holder, new);
+        let to = Facing::Toward(mug);
+        e.set_down(holder, What::Held(new), Word::NextTo, Some(mug), to)
+            .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+        let frame = root_of(&e.town.tree, new).unwrap();
+        let front = frame.rot.rotate(Vec3::new(0, 0, 1_000)).unwrap();
+        let (dx, dz) = (e.pos(mug).x - frame.pos.x, e.pos(mug).z - frame.pos.z);
+        // The nearest quarter turn: more along the way to the mug than across it.
+        let (along, across) = (front.x * dx + front.z * dz, front.x * dz - front.z * dx);
+        assert_eq!(frame.pos.y, 760_000);
+        assert!(
+            along > 0 && along >= across.abs(),
+            "({x}, {z}): {front:?}, to ({dx}, {dz})"
+        );
+    }
 }

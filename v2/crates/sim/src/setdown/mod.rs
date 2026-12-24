@@ -48,8 +48,10 @@
 //!   another thing's top, 0.2 m or more over the floor, is a place on that same top (a shelf's same board): clear of
 //!   what stands there, that thing included, the nearest to it first ([`stands_on`]). With no room there it is refused
 //!   `setdown.no-room`, with what to do instead, and stays in the hand; it never goes down on the floor unsaid. The same
-//!   is said of what a hand carries that stands in another thing's place (a hook, a crate) where no top is known.
-//!   What stands on the ground, a floor or a deck has things put down beside it there.
+//!   is said of what a hand carries that stands in a place for things in general (a shelf's) where no top is known.
+//!   A thing too high or too large for that top (a chair, a rug: [`GOES_ON_TOPS`]) goes on the ground by it, as does
+//!   what is put beside a thing in a place made for it alone, beside one under way, on a thing the asker may not use,
+//!   and beside what stands on the ground, a floor or a deck itself.
 //! - **Within reach** (#8798): a resident's set-down gives how far its body reaches ([`Ask::reach`], the form's own
 //!   allowance, which the caller reads from the form's rule). It is measured on the plan (x and z) from where the body
 //!   is to the nearest point of the thing's own outline at the place chosen ([`gap`]). Past it: `out-of-reach`, the
@@ -1853,15 +1855,24 @@ impl Choice {
 /// The place the words give, asked from `me`.
 fn choose(w: &mut World, a: &Ask, me: &Me, h: &Held) -> R<Choice> {
     if let (Some(b), Some(anchor)) = (&h.beside, a.anchor) {
+        let (node, local, _) = spot_of(w, a, me)?;
+        let spot = root_of(w.tree, node)?.point(local).map_err(err)?;
         // Beside it is as near its middle as there is room; in front of or behind it, as near the spot E2 gives.
         let near = match a.word {
             Word::NextTo | Word::Against => root_of(w.tree, anchor)?.pos,
-            _ => {
-                let (node, local, _) = spot_of(w, a, me)?;
-                root_of(w.tree, node)?.point(local).map_err(err)?
-            }
+            _ => spot,
         };
-        return on_top(w, a, h, Some((b, near)));
+        let faces = spot;
+        let first = on_top(w, a, h, Some(By { b, near, faces }))?;
+        if matches!(a.facing, Facing::AsItWas) {
+            return Ok(first);
+        }
+        // Which way it faces is counted from where it stands.
+        let faces = root_of(w.tree, first.chosen.parent)?
+            .point(first.chosen.pose.position)
+            .map_err(err)?;
+        let again = on_top(w, a, h, Some(By { b, near, faces }));
+        return Ok(again.unwrap_or(first));
     }
     if a.word == Word::On {
         on_top(w, a, h, None)
@@ -1878,13 +1889,26 @@ fn by_a_thing(word: Word) -> bool {
     )
 }
 
-/// The thing another thing stands on (#10338), and the height of the top it stands on there, µm in the root's frame:
-/// none where it stands in one of its places and on no top that is known (a hook, a crate).
+/// The thing another thing stands on (#10338), and the middle of the top it stands on there, µm in the root's frame:
+/// none where it stands in one of its places and on no top that is known (a crate, a shelf that has none).
 #[derive(Clone, Copy, Debug)]
 struct Beside {
     on: Id,
-    top: Option<i64>,
+    top: Option<Vec3>,
 }
+
+/// Beside a thing on a top, as [`on_top`] tries it (#10338): what that is, the point asked for, and the point from which
+/// a facing is counted, both in the root's frame.
+#[derive(Clone, Copy)]
+struct By<'a> {
+    b: &'a Beside,
+    near: Vec3,
+    faces: Vec3,
+}
+
+/// How high a thing is at most that goes on a table because what it is put beside stands there, µm: a kettle, a toolbox,
+/// a desk lamp. What is higher (a chair, a floor lamp) goes on the ground by that table, and on it when that is asked.
+const GOES_ON_TOPS: i64 = 550_000;
 
 /// How far a thing may stand over or under a top and still be on it, µm: a place on a table may be written a little off
 /// its top. Less than lies between two boards.
@@ -1924,10 +1948,19 @@ fn held_up_by(w: &World, id: Id) -> Option<Id> {
 
 /// What `id` stands on, when words put `thing` beside it: another thing whose top is [`TOP_HIGH`] or more over where
 /// the lowest thing under it stands (#10338). None where `thing` goes on the floor by it, as beside a thing on the
-/// ground, a rug or a low step; and for a thing fixed in another's place that no hand carries (a rack's beam, a door).
+/// ground, a rug or a low step; beside one that is carried or under way with what holds it; and beside one on no known
+/// top that no hand carries, or that is in a place made for it: one whose entry names what it takes (a beam in its
+/// bay, a guitar in its stand). A place that takes things in general (a shelf's) is not one of those.
 fn stands_on(w: &World, id: Id, thing: Id) -> Option<Beside> {
     let tree = w.tree;
     let on = held_up_by(w, id)?;
+    let mut up = tree.handle(on);
+    while let Some(h) = up {
+        if crate::ground::scene::carried(tree, h) {
+            return None;
+        }
+        up = tree.node(h)?.parent().and_then(|p| tree.handle(p));
+    }
     let at = root_of(tree, id).ok()?.pos;
     let own = boxes(tree, tree.handle(id)?);
     let foot = own.iter().map(|(_, _, ys)| ys[0]).min().unwrap_or(0);
@@ -1946,14 +1979,62 @@ fn stands_on(w: &World, id: Id, thing: Id) -> Option<Beside> {
         let (x, y) = t.root(bx, *top)?;
         let p = into(&x, Vec3::new(at.x, x.pos.y, at.z)).ok()?;
         let on = p.x.abs() <= half[0] && p.z.abs() <= half[1];
-        (on && y.abs_diff(foot) <= ON_IT.unsigned_abs()).then_some(y)
+        (on && y.abs_diff(foot) <= ON_IT.unsigned_abs()).then_some(Vec3::new(x.pos.x, y, x.pos.z))
     };
     let top = tops_now(w, on, thing).ok().and_then(|t| {
         let found = t.tops.iter().filter_map(|top| under_it(&t, top));
-        found.min_by_key(|y| y.abs_diff(foot))
+        found.min_by_key(|top| top.y.abs_diff(foot))
     });
-    let carried = || w.rules.sizes_of(tree, id).is_some_and(|s| s.carried);
-    (top.is_some() || carried()).then_some(Beside { on, top })
+    let sizes = |id: Id| w.rules.sizes_of(tree, id);
+    let loose = || {
+        let slot = tree.handle(id).and_then(|h| tree.node(h)?.slot());
+        let general = |n: u64| sizes(on).is_some_and(|s| s.places.contains_key(&n));
+        sizes(id).is_some_and(|s| s.carried) && slot.is_none_or(general)
+    };
+    (top.is_some() || loose()).then_some(Beside { on, top })
+}
+
+/// Where words that put `held` by the thing they name put it on what that stands on ([`stands_on`]): one the asker may
+/// use, that is where the tree has it at world time `at`, and whose top takes such a thing with nothing on it. None for
+/// a thing higher than [`GOES_ON_TOPS`] and for one too large for the top (a rug): those go on the ground by it.
+fn beside_now(w: &mut World, a: &Ask, held: &Held, at: Micros) -> R<Option<Beside>> {
+    let tree = w.tree;
+    let Some(id) = a.anchor.filter(|_| by_a_thing(a.word)) else {
+        return Ok(None);
+    };
+    let own = placed_bounds(tree, held.thing, held.now)?;
+    if own.map_or(held.high(), |b| b.y1 - b.y0) > GOES_ON_TOPS {
+        return Ok(None);
+    }
+    let Some(b) = stands_on(w, id, held.thing) else {
+        return Ok(None);
+    };
+    let there = Frame {
+        node: b.on,
+        slot: None,
+    };
+    if replica::who_may::private_to(tree, b.on, a.soul).is_some() || carried_away(tree, there, at) {
+        return Ok(None);
+    }
+    let Some(middle) = b.top else {
+        return Ok(Some(b));
+    };
+    let (node, local, _) = spot_of(w, a, &Me::Body)?;
+    let by = By {
+        b: &b,
+        near: middle,
+        faces: root_of(tree, node)?.point(local).map_err(err)?,
+    };
+    let empty = Ask {
+        bodies: &[],
+        reach: None,
+        ..a.clone()
+    };
+    match on_top(w, &empty, held, Some(by)) {
+        Err(r) if r.name == NO_ROOM => Ok(None),
+        Err(r) => Err(r),
+        Ok(_) => Ok(Some(b)),
+    }
 }
 
 /// The footprint a thing beside `id` keeps clear of, whatever it is: a flat one's too (a plate, a book). None for one
@@ -2246,10 +2327,11 @@ fn tops_now(w: &World, anchor: Id, thing: Id) -> R<Topped> {
 /// end), so where the middle is within reach nothing else is; with none within reach it is the nearest to the middle
 /// of all, which [`plan`] refuses.
 ///
-/// `by`: beside a thing that stands on a top (#10338), what that is and the point asked for, in the root's frame. Then
-/// only that top is tried, from that point outwards. The nearest place to it within reach is taken, unless one out of
-/// reach is more than [`NEARER`] rings nearer. The thing keeps clear of what is there by its own size, a flat one too.
-fn on_top(w: &mut World, a: &Ask, held: &Held, by: Option<(&Beside, Vec3)>) -> R<Choice> {
+/// `by`: beside a thing that stands on a top (#10338). Then only the tops at that height are tried, the one it stands on
+/// first, from the point asked for outwards. The nearest place to it within reach is taken, unless one out of reach is
+/// more than [`NEARER`] rings nearer. The thing keeps clear of what is there by its own size, a flat one too, and of
+/// the bodies on that top (who sleeps there), as on the ground.
+fn on_top(w: &mut World, a: &Ask, held: &Held, by: Option<By>) -> R<Choice> {
     let Held {
         thing,
         o,
@@ -2264,13 +2346,13 @@ fn on_top(w: &mut World, a: &Ask, held: &Held, by: Option<(&Beside, Vec3)>) -> R
         name: "setdown.no-anchor",
         detail: "on needs an anchor".into(),
     })?;
-    let anchor = by.map_or(named, |(b, _)| b.on);
+    let anchor = by.map_or(named, |by| by.b.on);
     // What the thing named stands on was not named by the asker: it is said only where the asker can see it.
     let under = match (w.unseen)(anchor) {
         true => "what it stands on".to_owned(),
         false => show(anchor),
     };
-    if let Some((Beside { top: None, .. }, _)) = by {
+    if by.is_some_and(|by| by.b.top.is_none()) {
         let named = show(named);
         let detail = format!("{named} stands in {under}, and there is no top beside it there");
         return refuse(NO_ROOM, detail);
@@ -2282,7 +2364,15 @@ fn on_top(w: &mut World, a: &Ask, held: &Held, by: Option<(&Beside, Vec3)>) -> R
     }
     let mut far: Option<Choice> = None;
     let spots = rings(SURFACE_PITCH, 40)?;
-    for (bx, half, top, support) in &t.tops {
+    let mut tops: Vec<&TopNow> = t.tops.iter().collect();
+    if let Some(on) = by.and_then(|by| by.b.top) {
+        let its = |(bx, _, top, _): &TopNow| {
+            t.root(bx, *top)
+                .is_some_and(|(x, y)| Vec3::new(x.pos.x, y, x.pos.z) == on)
+        };
+        tops.sort_by_key(|top| !its(top));
+    }
+    for (bx, half, top, support) in tops {
         let (half, top) = (*half, *top);
         // A top too far out to count takes nothing.
         let Some((x, y)) = t.root(bx, top) else {
@@ -2291,8 +2381,8 @@ fn on_top(w: &mut World, a: &Ask, held: &Held, by: Option<(&Beside, Vec3)>) -> R
         // #10338: beside a thing on a top is on a top at that height, tried from the point asked for.
         let from = match by {
             None => [0, 0],
-            Some((b, _)) if b.top.is_none_or(|t| t.abs_diff(y) > 1_000) => continue,
-            Some((_, near)) => {
+            Some(by) if by.b.top.is_none_or(|t| t.y.abs_diff(y) > 1_000) => continue,
+            Some(By { near, .. }) => {
                 let p = into(&x, Vec3::new(near.x, x.pos.y, near.z))?;
                 [p.x, p.z]
             }
@@ -2305,7 +2395,7 @@ fn on_top(w: &mut World, a: &Ask, held: &Held, by: Option<(&Beside, Vec3)>) -> R
             .cloned()
             .collect();
         // Square to the top: the quarter turn nearest the facing asked.
-        let want = turn(w, a, o, x.pos, now)?;
+        let want = turn(w, a, o, by.map_or(x.pos, |by| by.faces), now)?;
         let mut best: Option<(i128, i64)> = None;
         for m in [0, 90_000, 180_000, 270_000] {
             let c = x.rot.then(yaw(m)?).map_err(err)?;
@@ -2437,6 +2527,16 @@ fn on_top(w: &mut World, a: &Ask, held: &Held, by: Option<(&Beside, Vec3)>) -> R
             .iter()
             .filter(|f| f.y1 > y + 1_000 && f.y0 < y.saturating_add(h) && (fits || !f.sized))
             .collect();
+        // #10338: the bodies on this top.
+        let bodies: Vec<_> = a
+            .bodies
+            .iter()
+            .filter(|(b, _)| {
+                by.is_some()
+                    && b.y.abs_diff(y) <= TOP_HIGH[0].unsigned_abs()
+                    && into(&x, *b).is_ok_and(|p| p.x.abs() <= half[0] && p.z.abs() <= half[1])
+            })
+            .collect();
         for &(ring, k, off) in &spots {
             if by.is_some() && far.as_ref().is_some_and(|f| ring > f.chosen.ring + NEARER) {
                 break;
@@ -2448,7 +2548,9 @@ fn on_top(w: &mut World, a: &Ask, held: &Held, by: Option<(&Beside, Vec3)>) -> R
             let Some((p, (lo, hi))) = at(clear, h, off)? else {
                 continue;
             };
-            if near.iter().any(|f| f.meets(lo, hi)) {
+            if near.iter().any(|f| f.meets(lo, hi))
+                || bodies.iter().any(|(b, size)| !keeps_clear(lo, hi, *b, *size))
+            {
                 continue;
             }
             let parent = admitting(w, anchor)?;
@@ -2710,8 +2812,18 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> 
         .filter_map(|id| root_of(tree, id).ok())
         .map(|x| x.pos)
         .collect();
-    let beside = a.anchor.filter(|_| held && by_a_thing(a.word));
-    let beside = beside.and_then(|id| Some((id, stands_on(w, id, thing)?)));
+    let mut what = Held {
+        thing,
+        o,
+        bulk,
+        now,
+        feet: Vec::new(),
+        beside: None,
+    };
+    if held {
+        what.beside = beside_now(w, a, &what, at)?;
+    }
+    let beside = a.anchor.zip(what.beside);
     let met = |w: &World, by: &[Vec3]| {
         if a.word == Word::On {
             return on_it(w, a.anchor, thing, by);
@@ -2728,14 +2840,7 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> 
         );
         feet(w, &skip, &BTreeSet::new(), by)
     };
-    let mut what = Held {
-        thing,
-        o,
-        bulk,
-        now,
-        feet: met(w, &by)?,
-        beside: beside.map(|(_, b)| b),
-    };
+    what.feet = met(w, &by)?;
     let choice = match choose(w, a, &Me::Body, &what) {
         // A piece an act makes comes down here all the same (#9948): clear of what has no boxes only where it can be.
         Err(r) if r.name == NO_ROOM && !held => {

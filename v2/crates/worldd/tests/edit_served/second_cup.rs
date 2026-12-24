@@ -130,7 +130,41 @@ async fn a_cup_put_next_to_one_in_a_place_or_loose_in_one_stands_on_the_same_top
             assert!(x >= 90 || z >= 90, "{a} in {b}: ({x}, {z}) mm");
         }
     }
-    // LAST PLACE
+}
+
+/// What a place is made for has things put on the ground by it, as before: the shipped beam in its bay and the shipped
+/// guitar in its stand.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cup_put_next_to_a_thing_in_a_place_made_for_it_stands_on_the_ground() {
+    let files = [
+        ("bay", "construction/rack_bay.json"),
+        ("beam", "construction/rack_beam.json"),
+        ("upright", "construction/rack_upright.json"),
+        ("stand", "music/guitar_stand.json"),
+        ("guitar", "music/guitar.json"),
+    ];
+    let kinds = files.map(|(name, file)| (name, shipped(file)));
+    let kinds: Vec<_> = kinds.iter().map(|(n, e)| (*n, e.as_str())).collect();
+    let things = [
+        ("bay", "mars:rack_bay", At::Ground(-24, 27)),
+        ("front", "mars:rack_upright", At::In("bay", 0)),
+        ("back", "mars:rack_upright", At::In("bay", 1)),
+        ("beam", "mars:rack_beam", At::In("bay", 2)),
+        ("stand", "eden:guitar_stand", At::Ground(-32, 27)),
+        ("guitar", "eden:guitar", At::In("stand", 0)),
+        ("one", "eden:coffee_mug", At::Ground(-30, 31)),
+        ("two", "eden:coffee_mug", At::Ground(-29, 31)),
+    ];
+    let mut r = room_of("next-to-seated", &kinds, &things).await;
+    for (cup, by, x) in [("one", "guitar", -32), ("two", "beam", -26)] {
+        r.done(0, "eden:take", cup, &[]);
+        r.walk(0, x, 28);
+        r.set_by(0, cup, "next_to", by);
+        let holder = r.places()[cup].0;
+        assert_ne!(holder, Some(r.made["bay"]), "{cup} next to the {by}");
+        assert_ne!(holder, Some(r.made["stand"]), "{cup} next to the {by}");
+        assert!(r.at(cup).y.abs() < 100_000, "{cup}: {:?}", r.at(cup));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
