@@ -19,7 +19,8 @@ export const air = {
   /** What is left of it with a high sun, 0 to 1 (`sunHigh`): with the sun in every pane of a roof at once the lit air is no
    *  beam any more but a veil over all that is dark. */
   beamsHigh: 1,
-  /** What is left of that looking across the sun, 0 to 1. With the sun behind there is none. */
+  /** What is left of that looking across the sun. Above 1 the air shows more from the side than against the sun: there beams
+   *  lie side by side before a wall, here they add up to one glow. With the sun behind there is none. */
   aside: 0.15,
   /** How fast it falls from the one to the other: 0 evenly, towards 1 only close to the sun. */
   forward: 0.6,
@@ -38,6 +39,9 @@ export const air = {
   /** The most that beams send to the eye, as a share of the sun's light on white ground; they come near it softly. Less, and what
    *  stands behind the brightest of them keeps its shape; 0: no such end. */
   most: 0,
+  /** How unevenly dust hangs in the lit air, 0 to 1, in slow swirls that many metres wide; 0: evenly. */
+  swirl: 0,
+  swirlSize: 9,
   /** Metres before the eye that stay clear there: what is near keeps its darks. */
   clear: 15,
   /** Metres into the air by which a third of it is left: with all of a long view added up, beams melt into a veil. */
@@ -84,19 +88,21 @@ registerLookPass({
   id: 'air', order: 100, gives: 'light',
   wants: ({ air: k }) => k.beams > 0 || k.glow > 0,
   start: ({ uniforms }) => {
+    still ??= globalThis.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
     const none = { uVolume: { value: null }, uVolumeMin: { value: new THREE.Vector3() }, uVolumeSize: { value: new THREE.Vector3(1, 1, 1) }, uVolumeLight: { value: new THREE.Color(0, 0, 0) } };
     const lamps = volumeUniforms(), strength = { uAirBeams: { value: 0 }, uAirGlow: { value: 0 } };
-    march = passMaterial(MARCH_FRAG, { ...uniforms, ...airLight, ...none, ...lamps, uAirClose: { value: 0 }, ...strength, uAirThrough: { value: 50 }, uAirShelter: { value: 0 }, uAirClear: { value: 0 } });
+    march = passMaterial(MARCH_FRAG, { ...uniforms, ...airLight, ...none, ...lamps, uAirClose: { value: 0 }, ...strength, uAirThrough: { value: 50 }, uAirShelter: { value: 0 }, uAirClear: { value: 0 }, uAirSwirl: { value: new THREE.Vector3(0, 9, 0) } });
     across = passMaterial(ACROSS_FRAG, { ...uniforms, tAir: { value: null }, uAirSize: { value: new THREE.Vector2() } });
     blur = passMaterial(BLUR_FRAG, { ...uniforms, ...airLight, ...strength, uVolumeLight: lamps?.uVolumeLight ?? none.uVolumeLight, tAir: { value: null }, uAirSize: { value: new THREE.Vector2() }, uAirOpen: { value: 0 }, uAirCrisp: { value: 1 }, uAirShaft: { value: 1 }, uAirBare: { value: 1 }, uAirFull: { value: 0 }, uAirTint: { value: new THREE.Color() } });
     return () => { march?.dispose(); across?.dispose(); blur?.dispose(); march = across = blur = null; };
   },
-  draw: ({ record: { air: k, subjects: { box } }, light, camera, height, map, fill }) => {
+  draw: ({ record: { air: k, subjects: { box } }, light, camera, height, seconds, shot, map, fill }) => {
     if (!march || !across || !blur) return null;
     const lamps = march.uniforms.uVolumeLight.value as THREE.Color, sun = readAirLight(light, k, box) && k.beams > 0, glow = k.glow > 0 && lamps.r > 0 && !!march.uniforms.uVolume.value;
     if (!sun && !glow) return null;
     if (march.defines.STEPS !== k.steps) { march.defines.STEPS = k.steps; march.needsUpdate = true; }
     march.uniforms.uAirBeams.value = sun ? k.beams * (1 + (k.beamsHigh - 1) * sunHigh(light.sun)) / 100 : 0; march.uniforms.uAirGlow.value = glow ? k.glow / 100 : 0; march.uniforms.uAirClose.value = k.glowFrom; march.uniforms.uAirShelter.value = k.shelter; march.uniforms.uAirThrough.value = k.through; march.uniforms.uAirClear.value = k.clear; blur.uniforms.uAirShaft.value = k.shaft; (blur.uniforms.uAirTint.value as THREE.Color).set(k.tint); blur.uniforms.uAirOpen.value = k.open; blur.uniforms.uAirCrisp.value = k.crisp; blur.uniforms.uAirFull.value = k.most > 0 ? 1 / k.most : 0; blur.uniforms.uAirBare.value = THREE.MathUtils.lerp(k.sky, k.skyInside, k.skyInside === k.sky ? 0 : insideShell(volumeShell.now, camera.getWorldPosition(eyeAt)));
+    (march.uniforms.uAirSwirl.value as THREE.Vector3).set(k.swirl, Math.max(k.swirlSize, 0.1), 0.2 * dustTime(seconds, shot, still?.matches ?? false));
     const scale = Math.min(0.5, k.rows / height), rough = map('air-rough', scale), half = map('air-half', scale), to = map('air', scale);
     fill(march, rough);
     across.uniforms.tAir.value = rough.texture; blur.uniforms.tAir.value = half.texture;

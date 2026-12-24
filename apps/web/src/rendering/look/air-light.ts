@@ -82,7 +82,13 @@ float airLampsAt( vec3 at ) { float w = textureLod( uVolume, at, 0.0 ).w; return
 export const MARCH_FRAG = /* glsl */`
 ${AIR_LIGHT_GLSL}
 ${VOLUME_GLSL}
-uniform float uAirBeams, uAirGlow, uAirThrough, uAirShelter, uAirClear;
+uniform float uAirBeams, uAirGlow, uAirThrough, uAirShelter, uAirClear; uniform vec3 uAirSwirl;
+// how much dust the air holds at a point, 1 on the whole: slow swirls about uAirSwirl.y metres wide, drifting (uAirSwirl.z, metres)
+float airDust( vec3 at ) {
+	vec3 p = ( at * vec3( 1.0, 1.4, 1.0 ) + uAirSwirl.z * vec3( 1.0, -0.3, 0.6 ) ) * ( 6.2832 / uAirSwirl.y );
+	float wide = dot( sin( p ), cos( p.zxy ) ), fine = dot( sin( p * 2.3 + wide ), cos( p.yzx * 2.3 ) );
+	return 1.0 + uAirSwirl.x * clamp( 0.8 * wide + 0.4 * fine, -1.0, 1.0 );
+}
 // where a ray is between 0 and 1 on all three axes
 vec2 airSpan( vec3 from, vec3 along, float far ) {
 	along = mix( along, vec3( 1e-6 ), vec3( lessThan( abs( along ), vec3( 1e-6 ) ) ) );
@@ -106,6 +112,7 @@ void main() {
 		if ( part > 0.0 ) for ( int i = 0; i < STEPS; i ++ ) {
 			float way = - uAirThrough * log( max( 1.0 - all * ( float( i ) + shift ) / float( STEPS ), 1e-4 ) ), known; vec3 at = eye + dir * ( span.x + way );
 			float lit = airSunAt( at, known ), much = known * part * exp( - max( at.y, 0.0 ) / uAirShape.z ) * mix( smoothstep( 0.4 * uAirClear, 1.6 * uAirClear, span.x + way ), 1.0, into );
+			if ( uAirSwirl.x > 0.0 && lit > 0.0 ) much *= airDust( at );
 			sum.ra += much * vec2( lit, 1.0 );
 			// one look aside a step, each step in another direction and at another distance; the same for all 16 rays of a
 			// block, or their steps would no longer lie evenly between one another and leave streaks
