@@ -1,0 +1,62 @@
+name: trial-10458-k
+on:
+  push:
+    branches: [trial/10458-k]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_INCREMENTAL: '0'
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
+          restore-keys: v2-cargo-deps-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: The part of 4,000 things, written and synced
+        working-directory: v2
+        run: |
+          df -T . | tail -1 | awk '{print "disk:", $2}'
+          cargo build -p log-crash --locked --quiet
+          for bytes in 2048 407545; do
+            echo "== $bytes bytes a tick"
+            cargo run -p log-crash --locked --quiet -- sync target/log-sync-$bytes 300 3 $bytes
+          done
+      - name: The same part encoded and applied
+        working-directory: v2
+        run: |
+          cat > "$RUNNER_TEMP/edit.py" <<'PY'
+          p = 'crates/worldd/tests/resting_slots.rs'
+          s = open(p).read()
+          old = """    let mut after = tree.frozen();
+              apply(&mut after, &header, effects);
+              let again = engine.starting_geometry(&after, 0).unwrap();
+              assert!(rows(&again).is_empty()"""
+          assert s.count(old) == 1, s.count(old)
+          new = old.replace("    apply(&mut after, &header, effects);", """    let began = std::time::Instant::now();
+              apply(&mut after, &header, effects);
+              println!("added: the part encoded and applied in {:?}", began.elapsed());""")
+          open(p, 'w').write(s.replace(old, new))
+          PY
+          python3 "$RUNNER_TEMP/edit.py"
+          git diff --stat
+          for k in 1 2 3; do cargo test -p worldd --locked --test resting_slots -- --nocapture thousands 2>&1 | grep -E '^added: |^test result|^error'; done
