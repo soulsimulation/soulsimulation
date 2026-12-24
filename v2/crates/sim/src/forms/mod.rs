@@ -123,7 +123,7 @@ use replica::effects::{
     read_id,
 };
 use replica::encode::{Name, Value};
-use replica::host::{Progress, Skill};
+use replica::host::{F_SHORT, Progress, Skill};
 use replica::ids::{Id, Minter};
 use replica::intents::NextStep;
 use replica::moves::Move;
@@ -135,7 +135,7 @@ use replica::world_model::{Audience, End, plain, show};
 use skills::form_runner::{self, Limits, Next, Runner, Step, Woke};
 
 use crate::controller::{Controller, Driver, Part};
-use crate::host::{Geometry, Run, Staged, WalkMarks, hand_on, lend, step};
+use crate::host::{Emit, Geometry, Run, Staged, WalkMarks, hand_on, lend, step};
 use crate::moves::{Fired, Instance, Moves, Reach};
 use crate::slots::{PlaceAt, Request, Slots, hands};
 use crate::timers::{DueList, Timer};
@@ -973,6 +973,29 @@ pub const WAY_WAITS: &str = "place-way-waits";
 /// The longest a sit waits on a body standing still in its way (#8853), µs: the bound a leave waits on its way out
 /// ([`WAY_OUT_WAIT`]), the one bounded wait of an accepted act.
 pub const WAY_WAIT: Micros = WAY_OUT_WAIT;
+/// How long a body the crowd kept from its place stands before it walks on to it (#10315), µs. It walks on until it has
+/// its place, and is no longer sent on [`WAY_WAIT`] after the first time it was kept from it: this bounds the ways
+/// planned in that time.
+const WALK_ON_AFTER: Micros = 1_000_000;
+
+/// A run the crowd keeps from the place it walks to (#10315): it is not sent on again after `until`, and its next way
+/// is planned no sooner than `from`.
+struct Crowded {
+    until: Micros,
+    from: Micros,
+    /// Its Soul has heard that it is kept from its place.
+    told: bool,
+}
+
+/// Whether `emits` say that the walk of `body` ended short of its goal, as near as the crowd let it ([`F_SHORT`]).
+fn ended_short(emits: &[Emit], body: Id) -> bool {
+    emits.iter().any(|e| {
+        e.body == body
+            && e.changes
+                .iter()
+                .any(|c| matches!(c, Change::Set { node, field: F_SHORT, .. } if *node == body))
+    })
+}
 
 /// A sit began to wait on a body standing still in its way (#8853): what the host writes for that body's Soul.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1176,6 +1199,10 @@ pub struct Forms {
     still_way: BTreeMap<RunId, (Micros, Id)>,
     /// The bodies each such wait has told: each is told once per wait, however often it is found in the way again.
     still_told: BTreeMap<RunId, BTreeSet<Id>>,
+    /// Runs whose last walk the crowd ended short of its goal (#10315), until the step after it is taken or refused.
+    ended_short: BTreeSet<RunId>,
+    /// Runs the crowd keeps from the place they walk to (#10315, [`Forms::walks_on`]).
+    crowded: BTreeMap<RunId, Crowded>,
     /// Each wait on a still body begun since the caller last took them (#8853), for the host to tell that body's Soul.
     pub in_way: Vec<InWay>,
     /// #8941: the body each sit refused at its wait's bound names (`place-way-taken`), for the host to say as "somebody"
@@ -3857,6 +3884,81 @@ impl Forms {
             .err()
     }
 
+    /// Whether run `run`, kept from the place it walks to by others in its way, walks on to it (#10315): they are no
+    /// reason to be left out. For [`WAY_WAIT`] in all from the first time, and its act is due after it; what keeps it
+    /// from its place then ends it as before. Kept from it a second time, its Soul is told so, once: it may go on
+    /// waiting, or stop and take another place.
+    fn walks_on(&mut self, run: RunId, now: Micros) -> bool {
+        let Some(fr) = self.runs.get_mut(&run) else {
+            return false;
+        };
+        if fr.runner.place_walk().is_none() {
+            return false;
+        }
+        let from = now.saturating_add(WALK_ON_AFTER);
+        let Some(c) = self.crowded.get_mut(&run) else {
+            let until = now.saturating_add(WAY_WAIT);
+            // A last walk planned just before then has its whole time, and ends by what stops it, not by the deadline.
+            fr.due = until
+                .saturating_add(fr.runner.limits().walk)
+                .saturating_add(span(fr.runner.ahead(), fr.runner.limits()))
+                .min(fr.intent.expiry);
+            self.late.push(run);
+            let told = false;
+            self.crowded.insert(run, Crowded { until, from, told });
+            return true;
+        };
+        if now >= c.until {
+            return false;
+        }
+        c.from = from;
+        if !std::mem::replace(&mut c.told, true) {
+            let words = format!(
+                "{}: others stand in the way to your place; you walk on to it by yourself, for at most {} s more",
+                show(fr.node),
+                (c.until - now + 999_999) / 1_000_000
+            );
+            let told = Refusal {
+                name: WAY_WAITS,
+                detail: words,
+            };
+            self.waits.push((run, told));
+        }
+        true
+    }
+
+    /// The walk of `body`'s run stalled (C21): one the crowd kept from its place before walks on instead of ending
+    /// (#10315, [`Forms::walks_on`]). Its time over, it asks for its place once more from where it stands, and the
+    /// place's own refusal is its answer. Whether it was such a run; if not, [`Forms::stall`] ends it: the first walk to
+    /// a place that stalls ends there and then, as every walk, since its act may name another thing to go on to (#8276).
+    pub fn stalled_in_crowd<G: Geometry, R: Reach>(
+        &mut self,
+        w: &mut World<'_, G, R>,
+        body: Id,
+        now: Micros,
+    ) -> bool {
+        let Some(&run) = self.by_body.get(&body) else {
+            return false;
+        };
+        let walks = |fr: &FormRun| fr.walk.is_some() && fr.runner.place_walk().is_some();
+        if !self.crowded.contains_key(&run) || !self.runs.get(&run).is_some_and(walks) {
+            return false;
+        }
+        let why = match self.walks_on(run, now) {
+            true => Woke::Crowded,
+            false => Woke::Walked(Progress::Done),
+        };
+        if let Some(fr) = self.runs.get_mut(&run)
+            && let Some(d) = fr.walk.take()
+        {
+            fr.walked = true;
+            Self::drop_walk(&mut self.walks, &mut self.marks, body);
+            let _ = w.controller.release(body, d);
+        }
+        self.wake(w, run, why, now);
+        true
+    }
+
     /// The world refused run `run`'s step as it started it (a move out of reach, a seat taken): the run is woken by
     /// the refusal's name, and an end by that name in this wake keeps its words for the act's answer.
     fn refused<G: Geometry, R: Reach>(
@@ -4082,6 +4184,8 @@ impl Forms {
                                 });
                             }
                         }
+                        self.crowded.remove(&run);
+                        self.ended_short.remove(&run);
                         fr.mv = Some(n);
                         // A sit, lie or standing slot's move is a record for viewers, as a move's is (P4d D6).
                         if let Some(r) = w.moves.record(n) {
@@ -4171,10 +4275,16 @@ impl Forms {
                     }
                     // #8746: a sit out of reach names the body in its way, so the hiding rule is asked of it too.
                     Some(Err(r)) => {
-                        if r.name == "out-of-reach"
-                            && let Some((by, _)) =
-                                places.slots.way_body(w.controller, body, node, slot)
-                        {
+                        let by = (r.name == "out-of-reach")
+                            .then(|| places.slots.way_body(w.controller, body, node, slot))
+                            .flatten()
+                            .map(|(by, _)| by);
+                        // #10315: out of reach only because the crowd ended its walk short: it walks on.
+                        let short = self.ended_short.remove(&run);
+                        if short && r.name == "out-of-reach" && self.walks_on(run, now) {
+                            return self.wake(w, run, Woke::Crowded, now);
+                        }
+                        if let Some(by) = by {
                             self.way_named.insert(run, by);
                         }
                         self.refused(w, run, r, now);
@@ -4682,6 +4792,8 @@ impl Forms {
         self.seat_way.remove(&run);
         self.still_way.remove(&run);
         self.still_told.remove(&run);
+        self.ended_short.remove(&run);
+        self.crowded.remove(&run);
         self.rise_way.remove(&run);
         self.left.remove(&run);
         self.blocked.remove(&run);
@@ -4839,6 +4951,10 @@ impl Forms {
             });
             if cancelled {
                 self.finish(w, run, name("claim-taken"), now);
+                continue;
+            }
+            if self.crowded.get(&run).is_some_and(|c| now < c.from) {
+                self.planning.insert(run);
                 continue;
             }
             self.wake(w, run, Woke::Planning, now);
@@ -5007,6 +5123,11 @@ impl Forms {
                 && p == Progress::Done
             {
                 fr.walked = true;
+                if ended_short(&staged.emits, body) {
+                    self.ended_short.insert(run);
+                } else {
+                    self.ended_short.remove(&run);
+                }
             }
             // #9248: there, and nothing more to do with its body: the caller sees that it stands apart first.
             let there = self.apart && p == Progress::Done;

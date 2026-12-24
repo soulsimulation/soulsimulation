@@ -297,14 +297,15 @@ fn i9248_three_walks_blocked_at_one_gap_leave_nobody_inside_anothers_room() {
             arrive(&run, 1, act)
         })
         .collect();
-    run_to(&run, 1_000);
+    // #10315: one whose walk was let end close by walks on to its seat for a minute before it is refused.
+    run_to(&run, 2_400);
     let how: Vec<_> = answers.iter().map(ended).collect();
     println!("#9248 three at the gap: {how:?}");
     // One whose walk was let end close by is refused at the move after it instead (#9251).
     assert_eq!(how[0].1, Err(worldd::acts::BLOCKED.to_owned()));
     assert!(how.iter().all(|(_, how, _)| how.is_err()), "none gets in");
     // 5 s on.
-    run_to(&run, 1_100);
+    run_to(&run, 2_500);
     let mut at: BTreeMap<Id, Vec3> = askers().into_iter().chain(in_gap()).collect();
     at.extend(stood(&run.store));
     run.stop();
