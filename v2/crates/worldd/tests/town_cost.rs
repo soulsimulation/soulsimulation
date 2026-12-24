@@ -130,10 +130,12 @@ fn what_a_search_costs_in_bombay_beach() {
                 }
             };
             let all = begun.elapsed().as_micros();
+            let sure = matches!(found, Found::None(_));
             let said = match found {
                 Found::Way(w) => format!("a way of {} poses", w.len()),
-                Found::None(p) => format!(
-                    "none, nearest {:?}, {:?} m off",
+                Found::None(p) | Found::Unsure(p) => format!(
+                    "{}, nearest {:?}, {:?} m off",
+                    if sure { "none" } else { "none in time" },
                     p.map(|p| p.map(|v| v / M)),
                     p.map(|p| ((p[0] - to[0]) as f64 / 1e6).hypot((p[1] - to[1]) as f64 / 1e6).round())
                 ),
