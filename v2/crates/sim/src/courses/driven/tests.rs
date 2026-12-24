@@ -173,9 +173,10 @@ fn over_open_ground_it_turns_once_and_goes_straight() {
         };
         let t = drives(&ground, &make, &way);
         assert_eq!(way.last().unwrap().at, [300 * M, 5 * M]);
-        // A bend of a quarter turn at most in eight pieces and one straight, which is laid 64 m at a time.
+        // A bend of a quarter turn at most in eight pieces and one straight, which is laid 64 m at a time; the first of
+        // these begins with what the bend is off the line, on a wide circle and so in two pieces more.
         assert!(
-            way.len() <= 11 + 300usize.div_ceil(64),
+            way.len() <= 13 + 300usize.div_ceil(64),
             "{name}: {} poses",
             way.len()
         );
@@ -604,6 +605,85 @@ fn what_it_has_gone_falls_away() {
     assert!(most < 150, "{most} stations");
 }
 
+/// How far `p` is from the line through `way`, µm.
+fn off_way(way: &[Pose], p: Xz) -> i64 {
+    let off = |w: &[Pose]| {
+        let [a, b] = [w[0].at, w[1].at];
+        let d = [b[0] - a[0], b[1] - a[1]].map(i128::from);
+        let q = [p[0] - a[0], p[1] - a[1]].map(i128::from);
+        let l = (d[0] * d[0] + d[1] * d[1]).max(1);
+        let on = (d[0] * q[0] + d[1] * q[1]).clamp(0, l);
+        len([0, 1].map(|k| (q[k] - d[k] * on / l) as i64))
+    };
+    way.windows(2).map(off).min().unwrap()
+}
+
+/// How fast it goes at least while it turns on `way`, before which it comes 60 m straight on, µm/s.
+fn in_bend(make: &Make, way: &[Pose]) -> i64 {
+    let before = Pose {
+        at: put(way[0].at, axes(way[0].yaw), [0, -60 * M]),
+        yaw: way[0].yaw,
+    };
+    let whole: Vec<Pose> = std::iter::once(before).chain(way.iter().copied()).collect();
+    let c = course(&whole, make, |_| 0, 0).unwrap();
+    let t = c.load().unwrap();
+    let yaw = |at: i64| t.yaw(at).unwrap();
+    (0..c.within - 50_000)
+        .step_by(50_000)
+        .filter(|at| yaw(*at) != yaw(*at + 50_000))
+        .map(|at| speed(&t, at))
+        .min()
+        .unwrap()
+}
+
+/// A slight bend is gone at full speed, a sharper one as fast as one that leads it a metre off the tightest one's line at
+/// most.
+#[test]
+fn a_bend_is_as_wide_as_its_speed_wants() {
+    let (from, ground) = (at(0, -18, 0), yard(30, &[]));
+    // The point's side, 34 m on; how fast it goes through the bend at least and at most, µm/s.
+    for (x, least, most) in [
+        (100_000, 7_900_000, 8_000_000),
+        (1_000_000, 7_900_000, 8_000_000),
+        (4_000_000, 7_000_000, 8_000_000),
+        (12_000_000, 4_000_000, 5_500_000),
+    ] {
+        let to = [x, 16 * M];
+        let Found::Way(way) = seek(&ground, &car(), from, to) else {
+            panic!("a way to {to:?}")
+        };
+        drives(&ground, &car(), &way);
+        let tight = Seek::new(yard(30, &[]), car(), from, to);
+        let mut line = vec![from];
+        line.extend(tight.toward(from, to, car().turn).unwrap());
+        let off = way.iter().map(|p| off_way(&line, p.at)).max().unwrap();
+        let slow = in_bend(&car(), &way);
+        println!("driven: {x} um aside over 34 m: {slow} um/s, {off} um off the tightest line");
+        assert!((least..=most).contains(&slow), "{x}: {slow} um/s");
+        assert!(off <= 1_050_000, "{x}: {off} um off it");
+    }
+}
+
+/// Where something stands beside the bend that its speed wants, it takes one half as wide, and where that has no room
+/// either the tightest.
+#[test]
+fn a_bend_is_no_wider_than_there_is_room() {
+    let (from, to) = (at(0, -18, 0), [12 * M, 16 * M]);
+    for (post, least, most) in [
+        ([-1_200_000, -12_500_000], 3_000_000, 3_600_000),
+        ([-700_000, -12_000_000], 2_500_000, 2_800_000),
+    ] {
+        let ground = yard(30, &[solid(post[0], post[1], 200_000, 200_000)]);
+        let Found::Way(way) = seek(&ground, &car(), from, to) else {
+            panic!("a way beside {post:?}")
+        };
+        drives(&ground, &car(), &way);
+        let slow = in_bend(&car(), &way);
+        println!("driven: beside {post:?}: {slow} um/s in its bend");
+        assert!((least..=most).contains(&slow), "{post:?}: {slow} um/s");
+    }
+}
+
 /// What lies up to 120 degrees off its front is onward, what lies behind it is not.
 #[test]
 fn what_is_onward_of_it() {
@@ -636,6 +716,43 @@ fn it_has_a_fastest_speed_and_a_widest_bend_whatever_its_entry_says() {
     let [_, stands] = m.span(c.within / 2);
     assert!((c.within / 2..m.wants(c.within)[1]).contains(&stands));
     assert_eq!(car().speed, 8 * M, "one below it goes as fast as it says");
+}
+
+/// A thing on its way is given to another's search as the ground it needs to come to a stand, some thousand points. The
+/// search finds its way past them, and of the most of them it is told by their place alone that they are far off.
+#[test]
+fn past_another_on_its_way_it_measures_only_what_is_near() {
+    let (make, mut ground) = (car(), yard(120, &[]));
+    let Found::Way(way) = seek(&ground, &make, at(0, 0, 0), [80 * M, 0]) else {
+        panic!("a way");
+    };
+    let other = Moving {
+        make: make.clone(),
+        table: course(&way, &make, |_| 0, 0).unwrap().load().unwrap(),
+        placed: 0,
+    };
+    // As it turns, and as it goes straight on.
+    for t in [100_000, 6 * M] {
+        let (points, r) = other.over(other.span(t)).points();
+        ground.about = points.into_iter().map(|p| (p, r)).collect();
+        let (of, mut all, mut near) = (ground.about.len(), 0, 0);
+        for k in 0..1_000 {
+            let p = at(k % 50 * 2, k / 50 - 10, k * 7_000 % 360_000);
+            let apart = (ground.about.iter()).all(|(q, r)| make.off(p, *q) >= *r);
+            assert_eq!(ground.apart(&make, p), apart, "{p:?}");
+            let by = 2 * M;
+            let told: Vec<_> = ground.about_near(p.at, by).collect();
+            let within = |(q, r): &&(Xz, i64)| len([p.at[0] - q[0], p.at[1] - q[1]]) < r + by;
+            for q in ground.about.iter().filter(within) {
+                assert!(told.contains(q), "{q:?} is near {p:?}");
+            }
+            (all, near) = (all + of, near + told.len());
+        }
+        println!("driven: {of} points of another on its way, {near} of {all} measured");
+        assert!(of > 500 && near * 20 < all, "{near} of {all}");
+        let found = seek(&ground, &make, at(10, -15, 90_000), [90 * M, 15 * M]);
+        assert!(matches!(found, Found::Way(_)), "past it: {found:?}");
+    }
 }
 
 /// The room it needs between two walls: all of it, and its riders beside it.

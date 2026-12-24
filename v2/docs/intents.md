@@ -111,20 +111,26 @@ prove interrupted pending operations or crash replay.
    sequence, ...], 6: {name: id}}`, naming the entries that carried it out (one act may be several, since each entry
    writes one node); 6 is an edit's (rule 15), left out when empty. An undo's or redo's that left something its edit
    had set as it is now adds `8: words` and `11: [name, ...]` (#9771: `souls:weather`, a creator's weather that has
-   ended by itself since; #10401: `souls:changed-since`, what somebody has changed since, and `souls:gone-on`, what
-   went behind another on a line that has gone on without it: a move of it is not taken back, for it would stand in
-   the way there, and one that was removed is back by itself, each with what to do; the rest of the edit is undone;
+   ended by itself since; #10401: `souls:changed-since`, what somebody has changed since or has put something else in
+   the place of, and `souls:gone-on`, what went behind another on a line that has gone on without it: a move of it is
+   not taken back, for it would stand in the way there, and one that was removed is back by itself, each with what to
+   do; the rest of the edit is undone;
    #10422: `souls:no-undo`, what the world has no way back from, and `souls:at-rest`, what was in motion when it was
-   taken away and is back at rest),
+   taken away and is back at rest; #10415: `souls:put-beside`, what stands beside its place, for another thing stands
+   there by now),
    and so does an edit's whose state values were brought to ones their fields take (rule 15: `souls:state-value`,
-   #9928), and a set-down's whose thing counts as somebody else's from then on (rule 16: `souls:counts-as`). With
-   those of #10401 and #10422, `12: [{1: thing, 2: fact, 3: field, 4: why, 5: other}, ...]` says each as a fact,
+   #9928), and a set-down's whose thing counts as somebody else's from then on (rule 16: `souls:counts-as`). An edit,
+   an undo or a redo that put something down where nobody can board it says so too (`souls:no-ground`, #10384: a boat
+   with no ground to stand on near enough). With those of #10401, #10422 and #10415,
+   `12: [{1: thing, 2: fact, 3: field, 4: why, 5: other}, ...]` says each as a fact,
    at most 32 (the words count the rest): fact `place`, `field` (the one numbered 3), `there` or `join`; why
    `changed` (by the body 5, when everyone may see it), `holds` (5 was put in it since), `in-use` (things are of the
    kind it defines), `gone`, `nowhere` (what it was in or joined to is gone), `with` (it only makes sense with 5,
    which stays: 1 itself where that is another fact of it), `gone-on` (it went behind 5; of a `place` it stays
    where it is, of `there` it is back) or `behind` (it goes behind 5 on a line again); with `souls:no-undo`, `no-undo`,
-   and with `souls:at-rest`, `stopped` of a `place`. Each fact that stays is said
+   with `souls:at-rest`, `stopped` of a `place`, and with `souls:put-beside`, `beside` of a `place` (5 stands there by
+   now); and `taken` (5 stands there by now, and there is no other spot for it: it stays where it is, in its shape, or
+   away). 5 is left out where it is not for everyone. Each fact that stays is said
    once, and again by the undo after a redo for as long as it stays; one of a thing that is not for everyone is
    only counted in the words. A refusal is `{.., 3: 2, 4: reason, 5: version now, 6: [node, ...], 7: operation, 8:
    detail}`, naming what changed since its basis (6 left out when empty), for an

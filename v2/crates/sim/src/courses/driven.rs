@@ -9,8 +9,8 @@
 //!   each rider steps off to must hold a body as well, so wherever it stops everybody can get out. Only the ground its
 //!   own standing cut out of that map is judged by what else is about it.
 //! - **Level enough** ([`SLOPE`], [`EDGE`]), over its own length and width.
-//! - **The way** ([`Seek`]). Bends no tighter than its turning circle and straights, backing where it must, searched in
-//!   slices off the clock along a line over the open ground. There is said to be no way only where the ground does not join
+//! - **The way** ([`Seek`]). Bends no tighter than its turning circle, and wider for its speed where there is room, and
+//!   straights, backing where it must, searched in slices off the clock along a line over the open ground. There is said to be no way only where the ground does not join
 //!   the two; then the nearest it can come to is found and said.
 //! - **The course** ([`course`]): the way with its headings and its paces, from a stand to a stand, slower in a bend
 //!   ([`BRAKE`], [`SIDEWAYS`]).
@@ -292,9 +292,18 @@ impl Ground {
         self.apart(make, p) && self.room(make, p, axes) && self.level(make, p, axes)
     }
 
+    /// Of what stands about on no map, all that comes within `by` of `p`, and little that does not: told by its place
+    /// alone, so what is farther off is never measured. A thing on its way is there with a thousand points and more.
+    fn about_near(&self, p: Xz, by: i64) -> impl Iterator<Item = (Xz, i64)> + '_ {
+        let near = move |(q, r): &(Xz, i64)| (0..2).all(|k| (p[k] - q[k]).abs() < r + by);
+        self.about.iter().copied().filter(near)
+    }
+
     /// Whether it keeps off all that stands about on the ground and is on no map.
     fn apart(&self, make: &Make, p: Pose) -> bool {
-        self.about.iter().all(|(q, r)| make.off(p, *q) >= *r)
+        // A millimetre more than its farthest corner, for what its axes are rounded by.
+        let mut near = self.about_near(p.at, make.reach() + 1_000);
+        near.all(|(q, r)| make.off(p, q) >= r)
     }
 
     /// Whether the walkers' ground has room for it, and for those who step off it.
