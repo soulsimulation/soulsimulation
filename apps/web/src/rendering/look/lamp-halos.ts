@@ -19,7 +19,9 @@ void main() {
 	vRing.z = - vRing.x * viewMatrix[ 1 ].x - vRing.y * viewMatrix[ 1 ].y;
 	vShare = aShare;
 	at.xy += vRing.xy * aLamp.w;
-	at.xyz *= 1.0 - min( 0.9, aLamp.w / away ); // drawn as if at the front of the glass: the same picture, but what the body stands on does not cut it
+	// drawn as if just before the glass: the same picture, but what the body stands on does not cut it, and no part of the body
+	// looks out through it as a darker disc (by the depth, not the way: away from the middle of the view the way is longer)
+	at.xyz *= 1.0 - min( 0.9, 1.02 * aLamp.w / max( - at.z, 1e-3 ) );
 	gl_Position = aLamp.w > 0.0 && away > aLamp.w * 1.1 ? projectionMatrix * at : vec4( 0.0, 0.0, 2.0, 1.0 );
 }`;
 /** The first part of its way, as a share, over which a halo comes in. */

@@ -61,7 +61,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     glints: { lamps: 6 },
 
     // halos, #9602
-    glow: { on: true },
+    glow: { on: true, amber: tiered(1, 0) },
     halos: { strength: 0.3, reach: 2.7, start: 0.3, crowd: 1 },
 
     // ceramic, #9607

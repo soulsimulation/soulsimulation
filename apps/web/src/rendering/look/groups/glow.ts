@@ -3,8 +3,10 @@
 // it is a frosted ball that is off or barely on, at night it is brightest in the middle and warmer and softer to the rim.
 // Hour and strength follow the page's night lights, as for the light volume (volume.ts) and the halos.
 import * as THREE from 'three';
+import { drawOrder } from '../../../InstanceOrder.ts';
 import { isFilm } from '../glass-film.ts';
 import { lookPatches, registerLookFrame, registerLookPatch, type LookPatch } from '../registry.ts';
+import { amberNow, amberUniforms, putAmber } from '../lamp-glass.ts';
 import { BodyHalos, halos } from './halos.ts';
 import { lookMatches } from './subjects.ts';
 
@@ -16,6 +18,8 @@ export const glow = {
   day: 0.08,
   skin: 0.35,
   milk: 0.6,
+  /** By day it is a ball of thick amber glass instead (../lamp-glass.ts), 0 to 1. At night nothing of that is left. `full` only. */
+  amber: 0,
   /** At night: how much of the middle's light is white, how much brighter the middle is, and what the rim keeps. */
   white: 0.35,
   middle: 1.1,
@@ -30,7 +34,7 @@ export const glow = {
   airReach: 3,
   airStart: -0.55,
 };
-const around = new BodyHalos();
+const around = new BodyHalos(), ambers = new Set<THREE.Material>();
 const uniforms = { /** day, white, middle, rim */ uGlowShape: { value: new THREE.Vector4(1, 0, 1, 1) }, /** night, skin, halo, milk */ uGlowNow: { value: new THREE.Vector4(0, 1, 0, 0) } };
 const ANCHOR = '#include <lights_physical_fragment>';
 const BODY = /* glsl */`{
@@ -61,6 +65,15 @@ registerLookPatch({
   applies: (...of) => applies(...of) && !!lookPatches().find((p) => p.id === 'bloom-light')?.applies(...of),
   patch: (shader) => { if (!shader.fragmentShader.includes(SAYS) || !shader.fragmentShader.includes('float glowSays')) return false; shader.fragmentShader = shader.fragmentShader.replace(SAYS, 'gl_FragColor.a += bloomLight + glowSays;'); },
 });
+registerLookPatch({
+  id: 'glow-amber', order: 211, uniforms: amberUniforms, // after 'reflections', whose picture it shows
+  applies: (m, o, record, tier) => tier === 'full' && record.glow.amber > 0 && applies(m, o, record, tier),
+  patch: putAmber,
+  enter: (material) => { ambers.add(material); return () => { ambers.delete(material); drawOrder.materials.delete(material); }; },
+});
+/** By day the nearest of them are drawn in the rounder shape of the glass balls (orbs.ts): a clear ball shows its corners.
+ *  Not at night: its halo follows each ball by its place in the pool, which that sorting changes, and hides the corners. */
+function roundAmbers(yes: boolean) { for (const m of ambers) if (yes) drawOrder.materials.add(m); else drawOrder.materials.delete(m); }
 registerLookFrame({
   id: 'glow', order: 1, // as the halos
   start: () => () => around.forget(),
@@ -68,6 +81,8 @@ registerLookFrame({
     const { record, night, changed, tier } = now, v = record.glow;
     if (changed) uniforms.uGlowShape.value.set(v.day, v.white, v.middle, v.rim);
     uniforms.uGlowNow.value.set(Math.min(1, Math.max(0, night)), v.skin, v.halo, v.milk);
+    amberNow(tier === 'full' && v.on ? v.amber * Math.min(1, Math.max(0, 1 - night)) : 0, record.reflections.strength);
+    if (ambers.size) roundAmbers(!(night > 0) && record.orbs.sortEvery > 0 && record.orbs.roundNearest > 0);
     if (tier !== 'full' || !v.on || !(v.air > 0)) { around.forget(); return; }
     if (!(night > 0)) { around.hide(); return; }
     around.draw(now, (m, o) => applies(m, o, record, tier), { ...halos, strength: v.air * Math.min(1, night), reach: v.airReach, start: v.airStart });

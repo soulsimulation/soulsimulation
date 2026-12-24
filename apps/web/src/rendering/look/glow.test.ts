@@ -1,9 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { lookPatches, type LookShader } from './registry.ts';
+import { installNightLighting } from '../../WorldNightLights.ts';
+import { drawOrder } from '../../InstanceOrder.ts';
+import { lookFrames, lookPatches, type LookShader } from './registry.ts';
 import { resolveLook, LOOK_DEFAULTS } from './record.ts';
 import { findBodies } from './groups/halos.ts';
+import { amberNow, amberUniforms } from './lamp-glass.ts';
 import { COMES_IN } from './lamp-halos.ts';
 
 const patch = () => lookPatches().find((p) => p.id === 'glow')!;
@@ -34,6 +37,27 @@ void test('a small body of light has a halo of its own, and the lamps of glass k
   bubble.name = 'entity bubble-1'; scene.add(ball, bubble);
   assert.deepEqual(findBodies(scene, record, glows).map((l) => l.object), [ball, ball]);
   assert.deepEqual(findBodies(scene, record, (m, o) => !glows(m, o)).map((l) => l.object), [bubble]);
+});
+
+void test('by day a small lamp is amber glass where the record asks, never on phones, and nothing of it is left at night', () => {
+  installNightLighting();
+  const glass = lookPatches().find((p) => p.id === 'glow-amber')!, asked = resolveLook('full', { subjects: record.subjects, glow: { on: true, amber: 1 } }), m = new THREE.MeshStandardMaterial({ emissive: '#ffffff', emissiveIntensity: 1 }), ball = drawnAs('kit:paint:4', m);
+  assert.equal(glass.applies(m, ball, asked, 'full'), true);
+  assert.equal(glass.applies(m, ball, asked, 'phone'), false);
+  assert.equal(glass.applies(m, ball, record, 'full'), false, 'off unless a world asks');
+  const shader = { fragmentShader: THREE.ShaderLib.standard.fragmentShader, vertexShader: '', uniforms: {} } as unknown as LookShader;
+  assert.equal(glass.patch!(shader, { material: m, record: asked, tier: 'full' }), true);
+  const text = shader.fragmentShader; assert.equal(text.split('vec3 mirrorMeet(').length, 2); assert.ok(text.indexOf('outgoingLight = mix( outgoingLight, amberLook') < text.indexOf('#include <opaque_fragment>'));
+  amberNow(0, 1); assert.equal(amberUniforms.uAmberNow.value.x, 0); assert.match(text, /if \( uAmberNow\.x > 0\.0 \) \{/);
+  assert.equal(glass.patch!({ ...shader, fragmentShader: 'void main() {}' } as LookShader, { material: m, record: asked, tier: 'full' }), false);
+});
+
+void test('by day the nearest amber balls have the rounder shape, at night each keeps its place in the pool', () => {
+  const glass = lookPatches().find((p) => p.id === 'glow-amber')!, frame = lookFrames().find((f) => f.id === 'glow')!, m = new THREE.MeshStandardMaterial();
+  const asked = resolveLook('full', { subjects: record.subjects, glow: { on: true, amber: 1, air: 0 }, orbs: { sortEvery: 0.25, roundNearest: 64 } }), at = (night: number) => { frame.frame!({ record: asked, night, changed: false, tier: 'full', scene: new THREE.Scene() } as never); return drawOrder.materials.has(m); };
+  const undo = glass.enter!(m, null, { material: m, record: asked, tier: 'full' }) as () => void;
+  assert.deepEqual([at(0), at(0.01), at(1), at(0)], [true, false, false, true]);
+  undo(); assert.equal(drawOrder.materials.has(m), false); assert.equal(at(0), false);
 });
 
 void test('the light around a ball is all there in its middle, so that the middle is no darker spot', () => {
