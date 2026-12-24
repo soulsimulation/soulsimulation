@@ -154,11 +154,15 @@ async function measure({ size, layout, arm, repeat }, o) {
     god = await pairCreator({ world, worldDir: join(dir, 'w'), dir }).catch((e) => { note('god', String(e.stack ?? e).slice(0, 400)); return null; });
     if (god) await tried('landEdits', async () => {
       const got = [], spots = [['beside the camp', 170, 60], ...(layout === 'far' || size > 2000 ? [['far off', size / 4, size / 4]] : [])];
-      const go = async (what, ...words) => { const t = Date.now(), a = await god(...words), ms = Date.now() - t, h = (await sleep(2500), await health()); got.push({ what, ms, ok: a.ok !== false, code: a.code ?? null, detail: String(a.detail ?? a.error ?? '').slice(0, 300), check: h?.edit_check ?? null, tickMaxMs: h?.ticks.max_us / 1000 }); };
+      const go = async (what, ...words) => { const t = Date.now(), a = await god(...words), ms = Date.now() - t, h = (await sleep(2500), await health()); got.push({ what, ms, ok: a.ok !== false, code: a.code ?? null, detail: String(a.detail ?? a.error ?? '').slice(0, 300), check: h?.edit_check ?? null, tickMaxMs: h?.ticks.max_us / 1000, phasesMaxMs: h && Object.fromEntries(Object.entries(h.phases).map(([k, v]) => [k, v.max_us / 1000])) }); };
       await go('first describe', 'describe');
       for (const [where, x, z] of spots) for (let k = 0; k < 2; k++) {
         await go(`hill ${where}`, 'land', 'hill', '--at', `${x + k * 70},${z}`, '--radius', '30', '--height', '8');
         await go(`undo hill ${where}`, 'undo');
+      }
+      // A wide edit, then a small one again: what the wide one leaves must not cost the small one more.
+      if (size > 2000) for (const [what, x, z, ...how] of [['wide mountain', size / 4, -size / 4, 'mountain', '--radius', '400', '--height', '60'], ['hill after it', 170, 60, 'hill', '--radius', '30', '--height', '8']]) {
+        const [verb, ...rest] = how; await go(what, 'land', verb, '--at', `${x},${z}`, ...rest); await go(`undo ${what}`, 'undo');
       }
       await go('pond beside the camp', 'land', 'pond', '--circle', '170,60,8');
       await go('undo pond', 'undo');
