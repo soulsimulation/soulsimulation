@@ -573,7 +573,11 @@ fn stroll(w: &mut W, people: &[Id], minutes: i64) -> Tally {
             sum.trips += 1;
             let trips = sum.trips;
             let home = match homes.len() as i64 {
-                0 => Vec3::new(some(trips, 5, -40 * M, 40 * M), 0, some(trips, 9, -30 * M, 40 * M)),
+                0 => Vec3::new(
+                    some(trips, 5, -40 * M, 40 * M),
+                    0,
+                    some(trips, 9, -30 * M, 40 * M),
+                ),
                 n => homes[usize::try_from(some(trips, 5, 0, n - 1)).unwrap()],
             };
             let to = Vec3::new(
@@ -673,7 +677,11 @@ fn among_walkers_they_make_way() {
     assert!(w.moves() >= 10);
     assert!(s.trips > for_min, "{} walks", s.trips);
     let others = i64::try_from(s.others).unwrap();
-    assert!(others * 50 <= s.trips, "{others} of {} walks met one", s.trips);
+    assert!(
+        others * 50 <= s.trips,
+        "{others} of {} walks met one",
+        s.trips
+    );
 }
 
 /// What they cost a tick and the log: none, 20, 100 and 200 of them, with nobody there and among eight who walk. Read it from
@@ -690,7 +698,13 @@ fn what_they_cost() {
             w.settle();
             w.cost = Cost::default();
             stroll(&mut w, &people, for_min);
-            let Cost { ticks, ns, most, records, bytes } = w.cost;
+            let Cost {
+                ticks,
+                ns,
+                most,
+                records,
+                bytes,
+            } = w.cost;
             println!(
                 "{n:6} {crowd:6} {:9.2} {:8.1} {:18} {:14}",
                 ns as f64 / 1_000.0 / f64::from(ticks),
