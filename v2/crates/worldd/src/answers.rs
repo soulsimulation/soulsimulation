@@ -10365,7 +10365,11 @@ impl Clock {
         ran: bool,
         now: Micros,
     ) {
-        eprintln!("worldd: a form's entries were not written: {r}");
+        // #4932: what a driven thing does is written again at the next tick, and said once.
+        let known = |e: &mut Engine| e.drives_unwritten(&group, r);
+        if !self.engine.as_mut().is_some_and(known) {
+            eprintln!("worldd: a form's entries were not written: {r}");
+        }
         // A timer's run has no intent to answer (#3991): its refusal is written on its thing, by name.
         let at = group.first().map_or(now, |e| e.envelope.at);
         if let Some(e) = of.and_then(|id| self.forms.timer_unwritten(id, r, at))
