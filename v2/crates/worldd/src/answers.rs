@@ -2597,8 +2597,8 @@ impl EditQueue {
 
 enum CheckJob {
     Edit(Id, Edit, Minter, u64),
-    /// A creator's undo or redo (#3694): the asker, whether a redo, and the effects the clock's history previewed.
-    Undo(Box<(Id, Actor, bool, Vec<Effect>)>),
+    /// A creator's undo or redo (#3694): the asker, whether a redo, and what the clock's history previewed.
+    Undo(Box<(Id, Actor, bool, sim::edit::undo::Preview)>),
     /// A Soul's set-down (#3604).
     SetDown(crate::setdown::Ask),
     /// A form's things made where its body stands (#6520), by its run's cursor.
@@ -3000,16 +3000,30 @@ enum Private {
     Hidden(Id),
 }
 
+/// How the owner of a private thing can come into the crew whose step is refused for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Joins {
+    /// Once the crew's load is down: nobody joins while it is lifted.
+    OnceDown,
+    /// Now; where each grip of what is taken has its Soul, in the place of one of them.
+    Taking,
+    Now,
+}
+
 /// The refusal's words of a crew's step at a thing whose mark `marked` carries (the thing itself, or what it is in) and
-/// says `words`: what is private and what to do instead, for one that is a Soul's (`souls`) and for a crew that `holds` a
-/// load now.
-fn crew_words(marked: Id, words: &str, souls: bool, holds: bool) -> String {
-    let down = holds.then_some("set your part down here (`carry:set-down`)");
-    let joins = souls.then_some("its owner joins this crew");
-    let next: Vec<&str> = [joins, down].into_iter().flatten().collect();
-    let next = match next[..] {
-        [] => String::new(),
-        _ => format!("; next: {}", next.join(", or ")),
+/// says `words`: what is private and what to do instead; `souls`: it is a Soul's, who can join. A group's, the world's
+/// or nobody's has none who could.
+fn crew_words(marked: Id, words: &str, souls: bool, joins: Joins) -> String {
+    let next = match (joins, souls) {
+        (Joins::OnceDown, true) => {
+            "; next: set your part down here (`carry:set-down`); its owner can join once it is down"
+        }
+        (Joins::OnceDown, false) => "; next: set your part down here (`carry:set-down`)",
+        (Joins::Taking, true) => {
+            "; next: its owner joins this crew, in the place of one of you if its grips are taken"
+        }
+        (Joins::Now, true) => "; next: its owner joins this crew",
+        (_, false) => "; next: choose another",
     };
     format!(
         "who may: {}: {words}{next}",
@@ -5100,20 +5114,12 @@ impl Clock {
         };
         // #3700: a private thing is its owner's alone, whatever reaches it: a bare sit or lie, a fixture's seat, an
         // engine act (a lift's thing too) or a form. Checked once here, on the intent's target, before any dispatch.
-        // A walk up to it uses nothing, and an edit is the creator's.
+        // A walk up to it uses nothing, an edit is the creator's, and letting go is nobody's to forbid. One's own body
+        // and what is in its hand are one's own, whoever's the place is.
         let uses = match &taken {
             Taken::Edit(_) => false,
-            Taken::Move(m) => !matches!(m.ask, replica::move_check::Ask::Walk { .. }),
-            // What a Soul holds it may always put down: with no mark of its own it takes those of the place the Soul
-            // stands in, and nobody keeps a full hand for the marks of a floor. So does the Soul's own body, at which it
-            // puts by its form. Where it goes is asked on its own.
-            Taken::SetDown(a) => {
-                let tree = self.replica.tree();
-                let held = tree.handle(a.thing).and_then(|h| tree.node(h));
-                let held = held.is_some_and(|n| n.parent() == Some(a.body));
-                !matches!(intent.target, Some(Target::Node(n)) if n == a.body || (held && n == a.thing))
-            }
-            _ => true,
+            Taken::Move(m) if matches!(m.ask, replica::move_check::Ask::Walk { .. }) => false,
+            taken => !self.lets_go(&intent, taken),
         };
         // #8901: a thing kept from the Soul in a closed container is answered as a thing not in the world, as a form's
         // is (#8878), on the paths that do not start in the form runner: a set-down, a put that names a place, an
@@ -5367,10 +5373,10 @@ impl Clock {
                     .history
                     .preview(redo, &self.replica, &world, actor, now)
                 {
-                    Ok(effects) => {
+                    Ok(would) => {
                         if let Some(tx) = &self.edits
                             && tx
-                                .send(CheckJob::Undo(Box::new((id, actor, redo, effects))))
+                                .send(CheckJob::Undo(Box::new((id, actor, redo, would))))
                                 .is_ok()
                         {
                             self.edit_job_out();
@@ -6093,6 +6099,15 @@ impl Clock {
                 }
                 .into());
             }
+            // And whose the load of a prepared lift is: made private to somebody outside the crew meanwhile, it stays.
+            if checked.is_ok()
+                && let Some(r) = members.iter().find_map(|m| self.private_prepared(m))
+            {
+                if let Ok(Some(pm)) = &mut checked {
+                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                }
+                checked = Err(r.into());
+            }
             // The walkers' map takes the part as they see it (`town_part`), the replica the whole part.
             let town = checked
                 .as_ref()
@@ -6473,6 +6488,7 @@ impl Clock {
                     souls,
                     maps,
                     places,
+                    found,
                 } = k;
                 let (guard, classes, maps, places) =
                     held.insert((guard, classes, maps, Some(places)));
@@ -6549,11 +6565,7 @@ impl Clock {
                         }
                         Ok(())
                     };
-                    let r = if redo {
-                        history.redo(replica, &world, actor, now, &mut rule)
-                    } else {
-                        history.undo(replica, &world, actor, now, &mut rule)
-                    };
+                    let r = history.turn(redo, replica, &world, actor, now, &found, &mut rule);
                     r.map(|r| {
                         let hidden =
                             |t: &replica::tree::Tree, id| self.closed.hidden_from_all(t, id);
@@ -6854,7 +6866,8 @@ impl Clock {
                 )
                 .closing(self.replica.tree(), &|t, parent| {
                     self.closed.holds(t, parent)
-                });
+                })
+                .through(c.stood.clone());
                 let mut commit = || {
                     sim::edit::commit_guarded_classes_with(
                         &mut self.replica,
@@ -7212,7 +7225,7 @@ impl Clock {
     }
 
     /// Whether a thing `intent` uses (its target, and what a crew's step names: [`Clock::crew_step`]) is private to
-    /// someone other than its Soul (#3700),
+    /// someone other than its Soul (#3700; `body` and what it holds are its own),
     /// and (#8920) whether the Soul sees it: [`Private::Hidden`] when every such thing is kept from a Soul's body in a
     /// closed container, by the one rule every act asks ([`acts::Acts::hides_from`]).
     fn private_to(
@@ -7231,23 +7244,28 @@ impl Clock {
             Some(Target::Node(n)) => vec![*n],
             _ => Vec::new(),
         };
-        let (names, crew, holds) = step.unwrap_or((target, Vec::new(), None));
+        let (names, crew, joins) = step.unwrap_or((target, Vec::new(), None));
         // A crew that the owner is in now has the owner's yes.
         let souls = std::iter::once(self.soul_of(actor, body)).chain(crew);
         let souls: Vec<Id> = souls.collect();
         let by_soul = matches!(actor, Actor::Soul(_));
         let mut hidden = None;
         for n in names {
-            let whose = |s: &Id| replica::who_may::private_to(tree, n, *s);
-            if souls.iter().any(|s| whose(s).is_none()) {
+            // (what else than let go of it a form does with a thing in the hand, the forms ask)
+            let own = replica::who_may::in_hand(tree, n, body);
+            let whose = |s: &Id| match *s == souls[0] {
+                true => replica::who_may::kept_from(tree, n, (*s, body)),
+                false => replica::who_may::private_to(tree, n, *s),
+            };
+            if own || souls.iter().any(|s| whose(s).is_none()) {
                 continue;
             }
             if !(by_soul && self.forms.hides_from(tree, n, body)) {
                 let marks = replica::who_may::ownership(tree, n);
-                let words = match (holds, whose(&souls[0]), marks) {
-                    (Some(holds), Some(words), Some((owner, _, marked))) => {
+                let words = match (joins, whose(&souls[0]), marks) {
+                    (Some(joins), Some(words), Some((owner, _, marked))) => {
                         let of_a_soul = matches!(owner, Some(replica::who_may::Owner::Soul(_)));
-                        crew_words(marked, &words, of_a_soul, holds)
+                        crew_words(marked, &words, of_a_soul, joins)
                     }
                     _ => String::new(),
                 };
@@ -7258,18 +7276,42 @@ impl Clock {
         hidden.map(Private::Hidden)
     }
 
+    /// Whether `taken` only lets go of something or leaves it: never refused for whose a thing is, whatever marks it or
+    /// the place has got since. A rise, whatever it is aimed at; a set-down of what is in the hand, aimed at that thing
+    /// or at the asker's own body; a form that leaves or puts down ([`sim::forms::lets_go`]). An engine act that lets go
+    /// ([`engine::Verb::lets_go`]) names nothing to ask about, and an activity's leave has its own way, by its join.
+    fn lets_go(&self, intent: &Intent, taken: &Taken) -> bool {
+        let tree = self.replica.tree();
+        match taken {
+            Taken::Move(m) => m.ask == replica::move_check::Ask::Rise,
+            Taken::SetDown(a) => match intent.target {
+                Some(Target::Node(n)) => {
+                    n == a.body || n == a.thing && replica::who_may::in_hand(tree, n, a.body)
+                }
+                _ => false,
+            },
+            Taken::Form(a) => {
+                !a.candidates.is_empty()
+                    && (a.candidates.iter())
+                        .all(|c| self.forms.lets_go(tree, c.this, a.body, &c.form))
+            }
+            // (an engine act that lets go names nothing: [`Clock::crew_step`])
+            Taken::Engine(_) | Taken::Edit(_) | Taken::Undo(_) => false,
+        }
+    }
+
     /// What engine act `a` uses, for whose a thing is: what its parameters name, then the crew (the load of a lift or a
     /// take; a put's place and the parts it joins; the part raised and the bay it is raised into; a goal's site and
     /// load), by the one list [`engine::Act::named`] keeps for the hiding rule. What a crew itself holds is not asked of
     /// its members, but to put it in for good: one whose owner has left the crew is set down, not built in. One that
     /// only lets go ([`engine::Verb::lets_go`]) of what its asker has a part in names nothing: that is always allowed,
-    /// whoever's the place. With it the Souls who are in the crew now, when the asker is, and for a crew's step whether
-    /// the crew holds a load. `None` for any other act, a leave among them ([`engine::Engine::leave_join`]).
+    /// whoever's the place. With it the Souls who are in the crew now, when the asker is, and for a crew's step how its
+    /// owner can join. `None` for any other act, a leave among them ([`engine::Engine::leave_join`]).
     fn crew_step(
         &self,
         tree: &replica::tree::Tree,
         a: &engine::Act,
-    ) -> Option<(Vec<Id>, Vec<Id>, Option<bool>)> {
+    ) -> Option<(Vec<Id>, Vec<Id>, Option<Joins>)> {
         use engine::Verb;
         let uses = matches!(
             a.verb,
@@ -7290,7 +7332,12 @@ impl Clock {
         names.extend(aimed);
         let souls = crew.map_or(Vec::new(), |crew| e.souls_in(crew));
         let alone = matches!(a.verb, Verb::Decline | Verb::Land | Verb::Stop);
-        Some((names, souls, (!alone).then_some(load.is_some())))
+        let joins = match a.verb {
+            _ if load.is_some() => Joins::OnceDown,
+            Verb::Lift | Verb::Take | Verb::Raise => Joins::Taking,
+            _ => Joins::Now,
+        };
+        Some((names, souls, (!alone).then_some(joins)))
     }
 
     /// Whether the asker of engine act `a` has a part in what it is aimed at ([`engine::Engine::has_part_in`]), or is
@@ -7386,6 +7433,32 @@ impl Clock {
         let load = self.engine.as_ref()?.prepared_load(m)?;
         let body = self.open.get(&m.answer_intent()?)?.body;
         self.first_hidden(self.replica.tree(), body, [load], None)
+    }
+
+    /// The refusal of prepared lift `m` whose load is private by now to somebody who is not in its crew, as the intake
+    /// refuses it.
+    fn private_prepared(&self, m: &crate::assembly::Ready) -> Option<Refusal> {
+        if m.step != crate::assembly::Step::GenericLift {
+            return None;
+        }
+        let e = self.engine.as_ref()?;
+        let load = e.prepared_load(m)?;
+        let open = self.open.get(&m.answer_intent()?)?;
+        let tree = self.replica.tree();
+        let words = |s: Id| replica::who_may::private_to(tree, load, s);
+        let whose = words(self.soul_of(open.actor, open.body))?;
+        if e.souls_in(m.activity)
+            .into_iter()
+            .any(|s| words(s).is_none())
+        {
+            return None;
+        }
+        let (owner, _, marked) = replica::who_may::ownership(tree, load)?;
+        let of_a_soul = matches!(owner, Some(replica::who_may::Owner::Soul(_)));
+        Some(Refusal {
+            name: "object.private",
+            detail: crew_words(marked, &whose, of_a_soul, Joins::Taking),
+        })
     }
 
     /// The first of `given`, then `aimed`, not in the tree or kept from the Soul of `body` in a closed container.
@@ -9765,7 +9838,8 @@ impl Clock {
         let may = |t: Id| {
             t != body
                 && c.body(t).is_none()
-                && replica::who_may::private_to(tree, t, soul).is_none()
+                && (replica::who_may::in_hand(tree, t, body)
+                    || replica::who_may::kept_from(tree, t, (soul, body)).is_none())
                 && !self.forms.hides_from(tree, t, body)
         };
         // What offers the form is said first: a world where nothing does refuses it so, wherever the body stands.
@@ -11047,9 +11121,11 @@ impl Clock {
             kept.started.insert(key, (id, now));
             busy.insert(h.body);
             if let Err(r) = started.map_err(Told::words_only) {
+                // #10487: as everybody may read it, for the note is for everybody.
+                let words = self.unsaid_to_all(&r.detail).unwrap_or(r.detail);
                 // Told once for each reason, at its second refusal running.
-                if kept.refuse(key, r.name, &r.detail) {
-                    refusals.push((timed, h, (r.name, r.detail)));
+                if self.entry_ends.1.refuse(key, r.name, &words) {
+                    refusals.push((timed, h, (r.name, words)));
                 }
             }
         }
@@ -12379,7 +12455,7 @@ impl Clock {
                     && matches!(c.verdict, sim::commit::Verdict::Yes)
             });
             if taking.is_some_and(|c| {
-                replica::who_may::private_to(self.replica.tree(), c.node, soul).is_some()
+                replica::who_may::kept_from(self.replica.tree(), c.node, (soul, act.body)).is_some()
             }) {
                 self.end(id, |c| c.refusal(actor, sequence, "object.private"));
                 continue;
@@ -15460,7 +15536,7 @@ fn edit_checker(
                     CheckJob::Edit(id, e, reserved, end) => (id, e, reserved, end),
                     // An undo or a redo (#3694): the creator, G2's rule and the maps on its previewed part.
                     CheckJob::Undo(job) => {
-                        let (id, actor, redo, effects) = *job;
+                        let (id, actor, redo, would) = *job;
                         // Its time by stage, as an edit's (#5216, #8714).
                         let stages = measures::EditStages::start();
                         let (snapshot, late) = match walkers.fresh(need, fresh_wait) {
@@ -15499,7 +15575,7 @@ fn edit_checker(
                                     actor,
                                     creator: who,
                                     redo,
-                                    effects,
+                                    would,
                                     copy: &copy,
                                     kinds: &kinds,
                                     entries: &entries,

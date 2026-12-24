@@ -182,7 +182,9 @@ Not defined yet, and refused with the name of the task that adds it: `reactions`
 **A thing the world itself moves** (section 12, `roams`, [#10179](https://github.com/soulsimulation/soulsimulation/issues/10179)).
 `{"within_mm", "speed_mm_s", "hurry_mm_s"?, "rest_us": [shortest, longest], "body"?}`: how far from where a creator put
 it it goes, how fast it walks, how fast it gets out of somebody's way (left out: twice as fast), its shortest and its
-longest rest, and the released body it is drawn with (left out: its own look). It is a thing, never a Soul: no mind, no
+longest rest, and the released body it is drawn with (left out: its own look). The page doesn't yet draw such a thing by
+`body` or by its kind's own parts: one whose `looks.model` names a look the page has is drawn by that, any other as a plain
+round body of its size. It is a thing, never a Soul: no mind, no
 owner, in no list and no count of Souls, and nobody can tell it what to do. It walks on ground a grown body may stand on,
 clear of doors, stairs and places where somebody stands to use a thing. It keeps to the floor it was put on, the open
 ground, a storey of a building, a flat roof or a deck, and makes way for everybody there. It is its middle that keeps as
@@ -1123,6 +1125,11 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   never was; and a leave (a form that hands the actor's body out, or one only for who holds a link, `who: {"link"}`,
   that takes that link down; and that links the actor to nothing) is done also when its thing leaves the world while it
   runs, without what it would change on that thing (#9728); and an offer that ended with its withdrawn kind is `kind-withdrawn` only to a body it asked (#8969).
+  A thing given to an act that its effects move, remove, tie to, or pour from or into is asked whose it is like the act's
+  own thing, both as the act starts and as its effects land: `object.private`. A place to sit or lie on is asked before
+  the body is handed into it, so a refused one leaves the body on its feet. One's own body and what it holds are one's
+  own, whoever's the place is; a thing in the hand marked as another's is put down or passed on, not used up. Letting go
+  is never refused for whose a thing or a place is: a set-down of what is held, getting up from a place, and a leave.
   Anywhere a point, slot or value is expected, `{"arg": <name>}` uses an argument. Two more types are a **choice from
   the form's own closed list**, `of`: `field` (two or more of this kind's state fields, of one type) and `value` (two
   or more values). A `set` or a `state` need may name a field argument as its `field`, and a value argument as its

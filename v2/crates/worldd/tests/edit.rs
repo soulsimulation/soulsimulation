@@ -2026,6 +2026,54 @@ fn i10471_a_box_or_a_surface_larger_than_a_kind_s_is_refused() {
     w.close();
 }
 
+/// #10490: an outline or a line of 4,096 points is written; whatever way an edit writes it, one with more is refused by
+/// name, with nothing written.
+#[test]
+fn i10490_an_outline_or_a_line_has_4096_points_at_most() {
+    use replica::edit::reach::{POINTS_MOST, TOO_LARGE};
+    use replica::select::{F_LINE, F_OUTLINE};
+    let mut w = W::new();
+    let (_, cr, _) = w.furnish();
+    let most = i64::try_from(POINTS_MOST).unwrap();
+    let points = |from: i64, to: i64| -> Vec<Value> {
+        (from..to)
+            .map(|k| Value::Array(vec![mm(k), mm(0)]))
+            .collect()
+    };
+    for field in [F_LINE, F_OUTLINE] {
+        let set = |n: i64| Op::Set {
+            node: Ref::Node(cr),
+            field,
+            to: Value::Array(points(0, n)),
+        };
+        let more = |from: i64, to: i64| Op::Rows {
+            node: Ref::Node(cr),
+            field,
+            rows: points(from, to),
+        };
+        let v = w.live.version();
+        w.edit(w.creator(), v, vec![set(most - 1), more(most - 1, most)])
+            .expect("the most there may be");
+        let (log, v) = (w.log_hash(), w.live.version());
+        for (ops, at) in [
+            (vec![set(most + 1)], 0),
+            (vec![more(most, most + 1)], 0),
+            (vec![more(0, 9), more(most, most + 1)], 1),
+            (
+                vec![set(most - 1), more(most - 1, most), more(most, most + 1)],
+                2,
+            ),
+        ] {
+            let r = w.edit(w.creator(), v, ops).expect_err("too many");
+            assert_eq!((r.op, r.name), (Some(at), TOO_LARGE), "{r:?}");
+        }
+        assert_eq!(w.log_hash(), log, "nothing refused reached the log");
+        w.edit(w.creator(), v, vec![more(0, 9), set(most - 5)])
+            .expect("no more of them");
+    }
+    w.close();
+}
+
 #[test]
 fn a2_zones_are_named_land_uses_with_an_outline() {
     use replica::edit::claims::F_ZONES;
