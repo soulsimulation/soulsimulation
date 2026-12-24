@@ -47,7 +47,11 @@ No store setting goes in `directory.env`: secrets.env is the one place, and ever
 - **A piece seals** when its oldest record has waited 10 s less the slowest of the last 16 uploads and 0.1 s (two
   polls of 50 ms: the hand-over and the look), at 8 MiB, or at once when a record holds an act that cannot be undone.
   So no acknowledged act is older than 10 s when its piece lands, a busy world uploads a piece about every 10 s, and
-  **a world with no new records uploads nothing.**
+  **a world with no new records uploads nothing.** A piece holds 8 MiB of records at most, and one longer record goes
+  alone, so after the store was away what waited goes in pieces of the usual size (#10474).
+- **While the store is away** (#10474) the shipper keeps the one piece it tries, the same until it has landed, and up to
+  64 MiB of records wait in memory; the rest stay in the log on the disk, which the compactor keeps, and are read from
+  there once the store answers. Nothing is dropped.
 - **A stop ships what waits** (#9732). At SIGTERM or SIGINT the shipper is asked first and from then on seals at each
   look, however young the records are. Once the stream's backup is drained, the stop waits for the records the log had
   then, 3 s at most and inside the stop's own limit, and says one line: `worldd: the log's last records are in the store
@@ -56,7 +60,8 @@ No store setting goes in `directory.env`: secrets.env is the one place, and ever
   after that wait began. A crash, a kill or a lost machine still loses up to the 10 s.
 - **How far behind it is** (#9769): `health.json`'s `shipping` has `waiting`, the records on the disk that are not in the
   store yet, and `behind_s`, how long the oldest known to has waited. Both go on counting while the store gives no answer
-  and before the claim is held. Up to about 20 s is a world that keeps up; the watcher tells it from 15 minutes on
+  and before the claim is held. `queued` and `queued_bytes` are those of them that wait in memory, `in_log` those left
+  in the log for later. Up to about 20 s is a world that keeps up; the watcher tells it from 15 minutes on
   ([alerts.md](alerts.md)).
 - **A piece is one object,** created only (`If-None-Match: *`), at T11's part name
   `part/<lineage>/<zone>/<epoch>/<token>/<record>`, its sequence the log record it starts at: `{1: format, 2: T6
@@ -144,6 +149,8 @@ bucket or keys.
 
 - **Shipping from the clock thread,** or a clock thread that waits for an upload: world time stops while the bucket
   is slow.
+- **Sending all that waits as one piece,** or a piece that changes between two tries: a piece has one usual size, and the
+  store finds its own bytes at the next try (#10474).
 - **A seal age of a fixed 10 s:** the upload's own time pushes the oldest act past the loss bar.
 - **Releasing an act that cannot be undone on `landed`:** a takeover from the record's older mark rolls it back.
 - **Moving the directory record at every piece:** twice the writes, over the $2 bar.
