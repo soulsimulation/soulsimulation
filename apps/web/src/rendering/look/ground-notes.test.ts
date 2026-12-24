@@ -65,6 +65,8 @@ void test('what is near the camera comes first, and what is not there yet is sai
   const { ground, standing } = place(), notes = new GroundNotes(); notes.start({ x: 0, z: 0, size: 256, base: 0 }, SIDE, ground, standing, SCALES, [EVERYWHERE], { x: 5, z: 5 }); assert.equal(notes.knows(5, 5, 8), false);
   notes.turn(); while (!notes.knows(5, 5, 18)) notes.step(-Infinity); assert.ok(notes.busy && !notes.knows(5, 5, 100)); assert.notEqual(notes.height(5, 5), null);
   while (notes.busy) notes.step(-Infinity); assert.ok(notes.knows(5, 5, 1000));
+  // a coarser one, for a wide square, in larger tiles
+  const wide = new GroundNotes(); wide.start({ x: 0, z: 0, size: 640, base: 0 }, 512, ground, standing, SCALES, [EVERYWHERE], { x: 5, z: 5 }); finish(wide); assert.ok(Math.abs(wide.height(-20, 11)! - notes.height(-20, 11)!) < 0.02 && Math.max(...[-3, -2, -1, 0, 1, 2, 3].map((x) => wide.mark(x, -0.42 * x, 0))) > 0.4 && wide.knows(0, 0, 400));
   // given up half way: nothing half made stays
   notes.start({ x: 64, z: 0, size: 256, base: 0 }, SIDE, ground, standing, SCALES, [], { x: 5, z: 5 }); notes.step(-Infinity); notes.stop(); assert.ok(!notes.busy && notes.knows(5, 5, 40)); notes.dispose(); assert.equal(notes.height(5, 5), null);
 });

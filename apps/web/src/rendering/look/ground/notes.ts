@@ -9,8 +9,6 @@ import { meets, type Square } from './still.ts';
 
 /** Squares along a tile, and how much finer things are drawn than the ground (as in map.ts). */
 const N = 128, FINE = 2, M = N * FINE;
-/** Tiles along the square, before any that lie across its edge. */
-export const TILES = 8;
 /** Squares round a tile that the blurs reach; how far the wide one goes; every so many squares a colour is kept. */
 const PAD = 32, WIDE = 20, HUE = 4, HUES = N / HUE;
 /** Metres: a thing that changed may reach so far beyond the square it was counted in. */
@@ -80,10 +78,9 @@ export class GroundNotes {
   private marked = '';
   /** Still at it? */
   get busy() { return !!this.work; }
-  /** Begins the tiles of a square. Tiles in use are kept, but for those where something `changed` or other meshes lie now. */
+  /** Begins the tiles of a square with `side` places to each side, as fine as the picture has them. Tiles in use are kept, but for those where something `changed` or other meshes lie now. */
   start(region: Region, side: number, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, changed: readonly Square[], eye: { x: number; z: number }) {
-    const { x, z, size } = region, wide = size / TILES, cell = wide / N, a = Math.floor((x - size / 2) / wide + 1e-6), b = Math.floor((z - size / 2) / wide + 1e-6), count = Math.max(Math.ceil((x + size / 2) / wide - 1e-6) - a, Math.ceil((z + size / 2) / wide - 1e-6) - b);
-    if (side !== N * TILES) throw new Error('the notes and the picture have other squares');
+    const { x, z, size } = region, cell = size / side, wide = cell * N, a = Math.floor((x - size / 2) / wide + 1e-6), b = Math.floor((z - size / 2) / wide + 1e-6), count = Math.max(Math.ceil((x + size / 2) / wide - 1e-6) - a, Math.ceil((z + size / 2) / wide - 1e-6) - b);
     const marked = `${cell}|${scales.contact}|${scales.gather}|${scales.growth}|${scales.wind}`, had = this.next ?? this.shown; if (marked !== this.marked) { this.marked = marked; changed = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; }
     this.next = { a, b, wide: count, cell, tiles: [] }; this.work = this.make(this.next, had && had.cell === cell ? had : null, grounds, standing, scales, changed.slice(), eye.x, eye.z);
   }
