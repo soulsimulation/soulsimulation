@@ -256,12 +256,15 @@ nightly_tests() {
 }
 # The way back to the last engine from before checkpoint format 2, with that engine itself (#10197): its download and one
 # test, about a minute once this leg's tests are built.
-older_worldd() {
-  step older-worldd bash -c 'set -euo pipefail
+older_worldd() { step older-worldd older_run; }
+# Its failure is kept (`older_failed`) and ends the leg after the other nightly tests ran: the older build is fetched
+# from another machine, and a fetch that fails says nothing of this commit's other tests.
+older_run() {
+  bash -c 'set -euo pipefail
     OLDER_WORLDD=$(tools/older-worldd.sh "$(mktemp -d)")
     export OLDER_WORLDD
     cargo test -p worldd --locked --test edit_served -- --ignored --nocapture --exact \
-      i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it'
+      i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it' || older_failed=1
 }
 gap_rows() {
   cat crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs | awk '
@@ -819,6 +822,7 @@ if on worldd-nightly && [[ -n $full ]]; then stair_seeds || stair_failed=1; fi
 if on worldd-nightly && [[ -n $full ]]; then older_worldd; fi
 if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
 [[ -z ${stair_failed:-} ]] || { echo "ci.sh: the stair's hundred seeds are under their bar (#9251)" >&2; exit 1; }
+[[ -z ${older_failed:-} ]] || { echo "ci.sh: a world an older build made did not pass here, or that build could not be fetched (#10197)" >&2; exit 1; }
 if on worldd-slots && [[ -n $full ]]; then tests_worldd_slots; fi
 # Both in release (#6365): in a debug build on 48 cores sim's lib tests alone took 12 minutes and worldd's eden.rs 52.
 for k in 0 1; do if on "facts-sim-$k" && [[ -n $full ]]; then tests_facts sim "$k/2" --release; fi; done
