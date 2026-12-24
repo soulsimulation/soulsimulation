@@ -133,6 +133,7 @@ export class StreamPlayer { static fromBaseline() { return new StreamPlayer(); }
 
   const url = `${base}/w/${eden}/`, about = await (await fetch(`${url}llms.txt`)).text();
   assert.ok(about.includes(`${url}things.json`), about);
+  assert.ok(about.includes(`  - Old Hall (the hall, main house): ${url}things/old-hall.glb\n`), about);
   const page = await (await fetch(url)).text();
   assert.ok(page.replace(/<[^>]+>/g, ' ').includes(`${url}things.json`), 'the page\'s text says where');
   assert.ok(page.slice(0, page.indexOf('</head>')).includes(`<link rel="alternate" type="application/json" href="${url}things.json"`), 'and so does its head, for a reader that cuts the page short');

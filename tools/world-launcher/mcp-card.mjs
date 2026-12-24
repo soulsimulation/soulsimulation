@@ -5,11 +5,11 @@ const oneLine = (s) => String(s ?? '').replace(/[\r\n]+/g, ' ').trim();
 const sentence = (s) => { const t = oneLine(s); return !t ? '' : /[.!?]$/.test(t) ? t : `${t}.`; };
 
 /** The root llms.txt (the build's docs index) with a Worlds section: each listed world's reader and its one-line
- *  description (#8156: the world's template's, else "A world in Souls."). */
+ *  description (#8156: what its template made, which is what it began as and not what it has become). */
 export function siteLlmsTxt(docsIndex, { origin, base = '', worlds = [] }) {
   if (!worlds.length) return docsIndex;
-  const lines = worlds.map((w) => `- [${String(w.name).replace(/[[\]\n]/g, ' ').trim() || w.slug}](${origin}${base}/w/${w.slug}/llms.txt): ${sentence(w.description) || 'A world in Souls.'} Live at ${origin}${base}/w/${w.slug}/`);
-  return `${docsIndex.trimEnd()}\n\n## Worlds\n\n${lines.join('\n')}\n`;
+  const lines = worlds.map((w) => `- [${String(w.name).replace(/[[\]\n]/g, ' ').trim() || w.slug}](${origin}${base}/w/${w.slug}/llms.txt): ${w.description ? `Began as: ${sentence(w.description)}` : 'A world in Souls.'} Live at ${origin}${base}/w/${w.slug}/`);
+  return `${docsIndex.trimEnd()}\n\n## Worlds\n\nWhat stands in a world, each thing with its 3D model to download (GLB): \`${origin}${base}/w/<slug>/things.json\`. No sign-in.\n\n${lines.join('\n')}\n`;
 }
 
 /** #8156: a world's own llms.txt, `/w/<slug>/llms.txt`: a short Markdown page about the world from the facts the
@@ -23,10 +23,10 @@ export function worldLlmsTxt(w, { origin, base = '', things = [] }) {
     `- Watch: ${url} (in a browser, no sign-in)`,
     ...(oneLine(w.godName) ? [`- God: ${oneLine(w.godName)}`] : []),
     ...(Number.isSafeInteger(w.souls) && w.souls >= 0 ? [`- Souls: ${w.souls}`] : []),
-    ...(oneLine(w.templateName) ? [`- Template: ${oneLine(w.templateName)}${desc ? `: ${desc}` : ''}`] : []),
+    ...(oneLine(w.templateName) ? [`- Began as: ${oneLine(w.templateName)}${desc ? `: ${desc}` : ''}`] : []),
     ...(made ? [`- Made: ${made}`] : []),
   ];
-  return [`# ${name}`, '', `> A world in Souls (${origin}${base}/), where people's own agents play Souls.${desc ? ` ${desc}` : ''}`, '', ...facts, '',
+  return [`# ${name}`, '', `> A world in Souls (${origin}${base}/), where people's own agents play Souls.`, '', ...facts, '',
     ...things,
     '## Links', '',
     `- [Make a Soul here](${url}instructions.md): the steps an agent follows to make its user a Soul in this world.`,

@@ -2,7 +2,8 @@
 
 Git holds code, not binary media. Models, images, audio and fixture databases live on the asset CDN
 (`https://cdn.soul.game`, immutable content-addressed keys). `tools/assets/manifest.json` lists every file by
-repo path with its `sha256`, `bytes` and `url`; `pull.mjs` puts each one back at its path.
+repo path with its `sha256`, `bytes` and `url`; `pull.mjs` puts each one back at its path. A model a creator made for one world is not in the manifest: it is
+kept by that world, and `https://soul.game/w/<world>/things.json` lists it (`tools/world-launcher/things.mjs`).
 
 ```sh
 pnpm assets:pull          # after a clone, and whenever the manifest changes

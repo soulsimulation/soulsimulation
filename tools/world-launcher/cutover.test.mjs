@@ -350,6 +350,7 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   for (const d of [data, client, bodies, web]) mkdirSync(d, { recursive: true });
   const described = (name, text) => { const bytes = Buffer.from(text); writeFileSync(join(client, name), bytes); return { name, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }; };
   const files = [described('replica.js', 'test module'), described('replica_bg.wasm', 'test wasm')];
+  writeFileSync(join(web, 'llms.txt'), '# Souls\n');
   writeFileSync(join(client, 'soul-client.json'), JSON.stringify(listing(described, files)));
   // #6398: the pin's copy the release lays beside the set (v2/client/pin.mjs `served`)
   writeFileSync(join(client, 'release.json'), JSON.stringify({ version: '3.0.0', sha256: 'a'.repeat(64), bytes: 1, kit: { version: '2.2', protocol: 2 }, minVersion: '2.9.0',
@@ -393,6 +394,9 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   const fresh = list.worlds.find(w => w.slug === 'fresh');
   assert.equal(fresh?.name, 'Fresh Fields', 'listed under its directory label'); assert.equal(fresh.engine, 'new'); assert.equal(fresh.url, '/w/fresh/?dev=1');
   assert.deepEqual(list.worlds.map(w => w.slug).sort(), ['eden', 'fresh'], 'the unlisted, previewed and archived routes are not listed');
+  const told = await (await get('/llms.txt')).text(), map = await (await get('/sitemap.xml')).text();
+  assert.ok(told.includes('[Fresh Fields]') && map.includes('/w/fresh/'), '#10497: an agent and a crawler are told of it too');
+  for (const text of [told, map]) assert.doesNotMatch(text, /w\/(quiet|draft|gone)\//, 'and of no unlisted, previewed or archived one');
   assert.equal(fresh.souls, 3, '26 Nov: the Souls in it now, from the directory\'s row');
   assert.equal(fresh.activities, 1, '#6808: its started joint activities, from the directory\'s row');
 

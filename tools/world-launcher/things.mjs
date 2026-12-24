@@ -169,11 +169,14 @@ export function thingsJson(things, { name, url, readAt }) {
   };
 }
 
-/** The lines a world's llms.txt says about taking its things; null when it has no file to give. */
-export const thingsLines = (url) => ['## Take things from here', '',
+/** The lines a world's llms.txt says about taking its things; with `things` (thingsOf), the named places by their addresses. */
+export const thingsLines = (url, things = null) => ['## Take things from here', '',
   `A model a creator put in this world can be downloaded as a GLB, with no sign-in, unless its maker reserved it.`, '',
   `- [What stands here](${url}things.json): each named place and thing, with its GLB address, position and licence when stated.`,
-  `- One place as one file: \`${url}things/<name>.glb\`, with the name in lower case and hyphens. An unknown name answers with the names there are.`, ''];
+  `- One place as one file: \`${url}things/<name>.glb\`, with the name in lower case and hyphens. An unknown name answers with the names there are.`,
+  ...placesWithFiles(things).map(([p, n]) => `  - ${p.name}${p.others.length ? ` (${p.others.join(', ')})` : ''}: ${url}things/${n}.glb`), ''];
+
+const placesWithFiles = (things) => (things ? [...addresses(things).names].filter(([v]) => v.outline) : []);
 
 /**
  * The reader. `list(world, who)` answers `{things, readAt}`, and `glb(world, place, parts, who)` `{bytes, etag, left}`; both

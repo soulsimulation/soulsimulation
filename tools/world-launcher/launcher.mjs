@@ -365,15 +365,28 @@ export async function openLauncher(cfg = {}) {
    *  where a viewer reads it, its models from its own gateway (the uploads any viewer is served). Answers true when it
    *  took the request; a world without a stream of its own, or an unlisted one, has none (as its llms.txt). */
   const thingsReader = worldThings({ log: (s) => log(s), ...cfg.worldThings });
+  /** What the reader needs of a world; null when it has no public stream of its own. */
+  function thingsWorld(w) {
+    const stream = cutover?.v2Stream(w), replica = stream ? cutover.replicaFiles(w) : null, gateway = stream ? cutover.gatewayAt(w) : null;
+    return w && stream && replica && gateway ? { key: w.slug, name: w.name ?? w.slug, url: `${publicOrigin}${wp(w.slug)}/`, stream: new URL(stream, cfg.soulNamesOrigin ?? publicOrigin).href, uploads: `http://${gateway.host}:${gateway.port}/v2/uploads/`, replica } : null;
+  }
+  const thingsAsker = (req) => (behindProxy ? addressKey(req.headers['x-forwarded-for']) : null);   // #2543
+  /** #10497: a world's llms.txt lines about its things, with its places named when they are read within `waitMs`. */
+  async function thingsAbout(req, w, waitMs = cfg.thingsAboutMs ?? 5000) {
+    const world = thingsWorld(w);
+    if (!world) return [];
+    let timer; const late = new Promise((ok) => { timer = setTimeout(ok, waitMs, null); });
+    const got = await Promise.race([thingsReader.list(world, thingsAsker(req)).catch(() => null), late]);
+    clearTimeout(timer);
+    return thingsLines(world.url, got?.things ?? null);
+  }
   async function worldThingsRoute(req, res, slug, rest) {
     const file = rest === '/things.json' ? null : /^\/things\/([^/]{1,200})\.glb$/.exec(rest)?.[1];
     if (file === undefined || (req.method !== 'GET' && req.method !== 'HEAD')) return false;
-    const w = registry.get(slug) ?? routeOnlyWorld(slug), stream = cutover?.v2Stream(w), replica = stream ? cutover.replicaFiles(w) : null, gateway = stream ? cutover.gatewayAt(w) : null;
-    if (!w || !stream || !replica || !gateway) return false;
+    const w = registry.get(slug) ?? routeOnlyWorld(slug), world = thingsWorld(w);
+    if (!world) return false;
     if (isUnlisted(w)) { json(res, 404, { ok: false, code: 'world.unlisted' }); return true; }
-    const url = `${publicOrigin}${wp(w.slug)}/`, open = { 'access-control-allow-origin': '*' };   // any page may load them, as any viewer may
-    const world = { key: w.slug, name: w.name ?? w.slug, url, stream: new URL(stream, cfg.soulNamesOrigin ?? publicOrigin).href, uploads: `http://${gateway.host}:${gateway.port}/v2/uploads/`, replica };
-    const who = behindProxy ? addressKey(req.headers['x-forwarded-for']) : null;   // #2543
+    const { url } = world, open = { 'access-control-allow-origin': '*' }, who = thingsAsker(req);   // any page may load them, as any viewer may
     try {
       const { things, readAt } = await thingsReader.list(world, who);
       if (file === null) { json(res, 200, thingsJson(things, { name: world.name, url, readAt }), { ...open, 'cache-control': 'public, max-age=60' }); return true; }
@@ -1532,9 +1545,13 @@ export async function openLauncher(cfg = {}) {
   }
   /** #894: every response of an unlisted world says noindex, whatever the world sent (listing read per response, so
    *  listing or unlisting a world applies at once); a listed world's own headers pass unchanged. */
+  const notServed = `No world is at this address. The worlds there are: ${publicOrigin}${B}/llms.txt, under Worlds.`;
+  /** The worlds a crawler or an agent is told of: those the world list shows, also one with only a new-engine route
+   *  (#10497). While the routes cannot be read, the registry's own. */
+  const toldWorlds = () => { let routed = []; try { routed = routeOnlyWorlds(); } catch { /* the page of each says so itself */ } return publicWorlds([...registry.worlds, ...routed].filter((w) => !closing.has(w.slug))); };
   /** #897: the site's docs index (the build's llms.txt plus every listed world's reader, from the registry per request); null when the web app is not built. */
   function siteIndex() { let idx; try { idx = readFileSync(join(webDir, 'llms.txt'), 'utf8'); } catch { return null; }
-    return siteLlmsTxt(idx, { origin: publicOrigin, base: B, worlds: publicWorlds(registry.worlds.filter((w) => !closing.has(w.slug))).map((w) => ({ ...w, description: templateDescription(w.template) })) }); }
+    return siteLlmsTxt(idx, { origin: publicOrigin, base: B, worlds: toldWorlds().map((w) => ({ ...w, description: templateDescription(w.template) })) }); }
   /** #6198: the chat-app connector (soul's src/mcp/server.mjs) answers the site's MCP card and every world's /mcp; the
    *  front door routes them to it (v2/tools/ops/proxy). One that reaches this server anyway is not found here, and never
    *  reaches a world. */
@@ -1646,7 +1663,7 @@ export async function openLauncher(cfg = {}) {
     }
     if (!w) {
       if ((req.headers.accept ?? '').includes('text/html')) { res.writeHead(404, { 'content-type': 'text/html; charset=utf-8' }).end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>No such world</title><body style="font:16px system-ui;max-width:640px;margin:12vh auto;padding:0 20px"><h1>No world called “${slug.replace(/[<>&"]/g, '')}” here</h1><p><a href="${B}/">See the worlds here</a>, or make a new one.</p>`); return; }
-      json(res, 404, { ok: false, code: 'world.not-served', slug }); return;
+      json(res, 404, { ok: false, code: 'world.not-served', slug, message: notServed }); return;
     }
     // #2540: uploads paused site-wide: a POST to one of the world's upload routes is answered here (reads and everything else pass)
     if (req.method === 'POST' && UPLOAD_ROUTE.test(url.pathname.slice(wp(slug).length)) && !registry.site().uploads) { res.shouldKeepAlive = false; json(res, 503, ...SITE_PAUSED.uploads); return; }
@@ -2262,7 +2279,7 @@ export async function openLauncher(cfg = {}) {
       if (to) { res.writeHead(302, { location: to, 'cache-control': 'no-store' }).end(); return; }
       const world = path.match(/^\/w\/([^/]+)(?:\/|$)/)?.[1];
       if (world) {
-        if (!SLUG_RE.test(world)) { json(res, 404, { ok: false, code: 'world.not-served' }); return; }
+        if (!SLUG_RE.test(world)) { json(res, 404, { ok: false, code: 'world.not-served', message: notServed }); return; }
         if (path === `/w/${world}`) { res.writeHead(308, { location: `${wp(world)}/${url.search}` }).end(); return; }
         // #897: an unlisted world has no public reader (its page and skills still answer at their URLs)
         let plain = path; try { plain = decodeURIComponent(path); } catch { /* malformed: compared as sent */ }
@@ -2273,9 +2290,9 @@ export async function openLauncher(cfg = {}) {
           if (w && isUnlisted(w)) { json(res, 404, { ok: false, code: 'world.unlisted' }); return; }
           if (w) {
             if (oldCold(w)) await directoryWorlds();   // its Soul count is the directory's (at most every 10 s)
-            const row = w.routeOnly ? describeRouteOnly(w) : describe(w);
+            const row = w.routeOnly ? describeRouteOnly(w) : describe(w), things = req.method === 'HEAD' ? [] : await thingsAbout(req, w);
             res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'cache-control': 'no-cache' })
-              .end(req.method === 'HEAD' ? undefined : worldLlmsTxt({ ...row, description: templateDescription(row.template) }, { origin: publicOrigin, base: B, things: cutover?.v2Stream(w) ? thingsLines(`${publicOrigin}${wp(w.slug)}/`) : [] }));
+              .end(req.method === 'HEAD' ? undefined : worldLlmsTxt({ ...row, description: templateDescription(row.template) }, { origin: publicOrigin, base: B, things }));
             return;
           }
         }
@@ -2295,7 +2312,7 @@ export async function openLauncher(cfg = {}) {
         // #894: what crawlers are told (crawl.mjs); answered here, no world is woken. The sitemap is read from the registry
         // per request, so a world listed or unlisted appears or drops out at once.
         if (path === '/robots.txt') { res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600' }).end(req.method === 'HEAD' ? undefined : robotsTxt({ origin: publicOrigin, base: B })); return; }
-        if (path === '/sitemap.xml') { res.writeHead(200, { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'no-cache' }).end(req.method === 'HEAD' ? undefined : sitemapXml({ origin: publicOrigin, base: B, pages: docsPages(), worlds: publicWorlds(registry.worlds.filter((w) => !closing.has(w.slug))) })); return; }
+        if (path === '/sitemap.xml') { res.writeHead(200, { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'no-cache' }).end(req.method === 'HEAD' ? undefined : sitemapXml({ origin: publicOrigin, base: B, pages: docsPages(), worlds: toldWorlds() })); return; }
         // The home page is an app: a reader that prefers Markdown (wantsMarkdown) gets the docs index, the same text as /llms.txt;
         // either answer names it in a Link header, for a reader that got the page.
         if (path === '/') { res.setHeader('vary', 'Accept'); res.setHeader('link', `<${publicOrigin}${B}/llms.txt>; rel="alternate"; type="text/markdown"`); const idx = wantsMarkdown(req.headers.accept) ? siteIndex() : null;
