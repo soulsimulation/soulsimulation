@@ -85,6 +85,10 @@ test('a Soul with no look of its own wears the one made up from its id, as on th
     [6, new Map([[8, [new Map<number, unknown>([[2, arrives], [7, [new Map<number, unknown>([[1, 5], [2, id(102)], [3, 'souls:body-of@1'], [4, [id(2), [w, 2]]], [5, 0], [6, everyone]])]]])]]])]]);
   const read = nodesOf(bundle), soul = (n: number) => `soul-${'07'.repeat(16)}-${n}`, [w0, ...bodies] = [raw(0, place, null), ...[1, 2, 3, 4, 5, 6].map((n) => raw(n, kind, 0))].map(read);
   assert.deepEqual(bodies.map((n) => n.soul), [soul(1), soul(2), undefined, undefined, undefined, undefined]);
+  // the other places a link can come in: with what was on its way as the window begins, and with an arrival from elsewhere
+  const map = (o: object) => new Map<number, unknown>(Object.entries(o).map(([k, v]) => [Number(k), v])), made = (n: number, to: unknown) => map({ 1: 5, 2: id(110 + n), 3: 'souls:body-of@1', 4: [id(n), [w, n]], 5: 0, 6: to });
+  const ways = map({ 6: map({ 8: [map({ 0: map({ 1: 1, 2: [], 3: [link(1, [w, 1]), link(2, [w, 2], some)] }) }), map({ 2: arrives, 9: map({ 1: 2, 2: id(60), 3: [made(3, everyone), made(4, some)] }) }), map({ 2: arrives, 7: [made(5, some)], 9: map({ 1: 1, 3: [made(6, everyone)] }) })] }) });
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map((n) => nodesOf(ways)(raw(n, kind, 0)).soul), [soul(1), undefined, soul(3), undefined, undefined, undefined]);
   assert.deepEqual([undefined, new Map(), new Map([[5, 1]])].map((b) => nodesOf(b)(raw(1, kind, 0)).soul), [undefined, undefined, undefined], 'a record that cannot be read names nobody');
   const worker = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
     const s: Seeked = { seq: m.seq, at: m.at, start: T0, length: END, next: null, nodes: [w0, bodies[0], bodies[2]], samples: [], timeline: { from: T0, transitions: [{ at: arrives, nodes: [bodies[1]], removed: [], samples: [] }] } };
