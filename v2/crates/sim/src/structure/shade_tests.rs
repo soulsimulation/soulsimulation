@@ -292,9 +292,24 @@ impl World {
     /// The fewest hands with which the site goes on once `place` is filled ([`Structure::hands_to_brace`]), two to a
     /// part, with a part lying ready for every empty place but `none`.
     pub(super) fn hands(&self, place: &str, none: &[&str]) -> Option<u64> {
+        self.hands_if(place, none, true)
+    }
+
+    /// [`World::hands`], where all who hold a part now are of those counted (`ours`), or none of them is.
+    pub(super) fn hands_if(&self, place: &str, none: &[&str], ours: bool) -> Option<u64> {
         let ready = |k: u64| (!none.contains(&self.place_name(k).as_str())).then_some(2);
         let (tree, at) = (self.live.tree(), self.s.slots[place]);
-        self.s.structure.hands_to_brace(tree, self.site, at, ready)
+        let s = &self.s.structure;
+        s.hands_to_brace(tree, self.site, at, ready, |_| ours)
+    }
+
+    /// The empty places whose parts brace the standing part in `place` ([`Structure::to_brace`]), by name.
+    pub(super) fn to_brace(&self, place: &str) -> Vec<String> {
+        let (tree, at) = (self.live.tree(), self.s.slots[place]);
+        let left = self.s.structure.to_brace(tree, self.site, at);
+        let mut left: Vec<String> = left.into_iter().map(|k| self.place_name(k)).collect();
+        left.sort();
+        left
     }
 
     /// A place's name by its number.
