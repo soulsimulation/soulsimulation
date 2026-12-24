@@ -1,0 +1,49 @@
+name: trial-n5-ask-the-way
+on:
+  push:
+    branches: [trial/n5-ask-the-way]
+permissions:
+  contents: read
+concurrency:
+  group: trial-n5-ask-the-way
+  cancel-in-progress: true
+jobs:
+  sim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Format, as a patch
+        run: cd v2 && cargo fmt -p sim -p worldd && git diff -- . ; git checkout -- .
+      - name: The same way, fewer questions
+        run: cd v2 && cargo test --locked -p sim --lib held_route -- --nocapture
+      - name: With other ties, and with every leg asked, it is red
+        run: |
+          cd v2; F=crates/sim/src/host/held_route.rs
+          red() {
+            sed -i "$1" $F; git diff --quiet -- $F && { echo "nothing changed"; exit 1; }
+            if cargo test --locked -p sim --lib i8109 > out.txt 2>&1; then cat out.txt; exit 1; fi
+            grep -E "panicked|left|right|^error|test result|^test " out.txt; git checkout -- $F
+          }
+          red 's/if d < distance\[j\] \&\& may(self, i, j)/if d <= distance[j] \&\& may(self, i, j)/'
+          red 's/let way = self.shortest(Self::open)?;/let way = self.shortest(Self::firm)?;/'
+      - name: Everything of sim
+        run: cd v2 && cargo test --locked -p sim
+      - name: Clippy
+        if: always()
+        run: cd v2 && cargo clippy --locked -p sim --all-targets -- -D warnings
+  worldd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+      - name: All of worldd's library, each way held to the search that asks every leg
+        run: cd v2 && cargo test --locked -p worldd --lib
