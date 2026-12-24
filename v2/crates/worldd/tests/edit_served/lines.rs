@@ -248,8 +248,10 @@ impl Line {
         *self.rows(body).last().expect("a body row")
     }
 
-    /// How far `body` stands on the ground from the stop `name`, mm.
+    /// How far `body` stands on the ground from the stop `name`, mm, once it has stepped down from its seat.
     fn off_stop(&self, body: Id, name: &str) -> i64 {
+        // Its first row on the ground is where its step off begins, in the seat.
+        pass(&self.w, Duration::from_secs(3));
         let (on, slot, p) = self.seat(body);
         assert_eq!((on, slot), (self.w.ground, None), "on the ground by {name}");
         let [x, z] = STOPS.iter().find(|s| s.0 == name).expect("a stop").1;
