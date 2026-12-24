@@ -1315,20 +1315,6 @@ impl Choice {
     fn keeps(&self, job: (u64, Id), at: Vec3, now: Micros) -> bool {
         (self.job, self.at) == (job, at) && now - self.since < LED_SAID
     }
-
-    /// What the build says once the crew has come no nearer for [`LED_SAID`], `late` not standing at its place yet.
-    fn said(&self, late: Id, now: Micros) -> Option<Refusal> {
-        (now - self.since >= LED_SAID).then(|| {
-            let (who, part, secs) = (show(late), show(self.job.1), LED_SAID / 1_000_000);
-            refusal(
-                "member.crew-gathering",
-                format!(
-                    "{who} does not stand at its place by {part} yet, and the crew that is to lift it has come no \
-                     nearer for {secs} s"
-                ),
-            )
-        })
-    }
 }
 
 #[test]
@@ -1336,32 +1322,32 @@ fn i9142_a_crew_that_walks_to_and_fro_between_two_parts_is_counted() {
     let id = |n| Id::new(replica::ids::Scope([1; 16]), n).unwrap();
     let (a, b, sec, m) = ((1, id(1)), (1, id(2)), 1_000_000, 1_000_000);
     let new = || Choice::new(id(9), BTreeSet::new(), a, Vec3::ZERO, 0);
-    let says = |c: &Choice, now| c.said(id(5), now).is_some();
+    let up = |c: &Choice, now| !c.keeps(c.job, c.at, now);
     let [one, two] = [(id(5), [0, 0]), (id(6), [0, 9])];
     let seen = |c: &mut Choice, job, left: &[(Walker, i64)], now| c.seen(job, Vec3::ZERO, left, now);
-    // One stands at its place, the other comes nearer all the time: nothing is said, however long the way is.
+    // One stands at its place, the other comes nearer all the time: the part is kept, however long the way is.
     let mut c = new();
     for t in 0..60 {
         seen(&mut c, a, &[(one, 0), (two, (90 - t) * m)], t * sec);
-        assert!(!says(&c, t * sec), "{t}");
+        assert!(!up(&c, t * sec), "{t}");
     }
-    // It stops short: said 10 s after it last came nearer.
+    // It stops short: given up 10 s after it last came nearer.
     seen(&mut c, a, &[(one, 0), (two, 31 * m)], 68 * sec);
-    assert!(!says(&c, 68 * sec) && says(&c, 69 * sec));
-    // Until then it is kept, and no other part or one that has been moved is.
+    assert!(!up(&c, 68 * sec) && up(&c, 69 * sec));
+    // Until then no other part is kept, nor this one once it has been moved.
     let moved = Vec3::new(1, 0, 0);
     assert!(c.keeps(a, Vec3::ZERO, 68 * sec) && !c.keeps(a, Vec3::ZERO, 69 * sec));
     assert!(!c.keeps(b, Vec3::ZERO, 68 * sec) && !c.keeps(a, moved, 68 * sec));
-    // And no more once it goes on, or another walks to that place in its stead, farther off as they are.
+    // It is kept again once it goes on, or another walks to that place in its stead, farther off as they are.
     seen(&mut c, a, &[(two, 30 * m)], 70 * sec);
-    assert!(!says(&c, 70 * sec));
+    assert!(!up(&c, 70 * sec));
     seen(&mut c, a, &[((id(7), two.1), 60 * m)], 79 * sec);
-    assert!(!says(&c, 88 * sec) && says(&c, 89 * sec));
-    // Nobody walks, and not all stand at their places: said 10 s after the last arrived.
+    assert!(!up(&c, 88 * sec) && up(&c, 89 * sec));
+    // Nobody walks, and not all stand at their places: given up 10 s after the last arrived.
     let mut c = new();
     for t in 0..12 {
         seen(&mut c, a, &[(one, 0)], t * sec);
-        assert_eq!(says(&c, t * sec), t >= 10, "{t}");
+        assert_eq!(up(&c, t * sec), t >= 10, "{t}");
     }
     // To and fro between two parts, 5 s each way, never nearer to either than the time before.
     let mut c = new();
@@ -1373,7 +1359,7 @@ fn i9142_a_crew_that_walks_to_and_fro_between_two_parts_is_counted() {
             (b, t % 5)
         };
         seen(&mut c, job, &[(one, (20 - on) * m)], t * sec);
-        first = first.or(says(&c, t * sec).then_some(t));
+        first = first.or(up(&c, t * sec).then_some(t));
     }
     assert_eq!(first, Some(19), "10 s after its nearest to the second part");
 }
@@ -2417,18 +2403,15 @@ impl Engine {
             {
                 continue;
             }
-            // The first of its crew that does not stand at its place yet.
-            let late = free.iter().zip(&places).find(|(m, (_, point, _))| {
-                walking.contains(&(activity, m.body))
-                    || b.moving(m.body).is_some()
-                    || c.body(m.body).is_none_or(|body| {
-                        body.linear != Vec3::ZERO
-                            || apart(body.pose.position, *point) > crate::bodies::ON_PLACE
-                    })
-            });
-            let late = late.map(|(m, _)| m.body);
             if let Some((stock, slot)) = job
-                && late.is_none()
+                && free.iter().zip(&places).all(|(m, (_, point, _))| {
+                    !walking.contains(&(activity, m.body))
+                        && b.moving(m.body).is_none()
+                        && c.body(m.body).is_some_and(|body| {
+                            body.linear == Vec3::ZERO
+                                && apart(body.pose.position, *point) <= crate::bodies::ON_PLACE
+                        })
+                })
             {
                 let result = self.start_work(
                     &mut tree,
@@ -2504,13 +2487,6 @@ impl Engine {
                         .get(&activity)?
                         .waiting(now)
                         .then_some(BuildWait::CheckingRoom)
-                })
-                // #9142: a build with nothing in its hands whose crew comes no nearer to the part says so too.
-                .or_else(|| {
-                    let (part, slot) = job?;
-                    let choice = self.choices.get(&plan)?;
-                    let said = (choice.job == (slot, part)).then(|| choice.said(late?, now))??;
-                    Some(BuildWait::Refused(said, None))
                 });
             self.build_wait(&mut tree, activity, short, now);
             for (m, (node, point, facing)) in free.iter().zip(places) {

@@ -220,9 +220,8 @@ impl Row {
         said
     }
 
-    /// The first part a crew of the build lifted within `most` of the last join, and how long it took; and each reason
-    /// the build gave until then.
-    fn first_lift(&self, most: Duration) -> (Option<(Id, Duration)>, Vec<String>) {
+    /// The first part a crew of the build lifted within `most` of the last join.
+    fn first_lift(&self, most: Duration) -> Option<Id> {
         loop {
             let lifted = logged(&self.w)
                 .iter()
@@ -235,7 +234,7 @@ impl Row {
             if lifted.is_some() || since > most {
                 let said = self.said();
                 println!("lifted {:?} after {since:?}; said {said:?}", lifted.map(show));
-                return (lifted.map(|id| (id, since)), said);
+                return lifted;
             }
             pass(&self.w, Duration::from_millis(500));
         }
@@ -247,11 +246,9 @@ impl Row {
 #[test]
 fn i9142_a_crew_lifts_the_long_part_it_first_walks_to() {
     let row = row("choice-kept", (0, 4), &EAST, &[]);
-    let (lifted, said) = row.first_lift(Duration::from_secs(60));
-    let (part, _) = lifted.expect("a frame is lifted");
+    let lifted = row.first_lift(Duration::from_secs(60));
+    let part = lifted.expect("a frame is lifted");
     assert_eq!(part, row.frames[0], "the one nearest to them as they set out");
-    let gathering = |s: &String| s.starts_with("member.crew-gathering");
-    assert!(!said.iter().any(gathering), "{said:?}");
 }
 
 /// A pallet stands at each end of the nearest frame, where one of the crew has to stand to lift it. It is given up, and
@@ -267,8 +264,8 @@ fn i9142_a_part_nobody_can_get_to_is_given_up_for_another() {
             ("mars:pallet_crates", -2_900, 700),
         ],
     );
-    let (lifted, _) = row.first_lift(Duration::from_secs(120));
-    let (part, _) = lifted.expect("a frame is lifted");
+    let lifted = row.first_lift(Duration::from_secs(120));
+    let part = lifted.expect("a frame is lifted");
     assert_ne!(part, row.frames[0], "the one between the pallets");
     assert!(row.frames.contains(&part));
 }
