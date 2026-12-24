@@ -116,6 +116,18 @@ impl Unstick for Town {
     /// Whether the point is its own nearest legal point ([`crate::mover::Surface::keeps`]). A crowd's step asides ask
     /// this for each spot they try, on the ground or off it.
     fn legal(&self, node: Id, at: Vec3) -> bool {
-        self.surfaces.get(&node).is_some_and(|s| s.keeps(at))
+        self.surfaces.get(&node).is_some_and(|s| {
+            use crate::spent::{DIFFER, SPOT_NEW, SPOT_OLD, add, time};
+            let now = time(SPOT_NEW, || s.keeps(at));
+            let was = time(SPOT_OLD, || {
+                s.holds([at.x, at.z])
+                    || exits::nearest(s.pieces(), at)
+                        .is_some_and(|(_, q)| super::len(q, at) == 0)
+            });
+            if now != was {
+                add(DIFFER, 1);
+            }
+            now
+        })
     }
 }

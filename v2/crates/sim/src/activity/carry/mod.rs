@@ -1922,7 +1922,9 @@ impl Fixed {
     /// The open ground's is kept between readings and only what has changed is read again (#9440, [`whole`]): the
     /// same boxes in the same order as [`Fixed::afresh`].
     pub fn of(tree: &Tree, ground: Id) -> Result<Fixed, String> {
-        whole::of(tree, ground).unwrap_or_else(|| Fixed::afresh(tree, ground))
+        crate::spent::time(crate::spent::WHOLE, || {
+            whole::of(tree, ground).unwrap_or_else(|| Fixed::afresh(tree, ground))
+        })
     }
 
     /// [`Fixed::of`] read whole from `tree`, nothing kept.

@@ -473,6 +473,16 @@ fn fixed_seated(
     loads: &BTreeMap<String, Load>,
     ground: Id,
 ) -> Result<(Fixed, Seated), String> {
+    sim::spent::time(sim::spent::FIXED, || {
+        fixed_seated_as_ever(tree, loads, ground)
+    })
+}
+
+fn fixed_seated_as_ever(
+    tree: &Tree,
+    loads: &BTreeMap<String, Load>,
+    ground: Id,
+) -> Result<(Fixed, Seated), String> {
     let fixed = Fixed::of(tree, ground)?;
     let s = seated(tree, loads, ground, fixed.level())?;
     Ok((with_seated(&fixed, &s), s))
@@ -7472,6 +7482,26 @@ impl Engine {
     /// in turn by its landing's own guard off the clock. Says and keeps nothing.
     #[allow(clippy::too_many_arguments)]
     fn place_beside(
+        &mut self,
+        c: &Controller,
+        tree: &Tree,
+        carry: Carry,
+        here: Option<Here>,
+        why: &'static str,
+        by: (Micros, Actor, Cause),
+        fixed: (Option<Fixed>, bool),
+    ) -> Beside {
+        use sim::spent::{LOAD, WHOLE, WHOLE_IN_LOAD, add, all, time};
+        let before = all()[WHOLE];
+        let r = time(LOAD, || {
+            self.place_beside_as_ever(c, tree, carry, here, why, by, fixed)
+        });
+        add(WHOLE_IN_LOAD, all()[WHOLE] - before);
+        r
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn place_beside_as_ever(
         &mut self,
         c: &Controller,
         tree: &Tree,

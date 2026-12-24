@@ -825,13 +825,11 @@ impl Surface {
                     && self.height(q, t, p) == y
                     && crate::ground::scene::chord_covered(from, to, &crossed) =>
             {
-                eprintln!(
-                    "leg-yes: {} {from:?} {to:?}",
-                    match crate::ground::scene::ONLY_NOW.with(|n| n.get()) {
-                        true => "only-now",
-                        false => "as-before",
-                    }
-                );
+                crate::spent::add(crate::spent::LEGS_YES, 1);
+                if crate::ground::scene::ONLY_NOW.with(|n| n.get()) {
+                    crate::spent::add(crate::spent::LEGS_ONLY_NOW, 1);
+                    eprintln!("leg-only-now: {from:?} {to:?}");
+                }
                 Ok(())
             }
             _ => refuse(

@@ -701,12 +701,16 @@ impl Terrain {
     ) -> bool {
         // A cut by the prolonged line of a far top can also leave a middle that is shorter to write: where the tops near
         // the chord alone give no answer, all of them are asked.
-        let now = self
-            .level_chord(from, to, tri, y, false)
-            .or_else(|()| self.level_chord(from, to, tri, y, true))
-            .unwrap_or(false);
-        if now && every_cell(self, from, to, tri, y) != Ok(true) {
+        let now = crate::spent::time(crate::spent::LEG_NEW, || {
+            self.level_chord(from, to, tri, y, false)
+                .or_else(|()| self.level_chord(from, to, tri, y, true))
+                .unwrap_or(false)
+        });
+        let was = crate::spent::time(crate::spent::LEG_OLD, || every_cell(self, from, to, tri, y));
+        if now && was.is_err() {
             ONLY_NOW.with(|n| n.set(true));
+        } else if now != was.unwrap_or(false) {
+            crate::spent::add(crate::spent::DIFFER, 1);
         }
         now
     }
