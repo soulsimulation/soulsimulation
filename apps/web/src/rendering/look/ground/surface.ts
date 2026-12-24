@@ -165,8 +165,8 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   float bare = uGroundMore.w * open * ( 1.0 - dune ) * smoothstep( 0.49, 0.64, land.y ) * smoothstep( 900.0, 300.0, gFar ), rocky = 0.0; vec4 rock = vec4( 0.0 );
   if ( bare > 0.0 ) { rock = groundAt( gp, ${per(TILE.bedrock)}, ${f(LAYER.bedrock)}, vec2( 0.8480, 0.5299 ), vec2( 0.0 ) ); 
     // an edge is as wide as a pixel is long on the ground: seen flat over the land, plates melt into the soil and do not end in stairs
-    float soft_ = 0.05 + 0.45 * smoothstep( 0.05, 0.80, max( length( groundDx ), length( groundDy ) ) );
-    rocky = smoothstep( 0.05 - soft_, 0.05 + soft_, rock.z - 0.80 + 0.52 * bare - 0.30 * ( lumps2.z - 0.45 ) - 0.30 * ( fine.x - 0.5 ) - 0.5 * ( soft.w - 0.5 ) ); }
+    float soft_ = 0.14 + 0.36 * smoothstep( 0.05, 0.80, max( length( groundDx ), length( groundDy ) ) );
+    rocky = smoothstep( 0.08 - soft_, 0.08 + soft_, rock.z - 0.80 + 0.52 * bare - 0.30 * ( lumps2.z - 0.45 ) - 0.30 * ( fine.x - 0.5 ) - 0.5 * ( soft.w - 0.5 ) ); }
   float packed_ = ( 1.0 - dune ) * open * ( 1.0 - rocky );
 
   // ripples: two sizes, only on loose sand, bent round slopes and things, their fields with ragged ends

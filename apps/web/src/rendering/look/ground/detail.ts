@@ -47,12 +47,13 @@ vec3 chips( vec2 uv, int n, int s, float least, float most, float share, int dri
   }
   return best;
 }
-/** Distance to the border between two plates (in cells), and the plate's number. */
+/** Distance to the border between two plates (in cells), and the plate's number. plateAt: from here to its middle. */
+vec2 plateAt;
 vec2 plates( vec2 uv, int n, int s ) {
   vec2 p = uv * float( n ), mine = vec2( 0.0 ); ivec2 i = ivec2( floor( p ) ), cell = i; float near = 9.0, edge = 9.0;
   for ( int y = -1; y <= 1; y ++ ) for ( int x = -1; x <= 1; x ++ ) { ivec2 c = i + ivec2( x, y ), w = wrap( c, n ); vec2 d = vec2( c ) + 0.1 + 0.8 * vec2( hash( w, s ), hash( w, s + 1 ) ) - p; float l = dot( d, d ); if ( l < near ) { near = l; mine = d; cell = c; } }
   for ( int y = -2; y <= 2; y ++ ) for ( int x = -2; x <= 2; x ++ ) { ivec2 c = cell + ivec2( x, y ), w = wrap( c, n ); vec2 d = vec2( c ) + 0.1 + 0.8 * vec2( hash( w, s ), hash( w, s + 1 ) ) - p; if ( dot( d - mine, d - mine ) > 1e-5 ) edge = min( edge, dot( 0.5 * ( d + mine ), normalize( d - mine ) ) ); }
-  return vec2( edge, hash( wrap( cell, n ), s + 2 ) );
+  plateAt = mine; return vec2( edge, hash( wrap( cell, n ), s + 2 ) );
 }
 /** Where a crest line ends and its neighbours close the gap: pairs of turning points, so that the tile still closes. */
 float forks( vec2 uv ) {
@@ -83,10 +84,12 @@ vec2 relief( vec2 uv ) {
     return vec2( max( high, lump ) + 0.007 * fbm( uv, 18, 31, 5 ), clamp( max( lie, 0.5 * smoothstep( 0.0, 0.08, clod.y ) ), 0.0, 1.0 ) );
   }
   if ( uLayer == ${LAYER.bedrock} ) { // flat slabs of layered stone, split along straight joints, worn and pitted
-    vec2 bent = uv + 0.16 * vec2( fbm( uv, 4, 3, 6 ) - 0.5, fbm( uv, 4, 13, 6 ) - 0.5 ) + 0.02 * vec2( fbm( uv, 27, 23, 4 ) - 0.5, fbm( uv, 27, 33, 4 ) - 0.5 ); vec2 slab = plates( bent, 4, 181 ), part = plates( bent, 11, 191 );
+    vec2 bent = uv + 0.16 * vec2( fbm( uv, 4, 3, 6 ) - 0.5, fbm( uv, 4, 13, 6 ) - 0.5 ) + 0.02 * vec2( fbm( uv, 27, 23, 4 ) - 0.5, fbm( uv, 27, 33, 4 ) - 0.5 ); vec2 slab = plates( bent, 4, 181 ), middle = plateAt, part = plates( bent, 11, 191 );
     float worn = 0.05 + 0.16 * noise( uv, 9, 205 ), joint = smoothstep( 0.0, worn, slab.x ), split = mix( 1.0, smoothstep( 0.0, 0.05, part.x ), step( 0.55, fract( part.y * 5.0 ) ) * smoothstep( 0.45, 0.6, noise( uv, 13, 207 ) ) ), pits = smoothstep( 0.62, 0.80, noise( uv, 120, 195 ) ) * noise( uv, 21, 196 );
     // no two slabs are as high as each other: the sand that lies between them covers the lower ones, and nothing is a net
-    float away = smoothstep( 0.0, 0.03 + 0.07 * noise( uv, 9, 206 ), slab.x - 0.03 ), high = 0.10 + 0.90 * fract( slab.y * 7.31 ), step_ = 2.2 * fbm( uv, 6, 197, 6 ) * 3.0, bed = ( floor( step_ ) + smoothstep( 0.0, 0.16, fract( step_ ) ) ) / 6.0;
+    float away = smoothstep( 0.0, 0.06 + 0.12 * noise( uv, 9, 206 ), slab.x - 0.03 ), high = 0.10 + 0.90 * fract( slab.y * 7.31 ), step_ = 2.2 * fbm( uv, 6, 197, 6 ) * 3.0, way = 6.2832 * fract( slab.y * 29.7 ), bed = ( floor( step_ ) + smoothstep( 0.0, 0.16, fract( step_ ) ) ) / 6.0;
+    // about one in three lies aslant, and goes down into the sand on one side
+    high *= 1.0 - 0.85 * step( 0.62, fract( slab.y * 13.7 ) ) * smoothstep( -0.40, 0.35, dot( middle, vec2( cos( way ), sin( way ) ) ) + 0.25 * ( fbm( uv, 9, 211, 5 ) - 0.5 ) );
     float body = away * ( 0.62 * high + 0.30 * bed * joint ) * mix( 0.86, 1.0, split );
     return vec2( 0.088 * body - 0.004 * pits + 0.010 * fbm( uv, 33, 199, 5 ), clamp( 0.35 * bed + 0.45 * fract( part.y * 7.0 ) + 0.2 * noise( uv, 60, 201 ), 0.0, 1.0 ) );
   }
