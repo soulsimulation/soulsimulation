@@ -2674,10 +2674,20 @@ fn paid_from_an_emptied_hand(pays_last: bool) {
     b.commit(vec![world_set(held, 5)]);
 
     start(&mut b, "pay", 2);
-    while b.p.forms.out.is_empty() {
+    let sets = |e: &Effect| {
+        let mut all = e.changes().iter();
+        all.any(|c| matches!(c.change, Change::Set { .. }))
+    };
+    for _ in 0..100 {
         b.tick();
+        if b.p.forms.out.iter().any(sets) {
+            break;
+        }
+        b.flush();
     }
-    let emitted = std::mem::take(&mut b.p.forms.out);
+    let mut emitted = std::mem::take(&mut b.p.forms.out);
+    // (the link that says who is at the thing while a form runs comes and goes beside them)
+    emitted.retain(sets);
     assert_eq!(emitted.len(), 3, "out of the vessel, into the thing, mood");
     b.commit(vec![world_set(held, 0)]);
     let moods = |effects: &[Effect]| {
