@@ -395,6 +395,18 @@ impl ChordAt {
             .ok_or(())?
             .cmp(&b.0.checked_mul(self.1).ok_or(())?))
     }
+    /// A point strictly between two crossings, its fraction about as short as theirs: the exact middle's is as long as
+    /// both together, too long to reckon a cover's side with. What covers the stretch between two crossings is the same
+    /// all along it, so any point of it stands for it; one on a crossing would not.
+    fn strictly_between(self, b: Self) -> Result<Self, ()> {
+        use std::cmp::Ordering::Less;
+        let sum = |a: i128, b: i128| a.checked_add(b).ok_or(());
+        let at = Self::new(sum(self.0, b.0)?, sum(self.1, b.1)?)?;
+        match (self.cmp(at)?, at.cmp(b)?) {
+            (Less, Less) => Ok(at),
+            _ => Err(()),
+        }
+    }
     fn middle(self, b: Self) -> Result<Self, ()> {
         Self::new(
             self.0
@@ -484,8 +496,37 @@ fn chord_within(bounds: &[i64; 4], p: [i128; 2], denominator: i128) -> Result<bo
         && p[1] <= scale(bounds[3])?)
 }
 
+// The same half-open crossing rule as inside(), evaluated at the exact rational point `p` of the chord, `at` along it.
+// Its side of an edge comes from those of the chord's two ends, whose numbers are whole and short.
+fn chord_inside(
+    ring: &[Xz],
+    [from, to]: [[i128; 2]; 2],
+    p: [i128; 2],
+    at: ChordAt,
+) -> Result<bool, ()> {
+    let above = |v: Xz| Ok::<_, ()>(i128::from(v[1]).checked_mul(at.1).ok_or(())? > p[1]);
+    let mut inside = false;
+    for k in 0..ring.len() {
+        let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+        let up = above(b)?;
+        if above(a)? == up {
+            continue;
+        }
+        let side = |end| chord_side(a.map(i128::from), b.map(i128::from), end);
+        let (first, last) = (side(from)?, side(to)?);
+        let side = (at.1.checked_sub(at.0))
+            .and_then(|left| first.checked_mul(left))
+            .and_then(|first| last.checked_mul(at.0)?.checked_add(first))
+            .ok_or(())?;
+        if (up && side > 0) || (!up && side < 0) {
+            inside = !inside;
+        }
+    }
+    Ok(inside)
+}
+
 // The same half-open crossing rule as inside(), evaluated at an exact rational point.
-fn chord_inside(ring: &[Xz], p: [i128; 2], denominator: i128) -> Result<bool, ()> {
+fn chord_inside_main(ring: &[Xz], p: [i128; 2], denominator: i128) -> Result<bool, ()> {
     let mut inside = false;
     for k in 0..ring.len() {
         let scale = |v: i64| i128::from(v).checked_mul(denominator).ok_or(());
@@ -730,7 +771,7 @@ impl Terrain {
                             if *top > height
                                 && i128::from(*top) - i128::from(base) <= i128::from(STEP) * 1000
                                 && chord_within(bounds, point, at.1)?
-                                && chord_inside(ring, point, at.1)?
+                                && chord_inside(ring, [from, to], point, at)?
                             {
                                 height = *top;
                             }
@@ -743,7 +784,7 @@ impl Terrain {
                         }
                     }
                     for pair in cuts.windows(2) {
-                        if height(pair[0].middle(pair[1])?)? != y {
+                        if height(pair[0].strictly_between(pair[1])?)? != y {
                             return Ok(false);
                         }
                     }
@@ -909,7 +950,7 @@ impl Terrain {
                             if *top > height
                                 && i128::from(*top) - i128::from(base) <= i128::from(STEP) * 1000
                                 && chord_within(bounds, point, at.1)?
-                                && chord_inside(ring, point, at.1)?
+                                && chord_inside_main(ring, point, at.1)?
                             {
                                 height = *top;
                             }
