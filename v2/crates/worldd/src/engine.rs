@@ -473,6 +473,16 @@ fn fixed_seated(
     loads: &BTreeMap<String, Load>,
     ground: Id,
 ) -> Result<(Fixed, Seated), String> {
+    sim::spent::time(sim::spent::FIXED, || {
+        fixed_seated_as_ever(tree, loads, ground)
+    })
+}
+
+fn fixed_seated_as_ever(
+    tree: &Tree,
+    loads: &BTreeMap<String, Load>,
+    ground: Id,
+) -> Result<(Fixed, Seated), String> {
     let fixed = Fixed::of(tree, ground)?;
     let s = seated(tree, loads, ground, fixed.level())?;
     Ok((with_seated(&fixed, &s), s))
@@ -7555,7 +7565,9 @@ impl Engine {
         };
         let still: &Tree = tree;
         let beside = Fixed::at_one_time(still, || {
-            self.place_beside(c, still, carry, here, why, by, (fixed, straight))
+            sim::spent::time(sim::spent::LOAD, || {
+                self.place_beside(c, still, carry, here, why, by, (fixed, straight))
+            })
         });
         let (mut carry, refused) = match beside {
             Beside::Goes(carry) => {
