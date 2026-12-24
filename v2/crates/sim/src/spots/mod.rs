@@ -1164,10 +1164,12 @@ impl Table {
 /// a wall, a fence or water lies between. One walk measured at most.
 pub fn beside(g: &mut dyn Ground, node: Id, p: Vec3, to: Vec3) -> Option<Vec3> {
     let (at, _) = g.stand(node, p)?;
-    (!g.passage(node, at)
-        && g.walk(node, at, node, to)
-            .is_some_and(|w| w <= DETOUR * flat(at, to)))
-    .then_some(at)
+    (!g.passage(node, at) && !walled_off(g, node, at, to)).then_some(at)
+}
+
+/// Whether a wall, a fence or water lies between `p` and `to` of `node`: [`beside`]'s rule, wherever `p` is.
+fn walled_off(g: &mut dyn Ground, node: Id, p: Vec3, to: Vec3) -> bool {
+    (g.walk(node, p, node, to)).is_none_or(|w| w > DETOUR * flat(p, to))
 }
 
 /// Between the rings [`within`] tries, and between neighbouring places on a ring, µm.
@@ -1194,6 +1196,108 @@ pub fn within(
 /// a place for, so its `None` holds for every walker.
 pub fn within_any(g: &mut dyn Ground, target: Target, reach: i64) -> Option<Vec3> {
     within(g, target, reach, None).or_else(|| rings(g, target, reach, None, true))
+}
+
+/// What a walk right before a move is planned with when another body rests on the stand point it goes to: where the
+/// move touches its thing and from how far, and who rests about it. The walk then ends on another place the same move
+/// reaches from ([`past_taken`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Taken {
+    /// Who rests on the stand point, if the one who asks may be told; a refusal says "somebody" of any other.
+    pub by: Option<Id>,
+    /// Where the move touches the thing, x and z µm, on the floor the walk ends on.
+    pub contact: [i64; 2],
+    /// The corners of the thing's box there, in order, by its entry ([`footprint`]): a move reaches the nearer of the
+    /// two, as its own measure does ([`crate::reach::to_thing`]).
+    pub outline: Option<[[i64; 2]; 4]>,
+    /// How far from that a body's feet may be for the move to reach, µm, less how near its place a walk ends.
+    pub within: i64,
+    /// Every body at rest about it: where it stands, and how far apart it and the walker keep at rest, µm.
+    pub rests: Vec<([i64; 2], i64)>,
+}
+
+impl Taken {
+    /// Whether the move reaches from `p`, its feet at most `within` off, on the same side of its contact as the stand
+    /// point `stand`: of the thing's middle, for a move at the stand point itself.
+    fn reaches(&self, stand: [i64; 2], p: [i64; 2], within: i64) -> bool {
+        let middle = |o: [[i64; 2]; 4]| [0, 1].map(|i| (o[0][i] + o[2][i]) / 2);
+        let of = (self.outline.filter(|_| stand == self.contact)).map_or(self.contact, middle);
+        let from = |a: [i64; 2]| [0, 1].map(|i| i128::from(a[i] - of[i]));
+        let (s, q) = (from(stand), from(p));
+        (s == [0, 0] || s[0] * q[0] + s[1] * q[1] > 0)
+            && (crate::reach::flat(p, self.contact))
+                .min((self.outline).map_or(i64::MAX, |o| crate::reach::to_ring(p, &o)))
+                <= within
+    }
+
+    /// Whether the move reaches from `p` ([`Taken::reaches`]) with every body at rest as far off as it keeps, or
+    /// `most` where that is less.
+    fn allows(&self, stand: [i64; 2], p: [i64; 2], most: i64) -> bool {
+        self.reaches(stand, p, self.within)
+            && (self.rests.iter()).all(|&(o, apart)| crate::reach::flat(p, o) >= apart.min(most))
+    }
+
+    /// How far from `stand` a place it allows may lie, µm, at most [`TAKEN_MOST`].
+    fn about(&self, stand: [i64; 2]) -> i64 {
+        let corners = self.outline.iter().flatten().chain([&self.contact]);
+        let far = corners.map(|c| crate::reach::flat(stand, *c)).max();
+        (far.unwrap_or(0) + self.within).min(TAKEN_MOST)
+    }
+}
+
+/// How far from a stand point somebody rests on [`past_taken`] looks for another place, µm: the front of a thing 5 m
+/// wide.
+pub const TAKEN_MOST: i64 = 3_000_000;
+
+/// How many places [`past_taken`] measures walks for in each of its passes, whatever the move's reach.
+const TAKEN_TRIES: usize = 32;
+
+/// Where a walk right before a move ends when another body rests on `target`, its stand point: where the asker stands,
+/// if the move reaches from there and it is as near the stand point as any other place may be ([`Taken::about`]: a look
+/// reaches across a square, and its form still says to walk up); else the place nearest as [`within`]'s is, among those
+/// the move reaches from, on the stand point's side of what it touches and of every wall ([`beside`]'s rule), as far
+/// from every body at rest as the two keep at rest; with none, as far as a walk passes one; with none of these clear of
+/// every passage, the same at a doorway's mouth. `None` when there is no such place, or none among the nearest
+/// [`TAKEN_TRIES`] of each.
+pub fn past_taken(
+    g: &mut dyn Ground,
+    target: Target,
+    taken: &Taken,
+    from: (Id, Vec3),
+) -> Option<Vec3> {
+    let t = target.point();
+    let stand = [t.x, t.z];
+    let point = g.stand(target.node, t);
+    let here = g.stand(from.0, from.1);
+    // The move's own reach, less a millimetre for a place in whole millimetres.
+    let reach = taken.within + skills::route::AT_SPOT - 1_000;
+    if let Some((at, _)) = here.filter(|_| from.0 == target.node)
+        && taken.reaches(stand, [at.x, at.z], reach)
+        && crate::reach::flat([at.x, at.z], stand) <= taken.about(stand)
+        && (point.is_none() || !walled_off(g, target.node, at, t))
+    {
+        return Some(at);
+    }
+    // One who stands on no ground (in water, off its edge), or whose own way to the point goes round a wall, gets the
+    // place nearest the point: the straight line from there to a place says nothing of the walk.
+    let from = here
+        .map(|(_, w)| (from.0, from.1, w))
+        .filter(|&(node, p, w)| {
+            point.is_none_or(|(_, to)| {
+                (g.walk(node, p, target.node, t)).is_some_and(|d| d <= DETOUR * flat(w, to))
+            })
+        });
+    let clear = crate::unstick::APART + skills::route::AT_SPOT;
+    [false, true].into_iter().find_map(|mouths| {
+        [i64::MAX, clear].into_iter().find_map(|most| {
+            let keep = |p: Vec3| taken.allows(stand, [p.x, p.z], most);
+            let only = Only {
+                keep: &keep,
+                beside: point.is_some(),
+            };
+            rings_of(g, target, taken.about(stand), from, mouths, Some(only))
+        })
+    })
 }
 
 /// [`within`]'s two passes: without `mouths`, the target itself or the places clear of every passage; with `mouths`,
@@ -1481,11 +1585,31 @@ fn rings(
     from: Option<(Id, Vec3, Vec3)>,
     mouths: bool,
 ) -> Option<Vec3> {
+    rings_of(g, target, reach, from, mouths, None)
+}
+
+/// The places [`rings_of`] looks at: those `keep` keeps, and with `beside` those on the target's side of every wall
+/// ([`beside`]); it measures walks for the first [`TAKEN_TRIES`] of them.
+struct Only<'a> {
+    keep: &'a dyn Fn(Vec3) -> bool,
+    beside: bool,
+}
+
+/// [`rings`], of the places `only` leaves.
+fn rings_of(
+    g: &mut dyn Ground,
+    target: Target,
+    reach: i64,
+    from: Option<(Id, Vec3, Vec3)>,
+    mouths: bool,
+    only: Option<Only<'_>>,
+) -> Option<Vec3> {
+    let keep = |p: Vec3| only.as_ref().is_none_or(|o| (o.keep)(p));
     let t = target.point();
     // Places by a bound below their cost: the straight way there plus the weighted gap.
     let mut order: Vec<(i64, i64, i64, Vec3)> = Vec::new();
     // With no walker a place's cost is its gap alone, and a ring's places are all nearer than the next ring's.
-    let nearest_ring = from.is_none() && g.stands_where_asked();
+    let nearest_ring = from.is_none() && g.stands_where_asked() && only.is_none();
     for ring in 1..=reach / REACH_PITCH {
         if nearest_ring && !order.is_empty() {
             break;
@@ -1495,8 +1619,11 @@ fn rings(
             let off = Quat::from_yaw_mdeg(k * 360_000 / n)
                 .and_then(|q| q.rotate(Vec3::new(0, 0, ring * REACH_PITCH)))
                 .unwrap_or(Vec3::ZERO);
-            let Some((at, world)) = g.stand(target.node, Vec3::new(t.x + off.x, t.y, t.z + off.z))
-            else {
+            let p = Vec3::new(t.x + off.x, t.y, t.z + off.z);
+            if !keep(p) {
+                continue;
+            }
+            let Some((at, world)) = g.stand(target.node, p).filter(|(at, _)| keep(*at)) else {
                 continue;
             };
             let kept = if mouths {
@@ -1517,16 +1644,23 @@ fn rings(
         }
     }
     order.sort_unstable_by_key(|&(bound, ring, k, _)| (bound, ring, k));
+    let beside = only.as_ref().is_some_and(|o| o.beside);
+    let tries = only.as_ref().map_or(usize::MAX, |_| TAKEN_TRIES);
     let Some((node, p, _)) = from else {
-        return order.first().map(|o| o.3);
+        return (order.into_iter().map(|o| o.3).take(tries))
+            .find(|&at| !beside || !walled_off(g, target.node, at, t));
     };
     let mut best: Option<(i64, i64, i64, Vec3)> = None;
-    let mut misses = 0;
+    let (mut misses, mut tried) = (0, 0);
     for (bound, ring, k, at) in order {
-        if best.is_some_and(|b| bound > b.0) {
+        if tried == tries || best.is_some_and(|b| bound > b.0) {
             break;
         }
         if !g.may_reach(node, p, target.node, at) {
+            continue;
+        }
+        tried += 1;
+        if beside && walled_off(g, target.node, at, t) {
             continue;
         }
         let Some(walk) = g.walk(node, p, target.node, at) else {

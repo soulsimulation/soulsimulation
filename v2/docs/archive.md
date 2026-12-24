@@ -163,8 +163,11 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    happened, and a fork's 172 MB, more than a bundle may inflate to. A ground in more than 49 squares of 256 m, in a world whose header
    keeps tiles in blocks, stands there as its sheets' names, as in the viewers' stream, and a land edit as the new
    names (`replica::stream::named`). The sheets and squares are files of their own, `history/f/<hash>`, stored once
-   each. They go only with the minutes that need them (below), or with the world's whole archive. Every other world's
-   bundles are as they were, byte for byte, and a bundle from before, its ground in it, is read as ever.
+   each. One that a start reads and finds damaged in the store is removed there, and the start's remake writes it again (a
+   fork's at its next start). A start reads those its export directory lacks or that are pending, and every one at each
+   16th start or a week after it last did. They go only with the minutes that need them (below), or with the world's
+   whole archive. Every other world's bundles are as they were, byte for byte, and a bundle from before, its ground in
+   it, is read as ever.
    **The oldest hours may be thinned (#10378).** Without a limit every minute stays for good. A world given one
    (`WORLDD_HISTORY_MOST_BYTES`, [operations](../../docs/operations.md)) keeps every minute until its bundles and its
    ground's files weigh more than it, each file counted as 16 KiB at least; then the oldest hour keeps its first
