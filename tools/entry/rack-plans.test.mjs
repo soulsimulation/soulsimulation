@@ -31,6 +31,7 @@ for (const [path, kind, count, pin, stock] of cases) test(kind + ' has one curre
   assert.deepEqual(plan, JSON.parse(raw));
   assert.equal(plan.kind, kind);
   assert.deepEqual(plan.children.build, { kind: 'mars:carry_activity', most: 1 });
+  assert.deepEqual(plan.children.take_apart, { kind: 'mars:take_apart_activity', most: 1 });
   assert.equal(Object.keys(plan.slots).length, count);
   assert.deepEqual(readPlan(kind), plan);
   const list = setupParts(kind);
