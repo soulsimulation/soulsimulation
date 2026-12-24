@@ -3,7 +3,7 @@ import { arrivalGate } from '../../../gen-mesh/lazy-assets.ts';
 import { BodyShadows, bodyShade, stepPastBodies } from '../body-shadows.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import { stillSun } from '../still-sun.ts';
-import { sunShadePatch } from '../sun-shade.ts';
+import { sunShadePatch, sunShadeUniforms } from '../sun-shade.ts';
 export const light = {
   /** The sun. */
   sun: 1,
@@ -14,13 +14,15 @@ export const light = {
   /** Every still thing in `subjects.box` throws its shadow, however far from the camera (../still-sun.ts); false: the page's
    *  own shadows, in a square that follows the camera. Computers only. */
   wholeShadows: false,
+  /** With it: how often a surface near by asks for the sun's shadow. 16 as the page, or 8. */
+  reads: 16,
 };
 registerLookFrame(stillSun());
 registerLookPatch(sunShadePatch);
 registerLookFrame({
   id: 'light', order: -100,
   start: ({ light: daylight }) => () => daylight.setLookScale(1, 1, 1),
-  frame: ({ light: lights, daylight, record: { light: k } }) => lights.setLookScale(k.sun, 1 + (k.hemi - 1) * (daylight ?? 1), k.fill),
+  frame: ({ light: lights, daylight, record: { light: k } }) => { sunShadeUniforms.uSunReads.value = k.reads; lights.setLookScale(k.sun, 1 + (k.hemi - 1) * (daylight ?? 1), k.fill); },
 });
 
 // #10211: who throws a shadow in it that the page draws without one (`subjects.bodies`).

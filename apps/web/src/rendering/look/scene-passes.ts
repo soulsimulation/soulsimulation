@@ -176,6 +176,7 @@ type Running = { pass: LookPass; undo: (() => void) | void };
 /** The passes of one live view. */
 export class ScenePasses implements SceneFinish {
   ownContact = false;
+  edges = 4;
   private wanted: readonly LookPass[] = [];
   private readonly running = new Map<string, Running>();
   private readonly dropped = new Set<LookPass>();
@@ -196,6 +197,7 @@ export class ScenePasses implements SceneFinish {
 
   /** Which passes run from now on; true: some do. */
   choose(record: LookRecord, tier: LookTier): boolean {
+    this.edges = record.picture.edges;
     this.wanted = tier !== 'full' ? [] : lookPasses().filter((p) => { try { return !this.dropped.has(p) && p.wants(record, tier); } catch (e) { lookWarn(p.id, e); return false; } });
     for (const [id, r] of this.running) if (!this.wanted.includes(r.pass)) this.stop(id, r);
     this.contactOwned();

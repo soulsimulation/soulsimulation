@@ -31,7 +31,7 @@ void test('the switch: next is on, off and flat beat a world whose default is on
 void test('the light level is asked for, only ever lowers what a world has, and leaves phones alone', () => {
   assert.deepEqual([lookLevel(''), lookLevel('?level=light'), lookLevel('?level=none')], ['full', 'light', 'full']);
   assert.deepEqual([mostPixels('?look=next&level=light', 'w'), mostPixels('?level=light', 'w'), mostPixels('?look=next', 'w')], [LIGHT_PIXELS, Infinity, Infinity], 'fewer pixels only with the look');
-  const cost = (r: ReturnType<typeof resolveLook>) => [r.air.steps, r.air.rows, r.glints.lamps, -r.ground.coarse, -r.plants.strayPx], NAMES = ['air', 'occlusion', 'glints', 'ground', 'plants'];
+  const cost = (r: ReturnType<typeof resolveLook>) => [r.air.steps, r.air.rows, r.glints.lamps, -r.ground.coarse, -r.plants.strayPx, r.light.reads, r.picture.edges], NAMES = ['air', 'occlusion', 'glints', 'ground', 'plants', 'light', 'picture'];
   for (const [id, world] of [['nothing asked for', {}], ...Object.entries(WORLD_LOOKS)] as const) {
     const full = resolveLook('full', world), light = lighter(full); assert.ok(cost(light).every((v, i) => v <= cost(full)[i]), id); assert.equal(light.occlusion.quality, 'lean');
     for (const g of ['strength', 'beams', 'glow'] as const) for (const n of ['air', 'occlusion'] as const) assert.equal((light[n] as Record<string, unknown>)[g], (full[n] as Record<string, unknown>)[g], `${id}: no effect goes or gets weaker`);

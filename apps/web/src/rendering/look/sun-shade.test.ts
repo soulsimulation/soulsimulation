@@ -33,3 +33,9 @@ void test('what the page\'s own square holds fades over its last five metres, ho
   const { shadow } = new THREE.DirectionalLight(); for (const half of [24, 160]) { shadow.camera.left = -half; shadow.camera.right = half; tellSunRim(shadow); assert.ok(Math.abs(sunShadeUniforms.uSunRim.value * 2 * half - 5) < 1e-9); }
   tellSunRim(undefined); assert.equal(sunShadeUniforms.uSunRim.value, 0);
 });
+
+void test('for a weak card eight reads near by, over as wide a disk, chosen by a number in the same program', () => {
+  const text = patched(new THREE.MeshStandardMaterial()); assert.match(text, /uSunReads > 8\.0 \? getShadow\( map,/); assert.equal(sunShadeUniforms.uSunReads.value, 16);
+  const eight = text.slice(text.indexOf('float sunEight('), text.indexOf('float sunRead(')), [x, y] = /radius \* vec2\( ([\d.]+), ([\d.]+) \)/.exec(eight)!.slice(1).map(Number);
+  assert.ok(eight.includes('sunFew(')); assert.ok(Math.abs(Math.sqrt((x * x + y * y + 0.19 ** 2 + 0.38 ** 2) / 2) - Math.SQRT1_2) < 0.03, 'the sixteen lie this far from the middle, on average');
+});

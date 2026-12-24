@@ -254,7 +254,7 @@ export type SceneDrawn = { renderer: THREE.WebGLRenderer; camera: THREE.Perspect
   contact: THREE.Texture | null; strength: number };
 /** While one stands here for a scene (rendering/look/scene-passes.ts fills it in), the scene is drawn into a half-float
  *  target and `finish` writes the output; false: the page's own composite does, which can read that target as well. */
-export type SceneFinish = { ownContact: boolean; begin(): void; end(): void; finish(drawn: SceneDrawn): boolean };
+export type SceneFinish = { ownContact: boolean; /** The most samples a pixel gets along edges. */ edges: number; begin(): void; end(): void; finish(drawn: SceneDrawn): boolean };
 export const sceneFinish = new WeakMap<THREE.Scene, SceneFinish>();
 
 /** One per live view. render() replaces renderer.render(scene, camera) for the main picture. */
@@ -282,14 +282,15 @@ export class WorldPost {
     this.composite = mat(COMPOSITE_FRAG, { tColor: { value: null }, tAo: { value: null }, uStrength: { value: 0.6 }, uDebug: { value: typeof location !== 'undefined' && new URLSearchParams(location.search).get('post') === 'ao' ? 1 : 0 } });
     this.quad = new THREE.Mesh(geometry, this.ao); this.quad.frustumCulled = false; this.quadScene.add(this.quad);
   }
-  private ensure(renderer: THREE.WebGLRenderer, half: boolean) {
+  private ensure(renderer: THREE.WebGLRenderer, half: boolean, most = 4) {
     renderer.getDrawingBufferSize(this.size);
     const w = Math.max(1, Math.floor(this.size.x)), h = Math.max(1, Math.floor(this.size.y));
-    if (this.target && this.target.width === w && this.target.height === h && (this.target.texture.type === THREE.HalfFloatType) === half) return;
+    // 4× MSAA at one drawing-buffer pixel per CSS pixel, 2× on high-density screens (their pixels are already small)
+    const samples = Math.min(most, renderer.getPixelRatio() >= 1.5 ? 2 : 4);
+    if (this.target && this.target.width === w && this.target.height === h && this.target.samples === samples && (this.target.texture.type === THREE.HalfFloatType) === half) return;
     this.disposeTargets();
     const depthTexture = new THREE.DepthTexture(w, h); depthTexture.type = THREE.FloatType;  // 32-bit float depth: 24-bit steps band the occlusion on near ground
-    // 4× MSAA at one drawing-buffer pixel per CSS pixel, 2× on high-density screens (their pixels are already small)
-    const target = new THREE.WebGLRenderTarget(w, h, { samples: renderer.getPixelRatio() >= 1.5 ? 2 : 4, depthBuffer: true, depthTexture, type: half ? THREE.HalfFloatType : THREE.UnsignedByteType });
+    const target = new THREE.WebGLRenderTarget(w, h, { samples, depthBuffer: true, depthTexture, type: half ? THREE.HalfFloatType : THREE.UnsignedByteType });
     target.texture.colorSpace = THREE.SRGBColorSpace;
     // ... but stored as plain RGBA8 (display-encoded bytes, read back raw): the multisample buffer is RGBA8 for XR targets
     target.texture.internalFormat = half ? 'RGBA16F' : 'RGBA8';
@@ -306,7 +307,7 @@ export class WorldPost {
     const previous = renderer.getRenderTarget(), autoReset = renderer.info.autoReset;
     try {
       const finish = sceneFinish.get(scene), shaded = !finish?.ownContact;
-      this.ensure(renderer, finish !== undefined);
+      this.ensure(renderer, finish !== undefined, finish?.edges);
       const target = this.target!, aoTarget = this.aoTarget!, blurTarget = this.blurTarget!;
       if (autoReset) renderer.info.reset();
       renderer.info.autoReset = false;
