@@ -49,6 +49,7 @@ fn one(clients: usize, seed: u64, arm: u8) {
         .filter(|p| place(&t, id(1), *p).is_some())
         .collect();
     let all: Vec<_> = all.into_iter().collect();
+    println!("N5 {} places, arm {arm}", all.len());
     let mut rng = Rng(seed);
     let mut r = Runner::new(TICK);
     let mut l = Ladder::new();
@@ -80,6 +81,7 @@ fn one(clients: usize, seed: u64, arm: u8) {
         }
         n += 2;
     }
+    println!("N5 {} loads held", loads.len());
     r.crews(held.clone());
     r.holders(held);
     r.carrying(loads);
@@ -91,6 +93,7 @@ fn one(clients: usize, seed: u64, arm: u8) {
             let p = [p[0] + rng.below(4_000_000) as i64 - 2_000_000, p[1] + rng.below(4_000_000) as i64 - 2_000_000];
             if taken.iter().all(|q| far(p, *q) > 900_000)
                 && let Some(b) = place(&t, w, p)
+                && t.plan(&b, g, Vec3::new(all[0][0], 0, all[0][1])).is_ok()
             {
                 r.add_body(humanoid(), b).unwrap();
                 taken.push(p);
@@ -106,10 +109,10 @@ fn one(clients: usize, seed: u64, arm: u8) {
     let whole = std::time::Instant::now();
     for now in 0..ticks {
         for &w in &walkers {
-            if r.running(w) {
+            let (rng, since, again) = at.get_mut(&w).unwrap();
+            if r.running(w) || now < *again {
                 continue;
             }
-            let (rng, since, _) = at.get_mut(&w).unwrap();
             if busy.remove(&w) {
                 let how = r.ended.get(&w).map_or("nothing said".into(), |(_, p)| format!("{p:?}"));
                 if how == "Done" {
@@ -128,8 +131,14 @@ fn one(clients: usize, seed: u64, arm: u8) {
                     *since = now;
                     busy.insert(w);
                 }
-                Err(_) => refused += 1,
+                Err(_) => {
+                    refused += 1;
+                    *again = now + 40;
+                }
             }
+        }
+        if now % 200 == 0 {
+            println!("N5 step {now} after {} s", whole.elapsed().as_secs());
         }
         let begun = std::time::Instant::now();
         l.step(&mut r, &mut t).unwrap();

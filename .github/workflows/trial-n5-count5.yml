@@ -1,7 +1,7 @@
-name: trial-n5-count4
+name: trial-n5-count5
 on:
   push:
-    branches: [trial/n5-count4]
+    branches: [trial/n5-count5]
 permissions:
   contents: read
 defaults:
@@ -13,7 +13,7 @@ jobs:
   trial:
     strategy: { fail-fast: false, matrix: { arm: [50a, 100a] } }
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, fetch-depth: 1 }
