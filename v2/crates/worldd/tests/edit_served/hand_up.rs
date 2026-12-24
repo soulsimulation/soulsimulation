@@ -291,6 +291,16 @@ impl Deck {
         )
     }
 
+    /// The two who carry walk `crew`'s part toward `to` once, each by the same way.
+    fn carry_once(&mut self, crew: Id, to: (i64, i64)) {
+        let node = self.node(crew);
+        let by = [0, 1].map(|k| {
+            let p = self.mm(self.bodies[k]);
+            (k, (to.0 + p[0] - node.0, to.1 + p[2] - node.1))
+        });
+        self.walk(&by, &format!("carried to {to:?}"));
+    }
+
     /// The two who carry walk `crew`'s part to `to`, each by the same way: what they hold is as long as it is. A walk
     /// ends up to 50 mm short of its spot, so they step out and come again until the part is there to [`NEAR`].
     fn carry(&mut self, crew: Id, to: (i64, i64)) {
@@ -299,12 +309,7 @@ impl Deck {
             // Out along the row's side first, from the second time on: no two walks in are the same.
             let out = (to.0 + to.0.signum() * (350 + 17 * n), to.1);
             for spot in [out, to].into_iter().skip(usize::from(n == 0)) {
-                let node = self.node(crew);
-                let by = [0, 1].map(|k| {
-                    let p = self.mm(self.bodies[k]);
-                    (k, (spot.0 + p[0] - node.0, spot.1 + p[2] - node.1))
-                });
-                self.walk(&by, &format!("carried to {spot:?}"));
+                self.carry_once(crew, spot);
             }
             let at = self.node(crew);
             if (at.0 - to.0).abs() <= NEAR && (at.1 - to.1).abs() <= NEAR {
@@ -339,6 +344,74 @@ impl Deck {
         let got = self.hands[0].act("part:put", crew, to.clone());
         assert_eq!(got.kind, 2, "{name}: put up by two below: {got:?}");
         self.join_apart(crew, up);
+        self.goes_up(crew, part, name, above);
+    }
+
+    /// [`Deck::hand_up`] from where the world says: carried once to `away`, put from there, refused with the place it
+    /// would go in from, walked there once and put again. The way it goes, mm.
+    fn found_up(
+        &mut self,
+        n: u64,
+        name: &str,
+        lies: [(i64, i64); 2],
+        away: (i64, i64),
+        above: &[(usize, (i64, i64))],
+    ) -> Vec<[i64; 2]> {
+        let up = above.iter().map(|a| a.0);
+        let up = up.collect::<std::collections::BTreeSet<_>>().len();
+        let (crew, part) = self.lifted(n, name, [(0, lies[0]), (1, lies[1])], above);
+        self.carry_once(crew, away);
+        self.join_apart(crew, up);
+        let place = self.told_place(crew, name);
+        self.carry_once(crew, place);
+        let at = self.node(crew);
+        let off = (at.0 - place.0, at.1 - place.1);
+        println!("FOUND {name}: told {place:?} at {away:?}, there but for {off:?} mm");
+        assert!(off.0.abs() <= 60 && off.1.abs() <= 60, "a walk's end: {off:?}");
+        let before = super::deck::node_samples(&self.w, crew).len();
+        self.goes_up(crew, part, name, above);
+        let way = super::deck::node_samples(&self.w, crew).split_off(before);
+        way.iter()
+            .map(|p| [p.x / 1000 - testworld::SITE_X, p.y / 1000])
+            .collect()
+    }
+
+    /// Where the world says `crew`'s part would go into `name` from, mm from the row's middle, asked where it is now.
+    fn told_place(&mut self, crew: Id, name: &str) -> (i64, i64) {
+        let to = BTreeMap::from([
+            (1, self.row.to_value()),
+            (2, Value::Uint(self.number(name))),
+        ]);
+        let real = Instant::now();
+        let got = self.hands[0].act("part:put", crew, to);
+        println!(
+            "TOLD {name} after {} ms: {} {} {}",
+            real.elapsed().as_millis(),
+            got.kind,
+            got.reason,
+            got.detail
+        );
+        assert_eq!(got.kind, 2, "{name}: too far off: {got:?}");
+        let (_, said) = (got.detail.split_once(worldd::assembly::FED_FROM))
+            .unwrap_or_else(|| panic!("{name}: no place named: {got:?}"));
+        let number = |axis: &str| -> i64 {
+            let v = said.split_once(axis).unwrap().1;
+            v.split(' ').next().unwrap().parse().unwrap()
+        };
+        (
+            number("x=") - testworld::SITE_X,
+            number("z=") - testworld::YARD_Z,
+        )
+    }
+
+    /// Those above joined, `crew`'s part goes up into `name` from where it is, and everybody leaves.
+    fn goes_up(&mut self, crew: Id, part: Id, name: &str, above: &[(usize, (i64, i64))]) {
+        let up = above.iter().map(|a| a.0);
+        let up = up.collect::<std::collections::BTreeSet<_>>().len();
+        let to = BTreeMap::from([
+            (1, self.row.to_value()),
+            (2, Value::Uint(self.number(name))),
+        ]);
         let at = self.node(crew);
         let stood = above.iter().map(|a| self.mm(self.bodies[a.0]));
         println!(
@@ -454,6 +527,10 @@ impl Deck {
                 let out = |v: i64, h: i64| (v.abs() - h).max(0);
                 let gap = (out(q.x, half(0)).pow(2) + out(q.z, half(2)).pow(2)).isqrt();
                 let head = pose.pos.y - (f.y + BODY.1);
+                // One who carries it stands by its end, a walk's end from it at most.
+                if k <= 1 && head < 0 && gap + 60_000 < BODY.0 {
+                    bad.push(format!("Soul {k}, who carries it, is under it at {:?}", mm(pose.pos)));
+                }
                 if gap < BODY.0 && head >= 0 {
                     over = over.min(head);
                 } else if pose.pos.y < f.y + BODY.1 && pose.pos.y + bounds[1] > f.y && k > 1 {
@@ -710,6 +787,148 @@ impl Deck {
         assert!(hung.unwrap_or(0) <= most, "hung for {hung:?} samples");
         turns
     }
+}
+
+/// Where the crew of each of the three parts asks first, on its `n`th try: 3 m and more off, not twice the same.
+fn away(side: i64, z: i64, n: i64) -> (i64, i64) {
+    (side * (3_000 + 37 * n), z + 45 * (n % 5 - 2))
+}
+
+/// The world says where a part is handed up from, and the first try from there goes in, a walk's end off as the crew
+/// comes: a beam, a 2x4 and a sheet, one after the other. The 2x4 and the sheet go up in steps: over the heads of the
+/// two who carry them, in, up, and in.
+fn found_on_the_first_try(tag: &str, n: i64) {
+    let mut k = Deck::serve(
+        tag,
+        &[
+            ("mars:deck_beam", -2_600, -1_448),
+            ("mars:two_by_four", 4_200, -1_450),
+            ("mars:plywood_sheet", -4_500, -2_060),
+        ],
+    );
+    let in_steps = |way: &[[i64; 2]]| {
+        let level = |y: std::ops::Range<i64>| {
+            let on = way.windows(2).filter(|w| y.contains(&w[0][1]) && w[0][1] == w[1][1]);
+            on.map(|w| (w[1][0] - w[0][0]).abs()).sum::<i64>()
+        };
+        println!("STEPS {} mm in under 2.1 m, {} mm above", level(1_500..2_100), level(2_100..9_000));
+        level(1_500..2_100) > 50
+    };
+    k.walk(&WAIT, "outside the end frame");
+    let lies = beside((-2_600, -1_448));
+    k.found_up(0, "beam_1_upper_l", lies, away(-1, -1_448, n), &BEAM_WEST);
+    k.fill(&["beam_1_upper_r"]);
+    k.climb_down();
+    let lies = ends(1_082, (4_200, -1_450));
+    let way = k.found_up(1, "joist_1_3_upper", lies, away(1, -1_450, n), &JOIST_EAST);
+    assert!(in_steps(&way), "the 2x4 goes in steps");
+    k.fill(&["joist_1_1_upper", "joist_1_2_upper"]);
+    k.climb_down();
+    let lies = ends(1_200, (-4_500, -2_060));
+    let way = k.found_up(2, "sheet_1_1_upper", lies, away(-1, -2_060, n), &SHEET_WEST);
+    assert!(in_steps(&way), "the sheet goes in steps");
+    k.nobody_jumped();
+}
+
+#[test]
+fn i9142_the_place_to_hand_it_up_from_is_found_on_the_first_try() {
+    found_on_the_first_try("9142-up-found", 0);
+}
+
+/// The same nine times more, each from another place.
+#[test]
+#[ignore = "nine worlds one after the other: run when the way up or the kinds change"]
+fn i9142_the_place_is_found_on_the_first_try_ten_of_ten() {
+    for n in 1..10 {
+        found_on_the_first_try(&format!("9142-up-found-{n}"), n);
+    }
+}
+
+/// Those above leave in each step of the way: as the 2x4 rises over its carriers' heads, as it goes in, as it rises
+/// from there and as it slides over its place. It is held at every tick, and the two below have it again each time.
+#[test]
+fn i9142_a_joist_is_held_whichever_step_those_above_leave_in() {
+    let mut k = Deck::serve("9142-up-steps", &[("mars:two_by_four", 4_200, -1_450)]);
+    k.fill(&["beam_1_upper_l", "beam_1_upper_r"]);
+    k.walk(&WAIT, "outside the end frame");
+    let (name, by) = ("joist_1_3_upper", ends(1_082, (4_200, -1_450)));
+    let (crew, joist) = k.lifted(0, name, [(0, by[0]), (1, by[1])], &JOIST_EAST);
+    k.carry_once(crew, (3_000, -1_450));
+    k.join_apart(crew, 3);
+    let place = k.told_place(crew, name);
+    k.carry_once(crew, place);
+    let put = BTreeMap::from([(1, k.row.to_value()), (2, Value::Uint(k.number(name)))]);
+    type There = fn([i64; 2], [i64; 2]) -> bool;
+    let steps: [(&str, There); 4] = [
+        ("rises", |was, at| at[1] > was[1] && at[1] > 1_300),
+        ("goes in", |was, at| at[0] < was[0] && at[1] < 2_200),
+        ("rises again", |was, at| at[1] > was[1] && at[1] > 3_000),
+        ("slides", |was, at| at[0] < was[0] && at[1] > 3_000),
+    ];
+    for (n, (step, there)) in steps.into_iter().enumerate() {
+        if n > 0 {
+            k.join_apart(crew, 3);
+        }
+        let before = super::deck::node_samples(&k.w, crew).len();
+        let start = logged_all(&k.w).len();
+        k.hands[0].send("part:put", crew, put.clone());
+        k.until_node(crew, before, there);
+        for soul in [2, 3, 4] {
+            k.hands[soul].send("activity:leave", crew, BTreeMap::new());
+        }
+        let got = socket_end(&mut k.hands[0].s);
+        println!("LEFT as it {step}: {} {} {}", got.kind, got.reason, got.detail);
+        assert_eq!(got.kind, 2, "as it {step}: {got:?}");
+        for soul in [2, 3, 4] {
+            let gone = socket_end(&mut k.hands[soul].s);
+            assert_eq!(gone.kind, 1, "Soul {soul} is out of the crew: {gone:?}");
+        }
+        pass(&k.w, Duration::from_secs(20));
+        assert_eq!(k.lies(joist).0, Some(crew), "as it {step}: its crew has it");
+        k.judge(start, crew, joist, name, false);
+        k.came_down(crew, before, 500);
+    }
+    k.nobody_jumped();
+}
+
+/// Those above are gone from the world as the sheet rises from where it was stepped in, over the head of the one who
+/// carries its inner end: it comes down from there, on nobody.
+#[test]
+fn i9142_a_sheet_stepped_in_over_a_head_comes_down_on_nobody() {
+    let mut k = Deck::serve("9142-up-over-gone", &[("mars:plywood_sheet", -4_500, -2_060)]);
+    k.fill(&[
+        "beam_1_upper_l",
+        "beam_1_upper_r",
+        "joist_1_1_upper",
+        "joist_1_2_upper",
+        "joist_1_3_upper",
+    ]);
+    k.walk(&WAIT, "outside the end frame");
+    let (name, by) = ("sheet_1_1_upper", ends(1_200, (-4_500, -2_060)));
+    let (crew, sheet) = k.lifted(0, name, [(0, by[0]), (1, by[1])], &SHEET_WEST);
+    k.carry_once(crew, (-3_000, -2_060));
+    k.join_apart(crew, 3);
+    let place = k.told_place(crew, name);
+    k.carry_once(crew, place);
+    let before = super::deck::node_samples(&k.w, crew).len();
+    let put = BTreeMap::from([(1, k.row.to_value()), (2, Value::Uint(k.number(name)))]);
+    k.hands[0].send("part:put", crew, put);
+    k.until_node(crew, before, |was, at| at[1] > was[1] && at[1] > 3_000);
+    for soul in [2, 3, 4] {
+        k.hands[soul].send_to(answers::LEAVE, None, BTreeMap::new());
+    }
+    let from = super::deck::node_samples(&k.w, crew).len();
+    for soul in [2, 3, 4] {
+        let got = socket_end(&mut k.hands[soul].s);
+        assert_eq!(got.kind, 1, "Soul {soul} is out of the world: {got:?}");
+    }
+    assert_eq!(socket_end(&mut k.hands[0].s).kind, 2);
+    pass(&k.w, Duration::from_secs(30));
+    k.came_down(crew, from, 40);
+    let (parent, at) = k.lies(sheet);
+    let stand = [0, 1].map(|n| k.mm(k.bodies[n]));
+    println!("GONE: the sheet lies at {at:?} under {parent:?}, its carriers at {stand:?}");
+    assert_ne!(parent, Some(crew), "it lies");
 }
 
 /// Nobody lets a part go in the air. Both above leave late, three, two and one step of the beam's slide before its place,
