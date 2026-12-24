@@ -165,7 +165,7 @@ pub enum FormQuery {
         /// The footprint of the thing a form's walk goes to, its corners in `node`'s frame (`at` its middle), and
         /// whether the walk ends on it: the walk ends within `reach` of its outline, not of `at`, or on it (#4072,
         /// [`crate::spots::within_footprint`]).
-        ring: Option<([Vec3; 4], bool)>,
+        ring: Option<Box<([Vec3; 4], bool)>>,
         /// An approach's aim (#3688): `at` moved short toward the body, in `node`'s frame. The walk ends near it when a
         /// body may stand there, else near `at`. Chosen here, not on the clock: finding a place to stand is a route
         /// search.
@@ -567,7 +567,7 @@ impl Planner {
                 // No way is refused with its words (#7192): the point on no floor a body walks, no place to stand
                 // within reach of it (the one rule for a walk's end, `View::walk_end`, #7671), or no route there. A
                 // form's approach still tries its move from where it stands.
-                let ring = ring.as_ref().map(|(r, on)| (&r[..], *on));
+                let ring = ring.as_ref().map(|r| (&r.0[..], r.1));
                 let past = (taken.as_ref()).map(|t| (t.by, view.stand_past(node, at, t, &body)));
                 let end = match past {
                     Some((_, Some(to))) => Ok((node, to)),
