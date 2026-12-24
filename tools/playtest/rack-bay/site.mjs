@@ -282,7 +282,7 @@ function onePart(plan, place) {
  *  leave; `onLeft` after the last leave while the world still runs. With `takeDown` the same five then take it down
  *  again (#7794): the foreman opens the plan's take-apart, each builder sends `look`, one `join`, waits until every part
  *  lies where it lay before the build, and one `leave`; `onTakeDown` runs before it is opened, `onDown` once all lie. */
-export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS, takeDown = false, onReady, onBuilt, onLeft, onTakeDown, onDown, onError }) {
+export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS, takeDown = false, onReady, onBuilt, onLeft, onTakeDown, onDown, onLook, onError }) {
   let step = 'start', place, placed = new Map(), started, activity;
   let acts = [], phase = '';
   const refusals = {}, clientErrors = {}, back = {};
@@ -434,6 +434,7 @@ export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS, t
       await until(step, deadline, async () => {
         await auditActs();
         const d = checked(await describe(), 'describe');
+        await onLook?.({ d, seats });
         const nodes = new Map(d.nodes?.map(node => [clientId(node.id), node]));
         for (const [name, id] of Object.entries(site.stock)) {
           const is = nodes.get(id), was = lay.get(id);
