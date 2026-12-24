@@ -821,6 +821,7 @@ impl Surface {
         let check = |q: u32, t: u32| {
             let (v, idx, _) = &self.cut.pieces[q as usize].tris[t as usize];
             if orient(v[0], v[1], v[2]) <= 0 {
+                crate::ground::scene::why("a triangle of no area".into());
                 return false;
             }
             crossed.push(*v);
@@ -843,7 +844,11 @@ impl Surface {
                 sum == Some(0)
             })
         };
-        match self.walk_checked(body.piece, body.tri, from, to, check, false) {
+        let went = self.walk_checked(body.piece, body.tri, from, to, check, false);
+        let done = went.is_some_and(|(_, _, p)| p == to);
+        let covered = crate::ground::scene::chord_covered(from, to, &crossed);
+        crate::ground::scene::why(format!("mover: crossed {}, arrives {done}, ends {:?}, covered {covered}", crossed.len(), went.map(|w| w.2)));
+        match went {
             Some((q, t, p))
                 if p == to
                     && self.height(q, t, p) == y

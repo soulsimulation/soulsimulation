@@ -539,6 +539,14 @@ pub(crate) fn chord_covered(from: [i128; 2], to: [i128; 2], triangles: &[[[i128;
     check().unwrap_or(false)
 }
 
+thread_local! {
+    /// Trial only: the line that said no.
+    pub static WHY: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+pub fn why(s: String) {
+    WHY.with_borrow_mut(|w| w.push(s));
+}
+
 impl Terrain {
     /// Certify the portion of a level chord inside one terrain-backed triangle.
     /// Every intersected cell must have four equal corner heights, even beneath a cover
@@ -556,7 +564,10 @@ impl Terrain {
         // the chord alone give no answer, all of them are asked.
         self.level_chord(from, to, tri, y, false)
             .or_else(|()| self.level_chord(from, to, tri, y, true))
-            .unwrap_or(false)
+            .unwrap_or_else(|()| {
+                why("the arithmetic does not fit".into());
+                false
+            })
     }
 
     /// Where a tile between two tiles along x and two along z may be, row by row: each place there, or, where the ground
@@ -595,6 +606,7 @@ impl Terrain {
                 chord_side(tri[k], tri[(k + 1) % 3], from)?,
                 chord_side(tri[k], tri[(k + 1) % 3], to)?,
             )? {
+                why("outside the triangle".into());
                 return Ok(false);
             }
         }
@@ -686,6 +698,7 @@ impl Terrain {
                     .iter()
                     .any(|h| *h != base)
                     {
+                        why("terrain cell not flat".into());
                         return Ok(false);
                     }
                     let mut cuts = vec![cell[0], cell[1]];
@@ -726,13 +739,25 @@ impl Terrain {
                         }
                         Ok(height)
                     };
-                    for &at in &cuts {
-                        if height(at)? != y {
+                    for (n, &at) in cuts.iter().enumerate() {
+                        let h = height(at)?;
+                        if h != y {
+                            let p = chord_point(from, to, at)?;
+                            let beside = [-1i128, 1].map(|d| {
+                                let q = [0, 1].map(|k| p[k] + d * (to[k] - from[k]) * at.1 / 1_000_000);
+                                near.iter().filter(|(r, _, b)| chord_within(b, q, at.1).unwrap_or(false) && chord_inside(r, q, at.1).unwrap_or(false)).map(|(_, t, _)| *t).max()
+                            });
+                            let on: Vec<_> = near.iter().enumerate().filter(|(_, (r, _, _))| (0..r.len()).any(|k| chord_side(r[k].map(i128::from), r[(k + 1) % r.len()].map(i128::from), [0, 1].map(|c| p[c] / at.1)).is_ok_and(|s| s.abs() < 100_000_000))).map(|(k, (r, t, _))| (k, *t, r.len())).collect();
+                            why(format!("AT A CUT {n} of {}: height {h}, wants {y}, base {base}; tops just before and after {beside:?}; at {:?}; tops with an edge line by it {on:?}", cuts.len(), [p[0] / at.1, p[1] / at.1]));
                             return Ok(false);
                         }
                     }
                     for pair in cuts.windows(2) {
-                        if height(pair[0].middle(pair[1])?)? != y {
+                        let h = height(pair[0].middle(pair[1])?)?;
+                        if h != y {
+                            let p = chord_point(from, to, pair[0])?;
+                            let q = chord_point(from, to, pair[1])?;
+                            why(format!("BETWEEN CUTS: height {h}, wants {y}, base {base}; from {:?} to {:?}", [p[0] / pair[0].1, p[1] / pair[0].1], [q[0] / pair[1].1, q[1] / pair[1].1]));
                             return Ok(false);
                         }
                     }
@@ -743,10 +768,12 @@ impl Terrain {
         chord_sort(&mut covered, |span| span[0])?;
         let mut end = span[0];
         if covered.is_empty() {
+            why("no cell".into());
             return Ok(false);
         }
         for interval in covered {
             if interval[0].cmp(end)? == Greater {
+                why("a gap between cells".into());
                 return Ok(false);
             }
             if interval[1].cmp(end)? == Greater {
