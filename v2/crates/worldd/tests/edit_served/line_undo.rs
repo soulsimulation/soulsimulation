@@ -311,3 +311,72 @@ fn i10401_a_move_of_what_is_hauled_is_undone_after_it_drove_on() {
         "it is hauled at the end, or named"
     );
 }
+
+/// A line is never in its own way. At its stop, with somebody standing by, one of those it hauls is put half a metre back
+/// and all three together a metre on; both are undone there, and it goes on with all of them. What is no part of it is
+/// refused before it as it was.
+#[test]
+fn i4932_a_line_is_never_in_its_own_way() {
+    let l = hauled::seeded("line-own-way");
+    let (_server, _) = l.serve(&[]);
+    l.until("it is laid", |c| !c.calls.is_empty());
+    let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+    goes(&l, &mut ada, [-45_000, -103_000]);
+    let near = l.at("near").at;
+    let all = hauled::all(&l);
+    let stood = all.map(|id| at(&l, id));
+    let by = |id: Id, x: i64| {
+        let p = at(&l, id);
+        let to = spot(&l, [p.x / 1000 + x, p.z / 1000], 90_000);
+        let node = Ref::Node(id);
+        Op::Move { node, at: to }
+    };
+    let put = |seq: u64, what: &str, ops: &[Op]| {
+        let got = member_bay::try_edit_from(&l.w, &l.socket, l.author, seq, ops, true);
+        println!("OWN {what}: {} {} {}", got.kind, got.reason, got.detail);
+        (what.to_owned(), got.kind, got.reason)
+    };
+    let undone = |seq: u64, what: &str| {
+        let got = asks(&l, seq, &Asked::Undo);
+        println!("OWN {what}: {} {} {}", got.kind, got.reason, got.detail);
+        (what.to_owned(), got.kind, got.reason)
+    };
+    let said = [
+        put(1, "the last one, half a metre back", &[by(all[2], -500)]),
+        undone(30, "that undone"),
+        put(60, "all three, a metre on", &all.map(|id| by(id, 1_000))),
+        undone(90, "that undone"),
+    ];
+    assert_eq!(l.says().at, near, "SETUP: it stands there all the while");
+    assert!(said.iter().all(|(_, kind, _)| *kind == 1), "{said:#?}");
+    assert_eq!(all.map(|id| at(&l, id)), stood, "where they stood");
+    runs_a_lap(&l);
+    let own = l.field_of(all[2], F_CALLS);
+    let behind = own.as_ref().and_then(Calls::read).and_then(|c| c.behind);
+    assert_eq!(behind, Some(l.bus), "with all of them");
+}
+
+/// One of another line is refused where a line stands and where it is about to go, as anything else is.
+#[test]
+fn i4932_another_line_is_in_its_way() {
+    let edges = [-30_000, 30_000, -250_000, -190_000];
+    let more = [
+        ("other_way", road("other_way", &way(edges))),
+        ("other", thing("other", [9_000, edges[3]], 90_000)),
+        ("other_1", stop("other_1", [edges[1] + ASIDE, -215_000], 0)),
+        (
+            "other_2",
+            stop("other_2", [edges[0] - ASIDE, -215_000], 180_000),
+        ),
+    ];
+    let l = seeded_with("line-other", &ALL, &more);
+    let (_server, _) = l.serve(&[]);
+    l.between(4_000);
+    let (here, _) = l.table().at(l.now()).expect("where it is");
+    let to = spot(&l, [here.x / 1000, (here.z - HALF[1]) / 1000 - 6_000], 90_000);
+    let node = Ref::Node(l.ids["other"]);
+    let ops = [Op::Move { node, at: to }];
+    let got = member_bay::try_edit_from(&l.w, &l.socket, l.author, 1, &ops, true);
+    println!("OWN another: {} {} {}", got.kind, got.reason, got.detail);
+    assert_eq!((got.kind, got.reason.as_str()), (2, "ground-in-use"));
+}
