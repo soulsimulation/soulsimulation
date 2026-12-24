@@ -101,6 +101,10 @@ export class BodyShadows {
 const bodyDeep = { value: 0 };
 /** Before each draw: how far that is, in the first map's own depth. */
 export function stepPastBodies(deep: number, { near, far }: { near: number; far: number }) { bodyDeep.value = deep / (far - near); }
+/** Every surface asks the first map from a little nearer to the sun than it lies, 8 cm, so that nothing shades itself. Of a
+ *  body that stands on the ground that takes the lower end of its legs' shadow. What is drawn into the map as much nearer
+ *  (`userData.nearer` of the map's camera, metres; creatures/bugbot/make.ts) keeps it whole. */
+export function giveBack(map: THREE.DirectionalLightShadow | undefined, on = true) { const c = map?.camera; if (c) c.userData.nearer = on ? -map.bias * (c.far - c.near) : 0; }
 export const bodyShade: LookPatch = {
   id: 'body-shade', order: 40,
   applies: (material, object, { subjects: { bodies } }, tier) => {

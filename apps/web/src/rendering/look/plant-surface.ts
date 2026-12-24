@@ -134,6 +134,12 @@ const RELIEF = /* glsl */`{
 	float plantDet = dot( plantX, plantA ) * faceDirection;
 	vec3 plantGrad = sign( plantDet ) * ( dFdx( plantHigh ) * plantA + dFdy( plantHigh ) * plantB );
 	normal = normalize( abs( plantDet ) * normal - uPlant.y * plantGrad );
+	// a stem less than three pixels wide has no lit side and no dark one to show: each would blink as the eye moves
+	float plantTube = vLeaf.z < 0.16 ? floor( vLeaf.w * 255.0 + 0.5 ) : 0.0;
+	if ( plantTube > 0.0 ) {
+		float plantStep = vGrain.y * 0.016 / plantTube, plantWide = 0.5 / max( length( vec2( dFdx( plantStep ), dFdy( plantStep ) ) ), 1e-4 );
+		normal = normalize( mix( normal, normalize( vViewPosition ), 0.85 * smoothstep( 3.5, 1.2, plantWide ) ) );
+	}
 }`;
 /* Light that comes in on the other side: spread evenly by the flesh, and a little of it straight on towards the light. */
 const THROUGH = /* glsl */`#ifdef RE_Direct

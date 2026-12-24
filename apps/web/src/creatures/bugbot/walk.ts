@@ -3,10 +3,11 @@
 // it cannot slide; where it comes down is worked out from where the body WILL be, by reading the way ahead (`at`).
 // The step runs on ground covered, not on time: `went`, and the arc the feet turn through while it turns on the spot.
 import { angleTo, at as put, clamp, deg, euler, len, mix, mix3, smooth, sub, times, undo, type V } from './math.ts';
+import { alive, chance } from './alive.ts';
 import { ANTENNA_BONES, BODY, FEMUR, LEGS, reach, TIBIA, type Bone } from './rig.ts';
 
 /** One moment of a body the world moves. Millimetres, millidegrees (0 faces +z, 90000 faces +x), milliseconds. */
-export type State = { t: number; x: number; y: number; z: number; heading: number; speed: number; went: number; doing: string; sees: number | null; fresh?: boolean };
+export type State = { t: number; x: number; y: number; z: number; heading: number; speed: number; went: number; doing: string; sees: number | null; /** How high above it what it `sees` is, millidegrees; without it, at the height of somebody who stands there. */ high?: number | null; fresh?: boolean };
 export type Ahead = (t: number) => State | null | undefined;
 export type Ground = (x: number, z: number, y: number) => number;
 
@@ -34,7 +35,9 @@ class Spring {
   to(aim: number, dt: number) { for (let n = Math.max(1, Math.ceil(dt * 120)), h = dt / n, i = 0; i < n; i++) { this.v += (this.w * this.w * (aim - this.x) - 2 * this.d * this.w * this.v) * h; this.x += this.v * h; } return this.x; }
   set(x: number) { this.x = x; this.v = 0; }
 }
-export const chance = (seed: number, a: number, b = 0) => { let h = Math.imul(seed | 0, 0x9e3779b1) ^ Math.imul(a | 0, 0x85ebca77) ^ Math.imul(b | 0, 0xc2b2ae35); h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); h = Math.imul(h ^ (h >>> 12), 0x297a2d39); return ((h ^ (h >>> 15)) >>> 0) / 4294967296; };
+export { chance };
+/** How much of the head's own life there is in what it does standing; the rest looks where the world says. */
+const CALM: Readonly<Record<string, number>> = { stands: 1, looks: 0.45, waits: 0.25 };
 const yawOf = (s: State) => s.heading / 1000 * deg;
 
 export class Walk {
@@ -53,6 +56,8 @@ export class Walk {
   private readonly slope = [new Spring(7, 1), new Spring(7, 1), new Spring(9, 1)];
   private readonly push = new Spring(16, 1);
   private readonly feeler: Spring[] = [];
+  /** How much of its standing life (alive.ts) is in the body, and in the head, which may have something to look at. */
+  private readonly calm = [new Spring(5, 1), new Spring(5, 1)];
 
   constructor(list: Bone[], seed: number, size: number, ground: Ground = (_x, _z, y) => y) {
     this.list = list; this.seed = seed; this.size = size; this.ground = ground;
@@ -97,6 +102,7 @@ export class Walk {
     this.feet.length = 0;
     LEGS.forEach((_, i) => { const at = this.stand(i, g); this.feet.push({ at, up: false, from: at, to: at, p0: 0, p1: 0, k: Math.floor(this.p + GROUP[i]) - 1, clock: 0, toe: 0, most: 1, late: 0, early: 0, cut: false, u: 0 }); });
     for (const q of [...this.head, ...this.body, ...this.slope, ...this.feeler, this.push]) q.set(0);
+    const share = s.speed === 0 ? CALM[s.doing] : undefined; this.calm[0].set(share === undefined ? 0 : 1); this.calm[1].set(share ?? 0);
     this.last = s; this.sunk = 0; this.began = this.p;
   }
 
@@ -121,7 +127,7 @@ export class Walk {
     const { list, rest } = this.look(now, at), resting = rest - this.p < 0.012;
     this.still = resting ? this.still + dt : 0; if (resting) this.began = this.p;
     this.walk(list, rest, resting, dt);
-    this.carry(now, list, push, spin, dt);
+    this.carry(now, list, push, spin, dt, at);
   }
 
   /** How far (in cycles) a group's feet stand behind their places, seen along the way the body goes; below 0 ahead of them. */
@@ -175,20 +181,25 @@ export class Walk {
   }
 
   /** The body on its feet, the head, the feelers: then every bone. */
-  private carry(now: State, list: Glimpse[], push: number, spin: number, dt: number) {
+  private carry(now: State, list: Glimpse[], push: number, spin: number, dt: number, at: Ahead) {
     const S = this.seed, t = now.t / 1000, g = this.place, k = this.size, doing = now.doing, moves = clamp(this.speed / (0.16 * k) + Math.abs(spin) * 0.35);
     const glance = (every: number, n: number) => chance(S, Math.floor(t / every + chance(S, 9)), n) * 2 - 1;
     const soon = (s: number) => angleTo(list[Math.min(list.length - 1, Math.round(s * 1000 / EVERY))].yaw, g.yaw);
+    // Standing, it has a life of its own (alive.ts): that comes in when it has stopped and is gone again before it is in full walk.
+    const share = this.speed === 0 ? CALM[doing] : undefined;
+    this.calm.forEach((q, i) => { q.w = share === undefined ? 9 : 4; if (q.to(share === undefined ? 0 : i ? share : 1, dt) < 1e-3 && share === undefined) q.set(0); });
+    const [all, inHead] = this.calm.map((q) => clamp(q.x)), life = all > 0 ? alive(S, t) : null;
     let [hy, hp, hr] = [0, 0, 0], low = 0, lean = 0, turnBody = 0;
-    if (doing === 'looks') {
+    if (doing === 'looks' && now.sees === null) {
       const tilt = chance(S, Math.floor(t / 1.9 + chance(S, 9)), 7) < 0.6;
       hy = 0.60 * glance(0.95, 1); hp = 0.17 * glance(0.95, 2) - 0.03; hr = tilt ? 0.30 * glance(1.9, 3) : 0; turnBody = hy * 0.12; lean = hp * 0.35; low = -0.003 * glance(1.9, 4);
-    } else if (doing === 'waits') {
+    } else if (doing === 'waits' || doing === 'looks') {
       hy = now.sees === null ? 0 : clamp(angleTo(now.sees / 1000 * deg, g.yaw), -0.72, 0.72); hp = -0.17; hr = 0.20 * glance(1.7, 3); low = -0.006; lean = -0.05; turnBody = hy * 0.16;
+      if (now.high != null) { const up = clamp(now.high / 1000 * deg, -0.4, 1.1); hp = -0.62 * up; lean = -0.17 * up; low = 0.003; } // the head as far as the neck goes, the body the rest
     } else if (doing === 'turns') { hy = clamp(soon(0.30) * 1.1, -0.5, 0.5); hr = -hy * 0.15; }
     else if (doing === 'hurries') { hp = -0.05; hy = clamp(soon(0.45), -0.35, 0.35); lean = 0.035; }
     else if (doing === 'walks') { hy = clamp(clamp(soon(0.7) * 1.2, -0.4, 0.4) + 0.12 * glance(1.6, 1), -0.45, 0.45); hp = 0.05 + 0.04 * glance(1.3, 2); }
-    else { hy = 0.22 * glance(1.8, 1); hp = 0.05 * glance(1.8, 2); hr = 0.08 * glance(2.7, 3); }
+    else if (!all) { hy = 0.22 * glance(1.8, 1); hp = 0.05 * glance(1.8, 2); hr = 0.08 * glance(2.7, 3); }
     low -= 0.015 * smooth(0.28, 0.66, this.speed / k); // the faster, the closer to the ground
     const c = 2 * Math.PI * this.p, slow = this.push.to(clamp(push / k, -3, 3), dt);
     hy = this.head[0].to(hy, dt); hp = this.head[1].to(hp + 0.018 * moves * Math.sin(2 * c + 0.8), dt); hr = this.head[2].to(hr, dt);
@@ -199,20 +210,23 @@ export class Walk {
     const fall = Math.atan2(side((i) => i % 3 === 2) - side((i) => i % 3 === 0), 0.27), roll = Math.atan2(side((i) => i < 3) - side((i) => i >= 3), 0.27);
     const dy = this.slope[2].to(side(() => true), dt) + this.body[0].to(low, dt) + moves * (0.0048 * Math.cos(2 * c) + 0.0012 * Math.sin(c + 0.6)) + (1 - moves) * 0.0016 * Math.sin(t * 1.9 + S);
     const p = this.body[1].to(lean - 0.030 * slow, dt) + this.slope[0].to(fall, dt) + moves * 0.014 * Math.sin(2 * c + 0.9), r = this.body[2].to(-0.08 * clamp(spin, -3, 3) * this.speed, dt) + this.slope[1].to(roll, dt) + moves * 0.036 * Math.sin(c + 0.35), w = this.body[3].to(turnBody, dt) + moves * 0.022 * Math.cos(c);
-    const M = this.pose, E = euler(w, p, r);
-    M[0] = this.list[0].bind; M[1] = [...E.slice(0, 12), BODY[0] + moves * 0.0055 * Math.sin(c), BODY[1] + dy, BODY[2], 1];
+    const M = this.pose, b = life ? life.body.map((v) => v * all) : null, E = b ? euler(w + b[3], p + b[4], r + b[5]) : euler(w, p, r);
+    if (life) { hy += life.head[0] * inHead; hp += life.head[1] * inHead; hr += life.head[2] * inHead; }
+    M[0] = this.list[0].bind; M[1] = [...E.slice(0, 12), BODY[0] + moves * 0.0055 * Math.sin(c), BODY[1] + dy, BODY[2], 1]; if (b) for (const i of [0, 1, 2]) M[1][12 + i] += b[i];
     const neck = this.rest[2]; M[2] = times(M[1], times([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, neck[12], neck[13], neck[14], 1], euler(hy - w * 0.6, hp - p * 0.7, hr - r * 0.7)));
 
+    // What rises before it (or sinks) the feelers have noticed a moment before the head goes after it.
+    const then = now.high == null ? null : at(now.t + 350)?.high, notice = then == null ? 0 : clamp((then - now.high!) / 1000 * deg * 1.6, -0.3, 0.3);
     // Feelers: each joint is a soft spring, the outer ones softer; they lag behind, swing past and come to rest.
     let bone = 3;
     for (const s of [0, 1]) {
-      const sign = s ? -1 : 1, seek = doing === 'looks' ? 1 : doing === 'waits' ? 0.7 : doing === 'stands' ? 0.45 : 0.3;
+      const sign = s ? -1 : 1, seek = doing === 'looks' ? 1 : doing === 'waits' ? 0.7 : doing === 'stands' ? 0.45 : 0.3, seeks = seek * (1 - all);
       const f1 = t * (1.25 + 0.3 * chance(S, 20 + s)) + 6 * chance(S, 22 + s), f2 = t * (0.83 + 0.25 * chance(S, 24 + s)) + 6 * chance(S, 26 + s);
       for (let n = 0; n < ANTENNA_BONES; n++, bone++) {
-        const at = (s * ANTENNA_BONES + n) * 2, late = 0.35 * n;
-        const ahead = seek * 0.075 * Math.sin(f1 - late) + moves * (0.035 + 0.05 * Math.sin(c + (s ? Math.PI : 0) - late)) - 0.050 * slow * (0.6 + 0.3 * n) + (doing === 'hurries' ? -0.10 : 0) - 0.020 * this.head[1].v;
-        const out = -sign * seek * 0.055 * Math.sin(f2 - late) + 0.028 * (this.head[0].v + spin) * (0.6 + 0.25 * n) - 0.03 * this.head[2].v;
-        const a = clamp(this.feeler[at].to(ahead, dt), -0.4, 0.4), b = clamp(this.feeler[at + 1].to(out, dt), -0.4, 0.4);
+        const at = (s * ANTENNA_BONES + n) * 2, mine = life ? [life.feelers[at] * all, life.feelers[at + 1] * all] : [0, 0], late = 0.35 * n;
+        const ahead = seeks * 0.075 * Math.sin(f1 - late) + moves * (0.035 + 0.05 * Math.sin(c + (s ? Math.PI : 0) - late)) - 0.050 * slow * (0.6 + 0.3 * n) + (doing === 'hurries' ? -0.10 : 0) - 0.020 * this.head[1].v - notice * (1 - 0.15 * n);
+        const out = -sign * seeks * 0.055 * Math.sin(f2 - late) + 0.028 * (this.head[0].v + spin) * (0.6 + 0.25 * n) - 0.03 * this.head[2].v;
+        const a = clamp(this.feeler[at].to(ahead, dt) + mine[0], -0.4, 0.4), b = clamp(this.feeler[at + 1].to(out, dt) + mine[1], -0.4, 0.4);
         M[bone] = times(M[this.list[bone].parent], times(this.rest[bone], euler(0, a, b)));
       }
     }
