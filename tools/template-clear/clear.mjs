@@ -34,6 +34,7 @@ export const LIMITS = {
   below: 0.15, // a thing's foot under the top it stands on
   step: 0.15, overlap: 0.5, // between two pieces of one surface
   end: 2, // a path's end from the nearest thing it could lead to
+  over: 0.3, // what lies on the ground, over dry ground that falls away under it
 };
 
 // --- Plan geometry, metres (x, z); a box is {x, z, hx, hz, a, y0, y1} ------------------------------------------------
@@ -122,6 +123,20 @@ export function wrong(facts, sizes = new Map()) {
     if (d > LIMITS.overlap) say('surfaces in each other', q.t, p.t, q.t.x, q.t.z, d);
     if (step > LIMITS.step) say('a step between surfaces', q.t, p.t, q.t.x, q.t.z, step);
   }));
+
+  // What lies on the ground (a path, a lawn) is one flat top: where the ground falls away it hangs in the air (#10448).
+  for (const t of things) {
+    if (!t.worldShape || t.water || t.boxes.length || !t.floors.length || t.floors.some((f) => f.abs || f.up > 0.15)) continue;
+    let most = 0, at = null;
+    for (const { p: q, up } of t.floors) {
+      const [x0, z0, x1, z1] = bounds(q);
+      for (let x = x0 + 0.25; x < x1; x += 0.5) for (let z = z0 + 0.25; z < z1; z += 0.5) {
+        const h = ground(x, z);
+        if (up - h > Math.max(most, LIMITS.over) && inside(q, x, z) && !waters.some((w) => h < w.level && inside(w.p, x, z))) { most = up - h; at = [x, z]; }
+      }
+    }
+    if (at) say('over the ground', t, null, ...at, most);
+  }
 
   for (const p of paths) for (const { p: q } of p.floors) {
     // the strip as rows across it: its two sides run along the outline, there and back
