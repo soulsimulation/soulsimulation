@@ -35,11 +35,14 @@
 //! store generation has to be said, by its folder (whose `generation` file names it) or by its label: without it the tool
 //! would read the archive of an earlier life of the world.
 
-use std::collections::VecDeque;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use archive::{Head, Packer, R, Row, Segment, refuse};
 use directoryd::directory::store::{Object, Store, When};
@@ -61,6 +64,8 @@ struct Asked {
     instance: String,
     /// Where the world's history is in the store.
     prefix: String,
+    /// Where the shipped pieces of its log are.
+    pieces: String,
     /// What the labels of its archives put aside begin with: its store generation is in them, whose objects lie apart.
     copies: String,
     store: Generation<Bucket>,
@@ -173,11 +178,97 @@ fn asked(args: &[String], usage: &str) -> R<Asked> {
     Ok(Asked {
         instance: instance.clone(),
         prefix: format!("h/{instance}/{}/", to_hex(&world.lineage)),
+        pieces: key.replacen("world/", "part/", 1) + "/",
         copies: format!("archive-{generation}-"),
         record: WorldRecord::read(&record.bytes)?,
         key,
         store,
     })
+}
+
+/// How many of the log's pieces are read at once, and how many are held.
+const AT_ONCE: usize = 16;
+const HELD: usize = 64;
+
+/// A store whose objects under one prefix are read ahead: a log has thousands of pieces, in the order of their keys, and
+/// one after the other they take a round trip each. What is listed at the start is read [`HELD`] at a time, [`AT_ONCE`] at
+/// once; any other key is asked for by itself, and so is one that gave no answer here. Says once a minute how far it is.
+struct Ahead<S> {
+    store: S,
+    keys: Vec<String>,
+    held: RefCell<BTreeMap<String, Object>>,
+    said: Cell<Instant>,
+}
+
+#[allow(clippy::disallowed_methods)] // Operations: how long a look takes is wall time.
+fn clock() -> Instant {
+    Instant::now()
+}
+
+impl<S: Store + Sync> Ahead<S> {
+    fn over(store: S, prefix: &str) -> R<Ahead<S>> {
+        Ok(Ahead {
+            keys: store.list(prefix)?,
+            store,
+            held: RefCell::default(),
+            said: Cell::new(clock()),
+        })
+    }
+
+    /// The object at `keys[at]`; those after it are held.
+    fn read_from(&self, at: usize) -> R<Option<Object>> {
+        let now = clock();
+        if now.duration_since(self.said.get()) >= Duration::from_secs(60) {
+            self.said.set(now);
+            println!("reading the log: piece {at} of {}", self.keys.len());
+        }
+        let asked = &self.keys[at];
+        let until = self.keys.len().min(at + HELD) - 1;
+        let mut held = self.held.borrow_mut();
+        held.retain(|k, _| (asked..=&self.keys[until]).contains(&k));
+        let keys: Vec<&String> = self.keys[at..=until]
+            .iter()
+            .filter(|k| !held.contains_key(*k))
+            .collect();
+        let (store, next) = (&self.store, AtomicUsize::new(0));
+        let read = Mutex::new(Vec::with_capacity(keys.len()));
+        std::thread::scope(|s| {
+            for _ in 0..AT_ONCE.min(keys.len()) {
+                s.spawn(|| {
+                    while let Some(&key) = keys.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let answer = store.get(key);
+                        read.lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .push((key, answer));
+                    }
+                });
+            }
+        });
+        let mut found = Ok(None);
+        for (key, answer) in read.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            if key == asked {
+                found = answer;
+            } else if let Ok(Some(object)) = answer {
+                held.insert(key.clone(), object);
+            }
+        }
+        found
+    }
+}
+
+impl<S: Store + Sync> Store for Ahead<S> {
+    fn get(&self, key: &str) -> R<Option<Object>> {
+        let held = self.held.borrow_mut().remove(key);
+        match self.keys.binary_search_by(|k| k.as_str().cmp(key)) {
+            _ if held.is_some() => Ok(held),
+            Ok(at) => self.read_from(at),
+            Err(_) => self.store.get(key),
+        }
+    }
+
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> R<String> {
+        self.store.put(key, bytes, when)
+    }
 }
 
 /// The shipped pieces through the last record that `mark`, the world's record read before them, says is stored. A log that
@@ -203,8 +294,9 @@ fn to_the_mark(
 pub fn compare(args: &[String]) -> R<()> {
     let a = asked(args, COMPARE)?;
     let store = ReadOnly(Tried(&a.store));
+    let pieces = Ahead::over(&store, &a.pieces)?;
     let piece = to_the_mark(a.record.mark, |at| {
-        Ok(shipping::piece_at(&store, &a.record, at)?.map(|p| p.1))
+        Ok(shipping::piece_at(&pieces, &a.record, at)?.map(|p| p.1))
     });
     let history = Under {
         store: &store,
@@ -246,8 +338,9 @@ pub fn remake(args: &[String]) -> R<()> {
         last_ran_from(Path::new(&dir), &a.record)?;
     }
     let store = Tried(&a.store);
+    let pieces = Ahead::over(&store, &a.pieces)?;
     let piece = to_the_mark(a.record.mark, |at| {
-        Ok(shipping::piece_at(&store, &a.record, at)?.map(|p| p.1))
+        Ok(shipping::piece_at(&pieces, &a.record, at)?.map(|p| p.1))
     });
     // A world that runs writes its record with each checkpoint, at most once in ten minutes: this finds one only in a
     // remake that takes longer. The lock is what tells a running world.
@@ -779,9 +872,17 @@ fn remade<S: Store>(
         last.map_or(unread, |r| past(r.first.saturating_add(r.count)))
     } else {
         // Told only: the remake is done.
-        let left = objects_reach(&under(format!("aside/{taken}/{prefix}")));
+        let copy = under(format!("aside/{taken}/{prefix}"));
+        if copy.list("archive/").is_ok_and(|keys| keys.is_empty()) {
+            return Ok(format!(
+                "made again from the shipped log: {}; nothing was left of the one before. The head and base are those of \
+                 the copy aside/{label}/",
+                counted(reach, &new)
+            ));
+        }
+        let left = objects_reach(&copy);
         format!(
-            "{}. Its head and base are those of the copy aside/{label}/",
+            "{}. The new one's head and base are those of the copy aside/{label}/",
             left.ok().flatten().map_or(unread, past)
         )
     };

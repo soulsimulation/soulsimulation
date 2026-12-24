@@ -156,6 +156,10 @@ pub trait Geometry {
     fn step_position(&self, _body: Id, _input: ControllerInput, _dt: Micros) -> Option<Vec3> {
         None
     }
+    /// Whether `body`'s next step would be refused ([`Host::step_refused`]); `false` by default.
+    fn step_refused(&self, _body: Id, _input: ControllerInput, _dt: Micros) -> bool {
+        false
+    }
     /// Whether a body at `at` of the floor `body` stands on is in the way of a link ([`Host::in_passage`], #9251);
     /// `false` by default.
     fn in_passage(&self, _body: Id, _at: Vec3, _more: i64) -> bool {
@@ -472,6 +476,11 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
     fn step_position(&self, input: ControllerInput, dt: Micros) -> Option<Vec3> {
         self.count();
         self.geometry.step_position(self.body, input, dt)
+    }
+
+    fn step_refused(&self, input: ControllerInput, dt: Micros) -> bool {
+        self.count();
+        self.geometry.step_refused(self.body, input, dt)
     }
 
     fn in_passage(&self, at: Vec3, more: i64) -> bool {
@@ -1302,6 +1311,12 @@ impl Geometry for Here<'_> {
                 .pose
                 .position,
         )
+    }
+
+    fn step_refused(&self, body: Id, input: ControllerInput, dt: Micros) -> bool {
+        let me = self.controller.body(body);
+        me.and_then(|me| self.town.surface_of(me))
+            .is_some_and(|on| self.controller.refuses(on, body, input, dt))
     }
 
     fn in_passage(&self, body: Id, at: Vec3, more: i64) -> bool {
