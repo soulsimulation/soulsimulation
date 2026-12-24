@@ -901,6 +901,7 @@ test('#10160: a change under worlds/templates walks every template on the pull r
   }
   const ci = readFileSync(fileURLToPath(new URL('../../v2/tools/ci.sh', import.meta.url)), 'utf8');
   assert.match(ci, /^if \[\[ \$leg == walk \]\]; then step walk node tools\/walk-gate\/walk\.mjs; fi$/m);
+  assert.match(ci, /^if \[\[ \$leg == walk \]\]; then step eden-uses eden_uses; fi$/m);
 });
 
 test('#9136: no job may only report: none is marked to, and qualify, whose result ci-ok reads, lets none fail quietly', () => {
