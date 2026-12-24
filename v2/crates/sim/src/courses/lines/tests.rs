@@ -57,7 +57,10 @@ impl Case {
 
     /// The first of it, standing where its way begins.
     fn first(&self) -> Car {
-        let [a, b] = [self.way.line[0], self.way.line.get(1).copied().unwrap_or([0, M])];
+        let [a, b] = [
+            self.way.line[0],
+            self.way.line.get(1).copied().unwrap_or([0, M]),
+        ];
         Car {
             make: self.make.clone(),
             at: Pose {
@@ -69,7 +72,10 @@ impl Case {
     }
 
     fn lay(&self) -> R<Laid> {
-        let cars: Vec<Car> = [self.first()].into_iter().chain(self.behind.clone()).collect();
+        let cars: Vec<Car> = [self.first()]
+            .into_iter()
+            .chain(self.behind.clone())
+            .collect();
         lay(&self.section, &cars, &self.way, &self.stops, |_| 0)
     }
 
@@ -497,7 +503,9 @@ fn with_three_behind(mut c: Case, at: i64) -> (Case, Vec<i64>) {
     let first = c.first().at;
     c.section.turn = Some(c.make.turn);
     c.section.hauls = vec!["c".into()];
-    let by: Vec<i64> = (0..3).map(|k| c.make.half[1] + 3_800_000 + k * 7_300_000).collect();
+    let by: Vec<i64> = (0..3)
+        .map(|k| c.make.half[1] + 3_800_000 + k * 7_300_000)
+        .collect();
     let on = |far: i64| put(first.at, axes(first.yaw), [0, far]);
     c.behind = by
         .iter()
@@ -526,16 +534,28 @@ fn what_it_hauls_stays_so_far_behind_it_through_every_bend() {
         let mut far = c.behind[0].clone();
         far.at.at = put(far.at.at, axes(far.at.yaw), [0, 30 * M]);
         cars.insert(1, far);
-        let laid = lay(&c.section, &cars, &c.way, &c.stops, |_| 0).unwrap_or_else(|e| panic!("{name}: {e:?}"));
-        assert_eq!(laid.behind.iter().map(|b| b.car).collect::<Vec<_>>(), [2, 3, 4], "{name}");
+        let laid = lay(&c.section, &cars, &c.way, &c.stops, |_| 0)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(
+            laid.behind.iter().map(|b| b.car).collect::<Vec<_>>(),
+            [2, 3, 4],
+            "{name}"
+        );
         let t = laid.course.load().unwrap();
-        let own: Vec<Table> = laid.behind.iter().map(|b| b.course.load().unwrap()).collect();
+        let own: Vec<Table> = laid
+            .behind
+            .iter()
+            .map(|b| b.course.load().unwrap())
+            .collect();
         // The way as the first one goes it, to find how far apart any two of them are along it.
         let along = Along::new(rounded(&c.way.line, !c.section.returns, c.make.turn, 0).unwrap());
         let whole = along.whole();
         for (b, o) in laid.behind.iter().zip(&own) {
             assert_eq!(o.period, t.period, "{name}");
-            assert!(b.course.stations.len() < 3 * laid.course.stations.len(), "{name}");
+            assert!(
+                b.course.stations.len() < 3 * laid.course.stations.len(),
+                "{name}"
+            );
         }
         let on = |p: Pose| -> Vec<i64> {
             let near = along.beside(p.at).into_iter().filter(|b| b.off < 20_000);
@@ -552,12 +572,20 @@ fn what_it_hauls_stays_so_far_behind_it_through_every_bend() {
                         near = near.min(((a - b).rem_euclid(whole) - by).abs());
                     }
                 }
-                assert!(near < 20_000, "{name}: {i} is {near} um from {by} behind at {now}");
+                assert!(
+                    near < 20_000,
+                    "{name}: {i} is {near} um from {by} behind at {now}"
+                );
                 // It turns where the way does, not where the first one does, and faces as it was placed.
                 let faces = if i == 2 { 180_000 } else { 0 };
-                let turned = on(p).into_iter().map(|b| turn(along.pose(b).yaw + faces, p.yaw).abs());
+                let turned = on(p)
+                    .into_iter()
+                    .map(|b| turn(along.pose(b).yaw + faces, p.yaw).abs());
                 let turned = turned.min().unwrap_or(i64::MAX);
-                assert!(turned < 1_500, "{name}: {i} is turned {turned} off its way at {now}");
+                assert!(
+                    turned < 1_500,
+                    "{name}: {i} is turned {turned} off its way at {now}"
+                );
             }
         }
         // At every stop all of them stand from the same moment, for as long, to a few milliseconds.
@@ -566,7 +594,12 @@ fn what_it_hauls_stays_so_far_behind_it_through_every_bend() {
             for (b, o) in laid.behind.iter().zip(&own) {
                 let s = o.next(0, Some(b.stations[n]), 1)[0];
                 assert_eq!(s.arrives, stop.arrives, "{name}");
-                assert!((s.leaves - stop.leaves).abs() < 5_000, "{name}: {} and {}", s.leaves, stop.leaves);
+                assert!(
+                    (s.leaves - stop.leaves).abs() < 5_000,
+                    "{name}: {} and {}",
+                    s.leaves,
+                    stop.leaves
+                );
             }
         }
         // Nothing behind it, nothing hauled; and with them it takes no bend faster than they may.
@@ -575,7 +608,10 @@ fn what_it_hauls_stays_so_far_behind_it_through_every_bend() {
         println!(
             "{name}: {} stations first, {:?} behind",
             laid.course.stations.len(),
-            laid.behind.iter().map(|b| b.course.stations.len()).collect::<Vec<_>>()
+            laid.behind
+                .iter()
+                .map(|b| b.course.stations.len())
+                .collect::<Vec<_>>()
         );
     }
 }
@@ -587,7 +623,9 @@ fn one_that_hauls_keeps_to_the_middle_of_its_way() {
     let mut c = rails();
     c.section.returns = true;
     c.way = Drawn {
-        line: [[-80, 0], [70, 0], [70, 90]].map(|p: Xz| p.map(|v| v * M)).to_vec(),
+        line: [[-80, 0], [70, 0], [70, 90]]
+            .map(|p: Xz| p.map(|v| v * M))
+            .to_vec(),
         width: 2_800_000,
     };
     c.make = made([1_120_000, 4 * M], 24 * M, 6 * M);
@@ -599,13 +637,24 @@ fn one_that_hauls_keeps_to_the_middle_of_its_way() {
     let cars: Vec<Car> = [first].into_iter().chain(c.behind.clone()).collect();
     let laid = lay(&c.section, &cars, &c.way, &c.stops, |_| 0).unwrap();
     assert_eq!(laid.behind.len(), 3);
-    let courses = [&laid.course].into_iter().chain(laid.behind.iter().map(|b| &b.course));
+    let courses = [&laid.course]
+        .into_iter()
+        .chain(laid.behind.iter().map(|b| &b.course));
     for (k, course) in courses.enumerate() {
         let t = course.load().unwrap();
-        let near = (0..t.period / (S / 20)).map(|n| len(minus(pose(&t, n * S / 20).at, [70 * M, 0])));
+        let near =
+            (0..t.period / (S / 20)).map(|n| len(minus(pose(&t, n * S / 20).at, [70 * M, 0])));
         let near = near.min().unwrap();
-        assert!((near - 9_941_000).abs() < 60_000, "{k}: {near} um from the corner");
-        let most = (0..t.period / S).map(|n| c.off(pose(&t, n * S).at)).max().unwrap();
+        // Its circle passes 9.941 m from the corner, and a straight piece of it lies up to CHORD inside it.
+        let circle = 9_941_000;
+        assert!(
+            (circle - 10_000..=circle + CHORD).contains(&near),
+            "{k}: {near} um from the corner"
+        );
+        let most = (0..t.period / S)
+            .map(|n| c.off(pose(&t, n * S).at))
+            .max()
+            .unwrap();
         assert!(most < 7_200_000, "{k}: {most} um off");
     }
 }
@@ -633,7 +682,12 @@ fn it_goes_the_way_it_faces() {
         let was = c.lay().unwrap();
         assert_eq!(laid.calls.len(), was.calls.len());
         let [a, b] = [&laid, &was].map(|l| l.course.load().unwrap());
-        assert!((a.period - b.period).abs() < S / 10, "{} and {}", a.period, b.period);
+        assert!(
+            (a.period - b.period).abs() < S / 10,
+            "{} and {}",
+            a.period,
+            b.period
+        );
     }
 }
 

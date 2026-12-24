@@ -144,9 +144,7 @@ fn made(
     }
     let text = f.to_json();
     let nodes = import_eden::load(&text).expect("the facts load").nodes;
-    let ids: BTreeMap<String, Id> = (ids.iter())
-        .map(|&k| (k.to_owned(), nodes[k]))
-        .collect();
+    let ids: BTreeMap<String, Id> = (ids.iter()).map(|&k| (k.to_owned(), nodes[k])).collect();
     let w = seed_entries(&d, &text, 2, souls, Some(&entries));
     let author = creator(0xc9);
     static_creator(&w, author.0);

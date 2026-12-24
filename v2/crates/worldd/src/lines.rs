@@ -174,7 +174,11 @@ impl Behind {
 
     /// What is said of it: what is said of the line `first` hauls it on, at its own stations.
     fn says(&self, first: Id, said: &Calls) -> Calls {
-        let calls = said.calls.iter().zip(&self.stations).map(|(c, &station)| Said { station, ..*c });
+        let calls = said
+            .calls
+            .iter()
+            .zip(&self.stations)
+            .map(|(c, &station)| Said { station, ..*c });
         Calls {
             calls: calls.collect(),
             behind: Some(first),
@@ -269,7 +273,9 @@ impl Under {
 
     /// The thing itself, `thing`, and all it hauls.
     fn all(&self, thing: Id) -> impl Iterator<Item = Id> + '_ {
-        [thing].into_iter().chain(self.behind.iter().map(|b| b.thing))
+        [thing]
+            .into_iter()
+            .chain(self.behind.iter().map(|b| b.thing))
     }
 
     fn goings(&self) -> impl Iterator<Item = (&Moving, i64)> {
@@ -278,10 +284,18 @@ impl Under {
     }
 
     /// Puts what it hauls down where each is at `now`.
-    fn puts_behind(&mut self, live: &Tree, slots: &mut Slots, now: Micros, out: &mut Changes) -> R<()> {
+    fn puts_behind(
+        &mut self,
+        live: &Tree,
+        slots: &mut Slots,
+        now: Micros,
+        out: &mut Changes,
+    ) -> R<()> {
         for b in &mut self.behind {
             let (at, yaw, _) = stands_at(&b.going.table, now)?;
-            out.entry(b.thing).or_default().push(put_down(live, b.thing, at, yaw)?);
+            out.entry(b.thing)
+                .or_default()
+                .push(put_down(live, b.thing, at, yaw)?);
             slots.puts(b.thing, at);
             b.put = at;
         }
@@ -300,7 +314,9 @@ impl Under {
         out: &mut Changes,
     ) -> R<()> {
         self.offers(on, slots, thing, said, (put, waits))?;
-        out.entry(thing).or_default().push(set(thing, F_COURSE, self.course.to_value()));
+        out.entry(thing)
+            .or_default()
+            .push(set(thing, F_COURSE, self.course.to_value()));
         for b in &self.behind {
             let course = set(b.thing, F_COURSE, b.course.to_value());
             out.entry(b.thing).or_default().push(course);
@@ -321,7 +337,13 @@ impl Under {
         // The stops are the same for all of them, but for the stations.
         slots.calls(thing, &self.course, put, stops_of(on.live, said), waits)?;
         for b in &self.behind {
-            slots.calls(b.thing, &b.course, b.put, stops_of(on.live, &b.says(thing, said)), waits)?;
+            slots.calls(
+                b.thing,
+                &b.course,
+                b.put,
+                stops_of(on.live, &b.says(thing, said)),
+                waits,
+            )?;
         }
         Ok(())
     }
@@ -420,7 +442,11 @@ impl Under {
         self.read[1] = to;
         let tops = on.town.open_ground().and_then(|(_, tops)| tops);
         let own = self.table().at(on.now).map_or(0, |(p, _)| p.y);
-        let height = |p: Xz| tops.as_ref().and_then(|t| t.height_at(p[0], p[1])).unwrap_or(own);
+        let height = |p: Xz| {
+            tops.as_ref()
+                .and_then(|t| t.height_at(p[0], p[1]))
+                .unwrap_or(own)
+        };
         let mut wall: Option<(Micros, Id)> = None;
         for (going, top) in self.goings() {
             for (begins, way) in laps(going, [from, to]) {
@@ -626,7 +652,9 @@ fn find(live: &Tree, ground: Id, kinds: &Json) -> BTreeMap<Id, Found> {
         });
         let behind: Vec<Thing> = behind.map(|(.., t)| t.clone()).collect();
         // Beside the widest of them.
-        let widest = behind.iter().map(|t| t.make.half[0] + t.make.middle[0].abs() + lines::BESIDE);
+        let widest = behind
+            .iter()
+            .map(|t| t.make.half[0] + t.make.middle[0].abs() + lines::BESIDE);
         let reach = widest.fold(reach, i64::max);
         let stops = stops
             .iter()
@@ -717,7 +745,10 @@ fn written(live: &Tree, thing: Id) -> (Option<Course>, Option<Calls>, Vec3) {
 
 /// What the tree says goes on a line, each with what is said of it: of the things that stand on the open ground.
 fn said_of(live: &Tree, ground: Id) -> Vec<(Id, Calls)> {
-    let on_ground = live.handle(ground).and_then(|h| live.children(h)).unwrap_or(&[]);
+    let on_ground = live
+        .handle(ground)
+        .and_then(|h| live.children(h))
+        .unwrap_or(&[]);
     let on = on_ground.iter().filter_map(|&h| live.node(h));
     on.filter_map(|n| Some((n.id(), Calls::read(n.fields().get(&F_CALLS)?)?)))
         .filter(|(_, c)| !c.calls.is_empty())
@@ -733,12 +764,14 @@ impl Kept {
                 continue;
             };
             let h = on.live.handle(id).filter(|_| said.behind == Some(thing));
-            let one = h.and_then(|h| made(on.live, h, None, speed)).map(|(make, top)| Thing {
-                id,
-                make,
-                top,
-                doors: Vec::new(),
-            });
+            let one = h
+                .and_then(|h| made(on.live, h, None, speed))
+                .map(|(make, top)| Thing {
+                    id,
+                    make,
+                    top,
+                    doors: Vec::new(),
+                });
             if own.t0 != course.t0 || own.going.clock != course.going.clock {
                 continue;
             }
@@ -797,7 +830,8 @@ impl Kept {
             let as_laid = same.is_some_and(|(laid, calls)| {
                 let own = |b: &lines::Behind| {
                     let id = kept.found.as_ref().map(|f| f.things[b.car].id);
-                    let is = |k: &Behind| Some(k.thing) == id && k.course.stations == b.course.stations;
+                    let is =
+                        |k: &Behind| Some(k.thing) == id && k.course.stations == b.course.stations;
                     behind.iter().any(is)
                 };
                 laid.course.stations == course.stations
@@ -834,12 +868,18 @@ impl Kept {
         course.as_ref() == with
             && said.unwrap_or_default() == self.said
             && put == self.put
-            && behind.into_iter().all(|b| written(live, b.thing).2 == b.put)
+            && behind
+                .into_iter()
+                .all(|b| written(live, b.thing).2 == b.put)
     }
 
     /// Where those that it would haul stand that it does not.
     fn left_out(&self, live: &Tree) -> Vec<(Id, Vec3)> {
-        let goes = |id: Id| self.under.iter().any(|u| u.behind.iter().any(|b| b.thing == id));
+        let goes = |id: Id| {
+            self.under
+                .iter()
+                .any(|u| u.behind.iter().any(|b| b.thing == id))
+        };
         let things = self.found.iter().flat_map(|f| f.things.iter().skip(1));
         things
             .filter(|t| !goes(t.id))
@@ -977,7 +1017,9 @@ impl Lines {
     /// Where each one under way is at `at`, and how far about there anything has to be for it to matter now, µm; as often as
     /// it is things one behind the other.
     pub(crate) fn about(&self, at: Micros) -> Vec<(Id, Xz, i64)> {
-        let all = self.under_way().flat_map(|(id, u)| u.about(at).map(move |(p, far)| (id, p, far)));
+        let all = self
+            .under_way()
+            .flat_map(|(id, u)| u.about(at).map(move |(p, far)| (id, p, far)));
         all.collect()
     }
 
@@ -998,7 +1040,9 @@ impl Lines {
             None => u.near,
             Some(way) => {
                 let [lo, hi] = way.bounds;
-                let meets = |(p, far): (Xz, i64)| (0..2).all(|k| p[k] + far >= lo[k] && p[k] - far <= hi[k]);
+                let meets = |(p, far): (Xz, i64)| {
+                    (0..2).all(|k| p[k] + far >= lo[k] && p[k] - far <= hi[k])
+                };
                 u.about(at).any(meets)
             }
         };
@@ -1102,10 +1146,15 @@ impl Lines {
     fn leave(&mut self, on: &On<'_>, slots: &mut Slots) -> Vec<Effect> {
         let mut out = Vec::new();
         let hauled = |id: Id| {
-            let mut all = self.kept.values().flat_map(|k| &k.under).flat_map(|u| &u.behind);
+            let mut all = self
+                .kept
+                .values()
+                .flat_map(|k| &k.under)
+                .flat_map(|u| &u.behind);
             all.any(|b| b.thing == id)
         };
-        self.left.retain(|&thing| on.live.handle(thing).is_some() && !hauled(thing));
+        self.left
+            .retain(|&thing| on.live.handle(thing).is_some() && !hauled(thing));
         for (thing, moved) in std::mem::take(&mut self.strays) {
             if on.live.handle(thing).is_none() {
                 continue;
@@ -1157,10 +1206,16 @@ impl Kept {
                 let line = [[l.from.x, l.from.z], [l.to.x, l.to.z]];
                 lines::off(&line, p) < far + r
             });
-            near.any(|l| going.over([l.start, l.start + l.dur]).nearer(p, r).is_some())
+            near.any(|l| {
+                going
+                    .over([l.start, l.start + l.dur])
+                    .nearer(p, r)
+                    .is_some()
+            })
         };
         let standing = standing();
-        u.goings().any(|(going, _)| standing.iter().any(|&(p, r)| on(going, p, r)))
+        u.goings()
+            .any(|(going, _)| standing.iter().any(|&(p, r)| on(going, p, r)))
     }
 
     /// What is said of it now, and of each it hauls, when it is not what was said last.
@@ -1170,7 +1225,9 @@ impl Kept {
         }
         self.said = said;
         let mut say = |id: Id, said: &Calls| {
-            out.entry(id).or_default().push(set(id, F_CALLS, said.to_value()));
+            out.entry(id)
+                .or_default()
+                .push(set(id, F_CALLS, said.to_value()));
         };
         say(thing, &self.said);
         for b in self.under.iter().flat_map(|u| &u.behind) {
@@ -1260,7 +1317,8 @@ impl Kept {
             Ok((under, calls, to, true)) => (under, calls, to),
             Err(r) => {
                 // Asked again when somebody has got off, or an edit changed something.
-                self.lay = r.name == lines::OFF_WAY && found.things.iter().any(|t| slots.holder(t.id).is_some());
+                self.lay = r.name == lines::OFF_WAY
+                    && found.things.iter().any(|t| slots.holder(t.id).is_some());
                 self.rest = on.now + 1_000_000;
                 self.others = self.left_out(on.live);
                 let fault = Name::new(r.name).map(|n| (n, r.detail));
@@ -1280,7 +1338,14 @@ impl Kept {
             calls,
             ..Calls::default()
         };
-        under.writes(on, slots, thing, &said, (self.put, found.section.waits), &mut out)?;
+        under.writes(
+            on,
+            slots,
+            thing,
+            &said,
+            (self.put, found.section.waits),
+            &mut out,
+        )?;
         for (id, was, at, yaw) in to {
             if was != at {
                 let down = put_down(on.live, id, at, yaw)?;
@@ -1321,7 +1386,9 @@ impl Kept {
             }
             return Ok(out);
         }
-        out.entry(thing).or_default().push(put_down(on.live, thing, at, yaw)?);
+        out.entry(thing)
+            .or_default()
+            .push(put_down(on.live, thing, at, yaw)?);
         u.puts_behind(on.live, slots, on.now, &mut out)?;
         self.put = at;
         let all: Vec<Id> = u.all(thing).collect();
@@ -1369,7 +1436,9 @@ impl Kept {
                 u.clock(on.now, FULL_RATE, over)?;
             } else if between && !held.down && on.now - stood >= STANDS {
                 let (at, yaw, _) = u.here(on.now)?;
-                out.entry(thing).or_default().push(put_down(on.live, thing, at, yaw)?);
+                out.entry(thing)
+                    .or_default()
+                    .push(put_down(on.live, thing, at, yaw)?);
                 slots.puts(thing, at);
                 self.put = at;
                 u.puts_behind(on.live, slots, on.now, &mut out)?;
@@ -1385,7 +1454,9 @@ impl Kept {
             None => (),
             Some(Do::Arrives(k)) => {
                 let (at, yaw) = lines::at_call(&u.course, &u.line.calls[k]);
-                out.entry(thing).or_default().push(put_down(on.live, thing, at, yaw.unwrap_or(0))?);
+                out.entry(thing)
+                    .or_default()
+                    .push(put_down(on.live, thing, at, yaw.unwrap_or(0))?);
                 slots.puts(thing, at);
                 self.put = at;
                 for b in &mut u.behind {

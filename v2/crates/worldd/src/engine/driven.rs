@@ -550,7 +550,11 @@ impl Engine {
                         m.reach() + m.speed / 1_000 * (stops / 1_000),
                     )
                 })
-                || self.road.parked.values().any(|s| close(s.bounds[0], 0) || close(s.bounds[1], 0));
+                || self
+                    .road
+                    .parked
+                    .values()
+                    .any(|s| close(s.bounds[0], 0) || close(s.bounds[1], 0));
             nears.insert(id, near);
         }
         for (id, near) in nears {
