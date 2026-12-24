@@ -1009,6 +1009,7 @@ fn i10422_a_thing_in_motion_comes_back_at_rest_where_it_was() {
 /// #10422: taking away a thing that holds as many as one edit may take, each joined to the next, is undone: what an undo
 /// writes for the links is no second count of the things.
 #[test]
+#[allow(clippy::disallowed_methods)] // it prints how long the undo takes: the wall-clock rule binds the engine
 fn i10422_a_removal_as_large_as_an_edit_may_be_is_undone() {
     const MANY: usize = 2_500;
     let mut w = W::new(KEPT_MOST);
@@ -1047,7 +1048,10 @@ fn i10422_a_removal_as_large_as_an_edit_may_be_is_undone() {
     w.edit(vec![Op::Remove { node }], None);
     let from = std::time::Instant::now();
     let r = w.undo(&mut ok()).expect("undone");
-    println!("{MANY} things and as many links back in {:?}", from.elapsed());
+    println!(
+        "{MANY} things and as many links back in {:?}",
+        from.elapsed()
+    );
     assert_eq!(facts(&r), []);
     assert!(w.hashes(&all) == old, "each is back with its link");
     let tree = w.live.tree();
