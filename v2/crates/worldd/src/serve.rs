@@ -2578,7 +2578,7 @@ fn history_mutable_key(key: &str) -> bool {
                 .rsplit('/')
                 .next()
                 .is_some_and(|n| n.parse::<i64>().is_ok()))
-        && !key.starts_with("history/f/")
+        && !key.starts_with(archive::GROUNDS)
 }
 /// The first word of [`Pending`]'s first line while the file lists every key whose public copy may differ from the
 /// store's; the line goes on with the starts since the last whole copy and that copy's time (Unix seconds). A file
@@ -3112,7 +3112,11 @@ impl Again {
                 }
             }
         }
-        for key in listed {
+        // The files of large grounds first (#10197): a bundle names them.
+        let (grounds, rest): (Vec<_>, Vec<_>) = listed
+            .into_iter()
+            .partition(|k| k.starts_with(archive::GROUNDS));
+        for key in grounds.into_iter().chain(rest) {
             if !history_public_key(&key) {
                 continue;
             }
@@ -3263,8 +3267,10 @@ impl Copies {
         self.order.retain(|k| !passed.contains(k));
         if let Some(at) = self.order.iter().position(|k| k == key) {
             let after = self.order.split_off(at);
-            let (first, rest): (Vec<_>, Vec<_>) =
-                after.into_iter().partition(|k| named.contains(k.as_str()));
+            // The files of large grounds, handed before the bundles that name them, stay before them (#10197).
+            let (first, rest): (Vec<_>, Vec<_>) = after
+                .into_iter()
+                .partition(|k| named.contains(k.as_str()) || k.starts_with(archive::GROUNDS));
             self.order.extend(first);
             self.order.extend(rest);
         }

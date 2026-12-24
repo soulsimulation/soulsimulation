@@ -185,7 +185,8 @@ fn grounds<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
                 (Some(Value::Array(s)), Some(Value::Array(b)))
                     if named
                         && b.len() == 4
-                        && s.iter().all(|s| matches!(s, Value::Array(s) if s.len() == 4)) =>
+                        && s.iter()
+                            .all(|s| matches!(s, Value::Array(s) if s.len() == 4)) =>
                 {
                     out.push(v);
                 }
@@ -249,8 +250,8 @@ fn history(w: &mut World) -> (Vec<Vec<u8>>, Vec<Value>) {
     let raised = w.entry(MINUTE, vec![w.rows(vec![tile((3, 3), 500)], None)]);
     let back = w.entry(MINUTE, vec![w.rows(vec![tile((3, 3), 0)], None)]);
     let other = w.entry(MINUTE, vec![w.set(200, Value::Uint(1))]);
-    let parts = [made, raised, back, other].iter().map(|e| w.part(e));
-    (parts.collect(), rows)
+    let parts = [made, raised, back, other].map(|e| w.part(&e));
+    (parts.into(), rows)
 }
 
 #[test]
@@ -388,7 +389,11 @@ fn the_copy_follows_a_ground_that_grows_and_shrinks() {
         let (mut again, mut start) = (world.clone(), Named::default());
         start.begin(&mut again).expect("begins");
         assert_eq!(again.nodes, public.nodes, "a start at step {step}");
-        let there: BTreeSet<_> = start.take().into_iter().map(|(h, _)| h.to_bytes()).collect();
+        let there: BTreeSet<_> = start
+            .take()
+            .into_iter()
+            .map(|(h, _)| h.to_bytes())
+            .collect();
         assert!(there.iter().all(|h| files.contains_key(h)), "step {step}");
     }
 }

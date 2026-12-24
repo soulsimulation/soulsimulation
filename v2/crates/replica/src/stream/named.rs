@@ -1,6 +1,6 @@
 //! Large grounds in a copy of the public's world that is followed entry by entry (#10197): a world's saved history. Each
-//! of its bundles holds the world's whole public state, twice, one bundle for each minute in which something happened,
-//! and so each held a large ground's tiles twice: 172 MB at 4 km a side, more than a bundle may unpack to.
+//! of its bundles holds the world's whole public state, one bundle for each minute in which something happened, and so
+//! each held a large ground's tiles: 86 MB at 4 km a side, and twice that in a fork's, more than a bundle may unpack to.
 //!
 //! Here such a ground's field of tiles is its sheets' names, as in the stream ([`super::far`]), in the copy's state and
 //! in every entry told to it; the sheets and squares are files beside the bundles. An entry that changes tiles is told
