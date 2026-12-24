@@ -115,6 +115,8 @@ const FAR_STEP = FAR / 8;
 export class GroundMap {
   /** Goes up with every finished map. */
   version = 0;
+  /** Where the wind blows to: its share along x and z. */
+  readonly wind = new THREE.Vector2();
   /** Where the wide picture has its middle. */
   readonly farAt = new THREE.Vector2(Infinity, Infinity);
   readonly far = picture(THREE.UnsignedByteType, SIDE, false, true);
@@ -152,7 +154,7 @@ export class GroundMap {
   /** The next piece, and the page's own part of it until `until`. A failed one gives the attempt up, and the pictures in use stay. */
   step(until = Infinity): void { if (!this.busy) return; try { this.notes.step(until); if (this.work?.next().done) this.work = null; } catch (e) { this.work = null; this.notes.stop(); this.next.region = null; console.warn('look: ground map not made:', e); } }
   private *make(renderer: THREE.WebGLRenderer, region: Region, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, detail: THREE.Texture): Generator<void, void> {
-    const { x, z, size, base } = region, half = size / 2, texel = size / SIDE, to = this.next, wind = new THREE.Vector2(Math.cos(scales.wind), Math.sin(scales.wind));
+    const { x, z, size, base } = region, half = size / 2, texel = size / SIDE, to = this.next, wind = this.wind.set(Math.cos(scales.wind), Math.sin(scales.wind));
     // looking straight down, with +x to the right and +z up in the picture, so that a place's texel is its share of the square
     const camera = new THREE.OrthographicCamera(-half, half, half, -half, 0, 2000); camera.position.set(x, base + 1000, z); camera.up.set(0, 0, -1); camera.lookAt(x, base, z);
     const mirror = new THREE.Matrix4().makeScale(1, -1, 1); // z grows downwards in such a view; turned over, faces turn too
@@ -207,6 +209,8 @@ export class GroundMap {
   get side() { return SIDE; }
   /** Is all of this worked out: a square of the world, or so many metres around a place? */
   known(at: Square) { return this.notes.known(at); }
+  /** For the probe: meshes gone through, those that could not be, the longest piece of work since it was last asked. */
+  get checked() { const n = this.notes, longest = n.longest; n.longest = 0; return { looked: n.looked, missed: n.missed, longest }; }
   knows(x: number, z: number, reach: number) { return this.notes.knows(x, z, reach); }
   /** Height of the ground, or null where there is none. */
   height(x: number, z: number): number | null { return this.notes.height(x, z); }

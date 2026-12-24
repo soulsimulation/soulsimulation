@@ -69,15 +69,19 @@ void test('nothing is drawn by default, nor on phones; the shader text it edits 
 });
 
 /** A map of flat ground, 32 squares of a quarter metre, on which these squares hold something. */
-function flatMap(solid: (i: number, j: number) => boolean, gathered = 1): GroundMap {
+function flatMap(solid: (i: number, j: number) => boolean, gathered = 1, wind = 0): GroundMap {
   const side = 32, size = 8, cell = (v: number) => Math.floor((v / size + 0.5) * side);
-  return { region: { x: 0, z: 0, size, base: 0 }, ready: true, side, height: () => 0, mark: (_x: number, _z: number, c: number) => c === 1 ? gathered : 0, stands: solid, cell } as unknown as GroundMap;
+  return { region: { x: 0, z: 0, size, base: 0 }, ready: true, side, height: () => 0, mark: (_x: number, _z: number, c: number) => c === 1 ? gathered : 0, stands: solid, wind: { x: 0, y: wind }, cell } as unknown as GroundMap;
 }
 const highest = (g: THREE.BufferGeometry | null, where: (i: number, j: number) => boolean) => { let top = -1; const p = g?.attributes.position; for (let k = 0; p && k < p.count; k++) if (where(Math.round((p.getX(k) / 8 + 0.5) * 32 - 0.5), Math.round((p.getZ(k) / 8 + 0.5) * 32 - 0.5))) top = Math.max(top, p.getY(k)); return top; };
 
 void test('heaped sand hides no foot: high only at the wall itself, low where a body can stand, none in a doorway', () => {
   const wall = (_i: number, j: number) => j > 13 && j < 17, along = driftGeometry(flatMap(wall), 0.42);
-  assert.ok(highest(along, wall) > 0.1 && highest(along, wall) <= AT_WALL); assert.ok(highest(along, (i, j) => !wall(i, j)) <= UNDERFOOT); assert.ok(highest(along, (_i, j) => j === 18) > 0.02);
+  assert.ok(highest(along, wall) > 0.1 && highest(along, wall) <= AT_WALL); assert.ok(highest(along, (_i, j) => j < 12 || j > 18) <= UNDERFOOT, 'a body stands no nearer than 30 cm'); assert.ok(highest(along, (_i, j) => j === 18) > 0.02);
+  const blown = driftGeometry(flatMap(wall, 1, 1), 0.42), sand = new THREE.Mesh(blown!, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })), ray = new THREE.Raycaster();
+  // at the very face: squares 14 to 16 stand
+  const side = (z: number) => { let top = 0; for (let x = -3; x <= 3; x += 0.1) { ray.set(new THREE.Vector3(x, 5, z), new THREE.Vector3(0, -1, 0)); top = Math.max(top, ray.intersectObject(sand)[0]?.point.y ?? 0); } return top; };
+  assert.ok(side(0.25) > 0.07 && side(0.25) > side(-0.5) * 1.3, `a bank before the face, higher behind the wind: ${side(0.25)}, ${side(-0.5)}`);
   // a gap of a metre and a half in that wall
   const door = (i: number, j: number) => j === 16 && (i < 13 || i > 18), through = driftGeometry(flatMap(door), 0.42);
   assert.ok(highest(through, (i, j) => j === 16 && i > 12 && i < 19) <= 0); assert.ok(highest(through, (i, j) => j === 17 && i < 6) > 0.02);
@@ -85,12 +89,25 @@ void test('heaped sand hides no foot: high only at the wall itself, low where a 
   const bay = (i: number, j: number) => j === 16 || (j > 16 && j < 20 && (i === 10 || i === 16)); assert.ok(highest(driftGeometry(flatMap(bay), 0.42), (i, j) => j === 18 && i === 13) > 0.02);
 });
 
+void test('one small thing in a way through gets no tent of sand', () => {
+  const door = (i: number, j: number) => j === 16 && (i < 13 || i > 18), post = (i: number, j: number) => door(i, j) || i === 15 && j === 16;
+  assert.ok(highest(driftGeometry(flatMap(post), 0.42), (i, j) => i === 15 && j === 16) <= 0);
+});
+
+void test('whoever walks along a wall does not sink in: 5 cm at most from 30 cm out, whatever way the wall runs and the wind blows', () => {
+  const ray = new THREE.Raycaster(), down = new THREE.Vector3(0, -1, 0);
+  for (const wind of [-1, 0, 1]) for (const thick of [0.25, 3]) for (let turn = 0; turn < 3.2; turn += 0.4) {
+    const nx = Math.cos(turn), nz = Math.sin(turn), at = (k: number) => ((k + 0.5) / 32 - 0.5) * 8, off = (i: number, j: number) => at(i) * nx + at(j) * nz, sand = new THREE.Mesh(driftGeometry(flatMap((i, j) => off(i, j) < 0 && off(i, j) > -thick, 1, wind), 0.42)!, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    for (let t = -2; t <= 2; t += 0.25) for (const d of [0.3, 0.5, -thick - 0.3, -thick - 0.5]) { ray.set(new THREE.Vector3(nx * d - nz * t, 5, nz * d + nx * t), down); const y = ray.intersectObject(sand)[0]?.point.y ?? 0; assert.ok(y <= UNDERFOOT + 0.002, `turn ${turn.toFixed(1)}, wind ${wind}, ${d} m out: ${(y * 100).toFixed(1)} cm`); }
+  }
+});
+
 void test('sand meets a wall that runs across the squares in a calm line, not in teeth', () => {
   for (const turn of [0.3, 0.6, 0.785, 1.2]) {
     const nx = Math.cos(turn), nz = Math.sin(turn), at = (k: number) => ((k + 0.5) / 32 - 0.5) * 8, g = driftGeometry(flatMap((i, j) => at(i) * nx + at(j) * nz < 0), 0.42)!;
     const ray = new THREE.Raycaster(), sand = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })), line: number[] = [];
     for (let t = -2; t <= 2; t += 0.02) { ray.set(new THREE.Vector3(-nz * t, 5, nx * t), new THREE.Vector3(0, -1, 0)); const hit = ray.intersectObject(sand)[0]; if (hit) line.push(hit.point.y); }
-    assert.equal(line.length > 190, true); const spread = Math.max(...line) - Math.min(...line); assert.ok(spread < 0.035, `${turn}: ${(spread * 100).toFixed(1)} cm between the peaks and the dips`);
+    assert.equal(line.length > 190, true); const calm = line.map((y, k) => { const w = line.slice(Math.max(0, k - 25), k + 26); return y - w.reduce((a, b) => a + b, 0) / w.length; }).slice(25, -25), spread = Math.max(...calm) - Math.min(...calm); assert.ok(spread < 0.035, `${turn}: ${(spread * 100).toFixed(1)} cm between the peaks and the dips`);
   }
 });
 

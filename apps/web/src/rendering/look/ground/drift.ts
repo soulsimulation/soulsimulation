@@ -7,7 +7,8 @@ import { noise, quiet, smooth } from './stones.ts';
 
 /** Height of the sand gathered at a place, as a share of the most there is. */
 export const gathered = (mark: number) => smooth(0.08, 0.85, mark);
-/** Metres: sand lies this high at a wall's face and slopes as loose sand does; where a body can stand it hides no foot. */
+/** Metres: sand lies up to this high at a wall's face, here more and there less, and falls from it as loose sand does, within the
+ *  hand's breadths where no body can stand; farther out it hides no foot. */
 export const AT_WALL = 0.2, UNDERFOOT = 0.05;
 /** Metres to either side within which two things make a doorway: the way through stays swept. */
 const PASSAGE = 1.8, WAYS = [[1, 0], [0, 1], [1, 1], [1, -1]] as const;
@@ -24,13 +25,18 @@ export function* driftTile(map: GroundMap, most: number, i0: number, j0: number,
   // is something within two metres this way? and is this a way through: something on both sides, and nothing ahead or behind
   const near = (i: number, j: number, a: number, b: number) => { for (let k = 1; k <= Math.round(PASSAGE / step / Math.hypot(a, b)); k++) if (stands(i + a * k, j + b * k)) return true; return false; };
   const passage = (i: number, j: number) => WAYS.some(([a, b]) => near(i, j, a, b) && near(i, j, -a, -b) && !near(i, j, b, -a) && !near(i, j, -b, a));
-  // under a thing the sand rises only a square further in: were it high right behind the face, a wall that runs across the
-  // squares would meet it in a row of teeth
-  const within = (i: number, j: number) => { let all = 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) if (stands(i + a, j + b)) all++; return smooth(0.7, 1, all / 9); };
+  // the share of what stands about a place, nearer squares counting more: it falls evenly from inside a wall to half a metre before
+  // it, however the wall runs across the squares, so the sand meets its face in a calm line and not in teeth
+  const about = (i: number, j: number) => { let all = 0; for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) if (stands(i + a, j + b)) all += (3 - Math.abs(a)) * (3 - Math.abs(b)); return all / 81; };
+  // the wind takes it from the side it blows on and drops it behind
+  const wx = map.wind.x * 2, wz = map.wind.y * 2, bank = (i: number, j: number, close: number) => {
+    const lee = Math.max(-1, Math.min(1, 1.6 * (about(Math.round(i - wx), Math.round(j - wz)) - about(Math.round(i + wx), Math.round(j + wz))))), uneven = 0.6 * noise(x(i) / 3.1, z(j) / 3.1, 10) + 0.4 * noise(x(i) / 1.1, z(j) / 1.1, 11);
+    return AT_WALL * Math.min(1, (0.70 + 0.28 * lee) * (0.10 + 1.75 * uneven)) * smooth(0.20, 0.66, close);
+  };
   let any = false;
   for (let j = j0 - 1; j < j1 + 3; j++, yield) for (let i = i0 - 1; i < i1 + 3; i++) {
     const g = i < 0 || j < 0 || i >= n || j >= n ? 0 : map.mark(x(i), z(j), 1); if (g < 0.08) continue;
-    const full = most * gathered(g) * (0.72 + 0.56 * noise(x(i) / 1.9, z(j) / 1.9, 9)), low = UNDERFOOT * (1 - Math.exp(-full / UNDERFOOT)), h = stands(i, j) ? low + (Math.min(full, AT_WALL) - low) * within(i, j) : full <= LEAST || passage(i, j) ? 0 : low;
+    const full = most * gathered(g) * (0.72 + 0.56 * noise(x(i) / 1.9, z(j) / 1.9, 9)), low = UNDERFOOT * (1 - Math.exp(-full / UNDERFOOT)), close = full > LEAST ? about(i, j) : 0, h = full <= LEAST || (!stands(i, j) || close <= 0.20) && passage(i, j) ? 0 : close > 0.20 ? Math.max(low, Math.min(full, bank(i, j, close))) : low;
     high[(j - j0 + 1) * wide + i - i0 + 1] = h; any ||= h >= LEAST;
   }
   if (!any) return null;
