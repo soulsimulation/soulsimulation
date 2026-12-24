@@ -58,7 +58,7 @@ impl Hung {
     pub(super) fn new(since: Micros, now: Micros) -> Hung {
         Hung {
             since,
-            slow: Slow::new(0, now),
+            slow: Slow::new(now),
             looked: None,
             leans: false,
             lost: false,
