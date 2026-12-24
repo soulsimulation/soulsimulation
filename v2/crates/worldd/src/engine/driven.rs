@@ -695,6 +695,7 @@ impl Engine {
         let began = std::time::Instant::now();
         self.look_upon_(live, c, now);
         crate::trial_cost::took("a look at who is on what", began);
+        crate::trial_cost::seen([c.bodies().count(), c.resting().count(), self.road.upon.len()]);
     }
 
     fn look_upon_(&mut self, live: &Tree, c: &Controller, now: Micros) {
