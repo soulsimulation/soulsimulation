@@ -12,6 +12,7 @@ use replica::effects::{Header, schema_hash};
 use replica::encode::{Name, Value, decode, encode, to_hex};
 use replica::history::Bundle;
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 const PREFIX: &str = "worlds/test/";
@@ -2063,6 +2064,168 @@ fn b15_an_idle_fresh_world_publishes_its_open_window() {
     let closed = index(&store);
     assert_eq!(closed.len(), 1, "one row per start after it closes");
     assert_eq!(closed[0].0, first[0].0);
+}
+
+/// Each bundle in the store, by key, and the rows of its days' indexes, each a start and the bundle it names.
+fn bundles_and_rows(store: &Memory) -> (BTreeSet<String>, Vec<(i64, String)>) {
+    let (indexes, bundles): (Vec<String>, Vec<String>) = store
+        .keys()
+        .into_iter()
+        .filter(|k| k.contains("/bundles/"))
+        .partition(|k| k.ends_with("/index"));
+    let rows = indexes
+        .iter()
+        .flat_map(|k| {
+            let o = store.get(k).expect("get").expect("listed");
+            replica::history::DayIndex::read(&o.bytes)
+                .expect("index")
+                .bundles
+        })
+        .map(|(start, key, _)| (start, key))
+        .collect();
+    (bundles.into_iter().collect(), rows)
+}
+
+/// #10267: a busy hour, its open minute published every five seconds. The store keeps the bundle of each finished minute
+/// and, of the open one, the newest and those younger than the grace; a reader reads what the index it holds names for
+/// as long as the grace.
+#[test]
+#[allow(clippy::disallowed_methods)] // A start for made-up times; no clock is read after it.
+fn i10267_a_busy_hour_keeps_each_minute_once_and_a_few_copies_of_the_open_one() {
+    let grace = std::time::Duration::from_secs(60);
+    let began = std::time::Instant::now();
+    let store = Memory::default();
+    let queue = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
+    let q = queue.clone();
+    let mut w = script::world(
+        1,
+        10,
+        Some(Box::new(move |b: &[u8]| q.borrow_mut().push(b.to_vec()))),
+    );
+    let root = w.tree.node(w.tree.root()).expect("root").id();
+    let kind = w.tree.node(w.tree.root()).expect("root").kind().clone();
+    let mut a = opened(&store, &w.header, root, &kind);
+    let (mut n, mut gone, mut readers) = (0u64, 0, std::collections::VecDeque::new());
+    for five in 0..720u64 {
+        for t in five * 5..five * 5 + 5 {
+            script::tick(&mut w, t * 20, 2, 0);
+        }
+        for p in queue.borrow_mut().drain(..) {
+            a.push(n, p).expect("archives");
+            n += 1;
+        }
+        a.publish_open().expect("publishes");
+        let now = std::time::Duration::from_secs(five * 5);
+        gone += a
+            .shelf
+            .let_go(began + now, grace, |_| Ok(()))
+            .expect("lets go");
+        let (bundles, rows) = bundles_and_rows(&store);
+        assert_eq!(rows.len() as u64, five / 12 + 1, "a row for each minute");
+        assert!(
+            bundles.len() <= rows.len() + 12,
+            "after {now:?}: {} bundles of {} minutes",
+            bundles.len(),
+            rows.len()
+        );
+        readers.push_back((now, rows));
+        while readers.front().is_some_and(|(at, _)| *at + grace < now) {
+            readers.pop_front();
+        }
+        for (at, rows) in &readers {
+            for (_, key) in rows {
+                assert!(bundles.contains(key), "{key}, by the index of {at:?}");
+            }
+        }
+    }
+    assert!(gone > 600, "{gone} older copies went");
+    // The world stands still: the last ones go too, and each minute is there once, as the index names it.
+    let still = began + std::time::Duration::from_secs(3600) + grace;
+    a.shelf.let_go(still, grace, |_| Ok(())).expect("lets go");
+    let (bundles, rows) = bundles_and_rows(&store);
+    assert_eq!(bundles, rows.into_iter().map(|(_, k)| k).collect());
+    assert_eq!(bundles.len(), 60);
+}
+
+/// #10267: what is refused stays and goes later; nothing goes while another holds the claim; the last minute of a day
+/// goes like any other; and what a stop leaves goes with the next start.
+#[test]
+#[allow(clippy::disallowed_methods)] // A start for made-up times; no clock is read after it.
+fn i10267_an_older_copy_that_stays_goes_later_or_with_the_next_start() {
+    let began = std::time::Instant::now();
+    let store = Memory::default();
+    let go = |a: &mut Archiver<&Memory>, s: u64, ours: bool| {
+        let (at, grace) = (
+            began + std::time::Duration::from_secs(s),
+            std::time::Duration::from_secs(60),
+        );
+        a.shelf.let_go(at, grace, |_| match ours {
+            true => Ok(()),
+            false => Err(replica::effects::Refusal {
+                name: "claim-taken",
+                detail: String::new(),
+            }),
+        })
+    };
+    let queue = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
+    let q = queue.clone();
+    let mut w = script::world(
+        1,
+        10,
+        Some(Box::new(move |b: &[u8]| q.borrow_mut().push(b.to_vec()))),
+    );
+    let root = w.tree.node(w.tree.root()).expect("root").id();
+    let kind = w.tree.node(w.tree.root()).expect("root").kind().clone();
+    let mut a = opened(&store, &w.header, root, &kind);
+    let mut parts = Vec::new();
+    let mut run = |a: &mut Archiver<&Memory>, seconds: std::ops::Range<u64>| {
+        for t in seconds {
+            script::tick(&mut w, t * 20, 2, 0);
+        }
+        for p in queue.borrow_mut().drain(..) {
+            a.push(parts.len() as u64, p.clone()).expect("archives");
+            parts.push(p);
+        }
+        a.publish_open().expect("publishes");
+        bundles_and_rows(&store)
+    };
+    // Midnight of the world's day falls between the second and the third.
+    run(&mut a, 86_390..86_394);
+    let (two, before) = run(&mut a, 86_394..86_398);
+    assert_eq!((two.len(), before.len()), (2, 1));
+    let (four, rows) = run(&mut a, 86_400..86_404);
+    assert_eq!((four.len(), rows.len()), (4, 2), "two of them older");
+    let named: BTreeSet<String> = rows.into_iter().map(|(_, k)| k).collect();
+    let held = || bundles_and_rows(&store).0;
+    assert_eq!(go(&mut a, 0, true).expect("looks"), 0);
+    assert_eq!(go(&mut a, 59, true).expect("looks"), 0);
+    let e = go(&mut a, 60, false).expect_err("another holds the claim");
+    assert_eq!(e.name, "claim-taken");
+    store.set_reachable(false);
+    assert_eq!(go(&mut a, 119, true).expect("not due again yet"), 0);
+    let e = go(&mut a, 120, true).expect_err("the store does not answer");
+    assert_eq!(e.name, "store-unreachable");
+    store.set_reachable(true);
+    assert_eq!(held(), four, "nothing went");
+    assert_eq!(go(&mut a, 179, true).expect("not due again yet"), 0);
+    assert_eq!(go(&mut a, 180, true).expect("they go"), 2);
+    assert_eq!(held(), named);
+    // Two more, and the world stops before they go: the next start removes them once their minute is over.
+    run(&mut a, 86_404..86_406);
+    let (left, _) = run(&mut a, 86_406..86_408);
+    assert_eq!(left.len(), 4);
+    drop(a);
+    let mut a = opened(&store, &w.header, root, &kind);
+    for t in 86_460..86_462u64 {
+        parts.push(script::tick(&mut w, t * 20, 2, 0));
+    }
+    for (n, p) in parts.iter().enumerate() {
+        a.push(n as u64, p.clone()).expect("archives again");
+    }
+    a.publish_open().expect("publishes");
+    let (bundles, rows) = bundles_and_rows(&store);
+    assert_eq!(rows.len(), 3, "three minutes");
+    assert_eq!(bundles, rows.into_iter().map(|(_, k)| k).collect());
 }
 
 /// Every object the archive wrote, its keys and bytes, as one SHA-256: what M20 (#5554) pins, so the based bundler
