@@ -13,7 +13,7 @@ export const LEGS: Leg[] = [
   { id: 'back-right', side: -1, hip: [-0.040, 0.150, -0.057], foot: [-0.117, 0, -0.138], long: 1.00, lean: -0.05 },
 ];
 export const FEMUR = 0.076, TIBIA = 0.112, TARSUS = 0.054;
-export const HEAD = [0, 0.262, 0.100];
+export const HEAD = [0, 0.262, 0.117];
 export const BODY = [0, 0.185, -0.01];
 export const ANTENNA_BONES = 4;
 
