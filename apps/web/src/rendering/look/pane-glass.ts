@@ -94,6 +94,9 @@ export const paneGlass = {
   sunPale: 0,
   /** The same under a low sun. */
   lowSunPale: 0,
+  /** On the ground, under a low sun: all light but blue keeps so much red that lit ground is this many times redder than it is
+   *  green. Green light on red sand is olive and looks like moss. 0: what the glass leaves. */
+  lowSunRed: 0,
   /** The depth of the middle for that light on all but the ground, at the strength of a high sun: ceramic, stems and skin show
    *  all of its colour, where red ground takes most of it away. 0: as on the ground. */
   sunOnThings: 0,
