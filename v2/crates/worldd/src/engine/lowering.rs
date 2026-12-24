@@ -1045,7 +1045,7 @@ impl Engine {
                         judging = true;
                         None
                     }
-                    Beside::Nowhere(..) => None,
+                    Beside::Failed(_) | Beside::Nowhere(..) => None,
                 }
             }
         };
