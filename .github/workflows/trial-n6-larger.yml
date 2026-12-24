@@ -23,6 +23,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - run: pnpm install --frozen-lockfile
+      - name: Install caddy
+        run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
       - name: The pinned toolchain
         working-directory: v2
         run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update -t wasm32-unknown-unknown
@@ -33,7 +35,7 @@ jobs:
           cat /tmp/engine.env >> "$GITHUB_ENV"
       - name: The two templates' worlds, and what the larger has more
         run: |
-          mkdir -p .local/n6/w
+          set -o pipefail; mkdir -p .local/n6/w
           for t in mars-two mars-bombay-beach; do node v2/tools/import-eden/export/export.ts --template worlds/templates/$t.json --map content/worlds/mars/map.json --out .local/import-eden/$t.facts.json | cut -c1-300; done
           node v2/tools/import-eden/export/about.ts --template worlds/templates/mars-bombay-beach.json --world dev --out .local/n6/w/about.json | cut -c1-300
           node .local/n6/export-of.mjs .local/import-eden/mars-two.facts.json old | cut -c1-300
@@ -41,7 +43,8 @@ jobs:
           node tools/worlds/extend/extend.mjs make --name bombay-beach --from .local/n6/w/old.world.json --to .local/n6/w/new.world.json --about .local/n6/w/about.json --out .local/n6/w/ext.json
       - name: A lived-in world, extended, taken back, extended, restarted, taken back
         run: |
-          node .local/n6/trial.mjs hosted --undo --restart | cut -c1-1500
+          set -o pipefail
+          EVERY=1 node .local/n6/trial.mjs hosted --undo --restart | cut -c1-1500
       - name: The tool's tests
         if: ${{ !cancelled() }}
         run: node --test --test-reporter=tap tools/worlds/extend/extension.test.mjs | grep "^not ok\|^ok\|^# \|    not ok"

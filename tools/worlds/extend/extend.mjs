@@ -23,9 +23,9 @@ import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { F, OPS_MOST, arrived, bound, broughtBy, changesOf, compile, editsOf, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, plain, thingsOf, tilesOf } from './extension.mjs';
 
-/** A Soul in the way goes on; an edit refused for one is asked again so often, this long apart. */
+/** A Soul in the way goes on, and the checker's line gets shorter; an edit refused for one is asked again so often, this long apart. */
 const TRIES = 20, WAIT_MS = 3000;
-const SOUL_THERE = new Set(['edit.terrain-under-soul', 'edit.would-bury', 'edit.in-use', 'edit.would-cut-off']);
+const SOUL_THERE = new Set(['edit.terrain-under-soul', 'edit.would-bury', 'edit.in-use', 'edit.would-cut-off', 'edit.body-stale', 'edit.checker-busy']);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** The library's kinds: plain name -> entry, from this checkout. */

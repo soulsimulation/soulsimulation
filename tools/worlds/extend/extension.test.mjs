@@ -124,7 +124,7 @@ test('sent: what was there is the same in every field, the new things stand as p
   assert.deepEqual(changesOf(ext(), c.world).changes, [], 'the backdrop is the new one');
   assert.ok(c.log.every((r) => r.build === 'big-town' && r.step), 'one build, so one undo takes all back');
   assert.equal(new Set(c.log.map((r) => r.step)).size, c.log.length);
-  const floors = c.log.map((r) => r.ops.filter((o) => o.kind === 'eden:floor').length); assert.deepEqual(floors.filter(Boolean), [1, 1], 'a thing with a floor goes whole, in an edit of its own');
+  const floors = c.log.map((r) => r.ops.filter((o) => o.kind === 'eden:floor').length); assert.deepEqual(floors.filter(Boolean), [1, 1], 'one house\'s floors an edit');
   assert.ok(c.log.every((r) => r.ops.every((o) => ![o.in, o.support?.node].some((x) => String(x).startsWith('@')))), 'no name of the plan reaches the world');
   assert.equal((await send(ext(), { call: c.call, importOf, library })).code, 'extend.there');
   c.world.nodes[2].fields[4] = hex('x'); assert.deepEqual(unchanged(before, c.world, changesOf(ext(), before).changes).differ.map((d) => d.what), ['field 4']);
