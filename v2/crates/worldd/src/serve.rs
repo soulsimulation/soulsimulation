@@ -8747,7 +8747,7 @@ mod tests {
 
             thinned(&mut a, Some(1), &mut refused);
             assert!(!refused);
-            let (stored, named) = there();
+            let (stored, mut named) = there();
             assert_eq!(stored, all.0, "a reader may still come for them");
             let hour = all.1.len() - named.len();
             assert!((55..60).contains(&hour), "fork {fork}: {hour} minutes go");
@@ -8791,6 +8791,27 @@ mod tests {
                 restored.exported_bundles().into_iter().collect();
             assert_eq!(copied, named, "fork {fork}: restored");
             drop(a);
+            // One removed between a start's list and its read, by the archiver that held the claim before, ends no start.
+            let last = named.pop_last().unwrap();
+            let folder = world.dir.join("passed").join("history");
+            std::fs::create_dir_all(world.dir.join("passed")).unwrap();
+            let store = Staged::store(&s, "w");
+            let passed = Again::new(
+                Staged::store(&s, "w"),
+                folder.clone(),
+                world.header.stored().to_vec(),
+            );
+            s.stall_reads(1, std::time::Duration::from_secs(1), &last);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    until("its first copy is there", || folder.join("bundles").exists());
+                    store.delete(&last).unwrap();
+                });
+                passed.restore_public().unwrap();
+            });
+            let copied: std::collections::BTreeSet<String> =
+                passed.exported_bundles().into_iter().collect();
+            assert_eq!(copied, named, "fork {fork}: all but the one that went");
             let _ = std::fs::remove_dir_all(&world.dir);
         }
     }
