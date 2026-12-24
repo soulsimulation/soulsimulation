@@ -150,8 +150,8 @@ float rockLit = 1.0, rockOpen = 1.0;
   vec3 stone = mix( uRockDust * vec3( 0.76, 0.60, 0.51 ), uRockSand * vec3( 1.08, 0.92, 0.84 ), smoothstep( 0.10, 0.80, bed ) * 0.9 );
   vec3 plain = mix( uRockDust, uRockSand, 0.22 ), rock = mix( stone, plain, smoothstep( 0.60, 0.92, up ) * 0.85 );
   diffuseColor.rgb = mix( rock, mix( plain, stone, 0.30 * vRock.y / ( vRock.y + 0.10 ) ), rubble * 0.90 );
-  // the plain climbs into the foot: its colour, and its light from above
-  float foot = 1.0 - smoothstep( 0.0, 900.0, vRock.z ); diffuseColor.rgb = mix( diffuseColor.rgb, plain, foot * 0.9 );
+  // the plain climbs into the foot: its colour, as light as the ground's own make has it there, and its light from above
+  float foot = 1.0 - smoothstep( 0.0, 900.0, vRock.z ); diffuseColor.rgb = mix( diffuseColor.rgb, plain * 1.3, foot * 0.9 );
   normal = normalize( mix( normal, ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz, foot * 0.8 ) ); rockLit = mix( rockLit, 1.0, foot * 0.7 ); rockOpen = mix( rockOpen, 1.0, foot * 0.8 );
   roughnessFactor = 1.0;
 }`;
