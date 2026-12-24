@@ -133,9 +133,7 @@ impl Engine {
         };
         let under = beneath(&outline);
         let shuts = shut.map_or_else(Vec::new, |(geo, slot)| {
-            all_met_at_rest(tree, ground, &|f| {
-                !geo.clear_to(&f.seen_from(slot.y), slot)
-            })
+            all_met_at_rest(tree, ground, &|f| !geo.clear_to(&f.seen_from(slot.y), slot))
         });
         // Led to the other side already, it had no rest on the first either: the same outline, half round the place.
         let first = from.map_or_else(Vec::new, |at| {

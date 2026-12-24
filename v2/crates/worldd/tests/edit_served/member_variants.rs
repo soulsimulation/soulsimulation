@@ -1451,7 +1451,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             let lay = sim::activity::carry::origin(t, load).expect("where the part lay");
             first_lifted = Some((load, lay.position));
             if v.back_taken {
-                hands[5].walk_to(w.ground, v3(lay.position.x, 0, lay.position.z));
+                // The middle of where it lay: at its foot a carrier would stand in that Soul's way.
+                let middle = lay.orientation.rotate(v3(0, 1_829_000, 0)).unwrap();
+                let at = lay.position.plus(middle).unwrap();
+                hands[5].walk_to(w.ground, v3(at.x, 0, at.z));
             }
         }
         if reason.contains("is passed over") && reason.contains("would tip") {

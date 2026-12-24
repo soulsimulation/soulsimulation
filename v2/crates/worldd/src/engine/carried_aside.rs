@@ -223,7 +223,9 @@ impl Engine {
                 .filter(|w| !a.went.iter().any(|p| apart(*p, w.front) < RING));
             let way = match back {
                 Some(way) => Some((way, None)),
-                None => (self.place_aside(tree, b, crew, now, &a.went)).map(|(w, far)| (w, Some(far))),
+                None => {
+                    (self.place_aside(tree, b, crew, now, &a.went)).map(|(w, far)| (w, Some(far)))
+                }
             };
             if let Some((way, far)) = way {
                 let who = |ids: &BTreeSet<Id>| {
@@ -248,7 +250,9 @@ impl Engine {
                 });
                 a.said = refusal(
                     a.why.0.refusal.name,
-                    format!("{part}: {cause}. Its crew carries it {to} and sets it down there{lies}"),
+                    format!(
+                        "{part}: {cause}. Its crew carries it {to} and sets it down there{lies}"
+                    ),
                 );
                 a.went.push(way.front);
                 a.way = Some(way);
