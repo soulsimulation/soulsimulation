@@ -393,9 +393,9 @@ fn reaches(s: &Scene) -> Vec<[i64; 4]> {
     out
 }
 
-/// Boxes that hold the outline `ring` and what it encloses, none much larger than a square: its bounds when a square
-/// would hold them, else each of its edges in stretches of at most a square, and every square that no edge comes
-/// into and that lies inside.
+/// Boxes that hold the outline `ring`, none much larger than a square: its bounds when a square would hold them, else
+/// each of its edges in stretches of at most a square, and every square that no edge comes into and that lies inside.
+/// So all it encloses lies in the squares that they come into, and none of it a square's side from one of them.
 fn along(ring: &[Xz], out: &mut Vec<[i64; 4]>) {
     let sq = SQUARE * 1000;
     let Some(bb) = ring_bounds(ring) else {
@@ -862,7 +862,10 @@ impl Index {
         for of in [&*self.parts, &parts] {
             for (_, p) in of.iter().filter(|(k, _)| touched(k)) {
                 for c in &p.scene.covers {
-                    along(&c.ring, &mut by);
+                    let mut of = Vec::new();
+                    along(&c.ring, &mut of);
+                    // Another's edge may lie inside this one, between the boxes along its own.
+                    by.extend(of.into_iter().map(|b| grow(b, SQUARE * 1000)));
                 }
                 by.extend(p.bb.filter(|_| !p.scene.waters.is_empty()));
             }
@@ -962,7 +965,8 @@ impl Index {
         // changes (#5216) and beside a long one (#10541).
         let doors = index.doorways(gh, after);
         let sq = SQUARE * 1000;
-        let mut groups: Vec<([i64; 4], BTreeSet<(i64, i64)>)> = Vec::new();
+        type Group = ([i64; 4], BTreeSet<(i64, i64)>);
+        let mut groups: Vec<Group> = Vec::new();
         for bb in changed_bbs {
             let mut affect = grow(bb, affect(radius));
             for d in &doors {
@@ -1083,8 +1087,8 @@ impl Index {
 mod tests {
     use super::*;
 
-    /// #10541: whatever an outline encloses, and the outline itself, lies in the boxes it is cut again by, also where
-    /// it crosses itself; and a long narrow one is cut along its line, not over the box between its ends.
+    /// #10541: an outline lies in the boxes it is cut again by, and whatever it encloses in the squares they come into,
+    /// also where it crosses itself; and a long narrow one is cut along its line, not over the box between its ends.
     #[test]
     fn the_boxes_along_an_outline_hold_all_of_it_and_little_more() {
         let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
@@ -1099,6 +1103,7 @@ mod tests {
                 .iter()
                 .any(|b| b[0] <= p[0] && p[0] <= b[2] && b[1] <= p[1] && p[1] <= b[3])
         };
+        let squares = |b: &[i64; 4]| b.map(|v| v.div_euclid(SQUARE * 1000));
         let (mut enclosed, mut on) = (0, 0);
         for case in 0..400 {
             let wide = [4_000_000, 40_000_000, 200_000_000][case % 3];
@@ -1111,7 +1116,11 @@ mod tests {
                 let p = [drawn(wide), drawn(wide)];
                 if wound(&ring, p) {
                     enclosed += 1;
-                    assert!(held(&boxes, p), "case {case}: {p:?} of {ring:?}");
+                    let cut: Vec<_> = boxes.iter().map(squares).collect();
+                    let at = p.map(|v| v.div_euclid(SQUARE * 1000));
+                    assert!(held(&cut, at), "case {case}: {p:?} of {ring:?}");
+                    let wider: Vec<_> = boxes.iter().map(|b| grow(*b, SQUARE * 1000)).collect();
+                    assert!(held(&wider, p), "case {case}: {p:?} of {ring:?}");
                 }
             }
             for (k, a) in ring.iter().enumerate() {
@@ -1126,20 +1135,21 @@ mod tests {
             "{enclosed} enclosed, {on} on an edge"
         );
         // A road 8 m wide and 2 km by 1.5 km from end to end.
-        let road = [[0, 0], [2_000, 1_500], [1_995, 1_507], [-5, 7]].map(|p| p.map(|m| m * 1_000_000));
+        let road =
+            [[0, 0], [2_000, 1_500], [1_995, 1_507], [-5, 7]].map(|p| p.map(|m| m * 1_000_000));
         let mut boxes = Vec::new();
         along(&road, &mut boxes);
-        let squares: BTreeSet<_> = boxes
+        let met: BTreeSet<_> = boxes
             .iter()
             .flat_map(|b| {
-                let [i0, j0, i1, j1] = b.map(|v| v.div_euclid(SQUARE * 1000));
+                let [i0, j0, i1, j1] = squares(b);
                 (i0..=i1).flat_map(move |i| (j0..=j1).map(move |j| (i, j)))
             })
             .collect();
         assert!(
-            (200..700).contains(&squares.len()),
+            (200..700).contains(&met.len()),
             "{} squares of the box's 11,750",
-            squares.len()
+            met.len()
         );
     }
 }
