@@ -41,6 +41,7 @@ use replica::rules::json::Value as Json;
 use replica::time::Micros;
 use replica::tree::{Place, Rules, Tree};
 use replica::world_model::show;
+use sim::compare::{Boxes, Pairs};
 use sim::edit::safety::{self, Guard, Known, Who};
 use sim::ground::scene::{slot_point, xform_to};
 use sim::setdown::{self as e4, What};
@@ -1059,10 +1060,15 @@ fn beside<'a>(
 
 /// Whether a thing came to rest where `c` goes since that was chosen: two Souls who put something on one table in one
 /// moment are each planned on a table without the other's, so the second is planned again. One that rests clear of it
-/// changes nothing.
+/// changes nothing. What lies there is compared as a choice of
+/// place compares it ([`Pairs`]).
 pub fn came(tree: &Tree, rules: &Rules, c: &Checked) -> bool {
+    let Some(own) = Boxes::outlines(c.outline.clone()) else {
+        return false;
+    };
+    let pairs = Pairs::default();
     beside(tree, [c.parent, c.surface], c.at, (c.thing, &c.souls)).any(|(id, rests)| {
-        c.beside.get(&id) != Some(&rests) && e4::meets(rules, tree, id, c.parent, &c.outline)
+        c.beside.get(&id) != Some(&rests) && e4::meets(rules, tree, id, c.parent, (&own, &pairs))
     })
 }
 
