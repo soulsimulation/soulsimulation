@@ -221,8 +221,12 @@ impl Deck {
     ) -> Vec<String> {
         let part = self.loose[&n];
         let by = |(x, z): (i64, i64)| [0, 1].map(|k: usize| (k, (x + off[k].0, z + off[k].1)));
-        for (k, p) in above.iter().enumerate() {
-            self.deck_walk(k + 2, *p);
+        // The one farthest from the ladder goes first: one who stands is stepped aside by another who passes.
+        let mut order: Vec<usize> = (0..above.len()).collect();
+        order.sort_by_key(|k| -above[*k].1);
+        for k in order {
+            self.deck_walk(k + 2, above[k]);
+            println!("CLIMBED {name}: {}", self.stood(None));
         }
         self.walk(&by(lies), &format!("{name}: to where it lies"));
         let partner = Value::Array(vec![self.bodies[1].to_value()]);
@@ -248,6 +252,14 @@ impl Deck {
         let seated = from.iter().find(|p| {
             self.walk(&by(**p), &format!("{name}: carried to {p:?}"));
             if !joined {
+                // Nobody above has joined yet: two below hand nothing up.
+                let to = BTreeMap::from([
+                    (1, self.row.to_value()),
+                    (2, Value::Uint(self.number(name))),
+                ]);
+                let got = self.hands[0].act("part:put", crew, to);
+                println!("ALONE {name}: {} {} {}", got.kind, got.reason, got.detail);
+                assert_ne!(got.kind, 1, "{name}: put up by two below");
                 for k in 2..2 + above.len() {
                     let role = Value::Text(Name::new("mars:stay").unwrap());
                     let got = self.hands[k].act("activity:join", crew, BTreeMap::from([(1, role)]));
@@ -256,7 +268,7 @@ impl Deck {
                 joined = true;
             }
             start = logged_all(&self.w).len();
-            println!("STOOD {name} from {p:?}: {}", self.stood(crew));
+            println!("STOOD {name} from {p:?}: {}", self.stood(Some(crew)));
             let to = BTreeMap::from([
                 (1, self.row.to_value()),
                 (2, Value::Uint(self.number(name))),
@@ -295,8 +307,8 @@ impl Deck {
         refused
     }
 
-    /// Where crew `crew`'s node and each body are, mm from the row's middle.
-    fn stood(&self, crew: Id) -> String {
+    /// Where crew `crew`'s node and each body are, µm from the row's middle.
+    fn stood(&self, crew: Option<Id>) -> String {
         let (copy, _) = served_copy(&self.w);
         let t = copy.tree();
         let ground = t.handle(self.w.ground).unwrap();
@@ -304,7 +316,7 @@ impl Deck {
             let (x, z) = (testworld::SITE_X * 1000, testworld::YARD_Z * 1000);
             format!("({}, {}, {})", p.x - x, p.y, p.z - z)
         };
-        let node = xform_to(t, t.handle(crew).unwrap(), ground).map(|x| mm(x.pos));
+        let node = crew.map(|c| xform_to(t, t.handle(c).unwrap(), ground).map(|x| mm(x.pos)));
         let bodies: Vec<String> = self
             .bodies
             .iter()
@@ -416,7 +428,10 @@ impl Deck {
         let mut n = 0;
         let (copy, _) = served_copy_by(&self.w, &mut |copy, p| {
             let t = copy.tree();
-            let ground = t.handle(self.w.ground).unwrap();
+            let Some(ground) = t.handle(self.w.ground) else {
+                n += 1;
+                return;
+            };
             // The world as the parts before this one left it, then what this one says of the bodies and the holds.
             if n > start && !done {
                 done = t.node(t.handle(part).unwrap()).unwrap().parent() == Some(self.row);
@@ -478,7 +493,9 @@ impl Deck {
         let mut most = 0;
         served_copy_by(&self.w, &mut |copy, p| {
             let t = copy.tree();
-            let ground = t.handle(self.w.ground).unwrap();
+            let Some(ground) = t.handle(self.w.ground) else {
+                return;
+            };
             let (Some(Value::Uint(tick)), Some(Value::Array(rows))) =
                 (p.rest.get(&answers::TICK), p.rest.get(&answers::BODIES))
             else {
@@ -547,7 +564,7 @@ fn i9142_a_joist_is_handed_up_to_the_second_storey() {
         0,
         "joist_1_3_upper",
         (lies[0], ends(1_082)),
-        &[2_369, 2_064, 2_040].map(|x| (x, -1_450)),
+        &[2_369, 2_064, 2_400, 2_040].map(|x| (x, -1_450)),
         &[(572, -1_450 - 290), (572, -1_450 + 290), (-300, -1_650)],
     );
     // The last of the bay lies 0.27 m from the middle frame, where only one could stand beside its line: it is raised
@@ -556,7 +573,7 @@ fn i9142_a_joist_is_handed_up_to_the_second_storey() {
         1,
         "joist_1_5_upper",
         (lies[1], ends(1_082)),
-        &[(2_064, -270), (2_064, -720)],
+        &[(2_064, -270), (2_064, -720), (2_400, -720), (2_040, -720)],
         &[(572, -720 - 290), (572, -720 + 290), (-300, -500)],
     );
     k.nobody_jumped();
@@ -578,7 +595,7 @@ fn i9142_a_sheet_is_handed_up_to_the_second_storey() {
         0,
         "sheet_1_1_upper",
         ((4_500, -2_060), ends(front[0])),
-        &[2_369, 2_190, 2_164].map(|x| (x, -2_060)),
+        &[2_369, 2_160, 2_400, 2_145, 2_400, 2_175].map(|x| (x, -2_060)),
         &[(572, -2_060 - 290), (572, -2_060 + 290), (-300, -2_060)],
     );
     k.nobody_jumped();
