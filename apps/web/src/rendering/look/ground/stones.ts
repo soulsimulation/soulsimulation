@@ -179,9 +179,9 @@ function shadeMaterial(reach: number): THREE.ShadowMaterial {
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec4 uStoneSun; varying vec3 vShade;')
       .replace('gl_FragColor = vec4( color, opacity * ( 1.0 - getShadowMask() ) );', `float across = abs( vShade.x ) * 1.35, along = vShade.y;
   float touch = smoothstep( 1.35, 0.55, length( vec2( across, along ) ) );
-  float run = clamp( along / max( 0.2, vShade.z ), 0.0, 1.0 ), soft = 0.10 + 0.42 * run, body = along < 0.0 ? length( vec2( across, along ) ) : along > vShade.z ? length( vec2( across, along - vShade.z ) ) : across;
+  float run = clamp( along / max( 0.2, vShade.z ), 0.0, 1.0 ), soft = 0.24 + 0.30 * run, body = along < 0.0 ? length( vec2( across, along ) ) : along > vShade.z ? length( vec2( across, along - vShade.z ) ) : across;
   float streak = ( 1.0 - smoothstep( 0.86 - soft, 0.86 + soft * 0.6, body * ( 1.0 + 0.30 * run ) ) ) * ( 1.0 - 0.45 * run );
-  gl_FragColor = vec4( color, 1.0 - ( 1.0 - 0.36 * touch ) * ( 1.0 - uStoneSun.w * 0.82 * streak * getShadowMask() ) );`);
+  gl_FragColor = vec4( color, max( 0.30 * touch, uStoneSun.w * 0.62 * streak * getShadowMask() ) ); // the darker of the two and not both: together they were a black crescent at noon`);
   };
   m.customProgramCacheKey = () => `look-ground-shade:${reach}`; return m;
 }
