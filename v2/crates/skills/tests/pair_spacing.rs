@@ -451,3 +451,46 @@ fn i9251_a_walk_held_in_a_links_way_never_ends_there_stepping_back() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// #9192: a walker along an edge of the ground, somebody standing off it ahead. The walk forgets the edge some steps after
+/// it last slid along it; its next step then points partly over the edge, the ground turns it along, and it goes further
+/// toward the one who stands than it asked. No step the ground takes ends nearer them than the least room a walk ever
+/// leaves: one radius and slack, with a shoulder turn or without.
+#[test]
+fn i9192_no_step_along_an_edge_ends_nearer_than_the_least_room() {
+    const EDGE: i64 = 600_000;
+    let least = ROOM + SLACK;
+    let mut nearest = Vec::new();
+    for shoulder in [false, true] {
+        for off in (20_000..=300_000).step_by(20_000) {
+            for ahead in [250_000, 330_000, 500_000, 1_000_000] {
+                let start = Vec3::new(0, 0, EDGE);
+                let other = Vec3::new(ahead, 0, EDGE - off);
+                if gap(start, other) < 2 * ROOM + SLACK {
+                    continue;
+                }
+                let mut g = Ground::new(1, start, other, None);
+                g.width = EDGE;
+                if shoulder {
+                    g.fields
+                        .insert(F_SHOULDER, Value::Array(vec![g.other.id.to_value()]));
+                }
+                let to = Vec3::new(5_000_000, 0, EDGE);
+                let mut route = Route::new(vec![Leg { to, link: None }], SPEED, TICK);
+                let mut least_seen = i64::MAX;
+                for _ in 0..400 {
+                    let _ = route.step(&mut g);
+                    g.now += TICK;
+                    least_seen = least_seen.min(gap(g.at, other));
+                }
+                nearest.push((least_seen, shoulder, off, ahead, g.at.x));
+            }
+        }
+    }
+    nearest.sort_unstable();
+    println!(
+        "nearest um, shoulder turn, off the edge, ahead, where it is after 20 s: {:?}",
+        &nearest[..12]
+    );
+    assert!(nearest[0].0 >= least, "{:?}", nearest[0]);
+}
