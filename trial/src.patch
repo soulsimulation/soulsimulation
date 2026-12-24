@@ -1,0 +1,368 @@
+diff --git a/v2/crates/worldd/src/answers.rs b/v2/crates/worldd/src/answers.rs
+index 4be8d48ed0..5a71407657 100644
+--- a/v2/crates/worldd/src/answers.rs
++++ b/v2/crates/worldd/src/answers.rs
+@@ -2996,6 +2996,19 @@ fn crew_words(thing: Id, words: &str, holds: bool) -> String {
+     )
+ }
+ 
++/// The refusal's words of a join or an accept of a build at `site`, whose marks say `words`, with nobody in it whose the
++/// site is.
++fn join_words(site: Id, words: &str) -> String {
++    let next = match words.starts_with("it is Soul ") {
++        true => "; next: its owner joins this build first, or opens it",
++        false => "",
++    };
++    format!(
++        "who may: {}: {words}{next}",
++        replica::world_model::show(site)
++    )
++}
++
+ /// Why an act prepared while the world changed under it is refused, when nothing more is known (#8744).
+ const STALE: &str = "the world changed where the act was checked while it was prepared";
+ /// The next step of an act refused because the bodies it was prepared on moved (`edit.body-stale`): it is prepared
+@@ -7176,8 +7189,20 @@ impl Clock {
+             Some(Target::Node(n)) => vec![*n],
+             _ => Vec::new(),
+         };
+-        let (names, crew, holds) = step.unwrap_or((target, Vec::new(), None));
+-        // A crew that the owner is in now has the owner's yes.
++        // A build asked to be joined: what is private there is its site's.
++        let build = match taken {
++            Taken::Engine(a) if matches!(a.verb, engine::Verb::Join | engine::Verb::Accept) => {
++                let e = self.engine.as_ref();
++                e.zip(a.target).and_then(|(e, t)| e.build_at(tree, t))
++            }
++            _ => None,
++        };
++        let (names, mut crew, holds) = step.unwrap_or((target, Vec::new(), None));
++        let site = build.map(|(site, souls)| {
++            crew = souls;
++            site
++        });
++        // A crew or a build that the owner is in now has the owner's yes.
+         let souls = std::iter::once(self.soul_of(actor, body)).chain(crew);
+         let souls: Vec<Id> = souls.collect();
+         let by_soul = matches!(actor, Actor::Soul(_));
+@@ -7188,8 +7213,9 @@ impl Clock {
+                 continue;
+             }
+             if !(by_soul && self.forms.hides_from(tree, n, body)) {
+-                let words = match (holds, whose(&souls[0])) {
+-                    (Some(holds), Some(words)) => crew_words(n, &words, holds),
++                let words = match (holds, site, whose(&souls[0])) {
++                    (Some(holds), _, Some(words)) => crew_words(n, &words, holds),
++                    (None, Some(site), Some(words)) => join_words(site, &words),
+                     _ => String::new(),
+                 };
+                 return Some(Private::Seen(words));
+diff --git a/v2/crates/worldd/src/engine.rs b/v2/crates/worldd/src/engine.rs
+index 8cc18d3a80..10f2ebc0f7 100644
+--- a/v2/crates/worldd/src/engine.rs
++++ b/v2/crates/worldd/src/engine.rs
+@@ -4821,7 +4821,8 @@ impl Engine {
+     }
+ 
+     /// Only the joined build may opt in to a nearby set-down after a fixed
+-    /// obstruction ends its walk. A caller's own act always keeps its target.
++    /// obstruction ends its walk, or its crew may not bring its part any further.
++    /// A caller's own act always keeps its target.
+     fn act_at(
+         &mut self,
+         live: &Tree,
+diff --git a/v2/crates/worldd/src/steps.rs b/v2/crates/worldd/src/steps.rs
+index d8e24a643f..5f388d5d3b 100644
+--- a/v2/crates/worldd/src/steps.rs
++++ b/v2/crates/worldd/src/steps.rs
+@@ -1808,6 +1808,18 @@ impl Engine {
+             .then_some(plan)
+     }
+ 
++    /// The site of build `activity`, and the Souls who are in it now. None for an activity that is no build.
++    pub(crate) fn build_at(&self, tree: &Tree, activity: Id) -> Option<(Id, Vec<Id>)> {
++        let (_, kind, _) = self.activities.memberships().find(|x| x.0 == activity)?;
++        if self.member_mode(kind) != Some("assembly") {
++            return None;
++        }
++        Some((
++            self.build_parent(tree, activity)?,
++            self.souls_in(activity),
++        ))
++    }
++
+     /// Start the parent under the opening member's join and append only the places that still need a walk.
+     /// A regular start owns its roles and never becomes a membership scope.
+     #[allow(clippy::too_many_arguments)]
+@@ -2453,14 +2465,15 @@ impl Engine {
+     }
+ 
+     /// Whether the build itself sends its member `m` out of the way of `part`: it stands with nothing in hand, and its
+-    /// Soul may know of the part. It joined once and was told to decide nothing, so nothing else sends it anywhere.
+-    fn may_send(&self, tree: &Tree, c: &Controller, (plan, part): (Id, Id), m: &Member) -> bool {
++    /// Soul may use the part, or that is in a crew's hands already and comes down there. It joined once and was told to
++    /// decide nothing, so nothing else sends it anywhere.
++    fn may_send(&self, tree: &Tree, c: &Controller, part: Id, m: &Member) -> bool {
+         // One who sits or sleeps there is not got up.
+         c.input(m.body)
+             .is_some_and(|v| v.stance == sim::controller::Stance::Stand)
+             && c.claims(m.body)
+                 .is_some_and(|held| clearance_hands_free(tree, &self.rules, m.body, held))
+-            && !private(tree, plan, part, m.soul)
++            && (self.carries.values().any(|k| k.board == part) || !private(tree, part, m.soul))
+     }
+ 
+     /// The first of `free` who is `there`, in the way of `part`, whom the build sends off itself ([`Engine::may_send`])
+@@ -2479,7 +2492,7 @@ impl Engine {
+         let mut stuck = None;
+         for i in 0..free.len() {
+             let m = free[i];
+-            if !there(m.body) || !self.may_send(tree, c, (plan, part), m) {
++            if !there(m.body) || !self.may_send(tree, c, part, m) {
+                 continue;
+             }
+             if let Some(place) = clear_place(b, ground, m.body, |p| cut(m.body, p))? {
+@@ -2523,6 +2536,10 @@ impl Engine {
+         else {
+             return Ok(vec![]);
+         };
++        // What it may not take up any more it lets go of ([`Engine::lets_go`]), whoever stands on it.
++        if (self.may_not_bring(tree, (parent, crew), (plan, slot), stock)).is_some() {
++            return Ok(vec![]);
++        }
+         let floors = floors_held(tree, stock, ground);
+         let passed = |a: &crate::assembly::Assembly| a.skipped(plan, slot).is_some();
+         if self.asm.as_ref().is_none_or(passed) {
+@@ -2723,7 +2740,7 @@ impl Engine {
+             && stock.parent() == Some(need.ground)
+             && stock.slot().is_none()
+             && (at.position, at.orientation) == need.pose
+-            && self.may_send(tree, c, (plan, need.stock), m)
++            && self.may_send(tree, c, need.stock, m)
+             && c.body(m.body)
+                 .is_some_and(|p| p.pose.frame.node == need.ground)
+             && asm
+@@ -2874,7 +2891,8 @@ impl Engine {
+                 .position(|m| (m.body, m.intent) == (walk.body, walk.join))
+             && c.body(walk.body)
+                 .is_some_and(|p| p.pose.frame.node == walk.ground)
+-            && self.may_send(tree, c, (scope.1, need.stock), free[index])
++            && !private(tree, scope.1, free[index].soul)
++            && self.may_send(tree, c, need.stock, free[index])
+         {
+             let spot = (walk.ground, walk.point, walk.face);
+             self.joined_clearances.insert(parent, old?);
+@@ -2974,7 +2992,7 @@ impl Engine {
+             ClearancePath::Passage(w) => (carry.ground, Some(w)),
+         };
+         let eligible = |m: &Member| {
+-            !private(tree, plan, carry.board, m.soul)
++            !private(tree, carry.board, m.soul)
+                 && c.claims(m.body)
+                     .is_some_and(|claims| clearance_hands_free(tree, &self.rules, m.body, claims))
+         };
+@@ -3745,13 +3763,14 @@ impl Engine {
+         claims: &BTreeSet<Id>,
+     ) -> Vec<(Id, &'a str, u64)> {
+         let lying = tree.children(gh).unwrap_or(&[]).iter();
++        let shut = site_shut(tree, plan, members);
+         lying
+             .filter_map(|h| {
+                 let n = tree.node(*h)?;
+                 let (k, load) = self.loads.get_key_value(plain(n.kind().as_str()))?;
+                 let free = n.slot().is_none() && !claims.contains(&n.id());
+                 let mut all = members.iter();
+-                let free = free && !all.any(|m| private(tree, plan, n.id(), m.soul));
++                let free = free && !shut && !all.any(|m| private(tree, n.id(), m.soul));
+                 free.then_some((n.id(), k.as_str(), load.crew))
+             })
+             .collect()
+@@ -3801,7 +3820,8 @@ impl Engine {
+         });
+         let short: u64 = unfilled.sum();
+         match next {
+-            next if short == 0 => next,
++            // At a site shut to it one more would not help it on, whoever joins but its owner.
++            next if short == 0 || site_shut(tree, plan, members) => next,
+             Ok((None, places)) if places.is_empty() => Ok((None, places)),
+             Err(s) if matches!(s.tested, Some(Tested::Members { more }) if more > short) => Err(s),
+             _ => Err(crate::assembly::Stated {
+@@ -3847,6 +3867,9 @@ impl Engine {
+         if matches!(&ready, Some(Some(left)) if left.is_empty()) {
+             return Ok((None, vec![]));
+         }
++        if site_shut(tree, plan, members) {
++            return Err(shut_site(tree, plan).into());
++        }
+         // With nobody free, whoever is at work comes free by itself; but not when all hold up what nothing braces yet.
+         let all_hold = || self.hold_up(tree, plan, members) == members.len();
+         let held = || members.first().filter(|_| all_hold());
+@@ -3907,7 +3930,7 @@ impl Engine {
+                 carry_room::places_of(tree, c, near.iter().copied(), Some(&*points), now);
+             let (idle, near): (Vec<Id>, Vec<Id>) = near.into_iter().partition(|id| {
+                 let mut idle = free.iter().skip(lifters.len());
+-                idle.any(|m| m.body == *id && self.may_send(tree, c, (plan, part), m))
++                idle.any(|m| m.body == *id && self.may_send(tree, c, part, m))
+             });
+             let met = |ids: Vec<Id>| {
+                 lift_room::body_in_rise(tree, c, ground, load, way, &places_at, ids.into_iter())
+@@ -3970,9 +3993,9 @@ impl Engine {
+                     if free
+                         .iter()
+                         .take(takes as usize)
+-                        .any(|h| private(tree, plan, n.id(), h.soul))
++                        .any(|h| private(tree, n.id(), h.soul))
+                     {
+-                        absent = refusal("object.private", "");
++                        absent = private_part(slot);
+                         return None;
+                     }
+                     let pos = n.place()?.position;
+@@ -4025,8 +4048,8 @@ impl Engine {
+             let ours = |b: Id| members.iter().any(|m| m.body == b);
+             let needs = asm.structure().hands_to_brace(tree, plan, slot, lies, ours);
+             if let Some(needs) = needs.filter(|n| *n > members.len() as u64) {
+-                if members.iter().any(|m| private(tree, plan, part, m.soul)) {
+-                    return Err(refusal("object.private", "").into());
++                if members.iter().any(|m| private(tree, part, m.soul)) {
++                    return Err(private_part(slot).into());
+                 }
+                 *yields = true;
+                 return Err(brace_short(part, needs, members.len()));
+@@ -4044,8 +4067,8 @@ impl Engine {
+                 if takes + held as u64 <= members.len() as u64 {
+                     return Err(missing().into());
+                 }
+-                if members.iter().any(|m| private(tree, plan, part, m.soul)) {
+-                    return Err(refusal("object.private", "").into());
++                if members.iter().any(|m| private(tree, part, m.soul)) {
++                    return Err(private_part(slot).into());
+                 }
+                 return Err(crew_short(part, takes, (members.len(), held)));
+             };
+@@ -4415,10 +4438,39 @@ fn clearance_hands_free(
+         && free_hands(tree, rules, body, &slots).len() == slots.len()
+ }
+ 
+-fn private(tree: &Tree, plan: Id, part: Id, soul: Id) -> bool {
+-    [plan, part]
+-        .into_iter()
+-        .any(|id| replica::who_may::private_to(tree, id, soul).is_some())
++/// Whether site `plan` is shut to a build whose members are `all`: it is private, and nobody whose it is is among them.
++/// An owner who is in the build has said yes to its use of the site, for everybody in it and for as long as they are in
++/// it: read anew each time, kept nowhere. Of the site alone: whose a part is, is asked of each who is to carry it
++/// ([`private`]).
++fn site_shut(tree: &Tree, plan: Id, all: &[Member]) -> bool {
++    all.iter().all(|m| private(tree, plan, m.soul))
++}
++
++fn private(tree: &Tree, thing: Id, soul: Id) -> bool {
++    replica::who_may::private_to(tree, thing, soul).is_some()
++}
++
++/// Why a build waits at a site shut to it ([`site_shut`]). Everybody near may read it, so it does not say whose it is.
++fn shut_site(tree: &Tree, plan: Id) -> Refusal {
++    use replica::who_may::{Owner, ownership};
++    let words = match ownership(tree, plan) {
++        Some((Some(Owner::Soul(_)), ..)) => {
++            "the site is private, and its owner is not in this build; next: its owner joins this build, or opens the site"
++        }
++        _ => "the site is private, and nobody in this build can open it; next: it is opened",
++    };
++    refusal("object.private", words)
++}
++
++/// Why a build waits for a part for place `slot` that those who are to carry it may not: as [`shut_site`], with no name.
++fn private_part(slot: u64) -> Refusal {
++    refusal(
++        "object.private",
++        format!(
++            "a part for place {slot} is private to somebody else than those who are to carry it; next: its owner opens it, \
++             or another like it is brought"
++        ),
++    )
+ }
+ 
+ fn same_join(p: &Member, m: &Member) -> bool {
+@@ -6693,8 +6745,9 @@ impl Engine {
+             || crate::assembly::in_slot(tree, crew, sim::activity::carry::SLOT) != Some(carry.board)
+             || named_load(tree, crew).is_some_and(|p| p != carry.board)
+             || holds.holds.len() != members.len()
++            || site_shut(tree, plan, parents)
+             || members.iter().any(|m| {
+-                private(tree, plan, carry.board, m.soul)
++                private(tree, carry.board, m.soul)
+                     || c.carried(m.body)
+                     || self.activities.holder(m.body) != Some(crew)
+                     || !parents.iter().any(|p| same_join(p, m))
+@@ -7669,6 +7722,59 @@ impl Engine {
+         Ok(((other, reverse), Some(at)))
+     }
+ 
++    /// Why crew `crew` of build `parent` may not bring `part` to place `slot` of its site, though it was sent for it: the
++    /// site or the part has been made private since, or the owner whose being in the build was the yes has left.
++    fn may_not_bring(
++        &self,
++        tree: &Tree,
++        (parent, crew): (Id, Id),
++        (plan, slot): (Id, u64),
++        part: Id,
++    ) -> Option<Refusal> {
++        if site_shut(tree, plan, self.activities.everyone(parent)?) {
++            return Some(shut_site(tree, plan));
++        }
++        let mut hands = self.activities.members(crew)?.iter();
++        let refuses = hands.any(|h| private(tree, part, h.soul));
++        refuses.then(|| private_part(slot))
++    }
++
++    /// Crew `crew` of a build may not bring its part any further, for `why`: what it carries is set down where it is by the
++    /// ordinary set-down, asked as its first member `m` would and again on each pass until it goes down, and what it has not
++    /// taken up yet is anybody's again. Its place is not passed over: the build goes on with what it still may do. What the
++    /// build says meanwhile: `why`, or what the set-down was refused for, the crew holding it.
++    fn lets_go(
++        &mut self,
++        tree: &Tree,
++        b: &mut crate::bodies::Bodies,
++        (crew, m): (Id, &Member),
++        why: Refusal,
++        now: Micros,
++    ) -> R<Refusal> {
++        use sim::activity::carry::{F_GOAL, F_LOAD};
++        if !self.carries.contains_key(&crew) {
++            let empty = Value::Array(vec![]);
++            let clear = vec![(F_GOAL, empty.clone()), (F_LOAD, empty)];
++            self.set_goal(&mut tree.frozen(), now, crew, clear)?;
++            self.collect(None);
++            return Ok(why);
++        }
++        // Nobody leads it any more, so those who follow stand still too: its landing is judged for the very pose it was
++        // asked at ([`Engine::judge_landing`]).
++        self.led.remove(&crew);
++        self.led_stalls.remove(&crew);
++        self.led_near.remove(&crew);
++        if let Some(asm) = self.asm.as_mut() {
++            asm.settled(crew);
++            asm.approaches.remove(&crew);
++        }
++        let a = at_member(m, crew, Verb::SetDown, BTreeMap::new());
++        let c = &mut b.runner.controller;
++        self.act_at(tree, c, &mut b.slots, &b.town, (&a, true), now)
++            .map_err(Told::words_only)?;
++        Ok(why)
++    }
++
+     fn member_part(
+         &mut self,
+         tree: &Tree,
+@@ -7734,8 +7840,8 @@ impl Engine {
+             .map(|k| k.board)
+             .or_else(|| named_load(tree, crew))
+             .ok_or_else(stale)?;
+-        if hands.iter().any(|h| private(tree, plan, stock, h.soul)) {
+-            return Err(refusal("object.private", ""));
++        if let Some(why) = self.may_not_bring(tree, (parent, crew), (plan, slot), stock) {
++            return Err(self.lets_go(tree, b, (crew, &m), why, now)?);
+         }
+         let node = |id| tree.node(tree.handle(id)?);
+         let n = node(stock).ok_or_else(stale)?;
