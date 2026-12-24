@@ -399,11 +399,17 @@ fn one_on_a_seated_floor_is_seen_where_they_stand_and_a_walker_goes_under_them()
     let seen = seen.iter().find(|n| n.id == above).expect("seen").position;
     println!("the one on the deck is seen at {seen:?}");
     assert_eq!((seen.x, seen.z), (20_300_000, 0));
-    assert!((seen.y - 2_018_000).abs() <= 1_000, "at the deck's height: {seen:?}");
+    assert!(
+        (seen.y - 2_018_000).abs() <= 1_000,
+        "at the deck's height: {seen:?}"
+    );
     let to = Vec3::new(23 * M, 0, 0);
     let way = walked(&mut r, &mut t, below, ground, to, "a walk under the deck");
     let off = way.iter().map(|(_, p)| p.z.abs()).max().unwrap_or(0);
-    println!("the walk under the deck: {off} um off its line, {} ticks", way.len());
+    println!(
+        "the walk under the deck: {off} um off its line, {} ticks",
+        way.len()
+    );
     assert!(off <= 10_000, "straight under them, {off} um off its line");
 }
 
