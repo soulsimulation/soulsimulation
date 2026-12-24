@@ -8,6 +8,9 @@ import { registerHooks } from 'node:module';
 import { WorldModel, coreLibrary } from '@souls/world-compiler';
 import { REAL_WITHIN_M, type FarGround } from './FarGround.ts';
 import { BLOCK_M } from './ground-size.ts';
+import { NO_GROUND, type Sheet, type Tile } from './v2-engine/source/far-ground.ts';
+import { fixTerrain } from './v2-engine/source/scene-offer.ts';
+import { SheetGround } from './v2-engine/source/sheet-ground.ts';
 
 type Inner = { model: WorldModel; seq: number; now: number; far: FarGround | null; sectors: Map<string, THREE.Mesh>; terrainGroup: THREE.Group; rebuildTerrain(only?: Set<string>): void; perM: number };
 async function layerOf(half: number, search = '', loaded = true) {
@@ -53,4 +56,22 @@ test('a drive through a large world: every square simple or real, never both or 
 test('`?stream=0` draws a large ground whole, to compare with', async () => {
   const { layer, self } = await layerOf(900, '?stream=0'); assert.equal(self.far, null); assert.equal(self.sectors.size, 64); layer.dispose();
   (globalThis as { location?: unknown }).location = new URL('http://offline.invalid/w/fixture');
+});
+
+test('a ground that comes in pieces: real only where its tiles are here, simple meanwhile, and what is left behind is given back', async () => {
+  const { layer, self, frame } = await layerOf(1500); const land = self as unknown as { land: SheetGround | null; landFrom(l: SheetGround | null): void };
+  // flat sheets over 3 km, with a hill 300 m east that a 32 m step misses
+  const sheets = [[-1, -1], [0, -1], [-1, 0], [0, 0]].map(([x, z]): Sheet & { changed: [number, number][] } => {
+    const n = 65 * 65, heights = new Int32Array(n), squares = []; for (let j = 0; j < 65; j++) for (let i = 0; i < 65; i++) if (Math.abs(x * 2048 + i * 32) > 1536 || Math.abs(z * 2048 + j * 32) > 1536) heights[j * 65 + i] = NO_GROUND;
+    for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) { const q = [x * 8 + i, z * 8 + j]; if (q.every((v) => v >= -6 && v < 6)) squares.push({ x: q[0], z: q[1], hash: `h${q}`, bytes: 1, miss: q[0] === 1 && q[1] === 0 ? 900 : 0 }); }
+    return { x, z, hash: 's', bytes: 1, heights, slopeX: new Int16Array(n), slopeZ: new Int16Array(n), steepest: new Uint8Array(n), lowest: new Int32Array(4096), highest: new Int32Array(4096), classes: new Uint8Array(4096), squares, changed: [] };
+  });
+  const ground = new SheetGround(); let asked: [number, number][] = []; ground.ask = (l) => { asked = l; }; ground.receive({ t: 'sheets', ground: 'g', sheets, gone: [] });
+  const give = (x: number, z: number, mm = 0) => ground.receive({ t: 'square', ground: 'g', x, z, hash: 'h', tiles: Array.from({ length: 16 }, (_, k) => [x * 4 + k % 4, z * 4 + (k >> 2), new Uint8Array(new Int32Array(65 * 65).fill(mm).buffer), new Uint8Array(0)] as Tile) });
+  fixTerrain(self.model.terrain, ground); land.landFrom(ground); (self as unknown as { dropFar(): void }).dropFar(); self.rebuildTerrain(); const far = self.far!;
+  assert.equal(self.sectors.size, 0, 'no square is drawn from tiles that are not here'); for (let i = 0; i < 5; i++) frame(0, 10, 0); assert.equal(self.sectors.size, 0); assert.ok(asked.length >= 9 && asked.length < 60, `${asked.length} asked for`);
+  for (const [x, z] of asked) give(x, z); for (let i = 0; i < 400; i++) frame(0, 10, 0); const near = self.sectors.size; assert.ok(near >= 9); assert.ok(self.sectors.has('0,0') && far.isHidden('0,0') && !far.isHidden('5,5'));
+  give(0, 0, 2000); frame(0, 10, 0); const y = self.sectors.get('0,0')!.geometry.attributes.position; let high = -Infinity; for (let i = 0; i < y.count; i++) high = Math.max(high, y.getY(i)); assert.equal(high, 2, 'an edited square is drawn anew'); assert.equal(self.sectors.size, near);
+  for (let x = 0; x <= 1200; x += 8) frame(x, 10, 0); assert.ok(!ground.held('-1,0') && ground.size < 60, `${ground.size} squares held`); assert.ok([...self.sectors.keys()].every((k) => ground.held(k)));
+  layer.dispose(); assert.equal(land.land, null); assert.equal(ground.on, null);
 });

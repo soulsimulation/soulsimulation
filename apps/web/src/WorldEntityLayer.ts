@@ -19,6 +19,7 @@ import { loadSnapshot } from './snapshot-wire.ts';
 import { snapshotModel } from './snapshot-model.ts';
 import { fixTerrain, fixedTerrain, oldViews, streamScene, streamSceneAsked } from './v2-engine/source/scene-offer.ts';
 import type { StreamSnapshot } from './v2-engine/source/stream-scene.ts';
+import type { SheetGround } from './v2-engine/source/sheet-ground.ts';
 import type { SnapshotDecoder, SnapshotDelta } from './snapshot-delta.ts';
 import * as THREE from 'three';
 import { TILE_M, TILE_N, Terrain, groundForTile, heightAt, waterLevelAt, type Ground } from '@souls/ground';
@@ -106,6 +107,9 @@ type Drawn = { cut?: boolean; opening?: OpeningMotion; interior?: Interior; inst
   mo?: { ox: number; oy: number; oz: number; r: number }; settled?: boolean; frozen?: THREE.Object3D[]; thaw?: boolean; noFreeze?: boolean; sphere?: THREE.Sphere; offscreen?: boolean; shown?: boolean; obj: THREE.Object3D; from: { p: THREE.Vector3; s: number }; to: { p: THREE.Vector3; s: number }; t0: number; dur: number; removing?: boolean; defHash: string; world?: boolean; motion?: { entity: Entity; def: StoredDef; yaw: number; glowOnly: boolean } };
 
 let farGround: typeof import('./FarGround.ts') | null = null;
+const EVERY = { has: () => true };
+/** How long the first picture waits for the full ground near its camera; what is late is drawn simply until it comes. */
+const LAND_FIRST_MS = 1500;
 /** #10191: the simple ground's own file, which only a large world's page loads; null where it does not come (the ground is
  *  then drawn whole, and the next change of the ground asks again). */
 export async function loadFarGround() { return farGround ??= await import('./FarGround.ts').catch(() => null); }
@@ -238,6 +242,10 @@ export class WorldEntityLayer {
   /** #10191: the simple ground of a large world (FarGround.ts); its real ground is drawn near the camera only. Null where the
    *  ground is drawn whole: nothing here runs then. */
   private far: FarGround | null = null;
+  /** #10191: where the page holds only the near ground's tiles, what it holds (sheet-ground.ts); and the tiles whose drawn
+   *  ground is to be laid anew, once nothing else is being built. */
+  private land: SheetGround | null = null;
+  private landChanged = new Set<string>();
   /** How far the camera must see (m): in a large world from one corner over the land drawn past the other; 0 where the usual
    *  view is enough (`seeTo`). */
   viewEnd = 0;
@@ -252,18 +260,27 @@ export class WorldEntityLayer {
   /** Until `until`: gives back the real ground of squares the camera left, then goes on with the nearest one missing. */
   private groundStep(until: number) {
     const far = this.far; if (!far || !this.streamEyeSet) return;
+    if (this.landChanged.size) { const tiles = this.landChanged; this.landChanged = new Set(); this.rebuildTerrain(tiles); return; }
+    // the tiles are asked for before the square is drawn from them, and kept as long as it can be drawn
+    if (this.land) this.land.want(far.wanted(this.streamEye, this.perM, EVERY));
     const wanted = far.wanted(this.streamEye, this.perM, this.sectors), want = new Set(wanted);
     for (const key of [...this.sectors.keys()]) if (!want.has(key)) { this.dropSector(key); this.streamStats.sectorsDropped++; }
     let w = this.groundWork;
     if (w && !want.has(w.key)) { if (w.mesh) disposeSector(w.mesh); w = this.groundWork = null; }
     if (!w) {
-      const key = wanted.find((k) => !this.sectors.has(k)); if (!key) { far.sharpen(this.streamEye, this.farColours()); return; } // all there: a square's finer colours
+      const key = wanted.find((k) => !this.sectors.has(k) && (!this.land || this.land.held(k))); if (!key) { far.sharpen(this.streamEye, this.farColours()); return; } // all there: a square's finer colours
       const [sx, sz] = key.split(',').map(Number), work: NonNullable<typeof this.groundWork> = { key, mesh: null, ready: false, steps: this.sectorMeshSteps(sx, sz, this.tileRange(), true, TERRAIN_STEP, false, () => { work.ready = true; }) };
       w = this.groundWork = work;
     }
     while (!w.mesh && performance.now() < until) { const r = w.steps.next(); if (r.done) w.mesh = r.value; }
     // a worker finishes its colours: it takes the simple form's place once it looks as it will stay
-    if (w.mesh && w.ready) { this.placeSector(w.key, w.mesh); this.groundWork = null; this.streamStats.sectors++; }
+    if (w.mesh && w.ready) { this.placeSector(w.key, w.mesh); this.groundWork = null; this.streamStats.sectors++; if (this.land?.rough(w.key)) this.settle(new Set(this.sectorTiles(w.key).map(([x, z]) => `${x},${z}`))); }
+  }
+  /** Draws from what the page holds of a large world's ground, and hears of what comes. */
+  private landFrom(land: SheetGround | null) {
+    if (this.land) this.land.on = null; this.land = land; this.landChanged.clear(); if (!land) return;
+    // a square that is not drawn from its tiles yet is made by groundStep
+    land.on = (tiles, what) => { for (const k of tiles) { const [x, z] = k.split(',').map(Number); if (what === 'sheet' || this.sectors.has(`${Math.floor(x / SECTOR_TILES)},${Math.floor(z / SECTOR_TILES)}`)) this.landChanged.add(k); } };
   }
   private tileRange(): [number, number, number, number] { const [x0, z0, x1, z1] = this.model!.ground().extent; return [Math.floor(x0 / TILE_M), Math.floor(z0 / TILE_M), Math.ceil(x1 / TILE_M) - 1, Math.ceil(z1 / TILE_M) - 1]; }
   private sectorTiles(key: string): [number, number][] {
@@ -634,7 +651,7 @@ export class WorldEntityLayer {
     if (snap.ground && largeGround(snap.ground.extent)) void loadFarGround();
     // Keep the old model visible until all new records exist; aborting a sliced load cannot publish half a world.
     try { this.model = await snapshotModel({ constants: snap.constants, state: snap.state, seed: snap.seed ?? 'viewer', seq: snap.counter ?? 0, editSeq: snap.seq, defs: snap.defs, entities: snap.entities, ground: snap.ground }, signal, nextTask); } catch (error) { if (signal.aborted) return; throw error; }
-    if (this.fromStream) fixTerrain(this.model.terrain, (snap as unknown as StreamSnapshot).heights);
+    if (this.fromStream) { const { heights } = snap as unknown as StreamSnapshot; fixTerrain(this.model.terrain, heights); this.landFrom('want' in heights ? heights : null); }
     arrivalMark('snapshot-model-ready');
     // PERF-STREAM: by distance from here on (a frozen context capture is never streamed: it draws the whole world once)
     this.streaming = this.immutable ? null : this.streamOption();
@@ -680,6 +697,7 @@ export class WorldEntityLayer {
       // P7 (phone): only the sectors near the arrival are baked at full detail before the card; the rest are drawn from a
       // coarse direct sample (no tile bakes, ~1/16 of the height samples) and refined during the fill
       // lane L3: the first build's playa mottling runs in a worker (terrain-mottle.ts); PERF-SNAPSHOT: a sector per step, in slices
+      if (this.land) { await this.land.first([[pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]]], farGround?.REAL_WITHIN_M ?? 0, LAND_FIRST_MS); if (signal.aborted || this.model !== m) return; }   // #10191
       let until = performance.now() + buildSliceMs(0);
       for (const _ of this.terrainSteps(undefined, true, progressiveNearM() === null ? undefined : { at: [[pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]]], r: COARSE_BEYOND_M, view }, [pose.eye, pose.target])) {
         if (performance.now() < until) continue;
@@ -1620,7 +1638,7 @@ export class WorldEntityLayer {
     for (const owner of this.geometryOwners.keys()) this.releaseGeometry(owner);
     for(const p of this.past.values())p.made?.dispose();this.past.clear();
     this.drawn.clear();this.lain.clear();this.tugged.clear();this.live.clear();this.visDirty.clear();this.openings.clear();this.dependents.clear();this.interiors.clear();this.hostState.clear();this.glowSteady.clear();this.glowAnim.clear();
-    this.ring?.clear(); this.ring = null; this.streaming = null; this.streamQueue = []; this.streamQueued.clear(); this.unloadQueue = []; this.streamPending.clear(); this.dropFar();
+    this.ring?.clear(); this.ring = null; this.streaming = null; this.streamQueue = []; this.streamQueued.clear(); this.unloadQueue = []; this.streamPending.clear(); this.dropFar(); this.landFrom(null);
     this.recordedItems.clear();this.missingItemAt.clear();this.lightMoves.clear();this.keptIn.clear();this.movingBoxes.clear();
     for (const m of this.materials.values()) m.dispose();
     this.materials.clear();
@@ -1673,8 +1691,9 @@ export class WorldEntityLayer {
     // things settle on the new ground: refresh poses of root entities (no easing)
     // lane PERF2: world builders (roads, areas, scatters that drape on the ground) are rebuilt only when their shape reaches a
     // re-baked tile; a hill raised in one corner no longer rebuilds every forest and road in the world
-    if (onlyTiles) for (const e of m.entities.values()) if (e.in.parent === 'world') { const world = !!this.drawn.get(e.id)?.world; this.draw(e, false, world && reachesTiles(e, onlyTiles)); }
+    if (onlyTiles) this.settle(onlyTiles);
   }
+  private settle(tiles: Set<string>) { for (const e of this.model!.entities.values()) if (e.in.parent === 'world') { const world = !!this.drawn.get(e.id)?.world; this.draw(e, false, world && reachesTiles(e, tiles)); } }
   /** The simple ground's colours: the real ground's own rule. */
   private farColours(): Colourer { const m = this.model!, palette = (m.state as { ground?: { palette?: string } }).ground?.palette, base = m.constants.base; return (at, done) => groundColours(palette, base, at, done); }
   /** #10191: makes or mends the simple ground and says which squares need their real one; null where the ground is drawn whole. */
@@ -1689,7 +1708,7 @@ export class WorldEntityLayer {
     const same = !!had && had.x === now.x && had.z === now.z && had.nx === now.nx && had.nz === now.nz;
     if (!same) {
       this.dropFar();
-      this.far = new farGround.FarGround({ extent: m.ground().extent, tile: (tx, tz) => this.model!.terrain.tile(tx, tz) }, this.material('terrain-far', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 })) as THREE.MeshStandardMaterial);
+      this.far = new farGround.FarGround({ extent: m.ground().extent, tile: (tx, tz) => this.model!.terrain.tile(tx, tz), ...(this.land && { form: this.land.form, point: this.land.point }) }, this.material('terrain-far', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 })) as THREE.MeshStandardMaterial);
       for (const key of this.sectors.keys()) this.far.hide(key, true);
       const [x0, z0, x1, z1] = m.ground().extent; if (largeGround(m.ground().extent)) this.viewEnd = Math.ceil(viewPast(Math.hypot(x1 - x0, z1 - z0) + LAND_BEYOND_M));
       this.terrainGroup.add(this.far.mesh);
@@ -1697,7 +1716,7 @@ export class WorldEntityLayer {
     const far = this.far!, palette = (m.state as { ground?: { palette?: string } }).ground?.palette;
     yield* far.lay(this.farColours(), same ? onlyTiles : undefined);
     if (groundRealismFor(palette)) applyWorldRealism(far.mesh, { classify: () => 'ground' });
-    return new Set(from.flatMap(([x, y, z]) => far.wanted({ x, y, z }, this.perM, this.sectors)));
+    return new Set(from.flatMap(([x, y, z]) => far.wanted({ x, y, z }, this.perM, this.sectors)).filter((k) => !this.land || this.land.held(k)));
   }
   private dropFar() { if (this.groundWork?.mesh) disposeSector(this.groundWork.mesh); this.groundWork = null; if (!this.far) return; this.terrainGroup.remove(this.far.mesh); this.far.dispose(); this.far = null; this.viewEnd = 0; }
   private dropSector(key: string) { const mesh = this.sectors.get(key); if (!mesh) return; this.far?.hide(key, false); this.terrainGroup.remove(mesh); disposeSector(mesh); this.sectors.delete(key); this.coarse.delete(key); }
