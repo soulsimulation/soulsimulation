@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { lookPatches, type LookShader } from './registry.ts';
 import { resolveLook, LOOK_DEFAULTS } from './record.ts';
+import { findBodies } from './groups/halos.ts';
 
 const patch = () => lookPatches().find((p) => p.id === 'glow')!;
 const record = resolveLook('full', { subjects: { lamps: ['*kit:paint:4*', 'entity bubble-*'], orbs: ['*kit:glass:4'] }, glow: { on: true } });
@@ -24,4 +25,12 @@ void test('its light is shaped after the page has given it its colour, and a sha
   const text = shader.fragmentShader, at = text.indexOf('float glowFacing');
   assert.ok(at > text.indexOf('#include <emissivemap_fragment>') && at < text.indexOf('#include <lights_physical_fragment>'));
   assert.equal(patch().patch!({ ...shader, fragmentShader: 'void main() {}' } as LookShader, ctx), false);
+});
+
+void test('a small body of light has a halo of its own, and the lamps of glass keep theirs without it', () => {
+  const scene = new THREE.Scene(), glows = (m: THREE.Material, o: THREE.Object3D) => patch().applies(m, o, record, 'full');
+  const ball = drawnAs('kit:paint:4', new THREE.MeshStandardMaterial({ emissive: '#ffffff', emissiveIntensity: 1 })), bubble = new THREE.Mesh(new THREE.SphereGeometry(1), new THREE.MeshStandardMaterial());
+  bubble.name = 'entity bubble-1'; scene.add(ball, bubble);
+  assert.deepEqual(findBodies(scene, record, glows).map((l) => l.object), [ball, ball]);
+  assert.deepEqual(findBodies(scene, record, (m, o) => !glows(m, o)).map((l) => l.object), [bubble]);
 });

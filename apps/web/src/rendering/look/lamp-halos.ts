@@ -62,6 +62,7 @@ export class LampHalos {
     name: 'lamp halos', vertexShader: VERT, fragmentShader: FRAG, uniforms: this.uniforms, transparent: true, depthWrite: false, toneMapped: false, fog: false,
     // what is there keeps its place, the halo takes what is left to white: any number of them never burns out
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor,
+    blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, // what a pixel says of its brightness (groups/bloom.ts) stays
   });
   constructor(scene: THREE.Scene) { this.scene = scene; }
   /** Room for `count` lamps, and that many drawn. */

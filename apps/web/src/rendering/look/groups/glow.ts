@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { isFilm } from '../glass-film.ts';
 import { lookPatches, registerLookFrame, registerLookPatch, type LookPatch } from '../registry.ts';
+import { BodyHalos, halos } from './halos.ts';
 import { lookMatches } from './subjects.ts';
 
 export const glow = {
@@ -18,10 +19,17 @@ export const glow = {
   /** At night: how much of the middle's light is white, how much brighter the middle is, and what the rim keeps. */
   white: 0.35,
   middle: 1.1,
-  rim: 0.3,
+  rim: 0.02,
   /** How bright the middle is for the lens (bloom.ts), in times white, as `bloom.lamps` is for glass: the soft light around it. */
   halo: 5,
+  /** The soft light in the air around it (halos.ts), so that it has no hard edge: how bright it starts, 0 to 1, how far it
+   *  reaches and where it starts, in radii from the middle: at 3 it is gone one more ball's width out. The rim keeps next to
+   *  nothing for it, or an edge would show through. 0: none. */
+  air: 0.75,
+  airReach: 3,
+  airStart: 0.2,
 };
+const around = new BodyHalos();
 const uniforms = { /** day, white, middle, rim */ uGlowShape: { value: new THREE.Vector4(1, 0, 1, 1) }, /** night, skin, halo, milk */ uGlowNow: { value: new THREE.Vector4(0, 1, 0, 0) } };
 const ANCHOR = '#include <lights_physical_fragment>';
 const BODY = /* glsl */`{
@@ -53,9 +61,14 @@ registerLookPatch({
   patch: (shader) => { if (!shader.fragmentShader.includes(SAYS) || !shader.fragmentShader.includes('float glowSays')) return false; shader.fragmentShader = shader.fragmentShader.replace(SAYS, 'gl_FragColor.a += bloomLight + glowSays;'); },
 });
 registerLookFrame({
-  id: 'glow',
-  frame({ record: { glow: v }, night, changed }) {
+  id: 'glow', order: 1, // as the halos
+  start: () => () => around.forget(),
+  frame(now) {
+    const { record, night, changed, tier } = now, v = record.glow;
     if (changed) uniforms.uGlowShape.value.set(v.day, v.white, v.middle, v.rim);
     uniforms.uGlowNow.value.set(Math.min(1, Math.max(0, night)), v.skin, v.halo, v.milk);
+    if (tier !== 'full' || !v.on || !(v.air > 0)) { around.forget(); return; }
+    if (!(night > 0)) { around.hide(); return; }
+    around.draw(now, (m, o) => applies(m, o, record, tier), { ...halos, strength: v.air * Math.min(1, night), reach: v.airReach, start: v.airStart });
   },
 });
