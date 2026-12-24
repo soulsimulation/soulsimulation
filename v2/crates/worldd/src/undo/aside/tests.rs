@@ -2,9 +2,11 @@
 
 use super::*;
 use replica::effects::{Actor, Cause, ChangeRec, Envelope, Rest};
+use replica::encode::Value;
 use replica::ids::Scope;
 use replica::pose::{Frame, Quat, Support};
 use replica::rules::json::parse;
+use replica::select::F_SOLIDS;
 
 /// Open ground far from what the test world has, m.
 const HERE: [i64; 2] = [45, -90];
@@ -16,7 +18,8 @@ struct W {
     entries: Arc<Json>,
 }
 
-/// A world with a box for each of `boxes`: its middle, mm from [`HERE`], and half its width, mm; 1 m high.
+/// A world with a box for each of `boxes`: its middle, mm from [`HERE`], and half its width, mm; 1 m high, with a slot on
+/// the ground 2 m beside it.
 fn world(boxes: &[([i64; 2], i64)]) -> W {
     let mut facts = parse(&testworld::generate(1, 0).unwrap().text).unwrap();
     let Json::Obj(top) = &mut facts else {
@@ -26,7 +29,7 @@ fn world(boxes: &[([i64; 2], i64)]) -> W {
     let thing = |(k, ([x, z], half)): (usize, &([i64; 2], i64))| {
         let [x, z] = [HERE[0] * 1000 + x, HERE[1] * 1000 + z];
         parse(&format!(
-            r#"{{"id":"box-{k}","def":"core-plinth@1","ref":"core-plinth@1","parent":null,"pose":[{x},0,{z},0],"scale_ppm":1000000,"name":"box","solids":[[0,0,{half},{half},0,0,1000,0,0]]}}"#
+            r#"{{"id":"box-{k}","def":"core-plinth@1","ref":"core-plinth@1","parent":null,"pose":[{x},0,{z},0],"scale_ppm":1000000,"name":"box","solids":[[0,0,{half},{half},0,0,1000,0,0]],"slots":[{{"n":1,"id":"by","kind":"surface","at":[2000,0,0],"yaw":0,"capacity":1}}]}}"#
         ))
         .expect("a row")
     };
@@ -166,17 +169,39 @@ fn i10415_with_no_clear_spot_so_near_it_is_refused_by_name() {
     );
 }
 
-/// One in a slot has no other place, and one joined to what stays has none either.
+/// One in a slot has no other place, and one that only gets another shape is not moved at all.
 #[test]
 fn i10415_what_has_to_be_exact_is_refused() {
-    let w = world(&[([0, 0], 300), ([8_000, 0], 300)]);
+    let w = world(&[([0, 0], 300), ([8_000, 0], 300), ([-2_000, 0], 300)]);
     let mut to = moves(&w, &[(w.boxes[1], [0, 0])]);
     for pose in posed(&mut to).into_values() {
-        pose.frame.slot = Some(1);
+        pose.frame = Frame {
+            node: w.boxes[2],
+            slot: Some(1),
+        };
+        pose.position = Vec3::new(0, 0, 0);
         pose.support = Support::Slot;
     }
-    let r = asked(&w, to).expect_err("in a slot");
-    println!("BESIDE in a slot: {} {}", r.name, r.detail);
-    assert_eq!(r.name, OVERLAPS);
-    assert!(r.detail.contains("fits nowhere else"), "{}", r.detail);
+    let why = |effects: Vec<Effect>| {
+        let r = asked(&w, effects).expect_err("in its way");
+        println!("BESIDE exact: {} {}", r.name, r.detail);
+        assert_eq!(r.name, OVERLAPS);
+        r.detail
+    };
+    let said = why(to);
+    assert!(said.contains("and it fits nowhere else"), "{said}");
+    assert!(said.contains(&show(w.boxes[0])), "{said}");
+
+    let mut wide = moves(&w, &[(w.boxes[0], [0, 0])]);
+    let row = [0, 0, 9_000, 300, 0, 0, 1_000, 0, 0].map(Value::Uint);
+    if let Body::Changes(cs) = &mut wide[0].body {
+        cs[0].change = Change::Set {
+            node: w.boxes[0],
+            field: F_SOLIDS,
+            to: Value::Array(vec![Value::Array(row.to_vec())]),
+            by: None,
+        };
+    }
+    let said = why(wide);
+    assert!(said.contains("not its place"), "{said}");
 }
