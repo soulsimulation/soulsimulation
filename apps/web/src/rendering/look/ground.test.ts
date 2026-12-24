@@ -17,7 +17,7 @@ import { airBefore, plainGeometry, rangesOf, Skyline } from './ground/skyline.ts
 const whole = <T>(work: Generator<unknown, T, void>): T => { let r = work.next(); while (!r.done) r = work.next(); return r.value; };
 const plainOf = (ask: Partial<PlainAsk>) => plainGeometry(whole(plainShape({ cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0], ...ask })));
 import { GROUND_MAIN, groundUniforms } from './ground/surface.ts';
-import { findGround, ground, laidOn, overPicture } from './groups/ground.ts';
+import { findGround, ground, laidOn, overPicture, stoneShade } from './groups/ground.ts';
 import { chooseSubjects } from './groups/reflections.ts';
 import { lookFrames, lookPatches, type LookPatchContext, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -175,6 +175,9 @@ void test('a stone that the world moves takes its finer copy along in the same f
   strewn.nearest(eye, false); const kept = near.instanceMatrix.version; strewn.nearest(eye, false); assert.equal(near.instanceMatrix.version, kept, 'nothing moved: no work');
   pool.setMatrixAt(0, m.makeTranslation(3, 1, 0)); pool.instanceMatrix.needsUpdate = true; strewn.nearest(eye, false); assert.equal(at(0), 3);
   pool.setMatrixAt(0, m.makeTranslation(300, 0, 0)); pool.instanceMatrix.needsUpdate = true; strewn.nearest(eye, false); assert.equal(near.count, 1); assert.equal(at(0), 5); strewn.dispose();
+});
+void test('the shade behind a small stone is as light as other shade: the sky still shines there', () => {
+  const noon = stoneShade(3, 1.2); assert.ok(noon > 0.5 && noon < 0.75, `${noon}`); assert.ok(stoneShade(0.6, 1) < noon); assert.equal(stoneShade(0, 1), 0); assert.ok(stoneShade(100, 0) <= 0.9);
 });
 void test('sand at rocks is laid a few a frame, the nearest first, and what lies there stays while the ground is made anew', () => {
   const feet = [{ x: 0, z: 0, reach: Array(AROUND).fill(0.6) }], at = (x: number) => ({ feet, matrix: new THREE.Matrix4().makeTranslation(x, 0, 0) }), laid = new RockFeet(), group = new THREE.Group(), sand = new THREE.MeshStandardMaterial(); let high = 0;

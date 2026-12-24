@@ -188,6 +188,8 @@ function forget(scene?: THREE.Scene) {
 /** The first pictures of the ground come seconds after the page shows the world: laid on over this time, not from one frame to the next. */
 const LAID_MS = 1500; let laidAt = 0;
 export const laidOn = (ms: number, atOnce: boolean) => atOnce ? 1 : THREE.MathUtils.smoothstep(ms, 0, LAID_MS);
+/** How much darker it is behind a small stone than before it: what the sun gives there of all the light, and the sky still lights it. */
+export const stoneShade = (direct: number, rest: number) => direct > 0 ? Math.min(0.9, direct / (direct + rest + 0.25)) : 0;
 const luminance = (c: THREE.Color, k: number) => (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) * k;
 
 registerLookFrame({
@@ -238,7 +240,7 @@ registerLookFrame({
     if (laidAt && u.uGroundRegion.value.w < 1) u.uGroundRegion.value.w = laidOn(now - laidAt, shot);
     if (map.region) { u.uGroundFar.value = map.far.texture; u.uGroundFarAt.value.copy(map.farAt); }
     strewn?.sandAt(map, wind, wear, performance.now() + WORK_MS); const until = performance.now() + WORK_MS; drift?.update(map, v.drift, camera.position, until);
-    const direct = luminance(light.sun.color, light.sun.intensity) * Math.max(0, sun.y), rest = luminance(light.hemi.color, light.hemi.intensity);
+    const direct = luminance(light.sun.color, light.sun.intensity) * Math.max(0, sun.y), rest = luminance(light.hemi.color, light.hemi.intensity) / (record.environment.on ? Math.max(0.05, record.environment.hemi) : 1); // where the sky's map lights the scene, the page's own sky light is turned down to a part
     if (skyline) {
       const seen = arrivalOver(); since ||= now; skyline.send = (t) => renderer.initTexture(t); skyline.step(sun, shot ? Infinity : performance.now() + (skyline.ready ? FAR_MS : seen ? SEEN_MS : COVERED_MS), seen); // the plain is there first, before the picture
       if (!skyline.ready) { stood = -1; skyline.picture.visible = true; }
@@ -253,7 +255,7 @@ registerLookFrame({
     u.uGroundOwn.value.z = skyline?.plainReady ? 0 : 1;
     if (v.stones > 0) {
       if (!stones) { tail = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); tail.name = 'look ground tail'; tail.defines = { ...tail.defines, GROUND_TAIL: '' }; grounds.add(tail); stones = new GroundStones(tail); scene.add(stones.group); }
-      stones.light(sun, direct > 0 ? Math.min(0.9, direct / (direct + rest + 0.25)) : 0, u.uGroundDust.value);
+      stones.light(sun, stoneShade(direct, rest), u.uGroundDust.value);
       stones.update(map, camera.position, v.stones / Math.max(1, v.coarse), v.stoneColors.map((c) => new THREE.Color(c)), wind, until, v.stonesNear);
     } else if (stones) { stones.dispose(); tail?.dispose(); stones = null; }
     took = performance.now() - now;
