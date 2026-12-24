@@ -249,7 +249,10 @@ fn pieces_cut_again_leave_the_cells_that_a_look_through_all_of_them_finds() {
             super::tris_of(pc, many as u32 + k as u32, &mut wanted);
         }
         assert_eq!(surface.replace(&drop, add, Vec::new()), many as u32);
-        assert!(surface.cut.cells == wanted, "round {round}, {drop:?} dropped");
+        assert!(
+            surface.cut.cells == wanted,
+            "round {round}, {drop:?} dropped"
+        );
     }
     assert!(left > 500, "{left} places in cells left");
 }

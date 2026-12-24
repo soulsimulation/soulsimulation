@@ -802,7 +802,7 @@ fn stretches(pc: &Piece, sq: (i32, i32), id: u32, lines: &mut BTreeMap<(bool, i6
 /// their places in `list`, in the order that comparing each with every later one finds them, as their portals are
 /// numbered. Found by a sweep along the line: a line crosses the whole ground, and comparing all of its stretches took
 /// the clock's tick longer the larger the ground was (#10541).
-fn shared(list: &[Stretch]) -> Vec<(usize, usize, i64, i64)> {
+fn meetings(list: &[Stretch]) -> Vec<(usize, usize, i64, i64)> {
     let mut by_start: Vec<usize> = (0..list.len()).collect();
     by_start.sort_by_key(|&k| list[k].0);
     let (mut open, mut out): (Vec<usize>, Vec<_>) = (Vec::new(), Vec::new());
@@ -932,7 +932,7 @@ impl Map {
         }
         // Shared stretches of neighbouring squares' pieces.
         for ((vertical, c), list) in &lines {
-            for (u, t, lo, hi) in shared(list) {
+            for (u, t, lo, hi) in meetings(list) {
                 let pt = |v: i64| if *vertical { [*c, v] } else { [v, *c] };
                 m.add_portal([list[u].3, list[t].3], pt(lo), pt(hi), NONE, 0);
             }
@@ -1240,7 +1240,7 @@ impl Map {
             }
         }
         for ((vertical, c), list) in &lines {
-            for (u, t, lo, hi) in shared(list) {
+            for (u, t, lo, hi) in meetings(list) {
                 let (s, t) = (list[u], list[t]);
                 if !(set.contains(&s.2) || set.contains(&t.2)) {
                     continue;
@@ -3712,7 +3712,7 @@ fn funnel(portals: &[([i64; 2], [i64; 2])]) -> Vec<[i64; 2]> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Stretch, shared};
+    use super::{Stretch, meetings};
 
     /// #10541: the sweep finds the pairs that comparing every stretch of a line with every later one finds, in that order.
     #[test]
@@ -3749,7 +3749,7 @@ mod tests {
                 .collect();
             let wanted = every_pair(&list);
             found += wanted.len();
-            assert_eq!(shared(&list), wanted, "case {case}");
+            assert_eq!(meetings(&list), wanted, "case {case}");
         }
         assert!(found > 10_000, "{found} pairs");
     }

@@ -3,7 +3,7 @@
 @@ -803,6 +803,7 @@
  /// numbered. Found by a sweep along the line: a line crosses the whole ground, and comparing all of its stretches took
  /// the clock's tick longer the larger the ground was (#10541).
- fn shared(list: &[Stretch]) -> Vec<(usize, usize, i64, i64)> {
+ fn meetings(list: &[Stretch]) -> Vec<(usize, usize, i64, i64)> {
 +    let begun = std::time::Instant::now();
      let mut by_start: Vec<usize> = (0..list.len()).collect();
      by_start.sort_by_key(|&k| list[k].0);
