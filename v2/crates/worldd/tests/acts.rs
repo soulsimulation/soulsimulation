@@ -137,6 +137,8 @@ fn kinds() -> Vec<(&'static str, String)> {
         // #3915: a cart with a place on it, and a sign to tie to one.
         "test:cart",
         "test:sign",
+        // #9134: the ladle a meal's cook takes with the pot.
+        "eden:ladle",
     ]
     .iter()
     .enumerate()
@@ -2156,6 +2158,8 @@ mod place_on_another;
 mod put_reach;
 #[path = "acts/reopened.rs"]
 mod reopened;
+#[path = "acts/same_moment.rs"]
+mod same_moment;
 #[path = "acts/seat_held.rs"]
 mod seat_held;
 #[path = "acts/seat_out_of_reach.rs"]

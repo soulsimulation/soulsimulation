@@ -1439,6 +1439,26 @@ impl Town {
         }
     }
 
+    /// The open ground a standing body walks on, dry, and the height it stands at there (none: flat at 0), both shared:
+    /// what a thing driven over it is judged by, off the clock too (#4932).
+    pub fn open_ground(&self) -> Option<(Surface, Option<Arc<Terrain>>)> {
+        Some((self.surfaces.get(&self.ground)?.clone(), self.basis.tops()))
+    }
+
+    /// [`View::ground_solids_near`], with no view.
+    pub fn ground_solids_near(&self, bb: [i64; 4], skip: Id) -> Vec<crate::ground::scene::Solid> {
+        self.basis.index.solids_near(bb, skip).cloned().collect()
+    }
+
+    /// [`Town::ground_solids_near`], each with the thing on the ground whose it is (#10182).
+    pub fn boxes_near(
+        &self,
+        bb: [i64; 4],
+        skip: Id,
+    ) -> impl Iterator<Item = (Id, &crate::ground::scene::Solid)> {
+        self.basis.index.boxes_near(bb, skip)
+    }
+
     pub fn surfaces_for(&self, size: Size) -> Option<&BTreeMap<Id, Surface>> {
         if size == Size::Standard {
             Some(&self.surfaces)
@@ -1808,6 +1828,19 @@ impl Town {
         let l = &self.lines[i].1;
         let to = (l.to.x != i64::MIN).then_some([l.to.x, l.to.z]);
         Some((l.node, *l.points.get(l.next)?, to))
+    }
+
+    /// Every corner `body`'s line still goes by, in order, and its leg's end last, x and z µm in that node's frame (read
+    /// only).
+    pub fn corners_left(&self, body: Id) -> Option<(Id, Vec<[i64; 2]>)> {
+        let i = self.lines.binary_search_by_key(&body, |e| e.0).ok()?;
+        let l = &self.lines[i].1;
+        let mut left = l.points.get(l.next..)?.to_vec();
+        let (last, to) = (left.last()?, [l.to.x, l.to.z]);
+        if l.to.x != i64::MIN && *last != to {
+            left.push(to);
+        }
+        Some((l.node, left))
     }
 
     /// Off the clock thread: the ground as `part` leaves the tree `base` (a copy of this town's, as it stands when

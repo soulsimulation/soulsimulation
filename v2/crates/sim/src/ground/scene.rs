@@ -2890,7 +2890,7 @@ fn standing(
 
 /// Whether node `h` stands on `ground`, and neither it nor anything that holds it is [`carried`]: what a reading down
 /// from the ground comes to.
-fn fixed(tree: &Tree, ground: Handle, h: Handle) -> bool {
+pub fn fixed(tree: &Tree, ground: Handle, h: Handle) -> bool {
     let mut at = h;
     while at != ground {
         let up = tree.node(at).and_then(|n| n.parent());
@@ -2902,13 +2902,32 @@ fn fixed(tree: &Tree, ground: Handle, h: Handle) -> bool {
     true
 }
 
+/// Whether the thing with these `fields` is driven over the ground now (#4932): its [`replica::schedule::F_STEER`] says
+/// where to (5) and that it goes, waits or stops (6: 0, 1 or 2). Where it was put last is not where it is. Nor is it of
+/// one that goes from stop to stop, between two of them (#10182, [`replica::schedule::calls::on_its_way`]).
+pub fn under_way(fields: &BTreeMap<u64, Value>) -> bool {
+    let steer = fields.get(&replica::schedule::F_STEER);
+    let calls = fields.get(&replica::schedule::calls::F_CALLS);
+    steer.is_some_and(goes_somewhere) || calls.is_some_and(replica::schedule::calls::on_its_way)
+}
+
+/// [`under_way`], of the field itself.
+pub fn goes_somewhere(steer: &Value) -> bool {
+    let Value::Map(m) = steer else { return false };
+    m.contains_key(&5) && matches!(m.get(&6), Some(Value::Uint(0..=2)))
+}
+
 /// Whether node `h` rides a slot its parent gives no point for (N19, #3341): a body's hands, a crew's carry. It is
 /// carried, so neither it nor what it holds is fixed geometry; a part seated in a bay's slot (a point) is. Nor is a
 /// floor it holds a floor to walk (racks T9): a sheet with a floor of its own is one only where it lies or is seated.
+/// Nor is a thing on the ground that is [`under_way`] (#4932), until it is put down.
 pub fn carried(tree: &Tree, h: Handle) -> bool {
     let Some(n) = tree.node(h) else {
         return false;
     };
+    if n.slot().is_none() {
+        return under_way(n.fields());
+    }
     let (Some(sl), Some(p)) = (n.slot(), n.parent().and_then(|p| tree.handle(p))) else {
         return false;
     };

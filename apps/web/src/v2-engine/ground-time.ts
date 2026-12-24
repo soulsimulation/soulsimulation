@@ -1,7 +1,12 @@
-// The heights of a world's open ground. The stream's first copy gives them; ground-versions.ts (loaded with the first edit)
-// keeps them up to date. One reader for both (`heightsOf`), from the field of tiles that the replica gives whole, however the
-// world stores it. No library and no DOM: the entity layer loads this with the page.
-import { TILE_M, TILE_N, tileKey } from '@souls/ground';
+// The heights of a world's open ground: now, and at the moment the page looks back to. The stream's first copy gives the
+// present ground; ground-versions.ts (loaded with the first edit or the first look back) keeps it up to date and knows the
+// past's. One reader for all of them (`heightsOf`), from the field of tiles that the replica gives whole, however the world
+// stores it. No library and no DOM: the entity layer loads this with the page.
+
+/** A tile's side in m, its corners a side, and its key, as `@souls/ground` has them (a test holds them equal): the history's worker
+ *  reads the ground with this file and does not load that library for them. */
+const TILE_M = 64, TILE_N = TILE_M + 1;
+export const tileKey = (tx: number, tz: number): string => `${tx},${tz}`;
 
 type Tile = [number, number, Uint8Array, Uint8Array];
 /** The ground's tiles as its record has them; `tilesChanged`: those the stream's reader found changed, where it knows. */
@@ -22,5 +27,6 @@ export function tileHeights(ground: GroundField | undefined): Map<string, Float3
   return new Map(ownTiles(ground).map(([tx, tz, bytes]) => [tileKey(tx, tz), heightsOf(bytes)]));
 }
 
-/** The ground of the world this page shows, and the one the stream has named since, not taken yet. */
-export const groundTime: { now: Heights | null; named: GroundField | null } = { now: null, named: null };
+/** The ground of the world this page shows: the present one, the one the stream has named since, not taken yet, and who knows
+ *  the past's (`GroundPast`), once asked for. */
+export const groundTime: { now: Heights | null; named: GroundField | null; past: { at(us: number): Heights | null } | null } = { now: null, named: null, past: null };

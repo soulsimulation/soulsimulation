@@ -330,10 +330,13 @@ fn judged_solid(tree: &Tree, thing: Id) -> bool {
 /// How far in from a stated top's sides it is asked whether a box covers the whole of it ([`covers`]), µm.
 const TOP_SIDE: i64 = 30_000;
 
-/// Whether box `s` covers the whole of the top about `x` (the root's frame), `half` wide and deep, but for
-/// [`TOP_SIDE`]: such a box is the thing's outer box, as high as the highest thing on it, and nothing that stands on
-/// that top.
-fn covers(s: &solid::Solid, x: &Xform, half: [i64; 2]) -> bool {
+/// Whether box `s` covers the whole of the top about `x` (the root's frame) at height `y`, `half` wide and deep, but for
+/// [`TOP_SIDE`], and starts no higher than it: such a box is the thing's outer box, as high as the highest thing on it,
+/// and nothing that stands on that top or hangs over it.
+fn covers(s: &solid::Solid, (x, y): (&Xform, i64), half: [i64; 2]) -> bool {
+    if s.y0 > y {
+        return false;
+    }
     let [u, v] = half.map(|h| (h - TOP_SIDE).max(0));
     [(-u, -v), (u, -v), (u, v), (-u, v)]
         .into_iter()
@@ -362,8 +365,9 @@ fn tops_for(
     };
     let under_a_box = |(x, half, y): &Top| {
         let Ok(x) = then(at, x) else { return false };
-        let y = x.pos.y.saturating_add(*y).saturating_add(safety::TOUCH);
-        own.iter().any(|(s, _)| s.y1 > y && covers(s, &x, *half))
+        let y = x.pos.y.saturating_add(*y);
+        own.iter()
+            .any(|(s, _)| s.y1 > y.saturating_add(safety::TOUCH) && covers(s, (&x, y), *half))
     };
     if stated.is_empty() || (judged_solid(tree, thing) && stated.iter().any(under_a_box)) {
         return (box_tops(tree, h), false);
@@ -614,11 +618,6 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>, by: &[Vec3]) -> R<Ve
             continue;
         }
         // A place too far to count is no neighbour: every sum below is of places that can be counted.
-        let counted = |x: &Xform| {
-            [x.pos.x, x.pos.y, x.pos.z]
-                .iter()
-                .all(|v| v.unsigned_abs() <= COUNTED)
-        };
         let Some(x) = xform_to(tree, h, tree.root()).ok().filter(counted) else {
             continue;
         };
@@ -665,7 +664,7 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>, by: &[Vec3]) -> R<Ve
                 .any(|p| within(x.pos.x, p.x) && within(x.pos.z, p.z))
         };
         let bulk = (bs.is_empty() && kind.is_none() && near())
-            .then(|| Bulk::of(w, n.id()))
+            .then(|| Bulk::of(w.rules, tree, n.id()))
             .flatten()
             .filter(|b| b.bars);
         if bs.is_empty() && kind.is_none() && bulk.is_none() {
@@ -714,6 +713,13 @@ const SIZED_NEAR: i64 = 20_000_000;
 /// what a number holds that no sum of two places leaves it.
 const COUNTED: u64 = i64::MAX as u64 / 8;
 
+/// Whether `x` is a place that can be counted ([`COUNTED`]).
+fn counted(x: &Xform) -> bool {
+    [x.pos.x, x.pos.y, x.pos.z]
+        .iter()
+        .all(|v| v.unsigned_abs() <= COUNTED)
+}
+
 /// How large a thing carried in the hand is that has no boxes, by its entry (#9948).
 #[derive(Clone, Copy, Debug)]
 struct Bulk {
@@ -728,14 +734,14 @@ struct Bulk {
 impl Bulk {
     /// None for one with boxes of its own, one no hand carries, and one whose size is not known or too large to count
     /// ([`BOUNDS_MOST_MM`]).
-    fn of(w: &World, thing: Id) -> Option<Bulk> {
-        let sizes = w.rules.sizes_of(w.tree, thing)?;
+    fn of(rules: &Rules, tree: &Tree, thing: Id) -> Option<Bulk> {
+        let sizes = rules.sizes_of(tree, thing)?;
         let size = sizes.thing?;
         if size.iter().any(|mm| !(0..=BOUNDS_MOST_MM).contains(mm)) {
             return None;
         }
         let [x, high, z] = size;
-        if !sizes.carried || !boxes(w.tree, w.tree.handle(thing)?).is_empty() {
+        if !sizes.carried || !boxes(tree, tree.handle(thing)?).is_empty() {
             return None;
         }
         Some(Bulk {
@@ -752,7 +758,7 @@ fn held_outlines(w: &World, h: Handle, thing: Id, sized: bool) -> (Outlines, Opt
     if let Some(o) = outlines_of(w, h) {
         return (o, None);
     }
-    let bulk = sized.then(|| Bulk::of(w, thing)).flatten();
+    let bulk = sized.then(|| Bulk::of(w.rules, w.tree, thing)).flatten();
     let o = Outlines {
         clear: bulk.filter(|b| b.bars).map_or([0, 0], |b| b.half),
         walk: None,
@@ -1180,6 +1186,62 @@ fn outline_at(tree: &Tree, thing: Id, o: &Outlines, p: Vec3, q: Quat, parent: Id
             Ok(r)
         })
         .collect()
+}
+
+/// Whether `a` and `b` overlap on the plan by more than nothing, as [`Foot::meets`] asks it: along both axes and each
+/// edge's normal of the two. A ring of no size (a point) meets one it lies inside.
+fn overlap(a: &Quad, b: &Quad) -> bool {
+    let wide = |p: [i64; 2]| p.map(i128::from);
+    let normals = [a, b].into_iter().flat_map(|r| {
+        (0..4).map(move |i| {
+            let (p, q) = (wide(r[i]), wide(r[(i + 1) % 4]));
+            [q[1] - p[1], p[0] - q[0]]
+        })
+    });
+    [[1, 0], [0, 1]]
+        .into_iter()
+        .chain(normals)
+        .filter(|n| *n != [0, 0])
+        .all(|n| {
+            let span = |r: &Quad| {
+                r.iter()
+                    .map(|v| wide(*v))
+                    .map(|v| n[0] * v[0] + n[1] * v[1])
+                    .fold((i128::MAX, i128::MIN), |(lo, hi), d| (lo.min(d), hi.max(d)))
+            };
+            let ((alo, ahi), (blo, bhi)) = (span(a), span(b));
+            alo < bhi && blo < ahi
+        })
+}
+
+/// Whether `thing`, where it rests now, overlaps `outline` ([`SetDown::outline`], in `parent`'s frame) on the plan: its
+/// boxes, or the size its entry states where it has none, as a set-down is kept clear of them ([`feet`]). One that keeps
+/// nothing off (a flat thing, a mat) meets none. Lookups only.
+pub fn meets(rules: &Rules, tree: &Tree, thing: Id, parent: Id, outline: &[Quad]) -> bool {
+    let rings = || {
+        let h = tree.handle(thing)?;
+        let x = root_of(tree, thing).ok().filter(counted)?;
+        let clear = match boxes(tree, h).is_empty() {
+            false => [0, 0],
+            true => Bulk::of(rules, tree, thing).filter(|b| b.bars)?.half,
+        };
+        let o = Outlines {
+            clear,
+            walk: None,
+            front: true,
+        };
+        outline_at(tree, thing, &o, x.pos, x.rot, parent).ok()
+    };
+    let rings = rings().unwrap_or_default();
+    rings.iter().any(|r| outline.iter().any(|o| overlap(r, o)))
+}
+
+/// Point `p` of node `from`'s frame in node `to`'s, µm.
+pub fn across(tree: &Tree, from: Id, p: Vec3, to: Id) -> R<Vec3> {
+    into(
+        &root_of(tree, to)?,
+        root_of(tree, from)?.point(p).map_err(err)?,
+    )
 }
 
 /// How far `q` is from `ring`, µm: 0 in it. A thing with no outline is a point, and one of no width a line, round which
@@ -2029,15 +2091,18 @@ fn on_top(w: &mut World, a: &Ask, held: &Held) -> R<Choice> {
     let spots = rings(SURFACE_PITCH, 40)?;
     for (bx, half, top, support) in tops {
         let x = if selected { bx } else { then(&ax, &bx)? };
-        // A top too far out to count takes nothing.
-        let counted = |y: &i64| y.unsigned_abs() <= COUNTED;
+        // A top too far out to count, along any axis, takes nothing.
+        let counted = |v: &i64| v.unsigned_abs() <= COUNTED;
         let Some(y) = x.pos.y.checked_add(top).filter(counted) else {
             continue;
         };
+        if !counted(&x.pos.x) || !counted(&x.pos.z) {
+            continue;
+        }
         // On a stated top, the thing's outer box is not one of those that stand on it (#10175).
         let own_boxes: Vec<(solid::Solid, [i64; 4])> = own_boxes
             .iter()
-            .filter(|(s, _)| !(stated && covers(s, &x, half)))
+            .filter(|(s, _)| !(stated && covers(s, (&x, y), half)))
             .cloned()
             .collect();
         // Square to the top: the quarter turn nearest the facing asked.
