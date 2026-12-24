@@ -2022,6 +2022,27 @@ fn one_the_move_reaches_from_where_it_stands_stays_there() {
     assert!(!stays(&mut fence, 900_000, 700_000), "past the fence");
 }
 
+/// One a far-reaching move (a look, 20 m) reaches from where it stands stays there only as near the stand point as a
+/// place it is given may lie: from 10 m off it walks up, and once there it stays.
+#[test]
+fn one_far_off_walks_up_though_the_move_reaches_from_there() {
+    let t = front();
+    let look = Taken {
+        within: 20_000_000,
+        ..taken_by(&[t.point()])
+    };
+    let mut g = yard(|_| false);
+    let mut from = |z: i64| past_taken(&mut g, t, &look, (node(), Vec3::new(0, 0, z)));
+    let up = from(10_800_000).expect("a place");
+    println!("{} mm from the stand point", flat(up, t.point()) / 1000);
+    assert!(flat(up, t.point()) <= TAKEN_MOST, "{up:?}");
+    assert!(flat(up, t.point()) >= BESIDE, "{up:?}");
+    let near = Vec3::new(0, 0, 3_700_000);
+    assert_eq!(from(near.z), Some(near), "2.9 m off");
+    let past = from(3_900_000).expect("a place");
+    assert!(flat(past, t.point()) <= TAKEN_MOST, "3.1 m off: {past:?}");
+}
+
 /// A place nearer to those at rest, as far off as a walk passes them, comes before one in a doorway's mouth.
 #[test]
 fn a_place_near_those_at_rest_comes_before_a_doorways_mouth() {
