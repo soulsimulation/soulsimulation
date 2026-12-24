@@ -1223,8 +1223,8 @@ pub const TAKEN_MOST: i64 = 3_000_000;
 
 /// Where a walk right before a move ends when another body rests on `target`, its stand point: the place nearest as
 /// [`within`]'s is, among those the move reaches from, on the stand point's side of what it touches and of every wall
-/// ([`beside`]'s rule), as far from every body at rest as the two keep at rest; with none, as far as a walk passes one. `None`
-/// when there is no such place either.
+/// ([`beside`]'s rule), as far from every body at rest as the two keep at rest; with none, as far as a walk passes one.
+/// `None` when there is no such place either.
 pub fn past_taken(
     g: &mut dyn Ground,
     target: Target,

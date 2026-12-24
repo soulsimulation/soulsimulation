@@ -568,12 +568,14 @@ impl Planner {
                 // within reach of it (the one rule for a walk's end, `View::walk_end`, #7671), or no route there. A
                 // form's approach still tries its move from where it stands.
                 let ring = ring.as_ref().map(|(r, on)| (&r[..], *on));
-                let end = match taken {
-                    Some(t) => match view.stand_past(node, at, t, &body) {
-                        Some(to) => Ok((node, to)),
-                        None => return FormResult::Walk(Err(none_free(t.by))),
-                    },
-                    None => view.walk_end(node, at, reach, ring, door, aim, Some(&body)),
+                let past = (taken.as_ref()).map(|t| (t.by, view.stand_past(node, at, t, &body)));
+                let end = match past {
+                    Some((_, Some(to))) => Ok((node, to)),
+                    // The point itself is on a way: it is who stands there that keeps this body off, not the ground.
+                    Some((by, None)) if view.plan(&body, node, at).is_ok_and(|l| !l.is_empty()) => {
+                        return FormResult::Walk(Err(none_free(by)));
+                    }
+                    _ => view.walk_end(node, at, reach, ring, door, aim, Some(&body)),
                 };
                 let (floor, to) = match end {
                     Ok(end) => end,
