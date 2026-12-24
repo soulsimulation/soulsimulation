@@ -1174,6 +1174,46 @@ fn i10471_the_first_things_on_an_empty_ground_have_a_span_at_most() {
     }
 }
 
+/// #10490: a path or a planted area is drawn on the ground it belongs to or up to 1 km past it, wherever its own place
+/// is; one drawn farther off before may change there.
+#[test]
+fn i10490_a_line_is_drawn_near_the_ground_it_belongs_to() {
+    use crate::ground::scene::{F_LINE, F_OUTLINE};
+    let mut w = world();
+    let g = w.ground;
+    let ring = |x: i64| {
+        let at = [[0, 0], [x, 0], [x, 9_000]];
+        let points = at.map(|p| Value::Array(p.into_iter().map(int).collect()));
+        Value::Array(points.to_vec())
+    };
+    let (path, place) = w.new_box(on(g, Vec3::ZERO, Support::None), &[]);
+    w.setup(vec![place]);
+    let set = |field, x| Change::Set {
+        node: path,
+        field,
+        to: ring(x),
+        by: None,
+    };
+    let off = |w: &W, change| {
+        let p = w.part(creator(), vec![change]);
+        let mut after = w.tree.frozen();
+        after.apply(&w.header, &p).expect("the set applies");
+        crate::ground::open::off_ground(&w.tree, &after, g, &[path]).expect("read")
+    };
+    for field in [F_LINE, F_OUTLINE] {
+        for x in [900_000, -900_000] {
+            assert_eq!(off(&w, set(field, x)), None, "900 m off");
+        }
+        for x in [16_000_000, -16_000_000, 2_000_000_000] {
+            let why = off(&w, set(field, x)).expect("too far off");
+            println!("{why}");
+        }
+    }
+    w.setup(vec![set(F_LINE, 16_000_000)]);
+    assert_eq!(off(&w, set(F_LINE, 15_000_000)), None, "it was there");
+    assert!(off(&w, set(F_LINE, 17_000_000)).is_some());
+}
+
 /// #10471: a world that holds boxes larger than an edit may write now is read and built, and they are met where they are.
 #[test]
 fn i10471_a_world_with_larger_boxes_from_before_is_built() {
