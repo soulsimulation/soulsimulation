@@ -826,13 +826,7 @@ fn said_of(live: &Tree, ground: Id) -> Vec<(Id, Calls)> {
 impl Kept {
     /// What is hauled by `thing` on `course` as the tree has it: each on a course of its own, that is its, and calls as often
     /// as the first, `calls` times a lap.
-    fn hauled(
-        on: &On<'_>,
-        thing: Id,
-        course: &Course,
-        speed: i64,
-        calls: usize,
-    ) -> Vec<Behind> {
+    fn hauled(on: &On<'_>, thing: Id, course: &Course, speed: i64, calls: usize) -> Vec<Behind> {
         let mut out = Vec::new();
         for (id, said) in said_of(on.live, on.town.ground) {
             let (Some(own), _, put) = written(on.live, id) else {
@@ -847,8 +841,7 @@ impl Kept {
                     top,
                     doors: Vec::new(),
                 });
-            if (own.t0, own.going.clock, said.calls.len())
-                != (course.t0, course.going.clock, calls)
+            if (own.t0, own.going.clock, said.calls.len()) != (course.t0, course.going.clock, calls)
             {
                 continue;
             }
@@ -1306,10 +1299,7 @@ impl Lines {
                     let there = on.live.handle(b.thing).is_some();
                     let moved = there && written(on.live, b.thing).2 != b.put;
                     if moved {
-                        let stray = Stray {
-                            moved,
-                            wrote: None,
-                        };
+                        let stray = Stray { moved, wrote: None };
                         strays.insert(b.thing, stray);
                     }
                     there && !moved

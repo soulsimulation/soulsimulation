@@ -529,7 +529,9 @@ fn i10182_two_on_one_ring_never_take_each_others() {
         l.edit(seq, Op::Move { node, at });
     };
     let gone = || said(other[0]).at.is_none();
-    waits("one has left and the other come", &|| gone() && here(one[0]));
+    waits("one has left and the other come", &|| {
+        gone() && here(one[0])
+    });
     let was = other.map(course);
     move_box(1, -14_000);
     let most = looks(6_000);
