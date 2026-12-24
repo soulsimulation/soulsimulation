@@ -288,7 +288,10 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     }
     assert_eq!(fork_node(&dir, rack_id).0, rack_pin.as_str());
     assert_eq!(fork_node(&dir, cup), stood, "the cup that stood in it");
-    assert!(!dir.join("entries.damaged").exists(), "nothing was put back");
+    assert!(
+        !dir.join("entries.damaged").exists(),
+        "nothing was put back"
+    );
 
     // The past: its records are the same bytes; from the checkpoint before the mend they give the same state; and the
     // kept history shows each moment of it as it did.
@@ -316,7 +319,10 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     assert_eq!(code, 0, "{said}");
     assert!(said.contains("1 changed and 0 added staged"), "{said}");
     supervisor::deploy::swap_entries(&dir, true).unwrap();
-    assert_eq!(files(&dir.join("entries.made"))["test.rack.json"], seeded["test.rack.json"]);
+    assert_eq!(
+        files(&dir.join("entries.made"))["test.rack.json"],
+        seeded["test.rack.json"]
+    );
 
     // Back to an older build: the entries the world was made with, whatever that build says; the crate stays in the
     // place that is too small for it again, and the world starts.
@@ -334,9 +340,15 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     println!("back:\n{said}");
     assert!(out.status.success(), "{said}");
     for kind in ["test:rack", "test:stool"] {
-        assert!(said.contains(&format!("entries: w: put back {kind} ")), "{said}");
+        assert!(
+            said.contains(&format!("entries: w: put back {kind} ")),
+            "{said}"
+        );
     }
-    assert!(said.contains("(from what the world was made with)"), "{said}");
+    assert!(
+        said.contains("(from what the world was made with)"),
+        "{said}"
+    );
     assert_eq!(files(&dir.join("entries.back")), seeded);
     std::fs::remove_dir_all(dir.join("entries.before")).unwrap();
     std::fs::rename(dir.join("entries.back"), dir.join("entries.before")).unwrap();

@@ -180,9 +180,13 @@ impl Made {
             Some(By::Taken) => Some(format!("the world's operator took {file} for it")),
             None => Some(match self.boot.contains_key(file) {
                 true => {
-                    format!("{file} is neither what the world was made with nor what a release put there")
+                    format!(
+                        "{file} is neither what the world was made with nor what a release put there"
+                    )
                 }
-                false => format!("{file} came after the world was made, and no release is known to have put it there"),
+                false => format!(
+                    "{file} came after the world was made, and no release is known to have put it there"
+                ),
             }),
         }
     }
@@ -1280,10 +1284,7 @@ fn plan_or_stage(act: &str, dir: &Path, world: &str, kinds: &Path, left: &mut Le
         );
     }
     for (m, file) in &p.hatches {
-        println!(
-            "entries: {world}: hatch {m} ({})",
-            name_of(file)
-        );
+        println!("entries: {world}: hatch {m} ({})", name_of(file));
     }
     if !p.overridden.is_empty() {
         println!(
@@ -1835,7 +1836,10 @@ mod tests {
         says("taken");
         let (changes, held) = asked("fourth", By::Release);
         assert_eq!(changes, 0);
-        assert!(held.contains("the world's operator took test.stool.json"), "{held}");
+        assert!(
+            held.contains("the world's operator took test.stool.json"),
+            "{held}"
+        );
         assert_eq!(asked("fourth", By::Taken), (1, String::new()));
         // A file that came after the world was made: nobody's, until a release's own text is found in it.
         let bench = |name: &str| stool(name).replace("test:stool", "test:bench");
@@ -1883,7 +1887,10 @@ mod tests {
         let (changes, held) = asked(&format!("{one}, {two}"));
         assert_eq!(changes, ["test:stool"]);
         assert_eq!(held.len(), 1, "{held:?}");
-        assert!(held[0].starts_with("entries.pin-changed: test:rack: "), "{held:?}");
+        assert!(
+            held[0].starts_with("entries.pin-changed: test:rack: "),
+            "{held:?}"
+        );
         std::fs::remove_dir_all(&d).unwrap();
     }
 

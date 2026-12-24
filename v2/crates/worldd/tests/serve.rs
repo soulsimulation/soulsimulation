@@ -5026,8 +5026,10 @@ fn i9758_a_fork_that_keeps_an_older_reading_of_a_kind_is_rehearsed_with_it() {
     let new = r#"{"format": "souls-entry/1", "kind": "eden:trial_box", "owner": "thing",
         "geometry": {"bounds_mm": [300, 300, 300]}}"#;
     std::fs::write(release.join("trial_box.json"), new).unwrap();
-    let out = worldd().args(["entries", "plan", "--dir"]).arg(&dir);
-    let out = out.arg("--kinds").arg(&release).output().expect("the plan");
+    let mut plan = worldd();
+    plan.args(["entries", "plan", "--dir"]).arg(&dir);
+    let out = plan.arg("--kinds").arg(&release).output();
+    let out = out.expect("the plan");
     let said = String::from_utf8_lossy(&out.stdout);
     println!("{said}");
     assert!(out.status.success(), "{said}");
