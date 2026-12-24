@@ -60,7 +60,7 @@ struct Row {
     author: (Id, Actor),
     /// The world's tick once the last of them had joined.
     from: i64,
-    _hands: Vec<Hand>,
+    hands: Vec<Hand>,
 }
 
 /// The site with the places `filled` filled by a creator, a loose frame and beam for each other place that takes one (the
@@ -189,7 +189,7 @@ fn row(
         author,
         w,
         _server: server,
-        _hands: hands,
+        hands,
     }
 }
 
@@ -351,6 +351,50 @@ fn i9142_a_joined_build_says_how_many_hand_a_beam_up() {
     let said = row.said();
     let words = "takes 4 together; this build has 3; next: 1 more join this build";
     assert!(said.iter().any(|s| s.contains(words)), "{said:?}");
+}
+
+/// The same row with `joins` Souls, until two of them stand on the lower deck for the first beam. One of the two leaves
+/// the build there.
+fn one_leaves_the_deck(tag: &str, joins: u64) -> Row {
+    let lower: Vec<u64> = (1..=25).collect();
+    let mut row = row(tag, &lower, (joins, -9), &BOTH_SIDES[..4], &[]);
+    let bodies: Vec<Id> = row.w.souls.iter().map(|s| body_of(&row.w, *s)).collect();
+    let up = loop {
+        let above = |b: &Id| super::deck::body_on(&row.w, *b).0 != row.w.ground;
+        let up: Vec<usize> = (0..bodies.len()).filter(|k| above(&bodies[*k])).collect();
+        if up.len() == 2 {
+            break up;
+        }
+        let since = world_since(&row.w, row.from);
+        assert!(since < Duration::from_secs(150), "{up:?} went up; said {:?}", row.said());
+        pass(&row.w, Duration::from_millis(500));
+    };
+    let got = row.hands[up[0]].act("activity:leave", row.build, BTreeMap::new());
+    println!("Soul {} leaves from above: {got:?}", up[0]);
+    assert_eq!(got.kind, 1, "{got:?}");
+    row
+}
+
+/// Another goes up for the one who left: the beam goes in all the same.
+#[test]
+fn i9142_another_goes_up_for_one_who_leaves_from_above() {
+    let row = one_leaves_the_deck("hand-up-left", 6);
+    row.fills(26, Duration::from_secs(900));
+    println!("said {:?}", row.said());
+}
+
+/// With nobody left to go up for them, the build says how many it takes and how many it has.
+#[test]
+fn i9142_a_build_too_small_after_one_left_from_above_says_so() {
+    let row = one_leaves_the_deck("hand-up-too-few", 4);
+    let words = "takes 4 together; this build has 3; next: 1 more join this build";
+    let from = world_since(&row.w, row.from);
+    while !row.said().iter().any(|s| s.contains(words)) {
+        let since = world_since(&row.w, row.from) - from;
+        assert!(since < Duration::from_secs(60), "said {:?}", row.said());
+        pass(&row.w, Duration::from_secs(1));
+    }
+    println!("said {:?}", row.said());
 }
 
 /// The two frames nearest to the first place lie shut in between pallets, the third lies free. Each is tried once for
