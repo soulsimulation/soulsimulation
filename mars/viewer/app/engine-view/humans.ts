@@ -238,6 +238,8 @@ type View = {
   gripSlot?: string;
   carryWeight?: number;
   pedals?: SampledHuman['pedals'];
+  /** Per leg: where its foot is trodden on (treadOf). */
+  treads?: { ball: number; sole: number }[];
   stoop?: Stoop;
   /** Rack-structure link stood on (engine human.on; readout). */
   on?: string;
@@ -3894,12 +3896,21 @@ function sitPose(v: View, w: number, ground: number) {
 
 /** How far a pedalling leg stretches: a pedal farther off is reached for, with the knee still bent. */
 const PEDAL_REACH = .97;
+/** #10414: from its ankle, a level foot's ball ahead and its sole below, m: from the foot's own surface, each foot by itself
+ *  (a body may stand with one foot before the other). Measured once. */
+function treadOf(v: View, i: number): { ball: number; sole: number } {
+  const known = v.treads?.[i]; if (known) return known;
+  const { foot, side } = v.legs[i], ankle = foot.getWorldPosition(V()), level = foot.getWorldQuaternion(new THREE.Quaternion()).invert().premultiply(v.footRest[i]);
+  let toe = 0, sole = 0;
+  eachSkinnedWorld(v.surf.foot.get(side), _vp, (p) => { _tmp.copy(p).sub(ankle).applyQuaternion(level); toe = Math.max(toe, _tmp.x); sole = Math.max(sole, -_tmp.y); });
+  return (v.treads ??= [])[i] = { ball: toe * .6, sole };
+}
 /** #10414: the balls of the feet on the pedals, soles level, knees ahead and up. */
 function pedalLegs(v: View, pedals: NonNullable<View['pedals']>) {
-  const { weight } = pedals, ball = Math.max(0, ...v.dims!.foot.map((p) => p[0])) * .6;
+  const { weight } = pedals;
   v.rig.holder.updateMatrixWorld(true);
   v.legs.forEach((leg, i) => {
-    const goal = V().fromArray(leg.side > 0 ? pedals.left : pedals.right).addScaledVector(UP, v.dims!.ankleH).addScaledVector(_fwd, -ball);
+    const { ball, sole } = treadOf(v, i), goal = V().fromArray(leg.side > 0 ? pedals.left : pedals.right).addScaledVector(UP, sole).addScaledVector(_fwd, -ball);
     const from = leg.foot.getWorldPosition(V()), flat = leg.foot.getWorldQuaternion(new THREE.Quaternion()).slerp(footPitch(v, i, 0), weight);
     legTo(leg, v.ankle[i], from.lerp(goal, weight), V().copy(_fwd).addScaledVector(UP, .35), .995 + (PEDAL_REACH - .995) * weight, flat);
   });
