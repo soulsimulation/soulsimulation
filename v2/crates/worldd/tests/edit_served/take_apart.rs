@@ -609,6 +609,100 @@ fn all_down(y: &Yard) {
     }
 }
 
+/// #7794: one of the four with nothing to do stands where a frame comes down. It steps clear with nobody asking, and the
+/// frame is laid.
+#[test]
+fn i7794_an_idle_member_where_a_frame_comes_down_steps_clear() {
+    let mut y = Yard::prepare("take-down-arc", BeforeJoining::Clear);
+    let from = world_tick(&y.w);
+    // A frame out of its place, leaning: its crew, its foot and where its head is over the ground.
+    let leaning = |y: &Yard| {
+        let (copy, _) = served_copy(&y.w);
+        let t = copy.tree();
+        let g = t.handle(y.w.ground).unwrap();
+        nodes(t, y.w.ground).into_iter().find_map(|id| {
+            let h = t.handle(id)?;
+            let n = t.node(h)?;
+            if plain(n.kind().as_str()) != "mars:rack_upright_12ft" {
+                return None;
+            }
+            let crew = n.parent().filter(|p| *p != y.w.ground)?;
+            let on = sim::ground::scene::xform_to(t, h, g).ok()?;
+            let [foot, head] = [0, 3_600_000].map(|h| on.point(v3(0, h, 0)).unwrap());
+            let (dx, dz) = (head.x - foot.x, head.z - foot.z);
+            let far = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt() as i64;
+            (far > 200_000).then_some((id, crew, foot, [dx, dz], far))
+        })
+    };
+    let (frame, crew, foot, [dx, dz], far) = loop {
+        if let Some(found) = leaning(&y) {
+            break found;
+        }
+        assert!(
+            world_since(&y.w, from) < Duration::from_secs(240),
+            "a frame begins to come down:{}",
+            y.seen()
+        );
+        pass(&y.w, Duration::from_millis(200));
+    };
+    let to = v3(
+        foot.x + dx * 2_000 / (far / 1_000),
+        0,
+        foot.z + dz * 2_000 / (far / 1_000),
+    );
+    let crew = who(&y.w, crew);
+    let near = |k: &usize| {
+        let p = body_at(&y.w, y.bodies[*k]);
+        i128::from(p.x - to.x).pow(2) + i128::from(p.z - to.z).pow(2)
+    };
+    let k = (0..4)
+        .filter(|k| !crew.contains(&y.bodies[*k]))
+        .min_by_key(near)
+        .unwrap();
+    println!(
+        "{} leans {far} um after {:?}; Soul {} is sent to {to:?}:{}",
+        show(frame),
+        world_since(&y.w, from),
+        k + 1,
+        y.seen()
+    );
+    y.hands[k].walk_to(y.w.ground, to);
+    let sent = world_tick(&y.w);
+    let mut said = None;
+    let lies = loop {
+        pass(&y.w, Duration::from_millis(500));
+        let why = super::teardown::build_says(&y.w, y.apart);
+        let p = body_at(&y.w, y.bodies[k]);
+        if why != said {
+            println!("{:?}: {why:?}, it stands at {p:?}", world_since(&y.w, sent));
+            said = why;
+        }
+        let (on, _, _) = where_is(&y.w, frame);
+        if on == Some(y.w.ground) {
+            break world_since(&y.w, sent);
+        }
+        assert!(
+            world_since(&y.w, sent) < Duration::from_secs(60),
+            "the frame is laid:{}",
+            y.seen()
+        );
+    };
+    let got = socket_end(&mut y.hands[k].s);
+    println!("its walk: {got:?}; the frame lies after {lies:?}");
+}
+
+/// #7794: the four join from where the build left them, and one of them stands in the way the second sheet's crew walks
+/// out. That crew asks to leave while the sheet is on its way: the idle one still steps clear, and the crew is out.
+#[test]
+fn i7794_a_crew_that_leaves_on_its_way_out_is_not_kept_by_an_idle_member() {
+    let mut y = Yard::prepare("take-down-out", BeforeJoining::WholeAsLeft);
+    let (sheet, _, ks) = y.in_hands(1);
+    println!("{ks:?} carry {}:{}", show(sheet), y.seen());
+    y.leave(&ks);
+    pass(&y.w, Duration::from_secs(3));
+    assert_eq!(where_is(&y.w, sheet).0, Some(y.w.ground), "it lies");
+}
+
 /// #7794: a whole bay comes down by the four joins.
 #[test]
 fn i7794_four_joins_take_the_whole_bay_down() {

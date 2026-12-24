@@ -1608,6 +1608,26 @@ impl Engine {
             .map(|ra| ra.part)
     }
 
+    /// #7794: the body that keeps crew `activity`'s part from coming down, in its arc or where it would lie: the part,
+    /// its ground, that body, and the line it comes down on, from its foot to its far end, with half its width.
+    pub(super) fn lowering_held_by(
+        &self,
+        c: &Controller,
+        activity: Id,
+    ) -> Option<(Id, Id, Id, super::steps::Way)> {
+        let ra = self.raising.get(&activity).filter(|ra| !ra.up)?;
+        let spec = &ra.geo.spec;
+        let body = match ra.blocked {
+            Some(b) => b.body,
+            None => in_the_way(c, ra)?,
+        };
+        let (foot, lie) = ra.geo.node(spec.height).ok()?;
+        let far = foot
+            .plus(lie.rotate(Vec3::new(0, spec.height, 0)).ok()?)
+            .ok()?;
+        Some((ra.part, ra.ground, body, ([foot, far], spec.half_width)))
+    }
+
     /// Why crew `activity`'s part waits on its way (#8500): a refusal naming the body in its arc (or the closed
     /// container it is in), and that as what it was tested against, once it is said.
     pub(super) fn raise_waits_for(&self, tree: &Tree, activity: Id) -> Option<Stated> {

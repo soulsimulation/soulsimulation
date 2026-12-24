@@ -2507,6 +2507,16 @@ impl Engine {
                 continue;
             }
             if self.scope_leaving(&tree, activity) {
+                // #7794: the crew's own way goes on, or back, before the leave: an idle member in it is still sent clear.
+                if let Some(a) = self.crew_at_work(&tree, activity) {
+                    let taken = |id: Id| {
+                        assigned.contains(&id)
+                            || busy(activity, id)
+                            || todo.iter().any(|t| t.1 == id)
+                    };
+                    let free = self.idle(b, &members, taken);
+                    self.clear_pass(&tree, b, (activity, plan, a), &free, now);
+                }
                 // A crew whose load cannot rest where it stands is led back to where it lay (one walk a pass).
                 if let Some((place, join)) =
                     self.rest_before_leave(&mut tree, b, activity, now, &busy)
@@ -2520,29 +2530,15 @@ impl Engine {
                 continue;
             }
             let c = &b.runner.controller;
-            let mut free: Vec<_> = members
-                .iter()
-                .filter(|m| {
-                    self.activities.holder(m.body).is_none()
-                        && !c.carried(m.body)
-                        && c.body(m.body).is_some_and(|b| b.pose.frame.slot.is_none())
-                        && !b.asking(m.body)
-                        && b.moving(m.body).is_none_or(|id| id == m.intent)
-                        && !assigned.contains(&m.body)
-                        && !busy(activity, m.body)
-                        && !todo.iter().any(|t| t.1 == m.body)
-                })
-                .collect();
+            let taken = |id: Id| {
+                assigned.contains(&id) || busy(activity, id) || todo.iter().any(|t| t.1 == id)
+            };
+            let mut free = self.idle(b, &members, taken);
             let stepping = members
                 .iter()
                 .filter(|m| (self.step_clears.get(&m.body)).is_some_and(|s| s.build == activity))
                 .count();
-            let child = self.activities.ids().into_iter().find(|&child| {
-                member_parent(&tree, child) == Some(activity)
-                    && (goal_of(&tree, child).is_some()
-                        || self.carries.contains_key(&child)
-                        || named_load(&tree, child).is_some())
-            });
+            let child = self.crew_at_work(&tree, activity);
             if child.is_some() {
                 self.unfinished.insert(activity);
                 self.choices.0.remove(&activity);
@@ -2593,12 +2589,12 @@ impl Engine {
                 self.collect(None);
                 continue;
             }
-            if child.is_some_and(|a| self.working(c, a, now)) {
-                if let Some(a) = child {
+            if let Some(a) = child {
+                self.clear_pass(&tree, b, (activity, plan, a), &free, now);
+                if self.working(c, a, now) {
                     self.lift_waits(&mut tree, c, (activity, a), now);
-                    self.clear_pass(&tree, b, (activity, plan, a), &free, now);
+                    continue;
                 }
-                continue;
             }
             // #8717 part 1b: a passed-over place is tried again when what was in its way has moved or a member has joined,
             // or a minute on where its reason names nothing.
@@ -4239,9 +4235,40 @@ impl Engine {
         });
     }
 
-    /// #7794: crew `crew` of build `parent` takes its part out, or back, walking beside it, and one of the build's own
-    /// stands in the way of one of them with nothing to do: it steps clear of both their ways ([`StepClear`]), and the
-    /// crew goes on once it is past. Nothing else sends it anywhere. Nobody but a member of the same build is sent.
+    /// The crew of build `parent` that has a place to fill or a part of its own.
+    fn crew_at_work(&self, tree: &Tree, parent: Id) -> Option<Id> {
+        self.activities.ids().into_iter().find(|&child| {
+            member_parent(tree, child) == Some(parent)
+                && (goal_of(tree, child).is_some()
+                    || self.carries.contains_key(&child)
+                    || named_load(tree, child).is_some())
+        })
+    }
+
+    /// Those of `members` with nothing to do: in no crew, on their feet, asked for nothing by their own Souls, and not
+    /// `taken` for anything this pass.
+    fn idle<'m>(
+        &self,
+        b: &crate::bodies::Bodies,
+        members: &'m [Member],
+        taken: impl Fn(Id) -> bool,
+    ) -> Vec<&'m Member> {
+        let c = &b.runner.controller;
+        let idle = |m: &&Member| {
+            self.activities.holder(m.body).is_none()
+                && !c.carried(m.body)
+                && (c.body(m.body)).is_some_and(|b| b.pose.frame.slot.is_none())
+                && !b.asking(m.body)
+                && b.moving(m.body).is_none_or(|id| id == m.intent)
+                && !taken(m.body)
+        };
+        members.iter().filter(idle).collect()
+    }
+
+    /// #7794: crew `crew` of build `parent` takes its part out, or back, walking beside it, or lets it down from standing,
+    /// and one of the build's own stands in the way with nothing to do: it steps clear of their ways, or of where the
+    /// part comes down ([`StepClear`]), and the crew goes on once it is past. Nothing else sends it anywhere. Nobody but
+    /// a member of the same build is sent.
     fn clear_pass(
         &mut self,
         tree: &Tree,
@@ -4251,33 +4278,40 @@ impl Engine {
         now: Micros,
     ) {
         let c = &b.runner.controller;
-        let Some(held) = self.asm.as_ref().and_then(|asm| asm.paused_pass(crew)) else {
+        let paused = self.asm.as_ref().and_then(|asm| asm.paused_pass(crew));
+        let walks = |p: crate::assembly::PausedPass| {
+            let way = |w: &crate::assembly::Walk| {
+                let from = c.body(w.body)?.pose.position;
+                Some(([from, w.to], class_radius(c, w.body) * 1000))
+            };
+            let ways: Vec<Way> = p.walks.iter().filter_map(way).collect();
+            (p.part, p.ground, p.by, ways)
+        };
+        let lowered = |(part, ground, by, way)| (part, ground, by, vec![way]);
+        let held = (paused.map(walks))
+            .or_else(|| self.lowering_held_by(c, crew).map(lowered));
+        let Some((part, ground, by, ways)) = held else {
             return;
         };
         let idle = |m: &&&Member| {
-            m.body == held.by
+            m.body == by
                 && !self.step_clears.contains_key(&m.body)
-                && self.may_send(tree, c, (plan, held.part), m)
+                && self.may_send(tree, c, (plan, part), m)
         };
         let Some(m) = free.iter().find(idle) else {
             return;
         };
         // Clear of where they work beside the part as well, where there is such ground.
-        let to = [Some(STEP_CLEAR_WORK), None].into_iter().find_map(|by| {
-            let ways: Vec<Way> = (held.walks.iter())
-                .filter_map(|w| {
-                    let from = c.body(w.body)?.pose.position;
-                    let by = by.unwrap_or(class_radius(c, w.body) * 1000);
-                    Some(([from, w.to], by))
-                })
-                .collect();
-            step_clear_to(c, &b.town, m.body, held.ground, &ways)
+        let to = [STEP_CLEAR_WORK, 0].into_iter().find_map(|least| {
+            let wide = |(way, by): &Way| (*way, least.max(*by));
+            let ways: Vec<Way> = ways.iter().map(wide).collect();
+            step_clear_to(c, &b.town, m.body, ground, &ways)
         });
         let Some((to, _)) = to else { return };
         let middle = (tree.handle(plan))
             .and_then(|h| tree.node(h)?.place())
             .map_or(to, |p| p.position);
-        let step = StepClear::back(parent, m, (held.ground, to), middle, now);
+        let step = StepClear::back(parent, m, (ground, to), middle, now);
         self.step_clears.insert(m.body, step);
     }
 
