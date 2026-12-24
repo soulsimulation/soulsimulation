@@ -10,7 +10,7 @@ use super::closed_public::stream_past;
 use super::*;
 use replica::effects::{Body as Rec, Change, NodeState};
 use replica::kinds::defined;
-use replica::roam::{F_ROAM, F_ROAM_NOW, Moved, Reading};
+use replica::roam::{F_ROAM, F_ROAM_NOW, Moved, ROUND, Reading};
 use replica::stream::{StreamPart, public::PublicPlayer};
 
 const RECORD: &str = r#"{"format":"souls-entry/1","kind":"yard:small","owner":"thing","geometry":{"bounds_mm":[430,330,370]},"motion":{"how":"fixed"},"loose":{"ever":true},"roams":{"within_mm":4000,"speed_mm_s":250,"hurry_mm_s":600,"rest_us":[3000000,9000000]}}"#;
@@ -161,20 +161,25 @@ async fn a_thing_the_world_moves_is_placed_through_the_gateway_and_read_from_the
     );
     let walks = |all: &[Said]| all.iter().filter(|s| moved(s).is_some()).count();
     assert_eq!(walks(&first), 1, "one walk, written once: {first:?}");
+    // Its first walk may begin with a stand longer than the wait above: it stays at its home until the walk comes by
+    // there. The walk says where it is at moments still to come too, so a whole round of it is read, and none waited for.
     let mut was: Option<Reading> = None;
     let mut far = 0;
-    for t in (begun.0..quiet).step_by(100_000) {
+    let mut leaves = None;
+    for t in (begun.0..begun.0 + ROUND).step_by(100_000) {
         let r = at(&first, t).unwrap();
-        println!(
-            "track {} {} {} {} {} {} {}",
-            t / 1_000,
-            r.at.x / 1_000,
-            r.at.y / 1_000,
-            r.at.z / 1_000,
-            (r.facing[0] as f64).atan2(r.facing[1] as f64).to_degrees() * 1_000.0,
-            r.speed / 1_000,
-            r.went / 1_000
-        );
+        if t < quiet {
+            println!(
+                "track {} {} {} {} {} {} {}",
+                t / 1_000,
+                r.at.x / 1_000,
+                r.at.y / 1_000,
+                r.at.z / 1_000,
+                (r.facing[0] as f64).atan2(r.facing[1] as f64).to_degrees() * 1_000.0,
+                r.speed / 1_000,
+                r.went / 1_000
+            );
+        }
         if let Some(b) = was {
             let step = ((r.at.x - b.at.x) as f64).hypot((r.at.z - b.at.z) as f64);
             assert!(
@@ -183,9 +188,16 @@ async fn a_thing_the_world_moves_is_placed_through_the_gateway_and_read_from_the
             );
         }
         far = far.max((r.at.x - home.x).abs().max((r.at.z - home.z).abs()));
+        if far >= 300_000 && leaves.is_none() {
+            leaves = Some((t - begun.0) / 1_000);
+        }
         was = Some(r);
     }
-    println!("roams served: up to {} mm from its home", far / 1_000);
+    println!(
+        "roams served: {} places, up to {} mm from its home, 300 mm off it first after {leaves:?} ms",
+        moved(begun).unwrap().roam.walk().places.len(),
+        far / 1_000
+    );
     assert!(
         (300_000..=4_000_000).contains(&far),
         "it walked, inside its circle: {far}"
