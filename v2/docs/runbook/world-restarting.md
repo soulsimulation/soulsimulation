@@ -60,7 +60,7 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
 - **A world on an old library entry** (#7412). `health.json` has `"entries_held":[{"kind":"…","why":"…"}]` for each kind
   whose new entry the last deploy, or the last `entries take`, did not give the world. The world runs well on what it
   has. The reason says what holds it: a value on that many things, or an entry of the world's own that reads it; in a
-  world made from a template also a kind that would get another hash, or an entry no release wrote (#10234). No such
+  world made from a template also a kind that would get another hash, or an entry somebody else changed (#10234). No such
   field: the world is on the release's entries, or a deploy or a rollback put its entries back, and then what it holds
   is asked again at the next stage. The list is the last stage's: after a deploy that staged and did not swap, or rolled
   back and left the entries, a start shows it until the next stage. A deploy or a rollback that put the world's entries

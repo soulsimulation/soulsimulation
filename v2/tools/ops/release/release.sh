@@ -75,7 +75,7 @@
 #                                  would not fit the world; the rest still go, #7412) and which world is refused
 #                                  and why, changing nothing; stage writes them as <world>/entries.next, never entries/.
 #                                  A refused world and a world with none keep theirs; a fork takes a change that keeps
-#                                  the kind's hash, never one of an entry no release wrote (#10234)
+#                                  the kind's hash, but not of an entry somebody else changed (#10234)
 #   bodies worlds <page.tar> [<world>...]   the page's body catalogue (assets/bodies/bodies.json) into each world's
 #                                  folder (every world when none is named) that has none, or whose own it admits
 #                                  every body of; a fork keeps its own (its boot pins it). worldd reads it at start
