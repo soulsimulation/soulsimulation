@@ -36,14 +36,12 @@ jobs:
           key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
           restore-keys: v2-cargo-deps-${{ runner.os }}-
       - name: Does it compile, and say no word it may not
-        id: compile
         run: bash .github/trial/run.sh compile
-      - name: The ways a thing finds
-        if: always()
-        run: bash .github/trial/run.sh way
-      - name: The rides in a served world
-        if: always()
-        run: bash .github/trial/run.sh ride
+      - name: The rides in a served world, and the ways a thing finds
+        run: |
+          a=0
+          bash .github/trial/run.sh ride || a=1
+          bash .github/trial/run.sh way || a=1
+          exit $a
       - name: What was there before
-        if: always()
         run: bash .github/trial/run.sh same
