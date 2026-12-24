@@ -643,26 +643,29 @@ fn a_course_without_headings_is_stored_as_before_and_one_with_them_is_refused_by
 #[test]
 fn a_course_with_its_own_clock_brakes_waits_and_goes_on_without_a_jump() {
     const S: Micros = 1_000_000;
+    // A leg takes whole µs, so where it is on one is what its speed says to within a few µm.
+    let is = |(at, v): (Vec3, Vec3), (x, vx): (i64, i64)| {
+        assert!((at.x - x).abs() <= 3 && at.z == 0, "{at:?}, not {x}");
+        assert_eq!(v, Vec3::new(vx, 0, 0));
+    };
     let run = ride();
     let plain = run.load().unwrap();
     // On its first leg (40 m along +x at 3 m/s, after 20 s at the first corner), 4 s after it left.
     let now = 24 * S;
     let (was, v) = plain.at(now).unwrap();
-    assert_eq!((was.x, v), (12_000_000, Vec3::new(3_000_000, 0, 0)));
+    is((was, v), (12_000_000, 3_000_000));
     let braked = run.clocked(now, 0, 2 * S).unwrap();
     let t = braked.load().unwrap();
     assert_eq!(t.at(now).unwrap(), (was, v), "no jump as it brakes");
-    assert_eq!(
-        t.at(now + S).unwrap(),
-        (Vec3::new(14_250_000, 0, 0), Vec3::new(1_500_000, 0, 0))
-    );
-    let stands = Vec3::new(15_000_000, 0, 0);
+    is(t.at(now + S).unwrap(), (14_250_000, 1_500_000));
+    let stands = plain.at(25 * S).unwrap().0;
+    is((stands, Vec3::ZERO), (15_000_000, 0));
     assert_eq!(t.at(now + 2 * S).unwrap(), (stands, Vec3::ZERO));
     assert_eq!(t.at(now + HOUR).unwrap(), (stands, Vec3::ZERO), "it waits");
     assert_eq!(t.stopped(now + HOUR).unwrap(), None, "at no stop");
     assert_eq!(t.pose(t.phase(now + HOUR).unwrap().0).0, stands);
     // The way it has read ahead: the pose 1 s of its own time further on.
-    assert_eq!(plain.pose(25 * S).0, Vec3::new(15_000_000, 0, 0));
+    assert_eq!(plain.pose(25 * S).0, stands);
     // The next stop is the third corner, 25 m + 30 m on; soonest, had it run up again at once over the same 2 s.
     let soonest = |t: Micros| braked.load().unwrap().next(t, None, 1)[0];
     let far = 55 * S / 3 + S; // 18.33 s at full speed, and the second a run-up of 2 s costs
@@ -677,10 +680,7 @@ fn a_course_with_its_own_clock_brakes_waits_and_goes_on_without_a_jump() {
         (stands, Vec3::ZERO),
         "no jump as it goes on"
     );
-    assert_eq!(
-        t.at(now + 62 * S).unwrap(),
-        (Vec3::new(18_000_000, 0, 0), Vec3::new(3_000_000, 0, 0))
-    );
+    is(t.at(now + 62 * S).unwrap(), (18_000_000, 3_000_000));
     // 60 s of the world's, of which 1 s of its own as it braked: 59 s later, and 1 s more as it ran up.
     let (a, b) = (plain.next(now, None, 4), t.next(now + 60 * S, None, 4));
     for (a, b) in a.iter().zip(&b) {
@@ -694,10 +694,7 @@ fn a_course_with_its_own_clock_brakes_waits_and_goes_on_without_a_jump() {
     // Braked as it still runs up: from the speed it has, not from its full one.
     let half = on.clocked(now + 61 * S, 0, 2 * S).unwrap().load().unwrap();
     assert_eq!(half.at(now + 61 * S).unwrap(), t.at(now + 61 * S).unwrap());
-    assert_eq!(
-        half.at(now + 63 * S).unwrap(),
-        (Vec3::new(17_250_000, 0, 0), Vec3::ZERO)
-    );
+    is(half.at(now + 63 * S).unwrap(), (17_250_000, 0));
     // At once, where it must; held at a stop, it stays.
     let once = run.clocked(now, 0, 0).unwrap().load().unwrap();
     assert_eq!(once.at(now).unwrap(), (was, Vec3::ZERO));
