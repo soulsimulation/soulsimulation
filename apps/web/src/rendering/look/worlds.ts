@@ -84,6 +84,9 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
 
     // motion, #9946
 
+    // sky, #9997: Mars, with less brown in it than there
+    sky: { kind: 'mars-held' },
+
     // levels of detail, #9606
     detail: {},
 

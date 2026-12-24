@@ -40,6 +40,24 @@
   "geometry": {
     "bounds_mm": [1100, 1020, 700]
   },
+  "forms": {
+    "lay_out_soap_and_water": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "water", "at_most": 0, "says": "still_enough" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "stand" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [
+        { "change": "set", "field": "soap", "to": 1, "event": "soap_laid_out" },
+        { "change": "set", "field": "water", "to": 1, "event": "water_poured_in" }
+      ]
+    }
+  },
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
   "looks": {
@@ -66,7 +84,8 @@
     "card": "A camp washboard with one soap charge and one of water: linen is washed here.",
     "camp": "camp",
     "laundry": "laundry",
-    "washboard": "washboard"
+    "washboard": "washboard",
+    "still_enough": "Soap and water are here already: wash with them."
   },
   "card": {
     "text": "card",

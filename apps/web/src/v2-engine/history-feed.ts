@@ -18,7 +18,7 @@ import type { RecordedChunk } from './takes.ts';
 export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | undefined, take: () => void, first: boolean, step: number): void {
   const feed = (time: number, nodes: Seeked['nodes'], removed: string[], samples: Seeked['samples'], carryChanges: Seeked['carryChanges']) => {
     const message = { t: 'part' as const, p: { number: 0, from: time, to: time, nodes, removed, samples, carryChanges, ...(s.courses ? { courses: s.courses } : {}) } };
-    bridge.receive(message); parts?.receive(message); take();
+    bridge.receive(message); parts?.recorded.wholeTo(time); parts?.receive(message); take();
   };
   if (s.timeline) {
     const origin = s.timeline.from, changes = s.carryChanges ?? [];

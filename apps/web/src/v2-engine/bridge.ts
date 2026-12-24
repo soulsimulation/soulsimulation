@@ -29,7 +29,7 @@ import { localIsoAt } from './source/sky-record.ts';
 import type { Fields } from './source/kinds-state.ts';
 import { NodeTree } from './node-tree.ts';
 import { isBody, mul, rotate, thingState } from './world-state.ts'; // (#8874: one copy of each, out of this chunk)
-import { doingOf, nameOf, WOUND, type Doing, type Wound } from './doing.ts';
+import { doingOf, nameOf, WOUND, type Doing, type Load, type Wound } from './doing.ts';
 import { heldValue, type HeldEntry, type HeldSet, type ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 
 /** What the reader's worker posts (v2/web/src/source/source.ts: NodeRec, PartRec, Pointer; only the fields read here). */
@@ -233,6 +233,8 @@ export class V2Bridge {
    *  own ids); undefined while the page cannot say. Unset: the origin. */
   thingKey: ((origin: string | undefined, at: [number, number, number]) => string | undefined) | null = null;
   private readonly thingKeys = new Map<string, string>();
+  /** #10147: the load a body has its hands on at a time, as the page's carry records have it (carry-page.ts `loadOf`). Unset: none. */
+  loadOf: ((body: string, at: number) => Load | null) | null = null;
 
   /** The world time a pointer says the world is still up to: its quiet time, or, while it sleeps (S4p, #4264), the
    *  world's time now (one second a second from the pointer's anchors, as the v2 page's main.ts) up to its next due
@@ -928,7 +930,7 @@ export class V2Bridge {
     // First day (25 Nov): a body-kind node with no Soul link (an imported resident figure) is drawn but is not a Soul:
     // the Souls panel, the navbar and the card list only bodies a Soul drives.
     const souls = new Map(bodies.filter((b) => !!this.nodes.get(b.node)?.soul).map((b) => {
-      const doing = doingOf(this.nodes.get(b.node) ?? null, b.samples, shown, this.said.some((x) => x.speaker === b.node && x.at <= shown && shown < x.at + x.length), this.wound.get(b.node), activityAt(b, shown), this.takesOffIn(b.node, shown));
+      const doing = doingOf(this.nodes.get(b.node) ?? null, b.samples, shown, this.said.some((x) => x.speaker === b.node && x.at <= shown && shown < x.at + x.length), this.wound.get(b.node), activityAt(b, shown), this.takesOffIn(b.node, shown), this.loadOf?.(b.node, shown));
       const state = doing === 'idle' || doing === 'zombie' || doing === 'asleep' ? doing : 'awake';
       return [b.soul, { id: b.soul, entityId: b.entity, name: b.name, description: b.description, doing, state } satisfies V2Soul];
     }));
