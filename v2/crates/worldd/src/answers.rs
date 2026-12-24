@@ -5683,8 +5683,7 @@ impl Clock {
 
     /// Whether tick `n` writes no new map of the walkers' (#10418), though one may be back: a form's Soul waits for its
     /// way. A way is asked for on the map as it is, found off the clock, and good for that map alone: from the asking to
-    /// the answer is two ticks. In a world where every second tick brought a new map no way was ever found: ten Souls
-    /// beside their stools were not told a word for 90 s, while 900 edits went through.
+    /// the answer is two ticks, in which no new map may come.
     ///
     /// So whoever lost the answer to ten maps in a row ([`acts::Acts::ways_asked`]) and still asks in the tick after the
     /// tenth is answered before the next one is written, [`WAYS_FIRST`] ticks at most: a way that takes longer waits for
