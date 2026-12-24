@@ -97,16 +97,48 @@ pub(super) fn corner(
         }
     }
     let ahead = town.corners_ahead(me.id);
-    past(from, aim, &ahead, &obstacles, |a, b| {
-        let yes = match (super::old_way(), still_low) {
-            (false, _) => town.leads(me, a, b),
-            (true, true) => town.walks(me, a, b),
-            (true, false) => town.clear_level_from(me, a, b),
-        };
-        super::n5(2, 1);
-        super::n5(3, i64::from(yes));
-        yes
-    })
+    let rule = |arm: u8, a: Point, b: Point| {
+        crate::ground::scene::MAIN.with(|m| m.set(arm == 1));
+        match (arm, still_low) {
+            (0, _) => town.leads(me, a, b),
+            (_, true) => town.walks(me, a, b),
+            (_, false) => town.clear_level_from(me, a, b),
+        }
+    };
+    let arm = super::ARM.load(std::sync::atomic::Ordering::Relaxed);
+    if arm < 3 {
+        let mut asked = false;
+        let way = past(from, aim, &ahead, &obstacles, &mut asked, |a, b| {
+            let begun = std::time::Instant::now();
+            let yes = rule(arm, a, b);
+            super::n5(9, begun.elapsed().as_nanos() as i64);
+            super::n5(2, 1);
+            super::n5(3, i64::from(yes));
+            yes
+        });
+        super::n5(0, i64::from(asked));
+        super::n5(1, i64::from(way.is_some()));
+        return way;
+    }
+    // Each rule asked the same question; the walk's answer is the one taken.
+    let mut asked = false;
+    let ways = [0u8, 1, 2].map(|k| {
+        let at = 10 + 5 * usize::from(k);
+        past(from, aim, &ahead, &obstacles, &mut asked, |a, b| {
+            let begun = std::time::Instant::now();
+            let yes = rule(k, a, b);
+            super::n5(at + 2, begun.elapsed().as_nanos() as i64);
+            super::n5(at + 1, 1);
+            yes
+        })
+    });
+    super::n5(0, i64::from(asked));
+    for (k, w) in ways.iter().enumerate() {
+        super::n5(10 + 5 * k, i64::from(w.is_some()));
+        super::n5(13 + 5 * k, i64::from(w.is_some() && *w == ways[0]));
+        super::n5(14 + 5 * k, i64::from(w.is_some() && ways[0].is_none()));
+    }
+    ways[0]
 }
 
 /// Trial only: how far `p` is from `ring` (0 inside).
@@ -137,6 +169,7 @@ fn past(
     aim: Point,
     ahead: &[Point],
     obstacles: &[Obstacle],
+    asked: &mut bool,
     supported: impl Fn(Point, Point) -> bool,
 ) -> Option<Point> {
     let clear = |a, b| obstacles.iter().all(|o| o.clear(a, b));
@@ -146,10 +179,8 @@ fn past(
     let aim = std::iter::once(aim)
         .chain(ahead.iter().copied())
         .find(|&p| clear(p, p))?;
-    let way = detour(from, aim, obstacles, supported);
-    super::n5(0, 1);
-    super::n5(1, i64::from(way.is_some()));
-    way
+    *asked = true;
+    detour(from, aim, obstacles, supported)
 }
 
 enum Obstacle {
@@ -488,12 +519,12 @@ mod tests {
             ];
             let supported = |a: Point, b: Point| frame(at(a), at(b));
             assert_eq!(
-                past(at(from), at(covered), &[], &obstacles, supported),
+                past(at(from), at(covered), &[], &obstacles, &mut false, supported),
                 None
             );
             let mut here = at(from);
             let mut way = vec![here];
-            while let Some(p) = past(here, at(covered), &ahead.map(at), &obstacles, supported) {
+            while let Some(p) = past(here, at(covered), &ahead.map(at), &obstacles, &mut false, supported) {
                 assert!(obstacles.iter().all(|o| o.clear(here, p)) && supported(here, p));
                 way.push(p);
                 here = p;
@@ -510,7 +541,7 @@ mod tests {
             // Every later corner is covered as well: no way round is made up.
             let covered_too = [[1_000_000, -1_800_000], [3_400_000, -1_500_000]].map(at);
             assert_eq!(
-                past(at(from), at(covered), &covered_too, &obstacles, supported),
+                past(at(from), at(covered), &covered_too, &obstacles, &mut false, supported),
                 None
             );
             // Nothing covers the corner: the walk keeps its own line.

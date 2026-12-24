@@ -945,13 +945,13 @@ pub struct Runner {
 
 /// Trial only: the way before, and what is counted: searches, searches with a way, legs asked, legs with ground; then a
 /// second's looks, body-seconds in a body, in a held load, off the ground, standing 10 s with an order.
-pub static OLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub static N5: [std::sync::atomic::AtomicI64; 9] = [const { std::sync::atomic::AtomicI64::new(0) }; 9];
+pub static ARM: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// 0 to 3 searches, with a way, legs asked, legs with ground; 4 to 8 the looks; 9 ns in the asked rule; then for each rule
+/// (the walk, main's proof, the proof mended), asked beside: ways, legs, ns, same first corner as the walk's, a way
+/// where the walk has none.
+pub static N5: [std::sync::atomic::AtomicI64; 30] = [const { std::sync::atomic::AtomicI64::new(0) }; 30];
 pub(crate) fn n5(k: usize, by: i64) {
     N5[k].fetch_add(by, std::sync::atomic::Ordering::Relaxed);
-}
-fn old_way() -> bool {
-    OLD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// A load being carried (moving-group rule 3: a carry's rider), as a walker's `Ask::Near` sees it: the walkers' map

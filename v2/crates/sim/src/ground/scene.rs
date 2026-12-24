@@ -539,6 +539,11 @@ pub(crate) fn chord_covered(from: [i128; 2], to: [i128; 2], triangles: &[[[i128;
     check().unwrap_or(false)
 }
 
+thread_local! {
+    /// Trial only: main's proof is asked.
+    pub(crate) static MAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl Terrain {
     /// Certify the portion of a level chord inside one terrain-backed triangle.
     /// Every intersected cell must have four equal corner heights, even beneath a cover
@@ -552,6 +557,12 @@ impl Terrain {
         tri: &[[i128; 2]; 3],
         y: i64,
     ) -> bool {
+        if MAIN.with(std::cell::Cell::get) {
+            return self
+                .level_chord_main(from, to, tri, y, false)
+                .or_else(|()| self.level_chord_main(from, to, tri, y, true))
+                .unwrap_or(false);
+        }
         // A cut by the prolonged line of a far top can also leave a middle that is shorter to write: where the tops near
         // the chord alone give no answer, all of them are asked.
         self.level_chord(from, to, tri, y, false)
@@ -580,6 +591,185 @@ impl Terrain {
     /// As [`Terrain::check_level_chord`]; an error where its exact arithmetic does not fit. Asks the tops near the
     /// chord, or `all` of them: the answer is the same, only the fractions differ.
     fn level_chord(
+        &self,
+        from: [i128; 2],
+        to: [i128; 2],
+        tri: &[[i128; 2]; 3],
+        y: i64,
+        all: bool,
+    ) -> Result<bool, ()> {
+        use std::cmp::Ordering::{Greater, Less};
+        let mut span = [ChordAt(0, 1), ChordAt(1, 1)];
+        for k in 0..3 {
+            if !chord_clip(
+                &mut span,
+                chord_side(tri[k], tri[(k + 1) % 3], from)?,
+                chord_side(tri[k], tri[(k + 1) % 3], to)?,
+            )? {
+                return Ok(false);
+            }
+        }
+        // Only what this part of the chord can meet is asked: the tiles its box meets, in each of their rows the cells
+        // between where it enters the row and where it leaves, and the tops near it. Whole µm outwards, so a cell or a
+        // tile it only touches is among them.
+        let reach = |span: &[ChordAt; 2], k: usize| -> Result<[i128; 2], ()> {
+            let mut out = [i128::MAX, i128::MIN];
+            for at in span {
+                let p = chord_point(from, to, *at)?[k];
+                out[0] = out[0].min(p.div_euclid(at.1));
+                out[1] = out[1].max(p.div_euclid(at.1) + i128::from(p.rem_euclid(at.1) != 0));
+            }
+            Ok(out)
+        };
+        let side = Some(i128::from(self.side)).filter(|s| *s > 0).ok_or(())?;
+        let (across, along) = (reach(&span, 0)?, reach(&span, 1)?);
+        let met = |[lo, hi]: [i128; 2], side: i128| -> Result<(i64, i64), ()> {
+            // The one before an exact boundary too: what the chord touches is certified as well.
+            let first = (lo - 1).div_euclid(side);
+            let last = hi.div_euclid(side);
+            Ok((
+                first.try_into().map_err(|_| ())?,
+                last.try_into().map_err(|_| ())?,
+            ))
+        };
+        let places = self.tiles_within(met(across, side)?, met(along, side)?);
+        let mut covered = Vec::new();
+        for (tx, tz) in places {
+            let Some(tile) = self.tiles.get(&(tx, tz)) else {
+                continue;
+            };
+            let size = self
+                .side
+                .checked_div(tile.n as i64)
+                .filter(|s| *s > 0)
+                .ok_or(())?;
+            let origin = [
+                i128::from(tx).checked_mul(side).ok_or(())?,
+                i128::from(tz).checked_mul(side).ok_or(())?,
+            ];
+            // The tile's cells between two places along an axis; the last one reaches the tile's edge.
+            let cells = |k: usize, [lo, hi]: [i128; 2]| -> std::ops::RangeInclusive<usize> {
+                let most = tile.n as i128 - 1;
+                let of = |v: i128| (v - origin[k]).div_euclid(i128::from(size)).clamp(0, most);
+                of(lo - 1) as usize..=of(hi) as usize
+            };
+            // Like at(), retain integer spacing and let the last cell reach the tile edge. Equal corners certify its
+            // extrapolated strip too.
+            let edges = |k: usize, i: usize| -> [i128; 2] {
+                let lo = origin[k] + i as i128 * i128::from(size);
+                let hi = match i + 1 == tile.n {
+                    true => origin[k] + side,
+                    false => lo + i128::from(size),
+                };
+                [lo, hi]
+            };
+            // The part of `span` between two lines across axis `k`, or none.
+            let between = |mut span: [ChordAt; 2], k: usize, [lo, hi]: [i128; 2]| {
+                let past = |a: i128, b: i128| a.checked_sub(b).ok_or(());
+                let met = chord_clip(&mut span, past(from[k], lo)?, past(to[k], lo)?)?
+                    && chord_clip(&mut span, past(hi, from[k])?, past(hi, to[k])?)?;
+                Ok::<_, ()>(met.then_some(span))
+            };
+            // A top further from the chord than a cell is wide (the last is the widest) changes nothing under it; the
+            // lines of its edges, prolonged to the chord, would only make the exact fractions longer.
+            let wide = side - i128::from(size) * (tile.n as i128 - 1);
+            let meets = |k: usize, b: &[i64; 4]| {
+                i128::from(b[k]) - wide <= from[k].max(to[k])
+                    && i128::from(b[k + 2]) + wide >= from[k].min(to[k])
+            };
+            let near: Vec<_> = (self.tops.list.iter())
+                .filter(|(_, _, b)| all || meets(0, b) && meets(1, b))
+                .collect();
+            for j in cells(1, along) {
+                let Some(row) = between(span, 1, edges(1, j))? else {
+                    continue;
+                };
+                for i in cells(0, reach(&row, 0)?) {
+                    let Some(cell) = between(row, 0, edges(0, i))? else {
+                        continue;
+                    };
+                    let base = tile.height(i, j);
+                    if [
+                        tile.height(i + 1, j),
+                        tile.height(i, j + 1),
+                        tile.height(i + 1, j + 1),
+                    ]
+                    .iter()
+                    .any(|h| *h != base)
+                    {
+                        return Ok(false);
+                    }
+                    let mut cuts = vec![cell[0], cell[1]];
+                    for (ring, top, _) in &near {
+                        if i128::from(*top) <= i128::from(base)
+                            || i128::from(*top) - i128::from(base) > i128::from(STEP) * 1000
+                        {
+                            continue;
+                        }
+                        for k in 0..ring.len() {
+                            let a = ring[k].map(i128::from);
+                            let b = ring[(k + 1) % ring.len()].map(i128::from);
+                            let f = chord_side(a, b, from)?;
+                            let t = chord_side(a, b, to)?;
+                            // Along the chord's line, or with the whole chord on one side of it: no crossing.
+                            if f == t || f.signum() * t.signum() > 0 {
+                                continue;
+                            }
+                            let at = ChordAt::new(f, f.checked_sub(t).ok_or(())?)?;
+                            if at.cmp(cell[0])? != Less && at.cmp(cell[1])? != Greater {
+                                cuts.push(at);
+                            }
+                        }
+                    }
+                    chord_sort(&mut cuts, |at| *at)?;
+                    cuts.dedup();
+                    let height = |at: ChordAt| -> Result<i64, ()> {
+                        let point = chord_point(from, to, at)?;
+                        let mut height = base;
+                        for (ring, top, bounds) in &near {
+                            if *top > height
+                                && i128::from(*top) - i128::from(base) <= i128::from(STEP) * 1000
+                                && chord_within(bounds, point, at.1)?
+                                && chord_inside(ring, point, at.1)?
+                            {
+                                height = *top;
+                            }
+                        }
+                        Ok(height)
+                    };
+                    for &at in &cuts {
+                        if height(at)? != y {
+                            return Ok(false);
+                        }
+                    }
+                    for pair in cuts.windows(2) {
+                        if height(pair[0].middle(pair[1])?)? != y {
+                            return Ok(false);
+                        }
+                    }
+                    covered.push(cell);
+                }
+            }
+        }
+        chord_sort(&mut covered, |span| span[0])?;
+        let mut end = span[0];
+        if covered.is_empty() {
+            return Ok(false);
+        }
+        for interval in covered {
+            if interval[0].cmp(end)? == Greater {
+                return Ok(false);
+            }
+            if interval[1].cmp(end)? == Greater {
+                end = interval[1];
+            }
+        }
+        Ok(end.cmp(span[1])? != Less)
+    }
+
+    /// As [`Terrain::check_level_chord`]; an error where its exact arithmetic does not fit. Asks the tops near the
+    /// chord, or `all` of them: the answer is the same, only the fractions differ.
+    fn level_chord_main(
         &self,
         from: [i128; 2],
         to: [i128; 2],

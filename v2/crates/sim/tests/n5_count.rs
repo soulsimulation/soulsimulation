@@ -3,7 +3,7 @@ mod common;
 use common::{humanoid, id, walk};
 use replica::ids::Id;
 use replica::pose::{Frame, Quat, Vec3};
-use sim::host::{Carried, N5, OLD, Runner};
+use sim::host::{Carried, ARM, N5, Runner};
 use sim::unstick::Ladder;
 use sim::walk::town::Town;
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,8 +26,8 @@ fn far(a: [i64; 2], b: [i64; 2]) -> i64 {
     ((a[0] - b[0]).pow(2) + (a[1] - b[1]).pow(2)).isqrt()
 }
 
-fn one(clients: usize, seed: u64, old: bool) {
-    OLD.store(old, Relaxed);
+fn one(clients: usize, seed: u64, arm: u8) {
+    ARM.store(arm, Relaxed);
     for c in &N5 {
         c.store(0, Relaxed);
     }
@@ -146,9 +146,10 @@ fn one(clients: usize, seed: u64, old: bool) {
     }
     let c: Vec<i64> = N5.iter().map(|v| v.load(Relaxed)).collect();
     println!(
-        "N5 {clients} bodies, seed {seed}, {}: searches {} (with a way {}), legs asked {} (with ground {}); arrived {arrived}, s p50 {} p95 {} most {}; ends {ends:?}; no plan {refused}; ladder {rungs:?}; {} looks, body-seconds in a body {}, in a load {}, off the ground {}, standing 10 s with an order {}; late steps {late} of {ticks}",
-        if old { "main's way" } else { "new way" },
-        c[0], c[1], c[2], c[3], q(50), q(95), q(100.min(99)), c[4], c[5], c[6], c[7], c[8]
+        "N5 {clients} bodies, seed {seed}, {}: searches {} (with a way {}), legs asked {} (with ground {}); arrived {arrived}, s p50 {} p95 {} most {}; ends {ends:?}; no plan {refused}; ladder {rungs:?}; {} looks, body-seconds in a body {}, in a load {}, off the ground {}, standing 10 s with an order {}; late steps {late} of {ticks}; ms in the asked rule {}; beside (ways, legs, ms, same as the walk, only here) {:?}",
+        ["the walk", "main", "the proof mended", "all three asked, the walk's taken"][usize::from(arm)],
+        c[0], c[1], c[2], c[3], q(50), q(95), q(100.min(99)), c[4], c[5], c[6], c[7], c[8], c[9] / 1_000_000,
+        (0..3).map(|k| (c[10 + 5 * k], c[11 + 5 * k], c[12 + 5 * k] / 1_000_000, c[13 + 5 * k], c[14 + 5 * k])).collect::<Vec<_>>()
     );
 }
 
@@ -156,8 +157,8 @@ fn one(clients: usize, seed: u64, old: bool) {
 fn n5_counts() {
     let clients: usize = std::env::var("CLIENTS").unwrap().parse().unwrap();
     for seed in [1, 2] {
-        for old in [false, true] {
-            one(clients, seed, old);
+        for arm in [0, 1, 2, 3] {
+            one(clients, seed, arm);
         }
     }
 }
