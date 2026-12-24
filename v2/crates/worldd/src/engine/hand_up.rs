@@ -275,19 +275,20 @@ impl Engine {
                 })
     }
 
-    /// Where each of `above` stands on a floor of the build to take the part over from `hands`, who raise it beside its
-    /// place: at a grip of its own that it reaches there and in the place. The nearest there is.
+    /// Where each of `above` stands on a floor of the build to take the part over from `hands`, who stand `ends` along it
+    /// from its middle (front, back) and raise it beside its place: at a grip of its own that it reaches there and in the
+    /// place. The nearest there is.
     pub(super) fn hand_up(
         &self,
         b: &Bodies,
         goes: &Goes,
-        (hands, above): (&[Id], &[Id]),
+        (hands, ends): (&[Id], [i64; 2]),
+        above: &[Id],
     ) -> Option<Stations> {
         let axis = goes.load.lies_along(goes.at.1).ok()??;
         let holds = self.grips_there(goes, true);
         let far = GRIP_REACH - SPARE;
-        let [back, front] = goes.load.places();
-        let under = [front, back].map(|along| {
+        let under = ends.map(|along| {
             let [x, z] = Load::stand_at([0, 0], axis, [along, 0]);
             Vec3::new(x, 0, z)
         });

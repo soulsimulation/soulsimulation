@@ -369,7 +369,11 @@ fn one_leaves_the_deck(tag: &str, joins: u64) -> Row {
             break up;
         }
         let since = world_since(&row.w, row.from);
-        assert!(since < Duration::from_secs(150), "{up:?} went up; said {:?}", row.said());
+        assert!(
+            since < Duration::from_secs(150),
+            "{up:?} went up; said {:?}",
+            row.said()
+        );
         pass(&row.w, Duration::from_millis(500));
     };
     let got = row.hands[up[0]].act("activity:leave", row.build, BTreeMap::new());
