@@ -44,10 +44,22 @@ jobs:
           grep -E 'i9833_|9986|i10267|damage_tests|i10008' "$RUNNER_TEMP/w.log" | head -60
           cargo test --locked -p worldd --test serve 2>&1 | grep -v 'Compiling\|^$' | tail -120; v=${PIPESTATUS[0]}
           cargo clippy --locked -p archive -p directoryd -p supervisor -p sim -p worldd --all-targets -- -D warnings 2>&1 | grep -v 'Checking\|Compiling' | tail -120; c=${PIPESTATUS[0]}
-          echo "ARM: the line that forgets a removed copy taken out; its test has to fail"
-          test "$(grep -c '^            self.stale.remove(key);$' tools/archive/src/lib.rs)" = 2
-          n=$(grep -n 'made again, it is written again (#10008)' tools/archive/src/lib.rs | cut -d: -f1); sed -i "$((n+1))d" tools/archive/src/lib.rs; git diff -- tools/archive/src/lib.rs
+          echo "ARM 1: a copy forgotten only once its delete is answered; its test has to fail"
+          python3 - <<'PY'
+          p='tools/archive/src/lib.rs'; t=open(p).read()
+          a='                self.stale.remove(key);\n                match self.store.delete(key) {'
+          assert t.count(a)==1; t=t.replace(a,'                match self.store.delete(key) {')
+          b='            self.older.remove(key);\n        }\n        if done.is_err()'
+          assert t.count(b)==1; t=t.replace(b,'            self.older.remove(key);\n            self.stale.remove(key);\n        }\n        if done.is_err()')
+          open(p,'w').write(t)
+          p='crates/worldd/src/serve.rs'; t=open(p).read()
+          a='if !self.ahead_of_its_minutes(key, bytes) {'
+          assert t.count(a)==1; open(p,'w').write(t.replace(a,'if !self.ahead_of_its_minutes(key, bytes) || true {'))
+          PY
           cargo test --locked -p archive --test archive -- --exact a_copy_let_go_since_the_start_is_sent_again_when_it_is_made_again 2>&1 | grep -v Compiling | tail -20; r=${PIPESTATUS[0]}
           test $r != 0; r=$?
-          echo "EXITS fmt=$f arch=$k archive=$a stores=$d words=$s worldd=$w serve=$v clippy=$c arm=$r"
-          test "$f$k$a$d$s$w$v$c$r" = 000000000
+          echo "ARM 2: an index placed before its minutes; its test has to fail"
+          cargo test --locked -p worldd --lib --bins i10008_an_index_waits 2>&1 | grep -v Compiling | tail -40; q=${PIPESTATUS[0]}
+          test $q != 0; q=$?
+          echo "EXITS fmt=$f arch=$k archive=$a stores=$d words=$s worldd=$w serve=$v clippy=$c arm1=$r arm2=$q"
+          test "$f$k$a$d$s$w$v$c$r$q" = 0000000000
