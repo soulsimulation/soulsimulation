@@ -629,7 +629,7 @@ pub(crate) struct Built {
     anew: Vec<String>,
     /// Whether each entry's kind can be carried (#5983), as the import read them: set beside every tree a start builds.
     carried: BTreeMap<String, bool>,
-    /// The places its facts gave things of each kind, for the start's geometry (#10458).
+    /// What its facts say of the points their things list, for the start's geometry (#10458).
     laid: Arc<import_eden::FactPlaces>,
 }
 
