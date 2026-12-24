@@ -3,7 +3,7 @@
 import type { LookRecord } from './record.ts';
 
 export function lighter(record: LookRecord): LookRecord {
-  const { air, detail, glints, ground, light, occlusion, picture, plants } = record, most = Math.min, least = Math.max;
+  const { air, detail, glints, ground, occlusion, picture, plants } = record, most = Math.min, least = Math.max;
   return {
     ...record,
     // shapes that weigh more than a weak card should hold are never fetched
@@ -12,8 +12,7 @@ export function lighter(record: LookRecord): LookRecord {
     air: { ...air, steps: most(air.steps, 6), rows: most(air.rows, 216) },
     // one line of samples for each pixel in place of two
     occlusion: { ...occlusion, quality: 'lean' },
-    // half of what a pixel asks of the sun's two maps near by, and half of what the picture's buffers weigh
-    light: { ...light, reads: most(light.reads, 8) },
+    // half of what the picture's buffers weigh
     picture: { ...picture, edges: most(picture.edges, 2) },
     glints: { ...glints, lamps: most(glints.lamps, 3) },
     // fewer small stones, and simpler ones

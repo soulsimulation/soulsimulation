@@ -4307,6 +4307,8 @@ async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refuse
     assert_eq!(rose.kind, 1, "still seated, so it rises: {rose:?}");
 }
 
+#[path = "edit_served/added_place.rs"]
+mod added_place;
 #[path = "edit_served/arrival_point.rs"]
 mod arrival_point;
 #[path = "edit_served/asked_places.rs"]
@@ -4380,6 +4382,8 @@ mod put_holders;
 
 #[path = "edit_served/build_kept.rs"]
 mod build_kept;
+#[path = "edit_served/busy_edits.rs"]
+mod busy_edits;
 #[path = "edit_served/carry_blocked.rs"]
 mod carry_blocked;
 #[path = "edit_served/carry_round.rs"]
@@ -4394,6 +4398,8 @@ mod edge_walk;
 mod edit_order;
 #[path = "edit_served/entries_back.rs"]
 mod entries_back;
+#[path = "edit_served/far_ground.rs"]
+mod far_ground;
 #[path = "edit_served/field_audience.rs"]
 mod field_audience;
 #[path = "edit_served/kinds_shown.rs"]
@@ -4406,6 +4412,8 @@ mod live_cut_off;
 mod live_ground;
 #[path = "edit_served/member_bay.rs"]
 mod member_bay;
+#[path = "edit_served/member_choice.rs"]
+mod member_choice;
 #[path = "edit_served/member_crew.rs"]
 mod member_crew;
 #[path = "edit_served/member_frame.rs"]
@@ -9728,6 +9736,25 @@ fn a_frame_is_raised_into_its_bays_upright_slot_and_held_from_outside_the_bay() 
             (5, Value::Uint(k)),
         ])
     };
+    // Into a bay that is private to a Soul outside the crew: refused by whose it is, the frame still lying there.
+    let mut marked = |field: u64, to: Value| {
+        let node = Ref::Node(bay);
+        let got = creator_edit(Op::Set { node, field, to });
+        assert_eq!(got.kind, 1, "the bay marked: {got:?}");
+    };
+    marked(replica::who_may::F_OWNER, w.souls[3].to_value());
+    marked(replica::who_may::F_ACCESS, Value::Uint(2));
+    let got = hands[0].act("part:raise", crew, into(slots["upright_a"]));
+    println!("raised into a private bay: {got:?}");
+    assert_eq!(
+        (got.kind, got.reason.as_str()),
+        (2, "object.private"),
+        "{got:?}"
+    );
+    let (parent, _, at) = where_is(&w, frame);
+    assert_eq!(parent, Some(g), "lying still");
+    assert!(apart_mm(at, foot) <= 1, "where it lay: {at:?} {foot:?}");
+    marked(replica::who_may::F_ACCESS, Value::Uint(1));
     // Its foot 2.9 m from upright_b: refused by name, nothing moves.
     let far = hands[0].act("part:raise", crew, into(slots["upright_b"]));
     println!(

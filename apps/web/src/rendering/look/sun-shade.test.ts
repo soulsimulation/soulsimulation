@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { bakedSunShadowChunk } from '../WorldLook.ts';
-import { resolveLook } from './record.ts';
+import { resolveLook, type LookRecord } from './record.ts';
 import { sunShadePatch, sunShadeUniforms, tellSunRim } from './sun-shade.ts';
 
-const patched = (material: THREE.Material, fragmentShader = THREE.ShaderLib.standard.fragmentShader) => {
-  const shader = { vertexShader: '', fragmentShader, uniforms: {} }; assert.equal(sunShadePatch.patch!(shader as never, { material } as never), true); return shader.fragmentShader;
+const record = (placedReads: boolean) => { const r = resolveLook('full'); return { ...r, light: { ...r.light, placedReads } } as LookRecord; };
+const patched = (material: THREE.Material, placed = true) => {
+  const shader = { vertexShader: '', fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} }; assert.equal(sunShadePatch.patch!(shader as never, { material, record: record(placed), tier: 'full' } as never), true); return shader.fragmentShader;
 };
 
 void test('the light loop asks the cheaper way only in a surface that carries it; all others ask as before', () => {
@@ -15,8 +16,49 @@ void test('the light loop asks the cheaper way only in a surface that carries it
   assert.ok(!THREE.ShaderLib.standard.fragmentShader.includes('LOOK_SUN_SHADE'));
 });
 
+const reads = (text: string, name: string) => { const from = text.indexOf(`float ${name}(`); assert.ok(from >= 0, name); return text.slice(from, text.indexOf('\n}', from)); };
+/** The shader's own text for one kind of read, run here: a map of light and dark texels, read as a card reads it (four texels, weighed, compared first). */
+function read(name: 'sunFour' | 'sunMany', radius: number, map: (x: number, y: number) => number, at: readonly [number, number]) {
+  type V = number[]; const each = (f: (a: number, b: number) => number) => (a: V | number, b: V | number): V | number => typeof a === 'number' && typeof b === 'number' ? f(a, b) : [0, 1].map((i) => f(typeof a === 'number' ? a : a[i], typeof b === 'number' ? b : b[i]));
+  const card = ([x, y]: V) => { const u = x * 64 - 0.5, v = y * 64 - 0.5, i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j; return (map(i, j) * (1 - f) + map(i + 1, j) * f) * (1 - g) + (map(i, j + 1) * (1 - f) + map(i + 1, j + 1) * f) * g; };
+  const ops: Record<string, (a: V | number, b: V | number) => V | number> = { '+': each((a, b) => a + b), '-': each((a, b) => a - b), '*': each((a, b) => a * b), '/': each((a, b) => a / b) }, known: Record<string, V | number> = { size: [64, 64], radius };
+  const calls: Record<string, (...a: (V | number)[]) => V | number> = { floor: (a) => (a as V).map(Math.floor), max: each(Math.max), vec3: (...a) => a.flat().slice(0, 2), texture: (_map, p) => card(p as V), sunWeight: (off, r) => { const wide = Math.min(3, Math.max(1, (r as number) + 0.4)); return (off as V).map((o) => Math.max(0, 1 - o * o / (wide * wide))); } };
+  const run = (text: string): V | number => {
+    const parts = text.match(/[\d.]+e-\d+|[A-Za-z_]\w*(?:\.[xyz]+)?|\d+\.\d+|[-+*/(),]/g)!; let k = 0;
+    const one = (): V | number => {
+      const t = parts[k++]; if (t === '(') { const v = sum(); k++; return v; } if (/^\d/.test(t)) return Number(t);
+      if (parts[k] === '(') { k++; const a: (V | number)[] = []; while (parts[k] !== ')') { a.push(sum()); if (parts[k] === ',') k++; } k++; return calls[t](...a); }
+      const [n, of] = t.split('.'); if (n === 'map' || t === 'at.z') return 0; if (t === 'at.xy') return [...at]; const v = known[n]; assert.ok(v !== undefined, t); return of ? (v as V)['xy'.indexOf(of)] : v;
+    };
+    const times = () => { let v = one(); while (parts[k] === '*' || parts[k] === '/') { const o = parts[k++]; v = ops[o](v, one()); } return v; };
+    const sum = (): V | number => { let v = times(); while (parts[k] === '+' || parts[k] === '-') { const o = parts[k++]; v = ops[o](v, times()); } return v; };
+    return sum();
+  };
+  const body = reads(patched(new THREE.MeshStandardMaterial()), name).split('return 1.0;')[1]; let depth = 0;
+  for (const line of body.split(';').map((l) => l.trim()).filter(Boolean)) {
+    if (line.startsWith('return ')) return run(line.slice(7)) as number;
+    let from = 5; for (let i = 5; i <= line.length; i++) { if (line[i] === '(') depth++; if (line[i] === ')') depth--; if (i === line.length || (line[i] === ',' && !depth)) { const [n, v] = line.slice(from, i).split(' = '); known[n.trim()] = run(v); from = i + 1; } }
+  }
+  throw Error('it returns nothing');
+}
+
+void test('the reads are placed and weighed by the texels: each says exactly the weighed mean of the texels it covers, wherever it is asked', () => {
+  const spots = (x: number, y: number) => (x * 7 + y * 13 + x * y) % 3 ? 1 : 0;
+  for (const [name, half, radius] of [['sunFour', 2, 2.6], ['sunMany', 3, 2.6], ['sunMany', 3, 9], ['sunMany', 1.65, 1.25]] as const) for (let k = 0; k < 40; k++) {
+    const x = 20 + 0.377 * k, y = 41 - 0.291 * k; let sum = 0, all = 0;
+    for (let i = Math.floor(x) - 4; i <= x + 4; i++) for (let j = Math.floor(y) - 4; j <= y + 4; j++) { const w = Math.max(0, 1 - ((i + 0.5 - x) / half) ** 2) * Math.max(0, 1 - ((j + 0.5 - y) / half) ** 2); sum += w * spots(i, j); all += w; }
+    assert.ok(Math.abs(read(name, radius, spots, [x / 64, y / 64]) - sum / all) < 1e-6, `${name} ${radius} ${k}`);
+  }
+});
+
+void test('nine reads near by and four farther off, always the same ones, without grain', () => {
+  const text = patched(new THREE.MeshStandardMaterial()), count = (name: string) => reads(text, name).split('texture( map').length - 1; assert.match(text, /#define LOOK_SUN_SHADE lookSunShade\(\)/);
+  assert.equal(count('sunMany'), 9); assert.equal(count('sunFour'), 4); const own = text.slice(text.indexOf('#define LOOK_SUN_SHADE'), text.indexOf('float lookSunShade()')); assert.ok(!/getShadow|interleaved|gl_FragCoord/.test(own));
+});
+
 void test('near by as the page reads it, far off by four reads that are always the same, each in a place of its own seen from either side', () => {
-  const text = patched(new THREE.MeshStandardMaterial()); assert.match(text, /#define LOOK_SUN_SHADE lookSunShade\(\)/); assert.match(text, /if \( far < 1\.0 \)[^;]*getShadow\( map,/);
+  assert.notEqual(sunShadePatch.variant!(record(true)), sunShadePatch.variant!(record(false)), 'light.placedReads off: a program of its own');
+  const text = patched(new THREE.MeshStandardMaterial(), false); assert.match(text, /#define LOOK_SUN_SHADE lookSunShade\(\)/); assert.match(text, /#define sunMany\([^\n]*getShadow\( map,/); assert.match(text, /if \( far < 1\.0 \)[^;]*sunMany\( map,/);
   const four = text.slice(text.indexOf('float sunFour('), text.indexOf('float sunRead(')); assert.equal(four.split('texture( map').length - 1, 4); assert.ok(!/interleaved|gl_FragCoord/.test(four), 'no grain');
   const [x, y] = /radius \* vec2\( ([\d.]+), ([\d.]+) \)/.exec(four)!.slice(1).map(Number); assert.ok(x > 0 && y > x, 'turned');
 });
@@ -34,8 +76,7 @@ void test('what the page\'s own square holds fades over its last five metres, ho
   tellSunRim(undefined); assert.equal(sunShadeUniforms.uSunRim.value, 0);
 });
 
-void test('for a weak card eight reads near by, over as wide a disk, chosen by a number in the same program', () => {
-  const text = patched(new THREE.MeshStandardMaterial()); assert.match(text, /uSunReads > 8\.0 \? getShadow\( map,/); assert.equal(sunShadeUniforms.uSunReads.value, 16);
-  const eight = text.slice(text.indexOf('float sunEight('), text.indexOf('float sunRead(')), [x, y] = /radius \* vec2\( ([\d.]+), ([\d.]+) \)/.exec(eight)!.slice(1).map(Number);
-  assert.ok(eight.includes('sunFew(')); assert.ok(Math.abs(Math.sqrt((x * x + y * y + 0.19 ** 2 + 0.38 ** 2) / 2) - Math.SQRT1_2) < 0.03, 'the sixteen lie this far from the middle, on average');
+void test('the map of what moves is asked with four reads at any distance, so that a small body keeps its outline', () => {
+  const own = (placed: boolean) => { const t = patched(new THREE.MeshStandardMaterial(), placed); return t.slice(t.indexOf('float lookSunShade()')); };
+  assert.match(own(true), /sunRead\( directionalShadowMap\[ 0 \],[^;]*vDirectionalShadowCoord\[ 0 \], 1\.0 \)/); assert.match(own(false), /sunRead\( directionalShadowMap\[ 0 \],[^;]*sunFar\(\) \)/);
 });

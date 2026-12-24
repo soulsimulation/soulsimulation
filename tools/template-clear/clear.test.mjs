@@ -42,10 +42,19 @@ test('a thing in a path, not one at its edge, over it or lying flat', () => {
 });
 test('a path or a whole thing under water', () => {
   const dip = (x) => (Math.abs(x) < 6 ? -2 : 0);
-  assert.deepEqual(rules([...road(), pond('pond', 0, 0, 5)], dip), ['path under water: road / pond']);
-  assert.deepEqual(rules([...road(), pond('pond', 0, 9, 5)], dip), []);
+  // the dip's edge is dry beside this pond and the whole of it is with the pond beside the road: the road hangs there too
+  assert.deepEqual(rules([...road(), pond('pond', 0, 0, 5)], dip), ['over the ground: road', 'path under water: road / pond']);
+  assert.deepEqual(rules([...road(), pond('pond', 0, 9, 5)], dip), ['over the ground: road']);
   assert.deepEqual(rules([thing('lamp', 0, 0, { y: -2 }), pond('pond', 0, 0, 5)], dip), ['under water: lamp / pond']);
   assert.deepEqual(rules([thing('lamp', 0, 0, { y: -0.5 }), pond('pond', 0, 0, 5)], dip), []);
+});
+test('what lies on the ground hangs where the dry ground falls away, not over water or a small dip', () => {
+  const bank = (down) => (x) => (x > 10 ? -down : 0);
+  assert.deepEqual(rules(road(), bank(1)), ['over the ground: road']);
+  assert.deepEqual(rules(road(), bank(0.2)), []);
+  assert.deepEqual(rules([path('road', -20, 9), thing('west', -21, 0), thing('east', 10, 0)], bank(1)), []);
+  const lake = { ...pond('lake', 24, 0, 14), water: { level: 0.1 } };
+  assert.deepEqual(rules([...road(), lake], bank(1)), ['path under water: road / lake']);
 });
 test('one thing in another; a hall counts wall by wall', () => {
   assert.deepEqual(rules([thing('crate', 0, 0), thing('barrel', 0.05, 0)]), ['in a thing: barrel / crate']);

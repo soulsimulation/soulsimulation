@@ -14,6 +14,7 @@
 //!   it takes its first step within seconds, and a hundred do not take theirs together.
 //! - **The world's own**: nobody else writes a walk; a thing taken away or put elsewhere is followed; nothing of it keeps a
 //!   world awake.
+//! - **On a building's floor** (`roam/floors.rs`): in a room, upstairs and on a roof as on the open ground.
 //!
 //! `ROAM_MINUTES` sets how long the walkers walk (default 20 minutes of world time).
 
@@ -41,6 +42,9 @@ use sim::walk::town::Town;
 use skills::wind_down;
 use worldd::bodies::{Ask, Asked, Bodies};
 use worldd::roam::Roaming;
+
+#[path = "roam/floors.rs"]
+mod floors;
 
 const M: i64 = 1_000_000;
 const TICK: i64 = 50_000;
@@ -96,6 +100,8 @@ struct W {
     live: Replica,
     root: Id,
     ground: Id,
+    /// The world's nodes by name (`building/floor-1`, ...).
+    nodes: BTreeMap<String, Id>,
     world: World,
     minter: Minter,
     intents: Minter,
@@ -159,6 +165,7 @@ impl W {
             live: Replica::restored(h, im.tree, next),
             root,
             ground,
+            nodes: im.nodes,
             world: World {
                 creator: Id::new(Scope([0xc0; 16]), 1).expect("an id"),
                 kinds: im.rules.kinds.clone(),
@@ -207,14 +214,37 @@ impl W {
 
     /// The height of the open ground at `p`, where a body may stand there.
     fn stands(&self, p: [i64; 2]) -> Option<i64> {
+        self.stands_on(self.ground, p)
+    }
+
+    /// The height of `floor` at `p` of its frame, where a body may stand there.
+    fn stands_on(&self, floor: Id, p: [i64; 2]) -> Option<i64> {
         let frame = Frame {
-            node: self.ground,
+            node: floor,
             slot: None,
         };
-        self.bodies.town.surfaces[&self.ground]
-            .place(self.ground, frame, Vec3::new(p[0], 0, p[1]), Quat::IDENTITY)
+        self.bodies.town.surfaces[&floor]
+            .place(floor, frame, Vec3::new(p[0], 0, p[1]), Quat::IDENTITY)
             .ok()
             .map(|b| b.pose.position.y)
+    }
+
+    /// The floor thing `id` stands on, or the open ground, and where its parent's frame stands there.
+    fn floor(&self, id: Id) -> (Id, Vec3) {
+        let tree = self.live.tree();
+        let up = |id: Id| tree.node(tree.handle(id)?)?.parent();
+        let parent = up(id).expect("a parent");
+        let mut on = Some(parent);
+        while let Some(f) = on.filter(|f| !self.bodies.town.surfaces.contains_key(f)) {
+            on = up(f);
+        }
+        let Some(floor) = on else {
+            return (self.ground, Vec3::ZERO);
+        };
+        let of = |id: Id| tree.handle(id).expect("a node");
+        let to = sim::ground::scene::xform_to(tree, of(parent), of(floor)).expect("above it");
+        assert_eq!(to.rot, Quat::IDENTITY);
+        (floor, to.pos)
     }
 
     fn define(&self, name: u64, bytes: &[u8]) -> (Op, String) {
@@ -305,7 +335,6 @@ impl W {
 
     /// The `n`th person, somewhere on the open ground.
     fn person(&mut self, n: u64) -> Id {
-        let id = Id::new(Scope([0x5e; 16]), n + 1).expect("an id");
         let at = (0..)
             .find_map(|k| {
                 let k = 10_000 * (n as i64 + 1) + k;
@@ -313,6 +342,12 @@ impl W {
                 self.stands(p).map(|_| Vec3::new(p[0], 0, p[1]))
             })
             .expect("a place");
+        self.person_at(n, at)
+    }
+
+    /// The `n`th person, at `at`.
+    fn person_at(&mut self, n: u64, at: Vec3) -> Id {
+        let id = Id::new(Scope([0x5e; 16]), n + 1).expect("an id");
         let frame = Frame {
             node: self.ground,
             slot: None,
@@ -400,9 +435,9 @@ impl W {
         tree.node(tree.handle(id)?)?.fields().get(&field).cloned()
     }
 
-    /// Whether a thing at `p` is as far from every doorway as it keeps.
-    fn off_ways(&self, p: Vec3) -> bool {
-        let (town, node) = (&self.bodies.town, self.ground);
+    /// Whether a thing at `p` of floor `node` is as far from every doorway as it keeps.
+    fn off_ways(&self, node: Id, p: Vec3) -> bool {
+        let town = &self.bodies.town;
         let frame = Frame { node, slot: None };
         let body = town.surfaces[&node].place(node, frame, p, Quat::IDENTITY);
         body.is_ok_and(|b| !town.in_passage_by(&b, node, b.pose.position, 300_000))
@@ -440,15 +475,17 @@ impl W {
 /// `m` read tick by tick: on ground a body may stand on, at its height, in its circle, and never a jump.
 fn walks_well(w: &W, id: Id, m: &Moved, from: i64, for_s: i64) {
     let (home, half) = (w.home(id), w.things[&id]);
+    let (floor, off) = w.floor(id);
     let within = if half == SMALL { 4 * M } else { 6 * M };
     let mut last: Option<Vec3> = None;
     for r in m.window(from, 200_000, usize::try_from(for_s * 5).unwrap()) {
-        let y = w.stands(flat(r.at));
+        let on = r.at.plus(off).expect("near");
+        let y = w.stands_on(floor, flat(on));
         assert!(
-            y.is_some_and(|y| (y - r.at.y).abs() <= 260_000),
+            y.is_some_and(|y| (y - on.y).abs() <= 260_000),
             "{id:?}: {r:?} on {y:?}"
         );
-        assert!(w.off_ways(r.at), "{id:?} in a doorway: {r:?}");
+        assert!(w.off_ways(floor, on), "{id:?} in a doorway: {r:?}");
         let far = dist(flat(r.at), flat(home));
         assert!(far <= within + 700_000, "{id:?} is {far} um from home");
         if let Some(was) = last {
@@ -722,6 +759,52 @@ fn a_start_checks_each_walk_on_the_ground_as_it_is() {
     ground_changes(true);
 }
 
+/// A hundred and twenty people walk among sixty of them, and what each walks toward is walled up: each has another walk soon,
+/// however many there are to look at.
+#[test]
+fn in_a_dense_crowd_those_that_were_stopped_have_another_walk_soon() {
+    const SOON: i64 = 4 * M;
+    let text = testworld::generate(1, 0).expect("the test world").text;
+    let mut w = W::of(&text, [[-22, 22], [-22, 22]], 60, 0);
+    let people: Vec<Id> = (0..120).map(|n| w.person(n)).collect();
+    w.settle();
+    stroll(&mut w, &people, 1);
+    let mut stopped = Vec::new();
+    let mut ops = Vec::new();
+    for id in w.things.keys().copied().collect::<Vec<_>>() {
+        let Some(m) = w.walk(id) else { continue };
+        // The first place on its way, a little off, where nobody is.
+        let on = (1..=60).map(|s| m.at(w.now + s * M).at).find(|on| {
+            let far = |p: Vec3| dist(flat(p), flat(*on)) >= 700_000;
+            let of = |p: &Id| w.bodies.runner.controller.body(*p).expect("a body");
+            far(w.at(id)) && people.iter().all(|p| far(of(p).pose.position))
+        });
+        if let Some(on) = on {
+            ops.push(w.boxed(ops.len() as u64 + 1, on, [200_000; 2], [0, 2 * M]));
+            stopped.push((id, w.field(id, F_ROAM), None));
+        }
+    }
+    assert!(stopped.len() >= 30, "{} on their way", stopped.len());
+    let (_, effects) = w.build(ops);
+    let begun = w.now;
+    for k in 0..60 * M / TICK {
+        w.tick(if k == 0 { &effects } else { &[] });
+        for (id, was, soon) in &mut stopped {
+            // One closed in among them may have a walk of one place, where it stands.
+            let another = w.field(*id, F_ROAM) != *was && w.walk(*id).is_some();
+            if soon.is_none() && another {
+                *soon = Some(w.now - begun);
+            }
+        }
+    }
+    let soon: Vec<Option<i64>> = stopped.iter().map(|s| s.2.map(|t| t / 1_000)).collect();
+    println!("a new walk after {soon:?} ms");
+    assert!(
+        soon.iter().all(|t| t.is_some_and(|t| t * 1_000 <= SOON)),
+        "{soon:?} ms"
+    );
+}
+
 /// One thing, and a wall put in its way: the run that goes on and a start right then write the same, as what it chooses
 /// follows from its id and the world's time.
 #[test]
@@ -894,6 +977,106 @@ fn they_keep_off_where_somebody_stands_to_use_a_thing() {
         .collect();
     let (_, effects) = w.build(ops);
     keeps_off(&mut w, &effects);
+}
+
+/// Somebody lies down in a place on the open ground near each, a place nothing solid is under: from then on they go round
+/// the head, the middle and the feet, and still walk.
+#[test]
+fn i10179_they_go_round_who_lies_in_a_place() {
+    const ENDS: i64 = 570_000;
+    let mut w = W::new(8, 2);
+    w.settle();
+    let ids: Vec<Id> = w.things.keys().copied().collect();
+    let mut beds: Vec<(Id, [[i64; 2]; 3])> = Vec::new();
+    for id in &ids {
+        let home = w.home(*id);
+        let clear = (0..64).find_map(|j| {
+            let d = [some(j, 60, -2 * M, 2 * M), some(j, 61, -2 * M, 2 * M)];
+            let [x, z] = [home.x + d[0], home.z + d[1]];
+            let along = [[0, 1], [1, 0]][usize::from(j % 2 == 1)];
+            let points = [0, ENDS, -ENDS].map(|s| [x + s * along[0], z + s * along[1]]);
+            let free = points.iter().all(|p| w.stands(*p).is_some());
+            (dist([0, 0], d) >= 1_400_000 && free).then_some((points, j % 2))
+        });
+        let Some((points, quarter)) = clear else {
+            continue;
+        };
+        let k = beds.len() as u64;
+        let y = w.stands(points[0]).expect("ground");
+        let middle = Vec3::new(points[0][0], y, points[0][1]);
+        let body = w.person_at(k, middle);
+        let mat = Id::new(Scope([0x3a; 16]), k + 1).expect("an id");
+        let place = sim::slots::PlaceAt {
+            thing: mat,
+            place: replica::moves::Place {
+                slot: 1,
+                height: 80_000,
+                stand: [0, 0],
+            },
+            point: Vec3::new(middle.x, y + 80_000, middle.z),
+            facing: Quat::IDENTITY,
+            floor: w.ground,
+            more: Vec::new(),
+            turns: Vec::new(),
+            yaw: quarter * 90_000,
+        };
+        w.bodies.add_place(place).expect("a place");
+        let asked = Asked {
+            body,
+            actor: Actor::Soul(body),
+            ask: Ask::Lie { thing: mat },
+            fallbacks: Vec::new(),
+        };
+        let intent = Id::new(Scope([0x3b; 16]), k + 1).expect("an id");
+        w.bodies.agent_acted(body, w.now);
+        let started = w.bodies.start(vec![(intent, asked)]);
+        assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+        beds.push((body, points));
+    }
+    assert!(beds.len() >= 8, "{} lie", beds.len());
+    let mut down = 0;
+    for _ in 0..15 * M / TICK {
+        let (_, ended) = w.tick(&[]);
+        down += ended.iter().filter(|(_, r)| r.is_ok()).count();
+        // Whether a place is in reach is answered off the clock: it lies down once answered.
+        let started = w.bodies.start(Vec::new());
+        assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+    }
+    assert_eq!(down, beds.len(), "they lie");
+    let (mut least, mut ways) = (i64::MAX, BTreeSet::new());
+    let (mut near, begun) = (Vec::new(), w.now);
+    for _ in 0..240 * M / TICK {
+        w.tick(&[]);
+        for (id, half) in &w.things {
+            let at = flat(w.at(*id));
+            if w.walk(*id).is_some_and(|m| m.at(w.now).speed > 0) {
+                ways.insert(*id);
+            }
+            for (body, points) in &beds {
+                let gap = points.iter().map(|p| dist(*p, at)).min().expect("three");
+                if gap < half + ROOM - 60_000 {
+                    let speed = w.walk(*id).map(|m| m.at(w.now).speed);
+                    near.push(format!(
+                        "{} s: {id:?} at {speed:?} is {gap} um from {body:?}, half {half}",
+                        (w.now - begun) / 100_000
+                    ));
+                }
+                least = least.min(gap - half);
+            }
+        }
+    }
+    println!(
+        "{least} um from who lies at the nearest, {} walk",
+        ways.len()
+    );
+    assert!(
+        near.is_empty(),
+        "{} times: {:#?} ... {:#?}",
+        near.len(),
+        &near[..near.len().min(12)],
+        near.last()
+    );
+    assert!(ways.len() >= 7);
 }
 
 /// Placed on a roof, or right where somebody stands to use a thing, it has no walk: from that tick on everybody reads it where
@@ -1430,6 +1613,7 @@ fn among_walkers_they_make_way() {
     let same: Vec<Id> = (0..8).map(|n| other.person(n)).collect();
     other.settle();
     let o = stroll(&mut other, &same, for_min);
+    let taken = s.trips - i64::try_from(s.refused).unwrap();
     println!(
         "refused: {:?}, the last walk taken after {} s; where they stand still: {:?}, {} s",
         s.why,
@@ -1438,10 +1622,10 @@ fn among_walkers_they_make_way() {
         (o.taken - begun) / M
     );
     println!(
-        "{for_min} min, 12 things, 8 people, {} walks ({} refused, {} ended otherwise): within 2 m for {} s in all; \
-         overlapped by {} who had set out less than 4 s before, {} others walking, {} standing, for {} ms in all, at \
+        "{for_min} min, 12 things, 8 people, {} walks taken ({} more refused, {} ended otherwise): within 2 m for {} s \
+         in all; overlapped by {} who had set out less than 4 s before, {} others walking, {} standing, for {} ms in all, at \
          most {} mm deep; {} effects written",
-        s.trips,
+        taken,
         s.refused,
         s.failed,
         s.near * 50 / 1_000,
@@ -1492,21 +1676,20 @@ fn among_walkers_they_make_way() {
     let last = (w.now - s.taken) / M;
     assert!(last < 120, "nobody walked for the last {last} s");
     assert!(s.trips > for_min, "{} walks", s.trips);
-    // They overlap now and then, for a moment: this much and no more.
+    // They overlap now and then, for a moment: measured over a day, 0.7 in 100 walks, the longest for 2.0 s (somebody
+    // slowed by another behind it).
     let met = i64::try_from(s.met.len()).unwrap();
     assert!(
-        met * 25 <= s.trips && s.standing == 0,
-        "{met} overlaps in {} walks, {} of them standing",
-        s.trips,
+        met * 75 <= taken && s.standing == 0,
+        "{met} overlaps in {taken} walks, {} of them standing",
         s.standing
     );
     let longest = s.met.iter().map(|m| m.lasted).max().unwrap_or(0);
-    assert!(longest <= 3_000_000, "one overlap for {longest} us");
+    assert!(longest <= 2_250_000, "one overlap for {longest} us");
     let others = i64::try_from(s.others).unwrap();
     assert!(
-        others * 50 <= s.trips,
-        "{others} of {} walks met one",
-        s.trips
+        others * 200 <= taken.max(200),
+        "{others} of {taken} walks met one"
     );
 }
 

@@ -332,6 +332,8 @@ struct SurfaceLayout {
 }
 #[derive(Clone)]
 struct OpenCut {
+    /// Whether it is cut only near its parts ([`OpenGround::apart`]).
+    apart: bool,
     headroom: Arc<crate::ground::Headroom>,
     squares: BTreeMap<(i32, i32), Arc<Vec<Piece>>>,
     meets: Vec<SquareMeet>,
@@ -942,6 +944,14 @@ impl NotPlaced {
 pub struct RebindSurfaces(pub(crate) BTreeMap<(Size, Id), (Surface, u32)>);
 
 impl RebindSurfaces {
+    /// Whether each of these bodies stands on a kept surface.
+    pub fn hold(&self, bases: &[crate::controller::BuildBasis]) -> bool {
+        bases.iter().all(|b| {
+            let key = (b.build.size, b.moved.pose.frame.node);
+            self.0.contains_key(&key)
+        })
+    }
+
     /// Places exactly these bodies on the kept surfaces: their current point, unchanged; refused when a body's
     /// class or node has no kept surface, or the placing would change its support.
     pub fn place(
@@ -2193,7 +2203,23 @@ impl Town {
                 reached[k] |= v == edge[k];
             }
         }
-        if reached.contains(&true) {
+        let now = || {
+            let scene = edge_scene
+                .get_or_init(|| crate::ground::Scene::of(after, basis.index.ground()).ok())
+                .as_ref()
+                .ok_or("the open ground's edge")?;
+            OpenGround::of_scene(scene, basis.size.radius_mm())
+                .map_err(|_| "the open ground's edge")
+        };
+        if open.apart {
+            // One cut only near its parts has the squares a whole build cuts, or is built whole: what came between them
+            // brought squares of its own, and takes them with it, wherever in the box they lie (#10490).
+            let near = now()?.squares();
+            let has = |sq: &(i32, i32)| open.squares.contains_key(sq);
+            if near.len() != open.squares.len() || !near.iter().all(has) {
+                return Err("a change that moves the squares of a ground whose parts lie apart");
+            }
+        } else if reached.contains(&true) {
             let inner = inner(r.index.scenes());
             let sq = crate::ground::SQUARE * 1000;
             let holds = |k: usize| {
@@ -2206,21 +2232,8 @@ impl Town {
                     }
                 })
             };
-            if !(0..4).all(|k| !reached[k] || holds(k)) {
-                let scene = edge_scene
-                    .get_or_init(|| crate::ground::Scene::of(after, basis.index.ground()).ok())
-                    .as_ref()
-                    .ok_or("the open ground's edge")?;
-                let now = OpenGround::prepare(scene, basis.size.radius_mm())
-                    .map_err(|_| "the open ground's edge")?
-                    .squares();
-                let span = now
-                    .first()
-                    .zip(now.last())
-                    .map(|(a, b)| [a.0, a.1, b.0, b.1]);
-                if span != Some(edge) {
-                    return Err("a change that moves the open ground's edge");
-                }
+            if !(0..4).all(|k| !reached[k] || holds(k)) && now()?.edge() != Some(edge) {
+                return Err("a change that moves the open ground's edge");
             }
         }
         let mut cut_open = (**open).clone();
@@ -3310,6 +3323,7 @@ impl Town {
             classes: BTreeMap::new(),
             index,
             open: Arc::new(OpenCut {
+                apart: open.apart(),
                 headroom,
                 squares,
                 meets,
@@ -3372,6 +3386,12 @@ impl Town {
                     .map(|(_, p)| (ground, p))
             })
         };
+    }
+
+    /// The world's entry as another town of the same world took it ([`Town::entry`]): for a copy its places are filed on
+    /// off the clock, so ground sealed off there is sealed off here.
+    pub fn enter(&mut self, entry: Option<(Id, Vec3)>) {
+        self.entry = entry;
     }
 
     /// Whether `at` (µm, `node`'s frame) is dry ground no walk from `from` reaches, for a body of `size`: [`Floors::sealed`]
@@ -5501,6 +5521,12 @@ impl<'a> View<'a> {
     /// entry known ([`Town::set_entry`]), false.
     pub fn sealed(&self, node: Id, at: Vec3) -> bool {
         sealed_on(self.map, self.entry, node, at)
+    }
+
+    /// Whether `node` has any dry ground for this view's body size within `within` (µm) of `at`: `false` only where nobody
+    /// could stand at any point that near ([`Map::dry_near`]).
+    pub fn dry_near(&self, node: Id, at: Vec3, within: i64) -> bool {
+        self.map.dry_near(node, at, within)
     }
 
     /// The town's buildings, as this view reads them: borrowed, so a caller that asks the view its questions and reads

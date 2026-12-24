@@ -380,10 +380,10 @@ fn number(said: &str, before: &str) -> u64 {
     rest[..end].parse().unwrap()
 }
 
-/// A Soul gone from beside the load while its map is cut: that map is for bodies that are no longer those there, so it is
-/// cut again, soon, and not placed again.
+/// A Soul gone from beside the load while its map is cut: only the bodies there are placed again on that map (#10418), and
+/// it is not cut anew, which could go on as long as somebody comes or goes each time.
 #[test]
-fn i9369_a_map_is_cut_again_when_somebody_leaves_meanwhile() {
+fn i9369_a_map_is_not_cut_again_when_somebody_leaves_meanwhile() {
     let mut c = Case::new("map-owed-left");
     restart_with(&mut c, &[("WORLDD_TEST_OWED_SLOW_MS", "2000")]);
     c.crew("crate", p(0, 8 * M), &crate_entry());
@@ -394,9 +394,9 @@ fn i9369_a_map_is_cut_again_when_somebody_leaves_meanwhile() {
     c.hands[2].send_to("life:leave", None, BTreeMap::new());
     assert_eq!(socket_end(&mut c.hands[2].s).kind, 1);
     let said = mapped(&c);
-    assert!(said.contains("1 edit.body-stale"), "{said}");
-    assert_eq!(number(&said, "placed again: "), 0, "{said}");
-    assert!(number(&said, ", after ") <= 7_000, "{said}");
+    assert!(said.contains("refused before: never"), "{said}");
+    assert!(number(&said, "placed again: ") >= 1, "{said}");
+    assert!(number(&said, ", after ") <= 4_000, "{said}");
 }
 
 /// The answer is held back until the very tick a crew takes the load up again (`WORLDD_TEST_OWED_HELD`).
