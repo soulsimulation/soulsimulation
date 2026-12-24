@@ -6,7 +6,7 @@ import { encode } from './source/profile.ts';
 import {nativeId as key,carryFields} from './source/carry-fields.ts';
 import {fieldsOf} from './source/kinds-state.ts';
 import {defaultFamilyOf} from './source/family-record.ts';
-import type {NodeRec} from './source/source.ts';
+import {publicSoul,type NodeRec} from './source/source.ts';
 
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -45,4 +45,33 @@ export function nodeRec(v: Map<number, unknown>): NodeRec {
   const family = defaultFamilyOf(f); // #5068: which slot of a default body is which hand, as the live reader reads it
   if (family) rec.family = family;
   return rec;
+}
+
+const isMap = (v: unknown): v is Map<number, unknown> => v instanceof Map;
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+/** #10158: whose each body is, by its node id: the public `souls:body-of` links of a decoded bundle. `historyTimeline` gives the nodes
+ *  without their links. As written (`[id, link]`): in the state its window begins with (`5: {2}`) and in what was on its way then
+ *  (a view's record `0: {3}`: one that boards a ride just there). As made (`{1: 5, …}`): in an entry's changes (`7`), of a Soul that
+ *  arrives, and in those of an arrival from elsewhere (`9: {1: 2, 3}`). Each is read as the live page reads a node's own
+ *  (`publicSoul`): anything else says nothing. */
+function bundleSouls(bundle: unknown): Map<string, string> {
+  const rows = new Map<string, unknown[]>(), out = new Map<string, string>(), b = isMap(bundle) ? bundle : new Map<number, unknown>();
+  const add = (type: unknown, ends: unknown, audience: unknown) => {
+    if (!Array.isArray(ends) || ends.length !== 2) return;
+    let body: string; try { body = key(ends[0]); } catch { return; }
+    const row = [null, type, ends[1], audience], of = rows.get(body); if (of) of.push(row); else rows.set(body, [row]);
+  };
+  const written = (v: unknown) => { for (const r of list(v)) { const l = Array.isArray(r) ? r[1] : null; if (isMap(l)) add(l.get(1), l.get(2), l.get(4)); } };
+  const made = (v: unknown) => { for (const c of list(v)) if (isMap(c) && c.get(1) === 5) add(c.get(3), c.get(4), c.get(6)); };
+  const state = b.get(5), view = b.get(6); written(isMap(state) && state.get(2));
+  for (const e of list(isMap(view) && view.get(8))) { if (!isMap(e)) continue;
+    const flying = e.get(0), came = e.get(9); written(isMap(flying) && flying.get(3)); made(e.get(7)); made(isMap(came) && came.get(1) === 2 && came.get(3)); }
+  for (const [body, links] of rows) { const soul = publicSoul(links); if (soul) out.set(body, soul); }
+  return out;
+}
+
+/** Reads the timeline nodes of a decoded bundle: each by `nodeRec`, a Soul's body with its Soul, as the live page has it. */
+export function nodesOf(bundle: unknown): (n: Map<number, unknown>) => ReturnType<typeof nodeRec> {
+  const souls = bundleSouls(bundle);
+  return (n) => { const rec = nodeRec(n), soul = souls.get(rec.id); return soul ? { ...rec, soul } : rec; };
 }

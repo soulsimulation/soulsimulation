@@ -8,7 +8,7 @@ import type {CarriedParts} from './take-parts.ts';
 import type {thingsHeld} from './history-feed.ts';
 import type {activitiesOf} from './past-activities.ts';
 import { V2Bridge } from './bridge.ts';
-import type { CatalogueBody } from './take-bodies.ts';
+import { seededLooksReady, type CatalogueBody } from './take-bodies.ts';
 import { TICK_US, TICKS, type Frame, type RecordedChunk } from './takes.ts';
 import type { HistoryMsg, Seeked } from './history-worker.ts';
 import { DAY_US, dayIndexKey, headerKey, yearCountsKey } from './history-keys.ts';
@@ -118,6 +118,8 @@ export class V2History {
     const { feedBundle, thingsHeld } = await import('./history-feed.ts'), { activitiesOf } = await import('./past-activities.ts');
     const bridge = new V2Bridge(this.frame, this.hour, TICKS), got = new Map<number, RecordedChunk>(), endUs = to * TICK_US;
     if (this.catalogue) bridge.looks(this.catalogue);
+    bridge.listsSouls = false;
+    await seededLooksReady().catch(() => {}); // the looks of Souls with none of their own: a past chunk is made once and kept
     const parts=this.parts?.fork(),bodies=new Map<string,string>();
     const now = (nowTick ?? to) * TICK_US;
     let at = await this.start(from * TICK_US, endUs), first = true, next: number | null = null;
