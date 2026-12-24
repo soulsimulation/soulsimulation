@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { commonLevel, FADED, GroundLight, groundAhead, groundLight, type GroundLightNow, groundMiddle, FACED, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged } from './ground-light.ts';
+import { hallPlan } from './hall-light.ts';
+import { volumeGrid, type VolumeBox } from './light-volume.ts';
+import { ShellMask, type ShellPart } from './shell-mask.ts';
+import { commonLevel, FADED, GroundLight, groundAhead, groundLight, type GroundLightNow, AHEAD, WALLS_UP, groundMiddle, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged } from './ground-light.ts';
 import './index.ts';
 import { lookPatches, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -73,7 +76,7 @@ void test('one lookup in every lit material on full, none on phones, and off by 
   for (const name of ['standard', 'lambert', 'phong', 'toon'] as const) {
     const shader = { fragmentShader: THREE.ShaderLib[name].fragmentShader, vertexShader: THREE.ShaderLib[name].vertexShader, uniforms: {} } as Parameters<NonNullable<typeof patch.patch>>[0];
     assert.equal(patch.patch!(shader, { material: lit, record: resolveLook('full', world), tier: 'full' }), true, name);
-    assert.equal(shader.fragmentShader.split('textureLod( uGroundLight').length, 3); assert.match(shader.fragmentShader, /c\.a > 0\.0 && front < 5\.0 \? textureLod/, 'the second only low down in a hall or beside one');
+    assert.equal(shader.fragmentShader.split('textureLod( uGroundLight').length, 3); assert.match(shader.fragmentShader, /c\.a > 0\.0 && c\.a < 11\.99 \? textureLod/, 'the second only near a hall\'s walls');
   }
   assert.equal(groundLight.uGroundLightOn.value, 0);
 });
@@ -120,7 +123,7 @@ void test('roughness and metalness of one picture are read as one, and two pictu
 });
 
 void test('a shell without a hall is walked once, not every frame, and once more after the values changed', () => {
-  let asked = 0, shot = true; const mask = { at: () => { asked++; return 0; }, outside: () => true, box: [0, 0, 0, 4, 4, 4], grid: { nx: 2, ny: 2, nz: 2, dx: 2, dy: 2, dz: 2 } };
+  let asked = 0, shot = true; const mask = { at: () => { asked++; return 0; }, fits: () => false, outside: () => true, box: [0, 0, 0, 4, 4, 4], grid: { nx: 2, ny: 2, nz: 2, dx: 2, dy: 2, dz: 2 } };
   const light = new GroundLight(), enter = () => (light as unknown as { enter(now: unknown): void }).enter({ shell: { mask }, tuning: { walls: 1 }, shot });
   enter(); assert.equal(asked, 8); enter(); enter(); assert.equal(asked, 8);
   light.forget(); enter(); assert.equal(asked, 16);
@@ -131,29 +134,54 @@ void test('a shell without a hall is walked once, not every frame, and once more
   light.dispose();
 });
 
-void test('the outer side of a hall\'s wall is outside down to its foot, wherever the grid\'s cells fall, and its inner side inside', () => {
-  const [, args, body] = IN_THE_HALL.match(/float inTheHall\(([^)]*)\) \{([\s\S]*?)\n\}/)!, smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-  const share = new Function('smoothstep', 'step', ...args.split(',').map((a) => a.trim().split(' ')[1]), body) as (s: typeof smooth, e: (a: number, x: number) => number, there: number, ahead: number, high: number) => number;
-  // a hall 9 m high on one side of a wall that crosses the grid at any slant, its cells 256 m / 96 wide
-  const cell = 256 / 96, high = 9;
-  for (const slant of [0, 0.3, 0.52, 0.785]) for (let phase = 0; phase < 4; phase += 0.2) for (let along = 0; along < 22; along += 0.7) for (const y of [0.1, 0.5, 1.3, 3, 6]) {
-    const nx = Math.cos(slant), nz = Math.sin(slant), cellAt = (i: number, j: number) => ((i + 0.5) * nx + (j + 0.5) * nz) * cell < phase ? high : 0;
-    const a = (off: number) => { const u = (off * nx - along * nz) / cell - 0.5, v = (off * nz + along * nx) / cell - 0.5, i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j; return (cellAt(i, j) * (1 - f) + cellAt(i + 1, j) * f) * (1 - g) + (cellAt(i, j + 1) * (1 - f) + cellAt(i + 1, j + 1) * f) * g; };
-    const side = (off: number, way: number) => { const front = 1.5 + 0.5 * y; return share(smooth, (e, x) => +(x >= e), a(off + way * front), a(off + way * Math.max(front, FACED)), y + 0.5); };
-    assert.equal(side(phase - 0.4, 1), 0, `outer side, ${slant} ${phase} ${along} ${y}`);
-    if (y < 5) assert.ok(side(phase - 1.5, -1) > 0.9, `inner side, ${slant} ${phase} ${along} ${y}`);
+/** How much a side at a place, facing some way, counts as in the hall of these walls: through the mask, the plan and the light's own grid, as the shaders read them. */
+function inHallOf(parts: ShellPart[], box: VolumeBox) {
+  const mask = new ShellMask(box, volumeGrid(box, 2.2), parts, 10); mask.step(); assert.ok(mask.closed); const { deep, nx, ny, nz } = hallPlan(mask)!, { dx, dy, dz } = mask.grid, foot = box[1] + 0.5, high = 60, cells = 96, across = 256;
+  const between = (n: number, u: number) => { const v = Math.min(n - 1, Math.max(0, u - 0.5)), i = Math.min(n - 2, Math.floor(v)); return [i, v - i] as const; };
+  const deepAt = (p: readonly number[]) => { const q = p.map((v, i) => Math.min(box[i + 3], Math.max(box[i], v))), [i, f] = between(nx, (q[0] - box[0]) / dx), [j, g] = between(ny, (q[1] - box[1]) / dy), [k, h] = between(nz, (q[2] - box[2]) / dz); let all = 0;
+    for (let n = 0; n < 8; n++) all += (n & 1 ? f : 1 - f) * (n & 2 ? g : 1 - g) * (n & 4 ? h : 1 - h) * deep[((k + (n >> 2)) * ny + j + ((n >> 1) & 1)) * nx + i + (n & 1)];
+    return Math.max(0, all - Math.hypot(...p.map((v, n) => v - q[n]))); };
+  const known = new Map<number, number>(), cell = (i: number, l: number, k: number) => { const n = (k * cells + i) * LAYERS + l; let v = known.get(n); if (v === undefined) known.set(n, v = deepAt([((i + 0.5) / cells - 0.5) * across, foot + layerHeight(l, high), ((k + 0.5) / cells - 0.5) * across])); return v; };
+  const look = ([x, y, z]: readonly number[]) => { const [i, f] = between(cells, (x / across + 0.5) * cells), [k, h] = between(cells, (z / across + 0.5) * cells), [l, g] = between(LAYERS, Math.min(1, Math.log2(1 + Math.max(0, y - foot) / 1.5) / Math.log2(1 + high / 1.5)) * (LAYERS - 1) + 0.5); let all = 0;
+    for (let n = 0; n < 8; n++) all += (n & 1 ? f : 1 - f) * (n & 2 ? g : 1 - g) * (n & 4 ? h : 1 - h) * cell(i + (n & 1), l + ((n >> 1) & 1), k + (n >> 2));
+    return all; };
+  const [, low, top] = IN_THE_HALL.match(/smoothstep\( ([\d.]+), ([\d.]+), deep \)/)!.map(Number);
+  return (at: readonly number[], n: readonly number[]) => { const t = Math.min(1, Math.max(0, (look(at.map((v, i) => v + AHEAD * n[i])) - low) / (top - low))); return t * t * (3 - 2 * t); };
+}
+/** A vault 80 m long turned out of the grid by `turn`: walls to 18 m, there a bulge 6 m out over them, and a roof on it; a wall closes each
+ *  end; and a pillar stands before one wall, 5 m clear of it: the ball does not fit between them. */
+function vault(turn: number) {
+  const outline: [number, number][] = [[22, -2], [22, 18], [28, 22], [28, 34], [14, 42], [-14, 42], [-28, 34], [-28, 22], [-22, 18], [-22, -2]], [c, s] = [Math.cos(turn), Math.sin(turn)], place = (u: number, y: number, along: number) => [u * c - along * s, y, u * s + along * c];
+  const corners: number[][] = [], four = (a: number[], b: number[], d: number[], e: number[]) => corners.push(a, b, d, b, d, e);
+  for (let i = 1; i < outline.length; i++) { const [a, b] = [outline[i - 1], outline[i]]; four(place(...a, -40), place(...b, -40), place(...a, 40), place(...b, 40)); }
+  for (const end of [-40, 40]) for (let i = 0; i < outline.length / 2 - 1; i++) { const m = outline.length - 1 - i; four(place(...outline[i], end), place(...outline[i + 1], end), place(...outline[m], end), place(...outline[m - 1], end)); }
+  four(place(27, -2, 4), place(27, 18, 4), place(27, -2, 9), place(27, 18, 9));
+  return { part: { triangles: corners.length / 3, corner: (i: number, out: Float64Array) => { out.set(corners[i]); } } satisfies ShellPart, place, way: (u: number, y: number) => [u * c, y, u * s] };
+}
+void test('the outer side of a hall\'s wall is outside up to its full height, under what hangs over it and behind a pillar, and its inner side inside', () => {
+  const slope = Math.hypot(4, 6), spots: readonly (readonly [number, number, readonly [number, number]])[] = [...[-1.5, 0, 3, 7, 11, 15].map((h) => [22, h, [1, 0]] as const), [25, 20, [4 / slope, -6 / slope]], [28, 25, [1, 0]], [28, 31, [1, 0]]];
+  for (const turn of [0, 0.2, 0.45, 0.785]) {
+    const { part, place, way } = vault(turn), share = inHallOf([part], [-76, -3, -76, 76, 50, 76]);
+    for (let along = -30; along <= 30; along += 2.3) {
+      for (const [u, y, n] of spots) for (const side of [1, -1]) {
+        const at = (off: number) => place(side * (u + off * n[0]), y + off * n[1], along), out = share(at(0.5), way(side * n[0], n[1])), into = share(at(-0.5), way(-side * n[0], -n[1])), where = `${turn} ${along.toFixed(1)} ${side * u} ${y}`;
+        assert.ok(out < 0.2, `outer side ${where}: ${out}`); assert.ok(into > 0.8, `inner side ${where}: ${into}`);
+      }
+      // up the outer side to the bulge: never a line
+      for (let y = -1.5, was = share(place(22.5, y, along), way(1, 0)); y < 17; y += 0.25) { const v = share(place(22.5, y, along), way(1, 0)); assert.ok(Math.abs(v - was) < 0.1, `${turn} ${along} ${y}: ${was} to ${v}`); was = v; }
+    }
   }
 });
 
 void test('another hall: the light of the last one stays until the new one is looked at all round, and goes over in a second; no hall any more: it goes as softly', () => {
   type Inside = { enter(now: unknown): void; lookRound(now: unknown, h: unknown): void; follow(now: unknown, settling: boolean): void; draw(): void; fill(): void; blend(r: unknown, m: unknown, to: unknown, share: number): void; hall: { mask: unknown; next: number; seen: boolean } | null; coming: { mask: unknown; next: number } | null; walled: number; changing: number; going: boolean; leave(): void };
-  const round = () => ({ at: (x: number, y: number, z: number) => Number(Math.hypot(x, y, z) < 20), share: () => 1, outside: () => false, box: [-24, 0, -24, 24, 24, 24], grid: { nx: 12, ny: 6, nz: 12, dx: 4, dy: 4, dz: 4 } });
+  const round = () => ({ at: (x: number, y: number, z: number) => Number(Math.hypot(x, y, z) < 20), share: () => 1, fits: () => true, outside: () => false, box: [-24, 0, -24, 24, 24, 24], grid: { nx: 12, ny: 6, nz: 12, dx: 4, dy: 4, dz: 4 } });
   const light = new GroundLight() as unknown as Inside, shares: number[] = []; light.draw = light.fill = () => {}; light.blend = (_r, _m, _to, share) => { shares.push(share); };
   const scene = new THREE.Scene(), sun = new THREE.DirectionalLight(); sun.position.set(0, 5, 1);
   const now = (mask: unknown) => ({ shell: mask ? { mask, is: () => false } : null, tuning: { walls: 1, across: 64 }, shot: false, dt: 1 / 60, scene, renderer: {}, light: { sun, hemi: new THREE.HemisphereLight() } });
   const enter = (mask: unknown, done: () => boolean) => { for (let i = 0; i < 5000 && !done(); i++) light.enter(now(mask)); assert.ok(done()); }, a = round(), b = round();
   enter(a, () => !!light.hall); const first = light.hall!; for (let i = 0; i < 12; i++) light.lookRound(now(a), first); assert.ok(first.seen);
-  let frames = 0; while (light.walled < 1 && frames < 500) { light.follow(now(a), false); frames++; } assert.ok(frames >= 59 && frames <= 61, `${frames} frames to come up`);
+  let frames = 0; while (light.walled < 1 && frames < 500) { light.follow(now(a), false); frames++; } assert.ok(Math.abs(frames - 60 * WALLS_UP) <= 1, `${frames} frames to come up`);
   enter(b, () => !!light.coming); const next = light.coming!; assert.equal(light.hall, first);
   for (let i = 0; i < 12; i++) { assert.equal(light.hall, first); assert.equal(light.walled, 1); light.lookRound(now(b), next); }
   assert.equal(light.hall, next); assert.equal(light.coming, null); assert.equal(light.walled, 1, 'never without'); assert.equal(light.changing, 1);
