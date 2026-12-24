@@ -11,6 +11,7 @@ import type { NativePose } from './recorded-carry.ts';
 import { entityId } from './entity-id.ts';
 import { layerDraws } from './layer-draws.ts';
 import { TICK_US } from './tick.ts';
+import { ROW, STEP_US, type MovedRows } from './source/moving.ts';
 import { TICKS, type RecordedChunk } from './takes.ts';
 import { isBody, weatherOf, type OldWeather } from './world-state.ts';
 
@@ -62,16 +63,29 @@ export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | un
   // next step is handed on with whatever comes after the one before it: without it the body stood still, and jumped as the next second
   // began. Not with that step itself: a record in another frame is placed at the body's newest step (bridge.ts `moved`).
   let ahead: HistorySample[] = [];
-  // #10179: a thing the world itself moves is handed its rows over the bundle once, with the record it comes with
-  const given = new Set<string>();
-  const movedOf = (nodes: Seeked['nodes'], removed: string[]) => {
-    for (const id of removed) given.delete(id);
-    const come = s.moved ? nodes.filter((n) => n.roam && s.moved![n.id] && !given.has(n.id)) : [];
-    for (const n of come) given.add(n.id);
-    return come.length ? { moved: Object.fromEntries(come.map((n) => [n.id, s.moved![n.id]])) } : {};
+  // #10179: a thing the world itself moves is handed its rows over the bundle once, with the record it comes with, and those from
+  // then on again when what it stands on is another or was moved itself (a yard put elsewhere): the bridge places them as it is then
+  const given = new Set<string>(), stood = new Map<string, { parent: string | null; at: string }>();
+  const movedOf = (time: number, nodes: Seeked['nodes'], removed: string[]) => {
+    if (!s.moved) return {};
+    for (const id of removed) { given.delete(id); stood.delete(id); }
+    const went = new Set<string>(), over: MovedRows = {};
+    for (const n of nodes) {
+      const had = stood.get(n.id), at = String([n.parent, n.slot, n.pos, n.rot]);
+      if (had && had.at !== at && (!given.has(n.id) || had.parent !== n.parent)) went.add(n.id);
+      stood.set(n.id, { parent: n.parent, at });
+    }
+    if (went.size) for (const id of given) {
+      let on: string | null | undefined = id, up = 0;
+      while (on && !went.has(on) && up++ < 32) on = stood.get(on)?.parent;
+      const { from, rows } = s.moved[id], k = Math.max(0, Math.ceil((time - from) / STEP_US));
+      if (on && went.has(on) && k * ROW < rows.length) over[id] = { from: from + k * STEP_US, rows: rows.subarray(k * ROW) };
+    }
+    for (const n of nodes) if (n.roam && s.moved[n.id] && !given.has(n.id)) { given.add(n.id); over[n.id] = s.moved[n.id]; }
+    return Object.keys(over).length ? { moved: over } : {};
   };
   const feed = (time: number, nodes: Seeked['nodes'], removed: string[], samples: Seeked['samples'], carryChanges: Seeked['carryChanges'], next: HistorySample[] = [], did: GesturesAt[] = []) => {
-    const message = { t: 'part' as const, p: { number: 0, from: time, to: time, nodes, removed, samples, carryChanges, ...(s.courses ? { courses: s.courses } : {}), ...movedOf(nodes, removed), ...(did.length ? { moves: did.flatMap((g) => g.moves), runEnds: did.flatMap((g) => g.runEnds) } : {}) } };
+    const message = { t: 'part' as const, p: { number: 0, from: time, to: time, nodes, removed, samples, carryChanges, ...(s.courses ? { courses: s.courses } : {}), ...movedOf(time, nodes, removed), ...(did.length ? { moves: did.flatMap((g) => g.moves), runEnds: did.flatMap((g) => g.runEnds) } : {}) } };
     bridge.receive(ahead.length ? { ...message, p: { ...message.p, samples: [...ahead, ...samples] } } : message); ahead = next;
     parts?.recorded.wholeTo(time); parts?.receive(message); take();
   };

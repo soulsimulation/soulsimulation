@@ -70,6 +70,27 @@ test('a look back at a quiet world shows a thing whose last word is long past, a
   assert.deepEqual(handed, [['a.1'], ['b.1']], 'not once a change');
 });
 
+test('a look back at a yard that was moved with such a thing in it has the thing in the yard, before and after', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/yard/' };
+  const at = (s: number) => T0 + s * S, yard = (x: number) => node('y.1', 'w.0', { pos: [x * S, 0, 0] });
+  // the yard is put 20 m to the side after 3 s, and nothing more is said; b.1 is in no yard
+  const changes: HistoryTransition[] = [{ at: at(3), nodes: [yard(20)], removed: [], samples: [] }];
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number; until?: number }) {
+    const nodes = [node('w.0', null), yard(0), node('a.1', 'y.1', { roam }), node('b.1', 'w.0', { roam })];
+    const s: Seeked = { seq: m.seq, at: m.at, start: T0, length: 5 * S, next: null, nodes, samples: [], timeline: { from: T0, transitions: changes }, moved: rowsOver(roamAt, nodes, changes, T0, m.until!) };
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const h = new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' }), keep = MovedBodies.prototype.keep, handed: string[][] = [];
+  MovedBodies.prototype.keep = function (more, of) { if (more) handed.push(Object.keys(more)); return keep.call(this, more, of); };
+  try { await h.chunks(T0 / TICK_US, at(30) / TICK_US, 200); } finally { MovedBodies.prototype.keep = keep; }
+  // where it is drawn: its place in its frame, and the frame
+  const shown = (s: number) => Object.fromEntries(movedBodies(at(s) / 1000, h).map((b) => { const is = b.at(at(s) / 1000); return [b.id, Math.round(is.x)]; }));
+  assert.deepEqual(shown(2), { 'a.1': 400, 'b.1': 400 });
+  assert.deepEqual(shown(4), { 'a.1': 20_800, 'b.1': 800 });
+  assert.deepEqual(shown(28), { 'a.1': 25_600, 'b.1': 5600 }, 'as long as it stays quiet');
+  assert.deepEqual(handed, [['a.1', 'b.1'], ['a.1']], 'only what went with the yard is handed over again');
+});
+
 test('a whole copy of the world takes away what is not in it', () => {
   const b = new V2Bridge({ rulesVersion: 'test/1' }), nodes = [node('w.0', null), node('a.1', 'w.0', { roam })], rows = rowsOver(roamAt, nodes, [], T0, T0 + 5 * S);
   b.receive({ t: 'part', p: { number: 0, from: T0, to: T0 + S, nodes, removed: [], samples: [], moved: rows } } as never);
