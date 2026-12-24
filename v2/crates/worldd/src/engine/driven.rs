@@ -1239,7 +1239,14 @@ impl Engine {
         self.road
             .parked
             .retain(|&id, _| place(live, id).is_some_and(|p| place(&town.tree, id) != Some(p)));
-        self.road.on.retain(|&id, _| live.handle(id).is_some());
+        // One taken away while it brakes, its driver gone: brought back it stands, so its places do as well (#10360).
+        self.road.on.retain(|&id, _| {
+            let there = live.handle(id).is_some();
+            if !there {
+                slots.stands(id);
+            }
+            there
+        });
         for (id, from, to, found) in std::mem::take(&mut self.road.back) {
             self.way_round(live, c, slots, town, (id, from, to, found), now);
         }
