@@ -90,7 +90,7 @@ function walkers(world, targets) {
 // ------------------------------------------------------------------ the page
 // Before the app loads: frame timestamps, draws and triangles a frame, long tasks, and when a stream part arrives.
 const INIT = `(() => {
-  const P = window.__pageBench = { frames: [], perFrame: [], long: [], parts: [], ran: [], kept: [], keep: false, on: true, draws: 0, tris: 0, moved: null, plain: [], followed: null, near: null, group: null, looked: 0 };
+  const P = window.__pageBench = { frames: [], perFrame: [], long: [], parts: [], ran: [], calls: [], took: {}, kept: [], keep: false, on: true, draws: 0, tris: 0, moved: null, plain: [], followed: null, near: null, group: null, looked: 0 };
   try { new PerformanceObserver((l) => { for (const e of l.getEntries()) P.long.push([e.startTime, e.duration]); }).observe({ type: 'longtask', buffered: true }); } catch {}
   const first = new Map();
   const tick = (t) => { if (P.on) { P.frames.push(t); if (P.draws) P.perFrame.push([t, P.draws, P.tris]); } P.draws = 0; P.tris = 0;
@@ -116,6 +116,10 @@ const INIT = `(() => {
   const draw = (mode, count, n) => { P.draws++; if (mode === 4) P.tris += (count / 3) * n; };
   wrap(p, 'drawElements', (a) => draw(a[0], a[1], 1)); wrap(p, 'drawArrays', (a) => draw(a[0], a[2], 1)); wrap(p, 'drawRangeElements', (a) => draw(a[0], a[3], 1));
   wrap(p, 'drawElementsInstanced', (a) => draw(a[0], a[1], a[4])); wrap(p, 'drawArraysInstanced', (a) => draw(a[0], a[2], a[3]));
+  // calls that can make the browser wait for the graphics process: how often, how long, and each one over 2 ms (or any that reads pixels back) with its moment and bytes
+  const timed = (o, name, bytes, always) => { const orig = o[name]; if (orig) o[name] = function (...a) { const t = performance.now(); try { return orig.apply(this, a); } finally { const ms = performance.now() - t, k = P.took[name] ??= { n: 0, ms: 0, most: 0 }; k.n++; k.ms += ms; if (ms > k.most) k.most = ms; if ((ms > 2 || always) && P.calls.length < 20000) P.calls.push([t, name, ms, bytes ? bytes(a) : 0]); } }; };
+  timed(p, 'readPixels', (a) => a[2] * a[3] * 4, true); timed(p, 'getBufferSubData', (a) => a[2]?.byteLength ?? 0, true); timed(HTMLCanvasElement.prototype, 'toDataURL', null, true);
+  for (const n of ['clientWaitSync', 'getSyncParameter', 'getProgramParameter', 'getShaderParameter', 'getProgramInfoLog', 'getActiveUniform', 'getError', 'finish', 'flush', 'linkProgram', 'compileShader', 'texImage2D', 'texSubImage2D', 'texImage3D', 'texSubImage3D', 'texStorage2D', 'compressedTexImage2D', 'compressedTexSubImage2D', 'generateMipmap', 'bufferData', 'bufferSubData', 'checkFramebufferStatus']) timed(p, n);
   const ext = p.getExtension; p.getExtension = function (n) { const e = ext.call(this, n); if (e && n === 'WEBGL_multi_draw' && !e.__bench) { e.__bench = true; wrap(e, 'multiDrawElementsWEBGL', (a) => { for (let i = 0; i < a[6]; i++) draw(a[0], a[1][a[2] + i], 1); }); } return e; };
 })();`;
 
@@ -180,7 +184,7 @@ async function arm(browser, url, { tier, camera, profile }, file) {
     const d = await page.evaluate(() => {
       const P = window.__pageBench, w = window.__soulsEntity, s = w?.stats?.() ?? {}, all = w?.residents?.() ?? []; P.on = false;
       const cam = w?.camera, V = cam?.position?.constructor, inView = V ? all.filter((r) => { const v = new V(r.p[0], r.p[1] + 1, r.p[2]).project(cam); return Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1 && v.z < 1; }).length : null;
-      return { frames: P.frames, ran: P.ran, perFrame: P.perFrame, parts: P.parts, long: P.long, plain: P.plain, heapMb: performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null, geometries: s.geometries ?? null, textures: s.textures ?? null, souls: all.length, inView,
+      return { frames: P.frames, ran: P.ran, perFrame: P.perFrame, parts: P.parts, long: P.long, plain: P.plain, calls: P.calls, took: P.took, heapMb: performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null, geometries: s.geometries ?? null, textures: s.textures ?? null, souls: all.length, inView,
         marks: performance.getEntriesByType('mark').filter((m) => m.name.startsWith('sim:')).map((m) => [m.name.slice(4), +(m.startTime / 1000).toFixed(1)]) };
     });
     await page.screenshot({ path: `${file}.png` }).catch(() => {});
@@ -198,7 +202,11 @@ async function arm(browser, url, { tier, camera, profile }, file) {
       for (let i = 0; i < n; i++) kept.push(JSON.parse(await page.evaluate((k) => JSON.stringify(window.__pageBench.kept[k], (key, v) => (v instanceof Uint8Array ? { $u8: btoa(Array.from(v, (x) => String.fromCharCode(x)).join('')) } : typeof v === 'bigint' ? { $big: String(v) } : v)), i), (key, v) => (v && typeof v === 'object' && '$u8' in v ? new Uint8Array(Buffer.from(v.$u8, 'base64')) : v && typeof v === 'object' && '$big' in v ? BigInt(v.$big) : v)));
       writeFileSync(`${file}-parts.v8`, serialize(kept));
     }
-    return { card: r1(card / 1000), profilerLateMs: Math.round(late), pillarsMost: Math.max(0, ...d.plain.map(([, n]) => n)), pillarsGoneAfterCard: !d.plain.length ? 0 : d.plain.at(-1)[1] ? null : r1(Math.max(0, d.plain.at(-1)[0] - card) / 1000), souls: d.souls, inView: d.inView, heapMb: r1(d.heapMb), geometries: d.geometries, textures: d.textures, marks: d.marks, windows, cpu, profiles, errors: errors.slice(0, 5) };
+    writeFileSync(`${file}-raw.json`, JSON.stringify({ card, frames: d.frames, ran: d.ran, long: d.long, plain: d.plain, parts: d.parts, calls: d.calls, took: d.took }));
+    // every wait for pixels to come back, by size (a Soul's portrait is 96 x 96 = 36,864 bytes), and what else held the page
+    const back = {}; for (const [t, name, ms, bytes] of d.calls) if (['readPixels', 'getBufferSubData', 'toDataURL'].includes(name)) { const k = `${name} ${bytes} ${t < card ? 'before' : 'after'} the card`, x = back[k] ??= { n: 0, ms: 0, most: 0 }; x.n++; x.ms = +(x.ms + ms).toFixed(1); x.most = +Math.max(x.most, ms).toFixed(1); }
+    const held = {}; for (const [t, name, ms] of d.calls) if (t >= card && ms > 2) { const x = held[name] ??= { n: 0, ms: 0, most: 0 }; x.n++; x.ms = +(x.ms + ms).toFixed(1); x.most = +Math.max(x.most, ms).toFixed(1); }
+    return { back, held, card: r1(card / 1000), profilerLateMs: Math.round(late), pillarsMost: Math.max(0, ...d.plain.map(([, n]) => n)), pillarsGoneAfterCard: !d.plain.length ? 0 : d.plain.at(-1)[1] ? null : r1(Math.max(0, d.plain.at(-1)[0] - card) / 1000), souls: d.souls, inView: d.inView, heapMb: r1(d.heapMb), geometries: d.geometries, textures: d.textures, marks: d.marks, windows, cpu, profiles, errors: errors.slice(0, 5) };
   } finally { await ctx.close().catch(() => {}); }
 }
 
@@ -218,7 +226,7 @@ const save = () => {
   writeFileSync(join(OUT, 'results.json'), JSON.stringify(res, null, 1));
   const L = [`Renderer: ${res.renderer}. ${res.cores} logical processors.`, '', '| Souls | arm | s after the card | frame p50 / p95 / worst, ms | over 50 / over 100 ms | frame callback p50 / p95, ms | callback, % | long tasks, ms a s | page process, % | graphics process, % | draws | triangles, k | pillars at the end |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|'];
   for (const r of res.rows) if (r.error) L.push(`| ${r.souls} | ${r.arm} | ${r.error} |`); else for (const w of r.windows) L.push(`| ${r.souls} | ${r.arm} | ${w.from} to ${w.to} | ${w.p50} / ${w.p95} / ${w.worst} | ${w.over50} / ${w.over100} of ${w.frames} | ${w.callbackP50} / ${w.callbackP95} | ${w.callbackShare} | ${w.longMsPerS} | ${w.pageProcess ?? '-'} | ${w.graphicsProcess ?? '-'} | ${w.draws} | ${w.trisK} | ${w.pillarsAtEnd} |`);
-  for (const r of res.rows.filter((x) => !x.error)) L.push('', `${r.arm}: card ${r.card} s; pillars most ${r.pillarsMost}, last gone ${r.pillarsGoneAfterCard ?? 'not by the end'} s after it; ${r.inView} in view of ${r.souls}; heap ${r.heapMb} MB; ${r.geometries} geometries, ${r.textures} textures; load ${r.load}, card in use ${r.gpu} %; errors ${JSON.stringify(r.errors)}`);
+  for (const r of res.rows.filter((x) => !x.error)) L.push('', `${r.arm}: card ${r.card} s; pillars most ${r.pillarsMost}, last gone ${r.pillarsGoneAfterCard ?? 'not by the end'} s after it; ${r.inView} in view of ${r.souls}; heap ${r.heapMb} MB; ${r.geometries} geometries, ${r.textures} textures; load ${r.load}, card in use ${r.gpu} %; errors ${JSON.stringify(r.errors)}`, '', `Pixels read back: ${JSON.stringify(r.back)}. Graphics calls over 2 ms after the card: ${JSON.stringify(r.held)}`);
   for (const r of res.rows.filter((x) => x.profiles)) for (const [k, p] of Object.entries(r.profiles)) L.push('', `**${r.souls} Souls, ${r.arm}, ${k}**`, '', k === 'trace' ? p.threads.map((t) => `${t.name}: busy ${t.busyMs} of ${p.ms} ms; ${t.most.join('; ')}`).join('\n\n') : `busy ${Math.round(100 * p.busy)} %. By file: ${p.files.slice(0, 14).map((x) => `${x.what} ${(100 * x.share).toFixed(1)} %`).join('; ')}\n\nSelf: ${p.self.slice(0, 25).map((x) => `${x.what} ${(100 * x.share).toFixed(1)} %`).join('; ')}\n\nWith what it calls: ${p.inclusive.slice(0, 45).map((x) => `${x.what} ${(100 * x.share).toFixed(1)} %`).join('; ')}`);
   writeFileSync(join(OUT, 'REPORT.md'), L.join('\n') + '\n');
 };
