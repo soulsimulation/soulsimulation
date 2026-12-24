@@ -378,7 +378,7 @@ fn i4932_another_line_is_in_its_way() {
         if said.at.is_some() || said.next.is_none() || calls().at.is_none() {
             return None;
         }
-        let (here, v) = l.table().at(l.now())?;
+        let (here, v) = l.table().at(l.now()).ok()?;
         let ahead = |v: i64| v.signum() * (2 * HALF[1] / 1_000 + 3_000);
         let to = [here.x / 1_000 + ahead(v.x), here.z / 1_000 + ahead(v.z)];
         let round = [38_000, 18_000];
