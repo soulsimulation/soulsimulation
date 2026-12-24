@@ -106,11 +106,7 @@ fn posts(tick: i64, who: Id) -> Asked {
 
 /// Everyone who comes uses the board, one after the other, and stays where it ended: the first `first` do, and any later
 /// one that does not is refused by one of `names`.
-fn in_turn(
-    make: fn() -> Result<Bodies, replica::effects::Refusal>,
-    first: usize,
-    names: &[&str],
-) {
+fn in_turn(make: fn() -> Result<Bodies, replica::effects::Refusal>, first: usize, names: &[&str]) {
     let who = comers();
     let asks = (who.iter().enumerate())
         .map(|(k, (b, _))| posts(1 + 400 * k as i64, *b))
@@ -169,13 +165,13 @@ fn whoever_comes_uses_it_beside_those_who_stay_by_their_own_orders() {
 }
 
 /// The front of the board full of those who stay, one of them on its point; and one who comes. No place before the board
-/// that the move reaches from is further than 0.33 m from one of them, and a walk passes a body 0.365 m off.
+/// that the move reaches from is further than 0.34 m from one of them, and a walk passes a body 0.365 m off.
 fn front_full() -> Vec<(Id, Vec3)> {
     let b = board_at();
     let mut places: Vec<(i64, i64)> = (-3..=3).map(|k| (k * 500, 800)).collect();
-    places.extend([-750, -250, 250, 750].map(|x| (x, 380)));
-    places.extend([(1_200, 430), (1_550, 330), (1_250, 80), (1_600, 0)]);
-    places.extend([(-1_200, 430), (-1_550, 330), (-1_250, 80), (-1_600, 0)]);
+    places.extend([-750, -250, 250, 750].map(|x| (x, 460)));
+    places.extend([(1_230, 460), (1_600, 370), (1_260, 80), (1_610, -20)]);
+    places.extend([(-1_230, 460), (-1_600, 370), (-1_260, 80), (-1_610, -20)]);
     places.push((0, 5_000));
     (places.into_iter().enumerate())
         .map(|(k, (x, z))| {
