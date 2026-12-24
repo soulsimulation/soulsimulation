@@ -1050,10 +1050,18 @@ fn i10423_a_sit_held_by_a_body_crossing_its_way_says_who() {
     };
     assert_eq!(held_sit_of(&mut b, sit, &mut now), None, "held");
     let (town, _) = town();
-    let words = b.sit_held_by(&town.tree, id(102)).expect("held by somebody");
+    let words = b
+        .sit_held_by(&town.tree, id(102))
+        .expect("held by somebody");
     println!("#10423 {words}");
-    assert!(words.contains(&replica::world_model::show(other())), "{words}");
-    assert!(words.ends_with("next: ask again once it has passed"), "{words}");
+    assert!(
+        words.contains(&replica::world_model::show(other())),
+        "{words}"
+    );
+    assert!(
+        words.ends_with("next: ask again once it has passed"),
+        "{words}"
+    );
     assert_eq!(b.sit_held_by(&town.tree, id(101)), None);
 }
 

@@ -3,6 +3,7 @@
 //! a row. Whoever comes from behind a row that already stands finds no way between two of them. Their walk was ended
 //! there after a few seconds, and the step into their own, free place was refused `out-of-reach` from where they were
 //! held. Now they walk on until they are in their place, leave, or their time is up.
+use super::listed::{arrive, ended, run_to};
 use super::*;
 
 const REEL: &str = "test:reel";
@@ -300,8 +301,7 @@ fn begun(what: &Together, comers: &[Comer], store: Mem) -> Run {
         kinds: Json::Obj(vec![(REEL.into(), what.entry())]).into(),
         moves: Json::Obj(Vec::new()),
     };
-    let world =
-        answers::start(built(comers), rules, store.clone(), cfg).expect("the world starts");
+    let world = answers::start(built(comers), rules, store.clone(), cfg).expect("the world starts");
     Run {
         world,
         store,

@@ -3315,7 +3315,8 @@ pub const TIMED_OUT: &str = "act.timed-out";
 pub const TIMED_OUT_NEXT: &str = "its walk had not arrived by the act's deadline; next: walk again, ask those in the way to make way, or walk by \
      another way";
 /// What an act its deadline ended says next when its form had seated the body already (#10423).
-const LATE_SEATED: &str = "its time is over and you are still seated; next: stand up when you want to go";
+const LATE_SEATED: &str =
+    "its time is over and you are still seated; next: stand up when you want to go";
 /// What any other act its deadline ended says next (#10423).
 const LATE_NEXT: &str =
     "it was not done by the act's deadline; next: look how things are now, then ask again";
@@ -12092,8 +12093,7 @@ impl Clock {
                 .bodies
                 .as_ref()
                 .and_then(|b| b.way_closed(self.replica.tree(), body));
-            let held = (self.bodies.as_ref())
-                .and_then(|b| b.sit_held_by(self.replica.tree(), id));
+            let held = (self.bodies.as_ref()).and_then(|b| b.sit_held_by(self.replica.tree(), id));
             let cut = self.bodies.as_mut().and_then(|b| b.time_out(id));
             // A form's run whose act timed out is left: it ends at its next stable moment (F3). An act still waiting
             // on its body's run (#4187) is left alone, and never starts.

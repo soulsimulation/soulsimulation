@@ -204,8 +204,14 @@ fn stopped_by(placed: &[Option<Id>], thing: &str) -> String {
     const ROUND: &str = "next: walk to another point first, then send this again";
     match placed {
         [] => format!("{thing}; {ROUND}"),
-        [_] => format!("{} is in the way, in its place there; {ROUND}", named(placed)),
-        _ => format!("{} are in the way, in their places there; {ROUND}", named(placed)),
+        [_] => format!(
+            "{} is in the way, in its place there; {ROUND}",
+            named(placed)
+        ),
+        _ => format!(
+            "{} are in the way, in their places there; {ROUND}",
+            named(placed)
+        ),
     }
 }
 

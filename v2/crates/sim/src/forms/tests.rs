@@ -6495,13 +6495,22 @@ fn i10423_a_sit_somebody_crosses_all_its_time_says_who() {
         .expect("started");
     b.run(30_000_000);
     let e = b.forms.ended.pop().expect("ended");
-    println!("#10423 crossed: {} at {} us: {:?}", e.how.as_str(), e.at, e.why);
+    println!(
+        "#10423 crossed: {} at {} us: {:?}",
+        e.how.as_str(),
+        e.at,
+        e.why
+    );
     assert_eq!(e.how.as_str(), "place-way-taken");
     assert!((9_900_000..=10_200_000).contains(&e.at), "{}", e.at);
     let words = e.why.expect("words");
     assert!(words.contains(&replica::world_model::show(by)), "{words}");
     assert!(words.contains("next: ask again"), "{words}");
-    assert_eq!(b.forms.way_named.get(&e.run), Some(&by), "for the hiding rule");
+    assert_eq!(
+        b.forms.way_named.get(&e.run),
+        Some(&by),
+        "for the hiding rule"
+    );
 }
 
 /// #10423: a Soul the crowd keeps from its place stands within reach of it and waits for somebody still in its way, and
@@ -6560,7 +6569,11 @@ fn i10423_of_several_kept_the_one_that_tries_longest_is_told() {
     let (entry, form) = entries().remove(0);
     let mut b = Bench::new();
     let mut runs = Vec::new();
-    for (x, until) in [(0, 10_000_000), (9_000_000, 40_000_000), (18_000_000, 20_000_000)] {
+    for (x, until) in [
+        (0, 10_000_000),
+        (9_000_000, 40_000_000),
+        (18_000_000, 20_000_000),
+    ] {
         let (body, node) = b.add(&entry, Vec3::new(x, 0, 3_000_000), Vec3::new(x, 0, 0));
         b.start(body, node, &entry, &form, Limits::default());
         let run = b.forms.by_body[&body];
@@ -6582,5 +6595,8 @@ fn i10423_of_several_kept_the_one_that_tries_longest_is_told() {
     assert!(some.ends_with("after 40 s; next: ask again then"), "{some}");
     let last = super::kept_from(40_000_000, 40_000_000, "");
     assert!(!last.contains("0 s"), "{last}");
-    assert!(last.ends_with("its last try is under way; next: ask again in a minute"), "{last}");
+    assert!(
+        last.ends_with("its last try is under way; next: ask again in a minute"),
+        "{last}"
+    );
 }
