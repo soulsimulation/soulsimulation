@@ -149,6 +149,7 @@ fn a_sheet_says_what_the_tiles_do() {
         (-20 * TILE..=16 * TILE).contains(&x) && (-16 * TILE..=16 * TILE).contains(&z)
     };
     let mut squares = 0;
+    let mut classes = BTreeSet::new();
     for (at, s) in &sheets {
         let from = (at.0 * 2048, at.1 * 2048);
         for p in 0..POINTS * POINTS {
@@ -177,6 +178,15 @@ fn a_sheet_says_what_the_tiles_do() {
                 .collect();
             assert_eq!(s.lowest[c], *all.iter().min().unwrap());
             assert_eq!(s.highest[c], *all.iter().max().unwrap());
+            // What most of its ground is: `tile` gives a class to each small cell by its first corner.
+            let corners = || (0..STEP / step).map(move |k| k * step);
+            let under = corners()
+                .flat_map(|b| corners().map(move |a| (a, b)))
+                .filter(|(a, b)| hills(x + a, z + b) < 0)
+                .count() as i64;
+            let most = u8::from(under * 2 > (STEP / step).pow(2));
+            assert_eq!(s.classes[c], most, "the ground's class at {x}, {z}");
+            classes.insert(most);
         }
         for q in &s.squares {
             squares += 1;
@@ -209,6 +219,7 @@ fn a_sheet_says_what_the_tiles_do() {
         }
     }
     assert_eq!(squares, 72);
+    assert_eq!(classes.len(), 2, "both classes are somewhere");
     // Neighbours hold the same edge.
     let (west, east) = (&sheets[&(-1, 0)], &sheets[&(0, 0)]);
     let (south, last) = (&sheets[&(0, -1)], POINTS - 1);
