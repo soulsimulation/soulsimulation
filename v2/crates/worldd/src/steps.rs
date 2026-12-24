@@ -5490,7 +5490,11 @@ impl Engine {
             enough: false,
             places: BTreeSet::new(),
         });
+        let had = !b.places.is_empty();
         b.read(places, in_hand, filled, now);
+        if had != !b.places.is_empty() || now % 1_000_000 == 0 {
+            eprintln!("PROBE {} DECIDE in_hand {in_hand} filled {filled} enough {} since {} places {:?} asks {asks:?}", now/50_000, b.enough, b.since/50_000, b.places);
+        }
     }
 
     /// The places whose parts brace what those hold who are leaving build `parent`, when it can bring them
@@ -5517,6 +5521,9 @@ impl Engine {
                 || self.carries.get(a).is_some_and(Carry::lowering)
         };
         if crews.iter().filter(|a| stands(a)).any(down) {
+            for a in crews.iter().filter(|a| stands(a) && down(a)) {
+                eprintln!("PROBE down {} load {:?} raise {} returning {} landing {} lowering {}", show(*a), named_load(tree, *a), self.raise_down(*a), asm.returning(*a), self.carry_landings.contains_key(a), self.carries.get(a).is_some_and(Carry::lowering));
+            }
             return None;
         }
         let mut leaving: BTreeSet<Id> = asks.into_iter().collect();
@@ -5541,7 +5548,9 @@ impl Engine {
         };
         let mut places = BTreeSet::new();
         for body in leaving {
-            let crew = self.activities.holder(body).filter(|a| crews.contains(a))?;
+            let crew = self.activities.holder(body);
+            eprintln!("PROBE leaver {} crew {:?} ours {} phase {:?} busy {:?} carries {:?}", show(body), crew, crew.is_some_and(|a| crews.contains(&a)), crew.and_then(|c| holds_on(tree, c)).map(|h| (h.of(body).is_some(), h.phase, h.load)), crew.map(|c| self.crew_busy(c)), crew.map(|c| self.carries.contains_key(&c)));
+            let crew = crew.filter(|a| crews.contains(a))?;
             let holds = holds_on(tree, crew).filter(|h| h.phase == grips::HELD)?;
             if self.crew_busy(crew) || self.carries.contains_key(&crew) || holds.of(body).is_none()
             {
@@ -5556,7 +5565,9 @@ impl Engine {
             let ours = |b: Id| members.iter().any(|m| m.body == b);
             let hands = asm
                 .structure()
-                .hands_to_brace(tree, plan, place, ready, ours)?;
+                .hands_to_brace(tree, plan, place, ready, ours);
+            eprintln!("PROBE hands {hands:?} members {} left {left:?} ready {:?} loose {loose:?} goals {:?}", members.len(), left.iter().map(|p| ready(*p)).collect::<Vec<_>>(), crews.iter().map(|a| (goal_of(tree, *a), named_load(tree, *a), self.activities.members(*a).map(|m| m.len()))).collect::<Vec<_>>());
+            let hands = hands?;
             if hands > members.len() as u64 {
                 return None;
             }
