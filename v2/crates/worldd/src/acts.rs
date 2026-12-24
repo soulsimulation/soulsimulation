@@ -5977,20 +5977,24 @@ fn into_out_of_sight(
         .find(|t| closed.hidden_from_all(tree, *t))
 }
 
-/// `place-out-of-sight`'s words: why a body may not sit or lie on `on`, `shut` in a closed container or not shown to all,
-/// and the way on.
-fn out_of_sight_words(on: Id, shut: bool) -> String {
-    let (why, next) = match shut {
+/// The refusal of a sit or a lie on `on`, asked directly or waited for in its line, where not everyone may see it
+/// ([`Closed::hidden_from_all`]), with the way on.
+pub(crate) fn out_of_sight(tree: &Tree, closed: &Closed, on: Id) -> Option<Refusal> {
+    if !closed.hidden_from_all(tree, on) {
+        return None;
+    }
+    let (why, next) = match closed.hides(tree, on) {
         true => (
             "is inside a closed container",
-            "take it out, then ask again",
+            "take it out and ask again, or choose another place",
         ),
         false => ("is not shown to everyone", "choose another place"),
     };
-    format!(
-        "{} {why}: a body there would show everybody where it is; next: {next}",
-        replica::world_model::show(on)
-    )
+    let on = replica::world_model::show(on);
+    Some(refusal(
+        sim::orders::OUT_OF_SIGHT,
+        format!("{on} {why}: a body there would show everybody where it is; next: {next}"),
+    ))
 }
 
 /// The name of slot `slot` (1, 2, ... in its entry's order) of `thing`, by its entry.
@@ -7615,12 +7619,10 @@ impl Acts {
             // #8878, from #8882: a body that sits or lies in a place of a thing inside a closed container would name
             // that thing to everybody by its pose. Refused before anything starts, also to a Soul that sees in.
             if by_soul
-                && let Some(on) = into_out_of_sight(tree, &self.closed, entry, form, *node, &all)
+                && let Some(r) = into_out_of_sight(tree, &self.closed, entry, form, *node, &all)
+                    .and_then(|on| out_of_sight(tree, &self.closed, on))
             {
-                first.get_or_insert(refusal(
-                    "place-out-of-sight",
-                    out_of_sight_words(on, self.closed.hides(tree, on)),
-                ));
+                first.get_or_insert(r);
                 continue;
             }
             let mut ambiguous = None;

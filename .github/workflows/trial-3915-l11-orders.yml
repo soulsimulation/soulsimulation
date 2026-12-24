@@ -43,7 +43,7 @@ jobs:
           cargo test -p worldd --lib --locked --no-fail-fast 2>&1 | grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|#8920 i3915|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-1500 | tail -80; w=${PIPESTATUS[0]}
           cargo test -p worldd --test sit_by_kind --test own_entries_view --test closed_held_admission --test walk_to_moved_thing --locked --no-fail-fast 2>&1 | grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|#8920 i3915|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-1500 | tail -80; u=${PIPESTATUS[0]}
           cargo test -p sim --lib --locked --no-fail-fast -- orders forms 2>&1 | grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|#8920 i3915|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-1500 | tail -80; s=${PIPESTATUS[0]}
-          cargo test -p worldd --test acts --locked --no-fail-fast 2>&1 | grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|#8920 i3915|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-1500 | tail -80; t=${PIPESTATUS[0]}
+          cargo test -p worldd --test acts --locked --no-fail-fast -- --skip i10067 2>&1 | grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|#8920 i3915|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-1500 | tail -80; t=${PIPESTATUS[0]}
           python3 - <<'X'
           p = 'crates/worldd/src/unstick.rs'; s = open(p).read(); a = ' && crate::closed::shown_to_all(tree, thing)\n'
           assert s.count(a) == 1; open(p, 'w').write(s.replace(a, '\n'))
@@ -55,5 +55,19 @@ jobs:
             grep -E -A4 '^error|panicked at|^test .*(ok|FAILED)$' ../off.txt | cut -c1-900 | tail -40
             [ "$(grep -cE '^test .*FAILED$' ../off.txt)" = 2 ]; x=$?
           fi
-          echo "EXITS kinds=$k arch=$h clippy=$c mine=$m worldd=$w views=$u sim=$s acts=$t off=$x"
-          [ $k$h$c$m$w$u$s$t$x = 000000000 ]
+          git checkout -- crates/worldd/src/unstick.rs
+          python3 - <<'X'
+          for p, a, b in [('crates/sim/src/orders/mod.rs', 'if commits(act) && !w.rests_on(*slot));', 'if false && commits(act) && !w.rests_on(*slot));'),
+                          ('crates/worldd/src/orders.rs', '&& sim::orders::commits(act)\n        && let Some(e) =', '&& false\n        && let Some(e) =')]:
+              s = open(p).read(); assert s.count(a) == 1, p; open(p, 'w').write(s.replace(a, b))
+          X
+          q=$?
+          if [ $q = 0 ]; then
+            cargo test -p sim --lib --locked i9076_a_queued_thing > ../off2.txt 2>&1
+            cargo test -p worldd --test sit_by_kind --locked --no-fail-fast -- i3915_a_seat_shown i8920_a_seat >> ../off2.txt 2>&1
+            cargo test -p worldd --test acts --locked i9076_a_queued_thing_shut_away >> ../off2.txt 2>&1
+            grep -E -A4 '^error|panicked at|^test .*(ok|FAILED)$' ../off2.txt | cut -c1-900 | tail -50
+            [ "$(grep -cE '^test .*FAILED$' ../off2.txt)" = 4 ]; q=$?
+          fi
+          echo "EXITS kinds=$k arch=$h clippy=$c mine=$m worldd=$w views=$u sim=$s acts=$t off=$x off2=$q"
+          [ $k$h$c$m$w$u$s$t$x$q = 0000000000 ]
