@@ -205,7 +205,7 @@ registerLookFrame({
     const until = performance.now() + WORK_MS; drift?.update(map, v.drift, camera.position, until);
     const direct = luminance(light.sun.color, light.sun.intensity) * Math.max(0, sun.y), rest = luminance(light.hemi.color, light.hemi.intensity);
     if (skyline) {
-      const seen = arrivalOver(); since ||= now; skyline.step(sun, shot ? Infinity : performance.now() + (skyline.ready ? FAR_MS : seen ? SEEN_MS : COVERED_MS)); skyline.group.visible = true; // the plain is there first, before the picture; what is new is not seen yet
+      const seen = arrivalOver(); since ||= now; skyline.send = (t) => renderer.initTexture(t); skyline.step(sun, shot ? Infinity : performance.now() + (skyline.ready ? FAR_MS : seen ? SEEN_MS : COVERED_MS)); skyline.group.visible = true; // the plain is there first, before the picture; what is new is not seen yet
       if (!skyline.ready) { stood = -1; skyline.picture.visible = true; }
       else if (stood !== 1) {
         if (stood < 0) { stood = drawn = 0; came = `${Math.round(now - since)} ms after the look began, ${seen ? 'seen' : 'under the cover'}`; }

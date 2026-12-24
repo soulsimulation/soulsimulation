@@ -155,6 +155,8 @@ export class Skyline {
   ready = false;
   readonly rocks: THREE.MeshStandardMaterial[] = [];
   readonly picture: THREE.Mesh;
+  /** Sends a picture to the card now, not in the frame that first draws it. */
+  send: (picture: THREE.Texture) => void = () => {};
   /** Metres of air that leave a third of what lies behind them: the world's own number. */
   readonly air: number;
   private readonly shown = new Map<Range, Shown>();
@@ -192,7 +194,7 @@ export class Skyline {
     const steps = (atOnce ? [1] : [ROUGH, 1]).map((scale) => ranges.map((range) => [range, this.asked(range, scale, sun)] as const));
     this.floor = new THREE.Mesh(plainGeometry(yield* floor), this.plain); this.floor.name = 'look far plain'; this.middle.set(cx, cz); this.put(this.floor, 1e6 - 2); yield;
     for (const step of steps) {
-      for (const [range, side] of step) this.side(range, yield* side), yield;
+      for (const [range, side] of step) yield* this.side(range, yield* side);
       while (this.unseen.size) yield true;
       this.ready = true;
     }
@@ -205,9 +207,11 @@ export class Skyline {
     const rows = Math.max(12, Math.min(TALLEST_ROWS, Math.ceil(top / range.away / DEG * texels)));
     return this.desk.ask({ side: { heights, step, rows, seed: 17 + range.layer * 101 }, lit: { of: this.ranges.indexOf(range), ranges: this.ranges, sun } });
   }
-  /** Puts one range up, or in the place of its rougher picture. */
-  private side(range: Range, { relief: side, picture: a, light: b }: Bare) {
+  /** Puts one range up, or in the place of its rougher picture. Its pictures have up to 7 MB each: they go to the card in a frame of their
+   *  own each, or the frame in which it changes would be a long one. */
+  private *side(range: Range, { relief: side, picture: a, light: b }: Bare): Generator<Turn, void, void> {
     const { width, rows } = side, was = this.shown.get(range), picture = texture(a, width, rows), light = texture(b, width, rows), geometry = sideGeometry(range, side, this.level, airBefore(range, this.ranges)); let mesh = was?.mesh;
+    let kept = false; try { for (const t of [picture, light]) { this.send(t); if (!this.desk.hurry) yield true; } kept = true; } finally { if (!kept) { picture.dispose(); light.dispose(); } }
     if (!mesh) {
       const material = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 }); material.name = 'look far rock'; this.rocks.push(material);
       const own = { uRockSide: { value: picture }, uRockLit: { value: light } }; material.userData.rock = own;
@@ -236,7 +240,7 @@ export class Skyline {
     this.desk.hurry = until === Infinity;
     while (this.work && (until === Infinity || performance.now() < until)) { const turn = this.work.next(); if (turn.done) this.work = null; else if (turn.value) break; }
   }
-  dispose() { this.group.removeFromParent(); this.work = null; this.desk.close(); for (const m of this.unseen.keys()) m.colorWrite = m.depthWrite = true; this.unseen.clear(); for (const m of this.group.children) (m as THREE.Mesh).geometry.dispose(); for (const s of this.shown.values()) { s.picture.dispose(); s.light.dispose(); } for (const m of this.rocks) m.dispose(); this.picture.visible = true; }
+  dispose() { this.group.removeFromParent(); this.work?.return(); this.work = null; this.desk.close(); for (const m of this.unseen.keys()) m.colorWrite = m.depthWrite = true; this.unseen.clear(); for (const m of this.group.children) (m as THREE.Mesh).geometry.dispose(); for (const s of this.shown.values()) { s.picture.dispose(); s.light.dispose(); } for (const m of this.rocks) m.dispose(); this.picture.visible = true; }
 }
 /** The hook that makes a ground material stand beyond the view. */
 export function farGround(material: THREE.MeshStandardMaterial) {
