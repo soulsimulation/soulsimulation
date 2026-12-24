@@ -17,20 +17,20 @@ const LARGE = 100_000;
 
 /** Copies the page draws in one go, of one model (InstancedMesh) or of several (BatchedMesh). */
 type Many = THREE.InstancedMesh | THREE.BatchedMesh;
-const isMany = (o: THREE.Object3D): o is Many => (o as THREE.InstancedMesh).isInstancedMesh === true || (o as THREE.BatchedMesh).isBatchedMesh === true;
+export const isMany = (o: THREE.Object3D): o is Many => (o as THREE.InstancedMesh).isInstancedMesh === true || (o as THREE.BatchedMesh).isBatchedMesh === true;
 /** Counts up when any of them is moved. */
-const movesOf = (m: Many) => (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).instanceMatrix.version : (m as unknown as { _matricesTexture: THREE.Texture | null })._matricesTexture?.version ?? 0;
-const countOf = (m: Many) => (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).count : (m as THREE.BatchedMesh).instanceCount;
+export const movesOf = (m: Many) => (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).instanceMatrix.version : (m as unknown as { _matricesTexture: THREE.Texture | null })._matricesTexture?.version ?? 0;
+export const countOf = (m: Many) => (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).count : (m as THREE.BatchedMesh).instanceCount;
 
 /** Places in the list of copies, taken out ones included. */
-const slotsOf = (m: Many) => (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).count : (m as unknown as { _instanceInfo: unknown[] })._instanceInfo.length;
-const matricesOf = (m: Many): THREE.TypedArray | Float32Array => (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).instanceMatrix.array : (m as unknown as { _matricesTexture: THREE.DataTexture | null })._matricesTexture?.image.data ?? new Float32Array();
+export const slotsOf = (m: Many) => (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).count : (m as unknown as { _instanceInfo: unknown[] })._instanceInfo.length;
+export const matricesOf = (m: Many): THREE.TypedArray | Float32Array => (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).instanceMatrix.array : (m as unknown as { _matricesTexture: THREE.DataTexture | null })._matricesTexture?.image.data ?? new Float32Array();
 const isLarge = (o: THREE.Object3D): o is THREE.Mesh => { const m = o as THREE.Mesh; return m.isMesh && !isMany(m) && !(m as THREE.SkinnedMesh).isSkinnedMesh && ((m.geometry?.index ?? m.geometry?.attributes.position)?.count ?? 0) > LARGE * 3; };
 
 type Watched = { print: number; since: number; changes: number; last: number; moves: boolean };
 /** One number for where a thing stands, how it is turned and how large it is. */
 const WEIGHT = [3.1, 4.3, 5.3, 0, 6.1, 7.7, 8.9, 0, 9.7, 10.3, 11.3, 0, 11.9, 13.3, 17.1, 0];
-const printOf = ({ elements }: THREE.Matrix4) => elements.reduce((sum, v, i) => sum + v * WEIGHT[i], 0);
+export const printOf = ({ elements }: THREE.Matrix4) => elements.reduce((sum, v, i) => sum + v * WEIGHT[i], 0);
 /** How a still thing stands in a map: where, with how many triangles, and where each copy of it is. */
 export type Stand = { at: number; triangles: number; places?: ArrayLike<number> };
 export const standOf = (o: THREE.Object3D, triangles: number): Stand => ({ at: printOf(o.matrixWorld), triangles, places: isMany(o) ? matricesOf(o).slice(0, slotsOf(o) * 16) : undefined });

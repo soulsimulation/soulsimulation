@@ -7,6 +7,15 @@ import { castersOf, fitSun, StillSun, SUN_STEP } from './still-sun.ts';
 const BOX = [-108, -3, -76, 108, 58, 76] as const, WIDE = 3840, HIGH = 2880;
 const sunAt = (up: number, round = 20): [number, number, number] => { const u = up * Math.PI / 180, r = round * Math.PI / 180; return [Math.cos(u) * Math.sin(r), Math.sin(u), -Math.cos(u) * Math.cos(r)]; };
 
+/** The copies drawn in a pass, by its list of names. */
+const copiesIn = new WeakMap<string[], string[]>();
+/** Where each copy a mesh draws stands, east and north, after its name. */
+function copiesOf(m: THREE.Mesh): string[] {
+  const at = new THREE.Matrix4(), one = m as THREE.InstancedMesh, many = m as THREE.BatchedMesh, name = () => { const e = at.premultiply(m.matrixWorld).elements; return `${m.name} ${+e[12].toFixed(2)},${+e[14].toFixed(2)}`; };
+  if (one.isInstancedMesh) return Array.from({ length: one.count }, (_, i) => { one.getMatrixAt(i, at); return at.elements[0] || at.elements[5] ? name() : ''; }).filter(Boolean);
+  if (many.isBatchedMesh) return Array.from({ length: many.instanceCount }, (_, i) => { many.getMatrixAt(i, at); return many.getVisibleAt(i) ? name() : ''; }).filter(Boolean);
+  at.identity(); return [name()];
+}
 /** A renderer that only notes which shadow map is cleared and what is drawn into it. */
 function rig() {
   const passes: { light: string; cleared: boolean; drawn: string[] }[] = [], names = new Map<THREE.Light, string>();
@@ -15,8 +24,8 @@ function rig() {
     if (!this.autoUpdate && !this.needsUpdate) return;
     for (const l of lights) {
       if (!l.shadow.autoUpdate && !l.shadow.needsUpdate) continue;
-      const drawn: string[] = []; passes.push({ light: names.get(l) ?? 'still', cleared: false, drawn }); renderer.clear(); l.shadow.updateMatrices(l); l.shadow.needsUpdate = false;
-      const walk = (o: THREE.Object3D) => { if (!o.visible) return; const m = o as THREE.Mesh; if (m.isMesh && m.castShadow) drawn.push(Number.isFinite(m.geometry.drawRange.count) ? `${m.name} ${m.geometry.drawRange.start}+${m.geometry.drawRange.count}` : m.name); o.children.forEach(walk); };
+      const drawn: string[] = [], copies: string[] = []; passes.push({ light: names.get(l) ?? 'still', cleared: false, drawn }); copiesIn.set(drawn, copies); renderer.clear(); l.shadow.updateMatrices(l); l.shadow.needsUpdate = false;
+      const walk = (o: THREE.Object3D) => { if (!o.visible) return; const m = o as THREE.Mesh; if (m.isMesh && m.castShadow) copies.push(...copiesOf(m)); if (m.isMesh && m.castShadow) drawn.push(Number.isFinite(m.geometry.drawRange.count) ? `${m.name} ${m.geometry.drawRange.start}+${m.geometry.drawRange.count}` : m.name); o.children.forEach(walk); };
       walk(root);
     }
     this.needsUpdate = false;
@@ -188,4 +197,39 @@ void test('copies the page draws together throw their shadow in the whole box to
   trees.setMatrixAt(0, new THREE.Matrix4().makeScale(0, 0, 0)); trees.instanceMatrix.needsUpdate = true; all = [];
   for (let i = 1; i <= 4; i++) { const now = frame(i * 16); assert.deepEqual(into(now, 'sun'), ['Soul']); all.push(...now); }
   assert.equal(keeper.stats.rounds, 2); assert.ok(into(all, 'still').includes('trees')); assert.ok(trees.castShadow && trees.visible);
+});
+
+/** Once the map is shown: which copies stand in it, and which in the page's square, in the same picture. */
+function thrown({ frame, keeper, state }: ReturnType<typeof rig>, from: number) {
+  let t = from, map: string[] = []; const { rounds } = keeper.stats; state.revision++;
+  while (keeper.stats.rounds === rounds) { const all = frame(t += 16); if (all.some((p) => p.light === 'still' && p.cleared)) map = []; map.push(...all.filter((p) => p.light === 'still').flatMap((p) => copiesIn.get(p.drawn)!)); assert.ok(t < from + 1000); }
+  return { map, square: frame(t += 16).filter((p) => p.light === 'sun').flatMap((p) => copiesIn.get(p.drawn)!), t };
+}
+const EDGE = { inside: [0, 0], 'just inside': [106.9, 0], 'half in, half out': [108, 20], 'just outside': [109.1, 0], 'before the door': [-25, -93], 'far off': [400, 300] } as const;
+
+void test('a thing throws one shadow: inside the box from the whole map, outside it or on its line in the page\'s square', () => {
+  const r = rig(), { still, mesh, scene } = r;
+  for (const [name, [x, z]] of Object.entries(EDGE)) { const m = mesh(name); m.geometry = new THREE.SphereGeometry(1); m.position.set(x, 0, z); still.push(m); } scene.updateMatrixWorld(true);
+  const { map, square } = thrown(r, 0), has = (all: string[], name: string) => all.filter((n) => n.startsWith(`${name} `)).length;
+  for (const name of Object.keys(EDGE)) { const inside = name === 'inside' || name === 'just inside'; assert.deepEqual([has(map, name), has(square, name)], inside ? [1, 0] : [0, 1], name); }
+  assert.deepEqual([has(map, 'house'), has(square, 'house')], [3, 0], 'in three portions');
+});
+
+for (const kind of ['one model', 'several models'] as const) void test(`copies drawn together (${kind}) on both sides of the walls: each throws one shadow, also after one was carried in`, () => {
+  const r = rig(), { scene } = r, shape = new THREE.SphereGeometry(1, 8, 6), places = Object.values(EDGE), at = ([x, z]: readonly [number, number]) => new THREE.Matrix4().makeTranslation(x, 0, z);
+  const one = new THREE.InstancedMesh(shape, new THREE.MeshBasicMaterial(), places.length + 1), many = new THREE.BatchedMesh(16, 200, 1000), stones = kind === 'one model' ? one : many; stones.name = 'stones'; stones.castShadow = true; scene.add(stones); scene.updateMatrixWorld(true);
+  const id = many.addGeometry(shape); places.forEach((p, i) => { one.setMatrixAt(i, at(p)); many.setMatrixAt(many.addInstance(id), at(p)); }); one.setMatrixAt(places.length, new THREE.Matrix4().makeScale(0, 0, 0)); one.instanceMatrix.needsUpdate = true;
+  const only = (all: string[]) => all.filter((n) => n.startsWith('stones')).sort(), names = (...at: (readonly [number, number])[]) => at.map(([x, z]) => `stones ${x},${z}`).sort();
+  const first = thrown(r, 0); assert.deepEqual(only(first.map), names(EDGE.inside, EDGE['just inside'])); assert.deepEqual(only(first.square), names(EDGE['half in, half out'], EDGE['just outside'], EDGE['before the door'], EDGE['far off']));
+  assert.ok(stones.visible && stones.castShadow); if (stones === many) for (let i = 0; i < places.length; i++) assert.ok(many.getVisibleAt(i), 'all are seen by the camera again'); assert.ok(!scene.children.some((c) => c !== stones && c.name === 'stones'), 'no stand-in stays in the scene');
+  stones.setMatrixAt(4, at([10, 10])); one.instanceMatrix.needsUpdate = true; const now = r.frame(first.t + 16).flatMap((p) => copiesIn.get(p.drawn)!); assert.ok(only(now).includes('stones 10,10'), 'at once');
+  const then = thrown(r, first.t + 32); assert.deepEqual(only(then.map), names(EDGE.inside, EDGE['just inside'], [10, 10])); assert.deepEqual(only(then.square), names(EDGE['half in, half out'], EDGE['just outside'], EDGE['far off']));
+});
+
+void test('a world\'s stones outside are drawn in blocks, so that the square draws only the ones near it', () => {
+  const r = rig(), { scene, keeper } = r, stones = new THREE.InstancedMesh(new THREE.SphereGeometry(0.5, 8, 6), new THREE.MeshBasicMaterial(), 400); stones.name = 'stones'; stones.castShadow = true; scene.add(stones);
+  for (let i = 0; i < 400; i++) stones.setMatrixAt(i, new THREE.Matrix4().makeTranslation(120 + (i % 20) * 24, 0, Math.floor(i / 20) * 24));
+  thrown(r, 0); const back = keeper.outside(scene); const blocks = scene.children.filter((c) => c !== stones && c.name === 'stones') as THREE.InstancedMesh[]; back();
+  assert.equal(blocks.reduce((n, b) => n + b.count, 0), 400); assert.ok(blocks.length >= 100 && blocks.length < 160, `${blocks.length} blocks`); assert.ok(blocks.every((b) => b.frustumCulled && b.boundingSphere!.radius < 40));
+  assert.deepEqual({ ...keeper.stats.outside, triangles: 0 }, { things: 0, copies: 400, blocks: blocks.length, triangles: 0 });
 });

@@ -51,9 +51,10 @@ export function bakeReason(last: BakeState | null, now: BakeKey, at: number): 'f
 type ShadowRender = THREE.WebGLRenderer['shadowMap']['render'];
 /** Someone who keeps the cached map himself (`userData.stillShadow` of the cached light; rendering/look/still-sun.ts): asked
  *  in every shadow pass of the scene, he draws what he needs with the page's own pass and says which still things his map
- *  holds; the rest is drawn into the sun's own map, with what moves. Until his first map is complete he is not `ready` and
- *  answers nothing, and the page keeps the cached map as it does without him. */
-export type StillShadow = { readonly ready: boolean; draw(render: ShadowRender, camera: THREE.Camera): readonly THREE.Object3D[] | undefined };
+ *  holds; the rest is drawn into the sun's own map, with what moves. Of copies drawn together his map may hold a part:
+ *  `outside` shows the others for that pass, until the function that comes back is called. Until his first map is complete
+ *  he is not `ready` and answers nothing, and the page keeps the cached map as it does without him. */
+export type StillShadow = { readonly ready: boolean; draw(render: ShadowRender, camera: THREE.Camera): readonly THREE.Object3D[] | undefined; outside(scene: THREE.Scene): () => void };
 export type SunShadowSource = {
   /** False: the cached map is cleared (casts nothing) and the sun's map draws everything, as without the cache. */
   enabled: () => boolean;
@@ -134,7 +135,8 @@ export class SunShadowCache {
     // a stand-in for the shadow pass alone is shown by its hook in the pass itself (gen-mesh/shadow-proxy.ts)
     const quiet = kept?.filter((o) => o.castShadow) ?? []; for (const o of quiet) o.castShadow = false;
     this.stats.statics = statics.length; this.stats.hidden = hidden.length;
-    try { return this.original.call(map, lights, scene, camera); } finally { for (const o of hidden) o.visible = true; for (const o of quiet) o.castShadow = true; }
+    const back = kept && this.keeper?.outside(scene);
+    try { return this.original.call(map, lights, scene, camera); } finally { back?.(); for (const o of hidden) o.visible = true; for (const o of quiet) o.castShadow = true; }
   }
 
   /** Still things (whose ancestors are all shown) into the cached map; the proxy hook first, as in the scene. */
