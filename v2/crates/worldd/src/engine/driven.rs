@@ -14,7 +14,8 @@
 //!   for a way round; after [`WAYS_MOST`] of those it is put down there. No walker steps onto booked ground
 //!   ([`Booked`]), and a thing that waits has booked only what it stands on.
 //! - **`carrier:stop`** (or `carrier:land`) from any rider, always taken: it brakes and is put down. So it is at its
-//!   way's end, and when nobody drives it any more.
+//!   way's end, and when nobody drives it any more. A steer whose way is still searched is overtaken by a stop, and by a
+//!   later steer, whether it stands or goes ([`Road::overtaken`]).
 //! - **Put down** ([`crate::carrier::put_down`]) it is an ordinary standing thing again: its places are where it stands,
 //!   and there is room beside it for each of its riders to step off, since its way had that all along.
 //! - **What it says.** [`F_STEER`] on the thing: who drives it, where to, and, while it waits, since when, until when at
@@ -25,6 +26,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use replica::effects::{Actor, Cause, Refusal};
 use replica::encode::Value;
@@ -146,6 +148,8 @@ pub struct DriveAsk {
     from: Pose,
     to: Xz,
     seek: Seek,
+    /// Nobody asks for it any more: the search ends where it is.
+    over: Arc<AtomicBool>,
 }
 
 /// How many poses the way thread tries before it turns to what else is asked of it.
@@ -154,6 +158,9 @@ const SLICE: usize = 32;
 impl DriveAsk {
     /// Searches on: what it came to, once that is known.
     pub fn go_on(&mut self) -> Option<Found> {
+        if self.over.load(Ordering::Relaxed) {
+            return Some(Found::None(None));
+        }
         self.seek.go(SLICE)
     }
 }
@@ -216,6 +223,8 @@ pub(super) struct Road {
     /// The open ground as the walkers have it: its node, its version, its surface and its heights.
     ground: Option<(Id, u64, Surface, Option<Arc<Terrain>>)>,
     asked: Vec<DriveAsk>,
+    /// The steers whose ways are searched, each with its thing and what ends its search.
+    searched: BTreeMap<Id, (Id, Arc<AtomicBool>)>,
     /// The ways come back, by the steer that asked, with where the thing stood; and those the world asked for.
     found: BTreeMap<Id, (Pose, Found)>,
     /// The steers waiting for their way that a stop or a later steer overtook: refused when it comes.
@@ -690,13 +699,8 @@ impl Engine {
                 match self.ground_for(town, id, &d.going.make, from) {
                     Ok(mut ground) if !self.road.off => {
                         ground.about = self.standing_about(c, id, town.ground, now);
-                        self.road.asked.push(DriveAsk {
-                            thing: id,
-                            intent,
-                            from,
-                            to,
-                            seek: Seek::new(ground, d.going.make.clone(), from, to),
-                        });
+                        let seek = Seek::new(ground, d.going.make.clone(), from, to);
+                        self.road.ask(id, intent, (from, to), seek);
                         d.looks = Looks::Out(intent);
                     }
                     _ => {
@@ -783,7 +787,8 @@ impl Engine {
         let Some(mut d) = self.road.on.remove(&id) else {
             return;
         };
-        if d.looks != Looks::Out(None) || d.ends || d.going.at(now) != from {
+        let asked = d.looks == Looks::Out(None) && d.order.to == to;
+        if !asked || d.ends || d.going.at(now) != from {
             self.road.on.insert(id, d);
             return;
         }
@@ -912,7 +917,7 @@ impl Engine {
             let Some(d) = self.road.on.get_mut(&id) else {
                 return Err(refusal(
                     "not-moving",
-                    format!("{} stands; next: rise to get off", show(id)),
+                    format!("{} stands and stays; next: rise to get off", show(id)),
                 ));
             };
             d.order.does = Does::Stops;
@@ -977,13 +982,8 @@ impl Engine {
             } else {
                 let mut ground = self.ground_for(town, id, &driven.make, from)?;
                 ground.about = self.standing_about(c, id, town.ground, now);
-                self.road.asked.push(DriveAsk {
-                    thing: id,
-                    intent: Some(a.id),
-                    from,
-                    to,
-                    seek: Seek::new(ground, driven.make, from, to),
-                });
+                let seek = Seek::new(ground, driven.make, from, to);
+                self.road.ask(id, Some(a.id), (from, to), seek);
             }
             self.waiting.insert(a.id, a.clone());
             return Ok(());
@@ -1049,6 +1049,7 @@ impl Engine {
             self.road.back.push((ask.thing, ask.from, ask.to, found));
             return None;
         };
+        self.road.searched.remove(&intent);
         let act = self.waiting.remove(&intent)?;
         self.road.found.insert(intent, (ask.from, found));
         Some(act)
@@ -1125,33 +1126,48 @@ impl Road {
     pub(super) fn late(&mut self, intent: Id) {
         self.found.remove(&intent);
         self.over.remove(&intent);
+        if let Some((_, over)) = self.searched.remove(&intent) {
+            over.store(true, Ordering::Relaxed);
+        }
     }
 
-    /// The steer that waits for thing `id`'s way, asked under way, is overtaken by `later`, a stop or another steer: it
-    /// never sets the thing off again, and is answered when its search ends, one not begun yet at once.
+    /// A way for thing `id` is to be searched, for the steer `intent` or for the world itself.
+    fn ask(&mut self, thing: Id, intent: Option<Id>, (from, to): (Pose, Xz), seek: Seek) {
+        let over = Arc::new(AtomicBool::new(false));
+        if let Some(intent) = intent {
+            self.searched.insert(intent, (thing, over.clone()));
+        }
+        self.asked.push(DriveAsk {
+            thing,
+            intent,
+            from,
+            to,
+            seek,
+            over,
+        });
+    }
+
+    /// Every steer that still waits for thing `id`'s way, asked where it stands or under way, is overtaken by `later`, a
+    /// stop or another steer: it never sets the thing off, and its search ends, so it is answered at once.
     fn overtaken(&mut self, id: Id, later: Id) {
-        let Some(d) = self.on.get_mut(&id) else {
-            return;
-        };
-        let (Looks::Ask(_, Some(intent)) | Looks::Out(Some(intent))) = d.looks else {
-            return;
-        };
-        if intent == later {
-            return;
+        if let Some(d) = self.on.get_mut(&id) {
+            match d.looks {
+                Looks::Ask(to, Some(intent)) if intent != later => {
+                    d.looks = Looks::No;
+                    let from = way::pose_of(&d.going.table, d.going.placed, 0);
+                    let seek = Seek::new(d.ground.clone(), d.going.make.clone(), from, to);
+                    self.ask(id, Some(intent), (from, to), seek);
+                }
+                Looks::Out(Some(intent)) if intent != later => d.looks = Looks::No,
+                _ => {}
+            }
         }
-        self.over.insert(intent);
-        if let Looks::Ask(to, _) = d.looks {
-            // A search for where it is already: over with its first look.
-            let from = way::pose_of(&d.going.table, d.going.placed, 0);
-            self.asked.push(DriveAsk {
-                thing: id,
-                intent: Some(intent),
-                from,
-                to,
-                seek: Seek::new(d.ground.clone(), d.going.make.clone(), from, from.at),
-            });
+        for (&intent, (thing, over)) in &self.searched {
+            if *thing == id && intent != later {
+                over.store(true, Ordering::Relaxed);
+                self.over.insert(intent);
+            }
         }
-        d.looks = Looks::No;
     }
 }
 
