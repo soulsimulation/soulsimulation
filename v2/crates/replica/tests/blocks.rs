@@ -524,6 +524,65 @@ fn a_refused_part_leaves_the_records_as_they_were() {
     assert_eq!(w.seal().hashes(), before);
 }
 
+/// #10197: the copies of a world share one ground, and an edit gives those that take it another. One that reads on, on
+/// another thread, while the edit and its undo land has the old ground, whole, to the end.
+#[test]
+fn a_copy_that_reads_on_while_an_edit_lands_has_the_old_ground_whole() {
+    let mut w = World::new(Audience::Everyone, true, ground(14, &hills));
+    let was = w.tiles();
+    w.seal();
+    let before = w.field_hash();
+    let old = w.replica.tree().frozen();
+    let ground_id = w.ground;
+    let fields = |t: &Tree| {
+        let n = t.node(t.handle(ground_id).unwrap()).unwrap();
+        std::sync::Arc::clone(n.shared_fields())
+    };
+    let shared = fields(&old);
+    assert!(std::sync::Arc::ptr_eq(&shared, &fields(w.replica.tree())));
+    let (reading, landed) = (
+        std::sync::atomic::AtomicBool::new(false),
+        std::sync::atomic::AtomicBool::new(false),
+    );
+    std::thread::scope(|s| {
+        use std::sync::atomic::Ordering::SeqCst;
+        let reader = s.spawn(|| {
+            let mut times = 0;
+            loop {
+                // Whether the last edit had landed before this look: then the look is the last.
+                let last = landed.load(SeqCst);
+                let n = old.node(old.handle(ground_id).unwrap()).unwrap();
+                assert_eq!(n.fields()[&TILES], was, "look {times}");
+                times += 1;
+                reading.store(true, SeqCst);
+                if last {
+                    return times;
+                }
+            }
+        });
+        while !reading.load(SeqCst) && !reader.is_finished() {
+            std::thread::yield_now();
+        }
+        for k in 0..6 {
+            // Three tiles of three blocks, there and back.
+            let height = |x: i64, z: i64| hills(x, z) + if k % 2 == 0 { 5_000 } else { 0 };
+            let at = [(-7, -7), (0, 0), (6, 6)];
+            w.write(at.map(|(x, z)| tile(x, z, &height)).to_vec(), None);
+        }
+        landed.store(true, SeqCst);
+        assert!(reader.join().unwrap() > 1);
+    });
+    // The world took every edit, the last undoing the one before; the copy never saw any.
+    assert_eq!(w.tiles(), was);
+    w.seal();
+    assert_eq!(w.field_hash(), before);
+    w.write(vec![tile(0, 0, &flat)], None);
+    assert_ne!(w.tiles(), was);
+    let held = fields(&old);
+    assert_eq!(held[&TILES], was);
+    assert!(std::sync::Arc::ptr_eq(&shared, &held));
+}
+
 #[test]
 fn an_index_and_its_blocks_have_their_nodes_audience() {
     let kind = {
