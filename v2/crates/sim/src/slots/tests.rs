@@ -2335,7 +2335,9 @@ fn e11d_a_restart_mid_climb_climbs_on_by_the_climbs_rule_not_through_another_hul
     let build = replica::kinds::sizes::Build::STANDARD;
     let r = w
         .slots
-        .resume(&wet, &floor, b, frame, at, Quat::IDENTITY, build);
+        .resume(&wet, &floor, b, frame, at, Quat::IDENTITY, build, &|_| {
+            false
+        });
     let super::Resumed::Climbs(to) = r else {
         panic!("climbs on: {r:?}")
     };
@@ -2359,7 +2361,9 @@ fn e11d_a_restart_mid_climb_climbs_on_by_the_climbs_rule_not_through_another_hul
     };
     let r = w
         .slots
-        .resume(&dry, &floor, b, frame, at, Quat::IDENTITY, build);
+        .resume(&dry, &floor, b, frame, at, Quat::IDENTITY, build, &|_| {
+            false
+        });
     assert_eq!(r, super::Resumed::Held, "no clean way: left where it is");
     assert_eq!(r.name(), "resume-held");
     let p = super::placed_off(&floor, b, frame, at, Quat::IDENTITY, build).unwrap();
@@ -5124,6 +5128,7 @@ fn i5695_a_restart_mid_rise_carries_the_body_down_to_its_floor() {
         p.position,
         p.orientation,
         STANDARD_BUILD,
+        &|_| false,
     );
     let to = Vec3::new(p.position.x, 0, p.position.z);
     assert_eq!(r, super::Resumed::Climbs(to));
@@ -6678,4 +6683,61 @@ fn i10182_nobody_new_gets_on_a_line_whose_wait_is_over() {
         held.contains("it stands now for somebody or something"),
         "{held}"
     );
+}
+
+/// #10182: whoever asks for a place in a thing that goes from stop to stop, while it is away, hears of the stop nearest
+/// to them and when it stands there, not of the stop it comes to first: at that stop they wait, else they walk there.
+#[test]
+fn i10182_whoever_asks_for_a_line_hears_when_it_stands_at_the_stop_nearest_to_them() {
+    use crate::courses::{Course, Shape, Station};
+    use replica::world_model::show;
+    const S: i64 = 1_000_000;
+    let mut w = world(chair());
+    let home = w.slots.place(w.chair).expect("the chair").point;
+    let far = Vec3::new(home.x, home.y, home.z + 30 * S);
+    let station = |at| Station { at, dwell: 10 * S };
+    let course = Course {
+        stations: vec![station(home), station(far)],
+        shape: Shape::ThereAndBack,
+        speed: S,
+        t0: 0,
+        within: 300 * S,
+        going: Default::default(),
+    };
+    let [here, there] = [w.bodies[0], w.bodies[1]];
+    let stops = vec![(0, here, home), (1, there, far)];
+    let done = (w.slots).calls(w.chair, &course, home, stops, 60 * S);
+    done.expect("a course");
+    // On its way to the far stop.
+    let now = 20 * S;
+    let table = &w.slots.moving[&w.chair].0;
+    let stands = |k: usize| (table.next(now, Some(k), 1)[0].arrives - now + S - 1) / S;
+    let (back, first) = (stands(0), stands(1));
+    assert!(first < back, "it comes to the far one first");
+    let ask = |z: i64| {
+        let from = Vec3::new(home.x, home.y, home.z + z * S);
+        let r = (w.slots).boardable_from(w.chair, now, from, crate::gaits::WALK.speed);
+        r.expect_err("it is on its way")
+    };
+    let wait = |s: i64| {
+        let s = u64::try_from(s).expect("ahead");
+        replica::intents::NextStep::Wait { s }
+    };
+    for (z, stop, s) in [(-2, here, back), (32, there, first)] {
+        let told = ask(z);
+        let said = format!(
+            "is on its way; you are at {}, and it stands there in {s} s; next: wait {s} s, then ask again",
+            show(stop)
+        );
+        assert!(told.refusal.detail.ends_with(&said), "{told}");
+        assert_eq!(told.next.as_deref(), Some(&wait(s)), "{told}");
+    }
+    let told = ask(-20);
+    let said = format!(
+        "the stop nearest to you is {}, 20 m off, and it stands there in {back} s; next: walk there and ask again as it \
+         stands",
+        show(here)
+    );
+    assert!(told.refusal.detail.ends_with(&said), "{told}");
+    assert_eq!(told.next, None, "{told}");
 }

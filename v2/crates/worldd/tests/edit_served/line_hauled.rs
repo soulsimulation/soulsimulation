@@ -53,7 +53,7 @@ fn seeded(tag: &str) -> Line {
     let entries = ["locomotive", "rail_wagon", "tram_stop"].map(|k| format!("vehicles/{k}.json"));
     let entries: Vec<&str> = entries.iter().map(String::as_str).collect();
     let ids = ["way", "engine", "car_1", "car_2", "near", "far"];
-    made(tag, &entries, &kinds, &things, &ids, "engine", (-48, -108))
+    made(tag, &entries, &kinds, &things, &ids, "engine", ((-48, -108), 0))
 }
 
 /// Every one of its things, the first one first.

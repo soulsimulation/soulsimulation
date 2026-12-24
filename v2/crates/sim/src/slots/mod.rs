@@ -1197,6 +1197,10 @@ pub const CLIMB_RATE: i64 = crate::gaits::WALK.speed / 2;
 /// holds, µm ([`Slots::line_at`]): a body's own clearance, since a climb starts where the body stood.
 const STEP_ASIDE_ON_LINE: i64 = 300_000;
 
+/// How far from the line of a step off a place a restart still finds a body on it, µm ([`Slots::way_begun`], #10249):
+/// the step of the grid a climb out's landing is searched on.
+const ON_WAY_OUT: i64 = CLIMB_STEP;
+
 /// How far above its floor a restart sets a body down at once, µm ([`Slots::resume`], #5695): a walk's climb in one
 /// 50 ms tick at [`CLIMB_RATE`], 35 mm. A body higher above it is carried down at that rate.
 pub const RESUME_ABOVE: i64 = CLIMB_RATE / 20;
@@ -1450,6 +1454,9 @@ struct Calling {
     /// From when on nobody new gets on where it stands, once it waits there ([`Slots::shuts`]).
     shuts: Option<Micros>,
 }
+
+/// How near to a stop one is told to wait there, not to walk there, µm.
+const BY_A_STOP: i64 = 12_000_000;
 
 /// How long before a line leaves its stop a rider may still begin to get off, µs: a few ticks, so that it is never begun
 /// in the tick it leaves in. It then waits for them.
@@ -1969,7 +1976,8 @@ impl Slots {
             return self.boardable(thing, now);
         };
         // The next time it stands there that leaves room for the walk, and to cross.
-        let walk = (i128::from(away(place)) * 1_000_000 / i128::from(speed.max(1))) as i64;
+        let far = away(place);
+        let walk = (i128::from(far) * 1_000_000 / i128::from(speed.max(1))) as i64;
         let same = |k: &usize| line.stops.iter().any(|(j, s, _)| j == k && s == stop);
         let comes = (t.next(at, None, 2 * line.stops.len()).into_iter())
             .filter(|s| same(&s.station) && s.arrives > at)
@@ -1978,20 +1986,37 @@ impl Slots {
             return self.boardable(thing, now);
         };
         let s = secs_until(comes.arrives, at);
-        let far = away(place) / 1_000_000;
-        let words = format!(
-            "{} stands too far off to be reached before it leaves, or is on its way; the stop nearest to you is {}, {far} \
-             m off, and it stands there in {s} s, at {} us",
-            show(thing),
-            show(*stop),
-            comes.arrives
-        );
+        let how = match (&here, t.stopped(at).ok().flatten()) {
+            (None, _) => "leaves its stop before you are there",
+            (_, Some(_)) => "is leaving its stop",
+            _ => "is on its way",
+        };
         let held = if held(t) { HELD } else { "" };
-        let detail = format!("{words}{held}; next: walk there and ask again as it stands");
+        let by = far <= BY_A_STOP;
+        let near = if by {
+            format!("you are at {}", show(*stop))
+        } else {
+            let m = far / 1_000_000;
+            format!("the stop nearest to you is {}, {m} m off", show(*stop))
+        };
+        let words = format!(
+            "{} {how}; {near}, and it stands there in {s} s{held}",
+            show(thing)
+        );
+        // Whoever is at the stop waits there; whoever is not goes there first.
+        if by {
+            return Err(wait_told("boarding-frame-away", words, Some(s.max(1))));
+        }
+        let detail = format!("{words}; next: walk there and ask again as it stands");
         Err(Told::from(Refusal {
             name: "boarding-frame-away",
             detail,
         }))
+    }
+
+    /// Whether `thing` goes from stop to stop ([`Slots::calls`]): one asks for it from a stop ([`Slots::boardable_from`]).
+    pub fn has_stops(&self, thing: Id) -> bool {
+        self.calling.contains_key(&thing)
     }
 
     /// #9075: when thing `thing`, moving on a course of its own, next rests at a stop from world time `now`, with a
@@ -2113,12 +2138,14 @@ impl Slots {
     /// standing slot under way, #5669), it is carried on down to the floor under it ([`Resumed::Climbs`], #5695); more
     /// than [`RESUME_ABOVE`] below it (its ground corrected since), it is placed on it, named ([`Resumed::Lifted`]). Off
     /// it over no seat it could be climbing out of (inside a thing's boxes, #7129), it is left where it is
-    /// ([`Resumed::Overlaps`]). Off it near a seat (a kill during a climb out), it climbs on by the climb's own rule
-    /// from where it is: the nearest landing within [`CLIMB_BOUND`] whose line passes off the floor only over water
-    /// or the boxes of a thing on that floor that hold `at` ([`Resumed::Climbs`]); else the floor's nearest legal
-    /// point, when its line is such a way out ([`Resumed::Nearest`]); else it is left where it is
-    /// ([`Resumed::Held`]): never carried through a cut. No body standing is asked of, since a restart adds them
-    /// one by one; the carry waits at its end while one stands there.
+    /// ([`Resumed::Overlaps`]). Off it near a seat (a kill during a step off or a climb out), it goes on along the line
+    /// it was on, to where that line ends (#10249, [`Slots::way_begun`]); with none it is on, or none that is free, it
+    /// climbs on by the climb's own rule from where it is: the nearest landing within [`CLIMB_BOUND`] whose line
+    /// passes off the floor only over water or the boxes of a thing on that floor that hold `at` (both
+    /// [`Resumed::Climbs`]); else the floor's nearest legal point, when its line is such a way out
+    /// ([`Resumed::Nearest`]); else it is left where it is ([`Resumed::Held`]): never carried through a cut. Only the
+    /// line it was on is asked of the bodies standing (`taken`: whether one stands too near a point for this body): a
+    /// restart adds them one by one, and the carry waits at its end while one stands there.
     #[allow(clippy::too_many_arguments)]
     pub fn resume(
         &self,
@@ -2129,6 +2156,7 @@ impl Slots {
         at: Vec3,
         facing: Quat,
         build: Build,
+        taken: &dyn Fn(Vec3) -> bool,
     ) -> Resumed {
         // A body the log had in ground sealed off from the main ground (a pocket no walk from outside reaches) is not
         // left there: it is placed out of it like a body off its floor.
@@ -2156,8 +2184,8 @@ impl Slots {
             return Resumed::Overlaps;
         }
         let own: Vec<[[i64; 2]; 4]> = over
-            .into_iter()
-            .flat_map(|t| self.footprints[&t].iter().copied())
+            .iter()
+            .flat_map(|t| self.footprints[t].iter().copied())
             .collect();
         let ground = OnFloor {
             floor,
@@ -2175,7 +2203,8 @@ impl Slots {
             base: at.y - build.hover_mm * 1000,
             build,
         };
-        if let Some(l) = cl.nearest() {
+        let begun = self.way_begun(&cl, &over, taken);
+        if let Some(l) = begun.or_else(|| cl.nearest()) {
             return Resumed::Climbs(l);
         }
         if let Some((_, to)) =
@@ -2186,6 +2215,85 @@ impl Slots {
             return Resumed::Nearest(b.pose.position);
         }
         Resumed::Held
+    }
+
+    /// Where the step off or the climb out was going that a restart finds a body in the middle of (#10249), where `cl`
+    /// starts: of the lines a rise takes out of the places of `things` ([`find_rise`]), from the body's own place in each
+    /// to where it lands, the nearest that passes within [`ON_WAY_OUT`] of the body, when what is left of it is a way out
+    /// ([`Climb::way_out`]) with no body too near any of it (`taken`), not into ground sealed off. So a body leaves a
+    /// thing on the side it was leaving it by, never out through another. `None`: it is on no such line (its thing was
+    /// moved, or a crowd had it land beside the way out), or none is free. A place with a line of holds is left out: a
+    /// body on that is brought down it ([`Slots::resume_on_holds`]).
+    fn way_begun(
+        &self,
+        cl: &Climb<'_>,
+        things: &[Id],
+        taken: &dyn Fn(Vec3) -> bool,
+    ) -> Option<Vec3> {
+        let at = cl.from;
+        let off = |a: Vec3, b: Vec3| {
+            let (ux, uz) = (i128::from(b.x - a.x), i128::from(b.z - a.z));
+            let (vx, vz) = (i128::from(at.x - a.x), i128::from(at.z - a.z));
+            let uu = (ux * ux + uz * uz).max(1);
+            let t = (vx * ux + vz * uz).clamp(0, uu);
+            ((vx - ux * t / uu).pow(2) + (vz - uz * t / uu).pow(2)).isqrt()
+        };
+        let mut lines: Vec<(i128, Vec3)> = Vec::new();
+        for &thing in things {
+            let around = std::sync::Arc::new(self.around(thing));
+            for pl in &around.places {
+                if !self.holds_of(thing, pl.place.slot).is_empty() {
+                    continue;
+                }
+                for k in 0..pl.most() {
+                    let Ok(d) = pl.facing.rotate(pl.spot(k)) else {
+                        continue;
+                    };
+                    let mut here = pl.clone();
+                    here.point.x += d.x;
+                    here.point.z += d.z;
+                    if plan_between(here.point, at) > CLIMB_BOUND {
+                        continue;
+                    }
+                    // One who sat or lay in a place of several rises from the seat's stand point, one who stood from
+                    // their own place's; whoever gives the place up lands clear of it, whoever stays by it does not
+                    // ([`Slots::rise_from`], [`rise_clear`]). The log does not say which of them the body was.
+                    let several = if pl.most() > 1 { 2 } else { 1 };
+                    for from in [pl, &here].into_iter().take(several) {
+                        let rise = Rise {
+                            from: from.clone(),
+                            here: here.clone(),
+                            stood: true,
+                            holds: false,
+                            build: cl.build,
+                            around: std::sync::Arc::clone(&around),
+                        };
+                        let (tried, none) = (std::cell::Cell::new(0), |_: Vec3| false);
+                        let clear: LeaveClear<'_> = (&tried, &none);
+                        for clear in [Some(clear), None] {
+                            if let Ok(Some(r)) = find_rise(cl.ground, &rise, taken, None, clear) {
+                                lines.push((off(here.point, r.to()), r.to()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let nobody_on = |to: Vec3| {
+            let (n, dx, dz) = (
+                plan_between(at, to) / CLIMB_SAMPLE + 1,
+                to.x - at.x,
+                to.z - at.z,
+            );
+            (0..=n).all(|i| !taken(Vec3::new(at.x + dx * i / n, 0, at.z + dz * i / n)))
+        };
+        lines.retain(|(far, _)| *far <= i128::from(ON_WAY_OUT));
+        // To the centimetre, else in the order above: a rounded place on two lines that leave one place is on the first.
+        lines.sort_by_key(|(far, _)| *far / 10_000);
+        lines.into_iter().find_map(|(_, to)| {
+            let l = cl.ground.stand(to)?;
+            (cl.open(l) && cl.way_out(l) && nobody_on(l)).then_some(l)
+        })
     }
 
     /// The things with seats on `floor` whose own boxes (grown by `build`'s clearance) hold `at`, by id: what a body
@@ -5458,7 +5566,7 @@ fn off_its_call(
             let at = c.arrives.max(now);
             let s = secs_until(at, now);
             let words = format!(
-                "{} {how}; it stands at its next stop{} in {s} s, at {at} us{held}",
+                "{} {how}; it stands at its next stop{} in {s} s{held}",
                 show(thing),
                 stop(c.station)
             );
