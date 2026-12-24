@@ -719,3 +719,105 @@ async fn lockers_hold_what_is_put_in_and_open_for_their_keeper() {
         r.holds(1, thing);
     }
 }
+
+/// A set-down on a private thing is refused like every other use of it, and each next step works. The owner sets things
+/// on it as ever. Who stands on private ground puts down what they hold all the same, and is told whose it counts as
+/// from then on; a thing with an owner of its own stays its owner's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_set_down_on_a_private_thing_is_refused_and_a_full_hand_can_always_be_emptied() {
+    use replica::who_may::{F_ACCESS, F_OWNER};
+    const DESK: &str = r#"{ "format": "souls-entry/1", "kind": "test:desk", "owner": "thing",
+      "motion": { "how": "fixed" }, "loose": { "ever": true },
+      "geometry": { "bounds_mm": [1400, 750, 700], "solids_mm": [[0, 0, 700, 350, 0, 0, 750]] } }"#;
+    let mug = "eden:coffee_mug";
+    let things = [
+        ("desk", "test:desk", At::Ground(-29, 27)),
+        ("plain", mug, At::Ground(-30, 31)),
+        ("mine", mug, At::Ground(-29, 31)),
+        ("theirs", mug, At::Ground(-28, 31)),
+    ];
+    let mut r = room_of("private-put", &[("desk", DESK)], &things).await;
+    let [me, other] = [0, 1].map(|n| r.w.souls[n]);
+    r.set("desk", F_OWNER, other.to_value()).await;
+    r.set("desk", F_ACCESS, Value::Uint(2)).await;
+    r.set("mine", F_OWNER, me.to_value()).await;
+    let put = |r: &mut Room, who: usize, thing: &str, word: &str, by: Option<&str>| {
+        let place = Value::Text(Name::new(&format!("place:{word}")).unwrap());
+        let mut to = BTreeMap::from([(1, place)]);
+        to.extend(by.map(|b| (2, r.made[b].to_value())));
+        let got = r.hands[who].act("hands:set-down", r.made[thing], to);
+        println!("private-put: {who} puts {thing} {word} {by:?}: {got:?}");
+        got
+    };
+    let whose = format!("Soul {}'s", replica::world_model::show(other));
+    for thing in ["plain", "mine"] {
+        r.walk(0, -29, 30);
+        r.done(0, "eden:take", thing, &[]);
+        r.walk(0, -29, 28);
+        let got = put(&mut r, 0, thing, "on", Some("desk"));
+        assert_eq!(
+            (got.kind, got.reason.as_str()),
+            (2, "object.private"),
+            "{got:?}"
+        );
+        assert!(
+            got.detail.contains(&whose) && got.detail.contains("; next: "),
+            "{got:?}"
+        );
+        r.holds(0, thing);
+        let got = put(&mut r, 0, thing, "next_to", Some("desk"));
+        assert_eq!(
+            (got.kind, got.detail.as_str()),
+            (1, ""),
+            "beside it: {got:?}"
+        );
+        r.done(0, "eden:take", thing, &[]);
+        let got = put(&mut r, 0, thing, "here", None);
+        assert_eq!(
+            (got.kind, got.detail.as_str()),
+            (1, ""),
+            "where it stands: {got:?}"
+        );
+    }
+    // The desk's owner, at their own desk.
+    r.walk(1, -28, 30);
+    r.done(1, "eden:take", "theirs", &[]);
+    r.walk(1, -28, 28);
+    let got = put(&mut r, 1, "theirs", "on", Some("desk"));
+    assert_eq!((got.kind, got.detail.as_str()), (1, ""), "{got:?}");
+    assert_eq!(r.places()["theirs"].0, Some(r.made["desk"]), "on the desk");
+    r.done(1, "eden:take", "theirs", &[]);
+    // The ground itself becomes the other's alone while the first Soul holds an unmarked mug, then one of its own.
+    let ground = r.w.ground;
+    r.made.insert("ground", ground);
+    r.done(0, "eden:take", "plain", &[]);
+    r.set("ground", F_OWNER, other.to_value()).await;
+    r.set("ground", F_ACCESS, Value::Uint(2)).await;
+    let got = put(&mut r, 0, "plain", "here", None);
+    let says = format!(
+        "what it was put down in is {whose} and private, and it counts as that too now: only they can take it from there"
+    );
+    assert_eq!((got.kind, got.detail), (1, says));
+    let got = r.act(0, "eden:take", "plain", &[]);
+    assert_eq!(
+        (got.kind, got.reason.as_str()),
+        (2, "object.private"),
+        "{got:?}"
+    );
+    r.done(0, "eden:take", "mine", &[]);
+    let got = put(&mut r, 0, "mine", "here", None);
+    assert_eq!((got.kind, got.detail.as_str()), (1, ""), "{got:?}");
+    // The same by the body's own form, at its own body, which has no mark either.
+    r.done(0, "eden:take", "mine", &[]);
+    let pair = |key: &str, to: Value| Value::Array(vec![Value::Bytes(key.into()), to]);
+    let args = vec![
+        pair("thing", r.made["mine"].to_value()),
+        pair("at", Value::Bytes(b"here".to_vec())),
+    ];
+    let args = BTreeMap::from([(1, Value::Array(args))]);
+    let body = r.on(0, "me");
+    let got = r.hands[0].act("eden:put", body, args);
+    println!("private-put: 0 puts mine by its body's form: {got:?}");
+    assert_eq!((got.kind, got.detail.as_str()), (1, ""), "{got:?}");
+    assert_eq!(r.places()["mine"].0, Some(ground), "on the ground");
+}
