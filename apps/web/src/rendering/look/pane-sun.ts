@@ -157,16 +157,16 @@ void main() {
 	gl_FragColor = vec4( left, gl_FragCoord.z );
 }`;
 /** The picture once more, softened by a pixel or two: read between two pixels it showed them as teeth on a smooth beam.
- *  Where no pane is, the way to the nearest one goes on for two pixels: between the way to a pane and no pane at all, a place
- *  behind the pane's edge counted as one before it, in clear sunlight. */
+ *  Where no pane is, the way to the nearest one goes on for three pixels, one further than any colour: between the way to a
+ *  pane and no pane at all, a place behind the pane's edge counted as one before it, in clear sunlight. */
 const soft = new THREE.ShaderMaterial({ name: 'panes from the sun, softened', depthTest: false, depthWrite: false, toneMapped: false, uniforms: { uFrom: { value: null as THREE.Texture | null } },
   vertexShader: 'varying vec2 vAt; void main() { vAt = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }',
   fragmentShader: /* glsl */`uniform sampler2D uFrom; varying vec2 vAt;
 void main() {
 	vec4 own = texture2D( uFrom, vAt ); vec3 light = vec3( 0.0 ); float way = 0.0, many = 0.0;
-	for ( int j = - 2; j <= 2; j ++ ) for ( int i = - 2; i <= 2; i ++ ) {
-		vec2 off = vec2( float( i ), float( j ) ); vec4 c = texture2D( uFrom, vAt + off / ${SIZE}.0 ); float w = ( 3.0 - abs( off.x ) ) * ( 3.0 - abs( off.y ) );
-		light += c.rgb * w; w *= step( c.a, 0.9999 ); way += c.a * w; many += w;
+	for ( int j = - 3; j <= 3; j ++ ) for ( int i = - 3; i <= 3; i ++ ) {
+		vec2 off = vec2( float( i ), float( j ) ); vec4 c = texture2D( uFrom, vAt + off / ${SIZE}.0 ); vec2 near = max( 3.0 - abs( off ), 0.0 );
+		light += c.rgb * near.x * near.y; float w = ( 4.0 - abs( off.x ) ) * ( 4.0 - abs( off.y ) ) * step( c.a, 0.9999 ); way += c.a * w; many += w;
 	}
 	gl_FragColor = vec4( light / 81.0, own.a > 0.9999 && many > 0.0 ? way / many : own.a );
 }` }), whole = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), soft); whole.frustumCulled = false;
