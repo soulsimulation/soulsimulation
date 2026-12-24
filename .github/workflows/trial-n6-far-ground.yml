@@ -20,7 +20,7 @@ jobs:
           rustup component add rustfmt clippy
           cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff | base64 -w 0; echo; echo PATCH-END
       - name: Compile
-        run: cargo clippy -p replica -p worldd --all-targets --locked --keep-going 2>&1 | grep -v "Compiling\|Checking" | head -n 500
+        run: cargo clippy -p replica -p worldd -p supervisor --all-targets --locked --keep-going 2>&1 | grep -v "Compiling\|Checking" | head -n 500
       - name: The far ground's tests
         if: always()
         run: cargo test -p replica --locked --test far -- --nocapture 2>&1 | tail -n 80
@@ -30,6 +30,9 @@ jobs:
       - name: The writer's
         if: always()
         run: cargo test -p worldd --locked --lib view_out -- --nocapture 2>&1 | grep -v "Compiling" | tail -n 200
+      - name: A switch back
+        if: always()
+        run: cargo test -p supervisor --locked --lib deploy 2>&1 | grep -v "Compiling" | tail -n 40
       - name: The page's library
         if: always()
         run: rustup target add wasm32-unknown-unknown && cargo check -p replica --lib --target wasm32-unknown-unknown --locked 2>&1 | tail -n 60

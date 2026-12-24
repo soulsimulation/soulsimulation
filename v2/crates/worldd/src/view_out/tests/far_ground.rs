@@ -159,21 +159,21 @@ fn run(tag: &str, h: &Header, first: &[Effect], packets: &[Effect], restarts: &[
     let d = scratch(&format!("far-{tag}"));
     let views = d.join("views");
     let store = directoryd::directory::store::Memory::default();
+    let mut world = Replica::start(h.stored()).unwrap();
+    for e in first {
+        world.apply_bytes(&w3e_packet(h, vec![e.clone()])).unwrap();
+    }
+    // The world the stream begins from, as a start has it: a writer opened again reads it from its checkpoint.
+    let checkpoint = w3e_checkpoint(&d.join("checkpoint"), h, &mut world, 0);
     let open = || {
-        let mut initial = Replica::start(h.stored()).unwrap();
-        for e in first {
-            initial
-                .apply_bytes(&w3e_packet(h, vec![e.clone()]))
-                .unwrap();
-        }
         let start = PublicStart {
             names: None,
             root: &views,
             header: h,
             key: key(h),
-            initial,
+            initial: Replica::restored(h.clone(), world.tree().frozen(), world.version()),
             record: 0,
-            checkpoint: None,
+            checkpoint: Some(checkpoint.clone()),
             text: None,
             clock_seed: None,
             history: None,
