@@ -97,9 +97,9 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
       const up = Math.min(d - 1, z + 1) * w, dn = Math.max(0, z - 1) * w, o = z * w, pz = z * into, cz = Math.floor(pz);
       for (let x = 0; x < w; x++) {
         const i = o + x; if (field[i] < 1) continue;
-        const gx = (field[o + Math.min(w - 1, x + 1)] - field[o + Math.max(0, x - 1)]) / (2 * dx), gz = (field[up + x] - field[dn + x]) / (2 * dz), g = Math.sqrt(gx * gx + gz * gz), amount = ease(0.10, 0.55, g) * Math.min(1, smooth[Math.min(W - 1, x * wide)] * unit * 1.4) * (0.25 + 1.2 * ease(0.32, 0.72, noise(x * dx * unit * often * 0.21 + 0.4 * noise(z * into * 0.3, k, seed + 52), z * into * 0.16, seed + 50 + k))); // not every wall is cut alike: some stand whole
+        const gx = (field[o + Math.min(w - 1, x + 1)] - field[o + Math.max(0, x - 1)]) / (2 * dx), gz = (field[up + x] - field[dn + x]) / (2 * dz), g = Math.sqrt(gx * gx + gz * gz), amount = ease(0.10, 0.55, g) * Math.min(1, smooth[Math.min(W - 1, x * wide)] * unit * 1.4) * (0.25 + 1.2 * ease(0.32, 0.72, noise(x * long * 0.24, field[i] * unit * 2.6 * (1 + 0.5 * k), seed + 50 + k))); // not every wall is cut alike, nor from top to bottom: some stand whole
         if (amount <= 0) continue;
-        const sx = -gz / g * 870.4, sz = gx / g * 870.4, px = x * long, cx = Math.floor(px); let c = 0, q = 0; // 0.85 waves a cell, in 1024ths
+        const sx = -gz / g * 870.4, sz = gx / g * 870.4, px = x * long + 1.5 * (noise(x * long * 0.45, field[i] * unit * 3.2 * (1 + k), seed + 60 + k) - 0.5), cx = Math.floor(px); let c = 0, q = 0; // 0.85 waves a cell, in 1024ths
         for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
           const r = hash(cx + a, cz + b, seed + 40 + k), vx = px - cx - a - 0.1 - 0.8 * r, vz = pz - cz - b - 0.1 - 0.8 * (r * 4096 % 1), near = 1 - (vx * vx + vz * vz) * 0.60; if (near <= 0) continue;
           const f = near * near * near, j = Math.floor(vx * sx + vz * sz); c += f * COS[j & 1023]; q += f * COS[(j + 256) & 1023];

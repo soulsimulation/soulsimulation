@@ -13,7 +13,7 @@ import { AROUND, RockFeet, rockFeet } from './ground/rock-foot.ts';
 import { FarDesk, farBy } from './ground/far-desk.ts';
 import { SEATS, seat } from './worker-seats.ts';
 import { farBuffers, farShape, plainShape, risesAt, shadowOver, walkedOf, type FarAsk, type PlainAsk } from './ground/far-shapes.ts';
-import { airBefore, plainGeometry, rangesOf, Skyline } from './ground/skyline.ts';
+import { airBefore, plainGeometry, rangesOf, Skyline, worn } from './ground/skyline.ts';
 const whole = <T>(work: Generator<unknown, T, void>): T => { let r = work.next(); while (!r.done) r = work.next(); return r.value; };
 const plainOf = (ask: Partial<PlainAsk>) => plainGeometry(whole(plainShape({ cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0], ...ask })));
 import { GROUND_MAIN, groundUniforms } from './ground/surface.ts';
@@ -239,6 +239,15 @@ void test('no bed runs level and equally strong through a whole range', () => {
   for (let i = 30 * W; i < 75 * W; i++) mean += side.bed[i] / (45 * W);
   for (let row = 30; row < 75; row++) { let own = 0; for (let x = 0; x < W; x++) { own += side.bed[row * W + x] / W; all += (side.bed[row * W + x] - mean) ** 2; } level += W * (own - mean) ** 2; }
   assert.ok(level < 0.3 * all, `share of what one sees of the beds that lies in level bands: ${level / all}`);
+});
+void test('a crest has a few notches, far apart and close together, and is rough on some stretches only', () => {
+  for (const layer of [1, 6]) {
+    const line = Float64Array.from({ length: 9000 }, (_, i) => worn(i / 50, layer)); assert.ok(line.every((v) => v > 0.8 && v <= 1));
+    const calm = line.map((_, i) => { let s = 0, n = 0; for (let k = Math.max(0, i - 25); k <= Math.min(8999, i + 25); k++) { s += line[k]; n++; } return s / n; }), lows: number[] = [];
+    for (let i = 40; i < 8960; i++) if (calm[i] < 0.975 && calm.slice(i - 40, i + 41).every((v) => v >= calm[i])) lows.push(i / 50);
+    const gaps = lows.slice(1).map((v, i) => v - lows[i]).sort((a, b) => a - b); assert.ok(gaps[Math.floor(gaps.length * 0.9)] > 2.5 * gaps[Math.floor(gaps.length * 0.1)], `degrees between notches: ${gaps.map((v) => v.toFixed(1))}`);
+    const teeth: number[] = []; for (let at = 0; at < 9000; at += 300) { let s = 0; for (let i = at + 1; i < at + 300; i++) s += Math.abs(line[i] - line[i - 1] - calm[i] + calm[i - 1]); teeth.push(s); } assert.ok(Math.max(...teeth) > 2 * Math.min(...teeth), `${teeth.map((v) => v.toFixed(3))}`);
+  }
 });
 void test('a range seen from the front: beds, gullies and rubble under the outline the world gave it, and the sun knows its sides', () => {
   const heights = Float32Array.from({ length: 300 }, (_, x) => 5000 + 600 * Math.sin(x / 40)), side = whole(massif({ heights, step: 40, rows: 90, seed: 5 }));

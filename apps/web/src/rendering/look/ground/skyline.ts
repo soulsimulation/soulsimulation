@@ -155,6 +155,13 @@ export function airBefore(range: Range, ranges: readonly Range[]): (degrees: num
 /** A material wears the look only after it was drawn once (../runtime.ts, `collect`), and then its program is made: until then it
  *  would stand there bare and grey. So what is new is drawn unseen so many times. */
 const UNSEEN = 3;
+/** What wind and frost have left of a range's edge at a bearing, 1 all of it: a few broad notches, none like the next, here close
+ *  together and there far apart, and small teeth on some stretches only. */
+export function worn(bearing: number, layer: number): number {
+  const ease = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const b = bearing + 1.6 * noise(bearing * 0.31, layer, 94), rough = 0.45 + 1.4 * ease(0.3, 0.8, noise(bearing * 0.43, layer, 95));
+  return 1 - 0.085 * ease(0.40, 1, noise(b * 0.83, layer, 91)) * (0.3 + 1.1 * noise(b * 0.37, layer, 96)) - rough * (0.018 * noise(b * 3.9, layer, 92) + 0.008 * noise(b * 13, layer, 93));
+}
 /** The far land of one page's picture. Worked out a little a frame: first the plain, `ready` once the ranges stand there too. */
 export class Skyline {
   readonly group = new THREE.Group();
@@ -229,7 +236,7 @@ export class Skyline {
   }
   private sideAsk(range: Range, scale: number, sun: Sun): SideAsk {
     const span = range.to - range.from, texels = scale * TEXELS * Math.min(1, Math.max(0.4, Math.sqrt(Math.exp(-range.away / this.air) / 0.33))), width = Math.min(WIDEST, Math.round(span * texels)), heights = new Float32Array(width), step = span * DEG * range.away / width; let top = 0;
-    for (let x = 0; x < width; x++) { const b = range.from + (x + 0.5) / width * span, l = range.layer; heights[x] = crestAt(range, b) * (1 - 0.06 * Math.pow(noise(b * 1.7, l, 91), 2) - 0.02 * noise(b * 5.3, l, 92) - 0.009 * noise(b * 14, l, 93)); // no edge of rock is that even
+    for (let x = 0; x < width; x++) { const b = range.from + (x + 0.5) / width * span; heights[x] = crestAt(range, b) * worn(b, range.layer);
       top = Math.max(top, heights[x]); }
     const rows = Math.max(12, Math.min(TALLEST_ROWS, Math.ceil(top / range.away / DEG * texels)));
     return { side: { heights, step, rows, seed: 17 + range.layer * 101 }, lit: { of: this.ranges.indexOf(range), ranges: this.ranges, sun } };
