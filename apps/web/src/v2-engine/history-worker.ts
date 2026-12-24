@@ -7,7 +7,7 @@ import init, { historyTimeline } from 'replica';
 import * as replica from 'replica';
 import { decode } from './source/profile.ts';
 import { lateWords, nodesOf } from './history-nodes.ts';
-import { coursePlaces, type CoursePlaces } from './course-samples.ts';
+import { coursesOver, type CoursePlaces } from './course-samples.ts';
 import {nativeId as key,bundleCarryChanges,type CarryChange} from './source/carry-fields.ts';
 import type {NodeRec} from './source/source.ts';
 import { DAY_US, dayIndexKey, headerKey, walk, type DayIndex } from './history-keys.ts';
@@ -131,7 +131,7 @@ async function seek(base: URL, seq: number, at: number, now: number, floor?: num
   const motion=(nodes:HistoryNode[],at:number):HistorySample[]=>nodes.flatMap(n=>n.parent&&n.at===at?[[n.id,n.parent,n.slot,at,...n.pos,n.rot] as HistorySample]:[]);
   const transitions:HistoryTransition[]=(out.get(3) as Map<number,unknown>[]).map(t=>{const at=num(t.get(1)),nodes=(t.get(2) as Map<number,unknown>[]).map(read);return{at,nodes,removed:(t.get(3) as IdValue[]).map(key),samples:motion(nodes,at)};});
   const samples=motion(nodes,from),later=await found.later(),start=num(out.get(4)),length=num(out.get(5));
-  const courses=replica.courseAt?coursePlaces(replica.courseAt,nodes,start,start+length):{};
+  const courses=replica.courseAt?coursesOver(replica.courseAt,nodes,transitions,start,start+length):{};
   post({t:'seeked',s:{seq,at,start,length,next:later,nodes,samples,timeline:{from:num(out.get(1)),transitions},carryChanges:bundleCarryChanges(extent),...(Object.keys(courses).length?{courses}:{})}});
 }
 
