@@ -258,6 +258,11 @@ pub trait Host {
     fn step_position(&self, _input: ControllerInput, _dt: Micros) -> Option<Vec3> {
         None
     }
+    /// Whether the world would refuse the body's next step by `input`, which ends its walk: that very step, tried and not
+    /// taken. `false` when the world does not say.
+    fn step_refused(&self, _input: ControllerInput, _dt: Micros) -> bool {
+        false
+    }
     /// Whether the body stands within a hand's reach of `node` now, as the world measures a form's reach (#4086): a
     /// hand step's contact needs it. `None` when the world cannot place the body or the node, or does not say.
     fn within_reach(&self, _node: Id) -> Option<bool> {

@@ -517,8 +517,8 @@ waits up to 4 s, looks for a way round, and after three of those is put down whe
 ground it needs, and nothing can be put down where it stands or is about to go (`ground-in-use`). Any rider stops it
 (`carrier:stop`); nobody gets on or off until it stands. While it goes, the thing's `steer` field (87) says who drives it,
 where to, and, while it waits, since when, until when at most, whether a way round is being looked for and for whom, where
-everybody may be told of that one. It has no other memory of its ride: a world started again in the middle goes on as it
-would have.
+everybody may be told of that one. It has no other memory of its ride: started again in
+the middle, a world has it go on from there, to where it was steered before when a later steer's way was still looked for.
 Getting on and off is only while it stands still, and only where the rider could stand (`level`, `shallow`) or swim
 (`deep_water`): `dismount(entry, {moving, spot})` answers with the code `moving` or `no_footing` and a reason naming the
 spot (`door`, `stairs`, `ladder`, `blocked`). The cases are `tools/entry/cases/vehicle.json`.
@@ -1675,8 +1675,13 @@ An entry that passes may also have `warnings`, of the same shape: true of a corr
 **`seat-holds-thing`** (#9210): an act that gives the body a place on the thing and also changes the thing (an amount
 moved, a thing made or taken away, a timer, a link passed on) holds the whole thing from the walk to it until it ends,
 so of four Souls who set off for one card table together three were refused. An act that only takes the place holds that
-place alone. The way out: let the act only seat the Soul, and make the change in an act of its own, offered to whoever
-sits there (the card table's `sit_in`, then `draw_a_hand`).
+place alone. So does one that also takes from a count (`set` with `by` below 0) and makes a thing into the actor's own
+hand, with a `keep_pending` timer that fills the count again (#10388: the meal's cook and its ladle, a ticket with a place
+in a queue), when its own `state` need says `at_least` what it takes: its needs are asked again in the tick it takes, so of
+two at the last one, one gets it and the other is told. Without that need, or in a form that begins with a rise, it holds the
+whole thing. By decision, a counted stock taken from so no longer keeps the whole thing for who is on the way to it. The way
+out for the rest: let the act only seat the Soul, and make the change in an act of its own, offered to whoever sits there
+(the card table's `sit_in`, then `draw_a_hand`).
 
 While a body is still on its way to a place it only takes, an act by another at the same thing goes ahead unless it
 could make that walk end wrong (#9214): it moves, takes or removes the thing, takes or fills that place or one the

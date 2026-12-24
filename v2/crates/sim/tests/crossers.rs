@@ -442,25 +442,31 @@ fn i10258_of_two_who_ask_for_one_doorway_in_one_tick_one_is_carried() {
         assert!(refused.is_empty(), "{refused:?}");
         let on = [id(1), id(2)].map(|w| c.controller.carrying(w) == Some(d.link));
         assert!(on[0] != on[1], "{from:?}: one of them alone is carried, {on:?}");
-        let other = if on[0] { id(2) } else { id(1) };
-        let (mut least, mut let_in) = (i64::MAX, None);
+        // By their own walks from the same places: the other is let in later, and both arrive.
+        let (mut t, mut c) = two_walk_in(&d, from);
+        let (mut least, mut let_in) = (i64::MAX, [None; 2]);
         for tick in 0..600 {
             c.tick(&mut t)
                 .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
             least = least.min(apart(&t, &c, &d));
-            if let_in.is_none() && c.controller.carrying(other).is_some() {
-                let_in = Some(tick);
+            for (since, who) in let_in.iter_mut().zip([id(1), id(2)]) {
+                if since.is_none() && c.controller.carrying(who).is_some() {
+                    *since = Some(tick);
+                }
             }
             if [id(1), id(2)].iter().all(|w| c.ended.contains_key(w)) {
                 break;
             }
         }
-        println!("#10258 {from:?}: the other let in at tick {let_in:?}, nearest {least} µm");
+        println!("#10258 {from:?}: let in at ticks {let_in:?}, nearest {least} µm");
         for w in [id(1), id(2)] {
             let end = c.ended.get(&w).map(|e| &e.1);
             assert!(matches!(end, Some(Progress::Done)), "{from:?}: {end:?}");
         }
-        assert!(let_in.is_some_and(|t| (1..=20).contains(&t)), "{let_in:?}");
+        let [Some(a), Some(b)] = let_in else {
+            panic!("{from:?}: {let_in:?}");
+        };
+        assert!((1..=20_i32).contains(&(b - a).abs()), "{from:?}: {let_in:?}");
         assert!(least >= 100_000, "{least} µm");
     }
 }
