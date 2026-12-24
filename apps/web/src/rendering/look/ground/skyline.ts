@@ -56,14 +56,16 @@ function farVertex(shader: LookShader, first = '', cap = NEAR_CAP): boolean {
 /** Metres at which the scene's own fog stops counting before a range, for the plain it is the end of the view: rock stands out of the
  *  dust that lies on the ground. */
 const ROCK_CAP = 900;
+/** Metres of air at most before the plain and the feet of ranges: the dust in it comes from that ground and has its colour, so more of it
+ *  would only draw a pale seam where they meet. */
+const HAZE = 18000;
 export function farAir(shader: LookShader, rock = false): boolean {
   if (!insertShaderText(shader, 'fragmentShader', '#include <fog_fragment>', /* glsl */`#ifdef USE_FOG
 if ( uFarAir.x > 0.0 && ! isOrthographic ) {
   vec3 farTo = vEdenAtmosW - cameraPosition; float farAway = length( farTo ), farUp = max( farTo.y, 0.0 ) * uFarAir.z;
-  
-${rock ? /* glsl */`float farLeft = min( 1.0, 1.45 * exp( - farAway * uFarAir.x * 0.4 ) );
-  farLeft = mix( min( farLeft, 0.72 * exp( - min( farAway, 28000.0 ) * uFarAir.x ) ), farLeft, smoothstep( 0.0, 1.0, farUp ) );` // more of a flank comes through than of the ground at its foot
-    : `float farLeft = exp( - max( farAway - ${NEAR_CAP.toFixed(1)}, 0.0 ) * uFarAir.x );`}
+${rock ? /* glsl */`float farLeft = min( 1.0, 1.3 * exp( - vRock.w * uFarAir.x * 0.33 ) );
+  farLeft = mix( min( farLeft, 0.72 * exp( - min( vRock.w, ${HAZE.toFixed(1)} ) * uFarAir.x ) ), farLeft, smoothstep( 0.0, 1.0, farUp ) );` // more of a flank comes through than of the ground at its foot
+    : `float farLeft = exp( - clamp( farAway - ${NEAR_CAP.toFixed(1)}, 0.0, ${HAZE.toFixed(1)} ) * uFarAir.x );`}
   vec3 farDir = farTo / farAway; farDir = normalize( vec3( farDir.x, max( farDir.y, 0.0 ) * 0.35, farDir.z ) ); // the air is that of low down
   vec3 farSky = mix( uHorizon, uZenith, pow( max( farDir.y, 0.0 ), 0.55 ) );
   if ( uFarAir.y > 0.5 ) { float off = length( farDir - uSun.xyz ); farSky = airGlow( airEven( farSky, farDir, off ), farDir, off ); }
@@ -145,9 +147,12 @@ float rockLit = 1.0, rockOpen = 1.0;
   normal = normalize( ( viewMatrix * vec4( rockN, 0.0 ) ).xyz );
   rockLit = more.r; rockOpen = side.b; float rubble = side.a, bed = more.g;
   // hard beds are dark basalt, soft ones rust; dust of the plain lies on what is flat, and the rubble is as much dust as stone
-  vec3 stone = mix( uRockDust * vec3( 0.66, 0.50, 0.42 ), uRockSand * vec3( 1.08, 0.92, 0.84 ), smoothstep( 0.10, 0.80, bed ) * 0.9 );
+  vec3 stone = mix( uRockDust * vec3( 0.76, 0.60, 0.51 ), uRockSand * vec3( 1.08, 0.92, 0.84 ), smoothstep( 0.10, 0.80, bed ) * 0.9 );
   vec3 plain = mix( uRockDust, uRockSand, 0.22 ), rock = mix( stone, plain, smoothstep( 0.60, 0.92, up ) * 0.85 );
   diffuseColor.rgb = mix( rock, mix( plain, stone, 0.30 * vRock.y / ( vRock.y + 0.10 ) ), rubble * 0.90 );
+  // the plain climbs into the foot: its colour, and its light from above
+  float foot = 1.0 - smoothstep( 0.0, 900.0, vRock.z ); diffuseColor.rgb = mix( diffuseColor.rgb, plain, foot * 0.9 );
+  normal = normalize( mix( normal, ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz, foot * 0.8 ) ); rockLit = mix( rockLit, 1.0, foot * 0.7 ); rockOpen = mix( rockOpen, 1.0, foot * 0.8 );
   roughnessFactor = 1.0;
 }`;
 // no shine: a flank seen at a flat angle would mirror the sky as a white line
@@ -157,6 +162,14 @@ export const rockPatch = (shader: LookShader) => insertShaderText(shader, 'fragm
 type Shown = { range: Range; side: Relief; lit: Uint8Array; light: THREE.DataTexture; picture: THREE.DataTexture; mesh: THREE.Mesh };
 const texture = (data: Uint8Array, w: number, h: number) => { const t = new THREE.DataTexture(data as Uint8Array<ArrayBuffer>, w, h, THREE.RGBAFormat); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 2; t.needsUpdate = true; return t; };
 const crestAt = (r: Range, degrees: number) => { const at = ((degrees - r.from) % 360 + 360) % 360 / BIN, i = Math.floor(at); return i >= r.crest.length - 1 ? 0 : r.crest[i] + (r.crest[i + 1] - r.crest[i]) * (at - i); };
+
+/** Metres of air before a range at a bearing. The picture has each at one distance; land runs on: towards an end it comes nearer to the
+ *  distance of the range that goes on from there, or draws back where none does. So the air changes within a range, not only between two. */
+export function airBefore(range: Range, ranges: readonly Range[]): (degrees: number) => number {
+  const span = range.to - range.from, near = (a: number, b: number) => Math.abs(((a - b) % 360 + 540) % 360 - 180) < 8;
+  const [left, right] = [range.from, range.to].map((end, k) => { if (span > 359) return 0; const next = ranges.find((o) => o !== range && near(k ? o.from : o.to, end)); return next ? 0.4 * (next.away - range.away) : 0.25 * range.away; });
+  return (b) => { const u = (b - range.from) / span; return range.away + left * (1 - ease(0, 0.5, u)) + right * ease(0.5, 1, u); };
+}
 
 /** The far land of one page's picture. Worked out a little a frame: `ready` once there is something of all of it, then finer. */
 export class Skyline {
@@ -171,10 +184,11 @@ export class Skyline {
   private readonly sun = new THREE.Vector3(0, 0, 0);
   private readonly plain: THREE.MeshStandardMaterial;
   private readonly level: number;
+  private readonly ranges: readonly Range[];
   /** The page's flat picture; what the plain is drawn with; the ring of land between, if there is one; all at once, or rough first. */
   constructor(picture: THREE.Mesh, ranges: Range[], plain: THREE.MeshStandardMaterial, ring: THREE.Mesh | null, atOnce: boolean) {
     const { uBase, uVis } = (picture.material as THREE.ShaderMaterial).uniforms; this.level = uBase.value as number; this.air = uVis.value as number;
-    this.picture = picture; this.plain = plain; this.group.name = 'look far land'; this.group.userData.lookFar = true; this.group.userData.cameraTransparent = true;
+    this.picture = picture; this.plain = plain; this.ranges = ranges; this.group.name = 'look far land'; this.group.userData.lookFar = true; this.group.userData.cameraTransparent = true;
     this.work = this.make(ranges, ring, atOnce);
   }
   private put(mesh: THREE.Mesh, order: number) { mesh.frustumCulled = false; mesh.renderOrder = order; mesh.castShadow = mesh.receiveShadow = false; mesh.raycast = () => {}; mesh.userData.lookFar = true; mesh.userData.cameraTransparent = true; mesh.matrixAutoUpdate = false; this.group.add(mesh); return mesh; }
@@ -206,7 +220,7 @@ export class Skyline {
       b[o] = 255; b[o + 1] = Math.round(side.bed[i] * 255); b[o + 3] = 255;
     }
     yield;
-    const was = this.shown.get(range), picture = texture(a, width, rows), light = texture(b, width, rows), geometry = sideGeometry(range, side, this.level); let mesh = was?.mesh;
+    const was = this.shown.get(range), picture = texture(a, width, rows), light = texture(b, width, rows), geometry = sideGeometry(range, side, this.level, airBefore(range, this.ranges)); let mesh = was?.mesh;
     if (!mesh) {
       const material = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 }); material.name = 'look far rock'; this.rocks.push(material);
       const own = { uRockSide: { value: picture }, uRockLit: { value: light } }; material.userData.rock = own;
@@ -242,12 +256,12 @@ export function farGround(material: THREE.MeshStandardMaterial) {
   material.onBeforeCompile = (shader) => { if (!farVertex(shader)) throw Error('far land: the shader text it edits is not there'); }; material.customProgramCacheKey = () => 'look far ground';
 }
 /** Upright, where the range stands, its upper edge along the crest that the relief has. */
-function sideGeometry(range: Range, side: Relief, level: number): THREE.BufferGeometry {
+function sideGeometry(range: Range, side: Relief, level: number, air: (degrees: number) => number): THREE.BufferGeometry {
   const span = range.to - range.from, n = Math.max(2, Math.round(span * 12)), position = new Float32Array((n + 1) * 6), rock = new Float32Array((n + 1) * 8), way = new Float32Array((n + 1) * 6), index: number[] = [];
   for (let i = 0; i <= n; i++) {
     const u = i / n, b = (range.from + u * span) * DEG, x = Math.sin(b), z = -Math.cos(b), at = Math.min(side.width - 1, Math.max(0, Math.round(u * side.width - 0.5))), top = side.crest[at];
     position.set([x * range.away, level, z * range.away, x * range.away, level + top, z * range.away], i * 6);
-    way.set([x, 0, z, x, 0, z], i * 6); rock.set([u, 0, 0, 0, u, 1, top, 0], i * 8);
+    way.set([x, 0, z, x, 0, z], i * 6); const before = air(range.from + u * span); rock.set([u, 0, 0, before, u, 1, top, before], i * 8);
     if (i) index.push(i * 2 - 2, i * 2, i * 2 - 1, i * 2 - 1, i * 2, i * 2 + 1);
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(position, 3)); g.setAttribute('normal', new THREE.BufferAttribute(way, 3)); g.setAttribute('rock', new THREE.BufferAttribute(rock, 4)); g.setIndex(index); return g;

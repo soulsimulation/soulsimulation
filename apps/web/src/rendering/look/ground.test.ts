@@ -8,7 +8,7 @@ import { patience, Still } from './ground/still.ts';
 import { CLASSES, hash, STEP, stoneGeometry, tailGeometry, thickness } from './ground/stones.ts';
 import { bodiesOf, restone, Strewn } from './ground/strewn.ts';
 import { massif, sunlit } from './ground/massif.ts';
-import { plainGeometry, rangesOf, risesAt, Skyline } from './ground/skyline.ts';
+import { airBefore, plainGeometry, rangesOf, risesAt, Skyline } from './ground/skyline.ts';
 import { groundUniforms } from './ground/surface.ts';
 import { findGround, ground } from './groups/ground.ts';
 import { chooseSubjects } from './groups/reflections.ts';
@@ -176,4 +176,10 @@ void test('the land itself takes the place of the page\'s picture only once all 
   for (const m of s.group.children) assert.ok(m.userData.cameraTransparent && !m.frustumCulled);
   assert.ok(!findGround(scene, [''], []).ground.length && !findGround(scene, [], []).standing.length, 'the far land is neither ground to be dressed nor a thing sand gathers at');
   s.dispose(); assert.equal(picture.visible, true); assert.equal(s.group.parent, null);
+});
+test('the air before a range changes along it, towards the range that goes on from its end', () => {
+  const crest = new Float32Array(4).fill(1000), near = { from: 88, to: 122, away: 42600, layer: 7, crest }, far = { from: 58, to: 92, away: 63400, layer: 5, crest }, both = [near, far];
+  const a = airBefore(near, both), b = airBefore(far, both);
+  assert.equal(Math.round(a(105)), 42600); assert.ok(a(88) > a(105) + 5000 && a(122) > a(105) + 5000); // alone at an end: it draws back
+  assert.ok(b(92) < b(75) && b(58) > b(75)); assert.ok(b(92) > a(88), 'the farther one stays the paler one'); assert.ok(b(92) - a(88) < 0.4 * (far.away - near.away), 'and the step between them is small');
 });
