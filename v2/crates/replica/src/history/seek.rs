@@ -157,10 +157,11 @@ impl PlayTimes {
     }
 
     /// When the record `sequence`, stamped `at`, is played: at its own time, or at the last one's when it is up to
-    /// [`LATE`] older. None outside the bundle's window, or farther back than that.
+    /// [`LATE`] older; for the first record the last one's is the window's start (#10267: a record written a tick back
+    /// over the border stands in the window that was open). None farther back than that, or from the window's end on.
     pub(crate) fn play(&mut self, at: i64, sequence: u64) -> Option<i64> {
         let last = self.last.unwrap_or(self.start);
-        if at < self.start || at < last.saturating_sub(LATE) || at >= self.end {
+        if at < last.saturating_sub(LATE) || at >= self.end {
             return None;
         }
         if at < last {

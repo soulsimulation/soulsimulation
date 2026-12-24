@@ -28,6 +28,7 @@
  *
  *  Do something each frame:
  *    registerLookFrame({ id: 'rim', frame: ({ record, night, changed }) => { strength.value = night * record.glass.rim; } });
+ *  `groundHeight(x, z)` in it is the height of the page's own ground there, null where it is not known: no read from the card.
  *  `start` may add lights or build maps and returns the undo; `frame` runs before each draw, after the page has set the
  *  sun, sky, camera and exposure (it may render to targets of its own). Neither runs with the look off.
  *
