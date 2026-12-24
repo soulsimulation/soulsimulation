@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { SKY_DEPTH } from '../atmosphere/sky-depth.ts';
 import { TILE_M } from '@souls/ground';
 import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-compiler';
 import { meshFor, type MeshCtx } from './registry.ts';
@@ -74,6 +75,7 @@ test('panorama/1: every range drawn, layered far to near, within budget; sea bea
   assert.equal(st.ranges, given + withFoot);
   assert.ok(st.tris < 30000, `tris ${st.tris}`);
   assert.equal(mesh.frustumCulled, false); assert.ok(mesh.renderOrder < 1e6, 'drawn before the sky dome');
+  assert.equal((mesh.material as THREE.ShaderMaterial).uniforms.uSkyDepth, SKY_DEPTH, 'it stands before the sky, wherever that is (#10191)');
   const far = mesh.geometry.attributes.far as THREE.BufferAttribute;
   let layers = 0, waterVerts = 0; for (let i = 0; i < far.count; i++) { layers = Math.max(layers, far.getZ(i)); if (far.getZ(i) < -1.4) waterVerts++; }
   assert.equal(layers, st.ranges, 'one depth layer per range'); assert.ok(waterVerts > 1000, `water skirt vertices ${waterVerts}`);

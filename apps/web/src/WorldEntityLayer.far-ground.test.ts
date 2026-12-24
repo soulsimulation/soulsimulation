@@ -25,13 +25,13 @@ async function layerOf(half: number, search = '') {
 test('today\'s sizes: the ground is drawn whole, no simple ground', async () => {
   for (const half of [500, 600, 750]) {
     const { layer, self, frame } = await layerOf(half); for (let i = 0; i < 5; i++) frame(300, 5, 0);
-    assert.equal(self.far, null); assert.equal(self.sectors.size, Math.ceil(half / BLOCK_M) ** 2 * 4); assert.equal(self.terrainGroup.children.length, self.sectors.size);
+    assert.equal(self.far, null); assert.equal(self.sectors.size, Math.ceil(half / BLOCK_M) ** 2 * 4); assert.equal(self.terrainGroup.children.length, self.sectors.size); assert.equal(layer.viewEnd, 0, 'the usual view');
     assert.ok([...self.sectors.values()].every((m) => !m.children.length)); layer.dispose();
   }
 });
 
 test('a drive through a large world: every square simple or real, never both or neither; what is left behind is given back', async () => {
-  const { layer, self, frame } = await layerOf(1500), far = self.far!; assert.ok(far);
+  const { layer, self, frame } = await layerOf(1500), far = self.far!; assert.ok(far); assert.ok(layer.viewEnd > 3000 * Math.SQRT2 + 300, 'from one corner over the land past the other');
   const check = () => { for (let k = 0; k < far.blocks.nx * far.blocks.nz; k++) { const key = `${far.blocks.x + k % far.blocks.nx},${far.blocks.z + Math.floor(k / far.blocks.nx)}`; assert.equal(far.isHidden(key), self.sectors.has(key), key); } assert.equal(self.terrainGroup.children.length, self.sectors.size + 1); };
   check(); const start = self.sectors.size; assert.ok(start >= 9 && start < 40, `${start} real squares at the start`);
   let most = 0; for (let x = 0; x <= 1200; x += 4) { frame(x, 10, 0); check(); most = Math.max(most, self.sectors.size); }
