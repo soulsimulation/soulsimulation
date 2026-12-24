@@ -231,8 +231,6 @@ export class WorldEntityLayer {
   /** #10191: the simple ground of a large world (FarGround.ts); its real ground is drawn near the camera only. Null where the
    *  ground is drawn whole: nothing here runs then. */
   private far: FarGround | null = null;
-  /** How far the camera must see (m): over the whole of a large ground, from corner to corner; every other world's 2,400. */
-  viewEnd = VIEW_END_M;
   private groundWork: { key: string; steps: Generator<void, THREE.Mesh>; mesh: THREE.Mesh | null; ready: boolean } | null = null;
   /** Points of the screen that a metre fills at a metre's distance, from the last picture. */
   private perM = 1300;
@@ -1677,7 +1675,6 @@ export class WorldEntityLayer {
       this.dropFar();
       this.far = new FarGround({ extent: m.ground().extent, tile: (tx, tz) => this.model!.terrain.tile(tx, tz) }, this.material('terrain-far', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 })) as THREE.MeshStandardMaterial);
       for (const key of this.sectors.keys()) this.far.hide(key, true);
-      const [x0, z0, x1, z1] = m.ground().extent; this.viewEnd = Math.max(VIEW_END_M, Math.ceil(Math.hypot(x1 - x0, z1 - z0) * 1.05));
       this.terrainGroup.add(this.far.mesh);
     }
     const far = this.far!, palette = (m.state as { ground?: { palette?: string } }).ground?.palette;
@@ -1685,7 +1682,7 @@ export class WorldEntityLayer {
     if (groundRealismFor(palette)) applyWorldRealism(far.mesh, { classify: () => 'ground' });
     return new Set(from.flatMap(([x, y, z]) => far.wanted({ x, y, z }, this.perM, this.sectors)));
   }
-  private dropFar() { if (this.groundWork?.mesh) disposeSector(this.groundWork.mesh); this.groundWork = null; if (!this.far) return; this.terrainGroup.remove(this.far.mesh); this.far.dispose(); this.far = null; this.viewEnd = VIEW_END_M; }
+  private dropFar() { if (this.groundWork?.mesh) disposeSector(this.groundWork.mesh); this.groundWork = null; if (!this.far) return; this.terrainGroup.remove(this.far.mesh); this.far.dispose(); this.far = null; }
   private dropSector(key: string) { const mesh = this.sectors.get(key); if (!mesh) return; this.far?.hide(key, false); this.terrainGroup.remove(mesh); disposeSector(mesh); this.sectors.delete(key); this.coarse.delete(key); }
   /** A sector inside the ground's extent (t4-phone-new: the fill draws the ones the arrival skipped). */
   private wantedSector(sx: number, sz: number): boolean {
@@ -2079,7 +2076,6 @@ const RESYNC_SLICE_MS = 6;
 /** P7: a phone's arrival bakes the terrain sectors within this distance of its eye or target; the rest start coarse. */
 const COARSE_BEYOND_M = 96;
 const COARSE_STEP = 4;
-const VIEW_END_M = 2400;
 /** Distance from (x, z) to the rectangle [x0, x1] x [z0, z1] (0 inside). */
 function rectDistance(x: number, z: number, x0: number, z0: number, x1: number, z1: number): number {
   return Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, 0, z - z1));
