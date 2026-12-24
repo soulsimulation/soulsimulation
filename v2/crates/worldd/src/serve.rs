@@ -8729,7 +8729,9 @@ mod tests {
                 let indexes: Vec<String> =
                     stored.extract_if(.., |k| k.ends_with("/index")).collect();
                 let stored: std::collections::BTreeSet<String> = stored.into_iter().collect();
-                assert_eq!(stored, again.exported_bundles().into_iter().collect());
+                let mut copies = again.exported_bundles();
+                copies.retain(|k| !k.ends_with("/index.tmp")); // the full folder below
+                assert_eq!(stored, copies.into_iter().collect());
                 let mut named = std::collections::BTreeSet::new();
                 for key in indexes {
                     let bytes = std::fs::read(public.join(&key)).unwrap();
