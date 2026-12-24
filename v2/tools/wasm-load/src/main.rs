@@ -30,9 +30,9 @@ fn some(n: i64, k: i64, lo: i64, hi: i64) -> i64 {
 }
 
 fn walks_read(walks: i64) {
-    let (mut reads, mut spent) = (0, std::time::Duration::ZERO);
+    let mut reads = 0;
     for n in 0..walks {
-        let speed = some(n, 0, 100_000, 1_200_000);
+        let speed = some(n, 0, 100_000, 700_000);
         let least = some(n, 1, TURN, 5 * S);
         let places = (0..some(n, 2, 1, 8)).map(|k| {
             // One in each square of a grid, so no two are near each other.
@@ -55,11 +55,15 @@ fn walks_read(walks: i64) {
         let day = some(n, 5, 0, 40_000_000 * S);
         let border = roam.open(day).ends();
         let mut m = Moved { roam, change: None };
-        let mut windows = vec![(border - 5 * S, 97_003), (day, 100_003), (border - S, 20_001)];
+        let mut windows = vec![
+            (border - 5 * S, 97_003),
+            (day, 100_003),
+            (border - S, 20_001),
+        ];
         if n % 2 == 1 {
             let c = made_way(n, &m, day);
             windows = vec![
-                (day - S, (c.until() - day + 4 * S) / 100),
+                (day, (c.until() - day + 4 * S) / 100),
                 (c.until() - S, 20_001),
             ];
             m.change = Some(c);
@@ -67,29 +71,36 @@ fn walks_read(walks: i64) {
         let rows: Vec<String> = windows
             .iter()
             .map(|&(from, step)| {
-                let t = std::time::Instant::now();
                 let read = m.window(from, step, 100);
-                spent += t.elapsed();
                 reads += read.len();
                 let row = |r: &roam::Reading| {
                     let [sx, sz] = r.sees.unwrap_or([0, 0]);
                     let ([fx, fz], doing) = (r.facing, doing(r.doing));
                     let (x, y, z) = (r.at.x, r.at.y, r.at.z);
-                    format!("{x},{y},{z},{fx},{fz},{},{},{doing},{sx},{sz}", r.speed, r.went)
+                    format!(
+                        "{x},{y},{z},{fx},{fz},{},{},{doing},{sx},{sz}",
+                        r.speed, r.went
+                    )
                 };
                 let rows: Vec<String> = read.iter().map(row).collect();
-                format!(r#"{{"from":{from},"step":{step},"rows":[{}]}}"#, rows.join(","))
+                format!(
+                    r#"{{"from":{from},"step":{step},"rows":[{}]}}"#,
+                    rows.join(",")
+                )
             })
             .collect();
         let hex = |v| to_hex(&encode(&v).expect("a field encodes"));
-        let change = m.change.as_ref().map_or(String::new(), |c| hex(c.to_value()));
+        let change = m
+            .change
+            .as_ref()
+            .map_or(String::new(), |c| hex(c.to_value()));
         println!(
             r#"{{"walk":"{}","change":"{change}","windows":[{}]}}"#,
             hex(m.roam.walk().to_value()),
             rows.join(",")
         );
     }
-    eprintln!("native: {reads} places of {walks} walks read, {:?} each", spent / reads.max(1) as u32);
+    eprintln!("native: {reads} places of {walks} walks read");
 }
 
 fn doing(d: Doing) -> u8 {

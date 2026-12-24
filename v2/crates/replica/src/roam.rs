@@ -148,6 +148,11 @@ pub fn between(h: u64, lo: i64, hi: i64) -> i64 {
 
 /// `v` as a unit facing; +z for no direction at all.
 pub fn unit(v: [i128; 2]) -> [i64; 2] {
+    // A short vector is made longer first: its length is a whole number too.
+    let v = match v.iter().all(|c| c.abs() < 1 << 40) {
+        true => v.map(|c| c << 22),
+        false => v,
+    };
     let n = (v[0] * v[0] + v[1] * v[1]).isqrt();
     if n == 0 {
         return [0, ONE];
@@ -173,7 +178,7 @@ struct Way {
     len: i64,
     arch: i64,
     snake: i64,
-    /// How long the straight line takes at full speed, µs.
+    /// How long the straight line takes at the most speed it comes to, µs.
     run: Micros,
     /// How long it takes to come to that speed, µs.
     ease: Micros,
@@ -194,15 +199,23 @@ impl Way {
         let len = (d[0] * d[0] + d[1] * d[1]).isqrt() as i64;
         let v = i128::from(speed.max(1));
         // Rounded up: never faster than its speed.
-        let run = ((i128::from(len) * i128::from(ONE) + v - 1) / v) as Micros;
+        let run = (i128::from(len) * i128::from(ONE) + v - 1) / v;
+        let ease = i128::from(EASE);
+        // A way too short to come to its speed: it speeds up to the middle, no harder than on a long one, and slows.
+        let (run, ease) = if run < ease {
+            let half = (run * ease).isqrt();
+            (half, half)
+        } else {
+            (run, ease)
+        };
         Way {
             a,
             c,
             len,
             arch,
             snake,
-            run,
-            ease: run.min(EASE),
+            run: run as Micros,
+            ease: ease as Micros,
         }
     }
 
@@ -321,7 +334,10 @@ pub fn envelope(a: Vec3, c: Vec3, bow: i64) -> [Vec<Vec3>; 3] {
 
 /// The facing `s` (millionths) of the shorter way round from `a` to `b`.
 fn turned(mut a: [i64; 2], mut b: [i64; 2], s: i64) -> [i64; 2] {
-    let mut s = i128::from(s.clamp(0, ONE));
+    if s <= 0 || a == b {
+        return a;
+    }
+    let mut s = i128::from(s.min(ONE));
     let one = i128::from(ONE);
     let left = i128::from(a[0]) * i128::from(b[1]) < i128::from(a[1]) * i128::from(b[0]);
     // The middle of the two, three times over: what is left is at most an eighth of a half turn, which mixes evenly.

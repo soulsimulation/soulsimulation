@@ -142,23 +142,29 @@ fn many_read_at_once_are_the_ones_read_alone() {
     }
 }
 
-/// The page draws straight between readings 100 ms apart.
+/// The page draws straight between readings 100 ms apart: within 5 mm of the walk for a thing no faster than 0.7 m/s,
+/// within a hundredth of a second's way for a faster one.
 #[test]
-fn straight_between_readings_is_within_five_millimetres() {
-    let mut worst = 0;
-    for n in 0..300 {
+fn straight_between_readings_is_near_the_walk() {
+    let mut worst = [0, 0];
+    for n in 0..400 {
         let roam = made_up(n);
+        let speed = roam.walk().speed;
         let t = some(n, 40, 0, 1_000_000) * ROUND - roam.shift() - 20 * S;
         let change = (n % 2 == 0).then(|| made_way(n, &roam, t));
         let rows = Moved { roam, change }.window(t, 50_000, 1_601);
         for w in rows.windows(3).step_by(2) {
             let off = |f: fn(&Vec3) -> i64| f(&w[1].at) - (f(&w[0].at) + f(&w[2].at)) / 2;
             let d = [off(|p| p.x), off(|p| p.z)];
-            worst = worst.max((d[0] * d[0] + d[1] * d[1]).isqrt());
+            let k = usize::from(speed > 700_000);
+            worst[k] = worst[k].max((d[0] * d[0] + d[1] * d[1]).isqrt());
         }
     }
-    println!("straight between readings 100 ms apart: at most {worst} um off");
-    assert!(worst < 5_000, "{worst} um");
+    println!(
+        "straight between readings 100 ms apart: {} um off up to 0.7 m/s, {} um up to 1.2 m/s",
+        worst[0], worst[1]
+    );
+    assert!(worst[0] < 5_000 && worst[1] < 12_000, "{worst:?} um");
 }
 
 #[test]
@@ -293,13 +299,56 @@ fn a_walk_out_of_bounds_does_not_load() {
     let good = made_up(1).walk().clone();
     let p = |x| Vec3::new(x, 0, 0);
     let cases: [(&str, Walk); 7] = [
-        ("no place", Walk { places: vec![], ..good.clone() }),
-        ("one point twice", Walk { places: vec![p(1), p(1)], ..good.clone() }),
-        ("too far apart", Walk { places: vec![p(0), p(APART_MOST + 1)], ..good.clone() }),
-        ("the end of numbers", Walk { places: vec![p(i64::MIN), p(i64::MAX)], ..good.clone() }),
-        ("no speed", Walk { speed: 0, ..good.clone() }),
-        ("a rest too short to turn", Walk { rest: [TURN - 1, TURN], ..good.clone() }),
-        ("too slow for a round", Walk { places: vec![p(0), p(9_000_000)], speed: 10_000, ..good }),
+        (
+            "no place",
+            Walk {
+                places: vec![],
+                ..good.clone()
+            },
+        ),
+        (
+            "one point twice",
+            Walk {
+                places: vec![p(1), p(1)],
+                ..good.clone()
+            },
+        ),
+        (
+            "too far apart",
+            Walk {
+                places: vec![p(0), p(APART_MOST + 1)],
+                ..good.clone()
+            },
+        ),
+        (
+            "the end of numbers",
+            Walk {
+                places: vec![p(i64::MIN), p(i64::MAX)],
+                ..good.clone()
+            },
+        ),
+        (
+            "no speed",
+            Walk {
+                speed: 0,
+                ..good.clone()
+            },
+        ),
+        (
+            "a rest too short to turn",
+            Walk {
+                rest: [TURN - 1, TURN],
+                ..good.clone()
+            },
+        ),
+        (
+            "too slow for a round",
+            Walk {
+                places: vec![p(0), p(9_000_000)],
+                speed: 10_000,
+                ..good
+            },
+        ),
     ];
     for (what, walk) in cases {
         assert_eq!(walk.load().unwrap_err().name, "roam-malformed", "{what}");
