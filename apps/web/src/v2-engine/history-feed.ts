@@ -9,7 +9,7 @@ import type { NativePose } from './recorded-carry.ts';
 import { entityId } from './entity-id.ts';
 import { layerDraws } from './layer-draws.ts';
 import { TICK_US } from './tick.ts';
-import type { RecordedChunk } from './takes.ts';
+import { TICKS, type RecordedChunk } from './takes.ts';
 
 /** Feeds bundle `s` to `bridge` (and `parts`), calling `take` after each change and each `step` µs of quiet between a
  *  timeline's transitions. A validated timeline starts with an as-at baseline, then exact source-ordered replacements
@@ -26,7 +26,9 @@ export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | un
     feed(origin, s.nodes, [], s.samples, changes.filter((c) => c.at <= origin && !c.pose));
     let last = origin;
     for (const t of s.timeline.transitions) {
-      for (let q = last + step; q < t.at; q += step) { bridge.receive({ t: 'pointer', p: { newest: null, newestTo: null, period: 0, anchorWorld: 0, anchorWallMs: 0, quietUntil: q } }); take(); }
+      const quiet = (q: number) => { bridge.receive({ t: 'pointer', p: { newest: null, newestTo: null, period: 0, anchorWorld: 0, anchorWallMs: 0, quietUntil: q } }); take(); };
+      for (let q = last + step; q < t.at; q += step) quiet(q);
+      if (t.at - last > TICKS * TICK_US) quiet(t.at); // the seconds before a change are made before it is known, so they show what was
       feed(t.at, t.nodes, t.removed, t.samples, changes.filter((c) => last < c.at && c.at <= t.at)); last = t.at;
     }
     const remaining = changes.filter((c) => c.at > last);
