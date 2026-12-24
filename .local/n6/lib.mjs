@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { spawn } from 'node:child_process';
-const here = import.meta.dirname, root = resolve(here, '../..');
+const here = import.meta.dirname, root = process.env.ROOT ?? resolve(here, '../..');
 const engine = process.env.ENGINE ?? join(import.meta.dirname, 'engine');
 export const PKG = process.env.V2_REPLICA_PKG ?? (existsSync(join(engine, 'pkg')) ? join(engine, 'pkg') : join(engine, 'lib'));
 mkdirSync(join(here, 'home'), { recursive: true });

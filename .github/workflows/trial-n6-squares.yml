@@ -33,10 +33,10 @@ jobs:
           git rev-parse HEAD; git log -1 --format=%P; grep -m1 "model name" /proc/cpuinfo; nproc
           git apply .local/n6/far.patch
           env -u CI node v2/tools/dev/engine-build.mjs --env > /tmp/engine.env; mkdir -p /tmp/after/bin
-          for p in worldd gatewayd directoryd testworld assets-check register-world; do cp "$(sed -n 's/^V2_BIN=//p' /tmp/engine.env)/$p" /tmp/after/bin/; done; cp -r "$(sed -n 's/^V2_REPLICA_PKG=//p' /tmp/engine.env)" /tmp/after/pkg
+          for p in worldd gatewayd directoryd testworld assets-check register-world; do cp "$(sed -n 's/^V2_BIN=//p' /tmp/engine.env)/$p" /tmp/after/bin/; done; cp -r "$(sed -n 's/^V2_REPLICA_PKG=//p' /tmp/engine.env)" /tmp/after/pkg; echo "V2_BIN=/tmp/after/bin" >> "$GITHUB_ENV"; echo "V2_REPLICA_PKG=/tmp/after/pkg" >> "$GITHUB_ENV"
           git apply -R .local/n6/mend.patch; git diff --stat
           env -u CI node v2/tools/dev/engine-build.mjs --env > /tmp/engine.env; mkdir -p /tmp/before/bin
-          for p in worldd gatewayd directoryd testworld assets-check register-world; do cp "$(sed -n 's/^V2_BIN=//p' /tmp/engine.env)/$p" /tmp/before/bin/; done; cp -r "$(sed -n 's/^V2_REPLICA_PKG=//p' /tmp/engine.env)" /tmp/before/pkg
+          for p in worldd gatewayd directoryd testworld assets-check register-world; do cp "$(sed -n 's/^V2_BIN=//p' /tmp/engine.env)/$p" /tmp/before/bin/; done; cp -r "$(sed -n 's/^V2_REPLICA_PKG=//p' /tmp/engine.env)" /tmp/before/pkg; echo "V2_BIN=/tmp/before/bin" >> "$GITHUB_ENV"; echo "V2_REPLICA_PKG=/tmp/before/pkg" >> "$GITHUB_ENV"
           sha256sum /tmp/before/bin/worldd /tmp/after/bin/worldd; git apply .local/n6/mend.patch
       - name: The two templates' worlds, and what the larger has more
         run: |
@@ -85,7 +85,7 @@ jobs:
           git rev-parse HEAD; grep -m1 "model name" /proc/cpuinfo; nproc
           git apply .local/n6/far.patch; git apply .local/n6/side2.patch; git diff --stat
           env -u CI node v2/tools/dev/engine-build.mjs --env > /tmp/engine.env; mkdir -p /tmp/side/bin
-          for p in worldd gatewayd directoryd testworld assets-check register-world; do cp "$(sed -n 's/^V2_BIN=//p' /tmp/engine.env)/$p" /tmp/side/bin/; done; cp -r "$(sed -n 's/^V2_REPLICA_PKG=//p' /tmp/engine.env)" /tmp/side/pkg
+          for p in worldd gatewayd directoryd testworld assets-check register-world; do cp "$(sed -n 's/^V2_BIN=//p' /tmp/engine.env)/$p" /tmp/side/bin/; done; cp -r "$(sed -n 's/^V2_REPLICA_PKG=//p' /tmp/engine.env)" /tmp/side/pkg; echo "V2_BIN=/tmp/side/bin" >> "$GITHUB_ENV"; echo "V2_REPLICA_PKG=/tmp/side/pkg" >> "$GITHUB_ENV"
       - name: The two templates' worlds, and what the larger has more
         run: |
           set -o pipefail; mkdir -p .local/n6/w

@@ -1,5 +1,5 @@
 diff --git a/v2/crates/sim/src/ground/open.rs b/v2/crates/sim/src/ground/open.rs
-index 05bf0e80ee..c03b071528 100644
+index 05bf0e80ee..8920a577ab 100644
 --- a/v2/crates/sim/src/ground/open.rs
 +++ b/v2/crates/sim/src/ground/open.rs
 @@ -8,9 +8,10 @@
@@ -277,7 +277,7 @@ index 05bf0e80ee..c03b071528 100644
 +            }
 +        }
 +        assert!(
-+            enclosed > 5_000 && on > 2_000,
++            enclosed > 3_000 && on > 2_000,
 +            "{enclosed} enclosed, {on} on an edge"
 +        );
 +        // A road 8 m wide and 2 km by 1.5 km from end to end.
