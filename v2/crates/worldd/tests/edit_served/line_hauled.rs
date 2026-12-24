@@ -67,7 +67,13 @@ fn seeded_among(
     add("near", "tram-stop", NEAR, 90_000, shelter.into());
     add("far", "tram-stop", FAR, 0, shelter.into());
     if let Some(at) = load {
-        add("load", "load", at, 90_000, "[0,0,500,550,0,0,300,5,0]".into());
+        add(
+            "load",
+            "load",
+            at,
+            90_000,
+            "[0,0,500,550,0,0,300,5,0]".into(),
+        );
     }
     let mut kinds = vec![
         ("railway", "path"),
@@ -467,15 +473,15 @@ fn i4932_what_a_line_hauls_is_loaded_at_a_stop_as_its_first_is() {
     assert_eq!(faults, Vec::<Calls>::new());
 }
 
-/// Two at a stop set their load down close beside the last one it hauls, where its riders step off. What a crew sets down
-/// lies on the floor its carriers stand on, never on what stands beside them. So they keep holding it and are told why;
-/// they do not stand in each other's way for ever: the line goes on past the load, and then it lies there.
+/// Two carry a load to the side of the last one it hauls, as near as they can come with it, and set it down while the line
+/// stands there. What a crew sets down lies on the floor its carriers stand on, so it is beside that one and not on it:
+/// it lies there at once, and the line goes on, there and back past it.
 #[test]
-fn i4932_a_crew_at_a_stop_and_a_line_do_not_wait_for_each_other() {
+fn i4932_a_crew_sets_its_load_down_beside_a_line_at_its_stop() {
     // Beside where the last one stands at the near stop, clear of the stop's own wall.
     const X: i64 = -51_685;
-    // Two thirds of a metre from its side to the load's middle there, nearer than the load would reach if it turned.
-    const Z: i64 = -101_500;
+    // Its side is at -100,830 mm: nearer than this no crew gets with it.
+    const Z: i64 = -101_700;
     let how = (APART, false);
     let l = seeded_among("line-crew", &CARS, 2, how, Some([X, -106_500]));
     let (_server, _) = l.serve(&[]);
@@ -514,39 +520,24 @@ fn i4932_a_crew_at_a_stop_and_a_line_do_not_wait_for_each_other() {
     walks(Z);
     assert_eq!(l.says().at, near, "SETUP: it still stands there");
     let from = l.now();
-    hands[0].send("carry:set-down", crew, BTreeMap::new());
-    let mut left = None;
-    while where_is(&l.w, load).0 == Some(crew) {
-        let said = l.says();
-        if left.is_none() && said.at.is_none() {
-            left = Some((l.now() - from) / 1_000);
-        }
-        assert!(
-            l.now() - from < 90 * M,
-            "both wait: {said:?} {:?}",
-            where_is(&l.w, load)
-        );
-        pass(&l.w, Duration::from_millis(250));
-    }
-    let lay = (l.now() - from) / 1_000;
-    println!("#4932 the line left {left:?} ms after they asked, the load lay there after {lay} ms");
-    assert!(left.is_some(), "not while its riders could step off there");
-    let why = Value::Bytes(b"ground-in-use".to_vec());
-    let told = logged(&l.w)
-        .iter()
-        .flat_map(|p| &p.effects)
-        .flat_map(|e| e.events.iter().flatten())
-        .filter(|e| e.name.as_str() == "souls:set-down-waiting")
-        .filter(|e| e.fields.get(&1) == Some(&crew.to_value()) && e.fields.get(&3) == Some(&why))
-        .count();
-    assert_eq!(told, 1, "why it is still held, once");
-    let got = socket_end(&mut hands[0].s);
+    let got = hands[0].act("carry:set-down", crew, BTreeMap::new());
+    println!(
+        "#4932 set down in {} ms: {} {} {}",
+        (l.now() - from) / 1_000,
+        got.kind,
+        got.reason,
+        got.detail
+    );
     assert_eq!(got.kind, 1, "{got:?}");
+    assert_eq!(l.says().at, near, "while it stands there");
     let (on, slot, at) = where_is(&l.w, load);
     assert_eq!((on, slot), (Some(l.w.ground), None));
     let off = [at.x / 1_000 - X, at.z / 1_000 - Z];
     assert!(off.iter().all(|v| v.abs() < 100), "{off:?} mm from it");
-    l.at("far");
+    for stop in ["far", "near", "far"] {
+        assert!(l.at(stop).fault.is_none());
+    }
+    assert_eq!(where_is(&l.w, load).2, at, "it lies there still");
 }
 
 /// One of those behind it is a Soul's own, which not everybody may be told of: the others go without it, it stands where
