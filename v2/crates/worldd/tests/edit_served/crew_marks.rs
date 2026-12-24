@@ -72,7 +72,11 @@ impl Marked {
         );
         assert_eq!(got.detail, says, "{verb}");
         if let Some(held) = held {
-            assert_eq!(where_is(&self.y.w, held).0, Some(crew), "{verb}: held still");
+            assert_eq!(
+                where_is(&self.y.w, held).0,
+                Some(crew),
+                "{verb}: held still"
+            );
         }
     }
 }
@@ -99,7 +103,13 @@ fn a_crews_step_at_a_private_thing_is_answered_as_one_souls_is() {
     let first = m.y.crew(1, &[2]);
     m.y.ok(1, "part:take", first, Yard::part(one), "taken");
     let into = m.y.slot_in("upright_a", &[]);
-    m.y.ok(1, "part:put", first, into, "in the site while it is anyone's");
+    m.y.ok(
+        1,
+        "part:put",
+        first,
+        into,
+        "in the site while it is anyone's",
+    );
     m.mark(bay, 5, 2);
     m.mark(two, 5, 2);
     // The way out for who stands there already.
@@ -125,7 +135,13 @@ fn a_crews_step_at_a_private_thing_is_answered_as_one_souls_is() {
     m.y.walk(&[(4, (-4_000, 1_448))], "out of the way");
     m.y.walk(&[(5, (-1_060, 1_448))], "the owner beside the frame");
     let crew = m.y.crew(3, &[5]);
-    m.y.ok(3, "part:take", crew, Yard::part(two), "taken with the owner");
+    m.y.ok(
+        3,
+        "part:take",
+        crew,
+        Yard::part(two),
+        "taken with the owner",
+    );
     m.y.ok(3, "part:put", crew, into, "put with the owner");
     assert_eq!(where_is(&m.y.w, two).0, Some(bay), "in the owner's site");
     m.y.leave(5, crew);
