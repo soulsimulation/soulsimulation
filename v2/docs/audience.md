@@ -75,7 +75,7 @@ removal end to end (W7) and who may act (F6) are not here.
    walk, a follow, a queue and a crew's way round who stands there; a refusal's words, its next step and its place to
    stand name no such thing. **What goes to everyone names only what everyone may see** (`Closed::hidden_from_all`):
    neither in a closed container nor shown to some alone. So a body sits and lies only there, for everyone sees where
-   it is.
+   it is, and a queue for a place follows the same rule as sitting there directly.
    **A field's audience is kept on delivery.** A field whose `audience` in its kind's `state` is not everyone's, or
    which the kind's `closed` section names, is told to that audience alone, resolved at the thing itself as rule 2
    has it, by the links as they stand now. A Soul outside it has the thing's record without the field in its sync

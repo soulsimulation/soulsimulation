@@ -1362,14 +1362,14 @@ fn i7290_a_bare_sit_takes_the_nearest_free_seat_and_names_it() {
     assert_eq!(none, Err("form-not-offered".to_owned()));
 }
 
-/// `souls:queue` for the seat of `thing`, to sit on it at the head of its line.
-fn queue_for(c: &mut Client, thing: Id) {
+/// `souls:queue` at `thing`, to take it by `act` at the head of its line, or to stand in it alone.
+fn queue_for(c: &mut Client, thing: Id, act: Option<&str>) {
     c.2 += 1;
     let i = Intent {
         actor: Actor::Soul(c.1),
         verb: name("souls:queue"),
         target: Some(Target::Node(thing)),
-        parameters: BTreeMap::from([(1, Value::Text(name("eden:sit")))]),
+        parameters: act.map(|a| (1, Value::Text(name(a)))).into_iter().collect(),
         sequence: c.2,
         basis: Version {
             lineage: LINEAGE,
@@ -1403,8 +1403,10 @@ fn hidden_seat_answers(tag: &str, booth_is: Booth) -> (Vec<(String, String)>, Op
     };
     sit_by(&mut clients[0], "eden:pew");
     said("sit by a kind not there", &mut clients[0]);
-    queue_for(&mut clients[0], booth_stool());
-    said("queue for the stool in the booth", &mut clients[0]);
+    queue_for(&mut clients[0], booth_stool(), Some("eden:sit"));
+    said("queue to sit on the stool in the booth", &mut clients[0]);
+    queue_for(&mut clients[0], booth_stool(), None);
+    said("stand in line at the stool in the booth", &mut clients[0]);
     sit_by(&mut clients[0], STOOL);
     said("the first sits by kind on a stool", &mut clients[0]);
     sit_by(&mut clients[1], STOOL);
@@ -1430,7 +1432,7 @@ fn hidden_seat_answers(tag: &str, booth_is: Booth) -> (Vec<(String, String)>, Op
     };
     let orders = all.iter().filter(is_order).filter(named);
     let whose: Vec<Audience> = orders.map(|e| e.envelope.audience).collect();
-    let taken_up = usize::from(out[1].0 == "done");
+    let taken_up = usize::from(out[2].0 == "done");
     assert_eq!(whose, vec![Audience::Of(w1()); taken_up], "{tag}");
     (out, parent(&r, w1()).0)
 }
@@ -1450,24 +1452,27 @@ fn i8920_a_seat_in_a_closed_container_is_never_named_bound_or_queued_for() {
     assert_eq!(sat_without, Some(stool().0));
     // What a hall without it says, so the comparison is not of two empty answers.
     assert_eq!(without[0].0, "place.none-of-kind");
-    assert_eq!(
-        without[1],
-        ("order-target-gone".to_owned(), show(booth_stool()))
-    );
-    assert_eq!(without[2].0, "done");
-    assert_eq!(without[3].0, "place.none-free");
+    for queue in &without[1..3] {
+        let gone = ("order-target-gone".to_owned(), show(booth_stool()));
+        assert_eq!(*queue, gone);
+    }
+    assert_eq!(without[3].0, "done");
+    assert_eq!(without[4].0, "place.none-free");
     for (name, words) in &hidden[..1] {
         assert!(!words.contains(&show(booth_stool())), "{name}: {words}");
     }
     assert!(
-        !hidden[3].1.contains(&show(booth_stool())),
+        !hidden[4].1.contains(&show(booth_stool())),
         "{:?}",
-        hidden[3]
+        hidden[4]
     );
-    // The owner sees in: the hint names its stool, and its queue is not for a thing that is gone.
+    // The owner sees in: the hint names its stool, and it may stand in line there, for a thing that is not gone. To sit
+    // there it waits no more than it sits there directly (#3915).
     let (owner, _) = hidden_seat_answers("i8920-owned", Booth::Owned);
     assert!(owner[0].1.contains(&show(booth_stool())), "{:?}", owner[0]);
-    assert_ne!(owner[1].0, "order-target-gone", "{:?}", owner[1]);
+    assert_eq!(owner[1].0, "place-out-of-sight", "{:?}", owner[1]);
+    assert!(owner[1].1.contains("choose another place"), "{owner:?}");
+    assert_eq!(owner[2].0, "done", "{:?}", owner[2]);
 }
 
 /// #3915: a stool in the open that is shown to one Soul alone is that Soul's: it is told of it, in a hint and a queue; every
@@ -1480,5 +1485,7 @@ fn i3915_a_seat_shown_to_one_soul_is_that_souls_in_every_answer() {
     assert_eq!(sat, Some(stool().0), "the open stool");
     let (its, _) = hidden_seat_answers("i3915-shown", Booth::ShownToFirst);
     assert!(its[0].1.contains(&show(booth_stool())), "{:?}", its[0]);
-    assert_ne!(its[1].0, "order-target-gone", "{:?}", its[1]);
+    assert_eq!(its[1].0, "place-out-of-sight", "{:?}", its[1]);
+    assert_eq!(its[1], its[3], "in line as asked directly");
+    assert_eq!(its[2].0, "done", "it may stand in line: {:?}", its[2]);
 }

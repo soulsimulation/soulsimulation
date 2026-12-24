@@ -114,6 +114,9 @@ impl Where for World<'_> {
         // #9076: by the one rule a Soul's own copy is cut by (#8812, #3915).
         self.closed.hidden_from(self.tree, thing, body)
     }
+    fn rests_on(&self, thing: Id) -> bool {
+        !self.closed.hidden_from_all(self.tree, thing)
+    }
 }
 impl World<'_> {
     /// Whether either of two bodies is kept from the other's Soul by that rule.
@@ -301,6 +304,15 @@ fn accept_seen(
                 detail: replica::world_model::show(gone),
             });
         }
+    }
+    // #3915: a queue for a place follows the same rule as sitting there directly, and is refused in the same words.
+    if intent.verb.as_str() == "souls:queue"
+        && let Some(Target::Node(thing)) = intent.target
+        && let Some(replica::encode::Value::Text(act)) = intent.parameters.get(&1)
+        && sim::orders::commits(act)
+        && let Some(e) = crate::acts::out_of_sight(world.unwrap_or(&b.town.tree), &b.closed, thing)
+    {
+        return Err(e);
     }
     // #8871: a queue for a thing nobody can stand at to take is refused at once, with the way out, not left to wait.
     if intent.verb.as_str() == "souls:queue"
