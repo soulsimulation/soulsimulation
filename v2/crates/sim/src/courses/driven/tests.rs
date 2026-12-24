@@ -620,10 +620,11 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
 #[ignore = "a bench"]
 #[allow(clippy::disallowed_methods)]
 fn variants() {
-    let yards = std::env::var("YARDS").map_or(24, |n| n.parse().expect("a number"));
-    let kinds = [(100, 400), (100, 1_500), (110, 400), (110, 1_500), (120, 400), (120, 1_500), (150, 1_500)];
+    let of = |name: &str, n: u64| std::env::var(name).map_or(n, |n| n.parse().expect("a number"));
+    let (from, yards) = (of("FROM", 0), of("YARDS", 24));
+    let kinds = [(120, 400), (150, 400), (150, 1_500), (200, 400), (200, 1_500), (300, 1_500)];
     let mut sums = vec![(0, 0, 0, 0u128); kinds.len() + 1];
-    for n in 0..yards {
+    for n in from..yards {
         for (make, name) in [(bicycle(), "bicycle"), (car(), "car"), (sofa(), "sofa")] {
             let (ground, what) = strewn(n, &make);
             let mut d = Dice(n + 77);

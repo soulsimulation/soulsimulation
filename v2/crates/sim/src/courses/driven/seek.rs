@@ -23,7 +23,7 @@ const STUCK: usize = 400;
 pub(super) const BLOCKS_A_POSE: usize = 128;
 /// What is left of a way counts this much more than what is gone, in a hundredth part each: so the search goes on
 /// rather than about, and a way may be a few hundredths longer than the shortest.
-const ON: i64 = 120;
+const ON: i64 = 150;
 /// The squares the ground is asked in whether a thing has room all over them, µm a side.
 const EASY: i64 = 4_000_000;
 
@@ -138,7 +138,7 @@ impl Seek {
         let mut poses = slice;
         while self.blocks.read < most && poses > 0 {
             if self.blocks.read >= self.most {
-                self.cut = true;
+                self.cut |= !self.short;
                 return Some(self.none(self.nearest.map(|n| n.1)));
             }
             let found = if let Stage::Way(_) = self.stage {
@@ -186,7 +186,7 @@ impl Seek {
                     Some(_) => None,
                     // No other line, the places taken out being shut: that is no proof.
                     None if blocks.plugged() => {
-                        self.cut = true;
+                        self.cut |= !self.short;
                         Some(self.none(self.nearest.map(|n| n.1)))
                     }
                     None => {
@@ -314,7 +314,7 @@ impl Seek {
 
     /// The thing does not come through along this line: where it came to a stop is taken out, and another is looked for.
     fn other(&mut self) -> Option<Found> {
-        self.cut = true;
+        self.cut |= !self.short;
         let near = self.nearest.map(|n| n.1);
         let Stage::Way(line) = &self.stage else {
             return None;
