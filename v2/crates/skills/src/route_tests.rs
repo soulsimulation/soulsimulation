@@ -125,7 +125,7 @@ fn i9252_a_way_is_kept_round_somebody_who_stands_there_only() {
     assert_eq!(
         beside(gap(None, None), 10),
         (None, false),
-        "a load held still, or somebody in a seat"
+        "one the world gives no distance at rest for"
     );
 }
 
