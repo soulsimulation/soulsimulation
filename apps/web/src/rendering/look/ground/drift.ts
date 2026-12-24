@@ -28,7 +28,7 @@ export function* driftTile(map: GroundMap, most: number, i0: number, j0: number,
   // the share of what stands about a place, nearer squares counting more: it falls evenly from inside a wall to half a metre before
   // it, however the wall runs across the squares, so the sand meets its face in a calm line and not in teeth
   const about = (i: number, j: number) => { let all = 0; for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) if (stands(i + a, j + b)) all += (3 - Math.abs(a)) * (3 - Math.abs(b)); return all / 81; };
-  // the wind takes it from the side it blows on and drops it behind
+  // the wind takes sand from before a thing, on the side it blows on, and drops it behind, in its lee: there the bank is higher
   const wx = map.wind.x * 2, wz = map.wind.y * 2, bank = (i: number, j: number, close: number) => {
     const lee = Math.max(-1, Math.min(1, 1.6 * (about(Math.round(i - wx), Math.round(j - wz)) - about(Math.round(i + wx), Math.round(j + wz))))), uneven = 0.6 * noise(x(i) / 3.1, z(j) / 3.1, 10) + 0.4 * noise(x(i) / 1.1, z(j) / 1.1, 11);
     return AT_WALL * Math.min(1, (0.70 + 0.28 * lee) * (0.10 + 1.75 * uneven)) * smooth(0.20, 0.66, close);

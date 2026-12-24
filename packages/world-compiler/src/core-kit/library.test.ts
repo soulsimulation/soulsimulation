@@ -90,3 +90,16 @@ test('perch slots: a robin perches on a tree branch and a lamp; a dog is refused
   const no = applyBatch(w, { ops: [{ op: 'place', def: 'core/dog@1', in: { parent: 'oak', slot: 'branch-2' } }] }, 'god', 2);
   assert.equal(no.result.accepted, false);
 });
+
+// #10182: a bus with an open side is still nothing to walk into: its floor stands higher than a step, and what is solid
+// covers it whole, or somebody would stand in it when it drives off.
+test('a ride that goes round by itself is solid over its whole floor, however open its sides', () => {
+  for (const [name, version] of [['core-open-bus', 1]] as const) {
+    const def = kit.find((d) => d.name === name && d.version === version)!;
+    const { colliders, box } = kitPhysics(kitArgs.parse((def.make as { args: unknown }).args));
+    const solid = colliders.filter((c) => c.y1 > 0.3 && c.y0 < 1.7);   // what is in the way of somebody on foot
+    for (let x = -box[0] / 2 + 0.3; x < box[0] / 2 - 0.3; x += 0.1) for (let z = -box[2] / 2 + 0.3; z < box[2] / 2 - 0.3; z += 0.1) {
+      assert.ok(solid.some((c) => Math.abs(x - c.c[0]) <= c.half[0] && Math.abs(z - c.c[1]) <= c.half[1]), `${name}@${version}: open at ${x.toFixed(1)}, ${z.toFixed(1)}`);
+    }
+  }
+});

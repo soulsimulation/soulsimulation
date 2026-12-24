@@ -1450,6 +1450,15 @@ impl Town {
         self.basis.index.solids_near(bb, skip).cloned().collect()
     }
 
+    /// [`Town::ground_solids_near`], each with the thing on the ground whose it is (#10182).
+    pub fn boxes_near(
+        &self,
+        bb: [i64; 4],
+        skip: Id,
+    ) -> impl Iterator<Item = (Id, &crate::ground::scene::Solid)> {
+        self.basis.index.boxes_near(bb, skip)
+    }
+
     pub fn surfaces_for(&self, size: Size) -> Option<&BTreeMap<Id, Surface>> {
         if size == Size::Standard {
             Some(&self.surfaces)

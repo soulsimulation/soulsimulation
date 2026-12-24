@@ -146,7 +146,7 @@ float groundSparkle = 0.0, groundTouch = 0.0;
     if ( field.r > 0.3 && uGroundSun.y > 0.0 ) groundTouch = smoothstep( 0.54, 0.70, texture2D( uGroundField, gUv + normalize( uGroundSun.xz + 1e-4 ) * 0.22 * uGroundRegion.z ).r ) * step( 0.02, length( uGroundSun.xz ) );
   }
   if ( gMap < 1.0 ) { // laid out from above too, coarsely; and out to the horizon by what is stored, drawn out over kilometres
-    vec4 wide = texture2D( uGroundFar, ( gp - uGroundFarAt ) * ${(1 / FAR).toFixed(8)} + 0.5 ); vec2 out_ = abs( gp - uGroundFarAt ); float beyond = smoothstep( ${f(FAR * 0.33)}, ${f(FAR * 0.47)}, max( out_.x, out_.y ) );
+    vec4 wide = uGroundRegion.w * texture2D( uGroundFar, ( gp - uGroundFarAt ) * ${(1 / FAR).toFixed(8)} + 0.5 ); vec2 out_ = abs( gp - uGroundFarAt ); float beyond = smoothstep( ${f(FAR * 0.33)}, ${f(FAR * 0.47)}, max( out_.x, out_.y ) );
     if ( beyond > 0.0 ) {
       vec4 a = groundRaw( gp, 1.0 / 15000.0, vec2( 0.8829, 0.4695 ) ), b = groundRaw( gp, 1.0 / 47000.0, vec2( 0.6157, -0.7880 ) );
       wide = mix( wide, vec4( 0.5 * a.x + 0.5 * b.x + 0.03, 0.4, smoothstep( 0.42, 0.74, 0.45 * a.y + 0.55 * b.y + 0.3 * ( a.w - 0.5 ) ), 0.5 ), beyond );
@@ -165,8 +165,8 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   float bare = uGroundMore.w * open * ( 1.0 - dune ) * smoothstep( 0.49, 0.64, land.y ) * smoothstep( 900.0, 300.0, gFar ), rocky = 0.0; vec4 rock = vec4( 0.0 );
   if ( bare > 0.0 ) { rock = groundAt( gp, ${per(TILE.bedrock)}, ${f(LAYER.bedrock)}, vec2( 0.8480, 0.5299 ), vec2( 0.0 ) ); 
     // an edge is as wide as a pixel is long on the ground: seen flat over the land, plates melt into the soil and do not end in stairs
-    float soft_ = 0.05 + 0.45 * smoothstep( 0.05, 0.80, max( length( groundDx ), length( groundDy ) ) );
-    rocky = smoothstep( 0.05 - soft_, 0.05 + soft_, rock.z - 0.80 + 0.52 * bare - 0.30 * ( lumps2.z - 0.45 ) - 0.30 * ( fine.x - 0.5 ) - 0.5 * ( soft.w - 0.5 ) ); }
+    float soft_ = 0.14 + 0.36 * smoothstep( 0.05, 0.80, max( length( groundDx ), length( groundDy ) ) );
+    rocky = smoothstep( 0.08 - soft_, 0.08 + soft_, rock.z - 0.80 + 0.52 * bare - 0.30 * ( lumps2.z - 0.45 ) - 0.30 * ( fine.x - 0.5 ) - 0.5 * ( soft.w - 0.5 ) ); }
   float packed_ = ( 1.0 - dune ) * open * ( 1.0 - rocky );
 
   // ripples: two sizes, only on loose sand, bent round slopes and things, their fields with ragged ends

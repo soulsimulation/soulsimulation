@@ -35,8 +35,10 @@ export const cellsFor = (triangles: number, least = 6) => Math.max(least, 2 * Ma
 export function* rockWork(seed: number, size: THREE.Vector3, n: number, flat = false, crisp = 0.3, split?: readonly [number, number]): Generator<void, THREE.BufferGeometry> {
   const r = (k: number, s: number) => hash(k, seed, s), cuts: number[] = [], cut = (x: number, y: number, z: number, at: number) => { const l = Math.hypot(x, y, z) * at; cuts.push(x / l, y / l, z / l); };
   const sides = flat ? 7 + Math.floor(r(1, 4) * 4) : 5 + Math.floor(r(1, 4) * 3), off = r(1, 5) * 6.2832;
-  for (let k = 0; k < sides; k++) { const a = off + (k + 0.8 * (r(k, 6) - 0.5)) / sides * Math.PI * 2; cut(Math.cos(a), flat ? 0.05 + 0.25 * r(k, 7) : 0.12 + 0.36 * r(k, 7) ** 1.2, Math.sin(a), 0.72 + 0.28 * r(k, 8)); }
-  cut((r(2, 9) - 0.5) * (flat ? 0.16 : 0.36), 1, (r(3, 9) - 0.5) * (flat ? 0.16 : 0.36), 0.80 + 0.12 * r(4, 9));
+  for (let k = 0; k < sides; k++) { const a = off + (k + 0.8 * (r(k, 6) - 0.5)) / sides * Math.PI * 2; const steep = k === Math.floor(r(6, 7) * sides); cut(Math.cos(a), flat ? 0.05 + 0.25 * r(k, 7) : steep ? 0.12 : 0.24 + 0.60 * r(k, 7) ** 1.4, Math.sin(a), 0.72 + 0.28 * r(k, 8)); } // one side stands, the others lean back
+  // a slab lies level; a block is high on one side and slants to the other, and one of its upper corners is gone
+  const way = r(2, 9) * 6.2832, slant = flat ? 0.08 * r(3, 9) : 0.30 + 0.38 * r(3, 9); cut(Math.cos(way) * slant, 1, Math.sin(way) * slant, flat ? 0.80 + 0.12 * r(4, 9) : 0.66 + 0.12 * r(4, 9));
+  if (!flat) { const a = way + 1.6 + 1.6 * r(6, 9); cut(Math.cos(a), 0.75 + 0.35 * r(7, 9), Math.sin(a), 0.74 + 0.10 * r(8, 9)); }
   for (let k = 0, more = flat ? 2 : 2 + Math.floor(r(5, 9) * 3); k < more; k++) { const a = off + 1 + (k + r(k, 10)) / more * Math.PI * 2; cut(Math.cos(a), 0.55 + 0.9 * r(k, 11), Math.sin(a), 0.92 + 0.22 * r(k, 12)); }
   // how far out the body reaches along (x, y, z), and which way it faces there: where two breaks meet the edge is worn, here more, there less
   const p = [0, 0, 0, 1, 0]; const at = (x: number, y: number, z: number, worn: number, mix = -1) => {
