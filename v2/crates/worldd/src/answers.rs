@@ -1253,6 +1253,10 @@ pub struct Config {
     /// an act, as a thread held back by a busy machine would. Zero, none.
     #[cfg(test)]
     pub hold_check: Duration,
+    /// #3915, a test's planted word: the standing front of every crew is taken to stand at its approach, where its
+    /// carriers are asked to stand exactly ([`Engine::member_follow_arrival`]).
+    #[cfg(test)]
+    pub at_approach: bool,
     /// K5's checkpoints: their folder and the log bytes between two.
     pub checkpoints: Option<(PathBuf, u64)>,
     /// The newest checkpoint of that folder, already read (S5: a serve reads it once while it builds the world's facts,
@@ -1646,6 +1650,8 @@ impl Config {
             hold_publish: None,
             #[cfg(test)]
             hold_check: Duration::ZERO,
+            #[cfg(test)]
+            at_approach: false,
             checkpoints: None,
             restoring: None,
             views: false,
@@ -1821,8 +1827,8 @@ fn test_step() -> Micros {
 /// turn, at the turn's end).
 type CarryFollow = (Id, engine::Led, bool, [i64; 2], [i64; 2]);
 
-/// #8776: a carrier whose follow ended short of its place (`souls:no-way`, or `souls:follow-lost-place` in a turn), its
-/// crew's front (`front`) standing: it stands and holds.
+/// #8776: a carrier whose follow ended short of its place (`souls:no-way`, or `souls:follow-lost-place` in a turn) or by
+/// the rule it starts by (`souls:order-target-gone`, #3915), its crew's front (`front`) standing: it stands and holds.
 /// `place`: the place that follow led to, from the front on the plan. `held`: a body has stood in its way there, or in
 /// the load's, since.
 /// Once none does it is given that place again, once; it waits again if that follow ends the same way.
@@ -2161,6 +2167,9 @@ struct Clock {
     /// #8776: each carrier, by (carry, carrier), that waits for its place. The front's next walk gives it its place as
     /// any carrier's.
     carry_waits: BTreeMap<(Id, Id), CarryWait>,
+    /// #3915, a test's planted word ([`Config::at_approach`]).
+    #[cfg(test)]
+    at_approach: bool,
     /// Each follower the world walks after a leader on another node (#7183).
     follow_walks: crate::follow_walks::Walks,
     /// Each walk taken since the last tick that names a carry's heading at its goal (its parameter 3, moving-group
@@ -11056,13 +11065,18 @@ impl Clock {
             }
         }
         // An order ended by itself (the carrier's own act took its legs, or it could not keep its place) is forgotten;
-        // its carrier is still in the carry. #8776: one that ended because its place could not be reached is waited on.
+        // its carrier is still in the carry. #8776: one that ended because its place could not be reached is waited on,
+        // and so is one that ended by the rule it starts by (#3915).
         let waits = &mut self.carry_waits;
         self.carry_follows
             .retain(|&(a, f), (order, led, .., place)| {
                 let open = b.orders.open(f).is_some_and(|o| o.intent == *order);
                 // Stopped early in a turn, its place has swung further from it than a follower keeps up with.
-                let unreached = [skills::close::NO_WAY, skills::close::LOST_PLACE];
+                let unreached = [
+                    skills::close::NO_WAY,
+                    skills::close::LOST_PLACE,
+                    sim::orders::TARGET_GONE,
+                ];
                 if !open
                     && unreached
                         .iter()
@@ -11101,6 +11115,8 @@ impl Clock {
                     &k,
                     now,
                 );
+            #[cfg(test)]
+            let exact = exact || (!going && self.at_approach);
             let was_exact = matches!(
                 b.orders.follow_arrival(walker),
                 skills::close::FollowArrival::Exact { .. }
@@ -14098,6 +14114,8 @@ pub fn start<S: Storage + 'static>(
         follows: BTreeMap::new(),
         carry_follows: BTreeMap::new(),
         carry_waits: BTreeMap::new(),
+        #[cfg(test)]
+        at_approach: cfg.at_approach,
         follow_walks: crate::follow_walks::Walks::default(),
         headings: BTreeMap::new(),
         besides_checked: false,
