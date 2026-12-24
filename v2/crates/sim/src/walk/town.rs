@@ -2929,7 +2929,7 @@ impl Town {
     /// changed ground are listed in [`Town::stale`], and the lines of corners on it are dropped. A refused part
     /// installs nothing.
     pub fn install(&mut self, r: Rebuilt, part: &Part) -> Result<(), Refusal> {
-        self.install_then(r, part, || Ok(()))
+        self.install_then(&mut Some(r), part, || Ok(()))
     }
 
     /// The ground the installs cut again since the last call (#8794).
@@ -2944,15 +2944,19 @@ impl Town {
 
     /// All map and tree input checks precede the paired live write. Its refusal rolls the town tree back;
     /// its success leaves only installation of already checked geometry, with no fallible input check.
+    /// `ground` is taken by a success alone: a refusal leaves it with the caller, who may let go of it off its clock.
     pub fn install_then<T>(
         &mut self,
-        r: Rebuilt,
+        ground: &mut Option<Rebuilt>,
         part: &Part,
         commit: impl FnOnce() -> Result<T, Refusal>,
     ) -> Result<T, Refusal> {
+        let Some(r) = ground.as_ref() else {
+            return Err(refusal("edit.stale", "the prepared ground is taken"));
+        };
         // What the threads' route searches found joins the map before it changes (N17b): no scratch outlives its map.
         self.keep_scratches();
-        self.check_install(&r)?;
+        self.check_install(r)?;
         let mut p = part.clone();
         let mut effects: Vec<_> = r
             .prerequisites
@@ -3019,14 +3023,17 @@ impl Town {
             commit,
         )?;
         self.doors.next += p.effects.len() as u64;
-        let Rebuilt {
+        let Some(Rebuilt {
             mut touched,
             versions,
             fresh,
             classes,
             after,
             ..
-        } = r;
+        }) = ground.take()
+        else {
+            unreachable!("read above")
+        };
         for scratch in &mut self.scratches {
             scratch.other.clear();
         }
@@ -3360,7 +3367,7 @@ impl Town {
             Some((node, p))
         } else {
             self.surfaces.get(&ground).and_then(|s| {
-                crate::ground::exits::nearest_where(s.pieces(), at, &|p| dry(ground, p))
+                s.nearest_where(at, &|p| dry(ground, p))
                     .map(|(_, p)| (ground, p))
             })
         };
@@ -5835,6 +5842,31 @@ impl<'a> View<'a> {
         })
     }
 
+    /// [`crate::spots::past_taken`] over this town's ground: where a walk of `from` right before a move ends when another
+    /// body rests on `at` (µm, floor `node`'s frame), the stand point it goes to.
+    pub fn stand_past(
+        &self,
+        node: Id,
+        at: Vec3,
+        taken: &crate::spots::Taken,
+        from: &Body,
+    ) -> Option<Vec3> {
+        let mut scratch = self.scratch.borrow_mut();
+        let mut g = Grounds {
+            tree: self.tree,
+            map: MapRef::Shared(self.map, &mut scratch),
+            surfaces: self.surfaces,
+            buildings: self.buildings,
+            ground: self.ground,
+            passages: self.passages,
+            door: None,
+            mouths: true,
+            water: self.water,
+        };
+        let from = (node_of(from), from.pose.position);
+        crate::spots::past_taken(&mut g, Target::new(node, at), taken, from)
+    }
+
     /// [`crate::spots::within_any`] over this town's ground: a place within `reach` of `at` (µm, `node`'s frame) for
     /// any walker of this view's class, a doorway's mouth included.
     fn stand_near_any(&self, node: Id, at: Vec3, reach: i64, door: Option<Id>) -> Option<Vec3> {
@@ -6588,10 +6620,9 @@ impl Town {
         if s.land(body, at).is_ok() {
             return Some(at);
         }
-        let (_, q) = exits::nearest(s.pieces(), at)?;
-        (flat2(q, at) <= i128::from(LAND.min(size.radius_mm() * 1000)).pow(2)
-            && s.land(body, q).is_ok())
-        .then_some(q)
+        let most = LAND.min(size.radius_mm() * 1000);
+        let (_, q) = s.nearest_within(at, most, &|_| true)?;
+        (flat2(q, at) <= i128::from(most).pow(2) && s.land(body, q).is_ok()).then_some(q)
     }
 }
 

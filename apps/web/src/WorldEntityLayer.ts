@@ -72,7 +72,7 @@ import { StreamRing } from './StreamRing.ts';
 import { groundTime, type Heights } from './v2-engine/ground-time.ts';
 import type { GroundHost, GroundMaker } from './ground-maker.ts';
 import type { Colourer, FarGround } from './FarGround.ts';
-import { LAND_BEYOND_M, blocksOf, largeGround } from './ground-size.ts';
+import { COLOURS_LATE_MS, LAND_BEYOND_M, blocksOf, largeGround } from './ground-size.ts';
 /** #6812: a thing's yaw axis. */
 const UP = new THREE.Vector3(0, 1, 0);
 /** #8444: how far (m) a seat may be from a moving part, as built, and still ride it (a see-saw's seat is 2 cm over its plank). */
@@ -865,18 +865,33 @@ export class WorldEntityLayer {
   }
   /** #9849: looking back, what is in a hand at some time in the window shown (history-feed.ts thingsHeld), where it was then.
    *  What the layer draws today is moved there; what it does not (in a hand today, or gone since) is made from its record. */
-  private past=new Map<string,{pose:PastThings[string]['pose'];made?:HeldPicture|null}>();
+  private past=new Map<string,{pose:PastThings[string]['pose'];made?:Pick<HeldPicture,'object'|'dispose'>|null;lent?:boolean}>();
+  /** A picture made here goes; one that is lent (things-then.ts keeps it) only leaves the scene. */
+  private noPast(p:{made?:Pick<HeldPicture,'object'|'dispose'>|null;lent?:boolean}){if(p.lent){p.made!.object.removeFromParent();this.staticRevision++;}else p.made?.dispose();p.made=undefined;p.lent=false;}
   pastThings(things:PastThings={}){
-    for(const[id,was]of this.past)if(!things[id]){was.made?.dispose();this.past.delete(id);
+    for(const[id,was]of this.past)if(!things[id]){this.noPast(was);this.past.delete(id);
       // back in the present it lies as it does now, turned as it is
       const d=this.drawn.get(id),e=this.model?.entities.get(id);if(d&&e){d.obj.rotation.set(0,this.model!.worldPose(e).yaw,0);applyTilt(d.obj,e);d.settled=false;this.live.add(id);}}
-    for(const[id,{entry,pose}]of Object.entries(things)){
+    for(const[id,{entry,pose,made}]of Object.entries(things)){
       let p=this.past.get(id);if(p)p.pose=pose;else this.past.set(id,p={pose});
       const d=this.drawn.get(id);
-      if(d){p.made?.dispose();p.made=undefined;this.nativeTransports.set(id,pose??this.nativeTransports.get(id)??{p:d.to.p.toArray(),q:[1,0,0,0]});this.live.add(id);continue;}
-      if(this.model&&p.made===undefined&&pose&&heldKindOf(entry)&&(p.made=this.heldPicture(entry)))this.thingsGroup.add(p.made.object); // (one asked for before there is a world is no refusal)
+      if(d){this.noPast(p);this.nativeTransports.set(id,pose??this.nativeTransports.get(id)??{p:d.to.p.toArray(),q:[1,0,0,0]});this.live.add(id);continue;}
+      if(made){if(p.made!==made){this.noPast(p);p.made=made;p.lent=true;this.thingsGroup.add(made.object);this.staticRevision++;}}
+      else if(entry&&this.model&&p.made===undefined&&pose&&heldKindOf(entry)&&(p.made=this.heldPicture(entry)))this.thingsGroup.add(p.made.object); // (one asked for before there is a world is no refusal)
       if(p.made){const o=p.made.object;o.visible=!!pose;if(pose){o.position.fromArray(pose.p);o.quaternion.set(pose.q[1],pose.q[2],pose.q[3],pose.q[0]);}}
     }
+  }
+  /** For things-then.ts: what it asks of the page's picture, and one picture of a thing as it was, made as today's are. */
+  worldNow(){return this.model;}
+  draws(id:string){return this.drawn.has(id);}
+  near(x:number,z:number){const c=this.ring?.centre;return !c||Math.hypot(x-c.x,z-c.z)<=this.ring!.inner;}
+  pictureThen({e,defs}:{e:Entity;defs:StoredDef[]}):Pick<HeldPicture,'object'|'dispose'>|null{
+    const m=this.model;if(!m)return null;
+    for(const d of defs)if(!m.defs.has(d.ref)){m.defs.set('sha:'+d.hash,d);m.defs.set(d.ref,d);}
+    const def=m.resolvedDef(e.def),object=def&&this.build(e,def);if(!object)return null;
+    if(e.s!==undefined)object.scale.setScalar(e.s);
+    object.userData.laid=!!meshFor(def)?.world;this.retainGeometry(object);
+    return{object,dispose:()=>{object.removeFromParent();disposeObject(object);this.releaseGeometry(object);}};
   }
   private recordedItems = new Set<string>();
   private missingItemAt = new Map<string,number>();
@@ -1646,7 +1661,7 @@ export class WorldEntityLayer {
     for (const id of [...this.stays.keys()]) this.goes(id);
     for (const d of this.drawn.values()) disposeObject(d.obj);
     for (const owner of this.geometryOwners.keys()) this.releaseGeometry(owner);
-    for(const p of this.past.values())p.made?.dispose();this.past.clear();
+    for(const p of this.past.values())this.noPast(p);this.past.clear();
     this.drawn.clear();this.lain.clear();this.tugged.clear();this.live.clear();this.visDirty.clear();this.openings.clear();this.dependents.clear();this.interiors.clear();this.hostState.clear();this.glowSteady.clear();this.glowAnim.clear();
     this.ring?.clear(); this.ring = null; this.streaming = null; this.streamQueue = []; this.streamQueued.clear(); this.unloadQueue = []; this.streamPending.clear(); this.dropFar(); this.landFrom(null);
     this.recordedItems.clear();this.missingItemAt.clear();this.lightMoves.clear();this.keptIn.clear();this.movingBoxes.clear();
@@ -1704,7 +1719,7 @@ export class WorldEntityLayer {
     // re-baked tile; a hill raised in one corner no longer rebuilds every forest and road in the world
     if (onlyTiles) this.settle(onlyTiles);
   }
-  private settle(tiles: Set<string>) { for (const e of this.model!.entities.values()) if (e.in.parent === 'world') { const world = !!this.drawn.get(e.id)?.world; this.draw(e, false, world && reachesTiles(e, tiles)); } }
+  private settle(tiles: Set<string>) { for (const e of this.model!.entities.values()) if (e.in.parent === 'world') { const world = !!this.drawn.get(e.id)?.world; this.draw(e, false, world && this.reaches(e, tiles)); } }
   /** The simple ground's colours: the real ground's own rule. */
   private farColours(): Colourer { const m = this.model!, palette = (m.state as { ground?: { palette?: string } }).ground?.palette, base = m.constants.base; return (at, done) => groundColours(palette, base, at, done); }
   /** #10191: makes or mends the simple ground and says which squares need their real one; null where the ground is drawn whole. */
@@ -1784,7 +1799,12 @@ export class WorldEntityLayer {
   }
   /** For ground-maker.ts: a square on another terrain, beside the one drawn; whether a thing's picture lies on tiles; gives a square back. */
   private squareSteps(key: string, terrain: Terrain, coloured: () => void) { const [sx, sz] = key.split(',').map(Number); return this.sectorMeshSteps(sx, sz, this.tileRange(), true, TERRAIN_STEP, false, coloured, terrain); }
-  private reaches(e: Entity, tiles: Set<string>) { return reachesTiles(e, tiles); }
+  private reaches(e: Entity, tiles: Set<string>): boolean {
+    const m = this.model!, def = m.resolvedDef(e.def), reads = def && !shapeBounds(e) ? meshFor(def)?.ground : undefined;
+    // #10191: the horizon, 28 ms of work: only for the ground it reads, while the land is the one it was built for
+    if (!reads || this.drawn.get(e.id)?.obj.userData.builtOn !== landOf(m.ground())) return reachesTiles(e, tiles);
+    const [x0, z0, x1, z1] = this.tileRange(); return reads === 'edge' && [...tiles].some((k) => { const [x, z] = k.split(',').map(Number); return x <= x0 || x >= x1 || z <= z0 || z >= z1; });
+  }
   private giveBack(mesh: THREE.Mesh) { disposeSector(mesh); }
   /** One sector, some rows of it a step (#10191: made while the camera moves, no frame may hold all of it); `coloured`: called
    *  when its colours are final. */
@@ -1855,9 +1875,9 @@ export class WorldEntityLayer {
     else if ((us !== null || groundTime.named) && !this.groundAsked) { this.groundAsked = true; import('./ground-maker.ts').then((m) => { this.groundMaker = new m.GroundMaker(this as unknown as GroundHost); }, () => setTimeout(() => { this.groundAsked = false; }, 5000)); }
   }
   private watersShown: Ground['waters'] | null = null;
-  /** The waters of the present (v2-engine/waters.ts), as the stream has them: each that is another than drawn is drawn again. */
+  /** The waters of the present (v2-engine/waters.ts), as the stream has them, or of the past that is shown: each that is another than drawn is drawn again. */
   private followWaters() {
-    const { waters } = groundTime; if (!waters || waters === this.watersShown || !this.fromStream) return;
+    const waters = groundTime.watersThen ?? groundTime.waters; if (!waters || waters === this.watersShown || !this.fromStream) return;
     this.watersShown = waters; this.model!.ground().waters = waters; if (this.rebuildWater()) this.cover.dealAgain();
   }
   private rebuildWater(): boolean {
@@ -1989,6 +2009,7 @@ export class WorldEntityLayer {
     // Shared builders can hand back the very geometry the old object owns. Register the new owner first, so replacing
     // the sole drawn copy cannot dispose a buffer the replacement or its pool is about to use.
     this.retainGeometry(built, isWorld);   // #10275: also in a small world for what is laid on the ground, which each edit of the ground draws again
+    if (builder?.ground) built.userData.builtOn = landOf(m.ground());
     // a field whose plants come from a worker is empty until they are here: the one that stood there stays until then (#10191)
     const fills = built.userData.fills as Promise<void> | undefined;
     if (existing) { if (existing.inst) this.instancer.remove(existing.inst, e.id); else if (fills && !existing.obj.userData.fills) this.stays.set(e.id, existing); else this.takeDown(existing); this.drawn.delete(e.id); }
@@ -2152,8 +2173,6 @@ function groundColours(palette: string | undefined, base: number, at: Float64Arr
 }
 /** Experimental `?stream=<m>` ring hysteresis and per-frame time slices. */
 const STREAM_OUTER_RATIO = 1.3, STREAM_SLICE_MS = 6, STREAM_SECTOR_MS = 4;
-/** How long a finished square waits for the worker that finishes its colours. */
-const COLOURS_LATE_MS = 4000;
 /** A resync's draws run during play: short slices, the main thread free between them (applyDelta). */
 const RESYNC_SLICE_MS = 6;
 /** P7: a phone's arrival bakes the terrain sectors within this distance of its eye or target; the rest start coarse. */
@@ -2304,9 +2323,11 @@ function shapeBounds(e: Entity): [number, number, number, number] | null {
   return [x0 - pad, z0 - pad, x1 + pad, z1 + pad];
 }
 function sameBase(a: Ground, b: Ground): boolean {
-  const rest = (g: Ground) => JSON.stringify({ ...g, landforms: undefined, waters: undefined, extent: undefined, _ordered: undefined });
+  const rest = (g: Ground) => landOf({ ...g, extent: undefined } as unknown as Ground);
   return rest(a) === rest(b);
 }
+/** A ground without what lies on its tiles: its base, its noise and its extent. */
+function landOf(g: Ground): string { return JSON.stringify({ ...g, landforms: undefined, waters: undefined, _ordered: undefined }); }
 function applyTilt(obj: THREE.Object3D, e: Entity) { if (Array.isArray(e.r)) { obj.rotation.x = e.r[1]; obj.rotation.z = e.r[2]; } }
 function disposeObject(o: THREE.Object3D) { o.traverse((c) => { const m = c as THREE.Mesh; if ((m as unknown as THREE.InstancedMesh).isInstancedMesh) (m as unknown as THREE.InstancedMesh).dispose(); }); }
 const num = (v: unknown, d: number) => (typeof v === 'number' ? v : d);

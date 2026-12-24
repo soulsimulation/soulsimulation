@@ -372,6 +372,7 @@ fn a_word_erased_while_it_was_being_saved_never_comes_back() {
     take_all(&store, soul(2), Grade::Erased);
     let saved = store.mended(&now, &|| Ok(Some(last.clone())));
     assert!(saved.expect("saved").is_some());
+    assert_eq!(store.regain(&last).unwrap(), 0, "it is not missing");
     assert!(!holds(&w.file("text"), "two"));
     assert_eq!(all(&store, ids), ["one", "text-unknown", "three"]);
     let saved = ship(&w, &store, Some(&last));
@@ -417,6 +418,157 @@ fn an_erasure_reaches_damaged_and_mended_words() {
     take_all(&store, soul(3), Grade::Erased);
     assert!(!holds(&w.file("text"), "three"));
     assert_eq!(all(&store, ids), ["removed", "two", "removed"]);
+}
+
+/// Both files end too early, where a record does: they open as whole ones, a new sentence gets no reference that a missing
+/// one has, and what the copy saved last has comes back to the end of the files, once.
+#[test]
+fn an_end_that_is_missing_comes_back() {
+    for left in [1, 2] {
+        let w = World::new(&format!("short-{left}"));
+        let (ids, starts) = three(&w);
+        let store = w.open();
+        take(&store, ids[1], Grade::Hidden);
+        take(&store, ids[2], Grade::Erased);
+        drop(store);
+        let last = w.copied();
+        w.put("text", &last[0].1[..starts[left]]);
+        w.put("removed", &[]);
+        let store = w.open();
+        assert_eq!(read(&store, ids[2]), "text-unknown");
+        store.number_from(1_000);
+        let new = say(&store, "four", soul(4));
+        assert_eq!(new.counter(), 1_000);
+        let seen = store.list_entries();
+        assert_eq!(store.regain(&last).unwrap(), 2 + (3 - left));
+        assert!(store.list_entries() > seen, "the views see that it changed");
+        let want = ["one", "removed", "removed"];
+        assert_eq!(all(&store, ids), want);
+        assert_eq!(read(&store, new), "four");
+        assert!(!holds(&w.file("text"), "three"), "erased for good");
+        assert_eq!(store.regain(&last).unwrap(), 0);
+        let saved = ship(&w, &store, Some(&last));
+        assert!(saved == w.copied());
+        drop(store);
+        let store = w.open();
+        assert_eq!(all(&store, ids), want);
+        assert_eq!(read(&store, new), "four");
+        assert_eq!(store.regain(&last).unwrap(), 0);
+        take(&store, ids[1], Grade::Restored);
+        assert_eq!(read(&store, ids[1]), "two");
+        store.number_from(5);
+        assert_eq!(say(&store, "five", soul(4)).counter(), 1_001);
+    }
+}
+
+/// A last entry of the removal list that is cut short comes back from the copy as well.
+#[test]
+fn a_last_entry_of_the_list_that_is_cut_short_comes_back() {
+    let w = World::new("last-entry");
+    let (ids, _) = three(&w);
+    let store = w.open();
+    take(&store, ids[0], Grade::Hidden);
+    take(&store, ids[2], Grade::Hidden);
+    drop(store);
+    let last = w.copied();
+    let list = w.file("removed");
+    w.put("removed", &list[..list.len() - 5]);
+    let store = w.open();
+    assert_eq!(store.regain(&last).unwrap(), 1);
+    assert_eq!(all(&store, ids), ["removed", "two", "removed"]);
+    assert_eq!(store.regain(&last).unwrap(), 0);
+}
+
+/// The words' file has lost all it had, and the removal list still names one of them: its number stays taken.
+#[test]
+fn a_number_that_only_the_removal_list_has_stays_taken() {
+    let w = World::new("listed-number");
+    let (ids, _) = three(&w);
+    let store = w.open();
+    take(&store, ids[2], Grade::Hidden);
+    drop(store);
+    w.put("text", &[]);
+    let store = w.open();
+    let new = say(&store, "four", soul(4));
+    assert_eq!(new.counter(), ids[2].counter() + 1);
+    assert_eq!(read(&store, new), "four");
+}
+
+/// What the list's missing end says about words that a person has acted on since: an erasure holds, a showing doesn't.
+#[test]
+fn a_newer_entry_stands_over_one_that_comes_back() {
+    let w = World::new("newer");
+    let (ids, _) = three(&w);
+    let store = w.open();
+    take(&store, ids[0], Grade::Hidden);
+    let short = w.file("removed");
+    take(&store, ids[0], Grade::Restored);
+    take(&store, ids[1], Grade::Erased);
+    drop(store);
+    let last = w.copied();
+    w.put("removed", &short);
+    let store = w.open();
+    store
+        .remove(ids[0], id(0xaa, 2), 9, Grade::Hidden)
+        .expect("taken");
+    store
+        .remove(ids[1], id(0xaa, 2), 9, Grade::Hidden)
+        .expect("taken");
+    assert_eq!(store.regain(&last).unwrap(), 1);
+    assert_eq!(all(&store, ids), ["removed", "removed", "three"]);
+    let shown = |r| store.remove(r, id(0xaa, 2), 10, Grade::Restored);
+    assert_eq!(shown(ids[1]).unwrap_err().name, "erased");
+    shown(ids[0]).expect("only hidden");
+    assert_eq!(read(&store, ids[0]), "one");
+}
+
+/// An entry in a damaged place of the list is not missing at its end: put back there, one that showed a word again would
+/// stand over a later one that hid it.
+#[test]
+fn an_entry_in_a_damaged_place_does_not_come_back_at_the_end() {
+    let w = World::new("in-place");
+    let (ids, _) = three(&w);
+    let store = w.open();
+    for grade in [Grade::Hidden, Grade::Restored, Grade::Hidden] {
+        take(&store, ids[0], grade);
+    }
+    drop(store);
+    let last = w.copied();
+    w.damage("removed", ENTRY..2 * ENTRY);
+    let store = w.open();
+    assert_eq!(store.regain(&last).unwrap(), 0);
+    ship(&w, &store, Some(&last));
+    assert_eq!(all(&store, ids), ["removed", "two", "three"]);
+    assert_eq!(w.file("removed")[..3 * ENTRY], last[1].1);
+}
+
+/// While a filled place is in the list, words that come back are held back like the others. An upload comes back with its
+/// file.
+#[test]
+fn what_comes_back_is_held_back_too_while_the_list_is_damaged() {
+    let w = World::new("short-held");
+    let (ids, starts) = three(&w);
+    let store = w.open();
+    let upload = store.upload(b"a picture", Audience::Everyone, soul(1));
+    let upload = upload.expect("written");
+    take(&store, ids[0], Grade::Hidden);
+    drop(store);
+    let mut last = w.copied();
+    let file = std::fs::read_dir(w.dir.join("uploads")).unwrap().next();
+    let file = file.unwrap().unwrap().file_name().into_string().unwrap();
+    last.push((format!("uploads/{file}"), b"a picture".to_vec()));
+    w.put("text", &last[0].1[..starts[2]]);
+    std::fs::remove_file(w.dir.join("uploads").join(&file)).unwrap();
+    w.damage("removed", 0..ENTRY);
+    let store = w.open();
+    assert_eq!(store.harm(), Harm { lost: 0, held: 2 });
+    // The sentence and the upload, and an entry that holds each back.
+    assert_eq!(store.regain(&last).unwrap(), 4);
+    assert_eq!(all(&store, ids), ["removed"; 3]);
+    assert_eq!(read(&store, upload), "removed");
+    ship(&w, &store, Some(&last));
+    assert_eq!(all(&store, ids), ["removed", "two", "three"]);
+    assert_eq!(read(&store, upload), "a picture");
 }
 
 /// Damage under a running store: the save mends the file too, from the copy saved last.
