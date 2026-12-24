@@ -1,0 +1,163 @@
+//! #10197: the nearest point of a surface, found from the pieces about it, is the one all the pieces give.
+
+use super::{PIECES_READ, Surface};
+use crate::gaits::Ground;
+use crate::ground::{Piece, SQUARE, exits};
+use replica::ids::{Id, Scope};
+use replica::pose::Vec3;
+
+/// Whole numbers from -m to m, the same in every run.
+fn drawn(seed: &mut u64, m: i64) -> i64 {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    (*seed % (2 * m as u64 + 1)) as i64 - m
+}
+
+/// A piece of ground from its corners in order (mm, x and z), cut as a fan from the first.
+fn piece(corners: &[[i64; 2]], y: i64) -> Piece {
+    let vertices: Vec<[i32; 3]> = corners
+        .iter()
+        .map(|c| [c[0] as i32, y as i32, c[1] as i32])
+        .collect();
+    Piece {
+        outline: vec![vertices.clone()],
+        triangles: (1..corners.len() as u32 - 1)
+            .map(|k| [0, k, k + 1])
+            .collect(),
+        vertices,
+        ground: Ground::Dry,
+    }
+}
+
+fn square(x: i64, z: i64, side: i64) -> Vec<[i64; 2]> {
+    vec![[x, z], [x + side, z], [x + side, z + side], [x, z + side]]
+}
+
+/// Ground `n` squares a side about the origin, but for those `without` names.
+fn ground(n: i64, without: impl Fn(i64, i64) -> bool) -> Vec<Piece> {
+    let half = n / 2;
+    (0..n * n)
+        .map(|k| (k / n - half, k % n - half))
+        .filter(|&(i, j)| !without(i, j))
+        .map(|(i, j)| piece(&square(i * SQUARE, j * SQUARE, SQUARE), 0))
+        .collect()
+}
+
+fn surface(pieces: Vec<Piece>) -> Surface {
+    Surface::new(Id::new(Scope([7; 16]), 2).unwrap(), pieces)
+}
+
+/// Inside, off its rim, in a wide and in a small hole, exactly on the lines of the cells and beside them, where two
+/// pieces lie above one another, and after pieces of it were cut again: the point and its piece are the ones that every
+/// triangle read gives, and so are they among the points a rule keeps.
+#[test]
+fn the_nearest_point_from_the_cells_about_is_the_nearest_of_all() {
+    let seed = &mut 0x9e37_79b9_7f4a_7c15_u64;
+    // A hole 6 squares wide, and one square missing on its own.
+    let hole = |i: i64, j: i64| ((1..7).contains(&i) && (-6..0).contains(&j)) || (i, j) == (-5, 4);
+    let mut pieces = ground(24, hole);
+    // A deck above the ground and over the hole's edge, one more over that, and a part of the ground twice.
+    pieces.push(piece(&square(10_000, -40_000, 12_000), 3_000));
+    pieces.push(piece(&square(14_000, -36_000, 20_000), 6_000));
+    pieces.push(piece(&square(-32_000, -32_000, SQUARE), 0));
+    // Slivers, in the hole, on the ground and off its rim.
+    for _ in 0..60 {
+        let a = [drawn(seed, 220_000), drawn(seed, 220_000)];
+        let e = [drawn(seed, 4_000), drawn(seed, 4_000)];
+        let off = [drawn(seed, 1), drawn(seed, 1)];
+        let far = [a[0] + 2 * e[0] + off[0], a[1] + 2 * e[1] + off[1]];
+        pieces.push(piece(&[a, [a[0] + e[0], a[1] + e[1]], far], 0));
+    }
+    let mut surface = surface(pieces);
+    let (mut held, mut near, mut far, mut kept, mut none) = (0, 0, 0, 0, 0);
+    for case in 0..6_000 {
+        if case == 3_000 {
+            // Eight squares cut again, each as two pieces, the last with a part missing.
+            let again: Vec<u32> = (100..108).collect();
+            let mut add = Vec::new();
+            for &q in &again {
+                let v = surface.pieces()[q as usize].vertices.clone();
+                let c = |k: usize| [i64::from(v[k][0]), i64::from(v[k][2])];
+                let least = [c(0)[0] + 5_000, c(0)[1] + if q == 107 { 9_000 } else { 0 }];
+                add.push(piece(&[c(0), c(1), c(2)], 0));
+                add.push(piece(&[least, c(2), c(3)], 0));
+            }
+            surface.replace(&again, add, Vec::new());
+        }
+        // A point anywhere; within a few µm of a line of cells; and on or beside a piece's corner or edge.
+        let mut line =
+            |s: &mut u64| drawn(s, 14) * SQUARE * 1000 + drawn(s, 1) * drawn(s, 3);
+        let (x, z) = match case % 4 {
+            0 => (drawn(seed, 260_000_000), drawn(seed, 260_000_000)),
+            1 => (line(seed), drawn(seed, 210_000_000)),
+            2 => (line(seed), line(seed)),
+            _ => {
+                let of = drawn(seed, 1 << 40).unsigned_abs() as usize % surface.pieces().len();
+                let v = &surface.pieces()[of].vertices;
+                let Some(&[ax, _, az]) = v.first() else {
+                    continue;
+                };
+                let [bx, _, bz] = v[drawn(seed, 100).unsigned_abs() as usize % v.len()];
+                let (t, by) = (
+                    drawn(seed, 10).abs(),
+                    drawn(seed, 1) * drawn(seed, 400_000),
+                );
+                let along = |a: i32, b: i32| i64::from(a) * 1000 + i64::from(b - a) * t * 100;
+                (along(ax, bx) + by, along(az, bz) + drawn(seed, 1) * by)
+            }
+        };
+        let at = Vec3::new(x, 0, z);
+        let whole = exits::nearest(surface.pieces(), at);
+        assert_eq!(surface.nearest(at), whole, "case {case}, {at:?}");
+        let (_, p) = whole.expect("there is ground");
+        match i128::from(p.x - x).pow(2) + i128::from(p.z - z).pow(2) {
+            0 => held += 1,
+            d if d <= 300_000_i128.pow(2) => near += 1,
+            _ => far += 1,
+        }
+        // Ground closed off: about the hole, and some of it here and there.
+        if case % 8 == 0 {
+            let open = |p: Vec3| {
+                (p.x - 64_000_000).abs().max((p.z + 48_000_000).abs()) > 72_000_000
+                    && (p.x.div_euclid(5_000_000) + p.z.div_euclid(7_000_000)) % 3 != 0
+            };
+            let whole = exits::nearest_where(surface.pieces(), at, &open);
+            assert_eq!(
+                surface.nearest_where(at, &open),
+                whole,
+                "case {case}, {at:?}"
+            );
+            kept += usize::from(whole.is_some_and(|(_, q)| q != p));
+        }
+        if case % 1_000 == 0 {
+            assert_eq!(surface.nearest_where(at, &|_| false), None);
+            none += 1;
+        }
+    }
+    println!(
+        "{held} held, {near} within 0.3 m, {far} farther; {kept} moved on by the rule; {none} with none"
+    );
+    assert!(held > 1_000 && near > 100 && far > 1_000 && kept > 100);
+    assert_eq!(self::surface(Vec::new()).nearest(Vec3::ZERO), None);
+}
+
+/// What it reads does not grow with the ground: the same pieces for the same place in a ground 640 m a side and in one
+/// 4 km a side.
+#[test]
+fn the_nearest_point_reads_the_pieces_about_it_however_large_the_ground_is() {
+    // 200 mm, 2 m and 7 m off the ground, in a hole of one square.
+    let spots = [200, 2_000, 7_000].map(|mm| Vec3::new(mm * 1000, 0, 8_000_000));
+    let [small, large] = [40, 250].map(|n| {
+        let ground = surface(ground(n, |i, j| (i, j) == (0, 0)));
+        spots.map(|at| {
+            PIECES_READ.set(0);
+            let found = ground.nearest(at).expect("a point");
+            assert!((-1_000..0).contains(&found.1.x), "{found:?}");
+            PIECES_READ.get()
+        })
+    });
+    println!("pieces read: {small:?} of 1,599, {large:?} of 62,499");
+    assert_eq!(small, large);
+    assert!(small.iter().all(|&n| n <= 9), "{small:?}");
+}
