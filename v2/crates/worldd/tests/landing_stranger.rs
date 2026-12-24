@@ -318,6 +318,7 @@ include!("landing_stranger/waiting_leave.rs");
 include!("landing_stranger/busy_square.rs");
 include!("landing_stranger/walk_while_held.rs");
 include!("landing_stranger/elsewhere.rs");
+include!("landing_stranger/told_in_the_way.rs");
 
 fn distance(a: Vec3, b: Vec3) -> i64 {
     (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
