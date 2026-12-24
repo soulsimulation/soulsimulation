@@ -3015,7 +3015,13 @@ impl Forms {
                     .build(body)
                     .unwrap_or(crate::slots::STANDARD_BUILD);
                 crate::slots::hand_places::aim_walk(
-                    w.tree, node, entry, &effects, grips, build, &mut steps,
+                    (w.tree, self.rules()),
+                    node,
+                    entry,
+                    &effects,
+                    grips,
+                    build,
+                    &mut steps,
                 )?;
                 Ok((steps, effects))
             }
