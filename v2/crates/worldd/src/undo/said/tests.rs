@@ -186,7 +186,8 @@ fn i10401_what_went_behind_another_is_said_with_what_to_do() {
     let no_more = Id::new(Scope([0x77; 16]), 5).unwrap();
     let gone = vec![stays(a, Fact::There, Why::GoneOn(no_more))];
     let gone = left(&live, &open, gone).words;
-    let ends = "is back by itself: what it went behind is gone; next: put it behind another at a stop";
+    let ends =
+        "is back by itself: what it went behind is gone; next: put it behind another at a stop";
     assert!(gone.ends_with(ends), "{gone}");
     // One that goes behind the same one again was not left by it.
     let again = says_behind(&live, a, first);
