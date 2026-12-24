@@ -130,7 +130,8 @@ fn div_round(n: i128, d: i128) -> i64 {
     q as i64
 }
 
-/// The most a walk's seed may be: the log's numbers are signed ones of 64 bits.
+/// The most a walk's seed may be, 2^63 - 1: a record of the log holds whole numbers up to there and no part with a larger one
+/// is read (`effects.int-out-of-range`). [`Walk::load`] refuses a larger one, and whoever draws one takes [`seed`] of it.
 pub const SEED_MOST: u64 = u64::MAX >> 1;
 
 /// `h` as a walk's seed.

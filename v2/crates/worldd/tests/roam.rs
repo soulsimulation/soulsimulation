@@ -28,6 +28,7 @@ use replica::rules::json::Value as Json;
 use replica::world_model::Audience;
 use sim::edit::{commit, plan};
 use sim::walk::town::Town;
+use skills::wind_down;
 use worldd::bodies::{Ask, Asked, Bodies};
 use worldd::roam::Roaming;
 
@@ -210,6 +211,27 @@ impl W {
         Ok(done.names)
     }
 
+    /// The `n`th person, somewhere on the open ground.
+    fn person(&mut self, n: u64) -> Id {
+        let id = Id::new(Scope([0x5e; 16]), n + 1).expect("an id");
+        let at = (0..)
+            .find_map(|k| {
+                let k = 10_000 * (n as i64 + 1) + k;
+                let p = [some(k, 1, -25 * M, 25 * M), some(k, 2, -25 * M, 25 * M)];
+                self.stands(p).map(|_| Vec3::new(p[0], 0, p[1]))
+            })
+            .expect("a place");
+        let frame = Frame {
+            node: self.ground,
+            slot: None,
+        };
+        let body = self.bodies.town.surfaces[&self.ground]
+            .place(id, frame, at, Quat::IDENTITY)
+            .expect("on the ground");
+        self.bodies.add_body(humanoid(), body).expect("a body");
+        id
+    }
+
     /// One tick of the world's: the bodies' step, then the things it moves itself, `effects` the tick's own so far. How
     /// many effects were written, and the walks that ended.
     fn tick(&mut self, effects: &[Effect]) -> (usize, Ended) {
@@ -246,6 +268,13 @@ impl W {
         self.live.apply(&part).expect("the world takes it");
     }
 
+    /// How many of the things have somewhere to go.
+    fn moves(&self) -> usize {
+        let goes = |m: Moved| m.roam.walk().places.len() > 1;
+        let of = |id: &&Id| self.walk(**id).is_some_and(goes);
+        self.things.keys().filter(of).count()
+    }
+
     fn walk(&self, id: Id) -> Option<Moved> {
         let tree = self.live.tree();
         Moved::of(tree.node(tree.handle(id)?)?.fields())
@@ -264,10 +293,7 @@ impl W {
         for _ in 0..120 * M / TICK {
             self.tick(&[]);
         }
-        let all: Vec<Moved> = self.things.keys().filter_map(|id| self.walk(*id)).collect();
-        all.iter()
-            .filter(|m| m.roam.walk().places.len() > 1)
-            .count()
+        self.moves()
     }
 }
 
@@ -450,6 +476,43 @@ fn humanoid() -> Family {
     }
 }
 
+/// A Soul whose agent is silent winds down among them as it does with none there, to the tick: they are nobody, so nobody is
+/// near. Then the world is as still as without them: nothing is due, and nothing more is written, so it falls asleep.
+#[test]
+fn a_silent_soul_winds_down_among_them_as_if_alone_and_the_world_may_sleep() {
+    let knobs = wind_down::Knobs {
+        wander: 10 * M,
+        zombie: 20 * M,
+        leg_min: 4 * M,
+        leg_max: 6 * M,
+        bound: 90 * M,
+        ..wind_down::KNOBS
+    };
+    let run = |n: i64, m: i64| {
+        let mut w = W::new(n, m);
+        let soul = w.person(0);
+        w.settle();
+        w.bodies.wind.set_knobs(knobs, w.now);
+        let mut log = Vec::new();
+        for _ in 0..400 * M / TICK {
+            w.tick(&[]);
+            for e in std::mem::take(&mut w.bodies.wind_log) {
+                log.push((e.envelope.at, wind_down::read(&e).expect("a record")));
+            }
+        }
+        assert_eq!(w.bodies.wind.word(soul), Some(wind_down::Word::Asleep));
+        let quiet = (0..1_200 * M / TICK).map(|_| w.tick(&[]).0).sum::<usize>();
+        (log, quiet, w.bodies.still(), w.bodies.next_due(), w.moves())
+    };
+    let alone = run(0, 0);
+    let among = run(10, 2);
+    assert!(alone.0.len() > 3, "{:?}", alone.0);
+    assert_eq!(among.0, alone.0, "the same words at the same moments");
+    assert_eq!((among.1, among.2, among.3), (0, true, None));
+    assert_eq!((alone.2, alone.3), (true, None));
+    assert!(among.4 >= 10 && alone.4 == 0, "{} walk", among.4);
+}
+
 /// Twelve of them and eight walkers who go from one's home to another's, stand there a while and go on.
 #[test]
 fn among_walkers_they_make_way() {
@@ -458,26 +521,7 @@ fn among_walkers_they_make_way() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(20);
     let mut w = W::new(10, 2);
-    let mut people = Vec::new();
-    for n in 0..8u64 {
-        let id = Id::new(Scope([0x5e; 16]), n + 1).expect("an id");
-        let at = (0..)
-            .find_map(|k| {
-                let k = 10_000 * (n as i64 + 1) + k;
-                let p = [some(k, 1, -25 * M, 25 * M), some(k, 2, -25 * M, 25 * M)];
-                w.stands(p).map(|_| Vec3::new(p[0], 0, p[1]))
-            })
-            .expect("a place");
-        let frame = Frame {
-            node: w.ground,
-            slot: None,
-        };
-        let body = w.bodies.town.surfaces[&w.ground]
-            .place(id, frame, at, Quat::IDENTITY)
-            .expect("on the ground");
-        w.bodies.add_body(humanoid(), body).expect("a body");
-        people.push(id);
-    }
+    let people: Vec<Id> = (0..8).map(|n| w.person(n)).collect();
     w.settle();
     let homes: Vec<Vec3> = w.things.keys().map(|id| w.home(*id)).collect();
     let mut acts = Minter::new(Scope([0x33; 16]));
@@ -572,8 +616,7 @@ fn among_walkers_they_make_way() {
         touching * 50,
         -deepest / 1_000
     );
-    let wander = |(id, _): &&(Id, i64)| w.walk(*id).is_some_and(|m| m.roam.walk().places.len() > 1);
-    assert!(w.things.iter().filter(wander).count() >= 10);
+    assert!(w.moves() >= 10);
     assert!(trips > minutes, "{trips} walks");
     assert!(others * 50 <= trips, "{others} of {trips} walks met one");
 }
