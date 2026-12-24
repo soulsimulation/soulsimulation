@@ -30,9 +30,11 @@ use replica::rules::json::Value as Json;
 use replica::schedule::course::{FULL_RATE, Way, turn};
 use replica::time::Micros;
 
-use super::driven::{self, BRAKE, Make, Pose, axes, len, put, sq};
+use super::driven::{self, BRAKE, Make, Pose, Swept, axes, len, put, sq};
 use super::{Course, Shape, Station, Table};
-use crate::ground::scene::Xz;
+use crate::activity::carry::overlap;
+use crate::ground::BODY_LOW;
+use crate::ground::scene::{Solid, Xz};
 use crate::links::boarding::CROSSING;
 
 type R<T> = Result<T, Refusal>;
@@ -44,7 +46,6 @@ pub const TOO_TIGHT: &str = "line-bend-too-tight";
 pub const FEW_STOPS: &str = "line-few-stops";
 pub const STOPS_NEAR: &str = "line-stops-too-near";
 pub const OFF_WAY: &str = "line-off-its-way";
-pub const BLOCKED: &str = "line-way-blocked";
 
 /// How far beside the thing a stop may stand and still be one of its line's, µm: a pavement's width and a shelter's
 /// depth. One farther off belongs to another way.
@@ -535,6 +536,33 @@ pub fn begun(laid: &Laid, make: &Make, p: Pose, at_stop: i64, now: Micros) -> R<
     });
     c.load()?;
     Ok(c)
+}
+
+/// What of `boxes`, each a thing's with the thing, stands on the ground `make` goes over in `way`: the last time of the
+/// course's own before it would touch the first, and whose it is. `top`: how high the thing is, µm; `height`: the ground's.
+/// A box a body steps over, or one over its top, is not in its way.
+pub fn blocked(
+    make: &Make,
+    way: &Swept,
+    boxes: &[(Id, &Solid)],
+    top: i64,
+    height: impl Fn(Xz) -> i64,
+) -> Option<(Micros, Id)> {
+    if boxes.is_empty() {
+        return None;
+    }
+    let mut last = None;
+    for (t, p) in way.poses() {
+        let ([x, z], [a, b], axes) = (make.middle, make.half, axes(p.yaw));
+        let ring = [[x - a, z - b], [x + a, z - b], [x + a, z + b], [x - a, z + b]].map(|q| put(p.at, axes, q));
+        let y = height(p.at);
+        let meets = |s: &Solid| s.y1 > y + BODY_LOW * 1000 && s.y0 < y + top && overlap(&ring, &s.ring);
+        if let Some((whose, _)) = boxes.iter().find(|(_, s)| meets(s)) {
+            return Some((last.unwrap_or(t), *whose));
+        }
+        last = Some(t);
+    }
+    None
 }
 
 /// How long braking from `speed` to a stand takes, or speeding up to it, µs.

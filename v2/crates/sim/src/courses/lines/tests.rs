@@ -356,6 +356,39 @@ fn it_never_leaves_while_somebody_is_getting_on_or_off() {
 }
 
 #[test]
+fn what_stands_on_its_way_is_named_and_what_it_passes_is_not() {
+    let c = road();
+    let t = c.lay().unwrap().course.load().unwrap();
+    let going = driven::Moving {
+        make: c.make.clone(),
+        table: t.clone(),
+        placed: 0,
+    };
+    // Along its first side, +z, with a box of 2 m across its middle or beside it.
+    let stop = t.next(0, None, 1)[0];
+    let way = going.over([stop.leaves, stop.leaves + 4 * S]);
+    let [_, [_, far]] = way.bounds;
+    let ahead = far - c.make.reach();
+    let boxed = |x: i64, y: [i64; 2]| Solid {
+        ring: [[x - M, ahead], [x + M, ahead], [x + M, ahead + M], [x - M, ahead + M]],
+        y0: y[0],
+        y1: y[1],
+        loose: false,
+        lying: false,
+    };
+    let at = |x: i64, y: [i64; 2]| blocked(&c.make, &way, &[(who(3), &boxed(x, y))], 3 * M, |_| 0);
+    let (by, whose) = at(0, [0, M]).expect("it stands on its way");
+    assert_eq!(whose, who(3));
+    // By then it has come to it as near as one pose, and has not touched it.
+    let front = pose(&t, by).at[1] + c.make.middle[1] + c.make.half[1];
+    assert!(front <= ahead && front > ahead - M, "its front at {front}, the box at {ahead}");
+    // Beside it, underfoot, and over its top.
+    assert_eq!(at(c.make.half[0] + 3 * M, [0, M]), None);
+    assert_eq!(at(0, [0, 200_000]), None);
+    assert_eq!(at(0, [4 * M, 5 * M]), None);
+}
+
+#[test]
 fn it_begins_where_it_stands() {
     let c = road();
     let laid = c.lay().unwrap();

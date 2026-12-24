@@ -7,6 +7,8 @@
 //!   a stop between the ends comes twice); 2, the call it stands at, by its place in 1, absent on its way; 3, the call it
 //!   makes next; 4, the body it waits for, and until when at most (no `until`: as long as that body gets on or off, or
 //!   is in its way); 5 and 6, why it runs no line, in a refusal's name and words, with nothing else.
+//!   A line that stands between two stops says for whom or what (4): with an `until`, it is put down there then, if it
+//!   still stands; without one it has been, and its riders may get off.
 //! - **Ids only.** A stop's name is its own, read from its node by who may see it.
 //!
 //! A node without the field, or with an empty map, is no line.
@@ -40,6 +42,14 @@ pub struct Calls {
     pub waits: Option<(Id, Option<Micros>)>,
     /// Why it runs no line: a refusal's name and its words.
     pub fault: Option<(Name, String)>,
+}
+
+/// Whether the line whose [`F_CALLS`] is `v` is on its way between two stops, not put down: where its thing was put last
+/// is not where it is.
+pub fn on_its_way(v: &Value) -> bool {
+    let Value::Map(m) = v else { return false };
+    let put = matches!(m.get(&4), Some(Value::Array(row)) if row.len() == 1);
+    m.contains_key(&1) && !m.contains_key(&2) && !put
 }
 
 impl Calls {
@@ -148,7 +158,23 @@ mod tests {
             fault: Name::new("line-few-stops").map(|n| (n, "one of the 2 stops".to_owned())),
             ..Calls::default()
         };
-        for c in [runs.clone(), under_way, none] {
+        // Between two stops, for one in its way: until it is put down there it is on its way, and then it stands.
+        let held = Calls {
+            waits: Some((id(9), Some(7))),
+            ..under_way.clone()
+        };
+        let goes = Calls {
+            waits: None,
+            ..under_way.clone()
+        };
+        for (c, goes) in [
+            (runs.clone(), false),
+            (under_way, false),
+            (held, true),
+            (goes, true),
+            (none, false),
+        ] {
+            assert_eq!(on_its_way(&c.to_value()), goes, "{c:?}");
             assert_eq!(Calls::read(&c.to_value()), Some(c));
         }
         assert_eq!(Calls::read(&Calls::default().to_value()), None);

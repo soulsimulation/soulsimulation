@@ -54,7 +54,7 @@ type R<T> = Result<T, Refusal>;
 /// How long a thing waits for what is in its way before it looks for a way round, µs.
 pub const WAITS: Micros = 4_000_000;
 /// How long its way must have been free before it goes on, µs: whoever stepped out of it has gone on.
-const CLEAR: Micros = 500_000;
+pub(crate) const CLEAR: Micros = 500_000;
 /// How many ways round in a row it looks for before it is put down where it is, and how long it has to have gone on for
 /// them to count anew, µs of its course.
 const WAYS_MOST: u32 = 3;
@@ -226,7 +226,7 @@ pub(super) struct Road {
 }
 
 /// What stops a thing: the course's own time it has to stand by, and whom or what it is (none: the ground).
-type Met = Option<(Micros, Option<Id>)>;
+pub(crate) type Met = Option<(Micros, Option<Id>)>;
 
 fn nearest(met: &mut Met, by: Option<Micros>, who: Option<Id>) {
     if let Some(by) = by
@@ -425,7 +425,7 @@ impl Engine {
 
     /// What the walkers' ground is now, for the things on it ([`Engine::drive_on`]).
     pub(crate) fn road_ground(&mut self, town: &Town) {
-        if self.road.on.is_empty() && self.road.parked.is_empty() {
+        if self.road.on.is_empty() && self.road.parked.is_empty() && self.lines.is_empty() {
             self.road.ground = None;
             return;
         }
@@ -476,6 +476,9 @@ impl Engine {
         for (&id, s) in &self.road.parked {
             other(id, s);
         }
+        for (id, s) in self.lines.booked(at, Some(way)) {
+            other(id, &s);
+        }
         met
     }
 
@@ -508,6 +511,47 @@ impl Engine {
                 self.road.on.insert(id, d);
             }
         }
+        self.lines_on(c, at);
+    }
+
+    /// The same step for each thing that goes from stop to stop (#10182): what is in its way is asked only of one with
+    /// something that moves about it.
+    fn lines_on(&mut self, c: &Controller, at: Micros) {
+        let Some(ground) = self.road.ground.as_ref().map(|g| g.0) else {
+            return;
+        };
+        let all = self.lines.about(at);
+        for &(id, p, far) in &all {
+            let close = |q: Xz, r: i64| (0..2).all(|k| (p[k] - q[k]).abs() < far + r);
+            let near = !c.near().bodies_within(ground, p, far).is_empty()
+                || c.crossers().any(|b| close(sim::index::place_of(b).1, 0))
+                || self.loads_about(ground).any(|(_, q, r)| close(q, r))
+                || all.iter().any(|&(other, q, r)| other != id && close(q, r))
+                || self.road.on.values().any(|d| {
+                    let m = &d.going.make;
+                    let [_, stops] = d.going.wants(0);
+                    close(d.going.at(at).at, m.reach() + m.speed / 1_000 * (stops / 1_000))
+                })
+                || self.road.parked.values().any(|s| close(s.bounds[0], 0) || close(s.bounds[1], 0));
+            let Some(mut line) = self.lines.take(id) else {
+                continue;
+            };
+            line.nears(near);
+            if let Err(r) = line.step(at, &|way| self.met(c, id, way, at)) {
+                eprintln!("worldd: the line of {} does not brake: {r}", show(id));
+            }
+            self.lines.give(id, line);
+        }
+    }
+
+    /// Whether the world stays awake for the things that go from stop to stop: one of them could come to a body
+    /// that stands on its way.
+    pub(crate) fn lines_awake(&self, c: &Controller, ground: Id) -> bool {
+        self.lines.awake(&|| {
+            let on = c.bodies().map(|b| (b.id, sim::index::place_of(b)));
+            let on = on.filter(|(_, (node, _))| *node == ground);
+            on.map(|(id, (_, q))| (q, radius(c, id) + ROOM)).collect()
+        })
     }
 
     fn drive_step(&self, live: &Tree, c: &Controller, id: Id, d: &mut Drive, at: Micros) {
@@ -627,7 +671,7 @@ impl Engine {
         let parked = self.road.parked.iter().map(|(&id, s)| (id, s.clone()));
         Booked {
             ground: self.road.ground.as_ref().map(|g| g.0),
-            by: on.chain(parked).collect(),
+            by: on.chain(parked).chain(self.lines.booked(at, None)).collect(),
         }
     }
 
