@@ -1399,6 +1399,8 @@ struct Skipped {
     floor: Option<(Id, Id, Rested)>,
     said: Stated,
     thing: Option<(Id, Option<Rested>)>,
+    /// #6503: what else lay in the way, where each lay: the place is tried again once any one of them is moved.
+    also: Vec<(Id, Option<Rested>)>,
     joins: std::collections::BTreeSet<Id>,
     /// #8717 part 2: the body in the way, with where it stood on the pass the part's lowering began, as the body
     /// controller has it.
@@ -1629,6 +1631,19 @@ pub(crate) fn met_at_rest(
     meets: &dyn Fn(&Fixed) -> bool,
 ) -> Option<(Id, bool)> {
     met_among(&at_rest(tree, ground), meets)
+}
+
+/// As [`met_at_rest`], every such thing, by id (#6503).
+pub(crate) fn all_met_at_rest(
+    tree: &Tree,
+    ground: Id,
+    meets: &dyn Fn(&Fixed) -> bool,
+) -> Vec<(Id, bool)> {
+    let things = at_rest(tree, ground);
+    let met = things.iter().filter(|t| meets(&t.boxes));
+    let mut met: Vec<_> = met.map(|t| (t.id, t.loose)).collect();
+    met.sort_unstable();
+    met
 }
 
 /// A thing at rest on a ground: its boxes, and whether it can be carried away.
@@ -7394,10 +7409,32 @@ impl Assembly {
     ) -> Refusal {
         // A thing where the part goes stops every put there until it is moved.
         let timed = !matches!(reason.tested, Some(Tested::AtRest { thing: Some(_), .. }));
-        self.skip_until(tree, place, reason, joins, stood, (now, timed))
+        self.skip_until(tree, place, reason, joins, stood, (now, timed, &[]))
     }
 
-    /// A timed pass expires after one minute even if its named obstacle remains.
+    /// As [`Assembly::skip`], where all of `lie` lies in the way (#6503), the first of them named by `reason`: moving
+    /// any one of them may do, so each is waited for.
+    pub(crate) fn skip_lying(
+        &mut self,
+        tree: &Tree,
+        place: (Id, u64),
+        reason: Stated,
+        joins: std::collections::BTreeSet<Id>,
+        lie: &[Id],
+        now: Micros,
+    ) -> Refusal {
+        let more = lie.get(1..).unwrap_or_default();
+        self.skip_until(
+            tree,
+            place,
+            reason,
+            joins,
+            None,
+            (now, lie.is_empty(), more),
+        )
+    }
+
+    /// A timed pass expires after one minute even if its named obstacle remains. `more`: what else lies in the way.
     fn skip_until(
         &mut self,
         tree: &Tree,
@@ -7405,7 +7442,7 @@ impl Assembly {
         reason: Stated,
         joins: std::collections::BTreeSet<Id>,
         stood: Option<Vec3>,
-        (now, timed): (Micros, bool),
+        (now, timed, more): (Micros, bool, &[Id]),
     ) -> Refusal {
         let thing = match reason.tested {
             Some(Tested::AtRest { thing: Some(t), .. }) => Some((t, rested(tree, t))),
@@ -7422,7 +7459,13 @@ impl Assembly {
                 "{} is moved, a minute has passed or a member joins",
                 show(t)
             ),
-            (Some((t, _)), _) if !timed => format!("{} is moved or a member joins", show(t)),
+            (Some((t, _)), _) if !timed && more.is_empty() => {
+                format!("{} is moved or a member joins", show(t))
+            }
+            (Some((t, _)), _) if !timed => {
+                let all: Vec<_> = std::iter::once(&t).chain(more).map(|t| show(*t)).collect();
+                format!("one of {} is moved or a member joins", all.join(", "))
+            }
             (None, Some((body, _))) => format!(
                 "{} has moved, a minute has passed or a member joins",
                 show(body)
@@ -7449,6 +7492,7 @@ impl Assembly {
                 floor: None,
                 said,
                 thing,
+                also: more.iter().map(|t| (*t, rested(tree, *t))).collect(),
                 joins,
                 stood,
                 again,
@@ -7506,6 +7550,7 @@ impl Assembly {
             floor: None,
             said,
             thing,
+            also: Vec::new(),
             joins,
             stood,
             again,
@@ -7546,7 +7591,7 @@ impl Assembly {
                 loose,
             }),
         };
-        self.skip_until(tree, place, reason, joins, None, (now, true));
+        self.skip_until(tree, place, reason, joins, None, (now, true, &[]));
         self.skipped(place.0, place.1).cloned()
     }
 
@@ -7629,7 +7674,7 @@ impl Assembly {
             if *p != plan {
                 return true;
             }
-            let moved = s.thing.is_some_and(|(t, was)| rested(tree, t) != was)
+            let moved = (s.thing.iter().chain(&s.also)).any(|(t, was)| rested(tree, *t) != *was)
                 || s.stood.is_some_and(|(body, was)| moved_off(was, body_at(body)));
             let about = s
                 .about
@@ -7835,6 +7880,42 @@ mod tests {
             w.asm
                 .retry_skipped(&w.tree, plan, &[a].into(), &|_| None, minute);
             assert_eq!(w.asm.skipped(plan, slot).is_none(), named.is_none());
+        }
+    }
+
+    /// #6503: where several things lie in the way, the place is tried again once any one of them is moved, not only the
+    /// first, and the build names them all.
+    #[test]
+    fn i6503_a_place_passed_over_for_several_things_is_tried_again_when_any_one_is_moved() {
+        let world = |x| {
+            let at = Vec3::new(x, 0, 3_000_000);
+            PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor)
+        };
+        let (mut w, moved) = (world(8_000_000), world(8_100_000));
+        let (stays, moves) = (w.ground, w.holders[0]);
+        assert_eq!(rested(&w.tree, stays), rested(&moved.tree, stays));
+        let (plan, slot) = (w.ground, 7);
+        let joins: std::collections::BTreeSet<Id> = [w.bodies[0]].into();
+        for (lie, tried) in [(vec![stays, moves], true), (vec![stays], false)] {
+            let reason = Stated {
+                refusal: refusal("carry.unbalanced", "it would tip".to_owned()),
+                tested: Some(Tested::AtRest {
+                    thing: Some(stays),
+                    loose: true,
+                }),
+            };
+            let said = (w.asm).skip_lying(&w.tree, (plan, slot), reason, joins.clone(), &lie, 0);
+            let until = match tried {
+                true => format!("until one of {}, {} is moved", show(stays), show(moves)),
+                false => format!("until {} is moved", show(stays)),
+            };
+            assert!(said.detail.contains(&until), "{}", said.detail);
+            // Not by the time that has passed.
+            let late = 2 * TRIED_AGAIN_AFTER;
+            (w.asm).retry_skipped(&w.tree, plan, &joins, &|_| None, late);
+            assert!(w.asm.skipped(plan, slot).is_some(), "nothing has changed");
+            (w.asm).retry_skipped(&moved.tree, plan, &joins, &|_| None, late);
+            assert_eq!(w.asm.skipped(plan, slot).is_none(), tried);
         }
     }
 
