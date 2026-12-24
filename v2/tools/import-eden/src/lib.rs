@@ -2526,7 +2526,7 @@ pub fn world_of(im: &Import, id: Id) -> Option<Vec3> {
 }
 
 /// Slot `n`'s point (field 13's `[n, x, y, z, …]` mm) in micrometres.
-fn slot_point(fields: &BTreeMap<u64, Value>, n: u64) -> Option<Vec3> {
+pub fn slot_point(fields: &BTreeMap<u64, Value>, n: u64) -> Option<Vec3> {
     let num = |v: &Value| match v {
         Value::Uint(u) => i64::try_from(*u).ok(),
         Value::Nint(u) => i64::try_from(*u).ok().map(|u| -u - 1),

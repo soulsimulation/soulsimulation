@@ -304,7 +304,8 @@ test('A3: another signed-in account can neither send to the Soul nor read its me
 
 test('A4: the marker sentence is in no log byte, stream part or world file', async () => {
   const files: string[] = [];
-  const walk = (d: string) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) walk(p); else files.push(p); } };
+  // The world still writes: a `<name>.tmp` is renamed a moment after it is listed, and is read under its own name.
+  const walk = (d: string) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) walk(p); else if (!e.name.endsWith('.tmp')) files.push(p); } };
   walk(join(dir, 'world'));
   const parts = files.filter((f) => f.includes(`${'/www/'}`));
   assert.ok(parts.length > 0, 'the stream was written');

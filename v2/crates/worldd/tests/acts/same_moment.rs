@@ -382,13 +382,23 @@ fn i10296_a_failed_plan_is_answered_and_the_next_goes_on() {
 
 /// A table made private to another Soul in the moment a mug is set on it: the mug was planned on a table that was
 /// everyone's, is planned again before it is written, and stays in the hand as on one that was private all along. What
-/// goes on the ground beside it goes down.
+/// goes on the ground beside it goes down, and a mug put beside one that stands on the table goes on the ground, as
+/// beside one on a table that was private. The rules here let the table hold nothing as a child: what stands on it is in
+/// the ground and rests on the table, so only the look at what it rests on finds the marks.
 #[test]
 fn a_table_made_private_in_the_same_moment_refuses_the_mug() {
     use replica::who_may::{F_ACCESS, F_OWNER};
     let creator = id(99);
-    let ended = [("place:on", true), ("place:here", false)].map(|(word, by)| {
-        let made = at_a_table([1200, 700], 2);
+    let beside = Some(mugs()[0]);
+    let ended = [
+        ("place:on", Some(table()), 0),
+        ("place:here", None, 0),
+        ("place:next_to", beside, 1),
+    ]
+    .map(|(word, by, who)| {
+        // The first Soul's mug stands on the table when the second puts its own beside it.
+        let made = table_with([1200, 700], 2, who == 1);
+        let owner = walkers()[1 - who];
         let mut cfg = set_up(2);
         cfg.lockstep = true;
         cfg.edits = Some(replica::edit::World {
@@ -408,13 +418,13 @@ fn a_table_made_private_in_the_same_moment_refuses_the_mug() {
             field,
             to,
         };
-        let marks = [set(F_OWNER, w2().to_value()), set(F_ACCESS, Value::Uint(2))];
+        let marks = [set(F_OWNER, owner.to_value()), set(F_ACCESS, Value::Uint(2))];
         let marks = replica::edit::wire::parameters(&marks);
         let version = run.replay_on(made.frozen()).version();
         let marked = super::place_on_another::edit_bytes((creator, 1), marks, version);
         let mut args = BTreeMap::from([(1, Value::Text(name(word)))]);
-        args.extend(by.then(|| (2, table().to_value())));
-        let put = intent_bytes(w1(), 1, "hands:set-down", Some(mugs()[0]), args);
+        args.extend(by.map(|by| (2, by.to_value())));
+        let put = intent_bytes(walkers()[who], 1, "hands:set-down", Some(mugs()[who]), args);
         let sent = [marked, put].map(|bytes| {
             let (reply, rx) = std::sync::mpsc::channel();
             let sent = answers::Event::ArrivalAt {
@@ -437,15 +447,16 @@ fn a_table_made_private_in_the_same_moment_refuses_the_mug() {
                 .map(|_| ())
                 .map_err(|e| (e, super::place_on_another::detail_in(&end)))
         });
-        let (held, _) = mugs_in(&run.replay_on(made.frozen()), 2);
+        let (held, at) = mugs_in(&run.replay_on(made.frozen()), 2);
         run.world.stop();
-        println!("[ended] {word}: {marked:?} {put:?} {held:?}");
+        println!("[ended] {word}: {marked:?} {put:?} {held:?} {at:?}");
         assert_eq!(marked, Ok(()), "the creator's marks");
-        (put, held[0])
+        (put, held[who], at[who])
     });
-    let [(on, stays), (here, down)] = ended;
+    let [(on, stays, _), (here, down, _), (by, stood, at)] = ended;
     let (why, says) = on.expect_err("on a table that is another's alone by then");
     assert_eq!(why, "object.private", "{says}");
     assert_eq!(stays, Some(w1()), "in the hand");
     assert_eq!((here, down), (Ok(()), None));
+    assert_eq!((by, stood, at.y), (Ok(()), None, 0), "on the ground: {at:?}");
 }

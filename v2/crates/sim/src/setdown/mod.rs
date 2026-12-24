@@ -51,7 +51,9 @@
 //!   is said of what a hand carries that stands in a place for things in general (a shelf's) where no top is known.
 //!   A thing too high or too large for that top (a chair, a rug: [`GOES_ON_TOPS`]) goes on the ground by it, as does
 //!   what is put beside a thing in a place made for it alone, beside one under way, on a thing the asker may not use,
-//!   and beside what stands on the ground, a floor or a deck itself.
+//!   and beside what stands on the ground, a floor or a deck itself. When the thing named is taken away while another
+//!   lands on the place chosen, the set-down is planned again and finds nothing to be beside on that top: it goes on
+//!   the ground by its holder (read from the code, not tested).
 //! - **Within reach** (#8798): a resident's set-down gives how far its body reaches ([`Ask::reach`], the form's own
 //!   allowance, which the caller reads from the form's rule). It is measured on the plan (x and z) from where the body
 //!   is to the nearest point of the thing's own outline at the place chosen ([`gap`]). Past it: `out-of-reach`, the
@@ -1995,9 +1997,10 @@ fn stands_on(w: &World, id: Id, thing: Id) -> Option<Beside> {
 }
 
 /// Where words that put `held` by the thing they name put it on what that stands on ([`stands_on`]): one the asker may
-/// use, that is where the tree has it at world time `at`, and whose top takes such a thing with nothing on it. None for
-/// a thing higher than [`GOES_ON_TOPS`] and for one too large for the top (a rug): those go on the ground by it.
-fn beside_now(w: &mut World, a: &Ask, held: &Held, at: Micros) -> R<Option<Beside>> {
+/// use, that is where the tree has it at the clock's world time `clock`, and whose top takes such a thing with nothing
+/// on it. None for a thing higher than [`GOES_ON_TOPS`] and for one too large for the top or the place (a rug): those go
+/// on the ground by it.
+fn beside_now(w: &mut World, a: &Ask, held: &Held, clock: Micros) -> R<Option<Beside>> {
     let tree = w.tree;
     let Some(id) = a.anchor.filter(|_| by_a_thing(a.word)) else {
         return Ok(None);
@@ -2013,11 +2016,13 @@ fn beside_now(w: &mut World, a: &Ask, held: &Held, at: Micros) -> R<Option<Besid
         node: b.on,
         slot: None,
     };
-    if replica::who_may::private_to(tree, b.on, a.soul).is_some() || carried_away(tree, there, at) {
+    if replica::who_may::private_to(tree, b.on, a.soul).is_some()
+        || carried_away(tree, there, clock)
+    {
         return Ok(None);
     }
     let Some(middle) = b.top else {
-        return Ok(Some(b));
+        return Ok((!too_large_for_its_place(w, id, held.thing, b.on)).then_some(b));
     };
     let (node, local, _) = spot_of(w, a, &Me::Body)?;
     let by = By {
@@ -2035,6 +2040,17 @@ fn beside_now(w: &mut World, a: &Ask, held: &Held, at: Micros) -> R<Option<Besid
         Err(r) => Err(r),
         Ok(_) => Ok(Some(b)),
     }
+}
+
+/// Whether `thing` is too large for the place of `on` that `id` is in, as their entries state both
+/// ([`replica::tree::Sizes::stands`]): a rug by a book in a bookcase's place. Not where either is not stated.
+fn too_large_for_its_place(w: &World, id: Id, thing: Id, on: Id) -> bool {
+    let tree = w.tree;
+    let slot = tree.handle(id).and_then(|h| tree.node(h)?.slot());
+    let room = slot.and_then(|n| w.rules.sizes_of(tree, on)?.places.get(&n).copied());
+    let size = w.rules.sizes_of(tree, thing).and_then(|s| s.thing);
+    size.zip(room)
+        .is_some_and(|(size, room)| !replica::tree::Sizes::stands(size, room))
 }
 
 /// The footprint a thing beside `id` keeps clear of, whatever it is: a flat one's too (a plate, a book). None for one
@@ -2720,7 +2736,7 @@ fn mint(m: &mut Minter) -> R<Id> {
 /// `setdown.no-room`, `setdown.unknown-kind` (a thing made of a kind with no outline), `out-of-reach` (the place is
 /// past what the body reaches, when [`Ask::reach`] gives that: #8798), and E2's refusals.
 pub fn plan(w: &mut World, a: &Ask, at: Micros) -> R<SetDown> {
-    plan_told(w, a, at).map_err(NoPlan::said)
+    plan_told(w, a, at, at).map_err(NoPlan::said)
 }
 
 /// Why [`plan_told`] planned nothing: a refusal, or the place out of the body's reach with where to stand for it.
@@ -2803,8 +2819,10 @@ impl NoPlan {
     }
 }
 
-/// [`plan`], a place out of reach given with where to stand for it as a value (#8833).
-pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> {
+/// [`plan`], a place out of reach given with where to stand for it as a value (#8833). `at` is the tick's world time,
+/// written on what it plans; `clock` is the time the clock has got to, later than `at` when the world owes ticks: what
+/// moves by a formula of world time is read there, as the bodies it is given are (#8906).
+pub fn plan_told(w: &mut World, a: &Ask, at: Micros, clock: Micros) -> Result<SetDown, NoPlan> {
     let tree = w.tree;
     let (thing, (o, bulk), now, held) = match &a.what {
         What::Held(t) => {
@@ -2851,7 +2869,7 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> 
         beside: None,
     };
     if held {
-        what.beside = beside_now(w, a, &what, at)?;
+        what.beside = beside_now(w, a, &what, clock)?;
     }
     let beside = a.anchor.zip(what.beside);
     let met = |w: &World, by: &[Vec3]| {
