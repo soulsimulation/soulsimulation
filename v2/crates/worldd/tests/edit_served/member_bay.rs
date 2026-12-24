@@ -813,7 +813,8 @@ fn run_build_as(
                                 temporary && n == 13 && pending == "member.crew-missing";
                             // #8145: a tall one shut in between low parts and its mates changes places with one of them.
                             let instead = pending == "member.place-unreachable"
-                                && text(3).contains("little room beside something too low for its head");
+                                && text(3)
+                                    .contains("little room beside something too low for its head");
                             if !pending.is_empty() && !joining && !releasing && !instead {
                                 panic!(
                                     "{} us before {remaining} {last} {pending} {} goals={children:?} seated={placed:?}",

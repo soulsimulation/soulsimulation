@@ -79,7 +79,12 @@ const BESIDE: i128 = 2;
 
 /// The velocity `v` taken along the edge `p`–`q` of an outline, for a body at `a` outside it that `v` brings to `b` in
 /// `dt` µs, held off the edge by [`BESIDE`]. None where that way does not cross the edge (#8145).
-fn along([p, q]: [[i128; 2]; 2], (a, b): ([i128; 2], [i128; 2]), v: Vec3, dt: i128) -> Option<Vec3> {
+fn along(
+    [p, q]: [[i128; 2]; 2],
+    (a, b): ([i128; 2], [i128; 2]),
+    v: Vec3,
+    dt: i128,
+) -> Option<Vec3> {
     let e = [q[0] - p[0], q[1] - p[1]];
     let ee = e[0] * e[0] + e[1] * e[1];
     let side = orient(p, q, a).signum();
