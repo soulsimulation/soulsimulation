@@ -1622,19 +1622,15 @@ pub(crate) fn near_points(
     std::iter::once((false, at)).chain(ends.into_iter().flatten().map(end))
 }
 
-/// Where `b` is met on `node`, the first its middle: where it stands or walks there; held in a place, that place's point on
-/// the floor; and for one that lies two more ([`near_points`]). None when it is met on another node, or on none.
-pub fn met_at(controller: &Controller, b: &Moved, node: Id) -> Vec<Vec3> {
+/// The node `b` is met on, and where on it, the first its middle: where it stands or walks; held in a place, that place's point
+/// on the floor; and for one that lies two more ([`near_points`]). None for one on its way into a place or out of it.
+pub fn met(controller: &Controller, b: &Moved) -> Option<(Id, impl Iterator<Item = Vec3>)> {
     let on = match (b.pose.support, b.pose.frame.slot) {
         (replica::pose::Support::Slot, _) => controller.near().body(b.id).map(|(on, _)| on),
         (_, None) => Some(b.pose.frame.node),
-        // On its way into a place, or out of it.
         _ => None,
-    };
-    if on != Some(node) {
-        return Vec::new();
-    }
-    near_points(controller, b).map(|(_, p)| p).collect()
+    }?;
+    Some((on, near_points(controller, b).map(|(_, p)| p)))
 }
 
 /// The other bodies not carried across a link on `node` within `radius` of `p`, in id order.
