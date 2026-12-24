@@ -1,0 +1,48 @@
+// Offline: node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/WorldEntityLayer.far-ground.test.ts
+// #10191: a large world's ground in the layer: every square is drawn once, simple or real, on every frame of a drive; a world
+// up to 1.5 km is drawn whole, as it was, and none of this runs there.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { registerHooks } from 'node:module';
+import { WorldModel, coreLibrary } from '@souls/world-compiler';
+import { REAL_WITHIN_M, BLOCK_M, type FarGround } from './FarGround.ts';
+
+type Inner = { model: WorldModel; seq: number; now: number; far: FarGround | null; sectors: Map<string, THREE.Mesh>; terrainGroup: THREE.Group; rebuildTerrain(only?: Set<string>): void; perM: number };
+async function layerOf(half: number, search = '') {
+  (globalThis as { location?: unknown }).location = new URL('http://offline.invalid/w/fixture' + search);
+  const index = new URL('./gen-mesh/index.ts', import.meta.url).href;
+  const hook = registerHooks({ load(url, ctx, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export { meshFor } from './registry.ts';" } : next(url, ctx); } });
+  const { WorldEntityLayer } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister());
+  const model = new WorldModel({ constants: { ground: 'land', extent: half * 2 }, seed: 'far' }); model.library = coreLibrary();
+  const [x0, z0, x1, z1] = model.ground().extent; assert.deepEqual([x1 - x0, z1 - z0], [half * 2, half * 2]);
+  const layer = new WorldEntityLayer((p) => p), self = layer as unknown as Inner; self.model = model; layer.active = true; self.seq = 1;
+  layer.streamFrom(new THREE.Vector3(0, 10, 0)); self.rebuildTerrain();
+  let now = 1000; const frame = (x: number, y: number, z: number) => { now += 16; layer.streamFrom(new THREE.Vector3(x, y, z)); layer.update(0.016, now); };
+  return { layer, self, frame };
+}
+
+test('today\'s sizes: the ground is drawn whole, no simple ground, the view ends where it did', async () => {
+  for (const half of [500, 600, 750]) {
+    const { layer, self, frame } = await layerOf(half); for (let i = 0; i < 5; i++) frame(300, 5, 0);
+    assert.equal(self.far, null); assert.equal(self.sectors.size, Math.ceil(half / BLOCK_M) ** 2 * 4); assert.equal(self.terrainGroup.children.length, self.sectors.size); assert.equal(layer.viewEnd, 2400);
+    assert.ok([...self.sectors.values()].every((m) => !m.children.length)); layer.dispose();
+  }
+});
+
+test('a drive through a large world: every square simple or real, never both or neither; what is left behind is given back', async () => {
+  const { layer, self, frame } = await layerOf(1500), far = self.far!; assert.ok(far); assert.ok(layer.viewEnd > 3000 * Math.SQRT2);
+  const check = () => { for (let k = 0; k < far.blocks.nx * far.blocks.nz; k++) { const key = `${far.blocks.x + k % far.blocks.nx},${far.blocks.z + Math.floor(k / far.blocks.nx)}`; assert.equal(far.isHidden(key), self.sectors.has(key), key); } assert.equal(self.terrainGroup.children.length, self.sectors.size + 1); };
+  check(); const start = self.sectors.size; assert.ok(start >= 9 && start < 40, `${start} real squares at the start`);
+  let most = 0; for (let x = 0; x <= 1200; x += 4) { frame(x, 10, 0); check(); most = Math.max(most, self.sectors.size); }
+  for (let i = 0; i < 400; i++) frame(1200, 10, 0); check();
+  assert.ok(self.sectors.has('4,0') && self.sectors.has('4,-1'), 'the ground under the camera is real'); assert.ok(!self.sectors.has('-1,0'), 'the start is simple again'); assert.ok(most < 60, `${most} at most`);
+  assert.ok(!layer.terrainMeshes().some((m) => m.name === '') && layer.terrainMeshes().includes(far.mesh));
+  for (let i = 0; i < 3; i++) frame(1200, 1400, 0); assert.ok(self.sectors.size <= 0 + [...self.sectors.keys()].filter((k) => far.missOf(k) * self.perM * 1.3 > 1000 - REAL_WITHIN_M).length, 'from high up flat ground is simple'); check();
+  layer.dispose(); assert.equal(self.far, null); assert.equal(self.terrainGroup.children.length, 0);
+});
+
+test('`?stream=0` draws a large ground whole, to compare with', async () => {
+  const { layer, self } = await layerOf(900, '?stream=0'); assert.equal(self.far, null); assert.equal(self.sectors.size, 64); layer.dispose();
+  (globalThis as { location?: unknown }).location = new URL('http://offline.invalid/w/fixture');
+});
