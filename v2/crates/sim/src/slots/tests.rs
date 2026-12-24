@@ -790,8 +790,18 @@ fn i8122_a_rise_from_no_place_and_a_sit_on_none_say_what_to_do_and_it_works() {
         "not-seated",
         "you are still on your way into your place; next: wait until you are in it, then rise",
     );
+    // #10315: and an act that needs its legs is not told to rise while that frees nothing.
+    let waits = |w: &World, now: i64| w.slots.rise_waits(w.bodies[0], now);
+    let down = waits(&w, 1).expect("on its way down");
+    assert!(
+        down.contains("next: wait until you are in it, rise"),
+        "{down}"
+    );
     w.run(i64::MAX);
+    assert_eq!(waits(&w, 2_000_000), None, "a rise frees it");
     up(&mut w, 2_000_000).expect("in its place, it rises");
+    let rising = waits(&w, 2_000_001).expect("on its way up");
+    assert!(rising.contains("next: wait until you stand"), "{rising}");
     // Getting up already: wait until it stands.
     told(
         up(&mut w, 2_000_001),
@@ -800,6 +810,7 @@ fn i8122_a_rise_from_no_place_and_a_sit_on_none_say_what_to_do_and_it_works() {
     );
     w.run(i64::MAX);
     assert_eq!(w.slots.holder(chair), None, "it stands");
+    assert_eq!(waits(&w, 4_000_000), None, "in no place");
 }
 
 #[test]
@@ -2800,6 +2811,9 @@ fn i9016_a_moving_seat_is_judged_where_the_clock_has_it() {
     assert_eq!(w.slots.counted_late(), None);
     w.slots.set_clock(Some(clock));
     assert_eq!(name(rise_at(&mut w, b, now)), Err("boarding-frame-away"));
+    // #10315: an act that needs its legs is told that too, not to rise here.
+    let away = w.slots.rise_waits(b, now).expect("away from its stop");
+    assert!(away.contains("next: rise there, then ask again"), "{away}");
     assert_eq!(
         w.slots.counted_late(),
         Some(clock),

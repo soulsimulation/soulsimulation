@@ -3057,7 +3057,8 @@ impl Bodies {
                         let mut r = refusal(n, ask.target().unwrap_or(a.body));
                         // And a walk asked of a body in a place, that the place holds its legs until it rises.
                         if n == "resource-held"
-                            && let Some(words) = crate::needs::legs_held(&self.slots, a.body)
+                            && let Some(words) =
+                                crate::needs::legs_held(&self.slots, a.body, self.runner.now)
                         {
                             r.detail = words;
                         }

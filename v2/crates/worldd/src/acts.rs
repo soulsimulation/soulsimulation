@@ -9126,8 +9126,15 @@ impl Acts {
     }
 
     /// The forms' part of a tick at world time `now`: their walks, each one that stalled ended [`BLOCKED`] (C21), then
-    /// every timer of theirs due by `now`.
-    pub fn tick(&mut self, tree: &Tree, bodies: Option<&mut Bodies>, tick: u64, now: Micros) {
+    /// every timer of theirs due by `now`. Whoever `stands` for something that goes by does not stall.
+    pub fn tick(
+        &mut self,
+        tree: &Tree,
+        bodies: Option<&mut Bodies>,
+        tick: u64,
+        now: Micros,
+        stands: impl Fn(Id) -> bool,
+    ) {
         self.fired.clear();
         self.turning.start(&self.kinds, tree);
         self.turning.expire(now);
@@ -9171,7 +9178,8 @@ impl Acts {
                 let _ = forms.leave(w, body, None, now);
             }
             forms.tick(w, now);
-            let asked = std::mem::take(&mut *w.geometry.asked.borrow_mut());
+            let mut asked = std::mem::take(&mut *w.geometry.asked.borrow_mut());
+            asked.retain(|body, _| !stands(*body));
             watch.keep(&asked.keys().copied().collect(), now);
             for (body, (node, here, aim, to)) in asked {
                 // Its walk, by run and step: legs set aside resume only within it (#7686).
@@ -9188,6 +9196,11 @@ impl Acts {
                 // stepped aside once, below, before it ends `walk.blocked`.
                 if !made_way.contains(&(body, step)) {
                     stalled.push((body, step, node, here, aim, to));
+                    continue;
+                }
+                // #10315: one the crowd kept from its place before walks on to it for its time.
+                if forms.stalled_in_crowd(w, body, now) {
+                    watch.forget(body);
                 } else if forms.stall(w, body, BLOCKED, now) {
                     let by = closers(w.controller, body, node, here, aim);
                     blocked.push((body, by, blocker(w.tree, node, here)));
@@ -9229,6 +9242,10 @@ impl Acts {
             }
             let approaching = self.forms.approaching(body);
             let ended = self.with(tree, bodies.as_deref_mut(), (tick, now), |forms, w| {
+                if forms.stalled_in_crowd(w, body, now) {
+                    watch.forget(body);
+                    return None;
+                }
                 forms.stall(w, body, BLOCKED, now).then(|| {
                     let by = closers(w.controller, body, node, here, aim);
                     (by, blocker(w.tree, node, here))

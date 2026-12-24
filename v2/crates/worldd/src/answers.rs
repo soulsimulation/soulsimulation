@@ -3844,7 +3844,8 @@ impl Clock {
             Some(l) => l.life.body_of(*soul)?,
             None => *soul,
         };
-        let words = crate::needs::legs_held(&self.bodies.as_ref()?.slots, body)?;
+        let b = self.bodies.as_ref()?;
+        let words = crate::needs::legs_held(&b.slots, body, b.runner.now)?;
         let mut out = answer.clone();
         if let Answer::Refused { detail, .. } = &mut out {
             *detail = said(reason.as_str(), &words);
@@ -9141,7 +9142,8 @@ impl Clock {
             // A world with no bodies still fires its forms' timers (#3991): a form with no steps there sets one (a
             // bell's fade), and one never fired stayed due, so the world never slept and the thing stayed as it was.
             let tick = u64::try_from(self.tick).unwrap_or(0);
-            self.forms.tick(self.replica.tree(), None, tick, now);
+            self.forms
+                .tick(self.replica.tree(), None, tick, now, |_| false);
             return;
         };
         // The loads being carried, where their last samples have them: walkers keep apart from each (moving-group rule
@@ -9261,8 +9263,12 @@ impl Clock {
         for (key, checked) in std::mem::take(&mut self.made) {
             self.forms.made(key, checked);
         }
+        // #4932: a walk that lets something go by does not stall.
+        let engine = self.engine.as_ref();
         self.forms
-            .tick(self.replica.tree(), self.bodies.as_mut(), tick, now);
+            .tick(self.replica.tree(), self.bodies.as_mut(), tick, now, |id| {
+                engine.is_some_and(|e| e.stands_for_ride(id))
+            });
         if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
             e.controller_tick = Some(b.runner.tick);
             // #8305: how far the clock has got, for the waits this tick starts on work done off the clock thread.
@@ -11652,7 +11658,9 @@ impl Clock {
         }
         // #10315: a rise asked while its body's form still brings it to its place is told to wait until it is in it.
         let rises = |a: &crate::bodies::Asked| {
-            a.ask == replica::move_check::Ask::Rise && self.forms.forms.to_a_place(a.body)
+            a.ask == replica::move_check::Ask::Rise
+                && self.forms.forms.to_a_place(a.body)
+                && b.slots.held_by(a.body).is_none()
         };
         let early: BTreeSet<Id> = (asks.iter().filter(|(_, a)| rises(a)))
             .map(|(id, _)| *id)

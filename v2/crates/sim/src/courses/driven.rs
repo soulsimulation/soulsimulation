@@ -25,8 +25,8 @@ use replica::pose::{Quat, Vec3};
 use replica::schedule::course::{Course, FULL_RATE, Going, Shape, Station, Table, Way, turn};
 use replica::time::Micros;
 
-use crate::ground::cut_round;
 use crate::ground::scene::{Solid, Terrain, Xz};
+use crate::ground::{CUT_ROOM, cut_round};
 use crate::mover::Surface;
 
 /// How a driven thing slows and speeds up, µm/s²: gently, as a careful driver does.
@@ -46,6 +46,11 @@ pub const EDGE: i64 = 100_000;
 const POSES: i64 = 150_000;
 /// How far a body can stand off its middle's point and still be sure of the ground between two judged poses, µm.
 const COVERS: i64 = Size::Standard.radius_mm() * 1000 - 100_000;
+/// How far a body keeps from a box, µm.
+const BODY: i64 = Size::Standard.radius_mm() * 1000;
+/// How far from a thing's own boxes the ground cut round them reaches at most, µm: the corners of that cut are less than
+/// a tenth farther off than its sides.
+const CUT: i64 = (Size::Standard.radius_mm() + CUT_ROOM + 1) * 1100;
 /// Twice how near its origin comes to the point it is steered to, µm; and its shortest step straight on.
 const SQUARE: i64 = 500_000;
 /// A bend of a way is laid in pieces of this turn, millidegrees; the straight pieces between are within 5 mm of a
@@ -252,10 +257,13 @@ impl Ground {
         let body = Size::Standard.radius_mm();
         self.surface.holds(p)
             || (self.own.iter().any(|r| cut_round(r, p, body))
-                && self
-                    .near
-                    .iter()
-                    .all(|s| off_ring(&s.ring, p) >= body * 1000))
+                && self.near.iter().all(|s| off_ring(&s.ring, p) >= BODY))
+    }
+
+    /// Whether what the thing's own boxes cut out of the walkers' ground may come within `by` of `p`. There a body may
+    /// stand off that ground too, and nothing in it says where that ends: each point has to be asked ([`Ground::open`]).
+    fn own_near(&self, p: Xz, by: i64) -> bool {
+        self.own.iter().any(|r| off_ring(r, p) <= CUT + by)
     }
 
     /// The ground's height at `p`, µm.
@@ -374,7 +382,7 @@ pub const STEP: Micros = 50_000;
 
 /// How far ahead of the time it is read for the booked ground reaches, µs: two steps of the bodies, so what is booked at
 /// one step has room for braking begun at the next.
-const AHEAD: Micros = 2 * STEP;
+pub const AHEAD: Micros = 2 * STEP;
 
 impl Moving {
     /// The time the thing takes to brake from its full speed to a stand, or to come up to it, µs.
@@ -569,6 +577,18 @@ impl Swept {
     }
 }
 
+/// The last time of `poses` that the thing is within `room` of `q`, µm, the first time it comes by; none where it does not.
+pub fn while_near(
+    make: &Make,
+    poses: impl Iterator<Item = (Micros, Pose)>,
+    q: Xz,
+    room: i64,
+) -> Option<Micros> {
+    let near = |(_, p): &(Micros, Pose)| make.off(*p, q) <= room;
+    let by = poses.skip_while(|p| !near(p)).take_while(near);
+    by.last().map(|(t, _)| t)
+}
+
 /// Where a thing on `table` is when `phase` µs of the course's own time have gone.
 pub fn pose_of(table: &Table, placed: i64, phase: Micros) -> Pose {
     let (at, yaw) = table.pose(phase);
@@ -584,7 +604,8 @@ pub enum Found {
     /// A way to the point asked for: the poses it goes through, the first where the thing stands.
     Way(Vec<Pose>),
     /// None; and a place the thing can come to, the nearest to the point that a way was found to: within its own length
-    /// of the nearest ground read that is joined to where it stands. That may be where it stands.
+    /// of the nearest ground read that is joined to where it stands. That may be where it stands. No place: not one step
+    /// from where it stands has room.
     None(Option<Xz>),
     /// None within what one search may read and try, so there may be one all the same; and a place on the ground read
     /// that the thing can come to, the nearest it was found a way to.
