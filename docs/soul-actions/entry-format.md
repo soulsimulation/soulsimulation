@@ -479,7 +479,8 @@ stairs or ladders; `deep_water`: water deep enough to swim in). Its size is `geo
 `v2/crates/worldd/src/engine/driven.rs`). Whoever sits in the drive seat steers it to a point on the open ground
 (`carrier:steer`, `x` and `z`), and it goes there with everybody in it, by one rule for every such thing: only where there
 is room for all of its size, and beside it for each rider to step off, on ground level enough for it. With no such way the
-steer is refused `no-way-for-its-size`, naming the nearest place it can come to, and nothing moves. On its way it keeps the
+steer is refused `no-way-for-its-size`, naming the nearest place it can come to, and nothing moves; one whose way is not
+found by the act's deadline is refused `no-way-in-time`. On its way it keeps the
 ground free that it needs to come to a stand: it brakes before a body, a load, another vehicle or ground that has changed,
 waits up to 4 s, looks for a way round, and after three of those is put down where it stands. No walker steps onto the
 ground it needs. Any rider stops it (`carrier:stop`); nobody gets on or off until it stands. While it goes, the thing's
