@@ -1253,10 +1253,12 @@ pub const TAKEN_MOST: i64 = 3_000_000;
 const TAKEN_TRIES: usize = 32;
 
 /// Where a walk right before a move ends when another body rests on `target`, its stand point: where the asker stands,
-/// if the move reaches from there; else the place nearest as [`within`]'s is, among those the move reaches from, on the
-/// stand point's side of what it touches and of every wall ([`beside`]'s rule), as far from every body at rest as the
-/// two keep at rest; with none, as far as a walk passes one; with none of these clear of every passage, the same at a
-/// doorway's mouth. `None` when there is no such place, or none among the nearest [`TAKEN_TRIES`] of each.
+/// if the move reaches from there and it is as near the stand point as any other place may be ([`Taken::about`]: a look
+/// reaches across a square, and its form still says to walk up); else the place nearest as [`within`]'s is, among those
+/// the move reaches from, on the stand point's side of what it touches and of every wall ([`beside`]'s rule), as far
+/// from every body at rest as the two keep at rest; with none, as far as a walk passes one; with none of these clear of
+/// every passage, the same at a doorway's mouth. `None` when there is no such place, or none among the nearest
+/// [`TAKEN_TRIES`] of each.
 pub fn past_taken(
     g: &mut dyn Ground,
     target: Target,
@@ -1271,6 +1273,7 @@ pub fn past_taken(
     let reach = taken.within + skills::route::AT_SPOT - 1_000;
     if let Some((at, _)) = here.filter(|_| from.0 == target.node)
         && taken.reaches(stand, [at.x, at.z], reach)
+        && crate::reach::flat([at.x, at.z], stand) <= taken.about(stand)
         && (point.is_none() || !walled_off(g, target.node, at, t))
     {
         return Some(at);
