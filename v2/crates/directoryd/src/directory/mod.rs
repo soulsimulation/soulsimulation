@@ -161,6 +161,18 @@ impl<S: Store> Directory<S> {
     /// Refused `claimed-by-another` when another claim got there first, `record-missing` for a world whose build was
     /// never pinned.
     pub fn claim(&mut self, lineage: &[u8; 16], zone: Id) -> R<Claim> {
+        self.claim_where(lineage, zone, |_| Ok(()))
+    }
+
+    /// [`Directory::claim`], unless `fits` refuses the record it would start from (#10475): then nothing is written and
+    /// the claim in force stays so. A mark that moves meanwhile is asked about again, as the write is on condition of
+    /// the version read.
+    pub fn claim_where(
+        &mut self,
+        lineage: &[u8; 16],
+        zone: Id,
+        mut fits: impl FnMut(u64) -> R<()>,
+    ) -> R<Claim> {
         let token = Token::draw()?;
         let machine = self.machine.clone();
         let mut seen = None;
@@ -172,9 +184,11 @@ impl<S: Store> Directory<S> {
                     format!("epoch {} became {epoch}", seen.unwrap_or(0)),
                 );
             }
+            let from = rec.mark.map_or(0, |m| m + 1);
+            fits(from)?;
             rec.takeovers.push(Takeover {
                 epoch: epoch + 1,
-                from: rec.mark.map_or(0, |m| m + 1),
+                from,
                 machine: machine.clone(),
                 token,
             });
