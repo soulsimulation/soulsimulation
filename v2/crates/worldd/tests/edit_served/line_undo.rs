@@ -154,16 +154,12 @@ fn i10401_a_move_of_it_is_not_undone_under_a_rider() {
     l.until("it goes on", |c| c.at.is_none() && c.next.is_some());
 }
 
-/// The last of three that go one behind the other is moved off the rails, and the others drive on. It is put back where
-/// it stood; they fetch it as they come by; and on its way behind them it is moved off again by the redo.
+/// The last of three that go one behind the other is moved off the rails and put back behind them, and drives on with
+/// them. Both moves are undone, wherever it has come to, and done again.
 #[test]
-fn i10401_a_move_of_what_is_hauled_is_undone_and_done_again() {
+fn i10401_a_move_of_what_is_hauled_is_undone_after_it_drove_on() {
     let l = hauled::seeded("i10401-hauls");
     let (_server, _) = l.serve(&[]);
-    let part = Value::Text(Name::new(replica::tint::WHOLE).unwrap());
-    let to = Value::Array(vec![Value::Array(vec![part, Value::Uint(0xff_0000)])]);
-    let (node, field) = (Ref::Node(l.ids["far"]), replica::tint::F_TINT);
-    l.edit(1, Op::Set { node, field, to });
     l.at("near");
     let last = hauled::all(&l)[2];
     let behind = || {
@@ -175,22 +171,24 @@ fn i10401_a_move_of_what_is_hauled_is_undone_and_done_again() {
     let [x, z] = [stood.x, stood.z].map(|p| p / 1000);
     let (node, aside) = (Ref::Node(last), spot(&l, [x, z + 6_000], 90_000));
     let off = aside.position;
-    l.edit(30, Op::Move { node, at: aside });
-    l.between(8_000);
-    assert_eq!((behind(), at(&l, last)), (None, off), "they left without it");
-    let ask = |seq: u64, what: &str, asked: &Asked| {
-        let got = asks(&l, seq, asked);
+    l.edit(1, Op::Move { node, at: aside });
+    assert_eq!((behind(), at(&l, last)), (None, off), "it stands beside the rails");
+    let node = Ref::Node(last);
+    let back = spot(&l, [x, z], 90_000);
+    let on = back.position;
+    l.edit(30, Op::Move { node, at: back });
+    l.between(3_000);
+    assert_eq!(behind(), Some(l.bus), "it is hauled again");
+    let asked = [
+        (60, "put back, undone", Asked::Undo, off),
+        (90, "moved off, undone", Asked::Undo, stood),
+        (120, "moved off, done again", Asked::Redo, off),
+        (150, "put back, done again", Asked::Redo, on),
+    ];
+    for (seq, what, asked, to) in asked {
+        let got = asks(&l, seq, &asked);
         println!("LINE {what}: {} {} {}", got.kind, got.reason, got.detail);
         assert_eq!((got.kind, got.left.len()), (1, 0), "{what}: {got:?}");
-    };
-    ask(60, "its move undone", &Asked::Undo);
-    assert_eq!(at(&l, last), stood);
-    ask(90, "the stop's colour undone", &Asked::Undo);
-    l.until("it is fetched", |_| behind() == Some(l.bus));
-    l.between(3_000);
-    ask(120, "the stop's colour done again", &Asked::Redo);
-    ask(150, "its move done again", &Asked::Redo);
-    assert_eq!(at(&l, last), off);
-    l.between(3_000);
-    assert_eq!(behind(), None);
+        assert_eq!(at(&l, last), to, "{what}");
+    }
 }

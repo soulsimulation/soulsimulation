@@ -1,6 +1,7 @@
 //! What an undo or a redo left as it is, as its receipt says it (`replica::intents::Answer::ReceiptLeft`): which thing,
 //! which fact of it, and who or what changed that since, in words for a person and beside them as facts for an agent. A
-//! client that knows neither still reads that the rest is taken back.
+//! client that knows neither still reads that the rest is taken back. What is in a closed container, or is not for
+//! everyone, is not named, nor is who was at it: a creator hears of it no more than anybody else.
 
 use replica::edit::claims::{F_CLAIMS, F_DISTRICTS};
 use replica::effects::Actor;
@@ -16,6 +17,9 @@ use replica::world_model::{Audience, named, plain, show};
 use sim::edit::undo::{Fact, Reversed, Stays, Why};
 use sim::slots::hands::kind_words;
 use std::collections::BTreeSet;
+
+#[cfg(test)]
+mod tests;
 
 /// What a receipt names beside its words: a creator's weather that has ended by itself (#9771), and what somebody has
 /// changed since.
@@ -38,8 +42,18 @@ fn name(n: &str) -> Name {
     Name::new(n).expect("a constant name")
 }
 
+/// Whether a node is one that what goes to everyone does not name.
+type Hidden<'a> = &'a dyn Fn(&Tree, Id) -> bool;
+
 /// What `r` left as it is, on the `tree` after it, whose kinds' entries are `entries`; none when it left nothing.
-pub fn said(tree: &Tree, entries: &Json, r: &Reversed) -> Option<Said> {
+/// `redo` when it did again what an undo took back.
+pub fn said(
+    tree: &Tree,
+    entries: &Json,
+    hidden: Hidden<'_>,
+    r: &Reversed,
+    redo: bool,
+) -> Option<Said> {
     let mut out = Said {
         left: Vec::new(),
         words: String::new(),
@@ -54,14 +68,17 @@ pub fn said(tree: &Tree, entries: &Json, r: &Reversed) -> Option<Said> {
     }
     out.left.push(name(CHANGED));
     let first = r.stays.iter().take(NAMED_MOST);
-    let first: Vec<String> = first.map(|s| words(tree, entries, s)).collect();
-    let more = match r.stays.len() - first.len() {
-        0 => String::new(),
-        n => format!(" and {n} more"),
+    let first: Vec<String> = first.map(|s| words(tree, entries, hidden, s)).collect();
+    // The count comes before the names, which are cut first where they are long.
+    let many = match r.stays.len() {
+        n if n > NAMED_MOST => format!(" ({n})"),
+        _ => String::new(),
     };
-    let rest = match r.part.effects.is_empty() {
-        true => "nothing else was to be taken back",
-        false => "the rest is taken back",
+    let rest = match (r.part.effects.is_empty(), redo) {
+        (true, false) => "nothing is taken back",
+        (false, false) => "the rest is taken back",
+        (true, true) => "nothing is done again",
+        (false, true) => "the rest is done again",
     };
     let by_hand = |s: &Stays| !matches!(s.why, Why::Gone | Why::Nowhere);
     let next = match r.stays.iter().any(by_hand) {
@@ -70,13 +87,13 @@ pub fn said(tree: &Tree, entries: &Json, r: &Reversed) -> Option<Said> {
     };
     let sep = if out.words.is_empty() { "" } else { "; " };
     let all = format!(
-        "{}{sep}left as it is now: {}{more}; {rest}{next}",
+        "{}{sep}{rest}; what was changed since stays{many}: {}{next}",
         out.words,
         first.join("; ")
     );
     out.words = answer_detail(&all).unwrap_or(all);
     let facts = r.stays.iter().take(STAYED_MOST);
-    out.stays = facts.map(|s| fact(tree, s)).collect();
+    out.stays = facts.map(|s| fact(tree, hidden, s)).collect();
     Some(out)
 }
 
@@ -95,7 +112,7 @@ fn seen(tree: &Tree, actor: Actor) -> Result<Id, Option<Id>> {
     }
 }
 
-fn fact(tree: &Tree, s: &Stays) -> Stayed {
+fn fact(tree: &Tree, hidden: Hidden<'_>, s: &Stays) -> Stayed {
     let (fact, field) = match s.fact {
         Fact::Place => ("place", None),
         Fact::Field(n) => ("field", Some(n)),
@@ -103,8 +120,11 @@ fn fact(tree: &Tree, s: &Stays) -> Stayed {
         Fact::Join => ("join", None),
     };
     let (why, other) = match s.why {
-        Why::Changed(by) => ("changed", by.and_then(|a| seen(tree, a).ok())),
-        Why::Holds(what) => ("holds", Some(what)),
+        Why::Changed(by) => {
+            let by = by.filter(|_| !hidden(tree, s.thing));
+            ("changed", by.and_then(|a| seen(tree, a).ok()))
+        }
+        Why::Holds(what) => ("holds", Some(what).filter(|what| !hidden(tree, *what))),
         Why::InUse => ("in-use", None),
         Why::Gone => ("gone", None),
         Why::Nowhere => ("nowhere", None),
@@ -133,7 +153,7 @@ fn the(tree: &Tree, thing: Id, kind: Option<&Name>) -> String {
     }
 }
 
-fn words(tree: &Tree, entries: &Json, s: &Stays) -> String {
+fn words(tree: &Tree, entries: &Json, hidden: Hidden<'_>, s: &Stays) -> String {
     let thing = the(tree, s.thing, Some(&s.kind));
     let what = match s.fact {
         Fact::Place => format!("{thing}'s place"),
@@ -141,21 +161,24 @@ fn words(tree: &Tree, entries: &Json, s: &Stays) -> String {
         Fact::There => thing,
         Fact::Join => format!("{thing}'s join"),
     };
-    match s.why {
-        Why::Changed(None) => format!("{what}, changed since"),
-        Why::Changed(Some(Actor::Soul(soul))) => {
-            let body = seen(tree, Actor::Soul(soul)).unwrap_or_else(|id| id.unwrap_or(soul));
-            let who = named(tree, &BTreeSet::from([body]));
-            format!("{what}, changed since by {who}")
-        }
-        Why::Changed(Some(_)) => format!("{what}, changed since by the world"),
-        Why::Holds(other) => format!("{what}, which holds {} since", the(tree, other, None)),
-        Why::InUse => format!("{what}, which things are still of"),
-        Why::Gone => format!("{what}, which is gone"),
-        Why::Nowhere if s.fact == Fact::Join => format!("{what}, whose other end is gone"),
-        Why::Nowhere => format!("{what}, whose place is gone"),
-        Why::With(other) => format!("{what}, which goes with {}", the(tree, other, None)),
-    }
+    let why = match s.why {
+        Why::Changed(Some(by)) if !hidden(tree, s.thing) => match by {
+            Actor::Soul(soul) => {
+                let body = seen(tree, by).unwrap_or_else(|id| id.unwrap_or(soul));
+                format!("by {}", named(tree, &BTreeSet::from([body])))
+            }
+            _ => "by the world".to_owned(),
+        },
+        Why::Changed(_) => return what,
+        Why::Holds(other) if hidden(tree, other) => "somebody put something in it".to_owned(),
+        Why::Holds(other) => format!("it holds {}", the(tree, other, None)),
+        Why::InUse => "things are still of it".to_owned(),
+        Why::Gone => "it is gone".to_owned(),
+        Why::Nowhere if s.fact == Fact::Join => "its other end is gone".to_owned(),
+        Why::Nowhere => "what it was in is gone".to_owned(),
+        Why::With(other) => format!("it goes with {}", the(tree, other, None)),
+    };
+    format!("{what} ({why})")
 }
 
 /// A field as a person reads it: a state by the name the thing's entry gives it, else what the engine keeps there.

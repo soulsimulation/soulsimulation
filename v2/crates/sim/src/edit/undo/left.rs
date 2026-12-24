@@ -30,7 +30,7 @@ use replica::schedule::{F_COURSE, F_STEER};
 use replica::sky;
 use replica::tree::{F_BORROWS, Place, Tree};
 use replica::who_may::{F_ACCESS, F_OWNER};
-use replica::world_model::{named, plain, show};
+use replica::world_model::{Audience, named, plain, show};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A fact of a thing.
@@ -550,9 +550,11 @@ fn then(unset: &Unset<'_>, change: &Change, left: &Left, since: &Since) -> Resul
             match others(tree, node, &left.within) {
                 (Some(who), _) => return somebody_in(tree, who, node),
                 (None, Some(what)) => {
+                    let h = tree.handle(what).and_then(|h| tree.node(h));
+                    let all = h.is_some_and(|n| n.audience() == Audience::Everyone);
                     return in_use(format!(
                         "{} is on {}, put there since; next: ask again once it is taken off",
-                        show(what),
+                        if all { show(what) } else { "something".to_owned() },
                         show(node)
                     ));
                 }

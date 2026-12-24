@@ -6424,7 +6424,8 @@ impl Clock {
                         history.undo(replica, &world, actor, now, &mut rule)
                     };
                     r.map(|r| {
-                        left = crate::undo::said::said(replica.tree(), &self.boot, &r);
+                        let hidden = |t: &replica::tree::Tree, id| self.closed.hidden_from_all(t, id);
+                        left = crate::undo::said::said(replica.tree(), &self.boot, &hidden, &r, redo);
                         sim::edit::Committed {
                             part: r.part,
                             names: BTreeMap::new(),

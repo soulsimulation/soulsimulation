@@ -260,7 +260,7 @@ fn i10401_moved_and_carried_off_since() {
     let said = used_since("i10401-mc", "eden:pitcher", Edit::Moved, carries_off);
     assert_eq!(left(&said[0]), [PLACE]);
     assert!(said[0].left[0].4.is_some(), "whose body: {said:#?}");
-    for words in ["pitcher", "'s place, changed since by ", "; next: "] {
+    for words in ["the pitcher ", "'s place (by ", "); next: "] {
         assert!(said[0].detail.contains(words), "{words}: {said:#?}");
     }
 }

@@ -1398,14 +1398,17 @@ struct Got {
     detail: String,
     /// Where a refusal says to stand (its field 9).
     stand: Option<replica::intents::Stand>,
-    /// What an undo left as it is, each its thing, fact, field, why, and who or what (its field 12).
-    left: Vec<(Id, String, Option<u64>, String, Option<Id>)>,
+    /// What an undo left as it is (its field 12).
+    left: Vec<LeftAsIs>,
     version: u64,
     names: BTreeMap<u64, Id>,
     entries: Vec<u64>,
 }
 
-fn read_left(v: &Value) -> (Id, String, Option<u64>, String, Option<Id>) {
+/// A thing, its fact, the fact's field, why it was left, and who or what.
+type LeftAsIs = (Id, String, Option<u64>, String, Option<Id>);
+
+fn read_left(v: &Value) -> LeftAsIs {
     let Value::Map(m) = v else {
         panic!("a fact left")
     };

@@ -1977,7 +1977,7 @@ fn world_of(in_blocks: bool) -> (W, Id) {
     (w, cr)
 }
 
-/// #10197: an undo's conflict check reads a field in blocks as it is now, never as a save last had it. Another writer's
+/// #10197: what an undo compares it reads of a field in blocks as it is now, never as a save last had it. Another writer's
 /// change to a tile, to one far from the edit's or to the edit's own, refuses the undo with no save in between and with
 /// one; that change taken back lets it through.
 #[test]
