@@ -183,7 +183,9 @@ async fn what_the_asker_cannot_take_away_bars_no_place() {
 }
 
 /// The shipped sawhorse has three places on its top. With a mug set down loose in the middle, two more put on it go to
-/// its two ends; the next has the middle alone left, and is told what lies there. Before, the second was refused.
+/// its two ends, and the body stands where it reaches the place its mug goes to. So it is too while the loose one is
+/// private, so that nobody else may take it away. The next has the middle alone left, and is told what lies there.
+/// Before, the second was refused, or went into the private one.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_thing_goes_to_the_next_place_where_something_loose_lies_in_the_first() {
     let sawhorse = shipped("furniture/sawhorse.json");
@@ -207,6 +209,20 @@ async fn a_thing_goes_to_the_next_place_where_something_loose_lies_in_the_first(
         assert_eq!(r.places()[mug].0, Some(r.made["sawhorse"]), "{mug}");
         assert_eq!(r.at(mug).x, x, "{mug}: from the middle of the top");
     }
+    // The walk of the form goes to the stand before the middle, out of an arm of that end: it was led to the end's own.
+    let feet = r.feet(0);
+    let [end, middle] = [625_000, 0].map(|x| feet.apart(v3(x - 30 * M, 0, 27_750_000)));
+    assert!(end < 400_000 && middle > 400_000, "{feet:?}");
+    // The same again with the loose one private.
+    r.done(0, "eden:take_off", "sawhorse", &[("thing", "two")]);
+    r.holds(0, "two");
+    r.set("loose", replica::who_may::F_ACCESS, Value::Uint(2))
+        .await;
+    r.done(0, "eden:put_on", "sawhorse", &[]);
+    assert_eq!(r.places()["two"].0, Some(r.made["sawhorse"]));
+    assert_eq!(r.at("two").x, 625_000, "clear of the private one");
+    r.set("loose", replica::who_may::F_ACCESS, Value::Uint(0))
+        .await;
     r.walk(0, -30, 30);
     r.done(0, "eden:take", "three", &[]);
     let loose = r.said("loose");
