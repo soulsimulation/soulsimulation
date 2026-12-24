@@ -152,14 +152,20 @@ pub fn said(
         says.extend(first.map(|s| gone_on(tree, hidden, s)));
         says.extend((went.len() > NAMED_MOST).then(|| format!("{} so in all", went.len())));
     }
+    let kept_never = kept.iter().filter(|s| s.why == Why::Never).count();
     for (what, named, all, kept) in [
         (
             CHANGED,
             "what was changed since stays",
             &changed,
-            kept.len(),
+            kept.len() - kept_never,
         ),
-        (NO_UNDO, "what has no undo stays", &never, 0),
+        (
+            NO_UNDO,
+            "what has no undo stays",
+            &never,
+            kept_never,
+        ),
     ] {
         if all.is_empty() && kept == 0 {
             continue;

@@ -254,8 +254,31 @@ fn i10401_removed_while_it_spins() {
     drop(y.served);
 }
 
-/// A door that stands in a doorway is taken away, and the passage with it. Undone, the door is back, and the two rooms are
-/// joined as they were; the edit before it is undone too, and both are done again.
+/// Before `door` on the side of the room that a node of a building is, up to 2.5 m from it: µm on its floor.
+fn before_door(room: &replica::tree::NodeRef<'_>, door: &replica::tree::NodeRef<'_>) -> Vec3 {
+    let Some(Value::Array(outline)) = room.fields().get(&import_eden::F_OUTLINE) else {
+        panic!("a room has an outline");
+    };
+    let mid = |k: usize| {
+        let of = |p: &Value| match p {
+            Value::Array(xz) => replica::sky::as_int(&xz[k]).expect("mm"),
+            _ => panic!("a point"),
+        };
+        outline.iter().map(of).sum::<i64>() / outline.len() as i64 * 1_000
+    };
+    let at = door.place().expect("it stands");
+    let across = at.orientation.rotate(v3(0, 0, M)).expect("a turn");
+    let p = at.position;
+    let off = |d: i64, of: i64| i128::from(d) * i128::from(of);
+    let away = (off(mid(0) - p.x, across.x) + off(mid(1) - p.z, across.z)) / i128::from(M);
+    let away = i64::try_from(away).unwrap().clamp(-2_500_000, 2_500_000);
+    let to = |of: i64| (off(away, of) / i128::from(M)) as i64;
+    v3(p.x + to(across.x), 0, p.z + to(across.z))
+}
+
+/// A door that stands in a doorway is taken away, and the passage with it: a Soul gets into the room behind it no more.
+/// Undone, the door is back, and the two rooms are joined as they were; the edit before it is undone too, and both are
+/// done again. In the end she walks through the door that is back, into the room that has no other.
 #[test]
 fn i10422_a_door_in_its_doorway_comes_back_with_the_passage() {
     use sim::ground::scene::{DOORWAY, F_DOORWAYS, F_OPEN_DOOR_LINK};
@@ -271,13 +294,38 @@ fn i10422_a_door_in_its_doorway_comes_back_with_the_passage() {
         let link = n.fields().get(&F_OPEN_DOOR_LINK);
         let link = link.and_then(|v| replica::effects::read_id(v).ok());
         let joins = link.and_then(|link| Some((link, tree.link(link)?)));
+        let ways = |id: Id| {
+            let all = tree.links_of(tree.handle(id).expect("a room")).unwrap();
+            all.iter().filter(|e| tree.ty(e).as_str() == DOORWAY).count()
+        };
         if let Some((link, (ty, ends, ..))) = joins
             && ty.as_str() == DOORWAY
+            && let Some(only) = ends.into_iter().find(|id| ways(*id) == 1)
         {
-            leaf = leaf.max(Some((n.id(), link, ends)));
+            leaf = leaf.max(Some((n.id(), link, ends, only)));
         }
     }
-    let (door, link, ends) = leaf.expect("a door in a doorway");
+    let (door, link, ends, only) = leaf.expect("a room with one door");
+    let of = |id: Id| tree.node(tree.handle(id).expect("it stands")).unwrap();
+    let floor = of(only).parent().expect("on a floor");
+    let [inside, outside] = [true, false].map(|inside| {
+        let room = ends.into_iter().find(|id| (*id == only) == inside);
+        before_door(&of(room.expect("two rooms")), &of(door))
+    });
+    let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
+    let mut walks = |to: Vec3| {
+        ada.walk_to(floor, to);
+        let got = socket_end(&mut ada.s);
+        let (copy, _) = served_copy(&y.w);
+        let n = copy.tree().handle(body_of(&y.w, y.w.souls[0]));
+        let n = n.and_then(|h| copy.tree().node(h)).expect("a body");
+        let p = n.place().expect("it stands").position;
+        let off = ((p.x - to.x) as f64).hypot((p.z - to.z) as f64) / 1e6;
+        let there = n.parent() == Some(floor) && off < 0.5;
+        println!("DOOR walk: {} {}, {off:.2} m from there", got.kind, got.reason);
+        there
+    };
+    assert!(walks(outside), "she stands before the door");
     let now = || {
         let (copy, _) = served_copy(&y.w);
         let tree = copy.tree();
@@ -292,6 +340,8 @@ fn i10422_a_door_in_its_doorway_comes_back_with_the_passage() {
     });
     let gone = now();
     assert_eq!((&gone.0, gone.1), (&None, None), "both are gone");
+    assert!(!walks(inside), "there is no way in");
+    walks(outside);
     let asks = |what: &str, asked: Asked| {
         let got = member_bay::asks_from(&y.w, &y.socket, y.author, y.seq(), &asked);
         println!("DOOR {what}: {} {} {}", got.kind, got.reason, got.detail);
@@ -306,6 +356,7 @@ fn i10422_a_door_in_its_doorway_comes_back_with_the_passage() {
     assert_eq!(now(), gone);
     asks("and undone", Asked::Undo);
     assert_eq!(now(), was);
+    assert!(walks(inside), "through the door that is back");
     drop(y.served);
 }
 

@@ -278,6 +278,12 @@ fn i10422_what_has_no_undo_and_what_was_in_motion_are_said_too() {
     assert_eq!(all.left, [name(CHANGED), name(NO_UNDO)]);
     let whys: Vec<_> = all.stays.iter().map(|s| s.why.as_str()).collect();
     assert_eq!(whys, ["no-undo", "changed"]);
+    // One that is not for everyone is counted with its kind of reason.
+    let never = vec![stays(a, Fact::Field(199), Why::Never)];
+    let none = left(&live, &|_, _| true, never);
+    let counted = "what has no undo stays: one that is not for everyone";
+    assert!(none.words.contains(counted), "{}", none.words);
+    assert_eq!((none.left, none.stays.len()), (vec![name(NO_UNDO)], 0));
 
     let r = Reversed {
         part: crate::undo::part_on(&live, Vec::new()).unwrap().into(),
