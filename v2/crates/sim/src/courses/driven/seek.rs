@@ -9,7 +9,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
-use super::blocks::{Block, Blocks, Front, Is, LEAST, bounds, middle, nearest_in};
+use super::blocks::{Block, Blocks, Front, Is, LEAST, WIDE, bounds, middle, nearest_in};
 use super::*;
 
 /// How many blocks are judged, and how many poses a way is tried from, before the search gives up.
@@ -239,11 +239,16 @@ impl Seek {
             at.push([0, 1].map(|k| (a[k].max(c[k]) + b[k].min(d[k])) / 2));
         }
         at.push(self.to);
+        // How small the blocks are from each point to the next: a straight line may go over none smaller than those it
+        // comes in the place of, so it is not drawn through a gap that the path went round.
+        let mut deep: Vec<u8> = path.iter().map(|b| b.0.max(WIDE)).collect();
         // Taut, from the one end and then from the other: on from each point to a far one that is seen from there, looked
         // for twice as far each time and then between the last seen and the first not seen. So few long looks are taken.
         for _ in 0..2 {
             let last = at.len() - 1;
             let (mut taut, mut k) = (vec![at[0]], 0);
+            let mut over = Vec::new();
+            let worst = |k: usize, to: usize| deep[k..to].iter().copied().max().unwrap_or(WIDE);
             while k < last {
                 let (mut seen, mut by) = (k + 1, 2);
                 let mut past = loop {
@@ -251,24 +256,26 @@ impl Seek {
                     if to == seen {
                         break to + 1;
                     }
-                    if !blocks.sees(ground, at[k], at[to]) {
+                    if !blocks.sees_over(ground, at[k], at[to], worst(k, to)) {
                         break to;
                     }
                     (seen, by) = (to, by * 2);
                 };
                 while past - seen > 1 {
                     let mid = (seen + past) / 2;
-                    if blocks.sees(ground, at[k], at[mid]) {
+                    if blocks.sees_over(ground, at[k], at[mid], worst(k, mid)) {
                         seen = mid;
                     } else {
                         past = mid;
                     }
                 }
                 taut.push(at[seen]);
+                over.push(worst(k, seen));
                 k = seen;
             }
             taut.reverse();
-            at = taut;
+            over.reverse();
+            (at, deep) = (taut, over);
         }
         // Out of each corner, as far as a bend on its turning circle takes and there is room.
         for k in 1..at.len() - 1 {
@@ -289,8 +296,8 @@ impl Seek {
                     at[k][i] + (i128::from(out[i]) * i128::from(by) / i128::from(l)) as i64
                 });
                 if by > LEAST
-                    && blocks.sees(ground, at[k - 1], to)
-                    && blocks.sees(ground, to, at[k + 1])
+                    && blocks.sees_over(ground, at[k - 1], to, deep[k - 1])
+                    && blocks.sees_over(ground, to, at[k + 1], deep[k])
                 {
                     at[k] = to;
                     break;
