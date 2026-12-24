@@ -12,7 +12,7 @@ import { sunLeft } from './groups/light.ts';
 import { opens } from './groups/tone.ts';
 import { resolveLook } from './record.ts';
 import { airNow, airOf, luma, readAir } from './sky/air.ts';
-import { heightFor } from './sky/weather-now.ts';
+import { heightFor, starsBefore } from './sky/weather-now.ts';
 import { WORLD_LOOKS } from './worlds.ts';
 
 /** What the open sky lays on level ground as the screen shows it, before the curve; no sun, no lamps. */
@@ -52,4 +52,17 @@ void test('the sun\'s light, and every shadow with it, is gone once the disc is 
     for (const time of ['18:12', '18:24', '18:36', '18:48']) { const { page, look, height } = at(time, 4); assert.ok(height < 0 && page > 0.1, `${time}: the page's own sun still shines (${page.toFixed(2)})`); assert.equal(look, 0, time); assert.equal(at(time, 0).look, page); }
     let was = Infinity; for (let m = 17 * 60 + 20; m <= 18 * 60 + 6; m += 2) { const { look } = at(`${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, 4); assert.ok(look <= was && (was === Infinity || was - look < 0.35), `${m}: ${was} to ${look}`); was = look; }
   } finally { setEquatorSun(false); }
+});
+
+void test('stars come out once the sky before them is nearly as dark as at night, not while it is still blue', () => {
+  const own = airOf('mars-held')!, air = airNow(), night = luma(readAir(own, -90, 0, air).zenith), days = createEdenDaylight(), shown: number[] = [];
+  setEquatorSun(true);
+  try {
+    for (const at of ['18:36', '18:48', '19:00', '19:12', '22:30']) {
+      const time = `2026-06-21T${at}:00`, day = days(time, { daylight: 0, warmth: 0, blueHour: 0 }).daylight;
+      shown.push(starsBefore(luma(readAir(own, heightFor(solarPosition(time, ...sunSite(time), 0).elevationDeg, day), 0, air).zenith), night));
+    }
+  } finally { setEquatorSun(false); }
+  const said = shown.map((v) => v.toFixed(2)).join(' ');
+  assert.ok(shown[0] === 0 && shown[1] === 0, said); assert.ok(shown[2] > 0.2 && shown[2] < 0.9, said); assert.ok(shown[3] === 1 && shown[4] === 1, said);
 });

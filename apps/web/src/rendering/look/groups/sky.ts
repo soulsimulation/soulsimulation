@@ -12,7 +12,7 @@ import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import { airNow, airOf, asBrightAs, luma, readAir, type SkyAir, type SkyKind } from '../sky/air.ts';
 import { domeUniforms as drawn, drawAir, isFarLand, isSkyDome, lightFar } from '../sky/dome.ts';
 import { turning, turnSky, type Turning } from '../sky/moons.ts';
-import { heightFor, readWeather, smooth, weatherNow } from '../sky/weather-now.ts';
+import { heightFor, readWeather, smooth, starsBefore, weatherNow } from '../sky/weather-now.ts';
 import { tiered } from '../tiered.ts';
 
 export const sky = {
@@ -57,7 +57,7 @@ export function iceAt(ms: number, share: number): number {
 
 registerLookPatch({ id: 'sky', order: 300, uniforms: drawn, applies: (material, _object, { sky: k }) => k.drawn && airOf(k.kind) !== null && isSkyDome(material), patch: drawAir });
 registerLookPatch({ id: 'sky-far', order: 300, uniforms: drawn, applies: (material, _object, { sky: k }) => k.drawn && airOf(k.kind) !== null && isFarLand(material), patch: lightFar });
-let lift = 1;
+let lift = 1, nightOf: SkyAir | null = null, night = 0;
 registerLookFrame({
   id: 'sky-light', order: -45,   // right after the environment has set its strength anew, which also takes this back
   frame({ scene, record: { sky: k, environment } }) { if (environment.on && lift !== 1 && airOf(k.kind) !== null) scene.environmentIntensity *= lift; },
@@ -74,6 +74,8 @@ registerLookFrame({
     // how much of this sky the weather leaves
     const clear = (1 - 0.75 * smooth(0.55, 1, w.cloud)) * (1 - smooth(0.2, 0.85, w.fog)) * (1 - 0.6 * w.rain), open = clear * (1 - smooth(0.45, 0.8, w.cloud));
     const low = 1 - smooth(3, 22, height);
+    if (own !== nightOf) { nightOf = own; night = luma(readAir(own, -90, 0, airNow()).zenith); }
+    const stars = w.stars * starsBefore(luma(air.zenith), night);
 
     const was = luma(dome.uZenith.value) + luma(dome.uHorizon.value);
     dome.uZenith.value.lerp(air.zenith, clear); dome.uHorizon.value.lerp(air.horizon, clear); fog?.lerp(air.horizon, clear);
@@ -88,7 +90,7 @@ registerLookFrame({
     const band = air.glow * low * open;
     // a phone has no such shape: there the page's own is kept faint, or it is a pale patch in a grey sky
     dome.uDusk.value.set(air.around.r, air.around.g, air.around.b, k.drawn ? band : band * 0.4);
-    dome.uSunColor.value.copy(air.near).multiplyScalar(k.drawn ? 1 : 1 - 0.65 * low); dome.uMoon.value.w = 0; dome.uBow.value.y = w.stars;
+    dome.uSunColor.value.copy(air.near).multiplyScalar(k.drawn ? 1 : 1 - 0.65 * low); dome.uMoon.value.w = 0; dome.uBow.value.y = stars;
 
     // the lights, each as bright as the page has it
     const sun = h.sun.sample()!, hemi = h.hemi.sample()!, fill = h.fill.sample()!;
@@ -103,7 +105,7 @@ registerLookFrame({
     around.value.set(air.around.r * air.glow * open, air.around.g * air.glow * open, air.around.b * air.glow * open, 1 / air.reach);
     near.value.set(air.near.r, air.near.g, air.near.b, (0.9 + 0.5 * low) * open * smooth(-6, 0, height));
     const ms = clockMs(light.clock), sky = ms !== null && turnSky(ms, h.turning, dome.uStarRot.value) ? open * (0.2 + 0.8 * (1 - day)) : 0;
-    disc.value.set(low, 0.0098, ms === null ? 0 : k.ice * iceAt(ms, k.iceTime) * open, w.stars);
+    disc.value.set(low, 0.0098, ms === null ? 0 : k.ice * iceAt(ms, k.iceTime) * open, stars);
     // round the sky once in 18 and in 27 hours: nobody sees that move, and no two hours are alike
     const hours = (ms ?? 0) / 3600e3; dust.value.set((hours / 18) % 1 * TURN, (hours / 27) % 1 * TURN, k.dust * open * (1 - w.dust) * smooth(-4, 8, height), 0);
     ice.value.copy(ICE).multiplyScalar(Math.min(1, 1.25 * luma(air.horizon) + 0.02));

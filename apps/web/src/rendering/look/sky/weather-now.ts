@@ -18,6 +18,9 @@ export const smooth = (a: number, b: number, x: number) => { const t = Math.max(
  *  is as light as the day still is, or it would go dark over a bright ground. It lets go of that over the last third of
  *  the daylight: over the last tenth, the sky went dark within ten minutes. */
 export function heightFor(sun: number, day: number): number { return sun + Math.max(0, 14 * day - 4.5 - sun) * smooth(0, 0.34, day) * (1 - smooth(6, 10, sun)); }
+/** How much of the stars shows before a sky this bright overhead: all at its own night, none at 1.75 times that. The page's
+ *  stars go by the daylight alone, and stood before a sky that was still blue. */
+export const starsBefore = (overhead: number, night: number): number => 1 - smooth(1.05, 1.75, overhead / Math.max(1e-6, night));
 const unit = (x: number) => Math.max(0, Math.min(1, x));
 /** The page hangs its weather on three's own shaders (atmosphere/chunks.ts). Read there: importing that file from here makes the
  *  bundler cut a 450 KB piece out of the page's common code. */
