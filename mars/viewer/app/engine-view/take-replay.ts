@@ -667,7 +667,7 @@ export class TakePeople {
       if(!known&&before.heldEntries?.entries.length===0)known=true;
       // #8856: a reach that ends, or that a walk or another move cuts short, gives up both arms, full or empty
       // #9684: and so does a gesture of the whole standing body (a cheer, a nod) that begins or ends on one that holds something: no crossfade of the body has its free hand
-      const holding=heldArmHands(before,after),gesture=holding.length>0&&before.activity!==after.activity&&[before,after].some(s=>CLIP_BODY.has(s.activity??'idle'))&&before.seatHeight===undefined;
+      const holding=heldArmHands(before,after),gesture=holding.length>0&&before.activity!==after.activity&&([before,after].some(s=>CLIP_BODY.has(s.activity??'idle'))||before.activity==='wave'&&after.activity==='reach')&&before.seatHeight===undefined;
       // (a seated body's other arm stays the seat's own)
       const reached=before.activity==='reach'&&before.stood&&(after.activity!=='reach'||placeAt.has(at)),sits=before.seatHeight!==undefined;
       const hands=(['left','right'] as const).filter(hand=>gesture||holding.includes(hand)||reached&&(!sits||!!reachOf(before,hand)))
