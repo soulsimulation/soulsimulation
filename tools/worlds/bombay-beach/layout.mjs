@@ -201,7 +201,7 @@ export function houses(count = HOUSES) {
 
 /** What stands on the lots: a fence round every fourth, and at every other house one thing at the roadside in front of it, some of
  *  them wrecks. */
-export const PARKED = ['car', 'pickup', 'none', 'wreck', 'none', 'car', 'palm', 'boat', 'none', 'wreck-van', 'none', 'pickup', 'palm', 'none', 'wreck'];
+export const PARKED = ['car', 'estate', 'none', 'wreck', 'none', 'car', 'palm', 'boat', 'none', 'wreck-van', 'none', 'estate', 'palm', 'none', 'wreck'];
 export const fenced = (h, i) => i % 4 === 1 && h.kind !== 'ruin';
 /** Palms on both sides of the Aisle of Palms, and the lines of poles through the town. */
 export const PALMS = [-1, 1].flatMap((side) => Array.from({ length: 13 }, (_, i) => [X('palms') + side * 9, Z('1st') + 35 + i * 44]));

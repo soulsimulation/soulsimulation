@@ -53,10 +53,10 @@ const land = [
     // past the bounds by a ground tile (64 m) and its soft edge, so that no bank stands between it and the far water
     wide(100)),
   ...paint('salt-flats', L.FLATS, 'flat', { title: 'Salt Flats', what: 'Pale open ground between the old shore and the Salton Sea.', aliases: ['flats', 'mud flats'], kind: 'flats', role: 'district', salience: 1 }),
-  ...L.FLATS_RIMS.flatMap((rim, i) => paint(`flats-rim-${i + 1}`, rim, 'flat')),
+  ...L.FLATS_RIMS.flatMap((rim, i) => paint(['upper-flats', 'beach-sand', 'flats-below-town'][i], rim, 'flat')),
   ...paint('salt-crust', L.SALT_CRUST, 'salt', { title: 'The Salt Crust', what: 'The white rim of dried salt along the water of the Salton Sea.', aliases: ['crust', 'water’s edge'], kind: 'shore', role: 'minor', salience: 1 }),
   // the old shore's dark ground carries the line of its bushes where they are too small to see; the salt lines lie below it
-  ...L.BANDS.flatMap((b, i) => paint(b[2] === 'dark' ? 'old-shore-ground' : `flats-band-${i}`, L.band(b), b[2])),
+  ...L.BANDS.flatMap((b, i) => paint(b[2] === 'dark' ? 'old-shore-ground' : `${b[2] === 'salt' ? 'old-salt-line' : 'flats-strip'}-${i}`, L.band(b), b[2])),
   { ...was('creosote-scrub'), shape: { area: cut([[BOX[0], BOX[1]], [BOX[2], BOX[1]], [BOX[2], 800], [BOX[0], 800]]) }, params: { density: 0.0006, toward: 'e', gradient: 0.5, clear: [[24, -53, 120], [-170, -104, 45]] } },
   ...L.WASHES.flatMap(([line, w], i) => paint(`wash-ground-${i + 1}`, band(line, w), 'dark')),
   ...paint('basin-ground', L.BASIN, 'dark'),
@@ -130,7 +130,7 @@ const town = L.houses().map((h, i) => { const tones = TONES[h.kind]; return { op
 const STOP = { camp: ['Camp Bus Stop', 'at the west end of the camp, on the Camp Road'], inn: ['Inn Bus Stop', 'across Avenue A from the inn'], cafe: ['Café Bus Stop', 'in front of the café on 2nd Street'], beach: ['Beach Bus Stop', 'on Beach Road, above the beach'] };
 const stops = L.STOPS.map(({ id, at, dir }) => ({ op: 'place', def: 'core/tram-stop@1', name: `bus-stop-${id}`, p: at, r: r3(Math.atan2(dir[0], dir[1]) + Math.PI),
   about: { title: STOP[id][0], what: `A small shelter with a bench ${STOP[id][1]}, where the bus stops.`, aliases: [`${id} stop`, `bus stop ${id}`], kind: 'stop', role: 'landmark', salience: 2 } }));
-const THING = { car: ['core/family-car@1', { condition: 'worn' }], pickup: ['core/pickup-truck@1', { condition: 'worn' }], boat: ['core/mars-boat-1@2'], palm: ['core/palm@1'], swings: ['core/swings@1'], log: ['core/log@1'], tire: ['core/tire@1'],
+const THING = { car: ['core/family-car@1', { condition: 'worn' }], estate: ['core/family-car@1', { condition: 'worn', variant: 'estate', paint: '#a8947a' }], boat: ['core/mars-boat-1@2'], palm: ['core/palm@1'], swings: ['core/swings@1'], log: ['core/log@1'], tire: ['core/tire@1'],
   wreck: ['core/family-car@1', { condition: 'damaged', paint: '#8f6248' }], 'wreck-van': ['core/van@1', { condition: 'damaged', paint: '#9c8468' }], debris: ['core/debris-pile@1'] };
 const thing = (what, p, r = 0) => { const [def, params] = THING[what]; return { op: 'place', def, p: p.map(r3), r: r3(r), ...(params ? { params } : {}) }; };
 /** From a house, `a` metres toward its street and `b` along it. */
@@ -147,7 +147,6 @@ const yards = L.houses().flatMap((h, i) => {
 });
 const shore = [...L.POSTS.map((line, i) => place('core/fence@1', undefined, { path: line }, { style: 'wire', height: 1.6 - i * 0.2, postSpacing: 3, color: '#6b5a48' })), ...L.LEFT_THERE.map(([what, p, r]) => thing(what, p, r))];
 const palms = L.PALMS.map((p) => ({ op: 'place', def: 'core/palm@1', p }));
-const around = ([x, z], w, d) => ({ area: [[x - w, z - d], [x + w, z - d], [x + w, z + d], [x - w, z + d]] });
 const places = [
   { op: 'place', def: 'core/bar@1', name: 'the-inn', p: L.INN.at, r: r3(yawOf[L.INN.front]), params: { roofPitch: 14, wall: '#c9b79a', material: 'plaster' },
     about: { title: 'The Inn', what: 'The town’s low roadside bar and kitchen, on Avenue A at 1st Street, where people sit at the counter.', aliases: ['inn', 'the bar'], kind: 'inn', role: 'landmark', salience: 3 } },
@@ -155,8 +154,9 @@ const places = [
     about: { title: 'The Café', what: 'The town’s small café on 2nd Street, with tables inside and a porch.', aliases: ['cafe', 'the cafe', 'coffee'], kind: 'cafe', role: 'landmark', salience: 3 } },
   place('core/pier@1', 'the-pier', { path: [L.PIER.from, L.PIER.to] }, { width: 3, height: 0.9, rails: false, platform: 6 },
     { title: 'The Pier', what: 'A wooden pier out over the Salton Sea, south of the town.', aliases: ['pier', 'jetty'], kind: 'pier', role: 'landmark', salience: 3 }),
-  place('core/zone@1', 'the-beach', around([L.BEACH[0], L.BEACH[1] - 5], 60, 18), { use: 'park' },
-    { title: 'The Beach', what: 'The pale shore of the Salton Sea below the town, beside the pier.', aliases: ['beach', 'shore'], kind: 'beach', role: 'landmark', salience: 3 }),
+  // a sign, not a drawn zone: a named zone is a thing and a place of one name, and a Soul that asks for it has to choose
+  { op: 'place', def: 'core/sign@1', name: 'the-beach', p: [L.BEACH[0] + 12, L.BEACH[1] + 6], r: 2.8, state: { text: 'The Beach\nSalton Sea' },
+    about: { title: 'The Beach', what: 'The pale shore of the Salton Sea below the town, beside the pier.', aliases: ['beach', 'shore'], kind: 'beach', role: 'landmark', salience: 3 } },
   place('core/zone@1', 'bombay-beach', { area: [[west - 20, north - 20], [east + 20, north - 20], [east + 20, south + 20], [west - 20, south + 20]] }, { use: 'residential' },
     { title: 'Bombay Beach', what: 'A small desert town on the Salton Sea: a grid of quiet streets with trailers and low houses, an inn and a café.', aliases: ['town', 'the town'], kind: 'town', role: 'district', salience: 3 }),
 ];
