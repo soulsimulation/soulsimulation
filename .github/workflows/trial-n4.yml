@@ -1,0 +1,61 @@
+name: n4-in-sight
+on:
+  push:
+    branches: [trial/n4-in-sight]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      BRAIN_MODE: fake
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          F() { grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$' | cut -c1-500 | tail -${1:-60}; }
+          cargo fmt --all
+          echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
+          cargo clippy -p sim -p worldd --all-targets --locked -- -D warnings > ../clippy.txt 2>&1; c=$?
+          grep -vE '^\s*(Compiling|Checking|Downloading|Downloaded)' ../clippy.txt | tail -120
+          if [ $c != 0 ]; then echo "EXITS clippy=$c, nothing else was run"; exit 1; fi
+          T() { cargo test --locked --no-fail-fast "$@" 2>&1 | F; return ${PIPESTATUS[0]}; }
+          T -p worldd --lib a_queue_ends_by; q=$?
+          T -p worldd --test sit_by_kind; k=$?
+          T -p sim; s=$?
+          T -p worldd --lib; w=$?
+          T -p worldd --test acts; a=$?
+          T -p worldd --test orders; o=$?
+          T -p worldd --test edit_served; e=$?
+          T -p worldd --test closed_held_admission; h=$?
+          # Each change taken out by itself: its test fails.
+          off() { cargo test --locked --no-fail-fast "$@" > ../off.txt 2>&1; grep -E '^error' ../off.txt | head -5; grep -cE '^test .*FAILED$' ../off.txt; git checkout -q -- crates; }
+          sed -i 's/if there(\*t) => {/if there(*t) | !hidden => {/' crates/worldd/src/answers.rs; git --no-pager diff --stat | tail -1
+          o1=$(off -p worldd --test sit_by_kind i8920_a_seat | tail -1)
+          sed -i 's/let seen = |t: Id| !self.closed.hidden_from_all(tree, t);/let seen = |t: Id| !self.forms.hides_from(tree, t, body);/' crates/worldd/src/answers.rs; git --no-pager diff --stat | tail -1
+          o2=$(off -p worldd --test sit_by_kind i3915_a_seat | tail -1)
+          sed -i 's/if b.orders.unseen(&w, body).is_some() {/if false {/' crates/worldd/src/orders.rs; git --no-pager diff --stat | tail -1
+          o3=$(off -p worldd --lib a_queue_ends_by | tail -1)
+          git -C .. fetch -q --depth 1 origin 6d598ba0a2da81b9fda5f3f369ec18299070a056; git show FETCH_HEAD:v2/crates/sim/src/forms/mod.rs > crates/sim/src/forms/mod.rs; git --no-pager diff --stat | tail -1
+          o4=$(off -p worldd --test acts i3915_an_act_that_changes_nothing | tail -1)
+          echo "EXITS clippy=$c queue=$q kind=$k sim=$s worldd=$w acts=$a orders=$o edit=$e held=$h off=$o1/$o2/$o3/$o4"
+          [ $c$q$k$s$w$a$o$e$h$o1$o2$o3$o4 = 0000000001111 ]
