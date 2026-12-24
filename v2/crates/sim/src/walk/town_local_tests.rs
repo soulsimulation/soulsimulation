@@ -4599,3 +4599,35 @@ fn headroom_rejects_a_persistent_roof_over_a_runners_live_landing() {
     run.controller.glide(body_id, glide(goal)).unwrap();
     t.check_landings(&blocked[0], &run.controller).unwrap();
 }
+
+/// #10197: whether a body may land somewhere is asked on the clock for each walk that leaves by a door, for points on
+/// the ground and off it: none of them reads the whole ground.
+#[test]
+fn a_landing_off_the_ground_reads_the_ground_about_it_alone() {
+    let t = town_of(&testworld::generate(1, 0).expect("the test world").text);
+    let ground = &t.surfaces[&t.ground];
+    let frame = Frame {
+        node: t.ground,
+        slot: None,
+    };
+    let spots = (-60..60).flat_map(|x| (-60..60).map(move |z| Vec3::new(x * M / 2, 0, z * M / 2)));
+    let (on, off): (Vec<Vec3>, Vec<Vec3>) = spots.partition(|p| ground.holds([p.x, p.z]));
+    let body = on
+        .iter()
+        .find_map(|&at| ground.place(new_id(&t, 1), frame, at, Quat::IDENTITY).ok())
+        .expect("a body on the ground");
+    let whole = &crate::ground::exits::WHOLE_READS;
+    whole.set(0);
+    let lands = |spots: &[Vec3]| {
+        let stood = spots.iter().filter(|&&p| t.stands(&body, t.ground, p));
+        stood.count()
+    };
+    let (lands_on, lands_off) = (lands(&on), lands(&off));
+    println!(
+        "{lands_on} of {} on the ground, {lands_off} of {} off it",
+        on.len(),
+        off.len()
+    );
+    assert!(lands_on > 100 && off.len() > 100 && lands_off == 0);
+    assert_eq!(whole.get(), 0, "times the whole ground was read");
+}

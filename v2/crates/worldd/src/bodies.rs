@@ -4191,7 +4191,8 @@ pub fn legal_near(
     {
         return Ok(b);
     }
-    let (_, to) = sim::ground::exits::nearest_where(floor.pieces(), at, &|p| !sealed(p))
+    let (_, to) = floor
+        .nearest_where(at, &|p| !sealed(p))
         .ok_or_else(|| Refusal {
             name: "off-surface",
             detail: format!("({}, {}) µm: no legal point on its floor", at.x, at.z),
