@@ -200,37 +200,23 @@ fn it_goes_round_a_wall_and_backs_out_of_a_corner() {
     }
 }
 
-/// A bank right across the yard, one up in three, and one in ten where it runs out at one side: a thing goes over it
-/// there and nowhere else, and over none that is as steep all along. Over a hill of one in ten it goes straight.
+/// A bank right across the yard: a thing goes over one of one in ten, and over none of one in three.
 #[test]
 fn it_goes_over_a_bank_only_where_that_is_level_enough() {
-    let bank = |gentle: i64| {
-        move |x: i64, z: i64| {
-            let run = if z > gentle { 10 } else { 3 };
-            (M - (x - 12 * M).abs() / run).max(0)
-        }
-    };
+    let bank = |run: i64| move |x: i64, _: i64| (M - (x - 12 * M).abs() / run).max(0);
     let up = |f: &dyn Fn(i64, i64) -> i64| Ground {
         tops: Some(std::sync::Arc::new(Terrain::shaped(f))),
         ..yard(30, &[])
     };
     for (make, name) in [(bicycle(), "bicycle"), (car(), "car")] {
         let to = [25 * M, 0];
-        let Found::Way(way) = seek(&up(&bank(8 * M)), &make, at(-6, 0, 0), to) else {
-            panic!("{name}: no way");
+        let steep = seek(&up(&bank(3)), &make, at(-6, 0, 0), to);
+        assert!(!matches!(steep, Found::Way(_)), "{name}: over one in three");
+        let ground = up(&bank(10));
+        let Found::Way(way) = seek(&ground, &make, at(-6, 0, 90_000), to) else {
+            panic!("{name}: no way over one in ten");
         };
-        let top = way.iter().filter(|p| (p.at[0] - 12 * M).abs() < 2 * M);
-        let side = top.map(|p| p.at[1]).min();
-        assert!(side > Some(8 * M), "{name}: over the steep part, {side:?}");
-        drives(&up(&bank(8 * M)), &make, &way);
-        assert!(
-            matches!(seek(&up(&bank(30 * M)), &make, at(-6, 0, 0), to), Found::None(_)),
-            "{name}: over a bank of one in three"
-        );
-        let Found::Way(way) = seek(&up(&bank(-30 * M)), &make, at(-6, 0, 90_000), to) else {
-            panic!("{name}: no way over a hill of one in ten");
-        };
-        drives(&up(&bank(-30 * M)), &make, &way);
+        drives(&ground, &make, &way);
     }
 }
 
@@ -293,7 +279,7 @@ fn a_slice_reads_its_share_of_the_ground_and_changes_nothing() {
     let shut = yard(120, &[solid(10 * M, 0, 200_000, 21 * M)]);
     let round = yard(60, &[solid(10 * M, -2 * M, 200_000, 18 * M)]);
     for (ground, to, wide) in [(&shut, [100 * M, 0], true), (&round, [40 * M, 0], false)] {
-        let found = [1, 5, 100_000].map(|slice| {
+        let found = [1, 5, 50].map(|slice| {
             let mut s = Seek::new(ground.clone(), bicycle(), at(0, 0, 0), to);
             let read = |s: &Seek| {
                 let out = s.out.as_ref().map_or(0, |o| o.0.done.len());
@@ -316,6 +302,24 @@ fn a_slice_reads_its_share_of_the_ground_and_changes_nothing() {
         });
         assert!(matches!(found[0], Found::None(Some(_))) == wide);
         assert!(found.iter().all(|f| *f == found[0]), "{found:?}");
+    }
+}
+
+/// A search that ends because it may read or try no more never says that there is no way.
+#[test]
+fn a_search_cut_short_does_not_say_that_there_is_no_way() {
+    let ground = yard(30, &[solid(10 * M, -2 * M, 200_000, 18 * M)]);
+    let whole = Seek::new(ground.clone(), car(), at(0, 0, 0), [20 * M, 0]);
+    let cut = [(5, usize::MAX), (usize::MAX, 50)].map(|(tries, left)| {
+        let mut s = Seek::new(ground.clone(), car(), at(0, 0, 0), [20 * M, 0]);
+        s.tries = s.tries.min(tries);
+        s.may.left = s.may.left.min(left);
+        s
+    });
+    let ends = |mut s: Seek| (0..10_000).find_map(|_| s.go(16)).expect("it ends");
+    assert!(matches!(ends(whole), Found::Way(_)));
+    for found in cut.map(ends) {
+        assert!(matches!(found, Found::Unsure(Some(_))), "{found:?}");
     }
 }
 

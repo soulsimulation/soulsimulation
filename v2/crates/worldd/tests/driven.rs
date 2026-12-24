@@ -599,7 +599,10 @@ fn a_place_it_cannot_come_to_is_refused_with_the_nearest_it_can() {
         .expect_err("no way into the pen");
     assert!(why.starts_with("no-way-for-its-size"), "{why}");
     assert!(place.ride().legs.iter().all(|l| l.3.is_none()), "unmoved");
-    let near = why.split("can come to (").nth(1).expect("the nearest place");
+    let near = why
+        .split("can come to (")
+        .nth(1)
+        .expect("the nearest place");
     let near: Vec<f64> = near
         .split(')')
         .next()
