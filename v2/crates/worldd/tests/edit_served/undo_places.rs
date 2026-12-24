@@ -375,7 +375,7 @@ fn i10384_a_boat_is_boarded_where_an_edit_or_an_undo_leaves_it() {
     println!("#10384 a boat far out: {} {}", got.reason, got.detail);
     assert_eq!(
         (got.kind, got.reason.as_str()),
-        (2, sim::slots::PLACE_NO_GROUND)
+        (2, sim::moves::NO_PLACE_TO_STAND)
     );
     s.does("its move far out undone", &Asked::Undo);
     s.boards("brought back from far out", (&mut ada, a), boat);

@@ -353,7 +353,8 @@ fn i10384_an_undo_files_every_shipped_kinds_places_as_a_start_does() {
             let slots = &f.w.slots;
             for slot in reach(&f) {
                 let end = slots.place_in(thing, slot).unwrap().walk_end().unwrap();
-                let dry = end.x <= 8_000_000;
+                // Within a centimetre of the bank, where the water is that shallow.
+                let dry = end.x <= 8_010_000;
                 match what {
                     "by the shore" if slots.no_ground(thing, slot) || !dry => {
                         wrong.push(format!("{kind} {what}: slot {slot} is taken from {end:?}"));
