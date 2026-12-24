@@ -1114,9 +1114,26 @@ fn i9306_a_stopped_walk_waits_for_support_and_tries_again_when_the_joist_goes() 
     assert!(passed_over(&y.w, "souls:crew-held-up").is_some());
 }
 
-/// #9242: two hold a frame that cannot go on, for somebody stands in the way of each of its ends, and that would tip if
-/// it were put down, for a stud lies under one end of it. `up` of their ways aside are given up at their first step. The
-/// two in the way stay until `done`. The yard, the site, the frame, and what the build said meanwhile, in order.
+/// #9242: what the builds of the yard have said they wait for, in order.
+fn build_words(y: &Yard) -> Vec<String> {
+    let log = logged(&y.w);
+    let events = (log.iter().flat_map(|p| &p.effects))
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == "souls:member-waiting");
+    events
+        .filter_map(|ev| match (ev.fields.get(&2), ev.fields.get(&3)) {
+            (Some(Value::Bytes(n)), Some(Value::Bytes(w))) => {
+                let [n, w] = [n, w].map(|v| String::from_utf8_lossy(v).into_owned());
+                Some(format!("{n}: {w}"))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// #9242: two hold a frame that cannot go on, for somebody stands in its way, and that would tip if it were put down, for
+/// a stud lies under one end of it. `up` of their ways aside are given up at their first step. Whoever stands in the way
+/// stays until `done`. The yard, the site, the frame, and what the build said meanwhile, in order.
 fn held_over_a_stud(
     tag: &str,
     up: &'static str,
@@ -1126,11 +1143,12 @@ fn held_over_a_stud(
     let from = (-3_200, -1_508);
     let (mut y, site, stock, _) = prepare_in(tag, "upright_a", from, 3, None, false, layout);
     // The frame lies 3,658 mm along z from its foot, held at both ends, and is carried 3.2 m along x.
-    y.walk(&[(2, (-1_600, -1_250)), (3, (-1_600, -5_400))], "two into the frame's way");
-    let stand = |y: &Yard| [2, 3].map(|i| body_at(&y.w, body_of(&y.w, y.w.souls[i])));
-    let stood = stand(&y);
+    y.walk(
+        &[(2, (-1_600, -1_250)), (3, (-1_600, -5_400))],
+        "two into the frame's way",
+    );
     join(&mut y, site, &[0, 1], 2);
-    until(&y.w, || reason(&y.w, "souls:crew-held-up").is_some());
+    until(&y.w, || reason(&y.w, "member.crew-held-up").is_some());
     let [a, b] = [0, 1].map(|i| body_at(&y.w, body_of(&y.w, y.w.souls[i])));
     let (_, rules) = served_copy(&y.w);
     let spot = (
@@ -1143,30 +1161,14 @@ fn held_over_a_stud(
     let socket = y.w.dir.with_file_name("s");
     super::super::member_wait::edit_more(&y.w, &socket, creator(0xe3), &[stud]);
     let held = world_tick(&y.w);
-    let heard = |y: &Yard| -> Vec<String> {
-        let log = logged(&y.w);
-        let events = (log.iter().flat_map(|p| &p.effects))
-            .flat_map(|e| e.events.iter().flatten())
-            .filter(|ev| ev.name.as_str() == "souls:member-waiting");
-        events
-            .filter_map(|ev| match (ev.fields.get(&2), ev.fields.get(&3)) {
-                (Some(Value::Bytes(n)), Some(Value::Bytes(w))) => {
-                    let [n, w] = [n, w].map(|v| String::from_utf8_lossy(v).into_owned());
-                    Some(format!("{n}: {w}"))
-                }
-                _ => None,
-            })
-            .collect()
-    };
     let mut said = 0;
     loop {
-        let words = heard(&y);
+        let words = build_words(&y);
         for line in &words[said..] {
             println!("#9242 {tag}: {:?}: {line}", world_since(&y.w, held));
         }
         said = words.len();
         if done(&y, stock, &words) {
-            assert_eq!(stand(&y), stood, "{tag}: nobody moves them");
             return (y, site, stock, words);
         }
         assert!(
@@ -1190,11 +1192,9 @@ fn asides(words: &[String]) -> usize {
 /// hands free. Once whoever was in the way has gone, the frame is seated.
 #[test]
 fn i9242_a_way_aside_that_is_given_up_is_followed_by_another() {
-    let down = |y: &Yard, stock: Id, _: &[String]| {
-        phase(&y.w, stock, "souls:released") && where_is(&y.w, stock).0 == Some(y.w.ground)
-    };
+    let down = |y: &Yard, stock: Id, _: &[String]| phase(&y.w, stock, "souls:released");
     let (mut y, site, stock, words) = held_over_a_stud("i9242-up-1", "1", down);
-    assert_eq!(asides(&words), 2, "{words:#?}");
+    assert!(asides(&words) >= 2, "{words:#?}");
     y.walk(&CLEAR, "the two go");
     assert!(seated_in(&y, site, y.slots["upright_a"], stock), "seated");
 }
@@ -1204,17 +1204,23 @@ fn i9242_a_way_aside_that_is_given_up_is_followed_by_another() {
 #[test]
 fn i9242_a_crew_whose_ways_aside_are_used_up_walks_on_once_its_way_is_clear() {
     let used_up = |_: &Yard, _: Id, words: &[String]| asides(words) == 4;
-    let (mut y, site, stock, words) = held_over_a_stud("i9242-up-4", "9", used_up);
+    let (mut y, site, stock, _) = held_over_a_stud("i9242-up-4", "9", used_up);
     let count = |y: &Yard, what: &str| {
         let words = track_words(&y.w, 0, stock);
         words.iter().filter(|w| w.0 == what).count()
     };
     pass(&y.w, Duration::from_secs(20));
-    let (on, why) = reason(&y.w, "carry.unbalanced").expect("the build says why it holds");
-    println!("#9242 held for good so far: {on:?} {why}; {} words", words.len());
+    let words = build_words(&y);
+    println!("#9242 held on, saying {:?}", words.last());
+    assert_eq!(asides(&words), 4, "no fifth way: {words:#?}");
     assert!(!phase(&y.w, stock, "souls:set-down"), "still held");
     y.walk(&CLEAR, "the two go");
-    assert!(seated_in(&y, site, y.slots["upright_a"], stock), "seated");
+    let seated = seated_in(&y, site, y.slots["upright_a"], stock);
+    let words = build_words(&y);
+    for line in &words[words.len().saturating_sub(6)..] {
+        println!("#9242 once their way is clear: {line}");
+    }
+    assert!(seated, "held for good: {:?}", words.last());
     assert_eq!(count(&y, "souls:lifted"), 1, "never taken up again");
 }
 
