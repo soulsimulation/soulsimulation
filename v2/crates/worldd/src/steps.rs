@@ -862,6 +862,130 @@ pub(super) const STEP_CLEAR_PITCH: i64 = 250_000;
 const STAND_APART: i64 = 1_250_000;
 pub(super) const STEP_CLEAR_MOST: i64 = 8_000_000;
 
+/// One of several a build sends to their places at the same work.
+struct Sent {
+    feet: Vec3,
+    to: Vec3,
+    /// Its walk there has begun.
+    under_way: bool,
+    /// The corners it still goes by, its place last: its place alone where it walks there straight. None while no such
+    /// way is known: they are searched once it is under way.
+    way: Option<Vec<Vec3>>,
+}
+
+/// How long one lets another pass before it goes on all the same: what is in its way is said then, as for any walk.
+const LETS_PASS: Micros = 10_000_000;
+
+/// Which of the others the `i`th of `all` lets pass: one whose way leads so near the place the `i`th is to stand at that
+/// both have no room there (`room` of the two), where the ground beside that place is not `free` to it on both sides (a
+/// way along a wall, or round a build). It would find the `i`th in its way there, and may not come past. Of two in each other's way so, the one with less left to go waits. While another's way is not known yet, one
+/// with less left that has not set out waits for that too: it could stand in it before it is. Everybody else sets out at
+/// once, and nobody waits for one that is past, has arrived or has left.
+fn lets_pass(
+    all: &[Sent],
+    i: usize,
+    room: impl Fn(usize, usize) -> i64,
+    free: impl Fn(usize, Vec3) -> bool,
+) -> Option<usize> {
+    let left = |o: usize| apart(all[o].feet, all[o].to);
+    // Whether the `o`th's way shuts at `at`, once the `n`th stands there.
+    let shuts = |o: usize, n: usize, at: Vec3| {
+        let Some(way) = all[o].way.as_ref() else {
+            return false;
+        };
+        // Two places nearer each other than their room are no reason to wait.
+        let room = room(o, n).min(apart(all[n].to, all[o].to));
+        let from = std::iter::once(&all[o].feet).chain(way);
+        from.zip(way).any(|(a, b)| {
+            turning::near_chord(*a, *b, at, room)
+                && beside(*a, *b, at, room).into_iter().any(|q| !free(o, q))
+        })
+    };
+    if left(i) <= crate::bodies::ON_PLACE {
+        return None;
+    }
+    (0..all.len()).find(|&o| {
+        let further = (left(o), i) > (left(i), o);
+        if o == i || left(o) <= crate::bodies::ON_PLACE {
+            return false;
+        }
+        if all[o].way.is_none() {
+            return !all[i].under_way && (all[o].under_way || further);
+        }
+        shuts(o, i, all[i].to)
+            // One that stands in that way already is no less in it for waiting.
+            && !shuts(o, i, all[i].feet)
+            && (further || !shuts(i, o, all[o].to))
+    })
+}
+
+/// Where one whose way goes from `a` to `b` passes `at` with `room` between them, on either side.
+fn beside(a: Vec3, b: Vec3, at: Vec3, room: i64) -> [Vec3; 2] {
+    let (dx, dz) = (i128::from(b.x - a.x), i128::from(b.z - a.z));
+    let long = (dx * dx + dz * dz).isqrt().max(1);
+    let to = |d: i128| (d * i128::from(room) / long) as i64;
+    [1, -1].map(|k| Vec3::new(at.x - k * to(dz), at.y, at.z + k * to(dx)))
+}
+
+#[test]
+fn i7794_one_waits_only_where_the_others_way_has_no_room_beside_its_place() {
+    let p = |x: i64, z: i64| Vec3::new(x * 1000, 0, z * 1000);
+    let (east, west) = (p(1_254, 607), p(-1_254, 607));
+    let sent = |feet, to, way: Option<&[Vec3]>| Sent {
+        feet,
+        to,
+        under_way: way.is_some(),
+        way: way.filter(|w| !w.is_empty()).map(<[Vec3]>::to_vec),
+    };
+    // A build 1.8 m by 3.8 m between the two places, nobody's ground.
+    let build = |_: usize, q: Vec3| q.x.abs() > 900_000 || q.z.abs() > 1_900_000;
+    let open = |_: usize, _: Vec3| true;
+    let waits = |all: &[Sent]| [0, 1].map(|i| lets_pass(all, i, |_, _| 560_000, build));
+    let round = [p(-938, 2_000), p(938, 2_000), east];
+    let by = [p(-938, -500), round[0], round[1], round[2]];
+    let near = |way| sent(p(-3_000, 1_400), west, way);
+    let straight = [west];
+    // Its way not known yet, the one with less to go waits, unless it is under way. Then along the build and past the
+    // other's place: the other waits, under way itself or not, but not once the first is past or has arrived.
+    let first = |way| sent(p(-2_000, -900), east, way);
+    assert_eq!(waits(&[first(None), near(None)]), [None, Some(0)]);
+    assert_eq!(waits(&[first(Some(&[])), near(None)]), [None, Some(0)]);
+    assert_eq!(
+        waits(&[first(Some(&[])), near(Some(&straight))]),
+        [None, None]
+    );
+    assert_eq!(
+        waits(&[first(Some(&by)), near(Some(&straight))]),
+        [None, Some(0)]
+    );
+    assert_eq!(waits(&[first(Some(&by)), near(None)]), [None, Some(0)]);
+    let past = sent(p(-900, 1_950), east, Some(&round[1..]));
+    assert_eq!(waits(&[past, near(None)]), [None, None]);
+    assert_eq!(waits(&[sent(east, east, None), near(None)]), [None, None]);
+    // So too when its way goes by on the open side: walking round the other, it may get between it and the build.
+    let out = [p(-938, 1_982), p(938, 1_982), east];
+    let first_out = sent(p(-3_000, -1_200), east, Some(&out));
+    let near_out = sent(p(-3_000, -400), west, None);
+    assert_eq!(waits(&[first_out, near_out]), [None, Some(0)]);
+    // The same two on open ground: the first goes round the other on either side, and nobody waits.
+    let all = [first(Some(&by)), near(Some(&straight))];
+    assert_eq!(
+        [0, 1].map(|i| lets_pass(&all, i, |_, _| 560_000, open)),
+        [None, None]
+    );
+    // One who stands in that way already goes on to its place.
+    let there = sent(p(-1_100, 1_300), west, Some(&straight));
+    assert_eq!(waits(&[first(Some(&by)), there]), [None, None]);
+    // Each in the other's way: the one with less to go waits, never both.
+    let on = [p(-938, 2_000), p(938, 2_000), p(938, 607), east];
+    let back = [p(938, 2_000), p(-938, 2_000), p(-938, 607), west];
+    let all = [
+        sent(p(-938, -1_800), east, Some(&on)),
+        sent(p(938, -900), west, Some(&back)),
+    ];
+    assert_eq!(waits(&all), [None, Some(0)]);
+}
+
 /// The public settling observation and the obstruction at the first
 /// set-down are distinct. A body need not be named for its move to matter.
 #[derive(Clone, Copy, Default)]
@@ -1951,6 +2075,8 @@ impl Engine {
         }
         self.build_waits.retain(|a, _| active(a));
         self.room_checks.retain(|a, _| active(a));
+        self.let_pass
+            .retain(|_, (_, since)| now - *since <= 3 * LETS_PASS);
         self.joined_clearances.retain(|a, _| active(a));
         self.stations_off.retain(|a, _| active(a));
         self.choices.retain(|_, c| active(&c.build));
@@ -2490,8 +2616,66 @@ impl Engine {
                         .then_some(BuildWait::CheckingRoom)
                 });
             self.build_wait(&mut tree, activity, short, now);
+            // Several sent at once: one whose place would shut another's way lets it pass first ([`lets_pass`]), for
+            // [`LETS_PASS`] at most, whatever becomes of the other.
+            let sent: Vec<(Id, Sent)> = free
+                .iter()
+                .zip(&places)
+                .filter_map(|(m, (node, to, _))| {
+                    let under_way = walking.contains(&(activity, m.body));
+                    let feet = c.body(m.body)?.pose.position;
+                    let way = b.town.corners_left(m.body).filter(|(on, _)| on == node);
+                    let way = way.map(|(_, line)| {
+                        let line = line.into_iter().map(|[x, z]| Vec3::new(x, to.y, z));
+                        line.collect::<Vec<_>>()
+                    });
+                    // A line kept from another walk leads elsewhere.
+                    let way = way
+                        .filter(|w| {
+                            w.last()
+                                .is_some_and(|e| apart(*e, *to) <= skills::route::AT_SPOT)
+                        })
+                        .or_else(|| {
+                            let straight = b.town.walks_straight(c.body(m.body)?, *to);
+                            straight.then(|| vec![*to])
+                        });
+                    Some((
+                        m.body,
+                        Sent {
+                            feet,
+                            to: *to,
+                            under_way,
+                            way,
+                        },
+                    ))
+                })
+                .collect();
+            let (bodies, sent): (Vec<Id>, Vec<Sent>) = sent.into_iter().unzip();
+            let waits: BTreeSet<Id> = (0..sent.len())
+                .filter(|&i| {
+                    let size = |o: usize| body_class(c, bodies[o]);
+                    let room = |o: usize, n: usize| size(n).apart_mm(size(o)) * 1000;
+                    let ground = |o: usize, at: Vec3| {
+                        c.body(bodies[o]).is_none_or(|m| b.town.may_walk_to(m, at))
+                    };
+                    let before = lets_pass(&sent, i, room, ground);
+                    if before.is_none() {
+                        self.let_pass.remove(&bodies[i]);
+                        return false;
+                    }
+                    let since = self.let_pass.entry(bodies[i]).or_insert((sent[i].to, now));
+                    if since.0 != sent[i].to {
+                        *since = (sent[i].to, now);
+                    }
+                    now - since.1 <= LETS_PASS
+                })
+                .map(|i| bodies[i])
+                .collect();
             for (m, (node, point, facing)) in free.iter().zip(places) {
                 let key = (activity, m.body);
+                if waits.contains(&m.body) {
+                    continue;
+                }
                 if !walking.contains(&key)
                     && c.body(m.body)
                         .is_some_and(|b| apart(b.pose.position, point) <= crate::bodies::ON_PLACE)
