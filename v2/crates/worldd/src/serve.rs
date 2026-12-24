@@ -3220,7 +3220,7 @@ impl Again {
             return Err(e);
         }
         if key.starts_with("bundles/") && key.ends_with("/index") {
-            self.grounds_again();
+            self.grounds_again(key);
         }
         if let Some(c) = &self.copier {
             c.hand(key, write, Some(bytes), &self.pending);
@@ -3233,7 +3233,13 @@ impl Again {
     /// #10197: the files of large grounds that the export directory did not take (a full disk), copied again before the
     /// day's index `mirrored` writes next, a few at a time. A bundle or an index is written again and so copied again; a
     /// ground's file is written once and named for good, and a page that looks back went without it until the next start.
-    fn grounds_again(&self) {
+    /// None while the thread has some of them left, or still the last `index`: they go before it ([`Copies::sorted_by`]),
+    /// and with more each time a slow folder's index would stand still until the last file is there.
+    fn grounds_again(&self, index: &str) {
+        let busy = |w: &Copies| w.in_store > 0 || w.copy.contains_key(index);
+        if self.copier.as_ref().is_some_and(|c| busy(&c.lock())) {
+            return;
+        }
         for (key, write) in self.pending.grounds_again() {
             match &self.copier {
                 Some(c) => c.hand_again(&key, write),
@@ -9961,6 +9967,85 @@ mod tests {
             let mut there = start.exported_bundles();
             there.sort();
             assert_eq!(there, named);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #10197: files of a large ground copied again never hold a day's index back for long, behind a folder so slow that it
+    /// takes only half of them between two publishes; and those that the folder never takes keep none of the others out.
+    #[test]
+    fn i10197_ground_files_copied_again_hold_back_neither_the_index_nor_each_other() {
+        use replica::history::DayIndex;
+        use replica::ids::{Hash, Purpose};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("grounds-slow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        // As many files that never go in as are copied again at a time, and before the others; or none.
+        for (case, never) in [0, GROUNDS_AGAIN].into_iter().enumerate() {
+            let under = Under {
+                store: bucket.clone(),
+                prefix: format!("w{case}/"),
+            };
+            let public = dir.join(format!("history-{case}"));
+            let mut again = Again::new(under, public.clone(), header.stored().to_vec());
+            again.put("header", header.stored(), When::Absent).unwrap();
+            again.restore_public().unwrap();
+            let copier = Arc::new(Copier::new(1 << 20));
+            again.copier = Some(Arc::clone(&copier));
+            std::fs::create_dir_all(public.join("history")).unwrap();
+            std::fs::write(public.join("history/f"), b"in the way").unwrap();
+            let files: Vec<String> = (0..(never + 4 * GROUNDS_AGAIN) as u8)
+                .map(|n| {
+                    let bytes = [n; 40];
+                    let hash = Hash::of(Purpose::Sheet, &bytes).to_bytes();
+                    let key = format!("{}{}", archive::GROUNDS, to_hex(&hash));
+                    again.put(&key, &bytes, When::Absent).unwrap();
+                    key
+                })
+                .collect();
+            while again.place_first(&copier) {}
+            // The folder takes files again, but for those whose place a directory has.
+            std::fs::remove_file(public.join("history/f")).unwrap();
+            let (stuck, others) = files.split_at(never);
+            for key in stuck {
+                std::fs::create_dir_all(public.join(key)).unwrap();
+            }
+            let index_key = "bundles/00000000/index";
+            let mut index = DayIndex::default();
+            let mut last = 0;
+            for publish in 1..=20 {
+                let start = publish as i64 * 60;
+                let key = format!("bundles/00000000/{start:020}");
+                index.bundles.push((start, key, [0; 32]));
+                let bytes = index.to_bytes().unwrap();
+                again.put(index_key, &bytes, When::Absent).unwrap();
+                for _ in 0..GROUNDS_AGAIN / 2 {
+                    again.place_first(&copier);
+                }
+                if let Ok(there) = std::fs::read(public.join(index_key)) {
+                    last = DayIndex::read(&there).unwrap().bundles.len();
+                }
+                assert!(
+                    publish - last < 3,
+                    "case {case}: after {publish} publishes the folder's index is that of the {last}th"
+                );
+            }
+            assert!(others.iter().all(|k| public.join(k).is_file()), "case {case}");
+            while again.place_first(&copier) {}
+            let left: Vec<String> = again.pending.before().unwrap().into_iter().collect();
+            let mut never = stuck.to_vec();
+            never.sort();
+            assert_eq!(left, never, "case {case}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
