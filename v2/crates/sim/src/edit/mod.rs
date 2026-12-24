@@ -936,13 +936,14 @@ fn effects(
                 if to == now {
                     continue;
                 }
-                let change = match replica::edit::changed_rows(&now, &to) {
-                    Some(rows) => {
+                let change = match tree.changed_to(*on, &now, &to) {
+                    Some((rows, len)) => {
                         fields.insert((n, *on), to);
                         Change::Rows {
                             node: n,
                             field: *on,
                             rows,
+                            len,
                         }
                     }
                     None => Change::Set {
