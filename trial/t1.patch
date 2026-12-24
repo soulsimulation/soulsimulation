@@ -1,0 +1,145 @@
+diff --git a/docs/commands.md b/docs/commands.md
+index 1e17368..19d7c1b 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -81,7 +81,7 @@ command's own flags) and nothing is sent; `src/cli/command-flags.mjs` is the tab
+ | `first` | `first [--why] [--again] [--for <message id>]`: the first walk, up to three acts from the Soul's own copy (one place, one thing to use, one Soul or activity), given once; `--for`, an owner's ask with no one end: a new list and its acts as one `plan` for that message | `soul`, `next`, `plan`, `done`, `doneAt`, `say` | core | 0.4.0 |
+ | `find` | `find <words...> [--limit <n>] [--kinds] [--in <id>] [--verb <v>] [--state <s>] [--fresh]` | `found`, `note`, `tied`, `more`, `hidden` | core | 0.1.0 |
+ | `give` | `give <thing id> --to <name\|id>` \| `give accept\|decline <offer id>` | `basis`; the wait fields | help together | 0.1.0 |
+-| `help` | `help` \| `help <page>` \| `help harness [<app>]` \| `help <activity>` \| `help <command>` or `<command> --help` (or `-h`): the command is not run; its own page, or a refusal whose `help` names the page that teaches it | `topics`, `commands`, `note`, `activity`, `howto`; `help <page>` prints text; `help harness`: the page of the app it runs in | core | 0.1.0 |
++| `help` | `help` \| `help <page>` \| `help harness [<app>]` \| `help <activity>` \| `help <command>` or `<command> --help` (or `-h`): the command is not run; its own page, or a refusal whose `help` names the page that teaches it \| `help <word>` (no page, command or activity: a refusal whose `detail` names up to three help pages that use the word, and how many more do) | `topics`, `commands`, `note`, `activity`, `howto`; `help <page>` prints text; `help harness`: the page of the app it runs in | core | 0.1.0 |
+ | `here` | `here [--fresh]` | as `look` | core | 0.1.0 |
+ | `history` | `history --at <place>\|--thing <id>\|--soul <name> [--since <µs>] [--until <µs>] [--as <id>]` | `by`, `about`, `memory`, `memoryMore`, `span`, `beyond`, `found`, `kinds`, `lines`, `more` | help memory | 0.1.0 |
+ | `hook` | `hook start\|prompt\|stop` (the Claude Code plugin's three hooks, run by the app, never by the agent; the app's JSON on stdin) | nothing, or the app's own form: `hookSpecificOutput` (`additionalContext`), or `decision` and `reason` | none | 0.1.0 |
+diff --git a/src/cli/help-command.test.mjs b/src/cli/help-command.test.mjs
+index d1e4e37..69fd297 100644
+--- a/src/cli/help-command.test.mjs
++++ b/src/cli/help-command.test.mjs
+@@ -1,5 +1,6 @@
+ // soulsimulation/soulsimulation#9437: `help <command>` and `<command> --help` name the page that teaches the command,
+-// for every command `help` lists, and `<command> --help` runs nothing of it. No world, no network.
++// for every command `help` lists, and `<command> --help` runs nothing of it. `help <word>` names the pages that use the
++// word. No world, no network.
+ import { TEST_HOME } from '../../test/home.mjs';
+ import { strict as assert } from 'node:assert';
+ import { spawnSync } from 'node:child_process';
+@@ -8,7 +9,7 @@ import { tmpdir } from 'node:os';
+ import { dirname, join } from 'node:path';
+ import { after, test } from 'node:test';
+ import { fileURLToPath, pathToFileURL } from 'node:url';
+-import { COMMAND_PAGES, helpFor, pageOf } from '../help/pages.mjs';
++import { COMMAND_PAGES, helpFor, PAGES, pageOf, usesWords } from '../help/pages.mjs';
+ import { runFast } from '../mcp/door.mjs';
+ import { USAGES } from './request.mjs';
+ import { COMMAND_WORDS, UNLISTED, commandFirst, help, local, requestOf } from './souls.mjs';
+@@ -70,6 +71,37 @@ test('a command no page teaches says so; a word that is no command, page or kind
+   assert.equal(requestOf(commandFirst(['frobnicate', '--help'], () => [])).refused, 'unknown-command');
+ });
+ 
++test('a word that is no page, command or kind names the help pages that use it, whole in the 200 characters shown', async () => {
++  // Every tenth word of the pages, against the words each page prints: all of its pages up to three, else three and how many more.
++  const wordsIn = (text) => new Set(text.toLowerCase().match(/[\p{L}\p{N}_]+/gu));
++  const held = new Map([...PAGES, 'skill'].map((p) => [p, wordsIn(help(home, null, p.replace('/', ' ')).text)]));
++  let one = 0, many = 0;
++  const words = [...new Set([...held.values()].flatMap((w) => [...w]))].filter((_, i) => i % 10 === 0);
++  for (const word of words) {
++    if (pageOf(word) || COMMAND_WORDS.has(word)) continue;
++    const pages = [...held].filter(([, w]) => w.has(word)).map(([p]) => p), a = await asked('help', word);
++    const said = pages.slice(0, 3).map((p) => `\`help ${p.replace('/', ' ')}\``).join(', ') + (pages.length > 3 ? ` and ${pages.length - 3} more` : '');
++    assert.deepEqual([a.ok, a.code, a.detail, a.help], [false, 'help-topics', `no page or kind ${JSON.stringify(word)}; the word is in ${said}`, undefined]);
++    assert.ok(a.detail.length <= 200, a.detail);
++    for (const [, topic] of a.detail.matchAll(/`help ([^`]+)`/g)) assert.ok(pageOf(topic), `help ${topic} opens a page`);
++    if (pages.length === 1) one++; else if (pages.length > 3) many++;
++  }
++  assert.ok(one > 20 && many > 10, 'words of one page, and of more than three');
++  // Capital or small letters are one word; a page's or a command's name in capitals has its own page first.
++  assert.equal((await asked('help', 'FRIDGE')).detail, (await asked('help', 'fridge')).detail.replace('fridge', 'FRIDGE'));
++  assert.match((await asked('help', 'Upkeep')).detail, /the word is in `help upkeep`/);
++  assert.match((await asked('help', 'Calendar')).detail, /the word is in `help time`/);
++});
++
++test('only whole words count; a word no page has, or no word at all, is refused as before', async () => {
++  assert.ok(usesWords('a Boat, moored', 'boat') && usesWords('away-turn', 'turn') && usesWords('an away\n  turn', 'away turn') && usesWords('(c++)', 'C++'));
++  assert.ok(!usesWords('two boats', 'boat') && !usesWords('to_join', 'join') && !usesWords('début', 'but') && !usesWords('a.b', 'a?b') && !usesWords('a - b', '-'));
++  for (const word of ['frobnicate', 'fridg', '-', '.*', 'fridge frobnicate']) {
++    const a = await asked('help', word);
++    assert.deepEqual([a.ok, a.code, a.detail], [false, 'help-topics', `no page or kind ${JSON.stringify(word)}: \`help\` lists the pages; help <activity>: its how-to, from its entry (\`catalog\` lists the kinds here)`]);
++  }
++});
++
+ test('a kind with a command\'s name keeps its how-to, which names the command\'s page too; --help asks for the command', async (t) => {
+   mkdirSync(join(home, 'kinds'));
+   t.after(() => rmSync(join(home, 'kinds'), { recursive: true }));
+diff --git a/src/cli/souls.mjs b/src/cli/souls.mjs
+index 00a4b5f..118b263 100644
+--- a/src/cli/souls.mjs
++++ b/src/cli/souls.mjs
+@@ -273,7 +273,7 @@ import { behindHome, claimNotice, gaveUp } from '../upgrade/auto.mjs';
+ import { goOn, gripAgain, putFromAdmitted } from '../carry/carry.mjs';
+ import { arrivedNext, awakeText, formJoinAnswer, joinOfAct, joinSteps, openSteps, unheard } from '../together/join.mjs';
+ import { activityHelp, clientHelp } from '../help/activity.mjs';
+-import { COMMAND_PAGES, helpFor, indexLines, pageOf, pageText, noSkill, skillFile, skillText, withOwnerNotes } from '../help/pages.mjs';
++import { COMMAND_PAGES, helpFor, indexLines, pageOf, pageText, noSkill, PAGES, skillFile, skillText, usesWords, withOwnerNotes } from '../help/pages.mjs';
+ import { skillOffer } from '../home/stub.mjs';
+ import { offerOnce, sawOwnerAct, sawPaired } from '../home/first-day.mjs';
+ import { harnessOf } from '../help/harness.mjs';
+@@ -595,6 +595,20 @@ function askedHow(words) {
+ 
+ /** The page `help <topic>` prints, or null. `skill --help` asks for the command `skill`, not the core that `help skill` prints. */
+ const pageAsked = (topic, command) => (command && topic === 'skill' ? null : pageOf(topic));
++/** The most pages a refused word names: with these and a word cut at 40 characters, all of it is in the 200 a refusal shows. */
++const WORD_PAGES = 3;
++/**
++ * A word that is no page, command or kind, but that help pages use: the commands that open them, or null when none does.
++ * In the index's order, the core last; a page's or a command's own name in other letters (`Time`) has its page first.
++ */
++function pagesWithWord(home, word) {
++  const found = [...PAGES.filter((p) => usesWords(inShape(pageText(p)), word)), ...(skillFile(home) && usesWords(skillFor(home), word) ? ['skill'] : [])];
++  if (!found.length) return null;
++  const small = word.toLowerCase(), first = pageOf(small) ?? COMMAND_PAGES.get(small);
++  const named = found.sort((a, b) => (b === first) - (a === first)).slice(0, WORD_PAGES).map((p) => `\`help ${p.replace('/', ' ')}\``);
++  const shown = JSON.stringify(word.length > 40 ? `${word.slice(0, 40)}…` : word), more = found.length - named.length;
++  return `no page or kind ${shown}; the word is in ${named.join(', ')}${more ? ` and ${more} more` : ''}`;
++}
+ /**
+  * First day (26 Nov): `help` with no topic lists the commands, as a newcomer expects; it had answered an error. K32
+  * (#6083): and the index of help pages, a line each; `help <topic>` is a page, printed as text (help/pages.mjs).
+@@ -612,7 +626,7 @@ export function help(home, named, topic, command = false) {
+   if (howto) return howto;
+   // soulsimulation/soulsimulation#9437: a command's name: the page that teaches it, or that none does.
+   if (COMMAND_WORDS.has(topic)) throw Object.assign(new Error(`${JSON.stringify(topic)} is a command, not a page: ${[COMMAND_PAGES.has(topic) && `\`help ${COMMAND_PAGES.get(topic)}\` teaches it`, USAGES[topic]].filter(Boolean).join('; ') || `no page teaches it; its words are in ${COMMAND_TABLE}`}`), { code: 'help-topics' });
+-  throw Object.assign(new Error(`no page or kind ${JSON.stringify(topic)}: \`help\` lists the pages; help <activity>: its how-to, from its entry (\`catalog\` lists the kinds here)`), { code: 'help-topics' });
++  throw Object.assign(new Error(pagesWithWord(home, topic) ?? `no page or kind ${JSON.stringify(topic)}: \`help\` lists the pages; help <activity>: its how-to, from its entry (\`catalog\` lists the kinds here)`), { code: 'help-topics' });
+ }
+ 
+ /**
+diff --git a/src/help/README.md b/src/help/README.md
+index 497c83b..77f9559 100644
+--- a/src/help/README.md
++++ b/src/help/README.md
+@@ -72,7 +72,7 @@ See also: `help <a>`, `help <b>`
+ 
+ - The voice is the skill's: imperative, exact forms, no explanation of internals, no history.
+ - `help` with no topic prints the index lines (from each page's `When:`), then the command list. An unknown topic
+-  prints the same index and is refused as today (`help-topics`).
++  is refused (`help-topics`), naming up to 3 pages with the word.
+ - A test checks: every index line has a file and every indexed file a line; the `When:` matches the index line; the
+   size limit; every command a page teaches exists and parses.
+ - Adding a page is one file, its name in `pages.mjs` and one index line.
+diff --git a/src/help/pages.mjs b/src/help/pages.mjs
+index 1576a70..04d28ca 100644
+--- a/src/help/pages.mjs
++++ b/src/help/pages.mjs
+@@ -94,6 +94,12 @@ export function staleNoteLines(text, commands) {
+ }
+ /** A page's `When:` line: the index line's words, to the letter. */
+ export const whenOf = (text) => /^When: (.*)$/m.exec(text)?.[1] ?? '';
++/** Whether a text uses the words asked for: whole words, capital or small, over a line's end too; punctuation alone is no word. */
++export function usesWords(text, words) {
++  if (!/[\p{L}\p{N}]/u.test(words)) return false;
++  const asked = words.trim().split(/\s+/).map((w) => w.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')).join('\\s+');
++  return new RegExp(`(?<![\\p{L}\\p{N}_])${asked}(?![\\p{L}\\p{N}_])`, 'iu').test(text);
++}
+ /** `help` with no topic: one line per indexed page, `help <topic>: <when>`. */
+ export const indexLines = () => INDEXED.map((p) => `help ${p}: ${whenOf(pageText(p))}`);
+ 

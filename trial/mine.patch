@@ -1,0 +1,36 @@
+diff -ruN world-main/v2/crates/worldd/src/answers.rs world/v2/crates/worldd/src/answers.rs
+--- world-main/v2/crates/worldd/src/answers.rs	2026-12-23 20:14:44
++++ world/v2/crates/worldd/src/answers.rs	2026-12-23 20:15:49
+@@ -4289,6 +4289,11 @@
+             let a = self.refusal(actor, sequence, reason);
+             return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+         }
++        // A line with nothing in it is not said: refused before its words are kept.
++        if words::blank(form, &intent) {
++            let a = self.refusal(actor, sequence, "intent.no-words");
++            return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
++        }
+         let mut kept = Vec::new();
+         // #8271: a check-only edit writes nothing, so it keeps no words: one that carries some is refused by name.
+         if check && has_words(&value) {
+diff -ruN world-main/v2/crates/worldd/src/words.rs world/v2/crates/worldd/src/words.rs
+--- world-main/v2/crates/worldd/src/words.rs	2026-12-23 20:14:44
++++ world/v2/crates/worldd/src/words.rs	2026-12-23 20:15:49
+@@ -268,6 +268,17 @@
+     }
+ }
+ 
++/// Whether an utterance of `form` has nothing to hear: its words are empty or white space alone. Asked before the words
++/// are kept. A describe's words, which nobody hears, are never asked about.
++pub fn blank(form: Form, intent: &Intent) -> bool {
++    let (Form::Say | Form::Shout | Form::Whisper(_) | Form::Members(_), Some(Value::Map(m))) =
++        (form, intent.parameters.get(&1))
++    else {
++        return false;
++    };
++    matches!(m.get(&WORDS), Some(Value::Bytes(w)) if String::from_utf8_lossy(w).trim().is_empty())
++}
++
+ /// The body a logged `say`'s or `shout`'s parameter [`TO`] names (`{4: {2: id}}`), which [`to_a_body`] let in.
+ fn addressee(value: &Value) -> Option<Id> {
+     let Value::Map(m) = value else { return None };

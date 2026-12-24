@@ -1,0 +1,301 @@
+diff --git a/changes/kettle-switch-off.md b/changes/kettle-switch-off.md
+new file mode 100644
+index 000000000..ed8124463
+--- /dev/null
++++ b/changes/kettle-switch-off.md
+@@ -0,0 +1,4 @@
++---
++type: feature
++---
++A kettle can be switched off before it boils: its light goes out and the water cools down again.
+diff --git a/content/kinds/kitchen/kettle.json b/content/kinds/kitchen/kettle.json
+index 459825683..46bd68feb 100644
+--- a/content/kinds/kitchen/kettle.json
++++ b/content/kinds/kitchen/kettle.json
+@@ -50,6 +50,19 @@
+         { "change": "timer", "form": "boiled", "after_us": 150000000, "event": "will_boil" }
+       ]
+     },
++    "switch_off": {
++      "who": "anyone",
++      "starts": "act",
++      "needs": [
++        { "need": "state", "field": "heating", "is": true },
++        { "need": "within_reach", "point": "button" }
++      ],
++      "steps": [{ "step": "move", "move": "press", "at": "button" }],
++      "effects": [
++        { "change": "set", "field": "heating", "to": false, "event": "switched_off" },
++        { "change": "set", "field": "heat", "rate": -50, "event": "cooling" }
++      ]
++    },
+     "boiled": {
+       "who": "world",
+       "starts": "timer",
+diff --git a/packages/form-rules/cases/effects/kettle_boils.json b/packages/form-rules/cases/effects/kettle_boils.json
+index 6bcf86290..0e60efec5 100644
+--- a/packages/form-rules/cases/effects/kettle_boils.json
++++ b/packages/form-rules/cases/effects/kettle_boils.json
+@@ -1,6 +1,6 @@
+ {
+   "format": "souls-effect-cases/1",
+-  "about": "eden:kettle boils by itself. A Soul switches it on at one minute: the switch goes down and the heat is given a rate of 500 mC a second from room heat, and a timer for the boil is set 150 s ahead. The timer form is refused a microsecond before the boil and done at it: the switch comes up and the heat starts to cool at 50 mC a second. Each act carries its own world time.",
++  "about": "eden:kettle boils by itself. A Soul switches it on at one minute: the switch goes down and the heat is given a rate of 500 mC a second from room heat, and a timer for the boil is set 150 s ahead. The timer form is refused a microsecond before the boil and done at it: the switch comes up and the heat starts to cool at 50 mC a second. Switched off before the boil, the switch comes up and the heat cools from where it was, at the same 50 mC a second; the boil's timer then comes due and is refused, so nothing boils by itself. Switched on again, the new timer replaces the old one and it boils at the new time. Each act carries its own world time.",
+   "cases": [
+     {
+       "name": "switched_on_at_one_minute_boils_at_three_and_a_half",
+@@ -59,6 +59,163 @@
+       "after": {
+         "k1": { "kind": "eden:kettle", "fields": { "water": 1700, "heating": 0, "heat": { "value": 100000, "per_s": -50, "set_us": 210000000 } } }
+       }
++    },
++    {
++      "name": "switched_off_before_the_boil_cools_and_never_boils",
++      "world_timers": true,
++      "state": {
++        "actor": "b1",
++        "now_us": 60000000,
++        "nodes": {
++          "room": { "loose": ["b1", "k1"] },
++          "k1": { "kind": "eden:kettle", "fields": { "water": 1700, "heating": 0 } },
++          "b1": { "hands": { "left": null, "right": null }, "effector_mm": [-60, 40, 400] }
++        },
++        "moves": { "press": { "reach_mm": 600 } }
++      },
++      "do": [
++        {
++          "act": { "this": "k1", "form": "switch_on" },
++          "now_us": 60000000,
++          "receipt": "ro1",
++          "expect": {
++            "verdict": "yes",
++            "changes": [
++              { "change": "set", "node": "k1", "field": "heating", "n": 29, "to": 1 },
++              { "change": "set", "node": "k1", "field": "heat", "n": 30, "to": { "value": 25000, "per_s": 500, "set_us": 60000000 } }
++            ],
++            "events": [
++              { "event": "eden:switched_on", "node": "k1", "changes": [0] },
++              { "event": "eden:warming", "node": "k1", "changes": [1] },
++              { "event": "eden:will_boil", "node": "k1", "changes": [] }
++            ],
++            "timers": [{ "node": "k1", "form": "boiled", "after_us": 150000000, "event": 2 }]
++          }
++        },
++        {
++          "act": { "this": "k1", "form": "switch_off" },
++          "now_us": 110000000,
++          "receipt": "ro2",
++          "expect": {
++            "verdict": "yes",
++            "changes": [
++              { "change": "set", "node": "k1", "field": "heating", "n": 29, "to": 0 },
++              { "change": "set", "node": "k1", "field": "heat", "n": 30, "to": { "value": 50000, "per_s": -50, "set_us": 110000000 } }
++            ],
++            "events": [
++              { "event": "eden:switched_off", "node": "k1", "changes": [0] },
++              { "event": "eden:cooling", "node": "k1", "changes": [1] }
++            ],
++            "timers": []
++          }
++        },
++        {
++          "act": { "this": "k1", "form": "switch_off" },
++          "now_us": 120000000,
++          "receipt": "ro3",
++          "expect": { "verdict": "no", "reason": "field_differs", "need": 0 }
++        },
++        {
++          "act": { "this": "k1", "form": "boiled" },
++          "now_us": 210000000, "due": true,
++          "receipt": "ro4",
++          "expect": { "verdict": "no", "reason": "field_differs", "need": 0 }
++        }
++      ],
++      "after": {
++        "k1": { "kind": "eden:kettle", "fields": { "water": 1700, "heating": 0, "heat": { "value": 50000, "per_s": -50, "set_us": 110000000 } } }
++      },
++      "pending_after": { "k1": [] }
++    },
++    {
++      "name": "switched_off_and_on_again_boils_at_the_new_time",
++      "world_timers": true,
++      "state": {
++        "actor": "b1",
++        "now_us": 60000000,
++        "nodes": {
++          "room": { "loose": ["b1", "k1"] },
++          "k1": { "kind": "eden:kettle", "fields": { "water": 1700, "heating": 0 } },
++          "b1": { "hands": { "left": null, "right": null }, "effector_mm": [-60, 40, 400] }
++        },
++        "moves": { "press": { "reach_mm": 600 } }
++      },
++      "do": [
++        {
++          "act": { "this": "k1", "form": "switch_on" },
++          "now_us": 60000000,
++          "receipt": "ra1",
++          "expect": {
++            "verdict": "yes",
++            "changes": [
++              { "change": "set", "node": "k1", "field": "heating", "n": 29, "to": 1 },
++              { "change": "set", "node": "k1", "field": "heat", "n": 30, "to": { "value": 25000, "per_s": 500, "set_us": 60000000 } }
++            ],
++            "events": [
++              { "event": "eden:switched_on", "node": "k1", "changes": [0] },
++              { "event": "eden:warming", "node": "k1", "changes": [1] },
++              { "event": "eden:will_boil", "node": "k1", "changes": [] }
++            ],
++            "timers": [{ "node": "k1", "form": "boiled", "after_us": 150000000, "event": 2 }]
++          }
++        },
++        {
++          "act": { "this": "k1", "form": "switch_off" },
++          "now_us": 110000000,
++          "receipt": "ra2",
++          "expect": {
++            "verdict": "yes",
++            "changes": [
++              { "change": "set", "node": "k1", "field": "heating", "n": 29, "to": 0 },
++              { "change": "set", "node": "k1", "field": "heat", "n": 30, "to": { "value": 50000, "per_s": -50, "set_us": 110000000 } }
++            ],
++            "events": [
++              { "event": "eden:switched_off", "node": "k1", "changes": [0] },
++              { "event": "eden:cooling", "node": "k1", "changes": [1] }
++            ],
++            "timers": []
++          }
++        },
++        {
++          "act": { "this": "k1", "form": "switch_on" },
++          "now_us": 120000000,
++          "receipt": "ra3",
++          "expect": {
++            "verdict": "yes",
++            "changes": [
++              { "change": "set", "node": "k1", "field": "heating", "n": 29, "to": 1 },
++              { "change": "set", "node": "k1", "field": "heat", "n": 30, "to": { "value": 49500, "per_s": 500, "set_us": 120000000 } }
++            ],
++            "events": [
++              { "event": "eden:switched_on", "node": "k1", "changes": [0] },
++              { "event": "eden:warming", "node": "k1", "changes": [1] },
++              { "event": "eden:will_boil", "node": "k1", "changes": [] }
++            ],
++            "timers": [{ "node": "k1", "form": "boiled", "after_us": 150000000, "event": 2, "replaces": ["ra1.t0"] }]
++          }
++        },
++        {
++          "act": { "this": "k1", "form": "boiled" },
++          "now_us": 270000000, "due": true,
++          "receipt": "ra4",
++          "expect": {
++            "verdict": "yes",
++            "changes": [
++              { "change": "set", "node": "k1", "field": "heating", "n": 29, "to": 0 },
++              { "change": "set", "node": "k1", "field": "heat", "n": 30, "to": { "value": 100000, "per_s": -50, "set_us": 270000000 } }
++            ],
++            "events": [
++              { "event": "eden:boiled", "node": "k1", "changes": [0] },
++              { "event": "eden:cooling", "node": "k1", "changes": [1] }
++            ],
++            "timers": []
++          }
++        }
++      ],
++      "after": {
++        "k1": { "kind": "eden:kettle", "fields": { "water": 1700, "heating": 0, "heat": { "value": 100000, "per_s": -50, "set_us": 270000000 } } }
++      },
++      "pending_after": { "k1": [] }
+     }
+   ]
+ }
+diff --git a/packages/form-rules/cases/effects_refusals.json b/packages/form-rules/cases/effects_refusals.json
+index 1e5bab13d..a06de6342 100644
+--- a/packages/form-rules/cases/effects_refusals.json
++++ b/packages/form-rules/cases/effects_refusals.json
+@@ -150,6 +150,8 @@
+ {"name":"effects/indexing_head.json: 1: step 4","act":{"this":"t","form":"set_index","args":{"position":2}},"state":{"actor":"b","nodes":{"t":{"kind":"eden:indexing_head","fields":{"pin_engaged":1,"index":2}},"b":{"hands":{"left":null,"right":null},"effector_mm":[0,900,250]}},"moves":{"turn":{"reach_mm":600},"slide":{"reach_mm":600}},"applied":["indexing_head_1","indexing_head_2","indexing_head_3"],"now_us":0},"asker":{"sees":"all"},"expect":{"verdict":"no","reason":"field_differs","need":0,"detail":{"field":"pin_engaged","found":1,"wanted":{"is":false}},"fix":{"form":"withdraw_pin"},"read":[["t/field/28",1]],"says":"unlock_first"}},
+ {"name":"effects/indoors_play.json: a_game_of_checkers: step 3","act":{"this":"c1","form":"move_light"},"state":{"actor":"b2","nodes":{"room":{"loose":["b1","b2","c1"]},"c1":{"kind":"eden:checkers_table","links":{"dark":["b1"],"light":["b2"]},"fields":{"phase":"playing","turn":"dark"}},"b1":{"hands":{"left":null,"right":null}},"b2":{"hands":{"left":null,"right":null}}},"applied":["rc1","rc2","rc3"],"now_us":0},"asker":{"sees":"all"},"expect":{"verdict":"no","reason":"field_differs","need":1,"detail":{"field":"turn","found":"dark","wanted":{"is":"light"}},"fix":null,"read":[["c1/field/28","playing"],["c1/field/29","dark"]],"says":"not_your_turn"}},
+ {"name":"effects/kettle_boils.json: switched_on_at_one_minute_boils_at_three_and_a_half: step 1","act":{"this":"k1","form":"boiled"},"state":{"actor":"b1","now_us":209999999,"nodes":{"room":{"loose":["b1","k1"]},"k1":{"kind":"eden:kettle","fields":{"water":1700,"heating":1,"heat":{"value":25000,"per_s":500,"set_us":60000000}}},"b1":{"hands":{"left":null,"right":null},"effector_mm":[-60,40,400]}},"moves":{"press":{"reach_mm":600}},"applied":["rc1"]},"asker":{"sees":"all"},"expect":{"verdict":"no","reason":"field_differs","need":1,"detail":{"field":"heat","found":99999,"wanted":{"at_least":100000}},"fix":null,"read":[["k1/field/29",1],["k1/field/30",99999]]}},
++{"name":"effects/kettle_boils.json: switched_off_before_the_boil_cools_and_never_boils: step 2","act":{"this":"k1","form":"switch_off"},"state":{"actor":"b1","now_us":120000000,"nodes":{"room":{"loose":["b1","k1"]},"k1":{"kind":"eden:kettle","fields":{"water":1700,"heating":0,"heat":{"value":50000,"per_s":-50,"set_us":110000000}},"timers":[{"id":"ro1.t0","form":"boiled","due_us":210000000}]},"b1":{"hands":{"left":null,"right":null},"effector_mm":[-60,40,400]}},"moves":{"press":{"reach_mm":600}},"applied":["ro1","ro2"]},"asker":{"sees":"all"},"expect":{"verdict":"no","reason":"field_differs","need":0,"detail":{"field":"heating","found":0,"wanted":{"is":true}},"fix":{"form":"switch_on"},"read":[["k1/field/29",0]]}},
++{"name":"effects/kettle_boils.json: switched_off_before_the_boil_cools_and_never_boils: step 3","act":{"this":"k1","form":"boiled"},"state":{"actor":"b1","now_us":210000000,"nodes":{"room":{"loose":["b1","k1"]},"k1":{"kind":"eden:kettle","fields":{"water":1700,"heating":0,"heat":{"value":50000,"per_s":-50,"set_us":110000000}}},"b1":{"hands":{"left":null,"right":null},"effector_mm":[-60,40,400]}},"moves":{"press":{"reach_mm":600}},"applied":["ro1","ro2"]},"asker":{"sees":"all"},"expect":{"verdict":"no","reason":"field_differs","need":0,"detail":{"field":"heating","found":0,"wanted":{"is":true}},"fix":{"form":"switch_on"},"read":[["k1/field/29",0]]}},
+ {"name":"effects/kindling.json: prepare_take_then_none_left: step 2","act":{"this":"k1","form":"prepare"},"state":{"actor":"b1","nodes":{"room":{"loose":["b1","k1"]},"k1":{"kind":"eden:kindling_block","fields":{"stock":0},"slots":{"out":[]}},"b1":{"hands":{"left":"rk1.0","right":null}},"rk1.0":{"kind":"eden:kindling_bundle"}},"applied":["rk1","rk2"],"now_us":0},"asker":{"sees":"all"},"expect":{"verdict":"no","reason":"field_differs","need":0,"detail":{"field":"stock","found":0,"wanted":{"at_least":1}},"fix":{"form":"set_up_log"},"read":[["k1/field/28",0]]}},
+ {"name":"effects/knife_honing.json: hone_dull_to_fully_maintained_then_spent: step 3","act":{"this":"t1","form":"hone_knife","args":{"knife":"k2"}},"state":{"actor":"b1","nodes":{"room":{"loose":["b1","t1","k1","k2"]},"t1":{"kind":"eden:honing_stone","fields":{"honings":0}},"k1":{"kind":"eden:camp_knife","fields":{"honings":3}},"k2":{"kind":"eden:camp_knife"},"b1":{"hands":{"left":null,"right":null}}},"applied":["rh1","rh2","rh3"],"now_us":0},"asker":{"sees":"all"},"expect":{"verdict":"no","reason":"not_enough","need":0,"detail":{"node":"t1","field":"honings","has":0,"amount":1},"fix":null,"read":[["t1/field/28",0],["k2/field/28",0]],"says":"stone_dry"}},
+ {"name":"effects/ladder.json: ladder_climb_then_another: step 1","act":{"this":"t1","form":"climb","args":{"place":"top"}},"state":{"actor":"b2","nodes":{"room":{"loose":["b2","t1"]},"t1":{"kind":"eden:ladder","slots":{"top":["b1"]}},"b1":{"hands":{"left":null,"right":null}},"b2":{"hands":{"left":null,"right":null}}},"applied":["rc1"],"now_us":0},"asker":{"sees":"all"},"expect":{"verdict":"no","reason":"slot_taken","need":0,"detail":{"node":"t1","slot":"top"},"fix":null,"read":[["t1/slot/top",1]]}},
+diff --git a/packages/form-rules/cases/kettle.json b/packages/form-rules/cases/kettle.json
+index d1da25204..daccd004b 100644
+--- a/packages/form-rules/cases/kettle.json
++++ b/packages/form-rules/cases/kettle.json
+@@ -61,7 +61,7 @@
+         "moves": { "press": { "reach_mm": 600 } }
+       },
+       "asker": { "sees": ["public"] },
+-      "expect": { "verdict": "no", "reason": "field_differs", "need": 0, "detail": { "field": "heating", "found": true, "wanted": { "is": false } }, "fix": null }
++      "expect": { "verdict": "no", "reason": "field_differs", "need": 0, "detail": { "field": "heating", "found": true, "wanted": { "is": false } }, "fix": { "form": "switch_off" } }
+     },
+     {
+       "name": "switch_on_empty_names_fill",
+@@ -105,6 +105,51 @@
+       "asker": { "sees": ["public"] },
+       "expect": { "verdict": "yes" }
+     },
++    {
++      "name": "switch_off_while_heating",
++      "act": { "this": "k1", "form": "switch_off" },
++      "state": {
++        "actor": "b1",
++        "nodes": {
++          "k1": { "kind": "eden:kettle", "fields": { "water": 1700, "heating": true } },
++          "b1": { "hands": { "left": null, "right": null }, "effector_mm": [-60, 40, 400] }
++        },
++        "moves": { "press": { "reach_mm": 600 } }
++      },
++      "asker": { "sees": ["public"] },
++      "expect": {
++        "verdict": "yes",
++        "read": [["k1/field/29", true], ["b1/effector_mm", [-60, 40, 400]], ["move/press/reach_mm", 600]]
++      }
++    },
++    {
++      "name": "switch_off_not_on",
++      "act": { "this": "k1", "form": "switch_off" },
++      "state": {
++        "actor": "b1",
++        "nodes": {
++          "k1": { "kind": "eden:kettle", "fields": { "water": 1700, "heating": false } },
++          "b1": { "hands": { "left": null, "right": null }, "effector_mm": [-60, 40, 400] }
++        },
++        "moves": { "press": { "reach_mm": 600 } }
++      },
++      "asker": { "sees": ["public"] },
++      "expect": { "verdict": "no", "reason": "field_differs", "need": 0, "detail": { "field": "heating", "found": false, "wanted": { "is": true } }, "fix": { "form": "switch_on" } }
++    },
++    {
++      "name": "switch_off_out_of_reach",
++      "act": { "this": "k1", "form": "switch_off" },
++      "state": {
++        "actor": "b1",
++        "nodes": {
++          "k1": { "kind": "eden:kettle", "fields": { "water": 1700, "heating": true } },
++          "b1": { "hands": { "left": null, "right": null }, "effector_mm": [-60, 40, 601] }
++        },
++        "moves": { "press": { "reach_mm": 600 } }
++      },
++      "asker": { "sees": ["public"] },
++      "expect": { "verdict": "no", "reason": "out_of_reach", "need": 1, "detail": { "point": "button", "move": "press" }, "fix": { "step": "walk_to", "point": "button" } }
++    },
+     {
+       "name": "boiled_while_heating",
+       "act": { "this": "k1", "form": "boiled" },
+diff --git a/tools/world-launcher/soul/can-i.test.mjs b/tools/world-launcher/soul/can-i.test.mjs
+index 05a175cba..9c9dba15f 100644
+--- a/tools/world-launcher/soul/can-i.test.mjs
++++ b/tools/world-launcher/soul/can-i.test.mjs
+@@ -79,7 +79,7 @@ test("a definite no from the thing's state wins over what the copy cannot judge;
+   assert.equal(r.can, "no");
+   assert.equal(r.missing.field, "heating", "the first unmet need is named");
+   const all = (await run(dir, "can", "kettle")).out;
+-  assert.deepEqual(all.forms.map((f) => f.form), ["take", "fill", "switch_on", "pour"]);
++  assert.deepEqual(all.forms.map((f) => f.form), ["take", "fill", "switch_on", "switch_off", "pour"]);
+   assert.equal(all.forms.find((f) => f.form === "switch_on").can, "no");
+ });
+ 
