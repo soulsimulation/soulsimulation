@@ -6,7 +6,7 @@ case "$1" in
   lines)
     say lines-lib cargo test -p worldd --lib --locked --no-fail-fast -- lines
     say lines-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- lines i10182 --nocapture --test-threads=4 ;;
-  lib) say worldd-lib cargo test -p worldd --lib --locked --no-fail-fast -- i4932_a_load_waits i4932_the_clock --nocapture ;;
+  lib) say worldd-driven cargo test -p worldd --test driven --locked --no-fail-fast -- whoever_asks_to_get_off --nocapture ;;
   new)
     say edit-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932_nobody_sets --nocapture --test-threads=2 ;;
   way) say sim-driven cargo test -p sim --lib --locked --no-fail-fast -- courses::driven --nocapture ;;
