@@ -7,6 +7,7 @@ import type { WorldLookEntry } from './record.ts';
 import { registerLookPatch } from './registry.ts';
 import { lookFromSun, PANE_SUN_GLSL, paneMean, paneSunUniforms, sunThroughPanes } from './pane-sun.ts';
 
+performance.now = () => 0; // work that is spread over frames by the clock is done in the first one, however busy the machine
 const world: WorldLookEntry = { subjects: { glass: ['pane*'], box: [-30, 0, -30, 30, 30, 30] }, volume: { strength: 1 }, glass: { bothSidesFrom: tiered(20, 0), thickness: 0.1, sunlight: 1 } };
 function pane(x: number, colour: number) {
   const g = new THREE.BoxGeometry(8, 0.2, 8), n = g.attributes.position.count, m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ name: 'pane', transparent: true, vertexColors: true }));
