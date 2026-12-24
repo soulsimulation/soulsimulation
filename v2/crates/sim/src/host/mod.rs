@@ -943,14 +943,15 @@ pub struct Runner {
     places_of: BTreeMap<Id, Id>,
 }
 
-/// Trial only: whether the file `n5-old` lies beside the program: the way before.
+/// Trial only: the way before, and what is counted: searches, searches with a way, legs asked, legs with ground; then a
+/// second's looks, body-seconds in a body, in a held load, off the ground, standing 10 s with an order.
+pub static OLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static N5: [std::sync::atomic::AtomicI64; 9] = [const { std::sync::atomic::AtomicI64::new(0) }; 9];
+pub(crate) fn n5(k: usize, by: i64) {
+    N5[k].fetch_add(by, std::sync::atomic::Ordering::Relaxed);
+}
 fn old_way() -> bool {
-    static OLD: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        let old = std::env::current_exe().is_ok_and(|p| p.with_file_name("n5-old").exists());
-        eprintln!("n5-arm {}", if old { "old" } else { "new" });
-        old
-    });
-    *OLD
+    OLD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// A load being carried (moving-group rule 3: a carry's rider), as a walker's `Ask::Near` sees it: the walkers' map
@@ -1910,7 +1911,6 @@ impl Runner {
         self.granted.remove(&body);
         self.overflow.remove(&body);
         self.route_metrics.remove(&body);
-        eprintln!("n5-end {:?} {name:?}", body.counter());
         self.ended.insert(body, (self.now, Progress::Failed(name)));
     }
 
@@ -1961,10 +1961,12 @@ impl Runner {
             }
             stands += usize::from(self.now - e.1 > 10_000_000);
         }
-        eprintln!(
-            "n5-in t {} bodies {} running {} stands {stands} pairs {} load {} off {} | {pairs:?} | {in_load:?} | {off:?}",
-            self.now / 1_000_000, all.len(), self.runs.len(), pairs.len(), in_load.len(), off.len()
-        );
+        for (k, v) in [1, pairs.len() as i64, in_load.len() as i64, off.len() as i64, stands as i64].into_iter().enumerate() {
+            n5(4 + k, v);
+        }
+        if !in_load.is_empty() || !off.is_empty() || !pairs.is_empty() {
+            println!("n5-in {} {pairs:?} {in_load:?} {off:?}", self.now / 1_000_000);
+        }
     }
 
     /// The world ends `body`'s order: its run, if any, and its ask (N9: the spot is released at the next tick).
@@ -2538,7 +2540,6 @@ impl Runner {
                         .insert(F_SHORT, Value::Uint(1));
                 }
             }
-            eprintln!("n5-end {:?} {p:?}", who.counter());
             self.ended.insert(*who, (self.now, p.clone()));
         }
         let surfaces = replica::kinds::sizes::Size::ALL.map(|size| town.surfaces_for(size));

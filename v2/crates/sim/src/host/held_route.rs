@@ -97,10 +97,15 @@ pub(super) fn corner(
         }
     }
     let ahead = town.corners_ahead(me.id);
-    past(from, aim, &ahead, &obstacles, |a, b| match (super::old_way(), still_low) {
-        (false, _) => town.leads(me, a, b),
-        (true, true) => town.walks(me, a, b),
-        (true, false) => town.clear_level_from(me, a, b),
+    past(from, aim, &ahead, &obstacles, |a, b| {
+        let yes = match (super::old_way(), still_low) {
+            (false, _) => town.leads(me, a, b),
+            (true, true) => town.walks(me, a, b),
+            (true, false) => town.clear_level_from(me, a, b),
+        };
+        super::n5(2, 1);
+        super::n5(3, i64::from(yes));
+        yes
     })
 }
 
@@ -141,7 +146,10 @@ fn past(
     let aim = std::iter::once(aim)
         .chain(ahead.iter().copied())
         .find(|&p| clear(p, p))?;
-    detour(from, aim, obstacles, supported)
+    let way = detour(from, aim, obstacles, supported);
+    super::n5(0, 1);
+    super::n5(1, i64::from(way.is_some()));
+    way
 }
 
 enum Obstacle {
