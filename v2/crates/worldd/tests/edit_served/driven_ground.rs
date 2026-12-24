@@ -6,12 +6,13 @@ use super::*;
 use replica::effects::{Body, Change};
 use replica::schedule::course::{Course, Table};
 use replica::schedule::{F_COURSE, F_STEER};
+use sim::courses::driven::pose_of;
 
-/// Where the bicycle stands, where it is steered to and where somebody stands in its way, and where the box lies that is
-/// moved about, mm.
+/// Where the bicycle stands, where it is steered to and where somebody stands beside its way, and where the box lies that
+/// is moved about, mm.
 const START: [i64; 2] = [20_000, 22_000];
 const TO: [i64; 2] = [20_000, -60_000];
-const IN_ITS_WAY: [i64; 2] = [20_000, -20_000];
+const BESIDE: [i64; 2] = [26_000, -20_000];
 const ASIDE: [i64; 2] = [45_000, -90_000];
 
 struct Yard {
@@ -157,8 +158,11 @@ impl Yard {
                     } = &c.change
                         && (*node, *field) == (self.bicycle, F_STEER)
                         && let Value::Map(m) = to
-                        && m.get(&6) == Some(&Value::Uint(1))
                     {
+                        println!("#4932 note at {} s: {m:?}", e.envelope.at / 1_000_000);
+                        if m.get(&6) != Some(&Value::Uint(1)) {
+                            continue;
+                        }
                         out.push(m.get(&9).map(|v| replica::effects::read_id(v).unwrap()));
                     }
                 }
@@ -184,14 +188,24 @@ fn rides(y: &Yard, soul: &mut Hand) {
     assert_eq!(got.kind, 1, "off it goes: {got:?}");
 }
 
+/// `soul`, who stands beside its way, walks onto it.
+fn steps_in(y: &Yard, soul: &mut Hand) {
+    let course = y.field(F_COURSE).as_ref().and_then(Course::read);
+    let course = course.expect("under way");
+    let table = course.load().expect("it loads");
+    let places = (0..=course.within / 50_000).map(|k| pose_of(&table, 0, k * 50_000).at);
+    let at = places.min_by_key(|p| (p[1] / 1_000 - BESIDE[1]).abs());
+    goes(y, soul, at.expect("a place").map(|v| v / 1_000));
+}
+
 #[test]
 fn i4932_nothing_is_put_where_a_driven_thing_stands_or_is_about_to_go() {
     let y = seeded("driven-put");
     let server = y.serve();
     let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
-    goes(&y, &mut bea, IN_ITS_WAY);
+    goes(&y, &mut bea, BESIDE);
     rides(&y, &mut ada);
-    pass(&y.w, Duration::from_secs(3));
+    steps_in(&y, &mut bea);
     // Under way: where it began is free, and before it and on it is not.
     let got = y.put(1, "where the ride began", START);
     assert_eq!(got.kind, 1, "nobody is there any more: {got:?}");
@@ -241,16 +255,18 @@ fn i4932_who_is_private_is_waited_for_and_not_named() {
     let y = seeded("driven-private");
     // Served once: its bodies are born.
     let mut first = y.serve();
-    first.child.kill().unwrap();
-    first.child.wait().unwrap();
+    pass(&y.w, Duration::from_secs(1));
     let soul = y.w.souls[1];
     let bea = body_of(&y.w, soul);
+    first.child.kill().unwrap();
+    first.child.wait().unwrap();
     plant(&y.w, &[bea], replica::who_may::F_OWNER, soul.to_value());
     plant(&y.w, &[bea], replica::who_may::F_ACCESS, Value::Uint(2));
     let _server = y.serve();
     let [mut ada, mut other] = [0, 1].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
-    goes(&y, &mut other, IN_ITS_WAY);
+    goes(&y, &mut other, BESIDE);
     rides(&y, &mut ada);
+    steps_in(&y, &mut other);
     y.until(Some(1));
     y.until(None);
     let named = y.waited_for();
