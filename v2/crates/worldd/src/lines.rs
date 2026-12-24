@@ -647,7 +647,9 @@ fn find(on: &On<'_>) -> BTreeMap<Id, Found> {
         {
             stops.push((name.clone(), n.id(), [p.position.x, p.position.z]));
         }
+        // Each of them says which one it goes behind, so only those that everybody may be told of go together.
         if hauls.contains(&name)
+            && (on.told)(n.id())
             && let Some(p) = n.place()
             && let Some(entry) = kinds.get(&name)
             && let Some((make, top)) = made(live, h, None, 1)
@@ -683,8 +685,9 @@ fn find(on: &On<'_>) -> BTreeMap<Id, Found> {
             let way = way.as_ref();
             way.is_some_and(|d| lines::off(&d.line, p) <= reach + d.width / 2)
         };
+        let told = (on.told)(n.id());
         let behind = hauled.iter().filter(|(k, p, t)| {
-            section.hauls.contains(k) && t.id != n.id() && near(*p, lines::OFF)
+            told && section.hauls.contains(k) && t.id != n.id() && near(*p, lines::OFF)
         });
         let behind: Vec<Thing> = behind.map(|(.., t)| t.clone()).collect();
         // Beside the widest of them.
