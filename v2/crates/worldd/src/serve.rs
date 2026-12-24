@@ -2590,6 +2590,10 @@ const VIEWS_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 /// index it has 5 s (`history-keep.ts`), then gives one read of a bundle 30 s at most (`history-worker.ts`).
 const OLDER_KEPT: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// How often some of what is due to go is removed, at most ([`older_go`]): each removal waits for the store, and the parts
+/// that come meanwhile wait for it.
+const OLDER_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// How often a world's saved history is weighed, and a step taken where it weighs more than it may ([`thinned`]).
 const WEIGHED_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -3085,20 +3089,33 @@ impl Again {
     /// #10267: the bundles that the export directory's own indexes name while a newer index is not placed there (a full
     /// disk). Its readers go by the older one, so what that names stays, in the store too.
     fn named_behind(&self) -> std::collections::BTreeSet<String> {
-        let behind: Vec<PathBuf> = self
-            .pending
-            .lock()
-            .failed
+        self.indexes_behind()
             .iter()
-            .filter(|k| k.starts_with("bundles/") && k.ends_with("/index"))
-            .map(|k| self.public_path(k))
-            .collect();
-        behind
-            .iter()
-            .filter_map(|path| std::fs::read(path).ok())
+            .filter_map(|key| std::fs::read(self.public_path(key)).ok())
             .filter_map(|bytes| replica::history::DayIndex::read(&bytes).ok())
             .flat_map(|index| index.bundles.into_iter().map(|(_, key, _)| key))
             .collect()
+    }
+    /// The days' indexes whose newest copy is not placed.
+    fn indexes_behind(&self) -> Vec<String> {
+        let pending = self.pending.lock();
+        let index = |k: &&String| k.starts_with("bundles/") && k.ends_with("/index");
+        pending.failed.iter().filter(index).cloned().collect()
+    }
+    /// #10378: those indexes copied again, as the store has them. A running world writes the last day's again and again,
+    /// a past day's only as an hour of it is thinned: not taken then (a full disk), it would name that hour's minutes
+    /// until the next start, and they, and every hour after it, would stay. With its bytes, on the thread that writes
+    /// them, so that it goes after the minutes it names ([`Copier::hand`]). A store that refuses is asked the next time.
+    fn indexes_again(&self) {
+        for key in self.indexes_behind() {
+            let waits = |c: &Arc<Copier>| c.lock().copy.contains_key(&key);
+            if !self.copier.as_ref().is_some_and(waits)
+                && let Ok(Some(object)) = self.store.get(&key)
+                && !self.ahead_of_its_minutes(&key, &object.bytes)
+            {
+                let _ = self.mirrored(&key, &object.bytes, self.pending.newest(&key));
+            }
+        }
     }
     /// #8939: removes the copy of `key`, deleted from the store, from the export directory: none there is no refusal;
     /// a symlink or a directory is not followed or removed.
@@ -3325,7 +3342,7 @@ impl Again {
     }
     /// #10378: the store gave the ground's file `key` damaged. It is read once more: whole now, it is the answer (the read
     /// was at fault). Damaged again, it is deleted from the store, if this world still holds its claim right before that,
-    /// and the remake that follows writes it, as `archive::Shelf::put_files` asks the store what it has at its first
+    /// and the remake that follows writes it, as `archive::Shelf::take_files` asks the store what it has at its first
     /// file. A fork's open has asked, and made its bundles, before this: its next start writes it. A store that answers
     /// and does not delete it keeps it as it is, and the start goes on. Without a file, the words for what became of it.
     fn ground_read_again(&self, key: &str) -> Result<Result<Object, String>, Refusal> {
@@ -4563,8 +4580,8 @@ fn archive_parts(
     // Whether the last batch read from the log moved on: the next is read at once, and so is the first of one that began
     // anew.
     let mut reading = feed.place.ended > 0;
-    // Whether older copies stayed when they were due ([`older_go`]).
-    let mut kept = false;
+    // Whether older copies stayed when they were due, and when that was last looked at ([`older_go`]).
+    let (mut kept, mut looked) = (false, None);
     // The history's limit, when it was last weighed, and whether the last step was refused ([`thinned`]).
     let (most, mut weighed, mut refused) = (history_most(), None, false);
     loop {
@@ -4641,7 +4658,10 @@ fn archive_parts(
             feed.place.published();
             (fresh, viewed) = (false, std::time::Instant::now());
         }
-        older_go(&mut a, std::time::Instant::now(), &mut kept);
+        if looked.is_none_or(|at: std::time::Instant| at.elapsed() >= OLDER_EVERY) {
+            older_go(&mut a, std::time::Instant::now(), &mut kept);
+            looked = Some(std::time::Instant::now());
+        }
         if weighed.is_none_or(|at: std::time::Instant| at.elapsed() >= WEIGHED_EVERY) {
             thinned(&mut a, most, &mut refused);
             weighed = Some(std::time::Instant::now());
@@ -4680,14 +4700,19 @@ fn thinned(a: &mut Archiver<Again>, most: Option<u64>, refused: &mut bool) {
     }
 }
 
-/// The older copies of the open minute that no reader needs any more removed (#10267), at `now`, while this world still
-/// holds its claim. Each call is tried once: when the store refuses one the copies stay, `kept` and told once, and they
-/// are due again a minute later. It runs on the thread that saves, so it removes a few at a time
-/// ([`archive::LET_GO_MOST`]), and what the folder's own index still names stays ([`Again::named_behind`]).
+/// What no reader of the public history needs any more removed, at `now`, while this world still holds its claim: the
+/// older copies of the open minute (#10267), and what is thinned (#10378). Each call is tried once: when the store refuses
+/// one they stay, `kept` and told once, and they are due again a minute later. It runs on the thread that saves, so it
+/// removes a few at a time ([`archive::LET_GO_MOST`]), once in [`OLDER_EVERY`]. What the folder's own index still names
+/// stays ([`Again::named_behind`]), and that index is copied again ([`Again::indexes_again`]).
 fn older_go(a: &mut Archiver<Again>, now: std::time::Instant, kept: &mut bool) {
+    let named = |s: &Again| {
+        let named = s.named_behind();
+        s.indexes_again();
+        named
+    };
     let gone = persistently(&[], || {
-        a.shelf
-            .let_go(now, OLDER_KEPT, Again::named_behind, Again::still_ours)
+        a.shelf.let_go(now, OLDER_KEPT, named, Again::still_ours)
     });
     match gone {
         Ok(0) => {}
@@ -4696,7 +4721,7 @@ fn older_go(a: &mut Archiver<Again>, now: std::time::Instant, kept: &mut bool) {
             if !std::mem::replace(kept, true) {
                 let _ = writeln!(
                     std::io::stderr(),
-                    "worldd: older copies of the public history's open minute stay for now, the saving goes on: {}",
+                    "worldd: what the public history no longer names stays in the store for now, the saving goes on: {}",
                     refusal(e)
                 );
             }
@@ -8659,8 +8684,9 @@ mod tests {
 
     /// #10378: three hours of a world, a minute each: over its limit, the oldest hour but its first minute leaves the store
     /// and the folder a minute after the index named it, a few at a time. Without a limit nothing goes. A store that
-    /// refuses the index, or a claim that is not answered, leaves all as it was, and the saving goes on. A start brings
-    /// nothing back, and takes a ground's file that the store no longer has out of the folder.
+    /// refuses the index, or a claim that is not answered, leaves all as it was, and the saving goes on. A folder that does
+    /// not take the index keeps the hour until it does. A start brings nothing back, and takes a ground's file that the
+    /// store no longer has out of the folder.
     #[test]
     fn i10378_an_hour_is_thinned_in_store_and_folder_and_a_start_brings_nothing_back() {
         let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
@@ -8745,20 +8771,31 @@ mod tests {
             assert_eq!(there(), all, "refused, nothing goes");
             a.publish_open().unwrap();
 
+            // The folder does not take the index (a full disk), and nothing writes that index again, as with a past
+            // day's: the folder's readers go by the older one, so the hour stays until the newer one is copied again.
+            let block = public.join("bundles/00000000/index.tmp");
+            std::fs::create_dir(&block).unwrap();
             thinned(&mut a, Some(1), &mut refused);
             assert!(!refused);
+            older_go(&mut a, at(100), &mut kept);
+            older_go(&mut a, at(160), &mut kept);
+            thinned(&mut a, Some(1), &mut refused);
+            assert_eq!(there(), all, "fork {fork}: what the folder's index names");
+            std::fs::remove_dir(&block).unwrap();
+            older_go(&mut a, at(219), &mut kept);
+            assert_eq!(there(), all, "fork {fork}: asked once a minute");
+            older_go(&mut a, at(220), &mut kept);
             let (stored, mut named) = there();
             assert_eq!(stored, all.0, "a reader may still come for them");
             let hour = all.1.len() - named.len();
             assert!((55..60).contains(&hour), "fork {fork}: {hour} minutes go");
-            older_go(&mut a, at(100), &mut kept);
-            older_go(&mut a, at(159), &mut kept);
+            older_go(&mut a, at(279), &mut kept);
             assert_eq!(there().0, all.0);
-            older_go(&mut a, at(160), &mut kept);
+            older_go(&mut a, at(280), &mut kept);
             assert_eq!(there().0.len(), all.0.len() - archive::LET_GO_MOST);
             thinned(&mut a, Some(1), &mut refused);
             assert_eq!(there().1, named, "one hour is in hand at a time");
-            (0..3).for_each(|_| older_go(&mut a, at(161), &mut kept));
+            (0..3).for_each(|_| older_go(&mut a, at(281), &mut kept));
             assert_eq!(there(), (named.clone(), named.clone()), "fork {fork}");
             thinned(&mut a, Some(1), &mut refused);
             assert_eq!(there().1, named, "the last whole hour stays");

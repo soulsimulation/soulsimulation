@@ -177,7 +177,8 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    stays needs it, from the first minute that named it to the last, and only after those minutes are gone.
    The order: `history/kept`, the mark, says before which world time only the first minute of each hour is kept; then
    the day's index is written without the others, its key 4 saying the same for that day; a minute later their bundles
-   go, a few with each pass of the archiver, and a minute after those the files. The archiver's thread does it, never
+   go, a few at a time and at most once a second, and a minute after those the files. A folder that did not take that
+   index (a full disk) is given it again each minute, and keeps the minutes it names until a minute after it has. The archiver's thread does it, never
    the clock's, one hour at a time, after it has asked for the world's claim. Every start goes by the mark as it makes
    the history again, so it finishes what an end in the middle left and brings nothing back. The archive's objects and
    the event index are never thinned: with the mark removed, a start makes every minute again, byte for byte.

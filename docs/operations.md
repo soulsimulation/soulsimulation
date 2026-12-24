@@ -76,12 +76,14 @@ world's own health: `bash v2/tools/ops/world-health.sh <world>` on the host
   weighs. `WORLDD_HISTORY_MOST_BYTES` gives a world a limit: over it, the oldest hours keep only their first minute
   ([archive](../v2/docs/archive.md), item 6). There is none unless it is set, and then nothing goes. Set it for one
   world, in a drop-in of its unit (`worldd@<world>.service.d/`, `Environment=WORLDD_HISTORY_MOST_BYTES=4000000000`),
-  read at its start. We recommend 4 GB: in a world the size of Eden a busy hour kept whole is about 93 MB, so that is
-  about 44 busy hours whole; an hour thinned is about 1.5 MB. `over: true` means that every hour that may be thinned
-  is, and it still weighs more: raise the limit or grow the disk. The page does not say yet that an hour is thinned: a
-  look back into one shows its first minute, as if nothing had happened after it. Taking the limit away stops the thinning and brings
-  nothing back. To have every minute again, take the limit away, stop the world, remove `history/kept` among the
-  world's history in its store, and start it: it makes them again from its archive.
+  read at its start. Set one only once the build you would go back to knows it too: an older build does not know the
+  mark and writes every minute back. It counts one copy of the history: where the store is a folder on the same disk,
+  that disk holds two. We recommend 4 GB, which keeps some dozens of busy hours whole in an ordinary world. `over: true`
+  means that every hour that may be thinned is, and it still weighs more: raise the limit or grow the disk. The page
+  does not say yet that an hour is thinned: a look back into one shows its first minute, as if nothing had happened
+  after it. Taking the limit away stops the thinning and brings nothing back. To have every minute again, take the limit
+  away, stop the world, remove `history/kept` among the world's history in its store, and start it: it makes them again
+  from its archive.
 
 ## Backups
 
