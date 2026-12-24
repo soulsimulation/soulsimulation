@@ -1,0 +1,108 @@
+diff --git a/v2/crates/worldd/src/steps.rs b/v2/crates/worldd/src/steps.rs
+index 7f0c44864a..d7aefbee45 100644
+--- a/v2/crates/worldd/src/steps.rs
++++ b/v2/crates/worldd/src/steps.rs
+@@ -91,6 +91,24 @@ fn beside_its_way(mut r: Refusal, near: Option<Id>) -> Refusal {
+     r
+ }
+ 
++thread_local! { static N2V: std::cell::RefCell<BTreeSet<String>> = const { std::cell::RefCell::new(BTreeSet::new()) }; }
++/// PROBE: `key` printed the first time it comes, with `more`.
++pub(crate) fn n2v(now: Micros, key: String, more: impl FnOnce() -> String) {
++    if N2V.with(|s| s.borrow_mut().insert(key.clone())) {
++        eprintln!("N2V t={:.1} {key} | {}", now as f64 / 1e6, more());
++    }
++}
++fn n2v_ground(tree: &Tree, ground: Id) -> String {
++    let mut out = String::new();
++    for h in tree.handle(ground).and_then(|g| tree.children(g)).unwrap_or(&[]) {
++        if let Some(n) = tree.node(*h) && let Some(p) = n.place() {
++            let x = p.orientation.rotate(Vec3::new(1000, 0, 0)).unwrap_or(Vec3::ZERO);
++            out.push_str(&format!("\nN2V   lies {} {} at ({},{},{}) x-axis ({},{},{})", show(n.id()), n.kind().as_str(), p.position.x / 1000, p.position.y / 1000, p.position.z / 1000, x.x, x.y, x.z));
++        }
++    }
++    out
++}
++
+ fn led_held_up(leader: Id, goal: Vec3, secs: Micros) -> Refusal {
+     refusal(
+         "member.crew-held-up",
+@@ -7989,8 +8007,14 @@ impl Engine {
+         // #9201: the walk given up, the part is set down where it is and its place passed over, as a stalled put's is
+         // (#8717 part 1b). A set-down refused (a body where the part would rest) leaves the crew holding: that refusal
+         // is the build's wait, asked again each pass.
+-        if let Some((_, why)) = given_up {
++        if let Some((n2_at, why)) = given_up {
++            n2v(now, format!("walk given up, part {} place {}:{slot}: {}", show(stock), show(plan), why), || format!(
++                "front ({},{}) back ({},{}) to ({},{}) held_by {} fixed_stop {fixed_stop} unsettles {unsettles}{}",
++                front.x / 1000, front.z / 1000, back.x / 1000, back.z / 1000, n2_at.x / 1000, n2_at.z / 1000,
++                match self.held_by.get(&crew) { Some(HeldBy::Body(id, _)) => format!("body {}", show(*id)), Some(HeldBy::Seated(a, b)) => format!("seated {} in {}", show(*a), show(*b)), None => "nothing".into() },
++                n2v_ground(tree, ground)));
+             if let Err(r) = act(self, c, Verb::SetDown, BTreeMap::new()) {
++                n2v(now, format!("set-down 1 refused, part {}: {r}", show(stock)), String::new);
+                 // An upright stalled over a single edge still needs its hands.
+                 // Once the recorded obstruction really clears, retry the walk
+                 // from here under all the ordinary checks, with those same hands.
+@@ -8109,6 +8133,7 @@ impl Engine {
+         match self.on_route(tree, &b.runner.controller, crew, errand, (front, back), now) {
+             Next::Free => {}
+             Next::Wait => return Ok(None),
++            Next::Go(point, face) if { n2v(now, format!("route leg, part {} to ({},{})", show(stock), point.x / 1000, point.z / 1000), || format!("front ({},{}) back ({},{})", front.x / 1000, front.z / 1000, back.x / 1000, back.z / 1000)); false } => return Ok(Some(ApproachWalk::Leg(m, ground, point, face))),
+             Next::Go(point, face) => return Ok(Some(ApproachWalk::Leg(m, ground, point, face))),
+             Next::Turn(h) => {
+                 let v = [h[0], 0, h[1]].map(replica::sky::int).to_vec();
+@@ -8122,6 +8147,7 @@ impl Engine {
+                 return Ok(None);
+             }
+             Next::Blocked(reason, stood) => {
++                n2v(now, format!("no way (on its route), part {}: {}", show(stock), reason.refusal), || format!("front ({},{}) back ({},{}){}", front.x / 1000, front.z / 1000, back.x / 1000, back.z / 1000, n2v_ground(tree, ground)));
+                 return Err(self.no_way_there(
+                     tree,
+                     b,
+@@ -8214,6 +8240,7 @@ impl Engine {
+                 } else {
+                     let put = BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(slot))]);
+                     let r = act(self, c, Verb::Put, put);
++                    n2v(now, format!("put {}: {}", show(stock), match &r { Ok(()) => "begun".to_owned(), Err(r) => r.to_string() }), || format!("front ({},{}) back ({},{}) part ({},{},{})", front.x / 1000, front.z / 1000, back.x / 1000, back.z / 1000, actual.0.x / 1000, actual.0.y / 1000, actual.0.z / 1000));
+                     let asm = self.asm.as_mut().ok_or_else(stale)?;
+                     match r {
+                         Ok(()) => {
+@@ -8274,6 +8301,7 @@ impl Engine {
+                 // Refused where it is, the crew holds on: a put given up may have its way clear by now, so it is asked
+                 // again. Not while its landing is still being judged, which is no refusal.
+                 if let Err(why) = act(self, c, Verb::SetDown, BTreeMap::new()) {
++                    n2v(now, format!("set-down 2 refused, part {}: {why}; the put: {r}", show(stock)), || n2v_ground(tree, ground));
+                     if let Some(asm) = self.asm.as_mut() {
+                         asm.ask_again(crew);
+                     }
+@@ -8380,7 +8408,9 @@ impl Engine {
+             (front, back),
+             (point, face),
+         ) {
+-            Next::Blocked(reason, stood) => Err(self.no_way_there(
++            Next::Blocked(reason, stood) => {
++                n2v(now, format!("no way (way there), part {}: {}", show(stock), reason.refusal), || format!("front ({},{}) back ({},{}) to ({},{}){}", front.x / 1000, front.z / 1000, back.x / 1000, back.z / 1000, point.x / 1000, point.z / 1000, n2v_ground(tree, ground)));
++                Err(self.no_way_there(
+                 tree,
+                 b,
+                 (parent, crew),
+@@ -8389,7 +8419,8 @@ impl Engine {
+                 reason,
+                 stood,
+                 now,
+-            )?),
++            )?)
++            }
+             Next::Wait => {
+                 // What keeps it standing is no longer what refused its put.
+                 if let Some(asm) = self.asm.as_mut() {
+@@ -8443,7 +8474,8 @@ impl Engine {
+             Some(sim::activity::Tested::AtRest { loose: false, .. })
+         );
+         self.act_at(tree, c, &mut b.slots, &b.town, (&a, fixed), now)
+-            .map_err(Told::words_only)?;
++            .map_err(Told::words_only)
++            .inspect_err(|r| n2v(now, format!("set-down 3 refused, crew {}: {r}", show(crew)), String::new))?;
+         if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
+             return Ok(reason.refusal);
+         }
