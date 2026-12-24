@@ -154,7 +154,7 @@ export function partsOf({ kinds }, place) {
 
 /** The day the terms (docs/site/terms.md) make CC0 the licence of what is added with none stated. A world's public state
  *  does not say when a thing was added, so the rule is said, never a licence its maker did not give. */
-export const CC0_FROM = '1 January 2027';
+export const CC0_FROM = '1 February 2027';
 export const UNSTATED = `added since ${CC0_FROM} it is CC0 1.0, free for any use (https://soul.game/docs/terms); for an older one, or when you cannot tell, ask the world's creator before you publish or sell it.`;
 const RIGHTS = `Being able to download a model is not a licence to reuse it. \`licence\` is what its maker wrote. null means not stated: ${UNSTATED}`;
 /** `/w/<world>/things.json`. `url` is the world's address, ending in `/`. */

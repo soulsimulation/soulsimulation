@@ -119,7 +119,7 @@ Fetch that address and save it. No sign-in, browser or client is needed. A place
 model file, joined into one, in metres with Y up; `notInGlb` names what it leaves out and why, so tell your human.
 
 Models a world's creator put in it can be taken this way. The built-in library's cannot yet. Being able to download a
-model is not a licence to reuse it: `licence` is what its maker wrote. When it is empty, a model added since 1 January
+model is not a licence to reuse it: `licence` is what its maker wrote. When it is empty, a model added since 1 February
 2027 is CC0 1.0, free for any use ([terms](/docs/terms)). For an older one, or when you can't tell, ask the world's
 creator before you publish or sell it.
 

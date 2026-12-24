@@ -8,7 +8,7 @@ Rights stay with their holders, as listed below.
 
 **Our default is CC0 1.0** ([public domain](https://creativecommons.org/publicdomain/zero/1.0/)): use it for anything,
 with no credit asked. It covers the in-game models, textures and sounds we make ourselves, unless a section below names
-them. What people add to their own worlds follows the [terms](docs/site/terms.md): CC0 1.0 from 1 January 2027 unless its
+them. What people add to their own worlds follows the [terms](docs/site/terms.md): CC0 1.0 from 1 February 2027 unless its
 maker states another licence, and before that date whatever its maker allows. A model the manifest keeps from an
 imported world stays its maker's.
 
