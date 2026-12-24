@@ -590,7 +590,11 @@ impl Clock {
                 let n = back.n;
                 // #10418: fewer times while others wait for their maps; it is asked for anew behind the next of them.
                 let waited_for = self.edits.as_ref().is_some_and(|q| q.maps_asked().1);
-                let most = if waited_for { PLACED_BESIDE } else { PLACED_MOST };
+                let most = if waited_for {
+                    PLACED_BESIDE
+                } else {
+                    PLACED_MOST
+                };
                 let sent = back.placed < most
                     && self.edits.as_ref().is_some_and(|edits| {
                         // Kept whole for the surfaces its bodies are placed on: dropped by nobody here.

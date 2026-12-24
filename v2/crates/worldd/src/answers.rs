@@ -2726,13 +2726,7 @@ enum CheckJob {
     /// on its kept surfaces as the bodies stand now, nothing else prepared again.
     Reprepare(Box<(Id, Checked, Vec<sim::controller::BuildBasis>)>),
     /// The same for an undo or a redo (#10418).
-    PlaceUndo(
-        Box<(
-            Id,
-            crate::undo::Checked,
-            Vec<sim::controller::BuildBasis>,
-        )>,
-    ),
+    PlaceUndo(Box<(Id, crate::undo::Checked, Vec<sim::controller::BuildBasis>)>),
     /// The same for an owed map (#9369): its bodies only walked on.
     PlaceOwed(Box<(owed_map::Back, Vec<sim::controller::BuildBasis>)>),
     /// B12b: kept surfaces the clock is done with, dropped here rather than on the clock.
@@ -19998,7 +19992,10 @@ mod tests {
         let mut want: Vec<u64> = (1..=51).collect();
         want.insert(2 * PASS_MOST, 102);
         want.insert(PASS_MOST, 101);
-        assert_eq!(went, want, "an edit after {PASS_MOST} others, and the next after as many");
+        assert_eq!(
+            went, want,
+            "an edit after {PASS_MOST} others, and the next after as many"
+        );
     }
 
     /// #10197: who asks is looked at before the line: a Soul's edits and undos are refused by name, the creator's edit

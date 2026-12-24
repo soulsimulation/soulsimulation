@@ -77,6 +77,8 @@ struct Deed {
     at: Instant,
     what: &'static str,
     said: String,
+    /// The words of a refusal.
+    words: String,
     took: Duration,
 }
 
@@ -90,20 +92,24 @@ impl Deed {
                 1 => "done".into(),
                 _ => got.reason.clone(),
             },
+            words: got.detail.clone(),
             took,
         }
     }
 }
 
 /// Of the `deeds` from `from` on and before `to`: by what it was, how often each answer came, and how long those that
-/// were done took.
+/// were done took; and the words of the first of each refusal.
 fn told(deeds: &[Deed], (from, to): (Instant, Instant)) -> String {
     let mut by: BTreeMap<&str, (BTreeMap<&str, usize>, Vec<Duration>)> = BTreeMap::new();
+    let mut words: BTreeMap<(&str, &str), &str> = BTreeMap::new();
     for a in deeds.iter().filter(|a| (from..to).contains(&a.at)) {
         let (said, took) = by.entry(a.what).or_default();
         *said.entry(&a.said).or_default() += 1;
         if a.said == "done" {
             took.push(a.took);
+        } else {
+            words.entry((a.what, &a.said)).or_insert(&a.words);
         }
     }
     let mut all = String::new();
@@ -114,6 +120,9 @@ fn told(deeds: &[Deed], (from, to): (Instant, Instant)) -> String {
             None => "never".into(),
         };
         all += &format!("\n#10384     {what}: {said:?}; done after {after}");
+    }
+    for ((what, said), words) in words {
+        all += &format!("\n#10384       {what}, {said}: {words}");
     }
     all
 }
@@ -315,7 +324,9 @@ fn i10418_everybody_has_their_turn() {
                 longest = longest.max(took);
             }
         }
-        println!("#10418 {edits} edits and undos meanwhile; the longest of the Souls' waits {longest:?}");
+        println!(
+            "#10418 {edits} edits and undos meanwhile; the longest of the Souls' waits {longest:?}"
+        );
         assert!(edits > 2, "SETUP: the creator was at work all the while");
     });
 }
@@ -381,7 +392,9 @@ fn i10384_how_often_an_edit_is_refused_in_a_busy_world() {
                     } else if k < CARRY + GATES {
                         let gate = nodes[format!("gate{}", k - CARRY).as_str()];
                         let verb = if there { "eden:open" } else { "eden:close" };
-                        let got = soul.act(verb, gate, BTreeMap::new());
+                        let side = if z > 0 { b"front".to_vec() } else { b"back".to_vec() };
+                        let side = Value::Array(vec![Value::Bytes(b"side".to_vec()), Value::Bytes(side)]);
+                        let got = soul.act(verb, gate, BTreeMap::from([(1, Value::Array(vec![side]))]));
                         says("a gate opened or shut", at, at.elapsed(), &got);
                     } else {
                         let got = goes(&mut soul, w, [if there { 16 } else { -16 }, z]);
