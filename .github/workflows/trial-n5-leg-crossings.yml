@@ -23,7 +23,7 @@ jobs:
         run: cd v2 && cargo test --locked -p sim --lib legs -- --nocapture
       - name: Found anew for each cell, the count is red
         run: |
-          cd v2 && sed -i 's/if crossed.is_none() {/if true {/' crates/sim/src/ground/scene.rs && ! git diff --quiet -- crates/sim/src/ground/scene.rs
+          cd v2 && sed -i 's/if crossed\[n\].is_none() {/if true {/' crates/sim/src/ground/scene.rs && ! git diff --quiet -- crates/sim/src/ground/scene.rs
           if cargo test --locked -p sim --lib legs > out.txt 2>&1; then cat out.txt; exit 1; fi
           grep -E "panicked|left|right|test result|^test " out.txt
           git checkout -- crates/sim/src/ground/scene.rs
@@ -32,28 +32,3 @@ jobs:
       - name: Clippy
         if: always()
         run: cd v2 && cargo clippy --locked -p sim --all-targets -- -D warnings
-  worldd:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: The toolchain
-        run: |
-          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)
-          rustup toolchain install "$channel" --profile minimal --component clippy --no-self-update
-      - name: The two looks
-        run: cd v2 && cargo test --locked -p worldd --lib i10083_a_look -- --nocapture
-      - name: Without the one reading each look is red
-        if: always()
-        run: |
-          cd v2 && for f in engine.rs engine/lowering.rs; do
-            sed -i 's/let beside = Fixed::at_one_time(still, || {/let beside = (|| {/' crates/worldd/src/$f
-            perl -0pi -e 's/(let beside = \(\|\| \{.*?\n\s*\})\);/$1)();/s' crates/worldd/src/$f
-          done
-          git diff -- crates/worldd | grep '^[-+]'
-          if cargo test --locked -p worldd --lib i10083_a_look -- --nocapture > out.txt 2>&1; then cat out.txt; exit 1; fi
-          grep -E "^error|K10083|panicked|nodes|test result" out.txt; grep -q "0 passed; 2 failed" out.txt
-          git checkout -- crates
-      - name: Clippy
-        if: always()
-        run: cd v2 && cargo clippy --locked -p worldd --all-targets -- -D warnings
