@@ -23,6 +23,7 @@ import { GRADE_A } from '../../atmosphere/grade.ts';
 import type { Daylight } from '../../daylight.ts';
 import { floorSeen, HALL_GLSL, planHall, LOOKS, SEEN, onDome, SUM_SHELL_GLSL, thickPanes, upFor, type HallPlan } from './hall-light.ts';
 import { UNDO_TONE } from './inside-mirror.ts';
+import { placedFiles } from './placed-files.ts';
 import type { ShellMask } from './shell-mask.ts';
 
 export type GroundLightTuning = { strength: number; lamps: number; walls: number; across: number; cut: number; roof: number; high: number };
@@ -59,12 +60,14 @@ export function commonLevel(heights: ArrayLike<number>): number | null {
 
 type Drawn = THREE.Mesh & { isPoints?: boolean; isLine?: boolean; isSprite?: boolean; isSkinnedMesh?: boolean };
 /** What is not ground: the sky, bodies, glow, what another drawing stands in for, the ground's own small stones (they come
- *  and go with the viewer), and for `roofs` whatever light comes through. `key` changes when a thing comes or goes. */
+ *  and go with the viewer), and for `roofs` whatever light comes through. `key` changes when a thing comes or goes, not
+ *  when another level of detail of it is drawn. */
 export function sortScene(scene: THREE.Object3D): { left: THREE.Object3D[]; clear: THREE.Object3D[]; hooked: THREE.Object3D[]; lights: THREE.Light[]; key: number } {
   const out = { left: [] as THREE.Object3D[], clear: [] as THREE.Object3D[], hooked: [] as THREE.Object3D[], lights: [] as THREE.Light[], key: 0 };
-  const visit = (o: THREE.Object3D, sky: boolean) => {
+  const files = placedFiles(), named = new Set<THREE.Object3D>(), add = (n: number) => { out.key = (Math.imul(out.key, 31) + n) | 0; };
+  const visit = (o: THREE.Object3D, sky: boolean, file: THREE.Object3D | null) => {
     if (!o.visible) return;
-    sky ||= o.name.startsWith('atmosphere');
+    sky ||= o.name.startsWith('atmosphere'); file ??= files.get(o) ?? null;
     if ((o as THREE.Light).isLight) out.lights.push(o as THREE.Light);
     const d = o as Drawn;
     if (d.isMesh || d.isPoints || d.isLine || d.isSprite) {
@@ -73,12 +76,12 @@ export function sortScene(scene: THREE.Object3D): { left: THREE.Object3D[]; clea
       else {
         if (m.transparent || (m as THREE.MeshPhysicalMaterial).transmission > 0) out.clear.push(o);
         if (o.onBeforeRender !== PLAIN && !(d as unknown as THREE.BatchedMesh).isBatchedMesh) out.hooked.push(o);   // a batch chooses there what this camera sees
-        out.key = (Math.imul(out.key, 31) + o.id * 7 + d.geometry.id + ((d as unknown as THREE.InstancedMesh).count ?? 0)) | 0;
+        if (!file) add(o.id * 7 + d.geometry.id + ((d as unknown as THREE.InstancedMesh).count ?? 0)); else if (!named.has(file)) { named.add(file); add(file.id * 7); }
       }
     }
-    for (const c of o.children) visit(c, sky);
+    for (const c of o.children) visit(c, sky, file);
   };
-  visit(scene, false);
+  visit(scene, false, null);
   return out;
 }
 
@@ -196,10 +199,14 @@ const EASE = 0.3;
 const COMES_UP = 1.5;
 /** Frames between two times the hall's light is worked out, and how far it goes towards the new value each time. */
 const FOLLOW_AGAIN = 6, FOLLOWS = 0.25;
+/** Seconds in which a hall's light comes, goes, or goes over into another hall's: then it follows every frame, a little at a time. */
+const GOES_OVER = 1;
 /** Nothing has changed: one part of the work in this many frames, so that what creeps (the sun, a shadow) is still followed. */
 const RESTS = 8;
 /** Frames of full work after a change, by which all layers are near their new value; and what counts as one. */
 const AWAKE = 80, CHANGED = 0.03;
+/** A closed hall the light is worked out for; `seen`: looked at all round, and summed up in `shell`. */
+type Hall = { mask: ShellMask; plan: HallPlan; map: THREE.DataTexture; views: THREE.WebGLRenderTarget; next: number; seen: boolean; thick: ReturnType<typeof thickPanes>; lit: boolean };
 /** Does this light differ from that by more than `CHANGED`, measured against the brighter of the two in each group of three? */
 export function lightChanged(was: ArrayLike<number>, now: ArrayLike<number>): boolean {
   if (was.length !== now.length) return true;
@@ -235,7 +242,11 @@ export class GroundLight {
   private over = false;
   private frames = 0;
   private here = 0;
-  private hall: { mask: ShellMask; plan: HallPlan; map: THREE.DataTexture; views: THREE.WebGLRenderTarget; next: number; /** Summed up, in `shell`. */ seen: boolean; thick: ReturnType<typeof thickPanes>; lit: boolean } | null = null;
+  private hall: Hall | null = null;
+  /** The hall that takes its place as soon as it has been looked at all round; until then the old one's light stays. */
+  private coming: Hall | null = null;
+  /** The shell has gone, and its light goes too; and the seconds left in which a new hall's light goes over into the last one's. */
+  private going = false; private changing = 0;
   /** The plan of a hall, while it is worked out. */
   private planning: { mask: ShellMask; work: ReturnType<typeof planHall> } | null = null;
   /** The shell that held no hall: not looked at again. */
@@ -282,8 +293,9 @@ export class GroundLight {
       if (!this.work && (shot ? settling || this.frames % SETTLE === 0 || this.movedOn(now) : seconds - this.lookedAt >= LOOK_AGAIN || this.movedOn(now))) this.plan(now);
       if (this.work) do this.step(now); while (shot && this.work);
       if (!this.ready) return;
-      if (now.shell?.mask !== this.hall?.mask) this.enter(now);
-      if (this.hall && this.hall.next < 12 && !this.work) do this.lookRound(now); while (shot && this.hall.next < 12);
+      if (now.shell?.mask !== (this.coming ?? this.hall)?.mask) this.enter(now); else this.going = false;
+      const looking = this.coming ?? this.hall;
+      if (looking && looking.next < 12 && !this.work) do this.lookRound(now, looking); while (shot && looking.next < 12);
       const all = settling || !this.filled;
       if (all || shot || this.awake(now)) {
         this.relight(now);
@@ -293,7 +305,8 @@ export class GroundLight {
         const part = this.turn = (this.turn + 1) % (LAYERS + 2);
         if (part === 0) this.relight(now); else if (part === 1) this.follow(now, false, true); else this.nextLayer(now, EASE);
       }
-      this.filled = true;
+      this.filled = true; this.changing = Math.max(0, this.changing - now.dt);
+      if (this.going && this.walled <= 0) this.leave();
       const u = groundLight; u.uGroundLight.value = this.grid.target.texture as THREE.Data3DTexture; u.uGroundLightMin.value.copy(this.grid.min); u.uGroundLightSize.value.copy(this.grid.size);
       const around = groundAhead(now.eye, now.target, tuning.across); u.uGroundLightAround.value.set(around.x, 0, around.z, FADED * tuning.across);
       this.here = shot ? 1 : Math.min(1, this.here + now.dt / COMES_UP); u.uGroundLightOn.value = this.here;
@@ -309,8 +322,9 @@ export class GroundLight {
     w[0] = this.grid; w[1] = this.drawings; w[2] = this.hall?.mask; w[3] = this.hall?.seen; w[4] = scene.environment; w[5] = lamps?.uVolume.value;
     if (lightChanged(this.lightThen, n) || w.some((o, i) => o !== this.thingsThen[i])) { this.lightThen.set(n); w.forEach((o, i) => { this.thingsThen[i] = o; }); this.awakeFor = AWAKE; }
     if (this.awakeFor > 0) { this.awakeFor--; return true; }
-    return !!this.hall?.seen && this.walled < 1;
+    return this.goesOver;
   }
+  private get goesOver() { return this.going || this.changing > 0 || (!!this.hall?.seen && this.walled < 1); }
   /** Draw it all anew: the values changed. */
   forget() { this.leave(); this.planning = null; this.noHall = null; this.ready = this.filled = false; this.work = null; this.frames = this.here = 0; this.lookedAt = this.drawnAt = -Infinity; groundLight.uGroundLightOn.value = 0; }
 
@@ -445,20 +459,27 @@ export class GroundLight {
 
   /** The shell of the hall has come, gone or changed. */
   private enter({ shell, tuning, shot }: GroundLightNow) {
-    if (!shell || shell.mask === this.noHall || !(tuning.walls > 0)) { this.leave(); this.planning = null; return; }
-    if (this.planning?.mask !== shell.mask) { this.leave(); this.planning = { mask: shell.mask, work: planHall(shell.mask) }; }
+    if (!shell || shell.mask === this.noHall || !(tuning.walls > 0)) {
+      this.planning = null; this.drop(this.coming); this.coming = null;
+      if (this.hall?.seen && tuning.walls > 0 && !shot) this.going = true; else this.leave();
+      return;
+    }
+    this.going = false;
+    if (this.planning?.mask !== shell.mask) { this.planning = { mask: shell.mask, work: planHall(shell.mask) }; }
     const until = performance.now() + PLAN_MS; let r = this.planning.work.next(); while (!r.done && (shot || performance.now() < until)) r = this.planning.work.next();
     if (!r.done) return;
     const plan = r.value; this.planning = null; if (!plan) { this.noHall = shell.mask; return; }
     const map = new THREE.DataTexture(Uint16Array.from(plan.data, THREE.DataUtils.toHalfFloat), plan.nx, plan.nz, THREE.RGFormat, THREE.HalfFloatType); map.minFilter = map.magFilter = THREE.LinearFilter; map.needsUpdate = true;
     this.eye.position.copy(plan.middle);
-    this.hall = { mask: shell.mask, plan, map, views: this.colourTarget(SEEN * 6, SEEN * 2), next: 0, seen: false, thick: null, lit: false };
+    const hall: Hall = { mask: shell.mask, plan, map, views: this.colourTarget(SEEN * 6, SEEN * 2), next: 0, seen: false, thick: null, lit: false };
+    if (this.hall?.seen) { this.drop(this.coming); this.coming = hall; } else { this.leave(); this.hall = hall; }
     this.frames = 0;   // a still picture settles anew
   }
-  private leave() { this.hall?.map.dispose(); this.hall?.views.depthTexture?.dispose(); this.hall?.views.dispose(); if (this.hall) this.noted = null; this.hall = null; this.walled = 0; }
+  private drop(hall: Hall | null) { hall?.map.dispose(); hall?.views.depthTexture?.dispose(); hall?.views.dispose(); }
+  private leave() { this.drop(this.hall); this.drop(this.coming); if (this.hall) this.noted = null; this.hall = this.coming = null; this.walled = this.changing = 0; this.going = false; }
   /** One of the twelve pictures of the shell from the middle of the hall: its frame six times, then its panes. */
-  private lookRound(now: GroundLightNow) {
-    const h = this.hall!, n = h.next % 6, panes = h.next >= 6, { scene, shell, renderer } = now, { lights, hooked } = sortScene(scene), left: THREE.Object3D[] = [], glass: THREE.Mesh[] = [];
+  private lookRound(now: GroundLightNow, h: Hall) {
+    const n = h.next % 6, panes = h.next >= 6, { scene, shell, renderer } = now, { lights, hooked } = sortScene(scene), left: THREE.Object3D[] = [], glass: THREE.Mesh[] = [];
     scene.traverseVisible((o) => {
       const m = o as Drawn; if (!m.isMesh && !m.isPoints && !m.isLine && !m.isSprite) return;
       const { transparent, transmission = 0 } = (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.MeshPhysicalMaterial;
@@ -468,22 +489,24 @@ export class GroundLight {
     this.draw(now, h.views, left, null, [n * SEEN, panes ? SEEN : 0, SEEN, SEEN], lights, hooked, this.eye);
     if (++h.next < 12) return;
     h.thick = thickPanes(glass, now.glass ?? {}); h.seen = true;
-    const u = this.sums.uniforms; u.uSeen.value = h.views.texture; u.uNeutral.value = this.tone.curve === 'neutral' ? 1 : 0; u.uVeil.value = this.tone.veil; this.fill(renderer, this.sums, this.shell);
+    const u = this.sums.uniforms; u.uSeen.value = h.views.texture; u.uNeutral.value = this.tone.curve === 'neutral' ? 1 : 0; u.uVeil.value = this.tone.veil; this.fill(renderer, this.sums, this.shell); this.frames = 0;
+    if (h !== this.coming) return;
+    h.lit = this.hall!.lit; this.drop(this.hall); this.hall = h; this.coming = null; this.changing = GOES_OVER; // what the last one sent is still there, and changes from that
   }
   /** What the hall's light is made of just now, that light, and what the materials read of it. */
   private follow(now: GroundLightNow, settling: boolean, due = false) {
-    const { renderer, light, tuning, shot } = now, h = this.hall;
-    if (!(shot ? settling : due || this.follows++ % FOLLOW_AGAIN === 0) && this.noted === this.grid) return;
+    const { renderer, light, tuning, shot, dt } = now, h = this.hall, over = !shot && this.goesOver;
+    if (!(shot ? settling : due || over || this.follows++ % FOLLOW_AGAIN === 0) && this.noted === this.grid) return;
     const u = this.asks.uniforms, s = this.shine.uniforms, n = this.notes.uniforms; [u.uOpen.value, u.uUnder.value] = this.lit.textures; u.uMin.value.copy(s.uMin.value as THREE.Vector2); u.uAcross.value = tuning.across;
     for (const k of ['uSky', 'uSkyLod', 'uSkyPower', 'uVolume', 'uHall', 'uHallMin', 'uHallSize', 'uHallFoot']) u[k].value = s[k].value;
     u.uVolumeMin.value.copy(s.uVolumeMin.value); u.uVolumeSize.value.copy(s.uVolumeSize.value); u.uVolumeLight.value.copy(s.uVolumeLight.value);
     this.fill(renderer, this.asks, this.facts);
-    const plain = (n.uPlainSky.value as THREE.Color).copy(light.hemi.color).multiplyScalar(light.hemi.intensity); n.uFacts.value = this.facts.texture; n.uSent.value = this.sent.texture; n.uWalls.value = this.walled = !h?.seen ? 0 : shot ? 1 : Math.min(1, this.walled + 0.1);
+    const plain = (n.uPlainSky.value as THREE.Color).copy(light.hemi.color).multiplyScalar(light.hemi.intensity); n.uFacts.value = this.facts.texture; n.uSent.value = this.sent.texture; n.uWalls.value = this.walled = !h?.seen ? 0 : shot ? 1 : Math.min(1, Math.max(0, this.walled + (this.going ? -dt : dt) / GOES_OVER));
     if (h?.seen) {
       const v = this.sends.uniforms, { sun } = light; v.uFacts.value = this.facts.texture; v.uShell.value = this.shell.texture; v.uHow.value.set(tuning.walls, floorSeen(h.plan), h.thick ? 1 : 0); v.uSky.value.copy(plain);
       if (h.thick) { v.uThrough.value.copy(h.thick.through); v.uGlow.value.copy(h.thick.glow); }
       v.uSun.value.copy(sun.color).multiplyScalar(sun.intensity * onDome(toSun.copy(sun.position).sub(sun.target.position).normalize().y));
-      this.blend(renderer, this.sends, this.sent, h.lit && !shot ? FOLLOWS : 1); h.lit = true;
+      this.blend(renderer, this.sends, this.sent, !h.lit || shot ? 1 : over ? 1 - Math.exp(-4 * dt / GOES_OVER) : FOLLOWS); h.lit = true;
     }
     this.fill(renderer, this.notes, this.grid.target, LAYERS); this.noted = this.grid;
   }
