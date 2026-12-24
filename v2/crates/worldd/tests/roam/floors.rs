@@ -2,6 +2,7 @@
 //! which stands turned 33 degrees: they live where they were put, and make way for who is on their floor alone.
 
 use super::*;
+use replica::effects::{Cause, Envelope, Rest, TransferRec};
 use replica::schedule::F_COURSE;
 use replica::schedule::course::{Course, Going, Shape, Station};
 use sim::ground::scene::F_SURFACES;
@@ -531,6 +532,74 @@ fn a_plot_that_is_turned_carries_none() {
     goes_on_from(&mut w, id, at, &done.part.effects);
 }
 
+/// `id` carried to another parent and put down at `to` of it, as the world records that: it leaves and arrives.
+fn carried(w: &mut W, id: Id, on: Id, to: Vec3) -> Vec<Effect> {
+    let header = w.live.header();
+    let transfer = Id::new(Scope([0x71; 16]), 1).expect("an id");
+    let at = Spot {
+        slot: None,
+        position: to,
+        orientation: Quat::IDENTITY,
+        support: Support::None,
+    };
+    let leave = TransferRec::Leave {
+        transfer,
+        node: id,
+        lineage: header.lineage,
+        zone: header.zone,
+        pose: at.pose(on),
+    };
+    let arrive = TransferRec::Arrive {
+        transfer,
+        carried: Vec::new(),
+    };
+    let effect = |(node, t): (Id, TransferRec)| Effect {
+        envelope: Envelope {
+            sequence: 0,
+            at: w.now,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node,
+        },
+        body: Rec::Transfer(t),
+        events: None,
+        rest: Rest::new(),
+    };
+    let effects: Vec<Effect> = [(id, leave), (on, arrive)].map(effect).into();
+    w.write(effects.clone()).expect("carried there");
+    effects
+}
+
+/// One that walks on the open ground, carried onto a plot: it is there in that tick, and walks from there.
+#[test]
+fn one_carried_to_another_parent_is_there() {
+    let mut w = W::new(0, 0);
+    let mut places = (0..)
+        .map(|k| [some(k, 1, -25 * M, 25 * M), some(k, 2, -25 * M, 25 * M)])
+        .filter_map(|p| w.stands(p).map(|y| Vec3::new(p[0], y, p[1])))
+        .take(200)
+        .collect::<Vec<_>>()
+        .into_iter();
+    let first = places.next().expect("a place");
+    let near = |p: &Vec3| dist(flat(first), flat(*p));
+    let plot_at = places
+        .find(|p| (2 * M..5 * M).contains(&near(p)))
+        .expect("a place near");
+    let op = w.place(1, w.solid.as_str(), plot_at);
+    let plot = w.edit(vec![op]).expect("placed")[&1];
+    let id = put(&mut w, &[("ground", false, [first.x, first.y, first.z])])[0];
+    assert_eq!(w.settle(), 1);
+    far_out(&mut w, id);
+    let effects = carried(&mut w, id, plot, Vec3::ZERO);
+    w.tick(&effects);
+    assert_eq!(w.at(id), Vec3::ZERO, "it is where it was put");
+    w.settle();
+    let m = w.walk(id).expect("a walk");
+    assert!(m.roam.walk().places.len() > 1, "it walks there");
+    walks_well(&w, id, &m, w.now, 600);
+}
+
 /// One that stands for want of a floor, put elsewhere: it is there in that tick, whether it is known from the ticks before or
 /// this is the first after a start. Where there is no floor either it says so and stays; on the floor below it walks.
 #[test]
@@ -563,22 +632,13 @@ fn one_that_lost_its_floor_is_where_it_is_put() {
         };
         // Near enough to where it stands for its walk to be taken for one round the new place.
         assert!(dist(flat(w.at(id)), flat(to)) <= 6_400_000);
-        let done = w.commits(vec![to_place(id, to)]).expect("moved");
-        let mut effects = done.part.effects.clone();
-        if below {
-            // Over to the other floor, as one that is carried there and put down.
-            for e in &mut effects {
-                let Rec::Changes(cs) = &mut e.body else {
-                    continue;
-                };
-                for c in cs {
-                    if let Change::Reparent { pose, .. } = &mut c.change {
-                        pose.frame.node = floor;
-                    }
-                }
+        let effects = match below {
+            true => carried(&mut w, id, floor, to),
+            false => {
+                let done = w.commits(vec![to_place(id, to)]).expect("moved");
+                done.part.effects.clone()
             }
-            w.write(effects.clone()).expect("on the floor below");
-        }
+        };
         w.tick(&effects);
         assert_eq!(w.at(id), to, "it is where it was put");
         if below {
