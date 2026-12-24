@@ -39,7 +39,7 @@ export function coarseCopy(from: THREE.BufferGeometry, grid = GRID): THREE.Buffe
   g.computeBoundingSphere(); return g;
 }
 
-type Cast = { model: string; undo: (() => void)[]; /** Its meshes, and those that do not cast yet. */ meshes: THREE.Mesh[]; wait: THREE.Mesh[] };
+type Cast = { model: string; undo: (() => void)[]; /** Its meshes, and those that do not cast yet. */ meshes: THREE.Mesh[]; wait: THREE.Mesh[]; /** Round all of it. */ ball: THREE.Sphere; /** It draws the dark under itself. */ own: boolean };
 /** What the page says a holder draws (engine-view/floaters.ts), as `subjects.bodies` names it. */
 const nameOf = (holder: THREE.Object3D) => `body:${String(holder.userData.bodyModel)}`;
 const named = (of: readonly string[], name: string) => lookMatches(of, null, { name, userData: {}, parent: null } as unknown as THREE.Object3D);
@@ -68,7 +68,7 @@ export class BodyShadows {
     for (const [holder, { model, undo }] of this.all) if (!here.has(holder) || model !== nameOf(holder) || !named(of, model)) { for (const u of undo) u(); this.all.delete(holder); }
     let left = now ? Infinity : 1;
     for (const holder of here) {
-      let b = this.all.get(holder); if (!b) { const model = nameOf(holder); if (!named(of, model)) continue; const meshes = meshesOf(holder); this.all.set(holder, b = { model, undo: [], meshes, wait: meshes.filter((m) => !m.castShadow) }); }
+      let b = this.all.get(holder); if (!b) { const model = nameOf(holder); if (!named(of, model)) continue; const meshes = meshesOf(holder); this.all.set(holder, b = { model, undo: [], meshes, wait: meshes.filter((m) => !m.castShadow), ball: new THREE.Sphere(), own: meshes.some((m) => m.userData.contact) }); }
       if (b.wait.length) b.wait = b.wait.filter((m) => {
         if (light(m)) { m.castShadow = true; b.undo.push(() => { m.castShadow = false; }); return false; }
         let g = this.coarse.get(m.geometry); if (!g) { if (left < 1) return true; left--; this.coarse.set(m.geometry, g = coarseCopy(m.geometry)); }
@@ -76,11 +76,13 @@ export class BodyShadows {
       });
     }
     this.deep = 0;
-    for (const { meshes } of this.all.values()) {
+    for (const { meshes, ball } of this.all.values()) {
       BODY.makeEmpty(); for (const { geometry: g, matrixWorld } of meshes) { if (!g.boundingSphere) g.computeBoundingSphere(); BODY.union(MESH.copy(g.boundingSphere!).applyMatrix4(matrixWorld)); }
-      this.deep = Math.max(this.deep, 2 * BODY.radius);
+      this.deep = Math.max(this.deep, 2 * BODY.radius); ball.copy(BODY);
     }
   }
+  /** The balls round those that are drawn and do not darken the ground themselves. */
+  *balls(): Generator<THREE.Sphere> { for (const [holder, { ball, own }] of this.all) if (holder.visible && !own) yield ball; }
   private stand(m: THREE.Mesh, g: THREE.BufferGeometry): () => void {
     const stand = new ShadowProxyMesh(g, this.unseen); stand.name = 'shadow-proxy'; stand.userData.shadowProxy = true; stand.castShadow = true;
     m.add(stand); trackShadowProxies(stand, this.scene);
