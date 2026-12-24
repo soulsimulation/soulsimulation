@@ -1668,7 +1668,10 @@ impl Slots {
                     continue;
                 };
                 // The place in its thing's own axes, turned as the thing is now.
-                let (from, k) = (Vec3::new(at.point.x - home.x, 0, at.point.z - home.z), key.2);
+                let (from, k) = (
+                    Vec3::new(at.point.x - home.x, 0, at.point.z - home.z),
+                    key.2,
+                );
                 let faces = heading.map_or(Ok(at.facing), Quat::from_yaw_mdeg);
                 let own = at.facing.unrotate(from);
                 let own = own.map(|o| Vec3::new(o.x + at.spot(k).x, 0, o.z + at.spot(k).z));
