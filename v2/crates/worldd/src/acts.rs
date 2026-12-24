@@ -1073,11 +1073,14 @@ impl Planning {
         }
     }
 
-    /// The ways asked for and not found yet.
-    fn asked(&self) -> Vec<WayAsked> {
-        let waits = |k: &&FormKey| !self.answers.contains_key(*k);
-        let open = self.current.keys().filter(waits);
-        open.map(|k| (*k, self.current[k].0.generation)).collect()
+    /// The ways asked for on `map` and not found yet. One left over from another map is asked no more: it would be asked
+    /// again on this one.
+    fn asked(&self, map: &Arc<Versions>) -> Vec<WayAsked> {
+        let waits = |(k, (_, m)): &(&FormKey, &(FormQuestion, Arc<Versions>))| {
+            Arc::ptr_eq(m, map) && !self.answers.contains_key(*k)
+        };
+        let open = self.current.iter().filter(waits);
+        open.map(|(k, (q, _))| (*k, q.generation)).collect()
     }
 
     /// Whether `way` is asked for still, and not found.
@@ -7331,9 +7334,9 @@ impl Acts {
         self.no_reach = Arc::new(next);
     }
 
-    /// The ways Souls' forms asked for and that are not found yet (#10418).
-    pub(crate) fn ways_asked(&self) -> Vec<WayAsked> {
-        self.planning.borrow().asked()
+    /// The ways Souls' forms asked for on the walkers' map `map` and that are not found yet (#10418).
+    pub(crate) fn ways_asked(&self, map: &Arc<Versions>) -> Vec<WayAsked> {
+        self.planning.borrow().asked(map)
     }
 
     /// Whether `way` is asked for still, and not found.

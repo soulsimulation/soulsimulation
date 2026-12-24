@@ -5614,11 +5614,11 @@ impl Clock {
     /// at most. Who asks later than that may lose that answer to the next map, and is then one of these: nobody loses two
     /// that are found in that time, and new askers hold up nothing.
     fn ways_first(&mut self, n: i64) -> bool {
-        let Some((_, at)) = &self.last_map else {
+        let Some((map, at)) = &self.last_map else {
             return false;
         };
         if n == at + 1 {
-            self.ways_first = self.forms.ways_asked();
+            self.ways_first = self.forms.ways_asked(map);
         }
         if n > at + WAYS_FIRST {
             self.ways_first.clear();
