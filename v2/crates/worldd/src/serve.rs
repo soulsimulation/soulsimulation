@@ -1749,11 +1749,16 @@ fn instance(root: Id) -> String {
 
 /// Every `souls-entry/1` file under `dir`, by kind.
 pub(crate) fn entries(dir: &Path, out: &mut Vec<(String, Json)>) -> R<()> {
-    entries_and_lost(dir, out, &mut Vec::new())
+    let mut text = |p: &Path| std::fs::read_to_string(p).map(Some).map_err(io(p));
+    entries_by(dir, out, &mut text)
 }
 
-/// [`entries`], and the names of the files that did not read as JSON in `lost`.
-fn entries_and_lost(dir: &Path, out: &mut Vec<(String, Json)>, lost: &mut Vec<String>) -> R<()> {
+/// [`entries`], each file's text as `text` reads it: none passes the file over.
+fn entries_by(
+    dir: &Path,
+    out: &mut Vec<(String, Json)>,
+    text: &mut dyn FnMut(&Path) -> R<Option<String>>,
+) -> R<()> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(io(dir))?
         .filter_map(|e| Some(e.ok()?.path()))
@@ -1761,13 +1766,10 @@ fn entries_and_lost(dir: &Path, out: &mut Vec<(String, Json)>, lost: &mut Vec<St
     paths.sort();
     for p in paths {
         if p.is_dir() {
-            entries_and_lost(&p, out, lost)?;
+            entries_by(&p, out, text)?;
         } else if p.extension().is_some_and(|x| x == "json") {
-            let text = std::fs::read_to_string(&p).map_err(io(&p))?;
-            let Ok(v) = json::parse(&text) else {
-                lost.extend(p.file_name().map(|n| n.to_string_lossy().into_owned()));
-                continue;
-            };
+            let Some(text) = text(&p)? else { continue };
+            let Ok(v) = json::parse(&text) else { continue };
             if v.get("format").and_then(Json::str) != Some("souls-entry/1") {
                 continue;
             }
@@ -4580,10 +4582,11 @@ struct Feed {
 
 impl Feed {
     /// #9833: for an archiver that began anew as `a`: every part it needs is read from the log again, before any the
-    /// world hands on from here. A fork's needs those its closed objects do not hold. Any other makes its public history
-    /// again, so it needs every part from the log's cut as that is now, and takes those before it from its closed objects
-    /// ([`Archiver::resume_public`], which refuses a log that starts after they end). The channel's parts are let go: each
-    /// is in the log.
+    /// world hands on from here. A fork's needs those its closed objects do not hold, and of those they hold the ones
+    /// not compared with them yet since the world's start, the last one taken too: it may be the one that ended it. Any
+    /// other makes its public history again, so it needs every part from the log's cut as that is now, and takes those
+    /// before it from its closed objects ([`Archiver::resume_public`], which refuses a log that starts after they end).
+    /// The channel's parts are let go: each is in the log.
     fn read_again(&mut self, a: &Archiver<Again>) -> Result<(), Refusal> {
         let cut =
             sim::log::compact::read_cut(&self.log.path)?.map_or((0, 0), |c| (c.at.record, c.note));
@@ -4598,7 +4601,9 @@ impl Feed {
                     ),
                 });
             }
-            (at, at)
+            let compared = self.place.at.saturating_sub(1).max(self.base);
+            let from = at.min(compared).max(cut.0);
+            (from, from)
         } else {
             self.cut = cut.1;
             cut
@@ -5268,14 +5273,19 @@ fn serve(args: &[String]) -> R<()> {
     }
     let mut unread = Vec::new();
     if dir.join("entries").is_dir() {
-        entries_and_lost(&dir.join("entries"), &mut kinds, &mut unread)?;
+        entries_by(&dir.join("entries"), &mut kinds, &mut |p| {
+            Ok(crate::missing_entries::text(p, &mut unread))
+        })?;
+        crate::missing_entries::tell(&unread);
     }
-    let lost = match read {
-        None if kinds.is_empty() && crate::missing_entries::had(&dir) => {
-            worldd::closed::kept::Lost::Set
+    let lost = {
+        use worldd::closed::kept::Lost;
+        let name = |(p, _): &(PathBuf, String)| Some(p.file_name()?.to_string_lossy().into_owned());
+        match read {
+            _ if !unread.is_empty() => Lost::Files(unread.iter().filter_map(name).collect()),
+            None if kinds.is_empty() && crate::missing_entries::had(&dir) => Lost::Set,
+            _ => Lost::Nothing,
         }
-        _ if unread.is_empty() => worldd::closed::kept::Lost::Nothing,
-        _ => worldd::closed::kept::Lost::Files(unread),
     };
     stamp("entries");
     let _ = COURSES_CACHE.set(dir.join("facts.courses"));
@@ -8920,6 +8930,68 @@ mod tests {
             let _ = std::fs::remove_dir_all(&other.dir);
             let _ = std::fs::remove_dir_all(&own.dir);
         }
+    }
+
+    /// #9833: an archiver that begins anew before it has compared all that its closed objects hold goes on comparing where
+    /// it was: another life's archive is told as it is without a fault, wherever the panic came.
+    #[test]
+    fn i9833_an_archiver_that_begins_anew_compares_what_it_had_not_yet() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        let other = Staged::new("archiver-other-anew", true);
+        let own = Staged::living("archiver-own-anew", true, usize::MAX, 90);
+        let both = other.parts.iter().zip(&own.parts);
+        let shared = both.take_while(|(a, b)| a == b).count();
+        let archived = shared + 20;
+        assert!(shared > 0 && archived < own.parts.len(), "{shared}");
+        let mut panicked = 0;
+        for k in 0..12 {
+            let name = format!("w{k}");
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let mut work = other.at_work(&s, &name);
+            for (n, p) in other.parts[..archived].iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            work.ends().1.expect("the other life is archived");
+            // It asks for its claim as it begins anew: only once the world has handed on all its parts.
+            let handed = Arc::new(AtomicBool::new(false));
+            let ours = {
+                let handed = Arc::clone(&handed);
+                move || {
+                    until("all is handed on", || handed.load(SeqCst));
+                    Ok(())
+                }
+            };
+            let reach = Arc::new(AtomicU64::new(0));
+            let told = Arc::clone(&reach);
+            let closed = move |n| {
+                told.fetch_max(n, SeqCst);
+            };
+            let public = own.dir.join(&name).join("history");
+            STAGED_PANICS.lock().unwrap().insert(public.clone(), k);
+            let mut work = own.at_work_with(&s, &name, Box::new(ours), closed);
+            for (n, p) in own.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            handed.store(true, SeqCst);
+            until("it ends", || work.thread.is_finished());
+            if STAGED_PANICS.lock().unwrap().remove(&public).is_none() {
+                assert_eq!(work.opens(), 2, "{name}: it began anew");
+                panicked += 1;
+            }
+            let e = work.ends().1.expect_err("it ends");
+            let want = format!("record {shared} is archived with other bytes");
+            assert_eq!(
+                (e.name, e.detail),
+                ("archive-source-mismatch", want),
+                "{name}"
+            );
+            let reach = reach.load(SeqCst);
+            assert!(reach <= shared as u64, "{name}: {reach} of {shared}");
+        }
+        assert!(panicked >= 4, "{panicked} panics before it was told");
+        let _ = std::fs::remove_dir_all(&other.dir);
+        let _ = std::fs::remove_dir_all(&own.dir);
     }
 
     /// #9833: a public file that is there with other bytes is written over only by the process that holds the claim.
