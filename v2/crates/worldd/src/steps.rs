@@ -2094,7 +2094,8 @@ impl Engine {
         self.stations_off.retain(|a, _| active(a));
         self.choices.0.retain(|a, _| active(a));
         self.hand_ups.retain(|a, _| active(a));
-        self.beside.retain(|a| self.carries.contains_key(a));
+        self.hand_up_plans.retain(|plan| live.handle(*plan).is_some());
+        self.beside.retain(|a, _| self.carries.contains_key(a));
         self.counted.retain(|a, _| active(a));
         self.bracing.retain(|a, _| active(a));
         self.unfinished.retain(active);
@@ -4460,8 +4461,40 @@ impl Engine {
             let goes = matches!(raise, Ok(None))
                 .then(|| self.handed_up(tree, b, (plan, slot), part, members))
                 .flatten();
+            if goes.is_some()
+                && let Some(p) = self.hand_ups.get(&build)
+                && let Some(hands) = free.get(..p.count())
+                && !hands.iter().any(|m| private(tree, plan, part, m.soul))
+            {
+                let who: Vec<Id> = hands.iter().map(|m| m.body).collect();
+                if let Some(places) = p.places((part, slot), tree, &who) {
+                    return Ok((Some((part, slot)), places));
+                }
+            }
             let carry = takes as usize;
-            let takes = takes * goes.as_ref().map_or(1, |_| 2);
+            let up = match &goes {
+                None => Vec::new(),
+                Some(g) => {
+                    let crew = crew_of(self.entries.get(plain(g.kind())))?;
+                    let [[back, _], [front, _]] = carry_places(load, crew.as_ref())?;
+                    // With too few to do it, as if one of them were as many as it takes: how many that is gets said.
+                    let mut who: Vec<Id> = free.iter().map(|m| m.body).collect();
+                    let first = members.first().map(|m| m.body);
+                    let more = std::iter::repeat_n(first, carry + hand_up::MOST_ABOVE).flatten();
+                    who.extend(more);
+                    who.truncate(carry + hand_up::MOST_ABOVE);
+                    let ends = (carry, [front, back]);
+                    (self.hand_up((tree, b), (plan, slot), g, ends, &who)).ok_or_else(|| {
+                        let said = format!(
+                            "nobody on the ground reaches {} into its place, and no place on the floors here serves to \
+                             take it over from there",
+                            show(part)
+                        );
+                        refusal("part.out-of-reach", said)
+                    })?
+                }
+            };
+            let takes = takes + up.len() as u64;
             let Some(hands) = free.get(..takes as usize) else {
                 // Those who hold up what nothing braces yet get free by this work alone, once nobody else is at any.
                 let held = self.hold_up(tree, plan, members);
@@ -4483,14 +4516,7 @@ impl Engine {
             if hands.iter().any(|m| private(tree, plan, part, m.soul)) {
                 return Err(refusal("object.private", "").into());
             }
-            let who = |of: &[&Member]| of.iter().map(|m| m.body).collect::<Vec<_>>();
-            if goes.is_some()
-                && let Some(p) = self.hand_ups.get(&build)
-                && let Some(places) = p.places((part, slot), tree, &who(hands))
-            {
-                return Ok((Some((part, slot)), places));
-            }
-            let (hands, above) = hands.split_at(carry);
+            let (hands, _) = hands.split_at(carry);
             asm.goal_admits(tree, &self.rules, plan, slot, Some(part))?;
             let n = tree
                 .node(h)
@@ -4633,15 +4659,7 @@ impl Engine {
                     Ok((ground, point, face))
                 })
                 .collect::<R<Stations>>()?;
-            // With no place above that serves, the crew goes on alone and the put says what is missing.
-            let far = |p: &(Id, Vec3, Quat)| {
-                let square = |a: i64, b: i64| i128::from(a.abs_diff(b)).pow(2);
-                (square(p.1.x, center.x) + square(p.1.z, center.z)).isqrt() as i64
-            };
-            let up = goes.zip(places.first().zip(places.get(1))).and_then(|(g, (f, k))| {
-                self.hand_up(b, &g, (&who(hands), [far(f), -far(k)]), &who(above))
-            });
-            places.extend(up.into_iter().flatten());
+            places.extend(up);
             Ok((Some((part, slot)), places))
         };
         let next = Self::select_candidate(&ready, |slot, yields| pick(false, slot, yields));
@@ -5062,7 +5080,7 @@ fn open_side(
 
 /// The auxiliary reach estimate must not evaluate a hand beyond representable
 /// bounds. Within half the integer range both offsets and their sum fit.
-fn end_contacts(load: &Load) -> Option<[i64; 2]> {
+pub(super) fn end_contacts(load: &Load) -> Option<[i64; 2]> {
     if !(0..=i64::MAX / 2).contains(&load.half_length)
         || load
             .grips
@@ -5173,6 +5191,26 @@ fn crew_of(entry: Option<&Json>) -> R<Option<replica::kinds::crew::Crew>> {
         .map_err(|e| refusal("member.stance-invalid", e))
 }
 
+/// Where the back and the front carrier of `load` stand by its entry's `crew.carry_mm`, else by [`Load::places`]: along
+/// it from its middle and across it, µm. A place in the load's own frame as the carry has it (#9070): along its own long
+/// axis, its + end ahead (the client's `p[axis] - middle`), and across it on the plan as the load is turned to be
+/// carried (`Load::turn`: its length along +x, across +z; a load held the other way round turned back by a half turn).
+fn carry_places(load: &Load, crew: Option<&replica::kinds::crew::Crew>) -> R<[[i64; 2]; 2]> {
+    let um = |mm: i64| mm.checked_mul(1000).ok_or_else(invalid_station);
+    let round = load.turn.rotate(load.long).is_ok_and(|v| v.x < 0);
+    let carried = |p: [i64; 3]| -> R<[i64; 2]> {
+        let v = Vec3::new(um(p[0])?, um(p[1])?, um(p[2])?)
+            .minus(load.middle)
+            .and_then(|v| load.turn.rotate(v))
+            .map_err(|_| invalid_station())?;
+        Ok(if round { [-v.x, -v.z] } else { [v.x, v.z] })
+    };
+    Ok(match crew.and_then(|c| c.carry_mm) {
+        Some([b, f]) => [carried(b)?, carried(f)?],
+        None => load.places().map(|along| [along, 0]),
+    })
+}
+
 /// End stations follow the lying load's own axis: its back and front carriers as far along it as its entry's
 /// `crew.carry_mm` says (along its own long axis from its middle, as a Soul's client reads it), each `crew.put_off_mm`
 /// off its line on opposite sides, the front on its left (else across as `carry_mm` says), unless one side of the place
@@ -5213,24 +5251,7 @@ fn stations(
             .and_then(|c| c.put_off_mm)
             .map(um)
             .transpose()?;
-        // A place in the load's own frame as the carry has it (#9070): along its own long axis from its middle, its +
-        // end ahead (the client's `p[axis] - middle`), and across it on the plan as the load is turned to be carried
-        // (`Load::turn`: its length along +x, across +z; a load held the other way round turned back by a half turn).
-        let round = load.turn.rotate(load.long).is_ok_and(|v| v.x < 0);
-        let carried = |p: [i64; 3]| -> R<[i64; 2]> {
-            let v = Vec3::new(um(p[0])?, um(p[1])?, um(p[2])?)
-                .minus(load.middle)
-                .and_then(|v| load.turn.rotate(v))
-                .map_err(|_| invalid_station())?;
-            Ok(if round { [-v.x, -v.z] } else { [v.x, v.z] })
-        };
-        let ([back, front], [back_x, front_x]) = match crew.as_ref().and_then(|c| c.carry_mm) {
-            Some([b, f]) => {
-                let ([b, bx], [f, fx]) = (carried(b)?, carried(f)?);
-                ([b, f], [bx, fx])
-            }
-            None => (load.places(), [0, 0]),
-        };
+        let [[back, back_x], [front, front_x]] = carry_places(load, crew.as_ref())?;
         let (front_x, back_x) = match off {
             Some(off) => (off, -off),
             None => (front_x, back_x),
@@ -8491,22 +8512,21 @@ impl Engine {
         let back = stands(&b.runner.controller, hands.get(1).ok_or_else(stale)?.body)?.1;
         // #9142: with some of the crew on a floor above, the part is raised beside its place, where they reach it.
         let beside = match carry {
-            Some(k) if !self.beside.contains(&crew) => {
-                let lies = k.node_at(front, back)?.1.then(k.load.turn);
-                let lies = lies.map_err(|_| invalid_station())?;
-                let got = self.raises_beside(tree, b, crew, (plan, slot), (stock, k, lies));
-                if let Some((at, q)) = got {
-                    let of = |d: i64| q.rotate(k.place_from_node([d, 0]).ok()?).ok()?.plus(at).ok();
-                    look("beside", format!("{} at {at:?} turn {q:?} front {:?} back {:?}; now {front:?} {back:?}; load turn {:?}", show(crew), of(k.span / 2), of(-k.span / 2), k.load.turn));
-                } else {
-                    look("beside", format!("{} none; now {front:?} {back:?}; load turn {:?}", show(crew), k.load.turn));
+            Some(k) => match self.beside.get(&crew) {
+                Some(to) => *to,
+                None => {
+                    let lies = k.node_at(front, back)?.1.then(k.load.turn);
+                    let lies = lies.map_err(|_| invalid_station())?;
+                    let to = self.raises_beside(tree, b, crew, (plan, slot), (stock, k, lies));
+                    look("raise", format!("{} to {to:?}; now {front:?} {back:?}; load turn {:?}", show(crew), k.load.turn));
+                    self.beside.insert(crew, to);
+                    to
                 }
-                got
-            }
-            _ => None,
+            },
+            None => None,
         };
         if self.activities.everyone(crew).is_some_and(|all| all.len() > hands.len()) {
-            look("beside", format!("{} carry {} led {} front {:?} back {:?} given up {:?} beside {:?} wait {:?} route {}", show(crew), carry.is_some(), self.beside.contains(&crew), (front.x / 1000, front.z / 1000), (back.x / 1000, back.z / 1000), given_up.as_ref().map(|g| g.1.detail.clone()), beside.map(|b| (b.0.x / 1000, b.0.y / 1000, b.0.z / 1000, b.1)), self.build_waits.get(&crew).map(|w| match w { BuildWait::Held(_, p, r) => format!("held at {:?}: {}", (p.x / 1000, p.z / 1000), r.detail), BuildWait::Off { at, .. } => format!("off at {:?}", (at.x / 1000, at.z / 1000)), _ => "other".into() }), self.route_said(crew)));
+            look("beside", format!("{} carry {} led {} front {:?} back {:?} given up {:?} beside {:?} wait {:?} route {}", show(crew), carry.is_some(), self.beside.get(&crew).is_some_and(|x| x.is_none()), (front.x / 1000, front.z / 1000), (back.x / 1000, back.z / 1000), given_up.as_ref().map(|g| g.1.detail.clone()), beside.map(|b| (b.0.x / 1000, b.0.y / 1000, b.0.z / 1000, b.1)), self.build_waits.get(&crew).map(|w| match w { BuildWait::Held(_, p, r) => format!("held at {:?}: {}", (p.x / 1000, p.z / 1000), r.detail), BuildWait::Off { at, .. } => format!("off at {:?}", (at.x / 1000, at.z / 1000)), _ => "other".into() }), self.route_said(crew)));
             look("walk", b.walk_said(hands[0].body));
         }
         let c = &mut b.runner.controller;
@@ -8746,7 +8766,7 @@ impl Engine {
                         return Ok(None);
                     }
                 }
-                self.beside.insert(crew);
+                self.beside.insert(crew, None);
                 return Ok(None);
             }
             (at, face)
