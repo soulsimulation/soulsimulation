@@ -2710,6 +2710,7 @@ fn edit_receipt(
             names,
             left: vec![name(crate::state_values::BROUGHT)],
             words,
+            stays: Vec::new(),
         },
         None => Answer::Receipt {
             actor,
@@ -2795,12 +2796,6 @@ impl Heavens {
         })
     }
 }
-
-/// What an undo or a redo left as it is, and how its receipt says so (#9771, [`Answer::ReceiptLeft`]): the weather its
-/// edit had set has ended by itself, and the world's own holds now.
-const WEATHER_STAYS: &str = "souls:weather";
-const WEATHER_STAYS_WORDS: &str =
-    "the weather this edit set has ended since, so the weather of now stays";
 
 /// Whether `part` sets one of the creator's weather fields or E6's next weather change (`sim::edit::weather::FIELDS`,
 /// `sky::F_WEATHER_NEXT`): an undo or redo of a creator's weather, after which E6 takes the weather back.
@@ -6360,7 +6355,7 @@ impl Clock {
                 continue;
             }
             let mut update = None;
-            let (mut weather_stays, mut held) = (false, None);
+            let (mut left, mut held) = (None, None);
             let done = checked.and_then(|k| {
                 let crate::undo::Checked {
                     redo,
@@ -6452,7 +6447,10 @@ impl Clock {
                         history.undo(replica, &world, actor, now, &mut rule)
                     };
                     r.map(|r| {
-                        weather_stays = r.weather_stays;
+                        let hidden =
+                            |t: &replica::tree::Tree, id| self.closed.hidden_from_all(t, id);
+                        left =
+                            crate::undo::said::said(replica.tree(), &self.boot, &hidden, &r, redo);
                         sim::edit::Committed {
                             part: r.part,
                             names: BTreeMap::new(),
@@ -6503,6 +6501,8 @@ impl Clock {
                     // An undo's entries name the edit it reverses as their cause, so the index by intent has none of
                     // them: its receipt lists its own (#8862), at most one each of the 4096 nodes an edit may change.
                     let entries = c.part.effects.iter().map(|e| e.envelope.sequence).collect();
+                    // The timers of a thing it brought back fire again.
+                    self.forms.effect_timers(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
                     let weather = sets_weather(&c.part);
                     self.keep_part(c.part);
@@ -6515,17 +6515,18 @@ impl Clock {
                     if weather {
                         self.weather_back(now);
                     }
-                    self.end(id, |_| match weather_stays {
-                        true => Answer::ReceiptLeft {
+                    self.end(id, |_| match left {
+                        Some(said) => Answer::ReceiptLeft {
                             actor,
                             sequence,
                             intent: id,
                             entries,
                             names: BTreeMap::new(),
-                            left: vec![Name::new(WEATHER_STAYS).expect("a constant name")],
-                            words: WEATHER_STAYS_WORDS.to_owned(),
+                            left: said.left,
+                            words: said.words,
+                            stays: said.stays,
                         },
-                        false => Answer::Receipt {
+                        None => Answer::Receipt {
                             actor,
                             sequence,
                             intent: id,
@@ -8330,10 +8331,12 @@ impl Clock {
     }
 
     /// Keeps `part`, applied to the world, for the tick's record and what follows the world by its parts. Every part the
-    /// clock applies comes here, a creator's edit's too, so the closed containers are always those of the world (#9226).
+    /// clock applies comes here, a creator's edit's too, so the closed containers are always those of the world (#9226) and
+    /// the creator's history knows who changed what they had edited.
     fn keep_part(&mut self, part: Arc<Part>) {
         self.containers
             .applied(&self.closed, self.replica.tree(), &part);
+        self.history.saw(&part);
         self.parts.push(part);
     }
 
@@ -19177,8 +19180,8 @@ mod tests {
         assert_eq!(
             (a.get(&8), a.get(&11)),
             (
-                Some(&Value::Bytes(WEATHER_STAYS_WORDS.into())),
-                Some(&Value::Array(vec![part_of(WEATHER_STAYS)]))
+                Some(&Value::Bytes(crate::undo::said::WEATHER_WORDS.into())),
+                Some(&Value::Array(vec![part_of(crate::undo::said::WEATHER)]))
             ),
             "its receipt says that the weather stays"
         );
