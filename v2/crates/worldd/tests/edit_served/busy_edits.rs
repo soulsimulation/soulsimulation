@@ -497,7 +497,10 @@ fn i10418_who_change_their_bodies_hold_up_nobody() {
         stop.store(true, Relaxed);
         let changed: usize = changing.into_iter().map(|c| c.join().unwrap()).sum();
         println!("#10418 {changed} bodies changed in {took:?}: {}", ticks(w));
-        assert!(changed > 50, "SETUP: bodies changed all the while: {changed}");
+        assert!(
+            changed > 50,
+            "SETUP: bodies changed all the while: {changed}"
+        );
     });
 }
 
