@@ -37,7 +37,7 @@ impl Case {
             section: Section {
                 along: vec!["a".into()],
                 calls_at: vec!["b".into()],
-                hauls: vec!["c".into()],
+                hauls: Vec::new(),
                 stands: 20 * S,
                 waits: 60 * S,
                 returns,
@@ -414,6 +414,7 @@ fn what_stands_on_its_way_is_named_and_what_it_passes_is_not() {
 fn with_three_behind(mut c: Case, at: i64) -> (Case, Vec<i64>) {
     let first = c.first().at;
     c.section.turn = Some(c.make.turn);
+    c.section.hauls = vec!["c".into()];
     let by: Vec<i64> = (0..3).map(|k| c.make.half[1] + 3_800_000 + k * 7_300_000).collect();
     let on = |far: i64| put(first.at, axes(first.yaw), [0, far]);
     c.behind = by
@@ -448,8 +449,7 @@ fn what_it_hauls_stays_so_far_behind_it_through_every_bend() {
         let t = laid.course.load().unwrap();
         let own: Vec<Table> = laid.behind.iter().map(|b| b.course.load().unwrap()).collect();
         // The way as the first one goes it, to find how far apart any two of them are along it.
-        let room = c.way.width / 2 - c.make.half[0];
-        let along = Along::new(rounded(&c.way.line, !c.section.returns, c.make.turn, room).unwrap());
+        let along = Along::new(rounded(&c.way.line, !c.section.returns, c.make.turn, 0).unwrap());
         let whole = along.whole();
         for (b, o) in laid.behind.iter().zip(&own) {
             assert_eq!(o.period, t.period, "{name}");
@@ -496,6 +496,49 @@ fn what_it_hauls_stays_so_far_behind_it_through_every_bend() {
             laid.behind.iter().map(|b| b.course.stations.len()).collect::<Vec<_>>()
         );
     }
+}
+
+/// One that hauls others keeps to the middle of its way, and takes a square corner on a circle of 24 m: 9.94 m inside it, as
+/// the page draws a railway's rails there (`packages/generators/src/road.ts`, `railLine`).
+#[test]
+fn one_that_hauls_keeps_to_the_middle_of_its_way() {
+    let mut c = rails();
+    c.section.returns = true;
+    c.way = Drawn {
+        line: [[-80, 0], [70, 0], [70, 90]].map(|p: Xz| p.map(|v| v * M)).to_vec(),
+        width: 2_800_000,
+    };
+    c.make = made([1_120_000, 4 * M], 24 * M, 6 * M);
+    // Along +x its own +x is -z, and along +z it is +x.
+    c.stops = vec![[-40 * M, -3 * M], [73 * M, 70 * M]];
+    let (c, _) = with_three_behind(c, 25 * M);
+    let mut first = c.first();
+    first.at.at[0] += 25 * M;
+    let cars: Vec<Car> = [first].into_iter().chain(c.behind.clone()).collect();
+    let laid = lay(&c.section, &cars, &c.way, &c.stops, |_| 0).unwrap();
+    assert_eq!(laid.behind.len(), 3);
+    let courses = [&laid.course].into_iter().chain(laid.behind.iter().map(|b| &b.course));
+    for (k, course) in courses.enumerate() {
+        let t = course.load().unwrap();
+        let near = (0..t.period / (S / 20)).map(|n| len(minus(pose(&t, n * S / 20).at, [70 * M, 0])));
+        let near = near.min().unwrap();
+        assert!((near - 9_941_000).abs() < 60_000, "{k}: {near} um from the corner");
+        let most = (0..t.period / S).map(|n| c.off(pose(&t, n * S).at)).max().unwrap();
+        assert!(most < 7_200_000, "{k}: {most} um off");
+    }
+}
+
+/// One that could come back along its way goes round it where it is closed.
+#[test]
+fn a_way_that_closes_is_gone_round_by_one_that_returns() {
+    let mut c = road();
+    let round = c.lay().unwrap();
+    c.section.returns = true;
+    assert_eq!(c.lay().unwrap().course, round.course);
+    // Open, there and back.
+    c.way.line.truncate(4);
+    c.stops.truncate(3);
+    assert_eq!(c.lay().unwrap().calls.len(), 4);
 }
 
 #[test]
