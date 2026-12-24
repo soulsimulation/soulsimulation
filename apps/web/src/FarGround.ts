@@ -37,8 +37,14 @@ export type Colourer = (at: Float64Array, done: (rgb: Float32Array) => void) => 
 export type GroundChange = { n: number; x0: number; z0: number; x1: number; z1: number; low: number; high: number; real: boolean };
 /** Raw values of the 32 m cells, on the world's own grid (rows from the first cell). */
 export type GroundCells = { x: number; z: number; step: number; nx: number; nz: number; low: Float32Array; high: Float32Array };
-/** Places a corner's mean colour is taken from, each way round it (m). */
+/** Places a corner's mean colour is taken from, each way round it (m): the middles of 8 m squares. */
 const AROUND = [-12, -4, 4, 12];
+/** The simple form's colours are a picture over the whole world, a point every so many metres: what is a few metres wide (a
+ *  vein, a track, a shore) shows from far off, where corners 32 m apart would lose it. First 8 m, then sharpened to 4. */
+const POINT_M = 4, POINTS = BLOCK_M / POINT_M;
+/** Linear light to a byte of sRGB. */
+const BYTE = Uint8Array.from({ length: 4096 }, (_, i) => { const v = i / 4095; return Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055)); });
+const byte = (v: number) => BYTE[Math.round(4095 * Math.min(1, Math.max(0, v)))];
 
 /** Corners of a square's simple form: 9 by 9 on the ground, then a wall's foot under each corner of its edge. */
 const TOP = (FAR_CELLS + 1) ** 2, FOOT = FAR_CELLS * 4, CORNERS = TOP + FOOT, INDICES = (FAR_CELLS ** 2 * 2 + FOOT * 2) * 3;
@@ -54,7 +60,10 @@ export class FarGround {
   readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   /** A square's largest miss, lowest and highest ground, in metres; in rows from the first square. */
   readonly miss: Float32Array; readonly low: Float32Array; readonly high: Float32Array;
-  readonly stats = { blocks: 0, hidden: 0 };
+  readonly stats = { blocks: 0, hidden: 0, sharp: 0 };
+  /** The ground's colours (sRGB), rows from the world's first corner; and the squares that have them only every 8 m. */
+  readonly picture: THREE.DataTexture;
+  private readonly blurred = new Set<number>();
   private readonly hidden = new Set<number>();
   /** Heights at the corners, one grid over the whole world (rows of `gw`); NaN outside the ground. */
   private readonly grid: Float32Array; private readonly gw: number; private readonly gh: number;
@@ -78,6 +87,11 @@ export class FarGround {
     this.position = new THREE.BufferAttribute(new Float32Array(n * CORNERS * 3), 3); this.normal = new THREE.BufferAttribute(new Float32Array(n * CORNERS * 3), 3); this.index = new THREE.BufferAttribute(new Uint32Array(n * INDICES), 1);
     this.color = new THREE.BufferAttribute(new Float32Array(n * CORNERS * 3), 3); this.steep = new THREE.BufferAttribute(new Uint8Array(n * CORNERS), 1, true);
     g.setAttribute('position', this.position); g.setAttribute('normal', this.normal); g.setAttribute('color', this.color); g.setAttribute('_steep', this.steep); g.setIndex(this.index);
+    const uv = new Float32Array(n * CORNERS * 2);
+    for (let k = 0; k < n; k++) for (let c = 0; c < CORNERS; c++) { const [i, j] = this.corner(k, c), o = (k * CORNERS + c) * 2; uv[o] = i / (this.gw - 1); uv[o + 1] = j / (this.gh - 1); }
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    const map = this.picture = new THREE.DataTexture(new Uint8Array(n * POINTS * POINTS * 4).fill(255), b.nx * POINTS, b.nz * POINTS); map.colorSpace = THREE.SRGBColorSpace; map.magFilter = THREE.LinearFilter; map.minFilter = THREE.LinearMipmapLinearFilter; map.generateMipmaps = true; map.anisotropy = 8; map.needsUpdate = true;
+    material.map = map;
     this.mesh = new THREE.Mesh(g, material); this.mesh.name = 'far ground'; this.mesh.userData.farGround = true; this.mesh.userData.cells = this.cells; this.mesh.userData.changes = this.changes; this.mesh.receiveShadow = true; this.mesh.matrixAutoUpdate = false;
     this.stats.blocks = n;
   }
@@ -143,22 +157,50 @@ export class FarGround {
     const top = c < TOP ? c : RIM[c - TOP], w = FAR_CELLS + 1; return [(k % this.blocks.nx) * FAR_CELLS + top % w, Math.floor(k / this.blocks.nx) * FAR_CELLS + Math.floor(top / w)];
   }
   private send(k: number, ...what: THREE.BufferAttribute[]) { for (const a of what) { const n = a.array.length / (this.blocks.nx * this.blocks.nz); a.addUpdateRange(k * n, n); a.needsUpdate = true; } }
-  /** The corners' colours: the mean of the real ground's round each, by the same rule. */
-  private paint(blocks: readonly number[], colours: Colourer) {
-    const N = AROUND.length, each = N * N, at = new Float64Array(blocks.length * TOP * each * 4), [tx0, tz0, tx1, tz1] = this.tiles; let o = 0;
-    for (const k of blocks) for (let c = 0; c < TOP; c++) {
-      const [i, j] = this.corner(k, c), cx = this.blocks.x * BLOCK_M + i * FAR_STEP_M, cz = this.blocks.z * BLOCK_M + j * FAR_STEP_M;
-      for (const dz of AROUND) for (const dx of AROUND) {
-        const x = Math.min(Math.max(cx + dx, tx0 * TILE), (tx1 + 1) * TILE - 1), z = Math.min(Math.max(cz + dz, tz0 * TILE), (tz1 + 1) * TILE - 1), tx = Math.floor(x / TILE), tz = Math.floor(z / TILE), t = this.source.tile(tx, tz), v = (z - tz * TILE) * ROW + x - tx * TILE, y = t[v];
-        at[o++] = x; at[o++] = y; at[o++] = z; at[o++] = Math.hypot(t[v + 1] - y, t[v + ROW] - y);
-      }
-    }
+  /** One place of the real ground, as `Colourer` wants it: x, height, z, slope. */
+  private place4(at: Float64Array, o: number, px: number, pz: number) {
+    const [tx0, tz0, tx1, tz1] = this.tiles, x = Math.min(Math.max(px, tx0 * TILE), (tx1 + 1) * TILE - 1), z = Math.min(Math.max(pz, tz0 * TILE), (tz1 + 1) * TILE - 1), tx = Math.floor(x / TILE), tz = Math.floor(z / TILE), t = this.source.tile(tx, tz), v = (z - tz * TILE) * ROW + x - tx * TILE, y = t[v];
+    at[o] = x; at[o + 1] = y; at[o + 2] = z; at[o + 3] = Math.hypot(t[v + 1] - y, t[v + ROW] - y);
+  }
+  /** Sends a square's part of the picture. */
+  private sendPicture(k: number) {
+    const wide = this.blocks.nx * POINTS, from = Math.floor(k / this.blocks.nx) * POINTS * wide + (k % this.blocks.nx) * POINTS;
+    for (let j = 0; j < POINTS; j++) this.picture.addUpdateRange((from + j * wide) * 4, POINTS * 4);
+    this.picture.needsUpdate = true;
+  }
+  /** Gives the nearest square that has its colours only every 8 m the finer ones, those drawn now first; false when none is left. */
+  sharpen(eye: { x: number; y: number; z: number }, colours: Colourer): boolean {
+    let k = -1, near = Infinity; for (const b of this.blurred) { const d = this.distance(b, eye.x, eye.y, eye.z) + (this.hidden.has(b) ? 1e6 : 0); if (d < near) { near = d; k = b; } }
+    if (k < 0) return false;
+    this.blurred.delete(k); const { nx, x: bx, z: bz } = this.blocks, i0 = (k % nx) * POINTS, j0 = Math.floor(k / nx) * POINTS, at = new Float64Array(POINTS * POINTS * 4);
+    for (let j = 0; j < POINTS; j++) for (let i = 0; i < POINTS; i++) this.place4(at, (j * POINTS + i) * 4, bx * BLOCK_M + (i0 + i + 0.5) * POINT_M, bz * BLOCK_M + (j0 + j + 0.5) * POINT_M);
     colours(at, (rgb) => {
-      const out = this.color.array as Float32Array;
+      if (this.blurred.has(k)) return; // laid anew meanwhile
+      const out = this.picture.image.data as Uint8Array, wide = nx * POINTS;
+      for (let j = 0; j < POINTS; j++) for (let i = 0; i < POINTS; i++) { const q = (j * POINTS + i) * 3, o = ((j0 + j) * wide + i0 + i) * 4; out[o] = byte(rgb[q]); out[o + 1] = byte(rgb[q + 1]); out[o + 2] = byte(rgb[q + 2]); }
+      this.sendPicture(k);
+    });
+    this.stats.sharp = this.blocks.nx * this.blocks.nz - this.blurred.size; return true;
+  }
+  /** The corners' colours: the mean of the real ground's round each, by the same rule; and the picture's first form. */
+  private paint(blocks: readonly number[], colours: Colourer) {
+    const N = AROUND.length, each = N * N, at = new Float64Array(blocks.length * TOP * each * 4), wide = this.blocks.nx * POINTS; let o = 0;
+    for (const k of blocks) { this.blurred.add(k); for (let c = 0; c < TOP; c++) {
+      const [i, j] = this.corner(k, c), cx = this.blocks.x * BLOCK_M + i * FAR_STEP_M, cz = this.blocks.z * BLOCK_M + j * FAR_STEP_M;
+      for (const dz of AROUND) for (const dx of AROUND) { this.place4(at, o, cx + dx, cz + dz); o += 4; }
+    } }
+    colours(at, (rgb) => {
+      const out = this.color.array as Float32Array, picture = this.picture.image.data as Uint8Array, two = 8 / POINT_M;
       blocks.forEach((k, n) => {
+        const bi = (k % this.blocks.nx) * POINTS, bj = Math.floor(k / this.blocks.nx) * POINTS;
+        if (this.blurred.has(k)) for (let c = 0; c < TOP; c++) for (let q = 0; q < each; q++) { // every 8 m square of it, two points wide
+          const i = (c % (FAR_CELLS + 1)) * 4 + q % N - 2, j = Math.floor(c / (FAR_CELLS + 1)) * 4 + Math.floor(q / N) - 2; if (i < 0 || j < 0 || i * two >= POINTS || j * two >= POINTS) continue;
+          const f = ((n * TOP + c) * each + q) * 3, r = byte(rgb[f]), g = byte(rgb[f + 1]), b = byte(rgb[f + 2]);
+          for (let v = 0; v < two; v++) for (let u = 0; u < two; u++) { const p = ((bj + j * two + v) * wide + bi + i * two + u) * 4; picture[p] = r; picture[p + 1] = g; picture[p + 2] = b; }
+        }
         for (let c = 0; c < TOP; c++) for (let e = 0; e < 3; e++) { let sum = 0; for (let q = 0; q < each; q++) sum += rgb[((n * TOP + c) * each + q) * 3 + e]; out[(k * CORNERS + c) * 3 + e] = sum / each; }
         for (let r = 0; r < FOOT; r++) for (let e = 0; e < 3; e++) out[(k * CORNERS + TOP + r) * 3 + e] = out[(k * CORNERS + RIM[r]) * 3 + e];
-        this.send(k, this.color);
+        this.send(k, this.color); this.sendPicture(k);
       });
     });
   }
@@ -205,5 +247,5 @@ export class FarGround {
     }
     return out.sort((a, b) => a[0] - b[0]).map(([, key]) => key);
   }
-  dispose() { this.mesh.geometry.dispose(); }
+  dispose() { this.mesh.geometry.dispose(); this.picture.dispose(); }
 }

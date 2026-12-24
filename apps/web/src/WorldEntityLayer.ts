@@ -66,7 +66,7 @@ import {WorldEntityStairs,pendingStairDiff} from './WorldEntityStairs.ts';
 import { ScatterPools } from './ScatterPools.ts';
 import { MotionInstancer } from './MotionInstancer.ts';
 import { StreamRing } from './StreamRing.ts';
-import { FarGround, blocksOf, largeGround } from './FarGround.ts';
+import { FarGround, blocksOf, largeGround, type Colourer } from './FarGround.ts';
 /** #6812: a thing's yaw axis. */
 const UP = new THREE.Vector3(0, 1, 0);
 /** #8444: how far (m) a seat may be from a moving part, as built, and still ride it (a see-saw's seat is 2 cm over its plank). */
@@ -249,7 +249,7 @@ export class WorldEntityLayer {
     let w = this.groundWork;
     if (w && !want.has(w.key)) { if (w.mesh) disposeSector(w.mesh); w = this.groundWork = null; }
     if (!w) {
-      const key = wanted.find((k) => !this.sectors.has(k)); if (!key) return;
+      const key = wanted.find((k) => !this.sectors.has(k)); if (!key) { far.sharpen(this.streamEye, this.farColours()); return; } // all there: a square's finer colours
       const [sx, sz] = key.split(',').map(Number), work: NonNullable<typeof this.groundWork> = { key, mesh: null, ready: false, steps: this.sectorMeshSteps(sx, sz, this.tileRange(), true, TERRAIN_STEP, false, () => { work.ready = true; }) };
       w = this.groundWork = work;
     }
@@ -1665,6 +1665,8 @@ export class WorldEntityLayer {
     // re-baked tile; a hill raised in one corner no longer rebuilds every forest and road in the world
     if (onlyTiles) for (const e of m.entities.values()) if (e.in.parent === 'world') { const world = !!this.drawn.get(e.id)?.world; this.draw(e, false, world && reachesTiles(e, onlyTiles)); }
   }
+  /** The simple ground's colours: the real ground's own rule. */
+  private farColours(): Colourer { const m = this.model!, palette = (m.state as { ground?: { palette?: string } }).ground?.palette, base = m.constants.base; return (at, done) => groundColours(palette, base, at, done); }
   /** #10191: makes or mends the simple ground and says which squares need their real one; null where the ground is drawn whole. */
   private *farSteps(onlyTiles: Set<string> | undefined, from: readonly (readonly number[])[]): Generator<void, Set<string> | null> {
     if (!this.farGroundOn()) { this.dropFar(); return null; }
@@ -1673,13 +1675,13 @@ export class WorldEntityLayer {
     const same = !!had && had.x === now.x && had.z === now.z && had.nx === now.nx && had.nz === now.nz;
     if (!same) {
       this.dropFar();
-      this.far = new FarGround({ extent: m.ground().extent, tile: (tx, tz) => this.model!.terrain.tile(tx, tz) }, this.material('terrain-far', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 })) as THREE.MeshStandardMaterial);
+      this.far = new FarGround({ extent: m.ground().extent, tile: (tx, tz) => this.model!.terrain.tile(tx, tz) }, this.material('terrain-far', () => new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 })) as THREE.MeshStandardMaterial);
       for (const key of this.sectors.keys()) this.far.hide(key, true);
       const [x0, z0, x1, z1] = m.ground().extent; this.viewEnd = Math.max(VIEW_END_M, Math.ceil(Math.hypot(x1 - x0, z1 - z0) * 1.05));
       this.terrainGroup.add(this.far.mesh);
     }
-    const far = this.far!, palette = (m.state as { ground?: { palette?: string } }).ground?.palette, base = m.constants.base;
-    yield* far.lay((at, done) => groundColours(palette, base, at, done), same ? onlyTiles : undefined);
+    const far = this.far!, palette = (m.state as { ground?: { palette?: string } }).ground?.palette;
+    yield* far.lay(this.farColours(), same ? onlyTiles : undefined);
     if (groundRealismFor(palette)) applyWorldRealism(far.mesh, { classify: () => 'ground' });
     return new Set(from.flatMap(([x, y, z]) => far.wanted({ x, y, z }, this.perM, this.sectors)));
   }

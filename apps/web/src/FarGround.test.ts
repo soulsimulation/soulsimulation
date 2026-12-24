@@ -90,3 +90,19 @@ test('an edit of the land changes the squares it touches and says so', () => {
   assert.equal(far.missOf('0,0'), 0); bump = 5; forget(); for (const _ of far.lay(grey, ['1,1', '2,2'])) { /* all */ }
   assert.ok(far.missOf('0,0') > 1); assert.equal(far.missOf('1,0'), 0); assert.ok(Math.abs(down(far, 128.01, 128.01)[0].point.y - 5) < 0.01); assert.deepEqual(changes.list.map((c) => [c.x0, c.z0, c.high]), [[0, 0, 5]]);
 });
+
+test('the picture shows what is a few metres wide: every place its own colour, each 8 m from the first, each 4 m once sharpened', () => {
+  // a dark vein 4 m wide along x = 100, on light ground that darkens to the south
+  const rule = (x: number, z: number) => x >= 100 && x < 104 ? 0.05 : 0.4 + z / 10000, colours: Colourer = (at, done) => { const out = new Float32Array(at.length / 4 * 3); for (let i = 0; i < at.length / 4; i++) out.fill(rule(at[i * 4], at[i * 4 + 2]), i * 3, i * 3 + 3); done(out); };
+  const { far } = ground([-1984, -640, 512, 1856], () => 0, colours), { image } = far.picture, b = far.blocks;
+  assert.deepEqual([image.width, image.height], [b.nx * 64, b.nz * 64]);
+  const srgb = (v: number) => Math.round(255 * (1.055 * v ** (1 / 2.4) - 0.055)), at = (x: number, z: number) => (image.data as Uint8Array)[((Math.floor((z - b.z * BLOCK_M) / 4)) * image.width + Math.floor((x - b.x * BLOCK_M) / 4)) * 4];
+  const near = (x: number, z: number, want: number, why: string) => assert.ok(Math.abs(at(x, z) - srgb(want)) <= 1, `${why} at ${x}, ${z}: ${at(x, z)}, not ${srgb(want)}`);
+  for (const [x, z] of [[-1500, -300], [300, 1200], [-1984 + 6, 1856 - 6]]) near(x, z, rule(x, z), 'at first');
+  // a corner's place in the picture is its place in the world
+  const uv = far.mesh.geometry.getAttribute('uv'), p = far.mesh.geometry.getAttribute('position');
+  for (let i = 0; i < uv.count; i += 97) { assert.ok(Math.abs(b.x * BLOCK_M + uv.getX(i) * image.width * 4 - p.getX(i)) < 0.01); assert.ok(Math.abs(b.z * BLOCK_M + uv.getY(i) * image.height * 4 - p.getZ(i)) < 0.01); }
+  let steps = 0; while (far.sharpen({ x: 0, y: 2, z: 0 }, colours)) steps++;
+  assert.equal(steps, b.nx * b.nz); assert.equal(far.stats.sharp, steps);
+  for (const z of [-500, 10, 1500]) { near(102, z, 0.05, 'the vein'); near(98, z, rule(98, z), 'beside it'); near(106, z, rule(106, z), 'beside it'); }
+});
