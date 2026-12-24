@@ -71,8 +71,9 @@ export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | un
   if (s.timeline) {
     const origin = s.timeline.from, changes = s.carryChanges ?? [], next = nextSteps(s, later);
     // #10161: a later bundle begins with where each body was just before it, often past its last step in the one before: it is there at its
-    // record's own time, not from the bundle's start on
-    const walking = first ? [] : s.nodes.filter((n) => n.at !== null && n.at < origin && isBody(n)), since = Math.min(...walking.map((n) => n.at!));
+    // record's own time, not from the bundle's start on. Not one that sat down, got up or came in just as the bundle began: its record
+    // has the time of its last step before that
+    const walking = first ? [] : s.nodes.filter((n) => n.at !== null && n.at < origin && isBody(n) && bridge.hasIn(n)), since = Math.min(...walking.map((n) => n.at!));
     if (walking.length) bridge.receive({ t: 'part', p: { number: 0, from: since, to: since, nodes: walking, removed: [], samples: [] } });
     // Initial nodes already include every effect <= origin. Earlier carry events retain assignment provenance only.
     feed(origin, s.nodes, [], s.samples, changes.filter((c) => c.at <= origin && !c.pose), next.get(-1));

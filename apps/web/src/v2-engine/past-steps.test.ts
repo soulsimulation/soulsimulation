@@ -93,3 +93,28 @@ test('no step is made up: one whose next step the history does not have stands a
   const { x } = await past([...walk(0, 4.4, 1.1), ...walk(9.4, 20, 1.1, 9)], walk(0.2, 20, 0.2).map((w) => w.s), 9);
   assert.ok(x.slice(4.4 * 20).every((v) => Math.abs(v - 4.4 * SPEED) < 0.001), 'it stands until then');
 });
+
+/** A chair `x` metres on, and the walker's record on it (or beside it again) at `s` seconds: its time is that of its last step, at `last`. */
+const chair = (x: number): HistoryTransition => ({ at: T0 + S / 2, nodes: [{ ...node('t.1', 'w.0', Math.round(x * S)), kind: 'souls:chair@1', slots: [[1, 0, 460, 0, 0, 1]] }], removed: [], samples: [] });
+const sits = (s: number, last: number): HistoryTransition => ({ at: T0 + Math.round(s * S), nodes: [node('b.1', 't.1', 0, T0 + Math.round(last * S), 1)], removed: [], samples: [] });
+const rises = (s: number, last: number, x: number): HistoryTransition => ({ at: T0 + Math.round(s * S), nodes: [node('b.1', 'w.0', Math.round(x * S), T0 + Math.round(last * S))], removed: [], samples: [] });
+
+test('who sits down or gets up in the very moment a bundle begins does it then, not at its last step before', async () => {
+  const beside = walk(0.2, 20, 0.2).map((w) => w.s), at = 6 * SPEED;
+  for (const [what, said, also] of [
+    ['sits down', walk(0, 5.5, 1.1), [chair(at), sits(6, 5.5)]],
+    ['gets up', walk(0, 3.3, 1.1), [chair(4 * SPEED), sits(4, 3.3), rises(6, 3.3, at)]],
+  ] as const) {
+    const [cut, whole] = [await past(said, beside, 10, [0, 6], [...also]), await past(said, beside, 10, [0], [...also])];
+    assert.deepEqual(cut.x, whole.x, `it ${what}: the same as inside a bundle`);
+    assert.ok(cut.x.slice(0, 6 * 20).every((v) => Math.abs(v - at) > 0.5) && cut.x.slice(6 * 20 + 1).every((v) => Math.abs(v - at) < 0.001), `it ${what} at 6 s`);
+  }
+});
+
+test('a place somebody takes is no next step: nobody is on the way to it before the second it is taken in', async () => {
+  // a place to stand in: into a seat the page draws no way at all
+  const entry = new TextEncoder().encode(JSON.stringify({ owner: 'thing', slots: { place: { admits: 'body', posture: 'stand', at_mm: [0, 0, 0], yaw_mdeg: 0 } } })), stand = chair(6 * SPEED);
+  stand.nodes = [{ ...node('k.1', null), kind: 'souls:kind@1', defines: 'fixture:step@1', entry }, { ...stand.nodes[0], kind: 'fixture:step@1', slots: [[1, 0, 0, 0, 0, 1]] }];
+  const { x } = await past(walk(0, 5.5, 1.1), walk(0.2, 20, 0.2).map((w) => w.s), 10, [0], [stand, sits(6.5, 5.5)]), said = x.slice(5.5 * 20, 7 * 20).map((v) => v.toFixed(2)).join(' ');
+  assert.ok(x.slice(5.5 * 20, 6 * 20).every((v) => Math.abs(v - 5.5 * SPEED) < 0.001) && x.slice(6.5 * 20 + 1).every((v) => Math.abs(v - 6 * SPEED) < 0.001), said);
+});

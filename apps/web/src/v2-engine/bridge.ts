@@ -1072,6 +1072,9 @@ export class V2Bridge {
     return (!!n && isBody(n)) || [...this.nodes.values()].some((x) => !!x.soul && soulIdOf(x.soul) === soul);
   }
 
+  /** #10161: whether node `n` is in the same frame and slot in the last record received of it. */
+  hasIn(n: Pick<NodeRec, 'id' | 'parent' | 'slot'>): boolean { const w = this.nodes.get(n.id); return !!w && w.parent === n.parent && w.slot === n.slot; }
+
   /** R3b: the bodies the stream says the Souls of `grants` (the view token's) drive, as the page keys them. */
   bodiesOf(grants: readonly string[]): string[] {
     const souls = new Set(grants.map(soulIdOf));
