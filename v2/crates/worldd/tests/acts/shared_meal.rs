@@ -9,9 +9,9 @@
 //! `cargo test -p worldd --test acts shared_meal -- --nocapture`.
 use super::*;
 
-/// Every move the parts of `links` were given, in log order: the body, the node it aims at and the contact it names
-/// (the `souls:form-move` record a viewer draws it from).
-fn part_moves(store: &Mem, links: &[Id]) -> Vec<(Id, Id, String)> {
+/// Every move the parts of `links` were given, in log order: the body, the node it aims at, the contact it names and
+/// the hands it is made with (the `souls:form-move` record a viewer draws it from).
+fn part_moves(store: &Mem, links: &[Id]) -> Vec<(Id, Id, String, Vec<String>)> {
     let scopes: Vec<_> = links.iter().map(|l| worldd::parts::scope_of(*l)).collect();
     let mut out = Vec::new();
     for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
@@ -39,7 +39,18 @@ fn part_moves(store: &Mem, links: &[Id]) -> Vec<(Id, Id, String)> {
                     Some(Value::Text(t)) => t.as_str().to_owned(),
                     _ => String::new(),
                 };
-                out.push((body, target, contact));
+                let hands = match r.get(&4) {
+                    Some(Value::Array(limbs)) => limbs
+                        .iter()
+                        .filter_map(|l| match l {
+                            Value::Bytes(b) => String::from_utf8(b.clone()).ok(),
+                            _ => None,
+                        })
+                        .filter(|l| l.starts_with("souls:hand-"))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                out.push((body, target, contact, hands));
             }
         }
     }
@@ -191,6 +202,9 @@ fn lunch_with(diners: usize, listed_later: bool) {
     const ROLL: &str = include_str!("../../../../../content/kinds/food/bread_roll.json");
     let roll_kind = fullname("eden:bread_roll");
     rules.push((roll_kind.clone(), parse(ROLL).unwrap()));
+    // The cook's ladle, which it takes with the pot (#9134).
+    const LADLE: &str = include_str!("../../../../../content/kinds/food/ladle.json");
+    rules.push((fullname("eden:ladle"), parse(LADLE).unwrap()));
     let slot_of = |n: &str| {
         let i = meal
             .get("slots")
@@ -214,6 +228,18 @@ fn lunch_with(diners: usize, listed_later: bool) {
     for k in 0..n {
         built.push(create(member(k), WALKER, g, at(k)));
     }
+    // #10386: with two diners the cook comes with a thing in its left hand, so its ladle goes to the right.
+    let cook_hand = if diners == 2 {
+        let (_, mut held) = create(id(690), VESSEL, member(0), Vec3::ZERO);
+        if let Change::Create { pose, .. } = &mut held {
+            pose.frame.slot = Some(1);
+            pose.support = Support::Slot;
+        }
+        built.push((member(0), held));
+        "souls:hand-right"
+    } else {
+        "souls:hand-left"
+    };
     let initial = world_of(zone_place(), built);
     let store = Mem::with(Vec::new());
     let start = |table: &Json, store: Mem| {
@@ -320,10 +346,7 @@ fn lunch_with(diners: usize, listed_later: bool) {
         t += 200;
     }
     let r = replay(&initial, &store);
-    assert!(
-        link_of(&r, circle(), "cook", member(0)).is_some(),
-        "{label}: the cook's link"
-    );
+    let cook_link = link_of(&r, circle(), "cook", member(0)).expect("the cook's link");
     let links: Vec<Id> = (1..n)
         .map(|k| link_of(&r, circle(), "diner", member(k)).expect("the diner's link"))
         .collect();
@@ -550,10 +573,38 @@ fn lunch_with(diners: usize, listed_later: bool) {
             );
         }
     }
+    // #9134: the cook's part is to ladle: it starts once its serve is over (`serve` lasts 1.2 s past its contact), its
+    // hand goes to the pot each time, and it ends with the meal, at most one of `serve`'s phases and a tick later.
+    let at_pot = [cook_link];
+    let (ladling, _) = part_runs(&store, &at_pot);
     assert!(
-        !runs.iter().any(|r| r.body == member(0)),
-        "{label}: the cook has no part"
+        ladling
+            .iter()
+            .any(|r| r.started >= served && r.started - served <= 2_000_000),
+        "{label}: the cook ladles once it has served"
     );
+    for r in &ladling {
+        assert_eq!(r.body, member(0), "{label}: the cook alone ladles");
+        let end = r.ended.as_ref().map(|e| e.0);
+        assert!(
+            r.started < finished && end.is_some_and(|e| e <= finished + 1_250_000),
+            "{label}: the ladling ends with the meal: {end:?} (finished {finished})"
+        );
+    }
+    let ladled = part_moves(&store, &at_pot);
+    assert!(!ladled.is_empty(), "{label}: the cook's hand moves");
+    for (body, target, contact, hands) in &ladled {
+        assert_eq!(
+            (*body, *target, contact.as_str()),
+            (member(0), circle(), "pot"),
+            "{label}: the cook's hand at the pot"
+        );
+        assert_eq!(
+            hands,
+            &[cook_hand],
+            "{label}: the hand that holds its ladle"
+        );
+    }
     // #8301: each diner's eating hand goes to the bowl of its own place: every dine move it is given names the table
     // and the contact its slot's `hands_at` names, as the page draws it.
     let names: Vec<&str> = meal
@@ -574,7 +625,7 @@ fn lunch_with(diners: usize, listed_later: bool) {
             .unwrap();
         let mine: Vec<_> = moves.iter().filter(|m| m.0 == member(k)).collect();
         assert!(!mine.is_empty(), "{label}: diner {k}'s hand moves");
-        for (_, target, contact) in &mine {
+        for (_, target, contact, _) in &mine {
             assert_eq!(*target, circle(), "{label}: diner {k} eats at the table");
             assert_eq!(contact, own, "{label}: diner {k}'s hand at its own bowl");
         }

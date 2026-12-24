@@ -10,6 +10,8 @@
 //!   ends other than it would.
 //! - **On ground that changes**: a wall across its way, a house over it, a load set down on it: it stops before it, on the
 //!   tick, and has another walk soon; so does one a start finds a walk of on ground that changed while the world was away.
+//! - **As one is placed**: alone, with a hundred others, there as the world begins, moved by its creator or let out of a pen,
+//!   it takes its first step within seconds, and a hundred do not take theirs together.
 //! - **The world's own**: nobody else writes a walk; a thing taken away or put elsewhere is followed; nothing of it keeps a
 //!   world awake.
 //!
@@ -34,6 +36,7 @@ use replica::world_model::{Audience, plain};
 use sim::edit::{Committed, commit, plan};
 use sim::ground::scene::F_SOLIDS;
 use sim::host::Carried;
+use sim::roam::keep::Mover;
 use sim::walk::town::Town;
 use skills::wind_down;
 use worldd::bodies::{Ask, Asked, Bodies};
@@ -1328,6 +1331,90 @@ fn minutes(or: i64) -> i64 {
     said.and_then(|v| v.parse().ok()).unwrap_or(or)
 }
 
+/// Where a walker will be four seconds on, by every corner left of its way: one who walks alone is there. By the next corner
+/// and the end alone it is somewhere else as soon as there are more.
+#[test]
+fn a_walkers_whole_way_ahead_is_known() {
+    const ON: i64 = 4 * M;
+    let mut w = W::new(0, 0);
+    let one = w.person(1);
+    let mut acts = Minter::new(Scope([0x34; 16]));
+    // What was said of the time to come: for when, by all corners, and by the next one and the end.
+    let mut said: Vec<(i64, [i64; 2], [i64; 2])> = Vec::new();
+    let (mut asked, mut off) = (0, [0; 2]);
+    // How many ticks were walked with so many points left.
+    let mut points: BTreeMap<usize, u32> = BTreeMap::new();
+    // From one side of the houses to the other, so that the way has corners.
+    for trip in 0..160 {
+        let to = Vec3::new(
+            some(trip, 15, -90 * M, 110 * M),
+            0,
+            some(trip, 19, -40 * M, 100 * M),
+        );
+        let id = acts.mint().expect("an id");
+        let ask = Ask::Walk {
+            node: w.ground,
+            point: Some(to),
+            gait: None,
+        };
+        let asks = Asked {
+            body: one,
+            actor: Actor::Soul(one),
+            ask,
+            fallbacks: Vec::new(),
+        };
+        w.bodies.agent_acted(one, w.now);
+        if w.bodies
+            .start(vec![(id, asks)])
+            .iter()
+            .any(|(_, r)| r.is_err())
+        {
+            continue;
+        }
+        said.clear();
+        for _ in 0..180 * M / TICK {
+            if !w.tick(&[]).1.is_empty() {
+                break;
+            }
+            let body = w.bodies.runner.controller.body(one).expect("a body");
+            let (at, speed) = (flat(body.pose.position), dist([0; 2], flat(body.linear)));
+            if let Some((_, all, short)) = said.iter().find(|s| s.0 == w.now) {
+                asked += 1;
+                off[0] += i64::from(dist(at, *all) > 300_000);
+                off[1] += i64::from(dist(at, *short) > 300_000);
+            }
+            let Some((node, corners)) = w.bodies.town.corners_left(one) else {
+                continue;
+            };
+            *points.entry(corners.len()).or_default() += 1;
+            // While it still speeds up it is not told apart from one who goes slowly.
+            if node != w.ground || corners.len() < 3 || speed < 1_200_000 {
+                continue;
+            }
+            let goes = |ahead: Vec<[i64; 2]>| {
+                let m = Mover {
+                    at,
+                    ahead,
+                    speed,
+                    room: ROOM,
+                };
+                m.after(ON)
+            };
+            let short = vec![corners[0], corners[corners.len() - 1]];
+            said.push((w.now + ON, goes(corners), goes(short)));
+        }
+    }
+    println!(
+        "{asked} times foreseen: {} more than 0.3 m off by all corners, {} by the next and the end; ticks with so many \
+         points left: {points:?}",
+        off[0], off[1]
+    );
+    assert!(asked > 500, "{asked}");
+    // Measured: one in 18 by all corners (a walk rounds them), one in four by the next and the end.
+    assert!(off[0] * 10 <= asked, "{} of {asked} off", off[0]);
+    assert!(off[1] > 4 * off[0], "{} and {} off", off[1], off[0]);
+}
+
 /// Twelve of them and eight walkers who go from one's home to another's, stand there a while and go on.
 #[test]
 fn among_walkers_they_make_way() {
@@ -1423,16 +1510,15 @@ fn among_walkers_they_make_way() {
     );
 }
 
-/// What they cost a tick and the log: none, 12, 100 and 200 of them, with nobody there and among eight who walk. Read
-/// it on a machine with nothing else to do, from
+/// What they cost a tick and the log: none, 12, 100 and 200 of them, with nobody there, among eight who walk, and for five
+/// minutes among 200 who go to and fro between them. Read it on a machine with nothing else to do, from
 /// `cargo test --release -p worldd --test roam -- --ignored --nocapture what_they_cost`.
 #[test]
 #[ignore = "a measurement"]
 fn what_they_cost() {
-    let for_min = minutes(60);
     println!("things people   mean us  most us a tick   records an hour  bytes an hour");
-    for n in [0, 12, 100, 200] {
-        for crowd in [0u64, 8] {
+    for n in [0, 12, 100, 200, 1_000] {
+        for (crowd, for_min) in [(0u64, minutes(60)), (8, minutes(60)), (200, 5)] {
             let mut w = W::new(n, 0);
             let people: Vec<Id> = (0..crowd).map(|k| w.person(k)).collect();
             w.settle();
@@ -1454,4 +1540,247 @@ fn what_they_cost() {
             );
         }
     }
+}
+
+/// Every entry under `dir`, by its kind.
+fn read_entries(dir: &std::path::Path, out: &mut Vec<(String, Json)>) {
+    let files = std::fs::read_dir(dir).expect("the entries' folder");
+    let mut paths: Vec<_> = files.map(|e| e.expect("a file").path()).collect();
+    paths.sort();
+    for p in paths {
+        if p.is_dir() {
+            read_entries(&p, out);
+        } else if p.extension().is_some_and(|x| x == "json") {
+            let text = std::fs::read_to_string(&p).expect("a file");
+            let said = replica::rules::json::parse(&text).ok();
+            let of = |v: Json| Some((v.get("kind").and_then(Json::str)?.to_owned(), v));
+            out.extend(said.and_then(of));
+        }
+    }
+}
+
+/// The same in a world of a facts file, `ROAM_FACTS` (`v2/tools/import-eden/README.md`), with the library's entries:
+/// placed within 110 m of its middle, and, with `ROAM_WIDE=<m>`, as far as that to each side with nobody there. What the
+/// first tick takes, which reads the whole tree; what the two minutes do in which each finds its first walk; the walking
+/// itself; and the second after a wall was put across one's way.
+#[test]
+#[ignore = "a measurement"]
+fn what_they_cost_in_a_world_of_facts() {
+    let text = std::env::var("ROAM_FACTS").expect("ROAM_FACTS: a facts file");
+    let text = std::fs::read_to_string(text).expect("the facts");
+    let mut library = Vec::new();
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds");
+    read_entries(std::path::Path::new(dir), &mut library);
+    let library = Arc::new(Json::Obj(library));
+    let wide = std::env::var("ROAM_WIDE").ok().and_then(|v| v.parse().ok());
+    let for_min = minutes(10);
+    let us = |ns: u64| ns as f64 / 1_000.0;
+    let mean = |c: &Cost| us(c.ns) / f64::from(c.ticks);
+    let mut arms = Vec::new();
+    for n in [0, 12, 100, 200] {
+        arms.extend([(n, 0, 110), (n, 8, 110)]);
+        arms.extend(wide.filter(|_| n > 0).map(|wide| (n, 0, wide)));
+    }
+    println!(
+        "things people within m   have a walk   first tick us   choosing: mean most   walking: mean most   \
+         a wall: most of the second after it   bytes an hour"
+    );
+    for (n, crowd, far) in arms {
+        let mut w = W::of(&text, [[-far, far]; 2], n, 0);
+        w.entries = Arc::clone(&library);
+        let people: Vec<Id> = (0..crowd).map(|k| w.person(k)).collect();
+        w.tick(&[]);
+        let first = std::mem::take(&mut w.cost);
+        let walking = w.settle();
+        let choosing = std::mem::take(&mut w.cost);
+        stroll(&mut w, &people, for_min);
+        let goes = std::mem::take(&mut w.cost);
+        let one = w.things.keys().next().map(|id| w.at(*id));
+        let at = one.unwrap_or(Vec3::ZERO);
+        let wall = w.boxed(
+            1,
+            Vec3::new(at.x + 2 * M, at.y, at.z),
+            [60_000, M],
+            [0, 2 * M],
+        );
+        let (_, effects) = w.build(vec![wall]);
+        w.tick(&effects);
+        for _ in 1..M / TICK {
+            w.tick(&[]);
+        }
+        println!(
+            "{n:6} {crowd:6} {far:8}   {walking:11}   {:13.0}   {:14.1} {:7.0}   {:13.1} {:7.0}   {:35.0}   {:13}",
+            us(first.most),
+            mean(&choosing),
+            us(choosing.most),
+            mean(&goes),
+            us(goes.most),
+            us(w.cost.most),
+            goes.bytes * 60 / u64::try_from(for_min).unwrap()
+        );
+    }
+}
+
+/// How long after now each of `ids` has a walk with somewhere to go, and takes its first step, ms; `effects` are the first
+/// tick's.
+fn first_steps(w: &mut W, ids: &[Id], effects: &[Effect]) -> BTreeMap<Id, [i64; 2]> {
+    let begun = w.now;
+    let mut effects = effects;
+    let mut was: BTreeMap<Id, [i64; 2]> = ids.iter().map(|id| (*id, flat(w.home(*id)))).collect();
+    let (mut walks, mut out) = (BTreeMap::new(), BTreeMap::new());
+    while out.len() < ids.len() && w.now - begun < 120 * M {
+        w.tick(effects);
+        effects = &[];
+        let ms = (w.now - begun) / 1_000;
+        for id in ids {
+            if !walks.contains_key(id)
+                && w.walk(*id).is_some_and(|m| m.roam.walk().places.len() > 1)
+            {
+                walks.insert(*id, ms);
+            }
+            let at = flat(w.at(*id));
+            if was.insert(*id, at) != Some(at) && !out.contains_key(id) {
+                out.insert(*id, [walks.get(id).copied().unwrap_or(-1), ms]);
+            }
+        }
+    }
+    out
+}
+
+/// Says and checks what [`first_steps`] gave for `of` things: each goes within 4.1 s of its walk, and few in one tick.
+fn set_out(what: &str, of: usize, steps: &BTreeMap<Id, [i64; 2]>) {
+    let mut ticks = BTreeMap::new();
+    for [_, step] in steps.values() {
+        *ticks.entry(*step).or_insert(0) += 1;
+    }
+    let most = |f: fn(&[i64; 2]) -> i64| steps.values().map(f).max().unwrap_or(0);
+    let together: usize = ticks.values().copied().max().unwrap_or(0);
+    let (written, first) = (most(|s| s[0]), most(|s| s[1]));
+    let from = most(|s| s[1] - s[0]);
+    println!(
+        "{what}: {} of {of} set out; the last walk is written after {written} ms, the last first step taken after {first} ms, \
+         {from} ms after its walk at most; {together} in one tick at most",
+        steps.len()
+    );
+    assert!(
+        steps.values().all(|s| s[0] >= 0),
+        "{what}: one goes with no walk"
+    );
+    assert!(from <= 4_100, "{what}: one stood {from} ms on its walk");
+    assert!(
+        together * 8 <= of.max(8),
+        "{what}: {together} of {of} in one tick"
+    );
+}
+
+#[test]
+fn what_is_placed_sets_out_within_seconds() {
+    // There as the world begins, as a template's are.
+    let mut w = W::new(80, 20);
+    let ids: Vec<Id> = w.things.keys().copied().collect();
+    let steps = first_steps(&mut w, &ids, &[]);
+    set_out("a hundred as the world begins", 100, &steps);
+    assert!(steps.len() >= 85, "{} set out", steps.len());
+
+    // A hundred by one edit in a world that runs, where nothing roamed.
+    let mut w = W::new(0, 0);
+    w.tick(&[]);
+    let kind = defined::read(&small(), &|_| false).expect("a record").full;
+    let spots = (0..).filter_map(|k| {
+        let p = [some(k, 1, -90 * M, 110 * M), some(k, 2, -40 * M, 100 * M)];
+        w.stands(p).map(|y| Vec3::new(p[0], y, p[1]))
+    });
+    let ops = spots
+        .take(100)
+        .zip(1..)
+        .map(|(at, name)| w.place(name, &kind, at))
+        .collect();
+    let done = w.commits(ops).expect("placed");
+    let ids: Vec<Id> = done.names.values().copied().collect();
+    let steps = first_steps(&mut w, &ids, &done.part.effects);
+    set_out("a hundred placed at once", 100, &steps);
+    assert!(steps.len() >= 85, "{} set out", steps.len());
+
+    // One by itself, and then put elsewhere, twenty times over.
+    let mut w = W::new(1, 0);
+    let id = *w.things.keys().next().expect("one");
+    let mut late = Vec::new();
+    let mut k = 0;
+    for turn in 0..20 {
+        let steps = if turn == 0 {
+            first_steps(&mut w, &[id], &[])
+        } else {
+            let to = loop {
+                k += 1;
+                let p = [some(k, 9, -25 * M, 25 * M), some(k, 10, -25 * M, 25 * M)];
+                if let Some(y) = w.stands(p) {
+                    break Vec3::new(p[0], y, p[1]);
+                }
+            };
+            let done = w.commits(vec![to_place(id, to)]).expect("moved");
+            first_steps(&mut w, &[id], &done.part.effects)
+        };
+        let Some([_, step]) = steps.get(&id) else {
+            println!("round {turn}: it has nowhere to go there");
+            continue;
+        };
+        late.push(*step);
+        for _ in 0..some(turn, 11, 5, 60) * M / TICK {
+            w.tick(&[]);
+        }
+    }
+    late.sort_unstable();
+    println!("one placed or moved: its first step after {late:?} ms");
+    assert!(late.len() >= 17, "{} of 20", late.len());
+    assert!(late.iter().all(|ms| *ms <= 5_000), "{late:?}");
+}
+
+/// Placed in a pen too small to walk in it stands; the pen taken away, it goes.
+#[test]
+fn one_let_out_of_a_pen_sets_out_within_seconds() {
+    let mut out = 0;
+    for n in 0..6 {
+        let mut w = W::new(n + 1, 0);
+        let ids: Vec<Id> = w.things.keys().copied().collect();
+        let id = ids[usize::try_from(n).unwrap()];
+        let home = w.home(id);
+        let wall = |name, x: i64, z: i64| {
+            let half = if x == 0 {
+                [900_000, 100_000]
+            } else {
+                [100_000, 900_000]
+            };
+            w.boxed(
+                name,
+                Vec3::new(home.x + x, home.y, home.z + z),
+                half,
+                [0, 2 * M],
+            )
+        };
+        let side = 750_000;
+        let ops = vec![
+            wall(1, side, 0),
+            wall(2, -side, 0),
+            wall(3, 0, side),
+            wall(4, 0, -side),
+        ];
+        let (put, effects) = w.build(ops);
+        let mut effects = &effects[..];
+        for _ in 0..30 * M / TICK {
+            w.tick(effects);
+            effects = &[];
+            assert_eq!(flat(w.at(id)), flat(home), "case {n}: it stands in its pen");
+        }
+        let away = |id: &Id| Op::Remove {
+            node: Ref::Node(*id),
+        };
+        let (_, effects) = w.build(put.values().map(away).collect());
+        let steps = first_steps(&mut w, &[id], &effects);
+        println!("case {n}, let out: {:?} ms", steps.get(&id));
+        if let Some([_, step]) = steps.get(&id) {
+            assert!(*step <= 5_000, "case {n}: {step} ms");
+            out += 1;
+        }
+    }
+    assert!(out >= 4, "{out} of 6 set out");
 }

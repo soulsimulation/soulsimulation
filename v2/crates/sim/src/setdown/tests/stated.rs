@@ -8,16 +8,16 @@ use replica::tree::{F_BORROWS, F_SCALE, Sizes};
 use replica::world_model::plain;
 
 /// Four legs 60 mm square, 700 mm high: all the boxes a table with a thin top has.
-const LEGS: [[i64; 7]; 4] = [
+pub(super) const LEGS: [[i64; 7]; 4] = [
     [-520, -320, 30, 30, 0, 0, 700],
     [520, -320, 30, 30, 0, 0, 700],
     [-520, 320, 30, 30, 0, 0, 700],
     [520, 320, 30, 30, 0, 0, 700],
 ];
-const TABLE: &str = r#"[{"top_mm": 750, "size_mm": [1160, 760]}]"#;
+pub(super) const TABLE: &str = r#"[{"top_mm": 750, "size_mm": [1160, 760]}]"#;
 
 /// A thing's boxes, as its field 12 holds them.
-fn solids(rows: &[[i64; 7]]) -> Value {
+pub(super) fn solids(rows: &[[i64; 7]]) -> Value {
     let int = |n: i64| match u64::try_from(n) {
         Ok(u) => Value::Uint(u),
         Err(_) => Value::Nint(n.unsigned_abs() - 1),
@@ -28,7 +28,7 @@ fn solids(rows: &[[i64; 7]]) -> Value {
 
 /// A holder on the ground and, 3 m east and `up` µm, a thing turned by `turn` that has the boxes `solids` and whose
 /// kind's entry is `entry`, at `scale`.
-fn stands(
+pub(super) fn stands(
     e: &mut Eden,
     entry: &Json,
     solids: Value,
@@ -49,7 +49,7 @@ fn stands(
 }
 
 /// An entry that states the tops `tops`.
-fn with_tops(tops: &str) -> Json {
+pub(super) fn with_tops(tops: &str) -> Json {
     parse(&format!(r#"{{"geometry": {{"tops": {tops}}}}}"#)).unwrap()
 }
 
@@ -351,4 +351,22 @@ fn every_library_top_takes_two_mugs() {
             assert_eq!(r.name, "setdown.no-room", "{name}: {}", r.detail);
         }
     }
+}
+
+/// Two footprints meet on the plan when they overlap by more than nothing: side by side they do not, nor does a turned
+/// one whose bounds alone reach the other; a thing of no size meets the one it lies inside.
+#[test]
+fn footprints_meet_where_they_overlap() {
+    let square = |x: i64, z: i64, r: i64| {
+        [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(|[u, v]| [x + u * r, z + v * r])
+    };
+    let turned = |x: i64, z: i64, r: i64| [[x, z - r], [x + r, z], [x, z + r], [x - r, z]];
+    let (one, meets) = (square(0, 0, 50), crate::setdown::overlap);
+    assert!(meets(&one, &one));
+    assert!(meets(&one, &square(99, 0, 50)));
+    assert!(!meets(&one, &square(100, 0, 50)), "side by side");
+    assert!(meets(&one, &turned(90, 90, 100)));
+    assert!(!meets(&one, &turned(110, 110, 100)), "its bounds alone");
+    assert!(meets(&square(0, 0, 0), &one), "a point inside");
+    assert!(!meets(&square(50, 0, 0), &one), "a point on its side");
 }

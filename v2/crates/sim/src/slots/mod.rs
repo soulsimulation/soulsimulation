@@ -1034,9 +1034,16 @@ pub fn slot_taken(thing: Id, slot: u64, most: usize) -> Refusal {
     }
 }
 
+/// What a rise is told while its body is still on foot on its way to its place.
+pub const ON_ITS_WAY: &str = "you are still on your way into your place; next: wait until you are in it, then rise; \
+     or stop, or walk off, which frees you at once";
+/// And while it lets itself down into it, which runs to its end.
+const ON_ITS_WAY_DOWN: &str =
+    "you are still on your way into your place; next: wait until you are in it, then rise";
+
 /// The refusal `not-seated` of a rise by a body in no place, or `on_way` (into its place, or out of it): what is so, and
 /// what to do next.
-fn not_seated(on_way: Option<&'static str>) -> Refusal {
+pub fn not_seated(on_way: Option<&'static str>) -> Refusal {
     Refusal {
         name: "not-seated",
         detail: on_way
@@ -1133,7 +1140,7 @@ pub fn placed_off(
     if let Ok(b) = floor.place_built(id, frame, at, facing, build) {
         return Ok(b);
     }
-    let Some((_, to)) = crate::ground::exits::nearest(floor.pieces(), at) else {
+    let Some((_, to)) = floor.nearest(at) else {
         return refuse("off-surface", format!("({}, {}) µm: no ground", at.x, at.z));
     };
     let mut b = floor.place_built(id, frame, to, facing, build)?;
@@ -1537,6 +1544,9 @@ pub struct Slots {
     /// #8726: the things that moved while a body was on its way into or out of one of their places, so those could not
     /// follow ([`Slots::follow`]): read again once they can ([`Slots::to_read_again`]).
     stale: BTreeSet<Id>,
+    /// #4932: the things put down where their courses had them, until their places have followed them there
+    /// ([`Slots::puts_down`]).
+    unfollowed: BTreeSet<Id>,
     /// #8794: the places nobody can stand at to take them, not offered until somebody can ([`Slots::set_ground`]).
     /// Worked out from the ground, never stored: a world opened again works it out again.
     no_ground: BTreeSet<Key>,
@@ -1639,6 +1649,7 @@ impl Slots {
     pub fn moving(&mut self, thing: Id, course: &crate::courses::Course, home: Vec3) -> R<()> {
         self.moving.insert(thing, (course.load()?, home));
         self.driven.remove(&thing);
+        self.unfollowed.remove(&thing);
         Ok(())
     }
 
@@ -1685,11 +1696,13 @@ impl Slots {
 
     /// Whether `thing` was moved, or put down, and its places have not followed it yet ([`Slots::follow`]).
     pub fn follows(&self, thing: Id) -> bool {
-        self.stale.contains(&thing) || self.calling.get(&thing).is_some_and(|c| c.to.is_some())
+        self.stale.contains(&thing)
+            || self.unfollowed.contains(&thing)
+            || self.calling.get(&thing).is_some_and(|c| c.to.is_some())
     }
 
     /// #4932: thing `thing` is driven on `course`, over ground where it may stop anywhere: nobody gets on or off it, at
-    /// its course's end neither, until it is put down there ([`Slots::stands`]). Called again when its course changes.
+    /// its course's end neither, until it is put down there ([`Slots::puts_down`]). Called again when its course changes.
     pub fn drives(&mut self, thing: Id, course: &crate::courses::Course) -> R<()> {
         let end = course.stations.last().map_or(Vec3::ZERO, |s| s.at);
         self.moving(thing, course, end)?;
@@ -1697,12 +1710,38 @@ impl Slots {
         Ok(())
     }
 
-    /// #4932: thing `thing` moves on no course any more: it stands where it is put down, its places with it
-    /// ([`Slots::follow`]).
+    /// #4932: thing `thing` moves on no course any more: it stands where it was put last, and its places are there.
     pub fn stands(&mut self, thing: Id) {
         self.moving.remove(&thing);
         self.calling.remove(&thing);
         self.driven.remove(&thing);
+        self.unfollowed.remove(&thing);
+    }
+
+    /// #4932: thing `thing` moves on no course any more and is put down where its course had it. Nobody gets on or off it
+    /// before that is written and its places have followed it there ([`Slots::follow`]): until then they are given by
+    /// where it stood before its course.
+    pub fn puts_down(&mut self, thing: Id) {
+        self.stands(thing);
+        self.unfollowed.insert(thing);
+    }
+
+    /// Whether `thing` was [put down](Slots::puts_down) and its places are still where it stood before.
+    pub fn is_put_down(&self, thing: Id) -> bool {
+        self.unfollowed.contains(&thing)
+    }
+
+    /// Whether any thing was [put down](Slots::puts_down) whose places have not followed it.
+    pub fn any_put_down(&self) -> bool {
+        !self.unfollowed.is_empty()
+    }
+
+    /// Those [put down](Slots::puts_down), as is `written` by now, that have no places to follow them, or are gone, are
+    /// waited for no longer. One somebody is still on their way into or out of is read again.
+    pub fn followed(&mut self, written: impl Fn(Id) -> bool) {
+        let stale = &self.stale;
+        self.unfollowed
+            .retain(|t| stale.contains(t) || !written(*t));
     }
 
     /// #4932: where thing `thing` is at `now` while it is driven, in the open ground's frame.
@@ -1896,6 +1935,33 @@ impl Slots {
         None
     }
 
+    /// Why the rise of `body`, in a place, would not free its legs now, and what does (#10315): it is on its way down or
+    /// up, or what it sits in is away from its stop, or not at rest. None where a rise does.
+    pub fn rise_waits(&self, body: Id, now: Micros) -> Option<String> {
+        let key = *self.by_body.get(&body)?;
+        match self.held.get(&key)?.state {
+            State::Lowering { .. } => {
+                let words = "you are still on your way down into it; next: wait until you are in it, rise, then ask again";
+                return Some(words.to_owned());
+            }
+            State::Rising(_) => {
+                let words =
+                    "you are getting up already; next: wait until you stand, then ask again";
+                return Some(words.to_owned());
+            }
+            State::Seated(_) => (),
+        }
+        // As [`Slots::rise`] judges it: a cabin with time left at its stop to stand up in.
+        let to_stand = crate::links::boarding::CROSSING;
+        let r = (self.leavable(key.0, now).err())
+            .or_else(|| self.at_rest(key.0).err())
+            .or_else(|| self.stop_now(seat_of(key), now, to_stand).err())?;
+        Some(match r.detail.contains("next: ") {
+            true => r.detail,
+            false => format!("{}; next: rise there, then ask again", r.detail),
+        })
+    }
+
     /// Whether the seat of `thing` in `slot` moves with its cabin (N14).
     pub fn runs(&self, thing: Id, slot: u64) -> bool {
         self.runs.contains_key(&(thing, slot))
@@ -1967,6 +2033,13 @@ impl Slots {
     /// That the moving `thing` does not stand at its home at `now` with `left` of its stop to spare, in words, and in
     /// how many whole seconds it does, when its course brings it back; `None` while it does, or does not move.
     fn off_its_stop(&self, thing: Id, now: Micros, left: Micros) -> Option<Away> {
+        if self.unfollowed.contains(&thing) {
+            let words = format!(
+                "{} is just coming to a stand: nobody gets on or off it before it is put down there; next: ask again",
+                show(thing)
+            );
+            return Some((words, None));
+        }
         let (t, home) = self.moving.get(&thing)?;
         if self.driven.contains(&thing) {
             let words = format!(
@@ -2264,8 +2337,7 @@ impl Slots {
         if let Some(l) = begun.or_else(|| cl.nearest()) {
             return Resumed::Climbs(l);
         }
-        if let Some((_, to)) =
-            crate::ground::exits::nearest_where(floor.pieces(), at, &|p| !sealed(p))
+        if let Some((_, to)) = floor.nearest_where(at, &|p| !sealed(p))
             && let Ok(b) = floor.place_built(id, frame, to, facing, build)
             && cl.way_out(b.pose.position)
         {
@@ -2587,6 +2659,7 @@ impl Slots {
         self.drop_places(thing);
         self.put_places(next);
         self.stale.remove(&thing);
+        self.unfollowed.remove(&thing);
         if let Some(at) = put {
             if let Some((_, home)) = self.moving.get_mut(&thing) {
                 *home = at;
@@ -2596,6 +2669,14 @@ impl Slots {
             }
         }
         true
+    }
+
+    /// The places of `thing` bodies are settled in: the slot of each, and which of the slot's places it is.
+    pub fn settled_on(&self, thing: Id) -> Vec<(u64, u32)> {
+        self.held_on(thing)
+            .filter(|(_, h)| matches!(h.state, State::Seated(_)))
+            .map(|(k, _)| (k.1, k.2))
+            .collect()
     }
 
     /// Each hold of a place of `thing`.
@@ -3679,12 +3760,14 @@ impl Slots {
             let (dx, dz) = (i128::from(p.x - base.x), i128::from(p.z - base.z));
             dx * dx + dz * dz <= i128::from(CLIMB_BOUND) * i128::from(CLIMB_BOUND)
         };
-        let out = crate::ground::exits::nearest_where(floor.pieces(), base, &|p| {
-            within(p)
-                && !floors.sealed(at.floor, p, build)
-                && placed(p).is_some_and(|m| !taken(m.pose.position) && cl.way_out(m.pose.position))
-        })
-        .and_then(|(_, p)| placed(p));
+        let out = floor
+            .nearest_within(base, CLIMB_BOUND, &|p| {
+                within(p)
+                    && !floors.sealed(at.floor, p, build)
+                    && placed(p)
+                        .is_some_and(|m| !taken(m.pose.position) && cl.way_out(m.pose.position))
+            })
+            .and_then(|(_, p)| placed(p));
         let held = |why: String| {
             Ok(LetOut::Held(Refusal {
                 name: NO_WAY_OUT,
@@ -3779,9 +3862,7 @@ impl Slots {
         let driver = match hold.state {
             State::Seated(driver) => driver,
             State::Lowering { .. } => {
-                return Err(not_seated(Some(
-                    "you are still on your way into your place; next: wait until you are in it, then rise",
-                )));
+                return Err(not_seated(Some(ON_ITS_WAY_DOWN)));
             }
             State::Rising(_) => {
                 return Err(not_seated(Some(

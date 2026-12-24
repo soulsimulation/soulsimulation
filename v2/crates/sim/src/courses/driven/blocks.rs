@@ -4,12 +4,15 @@
 //! does. It is [`Is::Shut`] only where the middle of the thing can be nowhere in it, whichever way it is turned; every
 //! other is free, though the thing may not fit there. So where the free blocks do not join two places there is no way
 //! between them, and where they do there may be one.
+//!
+//! Where nothing ends the ground near a block all of it is alike, so one point of it says what it is. Not so in what the
+//! thing's own boxes cut out of the ground ([`Ground::own_near`]): there a block is shut only by a box beside the thing.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
 
-use super::{COVERS, Ground, Make, len};
+use super::{BODY, COVERS, Ground, Make, len, off_ring};
 use crate::ground::SQUARE;
 use crate::ground::scene::Xz;
 
@@ -196,7 +199,11 @@ impl Blocks {
             true => Is::Free,
             false => Is::Shut,
         };
-        if near.is_empty() && !about().chain(plugs()).any(|(d, r)| d - half < r) {
+        let own = ground.own_near(c, half);
+        if own && self.beside(ground, c, half) {
+            return (Is::Shut, Vec::new());
+        }
+        if !own && near.is_empty() && !about().chain(plugs()).any(|(d, r)| d - half < r) {
             return (open(), Vec::new());
         }
         // A place no body can stand, just off the ground's end, that is that near to all of the block.
@@ -216,7 +223,7 @@ impl Blocks {
             let ends_in_it = near.iter().any(|(d, ..)| *d <= half);
             let is = if plugs().any(|(d, r)| d < r) {
                 Is::Shut
-            } else if ends_in_it {
+            } else if ends_in_it || own {
                 Is::Free
             } else {
                 open()
@@ -224,6 +231,22 @@ impl Blocks {
             return (is, Vec::new());
         }
         (Is::Split, near.into_iter().map(|(.., e)| e).collect())
+    }
+
+    /// Whether a box beside the thing shuts all that is within `half` of `c`: from each point of it there is one no body
+    /// can stand at, toward that box, so near that the thing would have it inside its outline ([`Blocks::round`]).
+    fn beside(&self, ground: &Ground, c: Xz, half: i64) -> bool {
+        ground.near.iter().any(|s| {
+            let d = off_ring(&s.ring, c);
+            if d + half + 2_000 > BODY + self.round {
+                return false;
+            }
+            let sides = [0, 1, 2, 3].map(|k| on_line(c, [s.ring[k], s.ring[(k + 1) % 4]]));
+            let to = sides.into_iter().min_by_key(|q| off(c, *q)).unwrap_or(c);
+            let by = i128::from((d - BODY + 1_000).max(0));
+            let toward = |k: usize| (i128::from(to[k] - c[k]) * by / i128::from(d.max(1))) as i64;
+            !ground.open([c[0] + toward(0), c[1] + toward(1)])
+        })
     }
 
     /// The block that holds `p`, and whether it is free.
@@ -280,7 +303,7 @@ impl Blocks {
     }
 
     /// Every block that touches `b`, were it at a corner, and whether it is free.
-    pub fn beside(&mut self, ground: &Ground, b: Block) -> Vec<(Block, bool)> {
+    pub fn next_to(&mut self, ground: &Ground, b: Block) -> Vec<(Block, bool)> {
         let [lo, hi] = bounds(b);
         let mut out = self.over(ground, lo, hi);
         out.retain(|(n, _)| *n != b);
@@ -368,7 +391,7 @@ impl Front {
             if !self.done.insert(b) {
                 continue;
             }
-            for (n, free) in blocks.beside(ground, b) {
+            for (n, free) in blocks.next_to(ground, b) {
                 if free && !self.done.contains(&n) {
                     let dear = DEAR[usize::from(b.0)] + DEAR[usize::from(n.0)];
                     self.comes(n, gone + off(middle(b), middle(n)) * dear / 8, Some(b));

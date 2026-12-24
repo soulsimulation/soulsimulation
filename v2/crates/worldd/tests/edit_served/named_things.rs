@@ -282,10 +282,15 @@ impl Room {
 
     /// Soul `who` sets `thing` down on the top of `on`, where the world puts it.
     pub(super) fn set_on(&mut self, who: usize, thing: &str, on: &str) {
-        let word = Value::Text(Name::new("place:on").unwrap());
-        let to = BTreeMap::from([(1, word), (2, self.made[on].to_value())]);
+        self.set_by(who, thing, "on", on);
+    }
+
+    /// Soul `who` sets `thing` down by `word`, a placement's word, and `by`.
+    pub(super) fn set_by(&mut self, who: usize, thing: &str, word: &str, by: &str) {
+        let place = Value::Text(Name::new(&format!("place:{word}")).unwrap());
+        let to = BTreeMap::from([(1, place), (2, self.made[by].to_value())]);
         let got = self.hands[who].act("hands:set-down", self.made[thing], to);
-        assert_eq!(got.kind, 1, "{thing} set on {on}: {got:?}");
+        assert_eq!(got.kind, 1, "{thing} set {word} {by}: {got:?}");
     }
 
     /// Where `thing` stands in what holds it, µm.
@@ -337,6 +342,12 @@ impl Room {
         let tree = copy.tree();
         let n = tree.node(tree.handle(me).expect("there")).unwrap();
         (n.parent(), n.place().expect("a place").position)
+    }
+
+    /// Where Soul `who`'s feet are once it stands, as the world's last row of its body has them.
+    pub(super) fn feet(&self, who: usize) -> Vec3 {
+        pass(&self.w, Duration::from_millis(500));
+        body_at(&self.w, body_of(&self.w, self.w.souls[who]))
     }
 
     /// Refused as `name`, its words holding `says`, with nothing moved and nothing poured.

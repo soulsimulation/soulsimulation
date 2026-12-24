@@ -91,6 +91,8 @@ pub struct Seek {
     from: Pose,
     to: Xz,
     pub(super) blocks: Blocks,
+    /// How far from its origin the thing asks for ground at most, its riders' steps off it among it, µm.
+    far: i64,
     /// By square of [`EASY`]: where the ground ends within the thing's reach of it, and whether its middle is ground.
     easy: BTreeMap<(i64, i64), (Ends, bool)>,
     stage: Stage,
@@ -118,7 +120,9 @@ impl Seek {
     pub fn new(ground: Ground, make: Make, from: Pose, to: Xz) -> Seek {
         let mut blocks = Blocks::new(&make);
         let stage = Stage::Joined(Joined::new(&mut blocks, &ground, &make, from, to));
+        let stands = make.stands.iter().map(|s| len(*s)).max();
         Seek {
+            far: make.reach().max(stands.unwrap_or(0)) + 2_000,
             ground,
             make,
             from,
@@ -331,6 +335,10 @@ impl Seek {
     /// Tries the way on from one pose.
     fn tries_on(&mut self) -> Option<Found> {
         let may = self.tries > 0 && self.asked < ASKS_MOST && self.since < STUCK;
+        if may && self.open.is_empty() && self.lines == 1 && self.came.is_none() {
+            // Not one step from where it stands has room: no other line changes that.
+            return Some(Found::None(None));
+        }
         let Some(Reverse((_, k))) = self.open.pop().filter(|_| may) else {
             return self.other();
         };
@@ -345,7 +353,6 @@ impl Seek {
             return Some(self.none(way.last().map(|p| p.at)));
         }
         if let Some(p) = self.slips(&way) {
-            println!("SLIPS at {p:?}");
             self.came = Some((0, p.at, self.beside_line(p.at)));
             return self.other();
         }
@@ -493,7 +500,7 @@ impl Seek {
     }
 
     /// [`Ground::clear`], asked first of where the ground ends: where no end of it comes to the thing, and its middle is
-    /// on the ground, all of it is. Only else is each of its points asked.
+    /// on the ground, all of it is. Only else is each of its points asked, and always where its own boxes cut the ground.
     pub(super) fn clear(&mut self, p: Pose) -> bool {
         self.asked += 1;
         let at = p.at.map(|v| v.div_euclid(EASY));
@@ -504,7 +511,9 @@ impl Seek {
         if !ground.apart(make, p) {
             return false;
         }
-        let room = if ends.is_empty() && open {
+        let room = if ground.own_near(p.at, self.far) {
+            ground.room(make, p, axes)
+        } else if ends.is_empty() && open {
             true
         } else if ends.iter().any(|e| make.meets(p, axes, e)) || !ground.open(make.mid(p)) {
             ground.room(make, p, axes)
@@ -517,13 +526,8 @@ impl Seek {
     /// Where the ground ends in the square `at` of [`EASY`] and as far about it as the thing reaches, and whether the
     /// square's middle is ground.
     fn eases(&mut self, at: Xz) -> (Arc<Vec<[Xz; 2]>>, bool) {
-        let make = &self.make;
-        let far = (make.stands.iter().map(|s| len(*s)))
-            .chain([make.reach()])
-            .max();
-        let far = far.unwrap_or(0) + 2_000;
         let (lo, hi) = (at.map(|v| v * EASY), at.map(|v| (v + 1) * EASY));
-        let ends = Arc::new(self.blocks.edges(&self.ground, lo, hi, far));
+        let ends = Arc::new(self.blocks.edges(&self.ground, lo, hi, self.far));
         let open = self.ground.surface.holds(at.map(|v| v * EASY + EASY / 2));
         self.easy.insert((at[0], at[1]), (ends.clone(), open));
         (ends, open)

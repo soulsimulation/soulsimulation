@@ -236,6 +236,10 @@ every place is filled; a walk to a point ends at that point. One
 resting in a seat or a standing slot (a speaker at a lectern) is at its seat, on the floor
 the seat stands on (E106), and one riding a seat that moves is read in the ride's frame. A lapsed proposal is gone and is proposed again.
 
+On an assembly, an activity whose members the world gives their work there (a build on its plan) is open once: a second of
+its kind, proposed or offered, is refused `activity-open-here` (#10278). The refusal names the open one, how many are in it,
+and the join, or that it has no free place. Anywhere else any number may be open.
+
 While a crew's load is lifted (#5373) its carriers are bound to it: a walk names the crew in parameter 4 (it leads the
 whole crew), any other walk or act is refused `in-a-crew` (try `activity:leave`), and a step asked again once done
 (a lift, a take, a put, a set-down, a goal, a walk while the crew walks) is answered `souls:already-done`. `carry:goal`
@@ -392,10 +396,14 @@ where it stepped off.
     judges it off the clock thread (E4's `sim::setdown` and G2's rule, on the edit checker's thread), then commits it
     at a tick with lookups only (still in the same hand, its new parent still there, the bodies judged by the kept
     guard) as one transfer under the intent: one receipt, or a refusal by name (`not-held`, `setdown.no-room`,
+    `setdown.place-taken` where others took its place each time it was planned again: ask again,
     `edit.would-bury`, `edit.overlaps-thing` where it would rest inside another thing's solid, ...). A place on the ground is kept clear of each standing body exactly as the map step cuts
     that body's own size class's ground round the thing (its radius, the cut's room and the grid's rounding,
     `ground::cut_round`; #6320): a medium, large or giant holder is never left off its own ground. With no such place
-    near, the refusal says to move and try again, or to set it down on a surface. It is put down only within the
+    near, the refusal says to move and try again, or to set it down on a surface. By a thing that stands on another's
+    top (`next_to`, `against`, `in_front_of`, `behind`) what is at most 550 mm high and has room on that top when it is
+    empty goes on that same top, or is refused `setdown.no-room` with the next step (#10338); what is higher or larger
+    goes on the ground by it. It is put down only within the
     reach a form's own put has (#8798: 1.5 m and what the body's size adds, `acts::reach_um`), on the plan from where
     the body stands, sits or lies to the nearest point of the thing's outline where it would go. The reach is asked when
     the place is chosen and again at the tick that writes it. Past it the refusal is `out-of-reach`: how far it is, how

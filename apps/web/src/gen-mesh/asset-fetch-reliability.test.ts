@@ -199,3 +199,41 @@ test('page bridge: timeout releases queue slot; predispatch/active cancellation 
   await flush(); w.onerror!(); await Promise.all(rejected); assert.equal(w.terminated, 1);
   assert.equal(fetchInWorker(origin + '?after-failure'), null, 'subsequent requests use ordinary FileLoader');
 });
+
+// #10314: the CDN sends the head and then no bytes (a stuck host), or is only slow.
+const other = 'https://fixture.invalid/assets/other.glb', cdnOther = { ...cdn, url: 'https://cdn.invalid/other.glb' };
+const sends = (clock: Clock, at: number | null, until: () => void = () => {}) => new Response(new ReadableStream<Uint8Array>({ start(c) { if (at !== null) clock.setTimeout(() => { c.enqueue(bytes.slice()); c.close(); }, at); }, cancel: until }));
+const asked = (w: ReturnType<typeof runtime>) => w.requests.map((r) => r.url);
+
+test('a CDN that sends heads and no byte at all: every own copy is asked for after 4 s', async () => {
+  const w = runtime((url, _init, clock) => Promise.resolve(url.startsWith('https://cdn.') ? sends(clock, null) : response()));
+  void w.send({ id: 1, url: origin, cdn }); void w.send({ id: 2, url: other, cdn: cdnOther }); await flush();
+  await w.clock.tick(3999); assert.deepEqual(asked(w), [cdnUrl, cdnOther.url]);
+  await w.clock.tick(1); assert.deepEqual(asked(w), [cdnUrl, cdnOther.url, origin, other]);
+  assert.deepEqual(terminal(w).map((m) => [m.id, m.error, m.cdn, m.buffer?.byteLength]), [[1, undefined, undefined, 4], [2, undefined, undefined, 4]]);
+  assert.ok(w.requests.slice(0, 2).every((r) => r.signal.aborted)); clean(w);
+});
+
+test('a slow line: one file came from the CDN, the next waits 6 s for its first byte and nothing is asked for twice', async () => {
+  for (const heard of ['another file of the worker', 'a file of the page', 'a file that came while this one waited']) {
+    const late = heard.startsWith('a file that');
+    const w = runtime((url, _init, clock) => Promise.resolve(sends(clock, url === cdnOther.url ? (late ? 3000 : 0) : 6000)), undefined, { crypto: slowDigest });
+    const files = heard === 'a file of the page' ? [cdnUrl] : [cdnOther.url, cdnUrl];
+    if (heard === 'a file of the page') void w.send({ cdnSends: true } as unknown as Message); else void w.send({ id: 2, url: other, cdn: cdnOther });
+    if (heard.startsWith('another')) { await flush(); await w.clock.tick(0); }
+    void w.send({ id: 1, url: origin, cdn }); await flush(); await w.clock.tick(6000);
+    for (const end = Date.now() + 5000; terminal(w).length < files.length && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 1));
+    assert.deepEqual(asked(w), files, heard); assert.ok(terminal(w).every((m) => m.cdn === true && !m.error), heard); clean(w);
+  }
+});
+
+test('a CDN file whose bytes flow and stop, or that never starts after another came, is given up after 12 s as before', async () => {
+  const flows = runtime((url, _init, clock) => Promise.resolve(url === cdnUrl ? new Response(new ReadableStream<Uint8Array>({ start(c) { clock.setTimeout(() => c.enqueue(bytes.slice(0, 1)), 1000); } })) : response()));
+  void flows.send({ id: 1, url: origin, cdn }); await flush();
+  await flows.clock.tick(12_999); assert.deepEqual(asked(flows), [cdnUrl]);
+  await flows.clock.tick(1); assert.deepEqual(asked(flows), [cdnUrl, origin]); assert.equal(terminal(flows)[0].buffer?.byteLength, 4); clean(flows);
+  const never = runtime((url, _init, clock) => Promise.resolve(url === cdnUrl ? sends(clock, null) : response()));
+  void never.send({ cdnSends: true } as unknown as Message); void never.send({ id: 1, url: origin, cdn }); await flush();
+  await never.clock.tick(11_999); assert.deepEqual(asked(never), [cdnUrl]);
+  await never.clock.tick(1); assert.deepEqual(asked(never), [cdnUrl, origin]); clean(never);
+});
