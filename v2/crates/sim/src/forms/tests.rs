@@ -20,7 +20,7 @@ use replica::world_model::{parse_kinds, parse_world};
 use skills::form_runner::{Limits, bind, bind_effects};
 
 use super::{Asked, Forms, Intent, Receipt, World};
-use crate::controller::Controller;
+use crate::controller::{Controller, Part};
 use crate::ground::Piece;
 use crate::host::Geometry;
 use crate::mover::Surface;
@@ -442,7 +442,8 @@ fn a3_every_run_reaches_a_named_end() {
         e.at
     );
     assert_eq!((e.how.as_str(), e.at), ("deadline-passed", 1_000_000));
-    assert_eq!(e.why, None, "no refusal's words");
+    let words = e.why.as_deref().expect("#10423: words");
+    assert_eq!(words, "its walk was not over within 1 s; next: ask again");
     b.clean();
 
     // A press beyond reach, refused by B2 at its start.
@@ -6457,4 +6458,171 @@ fn i3915_an_act_that_waits_for_its_body_ends_when_what_was_named_goes_out_of_sig
             b.clean();
         }
     }
+}
+
+/// Body `who` on its feet at `at`.
+fn stand_at(b: &mut Bench, who: Id, at: Vec3) {
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let _ = b.c.remove(who);
+    let placed = b.surfaces[&fixture(1)]
+        .place(who, frame, at, Quat::IDENTITY)
+        .expect("placed");
+    b.c.add(family(), placed).expect("added");
+}
+
+/// #10423: a sit whose way somebody crosses all the time its step has is refused for that, naming who, with what to do
+/// next (before: `deadline-passed`, without a word).
+#[test]
+fn i10423_a_sit_somebody_crosses_all_its_time_says_who() {
+    let (mut b, body, chair, slot, stand) = seat_bench();
+    let by = b.mint.mint().expect("id");
+    stand_at(&mut b, by, Vec3::new(stand.x / 2, 0, stand.z / 2));
+    let d =
+        b.c.claim(by, &skills::route::Route::sent(0, 0).shape())
+            .expect("its legs");
+    let slow = Part::Velocity(Vec3::new(1_000, 0, 0), replica::pose::Mode::Surface);
+    b.c.set(by, d, slow).expect("walks");
+    let sit = skills::form_runner::Step::Sit {
+        slot,
+        lie: false,
+        stand: false,
+        on: None,
+    };
+    b.steps(body, chair, vec![sit], intent(body, 0), Limits::default())
+        .expect("started");
+    b.run(30_000_000);
+    let e = b.forms.ended.pop().expect("ended");
+    println!(
+        "#10423 crossed: {} at {} us: {:?}",
+        e.how.as_str(),
+        e.at,
+        e.why
+    );
+    assert_eq!(e.how.as_str(), "place-way-taken");
+    assert!((9_900_000..=10_200_000).contains(&e.at), "{}", e.at);
+    let words = e.why.expect("words");
+    assert!(words.contains(&replica::world_model::show(by)), "{words}");
+    assert!(words.contains("next: ask again"), "{words}");
+    assert_eq!(
+        b.forms.way_named.get(&e.run),
+        Some(&by),
+        "for the hiding rule"
+    );
+}
+
+/// #10423: a Soul the crowd keeps from its place stands within reach of it and waits for somebody still in its way, and
+/// is pushed off. It walks on, and its act is due after that walk (before: at the end of the wait it was pushed out of).
+#[test]
+fn i10423_pushed_off_while_its_sit_waits_it_has_time_for_the_way_back() {
+    use skills::form_runner::Step;
+    let (mut b, body, chair, slot, stand) = seat_bench();
+    let by = b.mint.mint().expect("id");
+    stand_at(&mut b, by, Vec3::new(stand.x / 2, 0, stand.z / 2));
+    b.snap.things.insert(chair, (Vec3::ZERO, BTreeMap::new()));
+    let steps = vec![
+        Step::WalkTo {
+            point: Name::new("by").expect("a name"),
+            at: stand,
+            on: None,
+            approach: false,
+            face: None,
+        },
+        Step::Sit {
+            slot,
+            lie: false,
+            stand: false,
+            on: None,
+        },
+    ];
+    b.steps(body, chair, steps, intent(body, 0), Limits::default())
+        .expect("started");
+    let run = b.forms.by_body[&body];
+    while !b.forms.still_way.contains_key(&run) && b.now < 10_000_000 {
+        b.tick();
+    }
+    let (end, _) = b.forms.still_way[&run];
+    let until = b.now + 30_000_000;
+    let kept = super::Crowded {
+        until,
+        from: b.now,
+        told: true,
+    };
+    b.forms.crowded.insert(run, kept);
+    b.forms.ended_short.insert(run);
+    b.forms.late.clear();
+    stand_at(&mut b, body, Vec3::new(0, 0, 3_000_000));
+    b.tick();
+    let due = b.forms.runs.get(&run).expect("it walks on").due;
+    println!("#10423 pushed off: the wait's end {end}, kept until {until}, due {due}");
+    assert!(!b.forms.still_way.contains_key(&run), "the wait is over");
+    assert!(due > until + Limits::default().walk, "{due}");
+    assert!(b.forms.late.contains(&run), "its act is told");
+}
+
+/// #10423: of several kept from their places of a thing, who wants the thing itself hears of the one that tries longest;
+/// who wants one place, or the last room of a link, hears of the first to give up, for there is room then. Once no new
+/// way is begun, the last try is under way, not "after 0 s".
+#[test]
+fn i10423_of_several_kept_the_one_whose_end_frees_what_is_asked_is_told() {
+    let (entry, form) = entries().remove(0);
+    let mut b = Bench::new();
+    let mut runs = Vec::new();
+    for (x, until) in [
+        (0, 10_000_000),
+        (9_000_000, 40_000_000),
+        (18_000_000, 20_000_000),
+    ] {
+        let (body, node) = b.add(&entry, Vec3::new(x, 0, 3_000_000), Vec3::new(x, 0, 0));
+        b.start(body, node, &entry, &form, Limits::default());
+        let run = b.forms.by_body[&body];
+        let (from, told) = (0, true);
+        let kept = super::Crowded { until, from, told };
+        b.forms.crowded.insert(run, kept);
+        runs.push((run, body));
+    }
+    let thing = b.mint.mint().expect("id");
+    let sharing = runs.iter().map(|(run, _)| *run).collect();
+    b.forms.sharing.insert(thing, sharing);
+    let none = std::collections::BTreeSet::new();
+    let (other, walks) = (b.forms)
+        .other_seat_run(thing, thing, None, &none)
+        .expect("one keeps it");
+    assert_eq!((other.body, walks), (runs[1].1, true));
+
+    let bodies = runs.iter().map(|(_, body)| *body).collect();
+    let first = b.forms.first_to_give_up(&bodies);
+    assert_eq!(first, Some((runs[0].1, 10_000_000)));
+
+    let kind = parse(r#"{"kind": "test:reel", "forms": {"join": {}}}"#).unwrap();
+    let ty = Name::new("test:one_of").unwrap();
+    let act = super::touch::Act {
+        node: thing,
+        entry: &kind,
+        form: "join",
+        args: &Default::default(),
+    };
+    let link = skills::form_runner::Effect::Link {
+        ty: ty.clone(),
+        soul: false,
+        most: Some(3),
+        next: None,
+    };
+    let touch = super::touch::Touch::of(&act, &[], &[link]).expect("told from the entry");
+    for (run, _) in &runs {
+        b.forms.runs.get_mut(run).expect("a run").noted.touch = Some(touch.clone());
+    }
+    let last = b.forms.last_place(thing, thing, &[ty].into());
+    assert_eq!(last.expect("one keeps it").body, runs[0].1);
+
+    let some = super::kept_from(40_000_000, 0, "");
+    assert!(some.ends_with("after 40 s; next: ask again then"), "{some}");
+    let last = super::kept_from(40_000_000, 40_000_000, "");
+    assert!(!last.contains("0 s"), "{last}");
+    assert!(
+        last.ends_with("its last try is under way; next: ask again in a minute"),
+        "{last}"
+    );
 }
