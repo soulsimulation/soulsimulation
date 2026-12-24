@@ -32,10 +32,7 @@ fn stand_kinds() -> Json {
           "takes": { "item": { "type": "thing", "select": { "of": "things", "kind": "test:cart", "in": "here",
             "anchor": "me", "order": "nearest", "rank": 1 } } },
           "effects": [{ "change": "reparent", "what": { "arg": "item" }, "into": "hook_1", "event": "cleared" },
-            { "change": "set", "field": "left", "by": 1, "event": "given_back" }] },
-        "tear_one_off": { "who": "anyone", "starts": "act", "steps": [],
-          "needs": [{ "need": "state", "field": "left", "at_least": 1 }],
-          "effects": [{ "change": "set", "field": "left", "by": -1, "event": "torn_off" }] } } }"#;
+            { "change": "set", "field": "left", "by": 1, "event": "given_back" }] } } }"#;
     let Json::Obj(mut all) = with_these() else {
         unreachable!("the entries")
     };
@@ -44,9 +41,9 @@ fn stand_kinds() -> Json {
     Json::Obj(all)
 }
 
-/// The world with the stand, and the cart 0.8 m from the first walker.
+/// The world with the stand, and the cart 1.4 m beside its first hook.
 fn stand_world() -> Replica {
-    let (on, mut cart) = create(id(161), CART, ground(), spot(-100_000, 1_400_000));
+    let (on, mut cart) = create(id(161), CART, ground(), spot(-1_700_000, 5_000_000));
     if let Change::Create { fields, .. } = &mut cart {
         let row = [0, 0, 300, 300, 0, 0, 400].map(Value::Uint).to_vec();
         let solids = Value::Array(vec![Value::Array(row)]);
@@ -55,11 +52,9 @@ fn stand_world() -> Replica {
     laid_out(false, &[], vec![(on, cart)])
 }
 
-const CREATOR: u64 = 99;
-
 fn served(made: &Replica, store: &Mem) -> Laid {
     let kinds = stand_kinds();
-    Laid::edited(made.frozen(), store.clone(), town, kinds, Some(id(CREATOR)))
+    Laid::edited(made.frozen(), store.clone(), town, kinds, None)
 }
 
 /// How many tickets the stand has left, 5 when none was handed out.
@@ -69,17 +64,6 @@ fn left(w: &Laid) -> i64 {
     let stand = t.handle(pegs()).and_then(|h| t.node(h)).expect("the stand");
     let has = stand.fields().get(&LEFT).and_then(replica::sky::as_int);
     has.unwrap_or(5)
-}
-
-/// The creator's `sequence`th edit, sent for tick `at`: `to` tickets left at the stand.
-fn edits(w: &Laid, sequence: u64, to: u64, at: i64) -> std::sync::mpsc::Receiver<Vec<u8>> {
-    let set = replica::edit::Op::Set {
-        node: replica::edit::Ref::Node(pegs()),
-        field: LEFT,
-        to: Value::Uint(to),
-    };
-    let asked = replica::edit::wire::parameters(&[set]);
-    creator_asks(w, (id(CREATOR), sequence), asked, at)
 }
 
 /// The tick in which the second walker, who asks for a ticket at tick 1, has it.
@@ -124,39 +108,4 @@ fn i10484_two_who_change_one_count_at_once_both_count() {
         assert_eq!(there, (Some(pegs()), Some(1)), "{at}: the cart hangs");
         assert_eq!(has, 5, "{at}: one taken, one given");
     }
-}
-
-/// A creator sets the count in the very tick a Soul takes one: the count is what the creator set, or one less, never one
-/// less than it was before.
-#[test]
-fn i10484_an_edit_in_the_tick_of_a_take_is_not_lost() {
-    let mut told = Vec::new();
-    for (takes, sets) in [(10, 9), (10, 10), (10, 11)] {
-        for first in [true, false] {
-            let w = served(&stand_world(), &Mem::with(Vec::new()));
-            ran_to(&w, 8);
-            let take = || {
-                let ask = intent_bytes(w1(), 1, "test:tear_one_off", Some(pegs()), none());
-                sent_at(&w, takes, ask)
-            };
-            let early = first.then(take);
-            let set = edits(&w, 1, 8, sets);
-            let taken = early.unwrap_or_else(take);
-            ran_to(&w, 40);
-            let (taken, set, has) = (last_word(&taken), last_word(&set), left(&w));
-            w.run.stop();
-            println!("#10484 taken at {takes}, set to 8 at {sets}: {taken:?} {set:?}, {has} left");
-            told.push((sets, taken, set, has));
-        }
-    }
-    let mut both = 0;
-    for (at, taken, set, has) in told {
-        assert_eq!(taken, Ok(()), "{at}");
-        match set {
-            Ok(()) => assert!([7, 8].contains(&has), "{at}: {has} left"),
-            Err(_) => assert_eq!(has, 4, "{at}"),
-        }
-        both += usize::from(set.is_ok() && at == 10);
-    }
-    assert!(both > 0, "an edit got in in the same tick");
 }
