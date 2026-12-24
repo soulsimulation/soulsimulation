@@ -126,6 +126,41 @@ pub const WALK_AGAIN_AFTER: Micros = 500_000;
 /// place (#7081), each time after twice as long as the time before, from [`WALK_AGAIN_AFTER`] (0.5, 1, 2 and 4 s):
 /// what keeps a place is given longer each time to move off, and the walks do not churn.
 pub const PLACES_AGAIN: u8 = 4;
+
+/// The last time an activity's members off their places walked again: how many they were, how many such times in a row
+/// have brought nobody onto its place, when (world time), and when the first of these was.
+type WalkedAgain = (usize, u8, Micros, Micros);
+
+/// What an activity's members off their places do next ([`walk_again`]).
+#[derive(Debug, PartialEq, Eq)]
+enum Again {
+    /// They stand a while longer.
+    Wait,
+    /// They walk again: how many such times in a row have brought nobody onto its place, and when the first was.
+    Walk(u8, Micros),
+    /// They stay where they stand, off their places.
+    Leave,
+}
+
+/// Whether the `off` members of an activity still off their places walk again at `now`, by the `last` time they did
+/// ([`Bodies::take_places`]), for no longer than `most` with nobody brought onto its place.
+fn walk_again(last: Option<WalkedAgain>, off: usize, now: Micros, most: Option<Micros>) -> Again {
+    let Some((were, idle, at, first)) = last else {
+        return Again::Walk(0, now);
+    };
+    // The last walks brought a member onto its place: again at once.
+    if off < were {
+        return Again::Walk(0, now);
+    }
+    if idle >= PLACES_AGAIN || most.is_some_and(|most| now - first >= most) {
+        return Again::Leave;
+    }
+    match now - at < WALK_AGAIN_AFTER << idle {
+        true => Again::Wait,
+        false => Again::Walk(idle + 1, first),
+    }
+}
+
 /// How far from its place in an activity a member may stand and have taken it, µm (#7044): the farthest the spot
 /// tables step a place off a co-member at rest ([`sim::spots::NUDGE`]) and a walk's arrival at the spot it was granted
 /// ([`skills::route::AT_SPOT`]). A member farther off has not taken its place.
@@ -484,9 +519,8 @@ pub struct Bodies {
     /// body), with that place: it waits where it stands until its activity's other place walks have ended, then walks
     /// again ([`Bodies::take_places`]).
     places_off: BTreeMap<(Id, Id), Vec3>,
-    /// Per activity, the last time its members off their places walked again together (#7044): how many they were,
-    /// how many such walks in a row have brought nobody onto its place, and when (world time).
-    places_again: BTreeMap<Id, (usize, u8, Micros)>,
+    /// Per activity, the last time its members off their places walked again (#7044).
+    places_again: BTreeMap<Id, WalkedAgain>,
     /// Each body the rule put to sleep on the ground: the driver holding it lying.
     sleeping: BTreeMap<Id, Driver>,
     /// The things with a seat in each room, by kind (#3178): under the floor each seat is on and each node above its
@@ -4321,11 +4355,14 @@ impl Bodies {
     /// place, or could not start (a move holds its legs), waits where it stands until its activity's other place
     /// walks have ended, then walks again, together with every other member still off its place: a co-member that
     /// stood on its place has by then walked to its own, and those walking together keep no place from each other.
+    /// Of two in each other's way ([`Bodies::ways_meet`]) one goes and the other stands, the other one next time
+    /// (#8145): together they would only meet again.
     /// They walk again at once while each time brings another member onto its place; when it brings none, after
     /// [`WALK_AGAIN_AFTER`] (a co-member whose legs a move holds is free soon) and then twice as long each time, and
-    /// at most [`PLACES_AGAIN`] such times in a row. Then what keeps them off stays (a body of no activity at rest, a
-    /// thing): each keeps where it stands, reported `off`, and the activity goes on without waiting for it. A place is
-    /// a target, never a constraint.
+    /// at most [`PLACES_AGAIN`] such times in a row, a build's members no longer than a crew's walk with its part may
+    /// last (`crate::engine::steps::LED_GIVEN_UP`, #8145). Then what keeps them off stays (a body of no activity at
+    /// rest, a thing): each keeps where it stands, reported `off`, and the activity goes on without waiting for it. A
+    /// place is a target, never a constraint.
     ///
     /// Returns the members whose taking has ended, by (activity, body): placed, or left off their places.
     pub fn take_places(&mut self, todo: &[(Id, Id, Id, Id, Vec3, Quat)]) -> Taken {
@@ -4474,17 +4511,20 @@ impl Bodies {
             {
                 continue;
             }
-            let off: Vec<(Id, Id)> = self
-                .places_off
-                .keys()
-                .filter(|(a, _)| *a == activity)
-                .copied()
+            // In the order they are given in, which a restart keeps.
+            let mut off: Vec<(Id, Id)> = todo
+                .iter()
+                .map(|t| (t.0, t.1))
+                .filter(|k| k.0 == activity && self.places_off.contains_key(k))
                 .collect();
             let now = self.runner.now;
-            let idle = match self.places_again.get(&activity) {
-                // The last walks brought a member onto its place: again at once.
-                Some(&(n, _, _)) if off.len() < n => 0,
-                Some(&(_, idle, _)) if idle >= PLACES_AGAIN => {
+            let build = off.iter().any(|k| joins.contains_key(k));
+            let most = build.then_some(crate::engine::steps::LED_GIVEN_UP);
+            let last = self.places_again.get(&activity).copied();
+            let (idle, first) = match walk_again(last, off.len(), now, most) {
+                Again::Wait => continue,
+                Again::Walk(idle, first) => (idle, first),
+                Again::Leave => {
                     self.places_again.remove(&activity);
                     for key in off {
                         self.places_off.remove(&key);
@@ -4492,19 +4532,41 @@ impl Bodies {
                     }
                     continue;
                 }
-                Some(&(_, idle, at)) if now - at < WALK_AGAIN_AFTER << idle => continue,
-                Some(&(_, idle, _)) => idle + 1,
-                None => 0,
             };
-            self.places_again.insert(activity, (off.len(), idle, now));
+            self.places_again
+                .insert(activity, (off.len(), idle, now, first));
+            if idle % 2 == 1 {
+                off.reverse();
+            }
+            let mut going: Vec<(Id, Vec3)> = Vec::new();
             for key in off {
                 if let Some(&(_, _, _, node, to, _)) = todo.iter().find(|t| (t.0, t.1) == key) {
+                    if going.iter().any(|&g| self.ways_meet(g, (key.1, to))) {
+                        continue;
+                    }
                     self.places_off.remove(&key);
                     self.place_walk(key, node, to, joins.get(&key).copied(), &mut walked);
+                    if self.place_moves.contains_key(&key) {
+                        going.push((key.1, to));
+                    }
                 }
             }
         }
         (out, walked)
+    }
+
+    /// Whether two bodies, each with the place it walks to, are in each other's way (#8145): the straight way of one
+    /// comes nearer the other than both have room, and neither stands on the other's place, which only its own walk
+    /// clears.
+    fn ways_meet(&self, (a, to_a): (Id, Vec3), (b, to_b): (Id, Vec3)) -> bool {
+        let at = |id| self.runner.controller.body(id).map(|m| m.pose.position);
+        let Some((p, q)) = at(a).zip(at(b)) else {
+            return false;
+        };
+        let radius = |id| self.town.size_of(id).radius_mm();
+        let room = crate::assembly::passing_room(radius(a), radius(b));
+        let clear = |from, to, of| crate::assembly::pass_clear(from, to, of, room);
+        clear(to_a, to_a, q) && clear(to_b, to_b, p) && !(clear(p, to_a, q) && clear(q, to_b, p))
     }
 
     /// Starts the walk of member `key` (activity, body) to its place `to` on `node` ([`Bodies::take_places`]); one
@@ -6481,6 +6543,114 @@ mod taken_tests {
                 "the walker was sent away from its place: {farthest} µm"
             );
         }
+    }
+
+    /// #8145: of two members whose ways to their places meet, both kept from walking at first, the one named first goes
+    /// and the other stands until it is there; so too round a third who stands between them, and after a restart
+    /// before the turn of either. Two whose ways do not meet set out together.
+    #[test]
+    fn i8145_two_in_each_others_way_go_one_after_the_other_and_others_together() {
+        let (one, two, third) = (id(1), id(2), id(3));
+        let at = |x: i64, z: i64| Vec3::new(x * 1_000, 0, 30 * M + z * 1_000);
+        // Where the second stands and goes, a third between them, and whether the two ways meet.
+        let head_on = (at(2_000, 0), at(-2_000, 0));
+        let beside = (at(0, 2_000), at(3_000, 2_000));
+        for ((from, to), between, meet, restart) in [
+            (head_on, None, true, false),
+            (head_on, None, true, true),
+            (head_on, Some(at(1_000, 100)), true, false),
+            (beside, None, false, false),
+        ] {
+            for turned in [false, true] {
+                let mut stand = vec![(one, at(0, 0)), (two, from)];
+                stand.extend(between.map(|p| (third, p)));
+                let of = |(who, _): &(Id, Vec3)| (*who, BTreeSet::from([id(100)]));
+                let begun = || {
+                    let (mut b, ground) = world(&stand);
+                    b.runner
+                        .activity_memberships(stand.iter().map(of).collect());
+                    (b, ground)
+                };
+                let (mut b, ground) = begun();
+                let legs = SkillShape {
+                    name: Name::new("test:legs").expect("a name"),
+                    claims: vec![Want::All(Class::Locomotion)],
+                    blocks: Vec::new(),
+                    cancelled_by: Vec::new(),
+                };
+                let hold = |b: &mut Bodies| {
+                    let c = &mut b.runner.controller;
+                    [one, two].map(|who| (who, c.claim(who, &legs).expect("its legs")))
+                };
+                let mut busy = hold(&mut b);
+                let mut left = vec![
+                    (id(100), one, one, ground, at(3_000, 0), Quat::IDENTITY),
+                    (id(100), two, two, ground, to, Quat::IDENTITY),
+                ];
+                if turned {
+                    left.reverse();
+                }
+                let first = left[0].1;
+                let mut now = b.runner.now;
+                let mut walked: Vec<BTreeSet<Id>> = Vec::new();
+                for tick in 0..800 {
+                    if restart && tick == 15 {
+                        (b, _) = begun();
+                        busy = hold(&mut b);
+                        now = b.runner.now;
+                    }
+                    if tick == if restart { 35 } else { 20 } {
+                        for (who, d) in busy {
+                            b.runner.controller.release(who, d).expect("let go");
+                        }
+                    }
+                    let taken = b.take_places(&left);
+                    assert_eq!(taken.off, Vec::new(), "nobody is left off its place");
+                    left.retain(|t| !taken.placed.contains(&(t.0, t.1)));
+                    let walks: BTreeSet<Id> = b.place_moves.keys().map(|k| k.1).collect();
+                    if !walks.is_empty() && walked.last() != Some(&walks) {
+                        walked.push(walks);
+                    }
+                    if left.is_empty() {
+                        break;
+                    }
+                    now += 50_000;
+                    b.step(now);
+                }
+                assert!(left.is_empty(), "both are on their places: {left:?}");
+                if meet {
+                    let other = if first == one { two } else { one };
+                    assert_eq!(walked, [first, other].map(|who| BTreeSet::from([who])));
+                } else {
+                    assert_eq!(walked[0], BTreeSet::from([one, two]), "together");
+                }
+            }
+        }
+    }
+
+    /// #8145: walks that end after 15 s with nobody any nearer. A build's members have a try each and are left where
+    /// they stand 45 s after they set out, 30 s after their walks first ended; the others are as they were.
+    #[test]
+    fn i8145_a_builds_members_are_left_off_their_places_after_a_try_each() {
+        use crate::engine::steps::LED_GIVEN_UP;
+        const S: Micros = 1_000_000;
+        let left_at = |most: Option<Micros>| {
+            let (mut now, mut last, mut tries) = (15 * S, None, 0);
+            while let Again::Walk(idle, first) = walk_again(last, 2, now, most) {
+                last = Some((2, idle, now, first));
+                tries += 1;
+                now += 15 * S;
+            }
+            assert_eq!(walk_again(last, 2, now, most), Again::Leave);
+            (now / S, tries)
+        };
+        assert_eq!(left_at(Some(LED_GIVEN_UP)), (45, 2));
+        assert_eq!(left_at(None), (90, 5));
+        // One came onto its place: the rest again at once, and their time begins anew.
+        assert_eq!(
+            walk_again(Some((2, 1, 30 * S, 15 * S)), 1, 40 * S, Some(LED_GIVEN_UP)),
+            Again::Walk(0, 40 * S)
+        );
     }
 
     fn flat(p: Vec3, q: Vec3) -> i128 {
