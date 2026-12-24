@@ -133,7 +133,10 @@ fn i10182_what_a_line_hauls_takes_its_riders_there_and_back() {
     let faced = yaw(&l);
     let ada_in = boards_on(&l, car_1, &mut ada, a);
     let bea_in = boards_on(&l, car_2, &mut bea, b);
+    // The ground all three have left is open with both aboard.
+    maps(&server);
     l.between(4_000);
+    opens(&l, &server);
     let rose = alone(&mut ada, "eden:rise");
     println!(
         "#10182 a rise between two stops: {} {}",
