@@ -107,9 +107,11 @@ test('#6503: a red run\'s comment carries the rows its job printed, the failed o
 const bay = ['join order', 'fourth a minute late', 'join from 15 m', 'stock from the plan', 'stock 0.3 m off',
   'one leaves, a fifth joins', 'bystander', 'a stranger by the way', 'stock 0.2 m off',
   'stock 0.2 m off, a quarter round', 'stock 0.2 m off, half round', 'stock 0.2 m off, three quarters round',
-  'stock 0.3 m off, half round', 'bay turned by 37 degrees', 'somebody walks into the way', 'somebody just beyond the place'];
+  'stock 0.3 m off, half round', 'bay turned by 37 degrees', 'somebody walks into the way', 'somebody just beyond the place',
+  'onlookers'];
 const shade = ['the shade', 'the shade, its cloth behind it', 'the shade, stock from the plan',
-  'shade turned by 37 degrees', 'the shade, one leaves, a fifth joins', 'the shade, somebody in the way'];
+  'shade turned by 37 degrees', 'the shade, one leaves, a fifth joins', 'the shade, somebody in the way',
+  'onlookers, the shade'];
 const engine = { id: 1, name: 'v2-worldd-nightly', conclusion: 'success', rows: [
   '| build | plan | places | joints | leaves | longest unexplained stop | ticks with a body over loose stock | world time | result |',
   '|---|---|---|---|---|---|---|---|---|',
@@ -136,12 +138,12 @@ test('#6503: the bay nights: every build of both jobs in one table, and the clea
   assert.ok(text.includes('| bay turned by 37 degrees | the engine alone | 13/13 | 24/24 | 4/4 | 2.9 s | 45 | 211 s | pass |'));
   assert.ok(text.includes('| deck_single, run 1 | four real clients | 13 | 24 | 4 | - | - | 214 s | pass |'));
   assert.match(text, /gap 5453.*NOT PROVED/);
-  assert.match(text, /\| 28 \| 0 \| 0 \| yes \|/);
+  assert.match(text, /\| 30 \| 0 \| 0 \| yes \|/);
   const gap = { ...engine, rows: engine.rows.map(row => row.startsWith('| stock from the plan |')
     ? '| variant 4 the stock is laid out from the plan | - | - | - | - | - | - | not run | **NOT PROVED**, fails for #9202 |' : row) };
   const broken = say(text, 24, 24, [gap, clients]);
   assert.match(broken, /in a row: \*\*0\*\*/);
-  assert.match(broken, /\| 27 \| 0 \| 1 \| no \|/);
+  assert.match(broken, /\| 29 \| 0 \| 1 \| no \|/);
   assert.match(say(broken, 25), /in a row: \*\*1\*\*/);
 });
 
