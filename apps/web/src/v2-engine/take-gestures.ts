@@ -334,6 +334,14 @@ export function gestureHandAt(gestures: readonly Gesture[] | undefined, t: numbe
   return g?.hand && t < g.end + HAND_RETURN ? g.hand : null;
 }
 
+/** #10373: the hand the world recorded for the looped move under way at `t` (a diner's eating), while it goes on, also under a
+ *  reach or another move of the other hand, and while its arm returns; null when it names two hands or none, or there is none. */
+export function loopHandAt(gestures: readonly Gesture[] | undefined, t: number): 'left' | 'right' | null {
+  let g: Gesture | undefined;
+  for (const x of gestures ?? []) if (x.start <= t && x.activity && LOOPS.has(x.activity)) g = x;
+  return g?.hand && t < g.end + HAND_RETURN ? g.hand : null;
+}
+
 /** The activity of the gesture playing at world time t, or null (none, or a hand hold). */
 export function gestureAt(gestures: readonly Gesture[] | undefined, t: number): string | null {
   return gestureNow(gestures, t)?.activity ?? null;
