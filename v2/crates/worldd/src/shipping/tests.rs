@@ -1,7 +1,7 @@
 //! The shipper on a fake clock and the in-memory store (O3, #2732).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use directoryd::directory::Directory;
 use directoryd::directory::store::Memory;
@@ -301,12 +301,15 @@ fn mark_in(store: &Memory) -> Option<u64> {
 #[test]
 fn i10460_the_mark_moves_by_weight_too() {
     let store = Memory::default();
-    let mut s = shipper(&store, Fake::default());
+    let clock = Fake::default();
+    let mut s = shipper(&store, clock.clone());
     s.low = || false;
     let mark = s.mark();
-    let pieces = MARK_BYTES / SEAL_BYTES as u64;
+    let pieces = 4;
     for n in 1..=pieces + 1 {
-        s.push(heavy(n - 1, SEAL_BYTES)).expect("pushes");
+        s.push(heavy(n - 1, (MARK_BYTES / pieces) as usize))
+            .expect("pushes");
+        clock.advance(LOSS_BAR_US);
         s.poll().expect("polls");
         let moved = if n < pieces { 0 } else { pieces };
         assert_eq!((mark.landed(), mark.recorded()), (n, moved));
@@ -336,10 +339,20 @@ fn i10460_on_a_low_disk_the_mark_moves_sooner() {
     }
 }
 
-/// The in-memory store, refusing each write of a key that starts with `no`.
+/// The in-memory store, refusing each write of a key that starts with `no`; while `lost`, a write is kept and its
+/// answer is lost.
+#[derive(Clone, Default)]
 struct Refusing {
-    store: Memory,
-    no: std::cell::Cell<&'static str>,
+    store: Arc<Memory>,
+    no: Arc<Mutex<&'static str>>,
+    lost: Arc<AtomicBool>,
+}
+
+impl Refusing {
+    /// Refuses the keys that start with `no` from now on; none when it is empty.
+    fn refuses(&self, no: &'static str) {
+        *self.no.lock().expect("a prefix") = no;
+    }
 }
 
 impl Store for Refusing {
@@ -347,10 +360,15 @@ impl Store for Refusing {
         self.store.get(key)
     }
     fn put(&self, key: &str, bytes: &[u8], when: When) -> R<String> {
-        if !self.no.get().is_empty() && key.starts_with(self.no.get()) {
+        let no = *self.no.lock().expect("a prefix");
+        if !no.is_empty() && key.starts_with(no) {
             return refuse("store-unreachable", key.to_owned());
         }
-        self.store.put(key, bytes, when)
+        let etag = self.store.put(key, bytes, when)?;
+        if self.lost.load(Ordering::SeqCst) {
+            return refuse("store-unreachable", format!("{key}: the answer is lost"));
+        }
+        Ok(etag)
     }
 }
 
@@ -359,10 +377,7 @@ impl Store for Refusing {
 #[test]
 fn i10460_the_mark_waits_for_the_piece_and_a_refused_move_is_made_with_the_next() {
     for stakes in [false, true] {
-        let store = Refusing {
-            store: Memory::default(),
-            no: Default::default(),
-        };
+        let store = Refusing::default();
         let clock = Fake::default();
         let mut s = shipper(&store, clock.clone());
         s.low = || true;
@@ -372,23 +387,23 @@ fn i10460_the_mark_waits_for_the_piece_and_a_refused_move_is_made_with_the_next(
             stakes,
             ..heavy(n, bytes)
         };
-        store.no.set("part/");
+        store.refuses("part/");
         s.push(owes(0)).expect("pushes");
         clock.advance(LOSS_BAR_US);
         assert_eq!(s.poll().expect_err("refused").name, "store-unreachable");
         assert_eq!((mark.landed(), mark.recorded()), (0, 0));
         assert_eq!(mark_in(&store.store), None, "nothing landed, nothing named");
-        store.no.set("");
+        store.refuses("");
         s.poll().expect("polls");
         assert_eq!((mark.landed(), mark.recorded()), (1, 1));
 
-        store.no.set("world/");
+        store.refuses("world/");
         s.push(owes(1)).expect("pushes");
         clock.advance(LOSS_BAR_US);
         assert_eq!(s.poll().expect_err("refused").name, "store-unreachable");
         assert_eq!((mark.landed(), mark.recorded()), (2, 1));
         assert_eq!(mark_in(&store.store), Some(0), "the mark that was");
-        store.no.set("");
+        store.refuses("");
         s.push(heavy(2, 8)).expect("pushes");
         clock.advance(LOSS_BAR_US);
         s.poll().expect("polls");
@@ -441,6 +456,250 @@ fn i10460_a_takeover_after_a_move_by_weight_loses_nothing() {
         assert!(*r == heavy(n as u64, sizes[n]).bytes, "record {n}");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #10474: while the store is away 22 records come to wait, one of them longer than a piece. Once it answers they go in
+/// pieces of [`SEAL_BYTES`] at most, the first as it was tried, the long one alone, and a restore reads every record
+/// once, in order.
+#[test]
+fn i10474_what_waited_is_shipped_in_pieces_of_the_usual_size() {
+    let store = Refusing::default();
+    let clock = Fake::default();
+    let mut s = shipper(store.clone(), clock.clone());
+    let mark = s.mark();
+    let records: Vec<Item> = (0..22)
+        .map(|n| heavy(n, if n == 20 { SEAL_BYTES + 1 } else { 1 << 20 }))
+        .collect();
+    store.refuses("part/");
+    for n in 0..22 {
+        s.push(heavy(n, records[n as usize].bytes.len()))
+            .expect("pushes");
+        clock.advance(LOSS_BAR_US);
+        assert!(s.poll().is_err(), "the store is away");
+    }
+    assert_eq!(mark.landed(), 0);
+    store.refuses("");
+    for _ in 0..6 {
+        s.poll().expect("polls");
+    }
+    assert_eq!(mark.landed(), 22);
+    assert_eq!(mark.gauges().unshipped_acts, 0);
+    let f = fetch(&*store.store, &LINEAGE, zone()).expect("fetches");
+    let pieces: Vec<(u64, usize)> = f
+        .pieces
+        .iter()
+        .map(|p| (p.first, p.records.len()))
+        .collect();
+    assert_eq!(pieces, [(0, 1), (1, 8), (9, 8), (17, 3), (20, 1), (21, 1)]);
+    let got: Vec<&Vec<u8>> = f.pieces.iter().flat_map(|p| &p.records).collect();
+    assert_eq!(got.len(), records.len());
+    for (n, bytes) in got.into_iter().enumerate() {
+        assert!(*bytes == records[n].bytes, "record {n}");
+    }
+}
+
+/// #10474: a piece the store kept while its answer was lost is found there as it was sent, though one more record has
+/// come before the next try; that one goes in the piece after it.
+#[test]
+fn i10474_a_piece_whose_answer_was_lost_is_found_as_sent() {
+    let store = Refusing::default();
+    let clock = Fake::default();
+    let mut s = shipper(store.clone(), clock.clone());
+    let mark = s.mark();
+    s.push(item(0, false)).expect("pushes");
+    clock.advance(LOSS_BAR_US);
+    store.lost.store(true, Ordering::SeqCst);
+    assert_eq!(s.poll().expect_err("no answer").name, "store-unreachable");
+    assert_eq!(mark.landed(), 0);
+    store.lost.store(false, Ordering::SeqCst);
+    s.push(item(1, false)).expect("pushes");
+    clock.advance(LOSS_BAR_US);
+    s.poll().expect("the piece is there as it was sent");
+    assert_eq!(mark.landed(), 1);
+    s.poll().expect("polls");
+    assert_eq!(mark.landed(), 2);
+    let all = from_zero(&store.store);
+    let want: Vec<(u64, Vec<u8>)> = (0..2).map(|n| (n, item(n, false).bytes)).collect();
+    assert_eq!(all, want);
+}
+
+/// Records of 1 MiB, always at hand until `end`; how many were taken.
+struct AtHand {
+    taken: Arc<AtomicU64>,
+    end: u64,
+}
+
+impl Records for AtHand {
+    fn next(&mut self, _: Duration) -> Next {
+        let n = self.taken.load(Ordering::SeqCst);
+        if n == self.end {
+            return Next::Ended;
+        }
+        self.taken.store(n + 1, Ordering::SeqCst);
+        Next::Record(heavy(n, 1 << 20))
+    }
+}
+
+/// #10474: a running shipper whose store is away takes no more than its next piece needs, so what waits is bounded
+/// where it waits; once the store answers every record lands, and the shipper ends with its records.
+#[test]
+fn i10474_a_running_shipper_takes_no_more_than_its_next_piece_needs() {
+    let store = Refusing::default();
+    let s = shipper(store.clone(), Fake::default());
+    let mark = s.mark();
+    store.refuses("part/");
+    let taken = Arc::new(AtomicU64::new(0));
+    let running = s.run(AtHand {
+        taken: Arc::clone(&taken),
+        end: 20,
+    });
+    let need = SEAL_BYTES as u64 >> 20;
+    for _ in 0..600 {
+        if taken.load(Ordering::SeqCst) >= need {
+            break;
+        }
+        std::thread::sleep(POLL);
+    }
+    // It has what its piece needs. Several looks more, each refused.
+    std::thread::sleep(6 * POLL);
+    assert_eq!((taken.load(Ordering::SeqCst), mark.landed()), (need, 0));
+    store.refuses("");
+    let up = running.join().expect("no panic").expect("every one lands");
+    assert_eq!((mark.landed(), up.pieces), (20, 3));
+    assert_eq!(from_zero(&store.store).len(), 20);
+}
+
+/// #10474: a machine lost while the claim after a restart still catches up, its first piece landed and no more: a
+/// restore reads every record that had landed before the restart, those past the mark too, however many pieces they went
+/// in and whatever a record weighs.
+#[test]
+fn i10474_a_machine_lost_while_a_restart_catches_up_keeps_what_had_landed() {
+    for mib in [1, 3] {
+        let bytes = mib << 20;
+        let end = 32 / mib as u64;
+        for pieces in 1..=3 {
+            let store = Memory::default();
+            let mut a = shipper(&store, Fake::default());
+            a.low = || false;
+            for n in 0..end {
+                a.push(heavy(n, bytes)).expect("pushes");
+            }
+            for _ in 0..pieces {
+                a.poll().expect("polls");
+            }
+            let landed = a.mark().landed();
+            assert_eq!(landed, pieces * (SEAL_BYTES / bytes) as u64);
+            drop(a);
+            let mut dir = Directory::new(&store, Name::new("machine-a").expect("a name"));
+            let claim = take_over(&mut dir, &LINEAGE, zone(), 0..end).expect("no gap");
+            let from = claim.takeover.from;
+            let clock = Fake::default();
+            let mut b =
+                Shipper::open(dir, claim, LINEAGE, zone(), b"header", from, clock).expect("opens");
+            for n in from..end {
+                b.push(heavy(n, bytes)).expect("pushes");
+            }
+            b.poll().expect("polls");
+            assert_eq!(b.mark().uploads().pieces, 1);
+            let all = from_zero(&store);
+            assert!(
+                all.len() as u64 >= landed,
+                "{mib} MiB, {pieces} pieces: {landed} had landed, {} are read",
+                all.len()
+            );
+            for (n, (at, r)) in all.iter().enumerate() {
+                assert_eq!((*at, r.len(), r[0]), (n as u64, bytes, n as u8));
+            }
+        }
+    }
+}
+
+/// #10474: at a stop the directory's mark moves once nothing waits any more, however little has landed past it, and
+/// not again; one the store refuses is tried again at the next look. So it does when the world itself ends.
+#[test]
+fn i10474_a_stop_moves_the_mark_to_all_that_landed() {
+    let store = Refusing::default();
+    let clock = Fake::default();
+    let mut s = shipper(store.clone(), clock.clone());
+    s.low = || false;
+    let mark = s.mark();
+    let at = || (mark.landed(), mark.recorded(), mark.uploads().marks);
+    s.push(item(0, false)).expect("pushes");
+    clock.advance(LOSS_BAR_US);
+    s.poll().expect("polls");
+    assert_eq!(at(), (1, 0, 0), "so little moves no mark");
+    s.push(item(1, false)).expect("pushes");
+    mark.ask();
+    store.refuses("world/");
+    assert_eq!(s.poll().expect_err("refused").name, "store-unreachable");
+    assert_eq!(at(), (2, 0, 0));
+    store.refuses("");
+    for _ in 0..3 {
+        s.poll().expect("polls");
+        assert_eq!(at(), (2, 2, 1));
+    }
+    assert_eq!(mark_in(&store.store), Some(1));
+
+    let store = Memory::default();
+    let mut s = shipper(&store, Fake::default());
+    s.push(item(0, false)).expect("pushes");
+    s.flush().expect("flushes");
+    assert_eq!((s.mark().recorded(), mark_in(&store)), (1, Some(0)));
+}
+
+/// #10475: a start whose folder does not reach the mark, or begins past it, is refused and takes no claim: the record
+/// stays as it was, and the writer in force goes on. The folder that fits takes the next epoch.
+#[test]
+fn i10475_a_refused_start_takes_no_claim() {
+    let store = Memory::default();
+    let mut a = shipper(&store, Fake::default());
+    for n in 0..3 {
+        a.push(item(n, n == 2)).expect("pushes");
+    }
+    a.poll().expect("polls");
+    assert_eq!(a.mark().recorded(), 3);
+    let key = WorldRecord::key(&LINEAGE, zone());
+    let record = || store.get(&key).expect("reads").expect("a record").bytes;
+    let before = record();
+    let mut b = Directory::new(&store, Name::new("machine-b").expect("a name"));
+    for held in [0..2, 4..6] {
+        let e = take_over(&mut b, &LINEAGE, zone(), held.clone()).expect_err("refused");
+        assert_eq!(e.name, "restart-gap", "{held:?}");
+        assert!(record() == before, "{held:?}: the record is as it was");
+    }
+    a.push(item(3, true)).expect("pushes");
+    a.poll()
+        .expect("the writer in force ships and moves its mark");
+    assert_eq!(a.mark().recorded(), 4);
+    let claim = take_over(&mut b, &LINEAGE, zone(), 0..4).expect("it fits");
+    assert_eq!((claim.takeover.epoch, claim.takeover.from), (2, 4));
+}
+
+/// #10475: a mark that moves between a claim's read and its write is asked about again: the folder that no longer
+/// reaches it takes no claim.
+#[test]
+fn i10475_a_mark_that_moves_meanwhile_is_asked_about_again() {
+    let store = Memory::default();
+    let mut a = Directory::new(&store, Name::new("machine-a").expect("a name"));
+    a.set_build(&LINEAGE, zone(), &[0x12; 34]).expect("pins");
+    let mut running = a.claim(&LINEAGE, zone()).expect("claims");
+    let mut b = Directory::new(&store, Name::new("machine-b").expect("a name"));
+    let mut asked = Vec::new();
+    let e = b
+        .claim_where(&LINEAGE, zone(), |from| {
+            asked.push(from);
+            if asked.len() == 1 {
+                a.ship(&mut running, 7).expect("the mark moves");
+            }
+            if from > 5 {
+                return refuse("restart-gap", "too old");
+            }
+            Ok(())
+        })
+        .expect_err("refused");
+    assert_eq!((e.name, asked), ("restart-gap", vec![0, 8]));
+    let rec = a.world(&LINEAGE, zone()).expect("a record");
+    assert_eq!(rec.current().expect("a claim").epoch, 1);
 }
 
 /// #7660: a world restored, taken over and lost again seconds later is restored again with every shipped record.
