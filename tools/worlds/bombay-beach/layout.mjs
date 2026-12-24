@@ -179,7 +179,11 @@ const WALKED = ['c', 'd', 'e'];
  *  toward the inn and the café; the others lie empty. The same every time: no randomness but this small hash. */
 const hash = (i, k) => { let h = Math.imul(i + 11, 374761393) ^ Math.imul(k + 7, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 export const KINDS = ['trailer', 'caravan', 'shack', 'trailer', 'cottage', 'ruin', 'trailer', 'caravan', 'trailer', 'shack', 'cabin', 'trailer', 'ruin', 'caravan', 'trailer', 'cottage', 'shack', 'ruin'];
-export function houses(count = HOUSES) {
+/** The south side of 5th Street, from Avenue A to past Avenue E: [along the street from its avenue, back from it, kind, tone]. */
+const SOUTH = [['a', 36, 20, 'trailer', 0.3], ['c', 34, 19, 'cottage', 0.1], ['c', 62, 21, 'shack', 0.6], ['d', 40, 19, 'trailer', 0.8], ['d', 66, 20, 'ruin', 0.4], ['e', 38, 21, 'caravan', 0.5]];
+/** The lots taken by the hash, and after them the south side, so that a house more there changes no other. */
+export const houses = () => [...spread(HOUSES), ...SOUTH.map(([id, along, back, kind, tone]) => ({ p: [X(id) + along, Z('5th') + back], front: 'n', kind, tone }))];
+function spread(count) {
   const lots = [], xs = AVENUES.slice(0, 8), rows = STREETS.map(([id]) => Z(id));
   let i = 0;
   const lot = (p, front, walked = 0) => {
@@ -204,7 +208,7 @@ export function houses(count = HOUSES) {
 export const PARKED = ['car', 'estate', 'none', 'wreck', 'none', 'car', 'palm', 'boat', 'none', 'wreck-caravan', 'none', 'estate', 'palm', 'none', 'wreck'];
 export const fenced = (h, i) => i % 4 === 1 && h.kind !== 'ruin';
 /** Palms on both sides of the Aisle of Palms, and the lines of poles through the town. */
-export const PALMS = [-1, 1].flatMap((side) => Array.from({ length: 13 }, (_, i) => [X('palms') + side * 9, Z('1st') + 35 + i * 44]));
+export const PALMS = [...[-1, 1].flatMap((side) => Array.from({ length: 13 }, (_, i) => [X('palms') + side * 9, Z('1st') + 35 + i * 44])), ...[['c', 48], ['d', 15], ['d', 53]].map(([id, along]) => [X(id) + along, Z('5th') + 15])];
 export const TOWN_POWER = [...['b', 'd', 'f'].map((id) => [[X(id) - 7, Z('1st') + 12], [X(id) - 7, Z('5th') - 12]]), [[X('a') + 12, Z('5th') + 7], [X('h') - 12, Z('5th') + 7]]];
 
 /** The beach: lines of old posts that walk out into the water, and what the water left. [what, at, yaw] */

@@ -1558,7 +1558,7 @@ pub fn definition_kind() -> String {
 /// uses; the world does.
 #[wasm_bindgen(js_name = defineName)]
 pub fn define_name(record: &str) -> String {
-    match defined::read(record.as_bytes(), &|_| false) {
+    match defined::read_new(record.as_bytes(), &|_| false) {
         Ok(d) => format!(
             r#"{{"ok":true,"kind":{},"bytes":{}}}"#,
             json_str(&d.full),
@@ -1777,7 +1777,7 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                                 "the definition is its record, as bytes".into(),
                             ));
                         };
-                        let d = defined::read(sent, &|ns| boot.contains(ns))?;
+                        let d = defined::read_new(sent, &|ns| boot.contains(ns))?;
                         if defines.contains_key(&d.full) {
                             return Err((
                                 "kind.collision",

@@ -9,11 +9,11 @@ import { MANIPULATOR, resourcesOf, type DefaultFamily } from './source/family-re
 
 /** A body's seat while it is in a slot: the slot's height above its thing's base (mm), and whether it lies there. */
 /** `heading` (radians, atan2(dz, dx)): the way a sitter faces, out of the seat (the slot's yaw turning the thing's +z),
- *  absent for a bed or a ride. */
+ *  and the way the feet of somebody lying point, the head the other way; absent for a ride. */
 /** A body's place in a thing's slot, as the take draws it: its seat's height over the floor (mm), lying or riding, the
  *  heading it faces out of, and (#6812) `in`, the page's id of the thing whose slot it is, so the body is drawn in that
  *  thing's drawn frame (a boat's bob and roll). */
-export type Seat = { height: number; lie: boolean; ride?: true; heading?: number; in?: string; /** #8134: the kind of the thing whose slot it is */ of?: string };
+export type Seat = { height: number; lie: boolean; ride?: true; heading?: number; /** #4932: the way it faces at world time t, while its thing is driven */ turns?: (t: number) => number | null; in?: string; /** #8134: the kind of the thing whose slot it is */ of?: string };
 /** #6812: the highest seat (mm over the floor) the page's seated pose reaches with its feet on the floor
  *  (mars/viewer/app/engine-view/humans.ts takes a seat height up to 1.2 m). A higher seat (a carousel's horse) is drawn
  *  with the body's feet off the floor, so its seat is still where the world has the slot. */
