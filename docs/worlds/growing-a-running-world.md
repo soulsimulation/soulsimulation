@@ -28,9 +28,9 @@ What it holds to:
   the entry of the kind it stands for, so a bus finds its road. `on_the_way` in the answer counts what goes on a course
   of its own (a bus, a train) and says why one stands. A library kind that the world lacks comes with a release
   (`extend.kind-missing`).
-- **Far from the middle.** An edit's boxes and floors lie at most 1 km from where their thing stands. So a road, a fence
-  or a pier beyond that stands at its own middle in the running world, not at the world's; it lies where it lay. A floor
-  over 2 km across is refused (`extend.too-wide`): leave it out as below.
+- **Far from the middle.** No floor or box of a thing is over 2 km across: more is refused (`edit.shape-too-large`). Where
+  a road, a fence or a pier lies does not matter. Draw a longer road as two, and leave out the floors of wide painted
+  ground as below.
 - **One house's floors an edit.** With two new ones in an edit the world builds all its walking ground again, which takes
   a large world longer than an edit may wait. So a town of 130 houses and roads takes about 150 edits, some minutes.
 - **Left out.** A template may hold things that stand in each other, as a chair within its table's parasol. An edit may

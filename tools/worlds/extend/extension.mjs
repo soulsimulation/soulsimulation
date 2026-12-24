@@ -17,11 +17,10 @@
 //   the extension's list of changes, throws.
 import { createHash } from 'node:crypto';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
-import { pathSig } from '../../../packages/generators/src/terrain-query.ts';
 
 export const FORMAT = 'souls-extension/1';
 /** The importer's fields (`v2/tools/import-eden/src/lib.rs`), and a thing's words: aliases and what it is. */
-export const F = { ORIGIN: 1, DEF: 2, NAME: 4, OUTLINE: 11, SOLIDS: 12, SLOTS: 13, SURFACES: 14, LINE: 16, LINE_WIDTH: 17, WATER: 18, PARAMS: 19, PLACE_OF: 20, SCALE: 23, TILE_SIZE: 24, TILES: 25, DOORWAYS: 22, BORROWS: 27, COURSE: 80, ALIASES: 101, WHAT: 106, CALLS: 114 };
+export const F = { ORIGIN: 1, DEF: 2, NAME: 4, OUTLINE: 11, SOLIDS: 12, SLOTS: 13, LINE: 16, LINE_WIDTH: 17, WATER: 18, PARAMS: 19, PLACE_OF: 20, SCALE: 23, TILE_SIZE: 24, TILES: 25, BORROWS: 27, COURSE: 80, ALIASES: 101, WHAT: 106, CALLS: 114 };
 /** The class of a cell beyond the world's extent (packages/ground `MEDIUM.outside`). */
 export const OUTSIDE = 4;
 /** The most bytes of tiles one edit carries: about 96 tiles. A creator's edit may have 8 MiB, but the world commits an edit
@@ -368,40 +367,6 @@ export function changesOf(ext, live) {
   return { changes, kept };
 }
 
-/** The farthest a box or a floor that an edit writes may lie from where its thing stands, mm either way (the engine's `edit::reach`). */
-export const REACH_MOST = 1_000_000;
-/** What is drawn along a line or round an outline is written at the world's middle. One whose boxes or floors lie farther from there than an edit may write
- *  stands at its own middle here, whole metres from the world's, with everything of it as far the other way: it lies where it lay. */
-export function atItsMiddle(nodes) {
-  const kids = new Map(), by = new Map(); for (const n of nodes) kids.set(n.parent, [...(kids.get(n.parent) ?? []), n]);
-  const spread = (n) => [...(n.fields[F.SOLIDS] ?? []).flatMap(([x, z, hx, hz]) => { const r = Math.hypot(Number(hx), Number(hz)); return [[Number(x) - r, Number(z) - r], [Number(x) + r, Number(z) + r]]; }), ...(n.fields[F.SURFACES] ?? []).flatMap(([, ring]) => ring.map((p) => p.map(Number)))];
-  for (const n of nodes) {
-    if (n.parent !== 'ground' || !(n.fields[F.LINE] ?? n.fields[F.OUTLINE]) || !n.pose || n.pose.at.some((v) => Number(v) !== 0) || Number(n.pose.orientation[2]) !== 0) continue;
-    const floors = (kids.get(n.id) ?? []).filter((c) => plain(c.kind) === 'eden:floor'), all = [n, ...floors].flatMap(spread);
-    if (!all.flat().some((v) => Math.abs(v) > REACH_MOST)) continue;
-    const middle = [0, 1].map((k) => { const v = all.map((p) => p[k]); return Math.round((v.reduce((a, b) => Math.min(a, b)) + v.reduce((a, b) => Math.max(a, b))) / 2000) * 1000; });
-    if (all.some((p) => p.some((v, k) => Math.abs(v - middle[k]) > REACH_MOST))) throw no('extend.too-wide', `${n.kind} ${textOf(n.fields[F.ORIGIN]) ?? n.id} has a floor or boxes over ${2 * REACH_MOST / 1e6} km across: leave its floor out (--without), or make several things of it`);
-    const off = (row, ...at) => row.map((v, i) => { const k = at.indexOf(i); return k < 0 ? v : Number(v) - middle[k]; }), points = (l) => l.map((p) => off(p, 0, 1));
-    const moved = { [F.OUTLINE]: points, [F.LINE]: points, [F.SOLIDS]: points, [F.SLOTS]: (l) => l.map((r) => off(r, 1, 3)), [F.SURFACES]: (l) => l.map(([y, ring]) => [y, points(ring)]), [F.DOORWAYS]: (l) => l.map((r) => off(r, 2, 3)),
-      [F.PARAMS]: (v) => laidAnew(v, n.fields[F.LINE] ?? n.fields[F.OUTLINE], middle) };
-    const shift = (m) => ({ ...m, fields: Object.fromEntries(Object.entries(m.fields).map(([f, v]) => [f, moved[f] ? moved[f](v) : v])) });
-    const [mx, mz] = middle.map((v) => v * 1000), away = (m) => ({ ...m, pose: { ...m.pose, at: [Number(m.pose.at[0]) - mx, m.pose.at[1], Number(m.pose.at[2]) - mz] } });
-    by.set(n.id, { ...shift(n), pose: { ...n.pose, at: [mx, 0, mz] } });
-    for (const c of kids.get(n.id) ?? []) {
-      by.set(c.id, floors.includes(c) ? shift(c) : c.pose && c.pose.slot === undefined ? away(c) : c);
-      if (floors.includes(c)) for (const m of kids.get(c.id) ?? []) if (m.pose && m.pose.slot === undefined) by.set(m.id, away(m));
-    }
-  }
-  return nodes.map((n) => by.get(n.id) ?? n);
-}
-/** Params with what was worked out for a line (`{ sig, … }`: a road's heights, a pier's) told to be for the line as it is now: nothing in it says where. */
-function laidAnew(params, line, [mx, mz]) {
-  const said = textOf(params); let p; try { p = JSON.parse(said); } catch { return params; }
-  const sig = (dx, dz) => pathSig(line.map(([x, z]) => [(Number(x) - dx) / 1000, (Number(z) - dz) / 1000])), was = sig(0, 0); let any = false;
-  for (const v of Object.values(p ?? {})) if (v && typeof v === 'object' && v.sig === was) { v.sig = sig(mx, mz); any = true; }
-  return any ? { hex: Buffer.from(JSON.stringify(p)).toString('hex') } : params;
-}
-
 /** The new things as a file the client's import takes (`creator/genesis.mjs` importOf), for `live`; `lift` from `landOf`.
  *  What has its geometry in the world's own frame (a road, an area) stands at the origin and is not lifted. */
 export function thingsOf(ext, live, lift, names = new Map()) {
@@ -415,7 +380,7 @@ export function thingsOf(ext, live, lift, names = new Map()) {
   // A thing of a kind of the extension's own borrows the library's entry by name, so a bus finds the road it goes along and a house its rooms. It stands as its
   // kind's bounds unless it says itself that nothing of it is solid: a pier or a road is written at the world's middle, and would stand there as an unseen box.
   const kinded = (n) => { const own = names.get(n.kind); return !own ? n : { ...n, kind: own, ...(own.includes('@') ? {} : { fields: { ...n.fields, [F.BORROWS]: n.fields[F.BORROWS] ?? n.kind, [F.SOLIDS]: n.fields[F.SOLIDS] ?? [] } }) }; };
-  const file = { format: 'souls-world/1', nodes: [top('root', root, null), top('ground', ground, 'root'), ...atItsMiddle(ext.nodes.map(raised)).map(kinded)], words: ext.words };
+  const file = { format: 'souls-world/1', nodes: [top('root', root, null), top('ground', ground, 'root'), ...ext.nodes.map(raised).map(kinded)], words: ext.words };
   // a target with nothing in it but the ground: so nothing of the running world can be taken for a new thing
   const target = { nodes: [{ ...top(root.id, root, null) }, { ...top(ground.id, ground, root.id) }] };
   return { file, target };
