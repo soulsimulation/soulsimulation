@@ -191,6 +191,9 @@ fn lunch_with(diners: usize, listed_later: bool) {
     const ROLL: &str = include_str!("../../../../../content/kinds/food/bread_roll.json");
     let roll_kind = fullname("eden:bread_roll");
     rules.push((roll_kind.clone(), parse(ROLL).unwrap()));
+    // The cook's ladle, which it takes with the pot (#9134).
+    const LADLE: &str = include_str!("../../../../../content/kinds/food/ladle.json");
+    rules.push((fullname("eden:ladle"), parse(LADLE).unwrap()));
     let slot_of = |n: &str| {
         let i = meal
             .get("slots")

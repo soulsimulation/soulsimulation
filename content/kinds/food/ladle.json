@@ -1,0 +1,33 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:ladle",
+  "owner": "thing",
+  "state": {},
+  "points": {
+    "grip": { "role": "grip", "at_mm": [-110, 40, 0] },
+    "bowl": { "role": "contact", "at_mm": [115, 10, 0] }
+  },
+  "geometry": { "bounds_mm": [320, 60, 90] },
+  "forms": {},
+  "motion": { "how": "one_hand" },
+  "loose": { "ever": true },
+  "looks": {
+    "shape": {
+      "round": 2,
+      "shapes": [
+        { "kind": "box", "at": [-40, 38, 0], "size": [240, 8, 16], "tint": "wood" },
+        { "kind": "lathe", "at": [115, 0, 0], "profile": [[0, 0], [24, 4], [40, 18], [45, 40], [40, 40], [35, 20], [0, 8]], "segments": 12, "tint": "wood" },
+        { "kind": "cyl", "at": [115, 26, 0], "r": 36, "h": 4, "segments": 12, "tint": "soup" }
+      ],
+      "palette": { "wood": "#9a6d43", "soup": "#d88b3b" },
+      "tags": ["kitchen", "item", "utensil", "object"]
+    }
+  },
+  "text": {
+    "card": "A wooden ladle: carried in one hand, to serve soup from a pot.",
+    "kitchen": "kitchen",
+    "utensil": "utensil",
+    "ladle": "ladle"
+  },
+  "card": { "text": "card", "category": "kitchen", "synonyms": ["utensil", "ladle"] }
+}
