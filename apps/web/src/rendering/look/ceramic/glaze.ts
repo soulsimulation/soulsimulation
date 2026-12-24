@@ -80,7 +80,7 @@ const SURFACE = /* glsl */`{${PLACE}
 	float cAway = 1e3; if ( vCeramicSeal.w > 1e-3 ) cAway = max( distance( cP, vCeramicSeal.xyz / vCeramicSeal.w ), 0.5 * vCeramicBend.w / vCeramicSeal.w );
 	cAway *= 1.0 - 0.5 * cRun;
 	float cCorner = uCeramicReach.w * ( 1.0 - smoothstep( 0.35 * uCeramicReach.y, 1.3 * uCeramicReach.y, cAway ) ), cHollow = saturate( cCrook + cCorner );
-	float cLies = 0.36 + 0.16 * cRun * cSeen + 0.10 * ( cSlow.y - 0.5 ) - 0.5 * cOut, cThick = saturate( cLies + 1.5 * cHollow ), cClose = 1.0 - smoothstep( 0.45, 1.0, cPixel / uCeramicMore.z );
+	float cLies = 0.36 + ( 0.16 * cRun + 0.10 * ( cSlow.y - 0.5 ) ) * cSeen - 0.5 * cOut, cThick = saturate( cLies + 1.5 * cHollow ), cClose = 1.0 - smoothstep( 0.45, 1.0, cPixel / uCeramicMore.z );
 	// from up to three metres, by day and under lamps, its colour changes gently from place to place; from farther off that would be clouds on a wall
 	float cTint = saturate( cLies + cClose * ( 0.30 * cRun * ( 1.0 - 0.5 * cSeen ) + 0.25 * ( cSlow.y - 0.5 ) ) + 1.5 * saturate( cTones * max( cCrook, 0.0 ) + cCorner ) );
 	float cStand = cTones * ( 1.1 * cOut + 0.25 * max( vCeramicBend.y, 0.0 ) ) * ( 1.0 - 0.7 * cRun ) + 0.08 * ( cSlow.y - 0.5 );
