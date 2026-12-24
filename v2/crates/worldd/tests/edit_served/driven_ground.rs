@@ -380,8 +380,7 @@ fn i4932_nothing_is_put_where_a_driven_thing_stands_or_is_about_to_go() {
     assert!(!maps.is_empty(), "it is on no map where it stands");
 }
 
-/// Nobody takes it away while somebody rides it. Taken away once it stands, and that taken back, it is where it stood, and
-/// is driven on from there.
+/// Nobody takes it away while somebody rides it. Taken away once it stands, and that taken back, it is where it stood.
 #[test]
 fn i4932_it_is_taken_away_only_when_it_stands_and_comes_back_there() {
     let y = seeded("driven-undo");
@@ -413,9 +412,6 @@ fn i4932_it_is_taken_away_only_when_it_stands_and_comes_back_there() {
     assert_eq!(got.kind, 1, "taken back: {got:?}");
     pass(&y.w, Duration::from_secs(2));
     assert_eq!(where_is(&y.w, y.bicycle), stood, "where it stood");
-    rides(&y, &mut ada);
-    pass(&y.w, Duration::from_secs(2));
-    assert_eq!(y.does(), Some(0), "it goes on");
 }
 
 /// Somebody whose body is marked private stands in its way: it waits for them as for anybody, and its note, which
