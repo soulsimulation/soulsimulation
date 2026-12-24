@@ -79,15 +79,32 @@ fn row(tag: &str, filled: &[u64], (joins, off): (u64, i64), beams: &[(i64, i64)]
     ] {
         std::fs::copy(kinds.join(from), entries.join(to)).unwrap();
     }
-    // The library's plan opens no joined build yet, and its last frame is laid with its head in the row, where no crew
-    // gets it up. This world's copy does open one, and lays that frame the other way, as a frame that is the same
-    // either way round may be.
+    // The library's plan opens no joined build yet, and its end frames are laid with their heads in the row, where no
+    // crew gets the later one up. This world's copy does open one, and lays them the other way, as a frame that is the
+    // same either way round may be.
     let text = |file: &str| std::fs::read_to_string(kinds.join(file)).unwrap();
     let mut edited = Vec::new();
     for (file, from, to) in [
-        (PLAN, "{", r#"{"children": {"build": {"kind": "mars:carry_activity", "most": 1}},"#),
-        (PLAN, "\"at_mm\": [0, 0, 2896]", "\"at_mm\": [0, 0, 2896], \"approach_mdeg\": 180000"),
-        (FRAME, "\"default\": \"none\"", "\"default\": \"front_back\""),
+        (
+            PLAN,
+            "{",
+            r#"{"children": {"build": {"kind": "mars:carry_activity", "most": 1}},"#,
+        ),
+        (
+            PLAN,
+            "\"at_mm\": [0, 0, -2896]",
+            "\"at_mm\": [0, 0, -2896], \"approach_mdeg\": 180000",
+        ),
+        (
+            PLAN,
+            "\"at_mm\": [0, 0, 2896]",
+            "\"at_mm\": [0, 0, 2896], \"approach_mdeg\": 180000",
+        ),
+        (
+            FRAME,
+            "\"default\": \"none\"",
+            "\"default\": \"front_back\"",
+        ),
     ] {
         let name = file.rsplit('/').next().unwrap();
         let was = if edited.contains(&name) {
@@ -128,8 +145,7 @@ fn row(tag: &str, filled: &[u64], (joins, off): (u64, i64), beams: &[(i64, i64)]
         ops.len() as u64
     };
     let site = add(field(&plan, "kind"), (0, 0, 0));
-    let (stand, open): (Vec<_>, Vec<_>) =
-        (1..).zip(slots).partition(|(k, _)| filled.contains(k));
+    let (stand, open): (Vec<_>, Vec<_>) = (1..).zip(slots).partition(|(k, _)| filled.contains(k));
     let loose = (open.iter())
         .filter(|(_, (_, s))| slot_kind(s) == "mars:rack_upright_6m")
         .count();
@@ -157,7 +173,10 @@ fn row(tag: &str, filled: &[u64], (joins, off): (u64, i64), beams: &[(i64, i64)]
         let ops: Vec<Op> = (stand.iter())
             .map(|(k, (_, slot))| {
                 let mut op = on_ground(&w, &rules, slot_kind(slot), (x * 1000, z * 1000));
-                let Op::Place { name, parent, at, .. } = &mut op else {
+                let Op::Place {
+                    name, parent, at, ..
+                } = &mut op
+                else {
                     unreachable!()
                 };
                 *name = *k;
@@ -242,7 +261,10 @@ impl Row {
             let since = world_since(&self.w, self.from);
             if lifted.is_some() || since > most {
                 let said = self.said();
-                println!("lifted {:?} after {since:?}; said {said:?}", lifted.map(show));
+                println!(
+                    "lifted {:?} after {since:?}; said {said:?}",
+                    lifted.map(show)
+                );
                 return lifted;
             }
             pass(&self.w, Duration::from_millis(500));
@@ -257,7 +279,10 @@ fn i9142_a_crew_lifts_the_long_part_it_first_walks_to() {
     let row = row("choice-kept", &[], (4, -9), &EAST);
     let lifted = row.first_lift(Duration::from_secs(60));
     let part = lifted.expect("a frame is lifted");
-    assert_eq!(part, row.frames[0], "the one nearest to them as they set out");
+    assert_eq!(
+        part, row.frames[0],
+        "the one nearest to them as they set out"
+    );
 }
 
 /// Six build the first bay. Its last beam goes in on the west side, and the first one they bring for it lies to the east:
