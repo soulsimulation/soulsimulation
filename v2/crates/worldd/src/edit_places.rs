@@ -64,6 +64,14 @@ pub struct Projection(Vec<Delta>, Vec<(Id, sim::slots::Footprint)>, Option<Near>
 /// The planned guard, and each thing near the edit with its kind in words (#8544).
 type Near = (Arc<sim::edit::safety::Guard>, Vec<(Id, String)>);
 
+/// The fields a thing's places are read by ([`declared`]), beside its pose: the entry it borrows, its own slots and its
+/// outline. A creator's edit that changes one has the thing's places read again, as a move of it has (#4932).
+const PLACES_BY: [u64; 3] = [
+    import_eden::F_ENTRY,
+    import_eden::F_SLOTS,
+    import_eden::F_OUTLINE,
+];
+
 fn subtree(tree: &Tree, id: Id, out: &mut BTreeSet<Id>) {
     let mut next: Vec<_> = tree.handle(id).into_iter().collect();
     while let Some(h) = next.pop() {
@@ -353,7 +361,15 @@ pub fn follow(
         subtree(tree, node, &mut all);
     }
     let mut boxes = crate::places::Boxes::default();
-    read_where_they_rest(slots, town, c, tree, entries, all, &mut boxes)
+    let done = read_where_they_rest(slots, town, c, tree, entries, all, &mut boxes);
+    slots.followed(|thing| !on_its_way(tree, thing));
+    done
+}
+
+/// Whether `thing` is on its way as `tree` has it (#4932): one that is put down is, until that is written.
+fn on_its_way(tree: &Tree, thing: Id) -> bool {
+    let n = tree.handle(thing).and_then(|h| tree.node(h));
+    n.is_some_and(|n| sim::ground::scene::under_way(n.fields()))
 }
 
 /// Each of `things` that has places and rests under a floor has them registered again where it rests ([`follow`]).
@@ -370,7 +386,8 @@ fn read_where_they_rest(
     let ground = Some(town.ground);
     let mut done = BTreeSet::new();
     for thing in things {
-        if slots.place(thing).is_none() {
+        // One that is put down is read where it stands then, once that is written.
+        if slots.place(thing).is_none() || slots.is_put_down(thing) && on_its_way(tree, thing) {
             continue;
         }
         let rests = rests(tree, town.ground, thing);
@@ -386,12 +403,17 @@ fn read_where_they_rest(
             continue;
         };
         let (kind, fields) = (n.kind().as_str(), n.fields());
-        let Some(entry) = entry_of(tree, entries, kind, fields) else {
+        let (mut places, mut own, holds) = entry_of(tree, entries, kind, fields)
+            .map(|e| declared(tree, ground, thing, kind, fields, e.as_ref()))
+            .unwrap_or_default();
+        let past = given_no_more(slots, tree, ground, (thing, fields), &places);
+        places.retain(|p| past.iter().all(|q| q.place.slot != p.place.slot));
+        places.extend(past.iter().cloned());
+        let Some(floor) = places.first().map(|p| p.floor) else {
             continue;
         };
-        let (mut places, own, holds) = declared(tree, ground, thing, kind, fields, entry.as_ref());
-        if places.is_empty() {
-            continue;
+        if own.is_empty() && !past.is_empty() {
+            own = crate::places::footprint(tree, thing, floor);
         }
         let on = town.ground;
         let view = town.view();
@@ -402,6 +424,13 @@ fn read_where_they_rest(
         if !slots.follow(thing, places) {
             continue;
         }
+        for p in past {
+            eprintln!(
+                "worldd: {} gives its place {} no more: it goes with the thing until whoever is in it leaves it",
+                replica::world_model::show(thing),
+                p.place.slot
+            );
+        }
         slots.footprint(thing, own);
         for (slot, line, grips) in holds {
             slots.set_holds(thing, slot, line);
@@ -410,6 +439,41 @@ fn read_where_they_rest(
         done.insert(thing);
     }
     done
+}
+
+/// The places of `thing` that bodies are settled in and `given`, what its entry gives now, has no more: each where the
+/// thing's own slot of that number is (with none, over the thing's middle), so whoever is in it gets off beside the
+/// thing, and is neither kept there nor put where it stood before (#4932). No edit brings this about, since none changes
+/// a place somebody is in ([`Projection::check`]).
+fn given_no_more(
+    slots: &Slots,
+    tree: &Tree,
+    ground: Option<Id>,
+    (thing, fields): (Id, &BTreeMap<u64, replica::encode::Value>),
+    given: &[PlaceAt],
+) -> Vec<PlaceAt> {
+    let has = |slot, k| {
+        let its = given.iter().find(|p| p.place.slot == slot);
+        its.is_some_and(|p| k < p.most())
+    };
+    let past = slots.settled_on(thing).into_iter();
+    let past: BTreeSet<u64> = past
+        .filter(|&(slot, k)| !has(slot, k))
+        .map(|(slot, _)| slot)
+        .collect();
+    let now = |slot| {
+        let was = slots.place_in(thing, slot)?;
+        let own = import_eden::slot_point(fields, slot);
+        let at = own.unwrap_or(Vec3::new(0, was.place.height, 0));
+        let (floor, point, facing) = on_floor(tree, ground, thing, at)?;
+        Some(PlaceAt {
+            point,
+            facing,
+            floor,
+            ..was.clone()
+        })
+    };
+    past.into_iter().filter_map(now).collect()
 }
 
 /// #8871: how many walk map lookups ([`crate::places::ground_looked`]) judging places may make in one tick, a place
@@ -844,26 +908,32 @@ impl Projection {
                 .find(|(_, v)| **v == id)
                 .map_or(Ref::Node(id), |(n, _)| Ref::New(*n))
         };
-        let mut edited = Vec::new();
+        let (mut edited, mut set) = (Vec::new(), BTreeSet::new());
+        let id = |r: &Ref| match r {
+            Ref::Node(id) => *id,
+            Ref::New(n) => committed.names[n],
+        };
         for op in &plan.checked.edit.ops {
-            let id = match op {
-                Op::Place { name, .. } => committed.names[name],
-                Op::Move { node, .. } | Op::Remove { node } => match node {
-                    Ref::Node(id) => *id,
-                    Ref::New(n) => committed.names[n],
-                },
-                // These do not change immutable declared slots or ancestor poses.
-                Op::Set { .. } | Op::Rows { .. } | Op::Doorway { .. } | Op::Link { .. } => continue,
-            };
-            edited.push(id);
+            match op {
+                Op::Place { name, .. } => edited.push(committed.names[name]),
+                Op::Move { node, .. } | Op::Remove { node } => edited.push(id(node)),
+                Op::Set { node, field, .. } | Op::Rows { node, field, .. } => {
+                    if PLACES_BY.contains(field) {
+                        set.insert(id(node));
+                    }
+                }
+                // These change neither a thing's places nor a pose above them.
+                Op::Doorway { .. } | Op::Link { .. } => {}
+            }
         }
-        let read = Self::between(copy, &preview, edited, Some(plan.guard()), &named, entries);
+        let guard = Some(plan.guard());
+        let read = Self::between(copy, &preview, (edited, set), guard, &named, entries);
         Ok((read, committed.part))
     }
 
     /// The same for an undo or a redo that writes `part` on `copy` (#10360): the places of what it brings back, takes
-    /// away or puts back where it was. All of it has its id already: an undo mints none. The free places near it are not
-    /// judged: it stands again what stood there.
+    /// away or puts back where it was, and of a thing whose places it changes by a field ([`PLACES_BY`]). All of it has
+    /// its id already: an undo mints none. The free places near it are not judged: it stands again what stood there.
     pub fn of_undo(
         copy: &Replica,
         part: &replica::effects::Part,
@@ -880,17 +950,25 @@ impl Projection {
             Body::Changes(cs) => cs.as_slice(),
             _ => &[],
         });
-        let edited = changes.filter_map(|c| match &c.change {
-            Change::Create { node, .. }
-            | Change::Remove { node }
-            | Change::Reparent { node, .. } => Some(*node),
-            _ => None,
-        });
-        let edited = edited.collect();
+        let (mut edited, mut set) = (Vec::new(), BTreeSet::new());
+        for c in changes {
+            match &c.change {
+                Change::Create { node, .. }
+                | Change::Remove { node }
+                | Change::Reparent { node, .. } => edited.push(*node),
+                Change::Set { node, field, .. } | Change::Rows { node, field, .. }
+                    if PLACES_BY.contains(field) =>
+                {
+                    set.insert(*node);
+                }
+                _ => {}
+            }
+        }
+        let touched = (edited, set);
         Ok(Self::between(
             copy,
             &preview,
-            edited,
+            touched,
             None,
             &Ref::Node,
             entries,
@@ -898,12 +976,13 @@ impl Projection {
     }
 
     /// The places of the things `edited`, and of what is in them, as `preview` has them, which is `copy` with the batch
-    /// written; none for one that is not there any more. `named`: how the batch names one, `guard`: its guard when the
-    /// free places near it are to be judged (#8544).
+    /// written; none for one that is not there any more. Of each of `set`, whose fields alone changed, its own places,
+    /// when they are others than before or another entry's (#4932). `named`: how the batch names one, `guard`: its guard
+    /// when the free places near it are to be judged (#8544).
     fn between(
         copy: &Replica,
         preview: &Replica,
-        edited: Vec<Id>,
+        (edited, set): (Vec<Id>, BTreeSet<Id>),
         guard: Option<Arc<sim::edit::safety::Guard>>,
         named: &dyn Fn(Id) -> Ref,
         entries: &Json,
@@ -914,6 +993,16 @@ impl Projection {
             subtree(preview.tree(), id, &mut affected);
         }
         let ground = crate::buildsafe::open_ground(preview);
+        let gives = |tree: &Tree, thing: Id| {
+            let n = tree.node(tree.handle(thing)?)?;
+            let (kind, fields) = (n.kind().as_str(), n.fields());
+            let entry = entry_of(tree, entries, kind, fields)?;
+            let found = declared(tree, ground, thing, kind, fields, entry.as_ref());
+            let by = import_eden::entry_name(kind, fields).to_owned();
+            (!found.0.is_empty()).then_some((by, found))
+        };
+        let others = |id: &Id| gives(copy.tree(), *id) != gives(preview.tree(), *id);
+        affected.extend(set.into_iter().filter(others));
         let mut above = BTreeSet::new();
         for id in edited {
             for tree in [copy.tree(), preview.tree()] {
