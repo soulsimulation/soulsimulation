@@ -75,6 +75,8 @@ const LEVEL: i64 = 250_000;
 const STEPS: usize = 800;
 /// How many places compared with somebody's take as long as one of those steps.
 const COMPARED: usize = 100;
+/// How many such places a look takes for each of those it passes over.
+const PASSED_OVER: usize = 4;
 /// How far ahead a thing whose walk is being checked must have open ground, µs: its glide to a stand, and two ticks.
 const OPEN: Micros = GLIDE + 100_000;
 /// Somebody who has not moved for this long stands, µs.
@@ -87,6 +89,10 @@ const CROWD_LEFT: Micros = 60_000_000;
 const ENOUGH: usize = 5;
 /// The fastest anybody walks or runs, µm a second: how soon somebody far off could be here.
 const FASTEST: i64 = 4_000_000;
+/// How near to it somebody who stands may set out right at it, µm.
+const SETS_OUT: i64 = 3_000_000;
+/// How much more room it leaves on its walk to who stands than to who walks, µm: they may set out as it passes.
+const STILL_MORE: i64 = 300_000;
 /// How far round it somebody matters to its next seconds, µm.
 const NEAR: i64 = 25_000_000;
 /// How far past its ways the ground and who stands there matter, µm.
@@ -144,6 +150,12 @@ struct Yard<'a> {
 }
 
 impl Yard<'_> {
+    /// All `n` of those about are passed over once.
+    fn passes(&self, n: usize) {
+        self.steps.set(self.steps.get() + 1);
+        self.compared(n * PASSED_OVER);
+    }
+
     /// The ground at `p`, on the floor's own plan.
     fn on(&self, p: [i64; 2]) -> Option<Body> {
         let node = self.floor;
@@ -227,6 +239,8 @@ struct Thing {
     moved: Option<Moved>,
     /// When it looks round again.
     look: Micros,
+    /// Who stood near as it last looked: as one of them sets out, it looks at once.
+    beside: Vec<Id>,
     /// Its node says why it has nowhere to go.
     said: bool,
     /// Its walk is to be chosen, from `not_before` on.
@@ -252,6 +266,10 @@ type Spot = (Id, [i64; 2]);
 struct About {
     movers: Vec<Mover>,
     stills: Vec<Still>,
+    /// Who does not move now, and where.
+    stand: Vec<(Id, [i64; 2])>,
+    /// How many bodies that is.
+    bodies: usize,
 }
 
 /// Who is about.
@@ -437,6 +455,13 @@ impl Roaming {
         now: Micros,
         out: &mut Out,
     ) {
+        let c = &b.runner.controller;
+        for t in self.things.values_mut().filter(|t| !t.beside.is_empty()) {
+            let sets_out = |id: &Id| c.body(*id).is_some_and(|m| m.linear != Vec3::ZERO);
+            if t.beside.iter().any(sets_out) {
+                (t.look, t.beside) = (now, Vec::new());
+            }
+        }
         if !self.things.values().any(|t| t.due(now)) {
             return;
         }
@@ -457,6 +482,8 @@ impl Roaming {
                 });
             }
         }
+        // However many looked: half of a tick's steps is for checks and choices.
+        steps.set(steps.get().min(STEPS / 2));
         for id in ids() {
             let begins = |t: &Thing| t.begins(now) && steps.get() < STEPS;
             let begins = self.things.get(id).is_some_and(begins);
@@ -751,6 +778,7 @@ impl Roaming {
             check: was.is_some().then(Check::default),
             moved: was,
             look: looks_at(id, now, OFTEN),
+            beside: Vec::new(),
             said,
             must: !fits || stood,
             not_before: now,
@@ -825,19 +853,22 @@ impl Roaming {
         }
     }
 
-    /// Everybody on the floors things live on, and of them those who stand; and where everybody else is.
+    /// Everybody on the floors things live on, whoever sits or lies in a place there too, and of them those who stay where
+    /// they are; and where everybody else is.
     fn about(&mut self, tree: &Tree, b: &Bodies, loads: &[Carried], now: Micros) -> Everybody {
         let floors = self.things.values().map(|t| t.placed.floor);
         let mut on: BTreeMap<Id, About> = floors.map(|f| (f, About::default())).collect();
         let lies = |node: Id| xform_to(tree, tree.handle(node)?, tree.root()).ok();
         let mut plans: BTreeMap<Id, Option<Xform>> = on.keys().map(|f| (*f, lies(*f))).collect();
         let (mut all, mut seen) = (Vec::new(), BTreeMap::new());
-        for m in b.runner.controller.bodies() {
-            let floor = m.pose.frame.node;
-            if m.pose.frame.slot.is_some() {
+        let c = &b.runner.controller;
+        for m in c.bodies().chain(c.resting()) {
+            let Some((floor, mut met)) = sim::host::met(c, m) else {
                 continue;
-            }
-            let at = flat(m.pose.position);
+            };
+            let Some(at) = met.next().map(flat) else {
+                continue;
+            };
             let speed = dist([0, 0], flat(m.linear));
             let lies = plans.entry(floor).or_insert_with(|| lies(floor)).as_ref();
             all.extend(lies.and_then(|x| plan(x, at)).map(|at| {
@@ -865,8 +896,25 @@ impl Roaming {
                 _ => now,
             };
             seen.insert(m.id, ((floor, at), since));
-            if speed == 0 && now - since >= STANDS {
-                on.stills.push(Still { at, room: ROOM });
+            on.bodies += 1;
+            if speed == 0 {
+                on.stand.push((m.id, at));
+            }
+            let stays = speed == 0 && now - since >= STANDS;
+            let still = |at| Still {
+                at,
+                room: ROOM + STILL_MORE,
+            };
+            on.stills.extend(stays.then(|| still(at)));
+            // The head and the feet of one who lies.
+            for end in met.map(flat) {
+                on.stills.extend(stays.then(|| still(end)));
+                on.movers.push(Mover {
+                    at: end,
+                    ahead: Vec::new(),
+                    speed: 0,
+                    room: ROOM,
+                });
             }
             on.movers.push(Mover {
                 at,
@@ -1294,6 +1342,7 @@ impl Thing {
                 self.not_before = now + CROWD_LEFT;
             }
             let reads = self.reads(now);
+            yard.passes(movers.len());
             let near = self.here_of(&self.near(movers, reads.at));
             let begun = walk
                 .load()
@@ -1322,12 +1371,15 @@ impl Thing {
     fn looks(&mut self, id: Id, yard: &Yard, all: &Everybody, now: Micros, out: &mut Out) {
         let reads = self.reads(now);
         let about = &all.on[&self.placed.floor];
+        yard.passes(about.movers.len() + all.all.len() - about.bodies);
         let near = self.near(&about.movers, reads.at);
         let on = self.there(reads.at);
         let next = next_look(on, near.iter().copied(), &self.wants, FASTEST);
         // Who is on another floor, or out of doors, may be here by then.
         let next = next.min(all.comes(self.placed.floor, on, &self.wants));
         self.look = looks_at(id, now, next);
+        let beside = about.stand.iter().filter(|(_, p)| within(*p, on, SETS_OUT));
+        self.beside = beside.take(8).map(|(id, _)| *id).collect();
         let heeds = heeds(on, reads.speed, &self.wants, near.iter().copied());
         let Some(moved) = &self.moved else { return };
         let stood = self.stills(&about.stills);
