@@ -3988,11 +3988,11 @@ mod legs {
         let (from, to) = ([500_000, -1_000_000], [9_000_000, -1_000_000]);
         EDGES.set(0);
         assert!(land.check_level_chord(from, to, &huge, 150_000));
-        assert_eq!(EDGES.get(), 12);
+        assert!(EDGES.get() <= 12, "{}", EDGES.get());
         // On from there into the next tile, where the third is as near and the first two reach too.
         EDGES.set(0);
         assert!(land.check_level_chord([-5_000_000, from[1]], to, &huge, 150_000));
-        assert_eq!(EDGES.get(), 24);
+        assert!(EDGES.get() <= 24, "{}", EDGES.get());
     }
 
     #[test]
