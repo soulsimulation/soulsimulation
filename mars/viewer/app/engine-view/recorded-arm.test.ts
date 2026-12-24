@@ -33,15 +33,19 @@ type Side='left'|'right';
 type Move={move:string;start:number;end:number;hand?:Side|'both';aimed?:boolean};
 const side=(hand:Side)=>hand==='left'?0:1;
 /** Both palms (left, right) at each frame from `from` to `to`, s, by the take path: the world's record of the moves and of what is held. */
-function film(source:Awaited<ReturnType<typeof template>>,name:string,id:string,moves:readonly Move[],held:readonly ReturnType<typeof holds>[],[from,to,fps]:readonly [number,number,number],clock=40,feet=false){
+function film(source:Awaited<ReturnType<typeof template>>,name:string,id:string,moves:readonly Move[],held:readonly ReturnType<typeof holds>[],[from,to,fps]:readonly [number,number,number],clock=40,feet=false,live=false){
   const gestures=moves.map(m=>{const g=gestureFrom({name:'souls:'+m.move,start:m.start*1e6,ends:[m.end*1e6],...(m.hand?{limbs:(m.hand==='both'?['left','right']:[m.hand]).map(l=>'souls:hand-'+l)}:{})});assert(g,m.move);if(m.aimed)g.target='other';return g;});
   const body={entity:id,node:id,soul:'s',name:'P',heading:0,samples:[{at:0,p:[0,0,0] as [number,number,number]}],held:[],heldEntries:held,gestures,look:{family:'humanoid',model:name,params:{},nativeBody:'b',nativeKindHash:kindHash,nativeResources:resources}};
   const other={...body,entity:'other',node:'other',samples:[{at:0,p:[1500,0,0]}],heldEntries:[holds([])],gestures:[],look:{...body.look,nativeBody:'c'}};
-  const people=new TakePeople(chunkOf([body,other] as unknown as Parameters<typeof chunkOf>[0],0,{rulesVersion:'held-through',datetime:null},140).take as unknown as ConstructorParameters<typeof TakePeople>[0],{heldPicture:picture});
+  // (live: the half-second takes the page gets, each read with those before it)
+  type Read=ConstructorParameters<typeof TakePeople>[0];const long=live?10:140,takes=Array.from({length:live?Math.ceil(to*2)+1:1},(_,k)=>chunkOf([body,other] as unknown as Parameters<typeof chunkOf>[0],k*long,{rulesVersion:'held-through',datetime:null},long).take as unknown as Read);let now=0;
+  const people=new TakePeople(takes[0],{heldPicture:picture});
   people.setTemplates([source]);people.setBodyTemplates(new Map([[name,source]]));
   const out:THREE.Vector3[][]=[];
   try {
-    for(let at=from;at<to;at+=1/fps){people.show(at,clock+at);
+    for(let at=from;at<to;at+=1/fps){
+      if(live){const k=Math.floor(at*2);if(k!==now){people.setTake(takes[now=k]);people.setWaterHistory(takes.slice(0,k+1));}}
+      people.show(at-now*long/20,clock+at);
       if(feet){const rig=(people as unknown as {humans:{views:Map<string,{rig:{holder:THREE.Object3D}}>}}).humans.views.get(id)!.rig.holder;rig.updateWorldMatrix(true,true);out.push(['FootL','FootR'].map(b=>new THREE.Vector3().setFromMatrixPosition(rig.getObjectByName(b)!.matrixWorld)));continue;}
       const arms=(people as unknown as {humans:HumanViews}).humans.bones()[id].arms as {side:Side;palm:number[]}[];out.push((['left','right'] as const).map(w=>new THREE.Vector3(...arms.find(a=>a.side===w)!.palm)));}
   } finally {people.dispose();}
@@ -167,6 +171,23 @@ test('#10503: a one-armed move that follows one of the other hand leaves that ha
         for(const before of from)for(const then of [...from,'high_five'])if(then!==before)for(const hand of ['left','right'] as const){
           const far=furthest(film(source,name,id,[{move:before,start:1,end:3,hand},{move:then,start:3,end:5,hand:hand==='left'?'right':'left'}],[holds([])],[2.8,3.6,60],10));
           assert(far<.2,`${before} with the ${hand} hand, then ${then} with the other: a hand goes ${far.toFixed(2)} m in one frame`);
+        }
+      });
+    }
+  } finally {setHumanGround(null);}
+});
+
+test('#10503: cut into the half-second takes the page gets, a hand that let go on the cut is not taken for the hand of the move after it', async t => {
+  setHumanGround(()=>0);
+  try {
+    for(const [name,id] of [['casual','ab'],['woman','soul-7']] as const){
+      const source=await template(name);
+      await t.test(name,()=>{
+        for(const before of ['touch','knock','pour'])for(const ends of [2,1.8])for(const between of ['craft','cheer']){
+          const moves:Move[]=[{move:before,start:1,end:ends,hand:'left'},{move:between,start:ends,end:3,hand:'both'},{move:'handshake',start:3,end:5,hand:'right'}];
+          const [whole,cut]=[false,true].map(live=>film(source,name,id,moves,[holds([])],[1.6,3.6,60],10,false,live));
+          const off=Math.max(...whole.flatMap((p,i)=>p.map((q,k)=>q.distanceTo(cut[i][k]))));
+          assert(off<.02,`${before} until ${ends} s, ${between} with both hands, a handshake: a hand is ${off.toFixed(2)} m from where one long take has it`);
         }
       });
     }

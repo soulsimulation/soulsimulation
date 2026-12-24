@@ -830,6 +830,8 @@ export class TakePeople {
       let parsed=this.activityStreams.get(take);
       if(!parsed){const changes=take.changes.filter(c=>c[2]==='activity'||c[2]==='baseActivity'||c[2]==='instrument'||c[2]==='pointAim'||c[2]==='seatMove'||c[2]==='handAt'||c[2]==='reaches'||c[2]==='gestureHand'||c[2]==='moveHand');parsed={changes,activityAt:new Set(changes.filter(c=>c[2]==='activity').map(c=>c[1]+'@'+c[0])),hasWave:changes.some(c=>c[2]==='activity'&&c[3]==='wave')};this.activityStreams.set(take,parsed);}
       const {activityAt}=parsed;
+      // #10503: a take names the hand of a move under way at its start, and says nothing where there is none: one from the take before is over
+      for(const a of this.acts.values())if(a.ht){a.ht.push(offset);a.hv!.push(null);}
       for(const [tick,id,field,value]of parsed.changes){
         if(field==='pointAim'){
           const point=pointAimOf(value),prior=pointStarts.get(id),a=this.acts.get(id);
