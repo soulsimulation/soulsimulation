@@ -19,9 +19,15 @@ const FRAMES: [(i64, i64, i64); 3] = [
 ];
 
 /// A frame is not begun without the beams that will brace it: twelve to the east.
-const EAST: [i64; 12] = [
-    6_000, 6_500, 7_000, 7_500, 8_000, 8_500, 9_000, 9_500, 10_000, 10_500, 11_000, 11_500,
-];
+const EAST: [(i64, i64); 12] = {
+    let mut all = [(6_000, 1_448); 12];
+    let mut k = 1;
+    while k < all.len() {
+        all[k].0 += 500 * k as i64;
+        k += 1;
+    }
+    all
+};
 
 struct Row {
     w: Seeded,
@@ -32,15 +38,20 @@ struct Row {
     frames: Vec<Id>,
     /// The loose beams, in that order too.
     beams: Vec<Id>,
-    /// The world's tick once the last of the four had joined.
+    /// The world's tick once the last of them had joined.
     from: i64,
     _hands: Vec<Hand>,
 }
 
 /// The site with its first `filled` places filled by a creator, a loose frame and beam for each other place that takes
-/// one, and what else a creator puts there (kind, x and z), then four Souls who join its build once each. The beams lie
-/// along the row, each as far east of its middle as `beams` says, mm.
-fn row(tag: &str, filled: usize, beams: &[i64], more: &[(&str, i64, i64)]) -> Row {
+/// one (the beams along the row, each at its x and z in `beams`, mm, as many as that has), and what else a creator puts
+/// there (kind, x and z), then `joins` Souls who join its build once each.
+fn row(
+    tag: &str,
+    (filled, joins): (usize, usize),
+    beams: &[(i64, i64)],
+    more: &[(&str, i64, i64)],
+) -> Row {
     let d = scratch(tag);
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
@@ -83,7 +94,7 @@ fn row(tag: &str, filled: usize, beams: &[i64], more: &[(&str, i64, i64)]) -> Ro
     let w = seed_entries(
         &d,
         &testworld::generate(1, 0).unwrap().text,
-        4,
+        joins,
         (x / 1000 - 9, z / 1000),
         Some(&entries),
     );
@@ -117,7 +128,9 @@ fn row(tag: &str, filled: usize, beams: &[i64], more: &[(&str, i64, i64)]) -> Ro
                 frames.push(add(kind, FRAMES[3 - loose + frames.len()]));
             }
             kind if kind == "mars:deck_beam" => {
-                part.push(add(kind, (beams[part.len()], 1_448, 0)));
+                if let Some((x, z)) = beams.get(part.len()) {
+                    part.push(add(kind, (*x, *z, 0)));
+                }
             }
             _ => {}
         }
@@ -233,7 +246,7 @@ impl Row {
 /// one, comes to stand nearer to the foot of the other on the way, and all four turned to that.
 #[test]
 fn i9142_a_crew_lifts_the_long_part_it_first_walks_to() {
-    let row = row("choice-kept", 0, &EAST, &[]);
+    let row = row("choice-kept", (0, 4), &EAST, &[]);
     let (lifted, said) = row.first_lift(Duration::from_secs(60));
     let (part, _) = lifted.expect("a frame is lifted");
     assert_eq!(part, row.frames[0], "the one nearest to them as they set out");
@@ -247,7 +260,7 @@ fn i9142_a_crew_lifts_the_long_part_it_first_walks_to() {
 fn i9142_a_part_nobody_can_get_to_is_given_up_for_another() {
     let row = row(
         "choice-given-up",
-        0,
+        (0, 4),
         &EAST,
         &[
             ("mars:pallet_crates", -2_900, -6_800),
@@ -266,8 +279,8 @@ fn i9142_a_part_nobody_can_get_to_is_given_up_for_another() {
 #[test]
 fn i9142_a_part_like_the_one_without_a_way_goes_in_from_the_other_side() {
     // frame_2, frame_1 and the four beams between them stand: frame_3 and the second bay's beams are left
-    let beams = [4_900, 5_400, -9_600, 9_500, 10_000, 10_500, 11_000, 11_500];
-    let row = row("like", 6, &beams, &[]);
+    let beams = [(4_900, 1_448), (6_200, 1_448), (-7_500, 1_448), (7_500, 1_448)];
+    let row = row("like", (6, 6), &beams, &[]);
     let got = row.fills(10, Duration::from_secs(240));
     assert_eq!(got, row.beams[2], "the one that lies to the west");
 }
