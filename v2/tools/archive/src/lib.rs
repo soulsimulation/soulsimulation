@@ -742,6 +742,8 @@ impl<S: Store> Packer<S> {
             else {
                 return Ok(false);
             };
+            // The object read before goes first: two are never held at once.
+            self.read = None;
             let object = get(&self.store, &r.key)?;
             if sha256(&object) != r.sha256 {
                 return refuse("archive-hash", r.key.clone());
