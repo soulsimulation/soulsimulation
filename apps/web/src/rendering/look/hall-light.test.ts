@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { hallPlan, LOOKS, SEEN, onDome, sentBack, sumShell, thickPanes, withThickPanes } from './hall-light.ts';
+import { hallGives, hallPlan, LOOKS, SEEN, onDome, sumShell, thickPanes, withThickPanes } from './hall-light.ts';
 
 const colour = (r: number, g = r, b = r) => new THREE.Color(r, g, b);
 /** Pictures of a shell that is `cover` frame (in stripes) of one colour, with panes of another over all of it. */
@@ -14,6 +14,9 @@ function pictures(cover: number, frame: THREE.Color, veil: number, pane: THREE.C
   return data;
 }
 
+const sentBack = (shell: Parameters<typeof hallGives>[0], plan: Parameters<typeof hallGives>[1], now: { floor: THREE.Color; lamps: THREE.Color; sky: THREE.Color; sun?: THREE.Color }) => {
+  const g = hallGives(shell, plan), out = new THREE.Color(0, 0, 0); for (const k of ['floor', 'lamps', 'sky', 'sun'] as const) if (now[k]) out.add(g[k].multiply(now[k]!)); return out;
+};
 void test('the plan says where the hall is, how high it is there, and a place to stand in it', () => {
   const inside = (x: number, y: number, z: number) => (Math.hypot(x, z) < 20 && y > 0 && y < 12 - Math.hypot(x, z) / 4 ? 1 : 0);
   const plan = hallPlan({ at: inside, box: [-32, -2, -32, 32, 14, 32], grid: { nx: 32, ny: 8, nz: 32, dx: 2, dy: 2, dz: 2 } })!;

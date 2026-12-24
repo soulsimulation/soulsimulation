@@ -73,11 +73,13 @@ export const withThickPanes = (seen: ShellSeen, panes: ReturnType<typeof thickPa
   ? { ...seen, pane: panes.through.clone().multiplyScalar(1 - seen.share), glow: panes.glow.clone().multiplyScalar(1 - seen.share) } : seen;
 /** What clean glass throws back of light from all sides. */
 const GLASS_BACK = 0.09;
-/** The light the shell sends to a side that sees nothing but the shell. `floor`: what the floor sends up, `lamps`: what the
- *  lamps throw on the shell, `sky`: what is behind the panes; all as light on a flat side. `sun`: its light on the panes, the mean of all of them. */
-export function sentBack({ share, frame, pane, glow }: ShellSeen, { floor, high }: Pick<HallPlan, 'floor' | 'high'>, now: { floor: THREE.Color; lamps: THREE.Color; sky: THREE.Color; sun?: THREE.Color }, out = new THREE.Color()): THREE.Color {
+/** The light the shell sends to a side that sees nothing but the shell, for one of each light that comes to it: `floor`, what the
+ *  floor sends up; `lamps`, what the lamps throw on the shell; `sky`, what is behind the panes; all as light on a flat side; and
+ *  `sun`, its light on the panes, the mean of all of them. The hall's light is the sum of these times what is there. */
+export function hallGives({ share, frame, pane, glow }: ShellSeen, { floor, high }: Pick<HallPlan, 'floor' | 'high'>): Record<'floor' | 'lamps' | 'sky' | 'sun', THREE.Color> {
   const sees = 1 / (1 + (high * high * Math.PI) / floor);   // the floor's part of what the shell looks at, for a cap of that height over it
-  for (const c of ['r', 'g', 'b'] as const) { const back = frame[c] + GLASS_BACK * (1 - share); out[c] = (back * (sees * now.floor[c] + now.lamps[c]) + pane[c] * now.sky[c] + (glow?.[c] ?? 0) * (now.sky[c] + (now.sun?.[c] ?? 0))) / (1 - back * (1 - sees)); }
+  const out = { floor: new THREE.Color(), lamps: new THREE.Color(), sky: new THREE.Color(), sun: new THREE.Color() };
+  for (const c of ['r', 'g', 'b'] as const) { const back = frame[c] + GLASS_BACK * (1 - share), all = 1 - back * (1 - sees), glows = glow?.[c] ?? 0; out.floor[c] = back * sees / all; out.lamps[c] = back / all; out.sky[c] = (pane[c] + glows) / all; out.sun[c] = glows / all; }
   return out;
 }
 /** The mean over the panes of a dome of the sun's light on them; `up`: the sine of its height. */

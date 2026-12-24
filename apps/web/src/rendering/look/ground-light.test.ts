@@ -76,14 +76,13 @@ void test('a new map is drawn over a dozen frames, in one even light, and the pa
   let target: unknown = null, clear = 0x777777, depth = 1; const drawn: string[] = [];
   const renderer = { toneMappingExposure: 1.3, autoClear: true, shadowMap: { autoUpdate: true, needsUpdate: false }, getRenderTarget: () => target, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, setRenderTarget: (t: unknown) => { target = t; },
     getClearColor: (c: THREE.Color) => c.setHex(clear), getClearAlpha: () => 1, setClearColor: (c: THREE.Color | number) => { clear = typeof c === 'number' ? c : c.getHex(); }, state: { buffers: { depth: { setClear: (d: number) => { depth = d; } } } },
-    readRenderTargetPixelsAsync: async (_t: unknown, _x: number, _y: number, _w: number, _h: number, data: Float32Array) => { for (let i = 0; i < data.length; i += 4) { data[i] = -2; data[i + 1] = 1; } },
     render: (s: THREE.Scene) => { if (s !== scene) return; assert.equal(body.layers.mask, 0); assert.equal(renderer.shadowMap.autoUpdate, false); assert.notEqual(floor.onBeforeRender, hook);
       if (s.overrideMaterial) { assert.equal(depth, 0); drawn.push('height'); } else { assert.equal(depth, 1); assert.equal(sun.intensity, 0); assert.equal(hemi.intensity, Math.PI); assert.equal(s.environmentIntensity, 0); drawn.push('colour'); } } };
-  const light = new GroundLight(), now = { renderer, scene, eye: new THREE.Vector3(), target: new THREE.Vector3(20, 0, 0), light: { sun, baked: null, hemi }, dt: 0.1, seconds: 0, shot: false, tuning: { strength: 1, lamps: 1, walls: 1, across: 128, cut: 2.4, roof: 6, high: 60 }, lamps: null, shell: null } as unknown as GroundLightNow;
+  const light = new GroundLight(), now = { renderer, scene, eye: new THREE.Vector3(), target: new THREE.Vector3(20, 0, 0), light: { sun, baked: null, hemi }, dt: 0.1, seconds: 0, shot: false, tuning: { strength: 1, lamps: 1, walls: 1, across: 128, cut: 2.4, roof: 6, high: 60 }, lamps: null, shell: null, groundHeight: (x: number) => (x > 40 ? null : -2) } as unknown as GroundLightNow;   // and no way to read anything back
   const same = () => { assert.deepEqual([body.layers.mask, floor.onBeforeRender === hook, sun.intensity, hemi.intensity, hemi.color.getHex(), hemi.groundColor.getHex(), scene.environmentIntensity, (scene.fog as THREE.FogExp2).density, scene.overrideMaterial, scene.matrixWorldAutoUpdate, renderer.toneMappingExposure, renderer.shadowMap.autoUpdate, clear, depth, target],
     [1, true, 3, 0.7, 0x8899ff, 0x554433, 0.7, 0.01, null, true, 1.3, true, 0x777777, 1, null]); };
   for (let i = 0; i < 14; i++) { const before = drawn.length; light.frame(now); same(); assert.ok(drawn.length - before <= 1, 'one draw of the scene a frame'); await Promise.resolve(); await Promise.resolve(); now.seconds += 0.1; }
-  assert.deepEqual(drawn, ['height', ...Array(4).fill('colour'), ...Array(4).fill('height')]); assert.equal(light.drawings, 1);
+  assert.deepEqual(drawn, [...Array(4).fill('colour'), ...Array(4).fill('height')]); assert.equal(light.drawings, 1);
   assert.ok(groundLight.uGroundLightOn.value > 0 && groundLight.uGroundLightOn.value < 1, 'it comes up softly'); assert.equal(groundLight.uGroundLightMin.value.y, -2.5);
   now.seconds = 60; for (let i = 0; i < 3; i++) light.frame(now); assert.equal(light.drawings, 1, 'nothing came or went');
   light.dispose(); assert.equal(groundLight.uGroundLightOn.value, 0);
@@ -96,4 +95,12 @@ void test('roughness and metalness of one picture are read as one, and two pictu
   const shader = { vertexShader: '', fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} } as unknown as LookShader; patch.patch!(shader, { material: new THREE.MeshStandardMaterial(), record, tier: 'full' });
   const text = shader.fragmentShader, at = (s: string) => text.indexOf(s);
   assert.ok(at('#include <metalnessmap_pars_fragment>') < at('#define metalnessMap roughnessMap')); assert.ok(at('#define metalnessMap roughnessMap') < at('#include <metalnessmap_fragment>') && at('#include <metalnessmap_fragment>') < at('#undef metalnessMap'));
+});
+
+void test('a shell without a hall is walked once, not every frame, and once more after the values changed', () => {
+  let asked = 0; const mask = { at: () => { asked++; return 0; }, box: [0, 0, 0, 4, 4, 4], grid: { nx: 2, ny: 2, nz: 2, dx: 2, dy: 2, dz: 2 } };
+  const light = new GroundLight(), enter = () => (light as unknown as { enter(now: unknown): void }).enter({ shell: { mask }, tuning: { walls: 1 } });
+  enter(); assert.equal(asked, 8); enter(); enter(); assert.equal(asked, 8);
+  light.forget(); enter(); assert.equal(asked, 16);
+  light.dispose();
 });
