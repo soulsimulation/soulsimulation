@@ -1125,6 +1125,18 @@ export function joinErrors(entry, kinds) {
   return errors;
 }
 
+/** What one line hauls runs no line of its own (#10182), `kinds` a Map of kind -> entry: it goes where the first one takes it.
+ *  Asked from both sides, so whichever of the two is written later is refused. Returns `{path, reason}` as validateEntry does. */
+export function haulErrors(entry, kinds) {
+  const line = e => isObj(e?.ride) && isObj(e.ride.line) ? e.ride.line : undefined;
+  const hauls = e => Array.isArray(line(e)?.hauls) ? line(e).hauls : [];
+  if (!line(entry)) return [];
+  const errors = hauls(entry).filter(k => k === entry.kind || line(kinds.get(k)))
+    .map(k => ({path: 'ride.line.hauls', reason: `"${k}" runs a line of its own: what a line hauls has none`}));
+  for (const [k, e] of kinds) if (k !== entry.kind && hauls(e).includes(entry.kind)) errors.push({path: 'ride.line', reason: `"${k}" hauls this kind: what a line hauls has none of its own`});
+  return errors;
+}
+
 /** Points and slots lie in the thing's own frame, within the margin of its bounds (a stand point within a body's reach). */
 function places(entry, points, slots, err) {
   const b = entry.geometry?.bounds_mm;
@@ -1991,10 +2003,10 @@ if (isMain(import.meta.url)) {
     const {entry, errors} = parseEntry(readFileSync(file, 'utf8'));
     return {file, entry, errors: entry ? [...errors, ...validateEntry(entry)] : errors};
   });
-  // a join is checked against the kinds it names: the library's, under the files given
+  // a join, and what a line hauls, are checked against the kinds they name: the library's, under the files given
   const library = loadDir(fileURLToPath(new URL('../../content/kinds', import.meta.url))).map(f => parseEntry(readFileSync(f, 'utf8')).entry).filter(isObj);
   const kinds = new Map([...library, ...rows.map(r => r.entry).filter(isObj)].map(e => [e.kind, e]));
-  for (const r of rows) if (r.entry && !r.errors.length) r.errors.push(...joinErrors(r.entry, kinds));
+  for (const r of rows) if (r.entry && !r.errors.length) r.errors.push(...joinErrors(r.entry, kinds), ...haulErrors(r.entry, kinds));
   let hashes = new Map(), hashError;
   try { hashes = hashKinds(rows.filter(r => !r.errors.length).map(r => r.entry)); } catch (e) { hashError = e.message; }
   for (const r of rows) console.log(JSON.stringify({file: r.file, kind: r.entry?.kind, ref: hashes.get(r.entry?.kind)?.ref, provisional: true, errors: r.errors}));
