@@ -1,0 +1,57 @@
+name: n4-seeds
+on:
+  push:
+    branches: [trial/n4-seeds]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    name: ${{ matrix.arm }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [with, without]
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      BRAIN_MODE: fake
+      ARM: ${{ matrix.arm }}
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cd ..; export PATH="$(ls -d /opt/hostedtoolcache/node/22.*/x64/bin | tail -1):$PATH"; node --version
+          npm i -g pnpm@10.27.0 > npm.txt 2>&1; pnpm install --frozen-lockfile >> npm.txt 2>&1 || tail -5 npm.txt
+          node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json 2>&1 | tail -3
+          # The arm without: v2 as it is at the commit main was merged in from.
+          if [ "$ARM" = without ]; then git fetch -q --depth 1 origin b585d19abc37edac5c4a08d466f403bd9f3740d2 && git checkout -q FETCH_HEAD -- v2; git --no-pager diff --cached --stat; fi
+          cd v2; mkdir -p ../.local/crowd-gate; O=$(cd ../.local/crowd-gate && pwd); F=$(cd ../.local/import-eden && pwd)/eden-2026.facts.json
+          cargo build -p worldd --release --tests --quiet 2>&1 | tail -20
+          EDEN_FACTS=$F CROWD_GATE_SCENES=indoors-12,mingle-24,gather-50 CROWD_GATE_SEEDS=18 CROWD_GATE_SEED_FROM=0 CROWD_GATE_OUT=$O \
+            cargo test -p worldd --release --test acts --quiet crowd_gate::crowd_gate -- --ignored --nocapture --exact > $O/log.txt 2>&1
+          grep -E '^crowd-gate' $O/log.txt | tail -80
+          node -e '
+          const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+          for (const s of r.scenes) { console.log(`ALL ${process.env.ARM} ${s.scene} faults ${s.faults} panicked ${s.panicked} ${JSON.stringify(s.bars.map((b) => b.figures))}`);
+            for (const e of s.by_seed) console.log(`SEED ${process.env.ARM} ${s.scene} ${e.seed} ${JSON.stringify(e.figures)}`); }
+          ' $O/crowd-gate.json; k=$?
+          echo "EXITS arm=$ARM read=$k"
+          [ $k = 0 ]
