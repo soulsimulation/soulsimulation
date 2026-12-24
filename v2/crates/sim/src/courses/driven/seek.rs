@@ -24,6 +24,8 @@ pub(super) const BLOCKS_A_POSE: usize = 128;
 /// What is left of a way counts this much more than what is gone, in a hundredth part each: so the search goes on
 /// rather than about, and a way may be a few hundredths longer than the shortest.
 const ON: i64 = 200;
+/// For how many poses the ground is asked at most.
+const ASKS_MOST: usize = 1_000_000;
 /// How often a block is quartered at most where the nearest place is looked for: to half a metre.
 const NAMED: u8 = 4;
 /// How far off a place is at most that a way is laid straight to in one step, µm.
@@ -97,8 +99,10 @@ pub struct Seek {
     lines: usize,
     pub(super) stuck: usize,
     pub(super) on: i64,
-    /// How many poses were tried in all.
+    /// How many poses were tried in all, and for how many the ground was asked; and how many of these at most.
     pub(super) poses: usize,
+    pub(super) asked: usize,
+    pub(super) asks_most: usize,
     /// Set once no way to the point asked for is proven: the search is for the nearest place, and this says so.
     short: bool,
     /// Set once nothing more can be proven.
@@ -131,6 +135,8 @@ impl Seek {
             stuck: STUCK,
             on: ON,
             poses: 0,
+            asked: 0,
+            asks_most: ASKS_MOST,
             short: false,
             cut: false,
             nearest: None,
@@ -216,16 +222,6 @@ impl Seek {
             }
             Stage::Near(n) => {
                 let near = n.on(blocks, ground, self.from.at, self.to)?;
-                if std::env::var_os("SEEK_SAYS").is_some() {
-                    eprintln!(
-                        "NEAR read {} here {} seen {} shut {} out {}",
-                        blocks.read,
-                        n.here.done.len(),
-                        n.seen.len(),
-                        n.shut.len(),
-                        n.out.len()
-                    );
-                }
                 let Some(b) = near else {
                     return Some(self.none(None));
                 };
@@ -337,7 +333,7 @@ impl Seek {
 
     /// Tries the way on from one pose.
     fn tries_on(&mut self) -> Option<Found> {
-        let may = self.tries > 0 && self.since < self.stuck;
+        let may = self.tries > 0 && self.asked < self.asks_most && self.since < self.stuck;
         let Some(Reverse((_, k))) = self.open.pop().filter(|_| may) else {
             return self.other();
         };
@@ -363,7 +359,7 @@ impl Seek {
         let Stage::Way(line) = &self.stage else {
             return None;
         };
-        if self.tries == 0 || self.lines >= LINES {
+        if self.tries == 0 || self.asked >= self.asks_most || self.lines >= LINES {
             return Some(self.none(near));
         }
         // The narrowest place of the line within its own length and a bend of the pose that came farthest.
@@ -474,6 +470,7 @@ impl Seek {
 
     /// [`Ground::clear`], asked for whole squares at once where nothing is near and where the ground is level.
     pub(super) fn clear(&mut self, p: Pose) -> bool {
+        self.asked += 1;
         let at = p.at.map(|v| v.div_euclid(EASY));
         let (open, level) = match self.easy.get(&(at[0], at[1])) {
             Some(e) => *e,
@@ -491,7 +488,7 @@ impl Seek {
     }
 
     /// Whether a body could stand all over the square `at` of [`EASY`] and as far about it as the thing reaches, and
-    /// whether that is as level as it needs however it is turned.
+    /// whether that is known to be level.
     fn eases(&mut self, at: Xz) -> (bool, bool) {
         let make = &self.make;
         let far = (make.stands.iter().map(|s| len(*s)))
@@ -501,16 +498,8 @@ impl Seek {
         let (lo, hi) = (at.map(|v| v * EASY), at.map(|v| (v + 1) * EASY));
         let open = self.blocks.edges(&self.ground, lo, hi, far).is_empty()
             && self.ground.surface.holds(at.map(|v| v * EASY + EASY / 2));
-        let most = (2 * make.half[0].min(make.half[1]) / SLOPE).min(EDGE) - 2;
-        let b = [lo[0] - far, lo[1] - far, hi[0] + far, hi[1] + far];
-        let level = (self.ground.tops.as_ref())
-            .is_none_or(|t| t.level_to(b, most) || t.gentle(b, SLOPE.max(200_000 / EDGE)));
-        if std::env::var_os("SEEK_SAYS").is_some() {
-            let t = self.ground.tops.as_ref();
-            let of = t.map(|t| (t.level_to(b, most), t.gentle(b, SLOPE), t.topped(b)));
-            eprintln!("EASE {at:?} open {open} level {level} {of:?}");
-        }
-        (open, level)
+        // Ground with heights is read pose by pose.
+        (open, self.ground.tops.is_none())
     }
 
     /// Notes a step from pose `k` along `line`, unless its end was come to as cheaply before.

@@ -167,8 +167,8 @@ fn over_open_ground_it_turns_once_and_goes_straight() {
         };
         let t = drives(&ground, &make, &way);
         assert_eq!(way.last().unwrap().at, [300 * M, 5 * M]);
-        // A bend of a quarter turn at most in eight pieces and one straight.
-        assert!(way.len() <= 11, "{name}: {} poses", way.len());
+        // A bend of a quarter turn at most in eight pieces and one straight, which is laid 64 m at a time.
+        assert!(way.len() <= 11 + 300usize.div_ceil(64), "{name}: {} poses", way.len());
         let end = t.legs.last().unwrap().start;
         println!(
             "driven: {name} goes 300 m in {} s, {} stations",
@@ -654,7 +654,7 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
 fn variants() {
     let of = |name: &str, n: u64| std::env::var(name).map_or(n, |n| n.parse().expect("a number"));
     let (from, yards) = (of("FROM", 0), of("YARDS", 24));
-    let kinds = [(120, 400), (150, 400), (200, 400)];
+    let kinds = [10_000_000, 400_000, 150_000];
     let mut sums = vec![(0, 0, 0, 0u128); kinds.len() + 1];
     for n in from..yards {
         for (make, name) in [(bicycle(), "bicycle"), (car(), "car"), (sofa(), "sofa")] {
@@ -688,12 +688,12 @@ fn variants() {
                 k.3 += us;
                 line.push(format!("{f} {tries} {}ms", us / 1_000));
             };
-            for (i, (on, stuck)) in kinds.into_iter().enumerate() {
+            for (i, most) in kinds.into_iter().enumerate() {
                 let begun = std::time::Instant::now();
                 let mut s = Seek::new(ground.clone(), make.clone(), from, to);
-                (s.on, s.stuck) = (on, stuck);
+                s.asks_most = most;
                 let f = (0..100_000).find_map(|_| s.go(8)).expect("it ends");
-                says(i, &f, s.poses, begun.elapsed().as_micros());
+                says(i, &f, s.asked, begun.elapsed().as_micros());
             }
             if std::env::var_os("JUDGE").is_some() {
                 let begun = std::time::Instant::now();
