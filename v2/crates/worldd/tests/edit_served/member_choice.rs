@@ -300,7 +300,8 @@ fn i9142_the_ends_of_a_row_wait_for_the_middle_while_its_ground_is_barred() {
         let said = row.said();
         assert_eq!(ends(), [None; 2], "after {since:?}; said {said:?}");
         let names = |s: &String| {
-            s.contains("place 1 is passed over") && row.pallets.iter().any(|id| s.contains(&show(*id)))
+            s.contains("place 1 is passed over")
+                && row.pallets.iter().any(|id| s.contains(&show(*id)))
         };
         if barred.is_none() && said.iter().any(names) {
             println!("barred after {since:?}: {said:?}");
