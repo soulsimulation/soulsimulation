@@ -28,6 +28,10 @@ const DEAR: [i64; DEEPEST as usize + 1] = [4, 4, 4, 6, 10, 16, 16];
 /// The side of the smallest, µm.
 pub(super) const LEAST: i64 = SIDE >> DEEPEST;
 
+/// From a place that a thing takes up, how far off a point of it may be at most that no body can stand at because of
+/// that place, µm ([`Blocks::round`]).
+const INSIDE: i64 = COVERS * 20 / 9;
+
 /// How often [`SIDE`] was halved for it, and which it is of its size.
 pub(super) type Block = (u8, i64, i64);
 /// Where the ground ends: the ground on the left, from the first end to the second.
@@ -200,20 +204,21 @@ impl Blocks {
             false => Is::Shut,
         };
         let own = ground.own_near(c, half);
-        if own && self.beside(ground, c, half) {
+        if ground.own_near(c, self.round.max(0) + INSIDE) && self.beside(ground, c, half) {
             return (Is::Shut, Vec::new());
         }
         if !own && near.is_empty() && !about().chain(plugs()).any(|(d, r)| d - half < r) {
             return (open(), Vec::new());
         }
-        // A place no body can stand, just off the ground's end, that is that near to all of the block.
+        // A place no body can stand, just off the ground's end, that is that near to all of the block. Not by the thing's
+        // own cut, where a body may stand nearer to a box than the ground is cut round it: there [`Blocks::beside`] says.
         let shuts = near.iter().any(|&(d, q, [a, b])| {
             d + half + 2_000 <= self.round && {
                 let out = [b[1] - a[1], a[0] - b[0]];
                 let l = len(out).max(1);
                 let past =
                     [0, 1].map(|k| q[k] + (i128::from(out[k]) * 1_000 / i128::from(l)) as i64);
-                !ground.open(past)
+                !ground.open(past) && !ground.own_near(past, INSIDE)
             }
         });
         if shuts {
