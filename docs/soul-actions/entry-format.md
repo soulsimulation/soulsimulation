@@ -42,6 +42,9 @@ format's whole vocabulary; this page explains them. Examples: [the kettle](../..
    second (`<unit>/s`). The validator reads each number's source, so `1.0` is refused too.
    A number lies from -9007199254740991 to 9007199254740991, what a page and the world both hold exactly; the world
    refuses a new or changed definition with another `kind.invalid`, naming where it stands (#10434).
+   What a number is, its name says, and that has a most of its own (#10440): a length (`_mm`) 100 km, a speed (`_mm_s`)
+   100 m/s, a time (`us`, `_us`) a year, a wait in a step and a time in `_ms` or `_s` a day. A point in time (`set_us`,
+   `from_us`, `to_us`) has none.
 2. **Nothing in ticks.** A key or unit that counts ticks is refused (contract T5).
 3. **A relation is a link, never an id in a field.** A field cannot hold a Soul, body or node, and no value may be a
    Soul's id. Who speaks, who owns, whose turn it is: a typed link (contract T2).
@@ -596,7 +599,7 @@ the kind at one end: `from` says what may be at the other end (`soul`, `body`, `
 end may be linked to (a Soul signs up to three slots). With `"per": "parent"`, `most_per` is counted among the things of
 this kind under one parent, not across the world: one signature per Soul per guestbook, one vote per poll. The
 `most_per` need reads it (below); a world-wide `most_per` is not read from one thing. `within_mm` sets a distance limit on a public link
-from a `body` or a `soul`, except the reserved `owner` link. Give a whole number from 1 to 9007199254740991 mm.
+from a `body` or a `soul`, except the reserved `owner` link. Give a whole number from 1 to 100000000 mm (100 km).
 Once the body is farther away, or its client has been away for two minutes, the world takes the link down and
 keeps the words on the stand. A role with a place has its own distance rule.
 
