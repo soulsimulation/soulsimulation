@@ -2,11 +2,12 @@
 //! next, and whom it waits for, on the thing's own node ([`F_CALLS`]). Its times are not said here: they are read from its
 //! course ([`super::stops`], each call's `station`), so nothing is written while it goes.
 //!
-//! - **Stored** as `{1: [[station, stop], ...], 2: at, 3: next, 4: [who, until], 5: name, 6: words}`: 1, the calls of
+//! - **Stored** as `{1: [[station, stop], ...], 2: at, 3: next, 4: [who, until], 5: name, 6: words, 7: first}`: 1, the calls of
 //!   one lap in the order it makes them, each the station of its course and the thing it stands at there (there and back,
 //!   a stop between the ends comes twice); 2, the call it stands at, by its place in 1, absent on its way; 3, the call it
 //!   makes next; 4, whom or what it waits for, [`SOMEBODY`] for one that not everybody may be told of, and `until`; 5 and
-//!   6, why it runs no line, in a refusal's name and words, both as bytes, with nothing else.
+//!   6, why it runs no line, in a refusal's name and words, both as bytes, with nothing else; 7, on a thing that is hauled
+//!   behind another, that other: its calls are the same, each at a station of its own course.
 //!   At a stop, `until` is when it leaves without the one who walks to it; without one that body is getting on or off, or
 //!   something is in its way, and it stays for as long as that lasts. Between two stops, `until` is when it is put down
 //!   there, if it still stands; without one it has been, and its riders may get off.
@@ -50,6 +51,8 @@ pub struct Calls {
     pub waits: Option<(Option<Id>, Option<Micros>)>,
     /// Why it runs no line: a refusal's name and its words.
     pub fault: Option<(Name, String)>,
+    /// The thing it is hauled behind.
+    pub behind: Option<Id>,
 }
 
 /// Whether the line whose [`F_CALLS`] is `v` is on its way between two stops, not put down: where its thing was put last
@@ -82,6 +85,7 @@ impl Calls {
             m.insert(5, Value::Bytes(name.as_str().as_bytes().to_vec()));
             m.insert(6, Value::Bytes(words.clone().into_bytes()));
         }
+        m.extend(self.behind.map(|first| (7, first.to_value())));
         Value::Map(m)
     }
 
@@ -138,12 +142,17 @@ impl Calls {
             (None, None) => None,
             _ => return None,
         };
+        let behind = match m.get(&7) {
+            None => None,
+            Some(first) => Some(read_id(first).ok()?),
+        };
         Some(Calls {
             calls,
             at,
             next,
             waits,
             fault,
+            behind,
         })
     }
 }
@@ -166,6 +175,11 @@ mod tests {
             next: Some(0),
             waits: Some((Some(id(9)), Some(-5))),
             fault: None,
+            behind: None,
+        };
+        let hauled = Calls {
+            behind: Some(id(8)),
+            ..runs.clone()
         };
         let under_way = Calls {
             at: None,
@@ -187,6 +201,7 @@ mod tests {
         };
         for (c, goes) in [
             (runs.clone(), false),
+            (hauled, false),
             (under_way, false),
             (held, true),
             (goes, true),

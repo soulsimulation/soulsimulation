@@ -137,11 +137,17 @@ float groundSparkle = 0.0, groundTouch = 0.0;
       vec2 wasX = groundDx, wasY = groundDy, root = vec2( - over.y, over.x ); // kept, not asked for again: in a branch that not all four points of a block take, how fast a value changes is not defined
       root = toWind * ( gp - 0.88 * clamp( inside, -4.0, 4.0 ) * ( over + root * clamp( 1.6 * dot( wind, root ) * dot( wind, over ), -0.8, 0.8 ) ) + 0.55 * ( fine.zx - 0.5 ) ); // aslant, as the wind blows
       groundDx = toWind * groundDx * vec2( 0.28, 1.0 ); groundDy = toWind * groundDy * vec2( 0.28, 1.0 );
-      vec4 blown = groundRaw( vec2( root.x * 0.28, root.y ), 1.0 / 26.0, vec2( 0.9950, 0.0998 ) );
+      vec4 blown = groundRaw( vec2( root.x * 0.28, root.y ), 1.0 / 10.0, vec2( 0.9950, 0.0998 ) );
       groundDx = wasX; groundDy = wasY;
-      float carried = clamp( ( blown.x - 0.5 ) * 2.1, -0.40, 0.40 ) * ( 1.0 - 0.6 * smoothstep( 0.15, 0.55, field.g ) ) + at_ * ( ( fine.y - 0.5 ) * 0.30 + ( lumps2.z - 0.45 ) * 0.30 + ( lumps.z - 0.45 ) * 0.25 );
-      // seen near, the last of it are single grains that thin out; from farther the same share of both
-      float grainy = SEEN( 0.02 ), soft_ = mix( 0.13, 0.035, grainy ); carried += ( grains.w - 0.5 ) * 0.60 * at_ * grainy;
+      float carried = clamp( ( blown.x - 0.5 ) * 1.2, -0.22, 0.22 ) * ( 1.0 - 0.6 * smoothstep( 0.15, 0.55, field.g ) ) + at_ * ( ( fine.y - 0.5 ) * 0.35 + ( lumps2.z - 0.45 ) * 0.35 + ( lumps.z - 0.45 ) * 0.30 );
+      // nowhere an edge: the one thins out in the other, grain by grain, over a metre and more. Where no grain can be seen it is the
+      // same share of both, mixed; and no grain is a square, for its value runs on between four corners
+      float grainy = smoothstep( 0.0040, 0.0020, gPixel ), soft_ = 0.36;
+      if ( grainy > 0.0 ) {
+        vec2 q = mat2( 0.8, 0.6, -0.6, 0.8 ) * gp * 150.0, c = mod( floor( q ), 512.0 ), w = fract( q ); w = w * w * ( 3.0 - 2.0 * w );
+        vec4 g = fract( sin( c.x * 12.9898 + c.y * 78.233 + vec4( 0.0, 12.9898, 78.233, 91.2228 ) ) * 43758.5453 );
+        carried += ( mix( mix( g.x, g.y, w.x ), mix( g.z, g.w, w.x ), w.y ) - 0.5 ) * 1.1 * sqrt( at_ ) * grainy; soft_ = mix( soft_, 0.05, grainy );
+      }
       // each side's own colour from well beyond the border, where it is whole
       over *= ( uGroundMix.x + 0.6 ) * uGroundRegion.z;
       vec4 floor_ = texture2D( uGroundColour, gUv + over ), plain_ = texture2D( uGroundColour, gUv - over );
