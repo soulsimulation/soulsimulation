@@ -1058,14 +1058,17 @@ impl Bodies {
                     detail: r.detail,
                 })
             })?;
+        replica::laps::lap("the town's leftovers let go");
         self.planner
             .install(maps.before, maps.worker, Arc::clone(&done.part));
+        replica::laps::lap("the planner told");
         self.runner.prepared_ground(&rebinds, &self.town);
         self.runner.controller.renumber_moving(&maps.rebinds);
         self.form_map = maps.after;
         self.planned.keep_map(&self.form_map);
         self.reached.clear();
         self.form_answers.clear();
+        replica::laps::lap("bodies told");
         Ok(done)
     }
 

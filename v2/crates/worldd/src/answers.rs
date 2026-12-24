@@ -6399,6 +6399,8 @@ impl Clock {
             }
         };
         for (id, mut checked) in std::mem::take(&mut self.edited) {
+            replica::laps::done("commit-parts");
+            replica::laps::start();
             let Some(o) = self.open.get(&id) else {
                 keep(&mut checked);
                 continue;
@@ -6550,6 +6552,7 @@ impl Clock {
                     .as_ref()
                     .map(|b| buildsafe::judged(souls.clone(), &buildsafe::moving(b)));
                 let current_classes = self.bodies.as_ref().map(Bodies::classes);
+                replica::laps::lap("the edit's guards");
                 // What the edit overwrites, kept for its undo (G4, #3694): read before it is written.
                 let before = sim::edit::undo::Before::of(
                     self.replica.tree(),
@@ -6558,6 +6561,7 @@ impl Clock {
                 .closing(self.replica.tree(), &|t, parent| {
                     self.closed.holds(t, parent)
                 });
+                replica::laps::lap("what it overwrites, read");
                 let mut commit = || {
                     sim::edit::commit_guarded_classes_with(
                         &mut self.replica,
@@ -6586,6 +6590,7 @@ impl Clock {
                 };
                 done.map(|(c, mine)| (c, mine, places, before, update, brought))
             });
+            replica::laps::lap("the maps let go");
             let step = self.steps.remove(&id);
             match committed {
                 Ok((c, mine, places, before, update, brought)) => {
@@ -6607,9 +6612,11 @@ impl Clock {
                     self.unsealed = true;
                     // The edit checker's town installs the ground prepared for this edit (#3743), or is built again
                     // from a copy with it (G1e).
+                    replica::laps::lap("places");
                     if let Some(w) = &self.walkers {
                         w.committed(Arc::clone(&c.part), self.replica.version(), mine);
                     }
+                    replica::laps::lap("the checker told");
                     self.places_again(touched);
                     self.receipts.index(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
@@ -6623,6 +6630,7 @@ impl Clock {
                     if let Some(w) = weather {
                         self.put_weather(now, w);
                     }
+                    replica::laps::lap("receipts, the engine told");
                     // Kept for its undo after E6's write, so its inverse sets the weather's next change back too and
                     // the world node's hash it left is the one that write left (#5073 follow-up).
                     let closes = |t: &replica::tree::Tree, parent| self.closed.holds(t, parent);
@@ -6634,6 +6642,7 @@ impl Clock {
                         sim::edit::undo::When { at: now, actor },
                         &closes,
                     );
+                    replica::laps::lap("kept for its undo");
                     self.end(id, |k| {
                         let entries = k.receipts.entries(id).to_vec();
                         edit_receipt((actor, sequence, id), entries, c.names, brought)
@@ -11981,6 +11990,7 @@ impl Clock {
                 eprintln!("worldd: an ended leave's row was not cleared: {r}");
             }
         }
+        replica::laps::done("commit-parts");
         at[5] = mark();
         tilt::advance(&mut self.turns.0, &mut self.turns.1, &self.effects);
         remember_orders(&mut self.order_records, &self.effects);

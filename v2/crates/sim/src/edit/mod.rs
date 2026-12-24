@@ -464,7 +464,9 @@ pub fn commit_guarded_classes_with(
 ) -> Result<Committed, Refused> {
     let (names, effects) = guarded(live, minter, planned, bodies, at, structure, classes, timed)?;
     judge(live, &effects)?;
+    replica::laps::lap("the edit's effects made");
     let part = write_guarded(live, &effects, structure).map_err(|r| refused(r.name, r.detail))?;
+    replica::laps::lap("the world's tree written");
     Ok(Committed { part, names })
 }
 

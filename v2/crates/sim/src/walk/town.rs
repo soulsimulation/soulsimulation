@@ -2918,8 +2918,10 @@ impl Town {
         commit: impl FnOnce() -> Result<T, Refusal>,
     ) -> Result<T, Refusal> {
         // What the threads' route searches found joins the map before it changes (N17b): no scratch outlives its map.
+        replica::laps::lap("before the install");
         self.keep_scratches();
         self.check_install(&r)?;
+        replica::laps::lap("the install checked");
         let mut p = part.clone();
         let mut effects: Vec<_> = r
             .prerequisites
@@ -2976,6 +2978,7 @@ impl Town {
             e.envelope.sequence = self.doors.next + k as u64;
         }
         let bytes = encode(&p.to_value()).map_err(|e| refusal("encoding", e.to_string()))?;
+        replica::laps::lap("the town's part encoded");
         // #7607: the nodes copied in are the world's, as it admitted them: applied, not judged again; the part's own
         // effects are committed with the map's rules.
         let committed = self.tree.commit_copied_then(
@@ -2994,6 +2997,7 @@ impl Town {
             after,
             ..
         } = r;
+        replica::laps::lap("both trees");
         for scratch in &mut self.scratches {
             scratch.other.clear();
         }
@@ -3113,6 +3117,7 @@ impl Town {
         self.lines.retain(|(_, l)| {
             !(changed(&l.node) || (l.node == ground && touched.contains(&ground) && crosses(l)))
         });
+        replica::laps::lap("the map put in");
         Ok(committed)
     }
 
