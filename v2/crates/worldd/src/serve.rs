@@ -3187,16 +3187,18 @@ impl Again {
             if key.starts_with(archive::GROUNDS)
                 && let Err(e) = self.check(&key, &object.bytes)
             {
-                let Some(whole) = self.ground_read_again(&key)? else {
-                    self.pending.failed(&key);
-                    let _ = writeln!(
-                        std::io::stderr(),
-                        "worldd: the public history skips {key}, damaged in the store and now removed there, to be written again: {}",
-                        e.detail
-                    );
-                    continue;
+                object = match self.ground_read_again(&key)? {
+                    Ok(whole) => whole,
+                    Err(now) => {
+                        self.pending.failed(&key);
+                        let _ = writeln!(
+                            std::io::stderr(),
+                            "worldd: the public history skips {key}, damaged in the store: {}; {now}",
+                            e.detail
+                        );
+                        continue;
+                    }
                 };
-                object = whole;
             }
             match self.mirrored(&key, &object.bytes, self.pending.newest(&key)) {
                 // #8923: a bundle of an older format (a fork's observed bundles of format 2, kept under their hash
@@ -3215,22 +3217,27 @@ impl Again {
         self.pending.restored();
         Ok(())
     }
-    /// #10378: the store gave the ground's file `key` damaged. If this world still holds its claim, it is read once more:
-    /// whole now, it is the answer (the read was at fault); damaged again, it is deleted from the store, and the remake
-    /// that follows writes it, as `archive::Shelf::put_files` asks the store what it has at its first file. A fork's open
-    /// has asked, and made its bundles, before this: its next start writes it.
-    fn ground_read_again(&self, key: &str) -> Result<Option<Object>, Refusal> {
-        self.still_ours()?;
-        let Some(again) = self.store.get(key)? else {
-            return Ok(None);
-        };
-        if self.check(key, &again.bytes).is_ok() {
-            return Ok(Some(again));
+    /// #10378: the store gave the ground's file `key` damaged. It is read once more: whole now, it is the answer (the read
+    /// was at fault). Damaged again, it is deleted from the store, if this world still holds its claim right before that,
+    /// and the remake that follows writes it, as `archive::Shelf::put_files` asks the store what it has at its first
+    /// file. A fork's open has asked, and made its bundles, before this: its next start writes it. A store that answers
+    /// and does not delete it keeps it as it is, and the start goes on. Without a file, the words for what became of it.
+    fn ground_read_again(&self, key: &str) -> Result<Result<Object, String>, Refusal> {
+        if let Some(again) = self.store.get(key)? {
+            if self.check(key, &again.bytes).is_ok() {
+                return Ok(Ok(again));
+            }
+            self.still_ours()?;
+            match self.store.delete(key) {
+                Ok(()) => {}
+                Err(e) if e.name == "store-unreachable" => return Err(e),
+                Err(e) => {
+                    let why = refusal(e);
+                    return Ok(Err(format!("it could not be removed there: {why}")));
+                }
+            }
         }
-        match self.store.delete(key) {
-            Err(e) if e.name != "store-cannot-delete" => Err(e),
-            _ => Ok(None),
-        }
+        Ok(Err("it is removed there, to be written again".into()))
     }
     /// [`Again::mirror`], whose placing ends nothing: the store holds the key, a public copy that cannot be placed is
     /// skipped, counted in `health.json` (`history_export`) and logged once per key. A local failure never stops the
@@ -10123,8 +10130,8 @@ mod tests {
     }
 
     /// #10378: a ground's file that a start finds damaged in the store is written again by the remake that follows it, and
-    /// the folder has it then. One that is whole at the second read stays, and a world whose claim another process holds
-    /// deletes nothing.
+    /// the folder has it then. One that is whole at the second read stays, a world whose claim another process holds deletes
+    /// nothing, and a store that does not delete it holds back no start.
     #[test]
     fn i10378_a_damaged_ground_file_is_written_again() {
         use replica::ids::{Hash, Purpose};
@@ -10172,26 +10179,13 @@ mod tests {
             .unwrap();
         assert_eq!(placed(), b"as it was");
 
-        // The first read was at fault: the store has the file whole at the second one.
-        let whole = Under {
-            store: bucket.clone(),
-            prefix: "misread/".into(),
-        };
-        let (at, mended) = (key.clone(), whole.clone());
-        let (_, start) = world(
-            "misread",
-            Box::new(move || {
-                let old = mended.get(&at)?.expect("the file");
-                mended.put(&at, b"as it was", When::Is(&old.etag))?;
-                Ok(())
-            }),
-        );
-        start.restore_public().unwrap();
-        assert_eq!(kept(&whole).as_deref(), Some(&b"as it was"[..]));
-        assert_eq!(
-            std::fs::read(dir.join("misread").join(&key)).unwrap(),
-            b"as it was"
-        );
+        // The first read was at fault: the store has the file whole at the second one, and it is the answer.
+        let (under, start) = world("misread", Box::new(|| panic!("no claim is asked for")));
+        let old = under.get(&key).unwrap().unwrap();
+        under.put(&key, b"as it was", When::Is(&old.etag)).unwrap();
+        let read = start.ground_read_again(&key).unwrap().expect("whole");
+        assert_eq!(read.bytes, b"as it was");
+        assert_eq!(kept(&under).as_deref(), Some(&b"as it was"[..]));
 
         let (under, start) = world(
             "taken",
@@ -10204,6 +10198,23 @@ mod tests {
         );
         assert_eq!(start.restore_public().unwrap_err().name, "claim-taken");
         assert_eq!(kept(&under).as_deref(), Some(&b"damaged"[..]));
+
+        // A store that answers, and does not delete: the file stays, what is after it is copied, and the line says so.
+        let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+        let under = Staged::store(&s, "keeps");
+        under.put("header", header.stored(), When::Absent).unwrap();
+        under.put(&key, b"damaged", When::Absent).unwrap();
+        s.refuse_deletes(usize::MAX, 403, archive::GROUNDS);
+        let public = dir.join("keeps");
+        let start = Again::new(under.clone(), public.clone(), header.stored().to_vec());
+        start.restore_public().unwrap();
+        assert_eq!(kept(&under).as_deref(), Some(&b"damaged"[..]));
+        assert_eq!(
+            std::fs::read(public.join("header")).unwrap(),
+            header.stored()
+        );
+        let said = start.ground_read_again(&key).unwrap().unwrap_err();
+        assert!(said.contains("could not be removed"), "{said}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
