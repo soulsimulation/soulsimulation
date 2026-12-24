@@ -4402,6 +4402,8 @@ impl Engine {
     /// The acts held while a carry's node was on a lift's or a set-down's track that has ended since the last call
     /// (#5067), in order: each to be run again and answered then.
     pub fn reruns(&mut self) -> Vec<Act> {
+        // #10060: a load whose landing was just written is out of its crew's hands for the acts that waited for it.
+        self.ends_over();
         // #7250: a leave waiting for bodies to clear where its load would rest is asked again each tick; one no longer
         // held (answered, or its crew gone) waits no more.
         let held = &mut self.held;
@@ -4767,6 +4769,19 @@ impl Engine {
             // #5665: a load the world set down, said on its crew's node, is watched again.
             if set_down_of(live, a).is_some() {
                 self.set_down.insert(a);
+            }
+        }
+        // #10060: and it goes on with the ends it had. A raise's holds say who lifts and who foots: no ends.
+        for (a, load) in self.riding.clone() {
+            let carried = [
+                grips::LIFT,
+                grips::CARRY,
+                grips::SET_IN,
+                grips::RETURN,
+                grips::SUPPORTED_RETURN,
+            ];
+            if holds_on(live, a).is_some_and(|h| carried.contains(&h.phase.as_str())) {
+                self.keep_ends(live, a, load);
             }
         }
         self.restore_finishing(live);
@@ -5628,7 +5643,7 @@ impl Engine {
             }
             Verb::Steer | Verb::Land | Verb::Stop => {}
             Verb::Goal => {
-                // #5373: the crew's opener (its first member) names the bay slot its load goes to: 1 the bay, 2 the
+                // #5373: the crew's opener (its first to join) names the bay slot its load goes to: 1 the bay, 2 the
                 // slot's number. Refused for a slot that is filled or does not admit the load; the same goal named
                 // again is already done.
                 let activity = target("goal-needs-a-crew")?;
@@ -5646,11 +5661,9 @@ impl Engine {
                 }) {
                     return Err(refusal("not-a-carry", plain(&kind).to_owned()));
                 }
-                let opener = e
-                    .members(activity)
-                    .ok_or_else(|| refusal("activity-missing", show(activity)))?
-                    .first()
-                    .map(|m| m.body);
+                e.members(activity)
+                    .ok_or_else(|| refusal("activity-missing", show(activity)))?;
+                let opener = e.joined(activity).first().copied();
                 if opener != Some(a.body) {
                     return Err(refusal(
                         "goal.not-the-opener",
@@ -9270,6 +9283,7 @@ impl Engine {
             eprintln!("worldd: the ground's fixed geometry was not read: {e}");
         }
         self.landed.clear();
+        self.ends_over();
         self.retain_departures();
         self.settle_departures(live, c);
         self.say_back(live, now);
@@ -14204,7 +14218,13 @@ impl Engine {
     /// A crew's lift was written with the walkers' maps or refused (#7128): written, its carry begins now, its
     /// track said from now for as long as it was to take; refused, nothing of it was written and the crew holds
     /// nothing. Either way the acts held meanwhile run again.
-    fn lift_written(&mut self, r: &crate::assembly::Ready, written: bool, now: Micros) {
+    fn lift_written(
+        &mut self,
+        r: &crate::assembly::Ready,
+        written: bool,
+        now: Micros,
+        live: &Tree,
+    ) {
         self.retried.remove(&r.activity);
         if self
             .carry_commits
@@ -14228,9 +14248,44 @@ impl Engine {
             if let Some(last) = carry.track.last_mut() {
                 last.0 = now;
             }
+            self.keep_ends(live, r.activity, carry.board);
             self.carries.insert(r.activity, carry);
         }
         self.unhold(r.activity);
+    }
+
+    /// #10060: crew `activity` carries `load` from here with the ends its take or lift gave it, its first two holders
+    /// (R107, [`grips::holders_first`]) by its holds on `tree`, until it carries it no more ([`Engine::ends_over`]).
+    /// Every step reads who is its front and its back from [`Activities::members`], which answers so meanwhile: read as
+    /// they joined, the ends of a crew whose second to join held first changed places, and the load turned in its hands.
+    /// Nothing is kept of a crew that holds as it joined. The holds are on the crew's own node, so a restart reads them
+    /// the same ([`Engine::restore`]).
+    fn keep_ends(&mut self, tree: &Tree, activity: Id, load: Id) {
+        let holds = holds_on(tree, activity);
+        let joined = self.activities.joined(activity);
+        let order = grips::holders_first(&joined, holds.as_ref(), load);
+        self.activities.carry_as(activity, &order);
+    }
+
+    /// The crews that carry no more, at the tick's start and before its acts, are read as they joined again
+    /// ([`Engine::keep_ends`]): no load of theirs is in their hands, on its way into a place or back, or yet to be found
+    /// again after a restart.
+    fn ends_over(&mut self) {
+        let fits = |a: Id| {
+            let mut fitting = self.asm.iter().flat_map(|asm| asm.fitting());
+            fitting.any(|(k, _)| k == a)
+        };
+        let carries = |a: Id| {
+            carrying(&self.carries, &self.carry_commits, &self.carry_landings, a)
+                || self.riding.iter().any(|(r, _)| *r == a)
+                || fits(a)
+        };
+        let over: Vec<Id> = (self.activities.carried_as())
+            .filter(|a| !carries(*a))
+            .collect();
+        for a in over {
+            self.activities.carry_as(a, &[]);
+        }
     }
 
     /// A crew's landing was written with the walkers' maps or refused (#7128). Written, the load rests and the carry
@@ -14298,7 +14353,7 @@ impl Engine {
             return;
         }
         if r.step == crate::assembly::Step::GenericLift {
-            self.lift_written(r, written, now);
+            self.lift_written(r, written, now, live);
             return;
         }
         if r.step == crate::assembly::Step::LetDown {
@@ -14463,6 +14518,10 @@ impl Engine {
                 Ok(()) => self.collect(Some((intent, soul))),
                 Err(e) => eprintln!("worldd: a kept hold did not end at a take: {e}"),
             }
+        }
+        // #10060: from here to where the carry is over its ends are those the take read, as its holds are said next.
+        if written && let Some(p) = part {
+            self.keep_ends(live, r.activity, p);
         }
         // #8511: a part whose way out of its place has more than one leg leaves on the track a refused set-in goes
         // back on, and is handed to its crew's carry where that ends ([`Engine::came_back`]).
@@ -14852,11 +14911,7 @@ impl Engine {
             ));
         }
         // With a goal, one who is not the opener walks the crew only to it; the opener may go round anything.
-        let opener = self
-            .activities
-            .members(a)
-            .and_then(|m| m.first())
-            .map(|m| m.body);
+        let opener = self.activities.joined(a).first().copied();
         if opener != Some(body)
             && let Some((bay, slot)) = goal_of(live, a)
         {
