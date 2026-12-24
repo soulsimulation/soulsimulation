@@ -21,6 +21,7 @@ import { GRADE_A } from '../../atmosphere/grade.ts';
 import type { Daylight } from '../../daylight.ts';
 import { hallGives, planHall, LOOKS, SEEN, onDome, sumShell, thickPanes, upFor, withThickPanes, type HallPlan, type ShellSeen } from './hall-light.ts';
 import { UNDO_TONE } from './inside-mirror.ts';
+import type { LookFrameContext } from './registry.ts';
 import type { ShellMask } from './shell-mask.ts';
 
 export type GroundLightTuning = { strength: number; lamps: number; walls: number; across: number; cut: number; roof: number; high: number };
@@ -160,7 +161,7 @@ vec3 groundLightFor( vec3 world, vec3 n, bool hasSkyMap ) {
   return ( ( c.rgb + granted ) * ( 0.5 - 0.5 * n.y ) + walls * hall * ( 0.5 + 0.5 * n.y ) ) * near * uGroundLightOn;
 }`;
 
-export type GroundLightNow = { renderer: THREE.WebGLRenderer; scene: THREE.Scene; eye: THREE.Vector3; target: THREE.Vector3; light: Daylight; dt: number; seconds: number; shot: boolean; tuning: GroundLightTuning; /** Numbers of thick panes, where the record has them. */ glass?: { thickness?: number; body?: number };
+export type GroundLightNow = { whole: LookFrameContext['whole']; renderer: THREE.WebGLRenderer; scene: THREE.Scene; eye: THREE.Vector3; target: THREE.Vector3; light: Daylight; dt: number; seconds: number; shot: boolean; tuning: GroundLightTuning; /** Numbers of thick panes, where the record has them. */ glass?: { thickness?: number; body?: number };
   /** The lamps' grid (groups/volume.ts), or null. */
   lamps: { uVolume: { value: THREE.Data3DTexture | null }; uVolumeMin: { value: THREE.Vector3 }; uVolumeSize: { value: THREE.Vector3 }; uVolumeLight: { value: THREE.Color } } | null;
   /** The walls of a closed hall as far as they are worked out (groups/volume.ts), and which meshes they are. */
@@ -282,8 +283,8 @@ export class GroundLight {
     // a quarter at a time: first what lies on the ground, then the roofs over it
     const quarter = w.part % 4, px = (w.part < 4 ? DRAWN : LIT) / 2, i = quarter % 2, j = quarter >> 1, top = w.level + tuning.cut;
     const left = -half + i * half, bottom = -half + j * half, part = [i * px, j * px, px, px] as const;
-    if (w.part < 4) { this.aim(w.middle.x, w.middle.z, top, tuning.cut + DEEP, left, left + half, bottom, bottom + half); this.draw(now, this.next.colour, w.sorted.left, null, part, w.sorted.lights, w.sorted.hooked); }
-    else { this.aim(w.middle.x, w.middle.z, top + tuning.roof, tuning.roof, left, left + half, bottom, bottom + half); this.draw(now, this.roof, [...w.sorted.left, ...w.sorted.clear], this.fromUnder, part, [], w.sorted.hooked); }
+    if (w.part < 4) { this.aim(w.middle.x, w.middle.z, top, tuning.cut + DEEP, left, left + half, bottom, bottom + half); if (!this.draw(now, this.next.colour, w.sorted.left, null, part, w.sorted.lights, w.sorted.hooked)) return; }
+    else { this.aim(w.middle.x, w.middle.z, top + tuning.roof, tuning.roof, left, left + half, bottom, bottom + half); if (!this.draw(now, this.roof, [...w.sorted.left, ...w.sorted.clear], this.fromUnder, part, [], w.sorted.hooked)) return; }
     if (++w.part < 8) return;
     this.understand(renderer, tuning);
     this.work = null; this.drawings++; this.ready = true;
@@ -297,9 +298,9 @@ export class GroundLight {
     c.updateProjectionMatrix(); c.updateMatrixWorld(true);
   }
 
-  /** The page's scene from above, with its own programs under one even white light, or with `over` for its heights. As
+  /** The page's scene from above (false: not all of it yet), with its own programs under one even white light, or with `over` for its heights. As
    *  InsideMirror does it: no hook of the page runs, its shadow maps stay, and everything set here is put back. */
-  private draw({ renderer, scene, lamps }: GroundLightNow, to: THREE.WebGLRenderTarget, left: readonly THREE.Object3D[], over: THREE.Material | null, part: readonly [number, number, number, number] | null, lights: readonly THREE.Light[], hooked: readonly THREE.Object3D[], by: THREE.Camera = this.down) {
+  private draw({ renderer, scene, lamps, whole }: GroundLightNow, to: THREE.WebGLRenderTarget, left: readonly THREE.Object3D[], over: THREE.Material | null, part: readonly [number, number, number, number] | null, lights: readonly THREE.Light[], hooked: readonly THREE.Object3D[], by: THREE.Camera = this.down): boolean {
     const { shadowMap } = renderer, { autoUpdate, needsUpdate } = shadowMap, { background, matrixWorldAutoUpdate, onBeforeRender, onAfterRender, overrideMaterial, environmentIntensity } = scene, exposure = renderer.toneMappingExposure, { autoClear } = renderer;
     const fog = scene.fog as THREE.FogExp2 & THREE.Fog | null, density = fog?.density, far = fog?.far, grade = GRADE_A.x, clear = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha();
     const masks = left.map((o) => o.layers.mask), hooks = hooked.map((o) => Object.getOwnPropertyDescriptor(o, 'onBeforeRender'));
@@ -318,7 +319,7 @@ export class GroundLight {
       shadowMap.autoUpdate = shadowMap.needsUpdate = false;
       renderer.toneMappingExposure = DIMMED; renderer.autoClear = true; renderer.setClearColor(0, 0); if (over) depth.setClear(0);
       to.viewport.set(...(part ?? [0, 0, to.width, to.height])); to.scissor.copy(to.viewport); to.scissorTest = part !== null;
-      renderer.setRenderTarget(to); renderer.render(scene, by);
+      renderer.setRenderTarget(to); return whole(() => renderer.render(scene, by));
     } finally {
       left.forEach((o, i) => { o.layers.mask = masks[i]; });
       hooked.forEach((o, i) => { const had = hooks[i]; if (had) Object.defineProperty(o, 'onBeforeRender', had); else delete (o as Partial<THREE.Object3D>).onBeforeRender; });
@@ -415,8 +416,7 @@ export class GroundLight {
       if (!m.isMesh || !shell!.is(m) || transmission > 0 || transparent !== panes) left.push(m); else if (panes) glass.push(m as THREE.Mesh);
     });
     this.eye.up.set(...upFor(n)); this.eye.lookAt(new THREE.Vector3(...LOOKS[n]).add(this.eye.position)); this.eye.updateMatrixWorld(true);
-    this.draw(now, h.views, left, null, [n * SEEN, panes ? SEEN : 0, SEEN, SEEN], lights, hooked, this.eye);
-    if (++h.next < 12) return;
+    if (!this.draw(now, h.views, left, null, [n * SEEN, panes ? SEEN : 0, SEEN, SEEN], lights, hooked, this.eye) || ++h.next < 12) return;
     const flat = new THREE.WebGLRenderTarget(SEEN * 6, SEEN * 2, { type: THREE.FloatType, depthBuffer: false }), data = new Float32Array(SEEN * SEEN * 12 * 4), u = this.own.uniforms, take = () => { flat.dispose(); h.shell = withThickPanes(sumShell(data), thick); }, thick = thickPanes(glass, now.glass ?? {});
     u.uColour.value = h.views.texture; u.uNeutral.value = this.tone.curve === 'neutral' ? 1 : 0; u.uVeil.value = this.tone.veil; this.fill(renderer, this.own, flat);
     if (shot) { renderer.readRenderTargetPixels(flat, 0, 0, flat.width, flat.height, data); take(); } else renderer.readRenderTargetPixelsAsync(flat, 0, 0, flat.width, flat.height, data).then(take, () => flat.dispose());

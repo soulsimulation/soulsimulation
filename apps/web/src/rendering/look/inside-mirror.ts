@@ -88,12 +88,13 @@ export class InsideMirror {
 
   /** One side, and with the last one the filtered map: true when that is done. `left` are not drawn, `still` lose their
    *  own hooks for the draw, `tone` is the curve the materials wear. */
-  step(renderer: THREE.WebGLRenderer, scene: THREE.Scene, sky: THREE.Texture, day: number, left: readonly THREE.Object3D[], still: readonly THREE.Object3D[], tone: { curve: string; veil: number } = { curve: 'page', veil: 0 }): boolean {
+  step(renderer: THREE.WebGLRenderer, scene: THREE.Scene, sky: THREE.Texture, day: number, left: readonly THREE.Object3D[], still: readonly THREE.Object3D[], tone: { curve: string; veil: number } = { curve: 'page', veil: 0 }, whole: (draw: () => void) => boolean = (draw) => { draw(); return true; }): boolean {
     if (this.side >= 6) return false;
     const target = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel();
     const side = SIDES[this.side], camera = this.eye.children[side] as THREE.PerspectiveCamera, u = this.toLight.uniforms;
     try {
-      u.uExposure.value = this.draw(renderer, scene, camera, 1 + (DIMMED - 1) * day, left, still);
+      const exposure = this.draw(renderer, scene, camera, 1 + (DIMMED - 1) * day, left, still, whole); if (exposure === null) return false;
+      u.uExposure.value = exposure;
       u.uNeutral.value = tone.curve === 'neutral' ? 1 : 0; u.uVeil.value = tone.veil; u.uDrawn.value = this.view.texture; u.uSky.value = sky;
       this.sides.texture.mipmapsAutoUpdate = this.side === 5;
       this.face(renderer, this.sides, 0, side, this.toLight);
@@ -105,8 +106,8 @@ export class InsideMirror {
     } catch (e) { this.side = 6; throw e; } finally { renderer.setRenderTarget(target, face, level); }
   }
 
-  /** The scene from `camera` into `view`; returns the exposure it was drawn with. */
-  private draw(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, dimmed: number, left: readonly THREE.Object3D[], still: readonly THREE.Object3D[]): number {
+  /** The scene from `camera` into `view`; returns the exposure it was drawn with, or null if not all of it could be drawn yet. */
+  private draw(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, dimmed: number, left: readonly THREE.Object3D[], still: readonly THREE.Object3D[], whole: (draw: () => void) => boolean): number | null {
     const { shadowMap } = renderer, { autoUpdate, needsUpdate } = shadowMap, { background, matrixWorldAutoUpdate, onBeforeRender, onAfterRender } = scene, exposure = renderer.toneMappingExposure, { autoClear } = renderer;
     const fog = scene.fog as THREE.FogExp2 & THREE.Fog | null, density = fog?.density, far = fog?.far, grade = GRADE_A.x, clear = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha();
     const masks = left.map((o) => o.layers.mask), hooks = still.map((o) => Object.getOwnPropertyDescriptor(o, 'onBeforeRender'));
@@ -118,7 +119,7 @@ export class InsideMirror {
       GRADE_A.x = 0; if (fog) { if (density !== undefined) fog.density = 0; if (far !== undefined) fog.far = 1e9; }
       shadowMap.autoUpdate = shadowMap.needsUpdate = false;
       renderer.toneMappingExposure = exposure * dimmed; renderer.autoClear = true; renderer.setClearColor(0, 0);
-      renderer.setRenderTarget(this.view); renderer.render(scene, camera);
+      renderer.setRenderTarget(this.view); if (!whole(() => renderer.render(scene, camera))) return null;
     } finally {
       left.forEach((o, i) => { o.layers.mask = masks[i]; });
       still.forEach((o, i) => { const had = hooks[i]; if (had) Object.defineProperty(o, 'onBeforeRender', had); else delete (o as Partial<THREE.Object3D>).onBeforeRender; });

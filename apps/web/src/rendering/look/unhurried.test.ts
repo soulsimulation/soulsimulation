@@ -45,6 +45,8 @@ void test('three itself holds the page for every program in the frame that needs
   assert.equal(calm.start(renderer), true); const left = frame(), shadows = seen.held;
   assert.equal(left, 4, 'the pane is drawn twice'); assert.ok(shadows > 0 && shadows <= 2, 'the map of the shadows is drawn whole at once'); assert.equal(seen.linked, linked, 'and all are asked for at once');
   assert.equal(frame(), 4); assert.equal(seen.held, shadows, 'nobody waits');
+  // a picture that is kept, from another place: not whole, so it is drawn again; and then it is
+  const above = new THREE.PerspectiveCamera(60, 1, 0.1, 100), kept = () => calm.whole(scene, () => renderer.render(scene, above)); above.position.z = 6; assert.equal(kept(), false); assert.equal(calm.count(), 0, 'told apart from the picture itself'); assert.equal(seen.held, shadows);
   seen.ready = true; seen.drawn = 0; assert.equal(frame(), 0); assert.equal(seen.drawn, drawn, 'then all of it is drawn'); assert.equal(seen.linked, linked, 'none is linked twice'); assert.equal(seen.held, shadows);
 
   // afterwards only what is named is left out; the rest is three's own again, and so is everything once it has ended
@@ -105,6 +107,6 @@ void test('the first picture: its cover stays until it is whole and nothing was 
     // nor does one that takes the place of something seen; and no pass is ever left out
     spare.position.z = 0; spare.visible = true; frame(); assert.equal(seen.held, held + 3); seen.drawn = 0; frame(); const whole = seen.drawn; assert.equal(whole, all + 2, 'all but the near one');
     (look as unknown as { passes: { ends: Map<string, THREE.ShaderMaterial> } }).passes.ends.forEach((m) => { m.defines = { NEW: 1 }; m.needsUpdate = true; }); seen.drawn = 0; frame(); assert.deepEqual([seen.held, seen.drawn], [held + 4, whole], 'the last pass is waited for, and drawn');
-    seen.ready = true; await pause(60); assert.ok(untouched(), 'all there: three\'s own again'); const last = seen.held; frame(); assert.equal(seen.held, last); assert.equal(look.asksItself(), false, 'only once'); release(); look.dispose();
+    seen.ready = true; seen.drawn = 0; assert.ok(!untouched()); frame(); assert.equal(seen.drawn, whole + 1, 'the near one stands there with the first frame after its program'); await pause(60); assert.ok(untouched(), 'all there: three\'s own again'); const last = seen.held; frame(); assert.equal(seen.held, last); assert.equal(look.asksItself(), false, 'only once'); release(); look.dispose();
   } finally { undo(); }
 });

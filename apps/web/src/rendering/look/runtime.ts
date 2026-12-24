@@ -84,6 +84,7 @@ export class LookNext {
     for (const f of this.features) if (f.beforeLink) try { const undo = f.beforeLink(ctx); if (undo) this.early.set(f.id, undo); } catch (e) { lookWarn(f.id, e); }
   }
   private readonly link = (root: THREE.Object3D) => { this.scan(root); return compileObject(root); };
+  private readonly whole = (draw: () => void) => this.unhurried.whole(this.options.scene, draw);
   /** The renderer's own list of what it draws names every material in use, whether it was loaded, cloned, instanced or merged into
    *  a batch. three closes that list when it knows what is in view and before it draws any of it: there new ones are patched, so
    *  that a program is linked once, with the look's patches, and not first without them. The list is the scene's as long as the
@@ -96,7 +97,7 @@ export class LookNext {
     list.finish = mine; this.list = { list, undo: () => { if (list.finish === mine) list.finish = finish; } };
   }
   /** After a draw: what was not looked at before it (a draw without `frame`) is patched for the next one. */
-  collect() { if (!this.gathered) this.gather(this.options.renderer.renderLists.get(this.options.scene, 0)); this.gathered = false; if (this.waiting) this.arrive(); }
+  collect() { if (!this.gathered) this.gather(this.options.renderer.renderLists.get(this.options.scene, 0)); this.gathered = false; if (this.waiting) this.arrive(); else if (this.unhurried.on) this.unhurried.count(); }
 
   /** Before the page's first picture, its cover still up. True: the frames ask for the programs themselves, each draw for its own, and
    *  nothing is held up for one; nobody need link the whole scene first, and `waiting` ends with the first whole picture. What is
@@ -138,8 +139,8 @@ export class LookNext {
     for (const items of [list.opaque, list.transmissive, list.transparent]) for (const { material, object } of items) if (material !== last) { last = material; this.visit(material, object); }
   }
   /** Before a draw: the registered features, in order. One that throws is dropped, not the frame. */
-  frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed' | 'link'>) {
-    const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false, link: this.link };
+  frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed' | 'link' | 'whole'>) {
+    const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false, link: this.link, whole: this.whole };
     this.gatherFirst(); if (this.unhurried.on) this.eye.setFromMatrixPosition(now.camera.matrixWorld);
     if (this.registry !== lookRegistryVersion()) this.reevaluate();
     const changed = this.recordChanged;
