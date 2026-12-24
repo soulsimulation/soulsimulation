@@ -3332,7 +3332,7 @@ impl Town {
             Some((node, p))
         } else {
             self.surfaces.get(&ground).and_then(|s| {
-                crate::ground::exits::nearest_where(s.pieces(), at, &|p| dry(ground, p))
+                s.nearest_where(at, &|p| dry(ground, p))
                     .map(|(_, p)| (ground, p))
             })
         };
@@ -6560,7 +6560,7 @@ impl Town {
         if s.land(body, at).is_ok() {
             return Some(at);
         }
-        let (_, q) = exits::nearest(s.pieces(), at)?;
+        let (_, q) = s.nearest(at)?;
         (flat2(q, at) <= i128::from(LAND.min(size.radius_mm() * 1000)).pow(2)
             && s.land(body, q).is_ok())
         .then_some(q)
