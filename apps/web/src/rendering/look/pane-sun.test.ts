@@ -104,6 +104,13 @@ void test('the hue of patches has a value for a high and one for a low sun', () 
   look.dispose();
 });
 
+void test('the ground sends back teal and blue light as it came; under an olive or a warm pane it keeps its own red', () => {
+  const [, said] = /float paneSunShare\( vec3 c \) \{ return (.*?); \}/.exec(PANE_SUN_GLSL)!, { smoothstep } = THREE.MathUtils, share = new Function('c', 'uPaneSunPale', 'smoothstep', 'min', 'max', `return ${said};`), // the shader's own words
+    of = (r: number, g: number, b: number): number => share({ r, g, b }, 1, (a: number, z: number, x: number) => smoothstep(x, a, z), Math.min, Math.max);
+  assert.ok(of(0.2, 0.7, 0.6) > 0.7 && of(0.3, 0.5, 0.9) > 0.6, 'teal and blue'); assert.equal(of(1, 1, 1), 0);
+  for (const warm of [[0.6, 0.7, 0.3], [0.9, 0.7, 0.4], [0.9, 0.4, 0.5]] as const) assert.equal(of(...warm), 0, warm.join());
+});
+
 void test('by night there is no picture: the texture is the lamps\' again', () => {
   const floor = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ name: 'floor' })), { frame, look, drawn, sun } = view('full', floor, pane(0, 0.5)), { uVolume, uPaneSunHow } = compile(floor).uniforms;
   const picture = uVolume.value; assert.ok(picture); assert.equal(uPaneSunHow.value.x, 1);
