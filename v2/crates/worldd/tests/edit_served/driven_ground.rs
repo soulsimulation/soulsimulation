@@ -836,7 +836,7 @@ fn i4932_nobody_sets_down_by_hand_where_one_that_waits_needs_the_ground() {
     let held = y.load.expect("a box");
     let server = y.serve();
     let [mut ada, mut bea, mut cal] = [0, 1, 2].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
-    goes(&y, &mut cal, BESIDE);
+    goes(&y, &mut cal, [2 * TO[0] - BESIDE[0], BESIDE[1]]);
     goes(&y, &mut bea, [HELD[0], HELD[1] + 900]);
     let got = bea.act("test:take", held, BTreeMap::new());
     assert_eq!(got.kind, 1, "in both hands: {got:?}");
@@ -852,6 +852,8 @@ fn i4932_nobody_sets_down_by_hand_where_one_that_waits_needs_the_ground() {
     println!("#4932 by hand: {} {} {}", got.kind, got.reason, got.detail);
     println!("#4932 it waits at {stood:?}, the box is held at {HOLDS:?}");
     assert_eq!(y.does(), Some(1), "SETUP: it still waits");
+    let beside = (stood[1] - HOLDS[1]).abs() < 500;
+    assert!(beside, "SETUP: it waits beside whoever holds the box");
     assert_eq!((got.kind, got.reason.as_str()), (2, "ground-in-use"));
     let body = body_of(&y.w, bea.soul);
     assert_eq!(where_is(&y.w, held).0, Some(body), "she keeps it");
@@ -862,7 +864,10 @@ fn i4932_nobody_sets_down_by_hand_where_one_that_waits_needs_the_ground() {
     let (on, slot, at) = where_is(&y.w, held);
     assert_eq!((on, slot), (Some(y.w.ground), None));
     println!("#4932 it lies at ({}, {}) mm", at.x / 1_000, at.z / 1_000);
-    assert!((at.z / 1_000 - stood[1]).abs() < 1_000, "SETUP: beside where it waited");
+    assert!(
+        (at.z / 1_000 - stood[1]).abs() < 1_000,
+        "SETUP: beside where it waited"
+    );
 }
 
 /// Where a ride began others walk while its rider is still on the way, with nobody's edit there.

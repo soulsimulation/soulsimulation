@@ -76,7 +76,13 @@ fn boxes(rows: &[[i64; 7]]) -> Value {
 
 /// Half a metre wide and nearly two long, with a place beside it to step off to.
 fn make() -> Make {
-    Make::new(&[about([275_000, 900_000])], vec![[-600_000, 0]], None, 5 * M).expect("its size")
+    Make::new(
+        &[about([275_000, 900_000])],
+        vec![[-600_000, 0]],
+        None,
+        5 * M,
+    )
+    .expect("its size")
 }
 
 /// The open ground of `town` is what the things on it are driven over.
@@ -149,7 +155,10 @@ fn i4932_a_load_waits_by_every_box_it_has() {
             e.tick(&tree, &mut c, &mut slots, &town, end + k * HOIST_TICK);
             gone(&e)
         });
-        assert!(lands, "mapped {mapped}: it goes down once the thing has gone");
+        assert!(
+            lands,
+            "mapped {mapped}: it goes down once the thing has gone"
+        );
     }
 }
 
@@ -208,12 +217,17 @@ fn i4932_the_clock_and_the_write_judge_a_load_alike() {
         let [handle, on] = [load, ground].map(|id| tree.handle(id).unwrap());
         let there = solids_there(&tree, handle, (on, at, turn), on).unwrap();
         let written = boxes_on(&preview, ground, load);
-        let keys = |all: &[Solid]| -> BTreeSet<_> { all.iter().map(|b| (b.ring, b.y0, b.y1)).collect() };
+        let keys =
+            |all: &[Solid]| -> BTreeSet<_> { all.iter().map(|b| (b.ring, b.y0, b.y1)).collect() };
         assert!(written.len() >= 3, "SETUP: its own two and the other's");
         assert_eq!(keys(&there), keys(&written), "{turn:?}");
         // The outline alone may say no where the boxes do not: it is asked apart.
         let (ring, band) = held.lowering_outline(held.hoist.unwrap().to, 0).unwrap();
-        let outline = Solid { y0: band[0], y1: band[1], ..about([0, 0]) };
+        let outline = Solid {
+            y0: band[0],
+            y1: band[1],
+            ..about([0, 0])
+        };
         let outline = Solid { ring, ..outline };
         for (x, z) in (-12..=12).flat_map(|x| (-12..=12).map(move |z| (x, z))) {
             let at = Pose {
@@ -223,7 +237,9 @@ fn i4932_the_clock_and_the_write_judge_a_load_alike() {
             let swept = Swept::standing(&make(), at);
             e.road.parked = BTreeMap::from([(thing, swept.clone())]);
             let clock = e.leaves_driven_room(&tree, &held, 6_000_000).is_ok();
-            let write = e.clear_of_driven(&tree, &preview, &[load], 6_000_000).is_ok();
+            let write = e
+                .clear_of_driven(&tree, &preview, &[load], 6_000_000)
+                .is_ok();
             let outlined = in_the_way(&outline, None) && swept.needs(&outline.ring);
             assert_eq!(clock, write && !outlined, "{turn:?}, ({x}, {z})");
             said[usize::from(write)] += 1;
@@ -298,7 +314,10 @@ fn i4932_what_was_not_written_is_tried_again_and_ends_with_it_put_down() {
     let out = tick(&mut e, &mut slots, &tree);
     taken(&e, &mut tree, out);
     assert!(order_in(&tree, thing).is_some(), "SETUP: it goes");
-    assert!(tick(&mut e, &mut slots, &tree).is_empty(), "nothing more to say");
+    assert!(
+        tick(&mut e, &mut slots, &tree).is_empty(),
+        "nothing more to say"
+    );
 
     let counted = UNWRITTEN.load(Ordering::Relaxed);
     let d = e.road.on.get_mut(&thing).unwrap();
@@ -333,7 +352,10 @@ fn i4932_what_was_not_written_is_tried_again_and_ends_with_it_put_down() {
     assert!(n >= u64::from(TRIES) + 3, "each is counted: {n}");
     let mut health = String::new();
     json(&mut health);
-    assert!(health.starts_with(",\"driven\":{\"unwritten\":"), "{health}");
+    assert!(
+        health.starts_with(",\"driven\":{\"unwritten\":"),
+        "{health}"
+    );
 }
 
 /// One whose setting off was not taken never went: it stands where it stood, and nobody walks into it there.

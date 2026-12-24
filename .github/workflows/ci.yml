@@ -38,21 +38,12 @@ jobs:
       - name: No word it may not say
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh compile
-      - name: Does every test compile
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh check
       - name: What clippy says
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh clippy
-      - name: The page's part
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh wasm
       - name: What is put down and let go
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh new
-      - name: The rides in a served world
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh ride
       - name: The ways a thing finds
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh way

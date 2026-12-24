@@ -1317,12 +1317,19 @@ fn i4932_a_line_and_one_that_is_driven_wait_for_each_other() {
         assert_eq!(got.kind, 1, "ride {k}: {got:?}");
         let from = l.now();
         while matches!(does(), Some(Value::Uint(0..=2))) {
-            assert!(l.now() - from < 90 * M, "ride {k} never ends: {:?}", notes());
+            assert!(
+                l.now() - from < 90 * M,
+                "ride {k} never ends: {:?}",
+                notes()
+            );
             pass(&l.w, Duration::from_millis(500));
         }
         let (_, _, at) = where_is(&l.w, bicycle);
         let off = [at.x / 1_000 - to[0], at.z / 1_000 - to[1]];
-        println!("#4932 ride {k}: {off:?} mm off after {} ms", (l.now() - from) / 1_000);
+        println!(
+            "#4932 ride {k}: {off:?} mm off after {} ms",
+            (l.now() - from) / 1_000
+        );
         assert!(off.iter().all(|v| v.abs() < 500), "ride {k}: {off:?} mm");
     }
     l.at("stop_2");

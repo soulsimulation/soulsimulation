@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A crew's load of several parts, or one that tilts, is never set down on ground something driven needs, and its crew is told why it waits (#4932).
+The crew of a load of several parts, or of one that tilts, is told why it waits beside a ride, and a long load just let go is ridden round more closely (#4932).
