@@ -464,6 +464,7 @@ impl Measures {
         }
         clock_json(&mut o);
         crate::stalled::json(&mut o);
+        crate::engine::driven::json(&mut o);
         DISK.json(&mut o);
         if let Some((files, act)) = ENTRIES_UNREAD.get() {
             let _ = write!(

@@ -4421,6 +4421,8 @@ mod take_entry;
 mod two_bays;
 #[path = "edit_served/undo_first.rs"]
 mod undo_first;
+#[path = "edit_served/undo_places.rs"]
+mod undo_places;
 
 /// The kind names of the content entries (`souls-entry/1`) under `dir`, read as `worldd seed --entries` reads them.
 fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {

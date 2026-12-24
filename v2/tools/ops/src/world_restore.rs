@@ -24,7 +24,8 @@
 //!    compactor would have kept it: a fork's from the checkpoint's place (its archive numbers by record and fills what
 //!    it lacks from the pieces); any other world's from the part its archive's closed objects reach in the store (read
 //!    as its archiver opens it), or the checkpoint if that is earlier, so the archive resumes with no gap; an archive
-//!    that reaches past the pieces' last part is refused (`restore-archive-ahead`), never numbered over. That reads
+//!    that reaches past the pieces' last part, or a fork's past their last record, is refused
+//!    (`restore-archive-ahead`), never numbered over. That reads
 //!    the pieces from record 0, the one read beyond O12's: the place of every record is worked out as the writer made
 //!    it, and the checkpoint's must come out exactly. A world with no checkpoint shipped gets its whole log from
 //!    record 0, written by the log's own writer, with no cut.
@@ -347,6 +348,10 @@ fn restore(args: &[String], began: &mut Option<std::fs::File>) -> R<()> {
         .last()
         .map_or(0, |p| p.first + p.records.len() as u64);
     io(&to, std::fs::create_dir_all(&to))?;
+    // Any other world's is asked for as its log is rebuilt ([`kept_log`]).
+    if fork {
+        fork_not_ahead(archived_records(&store, instance, &world)?, end)?;
+    }
     let first = rebuild_log(
         &to,
         &world,
@@ -674,6 +679,45 @@ fn archived<S: Store>(
     let history = Under { store, prefix };
     let archiver = archive::Archiver::open(history, "", &header, world.zone, kind)?;
     Ok(archiver.durable_cursor())
+}
+
+/// How far a fork's archive in the store reaches: the record its last closed object ends at (0 with none), by its head
+/// and the newest manifest, as its archiver resumes from them. No object is read.
+fn archived_records<S: Store>(store: &S, instance: &str, world: &supervisor::World) -> R<u64> {
+    let prefix = format!("h/{instance}/{}/", to_hex(&world.lineage));
+    let history = Under { store, prefix };
+    let Some(head) = history.get("archive/head")? else {
+        return Ok(0);
+    };
+    let newest = archive::Head::read(&head.bytes)?.newest;
+    if newest.is_empty() {
+        return Ok(0);
+    }
+    let Some(manifest) = history.get(&newest)? else {
+        return refuse("archive-missing", newest);
+    };
+    let manifest = archive::Manifest::read(&manifest.bytes)?;
+    let end = |r: &archive::Row| r.first.checked_add(r.count);
+    manifest
+        .rows
+        .last()
+        .and_then(end)
+        .ok_or_else(|| err("archive-gap", "the newest manifest names no range"))
+}
+
+/// A fork's archive whose next record, `next`, is past the end of the shipped pieces is refused, as any other world's is
+/// in [`kept_log`].
+fn fork_not_ahead(next: u64, end: u64) -> R<()> {
+    if next > end {
+        return refuse(
+            "restore-archive-ahead",
+            format!(
+                "the archive's next record is {next}, but the shipped pieces end at record {end}: the restored world \
+                 would number new records the archive already holds"
+            ),
+        );
+    }
+    Ok(())
 }
 
 /// The log a restart keeps, from record 0 through `end` as `piece(at)` gives the pieces (each starting at `at`): its
@@ -1191,6 +1235,63 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// How far a fork's archive reaches is read from its head and its newest manifest; one that names a manifest the
+    /// store does not have is refused.
+    #[test]
+    fn a_forks_archive_reaches_its_last_objects_end() {
+        use archive::{Head, Manifest, Row};
+        use supervisor::folder::Folder;
+        let d = scratch("reach");
+        let store = Folder::new(d.join("bucket"));
+        let instance = format!("{0}-{0}-0", "11".repeat(16));
+        let world = supervisor::World::parse(&instance).unwrap();
+        let reach = || archived_records(&store, &instance, &world).map_err(|e| e.name);
+        let at = |key: &str| format!("h/{instance}/{}/{key}", "11".repeat(16));
+        let head = |newest: &str| {
+            let head = Head {
+                root: world.zone,
+                kind: Name::new("souls:place@1").unwrap(),
+                newest: newest.into(),
+                base: Some([7; 32]),
+            };
+            let _ = store.delete(&at("archive/head"));
+            let bytes = head.to_bytes().unwrap();
+            store
+                .put(&at("archive/head"), &bytes, When::Absent)
+                .unwrap();
+        };
+        assert_eq!(reach(), Ok(0), "no archive");
+        head("");
+        assert_eq!(reach(), Ok(0), "its base alone");
+        head("archive/range/b");
+        assert_eq!(reach(), Err("archive-missing"));
+        let range = Manifest {
+            day: 3,
+            rows: vec![Row {
+                key: "archive/obj/b".into(),
+                epoch: 1,
+                first: 40,
+                count: 7,
+                sha256: [0; 32],
+            }],
+            previous: Some("archive/range/a".into()),
+        };
+        let bytes = range.to_bytes().unwrap();
+        store
+            .put(&at("archive/range/b"), &bytes, When::Absent)
+            .unwrap();
+        assert_eq!(reach(), Ok(47));
+        fork_not_ahead(47, 47).expect("the pieces hold all of it");
+        let ahead = fork_not_ahead(47, 46).expect_err("refused");
+        assert_eq!(ahead.name, "restore-archive-ahead");
+        assert!(
+            ahead.detail.contains("next record is 47") && ahead.detail.contains("end at record 46"),
+            "{}",
+            ahead.detail
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The records a log needs from a record on, and a gap refused.
