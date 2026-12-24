@@ -407,6 +407,8 @@ pub struct Bodies {
     /// #8513: each walk sent to a thing's own place, as the world had it when the walk was last sent: the node it was
     /// in and its point there. Read again when the walk ends; kept until then, however it ends.
     aimed: BTreeMap<Id, (Id, Vec3)>,
+    /// #9242: the walks of the next [`Bodies::start_committed_in`] that end beside the thing they name: it, and where.
+    beside: BTreeMap<Id, (Id, Target)>,
     /// #8513: the closed kinds of the world's entries ([`crate::closed::Closed`]): a thing in a closed container is out
     /// of a walk's sight. Set by `answers::start` from the world's entries (#8919), never by its caller.
     pub(crate) closed: Arc<crate::closed::Closed>,
@@ -794,6 +796,7 @@ impl Bodies {
             held_off_by: BTreeMap::new(),
             walked_again: BTreeMap::new(),
             aimed: BTreeMap::new(),
+            beside: BTreeMap::new(),
             closed: Arc::default(),
             thing_moved: BTreeMap::new(),
             took: BTreeMap::new(),
@@ -1267,6 +1270,27 @@ impl Bodies {
                     // thing's boxes, #7129) is left where it was, held until its own walk walks it out. Never refused
                     // while its floor holds a point, so one body never stops the others starting.
                     Some(s) => {
+                        // The bodies the log has standing on this floor, each with the least distance the two keep:
+                        // gathered only where a step off is gone on with (#10249).
+                        let stand = std::cell::OnceCell::new();
+                        let taken = |q: Vec3| {
+                            let stand: &Vec<(Vec3, i64)> = stand.get_or_init(|| {
+                                let apart = |o: Id| {
+                                    let size = self.runner.controller.build(o);
+                                    let size = size.map_or(Size::Standard, |b| b.size);
+                                    build.size.apart_mm(size) * 1000
+                                };
+                                placed
+                                    .iter()
+                                    .filter(|(o, (q, _))| **o != body.id && q.frame == p.frame)
+                                    .map(|(o, (q, _))| (q.position, apart(*o)))
+                                    .collect()
+                            });
+                            stand.iter().any(|(o, apart)| {
+                                let (dx, dz) = (i128::from(q.x - o.x), i128::from(q.z - o.z));
+                                dx * dx + dz * dz < i128::from(*apart).pow(2)
+                            })
+                        };
                         let r = self.slots.resume(
                             &self.town,
                             s,
@@ -1275,6 +1299,7 @@ impl Bodies {
                             p.position,
                             p.orientation,
                             build,
+                            &taken,
                         );
                         let clean = r.to();
                         match r {
@@ -2916,6 +2941,14 @@ impl Bodies {
         self.start_with(None, asks, true)
     }
 
+    /// The walks about to start, by their intents, that each end at this point of a floor (µm, its frame) and not at the
+    /// thing they name (#9242): read by the next [`Bodies::start_committed_in`] alone.
+    pub fn walks_end_beside(&mut self, ends: BTreeMap<Id, (Id, (Id, Vec3))>) {
+        self.beside = (ends.into_iter())
+            .map(|(id, (thing, (floor, p)))| (id, (thing, Target::new(floor, p))))
+            .collect();
+    }
+
     /// [`Bodies::start_committed`] beside the world (#8513): a walk that names a thing is sent to where `world` has it.
     pub fn start_committed_in(&mut self, world: &Tree, asks: Vec<(Id, Asked)>) -> Vec<(Id, R<()>)> {
         let closed = Arc::clone(&self.closed);
@@ -2935,6 +2968,7 @@ impl Bodies {
         let mut out = Vec::new();
         let mut asked = Vec::new();
         let mut walked = Vec::new();
+        let mut beside = std::mem::take(&mut self.beside);
         for (id, a) in asks {
             if self.runner.controller.body(a.body).is_none() {
                 out.push((id, Err(refusal("body-unknown", a.body))));
@@ -2966,7 +3000,14 @@ impl Bodies {
             }
             match ask {
                 Ask::Walk { node, point, gait } => {
-                    let goal = self.goal(world, a.body, node, point);
+                    let mut goal = self.goal(world, a.body, node, point);
+                    // #9242: one that would end where others put `node` up ends beside it.
+                    if let Some((thing, to)) = beside.remove(&id)
+                        && goal.is_ok()
+                        && (thing, None) == (node, point)
+                    {
+                        goal = Ok(to);
+                    }
                     // #8513: the thing's own place this walk is sent to, to be read again where the walk ends.
                     let aimed = match point {
                         None => self.thing_spot(world, a.body, node),

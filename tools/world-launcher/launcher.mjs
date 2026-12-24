@@ -149,6 +149,7 @@ import { readLive, serveMetrics } from './metrics.mjs';   // lane L7
 import { readAlertProblems } from './telemetry/alerts.mjs';   // #2541
 import { defaultSiteLog, newEngineClock, soulPathId, withInlineConfig, withWorldClock, withWorldMeta } from './page-meta.mjs';
 import { soulNames } from './soul-names.mjs';
+import { addresses, partsOf, slugOf, thingsJson, thingsLines, worldThings } from './things.mjs';
 import { addressKey, forwardedAddress } from './address-key.mjs';
 import { archiveWorld, archivedSlugs, audit, listArchive, readAudit, restoreWorld, tokenLabel } from './worldops.mjs';
 import { isUnlisted, publicWorlds } from './listing.mjs';
@@ -360,6 +361,35 @@ export async function openLauncher(cfg = {}) {
     const soulName = stream ? await namesReader.nameOf(new URL(stream, cfg.soulNamesOrigin ?? publicOrigin).href, meta.soul, cutover.replicaFiles(w)) : null;
     return soulName ? { ...meta, soulName } : meta;
   };
+  /** #10216: what stands in a world, and one of its places as one GLB (things.mjs): read from the world's public stream
+   *  where a viewer reads it, its models from its own gateway (the uploads any viewer is served). Answers true when it
+   *  took the request; a world without a stream of its own, or an unlisted one, has none (as its llms.txt). */
+  const thingsReader = worldThings({ log: (s) => log(s), ...cfg.worldThings });
+  async function worldThingsRoute(req, res, slug, rest) {
+    const file = rest === '/things.json' ? null : /^\/things\/([^/]{1,200})\.glb$/.exec(rest)?.[1];
+    if (file === undefined || (req.method !== 'GET' && req.method !== 'HEAD')) return false;
+    const w = registry.get(slug) ?? routeOnlyWorld(slug), stream = cutover?.v2Stream(w), replica = stream ? cutover.replicaFiles(w) : null, gateway = stream ? cutover.gatewayAt(w) : null;
+    if (!w || !stream || !replica || !gateway) return false;
+    if (isUnlisted(w)) { json(res, 404, { ok: false, code: 'world.unlisted' }); return true; }
+    const url = `${publicOrigin}${wp(w.slug)}/`, open = { 'access-control-allow-origin': '*' };   // any page may load them, as any viewer may
+    const world = { key: w.slug, name: w.name ?? w.slug, url, stream: new URL(stream, cfg.soulNamesOrigin ?? publicOrigin).href, uploads: `http://${gateway.host}:${gateway.port}/v2/uploads/`, replica };
+    const who = behindProxy ? addressKey(req.headers['x-forwarded-for']) : null;   // #2543
+    try {
+      const { things, readAt } = await thingsReader.list(world, who);
+      if (file === null) { json(res, 200, thingsJson(things, { name: world.name, url, readAt }), { ...open, 'cache-control': 'public, max-age=60' }); return true; }
+      const { by, names } = addresses(things), hit = by.get(slugOf(file));
+      if (!hit) { json(res, 404, { ok: false, code: 'things.unknown', message: `Nothing here is called ${slugOf(file) || 'that'}. These places are: ${[...names].filter(([v]) => v.outline).map(([, n]) => n).join(', ') || 'none'}. Every thing is in ${url}things.json.` }, open); return true; }
+      if (hit.kind) { res.writeHead(302, { ...open, location: `${wp(w.slug)}/v2/uploads/${hit.kind.model}`, 'cache-control': 'no-cache' }).end(); return true; }
+      const got = await thingsReader.glb(world, hit.place, partsOf(things, hit.place), who), etag = `"${got.etag}"`, left = got.left.reduce((n, x) => n + x.count, 0);
+      const head = { ...open, etag, 'cache-control': 'public, max-age=60', 'access-control-expose-headers': 'x-left-out', ...(left ? { 'x-left-out': `${left}; see things.json` } : {}) };
+      if (req.headers['if-none-match'] === etag) { res.writeHead(304, head).end(); return true; }
+      res.writeHead(200, { ...head, 'content-type': 'model/gltf-binary', 'content-length': got.bytes.length, 'content-disposition': `inline; filename="${names.get(hit.place)}.glb"` }).end(req.method === 'HEAD' ? undefined : got.bytes);
+    } catch (e) {
+      if (!e?.code || !e.status) throw e;
+      json(res, e.status, { ok: false, code: e.code, message: e.message }, { ...open, 'cache-control': 'no-store', ...(e.retryS ? { 'retry-after': String(e.retryS), 'access-control-expose-headers': 'retry-after' } : {}) });
+    }
+    return true;
+  }
   /** A world page (`html` of `meta`): at once, or on a Soul's path once its name is read or the bound has passed. */
   const sendPage = (req, res, w, meta, render, head) => {
     const send = (m) => { const body = Buffer.from(render(m)); res.writeHead(200, { ...head, 'content-length': String(body.length) }).end(req.method === 'HEAD' ? undefined : body); };
@@ -2245,10 +2275,11 @@ export async function openLauncher(cfg = {}) {
             if (oldCold(w)) await directoryWorlds();   // its Soul count is the directory's (at most every 10 s)
             const row = w.routeOnly ? describeRouteOnly(w) : describe(w);
             res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'cache-control': 'no-cache' })
-              .end(req.method === 'HEAD' ? undefined : worldLlmsTxt({ ...row, description: templateDescription(row.template) }, { origin: publicOrigin, base: B }));
+              .end(req.method === 'HEAD' ? undefined : worldLlmsTxt({ ...row, description: templateDescription(row.template) }, { origin: publicOrigin, base: B, things: cutover?.v2Stream(w) ? thingsLines(`${publicOrigin}${wp(w.slug)}/`) : [] }));
             return;
           }
         }
+        if (await worldThingsRoute(req, res, world, plain.slice(`/w/${world}`.length))) return;   // #10216
         // a world's site routes answer the relay above, never the public proxy
         if (path.startsWith(`/w/${world}/v1/site/`)) { json(res, 404, { ok: false, code: 'not-found' }); return; }
         await toWorld(req, res, world, url); return;

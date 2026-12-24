@@ -10,7 +10,7 @@ import { entityId } from './entity-id.ts';
 import { layerDraws } from './layer-draws.ts';
 import { TICK_US } from './tick.ts';
 import { TICKS, type RecordedChunk } from './takes.ts';
-import { isBody } from './world-state.ts';
+import { isBody, weatherOf, type OldWeather } from './world-state.ts';
 
 /** How far apart a step of a body under way and its next one can be, world µs. The history keeps the first step a second or more
  *  after the last (views.rs SAMPLE_US), and every start and stop: one further off is no part of the same walk. */
@@ -92,6 +92,12 @@ export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | un
     if (parts) throw Error('history: validated node timeline required for native carry playback');
     feed(first ? s.at : s.start, s.nodes, [], s.samples, s.carryChanges);
   }
+}
+
+/** #10225: the weather bundle `s` tells of, `[world µs, weather]` from each record of the world's own node, in time order. */
+export function weatherIn(s: Seeked): [number, OldWeather][] {
+  const read = (at: number, nodes: Seeked['nodes']) => nodes.flatMap((n): [number, OldWeather][] => { const w = n.parent === null ? weatherOf(n.sky) : null; return w ? [[at, w]] : []; });
+  return [...read(s.timeline?.from ?? s.start, s.nodes), ...(s.timeline?.transitions ?? []).flatMap((t) => read(t.at, t.nodes))];
 }
 
 /** #9849: what the world layer is told of a thing at a past moment, by the layer's id for it: its record, and where it was

@@ -56,6 +56,23 @@ test('a body in a bed\'s slot is drawn lying', () => {
   assert.equal(lying.state.seatHeight, 0.6);
 });
 
+// #10253: it lay whichever way it had walked up, mostly across the mat with its head on the grass
+test('somebody lying lies along the bed, feet out of it, whichever way it walked up and however the bed is turned', () => {
+  const turned = (deg: number): [number, number, number, number] => [Math.round(Q * Math.cos(deg * Math.PI / 360)), 0, Math.round(Q * Math.sin(deg * Math.PI / 360)), 0];
+  for (const bedDeg of [0, 90, 215]) for (const own of [0, 90_000, 180_000]) for (const from of [[2, 0], [0, 2], [-2, 0], [-1.4, -1.4]]) {
+    const at = (s: number) => T0 + s * 1e6, mat = node('w.6', 'eden:bed@2', 'w.0', [5_000_000, 0, 0], { rot: turned(bedDeg), slots: [[0, 0, 600, 0, own, 1]] });
+    const b = new V2Bridge({ rulesVersion: 'test/1' }), x0 = 5_000_000 + from[0] * 1e6, z0 = from[1] * 1e6;
+    b.receive({ t: 'snapshot', s: { nodes: [world, mat, { ...body, pos: [x0, 0, z0] }], removed: [] } as never });
+    b.receive(part(0, [{ ...body, pos: [x0 - from[0] * 4e5, 0, z0 - from[1] * 4e5], at: at(0.5) }], [['b.7', 'w.0', null, at(0.5), Math.round(x0 - from[0] * 4e5), 0, Math.round(z0 - from[1] * 4e5)]]));
+    b.receive(part(1));
+    b.receive(part(2, [{ ...body, parent: 'w.6', slot: 0, pos: [0, 0, 0], at: at(1) }], [['b.7', 'w.6', 0, at(1), 0, 0, 0]]));
+    for (let n = 3; n < 14; n++) b.receive(part(n));
+    const lying = on(b, 4), out = (bedDeg + own / 1000) * Math.PI / 180, want = Math.atan2(Math.cos(out), Math.sin(out));
+    assert.equal(lying.activity, 'lie');
+    assert.ok(Math.abs(Math.atan2(Math.sin(lying.yaw - want), Math.cos(lying.yaw - want))) < 0.01, `bed ${bedDeg}, its place ${own}, from ${from}: ${lying.yaw}, not ${want}`);
+  }
+});
+
 test('a thing in a body\'s frame is drawn in its hand while held, and gone when put down', () => {
   const b = new V2Bridge({ rulesVersion: 'test/1' });
   b.receive({ t: 'snapshot', s: { nodes: [world, cup, body], removed: [] } as never });

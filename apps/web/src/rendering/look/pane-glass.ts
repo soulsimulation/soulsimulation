@@ -12,6 +12,8 @@
 //  - what is mirrored, from the same faces, by the material itself, with every light and patch it has.
 // The colour is drawn in two halves: panes the eye is within first of all see-through things, panes it is outside of last,
 // so a bubble in the hall is tinted by the pane in front of it and not by the pane behind it. Lit lamps are left out, see below.
+// What makes a pane glow against a dark sky is light too: its inner face mirrors the inside (#9596: the picture is there
+// already), and its colour gives some of the light that falls on either side back on both (`body`).
 // Which side of a pane is outside is told from the middle of the body it belongs to, see `paneBodies`.
 // One thing is shared by all materials of panes in a world: `uPaneWhole`, the opacity their files give them. Two files with
 // unlike opacities would need one each.
@@ -19,9 +21,11 @@
 // On phones there is one draw, of the faces turned to the eye: the same colour, and the mirrored light in the glass's hue.
 import * as THREE from 'three';
 import type { Daylight } from '../../daylight.ts';
-import { filmMirror, isFilm, wearFilm } from './glass-film.ts';
-import { insertShaderText } from './material-hooks.ts';
+import { isPane, paneWears as wears } from './glass-film.ts';
+import { mirrorLevels } from './inside-mirror.ts';
+import { insidePicture, MEET, mirrorPlace } from './groups/reflections.ts';
 import type { LookRecord } from './record.ts';
+import { insertShaderText } from './material-hooks.ts';
 import { registerLookFrame, registerLookPatch, type LookShader } from './registry.ts';
 
 export const paneGlass = {
@@ -45,9 +49,16 @@ export const paneGlass = {
   dust: 0,
   dustWidth: 0.2,
   dustColour: '#b98d63',
-  /** Share of the sky's light on the pane that the glass itself gives back in its own colour. Little: more is milk. The sun
-   *  has no part in it: a shadow's edge lying on clear glass makes a sheet of it. */
+  /** What its colour holds back is not all lost in the glass: this share of it comes out again, on both sides alike, in the
+   *  glass's own colour. It is what glows in a pane against a dark sky, by the light of the sky and the sun outside and of
+   *  what stands inside; in the dark there is none. The stronger the colour, the more of it; much of it is milk. */
   body: 0,
+  /** Strength of what the inner faces mirror, and are lit by, of the inside (#9596: its picture); 1 is physical. 0, or no
+   *  picture: they mirror the sky. */
+  inside: 1,
+  /** How much softer they mirror what is farther away, as thick, slightly uneven glass does: levels of that picture for what is
+   *  as far from the pane as from the picture's middle. 0: as sharp as `roughness` leaves it. */
+  insideSoft: 0,
 };
 
 /** As many bodies with panes as a world is drawn with; more than that, and the smallest go by the box they stand in. */
@@ -65,6 +76,8 @@ const uniforms = {
   uPaneBody: { value: Array.from({ length: BODIES * 2 }, (_, i) => new THREE.Vector3().setScalar(i % 2 ? -1e9 : 1e9)) },
   uPaneCovered: { value: 0 },
 };
+/** The picture of the inside, its strength, its last level, where all of a half space is one colour, and `insideSoft`. */
+const inside = { uPaneInside: { value: null as THREE.Texture | null }, uPaneRoom: { value: new THREE.Vector3() }, ...mirrorPlace };
 const PARS = /* glsl */`
 uniform vec4 uPane, uPaneBend, uPaneDust, uPaneMore;
 `;
@@ -119,23 +132,56 @@ float paneDusty = paneDust( vPaneAt, paneN, paneIn, vPane.z, panePx );
 	vec3 own = fract( sin( floor( vPane.y + 0.5 ) * vec3( 0.129898, 0.78233, 0.37719 ) + vec3( 1.7, 0.4, 2.9 ) ) * 4375.85453 ) - 0.5; // the pane's number, stirred
 	const vec3 a = vec3( 2.9, 0.7, 1.6 ), b = vec3( -1.1, 1.6, 1.3 ), c = vec3( 0.5, -0.6, 1.3 ); // waves of about 1.9, 2.7 and 4.1 metres
 	vec3 far = smoothstep( 1.6, 0.5, paneFoot * vec3( 3.4, 2.3, 1.5 ) ); // gone before they are finer than the pixels
-	vec3 bend = own * 2.0 * uPaneBend.x + uPaneBend.y * ( a / 3.4 * cos( dot( a, vPaneAt ) + own.x * 6.0 ) * far.x * 0.6
+	// a room's far side stands tens of metres away, not at the sky: the same wave would throw a rib about by more than its own width
+	vec3 bend = own * 2.0 * uPaneBend.x + uPaneBend.y * ( vPane.w > 0.0 ? 1.0 : 0.16 ) * ( a / 3.4 * cos( dot( a, vPaneAt ) + own.x * 6.0 ) * far.x * 0.6
 		+ b / 2.3 * cos( dot( b, vPaneAt ) + own.y * 6.0 ) * far.y + c / 1.5 * cos( dot( c, vPaneAt ) + own.z * 6.0 ) * far.z );
 	float seen = min( 1.0, uPaneBend.w / panePx );
 	bend -= paneIn * uPaneBend.z * ( 1.0 - smoothstep( 0.0, uPaneBend.w, vPane.z ) ) * seen * seen;
 	normal = normalize( normal + ( viewMatrix * vec4( bend - paneN * dot( bend, paneN ), 0.0 ) ).xyz );
 }`;
 const ROUGH = 'roughnessFactor = uPane.w;';
-/** Light from the pane towards the eye, before the tone curve; alpha is how bright that is, for what reads the picture later. */
-const LIGHT = (phone: boolean) => /* glsl */`
+/** Light from the pane towards the eye, before the tone curve; alpha is how bright that is, for what reads the picture later.
+ *  What falls on the glass is spread in it, so no shadow has an edge there: the sun counts without its shadows. */
+const LIGHT = (phone: boolean, volume: boolean) => /* glsl */`
 	float paneCos = clamp( abs( dot( ${phone ? 'normal' : 'paneFlat'}, geometryViewDir ) ), 0.0, 1.0 ), paneShown = min( diffuseColor.a * uPaneWhole, 1.0 );
 	vec3 paneLeft = paneThrough( diffuseColor.rgb, vPane.xyz, paneCos, ${phone ? 'max( fwidth( vPane.z ), 1e-5 )' : 'panePx'} );
-	vec3 paneLight = ( reflectedLight.directSpecular + reflectedLight.indirectSpecular * uGlassMirror.x ) * uPaneMore.z
+	vec3 paneOut = ( vPane.w > 0.0 ? 1.0 : - 1.0 ) * ${phone ? 'normalize( transformNormalByInverseViewMatrix( normal, viewMatrix ) )' : 'paneN'}; // out of the shell, in the world
+	vec3 paneFall = vec3( 0.0 ), paneMirror = reflectedLight.indirectSpecular; // light on the outer face, as a white one would show it
+	#if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM )
+		paneFall += getIBLIrradiance( normalize( ( viewMatrix * vec4( paneOut, 0.0 ) ).xyz ) ) * RECIPROCAL_PI;
+	#else
+		paneFall += reflectedLight.indirectDiffuse / max( diffuseColor.rgb, vec3( 0.02 ) );
+	#endif
+	#if NUM_DIR_LIGHTS > 0
+	#pragma unroll_loop_start
+	for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) { paneFall += directionalLights[ i ].color * max( dot( directionalLights[ i ].direction, ( viewMatrix * vec4( paneOut, 0.0 ) ).xyz ), 0.0 ) * RECIPROCAL_PI; }
+	#pragma unroll_loop_end
+	#endif
+	vec3 paneFallIn = vec3( 0.0 );${phone ? '' : `
+	if ( uPaneRoom.x > 0.0 ) {
+		paneFallIn += textureLod( uPaneInside, - paneOut, uPaneRoom.y ).rgb * uPaneRoom.x;
+		if ( vPane.w <= 0.0 ) {
+			vec3 ray = mirrorMeet( transformNormalByInverseViewMatrix( reflect( - geometryViewDir, normal ), viewMatrix ) );
+			// no finer than the pixels: beside a rim neighbours look into quite other corners of the room
+			float lod = max( uPaneRoom.y * roughnessFactor * ( 2.0 - roughnessFactor ), min( uPaneRoom.y, log2( max( length( fwidth( normalize( ray ) ) ), 1e-6 ) ) + uPaneRoom.y + 2.0 ) );
+			float far = uMirrorMiddle.w > 0.5 ? distance( uMirrorAt + ray, vPaneAt ) / max( length( ray ), 1.0 ) : 0.0; // as the glaze has it (groups/ceramic.ts)
+			lod = min( uPaneRoom.y, lod + uPaneRoom.z * log2( 1.0 + far ) );
+			paneMirror = textureLod( uPaneInside, ray, lod ).rgb * uPaneRoom.x
+				* ( 0.04 + 0.96 * pow( 1.0 - clamp( dot( normal, geometryViewDir ), 0.0, 1.0 ), 5.0 ) );
+		}
+	}`}${volume ? `
+	if ( uVolumeLight.r + uVolumeLight.g + uVolumeLight.b > 0.0 ) { // the lamps themselves, read a little within
+		vec3 at = ( vPaneAt - paneOut * uVolumePush * 2.0 - uVolumeMin ) / uVolumeSize;
+		vec4 cell = textureLod( uVolume, clamp( at, 0.0, 1.0 ), 0.0 );
+		paneFallIn += max( 0.0, 0.25 * cell.w - 0.5 * dot( cell.xyz, paneOut ) ) * uVolumeLight * RECIPROCAL_PI;
+	}` : ''}
+	vec3 paneLight = ( reflectedLight.directSpecular + paneMirror ) * uPaneMore.z
 		* ( 1.0 + paneLeft * paneLeft ); // the far face mirrors as much, seen through the glass twice
 	${phone ? '' : 'paneLight *= paneSound( vPaneAt, paneN );'}
-	paneLight += reflectedLight.indirectDiffuse / max( diffuseColor.rgb, vec3( 0.02 ) ) * paneLeft * uPaneMore.y;
-	${phone ? '' : `vec3 paneFall = ( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse ) / max( diffuseColor.rgb, vec3( 0.02 ) );
-	paneLight = mix( paneLight, paneFall * uPaneDust.rgb * ( vPane.w > 0.0 ? vec3( 1.0 ) : paneLeft * 0.6 ), paneDusty );`}
+	// some of it is turned about more than once on its way, and is the deeper for it
+	paneLight += ( paneFall + paneFallIn ) * paneLeft * sqrt( paneLeft ) * uPaneMore.y
+		* ( max( paneLeft.r, max( paneLeft.g, paneLeft.b ) ) - min( paneLeft.r, min( paneLeft.g, paneLeft.b ) ) ); // as much as there is colour in it: clear glass stays clear
+	${phone ? '' : `paneLight = mix( paneLight, ( vPane.w > 0.0 ? paneFall : paneFall * paneLeft * 0.6 + paneFallIn * 0.4 ) * uPaneDust.rgb, paneDusty );`}
 	float paneBright = max( paneLight.r, max( paneLight.g, paneLight.b ) );
 	#ifdef TONE_MAPPING
 		paneBright *= toneMappingExposure;
@@ -162,30 +208,23 @@ const AFTER_FOG_PHONE = `{
 type Glass = THREE.MeshStandardMaterial;
 /** 1 over the opacity a pane has when nothing fades it. */
 const whole = { value: 1 };
-const wears = new WeakSet<THREE.Material>();
-/** Does this material wear thick coloured panes? */
-export function isPane(material: THREE.Material, object: THREE.Object3D | null, record: LookRecord): boolean {
-  if (!(record.glass.thickness > 0) || !isFilm('glass', material, object, record)) return false;
-  if (!object) return wears.has(material); // asked again after its mesh has gone
-  const { _pane: pane, color } = (object as THREE.Mesh).geometry?.attributes ?? {};
-  return !!color && !!pane && pane.itemSize === 3 && !(object as THREE.InstancedMesh).isInstancedMesh;
-}
 function patchPane(shader: LookShader, phone: boolean): boolean {
+  // the light volume (groups/volume.ts, an earlier patch) where the world has one
   const at = (stage: 'vertexShader' | 'fragmentShader', anchor: string, text: string, where?: 'before') => insertShaderText(shader, stage, anchor, text, where), F = 'fragmentShader';
   return at('vertexShader', '#include <common>', CORNER) && at('vertexShader', '#include <begin_vertex>', VERTEX)
     && shader.fragmentShader.includes('#include <lights_fragment_begin>')
-    && at(F, '#include <common>', `${PARS}uniform vec4 uGlassMirror; uniform float uPaneWhole;\nvarying vec4 vPane; varying vec3 vPaneAt;\n${SHARED}`)
+    && at(F, '#include <common>', `${PARS}uniform float uPaneWhole;\nvarying vec4 vPane; varying vec3 vPaneAt;\n${SHARED}${phone ? '' : `uniform samplerCube uPaneInside; uniform vec3 uPaneRoom;\n${MEET.replaceAll('vEdenNightWorld', 'vPaneAt')}`}`)
     && at(F, '#include <roughnessmap_fragment>', ROUGH) && (phone || at(F, '#include <normal_fragment_maps>', SURFACE))
-    && at(F, '#include <opaque_fragment>', LIGHT(phone))
+    && at(F, '#include <opaque_fragment>', LIGHT(phone, !phone && shader.fragmentShader.includes('uniform sampler3D uVolume;')))
     && at(F, '#include <fog_fragment>', BEFORE_FOG, 'before') && at(F, '#include <fog_fragment>', phone ? AFTER_FOG_PHONE : AFTER_FOG);
 }
 const BLEND = ['blending', 'blendEquation', 'blendSrc', 'blendDst', 'blendEquationAlpha', 'blendSrcAlpha', 'blendDstAlpha', 'premultipliedAlpha'] as const;
 for (const phone of [false, true]) registerLookPatch({
-  id: phone ? 'pane-phone' : 'pane', order: 200, uniforms: { ...uniforms, uGlassMirror: filmMirror.glass, uPaneWhole: whole },
+  id: phone ? 'pane-phone' : 'pane', order: 200, uniforms: { ...uniforms, uPaneWhole: whole, ...(!phone && inside) },
   applies: (material, object, record, tier) => (tier === 'phone') === phone && isPane(material, object, record),
   patch: (shader) => patchPane(shader, phone),
   enter: (material, object) => {
-    const had = Object.fromEntries(BLEND.map((k) => [k, material[k]])), takeOff = wearFilm('glass', material as Glass);
+    const had = Object.fromEntries(BLEND.map((k) => [k, material[k]]));
     whole.value = 1 / Math.max(material.opacity, 0.01);
     wears.add(material);
     // the phone's do both at once: what is behind times rgb, plus rgb times alpha, so mirrored light has the glass's hue
@@ -193,7 +232,7 @@ for (const phone of [false, true]) registerLookPatch({
       blendSrc: phone ? THREE.SrcAlphaFactor : THREE.OneFactor, blendDst: phone ? THREE.SrcColorFactor : THREE.OneMinusSrcColorFactor,
       blendSrcAlpha: phone ? THREE.ZeroFactor : THREE.OneFactor, blendDstAlpha: phone ? THREE.OneFactor : THREE.OneMinusSrcAlphaFactor });
     if ((object as THREE.Mesh | null)?.isMesh) found.add(object as THREE.Mesh);
-    return () => { takeOff(); wears.delete(material); Object.assign(material, had); };
+    return () => { wears.delete(material); Object.assign(material, had); };
   },
 });
 
@@ -208,7 +247,7 @@ void main() {
 	#include <fog_vertex>
 }`;
 const COLOUR = /* glsl */`
-uniform vec3 uColour; uniform float uShown, uFar;
+uniform vec3 uColour; uniform float uShown, uFar, uPart;
 varying vec3 vColour, vFacing, vPaneAt; varying vec4 vPane;
 #include <fog_pars_fragment>
 ${PARS}${SHARED}
@@ -224,25 +263,26 @@ void main() {
 	#ifdef USE_FOG
 	shown *= 1.0 - fogFactor; // the air in front is in the picture already
 	#endif
-	gl_FragColor = vec4( mix( vec3( 1.0 ), paneShows( left ), shown ), 1.0 );
+	gl_FragColor = vec4( pow( mix( vec3( 1.0 ), paneShows( left ), shown ), vec3( uPart ) ), 1.0 );
 }`;
-type Tint = { far: THREE.Mesh; near: THREE.Mesh; order: number; geometry: THREE.BufferGeometry };
+type Tint = { far: THREE.Mesh; near: THREE.Mesh; late: THREE.Mesh; order: number; geometry: THREE.BufferGeometry };
 const found = new Set<THREE.Mesh>(), tints = new Map<THREE.Mesh, Tint>();
-function colourMesh(of: THREE.Mesh, far: boolean): THREE.Mesh {
+function colourMesh(of: THREE.Mesh, which: 'far' | 'near' | 'near, before the lamps'): THREE.Mesh {
+  const far = which === 'far';
   // the weather's own numbers, by reference, as every fogged material has them (atmosphere/chunks.ts)
   const weather = Object.fromEntries(Object.entries(THREE.ShaderLib.physical.uniforms).filter(([k]) => k.startsWith('uEden')));
   const material = new THREE.ShaderMaterial({ name: 'pane colour', vertexShader: COLOUR_VERTEX, fragmentShader: COLOUR, side: THREE.FrontSide, transparent: true, depthWrite: false, toneMapped: false, fog: true,
-    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...weather, ...uniforms, uColour: { value: (of.material as Glass).color }, uShown: { value: 1 }, uFar: { value: far ? 1 : -1 } },
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...weather, ...uniforms, uColour: { value: (of.material as Glass).color }, uShown: { value: 1 }, uFar: { value: far ? 1 : -1 }, uPart: { value: 1 } },
     // alpha is left as it is: glass dims all of the light behind it alike
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
   const mesh = new THREE.Mesh(of.geometry, material);
-  mesh.name = `look: pane colour, ${far ? 'far' : 'near'}`; mesh.matrixAutoUpdate = false; mesh.userData.cameraTransparent = true; mesh.raycast = () => {};
+  mesh.name = `look: pane colour, ${which}`; mesh.matrixAutoUpdate = false; mesh.userData.cameraTransparent = true; mesh.raycast = () => {};
   return mesh;
 }
 function drop(mesh: THREE.Mesh) {
   const t = tints.get(mesh); if (!t) return;
   tints.delete(mesh); mesh.renderOrder = t.order;
-  for (const m of [t.far, t.near]) { m.removeFromParent(); (m.material as THREE.Material).dispose(); }
+  for (const m of [t.far, t.near, t.late]) { m.removeFromParent(); (m.material as THREE.Material).dispose(); }
 }
 function top(o: THREE.Object3D): { root: THREE.Object3D; visible: boolean } { let visible = o.visible; while (o.parent) { o = o.parent; visible &&= o.visible; } return { root: o, visible }; }
 /** The boxes of the bodies these meshes are the panes of, the smallest first. Meshes of one thing are one body. So are meshes
@@ -311,7 +351,7 @@ registerLookFrame({
     stood.clear();
   },
   frame({ renderer, scene, light, record, tier, changed, night }) {
-    const { glass: v, tone } = record;
+    const { glass: v, tone, reflections: mirror } = record;
     if (noShadows(scene, record, changed)) shadowsAnew(light);
     if (changed) {
       const c = new THREE.Color(v.dustColour);
@@ -319,6 +359,8 @@ registerLookFrame({
       uniforms.uPaneBend.value.set(Math.tan(v.tilt * THREE.MathUtils.DEG2RAD), Math.tan(v.waves * THREE.MathUtils.DEG2RAD), v.lip, Math.max(v.lipWidth, 1e-4));
       uniforms.uPaneDust.value.set(c.r, c.g, c.b, v.dust); uniforms.uPaneMore.value.set(Math.max(v.dustWidth, 1e-3), v.body, v.shine, tone.curve === 'neutral' ? 0.1 : 0); uniforms.uPaneCovered.value = v.covered;
     }
+    const picture = inside.uPaneInside.value = v.inside > 0 ? insidePicture() : null;
+    inside.uPaneRoom.value.set(picture ? v.inside : 0, mirrorLevels(mirror.size) - 1, v.insideSoft);
     // a merged batch or a second copy wears the same material: what was drawn last names them all
     for (const { object, material } of renderer.renderLists.get(scene, 0).transparent) if (material && wears.has(material) && (object as THREE.Mesh).isMesh) found.add(object as THREE.Mesh);
     const here: THREE.Mesh[] = [];
@@ -330,17 +372,19 @@ registerLookFrame({
       let t = tints.get(mesh);
       if (t && t.geometry !== mesh.geometry) { drop(mesh); t = undefined; }
       if (!t) {
-        tints.set(mesh, t = { far: colourMesh(mesh, true), near: colourMesh(mesh, false), order: mesh.renderOrder, geometry: mesh.geometry });
+        tints.set(mesh, t = { far: colourMesh(mesh, 'far'), near: colourMesh(mesh, 'near'), late: colourMesh(mesh, 'near, before the lamps'), order: mesh.renderOrder, geometry: mesh.geometry });
         // before, and after, what else is see-through and keeps the usual order; then what the panes mirror
-        t.far.renderOrder = t.order - 0.5; mesh.renderOrder = t.order + 0.6;
-        scene.add(t.far, t.near);
+        t.far.renderOrder = t.order - 0.5; t.late.renderOrder = t.order - 0.25; t.near.renderOrder = t.order + 0.5; mesh.renderOrder = t.order + 0.6;
+        scene.add(t.far, t.late, t.near);
       }
       // a lit lamp is many times brighter than white and stays white through any of these panes; what the screen shows of it
-      // is only white, and would turn green. So after dark see-through things, and the lamps are such, come after the colour
-      t.near.renderOrder = t.order + (night > 0.5 ? -0.25 : 0.5);
-      for (const m of [t.far, t.near]) {
+      // is only white, and would turn green. So after dark see-through things, and the lamps are such, come after the
+      // colour. At dusk the colour is drawn in two parts, one before and one after them: what else is behind keeps all of it
+      const before = THREE.MathUtils.smoothstep(night || 0, 0.3, 0.7);
+      for (const [m, part] of [[t.far, 1], [t.late, before], [t.near, 1 - before]] as const) {
         if (!m.matrix.equals(mesh.matrixWorld)) { m.matrix.copy(mesh.matrixWorld); m.matrixWorldNeedsUpdate = true; }
-        m.visible = visible; m.layers.mask = mesh.layers.mask; (m.material as THREE.ShaderMaterial).uniforms.uShown.value = Math.min(1, material.opacity * whole.value);
+        const u = (m.material as THREE.ShaderMaterial).uniforms; u.uPart.value = part; u.uShown.value = Math.min(1, material.opacity * whole.value);
+        m.visible = visible && part > 0; m.layers.mask = mesh.layers.mask;
       }
     }
     placeBodies(here);

@@ -273,6 +273,12 @@ impl Hash {
         self.0
     }
 
+    /// The hash [`Hash::to_bytes`] wrote; none for bytes that are not one.
+    pub fn from_bytes(b: &[u8]) -> Option<Hash> {
+        let digest = b.strip_prefix(&[SHA2_256, 32])?;
+        digest.try_into().ok().map(Hash)
+    }
+
     /// Code, length, digest: 34 bytes.
     pub fn to_bytes(self) -> Vec<u8> {
         let mut out = vec![SHA2_256, 32];
