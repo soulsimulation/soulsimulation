@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { compileUnderLook, keyUnderLook } from '../first-load.ts';
 import { insertShaderText } from '../material-hooks.ts';
-import { registerLookFrame, registerLookPatch, type LookFrameContext } from '../registry.ts';
+import { lookProbe, registerLookFrame, registerLookPatch, type LookFrameContext } from '../registry.ts';
 import { GroundDetail } from '../ground/detail.ts';
 import { GroundMap, regionFor, type MapThing } from '../ground/map.ts';
 import { Drift } from '../ground/drift.ts';
@@ -145,7 +145,7 @@ const luminance = (c: THREE.Color, k: number) => (0.2126 * c.r + 0.7152 * c.g + 
 
 registerLookFrame({
   id: 'ground', order: 60,
-  start: ({ scene }) => { (globalThis as { __lookGround?: unknown }).__lookGround = () => ({ maps: map?.version ?? 0, making: !!map?.busy, ms: took, why }); return () => forget(scene); }, // probe
+  start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ maps: map?.version ?? 0, making: !!map?.busy, ms: took, why })); return () => { unask(); forget(scene); }; },
   frame({ renderer, scene, camera, record, tier, changed, light, target, shot }: LookFrameContext) {
     const v = record.ground;
     if (tier !== 'full' || !v.of.length) { if (detail) forget(scene); return; }
