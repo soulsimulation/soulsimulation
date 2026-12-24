@@ -54,7 +54,7 @@ void test('no stone is longer than 30 cm, and the sand behind one faces up and r
 void test('stones lie thicker beside things, never thicker than one, by the place alone', () => {
   let open = 0, beside = 0;
   for (let i = 0; i < 400; i++) { const x = hash(i, 1, 1) * 300, z = hash(i, 2, 1) * 300, a = thickness(x, z, 0), b = thickness(x, z, 0.4); assert.ok(a >= 0 && b <= 1 && b >= a); open += a; beside += b; }
-  assert.ok(beside > open * 1.5); assert.equal(thickness(3, 4, 0), thickness(3, 4, 0));
+  assert.ok(beside > open * 1.5); assert.equal(thickness(3, 4, 0.4, 0), thickness(3, 4, 0), 'at 0 their fields keep their gaps beside a wall too'); assert.equal(thickness(3, 4, 0), thickness(3, 4, 0));
 });
 
 void test('ground is what the record names; glass, bodies that walk and its own shapes do not stand on it', () => {

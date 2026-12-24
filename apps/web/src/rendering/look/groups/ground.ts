@@ -40,6 +40,8 @@ export const ground = {
   bedrock: 0,
   /** Stones up to 30 cm, none higher than a foot steps over; 1: a stony plain. */
   stones: 0,
+  /** How many more of them lie beside buildings and other things, 0 to 1. At 0 the bare gaps between their fields go on up to a wall. */
+  stonesNear: 0.5,
   /** Their colours, the commonest first; none: like the ground, darker. */
   stoneColors: [] as string[],
   /** Metres: how far two grounds run into one another. */
@@ -252,7 +254,7 @@ registerLookFrame({
     if (v.stones > 0) {
       if (!stones) { tail = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); tail.name = 'look ground tail'; tail.defines = { ...tail.defines, GROUND_TAIL: '' }; grounds.add(tail); stones = new GroundStones(tail); scene.add(stones.group); }
       stones.light(sun, direct > 0 ? Math.min(0.9, direct / (direct + rest + 0.25)) : 0, u.uGroundDust.value);
-      stones.update(map, camera.position, v.stones / Math.max(1, v.coarse), v.stoneColors.map((c) => new THREE.Color(c)), wind, until);
+      stones.update(map, camera.position, v.stones / Math.max(1, v.coarse), v.stoneColors.map((c) => new THREE.Color(c)), wind, until, v.stonesNear);
     } else if (stones) { stones.dispose(); tail?.dispose(); stones = null; }
     took = performance.now() - now;
   },

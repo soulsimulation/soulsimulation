@@ -32,9 +32,9 @@ export function hash(i: number, j: number, s: number): number {
 export const smooth = (a: number, b: number, v: number) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 export function noise(x: number, z: number, s: number) { const i = Math.floor(x), j = Math.floor(z), u = smooth(0, 1, x - i), v = smooth(0, 1, z - j); return (hash(i, j, s) * (1 - u) + hash(i + 1, j, s) * u) * (1 - v) + (hash(i, j + 1, s) * (1 - u) + hash(i + 1, j + 1, s) * u) * v; }
 /** How thick stones lie here, 0 to 1: in loose fields with bare places between, and thicker near what stands there. */
-export function thickness(x: number, z: number, near: number): number {
+export function thickness(x: number, z: number, near: number, gather = 0.5): number {
   const wide = noise(x / 23, z / 23, 5) * 0.55 + noise(x / 5.1, z / 5.1, 6) * 0.45;
-  return Math.min(1, 0.05 + smooth(0.46, 0.74, wide) ** 1.4 + smooth(0.12, 0.6, near) * 0.5);
+  return Math.min(1, 0.05 + smooth(0.46, 0.74, wide) ** 1.4 + smooth(0.12, 0.6, near) * gather);
 }
 
 /** A stone: a block broken along flat planes, its edges a little worn. About one unit in half length. Its faces are few and
@@ -193,7 +193,7 @@ type Laid = { spec: StoneClass; meshes: THREE.InstancedMesh[]; shade: THREE.Inst
 export class GroundStones {
   readonly group = new THREE.Group();
   private readonly laid: Laid[] = [];
-  private work: Generator<void, void> | null = null;
+  private work: Generator<void, void> | null = null; private near = 0.5;
   /** `sand`: what the ground wears, for the tails. */
   constructor(sand: THREE.Material) {
     this.group.name = 'look ground stones'; this.group.userData.cameraTransparent = true;
@@ -209,10 +209,10 @@ export class GroundStones {
   light(sun: THREE.Vector3, share: number, dust: THREE.Color) { shared.uStoneDust.value.copy(dust); const flat = Math.hypot(sun.x, sun.z) || 1; shared.uStoneSun.value.set(sun.x / flat, sun.z / flat, Math.min(9, flat / Math.max(0.05, sun.y)), share); }
   /** Lay them again when the camera has gone on by a part of a class's reach, or the map or the amount is another one: one
    *  class at a time, and no longer in a frame than `until`. */
-  update(map: GroundMap, eye: THREE.Vector3, amount: number, palette: readonly THREE.Color[], wind: number, until = Infinity) {
-    if (!map.ready) return;
+  update(map: GroundMap, eye: THREE.Vector3, amount: number, palette: readonly THREE.Color[], wind: number, until = Infinity, near = 0.5) {
+    if (!map.ready) return; this.near = near;
     if (!this.work) {
-      const key = `${map.version}|${amount}|${wind}`, k = this.laid.findIndex((l) => (l.made !== key || Math.hypot(eye.x - l.at.x, eye.z - l.at.y) > l.spec.reach * AGAIN) && map.knows(eye.x, eye.z, l.spec.reach)); if (k < 0) return;
+      const key = `${map.version}|${amount}|${wind}|${near}`, k = this.laid.findIndex((l) => (l.made !== key || Math.hypot(eye.x - l.at.x, eye.z - l.at.y) > l.spec.reach * AGAIN) && map.knows(eye.x, eye.z, l.spec.reach)); if (k < 0) return;
       const due = this.laid[k]; due.made = key; due.at.set(eye.x, eye.z); this.work = this.lay(due, k, map, eye.clone(), amount, palette, wind);
     }
     do { if (this.work.next().done) { this.work = null; return; } } while (performance.now() < until);
@@ -226,7 +226,7 @@ export class GroundStones {
       if (amount > 0 && flat > 0) for (let j = j0; j <= j1; j++, yield) for (let i = i0; i <= i1; i++) for (let e = 0; e < each; e++) {
         const seed = k * 1000 + e * 11, x = (i + hash(i, j, seed)) * spec.cell, z = (j + hash(i, j, seed + 1)) * spec.cell; if (Math.hypot(x - eye.x, z - eye.z) > flat) continue;
         const contact = map.mark(x, z, 0); if (contact > 0.45) continue;
-        if (hash(i, j, seed + 2) > thickness(x, z, map.mark(x, z, 1)) * (1 - 0.5 * map.mark(x, z, 2)) * (1 - 0.8 * map.mark(x, z, 3))) continue;
+        if (hash(i, j, seed + 2) > thickness(x, z, map.mark(x, z, 1), this.near) * (1 - 0.5 * map.mark(x, z, 2)) * (1 - 0.8 * map.mark(x, z, 3))) continue;
         lie.push(x, z, i, j, e);
       }
       const room = 0.8 * CAP * 5 / Math.max(1, lie.length); // too many: fewer everywhere, not none on one side
