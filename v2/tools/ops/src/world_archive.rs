@@ -872,9 +872,17 @@ fn remade<S: Store>(
         last.map_or(unread, |r| past(r.first.saturating_add(r.count)))
     } else {
         // Told only: the remake is done.
-        let left = objects_reach(&under(format!("aside/{taken}/{prefix}")));
+        let copy = under(format!("aside/{taken}/{prefix}"));
+        if copy.list("archive/").is_ok_and(|keys| keys.is_empty()) {
+            return Ok(format!(
+                "made again from the shipped log: {}; nothing was left of the one before. The head and base are those of \
+                 the copy aside/{label}/",
+                counted(reach, &new)
+            ));
+        }
+        let left = objects_reach(&copy);
         format!(
-            "{}. Its head and base are those of the copy aside/{label}/",
+            "{}. The new one's head and base are those of the copy aside/{label}/",
             left.ok().flatten().map_or(unread, past)
         )
     };

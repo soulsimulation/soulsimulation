@@ -945,6 +945,31 @@ fn what_is_left_past_the_logs_end_is_told_of() {
     }
 }
 
+/// Of an archive that is gone as a whole nothing is put aside, and the last line says so.
+#[test]
+fn a_remake_by_a_copy_with_nothing_left_says_so() {
+    for fork in [false, true] {
+        let log = life(fork, 80);
+        let all = log.records.len();
+        let store = Kept::default();
+        life(fork, 50).archived(&store);
+        again(&store, 1, log.pieces(all)).unwrap();
+        for key in store.list(&format!("{PREFIX}archive/")).unwrap() {
+            store.delete(&key).unwrap();
+        }
+        let mut run = run(2);
+        run.from_copy = Some("archive-none-1".into());
+        let said = remade(&store, PREFIX, &run, || Ok(()), log.pieces(all)).unwrap();
+        assert!(
+            said.contains("nothing was left of the one before") && !said.contains("archive-none-2"),
+            "{said}"
+        );
+        assert!(said.contains("aside/archive-none-1/"), "{said}");
+        let whole = Compared::Same(log.numbered().len() as u64);
+        assert_eq!(log.compared(&store, all), Ok(whole), "fork {fork}");
+    }
+}
+
 /// A copy's label is this generation's and a number, and a fork's base has the log's header: else nothing is done.
 #[test]
 fn a_copy_of_something_else_is_refused_before_anything_is_taken_away() {
