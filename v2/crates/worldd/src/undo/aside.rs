@@ -173,7 +173,8 @@ pub fn beside(
                 None => "change it by hand",
             };
             let (who, by) = (who.map_or_else(|| "it".to_owned(), name), name(by));
-            let said = format!("{who} can't go back: {by} stands there by now, {why}; next: {next}");
+            let said =
+                format!("{who} can't go back: {by} stands there by now, {why}; next: {next}");
             Err(refused(OVERLAPS, said))
         };
         let Some((who, pose)) = who.and_then(|id| Some((id, poses.remove(&id)?))) else {

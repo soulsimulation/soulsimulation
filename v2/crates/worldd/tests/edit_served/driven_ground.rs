@@ -198,7 +198,11 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
         };
         let slots = r#""slots":[{"n":1,"id":"by","kind":"surface","at":[2500,0,0],"yaw":0,"capacity":1}],"solids":"#;
         let holder = but(holder, r#""solids":"#, slots);
-        let one = but(one, r#""parent":null"#, r#""parent":"holder","slot":{"n":1}"#);
+        let one = but(
+            one,
+            r#""parent":null"#,
+            r#""parent":"holder","slot":{"n":1}"#,
+        );
         rows.extend([[kind.clone(), holder], [kind, one]]);
     }
     if with.low() {

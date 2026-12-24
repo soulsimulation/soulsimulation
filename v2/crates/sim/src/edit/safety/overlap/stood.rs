@@ -73,7 +73,10 @@ pub fn stood(before: &Tree, ground: Id, part: &Part) -> Stood {
     let mut own: BTreeMap<Id, (Id, Shape, [i64; 4])> = BTreeMap::new();
     for &id in &changed {
         let mut above = std::iter::successors(parent(before, id), |p| parent(before, *p));
-        let Some(h) = before.handle(id).filter(|_| !above.any(|p| changed.contains(&p))) else {
+        let Some(h) = before
+            .handle(id)
+            .filter(|_| !above.any(|p| changed.contains(&p)))
+        else {
             continue;
         };
         let mut stack = vec![h];

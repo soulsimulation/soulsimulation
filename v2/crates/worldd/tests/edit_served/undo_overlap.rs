@@ -141,7 +141,13 @@ fn i10415_what_stood_through_another_from_the_start_goes_back_to_its_place() {
     let first = at();
     let asks = |seq: u64, what: &str, asked: Asked| {
         let got = member_bay::asks_from(&y.w, &y.socket, y.author, seq, &asked);
-        println!("THROUGH {what}: {} {} {}; {:?}", got.kind, got.reason, got.detail, at());
+        println!(
+            "THROUGH {what}: {} {} {}; {:?}",
+            got.kind,
+            got.reason,
+            got.detail,
+            at()
+        );
         assert_eq!((got.kind, got.left.len()), (1, 0), "{what}: {got:?}");
         assert_eq!(got.detail, "", "{what}");
     };

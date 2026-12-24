@@ -295,7 +295,10 @@ fn i10415_what_has_to_be_exact_is_refused() {
     assert!(said.contains(&show(w.boxes[0])), "{said}");
 
     let said = why(vec![shaped(&w, w.boxes[0], 9_000)]);
-    assert!(said.ends_with("not its place; next: change it by hand"), "{said}");
+    assert!(
+        said.ends_with("not its place; next: change it by hand"),
+        "{said}"
+    );
 }
 
 /// Two that stood through each other before an edit moved one away stand so again: neither came into the other's way.
@@ -311,7 +314,11 @@ fn i10415_what_stood_through_another_before_the_edit_goes_back_to_its_place() {
     let (same, none) = asked_of(&w, back.clone(), &[], &stood, &[]).expect("as they stood");
     assert!(same == back && none.is_empty());
     let (_, aside) = asked(&w, back.clone()).expect("beside it");
-    assert_eq!(aside.keys().collect::<Vec<_>>(), [&goes], "not known to have stood so");
+    assert_eq!(
+        aside.keys().collect::<Vec<_>>(),
+        [&goes],
+        "not known to have stood so"
+    );
     let nearer = moves(&w, &[(stays, [100, 0])]);
     edits(&mut w, nearer);
     let (_, aside) = asked_of(&w, back, &[], &stood, &[]).expect("beside it");
@@ -394,6 +401,10 @@ fn i10415_what_was_in_a_slot_with_room_goes_to_another_place_there() {
         }
         edits(&mut w, effects);
         let no = asked(&w, cup(&w, 4)).expect_err("no room for a third");
-        assert!(no.detail.contains("and it fits nowhere else"), "{}", no.detail);
+        assert!(
+            no.detail.contains("and it fits nowhere else"),
+            "{}",
+            no.detail
+        );
     }
 }

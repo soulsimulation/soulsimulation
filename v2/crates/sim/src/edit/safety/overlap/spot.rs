@@ -103,7 +103,9 @@ pub fn spot_near(tree: &Tree, ground: Id, id: Id, within: i64) -> Option<Vec3> {
     let free = free_spot(tree, ga, id, &mut budget, lift);
     let [x, y, z] = free.ok()??.at;
     // A slot's own point is not in the pose of what is in it.
-    let point = n.slot().map_or(Some(Vec3::ZERO), |s| slot_point(tree, up, s));
+    let point = n
+        .slot()
+        .map_or(Some(Vec3::ZERO), |s| slot_point(tree, up, s));
     let point = point?;
     let at = Vec3::new(x - point.x, y - point.y, z - point.z);
     let was = n.place()?.position;
