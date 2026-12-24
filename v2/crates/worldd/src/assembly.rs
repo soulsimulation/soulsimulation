@@ -3197,7 +3197,7 @@ fn fed_up<T>(
 fn fed_by<T>(
     t: &T,
     carriers: &[Carrier],
-    (from, legs, to): ((Vec3, Quat), &[((Vec3, Quat), Micros)], (Vec3, Quat)),
+    (from, legs, to): (over::Pose, &[over::Leg], over::Pose),
     feed: &Feed<T>,
     under: Under,
     unfed: &mut Option<Unfed>,

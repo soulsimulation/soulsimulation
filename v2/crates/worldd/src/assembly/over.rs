@@ -17,9 +17,9 @@
 //! sheet handed onto a floor go by it alike. Nothing here names a kind or a role.
 use super::*;
 
-type Pose = (Vec3, Quat);
+pub(super) type Pose = (Vec3, Quat);
 /// A leg's end, and when the node is there, µs after the way began.
-type Leg = (Pose, Micros);
+pub(super) type Leg = (Pose, Micros);
 
 /// How far short of its carriers' reach, and of what it would meet, the step in ends, µm.
 const SPARE: i64 = 10_000;
