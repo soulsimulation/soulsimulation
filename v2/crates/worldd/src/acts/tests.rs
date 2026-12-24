@@ -5832,6 +5832,27 @@ fn a_thing_shown_to_one_soul_is_named_by_it_alone() {
         assert_eq!(under_way(who, never), Some(gone), "one that never was");
         assert_eq!(under_way(who, this), None);
     }
+    // What goes to everyone names only what everyone may see: an act, and where a body sits or lies.
+    let sits = replica::rules::json::parse(
+        r#"{"forms": {"sit": {"effects": [{"change": "reparent", "what": "actor"}]}}}"#,
+    )
+    .unwrap();
+    for (at, open) in [(this, true), (thing, false), (letter, false)] {
+        let told = |node: Id, with: Vec<Id>| ToldAct {
+            verb: "test:use".to_owned(),
+            node,
+            with,
+        };
+        assert_eq!(told(at, Vec::new()).open(&tree, closed), open);
+        assert_eq!(told(this, vec![at]).open(&tree, closed), open);
+        let none = skills::form_runner::Args::new();
+        let hidden = into_out_of_sight(&tree, closed, &sits, "sit", at, &none);
+        assert_eq!(hidden, (!open).then_some(at));
+    }
+    let why = out_of_sight(&tree, closed, thing).expect("refused");
+    assert_eq!(why.name, "place-out-of-sight");
+    assert!(why.detail.contains("not shown to everyone"), "{why:?}");
+    assert_eq!(out_of_sight(&tree, closed, this), None);
     for who in [its, other] {
         let near = OnceLock::new();
         let (ranked, _) =

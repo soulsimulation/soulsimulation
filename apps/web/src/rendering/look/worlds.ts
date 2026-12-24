@@ -58,7 +58,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // ceramic, #9607
     ceramic: {
       of: ['eden-ceramic'],
-      trim: [{ of: 'eden-seal', colour: '#1b1a19', rough: 0.85, metal: 0 }, { of: 'eden-metal', colour: '#8d9290', rough: 0.45, metal: 0.9 }],
+      trim: [{ of: 'eden-seal', colour: '#1b1a19', rough: 0.85, metal: 0 }, { of: 'eden-metal', colour: '#84624a', rough: 0.42, metal: 0.85 }],
     },
 
     // plants, #9941
