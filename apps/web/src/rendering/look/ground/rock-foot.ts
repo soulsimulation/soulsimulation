@@ -26,18 +26,23 @@ export function rockFeet(placed: readonly Placed[], map: Pick<GroundMap, 'height
     if (!whole) { pos.length = first * 3; continue; }
     for (let k = 0; k < AROUND; k++) for (let r = 0; r < RINGS; r++) { const a = first + k * (RINGS + 1) + r, b = first + (k + 1) % AROUND * (RINGS + 1) + r; index.push(a, b, a + 1, b, b + 1, a + 1); }
   }
-  if (!index.length) return null;
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(index); g.computeVertexNormals(); g.computeBoundingSphere(); return g;
+  return index.length ? shape(pos, index) : null;
 }
+function shape(pos: number[], index: number[]) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(index); g.computeVertexNormals(); g.computeBoundingSphere(); return g; }
 
+type Laid = { pos: Float32Array; index: number[] } | null;
 export class RockFeet {
   mesh: THREE.Mesh | null = null;
-  private made = '';
-  /** Makes it again when other rocks are near, or the ground is another. */
+  private made = ''; private ground = ''; private readonly laid = new Map<string, Laid>();
+  /** Works out one more a frame, and lays them all once every one is known: when other rocks are near, or the ground is another. */
   update(group: THREE.Object3D, placed: readonly Placed[], map: GroundMap, wind: number, sand: THREE.Material | null) {
-    if (!sand || !map.ready) return; const key = `${map.version}|${wind}|${placed.map(({ matrix: { elements: e } }) => `${e[12].toFixed(1)},${e[14].toFixed(1)}`)}`; if (key === this.made) return; this.made = key;
-    const g = rockFeet(placed, map, wind); this.mesh?.geometry.dispose(); if (!g) { this.mesh?.removeFromParent(); this.mesh = null; return; }
-    if (this.mesh) { this.mesh.geometry = g; return; } this.mesh = new THREE.Mesh(g, sand); quiet(this.mesh, 'look ground at rocks'); group.add(this.mesh);
+    if (!sand || !map.ready) return; const ground = `${map.version}|${wind}`; if (ground !== this.ground) { this.ground = ground; this.laid.clear(); this.made = ''; }
+    const names = placed.map(({ matrix: { elements: e } }) => `${e[12].toFixed(2)},${e[14].toFixed(2)}`), key = names.join('|') || 'none'; if (key === this.made) return;
+    const next = names.findIndex((n) => !this.laid.has(n)); if (next >= 0) { const g = rockFeet([placed[next]], map, wind); this.laid.set(names[next], g && { pos: g.attributes.position.array as Float32Array, index: Array.from(g.index!.array) }); if (names.some((n) => !this.laid.has(n))) return; }
+    this.made = key; for (const n of this.laid.keys()) if (!names.includes(n)) this.laid.delete(n);
+    const pos: number[] = [], index: number[] = []; for (const l of this.laid.values()) if (l) { const first = pos.length / 3; for (const v of l.pos) pos.push(v); for (const i of l.index) index.push(first + i); }
+    this.mesh?.geometry.dispose(); if (!index.length) { this.mesh?.removeFromParent(); this.mesh = null; return; }
+    const g = shape(pos, index); if (this.mesh) { this.mesh.geometry = g; return; } this.mesh = new THREE.Mesh(g, sand); quiet(this.mesh, 'look ground at rocks'); group.add(this.mesh);
   }
-  dispose() { this.mesh?.removeFromParent(); this.mesh?.geometry.dispose(); this.mesh = null; this.made = ''; }
+  dispose() { this.mesh?.removeFromParent(); this.mesh?.geometry.dispose(); this.mesh = null; this.made = this.ground = ''; this.laid.clear(); }
 }

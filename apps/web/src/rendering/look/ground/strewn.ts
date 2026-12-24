@@ -2,7 +2,7 @@
 // keeps no list of its stones, and nobody bumps into one), so each stays where it was, as large as it was, and turned as it
 // was: only its shape and its material are others.
 import * as THREE from 'three';
-import { cellsFor, rockGeometry } from './rock.ts';
+import { cellsFor, finish, rockWork } from './rock.ts';
 import { AROUND, RockFeet, type Foot, type Placed } from './rock-foot.ts';
 import type { GroundMap } from './map.ts';
 import { hash, quiet, stoneMaterial } from './stones.ts';
@@ -56,7 +56,9 @@ export function beds(parts: readonly Part[]): Part[] {
 /** The same bodies, broken from rock. `most`: triangles to spend; the larger a body, the finer. `alone`: a number of its own for a
  *  rock that the world has placed singly: people walk round it, so it reaches as far each way as it did, and breaks as no other.
  *  `inset`: metres it is drawn smaller all round, for a coarse shape that casts the shadow of a finer one and must not shade it. */
-export function restone(geometry: THREE.BufferGeometry, palette: readonly THREE.Color[], most: number, alone?: number, inset = 0): THREE.BufferGeometry {
+export const restone = (geometry: THREE.BufferGeometry, palette: readonly THREE.Color[], most: number, alone?: number, inset = 0): THREE.BufferGeometry => finish(restoneWork(geometry, palette, most, alone, inset));
+/** The same a row at a time, for a frame that has little time. */
+function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Color[], most: number, alone: number | undefined, inset: number): Generator<void, THREE.BufferGeometry> {
   // as wide at the ground as anywhere, and deeper than it was, so that it lies in the sand and not on it. The thin plates that lie on
   // some are left out: broken anew they would be blades that hang there. Of a thin one on the ground nobody walks round a single rock's
   const bodies = bodiesOf(geometry), floor = Math.min(...bodies.map((b) => b.box.min.y)), high = Math.max(...bodies.map((b) => b.box.max.y)) - floor;
@@ -65,8 +67,8 @@ export function restone(geometry: THREE.BufferGeometry, palette: readonly THREE.
   // the larger a body, the more of the triangles are its own
   const share = parts.map((p) => { p.box.getSize(size); return Math.max(size.x, size.y, size.z) ** 1.6; }), all = share.reduce((a, b) => a + b, 0), cells = share.map((v) => Math.min(64, cellsFor(most * v / all)));
   const pos: number[] = [], normal: number[] = [], own: number[] = [], kind: number[] = [], colour: number[] = [], index: number[] = [], feet: Foot[] = [], mid = new THREE.Vector3(), scale = new THREE.Vector3(), n = new THREE.Vector3(), c = new THREE.Color(), from = new THREE.Vector3(), step = new THREE.Vector3(), tip = new THREE.Quaternion(), hinge = new THREE.Vector3();
-  parts.forEach((part, k) => {
-    part.box.getSize(size); part.box.getCenter(mid); const flat = size.y < 0.5 * Math.min(size.x, size.z), g = rockGeometry(100 + k * 7 + parts.length + (alone ?? 0) * 17, size, cells[k], flat), before = pos.length / 3; for (const i of g.index!.array) index.push(before + i);
+  for (const [k, part] of parts.entries()) {
+    part.box.getSize(size); part.box.getCenter(mid); const flat = size.y < 0.5 * Math.min(size.x, size.z), g = yield* rockWork(100 + k * 7 + parts.length + (alone ?? 0) * 17, size, cells[k], flat), before = pos.length / 3; for (const i of g.index!.array) index.push(before + i);
     g.boundingBox!.getCenter(from); g.boundingBox!.getSize(scale); scale.set(size.x / scale.x, size.y / scale.y, size.z / scale.z);
     const co = Math.cos(part.turn), si = Math.sin(part.turn), p = g.attributes.position, q = g.attributes.normal, back = g.attributes.hollow, rock = (part.rock === undefined ? k + 50 : 9 + parts.length) + (alone ?? 0) * 5, // one outcrop, one stone
       r = hash(rock, 3, 5), t = 0.8 * hash(rock, 3, 6) + 0.2 * hash(k, 3, 7), even = Math.min(0.16, Math.cbrt(size.x * size.y * size.z)); // its skin is as fine on a boulder as on a stone
@@ -85,8 +87,8 @@ export function restone(geometry: THREE.BufferGeometry, palette: readonly THREE.
       const x = part.middle.x + mid.x * co - mid.z * si, z = part.middle.y + mid.x * si + mid.z * co, wide = reachOf(p.count, (i) => { const o = (before + i) * 3, h = pos[o + 1] - floor; return h < 0 || h > 0.25 ? [0, 0] : [pos[o] - x, pos[o + 2] - z]; });
       if (wide.every((v) => v > 0.05)) feet.push({ x, z, reach: Array.from({ length: AROUND }, (_, i) => outline(wide, i / AROUND * Math.PI * 2)) });
     }
-    g.dispose();
-  });
+    g.dispose(); yield;
+  }
   const out = new THREE.BufferGeometry(), set = (name: string, of: number[], by: number) => out.setAttribute(name, new THREE.Float32BufferAttribute(of, by));
   set('position', pos, 3); set('normal', normal, 3); set('stoneOwn', own, 3); set('stoneKind', kind, 4); set('color', colour, 3); out.setIndex(index);
   out.userData.feet = feet; out.computeBoundingBox(); out.computeBoundingSphere(); return out;
@@ -119,20 +121,30 @@ export class Strewn {
   constructor() { this.stone.vertexColors = true; this.stone.name = 'look ground strewn'; this.fine.vertexColors = true; this.fine.name = 'look ground strewn near'; this.group.name = 'look ground strewn'; this.group.userData.lookGround = true; this.group.userData.cameraTransparent = true; this.unseen.name = 'look ground left out'; }
   private wear(mesh: THREE.Mesh, geometry: THREE.BufferGeometry, material: THREE.Material) { if (!(mesh as THREE.InstancedMesh).isInstancedMesh) this.exchanged++; this.swapped.push({ mesh, geometry: mesh.geometry, material: mesh.material }); mesh.geometry = geometry; mesh.material = material; }
   /** `key`: another one starts afresh. `rocks`: to be stone; `leave`: drawings of what the ground now makes by itself. */
-  /** One new shape is broken at a time; true while some are left. */
-  dress(rocks: readonly THREE.Mesh[], leave: readonly THREE.Mesh[], colours: readonly string[], key = ''): boolean {
+  /** One new shape is broken at a time, until `until`; true while some are left. */
+  dress(rocks: readonly THREE.Mesh[], leave: readonly THREE.Mesh[], colours: readonly string[], key = '', until = Infinity): boolean {
     if (this.made !== `${key}|${colours}`) { this.undress(); this.made = `${key}|${colours}`; }
     this.swapped = this.swapped.filter((s) => s.mesh.parent && (s.mesh.material === this.stone || s.mesh.material === this.unseen));
-    const palette = colours.map((c) => new THREE.Color(c)); let fresh = 0;
+    const palette = colours.map((c) => new THREE.Color(c)); let left = 0;
     for (const mesh of rocks) {
       if (mesh.material === this.stone) continue;
-      const g = mesh.geometry, count = (mesh as THREE.InstancedMesh).isInstancedMesh ? (mesh as THREE.InstancedMesh).count : 1, was = (g.index ? g.index.count : g.attributes.position.count) / 3;
-      let now = this.shapes.get(g); if (!now && fresh++) continue; if (!now) this.shapes.set(g, now = restone(g, palette, (mesh as THREE.InstancedMesh).isInstancedMesh ? Math.min(2000, 60000 / Math.max(1, count)) : Math.max(was, SINGLE), single(mesh), (mesh as THREE.InstancedMesh).isInstancedMesh ? INSET : 0)); // near copies of a pool have a finer one
+      const g = mesh.geometry, pool = (mesh as THREE.InstancedMesh).isInstancedMesh; let now = this.shapes.get(g);
+      if (!now) {
+        if (left++ || this.work && this.work.of !== g && rocks.some((r) => r.geometry === this.work!.of)) { left++; continue; }
+        if (this.work?.of !== g) this.work = { of: g, rows: this.broken(g, palette, pool ? (mesh as THREE.InstancedMesh).count : 0, single(mesh)) };
+        let s = this.work.rows.next(); while (!s.done && performance.now() < until) s = this.work.rows.next(); if (!s.done) continue;
+        this.work = null; left--; this.shapes.set(g, now = s.value[0]); if (s.value[1]) this.fines.set(now, s.value[1]);
+      }
       this.wear(mesh, now, this.stone); this.eye.value.w = 0; // until its near copies are told apart
-      if ((mesh as THREE.InstancedMesh).isInstancedMesh && !this.fines.has(now)) this.fines.set(now, restone(g, palette, Math.max(was, FINE)));
     }
     for (const mesh of leave) if (mesh.material !== this.unseen) this.wear(mesh, mesh.geometry, this.unseen);
-    return fresh > 1;
+    return left > 0;
+  }
+  private work: { of: THREE.BufferGeometry; rows: Generator<void, [THREE.BufferGeometry, THREE.BufferGeometry | null]> } | null = null;
+  /** The shape for `count` copies, and the finer one for those near the camera; 0: a rock by itself has one. */
+  private *broken(g: THREE.BufferGeometry, palette: readonly THREE.Color[], count: number, alone: number | undefined): Generator<void, [THREE.BufferGeometry, THREE.BufferGeometry | null]> {
+    const was = (g.index ? g.index.count : g.attributes.position.count) / 3; if (!count) return [yield* restoneWork(g, palette, Math.max(was, SINGLE), alone, 0), null];
+    return [yield* restoneWork(g, palette, Math.min(2000, 60000 / count), undefined, INSET), yield* restoneWork(g, palette, Math.max(was, FINE), undefined, 0)];
   }
   /** The copies near `eye`, each in its finer shape. Which they are is asked again after a few metres, or when `again`. */
   nearest(eye: THREE.Vector3, again: boolean) {
@@ -155,7 +167,7 @@ export class Strewn {
     for (const { mesh, geometry, material } of this.swapped) if (mesh.material === this.stone || mesh.material === this.unseen) { mesh.geometry = geometry; mesh.material = material; if (!(mesh as THREE.InstancedMesh).isInstancedMesh) this.exchanged++; }
     scene?.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && (m.material === this.stone || m.material === this.unseen)) { const s = back.get(m.geometry.uuid); if (s) { m.geometry = s.geometry; m.material = s.material; } } });
     for (const c of this.close) { c.mesh.removeFromParent(); c.mesh.dispose(); } this.close = []; this.placed = []; this.feet.dispose(); this.eye.value.x = 1e9;
-    this.swapped = []; for (const g of [...this.shapes.values(), ...this.fines.values()]) g.dispose(); this.shapes.clear(); this.fines.clear();
+    this.swapped = []; this.work = null; for (const g of [...this.shapes.values(), ...this.fines.values()]) g.dispose(); this.shapes.clear(); this.fines.clear();
   }
   dispose(scene?: THREE.Object3D) { this.undress(scene); this.group.removeFromParent(); this.stone.dispose(); this.fine.dispose(); this.unseen.dispose(); }
 }

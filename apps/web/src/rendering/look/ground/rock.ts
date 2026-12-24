@@ -28,7 +28,7 @@ export const cellsFor = (triangles: number) => Math.max(6, 2 * Math.floor(Math.s
 
 /** `size`: its box in metres, the part in the ground too. `n`: one sheet of n by n cells is drawn over it, so it has no seam. `flat`:
  *  a slab, level on top, with broken sides. The attribute `hollow`: how far a point lies back from those around it, -1 to 1. */
-export function rockGeometry(seed: number, size: THREE.Vector3, n: number, flat = false, crisp = 0.3): THREE.BufferGeometry {
+export function* rockWork(seed: number, size: THREE.Vector3, n: number, flat = false, crisp = 0.3): Generator<void, THREE.BufferGeometry> {
   const r = (k: number, s: number) => hash(k, seed, s), cuts: number[] = [], cut = (x: number, y: number, z: number, at: number) => { const l = Math.hypot(x, y, z) * at; cuts.push(x / l, y / l, z / l); };
   const sides = flat ? 7 + Math.floor(r(1, 4) * 4) : 5 + Math.floor(r(1, 4) * 3), off = r(1, 5) * 6.2832;
   for (let k = 0; k < sides; k++) { const a = off + (k + 0.8 * (r(k, 6) - 0.5)) / sides * Math.PI * 2; cut(Math.cos(a), flat ? 0.05 + 0.25 * r(k, 7) : 0.04 + 0.34 * r(k, 7) ** 1.5, Math.sin(a), 0.72 + 0.28 * r(k, 8)); }
@@ -51,7 +51,7 @@ export function rockGeometry(seed: number, size: THREE.Vector3, n: number, flat 
   const large = 0.62 * S, little = 0.26 * S, bit = smooth(1.4, 2.6, little / step);
   const lean = [(r(8, 13) - 0.5) * 0.7, (r(9, 13) - 0.5) * 0.7], deep = 0.10 + 0.14 * r(7, 13), beds = Math.min(0.03, 0.08 * S) * smooth(1, 2.2, 0.17 / step) * smooth(0.45, 0.7, r(6, 13));
   const m = n + 1, pos = new Float32Array(m * m * 3), body = new Float32Array(m * m * 3), q = [0, 0, 0], RIM = 0.94;
-  for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
+  for (let j = 0; j < m; j++, yield) for (let i = 0; i < m; i++) {
     // the sheet's squares are laid round as rings, so none is much larger than another
     const a = i / n * 2 - 1, b = j / n * 2 - 1, ring = Math.max(Math.abs(a), Math.abs(b)), turn = ring === 0 ? 0 : Math.abs(a) >= Math.abs(b) ? (a > 0 ? 0 : Math.PI) + Math.PI / 4 * b / a : (b > 0 ? 0.5 : 1.5) * Math.PI - Math.PI / 4 * a / b;
     const down = Math.min(1, ring / RIM) * Math.PI / 2, x = Math.cos(turn) * Math.sin(down), y = Math.max(0, Math.cos(down)), z = Math.sin(turn) * Math.sin(down); at(x, y, z, (crisp > 1 ? 1.6 : 1) * (21 + 96 * noise3(x * 1.9, y * 1.9, z * 1.9, seed + 19) ** 1.5)); q[0] = x * p[3] * hx; q[1] = y * p[3] * hy * up; q[2] = z * p[3] * hz;
@@ -66,13 +66,16 @@ export function rockGeometry(seed: number, size: THREE.Vector3, n: number, flat 
     pos[o] = q[0] + nx * d; pos[o + 1] = q[1] + ny * d; pos[o + 2] = q[2] + nz * d;
   }
   const index: number[] = []; for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const a = j * m + i, b = a + 1, c = a + m, d = c + 1; if ((i < n / 2) === (j < n / 2)) index.push(a, c, d, a, d, b); else index.push(a, c, b, b, c, d); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(index); g.computeVertexNormals();
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(index); g.computeVertexNormals(); yield;
   // the faces that meet in an edge keep their own light up to it: averaged over a cell each way alone, a stone would be a potato
   const normal = g.attributes.normal; for (let i = 0; i < normal.count; i++) normal.setXYZ(i, normal.getX(i) + crisp * body[i * 3], normal.getY(i) + crisp * body[i * 3 + 1], normal.getZ(i) + crisp * body[i * 3 + 2]); g.normalizeNormals();
-  const hollow = new Float32Array(m * m);
+  yield; const hollow = new Float32Array(m * m);
   for (let j = 1; j < n; j++) for (let i = 1; i < n; i++) { const o = j * m + i; let s = 0, l = 0; for (const e of [o - 2 * (i > 1 ? 1 : 0), o + 2 * (i < n - 1 ? 1 : 0), o - 2 * m * (j > 1 ? 1 : 0), o + 2 * m * (j < n - 1 ? 1 : 0)]) { const x = pos[e * 3] - pos[o * 3], y = pos[e * 3 + 1] - pos[o * 3 + 1], z = pos[e * 3 + 2] - pos[o * 3 + 2]; s += x * normal.getX(o) + y * normal.getY(o) + z * normal.getZ(o); l += Math.hypot(x, y, z); } hollow[o] = Math.max(-1, Math.min(1, 3 * s / (l || 1))); }
   g.setAttribute('hollow', new THREE.BufferAttribute(hollow, 1)); g.computeBoundingBox(); return g;
 }
+/** Runs a piece of work to its end. */
+export function finish<T>(work: Generator<void, T>): T { for (;;) { const s = work.next(); if (s.done) return s.value; } }
+export const rockGeometry = (seed: number, size: THREE.Vector3, n: number, flat = false, crisp = 0.3): THREE.BufferGeometry => finish(rockWork(seed, size, n, flat, crisp));
 /** A stone one lifts with a hand or two, as `stoneGeometry` makes them (half its length is 1), but with the edges and the
  *  skin of a rock. `plain`: the same stone from far off, with flat faces. */
 export function lumpGeometry(seed: number, n: number, plain = false): THREE.BufferGeometry {
