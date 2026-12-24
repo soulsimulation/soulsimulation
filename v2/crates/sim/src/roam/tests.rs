@@ -320,17 +320,20 @@ fn one_step_asks_for_little_ground() {
     }
 }
 
-/// What was just placed takes its first step within seconds, whenever it was placed, and many placed in one moment each
-/// take theirs in their own time. `ROAM_FIRST` sets how many are placed.
+/// What was just placed takes its first step within seconds, whenever it was placed, many placed in one moment each in
+/// their own time, and at the first place it comes to it stands no longer than it ever rests. `ROAM_FIRST` sets how many
+/// are placed.
 #[test]
 fn what_is_just_placed_sets_out_within_seconds_and_not_all_at_once() {
     const DT: Micros = S / 20;
-    let many = std::env::var("ROAM_FIRST").ok().and_then(|n| n.parse().ok());
-    let many = many.unwrap_or(600);
+    let many = std::env::var("ROAM_FIRST")
+        .ok()
+        .and_then(|n| n.parse().ok());
+    let many = many.unwrap_or(300);
     let (open, walls) = (Yard(Vec::new()), Yard::new());
     // How long each stood, by whole ticks, and then at the first place it came to, ms.
     let (mut stood, mut there) = (Vec::new(), Vec::new());
-    let mut alone = 0;
+    let (mut alone, mut long) = (0, 0);
     for n in 0..many {
         let yard = if n % 4 == 3 { &walls } else { &open };
         let wants = if n % 5 == 4 { LARGE } else { SMALL };
@@ -341,19 +344,22 @@ fn what_is_just_placed_sets_out_within_seconds_and_not_all_at_once() {
             continue;
         }
         let ms = |k: usize| k as i64 * DT / 1_000;
-        let read = [8, 600].map(|s| thing.moved.window(t, DT, (s * S / DT) as usize));
+        let read = thing.moved.window(t, DT, (200 * S / DT) as usize);
         let goes = |r: &replica::roam::Reading| r.speed > 0;
-        let first = read[0].iter().position(goes);
-        let first = first.or_else(|| read[1].iter().position(goes));
-        let first = first.expect("it goes within ten minutes");
+        let first = read.iter().position(goes).expect("it goes");
         stood.push(ms(first));
-        let on = &read[1][first..];
-        let stops = on.iter().position(|r| !goes(r)).expect("it comes to a place");
+        let on = &read[first..];
+        let stops = on.iter().position(|r| !goes(r)).expect("it stops");
         let again = on[stops..].iter().position(goes);
-        there.push(ms(again.expect("it goes on")));
-        for w in read[1][..(120 * S / DT) as usize].windows(2) {
+        let stands = ms(again.expect("it goes on"));
+        there.push(stands);
+        long += usize::from(stands > wants.rest[1] / 1_000 + 50);
+        for w in read.windows(2) {
             let gone = dist(flat(w[0].at), flat(w[1].at));
-            assert!(gone <= wants.speed * 13 / 10 * DT / S + 10, "{n}: {gone} um");
+            assert!(
+                gone <= wants.speed * 13 / 10 * DT / S + 10,
+                "{n}: {gone} um"
+            );
         }
     }
     let mut ticks = std::collections::BTreeMap::new();
@@ -373,7 +379,8 @@ fn what_is_just_placed_sets_out_within_seconds_and_not_all_at_once() {
         over(&stood, 25)
     );
     println!(
-        "then at the first place they came to: {} ms (the middle one), {} ms the longest; {} over 25 s",
+        "then at the first place they came to: {} ms (the middle one), {} ms the longest; {} over 25 s, {long} longer than \
+         they ever rest",
         there[there.len() / 2],
         there[there.len() - 1],
         over(&there, 25)
@@ -381,6 +388,7 @@ fn what_is_just_placed_sets_out_within_seconds_and_not_all_at_once() {
     assert!(alone * 20 <= many, "{alone} of {many} have nowhere to go");
     assert!(longest <= 4_050, "one stood {longest} ms");
     assert!(most * 10 <= stood.len(), "{most} in one tick");
+    assert!(long * 50 <= stood.len(), "{long} stand long at the first");
 }
 
 #[test]

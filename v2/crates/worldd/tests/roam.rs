@@ -1633,7 +1633,9 @@ fn first_steps(w: &mut W, ids: &[Id], effects: &[Effect]) -> BTreeMap<Id, [i64; 
         effects = &[];
         let ms = (w.now - begun) / 1_000;
         for id in ids {
-            if !walks.contains_key(id) && w.walk(*id).is_some_and(|m| m.roam.walk().places.len() > 1) {
+            if !walks.contains_key(id)
+                && w.walk(*id).is_some_and(|m| m.roam.walk().places.len() > 1)
+            {
                 walks.insert(*id, ms);
             }
             let at = flat(w.at(*id));
@@ -1660,9 +1662,15 @@ fn set_out(what: &str, of: usize, steps: &BTreeMap<Id, [i64; 2]>) {
          {from} ms after its walk at most; {together} in one tick at most",
         steps.len()
     );
-    assert!(steps.values().all(|s| s[0] >= 0), "{what}: one goes with no walk");
+    assert!(
+        steps.values().all(|s| s[0] >= 0),
+        "{what}: one goes with no walk"
+    );
     assert!(from <= 4_100, "{what}: one stood {from} ms on its walk");
-    assert!(together * 8 <= of.max(8), "{what}: {together} of {of} in one tick");
+    assert!(
+        together * 8 <= of.max(8),
+        "{what}: {together} of {of} in one tick"
+    );
 }
 
 #[test]
@@ -1682,7 +1690,11 @@ fn what_is_placed_sets_out_within_seconds() {
         let p = [some(k, 1, -90 * M, 110 * M), some(k, 2, -40 * M, 100 * M)];
         w.stands(p).map(|y| Vec3::new(p[0], y, p[1]))
     });
-    let ops = spots.take(100).zip(1..).map(|(at, name)| w.place(name, &kind, at)).collect();
+    let ops = spots
+        .take(100)
+        .zip(1..)
+        .map(|(at, name)| w.place(name, &kind, at))
+        .collect();
     let done = w.commits(ops).expect("placed");
     let ids: Vec<Id> = done.names.values().copied().collect();
     let steps = first_steps(&mut w, &ids, &done.part.effects);
@@ -1733,11 +1745,25 @@ fn one_let_out_of_a_pen_sets_out_within_seconds() {
         let id = ids[usize::try_from(n).unwrap()];
         let home = w.home(id);
         let wall = |name, x: i64, z: i64| {
-            let half = if x == 0 { [900_000, 100_000] } else { [100_000, 900_000] };
-            w.boxed(name, Vec3::new(home.x + x, home.y, home.z + z), half, [0, 2 * M])
+            let half = if x == 0 {
+                [900_000, 100_000]
+            } else {
+                [100_000, 900_000]
+            };
+            w.boxed(
+                name,
+                Vec3::new(home.x + x, home.y, home.z + z),
+                half,
+                [0, 2 * M],
+            )
         };
         let side = 750_000;
-        let ops = vec![wall(1, side, 0), wall(2, -side, 0), wall(3, 0, side), wall(4, 0, -side)];
+        let ops = vec![
+            wall(1, side, 0),
+            wall(2, -side, 0),
+            wall(3, 0, side),
+            wall(4, 0, -side),
+        ];
         let (put, effects) = w.build(ops);
         let mut effects = &effects[..];
         for _ in 0..30 * M / TICK {
