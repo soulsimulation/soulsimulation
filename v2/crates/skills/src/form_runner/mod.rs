@@ -71,6 +71,11 @@
 //!   body may stand, as the world chooses it (`Host::stand_near`, N9's spot tables); with none, the walk to the point
 //!   itself ends `souls:no-way`.
 //!
+//! - **Somebody at rest on the point.** A form's own walk right before a move, to a point another body rests on, ends on
+//!   the nearest free place on the same side that move reaches from (the world's, `sim::spots::past_taken`), or is
+//!   refused `place.none-free` by who stands there. One whose point somebody came to rest on while it walked, and that
+//!   ended out of the move's reach, is planned so once more ([`Host::kept_off`]).
+//!
 //! - **Seats and indoors** (C17, #3453). A `sit` step (or a `lie`, or a `sit` into a slot whose posture is `lie`)
 //!   asks the world to take the node's seat by B2's sit or lie move ([`Next::Sit`]), the gateway's own path; its
 //!   contact is the effect's instant, and the form's `reparent` of the actor into that slot is the step's hand-off.
@@ -2539,6 +2544,12 @@ pub struct Runner {
     /// The approach walk in progress crossed a link (into a building, #3688): when it ends, the body approaches the
     /// point again from the floor it came onto.
     again: bool,
+    /// The stand point the walk in progress goes to and the node it is in, when a move follows a form's own walk: one
+    /// ended off it, out of that move's reach, by a body that came to rest on it meanwhile is planned once more, past
+    /// that body ([`Host::kept_off`]).
+    goal: Option<(Id, Vec3)>,
+    /// That second plan was asked for: there is no third.
+    past: bool,
     /// When the step in progress began, µs: a repeated move ([`Step::Move`]'s `repeat`) goes on until its length
     /// has passed since then.
     since: Micros,
@@ -2690,6 +2701,8 @@ impl Runner {
             effected: false,
             leaving: false,
             again: false,
+            goal: None,
+            past: false,
             since: 0,
             again_move: false,
             recorded: 0,
@@ -2973,6 +2986,12 @@ impl Runner {
                 let plan = stands_in.map_or(replica::host::WalkPlan::Unplanned, |p| {
                     host.plan_walk(self.at, p, to, reach)
                 });
+                if !approach && !self.past {
+                    let next = self.steps.get(self.at + 1);
+                    self.goal = stands_in
+                        .filter(|_| matches!(next, Some(Step::Move { .. })))
+                        .map(|p| (p, to));
+                }
                 if self.timer.is_none() {
                     self.timer =
                         Some(host.set_timer(self.limits.walk, name("souls:form-deadline")));
@@ -3200,7 +3219,7 @@ impl Runner {
 
     fn advance(&mut self, host: &mut dyn Host) -> Next {
         self.at += 1;
-        self.again = false;
+        (self.again, self.goal, self.past) = (false, None, false);
         self.arm = ArmPlan::Here;
         self.begin(host)
     }
@@ -3279,7 +3298,13 @@ impl Runner {
             (Woke::Walked(p), Some(Step::WalkTo { .. })) => match p {
                 // In through a link: the approach again, from the floor the body came onto (#3688).
                 Progress::Done if self.again => self.begin(host),
-                Progress::Done => self.advance(host),
+                Progress::Done => match self.goal.take() {
+                    Some((node, at)) if host.kept_off(self.at, node, at) => {
+                        self.past = true;
+                        self.begin(host)
+                    }
+                    _ => self.advance(host),
+                },
                 Progress::Failed(n) => self.end(host, n),
                 Progress::Going => Next::Sleep,
             },

@@ -27,7 +27,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     },
 
     // the sun against the fill, #9592
-    light: { sun: 1.45, hemi: 0.72 },
+    light: { sun: 1.45, hemi: 0.72, wholeShadows: true }, // shadows: #10211
 
     // light from the sky and the ground, #9591
     environment: { on: tiered(true, false), strength: 0.72, skyHue: 0.4, ground: '#b79a6f', bounce: 0.4, nightSky: 2.1, anisotropy: tiered(8, 0) },

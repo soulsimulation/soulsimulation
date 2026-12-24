@@ -14,12 +14,12 @@ import type { FarGround } from './FarGround.ts';
 type Inner = { model: WorldModel; seq: number; far: FarGround | null; fromStream: boolean; groundShown: Heights; groundMaker: { busy: boolean } | null; sectors: Map<string, THREE.Mesh>; rebuildTerrain(): void };
 const flat = (half: number) => { const n = Math.ceil(half / TILE_M), out = new Map<string, Float32Array>(), h = new Float32Array(TILE_N * TILE_N); for (let z = -n; z < n; z++) for (let x = -n; x < n; x++) out.set(`${x},${z}`, h); return out; };
 const raised = (h: Heights, y: number, ...keys: string[]) => new Map([...h].map(([k, v]) => [k, keys.includes(k) ? new Float32Array(v.length).fill(y) : v]));
-async function layerOf(half: number) {
+async function layerOf(half: number, palette?: string) {
   (globalThis as { location?: unknown }).location = new URL('http://offline.invalid/w/fixture');
   const index = new URL('./gen-mesh/index.ts', import.meta.url).href;
   const hook = registerHooks({ load(url, ctx, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export { meshFor } from './registry.ts';" } : next(url, ctx); } });
   const { WorldEntityLayer, loadFarGround } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister()); await loadFarGround();
-  const model = new WorldModel({ constants: { ground: 'land', extent: half * 2 }, seed: 'ground' }), heights = flat(half); model.library = coreLibrary(); fixTerrain(model.terrain, heights); groundTime.now = heights;
+  const model = new WorldModel({ constants: { ground: 'land', extent: half * 2 }, seed: 'ground', ...(palette ? { state: { ground: { palette } } as never } : {}) }), heights = flat(half); model.library = coreLibrary(); fixTerrain(model.terrain, heights); groundTime.now = heights;
   const layer = new WorldEntityLayer((p) => p), self = layer as unknown as Inner; Object.assign(self, { model, seq: 1, fromStream: true, groundShown: heights }); layer.active = true;
   layer.streamFrom(new THREE.Vector3(0, 10, 0)); self.rebuildTerrain();
   /** What the layer draws at a place: the highest corner of the drawn square there. */
@@ -90,4 +90,16 @@ test('a pond dug while the page is open has its water, in a large world far away
   assert.equal(show(pond('e_pond1', 0, 1)), 1); assert.deepEqual([made - gone, waterLevelAt(self.model.ground(), 1406, 3)], [1, null]);
   const line = { id: 'e_river', path: [[0, 0], [0, 50], [50, 50]] as [number, number][], w: 4, level: 0 }; assert.equal(show(line), 1);
   self.model.entities.set('e_river', { id: 'e_river' } as never); assert.equal(show({ ...line }), 0); groundTime.waters = null; self.groundShown = heights; layer.dispose(); assert.equal(made, gone);
+});
+
+test('a worker that never answers: a hill raised in a small world waits a few seconds for its finer colours, then it is there', async () => {
+  const host = globalThis as { Worker?: unknown }, was = host.Worker, clock = performance.now.bind(performance); let asked = 0, ahead = 0;
+  host.Worker = class { postMessage() { asked++; } terminate() {} }; performance.now = () => clock() + ahead;
+  try {
+    const { layer, self, heights, drawn, settle } = await layerOf(300, 'playa'), frames = async (n: number) => { for (let i = 0; i < n; i++) { layer.followGround(null); await new Promise((r) => setTimeout(r)); } };
+    assert.equal(self.far, null, 'a small world'); const before = asked; groundTime.now = raised(heights, 8, '0,0', '-1,0'); groundTime.named = {}; await frames(300);
+    assert.ok(asked > before, 'the worker was asked'); assert.deepEqual([drawn('0,0'), layer.groundAt(5, 5), self.groundMaker!.busy], [0, 0, true], 'it waits, on the ground as it was');
+    ahead = 4100; await frames(50); assert.deepEqual([drawn('0,0'), drawn('-1,0'), layer.groundAt(5, 5), self.groundMaker!.busy], [8, 8, 8, false]);
+    groundTime.now = raised(heights, 2, '0,0'); ahead = 4100; const next = settle(null); for (let i = 0; i < 4; i++) { await frames(20); ahead += 4100; } await next; assert.deepEqual([drawn('0,0'), drawn('-1,0')], [2, 0], 'and the next one'); layer.dispose();
+  } finally { host.Worker = was; performance.now = clock; }
 });
