@@ -2005,8 +2005,8 @@ mod tests {
             fields: BTreeMap::new(),
         };
         let mut slots = Slots::new();
-        // One undo that writes `change`, and how many places the ride has after it, each of which runs.
-        let mut undo = |change: Change| {
+        // One undo that writes `change` by `node`, and how many places the ride has after it, each of which runs.
+        let mut undo = |node: Id, change: Change| {
             let effect = Effect {
                 envelope: Envelope {
                     sequence: 0,
@@ -2014,7 +2014,7 @@ mod tests {
                     cause: Cause::Intent(id(3)),
                     actor: Actor::Creator(id(4)),
                     audience: Audience::Everyone,
-                    node: ground,
+                    node,
                 },
                 body: Body::Changes(vec![ChangeRec {
                     change,
@@ -2033,9 +2033,9 @@ mod tests {
             assert!(own.iter().all(|&slot| slots.runs(lift, slot)));
             own.len()
         };
-        assert_eq!(undo(place()), 2, "its two cabins");
-        assert_eq!(undo(Change::Remove { node: lift }), 0);
-        assert_eq!(undo(place()), 2, "both again");
+        assert_eq!(undo(ground, place()), 2, "its two cabins");
+        assert_eq!(undo(lift, Change::Remove { node: lift }), 0);
+        assert_eq!(undo(ground, place()), 2, "both again");
     }
 
     /// #8544: a crate a god places on a free place's stand point (the rehearsal's notice on a game table's second
