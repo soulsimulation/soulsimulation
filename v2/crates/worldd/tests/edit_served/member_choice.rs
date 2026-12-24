@@ -359,8 +359,15 @@ fn i9142_a_joined_build_says_how_many_hand_a_beam_up() {
 fn i9142_each_loose_frame_is_tried_for_the_place_the_others_wait_for() {
     // Beside each frame at both ends of its length, and before its foot and its head.
     let about = |out: i64| {
-        [(1_650, 0), (4_000, 1_550), (4_000, -1_550), (7_400, 1_550), (7_400, -1_550), (10_250, 0)]
-            .map(|(x, z)| (out * x, -3_048 + z))
+        [
+            (1_650, 0),
+            (4_000, 1_550),
+            (4_000, -1_550),
+            (7_400, 1_550),
+            (7_400, -1_550),
+            (10_250, 0),
+        ]
+        .map(|(x, z)| (out * x, -3_048 + z))
     };
     let pallets = [about(-1), about(1)].concat();
     let row = row("each-tried", &[], (4, -9), &EAST, &pallets);
