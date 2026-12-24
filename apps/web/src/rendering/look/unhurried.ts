@@ -6,7 +6,7 @@ const NOT_YET = new Error('look: this program is not ready');
  *  twice as many as the last one when that was over within `EASY_MS`, half as many when it took over `HARD_MS`; and none while the
  *  graphics process is still busy with what it was given last, for then that would be waited for too; after `BEHIND_MS` of that they are
  *  begun all the same from then on, and it is said once. */
-const BEGIN = 4, EASY_MS = 60, HARD_MS = 400, KEPT_MS = 5000, BEHIND_MS = 5000;
+const BEGIN = 4, ASKS = 2, COVERED = Infinity, EASY_MS = 60, HARD_MS = 400, KEPT_MS = 5000, BEHIND_MS = 5000;
 
 export type When = 'after' | 'soon' | 'first';
 /** Draws that wait for no program. three asks for a program in the draw that needs it, and then holds the page until it is
@@ -23,11 +23,16 @@ export class Unhurried {
   private undo: (() => void) | null = null;
   private readonly asked = new WeakMap<Program, number>();
   /** What has been drawn since `start`: once somebody has seen it, it is never left out again, whatever program it needs next. */
-  private shown = new WeakSet<THREE.Object3D>();
+  private shown = new WeakSet<THREE.Object3D>(); private worn = new WeakSet<THREE.Material>();
   /** Behind the cover (null) every draw may be left out, for nobody sees it. Afterwards only a thing that was never drawn, and wears one of these. */
   private only: Set<THREE.Material> | null = null; private seenFrom = 0; private told = false; private slow = false;
   /** The cover goes: from now on only things in these materials may be left out. */
-  watched(only: Set<THREE.Material>) { this.only = only; this.seenFrom = performance.now(); this.most = 1; }
+  watched(only: Set<THREE.Material>) { this.only = only; this.seenFrom = this.moved = performance.now(); this.most = 1; }
+  private saw(object: THREE.Object3D, material: THREE.Material) { this.shown.add(object); this.worn.add(material); }
+  /** Has a picture shown something in this material? */
+  wore(material: THREE.Material) { return this.worn.has(material); }
+  /** The graphics process still has work: what is asked now, it does later. */
+  get busy() { return this.behind(); }
 
   /** False: this renderer cannot tell whether a program is ready, and everything stays three's own. */
   start(renderer: THREE.WebGLRenderer): boolean {
@@ -41,14 +46,16 @@ export class Unhurried {
       p.getUniforms = () => { if (this.inside && !this.ready(p)) throw NOT_YET; back(); return own.call(p); };
       mine.set(p, back);
     };
-    programs.forEach(watch); programs.push = (...more) => { more.forEach(watch); return push.apply(programs, more); };
+    programs.forEach(watch); programs.push = (...more) => { this.asks += more.length; more.forEach(watch); return push.apply(programs, more); };
     const patient: typeof draw = (camera, scene, geometry, material, object, group) => {
       // another scene, or none: something drawn once and kept, as the map of a shadow
-      if (!scene || !(this.kept || scene === this.open) || this.only && (!this.only.has(material) || this.shown.has(object))) { draw.call(renderer, camera, scene, geometry, material, object, group); if (scene && scene === this.open) this.shown.add(object); return; }
-      // none of it is there: nothing is missing in the picture
-      if ((object as THREE.InstancedMesh).isInstancedMesh && !(object as THREE.InstancedMesh).count) return;
+      // none of it is there: nothing is missing in the picture, and nothing is asked for
+      if (scene && scene === this.open && (object as THREE.InstancedMesh).isInstancedMesh && !(object as THREE.InstancedMesh).count) return;
+      if (!scene || !(this.kept || scene === this.open) || this.only && (!this.only.has(material) || this.shown.has(object))) { draw.call(renderer, camera, scene, geometry, material, object, group); if (scene && scene === this.open) this.saw(object, material); return; }
+      // a few new programs a turn, for whatever else the page asks of the graphics process waits behind them
+      if (this.asks >= (this.seenFrom ? ASKS : COVERED)) { this.missed++; return; }
       this.inside = true;
-      try { draw.call(renderer, camera, scene, geometry, material, object, group); if (!this.kept) this.shown.add(object); } catch (e) { if (e !== NOT_YET) throw e; this.missed++; } finally { this.inside = false; }
+      try { draw.call(renderer, camera, scene, geometry, material, object, group); if (!this.kept) this.saw(object, material); } catch (e) { if (e !== NOT_YET) throw e; this.missed++; } finally { this.inside = false; }
     };
     renderer.renderBufferDirect = patient;
     const gl = renderer.getContext() as WebGL2RenderingContext; let last: WebGLSync | null = null;
@@ -62,11 +69,11 @@ export class Unhurried {
     return true;
   }
   /** Asked once a turn: the answer goes through to the driver. */
-  private begun = 0; private most = BEGIN; private counted = 0; private late: boolean | null = null;
+  private begun = 0; private most = BEGIN; private counted = 0; private late: boolean | null = null; private asks = 0; private moved = 0;
   private behind = () => false; private mark = () => {};
   private ready(p: Program): boolean {
     if (this.asked.get(p) === this.turn) return false;
-    if (this.begun < this.most && p.isReady!() && !(this.late ??= this.behind())) { this.begun++; return true; }
+    if (this.begun < this.most && p.isReady!() && !(this.late ??= this.behind())) { this.begun++; this.moved = performance.now(); return true; }
     this.asked.set(p, this.turn); return false;
   }
   get on() { return !!this.undo; }
@@ -74,12 +81,12 @@ export class Unhurried {
   begin(scene: THREE.Object3D) { if (this.undo) this.open = scene; }
   end() { this.open = null; }
   /** Draws of any scene into something that is kept: whatever has no program is left out. False: something was, so they count for nothing
-   *  and are made again. That ends `KEPT_MS` after the cover went: then they wait for what they lack, once, and are whole. Behind the cover
+   *  and are made again. That ends once the cover is gone and for `KEPT_MS` no program has come: then they wait for what they lack and are whole. Behind the cover
    *  they aren't made at all ('after': such a picture shows other things than the page's, which would have to wait for their programs), or
    *  they are ('soon'), or the cover stays for them ('first'). */
   whole(draw: () => void, when: When = 'after'): boolean {
-    if (!this.undo || this.seenFrom && performance.now() - this.seenFrom > KEPT_MS) {
-      if (this.undo && !this.told && this.lacks) { this.told = true; console.warn(`look: a picture of the scene still had no program for all of it ${KEPT_MS / 1000} s after the page showed it, and waits for them now`); }
+    if (!this.undo || this.seenFrom && performance.now() - this.moved > KEPT_MS) {
+      if (this.undo && !this.told && this.lacks) { this.told = true; console.warn(`look: a picture of the scene still had no program for all of it, and for ${KEPT_MS / 1000} s none has come: the page waits for them now`); }
       draw(); this.lacks = false; return true;
     }
     if (!this.seenFrom && when === 'after') return false;
@@ -90,7 +97,7 @@ export class Unhurried {
   count(): number {
     const n = this.missed, now = performance.now(), took = now - this.counted; this.counted = now;
     if (this.begun) { if (took > HARD_MS) this.most = Math.max(1, this.most >> 1); else if (took < EASY_MS && this.begun >= this.most) this.most *= 2; }
-    this.missed = this.begun = 0; this.late = null; this.mark(); this.turn++; return n;
+    this.missed = this.begun = 0; this.late = null; this.asks = 0; this.mark(); this.turn++; return n;
   }
-  stop() { this.late = null; this.open = this.only = null; this.missed = this.seenFrom = this.begun = 0; this.most = BEGIN; this.lacks = false; this.shown = new WeakSet(); this.undo?.(); this.undo = null; }
+  stop() { this.late = null; this.open = this.only = null; this.missed = this.seenFrom = this.begun = 0; this.most = BEGIN; this.lacks = false; this.shown = new WeakSet(); this.worn = new WeakSet(); this.undo?.(); this.undo = null; }
 }

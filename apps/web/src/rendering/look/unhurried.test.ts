@@ -59,6 +59,15 @@ void test('three itself holds the page for every program in the frame that needs
   calm.stop(); assert.equal(renderer.renderBufferDirect, before.draw); assert.ok(!Object.hasOwn(renderer.info.programs!, 'push')); add(); assert.equal(frame(), 0); assert.equal(seen.held, at + 3);
 });
 
+void test('once somebody looks, a few new programs a turn, and none for what has no copies yet, though the page had linked its material early', () => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(), calm = new Unhurried(), late = new Set<THREE.Material>(), own = new THREE.MeshPhongMaterial(), none = new THREE.InstancedMesh(new THREE.BoxGeometry(), own, 4); none.count = 0; none.frustumCulled = false;
+  const frame = () => { calm.begin(scene); try { renderer.render(scene, camera); } finally { calm.end(); } return calm.count(); }; calm.start(renderer); seen.ready = true; while (frame()); calm.watched(late); scene.add(none); let { linked } = seen;
+  seen.ready = false; assert.equal(frame(), 0); assert.deepEqual([seen.linked, seen.held], [linked, 0]); assert.equal(calm.wore(own), false, 'so it is asked for with the rest');
+  for (let i = 0; i < 5; i++) { const m = new THREE.MeshPhongMaterial(); m.defines = { B: i }; late.add(m); scene.add(new THREE.Mesh(new THREE.BoxGeometry(), m)); }
+  for (const more of [2, 2, 1, 0]) { assert.equal(frame(), 5); assert.equal(seen.linked - linked, more); ({ linked } = seen); } assert.equal(seen.held, 0);
+  seen.ready = true; let left = 5, n = 0; while (left && n++ < 9) { const now = frame(); assert.ok(left - now <= 2 ** n, `${left} ${now}`); left = now; } assert.equal(left, 0); calm.stop();
+});
+
 void test('what is drawn once and kept is never left out, and a renderer that cannot tell is left alone', () => {
   const { seen, renderer } = canvas(), { scene, camera } = world(), calm = new Unhurried(); calm.start(renderer);
   renderer.render(scene, camera); assert.equal(calm.count(), 0); assert.ok(seen.held > 0, 'outside a turn');
@@ -66,7 +75,7 @@ void test('what is drawn once and kept is never left out, and a renderer that ca
   calm.stop(); assert.equal(new Unhurried().start({ info: { programs: [] }, extensions: { has: () => false }, renderBufferDirect() {} } as unknown as THREE.WebGLRenderer), false);
 });
 
-void test('a kept picture is made again until it is whole, and five seconds after the cover went it waits for what it lacks, once', (t) => {
+void test('a kept picture is made again until it is whole, and once no program has come for five seconds it waits for what it lacks, once', (t) => {
   const { seen, renderer } = canvas(), { scene, camera } = world(), calm = new Unhurried(), told = t.mock.method(console, 'warn', () => {}); let now = 1000; t.mock.method(performance, 'now', () => now);
   const kept = () => calm.whole(() => renderer.render(scene, camera), 'soon'); calm.start(renderer); assert.equal(kept(), false); now += 15_000; assert.equal(kept(), false, 'behind the cover it may take longer');
   calm.watched(new Set()); now += 4900; assert.equal(kept(), false); assert.equal(seen.held, 0); now += 200; seen.drawn = 0; assert.equal(kept(), true); assert.ok(seen.held >= 3); assert.equal(seen.drawn, 4, 'all of it'); assert.equal(told.mock.calls.filter((c) => /still had no program/.test(String(c.arguments[0]))).length, 1);
@@ -127,6 +136,6 @@ void test('the first picture: its cover stays until it is whole and nothing was 
     // nor does one that takes the place of something seen; and no pass is ever left out
     spare.position.z = 0; spare.visible = true; frame(); assert.equal(seen.held, held + 3); seen.drawn = 0; frame(); const whole = seen.drawn; assert.equal(whole, all + 2, 'all but the near one');
     (look as unknown as { passes: { ends: Map<string, THREE.ShaderMaterial> } }).passes.ends.forEach((m) => { m.defines = { NEW: 1 }; m.needsUpdate = true; }); seen.drawn = 0; frame(); assert.deepEqual([seen.held, seen.drawn], [held + 4, whole], 'the last pass is waited for, and drawn');
-    seen.ready = true; seen.drawn = 0; assert.ok(!untouched()); frame(); assert.equal(seen.drawn, whole + 1, 'the near one stands there with the first frame after its program'); await pause(60); assert.ok(untouched(), 'all there: three\'s own again'); const last = seen.held; frame(); assert.equal(seen.held, last); assert.equal(look.asksItself(), false, 'only once'); release(); look.dispose();
+    seen.ready = true; seen.drawn = 0; assert.ok(!untouched()); frame(); assert.equal(seen.drawn, whole + 1, 'the near one stands there with the first frame after its program'); await pause(60); frame(); assert.ok(!untouched(), 'the look\'s own pictures may still lack some'); (look as unknown as { shownAt: number }).shownAt -= 20_000; frame(); assert.ok(untouched(), 'all there, and 20 s are over: three\'s own again'); const last = seen.held; frame(); assert.equal(seen.held, last); assert.equal(look.asksItself(), false, 'only once'); release(); look.dispose();
   } finally { undo(); }
 });

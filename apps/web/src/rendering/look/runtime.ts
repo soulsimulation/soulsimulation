@@ -42,7 +42,7 @@ export class LookNext {
   private readonly passes: ScenePasses;
   /** The first picture is not whole yet: programs it needs are still being linked beside the page. The page's cover stays till then. */
   waiting = false;
-  private waitedFrom = 0; private rest = 0; private readonly eye = new Vector3();
+  private waitedFrom = 0; private rest = 0; /** All that was left to ask for is there; and when the first picture was. The look's own pictures begin later, so it goes on for a while. */ private rested = false; private shownAt = 0; private readonly eye = new Vector3();
   private halfFloat: boolean | null = null;
   private list: { list: DrawList; undo: () => void } | null = null;
   private gathered = false;
@@ -97,7 +97,7 @@ export class LookNext {
     list.finish = mine; this.list = { list, undo: () => { if (list.finish === mine) list.finish = finish; } };
   }
   /** After a draw: what was not looked at before it (a draw without `frame`) is patched for the next one. */
-  collect() { if (!this.gathered) this.gather(this.options.renderer.renderLists.get(this.options.scene, 0)); this.gathered = false; if (this.waiting) this.arrive(); else if (this.unhurried.on) this.unhurried.count(); }
+  collect() { if (!this.gathered) this.gather(this.options.renderer.renderLists.get(this.options.scene, 0)); this.gathered = false; if (this.waiting) this.arrive(); else if (this.unhurried.on) { this.unhurried.count(); if (this.rested && performance.now() - this.shownAt > LONGEST_MS) this.unhurried.stop(); } }
 
   /** Before the page's first picture, its cover still up. True: the frames ask for the programs themselves, each draw for its own, and
    *  nothing is held up for one; nobody need link the whole scene first, and `waiting` ends with the first whole picture. What is
@@ -110,7 +110,7 @@ export class LookNext {
     const now = performance.now(); this.waitedFrom ||= now;
     const left = this.unhurried.count();
     if (left) { if (now - this.waitedFrom > LONGEST_MS) { this.unhurried.stop(); console.warn(`look: ${left} draws of the first picture had no program after ${LONGEST_MS / 1000} s, the page waits for them now`); } return; } // the next frame is whole
-    this.waiting = false; if (!this.unhurried.on) return;
+    this.waiting = this.rested = false; this.shownAt = now; if (!this.unhurried.on) return;
     const late = new Set<THREE.Material>(), turn = ++this.rest; this.unhurried.watched(late);
     void whenMarked('card-done').then(() => this.askRest(late, () => turn === this.rest && this.on));
   }
@@ -121,16 +121,16 @@ export class LookNext {
     const { scene, renderer } = this.options, eye = this.eye, todo = new Map<THREE.Material, { object: THREE.Object3D; away: number }>();
     const look = (o: THREE.Object3D, seen: boolean) => {
       seen &&= o.visible; const m = (o as THREE.Mesh).material;
-      if (m) { const away = seen ? awayFrom(o, eye) : Infinity; for (const one of Array.isArray(m) ? m : [m]) if ((renderer.properties.get(one) as { __version?: number }).__version === undefined) { const had = todo.get(one); if (!had || away < had.away) todo.set(one, { object: o, away }); } }
+      if (m) { const away = seen ? awayFrom(o, eye) : Infinity; for (const one of Array.isArray(m) ? m : [m]) if (!this.unhurried.wore(one)) { const had = todo.get(one); if (!had || away < had.away) todo.set(one, { object: o, away }); } }
       for (const c of o.children) look(c, seen);
     };
     look(scene, true);
     const all = [...todo].sort((a, b) => a[1].away - b[1].away); for (const [m, { away }] of all) if (away < Infinity) late.add(m);
     for (let i = 0; i < all.length;) {
-      await new Promise((r) => { setTimeout(r, REST_MS); }); if (!current()) return;
+      await new Promise((r) => { setTimeout(r, REST_MS); }); if (!current()) return; if (this.unhurried.busy) continue;
       for (const from = performance.now(); i < all.length && performance.now() - from < ASK_MS; i++) { const [m, { object }] = all[i]!; this.visit(m, object); void compileObject(Object.create(object, { children: { value: [] } }) as THREE.Object3D); } // it alone, without what hangs on it
     }
-    await waitForPrograms(renderer, new Set(todo.keys()), current, LONGEST_MS); if (current()) this.unhurried.stop();
+    await waitForPrograms(renderer, new Set(todo.keys()), current, LONGEST_MS); if (current()) this.rested = true;
   }
   private hurry() { this.waiting = false; this.rest++; this.unhurried.stop(); }
   private gather(list: DrawList) {
@@ -195,7 +195,7 @@ export class LookNext {
   }
 }
 /** How long the cover may stay for programs, how long a turn asks for the rest, and what the page has to itself between two; ms. */
-const LONGEST_MS = 20_000, ASK_MS = 10, REST_MS = 16;
+const LONGEST_MS = 20_000, ASK_MS = 3, REST_MS = 16;
 /** Metres from the eye to the nearest of it. */
 function awayFrom(o: THREE.Object3D, eye: THREE.Vector3): number {
   const ball = (o as THREE.InstancedMesh).boundingSphere ?? (o as THREE.Mesh).geometry?.boundingSphere; if (!ball) return 0;
