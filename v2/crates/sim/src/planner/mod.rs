@@ -113,6 +113,18 @@ fn no_way(why: String) -> Refusal {
     }
 }
 
+/// A walk to a stand point `by` rests on, before a move no other free place reaches from.
+fn none_free(by: Id) -> Refusal {
+    Refusal {
+        name: crate::commit::bind::NONE_FREE,
+        detail: format!(
+            "{} stands where this is done from, and no other place that reaches is free; next: wait until they leave, or \
+             do something else",
+            replica::world_model::show(by)
+        ),
+    }
+}
+
 /// A point, µm, as the words of a refusal: millimetres.
 fn mm(p: Vec3) -> String {
     let mm = |um: i64| (um + 500 * um.signum()) / 1000;
@@ -158,6 +170,9 @@ pub enum FormQuery {
         /// body may stand there, else near `at`. Chosen here, not on the clock: finding a place to stand is a route
         /// search.
         aim: Option<Vec3>,
+        /// Another body rests on `at`, on floor `node`, and a move follows the walk: it ends on another place that move
+        /// reaches from ([`crate::spots::past_taken`]), or is refused [`crate::commit::bind::NONE_FREE`].
+        taken: Option<crate::spots::Taken>,
     },
     Line {
         to: Vec3,
@@ -540,8 +555,9 @@ impl Planner {
                 at,
                 reach,
                 door,
-                ring,
+                ref ring,
                 aim,
+                ref taken,
             } => {
                 let view = match self.town.view_for(body.id) {
                     Ok(v) => v,
@@ -552,8 +568,14 @@ impl Planner {
                 // within reach of it (the one rule for a walk's end, `View::walk_end`, #7671), or no route there. A
                 // form's approach still tries its move from where it stands.
                 let ring = ring.as_ref().map(|(r, on)| (&r[..], *on));
-                let (floor, to) = match view.walk_end(node, at, reach, ring, door, aim, Some(&body))
-                {
+                let end = match taken {
+                    Some(t) => match view.stand_past(node, at, t, &body) {
+                        Some(to) => Ok((node, to)),
+                        None => return FormResult::Walk(Err(none_free(t.by))),
+                    },
+                    None => view.walk_end(node, at, reach, ring, door, aim, Some(&body)),
+                };
+                let (floor, to) = match end {
                     Ok(end) => end,
                     Err(why) => {
                         let end = Wanted {
@@ -987,6 +1009,7 @@ mod tests {
                         door: None,
                         ring: None,
                         aim: None,
+                        taken: None,
                     },
                 },
                 FormQuestion {

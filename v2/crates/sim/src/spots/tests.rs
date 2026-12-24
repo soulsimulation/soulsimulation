@@ -1770,3 +1770,67 @@ fn i9024_the_first_ring_stop_finds_the_place_every_ring_finds() {
         }
     }
 }
+
+/// Open ground with a board on it, 1.6 m by 0.4 m round the origin, and a fence along x = `fence` that a walk goes
+/// round by 10 m.
+struct Board {
+    fence: i64,
+}
+
+impl Ground for Board {
+    fn stand(&self, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        (p.x.abs() > 1_080_000 || p.z.abs() > 480_000).then_some((p, p))
+    }
+    fn passage(&self, _: Id, _: Vec3) -> bool {
+        false
+    }
+    fn walk(&mut self, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
+        let past = |p: Vec3| p.x > self.fence;
+        let round = if past(a) == past(b) { 0 } else { 10_000_000 };
+        Some(flat(a, b) + round)
+    }
+}
+
+/// #ISSUE: a move at the board's middle, its reach 600 mm, whose stand point 0.8 m before it somebody rests on. Each who
+/// comes ends on a free place before the board, those from behind it too, at the two radii bodies keep at rest from
+/// everyone there while such a place is left, then as near as a walk passes one; never past the fence; then none is left.
+#[test]
+fn a_stand_point_somebody_rests_on_is_passed_over_for_a_place_the_move_reaches_from() {
+    const APART: i64 = 560_000;
+    let t = Target::new(node(), Vec3::new(0, 0, 800_000));
+    let ring = box_ring(800_000, 200_000).map(|p| [p.x, p.z]);
+    let filled = |fence: i64| {
+        let mut g = Board { fence };
+        let mut at = vec![t.point()];
+        for k in 0..100 {
+            let from = Vec3::new(0, 0, if k % 2 == 0 { -4_000_000 } else { 4_000_000 });
+            let taken = Taken {
+                by: node(),
+                contact: [0, 65_000],
+                outline: Some(ring),
+                within: 830_000,
+                rests: at.iter().map(|p| ([p.x, p.z], APART)).collect(),
+            };
+            match past_taken(&mut g, t, &taken, (node(), from)) {
+                Some(p) => at.push(p),
+                None => return at,
+            }
+        }
+        panic!("a place for everybody: {at:?}")
+    };
+    for fence in [i64::MAX, 700_000] {
+        let at = filled(fence);
+        let apart = |k: usize| at[..k].iter().map(|q| flat(*q, at[k])).min().unwrap();
+        let wide = (1..at.len()).take_while(|&k| apart(k) >= APART).count();
+        println!("fence at {fence}: {wide} places at two radii, {} in all: {at:?}", at.len() - 1);
+        assert!(wide >= 2, "{at:?}");
+        assert!((1..at.len()).all(|k| apart(k) >= crate::unstick::APART), "{at:?}");
+        assert!(at.iter().all(|p| p.z > 65_000 && p.x <= fence), "{at:?}");
+        let reached = |p: &Vec3| {
+            let box_ = crate::reach::to_ring([p.x, p.z], &ring);
+            box_.min(crate::reach::flat([p.x, p.z], [0, 65_000])) <= 830_000
+        };
+        assert!(at.iter().all(reached), "{at:?}");
+    }
+    assert!(filled(i64::MAX).len() > filled(700_000).len());
+}
