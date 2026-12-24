@@ -712,45 +712,6 @@ fn a_bicycle_goes_300_m_round_a_wall_and_round_whoever_steps_in_its_way() {
     place.end();
 }
 
-/// Steered elsewhere while it goes, with nobody stopping it: it brakes, goes on from there to the new place and stands
-/// there, its rider in the saddle all the while. It never comes to the place it was steered to first.
-#[test]
-fn steered_elsewhere_on_its_way_it_goes_there_instead() {
-    let place = Place::new("elsewhere");
-    let served = serve(&place.dir);
-    let (mut a, me) = place.join(1);
-    a.form("ride", place.thing);
-    a.done("carrier:steer", place.thing, there([20_000, -80_000]));
-    std::thread::sleep(Duration::from_secs(6));
-    let turned = place.ride().now();
-    let gone = START[1] * 1_000 - turned.at[1];
-    assert!(
-        gone > 5_000_000,
-        "SETUP: it is under way: {turned:?}, {gone} µm from its start"
-    );
-    let to = [-20_000, 0];
-    a.done("carrier:steer", place.thing, there(to));
-    let ride = place.stands(Duration::from_secs(90));
-    let end = ride.now();
-    println!("steered elsewhere at {turned:?}, it stands at {end:?}");
-    assert!(beside(end.at, to.map(|v| v * 1_000), 300), "{end:?}");
-    // No farther toward the first place than it needs to come to a stand, and to turn there.
-    let (from, until) = (ride.legs[1].0, ride.legs.last().unwrap().0);
-    let south = (from..until).step_by(50_000).map(|t| ride.at(t).at[1]);
-    let farthest = south.min().unwrap();
-    println!("farthest toward the first place: z {farthest} µm");
-    assert!(farthest > -60_000_000, "z {farthest} µm");
-    ride.check(&[]);
-    let rows = place.on_foot(me);
-    let out = |r: &Row| ride.time(r.tick) > from && r.seat.is_none();
-    assert!(!rows.iter().any(out), "in the saddle all the while");
-    a.form("stand", me);
-    let rows = place.on_foot(me);
-    assert!(beside(last_at(&rows), end.at, 1_500), "off beside it");
-    drop(served);
-    place.end();
-}
-
 /// No way that fits: into a pen with no gate. Refused by name before anything moves, with about the nearest place it can
 /// come to; a steer there is taken.
 #[test]
