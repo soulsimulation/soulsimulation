@@ -490,7 +490,9 @@ impl Engine {
         out.extend(self.loads_about(ground).map(|(_, at, r)| (at, r + ROOM)));
         for ring in self.road.unmapped.iter().flat_map(|(_, boxes)| boxes) {
             let middle = [0, 1].map(|k| ring.iter().map(|p| p[k] / 4).sum::<i64>());
-            let far = |p: &Xz| (i128::from(p[0] - middle[0]).pow(2) + i128::from(p[1] - middle[1]).pow(2)).isqrt();
+            let far = |p: &Xz| {
+                (i128::from(p[0] - middle[0]).pow(2) + i128::from(p[1] - middle[1]).pow(2)).isqrt()
+            };
             let r = ring.iter().map(far).max().unwrap_or(0) as i64;
             out.push((middle, r + ROOM));
         }
@@ -525,12 +527,7 @@ impl Engine {
 
     /// What the walkers' ground is now, for the things on it ([`Engine::drive_on`]).
     /// What the walkers are owed of it yet, of the loads `owed`, is read from `live`.
-    pub(crate) fn road_ground(
-        &mut self,
-        live: &Tree,
-        town: &Town,
-        owed: impl Iterator<Item = Id>,
-    ) {
+    pub(crate) fn road_ground(&mut self, live: &Tree, town: &Town, owed: impl Iterator<Item = Id>) {
         self.road.unmapped.clear();
         if self.road.on.is_empty() && self.road.parked.is_empty() {
             self.road.ground = None;
@@ -1010,16 +1007,7 @@ impl Engine {
             let order = Order { to, ..d.order };
             let make = d.going.make.clone();
             let by = (Cause::World, Actor::World);
-            match self.set_off(
-                live,
-                c,
-                slots,
-                town,
-                (id, make, order),
-                &poses,
-                now,
-                by,
-            ) {
+            match self.set_off(live, c, slots, town, (id, make, order), &poses, now, by) {
                 Ok(()) => return,
                 Err(r) => eprintln!("worldd: {} does not go round: {r}", show(id)),
             }

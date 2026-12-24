@@ -3610,7 +3610,9 @@ impl Terrain {
         let of = [(-1, -1), (-1, 0), (0, -1), (0, 0)];
         Terrain {
             side,
-            tiles: of.map(|(x, z)| ((x, z), std::sync::Arc::new(tile(x, z)))).into(),
+            tiles: of
+                .map(|(x, z)| ((x, z), std::sync::Arc::new(tile(x, z))))
+                .into(),
             tops: Default::default(),
         }
     }

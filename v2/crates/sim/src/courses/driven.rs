@@ -323,9 +323,8 @@ pub fn passing(
             + (i128::from(far) * i128::from(by) * 17_454 / 1_000_000_000) as i64;
         // One that stands or only waits there is one pose.
         let n = if goes == 0 { 1 } else { goes / POSES + 1 };
-        let at = move |k: i64| {
-            leg.start + (i128::from(leg.dur) * i128::from(k) / i128::from(n)) as i64
-        };
+        let at =
+            move |k: i64| leg.start + (i128::from(leg.dur) * i128::from(k) / i128::from(n)) as i64;
         (0..n).map(at).filter_map(move |t| match goes {
             0 => Some(t.max(from)),
             _ => (t >= from).then_some(t),
