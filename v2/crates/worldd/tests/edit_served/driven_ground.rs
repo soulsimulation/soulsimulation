@@ -109,7 +109,7 @@ impl Yard {
     }
 
     /// Runs the world until the bicycle's note says `does` (0 it goes, 1 it waits; none: it stands at its way's end).
-    fn until(&self, does: Option<u64>) {
+    fn until(&self, served: &Served, does: Option<u64>) {
         let from = world_tick(&self.w);
         loop {
             let said = match self.field(F_STEER) {
@@ -122,8 +122,11 @@ impl Yard {
             if said == does {
                 return;
             }
-            let gone = world_since(&self.w, from);
-            assert!(gone < Duration::from_secs(90), "{does:?}: {said:?}");
+            if world_since(&self.w, from) >= Duration::from_secs(90) {
+                let of = |l: &String| l.contains("worldd: ");
+                let lines: Vec<String> = served.lines.try_iter().filter(of).collect();
+                panic!("{does:?}: {said:?}; {lines:#?}");
+            }
             pass(&self.w, Duration::from_millis(200));
         }
     }
@@ -216,7 +219,7 @@ fn i4932_nothing_is_put_where_a_driven_thing_stands_or_is_about_to_go() {
     let got = y.put(60, "on it", y.now());
     assert!(refused.contains(&got.reason.as_str()), "{got:?}");
     // Waiting for Bea: where it stands, and beside it where its rider steps off.
-    y.until(Some(1));
+    y.until(&server, Some(1));
     pass(&y.w, Duration::from_secs(2));
     let stood = y.now();
     for (seq, what, off) in [
@@ -227,8 +230,8 @@ fn i4932_nothing_is_put_where_a_driven_thing_stands_or_is_about_to_go() {
         let got = y.put(seq, what, [stood[0] + off, stood[1]]);
         assert!(refused.contains(&got.reason.as_str()), "{got:?}");
     }
-    y.until(Some(0));
-    y.until(None);
+    y.until(&server, Some(0));
+    y.until(&server, None);
     let got = y.put(180, "where it waited, once it has gone on", stood);
     assert_eq!(got.kind, 1, "{got:?}");
     let bea = body_of(&y.w, y.w.souls[1]);
@@ -253,22 +256,23 @@ fn i4932_nothing_is_put_where_a_driven_thing_stands_or_is_about_to_go() {
 #[test]
 fn i4932_who_is_private_is_waited_for_and_not_named() {
     let y = seeded("driven-private");
-    // Served once: its bodies are born.
-    let mut first = y.serve();
-    pass(&y.w, Duration::from_secs(1));
+    // Served once, for the first thing asked gives a Soul its body.
     let soul = y.w.souls[1];
+    let mut first = y.serve();
+    goes(&y, &mut Hand::new(&y.socket, &y.w, soul), BESIDE);
     let bea = body_of(&y.w, soul);
     first.child.kill().unwrap();
     first.child.wait().unwrap();
     plant(&y.w, &[bea], replica::who_may::F_OWNER, soul.to_value());
     plant(&y.w, &[bea], replica::who_may::F_ACCESS, Value::Uint(2));
-    let _server = y.serve();
+    let server = y.serve();
     let [mut ada, mut other] = [0, 1].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
-    goes(&y, &mut other, BESIDE);
+    // Its first number is taken.
+    other.sequence = 1;
     rides(&y, &mut ada);
     steps_in(&y, &mut other);
-    y.until(Some(1));
-    y.until(None);
+    y.until(&server, Some(1));
+    y.until(&server, None);
     let named = y.waited_for();
     assert!(
         !named.is_empty() && named.iter().all(Option::is_none),

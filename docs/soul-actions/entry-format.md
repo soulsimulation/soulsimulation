@@ -480,7 +480,7 @@ stairs or ladders; `deep_water`: water deep enough to swim in). Its size is `geo
 (`carrier:steer`, `x` and `z`), and it goes there with everybody in it, by one rule for every such thing: only where there
 is room for all of its size, and beside it for each rider to step off (but for the first metre or so, where they got on),
 on ground level enough for it. With no such way the
-steer is refused `no-way-for-its-size`, naming a place it can come to, within its own length of the nearest there is, and
+steer is refused `no-way-for-its-size`, naming the nearest place a way was found to, and
 nothing moves; where none was found by the act's deadline, or within what one search may read, it is refused
 `no-way-in-time`, which says that there may be one all the same. On its way it keeps the
 ground free that it needs to come to a stand: it brakes before a body, a load, another vehicle or ground that has changed,
