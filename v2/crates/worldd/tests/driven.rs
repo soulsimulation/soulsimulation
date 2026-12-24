@@ -195,7 +195,12 @@ fn world() -> String {
                 a.push(json::parse(&kind).unwrap());
             }
             ("things", Json::Arr(a)) => {
-                a.push(on_ground("bicycle", "core-bicycle", START, ""));
+                a.push(on_ground(
+                    "bicycle",
+                    "core-bicycle",
+                    START,
+                    "[0, 0, 100, 850, 0, 0, 1000, 0, 0]",
+                ));
                 for (id, at, half) in BOXES {
                     let solid = format!("[0, 0, {}, {}, 0, 0, 2000, 5, 0]", half[0], half[1]);
                     a.push(on_ground(id, "testworld-box", at, &solid));
@@ -544,7 +549,11 @@ fn a_bicycle_goes_300_m_round_a_wall_and_round_whoever_steps_in_its_way() {
     a.form("stand", me);
     let rows = place.on_foot(me);
     assert!(beside(last_at(&rows), end.at, 1_500), "off beside it");
-    std::thread::sleep(Duration::from_secs(2));
+    // Nothing is left where it stood before: the other Soul walks there and stands on that very spot.
+    b.done("eden:walk", place.ground, on_foot(START));
+    let rows = place.on_foot(other);
+    let start = START.map(|v| v * 1_000);
+    assert!(beside(last_at(&rows), start, 300), "where it had stood");
     assert_eq!(place.ride().now(), end, "it stays there");
     drop(served);
     place.end();

@@ -1097,6 +1097,13 @@ impl Engine {
     }
 }
 
+impl Road {
+    /// The steer `intent` waits no longer: nor does the way come back for it.
+    pub(super) fn late(&mut self, intent: Id) {
+        self.found.remove(&intent);
+    }
+}
+
 /// The ground booked at one step of the bodies, as the bodies' step asks for it ([`super::CarryJoint`]).
 #[derive(Default)]
 pub(super) struct Booked {
