@@ -125,6 +125,7 @@ fn what_a_search_costs_in_bombay_beach() {
                 let f = s.go(8);
                 most = most.max(one.elapsed().as_micros());
                 n += 1;
+                assert!(begun.elapsed().as_secs() < 120, "{name} to {what}: no end after {n} slices");
                 if let Some(f) = f {
                     break f;
                 }
