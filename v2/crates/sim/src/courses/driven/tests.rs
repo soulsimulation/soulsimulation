@@ -624,9 +624,7 @@ fn in_bend(make: &Make, way: &[Pose]) -> i64 {
         at: put(way[0].at, axes(way[0].yaw), [0, -60 * M]),
         yaw: way[0].yaw,
     };
-    let whole: Vec<Pose> = std::iter::once(before)
-        .chain(way.iter().copied())
-        .collect();
+    let whole: Vec<Pose> = std::iter::once(before).chain(way.iter().copied()).collect();
     let c = course(&whole, make, |_| 0, 0).unwrap();
     let t = c.load().unwrap();
     let yaw = |at: i64| t.yaw(at).unwrap();
