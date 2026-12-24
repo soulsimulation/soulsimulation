@@ -1,11 +1,15 @@
 //! How large the boxes and surfaces that an edit writes on a thing may be (#10471): each of their lengths at most 1 km
-//! either way, as in a kind's own shape ([`BOUNDS_MOST_MM`]). What a world holds from before is read as it is.
+//! either way, as in a kind's own shape ([`BOUNDS_MOST_MM`]). And how many points an outline or a line has: at most
+//! [`POINTS_MOST`] (#10490). What a world holds from before is read as it is.
 use crate::encode::Value;
 use crate::kinds::defined::BOUNDS_MOST_MM;
-use crate::select::{F_SOLIDS, F_SURFACES};
+use crate::select::{F_LINE, F_OUTLINE, F_SOLIDS, F_SURFACES};
 
 /// The refusal of a larger one.
 pub const TOO_LARGE: &str = "edit.shape-too-large";
+
+/// The most points an outline (a lake, a named place, a planted area) or a line (a stream, a path, a fence) may have.
+pub const POINTS_MOST: usize = 4_096;
 
 /// Whether `v` is a number farther from 0 than [`BOUNDS_MOST_MM`] mm.
 fn far(v: &Value) -> bool {
@@ -16,6 +20,29 @@ fn far(v: &Value) -> bool {
         Value::Nint(n) => *n >= most,
         _ => false,
     }
+}
+
+/// Whether `field` holds the points of an outline (11) or a line (16).
+pub fn has_points(field: u64) -> bool {
+    matches!(field, F_OUTLINE | F_LINE)
+}
+
+/// Whether `field`, an outline or a line that is `was` now, may become `to`, or why not: it has [`POINTS_MOST`] points at
+/// most, or no more than it had, so that a longer one from before may change and get shorter. Anything may go into
+/// another field.
+pub fn points(field: u64, was: Option<&Value>, to: &Value) -> Result<(), String> {
+    let count = |v: &Value| match v {
+        Value::Array(points) => points.len(),
+        _ => 0,
+    };
+    let has = count(to);
+    if !has_points(field) || has <= was.map_or(0, count).max(POINTS_MOST) {
+        return Ok(());
+    }
+    Err(format!(
+        "field {field}: {has} points; an outline or a line has {POINTS_MOST} at most; next: leave out points that lie \
+         nearly on a straight line"
+    ))
 }
 
 /// Whether the boxes (field 12, `[cx, cz, hx, hz, yaw, y0, y1, ...]`) or surfaces (field 14, `[y, ring]`) in `rows`
@@ -41,7 +68,8 @@ pub fn check(field: u64, rows: &Value) -> Result<(), String> {
     match rows.iter().position(past) {
         None => Ok(()),
         Some(k) => Err(format!(
-            "field {field} row {k}: a length of a box or a surface is at most {BOUNDS_MOST_MM} mm either way"
+            "field {field} row {k}: a length of a box or a surface is at most {BOUNDS_MOST_MM} mm either way; next: \
+             make it smaller, or make several things of it"
         )),
     }
 }
@@ -89,5 +117,26 @@ mod tests {
             assert_eq!(check(16, &list(row(&[over, 0]))), Ok(()));
         }
         assert_eq!(check(F_SOLIDS, &n(i64::MAX)), Ok(()));
+    }
+
+    #[test]
+    fn i10490_an_outline_or_a_line_has_4096_points_at_most() {
+        let of = |n: usize| Value::Array(vec![row(&[0, 0]); n]);
+        for field in [F_OUTLINE, F_LINE] {
+            assert_eq!(points(field, None, &of(POINTS_MOST)), Ok(()));
+            let why = points(field, Some(&of(3)), &of(POINTS_MOST + 1)).unwrap_err();
+            assert!(
+                why.contains("4097 points; ") && why.contains("; next: "),
+                "{why}"
+            );
+        }
+        // One with more from before may change and get shorter, never longer.
+        let old = of(POINTS_MOST + 9);
+        for (n, taken) in [(8, true), (9, true), (10, false)] {
+            let to = of(POINTS_MOST + n);
+            assert_eq!(points(F_LINE, Some(&old), &to).is_ok(), taken, "{n} over");
+        }
+        let other = points(25, None, &of(POINTS_MOST + 1));
+        assert_eq!(other, Ok(()), "another field's rows");
     }
 }
