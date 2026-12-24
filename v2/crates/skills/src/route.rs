@@ -833,10 +833,16 @@ impl Skill for Route {
         let room = 2 * self.room + SLACK;
         let mut spaces = std::collections::BTreeMap::new();
         let dist = |n: &Near| len([p.x - n.position.x, p.z - n.position.z]);
+        // #10258: somebody lying is kept off by the head and the feet too, but never from where the walk ends: a stand
+        // point beside another's mat is at its legs, and whoever goes to its own place gets there.
+        let last = leg.link.is_none() && self.leg + 1 == self.legs.len();
+        let ends_by = |n: &Near| {
+            last && n.end && len([leg.to.x - n.position.x, leg.to.z - n.position.z]) < room + PASS
+        };
         let near: Vec<Near> = match host.ask(&Ask::Near { radius }) {
             Some(Answer::Near(n)) => n
                 .into_iter()
-                .filter(|n| (n.position.y - p.y).abs() < LEVEL)
+                .filter(|n| (n.position.y - p.y).abs() < LEVEL && !ends_by(n))
                 .filter(|n| {
                     if !approach {
                         return true;
@@ -861,6 +867,7 @@ impl Skill for Route {
             && gap <= MARK
             && near
                 .iter()
+                .filter(|n| !n.end)
                 .filter(|n| len([n.position.x - leg.to.x, n.position.z - leg.to.z]) <= CROWD_AT)
                 .count()
                 >= CROWD;
@@ -1691,13 +1698,15 @@ impl Skill for Route {
                         // coming through), and the two are alone (no third body in reach: a crowd is the
                         // ladder's): the higher id gives way, the lower steps back if it can (#6775). Two that
                         // both stepped back would meet again where they stood.
-                        let head_on = self.seen.iter().any(|(i, at)| {
-                            *i == b.id
-                                && i128::from(b.position.x - at.x) * i128::from(p.x - b.position.x)
-                                    + i128::from(b.position.z - at.z)
-                                        * i128::from(p.z - b.position.z)
-                                    > 0
-                        });
+                        let head_on = !b.end
+                            && self.seen.iter().any(|(i, at)| {
+                                *i == b.id
+                                    && i128::from(b.position.x - at.x)
+                                        * i128::from(p.x - b.position.x)
+                                        + i128::from(b.position.z - at.z)
+                                            * i128::from(p.z - b.position.z)
+                                        > 0
+                            });
                         let gives = !matches!(way, Some((_, false, _)))
                             && b.id < body
                             && head_on

@@ -194,7 +194,8 @@ fn i7406_a_seated_or_risen_body_across_a_frame_is_seen_where_it_is() {
         .slot_in_at(id(2), legs, chair, Vec3::new(0, 450_000, 0), 0)
         .expect("seated");
     assert!(
-        c.controller.mark_held(id(2), floor, [seat.x, seat.z]),
+        c.controller
+            .mark_held(id(2), floor, [seat.x, seat.z], [0, 1_000_000]),
         "marked held"
     );
     let seen = |c: &Runner| {
