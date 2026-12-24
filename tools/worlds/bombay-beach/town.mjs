@@ -3,7 +3,7 @@
 //
 // Every home here is invented and laid by a rule that gives the same town every time: how many lots of a block side are lived on
 // is written below, which ones a small hash says. No building outline and no real house is used.
-import { AVENUES, STOPS, STREETS, avenueX, streetZ } from './layout.mjs';
+import { AVENUES, STOPS, STREETS, avenueX, shoreZ, streetZ } from './layout.mjs';
 
 const X = avenueX, Z = streetZ, r2 = (v) => Math.round(v * 100) / 100;
 /** The same every time: no randomness but this small hash. */
@@ -106,6 +106,8 @@ export const PALMS = [...[25, 72, 128, 178, 245, 330, 432, 520].map((z) => [X('p
 export const POLES = [...[...LANES.map(([[, z]]) => z - LANE_WIDTH / 2 - 0.7), Z('4th') - 6.4, Z('5th') - 6.4].map((z) => ({ line: [[X('a') + 25, z], [X('palms') - 20, z]], spacing: 50 })),
   { line: [[X('a') + 5.8, Z('1st') - 330], [X('a') + 5.8, Z('5th') - 15]], spacing: 41 }, ...['c', 'e', 'g'].map((id) => ({ line: [[X(id) + 6.2, Z('3rd') + 20], [X(id) + 6.2, Z('5th') - 15]], spacing: 40 }))];
 
-/** The beach: lines of old posts that walk out into the water, and what the water left. [what, at, yaw] */
-export const POSTS = [[[-1660, 1628], [-1668, 1690]], [[-1395, 1652], [-1382, 1712]], [[-1290, 1655], [-1284, 1715]]];
-export const LEFT_THERE = [['boat', [-1600, 1636], 0.5], ['boat', [-1352, 1648], 2.2], ['wreck-caravan', [-1690, 1612], 1.2], ['swings', [-1505, 1645], 0.2], ['log', [-1478, 1634], 0.9], ['log', [-1570, 1641], 2.4], ['debris', [-1640, 1622], 0], ['debris', [-1340, 1630], 1], ['tire', [-1500, 1625], 0.3], ['tire', [-1535, 1643], 1.3], ['tire', [-1380, 1634], 2]];
+/** The beach: lines of old posts that walk out into the water, and what the water left. [what, [x, metres down the beach from the
+ *  water's edge], yaw] */
+const onBeach = ([x, d]) => [x, Math.round(shoreZ(x) + d)];
+export const POSTS = [[[-1660, -29], [-1668, 32]], [[-1395, -15], [-1382, 45]], [[-1290, -19], [-1284, 41]]].map((l) => l.map(onBeach));
+export const LEFT_THERE = [['boat', [-1600, -22], 0.5], ['boat', [-1352, -22], 2.2], ['wreck-caravan', [-1690, -45], 1.2], ['swings', [-1505, -15], 0.2], ['log', [-1478, -27], 0.9], ['log', [-1570, -18], 2.4], ['debris', [-1640, -36], 0], ['debris', [-1340, -41], 1], ['tire', [-1500, -35], 0.3], ['tire', [-1535, -16], 1.3], ['tire', [-1380, -34], 2]].map(([what, at, r]) => [what, onBeach(at), r]);
