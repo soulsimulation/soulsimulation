@@ -92,7 +92,8 @@ export class GroundNotes {
     const { a, b, wide, cell } = page, length = cell * N, square = (k: number): Square => ({ x0: (a + k % wide) * length, z0: (b + Math.floor(k / wide)) * length, x1: (a + k % wide + 1) * length, z1: (b + Math.floor(k / wide) + 1) * length });
     const all = Array.from({ length: wide * wide }, (_, k) => k), squares = all.map(square), solids: Solid[] = [], box = (mesh: THREE.Mesh) => { if ((mesh as THREE.InstancedMesh).isInstancedMesh) return null; const g = mesh.geometry; if (!g.boundingBox) g.computeBoundingBox(); return g.boundingBox!.clone().applyMatrix4(mesh.matrixWorld); };
     for (const { mesh, tended } of grounds) solids.push({ mesh, box: box(mesh), id: `${mesh.id}.${mesh.geometry.id}.${(mesh.geometry.attributes.position as THREE.BufferAttribute).version ?? 0}`, ground: true, tended, plant: false });
-    for (const { object: mesh, plant } of standing) solids.push({ mesh, box: box(mesh), id: String(mesh.id), ground: false, tended: false, plant });
+    let some = 0;
+    for (const { object: mesh, plant } of standing) { solids.push({ mesh, box: box(mesh), id: String(mesh.id), ground: false, tended: false, plant }); if (!(++some & 255)) yield; }
     yield;
     const within = (s: Solid, q: Square) => !s.box || s.box.min.x < q.x1 && s.box.max.x > q.x0 && s.box.min.z < q.z1 && s.box.max.z > q.z0;
     const drawn = new Map<number, Drawn>(), made: string[] = [];
