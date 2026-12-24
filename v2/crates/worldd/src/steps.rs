@@ -3908,11 +3908,11 @@ impl Engine {
         fits.map(|(.., crew)| *crew).min()
     }
 
-    /// Pick stock for the first ready place that can be served. Within that place prefer the nearest
-    /// loose admitted part on the members' ground that nobody else stands over (#8143): one a body stands
-    /// over cannot be lifted now, so the next is taken, and with no other the place waits, naming the body. One
-    /// somebody stands on, on a floor it holds, is taken when there is no other: they are walked off it, or named
-    /// ([`Engine::member_stock_clearance`]).
+    /// Pick stock for the first ready place that can be served. Within that place prefer one that lies on ground the
+    /// assembly's own parts are laid on to be raised (#9242), then the nearest loose admitted part on the members'
+    /// ground that nobody else stands over (#8143): one a body stands over cannot be lifted now, so the next is taken,
+    /// and with no other the place waits, naming the body. One somebody stands on, on a floor it holds, is taken when
+    /// there is no other: they are walked off it, or named ([`Engine::member_stock_clearance`]).
     /// Re-read the plan and the stock on every pass.
     ///
     /// With too few members for the activity itself, how many more it needs is said (#10180): as many as the next step
@@ -4054,6 +4054,15 @@ impl Engine {
             other.map(|who| (who, false)).or(sent)
         };
         let mut over: BTreeMap<Id, Option<(Id, bool)>> = BTreeMap::new();
+        // Whether a loose part lies on ground that the assembly's own parts are laid on to be raised. Asked only where
+        // there is another part to choose.
+        let lays = std::cell::OnceCell::new();
+        let on_a_lay = |pose: (Vec3, Quat), load: &Load| {
+            let lies = (load.lying(pose).ok())
+                .and_then(|at| sim::activity::carry::resting_outline(load, at).ok());
+            let lays = || lays.get_or_init(|| self.lays(tree, ground, (plan, None)));
+            lies.is_some_and(|q| lays().iter().any(|l| sim::activity::carry::overlap(&q, l)))
+        };
         let loose = self.loose_stock(tree, gh, (plan, members), &claims);
         Self::select_candidate(&ready, |slot, yields| {
             // #8717 part 1b: a place passed over is not served; its reason is the build's when no other place is.
@@ -4128,7 +4137,16 @@ impl Engine {
                     Some(((geo.is_none(), distance), n.id(), *h, load, takes, raise))
                 })
                 .collect();
-            stock.sort_unstable_by_key(|(d, id, ..)| (*d, *id));
+            // #9242: one that lies where a part of this assembly has to be laid down first is itself taken first, however
+            // near another is: that other one's crew would find no ground to turn it and lay it down on.
+            let another = stock.len() > 1;
+            let shuts = |h: replica::tree::Handle, load: &Load| {
+                let p = tree.node(h).and_then(|n| n.place()).filter(|_| another);
+                p.is_some_and(|p| on_a_lay((p.position, p.orientation), load))
+            };
+            stock.sort_by_cached_key(|((carried, far), id, h, load, ..)| {
+                (*carried, !shuts(*h, load), *far, *id)
+            });
             let (mut picked, mut stood_on, mut blocked) = (None, None, None);
             for one in stock {
                 let ((carried, _), part, h, load, ..) = one;

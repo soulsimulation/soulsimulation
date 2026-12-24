@@ -80,6 +80,10 @@ its way or the ground beneath it is clear. A crew of three or four always does s
 outside the build is moved. A member of it who stands beneath with empty hands is walked off, also under a carry that
 was broken off.
 
+Of several loose parts that fit a place, the build takes the one nearest its crew. One that lies on ground where a part
+of the same assembly is laid down to be raised is taken before any nearer one (#9242): while it lies there, the crew of
+another has no room to turn and lay down its own.
+
 A part being raised over somebody stays leaning, held, and is lowered once they have gone. While they stay, its crew
 stands it up again when its place allows it, at most three times. A crew that is refused the turn or the lowering at the
 spot where it lays such a part down waits with the same end as a refused put: a minute, then the part is set down and
