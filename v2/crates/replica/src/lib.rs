@@ -27,6 +27,7 @@ pub mod ids;
 pub mod index;
 pub mod intent_decode;
 pub mod intents;
+pub mod laps;
 pub mod kinds;
 pub mod move_check;
 pub mod moves;

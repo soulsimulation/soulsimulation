@@ -1249,12 +1249,14 @@ impl Tree {
             );
         }
         let mut value = None;
+        crate::laps::lap("entries and rules");
         if result.is_ok() {
             match then() {
                 Ok(v) => value = Some(v),
                 Err(e) => result = Err(e),
             }
         }
+        crate::laps::lap("what follows them");
         if let Err(e) = result {
             while let Some(u) = self.undo.pop() {
                 u(self);
@@ -1263,6 +1265,7 @@ impl Tree {
             return Err(e);
         }
         self.undo.clear();
+        crate::laps::lap("the old fields let go");
         for slot in std::mem::take(&mut self.dead) {
             self.release(slot);
         }
