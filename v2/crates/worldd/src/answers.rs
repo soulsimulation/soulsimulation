@@ -5404,7 +5404,7 @@ impl Clock {
                         })
                 };
                 let done = match (&mut self.bodies, maps, c.walk) {
-                    (Some(b), Some(maps), _) => b.commit_map(maps, write),
+                    (Some(b), Some(mut maps), _) => b.commit_map(&mut maps, write),
                     // A thing walkers go round never reaches the world without its maps.
                     (Some(_), None, true) => Err(Refused {
                         op: None,
@@ -5972,7 +5972,7 @@ impl Clock {
                         })
                     };
                     match (&mut self.bodies, maps) {
-                        (Some(b), Some(maps)) => b.commit_map(maps, write),
+                        (Some(b), Some(mut maps)) => b.commit_map(&mut maps, write),
                         _ => write(),
                     }
                 };
@@ -6298,7 +6298,7 @@ impl Clock {
                     souls,
                     maps,
                 } = k;
-                let (guard, classes) = &*held.insert((guard, classes));
+                let (guard, classes, maps) = held.insert((guard, classes, maps));
                 let changes = effects.iter().flat_map(|e| match &e.body {
                     Body::Changes(cs) => cs.as_slice(),
                     _ => &[],
@@ -6382,7 +6382,7 @@ impl Clock {
                     })
                 };
                 match (&mut self.bodies, maps) {
-                    (Some(b), Some(mut maps)) => {
+                    (Some(b), Some(maps)) => {
                         let mine = maps.checker.take();
                         b.commit_map(maps, write).map(|c| (c, mine))
                     }
@@ -6573,7 +6573,7 @@ impl Clock {
                     Err(r)
                 }
             };
-            // The edit itself, kept past its commit or its refusal to be let go off the clock.
+            // The edit itself and its maps, kept past its commit or its refusal to be let go off the clock.
             let mut held = None;
             // #8271: a check-only edit, judged by every guard below as its commit would be (the walkers' town's own
             // transaction among them, rolled back), and answered with what the commit would answer, a receipt with no
@@ -6582,7 +6582,7 @@ impl Clock {
                 let judged = checked.and_then(|prepared| {
                     let (c, souls, classes, mut reserved, maps, places, (_, update), brought) =
                         prepared;
-                    let c = &*held.insert(c);
+                    let (c, maps) = held.insert((c, maps));
                     let structure = update.as_ref().map_or(&self.structure, |u| &u.structure);
                     if let Some(b) = &self.bodies {
                         places.check(&b.slots, &b.runner.controller)?;
@@ -6631,7 +6631,7 @@ impl Clock {
             let committed = checked.and_then(|prepared| {
                 let (c, souls, classes, mut reserved, maps, places, (_, update), brought) =
                     prepared;
-                let c = &*held.insert(c);
+                let (c, maps) = held.insert((c, maps));
                 let structure = update.as_ref().map_or(&self.structure, |u| &u.structure);
                 if let Some(b) = &self.bodies {
                     places.check(&b.slots, &b.runner.controller)?;
@@ -6663,7 +6663,7 @@ impl Clock {
                     )
                 };
                 let done = match (&mut self.bodies, maps) {
-                    (Some(b), Some(mut maps)) => {
+                    (Some(b), Some(maps)) => {
                         let mine = maps.checker.take();
                         b.commit_map(maps, commit).map(|c| (c, mine))
                     }
@@ -10189,7 +10189,7 @@ impl Clock {
                         })
                 };
                 let done = match (&mut self.bodies, maps) {
-                    (Some(b), Some(maps)) => b.commit_map(maps, write),
+                    (Some(b), Some(mut maps)) => b.commit_map(&mut maps, write),
                     // A thing walkers go round never moves without its maps.
                     _ => Err(Refused {
                         op: None,
@@ -15650,18 +15650,18 @@ fn edit_checker(
                                 places.passages_after(
                                     t,
                                     &places_part,
-                                    maps.as_ref().map(|m| &m.live),
+                                    maps.as_ref().and_then(|m| m.live.as_ref()),
                                     seat_reach,
                                 )?;
                             }
                             stages.end(measures::EDIT_MAPS);
-                            if let Some(m) = &maps {
-                                let classes = m.live.whole_classes();
+                            if let Some(live) = maps.as_ref().and_then(|m| m.live.as_ref()) {
+                                let classes = live.whole_classes();
                                 stages.ground(
-                                    m.live.whole() || !classes.is_empty(),
-                                    m.live.why.or_else(|| classes.iter().find_map(|(_, w)| *w)),
-                                    m.live.squares(),
-                                    m.live.buildings(),
+                                    live.whole() || !classes.is_empty(),
+                                    live.why.or_else(|| classes.iter().find_map(|(_, w)| *w)),
+                                    live.squares(),
+                                    live.buildings(),
                                 );
                             }
                             Ok((
