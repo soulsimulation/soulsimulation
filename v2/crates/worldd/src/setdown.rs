@@ -105,7 +105,7 @@ pub(crate) fn descent_blockers(
     rest: &[replica::kinds::solid::Solid],
     rise: i64,
 ) -> R<Vec<Id>> {
-    let standing = standing(tree, (entries, now), controller, ground)?;
+    let standing = bodies_on(tree, (entries, now), controller, ground)?;
     blockers_among(&standing, rest, rise)
 }
 
@@ -120,7 +120,7 @@ pub(crate) struct Standing {
     long: i64,
 }
 
-/// [`descent_blockers`] of the bodies `standing` ([`standing`]).
+/// [`descent_blockers`] of the bodies `standing` ([`bodies_on`]).
 pub(crate) fn blockers_among(
     standing: &[Standing],
     rest: &[replica::kinds::solid::Solid],
@@ -154,7 +154,7 @@ pub(crate) fn blockers_among(
 }
 
 /// Where each body `controller` has stands on `ground` at `now`.
-pub(crate) fn standing(
+pub(crate) fn bodies_on(
     tree: &Tree,
     (entries, now): (&Json, Micros),
     controller: &sim::controller::Controller,

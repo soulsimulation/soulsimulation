@@ -60,7 +60,7 @@ impl Around {
         missing
     }
 
-    /// [`crate::setdown::standing`], none where it cannot be said.
+    /// [`crate::setdown::bodies_on`], none where it cannot be said.
     pub(super) fn standing(
         &self,
         tree: &Tree,
@@ -68,7 +68,7 @@ impl Around {
         c: &Controller,
         ground: Id,
     ) -> Option<&[crate::setdown::Standing]> {
-        let of = || crate::setdown::standing(tree, with, c, ground).ok();
+        let of = || crate::setdown::bodies_on(tree, with, c, ground).ok();
         let standing = self.standing.get_or_init(of);
         debug_assert!(*standing == of());
         standing.as_deref()
