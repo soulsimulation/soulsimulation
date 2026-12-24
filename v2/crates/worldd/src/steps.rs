@@ -235,6 +235,21 @@ pub(crate) fn station_points(
     (!points.is_empty()).then_some(points)
 }
 
+/// The turn a part lies at to be raised into a place it stands in at `stands`, from the side `yaw` (mdeg) away from the
+/// place's own.
+fn laid(stands: Quat, yaw: i64) -> Result<Quat, replica::pose::PoseRefusal> {
+    stands
+        .then(Quat::from_yaw_mdeg(yaw)?)?
+        .then(Quat::new(759_250_125, -759_250_125, 0, 0)?)
+}
+
+/// Whether `p` lies on the ground behind one who looks from `at` along `toward`, less than `far` µm away.
+fn behind((at, toward): (Vec3, Vec3), p: Vec3, far: i64) -> bool {
+    let (x, z) = (i128::from(p.x) - i128::from(at.x), i128::from(p.z) - i128::from(at.z));
+    x * i128::from(toward.x) + z * i128::from(toward.z) < 0
+        && x * x + z * z < i128::from(far).pow(2)
+}
+
 /// Whether the ground leads `body` to the working place `at` or to a point near enough to it to work from.
 pub(crate) fn comes_to(b: &crate::bodies::Bodies, body: Id, node: Id, at: Vec3) -> bool {
     leads_to(b, body, node, at) || station_points(b, body, node, at).is_some()
@@ -1364,6 +1379,22 @@ impl Choices {
 
 /// #9142: two builds of one plan, each on its way to a part of its own, take their turn on every pass. Each is counted
 /// by itself: both are given up 10 s after their crews last came nearer, and not one of them ever for the other.
+/// A part laid for a place reaches out from it on the side it is raised from, and what lies behind that is on the other.
+#[test]
+fn i9142_a_place_is_behind_one_whose_part_is_raised_from_the_other_side() {
+    let far = 6_100_000;
+    let at = Vec3::new(0, 0, 2_896_000);
+    for (yaw, middle) in [(0, false), (180_000, true)] {
+        let toward = laid(Quat::IDENTITY, yaw)
+            .and_then(|q| q.rotate(Vec3::new(0, 1 << 20, 0)))
+            .unwrap();
+        let is = |z: i64| behind((at, toward), Vec3::new(0, 0, z), far);
+        assert_eq!(is(0), middle, "{yaw}: {toward:?}");
+        assert_eq!(is(2 * 2_896_000), !middle, "{yaw}: {toward:?}");
+        assert!(!is(2_896_000 - far) && !is(2_896_000 + far), "too far off");
+    }
+}
+
 #[test]
 fn i9142_two_builds_of_one_plan_are_counted_each_by_itself() {
     let id = |n| Id::new(replica::ids::Scope([1; 16]), n).unwrap();
@@ -4142,6 +4173,12 @@ impl Engine {
             // #8717 part 1b: a place passed over is not served; its reason is the build's when no other place is.
             // #9142: one that nobody but its own crew has moved for since is, when no other place is open.
             let shut = !(left && asm.stepped(plan, slot));
+            // #9142: a place another would be shut in by waits for it. The other one's reason is the build's meanwhile.
+            if let Some(n) = self.shuts_in(tree, plan, &ready, slot) {
+                *yields = true;
+                let first = format!("place {slot} waits for {:?}", [n]);
+                return Err(refusal("member.support-missing", first).into());
+            }
             // #9142: where one crew had no way there with its part, one other like it is tried, the nearest to the place:
             // it may lie on the side the place is still open to.
             let no_way = asm.no_way(plan, slot).filter(|n| shut && n.len() == 1);
@@ -7819,6 +7856,46 @@ impl Engine {
         }
     }
 
+    /// What `plan`'s entry says of its place `slot`.
+    fn place_entry(&self, plan: &str, slot: u64) -> Option<&Json> {
+        let places = self.entries.get(plain(plan))?.get("slots")?.obj()?;
+        Some(&places.get(usize::try_from(slot.checked_sub(1)?).ok()?)?.1)
+    }
+
+    /// #9142: the place of `ready` that a part standing in place `slot` of `plan` would shut in. A place whose entry
+    /// names the side its part is raised from (`approach_mdeg`) stands with its back to others, and one of those that
+    /// names no side is raised over the ground on either side of it, as far as its part is long. It goes first: with a
+    /// part standing on both sides there is no ground left to raise its own from.
+    fn shuts_in(
+        &self,
+        tree: &Tree,
+        plan: Id,
+        ready: &BTreeMap<u64, Vec<u64>>,
+        slot: u64,
+    ) -> Option<u64> {
+        let ph = tree.handle(plan)?;
+        let kind = tree.node(ph)?.kind().as_str();
+        let side = |n| self.place_entry(kind, n)?.get("approach_mdeg");
+        let Some(&Json::Int(yaw)) = side(slot) else {
+            return None;
+        };
+        let turn = crate::assembly::slot_turn(&self.asm.as_ref()?.slot_turns, kind, slot).ok()?;
+        let toward = laid(turn, yaw).ok()?.rotate(Vec3::new(0, 1 << 20, 0));
+        let toward = toward.ok()?;
+        let point = |n| sim::ground::scene::slot_point(tree, ph, n);
+        let at = point(slot)?;
+        let admits = &self.rules.kinds.get(kind)?.slots;
+        ready
+            .iter()
+            .filter(|(n, needs)| **n != slot && needs.is_empty() && side(**n).is_none())
+            .find_map(|(&n, _)| {
+                let raises = admits.get(&n)?.iter();
+                let raises = raises.filter_map(|k| self.raise_specs.get(plain(k.as_str())));
+                let long = raises.map(|s| s.height).max()?;
+                behind((at, toward), point(n)?, long).then_some(n)
+            })
+    }
+
     fn member_raise_lay(
         &self,
         tree: &Tree,
@@ -7835,13 +7912,9 @@ impl Engine {
         let node = tree.node(ph).ok_or_else(invalid_station)?;
         let pk = node.kind().as_str();
         let entry = self
-            .entries
-            .get(plain(pk))
-            .and_then(|e| e.get("slots"))
-            .and_then(Json::obj)
-            .and_then(|s| s.get(usize::try_from(slot.checked_sub(1)?).ok()?))
+            .place_entry(pk, slot)
             .ok_or_else(|| refusal("slot.unknown", slot.to_string()))?;
-        let yaw = match entry.1.get("approach_mdeg") {
+        let yaw = match entry.get("approach_mdeg") {
             None | Some(Json::Int(0)) => 0,
             Some(Json::Int(180_000)) if spec.symmetric => 180_000,
             _ => return Err(refusal("raise.approach", "a reverse lay needs symmetry")),
@@ -7862,8 +7935,7 @@ impl Engine {
         let lie = world
             .rot
             .then(rot)
-            .and_then(|q| q.then(Quat::from_yaw_mdeg(yaw)?))
-            .and_then(|q| q.then(Quat::new(759_250_125, -759_250_125, 0, 0)?))
+            .and_then(|q| laid(q, yaw))
             .map_err(|_| invalid_station())?;
         let foot = station_distance(self.entries.get(kind), "member_raise_foot_mm")?.unwrap_or(0);
         let off = lie
@@ -7877,7 +7949,7 @@ impl Engine {
         // A symmetric part can stand either way. Keep a declared approach
         // and any balanced lay unchanged. Otherwise try its opposite on
         // clear floor before asking the crew to walk and turn (#9306).
-        if !spec.symmetric || entry.1.get("approach_mdeg").is_some() {
+        if !spec.symmetric || entry.get("approach_mdeg").is_some() {
             return Ok(normal);
         }
         // This is a proposed walk only. The joint carry already reads the

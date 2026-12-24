@@ -53,15 +53,26 @@ struct Row {
     frames: Vec<Id>,
     /// The loose beams, in that order too.
     beams: Vec<Id>,
+    /// The stools in the way.
+    stools: Vec<Id>,
+    socket: PathBuf,
+    /// Who made the site.
+    author: (Id, Actor),
     /// The world's tick once the last of them had joined.
     from: i64,
     _hands: Vec<Hand>,
 }
 
 /// The site with the places `filled` filled by a creator, a loose frame and beam for each other place that takes one (the
-/// beams along the row, each at its x and z in `beams`, mm, as many as that has), then `joins` Souls who start `off` m
-/// east of it and join its build once each.
-fn row(tag: &str, filled: &[u64], (joins, off): (u64, i64), beams: &[(i64, i64)]) -> Row {
+/// beams along the row, each at its x and z in `beams`, mm, as many as that has) and a stool at each of `stools`, then
+/// `joins` Souls who start `off` m east of it and join its build once each.
+fn row(
+    tag: &str,
+    filled: &[u64],
+    (joins, off): (u64, i64),
+    beams: &[(i64, i64)],
+    stools: &[(i64, i64)],
+) -> Row {
     let d = scratch(tag);
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
@@ -126,6 +137,9 @@ fn row(tag: &str, filled: &[u64], (joins, off): (u64, i64), beams: &[(i64, i64)]
             _ => {}
         }
     }
+    let barred: Vec<u64> = (stools.iter())
+        .map(|(x, z)| add("eden:stool", (*x, *z, 0)))
+        .collect();
     // The test world's open ground ends with the last 16 m square a thing reaches: stools far out keep it open.
     for dx in [-12_500, 0, 12_500] {
         add("eden:stool", (dx, -13_000, 0));
@@ -169,7 +183,10 @@ fn row(tag: &str, filled: &[u64], (joins, off): (u64, i64), beams: &[(i64, i64)]
         build,
         frames: frames.iter().map(|k| ids[k]).collect(),
         beams: part.iter().map(|k| ids[k]).collect(),
+        stools: barred.iter().map(|k| ids[k]).collect(),
         from: world_tick(&w),
+        socket,
+        author,
         w,
         _server: server,
         _hands: hands,
@@ -239,7 +256,7 @@ impl Row {
 /// one, comes to stand nearer to the foot of the other on the way, and all four turned to that.
 #[test]
 fn i9142_a_crew_lifts_the_long_part_it_first_walks_to() {
-    let row = row("choice-kept", &[], (4, -9), &EAST);
+    let row = row("choice-kept", &[], (4, -9), &EAST, &[]);
     let lifted = row.first_lift(Duration::from_secs(60));
     let part = lifted.expect("a frame is lifted");
     assert_eq!(
@@ -253,7 +270,7 @@ fn i9142_a_crew_lifts_the_long_part_it_first_walks_to() {
 /// whose holder then stood in the beam's way for good.
 #[test]
 fn i9142_a_part_like_the_one_without_a_way_goes_in_from_the_other_side() {
-    let row = row("like", &[], (6, -9), &BOTH_SIDES);
+    let row = row("like", &[], (6, -9), &BOTH_SIDES, &[]);
     let got = row.fills(5, Duration::from_secs(360));
     assert_eq!(got, row.beams[2], "the one that lies to the west");
 }
@@ -262,6 +279,49 @@ fn i9142_a_part_like_the_one_without_a_way_goes_in_from_the_other_side() {
 /// it from outside while the bay beside it already stands. Before, its lay had its head in that bay: it was never raised.
 #[test]
 fn i9142_the_last_frame_of_a_row_is_raised_from_outside_it() {
-    let row = row("outside", &[1, 2, 3, 4, 5, 6], (4, -9), &EAST);
+    let row = row("outside", &[1, 2, 3, 4, 5, 6], (4, -9), &EAST, &[]);
     assert_eq!(row.fills(7, Duration::from_secs(150)), row.frames[0]);
+}
+
+/// Two stools bar the ground the middle frame would be raised from, on both sides of it, and neither end's. The ends wait
+/// for the middle: with both of them up there would be no ground left for it at all. The stools gone, it goes up. Before,
+/// the build went on with an end.
+#[test]
+fn i9142_the_ends_of_a_row_wait_for_the_middle_while_its_ground_is_barred() {
+    let row = row(
+        "middle",
+        &[],
+        (4, -9),
+        &EAST,
+        &[(0, 1_000), (0, -1_000)],
+    );
+    let ends = || {
+        let (copy, _) = served_copy(&row.w);
+        [2, 7].map(|k| in_slot(copy.tree(), row.site, k))
+    };
+    // Until the build has said that a stool is in the way, and a while on.
+    let mut barred = None;
+    loop {
+        let since = world_since(&row.w, row.from);
+        let said = row.said();
+        assert_eq!(ends(), [None; 2], "after {since:?}; said {said:?}");
+        let names = |s: &String| row.stools.iter().any(|id| s.contains(&show(*id)));
+        if barred.is_none() && said.iter().any(names) {
+            println!("barred after {since:?}: {said:?}");
+            barred = Some(since);
+        }
+        if barred.is_some_and(|b| since > b + Duration::from_secs(120)) {
+            break;
+        }
+        assert!(since < Duration::from_secs(400), "never barred: {said:?}");
+        pass(&row.w, Duration::from_secs(1));
+    }
+    let gone: Vec<Op> = (row.stools.iter())
+        .map(|id| Op::Remove {
+            node: Ref::Node(*id),
+        })
+        .collect();
+    super::member_wait::edit_more(&row.w, &row.socket, row.author, &gone);
+    row.fills(1, Duration::from_secs(700));
+    assert_eq!(ends(), [None; 2], "the middle is the first; said {:?}", row.said());
 }
