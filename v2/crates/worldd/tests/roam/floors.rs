@@ -290,7 +290,7 @@ fn it_makes_way_for_one_who_comes_in() {
         }
     }
     println!("their rooms overlapped by {} mm at most", overlap / 1_000);
-    // On the open ground too it looks up within a quarter of a second.
+    // On the open ground too it looks up every quarter of a second while somebody is near.
     assert_eq!(soon.len(), 12, "it minded each of them");
     assert!(soon.iter().all(|(ms, _)| *ms <= 1_000), "{soon:?}");
     assert!(overlap <= 0, "nobody walked into it");
