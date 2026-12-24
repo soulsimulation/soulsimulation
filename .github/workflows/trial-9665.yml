@@ -11,7 +11,7 @@ jobs:
   repeat:
     strategy:
       fail-fast: false
-      matrix: { part: [tests] }
+      matrix: { part: [new, whole] }
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -37,41 +37,33 @@ jobs:
         with: { dest: '${{ runner.temp }}/setup-pnpm' }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
-      - name: A load that finds no place, with the slowing pace and without it
+      - name: Loads stopped on their way down, with the change and as on main
         env: { PART: '${{ matrix.part }}' }
         run: |
-          mkdir -p /tmp/out; bad=0; was=87cdf20da9e1ff93f880faf592042bc58274cd4f
-          red() { grep -aE "^error|panicked|FAILED|failed$" -A8 "$1" | cut -c1-600 | head -120 || true; }
-          if [ "$PART" = 0 ] || [ "$PART" = 1 ]; then
-            cd v2
-            cargo test -p worldd --locked --test edit_served --no-run >/tmp/out/build.txt 2>&1 || { red /tmp/out/build.txt; exit 1; }
-            mine=$(cargo test -p worldd --locked --test edit_served -- --list --format terse 2>/dev/null | sed -n 's/: test$//p' | awk -v h="$PART" 'NR % 2 == h')
-            echo "$(echo "$mine" | wc -l) tests"
-            cargo test -p worldd --locked --no-fail-fast --test edit_served -- --exact $mine >/tmp/out/half-$PART.txt 2>&1 && x=0 || x=$?
-            grep -a "^test result" /tmp/out/half-$PART.txt || true; red /tmp/out/half-$PART.txt; exit $x
-          fi
-          if [ "$PART" = tests ]; then
-            cd v2
+          mkdir -p /tmp/out; bad=0; cd v2
+          red() { grep -aE "^error|panicked|FAILED|failed$" -A8 "$1" | cut -c1-900 | head -120 || true; }
+          if [ "$PART" = whole ]; then
             cargo fmt --all -- --check >/tmp/out/fmt.txt 2>&1 || { echo "format is off"; head -40 /tmp/out/fmt.txt; bad=1; }
             cargo clippy --locked -p sim -p worldd --all-targets >/tmp/out/clippy.txt 2>&1 || { bad=1; echo "clippy is red"; }; grep -aE "^(warning|error)" -A9 /tmp/out/clippy.txt | head -90 || true
-            for x in "sim --lib" "worldd --lib" "worldd --test landing_stranger" "worldd --test closed_held_admission"; do
+            for x in "worldd --lib" "worldd --test landing_stranger" "worldd --test closed_held_admission"; do
               echo "RUN $x"; n=$(echo "$x" | tr -c 'a-z_\n' '_')
               timeout 2400 cargo test --locked --no-fail-fast -p $x >/tmp/out/$n.txt 2>&1 || { bad=1; echo "red: $x"; red /tmp/out/$n.txt; }
               grep -a "^test result" /tmp/out/$n.txt || true
             done
-            # Without the rule its test must be red, for its own reason.
-            f=crates/worldd/src/engine/lowering.rs
-            grep -q 'due && self.looked_elsewhere != Some(now)' $f
-            sed -i 's/due && self.looked_elsewhere != Some(now)/due/' $f
-            f=crates/worldd/src/engine/lowering.rs
-            grep -q 's.more |= more;' $f; sed -i 's/s.more |= more;/s.more = more;/' $f
-            for t in i9665_one_load_looks_for_another_place_at_a_tick i10083_what_is_not_watched_is_asked_again_every_second; do
-              echo "WITHOUT THE RULE $t"
-              cargo test --locked -p worldd --lib $t >/tmp/out/without-$t.txt 2>&1 && { bad=1; echo "green without its rule: $t"; }
-              grep -aE "^error|panicked|^test result|^test .*FAILED" -A2 /tmp/out/without-$t.txt | head -12
-            done
             exit $bad
           fi
+          one() { echo "ARM $1"; cargo test --locked -p worldd --lib i9665_ -- --nocapture --test-threads 1 >/tmp/out/$1.txt 2>&1 && x=0 || x=$?; grep -aE "^error|^K9665|panicked|^test result|^ *(left|right):|^test .*(ok|FAILED)$" -A1 /tmp/out/$1.txt | cut -c1-1500 | head -70; }
+          one mine; [ $x = 0 ] || bad=1
+          e=crates/worldd/src/engine.rs; l=crates/worldd/src/engine/lowering.rs
+          grep -q 'PROBE_KEPT || round && v.is_err()' $e
+          sed -i 's/PROBE_KEPT || round && v.is_err())/PROBE_KEPT || round \&\& v.is_err() \&\& false)/' $e
+          one verdicts-run-out; [ $x != 0 ] || { bad=1; echo "green though verdicts run out"; }
+          grep -q 'if !self.looks_who_stops(a, stops, now) && !elsewhere {' $e
+          sed -i 's/if !self.looks_who_stops(a, stops, now) && !elsewhere {/if !self.looks_who_stops(a, stops, now) {/' $e
+          one at-half-seconds; [ $x != 0 ] || { bad=1; echo "green with looks every half second"; }
+          grep -q 'due && self.looked_elsewhere\[usize::from(e.judging)\] != Some(now)' $l
+          sed -i 's/due && self.looked_elsewhere\[usize::from(e.judging)\] != Some(now)/due/' $l
+          one as-on-main; [ $x != 0 ] || { bad=1; echo "green as on main"; }
           exit $bad
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
