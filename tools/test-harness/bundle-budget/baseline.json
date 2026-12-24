@@ -13,9 +13,9 @@
   "writtenAt": "2026-12-10T10:02:00.616Z"
  },
  "total": {
-  "files": 156,
-  "bytes": 10222017,
-  "gzip": 2955944
+  "files": 169,
+  "bytes": 11019728,
+  "gzip": 3240322
  },
  "chunks": {
   "assets/activity-spots.v1.js": {"files":1,"bytes":76572,"gzip":13585},
