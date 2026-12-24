@@ -75,14 +75,15 @@ fn state_after(dir: &Path, checkpoints: &Path, end: usize) -> String {
 /// The public state at world time `at`, read from the world's kept history in the store alone, as a page that looks back
 /// reads it; else why the history has no such moment.
 fn looked_back(bucket: &Path, dir: &Path, at: i64) -> Result<replica::effects::State, String> {
-    let store = directoryd::directory::folder::Folder::new(bucket.to_owned());
+    let folder = |at: PathBuf| directoryd::directory::folder::Folder::new(at);
     let header =
         replica::effects::Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap();
-    let keys = store.list("h/").unwrap();
+    let keys = folder(bucket.to_owned()).list("h/").unwrap();
     let key = keys.iter().find(|k| k.contains("/bundles/"));
     let key = key.ok_or_else(|| format!("no history kept: {keys:?}"))?;
-    let prefix = &key[..key.find("bundles/").unwrap()];
-    let seeked = archive::seek(&store, prefix, &header, at);
+    // A fork's index names its bundles within the world's own part of the store.
+    let own = folder(bucket.join(&key[..key.find("/bundles/").unwrap()]));
+    let seeked = archive::seek(&own, "", &header, at);
     Ok(seeked.map_err(|e| format!("{}: {}", e.name, e.detail))?.state)
 }
 
