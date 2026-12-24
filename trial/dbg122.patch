@@ -1,0 +1,72 @@
+diff --git a/v2/crates/worldd/src/assembly.rs b/v2/crates/worldd/src/assembly.rs
+index 73be2ac891..dab0aeabee 100644
+--- a/v2/crates/worldd/src/assembly.rs
++++ b/v2/crates/worldd/src/assembly.rs
+@@ -7441,6 +7441,7 @@ impl Assembly {
+             tested: reason.tested,
+         };
+         let refusal = said.refusal.clone();
++        eprintln!("DBG {} skip {slot}: {} {}", now / 50_000, refusal.name, refusal.detail);
+         self.skipped.insert(
+             (plan, slot),
+             Skipped {
+diff --git a/v2/crates/worldd/src/steps.rs b/v2/crates/worldd/src/steps.rs
+index bc7c8247a7..dcda59eb60 100644
+--- a/v2/crates/worldd/src/steps.rs
++++ b/v2/crates/worldd/src/steps.rs
+@@ -8537,6 +8537,9 @@ impl Engine {
+             return r;
+         };
+         let cause = crate::assembly::Stall::of(tested);
++        if now % 5_000_000 < 50_000 {
++            eprintln!("DBG {} refused there {place:?} {tested:?} {} {}", now / 50_000, r.name, r.detail);
++        }
+         if !asm.stalls(crew, now, cause, i64::MAX, 0) {
+             return r;
+         }
+diff --git a/v2/crates/worldd/tests/edit_served/member_variants.rs b/v2/crates/worldd/tests/edit_served/member_variants.rs
+index 836852ac12..69aa1a7653 100644
+--- a/v2/crates/worldd/tests/edit_served/member_variants.rs
++++ b/v2/crates/worldd/tests/edit_served/member_variants.rs
+@@ -1088,6 +1088,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
+     let mut cloth = None;
+     let mut crews: BTreeMap<Id, String> = BTreeMap::new();
+     let mut busy = true;
++    let mut lay_dbg: BTreeMap<Id, Vec3> = BTreeMap::new();
+     let began = Instant::now();
+     let mut unbalanced_from: Option<i64> = None;
+     let mut lifted_at: Option<(Id, Vec3, usize)> = None;
+@@ -1227,11 +1228,32 @@ fn run(name: &'static str, tag: &str, v: Variant) {
+                 _ => String::new(),
+             };
+             if now != reason {
+-                eprintln!("{name}: tick {} waits {now:?}", tick - row.from);
++                let f: Vec<_> = feet.iter().map(|f| ((f.x - point(0, 0).x) / 1000, (f.z - point(0, 0).z) / 1000)).collect();
++                eprintln!("{name}: tick {} waits {now:?} feet {f:?}", tick - row.from);
+                 got_on = tick;
+                 said_since = (!now.is_empty()).then_some(tick);
+                 reason = now;
+             }
++            for (id, l) in staged.iter().filter(|(_, l)| l.starts_with("frame")) {
++                let n = t.node(t.handle(*id).unwrap()).unwrap();
++                let p = n.place().unwrap();
++                let on = n.parent() == Some(w.ground);
++                if on && lay_dbg.insert(*id, p.position) != Some(p.position) {
++                    let q = p.orientation.rotate(v3(0, M, 0)).unwrap();
++                    let o = point(0, 0);
++                    eprintln!(
++                        "{name}: tick {} {l} lies at {} {} mm, along {} {}",
++                        tick - row.from,
++                        (p.position.x - o.x) / 1000,
++                        (p.position.z - o.z) / 1000,
++                        q.x / 1000,
++                        q.z / 1000
++                    );
++                }
++                if !on {
++                    lay_dbg.remove(id);
++                }
++            }
+             for (k, _) in slots.iter().enumerate() {
+                 let k = k as u64 + 1;
+                 match (in_slot(t, site, k), placed.get(&k)) {
