@@ -363,7 +363,7 @@ impl Measures {
         }
         // trial only: every step over 15 ms, when it ended by the wall clock and its phases, to lay beside the samples
         let spent = sim::spent::take();
-        if total > 15_000 {
+        if total > 15_000 || spent[8..].iter().any(|n| *n > 0) {
             let end = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_micros());
