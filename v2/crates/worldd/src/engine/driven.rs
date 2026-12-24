@@ -558,7 +558,7 @@ impl Engine {
     }
 
     /// The same step for each thing that goes from stop to stop (#10182): what is in its way is asked only of one with
-    /// something that moves about it.
+    /// something that moves about it, its own riders left out.
     fn lines_on(&mut self, c: &Controller, at: Micros) {
         let Some(ground) = self.road.ground.as_ref().map(|g| g.0) else {
             return;
@@ -566,7 +566,9 @@ impl Engine {
         let all = self.lines.about(at);
         for &(id, p, far) in &all {
             let close = |q: Xz, r: i64| (0..2).all(|k| (p[k] - q[k]).abs() < far + r);
-            let near = !c.near().bodies_within(ground, p, far).is_empty()
+            let rides = |b: Id| c.body(b).is_some_and(|b| b.pose.frame.node == id);
+            let about = c.near().bodies_within(ground, p, far);
+            let near = about.iter().any(|&(b, _)| !rides(b))
                 || c.crossers().any(|b| close(sim::index::place_of(b).1, 0))
                 || self.loads_about(ground).any(|(_, q, r)| close(q, r))
                 || all.iter().any(|&(other, q, r)| other != id && close(q, r))
