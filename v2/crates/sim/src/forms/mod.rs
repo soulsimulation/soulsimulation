@@ -2838,7 +2838,15 @@ impl Forms {
                         "what this act takes of {} is kept for {}, {}",
                         show(node),
                         show(other.body),
-                        kept_from(until, now, if links_only { "choose something else, or " } else { "" })
+                        kept_from(
+                            until,
+                            now,
+                            if links_only {
+                                "choose something else, or "
+                            } else {
+                                ""
+                            }
+                        )
                     ),
                 });
             }
@@ -5433,7 +5441,7 @@ impl Forms {
         // #10423: a sit held all its step by who crosses its way is refused for that, naming who; any other step past
         // its time says which it was.
         if let Some(r) = self.way_crossed(w, run) {
-            self.refused(w, run, r, t.due);
+            self.end_refused(w, run, r, t.due);
             return true;
         }
         self.refusal = self.past_deadline(run);

@@ -3218,7 +3218,10 @@ impl Bodies {
     /// #10423: who is in the way of the bare sit or lie that act `id` still waits to begin, with what to do next, named by
     /// the hiding rule of the wait's own words. None for any other act, or with nobody in its way.
     pub fn sit_held_by(&self, tree: &Tree, id: Id) -> Option<String> {
-        let w = self.waiting.iter().find(|w| w.id == id && w.stance.is_some())?;
+        let w = self
+            .waiting
+            .iter()
+            .find(|w| w.id == id && w.stance.is_some())?;
         let r = (self.slots).way_refused(&self.runner.controller, w.body, w.place?)?;
         let words = sim::forms::way_waited(r).detail;
         Some(self.way_unnamed(tree, w.body, (w.place?, None), words))

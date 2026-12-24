@@ -5977,14 +5977,23 @@ fn i10423_a_walk_stopped_by_no_walker_says_what_to_do_next() {
     let (a, b) = (id(5), id(6));
     let show = replica::world_model::show;
     let one = stopped_by(&[Some(a)], "a post");
-    assert!(one.starts_with(&format!("{} is in the way, in its place", show(a))), "{one}");
+    assert!(
+        one.starts_with(&format!("{} is in the way, in its place", show(a))),
+        "{one}"
+    );
     let two = stopped_by(&[Some(a), Some(b)], "a post");
-    assert!(two.starts_with(&format!("{} and {} are in the way", show(a), show(b))), "{two}");
+    assert!(
+        two.starts_with(&format!("{} and {} are in the way", show(a), show(b))),
+        "{two}"
+    );
     let hidden = stopped_by(&[None], "a post");
     assert!(hidden.starts_with("somebody is in the way"), "{hidden}");
     let thing = stopped_by(&[], "a post");
     assert!(thing.starts_with("a post; "), "{thing}");
     for words in [one, two, hidden, thing] {
-        assert!(words.contains("; next: walk to another point first"), "{words}");
+        assert!(
+            words.contains("; next: walk to another point first"),
+            "{words}"
+        );
     }
 }
