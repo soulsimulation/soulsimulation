@@ -141,10 +141,12 @@ export const REACH = 'reach';
 export function reachAt(at: number, touch: [number, number, number], slot: number | null): Gesture {
   return { start: at - REACH_IN, end: at + REACH_HOLD + REACH_OUT, activity: REACH, touch, ...(slot !== null ? { slot } : {}) };
 }
-/** Adds a gesture in the order of its start (a reach starts before the moment the part with it was read). */
+/** Adds a gesture in the order of its start (a reach starts before the moment the part with it was read). Of a move and a
+ *  reach that start at one moment the reach is the later, whichever is read first: the hand must be at its thing. */
 export function addGesture(gestures: Gesture[], g: Gesture): void {
   let i = gestures.length;
-  while (i > 0 && gestures[i - 1].start > g.start) i--;
+  const later = (x: Gesture) => x.start > g.start || (x.start === g.start && x.activity === REACH && g.activity !== REACH);
+  while (i > 0 && later(gestures[i - 1])) i--;
   gestures.splice(i, 0, g);
 }
 
@@ -192,9 +194,10 @@ export function endReading(gestures: Gesture[], at: number): void {
 }
 
 /** #5064: a repeated toss of a held thing (a move whose drawing is a `toss`, `content/draws`, at the thing the body
- *  holds): the thing, the hand that holds it (the other hand, the one the move claims, is the free one) and the move's
- *  planned end, world µs, which a cut (`Gesture.end`) never changes. */
-export type Juggle = { item: string; hand: 'left' | 'right'; until: number };
+ *  holds): the thing, the hand that holds it, the body's hand slot it is in where the page knows it (that slot's hand is
+ *  then drawn, bridge.ts: a record made before #10386 names the free hand, one made since the hand that holds it) and the
+ *  move's planned end, world µs, which a cut (`Gesture.end`) never changes. */
+export type Juggle = { item: string; hand: 'left' | 'right'; slot?: number; until: number };
 /** The moves the page draws as a held thing's pieces in the air (`mars/viewer/engine/items/juggle.ts`'s pattern). */
 const TOSSES: ReadonlySet<string> = new Set(Object.entries(DRAWS).filter(([, d]) => d.toss).map(([m]) => m));
 /** A tossing move's record at a thing (its target, the thing in the hand: the form needs it held) as a gesture with no
@@ -203,7 +206,7 @@ export function juggleFrom(move: { name: string; start: number; ends: readonly n
   const last = move.ends[move.ends.length - 1];
   if (!TOSSES.has(move.name.slice(move.name.indexOf(':') + 1).split('@')[0]) || !move.target || !(last > move.start)) return null;
   const hands = (move.limbs ?? []).filter(x => x === 'souls:hand-left' || x === 'souls:hand-right');
-  const hand = hands.length === 1 && hands[0] === 'souls:hand-right' ? 'left' : 'right';
+  const hand = hands.length === 1 && hands[0] === 'souls:hand-left' ? 'left' : 'right';
   return { start: move.start, end: last, activity: null, juggle: { item: move.target, hand, until: last }, ...(move.run ? { run: move.run } : {}) };
 }
 
@@ -282,20 +285,22 @@ export function reachesCut(gestures: readonly Gesture[] | undefined, moves: read
  *  clock. Where a hand's own overlap, the one by which it is farther out at `t` says it, the later of two alike: kept to the first,
  *  the hand was out again in one frame when that was over; then a fifth number says when the first of them began, and a sixth the one it goes over to within this tick. A hand that is back
  *  stays in it as long as the others go on, so that its arm has something to ease out of. Null while no two overlap (`touchAt`, `gestureHandAt` and the activity's age say it), and
- *  after a move that cuts them (as `reachNow`). */
+ *  after a move that cuts them (as `reachNow`). A reach that begins in the very tick such a move cut another says its own too: the
+ *  body is said to reach on, with no word of a new one. */
 export function reachesAt(gestures: readonly Gesture[] | undefined, t: number): Reaches | null {
   let out: Reaches = {}, over: Partial<Record<'left' | 'right', number>> = {}, starts: Partial<Record<'left' | 'right', number[]>> = {}, overlap = false;
-  const clear = () => { out = {}; over = {}; starts = {}; overlap = false; };
+  let cutIn = NaN; // the tick in which a move cut a reach short
+  const clear = () => { out = {}; over = {}; starts = {}; overlap = false; }, tickOf = (us: number) => Math.ceil(us / TICK);
   for (const g of gestures ?? []) {
     if (g.start > t) break;
     if (g.activity === REACH) {
-      if (Object.values(over).some((end) => g.start <= end)) overlap = true; else clear();
+      if (Object.values(over).some((end) => g.start <= end)) overlap = true; else { clear(); overlap = tickOf(g.start) === cutIn; }
       const hand = g.hand ?? 'right', at = pointOf(g, g.start), last = over[hand];
       const begun = starts[hand] = [...(last !== undefined && g.start <= last ? starts[hand]! : []), g.start];
       const by = (u: number) => begun.reduce((x, y) => (outAfter(u - y) >= outAfter(u - x) ? y : x)), start = by(t), next = by(t + TICK);
       if (at) out[hand] = start !== next ? [...at, start, begun[0], next] : start !== begun[0] ? [...at, start, begun[0]] : [...at, start];
       over[hand] = g.end;
-    } else if (!g.activity || !LOOPS.has(g.activity)) clear();
+    } else if (!g.activity || !LOOPS.has(g.activity)) { if (Object.values(over).some((end) => g.start < end)) cutIn = tickOf(g.start); clear(); }
   }
   return overlap ? out : null;
 }
@@ -320,13 +325,31 @@ export function towardAt(gestures: readonly Gesture[] | undefined, t: number): [
 /** How long a one-hand gesture's recorded hand still names the arm after its end, µs: past a wave's own return
  *  (wave-blend.ts, 2 s) and a gesture's crossfade back to rest, so the arm that lowers is the arm that rose. */
 export const HAND_RETURN = 2_500_000;
-/** #6028: the hand the world recorded for the newest begun one-hand gesture (ONE_HAND_GESTURES), while it plays and
- *  returns. Other moves (a look or a nod over a wave, a point on its own arm) leave it as it is. Null when that gesture
+/** #6028: the hand the world recorded for the one-hand gesture (ONE_HAND_GESTURES) that is drawn, or, under another move (a look or
+ *  a nod over a wave) and as its arm returns, for the one that ends last. Null when that gesture
  *  names two hands or none, or there is none (drawn as it always was). */
 export function gestureHandAt(gestures: readonly Gesture[] | undefined, t: number): 'left' | 'right' | null {
-  let g: Gesture | undefined;
-  for (const candidate of gestures ?? []) if (candidate.start <= t && candidate.activity && ONE_HAND_GESTURES.has(candidate.activity)) g = candidate;
+  const oneHand = (g: Gesture | null) => !!g?.activity && ONE_HAND_GESTURES.has(g.activity);
+  let g = gestureNow(gestures, t);
+  if (!oneHand(g)) { g = null; for (const x of gestures ?? []) if (x.start <= t && oneHand(x) && (!g || x.end >= g.end)) g = x; }
   return g?.hand && t < g.end + HAND_RETURN ? g.hand : null;
+}
+
+/** #10373: the hand the world recorded for the looped move under way at `t` (a diner's eating), while it goes on, also under a
+ *  reach or another move of the other hand, and while its arm returns; null when it names two hands or none, or there is none. */
+export function loopHandAt(gestures: readonly Gesture[] | undefined, t: number): 'left' | 'right' | null {
+  let g: Gesture | undefined;
+  for (const x of gestures ?? []) if (x.start <= t && x.activity && LOOPS.has(x.activity)) g = x;
+  return g?.hand && t < g.end + HAND_RETURN ? g.hand : null;
+}
+
+/** #10451: the hand the world recorded for the move that is drawn at `t`: a hand that holds a thing leaves its hold for its own
+ *  move only. Of the drawn one alone, so the hand changes in the frame the activity does, where the arms' ease begins: with an
+ *  older move still going on under it, it would jump as that one ended. Null when it names two hands or none, and for a reach,
+ *  which the page draws and the world does not name. */
+export function moveHandAt(gestures: readonly Gesture[] | undefined, t: number): 'left' | 'right' | null {
+  const g = gestureNow(gestures, t);
+  return g?.activity && g.activity !== REACH && g.hand ? g.hand : null;
 }
 
 /** The activity of the gesture playing at world time t, or null (none, or a hand hold). */

@@ -21,6 +21,38 @@ export const domeUniforms = {
   uAirMoonNear: { value: new THREE.Vector4(0, -1, 0, 0) },
   uAirMoonFar: { value: new THREE.Vector4(0, -1, 0, 0) },
 };
+/** The air of this sky without what stands in it: its dust, darker away from the sun, and the glow about it. Land far away fades into
+ *  the same (../ground/skyline.ts). Wants uHorizon and uSun, as the page's sky has them. */
+export const AIR_BEHIND = /* glsl */`
+// one very wide, faint bank of dust, soft on top, a little firmer below, where its own shade lies. x: its light, y: its shade
+vec2 airBank( vec2 f, float turn, float height, vec2 soft, float bend, float y ) {
+  vec2 to = vec2( cos( turn ), sin( turn ) ); float s = f.x * to.y - f.y * to.x;
+  float t = y - height - 0.05 * sin( s * 2.4 + bend ) - 0.018 * sin( s * 5.3 + bend * 3.1 );
+  return smoothstep( - 0.15, 0.95, dot( f, to ) ) * vec2( exp( - t * t / ( t > 0.0 ? soft.x : soft.y ) ), exp( - ( t + 0.13 ) * ( t + 0.13 ) / 0.009 ) );
+}
+// haze that thickens toward the horizon, on some sides more than on others, and two banks in it. No lookups: a few waves
+vec3 airDust( vec3 col, vec3 d ) {
+  float y = max( d.y, 0.0 ); vec2 f = d.xz / max( length( d.xz ), 1e-3 );
+  float side = 0.55 * sin( dot( f, vec2( 2.1, 1.4 ) ) + uAirDust.x ) + 0.45 * sin( dot( f, vec2( - 1.8, 2.7 ) ) + uAirDust.y + 2.1 );
+  col = mix( col, uHorizon * vec3( 1.06, 1.05, 1.03 ), exp( - y / ( 0.12 + 0.065 * side ) ) * ( 0.6 + 0.3 * side ) * uAirDust.z );
+  vec2 bank = airBank( f, uAirDust.x + 0.9, 0.21, vec2( 0.016, 0.008 ), 1.0, y ) + vec2( 0.8, 0.6 ) * airBank( f, uAirDust.y + 3.6, 0.43, vec2( 0.03, 0.016 ), 2.3, y );
+  return col * ( 1.0 + uAirDust.z * ( bank.x * vec3( 0.28, 0.265, 0.225 ) - bank.y * vec3( 0.075, 0.09, 0.11 ) ) );
+}
+vec3 airEven( vec3 col, vec3 d, float off ) {
+  if ( uAirDust.z > 0.0 ) col = airDust( col, d );
+  // away from the sun the sky is darker, more so when it is low
+  return col * ( 1.0 - mix( 0.14 * uAirDust.z, 0.12, uAirSun.x ) * smoothstep( 0.4, 1.8, off ) );
+}
+vec3 airGlow( vec3 col, vec3 d, float off ) {
+  float low = uAirSun.x, dusty = mix( 0.65, 1.0, smoothstep( - 0.03, 0.14, d.y ) );
+  col += uAirAround.rgb * exp( - off * uAirAround.w ) * mix( 1.0, dusty, low );
+  // beside the sun: a small bright heart and a softer glow about it, both stronger the lower it stands
+  float heart = mix( exp( - off * 24.0 ) + 0.5 * exp( - off * 8.0 ), 3.5 * exp( - off * 28.0 ) + 1.1 * exp( - off * 7.5 ), low );
+  col = mix( col, uAirNear.rgb, ( 1.0 - exp( - uAirNear.w * heart ) ) * mix( 1.0, dusty, low ) );
+  return col;
+}
+`;
+export const AIR_UNIFORMS = 'uniform vec4 uAirAround, uAirNear, uAirSun, uAirDust;';
 const PARS = /* glsl */`
 uniform vec4 uAirAround, uAirNear, uAirSun, uAirDust, uAirMoonNear, uAirMoonFar; uniform vec3 uAirIce;
 // one star in a lit cell; few are bright and many are faint, as counts of real ones go
@@ -44,25 +76,9 @@ vec3 airMoon( vec3 col, vec3 d, vec4 moon, float radius, float shape ) {
   float lit = smoothstep( - 0.05, 0.35, dot( n, uSun.xyz ) ), pits = 1.0 - shape * 0.45 * smoothstep( 0.5, 0.75, texture2D( uNoise, p * 0.4 + 0.3 ).b );
   return mix( col, max( col, vec3( 0.74, 0.7, 0.64 ) * ( lit * pits + 0.02 ) ), smoothstep( 1.0 + edge, 1.0 - edge, r ) * moon.w );
 }
-// one very wide, faint bank of dust, soft on top, a little firmer below, where its own shade lies. x: its light, y: its shade
-vec2 airBank( vec2 f, float turn, float height, vec2 soft, float bend, float y ) {
-  vec2 to = vec2( cos( turn ), sin( turn ) ); float s = f.x * to.y - f.y * to.x;
-  float t = y - height - 0.05 * sin( s * 2.4 + bend ) - 0.018 * sin( s * 5.3 + bend * 3.1 );
-  return smoothstep( - 0.15, 0.95, dot( f, to ) ) * vec2( exp( - t * t / ( t > 0.0 ? soft.x : soft.y ) ), exp( - ( t + 0.13 ) * ( t + 0.13 ) / 0.009 ) );
-}
-// haze that thickens toward the horizon, on some sides more than on others, and two banks in it. No lookups: a few waves
-vec3 airDust( vec3 col, vec3 d ) {
-  float y = max( d.y, 0.0 ); vec2 f = d.xz / max( length( d.xz ), 1e-3 );
-  float side = 0.55 * sin( dot( f, vec2( 2.1, 1.4 ) ) + uAirDust.x ) + 0.45 * sin( dot( f, vec2( - 1.8, 2.7 ) ) + uAirDust.y + 2.1 );
-  col = mix( col, uHorizon * vec3( 1.06, 1.05, 1.03 ), exp( - y / ( 0.12 + 0.065 * side ) ) * ( 0.6 + 0.3 * side ) * uAirDust.z );
-  vec2 bank = airBank( f, uAirDust.x + 0.9, 0.21, vec2( 0.016, 0.008 ), 1.0, y ) + vec2( 0.8, 0.6 ) * airBank( f, uAirDust.y + 3.6, 0.43, vec2( 0.03, 0.016 ), 2.3, y );
-  return col * ( 1.0 + uAirDust.z * ( bank.x * vec3( 0.28, 0.265, 0.225 ) - bank.y * vec3( 0.075, 0.09, 0.11 ) ) );
-}
-vec3 airSky( vec3 col, vec3 d, float up ) {
-  float off = length( d - uSun.xyz ), low = uAirSun.x, pixel = length( fwidth( d ) ), dusty = mix( 0.65, 1.0, smoothstep( - 0.03, 0.14, d.y ) );
-  if ( uAirDust.z > 0.0 ) col = airDust( col, d );
-  // away from the sun the sky is darker, more so when it is low
-  col *= 1.0 - mix( 0.14 * uAirDust.z, 0.12, low ) * smoothstep( 0.4, 1.8, off );
+${AIR_BEHIND}vec3 airSky( vec3 col, vec3 d, float up ) {
+  float off = length( d - uSun.xyz ), low = uAirSun.x, pixel = length( fwidth( d ) );
+  col = airEven( col, d, off );
   if ( uAirSun.w > 0.0 && d.y > 0.0 ) {
     vec3 s = uStarRot * d;
     // the Milky Way: a narrow uneven band with a dark lane; whole turns of the noise go round it, so it has no seam.
@@ -75,10 +91,7 @@ vec3 airSky( vec3 col, vec3 d, float up ) {
     if ( milky > 0.03 ) stars += airStars( s, 330.0, 1.0 - 0.75 * milky, 0.045, 0.22, pixel );
     col += ( stars + vec3( 0.0075, 0.0072, 0.0068 ) * milky ) * uAirSun.w * smoothstep( 0.0, 0.2, d.y );
   }
-  col += uAirAround.rgb * exp( - off * uAirAround.w ) * mix( 1.0, dusty, low );
-  // beside the sun: a small bright heart and a softer glow about it, both stronger the lower it stands
-  float heart = mix( exp( - off * 24.0 ) + 0.5 * exp( - off * 8.0 ), 3.5 * exp( - off * 28.0 ) + 1.1 * exp( - off * 7.5 ), low );
-  col = mix( col, uAirNear.rgb, ( 1.0 - exp( - uAirNear.w * heart ) ) * mix( 1.0, dusty, low ) );
+  col = airGlow( col, d, off );
   col = airMoon( col, d, uAirMoonFar, 0.0014, 0.0 );
   col = airMoon( col, d, uAirMoonNear, 0.006, 1.0 );
   if ( uSun.w > 0.0 ) { float edge = max( fwidth( off ), 1e-5 ); col = mix( col, max( col, mix( vec3( 1.0 ), uAirNear.rgb, low * 0.5 ) * 1.1 ), smoothstep( uAirSun.y + edge, uAirSun.y - edge, off ) * uSun.w ); }

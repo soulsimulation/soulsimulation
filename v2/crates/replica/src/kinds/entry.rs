@@ -104,6 +104,17 @@ pub fn entry_to_kind(json: &str) -> Result<String, String> {
                     (2, v.get("palettes").map(diag).transpose()?),
                 ]),
             ),
+            // A thing the world itself moves (#10179): how far, how fast and how long its rests are, and its body.
+            "roams" => (
+                12,
+                map(&[
+                    (1, v.get("within_mm").map(diag).transpose()?),
+                    (2, v.get("speed_mm_s").map(diag).transpose()?),
+                    (3, v.get("hurry_mm_s").map(diag).transpose()?),
+                    (4, v.get("rest_us").map(diag).transpose()?),
+                    (5, v.get("body").map(quoted).transpose()?),
+                ]),
+            ),
             "loose" => (
                 19,
                 map(&[

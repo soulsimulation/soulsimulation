@@ -17,6 +17,9 @@ use replica::views::Level;
 use replica::world_model::Audience;
 use std::process::Command;
 
+mod far_ground;
+mod first_cut;
+
 thread_local! {
     /// Replays with the whole-state reference path instead of the tree-reading one (#3667's regression).
     pub(super) static WHOLE_STATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -4502,6 +4505,7 @@ fn i3948_a_hide_beside_a_public_change_still_leaves_the_public_state() {
                 &h,
                 Some((&i3948_closed(&h), true)),
                 Some(&out.inside),
+                &Default::default(),
                 actual.tree()
             )
             .unwrap()
@@ -5038,7 +5042,14 @@ fn ends_run(incremental: bool) -> (Vec<u8>, Vec<(&'static str, bool)>) {
         }
         // The reader holds the source's public state after each.
         let closed = i3948_closed(&h);
-        let truth = shown(&h, Some((&closed, out.unnames)), None, actual.tree()).unwrap();
+        let truth = shown(
+            &h,
+            Some((&closed, out.unnames)),
+            None,
+            &Default::default(),
+            actual.tree(),
+        )
+        .unwrap();
         assert_eq!(out.public_player().state(), &truth, "{what}");
     }
     let mut all = Vec::new();
@@ -6211,6 +6222,7 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
     };
     let head = |s: &Path| s.join(format!("stream-recovery/{}/head", id_of(&h)));
     let why = "stream-recovery: baseline differs from canonical prefix";
+    const HIDES: &str = "ab";
 
     // The world's first stream: two records, each in a part.
     let mut out = open().unwrap();
@@ -6225,7 +6237,7 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
 
     // Set aside: the spool whole beside itself with the reason and the pointer, the store's head copied, nothing gone.
     let stored = store.list("").unwrap();
-    let a = set_aside(&spool, &pointer, &h, &store, why, 1_000).unwrap();
+    let a = set_aside(&spool, &pointer, &h, &store, why, HIDES, 1_000).unwrap();
     assert_eq!(
         (a.n, a.state.as_str(), a.why.as_str()),
         (1, ANEW_PENDING, why)
@@ -6254,13 +6266,13 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
     );
     // Again, as a start killed after any step would: the same record, nothing more moved.
     assert_eq!(
-        set_aside(&spool, &pointer, &h, &store, why, 5_000).unwrap(),
+        set_aside(&spool, &pointer, &h, &store, why, HIDES, 5_000).unwrap(),
         a
     );
     // A build without this rule ran between and left a chain of its own in the spool, refused now: a second set.
     fs::create_dir_all(head(&spool).parent().unwrap()).unwrap();
     fs::write(head(&spool), b"another build's").unwrap();
-    let other = set_aside(&spool, &pointer, &h, &store, why, 6_000).unwrap();
+    let other = set_aside(&spool, &pointer, &h, &store, why, HIDES, 6_000).unwrap();
     assert_eq!((other.n, other.state.as_str()), (2, ANEW_PENDING));
     assert!(head(&other.aside(&spool)).is_file() && head(&aside).is_file() && !spool.exists());
     // (Put back as it was for what follows.)
@@ -6342,7 +6354,7 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
     backed(&mut out);
     drop(out);
     // Refused straight after it was begun, with no start that recovered it between: not set aside again.
-    let e = set_aside(&spool, &pointer, &h, &store, why, 9_000).expect_err("not again");
+    let e = set_aside(&spool, &pointer, &h, &store, why, HIDES, 9_000).expect_err("not again");
     assert_eq!(e.name, "stream-anew-again");
     assert!(spool.exists() && !PathBuf::from(format!("{}.aside-2", spool.display())).exists());
     let again = open().unwrap();
@@ -6360,6 +6372,7 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
         &h,
         &store,
         "public-stream-format: 9",
+        HIDES,
         10_000,
     )
     .unwrap();
@@ -6389,7 +6402,16 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
     drop(out);
     // A day on, a stream begun anew and never recovered may be set aside: a third time, a third set, a third address.
     let stood = (published(), generations());
-    let c = set_aside(&spool, &pointer, &h, &store, why, 10_000 + ANEW_AGAIN_MS).unwrap();
+    let c = set_aside(
+        &spool,
+        &pointer,
+        &h,
+        &store,
+        why,
+        HIDES,
+        10_000 + ANEW_AGAIN_MS,
+    )
+    .unwrap();
     assert_eq!(c.n, 3);
     // This time from the engine's checkpoint, as a served world whose log is kept only from there: the tree at record
     // 2 and nothing else of it. A world asking to sleep does not wait: the generation begins at the log's end.
@@ -6430,7 +6452,7 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
     for n in 4..=7u64 {
         drop(open().unwrap());
         assert_eq!(Anew::read(&spool).unwrap().state, ANEW_RECOVERED);
-        let next = set_aside(&spool, &pointer, &h, &store, why, 20_000 + n as i64).unwrap();
+        let next = set_aside(&spool, &pointer, &h, &store, why, HIDES, 20_000 + n as i64).unwrap();
         assert_eq!((next.n, next.state.as_str()), (n, ANEW_PENDING));
         assert_eq!(
             Anew::kept(&spool),
@@ -6452,7 +6474,26 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
     }
     let now = published();
     assert!(stood.0.iter().all(|(p, b)| now.get(p) == Some(b)));
-    assert_eq!(Anew::read(&spool).unwrap().state, ANEW_BEGUN);
+    let begun = Anew::read(&spool).unwrap();
+    assert_eq!(begun.state, ANEW_BEGUN);
+    // Within the day by a start that hides other things than the one that began it: set aside. By the same, or where
+    // the record does not say, as an earlier build writes it, not.
+    let record = spool.with_file_name(ANEW);
+    let written = fs::read_to_string(&record).unwrap();
+    let by = |hides| set_aside(&spool, &pointer, &h, &store, why, hides, 20_010);
+    assert_eq!(by(HIDES).expect_err("the same").name, "stream-anew-again");
+    fs::write(&record, written.replace("hides ab\n", "")).unwrap();
+    assert_eq!(
+        Anew::read(&spool).unwrap(),
+        Anew {
+            hides: None,
+            ..begun
+        }
+    );
+    assert_eq!(by("cd").expect_err("unsaid").name, "stream-anew-again");
+    fs::write(&record, written).unwrap();
+    let next = by("cd").unwrap();
+    assert_eq!((next.n, next.hides.as_deref()), (8, Some("cd")));
 }
 
 /// 0.136 review: a subtree in flight across parts (its leave in one record, its arrive in the next) is landed and then
@@ -8729,6 +8770,7 @@ fn a_generation_leaves_out_kept_fields_only_when_it_begins_by_that_rule() {
                 &h,
                 Some((&closed, true)),
                 keeps.then_some(&out.inside),
+                &Default::default(),
                 actual.tree()
             )
             .unwrap()

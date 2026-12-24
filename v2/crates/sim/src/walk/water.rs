@@ -123,7 +123,7 @@ impl Water {
     /// The spot of wet ground `g` at `at` (µm), or its nearest point (a shore's end on its piece's edge).
     pub fn near(&self, map: &Map, g: Ground, at: Vec3) -> Option<Spot> {
         let (s, idx) = self.surface(g)?;
-        let (k, p) = exits::nearest(s.pieces(), at)?;
+        let (k, p) = s.nearest(at)?;
         Some(spot_at(map, *idx.get(k as usize)?, p))
     }
 
@@ -188,7 +188,7 @@ impl Water {
             Ground::Dry => dry,
             g => self.surface(g)?.0,
         };
-        exits::nearest(s.pieces(), p).map(|(_, q)| q)
+        s.nearest(p).map(|(_, q)| q)
     }
 }
 

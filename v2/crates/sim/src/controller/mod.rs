@@ -723,6 +723,9 @@ pub struct Controller {
     /// Where each body not being carried across a link stands, kept as the bodies move: "who is near" (N16). A body
     /// the world carries by its own rule (N10's walk-out) stays on its node, and in the index.
     near: Index,
+    /// Which way each body held in a place would lie there, head to feet, on the floor it is marked on, 1 m long
+    /// ([`Controller::mark_held`]).
+    held_along: BTreeMap<Id, [i64; 2]>,
     /// The bodies being carried across a link now, out of `near` while they cross (#6719: a walker still sees them,
     /// through their frames, [`Controller::crossers`]).
     crossing: BTreeSet<Id>,
@@ -965,6 +968,7 @@ impl Controller {
     pub fn remove(&mut self, body: Id) -> bool {
         self.woken.remove(&body);
         self.near.remove_body(body);
+        self.held_along.remove(&body);
         self.crossing.remove(&body);
         let was = self
             .bodies
@@ -1304,9 +1308,10 @@ impl Controller {
     }
 
     /// Enters `body`, held in a slot, among the near at `at` (x, z, µm) on `node`: where it is held on the floor its
-    /// seat stands on, so who is near sees it there and not where it last stood (#6995). False, and nothing marked, when
-    /// it is not held in a slot.
-    pub fn mark_held(&mut self, body: Id, node: Id, at: [i64; 2]) -> bool {
+    /// seat stands on, so who is near sees it there and not where it last stood (#6995). `front` is the way its place
+    /// faces on that floor, 1 m long: somebody lying there has the feet that way. False, and nothing marked, when it is
+    /// not held in a slot.
+    pub fn mark_held(&mut self, body: Id, node: Id, at: [i64; 2], front: [i64; 2]) -> bool {
         let held = self
             .rested
             .get(&body)
@@ -1316,7 +1321,22 @@ impl Controller {
             return false;
         }
         self.near.put_body(body, node, at);
+        self.held_along.insert(body, front);
         true
+    }
+
+    /// The way `b` lies, head to feet, on the floor where the near have it (x, z, 1 m long); `None` for one that does not
+    /// lie (#10258). One on the ground lies the way it faced.
+    pub fn lies_along(&self, b: &Moved) -> Option<[i64; 2]> {
+        // Nobody who moves over the ground lies: most of those near a walker are asked no further.
+        if b.linear != Vec3::ZERO || self.input(b.id)?.stance != Stance::Lie {
+            return None;
+        }
+        if b.pose.support == Support::Slot {
+            return self.held_along.get(&b.id).copied();
+        }
+        let front = b.pose.orientation.rotate(Vec3::new(1_000_000, 0, 0)).ok()?;
+        Some([front.x, front.z])
     }
 
     /// Hands `body`, held in a slot, over into `frame`, another slot, at `position` in its frame turned by `turn`, for
@@ -1375,6 +1395,7 @@ impl Controller {
             placed.pose,
         )?;
         self.woken.remove(&body);
+        self.held_along.remove(&body);
         if let Some(s) = self.bodies.get_mut(&body) {
             s.moved = placed.with_height(s.build.height_mm);
             s.ground = Ground::Dry;
@@ -1427,6 +1448,15 @@ impl Controller {
         let mut b = *body;
         surface.step(&mut b, input, dt, at)?;
         Ok(b)
+    }
+
+    /// Whether the next step of `body` on `surface`, its own, by `input` would be refused: a dry run of the step it takes
+    /// ([`Surface::step_beside`]), with everybody near as the last tick left them.
+    pub fn refuses(&self, surface: &Surface, body: Id, input: ControllerInput, dt: Micros) -> bool {
+        self.body(body).is_some_and(|me| {
+            let (mut b, ground) = (*me, self.ground(body));
+            beside(surface, &mut b, input, ground, dt, 0, (&self.near, body)).is_err()
+        })
     }
 
     /// Carries `body` along `track` from the next step, if `driver` holds its locomotion; its velocity input goes to
@@ -1902,6 +1932,27 @@ impl Controller {
             })
     }
 
+    /// Whether another body being carried across `track`'s link the same way has as much of its way left, to within
+    /// `room`, as `body` would have along `track` (#10258). A link's line is one track whatever its width and ends at
+    /// one place, so two who set out on it abreast would go along it, and land, as one: a crossing waits until the one
+    /// before it is that far ahead. None for the world's own carry, which crosses no link.
+    pub fn abreast(&self, body: Id, track: &Track, room: i64) -> bool {
+        let (Some(link), Some(me)) = (track.link, self.body(body)) else {
+            return false;
+        };
+        let left = line_len(me.pose.position, &track.line);
+        self.bodies
+            .iter()
+            .filter(|(id, _)| **id != body)
+            .any(|(_, s)| {
+                s.track.as_ref().is_some_and(|t| {
+                    t.link == Some(link)
+                        && t.to == track.to
+                        && (line_len(s.moved.pose.position, &t.line) - left).abs() < room
+                })
+            })
+    }
+
     /// Whether a body other than `body` and those in `leaving`, not carried, stands within `room` (x and z) of where
     /// `track` lands it (#4215): a crossing waits rather than land one body on another.
     pub fn landing_taken(
@@ -2027,6 +2078,11 @@ impl Controller {
     /// The bodies as the mover last left them, in id order.
     pub fn bodies(&self) -> impl Iterator<Item = &Moved> {
         self.bodies.values().map(|s| &s.moved)
+    }
+
+    /// The bodies that rest in a slot, each as it sits there, in id order: none of them is among [`Controller::bodies`].
+    pub fn resting(&self) -> impl Iterator<Item = &Moved> {
+        self.rested.values().map(|s| &s.moved)
     }
 
     /// Every body the controller holds, each once: those it steps and those resting in a slot (seated, lying, rising).
@@ -2393,7 +2449,7 @@ impl Controller {
         }
         let hold = &hold;
         // One body's step of this tick, into what it gives: the same for a crew's copy and for every other body.
-        let step_body = |id: Id, s: &mut Slot, o: &mut Gave| {
+        let step_body = |near: &Index, id: Id, s: &mut Slot, o: &mut Gave| {
             match surfaces(id, s.build.size, s.stands_on()) {
                 on if s.returning() && !s.can_land_back(on, dt) => {
                     s.stand_held(id, at, o);
@@ -2403,7 +2459,7 @@ impl Controller {
                     s.stand_held(id, at, o);
                 }
                 Some(on) => {
-                    let put = s.step_one(id, on, dt, at, o);
+                    let put = s.step_one(id, on, near, dt, at, o);
                     o.put.push(put);
                 }
                 None => {
@@ -2425,13 +2481,14 @@ impl Controller {
             || joint.has_obstacles()
             || self.crossing.iter().any(|&id| self.guarded_link(id)))
         .then(|| std::sync::Mutex::new(self.step_crews(crews, joint, &step_body, at, tree)));
+        let near = &self.near;
         let mut slots: Vec<(Id, &mut Slot)> =
             self.bodies.iter_mut().map(|(&id, s)| (id, s)).collect();
         let step_run = |run: &mut [(Id, &mut Slot)]| {
             let mut o = Gave::default();
             let Some(joined) = &joined else {
                 for (id, s) in run.iter_mut() {
-                    step_body(*id, s, &mut o);
+                    step_body(near, *id, s, &mut o);
                 }
                 return o;
             };
@@ -2442,7 +2499,7 @@ impl Controller {
                     .remove(id);
                 match own {
                     Some(own) => o.join(own),
-                    None => step_body(*id, s, &mut o),
+                    None => step_body(near, *id, s, &mut o),
                 }
             }
             o
@@ -2492,7 +2549,7 @@ impl Controller {
         &mut self,
         crews: Vec<(Id, Vec<Id>)>,
         joint: &mut dyn Joint,
-        step_body: &dyn Fn(Id, &mut Slot, &mut Gave),
+        step_body: &dyn Fn(&Index, Id, &mut Slot, &mut Gave),
         at: Micros,
         tree: Option<&replica::tree::Tree>,
     ) -> BTreeMap<Id, Gave> {
@@ -2513,7 +2570,7 @@ impl Controller {
                     || slot.moved.linear != Vec3::ZERO)
             {
                 let mut copy = slot.clone();
-                step_body(id, &mut copy, &mut Gave::default());
+                step_body(&self.near, id, &mut copy, &mut Gave::default());
                 let step = [slot.moved, copy.moved];
                 // A glide belongs to its slot's absolute clock. Holding a sample
                 // here would skip part of its path before the scheduled handoff.
@@ -2549,7 +2606,7 @@ impl Controller {
                     continue;
                 };
                 let (mut copy, mut o) = (s.clone(), Gave::default());
-                step_body(id, &mut copy, &mut o);
+                step_body(&self.near, id, &mut copy, &mut o);
                 tried.push((id, copy, o));
             }
             if tried.is_empty() {
@@ -2596,6 +2653,63 @@ pub(crate) fn gait_cut(v: Vec3, ground: Ground) -> Vec3 {
     }
     let cut = |c: i64| (i128::from(c) * i128::from(most) / len) as i64;
     Vec3::new(cut(v.x), v.y, cut(v.z))
+}
+
+/// One step of `moved` on its surface `on` across `ground`, by `input`, cut to that ground's gait, for `dt` µs, along the
+/// edge of what is too low for it where it must ([`Surface::step_beside`]), clear of everybody near `id` ([`keeps_apart`]).
+fn beside(
+    on: &Surface,
+    moved: &mut Moved,
+    input: ControllerInput,
+    ground: Ground,
+    dt: Micros,
+    at: Micros,
+    (near, id): (&Index, Id),
+) -> R<Option<HandOff>> {
+    let input = ControllerInput {
+        velocity: gait_cut(input.velocity, ground),
+        ..input
+    };
+    let (node, _) = crate::index::place_of(moved);
+    let from = moved.pose.position;
+    let keeps = |asked: [i64; 2], to: [i64; 2]| keeps_apart(near, id, (node, from), asked, to);
+    on.step_beside(moved, input, dt, at, &keeps)
+}
+
+/// Whether a step along an edge keeps `body` clear of everybody `near` as the walk skill's guard does (#8145, #4215):
+/// from `from` on `node` to `to`, where the step it asked for would have ended at `asked` (both x and z). What of it goes
+/// toward another is at most half of what is between them beyond two personal radii and slack ([`LANDING_ROOM`]), for the
+/// other may close the other half in the same tick; or no more than what the step asked for goes toward them. Who stands
+/// a floor above or below ([`skills::route::LEVEL`]) is not in its way, as for that guard.
+fn keeps_apart(
+    near: &Index,
+    body: Id,
+    (node, from): (Id, Vec3),
+    asked: [i64; 2],
+    to: [i64; 2],
+) -> bool {
+    let start = [from.x, from.z];
+    let off = |p: [i64; 2]| [0, 1].map(|k| i128::from(p[k]) - i128::from(start[k]));
+    let dot = |a: [i128; 2], b: [i128; 2]| a[0] * b[0] + a[1] * b[1];
+    let (asked, step) = (off(asked), off(to));
+    // Whoever is farther off than this keeps the half, however the step goes.
+    let reach = i64::try_from(dot(step, step).isqrt())
+        .unwrap_or(i64::MAX)
+        .saturating_mul(2)
+        .saturating_add(LANDING_ROOM + 10);
+    let level = |id| {
+        near.height_of(id)
+            .is_none_or(|y| (y - from.y).abs() < skills::route::LEVEL)
+    };
+    near.bodies_within(node, start, reach)
+        .into_iter()
+        .filter(|&(id, _)| id != body && level(id))
+        .filter_map(|(id, gap)| near.body(id).map(|(_, at)| (i128::from(gap), off(at))))
+        .all(|(gap, other)| {
+            // Each toward them, times what is between the two.
+            let most = (gap - i128::from(LANDING_ROOM)).max(0) * gap / 2;
+            dot(step, other) <= most.max(dot(asked, other))
+        })
 }
 
 /// A carry waits at its track's end while another body stands within this of where it lands, µm: two personal radii
@@ -2711,12 +2825,13 @@ impl Slot {
         self.moved.pose.orientation = self.input.facing;
     }
 
-    /// One body's step on its surface, as [`Controller::step`] gives it; whether it takes its new place in "who is
-    /// near".
+    /// One body's step on its surface, as [`Controller::step`] gives it, with everybody `near` as the last tick left
+    /// them; whether it takes its new place in "who is near".
     fn step_one(
         &mut self,
         id: Id,
         surfaces: &BTreeMap<Id, Surface>,
+        near: &Index,
         dt: Micros,
         at: Micros,
         o: &mut Gave,
@@ -2789,10 +2904,10 @@ impl Slot {
             return false;
         };
         let input = ControllerInput {
-            velocity: gait_cut(self.input.velocity, self.ground),
+            velocity: self.input.velocity,
             mode: self.input.mode,
         };
-        match on.step(&mut self.moved, input, dt, at) {
+        match beside(on, &mut self.moved, input, self.ground, dt, at, (near, id)) {
             Ok(Some(h)) => o.samples.push(h),
             Ok(None) => {}
             Err(r) => o.refused.push((id, r)),

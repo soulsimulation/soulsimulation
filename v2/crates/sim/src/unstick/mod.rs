@@ -71,13 +71,14 @@
 
 pub mod town;
 
-use crate::controller::Track;
+use crate::controller::{Controller, Track};
 use crate::gaits::Ground;
 use crate::ground::Piece;
 use crate::ground::exits::{self, Finding};
 use crate::host::{Runner, named, waiting};
 use crate::links::turns::ROOM;
 use crate::routes::Mask;
+use crate::walk::stall::OnLine;
 use crate::walk::town::Town;
 use crate::walk::{Leg, World, node_of};
 use replica::effects::Refusal;
@@ -1006,9 +1007,10 @@ pub struct Ladder {
     aside: Vec<(Id, Vec3, Size)>,
     /// The still bodies being stepped aside ([`Stepping`]).
     stepping: BTreeMap<Id, Stepping>,
-    /// Who stood on the line of each walk this ended `goal-unreachable` ([`Ladder::closers`], #9344), by its order, read
-    /// before the ending let the line go: the caller takes them as it answers the walk.
-    pub closed: BTreeMap<Id, Vec<(Id, i64, bool)>>,
+    /// Who stood on the line of each walk this ended `goal-unreachable`, by its order, read before the ending let the line
+    /// go: those who could step aside ([`Ladder::closers`], #9344) and those in their places
+    /// ([`Ladder::placed_closers`]). The caller takes them as it answers the walk.
+    pub closed: BTreeMap<Id, (OnLine, OnLine)>,
     /// A served world's ladder (`worldd`, 0.133 N1): no route search on the clock thread; the reroute rung asks the
     /// world's planner again ([`Ladder::served`]).
     served: bool,
@@ -1145,7 +1147,22 @@ impl Ladder {
     /// that walks freely is in nobody's hands), while it waits for a link taken in turns or is held at one's end (what
     /// it waits for is over there), and with no line. One the ground keeps it from walking up to (a wall put up since,
     /// between the two) is left out. No route is searched.
-    pub fn closers(&self, runner: &Runner, town: &Town, who: Id) -> Option<Vec<(Id, i64, bool)>> {
+    pub fn closers(&self, runner: &Runner, town: &Town, who: Id) -> Option<OnLine> {
+        self.on_line(runner, town, who, crate::walk::stall::closers)
+    }
+
+    /// [`Ladder::closers`] of those held in a place of a thing (#10423, [`crate::walk::stall::placed_closers`]).
+    pub fn placed_closers(&self, runner: &Runner, town: &Town, who: Id) -> Option<OnLine> {
+        self.on_line(runner, town, who, crate::walk::stall::placed_closers)
+    }
+
+    fn on_line(
+        &self,
+        runner: &Runner,
+        town: &Town,
+        who: Id,
+        closers: fn(&Controller, Id, Id, [i64; 2], [i64; 2]) -> OnLine,
+    ) -> Option<OnLine> {
         let c = self.clocks.get(&who).filter(|c| c.idle >= REROUTE)?;
         let on = &runner.controller;
         if waiting(runner.fields.get(&who)).is_some() || on.carrying(who).is_some() {
@@ -1160,12 +1177,13 @@ impl Ladder {
             .filter(|&(n, _, to)| n == node && to == Some(end))
             .map(|(_, aim, _)| aim)
             .or(c.aim)?;
-        let mut by = crate::walk::stall::closers(on, who, node, [p.x, p.z], aim);
+        let mut by = closers(on, who, node, [p.x, p.z], aim);
         // Up to it is nearer than both bodies' radii: with a wall between them they stand farther apart than that.
         let radius = |b: Id| size_of(runner, b).radius_mm() * 1000;
         by.retain(|&(id, _, _)| {
             on.body(id).is_some_and(|b| {
-                town.walks_within(body, b.pose.position, radius(who) + radius(id) - 1)
+                let at = crate::host::near_point(on, b);
+                town.walks_within(body, at, radius(who) + radius(id) - 1)
             })
         });
         Some(by)
@@ -1873,7 +1891,8 @@ impl Ladder {
                 if self.served
                     && let Some(by) = self.closers(runner, town, who)
                 {
-                    self.closed.insert(order, by);
+                    let placed = self.placed_closers(runner, town, who);
+                    self.closed.insert(order, (by, placed.unwrap_or_default()));
                 }
                 self.end(runner, who, order, "goal-unreachable", detail);
                 if held {
@@ -2834,5 +2853,122 @@ mod tests {
             if held { on += 1 } else { off += 1 }
         }
         assert!(on > 1000 && off > 1000, "{on} on, {off} off");
+    }
+
+    /// A surface keeps a point (its cells) exactly when `exits::nearest` (every triangle) gives that point back: on the
+    /// ground, off it, within a few µm of edges and corners and of a cell's line, and at the centres of triangles so
+    /// thin that the centre, rounded, lies off them. The nearest point is asked for such a centre and for nothing else.
+    #[test]
+    fn a_surface_keeps_the_points_that_are_their_own_nearest() {
+        let node = Id::new(replica::ids::Scope([7; 16]), 2).unwrap();
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = |m: i64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % (2 * m as u64 + 1)) as i64 - m
+        };
+        let mut triangles = vec![
+            [[10_000, 10_000], [22_000, 10_000], [22_000, 22_000]],
+            [[10_000, 10_000], [10_000, 22_000], [22_000, 22_000]],
+            // Ends on a line of cells; of no area.
+            [[-3_000, -3_000], [0, -2_000], [-2_000, 7_000]],
+            [[12_000, 12_000], [14_000, 14_000], [18_000, 18_000]],
+            // With corners and an edge exactly on lines of cells.
+            [[-16_000, 0], [16_000, 0], [0, -16_000]],
+        ];
+        // Two so thin that the rounded centre lies off them, beside one long edge and beside another.
+        let thin = [
+            [[7_502, 33_931], [7_501, 31_310], [7_505, 41_793]],
+            [[2_905, 42_566], [-302, 42_568], [2_904, 42_566]],
+        ];
+        triangles.extend(thin);
+        // A 6 m square of ground moved to (30 m, -20 m) and turned by some degrees, cut in 1 m squares, on whole mm.
+        for turn in [7.0_f64, 30.0, 45.0, 211.0] {
+            let (sin, cos) = turn.to_radians().sin_cos();
+            let at = |x: i32, z: i32| {
+                let (x, z) = (f64::from(x) * 1000.0, f64::from(z) * 1000.0);
+                let c = (x * cos - z * sin, x * sin + z * cos);
+                [30_000 + c.0.round() as i32, -20_000 + c.1.round() as i32]
+            };
+            for (x, z) in (-3..3).flat_map(|x| (-3..3).map(move |z| (x, z))) {
+                let corners = [at(x, z), at(x + 1, z), at(x + 1, z + 1), at(x, z + 1)];
+                triangles.push([corners[0], corners[1], corners[2]]);
+                triangles.push([corners[0], corners[2], corners[3]]);
+            }
+        }
+        // Slivers: 1 mm² or so over some metres, wherever they lie.
+        for _ in 0..400 {
+            let a = [next(15_000) as i32, next(15_000) as i32];
+            let e = [next(4_000) as i32, next(4_000) as i32];
+            let off = [next(1) as i32, next(1) as i32];
+            triangles.push([
+                a,
+                [a[0] + e[0], a[1] + e[1]],
+                [a[0] + 2 * e[0] + off[0], a[1] + 2 * e[1] + off[1]],
+            ]);
+        }
+        let pieces: Vec<_> = triangles
+            .iter()
+            .map(|t| {
+                let vertices: Vec<[i32; 3]> = t.iter().map(|p| [p[0], 0, p[1]]).collect();
+                crate::ground::Piece {
+                    outline: vec![vertices.clone()],
+                    vertices,
+                    triangles: vec![[0, 1, 2]],
+                    ground: Ground::Dry,
+                }
+            })
+            .collect();
+        let surface = crate::mover::Surface::new(node, pieces.clone());
+        let um = |v: i32| i64::from(v) * 1000;
+        let centre =
+            |t: &[[i32; 2]; 3]| [0, 1].map(|k| (um(t[0][k]) + um(t[1][k]) + um(t[2][k])) / 3);
+        let off_theirs = thin.map(|t| centre(&t)).map(|[x, z]| {
+            let at = Vec3::new(x, 0, z);
+            let given = crate::ground::exits::nearest(&pieces, at).map(|(_, p)| p);
+            (surface.holds([x, z]), given == Some(at), surface.keeps(at))
+        });
+        assert_eq!(off_theirs, [(false, true, true); 2], "on, given back, kept");
+        let centres: BTreeSet<[i64; 2]> = triangles.iter().map(centre).collect();
+        let asked = &crate::mover::NEAREST_ASKED;
+        asked.set(0);
+        let mut centres_off = 0;
+        let (mut on, mut off, mut rounded) = (0, 0, 0);
+        for case in 0..20_000 {
+            let t = triangles[next(1 << 40).unsigned_abs() as usize % triangles.len()];
+            let along = |k: usize, i: i64| um(t[0][k]) + (um(t[1][k]) - um(t[0][k])) * i / 10;
+            let (x, z) = match case % 4 {
+                0 => (next(25_000_000), next(25_000_000)),
+                // On an edge or a corner (tenths of a whole number of mm are whole µm), and beside it.
+                1 => {
+                    let i = next(10).abs();
+                    let by = next(1) * next(4);
+                    (along(0, i) + by, along(1, i) + next(1) * by)
+                }
+                // On a line of cells and beside it, along either axis, on the ground's own edges too.
+                2 => {
+                    let line = next(2) * 16_000_000 + next(1) * next(4);
+                    let other = [next(24_000_000), along(1, next(10).abs())][case / 4 % 2];
+                    [(line, other), (other, line)][case / 8 % 2]
+                }
+                _ => centre(&t).into(),
+            };
+            let at = Vec3::new(x, 0, z);
+            let nearest = crate::ground::exits::nearest(&pieces, at).map(|(_, p)| p);
+            let kept = surface.holds([x, z]) || nearest == Some(at);
+            assert_eq!(surface.keeps(at), kept, "{at:?}");
+            rounded += i32::from(kept && !surface.holds([x, z]));
+            centres_off += usize::from(!surface.holds([x, z]) && centres.contains(&[x, z]));
+            if kept { on += 1 } else { off += 1 }
+        }
+        println!("{on} kept, {off} not, {rounded} of those kept only as a rounded centre");
+        assert!(on > 1000 && off > 1000, "{on} kept, {off} not");
+        assert!(rounded > 0, "no rounded centre was met");
+        assert_eq!(
+            asked.get(),
+            centres_off,
+            "the nearest point is asked for a rounded centre only"
+        );
     }
 }

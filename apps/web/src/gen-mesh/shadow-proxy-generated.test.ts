@@ -52,6 +52,14 @@ test('a generated thing casts as one position-only proxy; role parts and texture
   assert.equal(rayHits(p, new THREE.Vector3(0, 0.5, -5)), 0);
 });
 
+test('panes of thick glass keep casting themselves, so that the look can let the sun through them', () => {
+  const root = new THREE.Group(), box = (material: THREE.Material, name: string) => { const m = new THREE.Mesh(new THREE.BoxGeometry(), material); m.castShadow = true; m.name = name; root.add(m); return m; };
+  box(new THREE.MeshStandardMaterial(), 'rib'); box(new THREE.MeshStandardMaterial(), 'foot');
+  const pane = box(new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.5 }), 'pane'); pane.geometry.setAttribute('_pane', new THREE.BufferAttribute(new Float32Array(72), 3));
+  assert.equal(addShadowProxy(root), 2); assert.deepEqual(casters(root).map((m) => m.name).sort(), ['pane', 'shadow-proxy']);
+  assert.equal(proxies(root).reduce((n, p) => n + tris(p.geometry), 0), 24, 'two boxes');
+});
+
 test('a clone keeps the proxy class and registers itself with the scene when first drawn; the hub shows it only to the shadow pass', () => {
   const { root } = thing(); addShadowProxy(root, { generated: true });
   const copy = root.clone(true), scene = new THREE.Scene(); scene.add(copy);

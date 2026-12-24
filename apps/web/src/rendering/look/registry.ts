@@ -40,16 +40,32 @@ export type LookFrameContext = {
   dt: number; seconds: number;
   /** What the camera looks at. */
   target: THREE.Vector3;
+  /** The height of the page's own ground at x, z, or of the water on it; null where it is not known. */
+  groundHeight(x: number, z: number): number | null;
   /** A `?shot` page: be repeatable (no easing by wall time, no randomness). */
   shot: boolean;
 };
+/** What there is before the page's first frame: no camera, no clock yet. */
+export type LookEarlyContext = Pick<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId'>;
 export type LookFrame = {
   id: string; order?: number;
+  /** Before the scene's programs are first linked, while the page's cover hides it: neither `start` nor `frame` has run, and no frame
+   *  will until the cover goes. What stands in the scene after this is linked with all the rest, beside the page and not in the
+   *  first frame that draws it; what takes long can begin here. It may run more than once, also in a scene that is not all there
+   *  yet, so it asks for what it needs and does nothing twice. Returns the undo, as `start` does. */
+  beforeLink?(ctx: LookEarlyContext): (() => void) | void;
   /** When the look turns on; returns the undo, which runs when it turns off or the view closes. */
   start?(ctx: LookFrameContext): (() => void) | void;
   /** Before every draw while the look is on, after the page has set the sun, sky, camera and exposure. */
   frame?(ctx: LookFrameContext): void;
 };
+
+/** A question for whoever looks into a running page: `globalThis[name]()`. The undo takes it away again: it sees what the
+ *  feature sees, so left there it would keep a closed view's scene. */
+export function lookProbe(name: string, ask: () => unknown): () => void {
+  const all = globalThis as Record<string, unknown>; all[name] = ask;
+  return () => { if (all[name] === ask) delete all[name]; };
+}
 
 /** What a screen pass may read, after the scene was drawn and before it reaches the canvas. One reused object. */
 export type LookPassContext = LookFrameContext & {
