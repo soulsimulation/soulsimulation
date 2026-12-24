@@ -410,6 +410,8 @@ pub struct Bodies {
     aimed: BTreeMap<Id, (Id, Vec3)>,
     /// #9242: the walks of the next [`Bodies::start_committed_in`] that end beside the thing they name: it, and where.
     beside: BTreeMap<Id, (Id, Target)>,
+    /// #9242: the walks that were sent to end beside the thing they name, until they end.
+    beside_it: BTreeSet<Id>,
     /// #8513: the closed kinds of the world's entries ([`crate::closed::Closed`]): a thing in a closed container is out
     /// of a walk's sight. Set by `answers::start` from the world's entries (#8919), never by its caller.
     pub(crate) closed: Arc<crate::closed::Closed>,
@@ -532,8 +534,21 @@ pub struct Bodies {
     rooms: Rooms,
 }
 
-/// [`Bodies::rooms`]: (room, kind) to the things with a seat there.
-type Rooms = BTreeMap<(Id, String), BTreeSet<Id>>;
+/// [`Bodies::rooms`]: (room, kind) to the things with a seat there, and each of them to where it is filed, so taking one
+/// out reads no other (#4932).
+#[derive(Default)]
+struct Rooms {
+    of: BTreeMap<(Id, String), BTreeSet<Id>>,
+    at: BTreeMap<Id, BTreeSet<(Id, String)>>,
+}
+
+impl Rooms {
+    fn put(&mut self, room: Id, kind: &str, thing: Id) {
+        let key = (room, kind.to_owned());
+        self.at.entry(thing).or_default().insert(key.clone());
+        self.of.entry(key).or_default().insert(thing);
+    }
+}
 
 /// Files `thing`, its seat on `floor`, in `rooms` as `tree` holds it ([`Bodies::rooms`]).
 fn file(rooms: &mut Rooms, tree: &Tree, thing: Id, floor: Id) {
@@ -549,7 +564,7 @@ fn file(rooms: &mut Rooms, tree: &Tree, thing: Id, floor: Id) {
     for _ in 0..64 {
         let Some(r) = room else { break };
         for k in [&plain, &entry] {
-            rooms.entry((r, k.clone())).or_default().insert(thing);
+            rooms.put(r, k, thing);
         }
         room = up;
         up = up.and_then(|u| node(u)?.parent());
@@ -559,13 +574,17 @@ fn file(rooms: &mut Rooms, tree: &Tree, thing: Id, floor: Id) {
 /// Takes `things` out of every room of `rooms` they are filed in ([`Bodies::refile_seats`]); a room and kind left
 /// with no thing is dropped.
 fn unfile(rooms: &mut Rooms, things: &BTreeSet<Id>) {
-    if things.is_empty() {
-        return;
+    for thing in things {
+        for key in rooms.at.remove(thing).unwrap_or_default() {
+            let Some(filed) = rooms.of.get_mut(&key) else {
+                continue;
+            };
+            filed.remove(thing);
+            if filed.is_empty() {
+                rooms.of.remove(&key);
+            }
+        }
     }
-    rooms.retain(|_, filed| {
-        filed.retain(|t| !things.contains(t));
-        !filed.is_empty()
-    });
 }
 
 /// Where the log last had each body: its pose, and its stance when that pose is in a seat's slot (K18, #3160;
@@ -801,6 +820,7 @@ impl Bodies {
             walked_again: BTreeMap::new(),
             aimed: BTreeMap::new(),
             beside: BTreeMap::new(),
+            beside_it: BTreeSet::new(),
             closed: Arc::default(),
             thing_moved: BTreeMap::new(),
             took: BTreeMap::new(),
@@ -837,7 +857,7 @@ impl Bodies {
             places_off: BTreeMap::new(),
             places_again: BTreeMap::new(),
             sleeping: BTreeMap::new(),
-            rooms: BTreeMap::new(),
+            rooms: Rooms::default(),
         })
     }
 
@@ -898,16 +918,28 @@ impl Bodies {
     ) -> Result<(), replica::edit::Refused> {
         match self.check_map_or_walked(maps)? {
             None => Ok(()),
-            Some(_) => Err(replica::edit::Refused {
-                op: None,
-                name: "edit.body-stale",
-                detail: sim::controller::BODY_MOVED.into(),
-            }),
+            Some(_) => {
+                // One of them is in the world no more (#8744), else one walked on, came or went.
+                let gone = |t: &sim::controller::PreparedRebind| {
+                    let body = t.before.moved.id;
+                    self.runner.controller.build_basis(body).is_none()
+                };
+                let said = match maps.rebinds.iter().any(gone) {
+                    true => sim::controller::BODY_LEFT,
+                    false => sim::controller::BODY_MOVED,
+                };
+                Err(replica::edit::Refused {
+                    op: None,
+                    name: "edit.body-stale",
+                    detail: said.into(),
+                })
+            }
         }
     }
 
-    /// As `check_map`, but when every guard holds and an affected body only walked out of its prepared triangle
-    /// (B12b), the current bases of exactly the prepared bodies, in order, for a reprepare off the clock.
+    /// As `check_map`, but when the map holds and only the bodies about the change differ, the current bases of those it
+    /// concerns now, for a reprepare off the clock: one walked out of its prepared triangle (B12b), or came onto the
+    /// changed ground, went from it, or began or ended something there (#10418).
     pub(crate) fn check_map_or_walked(
         &self,
         maps: &crate::buildsafe::PreparedMaps,
@@ -920,44 +952,35 @@ impl Bodies {
             });
         }
         let live = maps.live()?;
-        let current: BTreeSet<_> = self
+        let current: Vec<_> = self
             .runner
             .controller
             .bodies()
             .filter_map(|body| self.runner.controller.build_basis(body.id))
             .filter(|b| live.affects(b, self.town.ground))
-            .map(|b| b.moved.id)
             .collect();
+        let now: BTreeSet<_> = current.iter().map(|b| b.moved.id).collect();
         let prepared: BTreeSet<_> = maps
             .rebinds
             .iter()
             .map(|target| target.before.moved.id)
             .collect();
-        if current != prepared {
-            // One of them is in the world no more (#8744), else one came to the edited ground or went from it.
-            let left = prepared
-                .iter()
-                .any(|id| self.runner.controller.build_basis(*id).is_none());
-            let said = if left {
-                sim::controller::BODY_LEFT
-            } else {
-                sim::controller::BODY_MOVED
-            };
-            return Err(replica::edit::Refused {
-                op: None,
-                name: "edit.body-stale",
-                detail: said.into(),
-            });
+        if now != prepared {
+            return Ok(Some(current));
         }
-        let certified = self
-            .runner
-            .controller
-            .certify_or_walked(&maps.rebinds)
-            .map_err(|r| replica::edit::Refused {
-                op: None,
-                name: r.name,
-                detail: r.detail,
-            })?;
+        let certified = match self.runner.controller.certify_or_walked(&maps.rebinds) {
+            Ok(certified) => certified,
+            Err(r) if r.name == "edit.body-stale" && r.detail == sim::controller::BODY_MOVED => {
+                return Ok(Some(current));
+            }
+            Err(r) => {
+                return Err(replica::edit::Refused {
+                    op: None,
+                    name: r.name,
+                    detail: r.detail,
+                });
+            }
+        };
         self.town
             .check_install(live)
             .and_then(|()| self.town.check_landings(live, &self.runner.controller))
@@ -968,17 +991,7 @@ impl Bodies {
             })?;
         match certified {
             sim::controller::Certified::Ready(_) => Ok(None),
-            sim::controller::Certified::WalkedOn => maps
-                .rebinds
-                .iter()
-                .map(|t| self.runner.controller.build_basis(t.before.moved.id))
-                .collect::<Option<Vec<_>>>()
-                .map(Some)
-                .ok_or(replica::edit::Refused {
-                    op: None,
-                    name: "edit.body-stale",
-                    detail: sim::controller::BODY_LEFT.into(),
-                }),
+            sim::controller::Certified::WalkedOn => Ok(Some(current)),
         }
     }
 
@@ -1144,6 +1157,7 @@ impl Bodies {
     /// (#8920: one kept from it in a closed container is not there for it).
     pub fn has_kind(&self, room: Id, kind: &str, sees: &dyn Fn(Id) -> bool) -> bool {
         self.rooms
+            .of
             .get(&(room, kind.to_owned()))
             .is_some_and(|t| t.iter().any(|t| self.slots.place(*t).is_some() && sees(*t)))
     }
@@ -1168,9 +1182,10 @@ impl Bodies {
         let mut best: Option<(i128, Id)> = None;
         // A thing filed under two kinds (its plain kind and its entry's) is met twice with any kind: the same key.
         let things: Box<dyn Iterator<Item = Id> + '_> = match kind {
-            Some(k) => Box::new(self.rooms.get(&(room, k.to_owned()))?.iter().copied()),
+            Some(k) => Box::new(self.rooms.of.get(&(room, k.to_owned()))?.iter().copied()),
             None => Box::new(
                 self.rooms
+                    .of
                     .range((room, String::new())..)
                     .take_while(move |((r, _), _)| *r == room)
                     .flat_map(|(_, t)| t.iter().copied()),
@@ -1209,6 +1224,7 @@ impl Bodies {
         let pose = self.runner.controller.body(body)?.pose;
         let from = (pose.frame.node, pose.position, room == self.town.ground);
         self.rooms
+            .of
             .get(&(room, kind.to_owned()))?
             .iter()
             .filter(|t| may(**t))
@@ -2638,6 +2654,7 @@ impl Bodies {
             + self.away_of.len()
             + self.walked_again.len()
             + self.aimed.len()
+            + self.beside_it.len()
             + self.thing_moved.len()
             + self.held_off_by.len()
             + self.approach.len()
@@ -3076,11 +3093,13 @@ impl Bodies {
                 Ask::Walk { node, point, gait } => {
                     let mut goal = self.goal(world, a.body, node, point);
                     // #9242: one that would end where others put `node` up ends beside it.
+                    let mut beside_it = false;
                     if let Some((thing, to)) = beside.remove(&id)
                         && goal.is_ok()
                         && (thing, None) == (node, point)
                     {
                         goal = Ok(to);
+                        beside_it = true;
                     }
                     // #8513: the thing's own place this walk is sent to, to be read again where the walk ends.
                     let aimed = match point {
@@ -3126,6 +3145,9 @@ impl Bodies {
                         walked.push((a.body, id));
                         if let Some(at) = aimed {
                             self.aimed.insert(id, at);
+                        }
+                        if beside_it {
+                            self.beside_it.insert(id);
                         }
                     } else {
                         self.walked_to.remove(&id);
@@ -3216,6 +3238,18 @@ impl Bodies {
             }
             _ => words,
         }
+    }
+
+    /// #10423: who is in the way of the bare sit or lie that act `id` still waits to begin, with what to do next, named by
+    /// the hiding rule of the wait's own words. None for any other act, or with nobody in its way.
+    pub fn sit_held_by(&self, tree: &Tree, id: Id) -> Option<String> {
+        let w = self
+            .waiting
+            .iter()
+            .find(|w| w.id == id && w.stance.is_some())?;
+        let r = (self.slots).way_refused(&self.runner.controller, w.body, w.place?)?;
+        let words = sim::forms::way_waited(r).detail;
+        Some(self.way_unnamed(tree, w.body, (w.place?, None), words))
     }
 
     /// Commits the sits and rises whose reach the planner has found since they were asked: the rises in the order
@@ -3332,9 +3366,10 @@ impl Bodies {
                         && self.still_sit.get(&id).is_some_and(|(end, _)| now >= *end) =>
                 {
                     let tree = world.map_or(&self.town.tree, |w| w.tree);
+                    let e = sim::forms::way_waited(e);
                     Err(Refusal {
-                        name: "place-way-taken",
                         detail: self.way_unnamed(tree, body, (thing, slot), e.detail),
+                        ..e
                     })
                 }
                 // #8746: a sit out of reach names the body in its way by the same rule.
@@ -3766,8 +3801,8 @@ impl Bodies {
                 // #9344: one the ladder ended says who stands on the line it had, as an act's walk does.
                 if matches!(&how, Err(n) if n == "goal-unreachable")
                     && let Some(w) = world
-                    && let Some(by) = on_line.remove(&id)
-                    && let Some(by) = crate::acts::way_closed(w.closed, w.tree, body, by)
+                    && let Some((by, placed)) = on_line.remove(&id)
+                    && let Some(by) = crate::acts::way_closed(w.closed, w.tree, body, by, placed)
                 {
                     let detail = format!("its walk came no nearer: {by}");
                     self.no_spot.insert(
@@ -3893,7 +3928,21 @@ impl Bodies {
                     });
                     if !same {
                         let n = self.walked_again.get(&id).copied().unwrap_or(0);
-                        match self.goal(world, body, t, None) {
+                        // #9242: one that ended beside it goes as far on as the thing did, never into it; where there
+                        // is no ground for that, it stays.
+                        let moved = (self.beside_it.contains(&id).then_some(is).flatten())
+                            .zip(self.pose(body))
+                            .filter(|((node, _), (on, _))| node == on && *on == was.0);
+                        let goal = match moved {
+                            Some(((node, now), (_, at))) => {
+                                let (dx, dz) = (now.x - was.1.x, now.z - was.1.z);
+                                let to = Vec3::new(at.x + dx, at.y, at.z + dz);
+                                let to = self.goal(world, body, node, Some(to));
+                                Ok(to.unwrap_or_else(|_| Target::new(node, at)))
+                            }
+                            None => self.goal(world, body, t, None),
+                        };
+                        match goal {
                             Ok(g) => {
                                 let walk = Box::new(Route::sent(WALK, self.runner.tick));
                                 if n < WALK_AGAIN && self.runner.send(body, walk, g, id).is_ok() {
@@ -3966,6 +4015,7 @@ impl Bodies {
         let live: BTreeSet<Id> = self.live.values().map(|(id, _)| *id).collect();
         self.walked_again.retain(|id, _| live.contains(id));
         self.aimed.retain(|id, _| live.contains(id));
+        self.beside_it.retain(|id| live.contains(id));
         out
     }
 
@@ -4068,7 +4118,8 @@ impl Bodies {
     pub fn way_closed(&self, tree: &Tree, body: Id) -> Option<String> {
         let ladder = &self.unstuck.ladder;
         let by = ladder.closers(&self.runner, &self.town, body)?;
-        crate::acts::way_closed(&self.closed, tree, body, by)
+        let placed = ladder.placed_closers(&self.runner, &self.town, body)?;
+        crate::acts::way_closed(&self.closed, tree, body, by, placed)
     }
 
     /// Intent `id`'s deadline passed (`act.timed-out`): as [`Bodies::cancel`], and a walk it stops is then stepped
@@ -5194,15 +5245,23 @@ mod map_tests {
         then(&mut bodies, body, &mut maps)
     }
 
-    /// #8744: an edit prepared again off the clock (B12b) for bodies that are no longer the ones it was prepared with
-    /// says so, and the next step, as the commit's own check does. Before, "affected bodies changed", with no step.
+    /// #10418: an edit prepared again off the clock (B12b) is bound to who is there now: one that left is looked at no
+    /// more, and one that came is placed on the ground the edit leaves, on a surface built for it when none was kept.
+    /// Before, it was refused for either, and in a crowd somebody always comes or goes.
     #[test]
-    fn i8744_an_edit_prepared_again_for_other_bodies_says_to_ask_again() {
-        let e = prepared(|_, _, maps| maps.reprepare(&[]).unwrap_err());
-        assert_eq!(
-            (e.name, e.detail.as_str()),
-            ("edit.body-stale", sim::controller::BODY_MOVED)
-        );
+    fn i10418_an_edit_prepared_again_is_bound_to_who_is_there_now() {
+        prepared(|bodies, body, maps| {
+            let there = bodies.runner.controller.build_basis(body).unwrap();
+            maps.reprepare(&[]).unwrap();
+            assert!(maps.rebinds.is_empty(), "nobody was there");
+            let now = bodies.check_map_or_walked(maps).unwrap();
+            let now = now.expect("somebody is there now");
+            assert!(now == [there], "the one body");
+            drop(std::mem::take(&mut maps.surfaces));
+            maps.reprepare(&now).unwrap();
+            assert_eq!(maps.rebinds.len(), 1);
+            bodies.check_map(maps).expect("bound to who is there");
+        });
     }
 
     #[test]
@@ -5711,17 +5770,18 @@ mod refile_tests {
         let id = |n| Id::new(replica::ids::Scope([0x85; 16]), n).unwrap();
         let (hall, yard, moved, still) = (id(1), id(2), id(3), id(4));
         let key = |room: Id, kind: &str| (room, kind.to_owned());
-        let mut rooms = Rooms::new();
-        for kind in ["test:plain", "test:entry"] {
-            rooms.insert(key(hall, kind), BTreeSet::from([moved, still]));
-            rooms.insert(key(yard, kind), BTreeSet::from([moved]));
+        let kinds = ["test:entry", "test:plain"];
+        let mut rooms = Rooms::default();
+        for kind in kinds {
+            for (room, thing) in [(hall, moved), (hall, still), (yard, moved)] {
+                rooms.put(room, kind, thing);
+            }
         }
         unfile(&mut rooms, &BTreeSet::from([moved]));
-        let left: Rooms = ["test:entry", "test:plain"]
-            .into_iter()
-            .map(|kind| (key(hall, kind), BTreeSet::from([still])))
-            .collect();
-        assert_eq!(rooms, left);
+        let left = kinds.map(|kind| (key(hall, kind), BTreeSet::from([still])));
+        assert_eq!(rooms.of, BTreeMap::from(left));
+        let at = kinds.map(|kind| key(hall, kind));
+        assert_eq!(rooms.at, BTreeMap::from([(still, BTreeSet::from(at))]));
     }
 }
 

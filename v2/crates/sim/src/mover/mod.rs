@@ -517,6 +517,20 @@ impl Surface {
         self.cut.headroom.permits(terrain, body.extent(), a, b)
     }
 
+    /// Whether the ground carries `body` straight from where it stands to `to` (x and z, µm) with headroom all the way:
+    /// the walk a step first tries ends on that very point, before a slope shortens it ([`Surface::step`]). On level
+    /// ground a step of that length ends there too, or neither does.
+    pub fn leads_to(&self, body: &Body, to: [i64; 2]) -> bool {
+        let p = body.pose.position;
+        let end = [i128::from(to[0]), i128::from(to[1])];
+        let from = [i128::from(p.x), i128::from(p.z)];
+        matches!(body.pose.support, Support::Surface { surface, .. } if surface == self.node)
+            && self.walk(body.piece, body.tri, from, end).2 == end
+            && self
+                .check_headroom(body, Vec3::new(to[0], p.y, to[1]))
+                .is_ok()
+    }
+
     /// The outlines about `bb` (µm), grown by its radius, of what hangs too low for `body` alone:
     /// [`crate::ground::Headroom::low`].
     pub(crate) fn low_over(&self, body: &Body, bb: [i64; 4]) -> Vec<Vec<crate::ground::scene::Xz>> {
@@ -777,6 +791,76 @@ impl Surface {
             .flat_map(|qs| qs.iter())
             .flat_map(|&q| &self.cut.pieces[q as usize].tris)
             .any(|(v, ..)| (0..2).all(|k| (v[0][k] + v[1][k] + v[2][k]) / 3 == p[k]))
+    }
+
+    /// Where the ground ends in the 16 m square `at` or on its border: each edge of it, µm, that no other of its
+    /// triangles lies along on the other side. The ground is on the left of an edge, from its first end to its second.
+    /// Two pieces that meet at a slant with corners of their own there leave the edge in: it is never left out wrongly.
+    pub fn edges(&self, at: (i64, i64)) -> Vec<[[i64; 2]; 2]> {
+        // A piece is listed in the square its far border lies on, but not in the one before its near border.
+        let about = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(x, z)| (at.0 + x, at.1 + z));
+        let pieces: std::collections::BTreeSet<u32> = (about.iter())
+            .filter_map(|c| self.cut.cells.get(c))
+            .flat_map(|qs| qs.iter().copied())
+            .collect();
+        let side = i128::from(SQUARE) * 1000;
+        let (lo, hi) = (
+            [i128::from(at.0) * side, i128::from(at.1) * side],
+            [i128::from(at.0 + 1) * side, i128::from(at.1 + 1) * side],
+        );
+        // By the line an edge lies on where that is straight across or along, each with the way it runs; else by its ends.
+        type Run = (i128, i128, bool);
+        let mut lines: BTreeMap<(usize, i128), Vec<Run>> = BTreeMap::new();
+        let mut slant: std::collections::BTreeSet<[[i128; 2]; 2]> = Default::default();
+        for q in pieces {
+            let tris = &self.cut.pieces[q as usize].tris;
+            let flat = |(v, ..): &Tri| orient(v[0], v[1], v[2]) == 0;
+            for (v, _, across) in tris.iter().filter(|t| !flat(t)) {
+                // One that has no area is no ground on the other side.
+                let ends = |&k: &usize| tris.get(across[k] as usize).is_none_or(flat);
+                for k in (0..3).filter(ends) {
+                    let (a, b) = (v[k], v[(k + 1) % 3]);
+                    let meets = |i: usize| a[i].max(b[i]) >= lo[i] && a[i].min(b[i]) <= hi[i];
+                    if !(meets(0) && meets(1)) {
+                        continue;
+                    }
+                    match (0..2).find(|&i| a[i] == b[i]) {
+                        Some(i) => {
+                            let (from, to) = (a[1 - i], b[1 - i]);
+                            let run = (from.min(to), from.max(to), from < to);
+                            lines.entry((i, a[i])).or_default().push(run);
+                        }
+                        None => {
+                            slant.insert([a, b]);
+                        }
+                    }
+                }
+            }
+        }
+        let um = |p: [i128; 2]| p.map(|v| v as i64);
+        let mut out: Vec<[[i64; 2]; 2]> = (slant.iter())
+            .filter(|&&[a, b]| !slant.contains(&[b, a]))
+            .map(|&[a, b]| [um(a), um(b)])
+            .collect();
+        for ((i, on), runs) in lines {
+            let mut ends: Vec<i128> = runs.iter().flat_map(|r| [r.0, r.1]).collect();
+            ends.sort_unstable();
+            ends.dedup();
+            for w in ends.windows(2) {
+                let runs_so = |up: bool| {
+                    let over = |r: &&Run| r.2 == up && r.0 <= w[0] && w[1] <= r.1;
+                    runs.iter().any(|r| over(&r))
+                };
+                let (up, down) = (runs_so(true), runs_so(false));
+                if up == down {
+                    continue;
+                }
+                let end = |v: i128| um(if i == 0 { [on, v] } else { [v, on] });
+                let ends = if up { [w[0], w[1]] } else { [w[1], w[0]] };
+                out.push(ends.map(end));
+            }
+        }
+        out
     }
 
     /// The piece and triangle holding `p`, other than piece `not`.

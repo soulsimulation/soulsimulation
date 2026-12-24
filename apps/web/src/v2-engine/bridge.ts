@@ -17,6 +17,8 @@ import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, t
 import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
 import { facingAt, facingKey, keepPlaces, lastWay, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
 import { isDriven } from './driven-things.ts';
+import { MovedBodies, movedLook, onAFloor, setMovedBodies } from './moved-bodies.ts';
+import type { MovedRows, Roam } from './source/moving.ts';
 import { needsCar, rideFacts, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
 import type { Heard } from './member-turns.ts';
@@ -56,6 +58,8 @@ type NodeRec = { id: string; kind: string; parent: string | null; slot: number |
   course?: Uint8Array;
   /** #4932: its course says its headings (a thing driven over the ground): it turns as it goes, its riders stay seated. */
   turns?: true;
+  /** #10179: the walk of a thing the world itself moves; the page draws such a thing by its rows (moved-bodies.ts). */
+  roam?: Roam;
   /** N14: the courses of a ride's seats that move with their cabins (field 88), by slot, for `courseAt`. */
   seats?: Record<number, Uint8Array> };
 export type { CourseAt };
@@ -66,6 +70,8 @@ type PartRec = { number: number; from: number; to: number; nodes: NodeRec[]; rem
   moves?: MoveRec[]; runEnds?: { body: string; at: number; run?: string; how?: string }[];
   /** K4 (0.135): where each node on a course is over the part, as the reader's worker worked it out (course-samples.ts). */
   courses?: CoursePlaces;
+  /** #10179: where each thing the world itself moves is over the part (source/moving.ts). */
+  moved?: MovedRows;
   /** First-day round 4: when each still node on a course moves on, world µs (course-samples.ts `courseLeaves`). */
   leaves?: Record<string, number>;
   /** The world's dated changes of frame (its transfer records), with carry's: #8364 dates a take and a put by them. */
@@ -78,7 +84,7 @@ type Pointer = { newest: number | null; newestTo: number | null; period: number;
   stands?: true;
   /** N14: the courses' places up to the time a still world is still to (the worker's), since it writes no part; as far past
    *  it as the page draws on, while it stands. */
-  courses?: CoursePlaces; leaves?: Record<string, number>;
+  courses?: CoursePlaces; leaves?: Record<string, number>; moved?: MovedRows;
   /** #8089: the reader's direct asks so far (part-ask.ts). */
   asks?: { asked: number; early: number; fallbacks: number; looks: number; lateTurns: number } };
 type Msg = { t: 'pointer'; p: Pointer } | { t: 'part'; p: PartRec } | { t: 'snapshot'; s: { nodes: NodeRec[]; removed: string[] } } | { t: 'error'; message: string } | { t: 'format'; format: number }
@@ -225,6 +231,8 @@ export class V2Bridge {
   private readonly places = new Map<string, number[]>();
   /** First-day round 4: when each thing on a course that stood still as the worker last read it moves on, world µs. */
   private readonly leaves = new Map<string, number>();
+  /** #10179: the things the world itself moves: a live world's newest minute of them, all of a past window (history.ts). */
+  movers = new MovedBodies();
   /** K4: a `courseAt` to read a course with directly where no places were posted (a test's stand-in); `onCourse` is
    *  called once, when the first node with a course arrives. */
   courseAt: CourseAt | null = null;
@@ -275,12 +283,13 @@ export class V2Bridge {
     this.worker.postMessage({ stream: new URL(stream, location.href).href });
     // #6812: the live copy answers the page where its rides' seats have turned (seat-turns.ts)
     setSeatTurns({ at: (entity, t) => this.seatTurn(entity, t), entities: () => [...this.seatRings().keys()] });
+    setMovedBodies(this.movers); // #10179
   }
 
   /** The world's body catalogue (its `bodies` rows), so each body is drawn in the look the v2 world gives it. */
   looks(bodies: readonly CatalogueBody[]): void { this.catalogue = new Map(bodies.map((b) => [b.hash, b])); }
 
-  stop(): void { this.onTakes = null; this.worker?.terminate(); this.worker = null; setSeatTurns(null); }
+  stop(): void { this.onTakes = null; this.worker?.terminate(); this.worker = null; setSeatTurns(null); setMovedBodies(null); }
 
   /** #6359: tells the reader the page has been hidden a while (it reads nothing), or is shown again (it reads at once). */
   hidden(flag: boolean): void { this.worker?.postMessage({ hidden: flag }); }
@@ -311,6 +320,7 @@ export class V2Bridge {
       if (m.p.asks) { this.view.directAsks = m.p.asks.asked; this.view.earlyAsks = m.p.asks.early; this.view.askFallbacks = m.p.asks.fallbacks; this.view.originLooks = m.p.asks.looks; this.view.lateTurns = m.p.asks.lateTurns; }
       keepPlaces(this.places, m.p.courses);
       this.keepLeaves(m.p.leaves);
+      this.keepMoved(m.p.moved);
       const q = this.stillTo(m.p);
       if (typeof q !== 'number' || q <= (this.view.newestTo ?? -Infinity)) return;
       // B2-4: a world already still when the page opens plays no part (the reader posts a quiet time only once it has
@@ -322,7 +332,7 @@ export class V2Bridge {
       this.publish('word');
       return;
     }
-    if (m.t === 'snapshot') { delete this.view.catching; delete this.view.outOfStep; this.nodesChanged(m.s.nodes, m.s.removed, this.view.newestTo ?? 0); this.standingChanged(m.s.nodes, this.view.newestTo ?? 0); this.publish('state'); return; }
+    if (m.t === 'snapshot') { delete this.view.catching; delete this.view.outOfStep; this.nodesChanged(m.s.nodes, m.s.removed, this.view.newestTo ?? 0); this.movers.remove(m.s.removed, this.view.newestTo ?? 0); this.standingChanged(m.s.nodes, this.view.newestTo ?? 0); this.publish('state'); return; }
     const p = m.p;
     this.liveFrom ??= p.from;
     keepPlaces(this.places, p.courses);
@@ -336,6 +346,7 @@ export class V2Bridge {
     if (sampleTimes) for (const [id, , , at] of p.samples) sampleTimes.set(id, Math.max(at, sampleTimes.get(id) ?? -Infinity));
     const quick = quickTransfers(p.carryChanges, p.removed), hands = this.handChanges(quick ?? p.carryChanges ?? [], quick && p.nodes);
     const moved = this.nodesChanged(p.nodes, p.removed, p.from, p.to > p.from ? 'walk' : 'frame', sampleTimes, p.to, hands);
+    this.movers.remove(p.removed, p.to); this.keepMoved(p.moved);
     this.reach(hands);
     for (const [id, frame, slot, at, x, y, z] of p.samples) this.sample(id, frame, slot, at, [x, y, z]);
     for (const n of moved) this.sample(n.id, n.parent!, n.slot, Math.max(n.at ?? p.from, p.from, this.tracks.get(n.id)?.samples.at(-1)?.at ?? -Infinity), n.pos);
@@ -657,6 +668,15 @@ export class V2Bridge {
     return Math.ceil((leaves - t) / 1_000_000);
   }
 
+  /** #10179: keeps where the things the world itself moves are, each in its parent's frame and as its kind's entry says it
+   *  looks. */
+  private keepMoved(more: MovedRows | undefined): void {
+    this.movers.keep(more, (id) => {
+      const n = this.nodes.get(id), frame = n && this.world(n.parent);
+      return n && frame ? { frame, floor: onAFloor(n.parent, (p) => this.nodes.get(p)), look: movedLook(n.kind, this.kindEntryBytes.get(n.kind) ?? kindEntry(n.kind.split('@')[0])) } : null;
+    });
+  }
+
   /** Where node `n`'s course has it at world time `t` (µm, its parent's frame); null with no course or no reader yet. */
   private coursePos(n: NodeRec, t: number): [number, number, number] | null {
     if (!n.course) return lastWay(this.places.get(n.id), t);
@@ -881,8 +901,11 @@ export class V2Bridge {
         const half = (row?.[4] ?? 0) / 1000 * Math.PI / 360, out = rotate(mul(f.q, [Math.cos(half), 0, Math.sin(half), 0]), [0, 0, 1]);
         seat.heading = Math.atan2(out[2], out[0]);
         // #4932: whoever sits where the thing is driven from holds what it is steered by
-        const grip = this.declaredSlot(thing, slot)?.holds;
-        if (grip && row && !row[4]) seat.holds = [(grip[2] - row[3]) / 1000, (grip[1] - row[2] + seat.height) / 1000, (row[1] - grip[0]) / 1000];
+        const declared = this.declaredSlot(thing, slot), high = seat.height;
+        const from = (at: readonly number[]): [number, number, number] => [(at[2] - row![3]) / 1000, (at[1] - row![2] + high) / 1000, (row![1] - at[0]) / 1000];
+        if (declared?.holds && row && !row[4]) seat.holds = from(declared.holds);
+        // #10414: and has its feet on the pedals, if the thing has any
+        if (declared?.pedals && row && !row[4]) seat.pedals = { at: [from(declared.pedals[0]), from(declared.pedals[1])], of: [-row[3] / 1000, row[1] / 1000] };
         // #4932: and turns with it once somebody drives it off, which writes no row of whoever sits in it
         const out0 = rotate([f.q[0], -f.q[1], -f.q[2], -f.q[3]], out);
         seat.turns = (t) => { const w = this.places.has(facingKey(frame)) ? this.world(frame, 0, t) : null; if (!w) return null; const o = rotate(w.q, out0); return Math.atan2(o[2], o[0]); };

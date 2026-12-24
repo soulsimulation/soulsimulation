@@ -252,9 +252,13 @@ fn a6859_a_floor_with_a_length_past_a_kilometre_is_refused_and_never_panics() {
         r#"{"bounds_mm":[6000,900,3000],"floors":[{"top_mm":300,"size_mm":[3000,3000],"at_mm":[9223372036854775807,0]}]}"#,
         "",
     );
-    let (name, why) = defined::read(text.as_bytes(), &|_| false).expect_err("refused");
+    let (name, why) = defined::read_new(text.as_bytes(), &|_| false).expect_err("refused");
     assert_eq!(name, "kind.invalid", "{why}");
-    assert!(why.contains("at_mm is over 1000000 mm"), "{why}");
+    let at = "geometry.floors.0.at_mm.0: 9223372036854775807 is not a length of 1 km at most";
+    assert!(why.starts_with(at), "{why}");
+    // As a stored record it is refused too: its floor lies outside its bounds at 1 km as well (#10440).
+    let (name, why) = defined::read(text.as_bytes(), &|_| false).expect_err("refused");
+    assert_eq!(name, "kind.floor-outside", "{why}");
     // The record read as it was sent, with no check: counting its ways' ids sums nothing and refuses.
     let entry = json::parse(&text).expect("JSON");
     assert_eq!(import_eden::placed::way_ids_most(&entry), None);

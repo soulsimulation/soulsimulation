@@ -289,7 +289,8 @@ fn measure(
                 Some(NoStand::Riding) => RIDING_NEXT.to_owned(),
                 Some(NoStand::NoPlace) => {
                     code = NO_PLACE_TO_STAND;
-                    "; no place a body may stand is within reach of it".to_owned()
+                    "; no place a body may stand is within reach of it; next: choose another one, or ask a creator to \
+                     move it".to_owned()
                 }
                 Some(NoStand::NotJoined) => {
                     "; the nearest place within reach of it is not joined on foot to where it stands".to_owned()

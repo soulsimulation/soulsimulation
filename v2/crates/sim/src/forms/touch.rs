@@ -5,7 +5,9 @@
 //! only when it could make the walk end wrong: it moves, takes or removes the thing, it takes or fills that place or one
 //! the walker's act needs empty, or it writes a field or a link that act needs or writes. Two acts that both only add
 //! their actor to one link spoil each other only when the link has no room for both: its entry says how many it takes
-//! (`most`), and who is there and who is let in and still on the way count ([`super::Forms::full`]). Any other goes
+//! (`most`), and who is there and who is let in and still on the way count ([`super::Forms::full`]). Two that both only
+//! move one count by a number do not, where the walker's own need keeps the count within its bounds (#10388): it is asked
+//! again on the count as it is when its own lands. Any other goes
 //! ahead (a tune called while listeners walk to their seats, a card played while a guest walks up). It is read from the acts' own
 //! entries, so it is one rule for every kind. An act the forms know only by its steps (no entry was given, or a long
 //! form's stages) counts as changing everything.
@@ -51,6 +53,10 @@ pub(super) struct Touch {
     adds: BTreeMap<Name, (bool, Option<u64>)>,
     /// The links its needs read of anybody, not of its actor alone (`"end": "actor"`).
     anybodys: BTreeSet<Name>,
+    /// The fields it only moves by a number (`set ... by`), and writes in no other way.
+    counts: BTreeSet<Part>,
+    /// Those of them that a need of its own keeps within their bounds as it moves them, and that is asked again then.
+    kept: BTreeSet<Part>,
     /// The places it takes or fills, by thing and slot.
     places: BTreeSet<(Id, u64)>,
     /// The places of its thing, by slot, that its needs read as free and that it does not take itself: one it takes is
@@ -108,6 +114,13 @@ pub fn chosen<'a>(form: &'a Json, args: &Args) -> Vec<(&'a str, Id, &'a Json)> {
             }
         })
         .collect()
+}
+
+/// Whether form `form` moves the thing named for argument `key`, takes it away, or moves an amount out of it or into it.
+pub fn moves(form: &Json, key: &str) -> bool {
+    let is = |v: Option<&Json>| v.and_then(|v| v.get("arg")).and_then(Json::str) == Some(key);
+    let effects = form.get("effects").and_then(Json::arr).unwrap_or(&[]);
+    (effects.iter()).any(|e| ["what", "from", "into"].iter().any(|k| is(e.get(k))))
 }
 
 /// Whether form `form` can tell by itself what a thing named for argument `key` has to be, when its selector's `kind`
@@ -209,6 +222,38 @@ fn spot(view: &View<'_>, thing: Id) -> Option<(Frame, Vec3)> {
     Some((at, place.unwrap_or(Vec3::ZERO)))
 }
 
+/// Whether `needs` keep field `name` of the thing (declared in `state`) within its bounds as `effects` move it by their
+/// numbers: a need of the thing's own field, of a whole number, at least what is taken above its least, or at most what is
+/// added below its most.
+fn fits(name: &str, needs: &[Json], state: &[(String, Json)], effects: &[Effect]) -> bool {
+    let Some((_, def)) = state.iter().find(|(n, _)| n == name) else {
+        return false;
+    };
+    let whole = |v: Option<&Json>| match v {
+        Some(Json::Int(n)) => Some(*n),
+        _ => None,
+    };
+    let number = whole(def.get("n"));
+    let least = whole(def.get("min")).unwrap_or(0);
+    let most = whole(def.get("max"));
+    let by = |e: &Effect| match e {
+        Effect::Add { field, by } if number == Some(i128::from(*field)) => i128::from(*by),
+        _ => 0,
+    };
+    let by: i128 = effects.iter().map(by).sum();
+    needs.iter().any(|n| {
+        let says = |k: &str, v: &str| n.get(k).and_then(Json::str) == Some(v);
+        let own = says("need", "state")
+            && says("field", name)
+            && n.get("of").is_none()
+            && n.get("link").is_none();
+        let after = |k: &str| whole(n.get(k)).and_then(|a| a.checked_add(by));
+        let low = after("at_least").is_some_and(|a| a >= least);
+        let high = after("at_most").zip(most).is_some_and(|(a, m)| a <= m);
+        own && if by < 0 { low } else { high }
+    })
+}
+
 impl Touch {
     /// What `act` with these bound `steps` and `effects` needs and changes. `None` when it cannot be told from the
     /// entry: the act then counts as changing everything.
@@ -288,6 +333,25 @@ impl Touch {
             {
                 t.adds.insert(ty.clone(), (*soul, *most));
             }
+        }
+        let mut told = BTreeSet::new();
+        for e in effects {
+            let mut one = Touch::default();
+            one.effect(act.node, e, &field)?;
+            match e {
+                Effect::Add { .. } => t.counts.extend(one.writes),
+                _ => told.extend(one.writes),
+            }
+        }
+        t.counts.retain(|part| !told.contains(part));
+        // A form that begins with a rise is not asked again ([`Touch::gives_up`]).
+        if !t.gives_up {
+            let needs = form.get("needs").and_then(Json::arr).unwrap_or(&[]);
+            let within = |part: &&Part| match part {
+                Part::Field(name) => fits(name, needs, state, effects),
+                Part::Link(_) => false,
+            };
+            t.kept = t.counts.iter().filter(within).cloned().collect();
         }
         for e in effects {
             if let Effect::Unlink { ty, .. }
@@ -420,6 +484,14 @@ impl Touch {
         self.gives_up
     }
 
+    /// Whether a need of the act keeps its thing's field `n` within its bounds as the act moves it by a number, and is
+    /// asked again as it does (#10388).
+    pub fn keeps(&self, n: u64) -> bool {
+        self.kept
+            .iter()
+            .any(|p| matches!(p, Part::Field(name) if self.numbers.get(name) == Some(&n)))
+    }
+
     /// What the act's needs read of `node`, as `view` leaves it.
     pub fn seen(&self, view: &View<'_>, node: Id) -> Seen {
         let mut seen = Seen::default();
@@ -476,7 +548,7 @@ impl Touch {
                     && !walker.anybodys.contains(ty)
                     && !full.contains(ty)
             }
-            Part::Field(_) => false,
+            Part::Field(_) => self.counts.contains(part) && walker.kept.contains(part),
         };
         (self.moves && used(node))
             || self.things.iter().any(|t| used(*t))
@@ -547,5 +619,70 @@ mod tests {
             );
         }
         assert!(!sits("join", here, 2, None).spoils(here, &join, here, &walk, &full));
+    }
+
+    /// #10388: a count an act moves by a number is kept by a need of its own that leaves it within its bounds, and that is
+    /// asked again as it lands: not without that need, nor by one that asks for too little or of another thing, nor where
+    /// the form begins with a rise. Only a walker whose need keeps it is not spoilt by another who moves the count.
+    #[test]
+    fn a_count_is_kept_by_a_need_that_leaves_it_within_its_bounds() {
+        let node = Id::new(Scope([0x92; 16]), 1).expect("an id");
+        let args = Args::new();
+        let act = |needs: &str, steps: &str, by: i64| {
+            let entry = parse(&format!(
+                r#"{{"kind": "test:counter", "state": {{"left": {{"n": 28, "type": "int", "min": 0, "max": 6}}}},
+                    "forms": {{"sit": {{"needs": [{needs}], "steps": [{steps}]}}}}}}"#
+            ))
+            .expect("the entry");
+            let act = Act {
+                node,
+                entry: &entry,
+                form: "sit",
+                args: &args,
+            };
+            Touch::of(&act, &[], &[Effect::Add { field: 28, by }]).expect("told from the entry")
+        };
+        let one = r#"{"need": "state", "field": "left", "at_least": 1}"#;
+        let walk = r#"{"step": "walk_to", "point": "by"}"#;
+        for (needs, steps, by, kept) in [
+            (one, walk, -1, true),
+            (one, walk, -2, false),
+            ("", walk, -1, false),
+            (one, r#"{"step": "rise"}"#, -1, false),
+            (
+                r#"{"need": "state", "of": {"arg": "it"}, "field": "left", "at_least": 1}"#,
+                walk,
+                -1,
+                false,
+            ),
+            (
+                r#"{"need": "state", "field": "left", "at_most": 3}"#,
+                walk,
+                3,
+                true,
+            ),
+            (
+                r#"{"need": "state", "field": "left", "at_most": 170141183460469231731687303715884105727}"#,
+                walk,
+                1,
+                false,
+            ),
+            (
+                r#"{"need": "state", "field": "left", "at_least": -170141183460469231731687303715884105728}"#,
+                walk,
+                -1,
+                false,
+            ),
+            (one, walk, 3, false),
+        ] {
+            let walker = act(needs, steps, by);
+            assert_eq!(walker.keeps(28), kept, "{needs} {steps} by {by}");
+            let full = BTreeSet::new();
+            assert_eq!(
+                act("", walk, 3).spoils(node, &walker, node, &[], &full),
+                !kept,
+                "{needs} {steps} by {by}"
+            );
+        }
     }
 }

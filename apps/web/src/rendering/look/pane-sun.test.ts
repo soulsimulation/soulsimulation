@@ -104,6 +104,45 @@ void test('the hue of patches has a value for a high and one for a low sun', () 
   look.dispose();
 });
 
+/** What the shader does to sunlight on the ground, in its own words: the light, and the share sent back as it came. */
+const said = (name: string) => new RegExp(`${name}\\( .*? \\) \\{\\s*return (.*?);\\s*\\}`).exec(PANE_SUN_GLSL)![1];
+const run = (words: string, given: Record<string, unknown>) => new Function(...Object.keys(given), `return ${words};`)(...Object.values(given));
+type RGB = readonly [number, number, number]; const rgb = ([r, g, b]: RGB) => ({ r, g, b }), { min, max } = Math, mix = THREE.MathUtils.lerp;
+const paneSunBlue = (c: unknown): number => run(said('paneSunBlue'), { c, smoothstep: (a: number, z: number, x: number) => THREE.MathUtils.smoothstep(x, a, z), max });
+const paneSunShare = (uPaneSunPale: number) => (c: unknown): number => run(said('paneSunShare'), { c, uPaneSunPale, min, max });
+const groundShare = (c: RGB, uPaneSunRed = { x: 1.8, y: 1 }, pale = 1): number => run(said('paneSunGroundShare'), { c: rgb(c), uPaneSunRed, paneSunBlue, mix, paneSunShare: paneSunShare(pale) });
+const groundRed = (c: RGB, own: RGB, uPaneSunRed = { x: 1.8, y: 1 }): number => run(said('paneSunOnGround').replace('vec3(', '(').replace(', c.gb )', ' )'), { c: rgb(c), own: rgb(own), uPaneSunRed, paneSunBlue, min, max });
+const sand: RGB = [0.3, 0.09, 0.03], green: RGB = [0.02, 1.37, 1.6], olive: RGB = [0.67, 1.27, 0.7], deep: RGB = [0, 1.2, 3.5];
+
+void test('the ground sends back blue light as it came; under green light lit sand stays redder than it is green', () => {
+  assert.ok(groundShare(deep) > 0.9); for (const c of [green, olive, [0.9, 0.4, 0.5], [1, 1, 1]] as const) assert.equal(groundShare(c), 0, c.join());
+  const high = { x: 0, y: 0 }; assert.ok(groundShare(green, high) > 0.9 && groundShare(olive, high) > 0.4, 'under a high sun light of any colour is sent back');
+  assert.ok(Math.abs(groundRed(green, sand) * sand[0] / (green[1] * sand[1]) - 1.8) < 1e-6, 'green light'); assert.equal(groundRed(green, sand, high), green[0], 'a high sun'); assert.equal(groundRed(deep, sand), 0, 'blue light');
+  assert.ok(groundRed(olive, sand) <= 0.75 && groundRed([1, 1, 1], sand) === 1, 'light that has red keeps it');
+});
+
+void test('that rule comes in with the sun\'s height, and no step of the picture shows', () => {
+  const { frame, sun, look } = view('full', pane(0, 0.5)); look.values({ glass: { ...world.glass, sunPale: 0.8, lowSunPale: 1, lowSunRed: 1.8 } });
+  const { uPaneSunRed, uPaneSunPale } = paneSunUniforms, screen = (v: number) => 255 * (v < 0.0031308 ? 12.92 * v : 1.055 * min(1, v) ** (1 / 2.4) - 0.055);
+  const at = (height: number) => { sun.position.set(100 * Math.cos(height), 100 * Math.sin(height), 0); sun.updateMatrixWorld(); frame(); return [green, olive, deep, [0.1, 0.9, 1.3] as RGB].flatMap((c) => {
+    const share = groundShare(c, uPaneSunRed.value, uPaneSunPale.value), light: RGB = [groundRed(c, sand, uPaneSunRed.value), c[1], c[2]], grey = 0.2126 * sand[0] + 0.7152 * sand[1] + 0.0722 * sand[2];
+    return light.map((v, i) => screen(v * mix(sand[i], grey, share)));
+  }); };
+  let last = at(0.3), most = 0; const first = last; assert.equal(uPaneSunRed.value.y, 1);
+  for (let height = 0.3; height < 0.55; height += 3.2e-4) { const now = at(height); now.forEach((v, i) => { most = max(most, Math.abs(v - last[i])); }); last = now; } // a little more than the way after which the picture is drawn anew
+  assert.deepEqual(uPaneSunRed.value.toArray(), [0, 0]); assert.ok(Math.abs(last[0] - first[0]) > 20, 'it does change'); assert.ok(most <= 1, `${most} of 255 in one step`); look.dispose();
+});
+
+void test('a round hall lies within both boxes outside of which the colour fades, so nothing changes in it; open land beside it does not', () => {
+  const round = new THREE.CylinderGeometry(20, 20, 10, 9000, 1, true).translate(0, 5, 0), n = round.attributes.position.count; // more corners than are looked at
+  round.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(n * 4).fill(0.5), 4)); round.setAttribute('_pane', new THREE.Float32BufferAttribute(new Float32Array(n * 3).fill(0.1), 3));
+  const hall = new THREE.Mesh(round, new THREE.MeshStandardMaterial({ name: 'pane', transparent: true, vertexColors: true })); hall.position.set(3, 0, -4);
+  const { look } = view('full', hall), { uPaneSunMin: { value: least }, uPaneSunMax: { value: most }, uPaneSunTurned: { value: t } } = paneSunUniforms;
+  const outside = (x: number, z: number) => { const a = (x + z) * Math.SQRT1_2, b = (x - z) * Math.SQRT1_2; return max(Math.hypot(max(least.x - x, x - most.x, 0), max(least.z - z, z - most.z, 0)), Math.hypot(max(t.x - a, a - t.z, 0), max(t.y - b, b - t.w, 0))); };
+  for (let k = 0; k < 64; k++) { const s = Math.sin(k * Math.PI / 32), c = Math.cos(k * Math.PI / 32); assert.ok(outside(3 + 20 * s, -4 + 20 * c) < 2, `in the wall, ${k}`); assert.ok(outside(3 + 52 * s, -4 + 52 * c) > 27, `30 m from it, ${k}`); }
+  look.dispose();
+});
+
 void test('by night there is no picture: the texture is the lamps\' again', () => {
   const floor = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ name: 'floor' })), { frame, look, drawn, sun } = view('full', floor, pane(0, 0.5)), { uVolume, uPaneSunHow } = compile(floor).uniforms;
   const picture = uVolume.value; assert.ok(picture); assert.equal(uPaneSunHow.value.x, 1);

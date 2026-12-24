@@ -10,7 +10,8 @@ import { applyLook, buildOnOutline, buildOnOutlineSteps, lookKey } from './vocab
 export type MeshCtx = {
   /** Immutable architectural capture: no implicit camera-dependent roof/storey cuts. */
   canonicalContext?: boolean;
-  /** A preview build (God mode's ghost of an edit): drawn once, with no live hooks (#5766: a slide face is not registered). */
+  /** A preview build (God mode's ghost of an edit): drawn once, with no live hooks (#5766: a slide face is not registered), or the picture of a
+   *  thing at another moment (#10372). What a builder remembers of the live thing by its id is neither read nor written. */
   preview?: boolean;
   def: StoredDef;
   entity: Entity;
