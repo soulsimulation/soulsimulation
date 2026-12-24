@@ -2591,6 +2591,30 @@ fn on_top(w: &mut World, a: &Ask, held: &Held, by: Option<By>) -> R<Choice> {
 /// beside a thing on a top (#10338).
 const NEARER: u16 = 4;
 
+/// Why nothing is put `on` the thing `a` names: it is private to someone else (`object.private`), as any other use of it
+/// is refused, with whose it is and what to do instead. Asked of what a Soul puts there out of its hand. A floor or the
+/// ground is not asked: whoever stands there may always put down what it holds.
+fn not_ones_to_use(w: &World, a: &Ask) -> Option<Refusal> {
+    let tree = w.tree;
+    let on = a.anchor.filter(|_| a.word == Word::On)?;
+    let kind = tree.handle(on).and_then(|h| tree.node(h))?.kind();
+    let known = w.rules.kinds.get(kind.as_str());
+    if is_floor(kind) || known.is_some_and(|k| k.owner != "thing") {
+        return None;
+    }
+    let words = replica::who_may::private_to(tree, on, a.soul)?;
+    let ask = match replica::who_may::ownership(tree, on) {
+        Some((Some(replica::who_may::Owner::Soul(_)), ..)) => ", or ask its owner",
+        _ => "",
+    };
+    Some(Refusal {
+        name: "object.private",
+        detail: format!(
+            "who may: {words}; next: set it down beside it (`next_to`) or where you stand (`here`){ask}"
+        ),
+    })
+}
+
 /// No place fits what is set down.
 const NO_ROOM: &str = "setdown.no-room";
 /// How far from the body another top is looked for, how many are tried, and how high above where it stands one is still
@@ -2807,6 +2831,11 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> 
     };
     if a.word == Word::Facing {
         return face(w, a, thing, &o, at).map_err(NoPlan::from);
+    }
+    if held
+        && let Some(r) = not_ones_to_use(w, a)
+    {
+        return Err(r.into());
     }
     let by: Vec<Vec3> = [Some(a.body), a.anchor]
         .into_iter()

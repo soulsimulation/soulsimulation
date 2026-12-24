@@ -553,6 +553,30 @@ pub fn private_to(
     refusal_of(ownership(tree, node), soul)
 }
 
+/// What to tell `soul`, who put `node` down in something private to another: a thing with no mark of its own takes the
+/// marks of what it is in, so its Soul cannot take it back. `None` when the asker may use it still, as one with an owner
+/// of its own.
+pub fn counts_as(
+    tree: &crate::tree::Tree,
+    node: crate::ids::Id,
+    soul: crate::ids::Id,
+) -> Option<String> {
+    let found = ownership(tree, node)?;
+    refusal_of(Some(found.clone()), soul)?;
+    let (owner, _, marked) = found;
+    if marked == node {
+        return None;
+    }
+    let who = match &owner {
+        Some(Owner::Soul(_)) => "only they can",
+        _ => "no Soul can",
+    };
+    let whose = owner.map_or_else(String::new, |o| format!("{} and ", o.words()));
+    Some(format!(
+        "what it was put down in is {whose}private, and it counts as that too now: {who} take it from there"
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
