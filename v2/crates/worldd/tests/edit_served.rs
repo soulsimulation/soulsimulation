@@ -4394,6 +4394,8 @@ mod edge_walk;
 mod edit_order;
 #[path = "edit_served/entries_back.rs"]
 mod entries_back;
+#[path = "edit_served/far_ground.rs"]
+mod far_ground;
 #[path = "edit_served/field_audience.rs"]
 mod field_audience;
 #[path = "edit_served/kinds_shown.rs"]
@@ -9730,6 +9732,25 @@ fn a_frame_is_raised_into_its_bays_upright_slot_and_held_from_outside_the_bay() 
             (5, Value::Uint(k)),
         ])
     };
+    // Into a bay that is private to a Soul outside the crew: refused by whose it is, the frame still lying there.
+    let mut marked = |field: u64, to: Value| {
+        let node = Ref::Node(bay);
+        let got = creator_edit(Op::Set { node, field, to });
+        assert_eq!(got.kind, 1, "the bay marked: {got:?}");
+    };
+    marked(replica::who_may::F_OWNER, w.souls[3].to_value());
+    marked(replica::who_may::F_ACCESS, Value::Uint(2));
+    let got = hands[0].act("part:raise", crew, into(slots["upright_a"]));
+    println!("raised into a private bay: {got:?}");
+    assert_eq!(
+        (got.kind, got.reason.as_str()),
+        (2, "object.private"),
+        "{got:?}"
+    );
+    let (parent, _, at) = where_is(&w, frame);
+    assert_eq!(parent, Some(g), "lying still");
+    assert!(apart_mm(at, foot) <= 1, "where it lay: {at:?} {foot:?}");
+    marked(replica::who_may::F_ACCESS, Value::Uint(1));
     // Its foot 2.9 m from upright_b: refused by name, nothing moves.
     let far = hands[0].act("part:raise", crew, into(slots["upright_b"]));
     println!(
