@@ -4849,11 +4849,15 @@ fn a_soul_walks_to_a_bed_lies_in_it_and_gets_up() {
     }
 }
 
-/// The commons shore pond's punt (the one nearest (-57.5, -6.0) m) as `worldd seed` from `facts` placed it: its number,
-/// its home and plank `[hx, hz, px, pz]` m, its loop's period and start, µs.
-fn commons_punt(facts: &str) -> (u64, [f64; 4], i64, i64) {
+/// Where the commons shore pond's punt is moored, x and z m: at the end of the west shore path, the pond's one bank with
+/// a place for its plank and both its exits.
+const COMMONS_MOORING: [f64; 2] = [-37.0, 0.0];
+
+/// The commons shore pond's punt as `worldd seed` from `facts` placed it: its number, its home and plank (x, z m), its
+/// loop's period and start. Asked by its place (#10448): with no punt there the nearest one is another water's.
+fn commons_punt(facts: &str, tag: &str) -> (u64, [f64; 4], i64, i64) {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
-    let probe = std::env::temp_dir().join(format!("eden-punt-probe-{}", std::process::id()));
+    let probe = std::env::temp_dir().join(format!("eden-{tag}-probe-{}", std::process::id()));
     let seeded = Command::new(env!("CARGO_BIN_EXE_worldd"))
         .args(["seed", "--facts", facts, "--dir"])
         .arg(&probe)
@@ -4866,7 +4870,7 @@ fn commons_punt(facts: &str) -> (u64, [f64; 4], i64, i64) {
         .output()
         .unwrap();
     let _ = std::fs::remove_dir_all(&probe);
-    String::from_utf8_lossy(&seeded.stdout)
+    let punts: Vec<_> = String::from_utf8_lossy(&seeded.stdout)
         .lines()
         .filter_map(|l| {
             let l = l
@@ -4883,8 +4887,21 @@ fn commons_punt(facts: &str) -> (u64, [f64; 4], i64, i64) {
             };
             Some((k.parse().ok()?, [hx, hz, px, pz], period as i64, t0 as i64))
         })
-        .min_by_key(|(_, h, _, _)| (((h[0] + 57.5).abs() + (h[1] + 6.0).abs()) * 1000.0) as i64)
-        .expect("a punt on Eden")
+        .collect();
+    let [x, z] = COMMONS_MOORING;
+    let ours = punts
+        .iter()
+        .find(|(_, h, _, _)| (h[0] - x).hypot(h[1] - z) < 1.0);
+    *ours.unwrap_or_else(|| panic!("no punt at the commons pond ({x}, {z}) m; moored: {punts:?}"))
+}
+
+/// #10448: the commons shore pond has its punt. `ci.sh walk` runs it when a world's template changes: the search moors
+/// one only where a rider can step off, so a path laid otherwise takes the punt away without a word.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn the_commons_pond_has_its_punt() {
+    let (k, home, ..) = commons_punt(&facts_path(), "moored");
+    println!("the commons punt: rowing-punt-{k}, home and plank {home:?} m");
 }
 
 /// Each body's last logged place in the world's log in `dir`: its frame's node and slot, and x and z m.
@@ -4925,7 +4942,7 @@ fn p2_only_the_driver_steers_and_nobody_boards_the_punt_offshore() {
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
     let lineage = im.nodes["world"].scope();
-    let (k1, [hx, hz, px, pz], period, t0) = commons_punt(&facts);
+    let (k1, [hx, hz, px, pz], period, t0) = commons_punt(&facts, "p2");
     println!(
         "the commons punt: rowing-punt-{k1}, home ({hx:.1}, {hz:.1}) m, plank ({px:.2}, {pz:.2}) m, lap {:.1} s",
         period as f64 / 1e6
@@ -5136,46 +5153,7 @@ fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
     let lineage = im.nodes["world"].scope();
-    // The commons shore pond's punt, the punt nearest (-57.5, -6.0) m, as the server's search placed it: its home, its
-    // plank, its loop's period and start, from the lines `worldd serve` printed.
-    let seen = |l: &str| -> Option<(u64, [f64; 4], i64, i64)> {
-        let l = l
-            .trim()
-            .trim_start_matches("seed: ")
-            .strip_prefix("punt: rowing-punt-")?;
-        let (k, rest) = l.split_once(" on ")?;
-        let nums: Vec<f64> = rest
-            .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
-            .filter_map(|w| w.parse().ok())
-            .collect();
-        let [.., hx, hz, px, pz, period, t0] = nums[..] else {
-            return None;
-        };
-        Some((k.parse().ok()?, [hx, hz, px, pz], period as i64, t0 as i64))
-    };
-    // Born by the commons punt's plank: found from the seed's own lines.
-    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
-    let seeded = std::process::Command::new(env!("CARGO_BIN_EXE_worldd"))
-        .args(["seed", "--facts", &facts, "--dir"])
-        .arg(std::env::temp_dir().join(format!("eden-p1-probe-{}", std::process::id())))
-        .args([
-            "--entries",
-            &format!("{root}/content/kinds"),
-            "--souls",
-            "0",
-        ])
-        .output()
-        .unwrap();
-    let probe = String::from_utf8_lossy(&seeded.stdout).to_string();
-    let _ = std::fs::remove_dir_all(
-        std::env::temp_dir().join(format!("eden-p1-probe-{}", std::process::id())),
-    );
-    let (k1, [hx, hz, px, pz], period, t0) = probe
-        .lines()
-        .filter_map(seen)
-        .min_by_key(|(_, h, _, _)| (((h[0] + 57.5).abs() + (h[1] + 6.0).abs()) * 1000.0) as i64)
-        .expect("a punt on Eden");
-    let k = (k1 - 1) as usize;
+    let (k1, [hx, hz, px, pz], period, t0) = commons_punt(&facts, "p1");
     println!(
         "the commons punt: rowing-punt-{k1}, home ({hx:.1}, {hz:.1}) m, plank ({px:.2}, {pz:.2}) m, lap {:.1} s",
         period as f64 / 1e6
@@ -5183,7 +5161,7 @@ fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
     // Born 1 m east of the plank's dry end.
     let at = format!("{:.2},{:.2}", px - 1.0, pz);
     let (served, mut soul, dir, lines) = serve_lines(&facts, &at, "p1", lineage);
-    let tag = format!("punt: rowing-punt-{} is ", k + 1);
+    let tag = format!("punt: rowing-punt-{k1} is ");
     let shown = lines
         .iter()
         .find_map(|l| l.trim().strip_prefix(tag.as_str()).map(str::to_owned))
