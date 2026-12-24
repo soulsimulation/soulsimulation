@@ -183,8 +183,8 @@ pub fn on_things(n: u64) -> Option<&'static Reserved> {
     RESERVED.iter().find(|f| f.n == n && f.on == On::Thing)
 }
 
-/// The fields only the world writes, on its root (#6723) and on a thing it moves itself (#10179): an edit that sets one, or creates a node holding it, is refused
-/// with the refusal's name and words. `None` for every other field.
+/// The fields only the world writes, on its root (#6723) and on a thing it moves itself (#10179): an edit that sets one,
+/// or creates a node holding it, is refused with the refusal's name and words. `None` for every other field.
 pub fn world_only(field: u64) -> Option<(&'static str, &'static str)> {
     match field {
         crate::bodies::F_DEFAULT_FAMILY => Some((
