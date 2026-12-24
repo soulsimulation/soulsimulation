@@ -38,7 +38,7 @@ jobs:
           set +e
           brief() { grep -aE '^error|panicked|FAILED|failed|test result' "$1" | cut -c1-400 | tail -60; }
           [ "$PART" = mine ] || exit 0
-          cargo test --locked --no-fail-fast -p worldd --test acts -- --nocapture --test-threads=2 refilled:: counts:: amounts_empty > ../a.txt 2>&1; a=$?
+          cargo test --locked --no-fail-fast -p worldd --test acts -- --nocapture --test-threads=2 refilled:: counts:: > ../a.txt 2>&1; a=$?
           echo "== mine"; grep -aE '^error|#1048|panicked|FAILED|test result|^  left|^  right' ../a.txt | cut -c1-600 | tail -80; echo "NOW mine=$a"
           sed -i 's/^        let mut next = 0;$/        let mut next = effects.len();/' crates/sim/src/forms/recount.rs; git --no-pager diff --stat
           cargo test --locked --no-fail-fast -p worldd --test acts -- --nocapture --test-threads=2 counts:: > ../m.txt 2>&1; m=$?

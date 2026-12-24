@@ -41,9 +41,9 @@ fn stand_kinds() -> Json {
     Json::Obj(all)
 }
 
-/// The world with the stand, and the cart 1.4 m beside its first hook.
+/// The world with the stand, and the cart within reach of its first hook and of the first walker.
 fn stand_world() -> Replica {
-    let (on, mut cart) = create(id(161), CART, ground(), spot(-1_700_000, 5_000_000));
+    let (on, mut cart) = create(id(161), CART, ground(), spot(-1_000_000, 3_600_000));
     if let Change::Create { fields, .. } = &mut cart {
         let row = [0, 0, 300, 300, 0, 0, 400].map(Value::Uint).to_vec();
         let solids = Value::Array(vec![Value::Array(row)]);
