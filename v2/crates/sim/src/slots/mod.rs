@@ -588,8 +588,22 @@ fn hand_in(
         detail: "a place's offset".into(),
     })?;
     let h = c.slot_in_turned(body, d, frame, spot, turn, now)?;
-    c.mark_held(body, at.floor, [at.point.x + o.x, at.point.z + o.z]);
+    mark_held(c, at, key.2, body, o);
     Ok(h)
+}
+
+/// Marks `body`, held in place `k` of seat `at` (`o` from its point), among the near on the seat's floor, with the way it
+/// would lie there ([`Controller::mark_held`]).
+fn mark_held(c: &mut Controller, at: &PlaceAt, k: u32, body: Id, o: Vec3) {
+    let front = front_of(at, k, at.facing);
+    c.mark_held(body, at.floor, [at.point.x + o.x, at.point.z + o.z], front);
+}
+
+/// The way a body in place `k` of seat `at` faces, its thing standing as `facing` says (x, z, 1 m long).
+fn front_of(at: &PlaceAt, k: u32, facing: Quat) -> [i64; 2] {
+    let own = slot_front(at.yaw).ok().zip(at.turn(k).ok());
+    let front = own.and_then(|(f, turn)| facing.rotate(turn.rotate(f).ok()?).ok());
+    front.map_or([0, 0], |f| [f.x, f.z])
 }
 
 /// The world's reach for a body moving over to another place of the thing it sits in (#7265): its sit is made in the
@@ -1797,8 +1811,12 @@ impl Slots {
                 let faces = heading.map_or(Ok(at.facing), Quat::from_yaw_mdeg);
                 let own = at.facing.unrotate(from);
                 let own = own.map(|o| Vec3::new(o.x + at.spot(k).x, 0, o.z + at.spot(k).z));
-                if let Ok(o) = own.and_then(|o| faces?.rotate(o)) {
-                    c.mark_held(h.body, at.floor, [is.x + o.x, is.z + o.z]);
+                let on = own.and_then(|o| {
+                    let faces = faces?;
+                    Ok((faces.rotate(o)?, front_of(at, k, faces)))
+                });
+                if let Ok((o, front)) = on {
+                    c.mark_held(h.body, at.floor, [is.x + o.x, is.z + o.z], front);
                 }
             }
         }
@@ -4980,7 +4998,7 @@ impl Slots {
                 match &h {
                     Ok(_) => {
                         if let Ok(o) = at.facing.rotate(at.spot(key.2)) {
-                            c.mark_held(body, at.floor, [at.point.x + o.x, at.point.z + o.z]);
+                            mark_held(c, &at, key.2, body, o);
                         }
                         self.held.remove(&left);
                         self.changed.push(left.0);

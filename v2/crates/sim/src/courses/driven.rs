@@ -292,9 +292,18 @@ impl Ground {
         self.apart(make, p) && self.room(make, p, axes) && self.level(make, p, axes)
     }
 
+    /// Of what stands about on no map, all that comes within `by` of `p`, and little that does not: told by its place
+    /// alone, so what is farther off is never measured. A thing on its way is there with a thousand points and more.
+    fn about_near(&self, p: Xz, by: i64) -> impl Iterator<Item = (Xz, i64)> + '_ {
+        let near = move |(q, r): &(Xz, i64)| (0..2).all(|k| (p[k] - q[k]).abs() < r + by);
+        self.about.iter().copied().filter(near)
+    }
+
     /// Whether it keeps off all that stands about on the ground and is on no map.
     fn apart(&self, make: &Make, p: Pose) -> bool {
-        self.about.iter().all(|(q, r)| make.off(p, *q) >= *r)
+        // A millimetre more than its farthest corner, for what its axes are rounded by.
+        let mut near = self.about_near(p.at, make.reach() + 1_000);
+        near.all(|(q, r)| make.off(p, q) >= r)
     }
 
     /// Whether the walkers' ground has room for it, and for those who step off it.

@@ -104,3 +104,9 @@ test('a standing foot has a dark spot under it, a lifted one none; what is mirro
   b.step({ ...at(5000)!, fresh: true }, 1 / 60, at); assert.equal(worn(a).envMap, map); assert.equal(worn(a).envMapIntensity, 1.5); assert.equal(worn(b).envMap, null);
   a.dispose(); b.dispose();
 });
+
+test('what casts is drawn into the sun\'s map as much nearer to it as surfaces ask from; nothing else moves', async () => {
+  const body = (await loadLook('look:bugbot'))!.make(5, { size: 0.7, colouring: 'amber' }), sun = new THREE.OrthographicCamera(); await body.ready; const moved: number[] = [];
+  body.object.traverse((o) => { if (!(o as THREE.Mesh).isMesh) return; for (const nearer of [0.08, undefined]) { sun.userData.nearer = nearer; o.modelViewMatrix.makeTranslation(1, 2, -3); (o.onBeforeShadow as (...a: unknown[]) => void)(null, o, null, sun); const [x, y, z] = o.modelViewMatrix.elements.slice(12); assert.deepEqual([x, y], [1, 2]); if (nearer) { if (o.castShadow) moved.push(z + 3); else if (o.name === 'bugbot-contact') assert.equal(z, -3); } else assert.equal(z, -3); } });
+  assert.equal(moved.length, 3); for (const by of moved) assert.ok(Math.abs(by - 0.08) < 1e-9); body.dispose();
+});

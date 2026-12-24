@@ -6,6 +6,8 @@
 //! - **Who:** the world's one creator, and nobody else (`edit.not-the-creator`).
 //! - **Marks:** an owner or access mark (`who_may::F_OWNER`, `F_ACCESS`, #3700) reads as one (`edit.owner-malformed`),
 //!   and a tint (`tint::F_TINT`, 0.134 R4) as rows of a part and a colour (`edit.tint-malformed`).
+//! - **Shape:** each length of the boxes and surfaces it writes on a thing is at most 1 km, as in a kind's own shape
+//!   (`edit.shape-too-large`, [`reach`], #10471).
 //! - **Size:** at most [`OPS_MOST`] operations (`edit.too-many-operations`) and [`NODES_MOST`] changed nodes, a removed
 //!   subtree counted whole (`edit.too-many-nodes`).
 //! - **Structure:** a placed kind is known by its full `namespace:name@hash` (`edit.kind-unknown`), and the parent's
@@ -28,6 +30,7 @@
 pub mod cells;
 pub mod claims;
 pub mod kept;
+pub mod reach;
 pub mod wire;
 
 use crate::apply::Replica;
@@ -491,6 +494,24 @@ pub struct Refused {
     pub detail: String,
 }
 
+/// What an edit is told besides, when it names a slot `slot` that the world's own list of the parent's kind `of` has not:
+/// a world keeps the kinds of its facts with the slots they were made with, whatever a release adds to their entries, and
+/// a Soul's put goes by the entry. Nothing for a slot the list has: what that takes is the reason.
+pub(crate) fn not_a_slot(of: &crate::world_model::Kind, slot: u64) -> String {
+    if of.slots.contains_key(&slot) {
+        return String::new();
+    }
+    let has: Vec<String> = of.slots.keys().take(5).map(u64::to_string).collect();
+    let (has, next) = match has.is_empty() {
+        true => ("none".to_owned(), "name none"),
+        false => (has.join(", "), "name one it has"),
+    };
+    format!(
+        ": this world's list of its slots has no {slot} (it has {has}); next: {next}; a Soul can put a thing \
+         into one that a release added"
+    )
+}
+
 fn refuse<T>(
     op: Option<usize>,
     name: &'static str,
@@ -753,11 +774,12 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     here,
                     "edit.child-not-admitted",
                     format!(
-                        "{} ({}) does not admit {} ({}) (slot {slot:?})",
+                        "{} ({}) does not admit {} ({}) (slot {slot:?}){}",
                         plain(parent),
                         ref_text(at),
                         plain(child),
-                        ref_text(of)
+                        ref_text(of),
+                        slot.map_or(String::new(), |s| not_a_slot(pk, s))
                     ),
                 )
             }
@@ -808,6 +830,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     }
                     if let Err(why) = crate::tint::check(*f, v) {
                         return refuse(here, "edit.tint-malformed", why);
+                    }
+                    if let Err(why) = reach::check(*f, v).and(reach::points(*f, None, v)) {
+                        return refuse(here, reach::TOO_LARGE, why);
                     }
                     // #8148: the ground's palette, on the open ground alone and a palette of the list
                     if let Err(why) = crate::ground_palette::check(*f, k, v) {
@@ -879,6 +904,14 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 }
                 if let Err(why) = crate::tint::check(*field, to) {
                     return refuse(here, "edit.tint-malformed", why);
+                }
+                if let Err(why) = reach::check(*field, to) {
+                    return refuse(here, reach::TOO_LARGE, why);
+                }
+                if reach::has_points(*field)
+                    && let Err(why) = reach::points(*field, value(*node, *field).as_ref(), to)
+                {
+                    return refuse(here, reach::TOO_LARGE, why);
                 }
                 // #5006: where new Souls arrive, on the world's root: a place of the world, or none.
                 if *field == crate::arrival::F_ARRIVAL {
@@ -983,6 +1016,12 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 };
                 if let Err(why) = crate::tint::check(*field, &to) {
                     return refuse(here, "edit.tint-malformed", why);
+                }
+                if let Err(why) = reach::check(*field, &Value::Array(rows.clone())) {
+                    return refuse(here, reach::TOO_LARGE, why);
+                }
+                if let Err(why) = reach::points(*field, now.as_ref(), &to) {
+                    return refuse(here, reach::TOO_LARGE, why);
                 }
                 let kept = |v: &Value| tree.keeps_in_blocks(*field, v);
                 let alone = !fields.contains_key(&(*node, *field))
@@ -1108,6 +1147,11 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
             } => {
                 if new.contains_key(name) || !links.insert(*name) {
                     return refuse(here, "edit.name-twice", format!("{name} is placed twice"));
+                }
+                for rows in [closed, open] {
+                    if let Err(why) = reach::check(SOLIDS, &Value::Array(rows.clone())) {
+                        return refuse(here, reach::TOO_LARGE, why);
+                    }
                 }
                 let (kind, parent) = named(*door)?;
                 let already_linked = match door {

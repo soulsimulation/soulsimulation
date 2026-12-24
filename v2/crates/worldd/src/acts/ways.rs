@@ -437,16 +437,11 @@ impl Acts {
                 all.insert(key.clone(), spot);
             } else if str_of(take, "type") == Some("thing") {
                 let at = (body_at, node_at);
-                let found = super::select_thing_at(
-                    tree,
-                    &self.kinds,
-                    on.near,
-                    select,
-                    act.node,
-                    act.body,
-                    at,
-                    on.now,
-                );
+                let entries = super::Entries::of(&self.kinds, &self.closed);
+                let world = (tree, entries, &self.forms.out[..]);
+                let who = (act.node, act.body);
+                let arg = (f, key.as_str(), select);
+                let found = super::thing_to_use(world, on.near, arg, who, at, on.now, false);
                 let Ok(Some(t)) = found else {
                     return words(&format!("it finds no {key} to use"));
                 };
