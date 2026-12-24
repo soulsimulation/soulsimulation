@@ -25,8 +25,9 @@
 //!   ([`Engine::told_to_all`]).
 //! - **Nothing is put down where it stands or is about to go** (`ground-in-use`, [`Engine::clear_of_driven`]).
 //! - **A restart** reads the course and that field again ([`Engine::drives_restored`]) and goes on from there: the two
-//!   hold all it decides by, so it writes what the world would have written. The ticks the world owes are stepped one by
-//!   one, each with its booking.
+//!   hold all it decides by, so it writes what the world would have written. But for a steer asked under way whose way was
+//!   still looked for: that is not kept, and it goes on to where it was steered before. The ticks the world owes are
+//!   stepped one by one, each with its booking.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -379,8 +380,12 @@ fn in_use() -> Refusal {
 
 /// Whether nobody passes under or over `b` on the open ground, whose heights are `tops` (none: flat at 0).
 fn in_the_way(b: &Solid, tops: Option<&Terrain>) -> bool {
-    let [x, z] = [0, 1].map(|k| b.ring.iter().map(|p| p[k] / 4).sum::<i64>());
-    let floor = tops.and_then(|t| t.height_at(x, z)).unwrap_or(0);
+    in_the_way_at(b, [0, 1].map(|k| b.ring.iter().map(|p| p[k] / 4).sum()), tops)
+}
+
+/// The same by how high the ground lies at `p`.
+fn in_the_way_at(b: &Solid, p: Xz, tops: Option<&Terrain>) -> bool {
+    let floor = tops.and_then(|t| t.height_at(p[0], p[1])).unwrap_or(0);
     sim::ground::blocks(b.y0, b.y1, true, floor)
 }
 
@@ -501,6 +506,36 @@ impl Engine {
         self.road.down.contains_key(&thing) || self.lines.puts_down(thing)
     }
 
+    /// Of each of `effects`, the thing on its way whose own it is, or the line it goes on: what is written of one such thing
+    /// or line stands or falls by itself. None: anything else.
+    pub(crate) fn each_on_its_way(&self, effects: &[Effect]) -> Vec<Option<Id>> {
+        let leaves = |e: &Effect| match &e.body {
+            Body::Transfer(TransferRec::Leave { transfer, node, .. }) => Some((*transfer, *node)),
+            _ => None,
+        };
+        let left: BTreeMap<Id, Id> = effects.iter().filter_map(leaves).collect();
+        let goes = |thing: Id| {
+            let driven = self.road.on.contains_key(&thing) || self.road.down.contains_key(&thing);
+            let let_go = driven || self.lines.puts_down(thing);
+            self.lines.of(thing).or(let_go.then_some(thing))
+        };
+        let of = |c: &Change| match c {
+            Change::Set { node, .. } | Change::Reparent { node, .. } => Some(*node),
+            _ => None,
+        };
+        let whose = |e: &Effect| match &e.body {
+            Body::Changes(all) => {
+                let thing = e.envelope.node;
+                let own = all.iter().all(|c| of(&c.change) == Some(thing));
+                goes(thing).filter(|_| own)
+            }
+            Body::Transfer(TransferRec::Leave { node, .. }) => goes(*node),
+            Body::Transfer(TransferRec::Arrive { transfer, .. }) => goes(*left.get(transfer)?),
+            _ => None,
+        };
+        effects.iter().map(whose).collect()
+    }
+
     /// The world did not take `group`, for `why`: what each driven thing in it does there is written again at the next
     /// tick ([`Engine::drives_tick`]). Whether nothing else is in it and it was said before.
     pub(crate) fn drives_unwritten(&mut self, group: &[Effect], why: &Refusal) -> bool {
@@ -585,7 +620,13 @@ impl Engine {
             Some([lo, hi]) => {
                 let far = 1_000_000;
                 let bb = [lo[0] - far, lo[1] - far, hi[0] + far, hi[1] + far];
-                town.ground_solids_near(bb, thing)
+                // What hangs over it all, or is stepped over, is no more in its way than in a walker's.
+                let mut near = town.ground_solids_near(bb, thing);
+                let tops = tops.as_deref();
+                near.retain(|b| {
+                    in_the_way(b, tops) || b.ring.iter().any(|p| in_the_way_at(b, *p, tops))
+                });
+                near
             }
             None => Vec::new(),
         };
@@ -1227,7 +1268,7 @@ impl Engine {
         town: &Town,
         now: Micros,
     ) {
-        self.drives_again(live, slots);
+        self.drives_again(live, slots, now);
         if self.road.on.is_empty() && self.road.parked.is_empty() {
             return;
         }
@@ -1294,8 +1335,9 @@ impl Engine {
 
     /// What the world did not take of the last tick's is written again: one that was to be put down is still on its way and
     /// is put down again; one that was to set off never did; and one that goes on or brakes is put down where it is once
-    /// that was not taken [`TRIES`] times in a row, since nobody sees what it does.
-    fn drives_again(&mut self, live: &Tree, slots: &mut Slots) {
+    /// that was not taken [`TRIES`] times in a row, since nobody sees what it does. It stands from then on, so that each
+    /// try is at the same place.
+    fn drives_again(&mut self, live: &Tree, slots: &mut Slots, now: Micros) {
         let mut down = std::mem::take(&mut self.road.down);
         let refused = std::mem::take(&mut self.road.refused);
         self.road.tries.retain(|id, _| refused.contains(id));
@@ -1310,6 +1352,7 @@ impl Engine {
                 d.unwritten = true;
                 if !d.ends && self.road.tries.get(&id).is_some_and(|n| *n >= TRIES) {
                     eprintln!("worldd: {} is put down where it is", show(id));
+                    d.clock(now, 0, 0);
                     d.ends = true;
                 }
             } else if let Some(d) = self.road.on.remove(&id) {
@@ -1390,7 +1433,7 @@ impl Engine {
         ];
         out.push(entry(live, id, what, now, world.0, world.1)?);
         self.out.extend(out);
-        slots.stands(id);
+        slots.puts_down(id);
         self.road
             .parked
             .insert(id, Swept::standing(&d.going.make, pose));

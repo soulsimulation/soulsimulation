@@ -596,7 +596,7 @@ pub fn check(
             header,
             mint,
         };
-        e4::plan_told(&mut w, &ask, a.at)
+        e4::plan_told(&mut w, &ask, a.at, a.clock)
     });
     // #8833: a place out of reach, with where to stand for it as a fact beside the words.
     let planned = planned.map_err(|n| far_told(n, open))?;
