@@ -120,8 +120,9 @@ prove interrupted pending operations or crash replay.
    (the words count the rest): fact `place`, `field` (the one numbered 3), `there` or `join`; why `changed` (by the
    body 5, when everyone may see it), `holds` (5 was put in it since), `in-use` (things are of the kind it defines),
    `gone`, `nowhere` (what it was in or joined to is gone), `with` (it only makes sense with 5, which stays: 1 itself
-   where that is another fact of it) or `gone-on` (it went behind 5; of a `place` it stays where it is, of `there` it
-   is back). Each fact that stays is said once; one of a thing that is not for everyone is only counted in the words.
+   where that is another fact of it), `gone-on` (it went behind 5; of a `place` it stays where it is, of `there` it
+   is back) or `behind` (it goes behind 5 on a line again). Each fact that stays is said once, and again by the undo after
+   a redo for as long as it stays; one of a thing that is not for everyone is only counted in the words.
    With `souls:put-beside`, fact `place`, why `taken` (by 5, when everyone may see it). A refusal is `{.., 3: 2, 4:
    reason, 5: version now, 6: [node, ...], 7: operation, 8: detail}`, naming what changed since its basis (6 left out
    when empty), for an edit, the operation that failed by its place in the batch (7 left out when none), and the
