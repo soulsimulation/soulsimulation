@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import type { Daylight } from '../../daylight.ts';
 import { LookNext } from './index.ts';
-import { screenShade, shadeLean, shadeScale } from './screen-shade.ts';
+import type { LookPassContext } from './registry.ts';
+import { ScreenShade, screenShade, shadeLean, shadeScale } from './screen-shade.ts';
 import { sceneFinish } from '../WorldLook.ts';
 
 function view(floats: boolean, ratio = 1) {
@@ -37,4 +38,15 @@ void test('a sharp screen costs no more, and a page that had to draw fewer pixel
   assert.deepEqual([0.7, 1, 2].map((ratio) => shadeScale(ratio, 0.5)), [0.5, 0.5, 0.25]);
   const { look, draw, filled } = view(true, 2); look.values({ occlusion: { strength: 1 } }); draw(); assert.equal(filled[0], '40x20'); look.dispose();
   assert.deepEqual([shadeLean('auto', 1, false), shadeLean('auto', 0.85, false), shadeLean('auto', 0.85, true), shadeLean('full', 0.5, false), shadeLean('lean', 2, true)], [false, true, false, false, true]);
+});
+
+void test('towards the lamps is walked only at night, in a world that asks for it, and in no pass of its own', () => {
+  const walks: number[] = [], passes: number[] = [], ctx = (lamps: number): LookPassContext => ({
+    renderer: { extensions: { has: () => true }, getPixelRatio: () => 1 }, uniforms: {}, shot: false, record: { occlusion: { ...screenShade, strength: 1, lamps } },
+    map: () => new THREE.WebGLRenderTarget(4, 4, { count: 2 }), fill: (m: THREE.ShaderMaterial) => { passes.push(1); if (m.fragmentShader.includes('shadeLamps')) walks.push((m.uniforms.uLampWalk.value as THREE.Vector4).x); },
+  } as unknown as LookPassContext);
+  const shade = new ScreenShade(ctx(1));
+  shade.draw(ctx(1), true); shade.draw(ctx(1), false); shade.draw(ctx(0), true); shade.draw(ctx(1)); shade.dispose();
+  assert.deepEqual(walks, [1, 0, 0, 0]); assert.equal(passes.length, 16);
+  assert.equal(screenShade.lamps, 0);
 });

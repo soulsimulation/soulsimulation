@@ -35,7 +35,8 @@ export const volume = {
   poolSize: 5,
 };
 
-const uniforms = {
+/** For passes that ask it too; see light-volume.ts for what a cell holds. */
+export const volumeUniforms = {
   uVolume: { value: null as THREE.Data3DTexture | null },
   uVolumeMin: { value: new THREE.Vector3() },
   uVolumeSize: { value: new THREE.Vector3(1, 1, 1) },
@@ -43,6 +44,7 @@ const uniforms = {
   /** Colour times strength; all 0 by day, and then nothing is looked up. */
   uVolumeLight: { value: new THREE.Color(0, 0, 0) },
 };
+const uniforms = volumeUniforms;
 type Lit = THREE.Material & { isMeshStandardMaterial?: boolean; isMeshLambertMaterial?: boolean; isMeshPhongMaterial?: boolean; isMeshToonMaterial?: boolean };
 registerLookPatch({
   id: 'volume', order: 150, uniforms,

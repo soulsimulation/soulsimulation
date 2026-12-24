@@ -2,12 +2,13 @@
 import type * as THREE from 'three';
 import { registerLookPass } from '../registry.ts';
 import { ScreenShade, screenShade } from '../screen-shade.ts';
+import { volumeUniforms } from './volume.ts';
 
 export const occlusion = { ...screenShade };
 
 const shades = new WeakMap<THREE.WebGLRenderer, ScreenShade>();
 registerLookPass({
   id: 'occlusion', order: 0, gives: 'shade', ownContact: true, wants: (record) => record.occlusion.strength > 0,
-  start: (ctx) => { const { renderer } = ctx, shade = new ScreenShade(ctx); shades.set(renderer, shade); return () => { shades.delete(renderer); shade.dispose(); }; },
-  draw: (ctx) => shades.get(ctx.renderer)!.draw(ctx),
+  start: (ctx) => { const { renderer } = ctx, shade = new ScreenShade({ ...ctx, uniforms: { ...ctx.uniforms, ...volumeUniforms } }); shades.set(renderer, shade); return () => { shades.delete(renderer); shade.dispose(); }; },
+  draw: (ctx) => shades.get(ctx.renderer)!.draw(ctx, !!volumeUniforms.uVolume.value && Math.max(...volumeUniforms.uVolumeLight.value.toArray()) > 0),
 });
