@@ -2597,6 +2597,10 @@ const PENDING_MOST: u64 = 16 << 10;
 /// and its copy) at a sixteenth of the old cost.
 const PENDING_STARTS: u64 = 16;
 const PENDING_AGE_S: u64 = 7 * 24 * 3600;
+/// #10197: the most files of large grounds whose copy failed that are copied again at one writing of a day's index.
+const GROUNDS_AGAIN: usize = 16;
+/// The refusal of a large ground's file that is not what its name says ([`Again::check`]).
+const GROUND_DIFFERS: &str = "history-ground";
 
 /// Wall time in Unix seconds, for [`Pending`]'s age only (operations: never on a tick).
 #[allow(clippy::disallowed_methods)]
@@ -2634,6 +2638,9 @@ struct PendingState {
     /// The keys whose copy is not placed in this run: from the line written before the store write until the newest
     /// copy is placed, and kept when the store write or copy failed.
     failed: std::collections::BTreeSet<String>,
+    /// #10197: those of `failed` that are files of large grounds and whose copy the directory did not take, the longest
+    /// waiting first, until they are copied again ([`Again::grounds_again`]).
+    grounds: std::collections::VecDeque<String>,
     /// Bytes appended since the file was last written whole.
     appended: u64,
     /// An append or a whole write failed: the file is not a complete list until it is next written whole.
@@ -2679,6 +2686,7 @@ impl Pending {
                 before,
                 restored: false,
                 failed: std::collections::BTreeSet::new(),
+                grounds: std::collections::VecDeque::new(),
                 appended: 0,
                 lost: false,
                 newest: std::collections::BTreeMap::new(),
@@ -2744,6 +2752,25 @@ impl Pending {
     /// `key`'s store write or copy failed: it stays pending.
     fn failed(&self, key: &str) {
         self.lock().failed.insert(key.to_owned());
+    }
+    /// The copy of `key`, a large ground's file, was not taken: it is copied again ([`Again::grounds_again`]).
+    fn ground_failed(&self, key: &str) {
+        let mut s = self.lock();
+        if !s.grounds.iter().any(|k| k == key) {
+            s.grounds.push_back(key.to_owned());
+        }
+    }
+    /// The files of large grounds to be copied again now, at most [`GROUNDS_AGAIN`], each with its newest write.
+    fn grounds_again(&self) -> Vec<(String, u64)> {
+        let mut s = self.lock();
+        let now = s.grounds.len().min(GROUNDS_AGAIN);
+        let keys: Vec<String> = s.grounds.drain(..now).collect();
+        keys.into_iter()
+            .map(|k| {
+                let write = s.newest.get(&k).copied().unwrap_or(0);
+                (k, write)
+            })
+            .collect()
     }
     /// `key`'s copy of its write `write` is placed: off the list unless a newer write of it has begun. Every other key
     /// between its line and its copy is in `failed`, so the file may be written whole here. A key with no write in
@@ -2945,7 +2972,10 @@ impl Again {
             ["history", "f", name] => {
                 let named = replica::encode::from_hex(name).unwrap_or_default();
                 if !replica::stream::far::is_named(&named, bytes) {
-                    return Err(fail("ground file hash differs"));
+                    return Err(Refusal {
+                        name: GROUND_DIFFERS,
+                        detail: "ground file hash differs".into(),
+                    });
                 }
             }
             _ => return Err(fail("public key refused")),
@@ -3163,6 +3193,15 @@ impl Again {
                         e.detail
                     );
                 }
+                // #10197: a ground's file that is damaged in the store is not placed and ends nothing either: a page
+                // that looks for that square finds none.
+                Err(e) if e.name == GROUND_DIFFERS => {
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "worldd: the public history skips {key}: {}",
+                        e.detail
+                    );
+                }
                 placed => placed?,
             }
         }
@@ -3180,6 +3219,9 @@ impl Again {
             self.pending.failed(key);
             return Err(e);
         }
+        if key.starts_with("bundles/") && key.ends_with("/index") {
+            self.grounds_again();
+        }
         if let Some(c) = &self.copier {
             c.hand(key, write, Some(bytes), &self.pending);
             return Ok(());
@@ -3187,6 +3229,20 @@ impl Again {
         let placed = self.place(key, bytes);
         self.settled(key, write, placed);
         Ok(())
+    }
+    /// #10197: the files of large grounds that the export directory did not take (a full disk), copied again before the
+    /// day's index `mirrored` writes next, a few at a time. A bundle or an index is written again and so copied again; a
+    /// ground's file is written once and named for good, and a page that looks back went without it until the next start.
+    fn grounds_again(&self) {
+        for (key, write) in self.pending.grounds_again() {
+            match &self.copier {
+                Some(c) => c.hand_again(&key, write),
+                None => {
+                    let placed = self.place_stored(&key);
+                    self.settled(&key, write, placed);
+                }
+            }
+        }
     }
     /// `key`'s copy placed, or skipped: it stays pending, counted in `health.json` and logged once.
     fn settled(&self, key: &str, write: u64, placed: Result<(), Refusal>) {
@@ -3196,6 +3252,9 @@ impl Again {
             self.pending.failed(key);
         }
         if let Err(e) = placed {
+            if key.starts_with(archive::GROUNDS) && e.name != GROUND_DIFFERS {
+                self.pending.ground_failed(key);
+            }
             let fault = refusal(e);
             if measures::HISTORY_EXPORT.fault(key, &fault) {
                 let _ = writeln!(
@@ -3346,6 +3405,17 @@ impl Copier {
             Waiting::Gone => {}
         }
         w.copy.insert(key.to_owned(), (write, copy));
+        w.say();
+        self.ready.notify_one();
+    }
+    /// `key`, whose copy failed and which waits no more, handed again: its bytes are read from the store at its turn.
+    fn hand_again(&self, key: &str, write: u64) {
+        let mut w = self.lock();
+        if w.take(key).is_none() {
+            w.order.push_back(key.to_owned());
+        }
+        w.in_store += 1;
+        w.copy.insert(key.to_owned(), (write, Waiting::InStore));
         w.say();
         self.ready.notify_one();
     }
@@ -9699,6 +9769,132 @@ mod tests {
         }
         assert!(!public.join(events_key(days.start, None)).exists());
         assert!(!public.join(last).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #10197: files of a large ground that the folder did not take (a full disk; here a file where their directory goes)
+    /// are copied again as the day's index is written, a few at a time, so a running world's folder has them without a
+    /// start; on the copies' thread and without one.
+    #[test]
+    fn i10197_ground_files_the_folder_did_not_take_are_copied_again() {
+        use replica::history::DayIndex;
+        use replica::ids::{Hash, Purpose};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("grounds-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for own_thread in [false, true] {
+            let bucket = Shared(Arc::new(Patient::new(
+                supervisor::bucket::Bucket::parse(
+                    &format!("folder:{}", dir.join("store").display()),
+                    |_| String::new(),
+                )
+                .unwrap()
+                .into(),
+            )));
+            let under = Under {
+                store: bucket,
+                prefix: format!("w{own_thread}/"),
+            };
+            let public = dir.join(format!("history-{own_thread}"));
+            let mut again = Again::new(under, public.clone(), header.stored().to_vec());
+            again.put("header", header.stored(), When::Absent).unwrap();
+            again.restore_public().unwrap();
+            let copier = Arc::new(Copier::new(1 << 20));
+            if own_thread {
+                again.copier = Some(Arc::clone(&copier));
+            }
+            // The thread's work, done here as far as it goes.
+            let copies = || while again.place_first(&copier) {};
+            // The day's index as a publish writes it: a new window each time.
+            let mut index = DayIndex::default();
+            let mut publish = || {
+                let start = index.bundles.len() as i64 * 60;
+                let key = format!("bundles/00000000/{start:020}");
+                index.bundles.push((start, key, [0; 32]));
+                let bytes = index.to_bytes().unwrap();
+                again
+                    .put("bundles/00000000/index", &bytes, When::Absent)
+                    .unwrap();
+                assert!(copier.lock().order.len() <= GROUNDS_AGAIN + 1);
+                copies();
+            };
+            std::fs::create_dir_all(public.join("history")).unwrap();
+            std::fs::write(public.join("history/f"), b"in the way").unwrap();
+            let files: Vec<(String, Vec<u8>)> = (0..2 * GROUNDS_AGAIN as u8 + 3)
+                .map(|n| {
+                    let bytes = vec![n; 40];
+                    let hash = Hash::of(Purpose::Sheet, &bytes).to_bytes();
+                    (format!("{}{}", archive::GROUNDS, to_hex(&hash)), bytes)
+                })
+                .collect();
+            for (key, bytes) in &files {
+                again.put(key, bytes, When::Absent).unwrap();
+            }
+            copies();
+            let there = || {
+                let right = |(key, bytes): &&(String, Vec<u8>)| {
+                    std::fs::read(public.join(key)).is_ok_and(|b| b == *bytes)
+                };
+                files.iter().filter(right).count()
+            };
+            publish();
+            assert_eq!(there(), 0);
+            assert_eq!(again.pending.before().unwrap().len(), files.len());
+            // The folder takes them again.
+            std::fs::remove_file(public.join("history/f")).unwrap();
+            for n in 1..=3 {
+                publish();
+                assert_eq!(there(), files.len().min(n * GROUNDS_AGAIN));
+            }
+            assert_eq!(again.pending.before(), Some(Default::default()));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #10197: a file of a large ground that is damaged in the store does not end a world's start: it is not placed, all
+    /// the others are, and it is not tried again while the world runs.
+    #[test]
+    fn i10197_a_damaged_ground_file_does_not_end_a_start() {
+        use replica::ids::{Hash, Purpose};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("ground-damaged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        let under = Under {
+            store: bucket,
+            prefix: "w/".into(),
+        };
+        let named = |bytes: &[u8]| {
+            let hash = Hash::of(Purpose::Sheet, bytes).to_bytes();
+            format!("{}{}", archive::GROUNDS, to_hex(&hash))
+        };
+        let (good, damaged) = (named(b"good"), named(b"as it was"));
+        under.put("header", header.stored(), When::Absent).unwrap();
+        under.put(&good, b"good", When::Absent).unwrap();
+        under.put(&damaged, b"damaged", When::Absent).unwrap();
+        let public = dir.join("history");
+        for _ in 0..2 {
+            let start = Again::new(under.clone(), public.clone(), header.stored().to_vec());
+            start.restore_public().unwrap();
+            assert_eq!(std::fs::read(public.join(&good)).unwrap(), b"good");
+            assert!(!public.join(&damaged).exists());
+            assert!(start.pending.grounds_again().is_empty());
+            assert_eq!(
+                std::fs::read(public.join("header")).unwrap(),
+                header.stored()
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
