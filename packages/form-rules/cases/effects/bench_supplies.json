@@ -1,0 +1,285 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "A bench whose supply is used up is filled again by hand, and its work goes on.",
+ "cases": [
+  {
+   "name": "the_last_clay_then_new_clay",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "k1"
+      ]
+     },
+     "k1": {
+      "kind": "eden:pottery_bench",
+      "fields": {
+       "clay": 0
+      },
+      "slots": {
+       "out": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "k1",
+      "form": "make_vase"
+     },
+     "receipt": "v1",
+     "expect": {
+      "verdict": "no",
+      "reason": "field_differs",
+      "need": 0
+     }
+    },
+    {
+     "act": {
+      "this": "k1",
+      "form": "lay_out_clay"
+     },
+     "receipt": "v2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "k1",
+        "field": "clay",
+        "n": 28,
+        "to": 3
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:clay_laid_out",
+        "node": "k1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "k1",
+      "form": "make_vase"
+     },
+     "receipt": "v3",
+     "expect": {
+      "verdict": "yes"
+     }
+    }
+   ],
+   "after": {
+    "k1": {
+     "kind": "eden:pottery_bench",
+     "fields": {
+      "clay": 2
+     },
+     "slots": {
+      "out": [
+       "v3.0"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "new_fibre_empties_the_drain_tray",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "s1"
+      ]
+     },
+     "s1": {
+      "kind": "eden:papermaking_station",
+      "fields": {
+       "fibre": 0,
+       "water": 0,
+       "drain_water": 1140
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       -400,
+       900,
+       400
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "s1",
+      "form": "form_sheet"
+     },
+     "receipt": "w1",
+     "expect": {
+      "verdict": "no",
+      "reason": "field_differs",
+      "need": 3,
+      "says": "no_fibre"
+     }
+    },
+    {
+     "act": {
+      "this": "s1",
+      "form": "bring_fibre_and_water"
+     },
+     "receipt": "w2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "s1",
+        "field": "fibre",
+        "n": 28,
+        "to": 30
+       },
+       {
+        "change": "set",
+        "node": "s1",
+        "field": "water",
+        "n": 29,
+        "to": 1200
+       },
+       {
+        "change": "set",
+        "node": "s1",
+        "field": "drain_water",
+        "n": 32,
+        "to": 0
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:fibre_brought",
+        "node": "s1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:water_brought",
+        "node": "s1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:tray_emptied",
+        "node": "s1",
+        "changes": [
+         2
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "s1",
+      "form": "form_sheet"
+     },
+     "receipt": "w3",
+     "expect": {
+      "verdict": "yes"
+     }
+    },
+    {
+     "act": {
+      "this": "s1",
+      "form": "drain_mesh"
+     },
+     "receipt": "w4",
+     "expect": {
+      "verdict": "yes"
+     }
+    }
+   ]
+  },
+  {
+   "name": "a_caddy_filled_anew_loses_its_old_mix",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:tea_caddy",
+      "fields": {
+       "green": 2,
+       "mint": 2,
+       "well_green": 2,
+       "well_mint": 2,
+       "reserve_green": 4,
+       "reserve_mint": 4
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "fill_caddy"
+     },
+     "receipt": "t1a",
+     "expect": {
+      "verdict": "yes"
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:tea_caddy",
+     "fields": {
+      "green": 8,
+      "mint": 8,
+      "well_green": 0,
+      "well_mint": 0,
+      "reserve_green": 0,
+      "reserve_mint": 0
+     }
+    }
+   }
+  }
+ ]
+}

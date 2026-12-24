@@ -63,6 +63,10 @@ struct Variant {
     stock: Stock,
     /// The fourth join comes this long after the third.
     fourth_after: Duration,
+    /// #6499: the third to join leaves at once, before anything is lifted, and joins again 40 s later. Three cannot
+    /// brace what they would raise, so meanwhile nothing is touched, the build says how many more it takes, and the
+    /// first to join, who would hold the first part, gets away too.
+    short: bool,
     /// The four start 15 m from the plan, the stock between them and it.
     far: bool,
     /// One carrier leaves with a part in its hands, and a fifth Soul joins.
@@ -111,6 +115,7 @@ const PLAIN: Variant = Variant {
     order: [0, 1, 2, 3],
     stock: Stock::Listed,
     fourth_after: Duration::ZERO,
+    short: false,
     far: false,
     change: false,
     stranger: None,
@@ -340,6 +345,23 @@ fn variant_6_one_leaves_while_carrying_and_a_fifth_joins() {
 fn variant_8_a_stranger_stands_beside_a_lifted_parts_way() {
     let stranger = Some((2_900, -2_081, 40));
     run("a stranger by the way", "v8", Variant { stranger, ..PLAIN });
+}
+
+#[test]
+fn i6499_three_raise_no_frame_they_cannot_brace_and_a_fourth_sets_the_build_going() {
+    let short = true;
+    run("three of four", "i6499s", Variant { short, ..PLAIN });
+}
+
+/// The same on a plan that is no rack.
+#[test]
+fn i6499_three_put_up_no_bent_they_cannot_brace_and_a_fourth_sets_the_shade_going() {
+    let v = Variant {
+        plan: SHADE,
+        short: true,
+        ..PLAIN
+    };
+    run("the shade, three of four", "i6499ss", v);
 }
 
 /// #9242: a Soul that never joined walks to where the front carrier of a crew must go, once the crew has lifted the first
@@ -867,8 +889,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 d / 1000
             );
             eprintln!("{name}: told {:?}: walks over and joins again", got.detail);
-            let to = |a: i64, b: i64| a + (b - a) * 5_000 / (d / 1000);
-            hand.walk_to(w.ground, v3(to(first.x, own.x), 0, to(first.z, own.z)));
+            // The place the refusal names is one its body can walk to; a point on the line to the opener need not be.
+            let [sx, sy, sz] = got.stand.as_ref().expect("a place to stand").at;
+            hand.walk_to(w.ground, v3(sx, sy, sz));
             let got = socket_end(&mut hand.s);
             assert_eq!(got.kind, 1, "walked over: {got:?}");
             continue;
@@ -881,6 +904,46 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let mut fourth = (!v.fourth_after.is_zero()).then(|| to_join.pop().unwrap());
     for k in to_join {
         join(&mut hands[k]);
+    }
+    if v.short {
+        let mut leave = |k: usize| {
+            let got = hands[k].act("activity:leave", parent, BTreeMap::new());
+            assert_eq!(got.kind, 1, "{name}: Soul {k} leaves empty-handed: {got:?}");
+        };
+        leave(v.order[2]);
+        pass(&w, Duration::from_secs(40));
+        let (now, _) = served_copy(&w);
+        let node = |c: &replica::apply::Replica, id: Id| {
+            let n = c.tree().node(c.tree().handle(id).unwrap()).unwrap();
+            (
+                n.parent(),
+                n.slot(),
+                n.place(),
+                n.fields().get(&F_MEMBER_WAIT).cloned(),
+            )
+        };
+        for id in &stock {
+            assert_eq!(
+                node(&now, *id),
+                node(&copy, *id),
+                "{name}: touched by three"
+            );
+        }
+        let Some(Value::Map(wait)) = node(&now, parent).3 else {
+            panic!("{name}: the build does not say what it waits for")
+        };
+        let said = |k: u64| match wait.get(&k) {
+            Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+            other => panic!("{name}: {other:?}"),
+        };
+        eprintln!("{name}: three say {}: {}", said(2), said(3));
+        assert_eq!(said(2), "member.crew-missing");
+        let words = "is held until it is braced, which takes 4 together; this build has 3; next: 1 more join this build";
+        assert!(said(3).ends_with(words), "{}", said(3));
+        leave(v.order[0]);
+        for k in [v.order[0], v.order[2]] {
+            join(&mut hands[k]);
+        }
     }
     let third_at = world_tick(&w);
     row.from = third_at;
