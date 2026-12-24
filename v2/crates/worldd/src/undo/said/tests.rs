@@ -63,7 +63,10 @@ fn i10401_what_was_left_is_said_in_words_and_as_facts() {
     );
     assert!(all.words.starts_with(&begins), "{}", all.words);
     assert!(all.words.contains(&show(b)));
-    assert!(all.words.ends_with("; next: change by hand what should be otherwise"));
+    assert!(
+        all.words
+            .ends_with("; next: change by hand what should be otherwise")
+    );
     assert_eq!(all.left, [name(CHANGED)]);
     let facts: Vec<_> = (all.stays.iter())
         .map(|s| (s.thing, s.fact.as_str(), s.field, s.why.as_str(), s.other))
@@ -86,14 +89,22 @@ fn i10401_nothing_hidden_is_named() {
         &|_, id| id == b,
         vec![stays(a, Fact::There, Why::Holds(b))],
     );
-    assert!(holds.words.contains("somebody put something"), "{}", holds.words);
+    assert!(
+        holds.words.contains("somebody put something"),
+        "{}",
+        holds.words
+    );
     assert!(!holds.words.contains(&show(b)) && holds.stays[0].other.is_none());
     let changed = |hidden: Hidden<'_>| {
         let by = Some(Actor::World);
         left(&live, hidden, vec![stays(a, Fact::Place, Why::Changed(by))])
     };
     let [seen, not] = [changed(&|_, _| false), changed(&|_, _| true)];
-    assert!(seen.words.contains("'s place (by the world); next: "), "{}", seen.words);
+    assert!(
+        seen.words.contains("'s place (by the world); next: "),
+        "{}",
+        seen.words
+    );
     assert!(not.words.contains("'s place; next: "), "{}", not.words);
 }
 

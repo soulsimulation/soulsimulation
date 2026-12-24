@@ -8,9 +8,9 @@
 //! - **What the edit did not write is not compared.** A paint is taken back off a lamp that somebody lit since.
 //! - **A thing an edit placed goes while it stands where it was put**, whatever became of its states there. Carried off,
 //!   it stays. So does one with something of somebody else's in it.
-//! - **The place of a thing that goes from stop to stop by itself** ([`F_CALLS`]) is the world's own: it is taken back
-//!   wherever it has come to, and it sets off anew. Not while somebody is in it or something was put on it since: that is
-//!   refused [`IN_USE`], for a while.
+//! - **The place of a thing that goes from stop to stop by itself** ([`F_CALLS`]) is the world's own, also where its line
+//!   let go of it: it is taken back wherever it has come to, and it sets off anew. Not while somebody is in it or
+//!   something was put on it since: that is refused [`IN_USE`], for a while.
 //! - **What only makes sense together goes together** ([`together`]), or stays together: which entry a thing borrows and
 //!   everything it has by it, its owner and who may use it, the ends of a link and what the edit wrote on them, and the
 //!   things that take turns in one slot.
@@ -25,7 +25,7 @@ use replica::edit::{IN_USE, Refused, in_use_on, rows_written};
 use replica::effects::{Actor, Body, Change, Part, TransferRec};
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Hash, Id, Purpose};
-use replica::schedule::calls::{Calls, F_CALLS};
+use replica::schedule::calls::F_CALLS;
 use replica::schedule::{F_COURSE, F_STEER};
 use replica::sky;
 use replica::tree::{F_BORROWS, Place, Tree};
@@ -98,8 +98,8 @@ pub(super) struct Left {
     reads: Reads,
     /// The thing's kind then; none for a link.
     kind: Option<Name>,
-    /// The thing and all that was in it, of one that is taken away, moved though it goes by itself, or given another
-    /// entry to borrow.
+    /// The thing and all that was in it, of one that is taken away; and what was in it directly, of one that is moved or
+    /// given another entry to borrow.
     within: BTreeSet<Id>,
     /// The writes of one number are taken back together or not at all.
     with: usize,
@@ -235,12 +235,8 @@ pub(super) fn left(unset: &Unset<'_>, writes: &[Write], part: &Part) -> Vec<Left
         },
         within: match &w.change {
             Change::Remove { node } => subtree(tree, *node).into_iter().collect(),
-            Change::Reparent { node, .. } if by_itself(tree, *node) => {
-                subtree(tree, *node).into_iter().collect()
-            }
-            Change::Set { node, field, .. } if *field == F_BORROWS => {
-                subtree(tree, *node).into_iter().collect()
-            }
+            Change::Reparent { node, .. } => directly_in(tree, *node),
+            Change::Set { node, field, .. } if *field == F_BORROWS => directly_in(tree, *node),
             _ => BTreeSet::new(),
         },
         with: i,
@@ -355,15 +351,16 @@ fn together(tree: &Tree, writes: &[Write], part: &Part, left: &mut [Left]) {
     }
 }
 
-/// Whether the thing with these `fields` goes from stop to stop by itself.
-fn goes_by_itself(fields: &BTreeMap<u64, Value>) -> bool {
-    let calls = fields.get(&F_CALLS).and_then(Calls::read);
-    calls.is_some_and(|c| !c.calls.is_empty())
+/// Whether the thing with these `fields` has a line it goes on by itself, from stop to stop. What had one once says an
+/// empty one.
+pub(super) fn has_line(fields: &BTreeMap<u64, Value>) -> bool {
+    matches!(fields.get(&F_CALLS), Some(Value::Map(m)) if !m.is_empty())
 }
 
-fn by_itself(tree: &Tree, node: Id) -> bool {
-    let n = tree.handle(node).and_then(|h| tree.node(h));
-    n.is_some_and(|n| goes_by_itself(n.fields()))
+fn directly_in(tree: &Tree, node: Id) -> BTreeSet<Id> {
+    let in_it = tree.handle(node).and_then(|h| tree.children(h));
+    let in_it = in_it.unwrap_or(&[]).iter().filter_map(|h| tree.node(*h));
+    in_it.map(|n| n.id()).chain([node]).collect()
 }
 
 /// Whether `node` is somebody's body.
@@ -372,9 +369,16 @@ fn is_body(tree: &Tree, node: Id) -> bool {
     links.any(|e| plain(tree.ty(e).as_str()) == "souls:body-of")
 }
 
-/// Who is in `node` now, and what is there that was not among `within`: the topmost found first of each. A game begun on
-/// it since is no thing: it ends with what it is played on, as it does when that is removed by hand.
-fn others(tree: &Tree, node: Id, within: &BTreeSet<Id>) -> (Option<Id>, Option<Id>) {
+/// Who is in `node` now, at any depth, and what is there that was not among `within`: with `deep` at any depth too, else
+/// in it directly. A game begun on it since is no thing: it ends with what it is played on, as it does when that is
+/// removed by hand.
+fn others(
+    tree: &Tree,
+    node: Id,
+    within: &BTreeSet<Id>,
+    deep: bool,
+) -> (Option<Id>, Option<Id>) {
+    let top = tree.handle(node);
     let (mut who, mut what) = (None, None);
     let mut stack: Vec<_> = tree.handle(node).into_iter().collect();
     while let Some(h) = stack.pop() {
@@ -382,7 +386,7 @@ fn others(tree: &Tree, node: Id, within: &BTreeSet<Id>) -> (Option<Id>, Option<I
             let Some(n) = tree.node(c) else { continue };
             if is_body(tree, n.id()) {
                 who.get_or_insert(n.id());
-            } else if within.contains(&n.id()) {
+            } else if within.contains(&n.id()) || !(deep || Some(h) == top) {
                 stack.push(c);
             } else if activity::Node::from_fields(n.fields()).is_err() {
                 what.get_or_insert(n.id());
@@ -511,12 +515,17 @@ fn then(unset: &Unset<'_>, change: &Change, left: &Left, since: &Since) -> Resul
     };
     let as_left = reads(unset, change) == left.reads;
     let changed = |fact| Then::Stays(fact, Why::Changed(since.by(node, fact)));
+    // Where a thing with a line is, or was let go of by one, is the world's own.
+    let worlds_place = || {
+        let had_one = n.fields().contains_key(&F_CALLS);
+        has_line(n.fields()) || had_one && since.by(node, Fact::Place) == Some(Actor::World)
+    };
     Ok(match change {
         Change::Remove { .. } => {
-            if !as_left && !goes_by_itself(n.fields()) {
+            if !as_left && !worlds_place() {
                 return Ok(changed(Fact::Place));
             }
-            match others(tree, node, &left.within) {
+            match others(tree, node, &left.within, true) {
                 (Some(who), _) => return somebody_in(tree, who, node),
                 (None, Some(what)) => Then::Stays(Fact::There, Why::Holds(what)),
                 (None, None) => Then::Taken,
@@ -538,7 +547,7 @@ fn then(unset: &Unset<'_>, change: &Change, left: &Left, since: &Since) -> Resul
             if here == Some(back) {
                 return Ok(Then::Done);
             }
-            if !goes_by_itself(n.fields()) {
+            if !worlds_place() {
                 return Ok(match as_left {
                     true => Then::Taken,
                     false => changed(Fact::Place),
@@ -547,14 +556,18 @@ fn then(unset: &Unset<'_>, change: &Change, left: &Left, since: &Since) -> Resul
             if (n.parent(), n.slot()) != (Some(from.node), from.slot) {
                 return Ok(changed(Fact::Place));
             }
-            match others(tree, node, &left.within) {
+            match others(tree, node, &left.within, false) {
                 (Some(who), _) => return somebody_in(tree, who, node),
                 (None, Some(what)) => {
                     let h = tree.handle(what).and_then(|h| tree.node(h));
                     let all = h.is_some_and(|n| n.audience() == Audience::Everyone);
                     return in_use(format!(
                         "{} is on {}, put there since; next: ask again once it is taken off",
-                        if all { show(what) } else { "something".to_owned() },
+                        if all {
+                            show(what)
+                        } else {
+                            "something".to_owned()
+                        },
                         show(node)
                     ));
                 }
@@ -565,7 +578,7 @@ fn then(unset: &Unset<'_>, change: &Change, left: &Left, since: &Since) -> Resul
             let k = *k;
             if as_left {
                 // The places it has by the entry it borrows go with it, so nothing may be in them since.
-                let since = (k == F_BORROWS).then(|| others(tree, node, &left.within));
+                let since = (k == F_BORROWS).then(|| others(tree, node, &left.within, false));
                 return match since {
                     Some((Some(who), _)) => somebody_in(tree, who, node),
                     Some((None, Some(what))) => Ok(Then::Stays(Fact::Field(k), Why::Holds(what))),

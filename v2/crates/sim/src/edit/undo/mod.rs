@@ -19,7 +19,8 @@
 //! - **Same ids.** Undoing a removal brings back the same things with their ids (TRUNK, "Settled at reconciliation";
 //!   `v2/docs/ids.md` rule 4), so a redo of an undone place gives back the id the place minted, and later batches still
 //!   point at what they named. A thing that was on its way comes back where it was put down last, not where its course has
-//!   come to since.
+//!   come to since. The timers of its forms, which its removal dropped, come back with it, due when they were: a count
+//!   that refills refills, a wheel that was spun stops, at once where that time went by while the thing was gone.
 //! - **Checked like any batch.** An undo or redo passes G1's gate (the world's one creator, at most
 //!   [`replica::edit::NODES_MOST`] changed nodes) and the caller's rule: G2's guard and judge (#2761) where wired. A
 //!   refusal changes nothing, neither the world nor the history.
@@ -37,8 +38,8 @@
 //!   changed any of its facts since.
 //! - **Builds.** A build is a label and step names on batches ([`Step`]). Rewinding to a step undoes the batches after
 //!   it, newest first, and stops at the first refusal. A step here is a name on a batch, not K5's checkpoint.
-//! - **Named.** Each effect of an undo carries the named event `souls:undone`, a redo's `souls:redone`, naming all its
-//!   changes (#5006 row 14): with the creator as actor, they are its rows in the public event index, as an edit's
+//! - **Named.** Each effect of an undo that changes something carries the named event `souls:undone`, a redo's
+//!   `souls:redone`, naming all its changes (#5006 row 14): with the creator as actor, they are its rows in the public event index, as an edit's
 //!   `souls:placed` and the rest are ([`crate::edit::events_of`]).
 //! - **Told to its creator (#8862).** With each batch it keeps when it was made and what it did to which thing
 //!   ([`replica::edit::kept`]), so the creator can be told what is still undoable, what an undo took back and what a redo
@@ -64,12 +65,12 @@ use replica::apply::Replica;
 use replica::edit::kept::{self, Did, State, THINGS_MOST, Thing};
 use replica::edit::{NODES_MOST, Refused, World};
 use replica::effects::{
-    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Part, Rest,
+    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Part, Rest, TimerRec,
 };
 use replica::encode::{Name, Value, encode};
 use replica::ids::Id;
 use replica::pose::{Frame, Pose};
-use replica::schedule::calls::{Calls, F_CALLS};
+use replica::schedule::calls::F_CALLS;
 use replica::schedule::{F_COURSE, F_STEER};
 use replica::sky;
 use replica::time::Micros;
@@ -127,6 +128,8 @@ struct Batch {
     sky: Vec<Sky>,
     /// The changes that reverse it, or why there are none.
     inverse: Result<Vec<Write>, Refused>,
+    /// The timers that were pending on each thing its inverse brings back.
+    timers: BTreeMap<Id, Vec<TimerRec>>,
     step: Option<Step>,
     /// What the edit did, which its undo and its redo keep.
     told: Told,
@@ -300,6 +303,8 @@ struct Was {
     /// Shared with the tree they were read from: the open ground's hold all its tiles.
     fields: Arc<BTreeMap<u64, Value>>,
     moving: bool,
+    /// The timers of its forms, pending. How long a thing left lying lasts begins anew ([`crate::expiry`]).
+    timers: Vec<TimerRec>,
 }
 
 /// A link as it was before a batch.
@@ -362,6 +367,15 @@ impl Before {
                     audience: n.audience(),
                     fields: Arc::clone(n.shared_fields()),
                     moving: n.moved().is_some(),
+                    timers: tree
+                        .timers_on(id)
+                        .filter(|(_, t)| t.name.as_str() != crate::expiry::ENDS)
+                        .map(|(timer, t)| TimerRec::Set {
+                            timer,
+                            due: t.due,
+                            name: t.name.clone(),
+                        })
+                        .collect(),
                 },
             );
             for e in tree.links_of(h).unwrap_or(&[]) {
@@ -524,8 +538,11 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Result<Vec<Write>
     let mut rowed: BTreeMap<(Id, u64), Option<Vec<&Value>>> = BTreeMap::new();
     let mut set = BTreeSet::new();
     for e in &part.effects {
-        let Body::Changes(cs) = &e.body else {
-            return no_inverse("a body that is not changes");
+        let cs = match &e.body {
+            Body::Changes(cs) => cs,
+            // Those of a thing it brought back, which go with the thing.
+            Body::Timers(_) => continue,
+            _ => return no_inverse("a body that is not changes"),
         };
         for c in cs {
             match &c.change {
@@ -743,10 +760,7 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Result<Vec<Write>
 /// course it was given since is its own.
 fn brought_back(fields: &BTreeMap<u64, Value>) -> BTreeMap<u64, Value> {
     let mut out = fields.clone();
-    let has_line = fields
-        .get(&F_CALLS)
-        .is_some_and(|v| Calls::read(v).is_some());
-    if has_line || crate::ground::scene::under_way(fields) {
+    if left::has_line(fields) || crate::ground::scene::under_way(fields) {
         out.retain(|k, _| ![F_COURSE, F_STEER, F_CALLS].contains(k));
     }
     out
@@ -797,6 +811,44 @@ fn effects(
             rest: Rest::new(),
         })
         .collect()
+}
+
+impl Batch {
+    /// `writes` of its inverse as effects from sequence `first`, then the timers of each thing they bring back, due when
+    /// they were: the time a thing was gone counts, so one that came due meanwhile fires at once.
+    fn effects(
+        &self,
+        writes: &[Write],
+        first: u64,
+        at: Micros,
+        actor: Actor,
+        event: &str,
+    ) -> Vec<Effect> {
+        let cause = Cause::Effect(self.first);
+        let mut all = effects(writes, first, at, cause, actor, Some(event));
+        for w in writes {
+            let Change::Create { node, .. } = w.change else {
+                continue;
+            };
+            let Some(timers) = self.timers.get(&node) else {
+                continue;
+            };
+            all.push(Effect {
+                envelope: Envelope {
+                    sequence: first + all.len() as u64,
+                    at,
+                    cause,
+                    actor,
+                    audience: w.audience,
+                    node,
+                },
+                body: Body::Timers(timers.clone()),
+                events: None,
+                rest: Rest::new(),
+            });
+        }
+        all
+    }
 }
 
 /// The nodes an inverse overwrites, read before it is written: each moved or set node, a removed node's subtree.
@@ -1020,14 +1072,7 @@ impl History {
         };
         let b = b.ok_or_else(|| self.none(redo, actor))?;
         let writes = self.admit(b, live, world, actor, at)?.writes;
-        Ok(effects(
-            &writes,
-            live.version(),
-            at,
-            Cause::Effect(b.first),
-            actor,
-            Some(named(redo)),
-        ))
+        Ok(b.effects(&writes, live.version(), at, actor, named(redo)))
     }
 
     /// The step names of the batches that can be undone, oldest first (a build's steps, as `history` lists them).
@@ -1159,8 +1204,7 @@ impl History {
             weather_stays,
         } = self.admit(b, live, world, actor, at)?;
         let tree = live.tree();
-        let cause = Cause::Effect(b.first);
-        let list = effects(&writes, live.version(), at, cause, actor, Some(event));
+        let list = b.effects(&writes, live.version(), at, actor, event);
         rule(live, &list)?;
         let before = Before::of(tree, reads(tree, &writes));
         let part = write(live, &list).map_err(|r| Refused {
@@ -1293,9 +1337,16 @@ impl History {
                 .map(|e| encode(&e.to_value()).map_or(0, |b| b.len()))
                 .sum()
         });
-        // An id in each batch that names it, and what the history sees of it.
+        let creates = writes.iter().filter_map(|w| match &w.change {
+            Change::Create { node, .. } => Some(*node),
+            _ => None,
+        });
+        let pending = creates.filter_map(|id| Some((id, before.nodes.get(&id)?.timers.clone())));
+        let timers: BTreeMap<_, _> = pending.filter(|(_, t)| !t.is_empty()).collect();
+        // An id in each batch that names it, and what the history sees of it; and each timer.
         let ids: usize = left.iter().map(|l| l.within().count()).sum();
-        let kept = kept + ids * 32;
+        let pending: usize = timers.values().map(Vec::len).sum();
+        let kept = kept + ids * 32 + pending * 64;
         let mut b = Batch {
             // `nothing` when it wrote nothing: its own number, or that of the batch it undoes or redoes.
             first: part
@@ -1305,6 +1356,7 @@ impl History {
             left,
             sky,
             inverse,
+            timers,
             step,
             kept: kept + told.size,
             told,

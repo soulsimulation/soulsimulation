@@ -35,6 +35,7 @@ impl Yard {
             "doors/door.json",
             "lights/candle.json",
             "plants/wildflowers.json",
+            "seating/stool.json",
             "water/pitcher.json",
         ] {
             let name = file.rsplit('/').next().unwrap();
@@ -214,6 +215,43 @@ fn carries_back(y: &Yard, soul: &mut Hand, pitcher: Id) {
 fn opens(y: &Yard, soul: &mut Hand, door: Id) {
     looks(y, soul, door);
     does(soul, "eden:open", door);
+}
+
+/// A stool that was spun stops by itself. Taken away while it turns and brought back, it stops too: when it would have,
+/// or at once where that time went by while it was gone.
+#[test]
+fn i10401_removed_while_it_spins() {
+    const SPINNING: u64 = 28;
+    let y = Yard::new("i10401-spin");
+    let stool = y.place("eden:stool", THERE);
+    let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
+    looks(&y, &mut ada, stool);
+    let spins = || {
+        let (copy, _) = served_copy(&y.w);
+        let tree = copy.tree();
+        let n = tree.handle(stool).and_then(|h| tree.node(h));
+        let state = n.expect("it stands").fields().get(&SPINNING).cloned();
+        state == Some(Value::Uint(1))
+    };
+    let mut still = Vec::new();
+    for gone in [0, 5] {
+        does(&mut ada, "eden:spin", stool);
+        assert!(spins());
+        y.edit(Op::Remove {
+            node: Ref::Node(stool),
+        });
+        pass(&y.w, Duration::from_secs(gone));
+        let got = y.undo();
+        assert!(got.kind == 1 && got.left.is_empty(), "{got:?}");
+        pass(&y.w, Duration::from_secs(5));
+        still.push(spins());
+        println!("SPIN gone {gone} s: it spins {}", still[still.len() - 1]);
+        if still[still.len() - 1] {
+            break;
+        }
+    }
+    assert_eq!(still, [false; 2], "it stops by itself");
+    drop(y.served);
 }
 
 const PLACE: (&str, Option<u64>, &str) = ("place", None, "changed");

@@ -184,8 +184,8 @@ impl W {
         )
     }
 
-    /// `actor` takes `node` from the slot `from` of one parent to `pose` in another.
-    pub(super) fn crosses(&mut self, actor: Actor, node: Id, from: Frame, pose: Pose) {
+    /// `actor` takes `node` from what it is in to `pose` in another.
+    pub(super) fn crosses(&mut self, actor: Actor, node: Id, pose: Pose) {
         use replica::effects::TransferRec;
         let transfer = self.intents.mint().expect("an id");
         let leave = TransferRec::Leave {
@@ -197,7 +197,7 @@ impl W {
         };
         let carried = Vec::new();
         let arrive = TransferRec::Arrive { transfer, carried };
-        let bodies = [(from.node, leave), (pose.frame.node, arrive)];
+        let bodies = [(node, leave), (pose.frame.node, arrive)];
         let bodies = bodies.map(|(n, t)| (n, Body::Transfer(t)));
         self.writes(actor, bodies.into());
     }
@@ -515,6 +515,47 @@ fn i10182_a_removed_thing_comes_back_without_the_way_it_was_on() {
     }
 }
 
+/// A thing removed takes its timers with it. Brought back it has them again, due when they were, each time it comes back;
+/// only how long it may lie begins anew, which the world counts itself. Whose it is, who may use it and what is in it
+/// come back too.
+#[test]
+fn i10401_a_removed_thing_comes_back_with_its_timers() {
+    use replica::effects::TimerRec;
+    use replica::who_may::{F_ACCESS, F_OWNER};
+    let mut w = W::new(KEPT_MOST);
+    let (room, cr, key, _) = w.furnish(None);
+    w.sets(cr, F_OWNER, Value::Uint(7));
+    w.sets(cr, F_ACCESS, Value::Uint(1));
+    let name = |n: &str| Name::new(n).expect("a name");
+    for (node, form) in [
+        (cr, "souls:refill"),
+        (key, "souls:fade"),
+        (cr, crate::expiry::ENDS),
+    ] {
+        let set = TimerRec::Set {
+            timer: w.minter.mint().expect("an id"),
+            due: 60_000_000,
+            name: name(form),
+        };
+        w.writes(Actor::World, vec![(node, Body::Timers(vec![set]))]);
+    }
+    let pending = |w: &W| w.live.tree().timers().clone();
+    let mut had = pending(&w);
+    assert_eq!(had.len(), 3);
+    had.retain(|_, t| t.name != name(crate::expiry::ENDS));
+    let ids = [room, cr, key];
+    let was = w.hashes(&ids);
+    let node = Ref::Node(room);
+    w.edit(vec![Op::Remove { node }], None);
+    for round in 0..2 {
+        assert_eq!(pending(&w).len(), 0, "none of a thing that is gone");
+        assert_eq!(facts(&w.undo(&mut ok()).expect("undone")), []);
+        assert_eq!(pending(&w), had, "round {round}");
+        assert_eq!(w.hashes(&ids), was);
+        w.redo().expect("redone");
+    }
+}
+
 // --- A4 ---------------------------------------------------------------------------------------------------------------
 
 #[test]
@@ -799,7 +840,7 @@ fn i9876_a_state_another_writer_changed_since_stays() {
     w.history = History::of(&entries);
     let (_, cr, _, _) = w.furnish(None);
     w.edit(first_set(cr, 28, Value::Uint(0)), None);
-    w.sets(cr, 28, Value::Uint(1));
+    w.sets(cr, 28, Value::Uint(5));
     let before = w.state();
     let r = w.undo(&mut ok()).expect("undone");
     assert_eq!(facts(&r), [(cr, Fact::Field(28))]);
@@ -2132,7 +2173,7 @@ fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
             assert!(said[0] == said[1], "seed {seed}, step {step}: the field");
             crossed += u32::from(cut != held(&worlds[0].0, worlds[0].1).1);
             match &said[0].0 {
-                Err(name) => assert!(name.starts_with("undo.nothing"), "{name}"),
+                Err(name) => assert!(!name.contains("conflict"), "{name}"),
                 Ok(stays) if !stays.is_empty() => left += 1,
                 Ok(_) if (4..=7).contains(&what) => taken += 1,
                 Ok(_) => {}

@@ -6444,8 +6444,10 @@ impl Clock {
                         history.undo(replica, &world, actor, now, &mut rule)
                     };
                     r.map(|r| {
-                        let hidden = |t: &replica::tree::Tree, id| self.closed.hidden_from_all(t, id);
-                        left = crate::undo::said::said(replica.tree(), &self.boot, &hidden, &r, redo);
+                        let hidden =
+                            |t: &replica::tree::Tree, id| self.closed.hidden_from_all(t, id);
+                        left =
+                            crate::undo::said::said(replica.tree(), &self.boot, &hidden, &r, redo);
                         sim::edit::Committed {
                             part: r.part,
                             names: BTreeMap::new(),
@@ -6496,6 +6498,8 @@ impl Clock {
                     // An undo's entries name the edit it reverses as their cause, so the index by intent has none of
                     // them: its receipt lists its own (#8862), at most one each of the 4096 nodes an edit may change.
                     let entries = c.part.effects.iter().map(|e| e.envelope.sequence).collect();
+                    // The timers of a thing it brought back fire again.
+                    self.forms.effect_timers(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
                     let weather = sets_weather(&c.part);
                     self.keep_part(c.part);

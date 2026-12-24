@@ -127,14 +127,27 @@ fn i10401_a_move_of_it_is_not_undone_under_a_rider() {
     l.edit(1, Op::Move { node, at: to });
     let refused = |seq: u64, when: &str| {
         let got = asks(&l, seq, &Asked::Undo);
-        println!("LINE its move, {when}: {} {} {}", got.kind, got.reason, got.detail);
-        assert_eq!((got.kind, got.reason.as_str()), (2, "edit.in-use"), "{when}: {got:?}");
+        println!(
+            "LINE its move, {when}: {} {} {}",
+            got.kind, got.reason, got.detail
+        );
+        assert_eq!(
+            (got.kind, got.reason.as_str()),
+            (2, "edit.in-use"),
+            "{when}: {got:?}"
+        );
         got.detail
     };
     l.at("stop_1");
     ada.send("eden:board", l.bus, BTreeMap::new());
-    pass(&l.w, Duration::from_millis(300));
-    assert_eq!(l.seat(a).0, l.w.ground, "she is on her way into it");
+    // On her way to it she is no reason to refuse, as with a move by hand; stepping up into it she is.
+    let steps_up = (0..150).any(|_| {
+        pass(&l.w, Duration::from_millis(100));
+        let (on, _, p) = l.seat(a);
+        println!("LINE she is in {on:?} at {p:?}");
+        on != l.w.ground || p.y > 50_000
+    });
+    assert!(steps_up && l.seat(a).0 == l.w.ground, "not in it yet");
     refused(30, "as she gets on");
     let got = socket_end(&mut ada.s);
     assert_eq!((got.kind, l.seat(a).0), (1, l.bus), "aboard: {got:?}");
@@ -146,7 +159,10 @@ fn i10401_a_move_of_it_is_not_undone_under_a_rider() {
     assert_eq!(got.kind, 1, "off it: {got:?}");
     pass(&l.w, Duration::from_secs(3));
     let got = asks(&l, 120, &Asked::Undo);
-    println!("LINE its move, nobody in it: {} {} {}", got.kind, got.reason, got.detail);
+    println!(
+        "LINE its move, nobody in it: {} {} {}",
+        got.kind, got.reason, got.detail
+    );
     assert_eq!((got.kind, got.left.len()), (1, 0), "{got:?}");
     l.between(1_000);
 }
@@ -169,7 +185,14 @@ fn i10401_a_move_of_what_is_hauled_is_undone_after_it_drove_on() {
     let (node, aside) = (Ref::Node(last), spot(&l, [x, z + 6_000], 90_000));
     let off = aside.position;
     l.edit(1, Op::Move { node, at: aside });
-    assert_eq!((behind(), at(&l, last)), (None, off), "it stands beside the rails");
+    let let_go = (0..30).any(|_| {
+        pass(&l.w, Duration::from_millis(100));
+        behind().is_none()
+    });
+    assert!(let_go, "it is hauled no more");
+    assert_eq!(at(&l, last), off, "it stands beside the rails");
+    // Back at that stop without it.
+    l.at("near");
     let node = Ref::Node(last);
     let back = spot(&l, [x, z], 90_000);
     let on = back.position;
