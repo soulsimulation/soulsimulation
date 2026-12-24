@@ -1804,9 +1804,8 @@ export class WorldEntityLayer {
   /** Draws the ground as it was at a moment of the past (µs), or as it is (null); called in each frame. */
   groundOf(us: number | null) {
     if (!this.groundShown || !this.model || !this.active || this.building) return;
-    const to = us === null ? groundTime.now : groundTime.past?.at(us) ?? null;
-    if (this.groundMaker) this.groundMaker.step(to);
-    else if (to && to !== this.groundShown && !this.groundAsked) { this.groundAsked = true; import('./ground-maker.ts').then((m) => { this.groundMaker = new m.GroundMaker(this as unknown as GroundHost); }, () => setTimeout(() => { this.groundAsked = false; }, 5000)); }
+    if (this.groundMaker) this.groundMaker.step(us);
+    else if ((us !== null || groundTime.named) && !this.groundAsked) { this.groundAsked = true; import('./ground-maker.ts').then((m) => { this.groundMaker = new m.GroundMaker(this as unknown as GroundHost); }, () => setTimeout(() => { this.groundAsked = false; }, 5000)); }
   }
   private rebuildWater() {
     this.waterGroup.clear();

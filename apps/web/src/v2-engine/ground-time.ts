@@ -5,7 +5,8 @@
 import { TILE_M, TILE_N, tileKey } from '@souls/ground';
 
 type Tile = [number, number, Uint8Array, Uint8Array];
-export type GroundField = { tileSize?: number; tiles?: Tile[] };
+/** The ground's tiles as its record has them; `tilesChanged`: those the stream's reader found changed, where it knows. */
+export type GroundField = { tileSize?: number; tiles?: Tile[]; tilesChanged?: string[] };
 /** Heights in metres by tile (`tx,tz`), TILE_N² each. The same array is the same ground. */
 export type Heights = ReadonlyMap<string, Float32Array>;
 
@@ -22,5 +23,6 @@ export function tileHeights(ground: GroundField | undefined): Map<string, Float3
   return new Map(ownTiles(ground).map(([tx, tz, bytes]) => [tileKey(tx, tz), heightsOf(bytes)]));
 }
 
-/** The ground of the world this page shows: the present one, and who knows the past's (`GroundPast`), once asked for. */
-export const groundTime: { now: Heights | null; past: { at(us: number): Heights | null } | null } = { now: null, past: null };
+/** The ground of the world this page shows: the present one, the one the stream has named since, not taken yet, and who knows
+ *  the past's (`GroundPast`), once asked for. */
+export const groundTime: { now: Heights | null; named: GroundField | null; past: { at(us: number): Heights | null } | null } = { now: null, named: null, past: null };

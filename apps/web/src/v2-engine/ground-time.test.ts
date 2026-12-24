@@ -16,7 +16,7 @@ test('live: a named ground with nothing new in it changes nothing; an edit excha
   assert.equal(streamed(field(0, 0)), false, 'no picture yet'); assert.equal(groundTime.now, null);
   groundTime.now = heights(0, 0, 0); const was = groundTime.now!;
   assert.equal(streamed(field(0, 0, 0)), false); assert.equal(groundTime.now, was);
-  assert.equal(streamed(field(0, 6000, 0), ['1,0']), true); const is = groundTime.now!;
+  assert.equal(streamed({ ...field(0, 6000, 0), tilesChanged: ['1,0'] }), true); const is = groundTime.now!;
   assert.deepEqual(seen(is), [0, 6, 0]); assert.deepEqual(differs(was, is).map(([k]) => k), ['1,0']); assert.equal(is.get('0,0'), was.get('0,0'));
   assert.equal(streamed({ tileSize: 32_000, tiles: field(1).tiles }), false, 'tiles of another size are not the page\'s'); assert.equal(groundTime.now, is);
 });

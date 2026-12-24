@@ -86,16 +86,16 @@ test('a kind draws by its imported ref, else by the newest library def of its na
   assert.equal(solidsDef('eden:x@12', []), null);
 });
 
-test('the scene is offered once the stream has shown the open ground', async () => {
+test('the scene is offered once the stream has shown the open ground', () => {
   const scene = new SceneFromStream('hamlet');
   scene.receive({ t: 'snapshot', s: { nodes: [WORLD[0]], removed: [] } });
   assert.equal((globalThis as { __soulsStreamScene?: unknown }).__soulsStreamScene, undefined);
   scene.receive({ t: 'part', p: { nodes: WORLD.slice(1), removed: [] } });
   assert.equal((globalThis as { __soulsStreamScene?: { entities: number } }).__soulsStreamScene?.entities, 5);
-  // a creator shapes the ground while the page is open: the page's ground follows; one named again as it was does not
-  const high = () => groundTime.now!.get('0,0')![0]; assert.equal(high(), 1.5); const was = groundTime.now;
-  scene.receive({ t: 'part', p: { nodes: [{ ...WORLD[1] }], removed: [] } }); await new Promise((r) => setTimeout(r, 200)); assert.equal(groundTime.now, was);
-  scene.receive({ t: 'part', p: { nodes: [{ ...WORLD[1], tiles: [tile(7500)], tilesChanged: ['0,0'] }], removed: [] } }); await new Promise((r) => setTimeout(r, 50)); assert.equal(high(), 7.5);
+  // a creator shapes the ground while the page is open: the layer is given it, with the tiles that changed; two before it took one: any may have
+  groundTime.named = null; const again = (mm: number) => scene.receive({ t: 'part', p: { nodes: [{ ...WORLD[1], tiles: [tile(mm)], tilesChanged: ['0,0'] }], removed: [] } });
+  assert.equal(groundTime.now!.get('0,0')![0], 1.5); again(7500); assert.deepEqual([tileHeights(groundTime.named!).get('0,0')![0], groundTime.named!.tilesChanged], [7.5, ['0,0']]);
+  again(8500); assert.deepEqual([tileHeights(groundTime.named!).get('0,0')![0], groundTime.named!.tilesChanged], [8.5, undefined]); groundTime.named = null;
   // K1: flat ground with no terrain tiles (N2's test world) is the open ground too
   delete (globalThis as { __soulsStreamScene?: unknown }).__soulsStreamScene;
   const flat = new SceneFromStream('flat');

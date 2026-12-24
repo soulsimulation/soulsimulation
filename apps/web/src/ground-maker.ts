@@ -6,8 +6,8 @@ import type * as THREE from 'three';
 import { TILE_M, Terrain } from '@souls/ground';
 import type { Entity, WorldModel } from '@souls/world-compiler';
 import type { Colourer, FarGround } from './FarGround.ts';
-import { differs } from './v2-engine/ground-versions.ts';
-import type { Heights } from './v2-engine/ground-time.ts';
+import { differs, streamed } from './v2-engine/ground-versions.ts';
+import { groundTime, type Heights } from './v2-engine/ground-time.ts';
 import { fixTerrain } from './v2-engine/source/scene-offer.ts';
 
 type Rect = [number, number, number, number];
@@ -32,9 +32,10 @@ export class GroundMaker {
   constructor(host: GroundHost) { this.host = host; }
   get busy(): boolean { return !!this.job; }
 
-  /** Towards this ground, for a few ms; null: it is not known, so the one being made or shown stays. */
-  step(wanted: Heights | null): void {
-    const { host } = this, to = wanted ?? this.job?.to ?? host.groundShown!;
+  /** Towards the ground of a moment (µs; null: the present), for a few ms. Where it is not known, the one being made or shown stays. */
+  step(us: number | null): void {
+    const { named } = groundTime; if (named) { groundTime.named = null; streamed(named); }
+    const { host } = this, to = (us === null ? groundTime.now : groundTime.past?.at(us)) ?? this.job?.to ?? host.groundShown!;
     // another moment meanwhile: the work is given up for it, but not twice running (edits faster than it takes would never show)
     if (this.job?.to !== to && !this.job?.again) {
       if (!this.job && to === host.groundShown) return;

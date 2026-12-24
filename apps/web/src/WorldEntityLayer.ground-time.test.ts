@@ -24,17 +24,17 @@ async function layerOf(half: number) {
   layer.streamFrom(new THREE.Vector3(0, 10, 0)); self.rebuildTerrain();
   /** What the layer draws at a place: the highest corner of the drawn square there. */
   const drawn = (key: string) => { const p = self.sectors.get(key)!.geometry.attributes.position; let y = -Infinity; for (let i = 0; i < p.count; i++) y = Math.max(y, p.getY(i)); return y; };
-  const settle = async (us: number | null) => { const want = us === null ? groundTime.now : groundTime.past?.at(us) ?? self.groundShown; for (let i = 1; i < 4000; i++) { layer.groundOf(us); if (!self.groundMaker?.busy && self.groundShown === want) return i; await new Promise((r) => setTimeout(r)); } throw Error('never done'); };
+  const settle = async (us: number | null) => { if (!self.groundMaker) groundTime.named ??= {}; const want = us === null ? groundTime.now : groundTime.past?.at(us) ?? self.groundShown; for (let i = 1; i < 4000; i++) { layer.groundOf(us); if (!self.groundMaker?.busy && self.groundShown === want) return i; await new Promise((r) => setTimeout(r)); } throw Error('never done'); };
   return { layer, self, heights, drawn, settle };
 }
 
 test('an edit while the page is open: only the squares it touches, picture and heights in one frame, and a signal', async () => {
   const { layer, self, heights, drawn, settle } = await layerOf(300), before = new Map(self.sectors); layer.groundOf(null); assert.equal(self.groundMaker, null, 'nothing to do, nothing loaded'); assert.equal(layer.groundChangedSince(0), null);
-  const once = raised(heights, 6, '1,1'); groundTime.now = once;
-  for (let i = 0; i < 4000; i++) { layer.groundOf(null); assert.equal(layer.groundAt(100, 100), drawn('0,0'), 'whoever asks for the height gets that of the picture'); if (self.groundShown === once && !self.groundMaker!.busy) break; await new Promise((r) => setTimeout(r)); }
+  const tile = new Int32Array(TILE_N * TILE_N).fill(6000); groundTime.named = { tileSize: 64_000, tilesChanged: ['1,1'], tiles: [...heights.keys()].map((k) => [...k.split(',').map(Number), new Uint8Array(k === '1,1' ? tile.buffer : new ArrayBuffer(TILE_N * TILE_N * 4)), new Uint8Array(0)] as [number, number, Uint8Array, Uint8Array]) };
+  for (let i = 0; i < 4000; i++) { layer.groundOf(null); assert.equal(layer.groundAt(100, 100), drawn('0,0'), 'whoever asks for the height gets that of the picture'); if (layer.groundChanges.count && !self.groundMaker!.busy) break; await new Promise((r) => setTimeout(r)); }
   assert.equal(layer.groundAt(100, 100), 6); assert.deepEqual([...before].filter(([k, m]) => self.sectors.get(k) !== m).map(([k]) => k), ['0,0']);
   assert.equal(layer.groundChanges.count, 1); assert.deepEqual(layer.groundChangedSince(0), [64, 64, 128, 128]); assert.equal(layer.groundChangedSince(1), null);
-  groundTime.now = raised(once, 6, '-3,2'); await settle(null); assert.deepEqual(layer.groundChangedSince(1), [-192, 128, -128, 192]); assert.deepEqual(layer.groundChangedSince(0), [-192, 64, 128, 192]);
+  groundTime.now = raised(groundTime.now!, 6, '-3,2'); await settle(null); assert.deepEqual(layer.groundChangedSince(1), [-192, 128, -128, 192]); assert.deepEqual(layer.groundChangedSince(0), [-192, 64, 128, 192]);
   groundTime.now = new Map([...heights].map(([k, v]) => [k, new Float32Array(v.length).fill(3)])); await settle(null); const n = layer.groundChanges.count; assert.deepEqual(layer.groundChangedSince(n - 1), [-320, -320, 320, 320], 'a ground that is new all over: all of it');
   layer.dispose();
 });
@@ -56,7 +56,7 @@ test('a large world: the far form follows too, near and far', async () => {
 });
 
 test('edits faster than the work takes are shown all the same, and the last one stays', async () => {
-  const { layer, self, heights, drawn, settle } = await layerOf(300); let last = heights;
+  const { layer, self, heights, drawn, settle } = await layerOf(300); let last = heights; groundTime.named = {};
   for (let e = 1; e <= 400; e++) { groundTime.now = last = raised(heights, e / 100, '0,0'); layer.groundOf(null); await new Promise((r) => setTimeout(r)); }
   assert.ok(layer.groundChanges.count > 3, `${layer.groundChanges.count} shown while they came`); await settle(null); await settle(null); assert.equal(self.groundShown, last); assert.equal(drawn('0,0'), 4); layer.dispose();
 });

@@ -226,7 +226,7 @@ export class SceneFromStream {
   receive(msg: { t: string; s?: { nodes: NodeRec[]; removed: string[] }; p?: { nodes: NodeRec[]; removed: string[] } }): void {
     const c = msg.t === 'snapshot' ? msg.s : msg.t === 'part' ? msg.p : undefined;
     if (!c) return;
-    if (this.done) { for (const n of c.nodes) if (n.tiles && plainKind(n.kind).endsWith(':ground')) void import('../ground-versions.ts').then((g) => g.streamed(n, n.tilesChanged)); return; } // a creator shapes the ground
+    if (this.done) { for (const n of c.nodes) if (n.tiles && plainKind(n.kind).endsWith(':ground')) groundTime.named = groundTime.named ? { ...n, tilesChanged: undefined } : n; return; } // a creator shapes the ground: the layer takes it (ground-maker.ts)
     for (const id of c.removed) this.nodes.delete(id);
     for (const n of c.nodes) this.nodes.set(n.id, n);
     // the open ground, with its terrain tiles or none (flat ground: N2's test world)

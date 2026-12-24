@@ -66,9 +66,9 @@ export const buffersOf = (n: GroundNews | undefined): ArrayBuffer[] => (n?.steps
 export type GroundSpan = { base: Heights; steps: GroundStep[] };
 type Window = GroundSpan & { from: number; to: number; shown?: { n: number; heights: Heights } };
 
-/** The stream names the present ground again; `only`: the tiles its reader found changed. Whether anything in it is new. */
-export function streamed(ground: GroundField, only?: readonly string[]): boolean {
-  const live = groundTime.now, look = only && new Set(only); if (!live) return false;
+/** Takes the present ground as the stream has named it again. Whether anything in it is new. */
+export function streamed(ground: GroundField): boolean {
+  const live = groundTime.now, look = ground.tilesChanged && new Set(ground.tilesChanged); if (!live) return false;
   const tiles: GroundChange = [], has = new Set<string>();
   for (const [tx, tz, bytes] of ownTiles(ground)) {
     const k = tileKey(tx, tz); has.add(k); if (look && !look.has(k)) continue;
