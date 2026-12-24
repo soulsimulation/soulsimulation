@@ -1596,6 +1596,9 @@ service() {
   "$fail" "release.$name-unhealthy: $unit answered $got, not $want, on ${h:0:16}…; back on its previous program it answers $again"
 }
 
+# Each world on its own: one the older build cannot read (`rollback.kept-unread`, `rollback.schema-unread`) is refused by
+# name and stays on the new build, and the others go back. The whole step then ends 3 although they did: read the
+# `rollback refused:` and `refused:` lines, never the status alone.
 rollback() {
   local to=$1 from=$2 w rel status=0
   shift 2

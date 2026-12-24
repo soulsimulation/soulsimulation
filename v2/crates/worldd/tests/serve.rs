@@ -691,6 +691,41 @@ fn k16_a_world_with_no_header_file_keeps_the_one_its_log_names() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// #10197: a world's header says how many records its log began with, the import of a large ground being several. One
+/// whose log holds fewer (cut short by hand, or restored from a store that was sent only the first of them) is refused
+/// by name: it would run with some of its ground missing, and nothing else would say so.
+#[test]
+fn i10197_a_world_whose_log_lacks_some_of_its_import_is_refused_by_name() {
+    use replica::effects::Header;
+    let d = scratch("i10197-import");
+    let (dir, ..) = seeded(&d);
+    let header = Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap();
+    assert_eq!(header.begins_with(), Some(1));
+    // Its import stands for the first of two: the same world, by a header that says two.
+    let two = header.beginning(2).unwrap();
+    let part = Part::read(&logged(&dir.join("log"))[0]).unwrap();
+    let part = Part::of_effects(two.hash().to_bytes(), part.effects).unwrap();
+    std::fs::write(dir.join("header"), two.stored()).unwrap();
+    std::fs::remove_file(dir.join("log")).unwrap();
+    let (mut log, _) = Log::open(FileStore::open(&dir.join("log")).unwrap(), 1).unwrap();
+    let n = log.append(part.stored().to_vec()).unwrap();
+    log.wait_durable(n + 1).unwrap();
+    drop(log.close());
+    let out = worldd()
+        .args(["serve", "--dir"])
+        .arg(&dir)
+        .arg("--socket")
+        .arg(d.join("s"))
+        .output()
+        .expect("serve runs");
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    println!("{said}");
+    assert!(!out.status.success());
+    assert!(said.contains("log-import-cut-short"), "{said}");
+    assert!(said.contains("began with 2 records and its log holds 1"), "{said}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// #4013 A1: while it loads, `serve` tells the service manager it made progress (`EXTEND_TIMEOUT_USEC`, as much as
 /// the unit's 30 s `TimeoutStartSec`), then `READY=1`, and no more progress notices after it.
 #[test]

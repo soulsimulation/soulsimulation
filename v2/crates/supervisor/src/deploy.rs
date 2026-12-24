@@ -43,17 +43,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use directoryd::backup::SUPPORT;
 use directoryd::directory::store::Store;
-use replica::effects::{Actor, Change, Part, read_id};
+use replica::effects::{Actor, read_id};
 use replica::encode::Name;
 use replica::encode::{Value, decode, encode, to_hex};
 use replica::ids::{Id, Scope, sha256};
 use replica::intents::Intent;
 use replica::sync::wire;
-use replica::tree::in_blocks;
-use sim::checkpoint::{KeptForm, kept_form};
 use sim::log::compact::{cut_path, read_cut};
 use sim::log::{FileStore, Header, Log, Recovered, look};
-use sim::recorder::is_input;
 
 use crate::{World, build_path, pin, set_pin};
 
@@ -1330,8 +1327,10 @@ fn copy_log(state: &Path, scratch: &Path, window: usize) -> Result<Copied, Strin
     let from = cut.map_or(found.first, |at| at.record);
     let end = from.max(found.first + found.records.len() as u64);
     // A served world's first record is its import's part, the world from empty (C1), and a large ground's tiles are in
-    // the few after it: always copied.
-    let import = import_parts(found.after(from));
+    // the few after it (`worldd`'s `seed_parts`): always copied, or the copied world would lack some of its ground.
+    let import = own_header(state)
+        .and_then(|h| h.begins_with())
+        .unwrap_or(1);
     let mut to = end
         .saturating_sub(window as u64)
         .max(end.min(from + import));
@@ -1365,14 +1364,10 @@ fn copy_log(state: &Path, scratch: &Path, window: usize) -> Result<Copied, Strin
     Ok(Copied { found, from, to })
 }
 
-/// How many of `records`, a served world's from its first, its import wrote (`worldd`'s `seed_parts`): those that hold a
-/// header's hash and effects alone, before the first one a tick wrote, which names its tick too. One at least.
-fn import_parts(records: &[Vec<u8>]) -> u64 {
-    let import = |r: &&Vec<u8>| match decode(r).map(|d| d.value) {
-        Ok(Value::Map(m)) => m.keys().copied().eq([1, 2]),
-        _ => false,
-    };
-    records.iter().take_while(import).count().max(1) as u64
+/// The header the world in `state` keeps as its own (`worldd serve`'s `<state>/header`); none where it keeps none that
+/// reads.
+fn own_header(state: &Path) -> Option<replica::effects::Header> {
+    replica::effects::Header::read(&std::fs::read(state.join("header")).ok()?).ok()
 }
 
 /// Whether the log at `served`, once `found` in it over `len` bytes, still holds every record of it. A compaction that
@@ -1624,44 +1619,19 @@ pub fn schemas_said(text: &str) -> Schemas {
 const IN_BLOCKS: &str = "checkpoint 2";
 const IN_ONE: &str = "checkpoint 1";
 
-/// `new` as it keeps this world, in `state` (#10197). A build's word ([`Schemas::kept_writes`]) is what it may write; a
-/// world made before blocks holds none however long it ran on a build that has them, and goes back as it always did.
-/// The folder is read only when `old` does not read blocks; where it does not say, the build's word stands.
+/// `new` as it keeps this world, in `state` (#10197). A build's word ([`Schemas::kept_writes`]) is what it may write; the
+/// world's own header says what it writes here ([`replica::effects::Header::tiles_in_blocks`]): a world made before
+/// blocks holds none however long it ran on a build that has them, and goes back as it always did. The folder is read
+/// only when `old` does not read blocks; where it keeps no header, the build's word stands.
 pub fn as_kept(mut new: Schemas, old: &Schemas, state: &Path) -> Schemas {
     if new.kept_writes.contains(IN_BLOCKS)
         && !old.kept_reads.contains(IN_BLOCKS)
-        && has_blocks(state) == Some(false)
+        && own_header(state).is_some_and(|h| !h.tiles_in_blocks())
     {
         new.kept_writes.remove(IN_BLOCKS);
         new.kept_writes.insert(IN_ONE.to_owned());
     }
     new
-}
-
-/// Whether the world in `state` holds a field of tiles in blocks: its checkpoints say, and where they hold no such field,
-/// its log since the older one. None when neither can be read.
-fn has_blocks(state: &Path) -> Option<bool> {
-    let from = match kept_form(&state.join("checkpoints"))? {
-        KeptForm::Blocks => return Some(true),
-        KeptForm::Whole => return Some(false),
-        KeptForm::Neither(from) => from,
-    };
-    let found = look(&log_path(state)).ok()?;
-    // What the world did; its input records are what it was handed.
-    for record in found.after(from).iter().filter(|r| !is_input(r)) {
-        let part = Part::read(record).ok()?;
-        let mut changes = part.effects.iter().flat_map(|e| e.changes());
-        // One laid since stands in blocks.
-        if changes.any(|c| match &c.change {
-            Change::Create { fields, .. } => fields.iter().any(|(n, v)| in_blocks(*n, v)),
-            Change::Set { field, to, .. } => in_blocks(*field, to),
-            Change::Rows { len, .. } => len.is_some(),
-            _ => false,
-        }) {
-            return Some(true);
-        }
-    }
-    Some(false)
 }
 
 /// Whether the world may go back to `old` after `new` ran: always when `new` wrote nothing, else only when `old`
@@ -2555,34 +2525,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A large ground's import is several records (`worldd`'s `seed_parts`): a copy holds them all, however far back its
-    /// window begins, or the copied world would start with a part of its ground.
+    /// A large ground's import is several records (`worldd`'s `seed_parts`), as many as the world's header says: a copy
+    /// holds them all, however far back its window begins, or the copied world would start with a part of its ground.
     #[test]
     fn a_copy_holds_every_record_of_the_import() {
         let dir = std::env::temp_dir().join(format!("import-parts-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (state, scratch) = (dir.join("state"), dir.join("copy"));
         std::fs::create_dir_all(&state).unwrap();
-        let record = |keys: &[u64]| {
-            let m = keys.iter().map(|k| (*k, Value::Uint(*k)));
-            encode(&Value::Map(m.collect())).unwrap()
-        };
         let (mut log, _) = Log::open(FileStore::open(&log_path(&state)).unwrap(), 1).unwrap();
         for k in 0..13 {
-            log.append(record(if k < 3 { &[1, 2] } else { &[1, 2, 5] }))
-                .unwrap();
+            log.append(vec![k]).unwrap();
         }
         log.wait_durable(13).unwrap();
         drop(log.close());
-        for (window, to) in [(100, 3), (11, 3), (10, 3), (9, 4), (0, 13)] {
+        let mut copied = |window: usize| {
             let _ = std::fs::remove_dir_all(&scratch);
             std::fs::create_dir_all(&scratch).unwrap();
             let c = copy_log(&state, &scratch, window).expect("copied");
-            assert_eq!((c.from, c.to), (0, to), "the last {window}");
-        }
-        assert_eq!(import_parts(&[]), 1);
-        assert_eq!(import_parts(&[record(&[1, 2, 5])]), 1);
+            assert_eq!(c.from, 0, "the last {window}");
+            c.to
+        };
+        let ends = |copied: &mut dyn FnMut(usize) -> u64| [100, 11, 10, 9, 0].map(copied);
+        // A world from before a header said: its import was one record.
+        assert_eq!(ends(&mut copied), [1, 2, 3, 4, 13]);
+        let h = fixture_header();
+        std::fs::write(state.join("header"), h.stored()).unwrap();
+        assert_eq!(ends(&mut copied), [1, 2, 3, 4, 13]);
+        std::fs::write(state.join("header"), h.beginning(3).unwrap().stored()).unwrap();
+        assert_eq!(ends(&mut copied), [3, 3, 3, 4, 13]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn fixture_header() -> replica::effects::Header {
+        use replica::effects::{FIXTURE_HEADER, Header, fixture_bytes};
+        Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap()
     }
 
     /// #9726: a copy of a compacted log reaches the oldest checkpoint its log still reaches from the cut, not one from
@@ -2818,97 +2795,43 @@ mod tests {
         assert_eq!(rollback_check(&second, &first, true), Ok(()));
     }
 
-    /// #10197: a build that may keep a world in blocks is left for one from before them where this world has none: made
-    /// before them, whatever it wrote since, or without a field of tiles. One with blocks is refused by name, in its
-    /// checkpoint or laid since, and so is one whose folder does not say.
+    /// #10197: a build that may keep a world in blocks is left for one from before them where this world was made before
+    /// them, as its own header says, whatever it wrote since. One made since is refused by name, and so is one whose
+    /// folder does not say.
     #[test]
-    fn a_world_from_before_blocks_goes_back_and_one_in_blocks_is_refused_by_name() {
-        use replica::effects::{Body, ChangeRec, FIXTURE_HEADER, FIXTURES, fixture_bytes};
-        use replica::ids::Version;
-        use replica::tree::Tree;
-        use sim::checkpoint::{Blobs, Checkpoints};
+    fn a_world_from_before_blocks_goes_back_and_one_made_since_is_refused_by_name() {
         let says = |kept: &str| schemas_said(&format!("reads s\nwrites s\n{kept}"));
         let line = |k: &str| format!("kept-reads {k}\nkept-writes {k}\n");
         let old = says(&FIRST_KEPT.map(line).concat());
-        let new = says("kept-writes carry 1\nkept-writes checkpoint 2\nkept-writes cut 1\nkept-writes log 1\n");
-        let h = replica::effects::Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
-        let fixture = |name: &str| {
-            let (_, hex) = FIXTURES.iter().find(|(n, _)| *n == name).unwrap();
-            Part::read(&fixture_bytes(hex).unwrap()).unwrap()
-        };
-        // A node's field of 100 tiles of 4 KiB, set after the fixture's base.
-        let tiles = || {
-            let set = fixture("4-set");
-            let mut e = set.effects[0].clone();
-            let to = (0..100).map(|k| {
-                Value::Array(vec![Value::Uint(k), Value::Uint(0), Value::Bytes(vec![7; 4096])])
-            });
-            e.body = Body::Changes(vec![ChangeRec {
-                change: Change::Set {
-                    node: e.envelope.node,
-                    field: 90,
-                    to: Value::Array(to.collect()),
-                    by: None,
-                },
-                rest: Default::default(),
-            }]);
-            Part::of_effects(set.header.clone(), vec![e]).unwrap()
-        };
+        let new = says(
+            "kept-writes carry 1\nkept-writes checkpoint 2\nkept-writes cut 1\nkept-writes log 1\n",
+        );
         let root = std::env::temp_dir().join(format!("in-blocks-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        // A world with the fixture's base and, `laid`, the tiles; its one checkpoint is after `before` of these parts.
-        let world = |name: &str, cut: bool, laid: bool, before: usize| {
-            let state = root.join(name);
-            std::fs::create_dir_all(state.join("checkpoints")).unwrap();
-            let kind = |k: &&Name| k.as_str().starts_with("souls:place@");
-            let mut t = Tree::start(h.zone, h.kinds.iter().find(kind).unwrap().clone());
-            t.cut_fields(cut);
-            let parts = [fixture("0-base"), tiles()];
-            for p in &parts[..before] {
-                t.apply(&h, p).unwrap();
-            }
-            let mut c =
-                Checkpoints::open(&state.join("checkpoints"), 1, Blobs::default()).unwrap();
-            let version = Version {
-                lineage: Scope(h.lineage.0),
-                zone: h.zone,
-                epoch: 1,
-                sequence: t.next(),
-            };
-            let record = if before == 2 { 3 } else { 1 };
-            c.take(&mut t, version, record, b"").unwrap();
-            c.wait().unwrap();
-            let (mut log, _) =
-                Log::open(FileStore::open(&log_path(&state)).unwrap(), 1).unwrap();
-            let mut records: Vec<Vec<u8>> = parts.iter().map(|p| p.stored().to_vec()).collect();
-            records.truncate(if laid { 2 } else { 1 });
-            // What the world was handed is in its log too, and is no part.
-            records.insert(1, sim::recorder::record(3, &[]).unwrap());
-            let all = records.len() as u64;
-            for r in records {
-                log.append(r).unwrap();
-            }
-            log.wait_durable(all).unwrap();
-            drop(log.close());
-            state
-        };
-        let back = |state: &Path| rollback_check(&old, &as_kept(new.clone(), &old, state), true);
-        assert_eq!(back(&world("before", false, true, 2)), Ok(()));
-        assert_eq!(back(&world("no-tiles", true, false, 1)), Ok(()));
-        for state in [world("made-since", true, true, 2), world("laid-since", true, true, 1)] {
-            let e = back(&state).unwrap_err();
-            assert!(e.starts_with("rollback.kept-unread"), "{e}");
-            assert!(e.contains("[\"checkpoint 2\"]"), "{e}");
+        let h = fixture_header();
+        for (name, header) in [
+            ("before", h.stored()),
+            ("since", h.beginning(1).unwrap().stored()),
+            ("unread", b"not a header"),
+        ] {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+            std::fs::write(root.join(name).join("header"), header).unwrap();
         }
-        // Its folder does not say: no log to read, no folder.
-        std::fs::remove_file(log_path(&root.join("no-tiles"))).unwrap();
-        for state in ["no-tiles", "gone"] {
-            let e = back(&root.join(state)).unwrap_err();
-            assert!(e.starts_with("rollback.kept-unread"), "{state}: {e}");
+        let back = |name: &str| {
+            let state = root.join(name);
+            rollback_check(&old, &as_kept(new.clone(), &old, &state), true)
+        };
+        assert_eq!(back("before"), Ok(()));
+        for name in ["since", "unread", "gone"] {
+            let e = back(name).unwrap_err();
+            assert!(e.starts_with("rollback.kept-unread"), "{name}: {e}");
+            assert!(e.contains("[\"checkpoint 2\"]"), "{name}: {e}");
         }
         // A build that reads blocks takes every world.
-        let next = says("kept-reads checkpoint 1\nkept-reads checkpoint 2\nkept-reads carry 1\nkept-reads cut 1\nkept-reads log 1\n");
-        let made = as_kept(new.clone(), &next, &root.join("made-since"));
+        let next = says(
+            "kept-reads checkpoint 1\nkept-reads checkpoint 2\nkept-reads carry 1\nkept-reads cut 1\nkept-reads log 1\n",
+        );
+        let made = as_kept(new.clone(), &next, &root.join("since"));
         assert_eq!(rollback_check(&next, &made, true), Ok(()));
         let _ = std::fs::remove_dir_all(&root);
     }
