@@ -113,19 +113,20 @@ export const BUD: BudLook = { scales: [7, 10], edge: '#a04a5c', collar: '#8fa382
 /** Scales wrapped round each other to a point, on a green collar. */
 export function bud(g: Growth, { at, radius, height, colour }: { at: V3; radius: number; height: number; colour: Rgb }, k: BudLook, d: Dice, fine: number) {
   const n = round(d.between(k.scales[0], k.scales[1])), turn = d() * TURN, opening = d() < k.opening ? d.between(0.25, 0.6) : d.between(0, 0.08), r = radius * k.swell * d.between(0.9, 1.1), tall = height * k.swell * d.between(0.92, 1.12), edge = rgb(k.edge), collar = rgb(k.collar), bright = blend(colour, [0.9, 0.55, 0.5], 0.22);
-  const y0 = at[1] - height / 2;
+  // far away a shut one is its body alone, in the colour its scales have together. One that opens keeps them, or it would shut as you step back
+  const y0 = at[1] - height / 2, far = fine < 0.2, bare = far && opening < 0.2, body = far ? blend(colour, bright, 0.5) : colour;
   // the body the scales lie on: it closes the gaps between them
-  g.grid(cuts(8, fine, 3), cuts(10, fine, 4), true, SKIN.bud, 0.5, (u, v, p) => {
-    const a = v * TURN, w = r * (fine < 0.2 ? 1 : 0.8) * sin(PI * pow(u, 0.8)) * mix(1, 0.75, u);
-    p.x = at[0] + cos(a) * w; p.z = at[2] + sin(a) * w; p.y = y0 + tall * (fine < 0.2 ? 1 : 0.9) * u; p.along = u * tall; p.across = a * r; p.thin = 0.1; p.upper = 1; p.open = 0.5; tint(p, colour, edge, 0.35);
+  g.grid(cuts(8, far ? 0.5 : fine, 3), cuts(10, far ? 0.6 : fine, 4), true, SKIN.bud, 0.5, (u, v, p) => {
+    const a = v * TURN, w = r * (bare ? 1 : 0.8) * sin(PI * pow(u, 0.8)) * mix(1, 0.75, u);
+    p.x = at[0] + cos(a) * w; p.z = at[2] + sin(a) * w; p.y = y0 + tall * (bare ? 1 : 0.9) * u; p.along = u * tall; p.across = a * r; p.thin = 0.1; p.upper = 1; p.open = 0.5; tint(p, body, edge, 0.35);
   });
-  if (fine < 0.2) return;   // far away the body is the bud
+  if (bare) return;
   const scale = (i: number, azimuth: number, t: number, c: Dice, own: Partial<PetalShape>) => petal(g, {
     from: [at[0], y0 + tall * 0.02 * t, at[2]], azimuth, rise: mix(0.42, 0.95, t) - opening * 0.3 * (1 - t), bend: mix(1.55, 0.95, t) - opening * 1.5 * mix(1, 0.4, t), tip: opening * -0.7 + 0.12,
     length: tall * mix(0.98, 1.1, t), width: r * mix(0.92, 0.7, t) * c.between(0.92, 1.08), thick: r * 0.16, cup: 0.5, belly: 0.46, point: 0.7, wave: 0.05, waves: 1.5, swing: c() * TURN, bite: 0, biteSide: 1, biteDeep: 0,
     foot: blend(collar, colour, 0.35), body: blend(colour, bright, c()), edge, under: colour, blush: 0.4, hollow: 0.45, thin: k.thin, phase: 0.5, skin: SKIN.bud, ...own }, fine, 10, 12);
   for (let i = 0; i < n; i++) scale(i, turn + i * GOLDEN, 1 - i / (n - 1), d.fork(i), {});
-  for (let i = 0; i < 4; i++) { const c = d.fork(`c${i}`); scale(i, turn + 0.4 + (i * TURN) / 4 + c.between(-0.2, 0.2), 0, c, { length: tall * c.between(0.36, 0.5), width: r * 0.55, thick: r * 0.14, rise: 0.25, bend: c.between(0.6, 1.3), tip: -0.5, foot: collar, body: collar, under: collar, edge: blend(collar, edge, 0.6), point: 1, skin: SKIN.stem }); }
+  if (!far) for (let i = 0; i < 4; i++) { const c = d.fork(`c${i}`); scale(i, turn + 0.4 + (i * TURN) / 4 + c.between(-0.2, 0.2), 0, c, { length: tall * c.between(0.36, 0.5), width: r * 0.55, thick: r * 0.14, rise: 0.25, bend: c.between(0.6, 1.3), tip: -0.5, foot: collar, body: collar, under: collar, edge: blend(collar, edge, 0.6), point: 1, skin: SKIN.stem }); }
 }
 
 export type StemLook = {

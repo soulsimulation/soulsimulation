@@ -74,6 +74,11 @@ void test('a stem with roots is closed: no gap where its last column meets its f
     const above = [...open].filter(([k, n]) => n !== 0 && Number(k.split('|')[0].split(',')[1]) > 0); assert.deepEqual(above, [], `variant ${v}, fineness ${fine}`);
   }
 });
+void test('a bud that has opened is open from far away too, a shut one is its body alone', () => {
+  const buds = shapesOf(args)!.filter((s) => s.kind === 'capsule'), at = (opening: number, fine: number) => { const [group] = plan(buds, { ...kind, rules: [{ from: { kind: 'capsule' }, as: 'bud', opening }] }, 0), g = unpacked(whole(grow(group, fine, UNIT))); g.computeBoundingBox(); return { wide: g.boundingBox!.max.x - g.boundingBox!.min.x, triangles: g.index!.count / 3 }; };
+  const near = at(1, 0.22), far = at(1, 0.13), shut = at(0, 0.13);
+  assert.ok(Math.abs(far.wide / near.wide - 1) < 0.1, `${far.wide} ${near.wide}`); assert.ok(far.triangles < near.triangles); assert.ok(shut.triangles < far.triangles / 3 && shut.wide < far.wide, `${shut.triangles} ${far.triangles}`);
+});
 void test('a bud that is far away, its body alone, faces outward', () => {
   const [group] = plan(shapesOf(args)!.filter((s) => s.kind === 'capsule'), { ...kind, rules: [{ from: { kind: 'capsule' }, as: 'bud' }] }, 0), g = unpacked(whole(grow(group, 0.13, UNIT))), p = g.attributes.position, n = g.attributes.normal;
   g.computeBoundingBox(); const c = g.boundingBox!.getCenter(new THREE.Vector3()), at = new THREE.Vector3(), way = new THREE.Vector3(); let out = 0;
