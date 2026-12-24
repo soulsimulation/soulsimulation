@@ -5104,7 +5104,10 @@ impl Clock {
         // thing not in the world; an engine act that reaches here lets go, which is never refused); any other path
         // answers here as for a thing not in the world.
         let mut private_leave = None;
-        match self.private_to(&intent, &taken, actor, body).filter(|_| uses) {
+        match self
+            .private_to(&intent, &taken, actor, body)
+            .filter(|_| uses)
+        {
             None => {}
             Some(Private::Hidden(gone)) => {
                 let own_rule = match &taken {
@@ -7217,7 +7220,9 @@ impl Clock {
             return None;
         }
         let e = self.engine.as_ref()?;
-        let held = a.target.and_then(|crew| e.held_by_crew_of(tree, crew, a.body));
+        let held = a
+            .target
+            .and_then(|crew| e.held_by_crew_of(tree, crew, a.body));
         let (mut names, aimed) = a.named(held.as_deref(), held.is_some());
         names.extend(aimed);
         let crew = a.target.filter(|_| held.is_some());
