@@ -821,7 +821,6 @@ const TOP_PAST_MM: i64 = 50;
 /// ([`super::ways::Top::all`]), each within the record's `geometry.bounds_mm` but for [`TOP_PAST_MM`]: tops lie within
 /// their thing. Every length here is within [`BOUNDS_MOST_MM`], so no sum overflows.
 fn tops_within(entry: &Json) -> Result<(), Why> {
-    let invalid = |why: String| Err(("kind.invalid", why));
     let Some(stated) = entry.get("geometry").and_then(|g| g.get("tops")) else {
         return Ok(());
     };
@@ -2027,7 +2026,10 @@ mod tests {
             (r#"{"top_mm": 750, "size_mm": [900, 600]}"#, "is a list of"),
             ("[]", "is a list of"),
             (many(TOPS_MOST + 1).as_str(), "is a list of"),
-            (r#"[{"height": 750, "size_mm": [900, 600]}]"#, "row 0: top_mm"),
+            (
+                r#"[{"height": 750, "size_mm": [900, 600]}]"#,
+                "row 0: top_mm",
+            ),
             (r#"[{"top_mm": 0, "size_mm": [900, 600]}]"#, "row 0: top_mm"),
             (r#"[{"top_mm": 800, "size_mm": [900, 600]}]"#, "outside"),
             (r#"[{"top_mm": 700, "size_mm": [1400, 600]}]"#, "outside"),

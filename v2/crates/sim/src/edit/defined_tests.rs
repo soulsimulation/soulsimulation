@@ -1634,7 +1634,8 @@ fn i10175_a_creators_thing_that_borrows_an_entry_keeps_its_own_tops() {
     let fields = BTreeMap::from([(F_BORROWS, lent)]);
     let placed = place(1, &full(&name), Ref::Node(w.room), fields);
     let thing = w.edit(vec![placed]).expect("placed")[&1];
-    let lent = r#"{"geometry":{"bounds_mm":[400,300,400],"tops":[{"top_mm":300,"size_mm":[380,380]}]}}"#;
+    let lent =
+        r#"{"geometry":{"bounds_mm":[400,300,400],"tops":[{"top_mm":300,"size_mm":[380,380]}]}}"#;
     let mut rules = Rules::default();
     let sizes = Sizes::of(&parse(lent).expect("json"));
     rules.sizes.insert("test:lent".to_owned(), sizes);
