@@ -20,7 +20,10 @@ jobs:
           rustup component add rustfmt
           cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff | base64 -w 0; echo; echo PATCH-END
       - name: Compile
-        run: cargo clippy -p directoryd -p archive -p worldd --all-targets --locked --keep-going 2>&1 | grep -v "Compiling\|Checking" | head -n 500
+        run: cargo clippy -p replica -p directoryd -p archive -p worldd --all-targets --locked --keep-going 2>&1 | grep -v "Compiling\|Checking" | head -n 500
+      - name: A minute played
+        if: always()
+        run: cargo test -p replica --locked --test history_timeline 2>&1 | grep -v "Compiling" | tail -n 60
       - name: The older copies in the archive
         if: always()
         run: cargo test -p archive --locked --test archive i10267 -- --nocapture 2>&1 | grep -v "Compiling" | tail -n 120
