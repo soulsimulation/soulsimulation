@@ -1357,8 +1357,8 @@ pub struct Config {
     /// The world's rules and its activity kinds, for the engine's own acts (C2: activities, offers, carrying);
     /// without them those acts are refused `engine-acts-off`.
     pub engine: Option<(replica::tree::Rules, Vec<replica::activity::ActivityKind>)>,
-    /// The places the world's facts gave things of each kind: a smaller one of its kind is given none a release adds
-    /// ([`crate::engine::added_slot_rows`]). Empty, no thing is known to be one.
+    /// What the world's facts say of the points their things list: a smaller one of its kind is given no place a release
+    /// adds, and a point that is no place gives its number up ([`crate::engine::added_slot_rows`]). Empty, none is known.
     pub laid: Arc<import_eden::FactPlaces>,
     /// Joins and leaves (C3, #3367): a Soul's first intent births its body here; none, the Souls' bodies are the
     /// ones [`Config::bodies`] makes.

@@ -1787,7 +1787,8 @@ fn point_there(view: &View, rules: &replica::tree::Rules, into: Id, slot: u64) -
 
 /// Why a thing goes in no slot `slot` of one whose entry states `holder` and whose slots field is `listed`: the entry
 /// gives the place a point and this thing lists none for it (a smaller one of its kind), so what went there would stand
-/// at the thing's own origin. None where the entry gives the slot no point (a hand, a carry), and none for a thing with no
+/// at the thing's own origin; or it lists, under the place's number, another point, which what stands there keeps (its
+/// row holds 0). None where the entry gives the slot no point (a hand, a carry), and none for a thing with no
 /// slots field at all: the world gives it every point with the next thing taken (`worldd`'s resting geometry), or it goes
 /// by another kind's entry, whose places it has without a point.
 pub fn no_point(
@@ -1797,15 +1798,19 @@ pub fn no_point(
 ) -> Option<String> {
     use crate::ground::scene::slot_most;
     let listed = listed?;
-    let has = |n: u64| slot_most(listed, n).is_some();
+    let has = |n: u64| slot_most(listed, n).is_some_and(|most| most > 0);
     if !holder.pointed.contains(&slot) || has(slot) {
         return None;
     }
     let others: Vec<String> = (holder.pointed.iter().filter(|n| has(**n)).take(5))
         .map(u64::to_string)
         .collect();
+    let why = match slot_most(listed, slot) {
+        Some(_) => "what is there now stands at a point of this one that is no place for things",
+        None => "this one has no point for it",
+    };
     Some(format!(
-        "others of its kind have this place, this one has no point for it; next: {}put it somewhere else",
+        "others of its kind have this place, {why}; next: {}put it somewhere else",
         match others.is_empty() {
             true => String::new(),
             false => format!("name a place it has ({}), or ", others.join(", ")),

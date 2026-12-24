@@ -444,25 +444,37 @@ fn a_place_a_release_adds_is_a_place_of_what_stands_already() {
     }
 }
 
+/// What [`worldd::engine::added_slot_rows`] gives a thing of `entry`'s kind with `fields`, in a world whose facts say
+/// `laid` of the kind; whether it is one of the facts'; and what is in a place of it, a body or a thing.
+fn added(
+    entry: &Json,
+    laid: Option<&import_eden::FactPoints>,
+    fields: Vec<(u64, Value)>,
+    seeded: bool,
+    within: &dyn Fn(u64) -> Option<bool>,
+) -> Option<Value> {
+    let of = worldd::engine::KindPlaces {
+        kind: entry.get("kind").and_then(Json::str).unwrap(),
+        entry,
+        pointed: &replica::tree::Sizes::of(entry).pointed,
+        rows: &thing_slot_rows(entry).unwrap(),
+        laid,
+    };
+    worldd::engine::added_slot_rows(&of, &fields.into_iter().collect(), seeded, within)
+}
+
 /// Which things get such a place: one that lists every place the world's facts gave its kind. A smaller one of its kind
 /// gets none (where its entry has the place may be beside it), nor does one that lists none at all, nor one that goes
 /// by another kind's entry. One of another size has it at its size, and a body's place is never among them.
 #[test]
 fn only_a_thing_with_all_the_places_of_its_kind_gets_an_added_one() {
     use import_eden::{F_ENTRY, F_SCALE};
-    use worldd::engine::added_slot_rows;
     let shelf = shelf_of_three();
-    let rows = thing_slot_rows(&shelf).unwrap();
-    let laid = std::collections::BTreeSet::from([1, 2]);
-    let ask = |fields: Vec<(u64, Value)>| {
-        added_slot_rows(
-            "test:shelf",
-            &shelf,
-            &fields.into_iter().collect(),
-            &rows,
-            Some(&laid),
-        )
+    let mut laid = import_eden::FactPoints {
+        places: [1, 2].into(),
+        ..Default::default()
     };
+    let ask = |fields| added(&shelf, Some(&laid), fields, true, &|_| None);
     let two = listed(&[&[1, 0, 1200, 0, 0, 1], &[2, 0, 1600, 0, 0, 2]]);
     let whole = ask(vec![(F_SLOTS, two.clone())]).unwrap();
     assert_eq!(
@@ -475,7 +487,7 @@ fn only_a_thing_with_all_the_places_of_its_kind_gets_an_added_one() {
     );
     assert_eq!(ask(vec![(F_SLOTS, whole)]), None, "it has them all");
     let one = listed(&[&[1, 0, 1200, 0, 0, 1]]);
-    assert_eq!(ask(vec![(F_SLOTS, one)]), None, "a smaller one");
+    assert_eq!(ask(vec![(F_SLOTS, one.clone())]), None, "a smaller one");
     assert_eq!(ask(vec![(F_SLOTS, listed(&[]))]), None, "it lists none");
     let other = Value::Text(Name::new("test:cupboard").unwrap());
     assert_eq!(
@@ -483,7 +495,11 @@ fn only_a_thing_with_all_the_places_of_its_kind_gets_an_added_one() {
         None,
         "by another's entry"
     );
-    let half = ask(vec![(F_SLOTS, two), (F_SCALE, Value::Uint(500_000))]).unwrap();
+    let half = ask(vec![
+        (F_SLOTS, two.clone()),
+        (F_SCALE, Value::Uint(500_000)),
+    ])
+    .unwrap();
     assert_eq!(
         half,
         listed(&[
@@ -495,15 +511,161 @@ fn only_a_thing_with_all_the_places_of_its_kind_gets_an_added_one() {
     );
     // A bench on whose back something may lie by now: the seat beside it is no thing's place.
     let bench = json::parse(r#"{"format":"souls-entry/1","kind":"test:bench","owner":"thing","slots":{"hook":{"admits":"thing","at_mm":[0,900,0]},"seat":{"admits":"body","at_mm":[0,450,0]},"back":{"admits":"thing","at_mm":[0,950,0]}}}"#).unwrap();
-    let got = added_slot_rows(
-        "test:bench",
-        &bench,
-        &BTreeMap::from([(F_SLOTS, listed(&[&[1, 0, 900, 0, 0, 1]]))]),
-        &thing_slot_rows(&bench).unwrap(),
-        None,
-    );
+    let hook = vec![(F_SLOTS, listed(&[&[1, 0, 900, 0, 0, 1]]))];
+    let got = added(&bench, None, hook, true, &|_| None);
     let with_back = listed(&[&[1, 0, 900, 0, 0, 1], &[3, 0, 950, 0, 0, 1]]);
     assert_eq!(got, Some(with_back));
+    // The facts gave its kind a place under that number before any entry did (a table's top). One the creator placed by
+    // the entry as it was lists its entry's own points and is no smaller one; one with points of its own may be.
+    laid.places.insert(3);
+    let placed = |rows| added(&shelf, Some(&laid), vec![(F_SLOTS, rows)], false, &|_| None);
+    let whole = placed(two.clone()).expect("placed by the entry");
+    assert!(sim::ground::scene::slot_most(&whole, 3).is_some());
+    let own = listed(&[&[1, 0, 700, 0, 0, 1], &[2, 0, 900, 0, 0, 2]]);
+    assert_eq!(placed(own), None, "a shape of its own");
+    let seeded = vec![(F_SLOTS, two)];
+    let seeded = added(&shelf, Some(&laid), seeded, true, &|_| None);
+    assert_eq!(seeded, None, "one of the facts says it has fewer");
+}
+
+/// Where one stands before a shelf, as the world's facts list it after a shelf's places, mm and millidegrees.
+const FRONT: [i64; 4] = [0, 0, 750, 180_000];
+
+/// What the facts say of a shelf of two places and that point.
+fn with_a_front() -> import_eden::FactPoints {
+    import_eden::FactPoints {
+        places: [1, 2].into(),
+        others: [FRONT].into(),
+        ..Default::default()
+    }
+}
+
+/// A point of the facts that is no place for things gives its number up to the place a release adds, and is kept under
+/// the next free one: on a whole shelf, which has the place then, as on a smaller one, which says it has none. It keeps
+/// its number while somebody is in it, or a thing the facts put there: then nothing else goes there, and it is told why.
+#[test]
+fn a_point_that_is_no_place_gives_its_number_up_and_is_kept() {
+    use sim::forms::amounts::no_point;
+    let shelf = shelf_of_three();
+    let (lower, upper) = ([1, 0, 1200, 0, 0, 1], [2, 0, 1600, 0, 90_000, 2]);
+    let front = |n: i64, most: i64| [n, FRONT[0], FRONT[1], FRONT[2], FRONT[3], most];
+    let ask = |laid: &import_eden::FactPoints, rows: &Value, within: Option<bool>| {
+        let fields = vec![(F_SLOTS, rows.clone())];
+        added(&shelf, Some(laid), fields, true, &|n| {
+            within.filter(|_| n == 3)
+        })
+    };
+    let laid = with_a_front();
+    let three = listed(&[&lower, &upper, &front(3, 1)]);
+    let whole = listed(&[&lower, &upper, &front(4, 1), &[3, -100, 2000, 0, 0, 1]]);
+    assert_eq!(ask(&laid, &three, None), Some(whole.clone()));
+    assert_eq!(ask(&laid, &whole, None), None, "once");
+    let by_somebody = ask(&laid, &three, Some(false));
+    assert_eq!(by_somebody.as_ref(), Some(&whole), "put there since");
+
+    let small = ask(&laid, &listed(&[&lower, &front(2, 1)]), None).unwrap();
+    assert_eq!(small, listed(&[&lower, &front(4, 1)]), "a smaller one");
+    let sizes = replica::tree::Sizes::of(&shelf);
+    for slot in [2, 3] {
+        assert!(no_point(&sizes, Some(&small), slot).is_some());
+    }
+
+    let mut filled = laid.clone();
+    filled.filled.insert(FRONT);
+    let kept = listed(&[&lower, &upper, &front(3, 0)]);
+    for (laid, body, what) in [(&laid, true, "a body"), (&filled, false, "of the facts")] {
+        let rows = ask(laid, &three, Some(body)).expect(what);
+        assert_eq!(rows, kept, "{what} in it: it keeps its number");
+        let why = no_point(&sizes, Some(&rows), 3).expect("nothing else goes there");
+        assert!(
+            why.ends_with("next: name a place it has (1, 2), or put it somewhere else"),
+            "{what}: {why}"
+        );
+        assert_eq!(ask(laid, &rows, Some(body)), None, "{what}: once");
+        let after = ask(laid, &rows, None).expect("nothing in it any more");
+        assert_eq!(sim::ground::scene::slot_most(&after, 3), Some(1), "{what}");
+    }
+}
+
+/// What somebody put into the place while the point in front had its number stood before the shelf; from the next start
+/// on it stands in the place it was put into.
+#[test]
+fn what_was_put_there_goes_to_its_place_with_the_next_start() {
+    let rows = listed(&[
+        &[1, 0, 1200, 0, 0, 1],
+        &[2, 0, 1600, 0, 90_000, 2],
+        &[3, FRONT[0], FRONT[1], FRONT[2], FRONT[3], 1],
+    ]);
+    let (tree, header, engine, thing, held) = world(shelf_of_three(), 3, Some(rows));
+    let facts = import_eden::FactPlaces {
+        kinds: [("test:shelf".to_owned(), with_a_front())].into(),
+        things: [thing].into(),
+    };
+    let engine = engine.with_laid(&std::sync::Arc::new(facts));
+    let before = standing(&tree, held, thing).unwrap();
+    assert_eq!(before, Vec3::new(0, 0, 750_000), "on the floor in front");
+    let mut after = tree.frozen();
+    let effects = engine.starting_geometry(&tree, 0).unwrap();
+    apply(&mut after, &header, effects);
+    let now = standing(&after, held, thing).unwrap();
+    assert_eq!(now, Vec3::new(-100_000, 2_000_000, 0));
+}
+
+/// Eden's lockers as its facts have them: their one point is where one stands before the door, under the number of their
+/// entry's one place, inside. From the next start on the place is inside, and the point before the door is kept.
+#[test]
+fn lockers_whose_facts_number_the_floor_before_the_door_first_hold_things_inside() {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let mut dirs = vec![std::path::PathBuf::from(format!("{root}/content/kinds"))];
+    let mut entry = None;
+    while let Some(dir) = dirs.pop() {
+        for file in std::fs::read_dir(dir).unwrap() {
+            let path = file.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.file_name().is_some_and(|n| n == "lockers.json") {
+                entry = Some(std::fs::read_to_string(path).unwrap());
+            }
+        }
+    }
+    let entry = json::parse(&entry.expect("the lockers' entry")).unwrap();
+    let text = testworld::generate(1, 0).unwrap().text;
+    let into = |text: &str, list: &str, more: &str| {
+        let open = format!("\"{list}\":[");
+        assert_eq!(text.matches(&open).count(), 1, "one list of {list}");
+        text.replacen(&open, &format!("{open}{more},"), 1)
+    };
+    let hash = "d4".repeat(32);
+    let text = into(
+        &text,
+        "kinds",
+        &format!(
+            r#"{{"ref":"core-lockers@1","hash":"{hash}","name":"core:lockers","form":"point"}}"#
+        ),
+    );
+    let text = into(
+        &text,
+        "things",
+        r#"{"id":"lockers","def":"core-lockers@1","ref":"core-lockers@1","parent":null,"pose":[-36000,0,30000,0],"scale_ppm":1000000,"name":"lockers","slots":[{"n":1,"id":"front","kind":"stand","at":[0,0,600],"yaw":180000,"capacity":1}]}"#,
+    );
+    let im = import_eden::load(&text).unwrap();
+    let header = Header::read(&im.log.0).unwrap();
+    let lockers = im.nodes["lockers"];
+    let entries = std::sync::Arc::new(Json::Obj(vec![("eden:lockers".into(), entry)]));
+    let engine = Engine::new(header.clone(), im.rules.clone(), vec![], Scope([98; 16]))
+        .with_loads(&entries)
+        .with_laid(&std::sync::Arc::new(im.laid));
+    let mut after = im.tree.frozen();
+    let effects = engine.starting_geometry(&im.tree, 0).unwrap();
+    apply(&mut after, &header, effects);
+    let now = slots_field(&after, lockers).unwrap();
+    let point = |n| {
+        let h = after.handle(lockers).unwrap();
+        sim::ground::scene::slot_point(&after, h, n)
+    };
+    assert_eq!(point(1), Some(Vec3::new(-310_000, 300_000, 0)), "inside");
+    assert_eq!(point(2), Some(Vec3::new(0, 0, 600_000)), "before the door");
+    assert!(sim::ground::scene::slot_has_places(&now, 1), "{now:?}");
 }
 
 /// Whether a thing goes to a place it lists no point for is told by what its entry says of that place, never by a number
@@ -663,6 +825,11 @@ fn eden_s_next_start_counts_the_places_its_things_get() {
         }
     }
     println!("added: Eden: {things} things with an entry: {counts:?}");
+    let changed: Vec<_> = (counts.iter())
+        .filter(|(what, _)| what.ends_with("more places"))
+        .collect();
+    let lockers = "eden:lockers: more places".to_owned();
+    assert_eq!(changed, [(&lockers, &5)], "the lockers alone");
     let again = engine.starting_geometry(&after, 0).unwrap();
     assert!(again.is_empty(), "the next start writes none");
 }
