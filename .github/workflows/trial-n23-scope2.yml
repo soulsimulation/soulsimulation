@@ -1,0 +1,22 @@
+name: Trial run
+on:
+  push:
+    branches: [trial/n23-scope2]
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: The memory limit with swap on
+        run: |
+          set +e
+          free -m | sed 's/^/SCOPE /'
+          try() { sudo WORLDD_STORE=folder:/tmp/none systemd-run --scope "$@" python3 -c 'import os; b=bytearray(3<<30); print("SCOPE held 3 GB, setting", os.environ.get("WORLDD_STORE"))'; }
+          sleep 300 & beside=$!
+          try -p MemoryMax=1G; echo "SCOPE one limit: exit $?"
+          try -p MemoryMax=1G -p MemorySwapMax=0; both=$?; echo "SCOPE both limits: exit $both"
+          kill -0 $beside; alive=$?; echo "SCOPE beside alive: $alive"; kill $beside
+          sudo systemd-run --scope -p MemoryMax=1G -p MemorySwapMax=0 sh -c 'exit 7'; small=$?; echo "SCOPE a small command keeps its exit: $small"
+          test "$both $alive $small" = "137 0 7"
