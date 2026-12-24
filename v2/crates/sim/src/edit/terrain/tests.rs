@@ -8,13 +8,15 @@
 // Times its own runs: the wall-clock rule (K7) binds the engine, not this test.
 #![allow(clippy::disallowed_methods)]
 
-use super::{MALFORMED, REFUSED, UNDER_BUILDING, UNDER_SOUL, UNSETTLED};
+use super::{
+    APART, GROUND_MOST, MALFORMED, REFUSED, TOO_LARGE, UNDER_BUILDING, UNDER_SOUL, UNSETTLED, grows,
+};
 use crate::edit::safety::Who;
 use crate::edit::{commit, plan};
 use crate::gaits::Ground;
 use crate::ground::exits::piece_of;
 use crate::ground::scene::{F_OUTLINE, F_PLACE_OF, F_SLOTS, F_TILE_SIZE, F_TILES, F_WATER_LEVEL};
-use crate::ground::{STEEP, Terrain};
+use crate::ground::{HUMAN_RADIUS, OpenGround, STEEP, Terrain};
 use crate::host::Runner;
 use crate::links::Doors;
 use crate::mover::Body;
@@ -141,7 +143,13 @@ fn pond(i: i64, j: i64) -> i64 {
 
 /// The field as N1's facts file, with the resting box.
 fn field() -> Import {
+    field_and(&[])
+}
+
+/// [`field`] with the flat tiles `more` besides.
+fn field_and(more: &[(i64, i64)]) -> Import {
     let tiles: Vec<String> = keys()
+        .chain(more.iter().copied())
         .map(|(tx, tz)| {
             let (h, c) = tile(tx, tz, &flat);
             format!(
@@ -976,4 +984,91 @@ fn a_hill_and_a_pond_fill_the_same_seats_read_in_part_as_read_whole() {
             "{what}: the slots filled"
         );
     }
+}
+
+/// #10490: the ground grows edge to edge, and to 16 km a side at most.
+#[test]
+fn i10490_the_ground_grows_edge_to_edge_and_to_16_km_at_most() {
+    // Tiles of 64 m: 250 of them are 16 km.
+    let side = 64 * M;
+    let row = |x: std::ops::Range<i64>| x.map(|x| (x, 0)).collect::<Vec<_>>();
+    let said = |was: &[(i64, i64)], now: &[(i64, i64)]| {
+        grows(side, was, now).map_err(|r| {
+            println!("{}: {}", r.name, r.detail);
+            r.name
+        })
+    };
+    let two = row(0..2);
+    assert_eq!(said(&two, &row(0..250)), Ok(()), "16 km, the tiles between too");
+    assert_eq!(said(&two, &row(0..251)), Err(TOO_LARGE), "one more");
+    assert_eq!(said(&two, &row(-1..2)), Ok(()), "the other way");
+    for (far, what) in [
+        ((3, 0), "one tile left out"),
+        ((2, 1), "corner to corner"),
+        ((-5, -5), "apart"),
+    ] {
+        let now = [&two[..], &[far]].concat();
+        assert_eq!(said(&two, &now), Err(APART), "{what}");
+    }
+    assert_eq!(said(&[], &[(0, 0), (9, 9)]), Ok(()), "the first ground");
+    assert_eq!(said(&[], &[(0, 0), (900, 0)]), Err(TOO_LARGE), "too far across");
+    for far in [i64::MAX, i64::MIN] {
+        let now = [&two[..], &[(far, far)]].concat();
+        assert_eq!(said(&two, &now), Err(TOO_LARGE), "as far as a number goes");
+    }
+    // One that is larger already: the same, smaller, or grown inside what it reaches.
+    let large = [&two[..], &[(900, 5)]].concat();
+    assert_eq!(said(&large, &large), Ok(()));
+    assert_eq!(said(&large, &two), Ok(()));
+    assert_eq!(said(&large, &[&large[..], &[(2, 0)]].concat()), Ok(()));
+    assert_eq!(said(&large, &[&large[..], &[(901, 5)]].concat()), Err(TOO_LARGE));
+    assert_eq!(GROUND_MOST, 250 * side);
+}
+
+/// #10490, as a creator's edit: a tile far off changes nothing, one beside the ground is taken.
+#[test]
+fn i10490_a_tile_apart_from_the_ground_is_refused_by_name() {
+    let mut e = Edits::of(&field());
+    let add = |e: &Edits, tx: i64| {
+        let (h, c) = tile(tx, 0, &flat);
+        vec![Op::Rows {
+            node: Ref::Node(e.ground),
+            field: F_TILES,
+            rows: vec![Value::Array(vec![int(tx), int(0), Value::Bytes(h), Value::Bytes(c)])],
+        }]
+    };
+    let v0 = e.live.version();
+    for (tx, name) in [(5_000, TOO_LARGE), (9, APART)] {
+        let r = e.run(add(&e, tx), &[], 1_000).expect_err("far off");
+        println!("{}: {}", r.name, r.detail);
+        assert_eq!(r.name, name);
+        assert!(r.detail.contains("; next: "), "{}", r.detail);
+    }
+    assert_eq!(e.live.version(), v0, "a refusal changes nothing");
+    e.run(add(&e, TILES), &[], 1_000).expect("beside the ground");
+    assert!(e.live.version() > v0);
+}
+
+/// #10490: a ground cut only near its parts has every square a whole cut has where the tiles lie together; and one that
+/// holds a tile 80 km off is built, with ground on both and none between.
+#[test]
+fn i10490_a_ground_whose_parts_lie_apart_is_cut_where_they_are() {
+    let im = field();
+    let open = OpenGround::of(&im.tree, im.nodes["ground"], HUMAN_RADIUS).expect("the ground");
+    let whole = open.squares();
+    assert_eq!(open.near_squares(), whole, "the same, in the same order");
+
+    let far = 5_000;
+    let im = field_and(&[(far, far)]);
+    let ground = im.nodes["ground"];
+    let open = OpenGround::of(&im.tree, ground, HUMAN_RADIUS).expect("the ground");
+    let mut with = whole;
+    with.push((far as i32, far as i32));
+    assert_eq!(open.squares(), with);
+    let header = Header::read(&log(&im).0).unwrap();
+    let next = im.tree.to_state().next;
+    let t = Town::new(im.tree, ground, Doors::new(header, im.rules, next)).expect("the town");
+    let holds = |x: i64, z: i64| t.surfaces[&ground].holds([x * M, z * M]);
+    assert!(holds(20, 20) && holds(far * N + 8, far * N + 8));
+    assert!(!holds(1_000, 1_000));
 }

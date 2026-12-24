@@ -2210,13 +2210,9 @@ impl Town {
                     .get_or_init(|| crate::ground::Scene::of(after, basis.index.ground()).ok())
                     .as_ref()
                     .ok_or("the open ground's edge")?;
-                let now = OpenGround::prepare(scene, basis.size.radius_mm())
+                let span = OpenGround::prepare(scene, basis.size.radius_mm())
                     .map_err(|_| "the open ground's edge")?
-                    .squares();
-                let span = now
-                    .first()
-                    .zip(now.last())
-                    .map(|(a, b)| [a.0, a.1, b.0, b.1]);
+                    .edge();
                 if span != Some(edge) {
                     return Err("a change that moves the open ground's edge");
                 }
