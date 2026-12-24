@@ -241,10 +241,11 @@ fn i4932_who_is_private_is_waited_for_and_not_named() {
     let y = seeded("driven-private");
     // Served once: its bodies are born.
     let mut first = y.serve();
-    first.child.kill().unwrap();
-    first.child.wait().unwrap();
+    pass(&y.w, Duration::from_secs(1));
     let soul = y.w.souls[1];
     let bea = body_of(&y.w, soul);
+    first.child.kill().unwrap();
+    first.child.wait().unwrap();
     plant(&y.w, &[bea], replica::who_may::F_OWNER, soul.to_value());
     plant(&y.w, &[bea], replica::who_may::F_ACCESS, Value::Uint(2));
     let _server = y.serve();
