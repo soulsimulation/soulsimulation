@@ -94,6 +94,23 @@ fn bench() -> (Bodies, import_eden::Import, crate::closed::Closed) {
 
 /// [`bench`] with the things `more` in both worlds.
 fn bench_with(more: &[String]) -> (Bodies, import_eden::Import, crate::closed::Closed) {
+    bench_at(more, [(0, 26_000), (10_000, 20_000)])
+}
+
+/// [`bench_with`], the walker and the holder standing at `at` on the open ground, mm.
+fn bench_at(
+    more: &[String],
+    at: [(i64, i64); 2],
+) -> (Bodies, import_eden::Import, crate::closed::Closed) {
+    bench_on(more, "ground", at)
+}
+
+/// [`bench_with`], the walker and the holder standing at `at` on `floor`, mm in its frame.
+fn bench_on(
+    more: &[String],
+    floor: &str,
+    at: [(i64, i64); 2],
+) -> (Bodies, import_eden::Import, crate::closed::Closed) {
     let im = import_eden::load(&facts_with(false, more)).expect("the map's world");
     let ground = im.nodes["ground"];
     let root = im.nodes["world"];
@@ -122,17 +139,19 @@ fn bench_with(more: &[String]) -> (Bodies, import_eden::Import, crate::closed::C
     .expect("the map");
     let live = import_eden::load(&facts_with(true, more)).expect("the world");
     assert_eq!(live.nodes, names, "each thing has one id in both");
-    let placed: Vec<Moved> = [("walker", (0, 26)), ("holder", (10, 20))]
+    let floor = live.nodes[floor];
+    let placed: Vec<Moved> = ["walker", "holder"]
         .into_iter()
+        .zip(at)
         .map(|(name, (x, z))| {
-            town.surfaces[&ground]
+            town.surfaces[&floor]
                 .place(
                     live.nodes[name],
                     Frame {
-                        node: ground,
+                        node: floor,
                         slot: None,
                     },
-                    Vec3::new(x * M, 0, z * M),
+                    Vec3::new(x * 1_000, 0, z * 1_000),
                     Quat::IDENTITY,
                 )
                 .expect("placed")
@@ -1450,6 +1469,62 @@ fn i9380_an_occupied_point_across_a_wall_is_of_no_use_without_a_way_in() {
         assert!(comes_to(&b, inside, node, at));
         assert_eq!(comes_to(&b, worker, node, at), !shut);
         walls.pop();
+    }
+}
+
+/// #10188: a walk to a desk 4.2 m away with another body at rest right beside where it starts, on the desk's side. It
+/// goes round that body and ends `done` at the desk, as it does with the other far off (before, it ended `done` beside
+/// its start, 3.6 m from the desk). On the open ground, and in the east room of the building, whose floor has a frame of
+/// its own, moved 60 m and turned 33 degrees.
+#[test]
+fn a_walk_to_a_desk_ends_at_the_desk_past_the_body_beside_its_start() {
+    let outside = solid("desk", (-30_000, 27_000), (700, 350), 750);
+    // In the room's own frame: its middle is at (5.5, 0) m of the building's.
+    let inside = outside
+        .replace(
+            r#""parent": null"#,
+            r#""parent": "building", "slot": {"room": "r0d"}"#,
+        )
+        .replace(
+            r#""pose": [-30000, 0, 27000, 0], "world": [-30000, 0, 27000, 0]"#,
+            r#""pose": [-700, 0, -1200, 0]"#,
+        );
+    let places = [
+        (&outside, "ground", (-30_000, 27_000), 1),
+        (&inside, "building/floor-0", (4_800, -1_200), -1),
+    ];
+    for (desk, floor, (x, z), side) in places {
+        // Beside the start, and out of the way at the desk's other side.
+        for (dx, dz) in [(1_300, -3_000), (2_000, 3_000)] {
+            let start = (x + 2_259, z + side * 3_572);
+            let other = (x + dx, z + side * dz);
+            let (mut b, live, closed) = bench_on(std::slice::from_ref(desk), floor, [start, other]);
+            b.closed = Arc::new(closed);
+            let walker = live.nodes["walker"];
+            let id = Id::new(Scope([0x88; 16]), 31).unwrap();
+            let asked = Asked {
+                body: walker,
+                actor: Actor::Soul(walker),
+                ask: Ask::Walk {
+                    node: live.nodes["desk"],
+                    point: None,
+                    gait: None,
+                },
+                fallbacks: Vec::new(),
+            };
+            let started = b.start_committed_in(&live.tree, vec![(id, asked)]);
+            assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+            let ended = until_ended(&mut b, &live.tree, 1_000);
+            let (on, at) = b.pose(walker).expect("standing");
+            let off = level(at, Vec3::new(x * 1_000, 0, z * 1_000)) / 1_000;
+            let told = b.away_of.get(&id).map(|a| a.1);
+            let what = format!("on {floor}, the other at {other:?} mm");
+            println!("{what}: {ended:?} at {at:?}, {off} mm from its middle, told {told:?}");
+            assert_eq!(ended, Some((id, Ok(()))), "{what}");
+            assert_eq!(on, live.nodes[floor], "{what}");
+            assert!(off < 1_100, "{what}: {off} mm from the desk's middle");
+            assert!(told.is_some_and(|mm| mm < 500), "{what}: {told:?}");
+        }
     }
 }
 
