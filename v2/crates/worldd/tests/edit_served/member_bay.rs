@@ -50,6 +50,37 @@ fn a_crew_of_the_bodies_visitors_wear_fills_every_place() {
     );
 }
 
+/// #8145: four of the class nearly all the released bodies are of. Two of them stop each other where their ways to a
+/// part meet: one goes on and the other after it, and nobody is told to wait. The bay, and a build that is no rack.
+#[test]
+#[ignore = "nightly: two whole joined builds (#8145)"]
+fn four_bodies_of_the_class_visitors_mostly_wear_fill_every_place() {
+    for (tag, file, hash, size) in [
+        (
+            "four-wide",
+            "construction/deck_single",
+            "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+            (13, 24),
+        ),
+        (
+            "four-wide-shade",
+            "carpentry/shade_site",
+            "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+            (5, 6),
+        ),
+    ] {
+        run_build_as(
+            tag,
+            file,
+            hash,
+            size,
+            Some(["wide"; 4]),
+            false,
+            Duration::ZERO,
+        );
+    }
+}
+
 pub(super) fn install_presets(w: &Seeded, roster: [&str; 4]) -> Catalogue {
     let text = format!(
         r#"{{"format":"souls/bodies/1","bodies":[
