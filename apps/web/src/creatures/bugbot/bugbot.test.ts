@@ -62,3 +62,18 @@ test('the look is found by its name and makes a body for the page', async () => 
   const s = box.getSize(v); assert.ok(s.x < 0.5 && s.z < 0.5 && s.y > 0.25 && s.y < 0.46 && Math.abs(box.min.y) < 0.003, `drawn ${s.toArray()} from ${box.min.y}`);
   a.dispose(); b.dispose();
 });
+
+test('a standing foot has a dark spot under it, a lifted one none; what is mirrored is asked by place', async () => {
+  const map = new THREE.CubeTexture(), at = way(), look = (await loadLook('look:bugbot'))!;
+  const a = look.make(3, { colouring: 'amber', mirror: () => ({ map, strength: 1.5 }) }), b = look.make(4, { colouring: 'amber', mirror: () => null }); await Promise.all([a.ready, b.ready]);
+  let least = 1, most = 0;
+  for (let t = 5000; t < 8000; t += 1000 / 60) {
+    a.step({ ...at(t)!, fresh: t === 5000 }, 1 / 60, at); const spots = a.object.getObjectByName('bugbot-contact') as THREE.Mesh, k = spots.geometry.attributes.color, p = spots.geometry.attributes.position;
+    for (let f = 0; f < 6; f++) { least = Math.min(least, k.getW(f * 4)); most = Math.max(most, k.getW(f * 4)); }
+    for (let i = 0; i < p.count; i++) assert.ok(Math.abs(p.getY(i)) < 0.004, 'the spots lie on the ground');
+  }
+  assert.ok(most > 0.6 && least < 0.05, `from ${least} to ${most}`);
+  const worn = (c: typeof a) => ((c.object as THREE.LOD).levels[0].object as THREE.SkinnedMesh).material as THREE.MeshStandardMaterial;
+  b.step({ ...at(5000)!, fresh: true }, 1 / 60, at); assert.equal(worn(a).envMap, map); assert.equal(worn(a).envMapIntensity, 1.5); assert.equal(worn(b).envMap, null);
+  a.dispose(); b.dispose();
+});
