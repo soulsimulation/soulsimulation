@@ -1,11 +1,15 @@
 //! How large the boxes and surfaces that an edit writes on a thing may be (#10471): each of their lengths at most 1 km
-//! either way, as in a kind's own shape ([`BOUNDS_MOST_MM`]). What a world holds from before is read as it is.
+//! either way, as in a kind's own shape ([`BOUNDS_MOST_MM`]). And how many points an outline or a line has: at most
+//! [`POINTS_MOST`] (#10490). What a world holds from before is read as it is.
 use crate::encode::Value;
 use crate::kinds::defined::BOUNDS_MOST_MM;
-use crate::select::{F_SOLIDS, F_SURFACES};
+use crate::select::{F_LINE, F_OUTLINE, F_SOLIDS, F_SURFACES};
 
 /// The refusal of a larger one.
 pub const TOO_LARGE: &str = "edit.shape-too-large";
+
+/// The most points an outline (a lake, a named place, a planted area) or a line (a stream, a path, a fence) may have.
+pub const POINTS_MOST: usize = 4_096;
 
 /// Whether `v` is a number farther from 0 than [`BOUNDS_MOST_MM`] mm.
 fn far(v: &Value) -> bool {
@@ -18,13 +22,20 @@ fn far(v: &Value) -> bool {
     }
 }
 
-/// Whether the boxes (field 12, `[cx, cz, hx, hz, yaw, y0, y1, ...]`) or surfaces (field 14, `[y, ring]`) in `rows`
-/// may be written to `field`, or why not. Any row may go into another field, and a row of another shape is left to its
-/// own check.
+/// Whether `rows`, the points of an outline (field 11) or a line (16), boxes (12, `[cx, cz, hx, hz, yaw, y0, y1, ...]`)
+/// or surfaces (14, `[y, ring]`), may be written to `field`, or why not. Any row may go into another field, and a row of
+/// another shape is left to its own check.
 pub fn check(field: u64, rows: &Value) -> Result<(), String> {
     let Value::Array(rows) = rows else {
         return Ok(());
     };
+    if matches!(field, F_OUTLINE | F_LINE) && rows.len() > POINTS_MOST {
+        return Err(format!(
+            "field {field}: {} points; an outline or a line has {POINTS_MOST} at most; next: leave out points that lie \
+             nearly on a straight line",
+            rows.len()
+        ));
+    }
     let past = |r: &Value| match (field, r) {
         (F_SOLIDS, Value::Array(r)) => {
             (r.iter().take(7).enumerate()).any(|(i, v)| i != 4 && far(v))
@@ -89,5 +100,16 @@ mod tests {
             assert_eq!(check(16, &list(row(&[over, 0]))), Ok(()));
         }
         assert_eq!(check(F_SOLIDS, &n(i64::MAX)), Ok(()));
+    }
+
+    #[test]
+    fn i10490_an_outline_or_a_line_has_4096_points_at_most() {
+        let of = |n: usize| Value::Array(vec![row(&[0, 0]); n]);
+        for field in [F_OUTLINE, F_LINE] {
+            assert_eq!(check(field, &of(POINTS_MOST)), Ok(()));
+            let why = check(field, &of(POINTS_MOST + 1)).unwrap_err();
+            assert!(why.contains("4097 points; ") && why.contains("; next: "), "{why}");
+        }
+        assert_eq!(check(25, &of(POINTS_MOST + 1)), Ok(()), "another field's rows");
     }
 }
