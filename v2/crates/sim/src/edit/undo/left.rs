@@ -239,12 +239,7 @@ fn reads(unset: &Unset<'_>, change: &Change, beside: &Asides) -> Reads {
 }
 
 /// What the edit whose inverse is `writes` and that wrote `part` left of each fact they change, on the tree after it.
-pub(super) fn left(
-    unset: &Unset<'_>,
-    writes: &[Write],
-    part: &Part,
-    beside: &Asides,
-) -> Vec<Left> {
+pub(super) fn left(unset: &Unset<'_>, writes: &[Write], part: &Part, beside: &Asides) -> Vec<Left> {
     let tree = unset.tree;
     let of = |(i, w): (usize, &Write)| Left {
         reads: reads(unset, &w.change, beside),
