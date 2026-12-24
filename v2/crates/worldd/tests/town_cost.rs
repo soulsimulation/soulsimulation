@@ -79,6 +79,36 @@ fn what_a_search_costs_in_bombay_beach() {
     }
     let bicycle = make([275_000, 900_000], &[-600_000], None, 5 * M);
     let car = make([900_000, 2_100_000], &[-1_400_000, 1_400_000], Some(5 * M), 8 * M);
+    if std::env::var_os("TOWN_SPLIT").is_some() {
+        for (make, name) in [(&bicycle, "bicycle"), (&car, "car")] {
+            for tops in [true, false] {
+                let mut g = ground.clone();
+                if !tops {
+                    g.tops = None;
+                }
+                let begun = Instant::now();
+                let mut n = 0;
+                for i in 0..200 {
+                    for j in 0..200 {
+                        let p = Pose { at: at(-450 + i, -420 + j), yaw: i * 1_700 };
+                        n += u32::from(g.clear(make, p));
+                    }
+                }
+                println!("COST {name} tops {tops}: 40000 poses, {n} clear, {} us", begun.elapsed().as_micros());
+                for (x, z) in [(-10, -205), (90, -5), (-410, 190)] {
+                    let from = Pose { at: [-1_870 * M, 825 * M], yaw: 0 };
+                    let begun = Instant::now();
+                    let mut s = Seek::new(g.clone(), make.clone(), from, at(x, z));
+                    let mut n = 0;
+                    while s.go(8).is_none() {
+                        n += 1;
+                    }
+                    println!("COST {name} tops {tops} to {x}, {z}: {n} slices, {} ms", begun.elapsed().as_millis());
+                }
+            }
+        }
+        return;
+    }
     for (make, name) in [(bicycle, "bicycle"), (car, "car")] {
         let mut from = Pose { at: at(-410, -405), yaw: 0 };
         while !ground.clear(&make, from) {
