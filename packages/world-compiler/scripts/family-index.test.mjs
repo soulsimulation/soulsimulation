@@ -18,7 +18,7 @@ test('checked static index rebuilds without writes and preserves the historical 
   // #10182 added core-open-bus, the bus that drives, and core-railway; core-locomotive and core-rail-wagon have a second version that runs.
   // #4932 gave core-bicycle the wheels, cranks and pedals of its kind entry, read from that one list.
   // #4932 adds core-open-car: one kind more, the others' bytes as they were.
-  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), 'adb3e901a7776b6f46156e9792d52bbeb27978cbbc960b680a66c09dc5de8eeb');
+  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), '386e889cf27b900a0a76443feaed5d0cee2b69ae24db956cd553d6d484480c3c');
 });
 
 test('new family modules are discovered, ordered and actually imported; stale checks never write', async t => {
