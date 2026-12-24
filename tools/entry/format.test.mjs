@@ -321,7 +321,7 @@ test('grip hand offsets refuse malformed, noninteger, uncentered and overflowing
   }
   entry.points.grip.role = 'contact';
   entry.points.grip.hand_offsets_mm = [[-100, 0, 0], [100, 0, 0]];
-  refused(entry, 'points.grip.hand_offsets_mm', 'grip only');
+  refused(entry, 'points.grip.hand_offsets_mm', 'grip or hand_over only');
 });
 
 test('#6929: a form may say it ends its activity (`ends`, the words of why, by key); a wrong key or a kind with no roles is refused', () => {

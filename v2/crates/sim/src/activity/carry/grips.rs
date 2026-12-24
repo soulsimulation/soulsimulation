@@ -164,9 +164,24 @@ pub struct Grip {
     pub hand_offsets: Option<[Vec3; 2]>,
 }
 
+/// The role of a point where a member apart from the crew takes a load over on its way (#9142). The carry's own rule
+/// ([`Load::of`], [`assign`]) passes it over: it is no carrier's hold and moves no carrier's place.
+pub const HAND_OVER: &str = "hand_over";
+
 /// Its entry's grips, in [`Load::of`]'s order: along its long axis from the back, then by name. None for an entry
 /// that is not a load.
 pub fn grips_of(entry: &Json) -> Result<Vec<Grip>, String> {
+    points_in(entry, "grip")
+}
+
+/// Its entry's [`HAND_OVER`] points, in the same order; most loads have none. A member apart from the crew takes one of
+/// these or a grip its crew has let go.
+pub fn hand_overs_of(entry: &Json) -> Result<Vec<Grip>, String> {
+    points_in(entry, HAND_OVER)
+}
+
+/// Its entry's points of `role`, in [`grips_of`]'s order.
+fn points_in(entry: &Json, role: &str) -> Result<Vec<Grip>, String> {
     // The axis and the middle as `Load::of` takes them (its longest side; the entry's y from the floor up).
     let load = Load::of(entry)?;
     let axis = if load.long.x != 0 {
@@ -180,7 +195,7 @@ pub fn grips_of(entry: &Json) -> Result<Vec<Grip>, String> {
     let mut grips = Vec::new();
     for (name, p) in entry.get("points").and_then(Json::obj).unwrap_or(&[]) {
         let hand_offsets = read_hand_offsets(p).map_err(|why| format!("grip {name}: {why}"))?;
-        if p.get("role").and_then(Json::str) != Some("grip") {
+        if p.get("role").and_then(Json::str) != Some(role) {
             continue;
         }
         let at = p.get("at_mm").and_then(Json::arr);
@@ -208,8 +223,9 @@ fn read_hand_offsets(point: &Json) -> Result<Option<[Vec3; 2]>, String> {
     let Some(value) = point.get("hand_offsets_mm") else {
         return Ok(None);
     };
-    if point.get("role").and_then(Json::str) != Some("grip") {
-        return Err("only a grip declares hand_offsets_mm".into());
+    let role = point.get("role").and_then(Json::str);
+    if !matches!(role, Some("grip" | HAND_OVER)) {
+        return Err("only a grip or a hand_over point declares hand_offsets_mm".into());
     }
     let bad = || {
         "hand_offsets_mm is two centered three-integer vectors convertible to micrometres"
