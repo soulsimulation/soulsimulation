@@ -934,7 +934,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       return l;
     };
 
-    const initialMotionHistory=new WorldMotionHistory(streamBound()?null:fetchChunks,abort.signal);
+    const initialMotionHistory=new WorldMotionHistory(streamBound()&&!/[?&]n18=wait/.test(location.search)?null:fetchChunks,abort.signal);
     const motionOwner=()=>JSON.stringify([context.current.sim.conn.welcome?.worldId,context.current.sim.conn.welcome?.epoch]);
     let liveArr: unknown = null, liveKey = '', live: Chunk[] = [];
     const liveClock = new LiveClock();
@@ -1100,6 +1100,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
           const nativeCarry=carryPageAt(carryAtUs,carryPast?.bodies??nativeBodyEntities(),past.current?carryPast?.parts??null:undefined);
           people.setNativeCarry(nativeCarry?.bodies??{},(id,from,to)=>carryOwnerBetween(id,from,to,carryPast?.bodies??nativeBodyEntities(),past.current?carryPast?.parts??null:undefined));
           const sampled = people.show(local * take.dt, depictedTick * dt,beat,(depictedTick - take.startTick) * take.dt,!eyes&&!shotMode?rigBudget:undefined);
+          {const w=window as any;if(w.__n18at&&w.__n18at.length<4000){const o:any={};for(const id of Object.keys(records))if(records[id]?.kind==='human'){const b=(people as any).bodyObject?.(id),h=(people as any).bones?.(id)?.[id];if(b)o[id]=[...b.getWorldPosition(new THREE.Vector3()).toArray(),...(h?.arms??[]).flatMap((q:any)=>[...(q.palm??[])])];}w.__n18at.push([performance.now(),depictedTick*dt,o]);}}
           groundPoses(sampled.entities,records);  // #5775: a new-engine hovering body's pose is at its hover: floaters, labels and the ring start from its ground point
           // #6812: a body in a thing's slot is drawn in that thing's drawn frame (a boat's bob and roll; v2-engine/drawn-frame.ts)
           {const ins=new Set<string>();for(const [id,e] of Object.entries(sampled.entities)){const th=e.state?.seatIn;if(typeof th!=='string')continue;ins.add(th);const sp=e.p as number[],sh=typeof e.state?.seatHeight==='number'?e.state.seatHeight:0,m=entityLayer.drawnMoveAt(th,[sp[0],sp[1]+sh,sp[2]]);if(!m)continue;carryPoint(e.p as number[],m);const h=people.group.getObjectByName(id);if(h)carry(h,m);}entityLayer.carrying(ins);}
