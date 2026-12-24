@@ -123,6 +123,17 @@ test('where nothing says how it walks, it stands: at its place, on six feet, ali
   }
 });
 
+test('it stands on a boat or a lift that goes: its feet go along, each at its place', () => {
+  for (const size of [1, 0.7]) for (const [x, y, z] of [[2, 0, 0], [-0.6, 0, 1.9], [0, 1, 0]]) {
+    const at = (t: number): State => { const s = Math.max(0, t - 1000); return { t, x: x * s, y: 40 + y * s, z: z * s, heading: 30000, speed: 0, went: 0, doing: 'stands', sees: null }; }, walk = new Walk(RIG, 7, size); let first: number[][] | null = null;
+    for (let t = 0; t < 6000; t += 1000 / 30) {
+      const pose = walk.step({ ...at(t), fresh: t === 0 }, 1 / 30, at), g = walk.place, feet = walk.feet.map((f) => [f.at[0] - g.x, f.at[1] - g.y, f.at[2] - g.z]); first ??= feet;
+      const off = Math.max(...feet.flatMap((f, i) => f.map((v, k) => Math.abs(v - first![i][k])))); assert.ok(off < 1e-6, `a foot is ${off} m from its place at ${t}`);
+      assert.ok(walk.feet.every((f) => !f.up) && walk.stretch < 0.99 && pose[1][13] > 0.15, `it stands as it stood at ${t}`);
+    }
+  }
+});
+
 test('what casts is drawn into the sun\'s map as much nearer to it as surfaces ask from; nothing else moves', async () => {
   const body = (await loadLook('look:bugbot'))!.make(5, { size: 0.7, colouring: 'amber' }), sun = new THREE.OrthographicCamera(); await body.ready; const moved: number[] = [];
   body.object.traverse((o) => { if (!(o as THREE.Mesh).isMesh) return; for (const nearer of [0.08, undefined]) { sun.userData.nearer = nearer; o.modelViewMatrix.makeTranslation(1, 2, -3); (o.onBeforeShadow as (...a: unknown[]) => void)(null, o, null, sun); const [x, y, z] = o.modelViewMatrix.elements.slice(12); assert.deepEqual([x, y], [1, 2]); if (nearer) { if (o.castShadow) moved.push(z + 3); else if (o.name === 'bugbot-contact') assert.equal(z, -3); } else assert.equal(z, -3); } });

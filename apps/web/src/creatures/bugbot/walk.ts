@@ -2,7 +2,7 @@
 // else. Two groups of three legs take turns. A foot that is down is a place on the ground, kept until it is lifted, so
 // it cannot slide; where it comes down is worked out from where the body WILL be, by reading the way ahead (`at`).
 // The step runs on ground covered, not on time: `went`, and the arc the feet turn through while it turns on the spot.
-import { angleTo, at as put, clamp, deg, euler, len, mix, mix3, smooth, sub, times, undo, type V } from './math.ts';
+import { add, angleTo, at as put, clamp, deg, euler, len, mix, mix3, smooth, sub, times, undo, type V } from './math.ts';
 import { alive, chance } from './alive.ts';
 import { ANTENNA_BONES, BODY, FEMUR, LEGS, reach, TIBIA, type Bone } from './rig.ts';
 
@@ -118,7 +118,11 @@ export class Walk {
     return this.pose;
   }
   private part(now: State, dt: number, at: Ahead) {
-    const was = this.last!, g = this.place, yaw0 = g.yaw, y0 = g.y;
+    const was = this.last!, g = this.place, yaw0 = g.yaw;
+    // It stands, and what it stands on goes somewhere, a boat or a lift: its feet are places on that and go along.
+    const by = was.speed || now.speed ? null : [now.x - was.x, now.y - was.y, now.z - was.z].map((d) => d / 1000);
+    if (by?.some((d) => d !== 0)) for (const f of this.feet) { f.at = add(f.at, by); f.from = add(f.from, by); f.to = add(f.to, by); }
+    const y0 = g.y + (by?.[1] ?? 0);
     this.p += this.cover(was, now); this.last = now;
     g.x = now.x / 1000; g.z = now.z / 1000; g.yaw += angleTo(yawOf(now), g.yaw); g.y = this.ground(g.x, g.z, now.y / 1000);
     // At the edge of something laid down the ground under the body steps: the body does not, its feet lift it.
