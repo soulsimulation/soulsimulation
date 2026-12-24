@@ -104,7 +104,7 @@ const REMAINING: [Entry; 3] = [
         // from the first two-storey trace (9e894960).
         // #9142 makes it the same after half a turn, ladders with it (entry ff71fad2, trace 1a735de4 before).
         // Before #9354: ae65bd791d4e2af56051eca42bc9cc747a32fc03092ae9be38710029263f240a
-        expected_trace_sha: "1a735de4720e1d1e0a260c6e4bc6f405abe0f7def30b4befd4bb2a26197bc2c6",
+        expected_trace_sha: "c0b32fe01ccd0773f82a153fcf123a852faf27758c72f5e954152a08c094070a",
     },
     Entry {
         label: "timber_bent",
