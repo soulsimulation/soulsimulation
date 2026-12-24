@@ -1030,6 +1030,7 @@ fn puts(effects: &[Effect], id: Id) -> bool {
     };
     effects.iter().any(|e| match &e.body {
         Rec::Changes(cs) => cs.iter().any(|c| puts(&c.change)),
+        Rec::Transfer(TransferRec::Leave { node, .. }) => *node == id,
         _ => false,
     })
 }
@@ -1052,7 +1053,11 @@ fn placed_by(effects: &[Effect]) -> (BTreeSet<Id>, bool) {
     for e in effects {
         match &e.body {
             Rec::Changes(cs) => cs.iter().for_each(|c| change(&c.change, &mut out)),
-            Rec::Transfer(TransferRec::Leave { .. }) => left = true,
+            // Into a hand, out of it, or to another floor: it may be here still.
+            Rec::Transfer(TransferRec::Leave { node, .. }) => {
+                out.insert(*node);
+                left = true;
+            }
             Rec::Transfer(TransferRec::Arrive { carried, .. }) => {
                 carried.iter().for_each(|c| change(&c.change, &mut out))
             }
