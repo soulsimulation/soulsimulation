@@ -1640,16 +1640,22 @@ impl Slots {
         Some(table.pose(table.phase(now).ok()?.0).0)
     }
 
-    /// #4932: whoever sits in a driven thing is among the near ([`Controller::mark_held`]) where that thing is at `now`,
-    /// not where it was put last: heard and met there, and in nobody's way where it began. `home` is where the world has
-    /// each thing put, which its places are given by.
+    /// The things that take their riders along over the ground, for [`Slots::near_on_the_way`]: each sort is named here
+    /// and nowhere else.
+    fn on_the_way(&self) -> impl Iterator<Item = Id> + '_ {
+        self.driven.iter().copied()
+    }
+
+    /// #4932: whoever sits in a thing on its way is among the near ([`Controller::mark_held`]) where that thing is at
+    /// `now`, not where it was put last: heard and met there, and in nobody's way where it set off. `home` is where the
+    /// world has each thing put, which its places are given by.
     pub fn near_on_the_way(
         &self,
         c: &mut Controller,
         home: &dyn Fn(Id) -> Option<Vec3>,
         now: Micros,
     ) {
-        for &thing in &self.driven {
+        for thing in self.on_the_way() {
             let Some(((table, _), home)) = self.moving.get(&thing).zip(home(thing)) else {
                 continue;
             };
