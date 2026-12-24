@@ -671,11 +671,12 @@ mod tests {
                 ground(a, b)
             });
             let now = legs.first_corner();
+            let searches = legs.searches;
             assert_eq!(now, was, "{places:?}");
             let (every, own) = (every.into_inner(), own.into_inner());
             assert!(own.iter().all(|leg| every.contains(leg)), "{places:?}");
             assert!((1..own.len()).all(|i| !own[..i].contains(&own[i])));
-            assert!(legs.searches <= STRUCK + 1);
+            assert!(searches <= STRUCK + 1);
             // Of equal ways the other one, where there is one: the goal and the corners the other way about.
             let mut turned = places.clone();
             turned[2..].reverse();
@@ -683,11 +684,15 @@ mod tests {
             ways += usize::from(was.is_some());
             none += usize::from(was.is_none());
             ties += usize::from(other != was);
-            ended += usize::from(legs.searches == STRUCK + 1);
+            ended += usize::from(searches == STRUCK + 1);
             few += own.len();
             all += every.len();
         }
-        assert!(ways > 5_000 && none > 5_000 && ties > 500 && ended > 100, "{ways} {none} {ties} {ended}");
+        assert!(
+            ways > 5_000 && none > 5_000 && ties > 500 && ended > 100,
+            "{ways} {none} {ties} {ended}"
+        );
+        println!("asked {few} of {all}; {ways} ways, {none} without, {ties} ties, {ended} ended by the other search");
         assert!(few * 2 < all, "{few} of {all}");
     }
 
@@ -702,7 +707,12 @@ mod tests {
             [2_000_000, 200_000],
             [-2_000_000, 200_000],
         ];
-        let holders = [[-1_500_000, 500_000], [1_500_000, 500_000], [-1_500_000, -500_000], [1_500_000, -500_000]];
+        let holders = [
+            [-1_500_000, 500_000],
+            [1_500_000, 500_000],
+            [-1_500_000, -500_000],
+            [1_500_000, -500_000],
+        ];
         let mut obstacles = vec![Obstacle::material(ring, size)];
         obstacles.extend(holders.map(|at| Obstacle::holder(at, size, size)));
         let clear = |a, b| obstacles.iter().all(|o| o.clear(a, b));
