@@ -1257,6 +1257,26 @@ impl Skill for Route {
         }
         // On a way round a body at rest (A2-2): its point, checked straight when it was found, until reached. A way out
         // through an opening (#7456) walks on to its second point once the first is reached.
+        if let Some((s, ..)) = self.detour
+            && p.y < 1_000_000
+            && len([p.x - 66_000_000, p.z + 24_500_000]) < 4_000_000
+        {
+            look_round(
+                body,
+                s,
+                format!(
+                    "at {:?} to {:?} by {:?} out {} in room {in_room} in way {in_way} at goal {at_goal} kept {:?} resting {:?} rooms {:?} near {:?}",
+                    (p.x / 1000, p.z / 1000),
+                    (leg.to.x / 1000, leg.to.z / 1000),
+                    (s.x / 1000, s.z / 1000),
+                    self.out,
+                    self.kept_off,
+                    self.resting,
+                    rooms.iter().map(|(i, _, a)| (*i, a / 1000)).collect::<Vec<_>>(),
+                    near.iter().map(|n| (n.id, n.position.x / 1000, n.position.y / 1000, n.position.z / 1000, n.velocity.x / 1000, n.velocity.z / 1000)).collect::<Vec<_>>(),
+                ),
+            );
+        }
         let detour = match self.detour {
             Some((s, l, left))
                 if l == self.leg
@@ -2250,4 +2270,17 @@ fn clear_by(p: Vec3, s: Vec3, near: &[Near], room: impl Fn(&Near) -> i64) -> boo
         let at2 = (o[0] - c[0]).pow(2) + (o[1] - c[1]).pow(2);
         at2 >= (room * room).min(now2)
     })
+}
+
+fn look_round(body: Id, s: Vec3, said: String) {
+    use std::io::Write;
+    static LAST: std::sync::Mutex<std::collections::BTreeMap<Id, Vec3>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let Ok(mut last) = LAST.lock() else { return };
+    if last.insert(body, s) == Some(s) {
+        return;
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/look.log") {
+        let _ = writeln!(f, "round: {body:?} {said}");
+    }
 }
