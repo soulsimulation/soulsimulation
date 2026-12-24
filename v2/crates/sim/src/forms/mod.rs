@@ -1280,6 +1280,50 @@ struct Over {
     told: BTreeSet<Id>,
 }
 
+/// The first thing `effects` move, take away, or move an amount out of or into, or the thing they put one in, that is
+/// private to somebody else than the asker, as the refusal of an act of `body` at `node`: whichever way the act names a
+/// thing, as its own or as an argument, whose it is is asked the same ([`may`] asks it of the act's own thing before any
+/// other rule). Asked as the act starts and as its effects land. What the body holds is never asked: a Soul can always
+/// let go of it or use it up.
+fn anothers(
+    tree: &Tree,
+    effects: &[form_runner::Effect],
+    node: Id,
+    body: Id,
+) -> Option<Refusal> {
+    use form_runner::{Effect, Of};
+    let id = |of: &Of| match of {
+        Of::This => node,
+        Of::Node(id) => *id,
+    };
+    let things = effects.iter().flat_map(|e| match e {
+        Effect::Transfer { from, into, .. } => [Some(id(from)), Some(id(into))],
+        Effect::Remove { what } | Effect::Take { what } => [Some(id(what)), None],
+        Effect::Put { what, on, .. } => [Some(id(what)), Some(on.unwrap_or(node))],
+        _ => [None, None],
+    });
+    let asker = soul_of(tree, body);
+    let held = |id: Id| {
+        let n = tree.handle(id).and_then(|h| tree.node(h));
+        n.is_some_and(|n| n.parent() == Some(body))
+    };
+    things
+        .flatten()
+        .filter(|id| *id != body && !held(*id))
+        .find_map(|id| Some((id, replica::who_may::private_to(tree, id, asker)?)))
+        .map(|(id, words)| Refusal {
+            name: "object.private",
+            detail: format!("who may: {}: {words}; next: ask its owner, or choose another", show(id)),
+        })
+}
+
+/// The Soul whose body `body` is, or the body itself with none.
+fn soul_of(tree: &Tree, body: Id) -> Id {
+    (tree.links_at(body).iter())
+        .find(|e| tree.ty(e).as_str() == BODY_OF)
+        .map_or(body, |e| e.other)
+}
+
 /// Each slot argument on another thing (E14: a lecture's seat on a bench, a collage's patch on a board) is checked as
 /// the form's own thing is, before anything starts: the form's entry takes that argument as a `slot` (`arg-type`
 /// otherwise); the thing is no body (`slot-of-a-body`: a form never puts into, or seats in, another Soul); it is not
@@ -2240,6 +2284,9 @@ impl Forms {
                 Some(fr) if fr.intent.digest == intent.digest => Ok(Asked::Running(run)),
                 _ => refuse("intent-key-reused"),
             };
+        }
+        if let Some(r) = anothers(w.tree, &effects, node, body) {
+            return Err(r);
         }
         self.open(
             w, body, node, intent, steps, effects, None, limits, now, None, noted,
@@ -3862,10 +3909,12 @@ impl Forms {
             // #8300: checked again as the effects commit, a part turning as they land (a door's leaf, once its open's
             // swing is played): a body that came into its sweep while the move played stops it as one there at the
             // move's start does, and the thing stays as it was.
-            // #9214: and what the act needs of its thing, when another has changed it since.
+            // #9214: and what the act needs of its thing, when another has changed it since; and whose the things are
+            // that it moves or draws from, which may have been made private since.
             true => match self
                 .lost_sight(w, run)
                 .or_else(|| swing_refusal(w, body, node, &sets))
+                .or_else(|| anothers(w.tree, &fr.effects, node, body))
                 .map(Told::from)
                 .or_else(|| self.still_needed(w, run))
             {
