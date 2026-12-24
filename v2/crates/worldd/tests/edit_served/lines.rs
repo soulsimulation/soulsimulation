@@ -173,7 +173,10 @@ impl Line {
     /// Serves the world on the test clock, `args` more; what it said of its start.
     fn serve(&self, args: &[&str]) -> (Served, String) {
         // Each map the walkers get of it is held against the one a start builds from the world as it is then.
-        self.serve_in(args, &[("WORLDD_TEST_CLOCK", "1"), ("WORLDD_TEST_MAP", "1")])
+        self.serve_in(
+            args,
+            &[("WORLDD_TEST_CLOCK", "1"), ("WORLDD_TEST_MAP", "1")],
+        )
     }
 
     /// [`Line::serve`] in the environment `envs`, the test clock's among it.
@@ -531,13 +534,20 @@ fn i10182_two_strangers_ride_and_get_off_at_different_stops() {
     for said in [&rose.detail, &away.detail] {
         assert!(!said.contains(" us"), "seconds, for a Soul: {said}");
     }
-    let said = away.detail.split_once("stands there in ").expect("a time").1;
+    let said = away
+        .detail
+        .split_once("stands there in ")
+        .expect("a time")
+        .1;
     let s: i64 = said.split(' ').next().unwrap().parse().expect("seconds");
     let comes = l.table().next(asks, None, 8);
     let k = l.says().calls.iter().position(|c| c.stop == l.ids[near]);
     let station = l.says().calls[k.expect("its stop")].station;
     let there = comes.iter().find(|c| c.station == station).expect("comes");
-    assert!((asks + s * M - there.arrives).abs() <= M, "in {s} s: {there:?}");
+    assert!(
+        (asks + s * M - there.arrives).abs() <= M,
+        "in {s} s: {there:?}"
+    );
 
     // The walkers' ground had it while it stood there, and has the ground it left again.
     let cut = maps(&server);
