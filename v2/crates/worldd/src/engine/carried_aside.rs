@@ -4,7 +4,9 @@
 //! - **The place** is the nearest that will do ([`Engine::place_aside`]): the whole crew moved over as it stands, in rings
 //!   [`RING`] apart, sixteen ways round, out to [`FAR`]; away from the assembly first. Each holder's way there is ground it
 //!   may stand on, nobody is in the way of the part or of its holders, nobody stands where it comes down, and it rests
-//!   there by the ordinary set-down's own plan. Bare ground before a place on other things.
+//!   there by the ordinary set-down's own plan. First where the part lies clear of the assembly's places and of the
+//!   loose parts they take ([`Engine::loose_ways`]), for it would shut the next part's way there; then bare ground
+//!   before a place on other things.
 //! - **The way** is the one a leave carries a load back by ([`Engine::lead_there`]): the landing is judged first, off the
 //!   clock, then the crew's ordinary walk is led, searched for room as a build's is, and stopped by whatever stops any.
 //! - **Bounds.** One search in [`AGAIN`], [`PLANS`] rests planned in it, [`WALKS`] ways aside in one lift, crews of two
@@ -33,6 +35,20 @@ const STILL: Micros = 10_000_000;
 const STEPS_OFF: Micros = 5_000_000;
 /// How much higher than its carriers' floor a part on bare ground may rest, µm.
 const BARE: i64 = 10_000;
+
+/// How far apart the stretches `a` and `b` lie on the ground, µm: 0 where they cross.
+fn stretches_apart(a: [Vec3; 2], b: [Vec3; 2]) -> i64 {
+    let side = |p: Vec3, [q, r]: [Vec3; 2]| {
+        let d = |u: i64, v: i64| i128::from(u) - i128::from(v);
+        (d(r.x, q.x) * d(p.z, q.z) - d(r.z, q.z) * d(p.x, q.x)).signum()
+    };
+    let split = |s: [Vec3; 2], by: [Vec3; 2]| side(s[0], by) * side(s[1], by) < 0;
+    if split(a, b) && split(b, a) {
+        return 0;
+    }
+    let ends = a.map(|p| off_way(p, b)).into_iter();
+    ends.chain(b.map(|p| off_way(p, a))).min().unwrap_or(0)
+}
 
 /// One lift's ways aside.
 pub(in crate::engine) struct Aside {
@@ -289,7 +305,7 @@ impl Engine {
     }
 
     /// Who stands where `crew`'s part would come down now, of those who do not hold it.
-    fn beneath(&self, tree: &Tree, c: &Controller, crew: Id, now: Micros) -> BTreeSet<Id> {
+    pub(super) fn beneath(&self, tree: &Tree, c: &Controller, crew: Id, now: Micros) -> BTreeSet<Id> {
         let read = || {
             let k = self.carries.get(&crew)?;
             let ((_, front), (_, back)) = self.ends_now(tree, c, crew)?;
@@ -353,11 +369,27 @@ impl Engine {
             Vec3::new(m.x + p.x / n, 0, m.z + p.z / n)
         });
         let over = |p: Vec3, by: [i64; 2]| Vec3::new(p.x + by[0], p.y, p.z + by[1]);
+        let mut work: Vec<Way> = (open.iter())
+            .map(|p| ([*p, *p], STEP_CLEAR_WORK))
+            .collect();
+        if let Some((plan, _)) = goal_of(tree, crew)
+            && (self.loose_ways(tree, plan, k.ground, Some(k.board), &mut work)).is_some()
+        {
+            // The part itself, put first, is on its way with them.
+            work.remove(0);
+        }
+        let clear = |by: [i64; 2]| {
+            let part = [over(front, by), over(back, by)];
+            (work.iter()).all(|(w, off)| stretches_apart(part, *w) >= *off)
+        };
         let mut ways = ROUND;
         ways.sort_by_key(|w| std::cmp::Reverse(apart(over(front, over_by(*w, RING)), middle)));
         let rings = (1..=FAR / RING).flat_map(|ring| ways.map(|w| over_by(w, ring * RING)));
+        let (first, then): (Vec<_>, Vec<_>) = rings.partition(|by| clear(*by));
+        // Half the plans at most go to places clear of the work, so that some are left for the nearest of the others.
+        let first = first.into_iter().map(|by| (by, PLANS / 2));
         let (mut planned, mut other) = (0, None);
-        for by in rings {
+        for (by, most) in first.chain(then.into_iter().map(|by| (by, PLANS))) {
             let (to, back_to) = (over(front, by), over(back, by));
             let lands = moved(&here, by);
             if went.iter().any(|p| apart(*p, to) < RING)
@@ -368,8 +400,8 @@ impl Engine {
             {
                 continue;
             }
-            if planned == PLANS {
-                break;
+            if planned >= most {
+                continue;
             }
             planned += 1;
             let mut trial = k.planning_copy();
@@ -408,6 +440,17 @@ mod tests {
         let outline = [[-m, -m / 10], [m, -m / 10], [m, m / 10], [-m, m / 10]];
         let ends = [1_200_000, -1_200_000].map(|x| (Vec3::new(x, 0, 0), 280_000));
         (outline, ends)
+    }
+
+    /// #9242: how far a part would lie from a loose one: nothing where they cross, else from the nearest end.
+    #[test]
+    fn i9242_two_stretches_that_cross_are_not_apart() {
+        let at = |x: i64, z: i64| Vec3::new(x * 1000, 0, z * 1000);
+        let part = [at(-1_000, 0), at(1_000, 0)];
+        assert_eq!(stretches_apart(part, [at(0, -500), at(0, 2_000)]), 0);
+        assert_eq!(stretches_apart(part, [at(0, 700), at(0, 2_000)]), 700_000);
+        assert_eq!(stretches_apart(part, [at(4_000, 400); 2]), 3_026_549);
+        assert_eq!(stretches_apart(part, [at(200, 900); 2]), 900_000);
     }
 
     /// #9242: a part moves off somebody beneath it, never on over them, and past nobody who stands on its way.

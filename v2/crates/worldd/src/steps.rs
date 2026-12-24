@@ -6782,6 +6782,23 @@ fn up(spec: Spec, (at, q): (Vec3, Quat), feet: Vec3) -> R<Raise> {
     Raise::up(spec, at, q, feet)
 }
 
+/// A joiner issues no carry commands. Its build retries the same spot while holding, just as when a body is in the way
+/// (#9306): what it says of a load that would tip.
+fn would_tip(r: Refusal) -> Refusal {
+    if r.name != sim::activity::carry::UNBALANCED {
+        return r;
+    }
+    let says = "the load would tip here. The crew is holding it and will try again when the ground below is clear.";
+    refusal(r.name, says)
+}
+
+/// A part that is raised at its place, carried lying: how it is raised, how it lies now, and where its leader stands.
+struct Laid {
+    spec: Spec,
+    actual: (Vec3, Quat),
+    front: Vec3,
+}
+
 fn at_member(m: &Member, crew: Id, verb: Verb, params: BTreeMap<u64, Value>) -> Act {
     Act {
         id: m.intent,
@@ -7374,15 +7391,9 @@ impl Engine {
             .collect();
         let mut act = |e: &mut Self, c: &mut Controller, verb, params| {
             let a = at_member(&m, crew, verb, params);
-            e.act_at(tree, c, &mut b.slots, &b.town, (&a,fixed_stop), now).map_err(Told::words_only).map_err(|r| {
-                // A joiner issues no carry commands. This build retries the same spot
-                // while holding, just as when a body is in the way (#9306).
-                if r.name == sim::activity::carry::UNBALANCED {
-                    refusal(r.name, "the load would tip here. The crew is holding it and will try again when the ground below is clear.")
-                } else {
-                    r
-                }
-            })
+            e.act_at(tree, c, &mut b.slots, &b.town, (&a, fixed_stop), now)
+                .map_err(Told::words_only)
+                .map_err(would_tip)
         };
         // #9201: the walk given up, the part is set down where it is and its place passed over, as a stalled put's is
         // (#8717 part 1b). A set-down refused (a body where the part would rest) leaves the crew holding: that refusal
@@ -7560,49 +7571,19 @@ impl Engine {
         let (point, face) = if let Some(&spec) = self.raise_specs.get(kind)
             && load.lies_along(actual.1)?.is_some()
         {
-            let (lay, opposite) =
-                self.member_raise_lay(tree, ground, (plan, slot), kind, spec, load)?;
-            let proposed = up(spec, lay, front)?;
-            self.raise_slot(tree, ground, plan, slot, &proposed, stock)?;
-            lay.1
-                .rotate(load.middle)
-                .and_then(|v| lay.0.plus(v))
-                .map_err(|_| invalid_station())?;
-            let (center, turn) = load.lying(lay)?;
-            let (at, face) = guide(carry, center, turn)?;
-            let geo = up(spec, actual, front)?;
-            let admitted = self.raise_slot(tree, ground, plan, slot, &geo, stock);
-            if apart(actual.0, lay.0) <= skills::route::AT_SPOT
-                && actual.0.y == lay.0.y
-                && admitted.is_ok()
-                && (opposite.is_none() || geo.same_approach(&proposed))
-            {
-                if let Some(slot) = opposite
-                    && !fixed_seated(tree, &self.loads, ground)
-                        .is_ok_and(|(fixed, _)| geo.clear_to(&fixed.seen_from(geo.foot.y), slot))
-                {
-                    return Err(refusal(
-                        "raise.way-blocked",
-                        "the opposite approach needs clear ground through the turn",
-                    ));
+            let laid = Laid {
+                spec,
+                actual,
+                front,
+            };
+            match self.lays_to_raise(tree, b, crew, &m, (ground, plan, slot), &laid, now) {
+                Ok(Some(to)) => to,
+                Ok(None) => return Ok(None),
+                Err(r) => {
+                    let place = (plan, slot);
+                    return Err(self.refused_there(tree, b, (parent, crew), &m, place, r, now));
                 }
-                act(self, c, Verb::SetDown, BTreeMap::new())?;
-                return Ok(None);
             }
-            if apart(front, at) <= skills::route::AT_SPOT {
-                let axis = face
-                    .rotate(Vec3::new(1_000_000, 0, 0))
-                    .map_err(|_| invalid_station())?;
-                let v = [axis.x, 0, axis.z].map(replica::sky::int).to_vec();
-                act(self, c, Verb::Turn, BTreeMap::from([(3, Value::Array(v))]))?;
-                if !self.turning_crew(c, crew) {
-                    return Err(admitted
-                        .err()
-                        .unwrap_or_else(|| refusal("raise.not-at-slot", show(stock))));
-                }
-                return Ok(None);
-            }
-            (at, face)
         } else {
             let asked = crate::assembly::Asked {
                 part: stock,
@@ -7800,6 +7781,129 @@ impl Engine {
                 Ok(None)
             }
             _ => Ok(Some(ApproachWalk::Lead(m, ground, point, face))),
+        }
+    }
+
+    /// `crew` carries a part that is raised at its place, lying: where it is led to lay it down for that, and how the part
+    /// then lies. None when it is there and turns it or lays it down now.
+    #[allow(clippy::too_many_arguments)]
+    fn lays_to_raise(
+        &mut self,
+        tree: &Tree,
+        b: &mut crate::bodies::Bodies,
+        crew: Id,
+        m: &Member,
+        (ground, plan, slot): (Id, Id, u64),
+        &Laid {
+            spec,
+            actual,
+            front,
+        }: &Laid,
+        now: Micros,
+    ) -> R<Option<(Vec3, Quat)>> {
+        let stale = || refusal("member.work-changed", show(crew));
+        let carry = self.carries.get(&crew).ok_or_else(stale)?;
+        let stock = carry.board;
+        let kind = tree.handle(stock).and_then(|h| tree.node(h));
+        let kind = plain(kind.ok_or_else(stale)?.kind().as_str());
+        let load = &carry.load;
+        let (lay, opposite) =
+            self.member_raise_lay(tree, ground, (plan, slot), kind, spec, load)?;
+        let proposed = up(spec, lay, front)?;
+        self.raise_slot(tree, ground, plan, slot, &proposed, stock)?;
+        lay.1
+            .rotate(load.middle)
+            .and_then(|v| lay.0.plus(v))
+            .map_err(|_| invalid_station())?;
+        let (center, turn) = load.lying(lay)?;
+        let (at, face) = guide(carry, center, turn)?;
+        let geo = up(spec, actual, front)?;
+        let admitted = self.raise_slot(tree, ground, plan, slot, &geo, stock);
+        let mut act = |e: &mut Self, verb, params| {
+            let a = at_member(m, crew, verb, params);
+            let c = &mut b.runner.controller;
+            e.act(tree, c, &mut b.slots, &b.town, &a, now)
+                .map_err(would_tip)
+        };
+        if apart(actual.0, lay.0) <= skills::route::AT_SPOT
+            && actual.0.y == lay.0.y
+            && admitted.is_ok()
+            && (opposite.is_none() || geo.same_approach(&proposed))
+        {
+            if let Some(slot) = opposite
+                && !fixed_seated(tree, &self.loads, ground)
+                    .is_ok_and(|(fixed, _)| geo.clear_to(&fixed.seen_from(geo.foot.y), slot))
+            {
+                return Err(refusal(
+                    "raise.way-blocked",
+                    "the opposite approach needs clear ground through the turn",
+                ));
+            }
+            act(self, Verb::SetDown, BTreeMap::new())?;
+            return Ok(None);
+        }
+        if apart(front, at) > skills::route::AT_SPOT {
+            return Ok(Some((at, face)));
+        }
+        let axis = face
+            .rotate(Vec3::new(1_000_000, 0, 0))
+            .map_err(|_| invalid_station())?;
+        let v = [axis.x, 0, axis.z].map(replica::sky::int).to_vec();
+        act(self, Verb::Turn, BTreeMap::from([(3, Value::Array(v))]))?;
+        if self.turning_crew(&b.runner.controller, crew) {
+            return Ok(None);
+        }
+        Err(admitted
+            .err()
+            .unwrap_or_else(|| refusal("raise.not-at-slot", show(stock))))
+    }
+
+    /// #9242: `crew`, with its part where it is to turn it or lay it down to be raised, is refused that as `r` says. It is
+    /// counted as a refused put is (#8717): something loose can lie in the way of the turn, which nobody else knows to
+    /// take away. Past its time the part is set down where it is and its place passed over, so that the crew's hands
+    /// are free; over somebody, it is carried aside. What the build says.
+    #[allow(clippy::too_many_arguments)]
+    fn refused_there(
+        &mut self,
+        tree: &Tree,
+        b: &mut crate::bodies::Bodies,
+        (parent, crew): (Id, Id),
+        m: &Member,
+        place: (Id, u64),
+        r: Refusal,
+        now: Micros,
+    ) -> Refusal {
+        let mut tested = self.asm.as_ref().and_then(|a| a.tested(crew, &r));
+        if tested.is_none() && r.name == replica::edit::BURIES {
+            tested = (self.beneath(tree, &b.runner.controller, crew, now).into_iter())
+                .find(|id| self.visible_beside(tree, parent, *id))
+                .map(sim::activity::Tested::Body);
+        }
+        let Some(asm) = self.asm.as_mut() else {
+            return r;
+        };
+        let cause = crate::assembly::Stall::of(tested);
+        if !asm.stalls(crew, now, cause, i64::MAX, 0) {
+            return r;
+        }
+        let stood = self.stood_in_way(tree, b, parent, (tested, None), now);
+        let reason = crate::assembly::Stated { refusal: r, tested };
+        let a = at_member(m, crew, Verb::SetDown, BTreeMap::new());
+        let c = &mut b.runner.controller;
+        if let Err(no) = self.act(tree, c, &mut b.slots, &b.town, &a, now) {
+            if no.name == replica::edit::BURIES {
+                self.looks_aside(tree, b, (parent, crew), (reason, stood), None, now);
+            }
+            return would_tip(no);
+        }
+        // Taken is not yet going down: where it would rest is judged off the clock first, and asked again meanwhile.
+        if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
+            return reason.refusal;
+        }
+        let joins = self.build_joins(parent);
+        match self.asm.as_mut() {
+            Some(asm) => asm.skip(tree, place, reason, joins, stood, now),
+            None => reason.refusal,
         }
     }
 
