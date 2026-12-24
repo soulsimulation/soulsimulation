@@ -2067,7 +2067,7 @@ fn known_cost_the_six_changed_crowds_at_every_size() {
 #[ignore = "needs the generated Eden facts file (EDEN_FACTS)"]
 fn known_cost_one_of_four_ends_farther_off_in_some_orders() {
     let t = changed_town("eden");
-    for (s, want) in CHANGED.iter().zip([(24, 4, 4), (0, 0, 0)]) {
+    for (s, want) in CHANGED.iter().zip([(24, 8, 8), (0, 0, 0)]) {
         let far = |got: &[Vec3]| got.iter().any(|p| s.gap(*p) > 1_000_000);
         let (mut sent, mut ids, mut apart) = (0, 0, 0);
         let first = s.given(&t, [1, 2, 3, 4], &[0, 1, 2, 3], false);

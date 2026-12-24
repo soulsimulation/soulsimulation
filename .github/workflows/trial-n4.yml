@@ -41,8 +41,11 @@ jobs:
           F=$PWD/.local/import-eden; export MARS_CAMP_FACTS=$F/mars-camp.facts.json EDEN_FACTS=$F/eden-2026.facts.json
           cd v2; cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
           run() { cargo test -p sim --release --locked --no-fail-fast --test spots -- --ignored --nocapture --test-threads=1 known_cost > ../out.txt 2>&1; c=$?
-            grep -E '^#5592|^error|^test .*(FAILED|ok)$|^(FAILED|ok)$|panicked|left:|right:|test result' ../out.txt | cut -c1-300; return $c; }
+            grep -E '#5592|^error|^test .*(FAILED|ok)$|^(FAILED|ok)$|panicked|left:|right:|test result' ../out.txt | cut -c1-300; return $c; }
           run; k=$?
+          echo "=== the older town, first set only (stops after it)"
+          (cd .. && git fetch -q --depth=1 origin 3724f7552c2820b922d6f60e35ab87ac7deb45c2 && mkdir -p /tmp/old && git show 3724f7552c2820b922d6f60e35ab87ac7deb45c2:worlds/templates/eden-2026.json > /tmp/old/eden-2026.json && node v2/tools/import-eden/export/export.ts --template /tmp/old/eden-2026.json --out /tmp/old/eden.facts.json > /dev/null)
+          EDEN_FACTS=/tmp/old/eden.facts.json cargo test -p sim --release --locked --test spots -- --ignored --nocapture --test-threads=1 known_cost_one_of_four 2>&1 | grep -E '^test .*#5592|^#5592|left:|right:'
           cargo clippy -p sim --tests --locked -- -D warnings > ../clippy.txt 2>&1; l=$?; tail -5 ../clippy.txt
           echo "EXITS known=$k clippy=$l"
           [ $k$l = 00 ]
