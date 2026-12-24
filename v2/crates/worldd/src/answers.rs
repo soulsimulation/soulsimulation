@@ -9088,7 +9088,7 @@ impl Clock {
         // #6300: a crew's bodies and the load they carry take each tick of the controller together, or the crew stands.
         let mut ended = match self.engine.as_mut() {
             Some(e) => {
-                e.road_ground(&b.town);
+                e.road_ground(self.replica.tree(), &b.town, self.owed.loads());
                 let mut joint = e.joint(self.replica.tree(), &b.town.versions);
                 // #8513: beside the world, so a walk to a thing ends where the thing is now.
                 b.step_jointly_in(self.replica.tree(), now, &mut joint)
@@ -9934,7 +9934,29 @@ impl Clock {
                 self.end(id, |c| c.refusal(actor, sequence, "carry-way-off"));
             }
         }
-        // #4932: and the driven things' ways.
+        self.send_drives();
+        // #6034: the crews' ways go the same way. With no thread to search them the crews go as before.
+        let asked = self
+            .engine
+            .as_mut()
+            .map(Engine::routes_asked)
+            .unwrap_or_default();
+        for ask in asked {
+            if self
+                .ways
+                .as_ref()
+                .is_some_and(|tx| tx.send(engine::Search::Crew(Box::new(ask))).is_ok())
+            {
+                self.outstanding += 1;
+                self.ways_out += 1;
+            } else if let Some(e) = self.engine.as_mut() {
+                e.routes_off();
+            }
+        }
+    }
+
+    /// #4932: the driven things' ways go to the way thread like the lifts'.
+    fn send_drives(&mut self) {
         let asked = self
             .engine
             .as_mut()
@@ -9960,24 +9982,6 @@ impl Clock {
             if let Some((id, o)) = intent.and_then(|id| Some((id, self.open.get(&id)?))) {
                 let (actor, sequence) = (o.actor, o.sequence);
                 self.end(id, |c| c.refusal(actor, sequence, "way-search-off"));
-            }
-        }
-        // #6034: the crews' ways go the same way. With no thread to search them the crews go as before.
-        let asked = self
-            .engine
-            .as_mut()
-            .map(Engine::routes_asked)
-            .unwrap_or_default();
-        for ask in asked {
-            if self
-                .ways
-                .as_ref()
-                .is_some_and(|tx| tx.send(engine::Search::Crew(Box::new(ask))).is_ok())
-            {
-                self.outstanding += 1;
-                self.ways_out += 1;
-            } else if let Some(e) = self.engine.as_mut() {
-                e.routes_off();
             }
         }
     }
@@ -14399,8 +14403,10 @@ pub fn start<S: Storage + 'static>(
                         }
                         // #4932: and what somebody was driving goes on from where the log has it.
                         if let (Some(e), Some(b)) = (c.engine.as_mut(), c.bodies.as_mut()) {
-                            e.drives_restored(c.replica.tree(), &mut b.slots, &b.town);
+                            let on = &b.runner.controller;
+                            e.drives_restored(c.replica.tree(), on, &mut b.slots, &b.town, at);
                         }
+                        c.send_drives();
                     }
                     Err(e) => eprintln!("worldd: the bodies did not start, moves are refused: {e}"),
                 }
