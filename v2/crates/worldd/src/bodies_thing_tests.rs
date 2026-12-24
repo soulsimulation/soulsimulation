@@ -94,6 +94,14 @@ fn bench() -> (Bodies, import_eden::Import, crate::closed::Closed) {
 
 /// [`bench`] with the things `more` in both worlds.
 fn bench_with(more: &[String]) -> (Bodies, import_eden::Import, crate::closed::Closed) {
+    bench_at(more, [(0, 26_000), (10_000, 20_000)])
+}
+
+/// [`bench_with`], the walker and the holder standing at `at`, mm.
+fn bench_at(
+    more: &[String],
+    at: [(i64, i64); 2],
+) -> (Bodies, import_eden::Import, crate::closed::Closed) {
     let im = import_eden::load(&facts_with(false, more)).expect("the map's world");
     let ground = im.nodes["ground"];
     let root = im.nodes["world"];
@@ -122,8 +130,9 @@ fn bench_with(more: &[String]) -> (Bodies, import_eden::Import, crate::closed::C
     .expect("the map");
     let live = import_eden::load(&facts_with(true, more)).expect("the world");
     assert_eq!(live.nodes, names, "each thing has one id in both");
-    let placed: Vec<Moved> = [("walker", (0, 26)), ("holder", (10, 20))]
+    let placed: Vec<Moved> = ["walker", "holder"]
         .into_iter()
+        .zip(at)
         .map(|(name, (x, z))| {
             town.surfaces[&ground]
                 .place(
@@ -132,7 +141,7 @@ fn bench_with(more: &[String]) -> (Bodies, import_eden::Import, crate::closed::C
                         node: ground,
                         slot: None,
                     },
-                    Vec3::new(x * M, 0, z * M),
+                    Vec3::new(x * 1_000, 0, z * 1_000),
                     Quat::IDENTITY,
                 )
                 .expect("placed")
@@ -1030,5 +1039,54 @@ fn i9380_an_occupied_point_across_a_wall_is_of_no_use_without_a_way_in() {
         assert!(comes_to(&b, inside, node, at));
         assert_eq!(comes_to(&b, worker, node, at), !shut);
         walls.pop();
+    }
+}
+
+/// Finding out: where a walk to a desk ends with somebody at rest near where it starts.
+#[test]
+fn n4_sweep() {
+    let more = [
+        solid("desk", (-30_000, 27_000), (700, 350), 750),
+        solid("bare", (-26_000, 27_000), (700, 350), 750),
+    ];
+    for rest in [(-28_000, 30_000), (10_000, 20_000)] {
+        for i in 0..11 {
+            for k in 0..13 {
+                let from = (-29_250 + 250 * i, 29_000 + 250 * k);
+                if (from.0 - rest.0).abs() < 300 && (from.1 - rest.1).abs() < 300 {
+                    continue;
+                }
+                let (mut b, live, closed) = bench_at(&more, [from, rest]);
+                b.closed = Arc::new(closed);
+                let (walker, desk) = (live.nodes["walker"], live.nodes["desk"]);
+                let id = Id::new(Scope([0x88; 16]), 31).unwrap();
+                let asked = Asked {
+                    body: walker,
+                    actor: Actor::Soul(walker),
+                    ask: Ask::Walk {
+                        node: desk,
+                        point: None,
+                        gait: None,
+                    },
+                    fallbacks: Vec::new(),
+                };
+                let started = b.start_committed_in(&live.tree, vec![(id, asked)]);
+                let t0 = b.runner.now;
+                let ended = until_ended(&mut b, &live.tree, 2_000);
+                let at = b.pose(walker).expect("on the ground").1;
+                println!(
+                    "SWEEP rest {rest:?} from {from:?}: {:?} {ended:?} at ({}, {}) off {} mm, granted {:?}, short {}, told {:?}, stopped {:?}, {} ticks",
+                    started.first().map(|s| s.1.is_ok()),
+                    at.x / 1000,
+                    at.z / 1000,
+                    level(at, Vec3::new(-30 * M, 0, 27 * M)) / 1000,
+                    b.runner.granted.get(&walker),
+                    b.short.contains(&id),
+                    b.away_of.get(&id).map(|a| a.1),
+                    b.stopped_short.get(&id),
+                    (b.runner.now - t0) / 50_000,
+                );
+            }
+        }
     }
 }

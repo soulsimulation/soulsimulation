@@ -85,7 +85,7 @@ const POT: &str = r#"{ "format": "souls-entry/1", "kind": "garden:pot", "owner":
 pub(super) type Where = (Option<Id>, Option<u64>, Option<Value>);
 
 pub(super) struct Room {
-    w: Seeded,
+    pub(super) w: Seeded,
     _s: Served,
     hands: [Hand; 2],
     pub(super) made: BTreeMap<&'static str, Id>,
@@ -294,6 +294,10 @@ impl Room {
         let tree = copy.tree();
         let node = tree.node(tree.handle(self.made[thing]).unwrap()).unwrap();
         node.place().expect("in the world").position
+    }
+
+    pub(super) fn set_down(&mut self, who: usize, thing: &str, to: BTreeMap<u64, Value>) -> Got {
+        self.hands[who].act("hands:set-down", self.made[thing], to)
     }
 
     /// How a refusal names `thing`.

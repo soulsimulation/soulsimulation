@@ -4274,6 +4274,8 @@ mod heard;
 mod held_entries;
 #[path = "edit_served/held_words.rs"]
 mod held_words;
+#[path = "edit_served/n4_scene.rs"]
+mod n4_scene;
 #[path = "edit_served/named_things.rs"]
 mod named_things;
 #[path = "edit_served/room_in_a_place.rs"]
