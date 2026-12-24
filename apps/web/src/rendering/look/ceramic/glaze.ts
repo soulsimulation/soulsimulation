@@ -201,7 +201,7 @@ const BESIDE = /* glsl */`{
 #ifdef USE_INSTANCING
 	cTurn = modelMatrix * instanceMatrix;
 #endif
-	vCeramicSeal = vec4( ( cTurn * vec4( position, 1.0 ) ).xyz + mat3( cTurn ) * _beside.xyz * ( uCeramicReach.x / length( cTurn[ 0 ].xyz ) ), 1.0 ) * cHas;
+	vCeramicSeal = vec4( ( cTurn * vec4( position, 1.0 ) ).xyz + mat3( cTurn ) * _beside.xyz * ( uCeramicReach.x / min( length( cTurn[ 0 ].xyz ), min( length( cTurn[ 1 ].xyz ), length( cTurn[ 2 ].xyz ) ) ) ), 1.0 ) * cHas;
 	vCeramicBend = vec4( _curvature.xyz, cHas * ( 1.0 - _beside.w ) * uCeramicReach.x ); vCeramicSpan = _span; vCeramicAlong = vec4( _along.xyz, dot( _along.xyz, _along.xyz ) > 0.25 ? _along.w : 0.0 );
 }`;
 export function patchGlaze(shader: LookShader, common: string): boolean {

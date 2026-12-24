@@ -109,13 +109,14 @@ export class CeramicShapes {
     return { step, end: () => { geometry.setAttribute(CURVATURE, new THREE.BufferAttribute(step.value!, 4, true)); } };
   }
   private gather(geometry: THREE.BufferGeometry, by: THREE.Matrix4, shape: Shape, fresh: Near[], reach: number): Work {
-    const { count } = geometry.attributes.position, step = sliced(written(points(geometry, by), fresh.map((h) => h.points), reach, new THREE.Matrix3().setFromMatrix4(by).invert().multiplyScalar(by.getMaxScaleOnAxis() / reach), geometry.attributes[BESIDE]?.array as Int16Array | undefined));
+    const axes = new THREE.Vector3().setFromMatrixScale(by), { count } = geometry.attributes.position, step = sliced(written(points(geometry, by), fresh.map((h) => h.points), reach, new THREE.Matrix3().setFromMatrix4(by).invert().multiplyScalar(Math.min(axes.x, axes.y, axes.z) / reach), geometry.attributes[BESIDE]?.array as Int16Array | undefined));
     shape.seen.push(...fresh.map((h) => h.box));
     return { step, end: () => { if (geometry.attributes[BESIDE]) geometry.attributes[BESIDE].needsUpdate = true; else if (step.value!.length === 4 * count) geometry.setAttribute(BESIDE, new THREE.BufferAttribute(step.value!, 4, true)); } };
   }
 }
 
-/** Into 16 bits, turned into the shape's own axes; where `into` has something nearer it stays. */
+/** Into 16 bits, turned into the shape's own axes and measured by its shortest (BESIDE, glaze.ts): by a longer one a way along the shortest
+ *  would not fit. Where `into` has something nearer it stays. */
 function* written(shape: Points, others: readonly Points[], reach: number, turn: THREE.Matrix3, into?: Int16Array): Generator<void, Int16Array> {
   const found = yield* beside(shape, others, reach), out = into ?? new Int16Array(found.length), way = new THREE.Vector3();
   yield;

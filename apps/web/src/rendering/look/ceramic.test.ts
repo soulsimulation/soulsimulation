@@ -133,6 +133,15 @@ void test('the way to the seal is kept in the shape\'s own axes, so it turns and
   assert.equal(_curvature, brought); at.fromBufferAttribute(position, best).applyMatrix4(p.matrixWorld); to.fromBufferAttribute(way, best).multiplyScalar(VALUES_READ.beside / 0.5).applyMatrix3(new THREE.Matrix3().setFromMatrix4(p.matrixWorld)).add(at);
   assert.ok(Math.abs(Math.hypot(to.x - 0.7, to.y) - 0.1) < 0.03 && Math.abs(to.z) < 0.03, to.toArray().join(' ')); assert.ok(to.distanceTo(at) < 0.12);
 });
+void test('in a shape stretched along one axis every vertex still points at the seal, however far it is', () => {
+  const { pot, seal, read } = wall(), p = pot(40); p.scale.set(1, 2, 1); seal(24, 1.4); read();
+  const { _beside: way, position } = p.geometry.attributes, at = new THREE.Vector3(), to = new THREE.Vector3(), turn = new THREE.Matrix3().setFromMatrix4(p.matrixWorld); let far = 0, met = 0;
+  for (let i = 0; i < way.count; i++) if (way.getW(i) > 0) {
+    met++; at.fromBufferAttribute(position, i).applyMatrix4(p.matrixWorld); to.fromBufferAttribute(way, i).multiplyScalar(VALUES_READ.beside).applyMatrix3(turn); far = Math.max(far, Math.abs(to.x)); to.add(at);
+    assert.ok(Math.hypot(Math.hypot(to.x - 1.4, to.y) - 0.1, to.z) < 0.03, to.toArray().join(' '));
+  }
+  assert.ok(met > 20 && far > 0.3, `${met} ${far}`);
+});
 void test('a level on its way to the graphics card stands nowhere yet, and is not read there', () => {
   const { shapes, pot, seal, read } = wall(), p = pot(12), s = seal(6); p.geometry.setDrawRange(0, 0); s.geometry.setDrawRange(0, 0);
   read(); assert.equal(shapes.held, 0); assert.ok(!p.geometry.attributes._curvature);
