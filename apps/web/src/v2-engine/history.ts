@@ -7,7 +7,7 @@ import { decode } from 'cborg';
 import type {CarriedParts} from './take-parts.ts';
 import type {thingsHeld} from './history-feed.ts';
 import { V2Bridge } from './bridge.ts';
-import type { CatalogueBody } from './take-bodies.ts';
+import { seededLooksReady, type CatalogueBody } from './take-bodies.ts';
 import { TICK_US, TICKS, type Frame, type RecordedChunk } from './takes.ts';
 import type { HistoryMsg, Seeked } from './history-worker.ts';
 import { DAY_US, dayIndexKey, headerKey, yearCountsKey } from './history-keys.ts';
@@ -114,8 +114,10 @@ export class V2History {
   async chunks(from: number, to: number, limit: number, signal?: AbortSignal, nowTick?: number | null): Promise<RecordedChunk[]> {
     // one-second chunks, as the old /v1/takes gives a past window (B3-4: the live page plays half-second ones)
     // the bundle feed (native carry playback, history-feed.ts) is loaded on the first past window, not with the page
-    const { feedBundle, thingsHeld } = await import('./history-feed.ts');
+    // and so are the looks of the Souls with none of their own: a past chunk is made once and kept, so it cannot be put right later
+    const [{ feedBundle, thingsHeld }] = await Promise.all([import('./history-feed.ts'), seededLooksReady().catch(() => {})]);
     const bridge = new V2Bridge(this.frame, this.hour, TICKS), got = new Map<number, RecordedChunk>(), endUs = to * TICK_US;
+    bridge.listsSouls = false;
     if (this.catalogue) bridge.looks(this.catalogue);
     const parts=this.parts?.fork(),bodies=new Map<string,string>();
     const now = (nowTick ?? to) * TICK_US;

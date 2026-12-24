@@ -1,14 +1,16 @@
 // #10158: looking back, a Soul with a look of its own wears the look it had then, under the page's id it has live: the record of a past
-// body is read with its look (field 33), as the stream's is.
+// body is read with its look (field 33), as the stream's is. And a Soul that has none wears the look its page makes up from the Soul's
+// id, which the record says in the body's public link.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { V2Bridge } from './bridge.ts';
-import { nodeRec } from './history-nodes.ts';
+import { nodeRec, nodesOf } from './history-nodes.ts';
 import { V2History } from './history.ts';
 import type { Seeked } from './history-worker.ts';
-import { lookBodyOf } from './take-bodies.ts';
+import { lookBodyOf, seededLookOf } from './take-bodies.ts';
+import { soulIdOf } from './bridge.ts';
 import { DT, TICK_US } from './takes.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, S = 1_000_000, END = 12 * S, CHANGED = T0 + 5 * S + 630_000;
@@ -72,4 +74,29 @@ test('nobody walks in jerks for it: one who walks alone, a step written every 1.
     if (was !== null) most = Math.max(most, Math.abs(p - was)); was = p;
   }
   assert.ok(most < 0.1, `at 1.2 m/s: ${most.toFixed(2)} m in one tick`);
+});
+
+test('a Soul with no look of its own wears the one made up from its id, as on the live page, also one that arrives in the window; a figure that is no Soul stays the default person', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/history/' };
+  const w = new Uint8Array(16).fill(7), everyone = new Map([[1, 1]]), some = new Map<number, unknown>([[1, 2], [2, id(9)]]), arrives = T0 + 4 * S + 500_000;
+  const link = (body: number, soul: unknown, audience: unknown = everyone, type = 'souls:body-of@1') => [id(100 + body), new Map<number, unknown>([[1, type], [2, [id(body), soul]], [3, 0], [4, audience]])];
+  // 1: a Soul; 2: a Soul that arrives; 3: a figure; 4: a Soul the record does not name to everyone; 5: a link of another kind; 6: two Souls named
+  const bundle = new Map<number, unknown>([[5, new Map([[2, [link(1, [w, 1]), link(4, [w, 4], some), link(5, [w, 5], everyone, 'souls:member@1'), link(6, [w, 6]), link(6, [w, 7]), 'no link']]])],
+    [6, new Map([[8, [new Map<number, unknown>([[2, arrives], [7, [new Map<number, unknown>([[1, 5], [2, id(102)], [3, 'souls:body-of@1'], [4, [id(2), [w, 2]]], [5, 0], [6, everyone]])]]])]]])]]);
+  const read = nodesOf(bundle), soul = (n: number) => `soul-${'07'.repeat(16)}-${n}`, [w0, ...bodies] = [raw(0, place, null), ...[1, 2, 3, 4, 5, 6].map((n) => raw(n, kind, 0))].map(read);
+  assert.deepEqual(bodies.map((n) => n.soul), [soul(1), soul(2), undefined, undefined, undefined, undefined]);
+  assert.deepEqual([undefined, new Map(), new Map([[5, 1]])].map((b) => nodesOf(b)(raw(1, kind, 0)).soul), [undefined, undefined, undefined], 'a record that cannot be read names nobody');
+  const worker = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    const s: Seeked = { seq: m.seq, at: m.at, start: T0, length: END, next: null, nodes: [w0, bodies[0], bodies[2]], samples: [], timeline: { from: T0, transitions: [{ at: arrives, nodes: [bodies[1]], removed: [], samples: [] }] } };
+    queueMicrotask(() => worker.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const chunks = await new V2History('/s/x/history/', () => worker as unknown as Worker, { rulesVersion: 'test/1' }).chunks(T0 / TICK_US, (T0 + 10 * S) / TICK_US, 40);
+  const bridge = new V2Bridge({ rulesVersion: 'test/1' }), give = (m: object) => bridge.receive(m as never);
+  give({ t: 'snapshot', s: { nodes: [w0, ...bodies.slice(0, 3)], removed: [] } });
+  for (let n = 0; n < 8; n++) give({ t: 'part', p: { number: n, from: T0 + n * S / 2, to: T0 + (n + 1) * S / 2, nodes: [], removed: [], samples: [] } });
+  const look = (n: number) => seededLookOf(soulIdOf(soul(n))), last = chunks.at(-1)!;
+  assert.ok(look(1) && look(2)); assert.notDeepEqual(look(1), look(2));
+  assert.deepEqual(Object.values(drawn(chunks[0])), [look(1)], 'from the very first second: the Soul in its look, the figure in none');
+  assert.deepEqual(drawn(last), drawn(bridge.view.takes.chunks[0]), 'once the other has arrived: all as the live page draws them');
+  assert.equal(Object.values(drawn(last)).length, 2);
 });
