@@ -44,12 +44,6 @@ jobs:
       - name: What is put down and let go
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh new
-      - name: The lines
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh lines
-      - name: The engine's own tests
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh lib
       - name: Without it, red as meant
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh without

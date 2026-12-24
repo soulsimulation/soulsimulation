@@ -105,6 +105,8 @@ export const SPRINT_SPEED = 4.6;
 
 /** Idle variety: now and then (per person) a library idle blends in instead of standing still. */
 export const IDLE_VARIANTS = ['Idle_LookAround_Loop', 'Idle_FoldArms_Loop'] as const;
+/** #10436: the clips made with both arms: with a hand that holds something only the other half of them would be drawn. */
+export const BOTH_ARMS: ReadonlySet<string> = new Set(['Idle_FoldArms_Loop']);
 
 /** Seconds a library clip takes to blend in after its activity starts (and the previous one out). */
 export const CLIP_FADE = 0.35;
