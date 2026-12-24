@@ -481,10 +481,10 @@ export class GroundLight {
   private move(renderer: THREE.WebGLRenderer, { across, high }: GroundLightTuning) {
     const { x, z, level } = this.seen.place, to = this.other, from = this.grid;
     to.min.set(x - across / 2, level - UNDER, z - across / 2); to.size.set(across, high, across);
-    if (this.filled) {
-      const u = this.carry.uniforms; u.uGroundLight.value = from.target.texture; u.uFromMin.value.copy(from.min); u.uFromSize.value.copy(from.size); u.uMin.value.copy(to.min); u.uSize.value.copy(to.size);
-      for (let i = 0; i < LAYERS; i++) { u.uHigh.value = to.min.y + layerHeight(i, high); this.fill(renderer, this.carry, to.target, i); }
-    }
+    // the first time there is nothing to take over yet: done all the same, or its program is made while somebody walks
+    if (!this.filled) renderer.initRenderTarget(from.target);
+    const u = this.carry.uniforms; u.uGroundLight.value = from.target.texture; u.uFromMin.value.copy(from.min); u.uFromSize.value.copy(from.size); u.uMin.value.copy(to.min); u.uSize.value.copy(to.size);
+    for (let i = 0; i < LAYERS; i++) { u.uHigh.value = to.min.y + layerHeight(i, high); this.fill(renderer, this.carry, to.target, i); }
     this.grid = to; this.other = from;
   }
 
