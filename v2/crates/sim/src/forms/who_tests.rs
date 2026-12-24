@@ -915,12 +915,13 @@ fn reads(v: &Value, key: &str) -> bool {
 }
 
 /// Every form of every shipped kind: each thing given to it that one of its effects names is among those asked whose
-/// they are, so a new kind's effect cannot use a thing without the question.
+/// they are, so a new kind's effect cannot use a thing without the question. A form that puts what is in the hand where a
+/// placement says is no run of effects but a set-down, which asks for itself.
 #[test]
 fn each_thing_given_to_a_shipped_form_is_asked_whose_it_is() {
     let (kinds, _) = soul_actions();
     let id = |n: usize| Id::new(FIXTURE_SCOPE_A, n as u64 + 1).expect("an id");
-    let is_thing = |take: &Value| take.get("type").and_then(Value::str) == Some("thing");
+    let is = |take: &Value, sort: &str| take.get("type").and_then(Value::str) == Some(sort);
     let mut asked = 0;
     for (kind, entry) in kinds.obj().expect("kinds") {
         for (form, f) in entry.get("forms").and_then(Value::obj).unwrap_or(&[]) {
@@ -929,10 +930,10 @@ fn each_thing_given_to_a_shipped_form_is_asked_whose_it_is() {
                 continue;
             };
             let given: Vec<(usize, &str)> = (takes.iter().enumerate())
-                .filter(|(_, (key, take))| is_thing(take) && reads(effects, key))
+                .filter(|(_, (key, take))| is(take, "thing") && reads(effects, key))
                 .map(|(n, (key, _))| (n + 1, key.as_str()))
                 .collect();
-            if given.is_empty() {
+            if given.is_empty() || takes.iter().any(|(_, take)| is(take, "placement")) {
                 continue;
             }
             let args: Args = (takes.iter().enumerate())
