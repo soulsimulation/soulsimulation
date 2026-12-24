@@ -5,6 +5,7 @@
 //!
 //! - **Alone** they wander, each in its own circle, always on ground a body may stand on and clear of every doorway, never a
 //!   jump, and nothing is written while nobody is near. A start on the same tree goes on where they are and writes nothing.
+//! - **Beside water**, some to wade and some to swim in, they keep to the shore.
 //! - **Among walkers**: how often somebody who walks meets one, and what is written, counted and printed. Nobody's walk
 //!   ends other than it would.
 //! - **The world's own**: nobody else writes a walk; a thing taken away or put elsewhere is followed; nothing of it keeps a
@@ -112,8 +113,13 @@ struct Cost {
 impl W {
     /// The test world with `n` small and `m` large ones placed on its open ground, and nobody in it.
     fn new(n: i64, m: i64) -> W {
-        let im = import_eden::load(&testworld::generate(1, 0).expect("the test world").text)
-            .expect("the test world loads");
+        let text = testworld::generate(1, 0).expect("the test world").text;
+        W::of(&text, [[-90, 110], [-40, 100]], n, m)
+    }
+
+    /// The world `text` with `n` small and `m` large ones placed on its open ground in `spread`, m along x and z.
+    fn of(text: &str, spread: [[i64; 2]; 2], n: i64, m: i64) -> W {
+        let im = import_eden::load(text).expect("the world loads");
         let (root, ground) = (im.nodes["world"], im.nodes["ground"]);
         let h = import_eden::header(root, &im.rules).expect("a header");
         let next = im.tree.to_state().next;
@@ -145,7 +151,8 @@ impl W {
         for i in 0..n + m {
             let at = loop {
                 k += 1;
-                let p = [some(k, 1, -90 * M, 110 * M), some(k, 2, -40 * M, 100 * M)];
+                let on = |i: usize| some(k, i as i64 + 1, spread[i][0] * M, spread[i][1] * M);
+                let p = [on(0), on(1)];
                 if let Some(y) = w.stands(p) {
                     break Vec3::new(p[0], y, p[1]);
                 }
@@ -383,6 +390,65 @@ fn alone_they_wander_on_the_open_ground_and_nothing_is_written() {
 }
 
 /// A kind of the world's own entries roams by its entry, as a creator's does by its definition.
+/// Two waters on flat ground, one to wade and one to swim in, each 6 m square in the middle of its 16 m of shore.
+const WATERS: [[i64; 2]; 2] = [[5, 5], [21, 5]];
+const WIDE: i64 = 6;
+
+fn shore() -> String {
+    let water = |i: usize, level: i64| {
+        let [x, z] = WATERS[i].map(|v| v * 1_000);
+        let (far, side) = (x + WIDE * 1_000, z + WIDE * 1_000);
+        format!(
+            r#"{{"id":"w{i}.water","of":"water","kind":"pond","name":"w{i}","level":{level},
+            "polygon":[[{x},{z}],[{far},{z}],[{far},{side}],[{x},{side}]]}}"#
+        )
+    };
+    // 17 x 17 heights of four bytes and 16 x 16 classes of one, all 0.
+    let (heights, classes) = ("A".repeat(1_542) + "==", "A".repeat(342) + "==");
+    let tile = |x: i64| {
+        format!(r#"{{"tx":{x},"tz":0,"heights":"{heights}","classes":"{classes}"}}"#)
+    };
+    format!(
+        r#"{{"format":"souls/import-eden/1","kinds":[],"things":[],"doors":[],"places":[{},{}],"bake":{{}},
+        "byRef":{{}},"ground":{{"tileM":16,"tiles":[{},{}]}}}}"#,
+        water(0, 300),
+        water(1, 1_500),
+        tile(0),
+        tile(1)
+    )
+}
+
+#[test]
+fn beside_water_they_keep_to_the_shore() {
+    let mut w = W::of(&shore(), [[1, 31], [1, 15]], 10, 2);
+    for [x, z] in WATERS {
+        let middle = [(x + WIDE / 2) * M, (z + WIDE / 2) * M];
+        assert_eq!(w.stands(middle), None, "the middle of a water is no dry ground");
+    }
+    let walking = w.settle();
+    let (mut nearest, mut round) = (i64::MAX, 0);
+    let ids: Vec<Id> = w.things.keys().copied().collect();
+    for id in ids {
+        let Some(m) = w.walk(id) else { continue };
+        walks_well(&w, id, &m, w.now, 3_600);
+        for [x, z] in WATERS {
+            let mut sides = [false; 4];
+            for r in m.window(w.now, 200_000, 18_000) {
+                let p = flat(r.at);
+                // How far outside each side of the water it is; inside all four it is in the water.
+                let off = [x * M - p[0], p[0] - (x + WIDE) * M, z * M - p[1], p[1] - (z + WIDE) * M];
+                let out = off.into_iter().max().expect("four");
+                assert!(out >= 0, "{id:?} is {} um into the water at {p:?}", -out);
+                nearest = nearest.min(out);
+                sides = [0, 1, 2, 3].map(|k| sides[k] || off[k] == out);
+            }
+            round += usize::from(sides.iter().filter(|s| **s).count() > 1);
+        }
+    }
+    println!("{walking} of 12 walk beside water, {round} times past a corner of it, {nearest} um from it at the nearest");
+    assert!(walking >= 8 && round > 0, "{walking}, {round}");
+}
+
 #[test]
 fn a_kind_of_the_worlds_own_entries_roams_by_its_entry() {
     let mut w = W::new(0, 0);
