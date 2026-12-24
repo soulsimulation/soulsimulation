@@ -14,7 +14,7 @@
 use super::far::{Far, File, TILE_SIZE, TILES};
 use crate::effects::{Body, Change, ChangeRec, Effect, NodeState, Refusal, State, TransferRec};
 use crate::encode::Value;
-use crate::ids::Id;
+use crate::ids::{Hash, Id};
 use crate::world_model::Audience;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -284,6 +284,11 @@ impl Named {
         let mut out = std::mem::take(&mut self.left);
         out.extend(self.of.values_mut().flat_map(|(_, far)| far.take()));
         out
+    }
+
+    /// Every file that the large grounds name as they stand.
+    pub fn named(&self) -> BTreeSet<Hash> {
+        self.of.values().flat_map(|(_, far)| far.named()).collect()
     }
 }
 

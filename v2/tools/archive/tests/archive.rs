@@ -2199,7 +2199,9 @@ fn many_older_copies_go_a_few_at_a_time_and_none_another_index_names() {
     let mut left = named.clone();
     left.extend(elsewhere);
     assert_eq!(bundles_and_rows(&store).0, left);
-    assert_eq!(go(60, &BTreeSet::new()), 1, "nobody names it any more");
+    // The other index named it until now: a reader who has that one may still come for it.
+    assert_eq!(go(119, &BTreeSet::new()), 0, "a grace once more");
+    assert_eq!(go(120, &BTreeSet::new()), 1, "nobody names it any more");
     assert_eq!(bundles_and_rows(&store).0, named);
 }
 
