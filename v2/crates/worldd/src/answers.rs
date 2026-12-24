@@ -15034,6 +15034,12 @@ fn definitions_form_checked(c: &edit::Checked) -> Result<(), Refused> {
     Ok(())
 }
 
+/// TRIAL: how long this thread has computed.
+fn cpu() -> Duration {
+    let s = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap_or_default();
+    Duration::from_nanos(s.split(' ').next().and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+
 /// The way thread (0.135 R2): each lift's way search ([`engine::WayAsk::search`]), off the clock, in the order asked;
 /// each answer goes back to the clock as [`Event::Way`]. However the thread ends, the clock is told
 /// ([`Event::WaysGone`]), so no lift waits for a way that never comes.
@@ -15052,6 +15058,8 @@ fn way_searcher(events: Sender<Event>) -> std::io::Result<Sender<engine::Search>
             let _gone = Gone(events.clone());
             // A crew's search goes on a slice at a time, in turn with what else is asked, so none waits for a long one.
             let mut waiting: VecDeque<engine::Search> = VecDeque::new();
+            let mut took: BTreeMap<(Id, Option<Id>), (std::time::Instant, Duration, u32)> =
+                BTreeMap::new();
             loop {
                 if waiting.is_empty() {
                     match rx.recv() {
@@ -15091,7 +15099,20 @@ fn way_searcher(events: Sender<Event>) -> std::io::Result<Sender<engine::Search>
                     }
                     engine::Search::Drive(mut ask) => {
                         let none = sim::courses::driven::Found::Unsure(None);
+                        let key = (ask.thing, ask.intent);
+                        let t = std::time::Instant::now();
+                        let c = cpu();
                         let found = caught(|| Ok(ask.go_on())).unwrap_or(Some(none));
+                        let e = took.entry(key).or_insert((t, Duration::ZERO, 0));
+                        (e.1, e.2) = (e.1 + (cpu() - c), e.2 + 1);
+                        if let Some(f) = &found {
+                            let (first, used, slices) = *e;
+                            let what = match f {
+                                sim::courses::driven::Found::Way(w) => format!("a way of {} poses", w.len()),
+                                f => format!("{f:?}"),
+                            };
+                            eprintln!("SEARCH pid {} {key:?}: {:?} since it began, {used:?} its own work, {slices} slices: {what}", std::process::id(), first.elapsed());
+                        }
                         let Some(found) = found else {
                             waiting.push_back(engine::Search::Drive(ask));
                             continue;

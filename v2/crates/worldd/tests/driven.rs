@@ -84,6 +84,7 @@ impl Client {
 
     /// The answer to what was sent last; a progress answer (kind 3 with the µs left) is read past.
     fn answer(&mut self, verb: &str) -> Answer {
+        let asked = Instant::now();
         let a = loop {
             let mut len = [0u8; 4];
             self.0.read_exact(&mut len).expect("an answer");
@@ -111,7 +112,7 @@ impl Client {
             }
             other => panic!("an answer: {other:?}"),
         };
-        println!("{verb}: {answer:?}");
+        println!("{verb}: {answer:?} after {:?}", asked.elapsed());
         answer
     }
 
