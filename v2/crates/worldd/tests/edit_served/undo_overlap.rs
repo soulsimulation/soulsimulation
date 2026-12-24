@@ -37,20 +37,24 @@ fn i10415_what_comes_back_to_where_a_bicycle_stands_stands_beside_it() {
     };
     let far = |[x, z]: [i64; 2]| ((x - TO[0]).pow(2) + (z - TO[1]).pow(2)).isqrt();
     let (got, at) = asks(90, "undone", Asked::Undo);
-    let taken = (
-        "place".to_owned(),
-        None,
-        "taken".to_owned(),
-        Some(y.bicycle),
-    );
-    let left = got.left.iter().cloned();
-    let left: Vec<_> = left.map(|(id, f, n, w, o)| (id, (f, n, w, o))).collect();
-    assert_eq!(left, [(y.box_, taken)]);
+    let names = |got: &Got| {
+        let taken = (
+            "place".to_owned(),
+            None,
+            "taken".to_owned(),
+            Some(y.bicycle),
+        );
+        let left = got.left.iter().cloned();
+        let left: Vec<_> = left.map(|(id, f, n, w, o)| (id, (f, n, w, o))).collect();
+        assert_eq!(left, [(y.box_, taken)]);
+    };
+    names(&got);
     assert!(got.detail.contains(" m beside its place, at ("), "{got:?}");
     assert!((1..=3_000).contains(&far(at)), "{at:?}");
     let (_, back) = asks(120, "done again", Asked::Redo);
     assert_eq!(back, AWAY);
-    let (_, again) = asks(150, "undone again", Asked::Undo);
+    let (got, again) = asks(150, "undone again", Asked::Undo);
+    names(&got);
     assert!((1..=3_000).contains(&far(again)), "{again:?}");
     let (got, at) = asks(180, "the move before, undone", Asked::Undo);
     assert_eq!((at, got.left.len()), ([first.x / 1000, first.z / 1000], 0));

@@ -941,6 +941,8 @@ pub struct History {
     states: States,
     /// Who changed what since of the things the batches kept name.
     since: Since,
+    /// The things that an undo or a redo put beside their places and that still stand there.
+    beside: Asides,
     /// The `first` the next edit that writes nothing is told by (#8380): counted down from 2^53 - 1, the largest whole
     /// number a JavaScript reader holds exactly, so it is never an effect's sequence nor another kept edit's.
     nothing: u64,
@@ -975,6 +977,7 @@ impl History {
             limit,
             states: States::default(),
             since: Since::default(),
+            beside: Asides::new(),
             nothing: NOTHING_TOP,
             earlier: BTreeSet::new(),
         }
@@ -1077,7 +1080,7 @@ impl History {
         if part.effects.is_empty() {
             self.nothing -= 1;
         }
-        let batch = self.batch(before, live, part, step, told, nothing);
+        let batch = self.batch(before, live, part, step, told, nothing, &self.beside);
         self.since.watch(batch.ids());
         self.done.push_back(batch);
         self.trim();
@@ -1194,6 +1197,11 @@ impl History {
             false => self.undone.push(next),
         }
         self.trim();
+        self.beside.extend(&r.beside);
+        let tree = live.tree();
+        let at = |id| tree.node(tree.handle(id)?)?.place();
+        self.beside
+            .retain(|id, a| at(*id).is_some_and(|p| p.position == a.at));
         Ok(r)
     }
 
@@ -1280,7 +1288,9 @@ impl History {
             ),
         })?;
         let told = b.told.turned(event == EV_REDONE, at, actor);
-        let mut next = self.batch(&before, live, &part, b.step.clone(), told, b.first);
+        let mut stand = self.beside.clone();
+        stand.extend(&beside);
+        let mut next = self.batch(&before, live, &part, b.step.clone(), told, b.first, &stand);
         if let (Ok(back), Ok(writes)) = (&mut next.inverse, &b.inverse) {
             left::where_it_was_put(back, writes, &b.left);
         }
@@ -1322,7 +1332,8 @@ impl History {
         }
         let tree = live.tree();
         let unset = Unset::on(tree, &self.states);
-        let (mut writes, mut stays) = left::admit(&unset, inverse, &b.left, &self.since)?;
+        let (mut writes, mut stays) =
+            left::admit(&unset, inverse, &b.left, &self.since, &self.beside)?;
         let mut weather_stays = false;
         for Sky {
             which,
@@ -1368,7 +1379,8 @@ impl History {
         })
     }
 
-    /// The history's record of a committed part.
+    /// The history's record of a committed part, on a tree on which `beside` are the things put beside their places.
+    #[allow(clippy::too_many_arguments)]
     fn batch(
         &self,
         before: &Before,
@@ -1377,12 +1389,13 @@ impl History {
         step: Option<Step>,
         told: Told,
         nothing: u64,
+        beside: &Asides,
     ) -> Batch {
         let tree = live.tree();
         let unset = Unset::on(tree, &self.states);
         let inverse = inverse(before, &unset, part);
         let writes = inverse.as_deref().unwrap_or_default();
-        let left = left::left(&unset, writes, part);
+        let left = left::left(&unset, writes, part, beside);
         let root = tree.node(tree.root()).map(|n| n.id());
         let was = root.and_then(|r| before.nodes.get(&r)).map(|w| &*w.fields);
         let sky = (0..SKY.len())

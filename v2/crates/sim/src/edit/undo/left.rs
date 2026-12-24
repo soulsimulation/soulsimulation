@@ -18,7 +18,7 @@
 //!   gone, a definition that things are still of. It is named with the rest.
 
 use super::unset::Unset;
-use super::{SKY, WEATHER, Write, subtree};
+use super::{Asides, SKY, WEATHER, Write, subtree};
 use crate::activity::carry;
 use replica::activity;
 use replica::edit::{IN_USE, Refused, in_use_on, rows_written};
@@ -121,6 +121,18 @@ fn at(tree: &Tree, id: Id) -> Option<At> {
     })
 }
 
+/// Where `id` reads as standing: one that an undo put beside its place, and that nobody has moved since, stands at its
+/// place for the edits before.
+fn reads_at(tree: &Tree, id: Id, beside: &Asides) -> Option<At> {
+    let mut at = at(tree, id)?;
+    if let (Some(place), Some(a)) = (&mut at.place, beside.get(&id))
+        && place.position == a.at
+    {
+        place.position = a.from;
+    }
+    Some(at)
+}
+
 /// The node that a write is about; none for a link.
 pub(super) fn node_of(change: &Change) -> Option<Id> {
     match change {
@@ -186,10 +198,12 @@ fn of_the_sky(tree: &Tree, node: Id, field: u64) -> bool {
 }
 
 /// What the fact that `change` writes reads as now.
-fn reads(unset: &Unset<'_>, change: &Change) -> Reads {
+fn reads(unset: &Unset<'_>, change: &Change, beside: &Asides) -> Reads {
     let tree = unset.tree;
     match change {
-        Change::Remove { node } | Change::Reparent { node, .. } => Reads::Place(at(tree, *node)),
+        Change::Remove { node } | Change::Reparent { node, .. } => {
+            Reads::Place(reads_at(tree, *node, beside))
+        }
         Change::Set { node, field: k, .. } if of_the_sky(tree, *node, *k) => Reads::Nothing,
         // What a thing has by the entry it borrows is read by that entry alone.
         Change::Set { node, field: k, .. } if *k == F_BORROWS => {
@@ -225,10 +239,15 @@ fn reads(unset: &Unset<'_>, change: &Change) -> Reads {
 }
 
 /// What the edit whose inverse is `writes` and that wrote `part` left of each fact they change, on the tree after it.
-pub(super) fn left(unset: &Unset<'_>, writes: &[Write], part: &Part) -> Vec<Left> {
+pub(super) fn left(
+    unset: &Unset<'_>,
+    writes: &[Write],
+    part: &Part,
+    beside: &Asides,
+) -> Vec<Left> {
     let tree = unset.tree;
     let of = |(i, w): (usize, &Write)| Left {
-        reads: reads(unset, &w.change),
+        reads: reads(unset, &w.change, beside),
         kind: match &w.change {
             Change::Create { kind, .. } => Some(kind.clone()),
             c => node_of(c).and_then(|id| kind_of(tree, id)),
@@ -522,7 +541,13 @@ enum Then {
 }
 
 /// What becomes of `change`, whose fact the edit left as `left`.
-fn then(unset: &Unset<'_>, change: &Change, left: &Left, since: &Since) -> Result<Then, Refused> {
+fn then(
+    unset: &Unset<'_>,
+    change: &Change,
+    left: &Left,
+    since: &Since,
+    beside: &Asides,
+) -> Result<Then, Refused> {
     let tree = unset.tree;
     let Some(node) = node_of(change) else {
         return Ok(Then::Taken);
@@ -533,7 +558,7 @@ fn then(unset: &Unset<'_>, change: &Change, left: &Left, since: &Since) -> Resul
             _ => Then::Stays(Fact::There, Why::Gone),
         });
     };
-    let as_left = reads(unset, change) == left.reads;
+    let as_left = reads(unset, change, beside) == left.reads;
     let changed = |fact| Then::Stays(fact, Why::Changed(since.by(node, fact)));
     // Where a thing with a line is, or was let go of by one, is the world's own.
     let worlds_place = || {
@@ -648,6 +673,7 @@ pub(super) fn admit(
     writes: &[Write],
     left: &[Left],
     since: &Since,
+    beside: &Asides,
 ) -> Result<(Vec<Write>, Vec<Stays>), Refused> {
     let tree = unset.tree;
     let alive = |id: Id| tree.handle(id).is_some();
@@ -695,7 +721,7 @@ pub(super) fn admit(
                     done.insert(i);
                 }
             }
-            change => match then(unset, change, l, since)? {
+            change => match then(unset, change, l, since, beside)? {
                 Then::Taken => {}
                 Then::Done => {
                     done.insert(i);

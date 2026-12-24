@@ -170,6 +170,17 @@ impl W {
         Ok(r)
     }
 
+    /// An undo, or with `redo` a redo, that puts each thing of `asides` where they say.
+    pub(super) fn turn(&mut self, redo: bool, asides: &Asides) -> Result<Reversed, Refused> {
+        self.at += 1_000;
+        let (actor, live) = (self.creator(), &mut self.live);
+        let r = self
+            .history
+            .turn(redo, live, &self.world, actor, self.at, asides, &mut ok())?;
+        self.append(&r.part);
+        Ok(r)
+    }
+
     /// One effect from the world itself, written by `node`: what a Soul or a rule might do between edits.
     pub(super) fn foreign(&mut self, node: Id, change: Change) -> Arc<Part> {
         self.foreign_by(Actor::World, node, change)
