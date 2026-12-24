@@ -31,7 +31,7 @@ fn askers() -> [(Id, Vec3); 3] {
 
 /// The test world's town with walls 2.4 m high about `at` on its open ground: each a box, its middle's x and z from
 /// `at` and its half sizes, mm.
-fn town_walled(at: Vec3, walls: &[[i64; 4]]) -> (Town, Id) {
+pub(super) fn town_walled(at: Vec3, walls: &[[i64; 4]]) -> (Town, Id) {
     let mut facts = parse(&testworld::generate(1, 0).unwrap().text).unwrap();
     let Json::Obj(top) = &mut facts else {
         panic!("facts")
