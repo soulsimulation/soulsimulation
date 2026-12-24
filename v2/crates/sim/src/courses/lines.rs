@@ -218,7 +218,8 @@ fn against(line: &[Xz], p: Pose) -> bool {
         .filter(|w| w[0] != w[1] && off_piece(w[0], w[1], p.at).0 <= near)
         .map(|w| yaw_toward(w[1][0] - w[0][0], w[1][1] - w[0][1], 0).unwrap_or(0));
     let by = about.map(|y| turn(y, p.yaw).abs());
-    by.max_by_key(|t| ((t - 90_000).abs(), *t <= 90_000)).is_some_and(|t| t > 90_000)
+    by.max_by_key(|t| ((t - 90_000).abs(), *t <= 90_000))
+        .is_some_and(|t| t > 90_000)
 }
 
 /// The way a thing that turns on a circle of `radius` takes along `drawn`, its corners rounded, from its beginning to its
@@ -429,10 +430,16 @@ impl Along {
         let v = |w: &[Pose]| {
             let by = turn(w[0].yaw, w[1].yaw).abs();
             let far = len(minus(w[1].at, w[0].at));
-            let v2 = i128::from(SIDEWAYS) * i128::from(far) * 57_295_780 / (i128::from(by.max(1)) * 1000);
+            let v2 = i128::from(SIDEWAYS) * i128::from(far) * 57_295_780
+                / (i128::from(by.max(1)) * 1000);
             (by > 0 && far > 0).then(|| v2.isqrt() as i64)
         };
-        self.poses.windows(2).filter_map(v).min().unwrap_or(speed).min(speed)
+        self.poses
+            .windows(2)
+            .filter_map(v)
+            .min()
+            .unwrap_or(speed)
+            .min(speed)
     }
 
     /// The poses from `from` along it to `to`, both among them.
@@ -504,14 +511,22 @@ fn coupled(cars: &[Car], along: &Along, whole: Option<i64>) -> Vec<(usize, i64, 
         let [front, rear] = [m.half[1] + m.middle[1], m.half[1] - m.middle[1]];
         if back { [rear, front] } else { [front, rear] }
     };
-    let first = cars.first().and_then(|c| along.finds(c.at).into_iter().find(|(_, back)| !back));
+    let first = cars
+        .first()
+        .and_then(|c| along.finds(c.at).into_iter().find(|(_, back)| !back));
     let Some((first, _)) = first else {
         return Vec::new();
     };
     let mut near: Vec<(i64, usize, bool)> = Vec::new();
     for (k, c) in cars.iter().enumerate().skip(1) {
         let on = along.finds(c.at).into_iter();
-        near.extend(on.map(|(at, back)| (whole.map_or(first - at, |w| (first - at).rem_euclid(w)), k, back)));
+        near.extend(on.map(|(at, back)| {
+            (
+                whole.map_or(first - at, |w| (first - at).rem_euclid(w)),
+                k,
+                back,
+            )
+        }));
     }
     near.sort_unstable();
     let mut rear = ends(&cars[0].make, false)[1];
@@ -557,8 +572,13 @@ fn trails(
     // Where it takes a piece of the way's bends, beside where the first changes its speed.
     let mut breaks: Vec<i64> = at.to_vec();
     for a in &along.at {
-        let laps = whole.map_or(0..=0, |w| (lo - a - by).div_euclid(w)..=(hi - a - by).div_euclid(w));
-        breaks.extend(laps.map(|k| a + by + k * whole.unwrap_or(0)).filter(|b| (lo..hi).contains(b)));
+        let laps = whole.map_or(0..=0, |w| {
+            (lo - a - by).div_euclid(w)..=(hi - a - by).div_euclid(w)
+        });
+        breaks.extend(
+            laps.map(|k| a + by + k * whole.unwrap_or(0))
+                .filter(|b| (lo..hi).contains(b)),
+        );
     }
     breaks.sort_unstable();
     breaks.dedup_by(|b, a| *b - *a < 1_000);
@@ -612,7 +632,11 @@ pub fn lay(
     let Some(first) = cars.first() else {
         return refuse(NO_WAY, "nothing goes along it".into());
     };
-    let closed = way.line.first().zip(way.line.last()).is_some_and(|(a, b)| len(minus(*a, *b)) <= MEET);
+    let closed = way
+        .line
+        .first()
+        .zip(way.line.last())
+        .is_some_and(|(a, b)| len(minus(*a, *b)) <= MEET);
     let round = !section.returns || (closed && way.line.len() > 3);
     let across = |c: &Car| c.make.half[0] + c.make.middle[0].abs();
     let mut line = way.line.clone();
@@ -630,11 +654,21 @@ pub fn lay(
     let behind = coupled(cars, &along, lap);
     let (by, rear) = behind.last().map_or((0, 0), |&(k, by, back)| {
         let m = &cars[k].make;
-        (by, by + m.half[1] + if back { m.middle[1] } else { -m.middle[1] })
+        (
+            by,
+            by + m.half[1] + if back { m.middle[1] } else { -m.middle[1] },
+        )
     });
     let long = (2 * first.make.half[1]).max(first.make.half[1] + first.make.middle[1] + rear);
     if by >= whole {
-        return refuse(NO_WAY, format!("the way is {} mm long, and it reaches {} mm back", whole / 1000, by / 1000));
+        return refuse(
+            NO_WAY,
+            format!(
+                "the way is {} mm long, and it reaches {} mm back",
+                whole / 1000,
+                by / 1000
+            ),
+        );
     }
     // None of those behind takes a bend the first is out of too fast.
     let mut make = first.make.clone();
@@ -650,7 +684,11 @@ pub fn lay(
     let side = |plus: bool| doors.iter().all(|d| d[0] != 0 && (d[0] > 0) == plus);
     let (plus, minus) = (side(true), side(false));
     // Each stop where the way comes by it on the side of the door, the nearest such place, with the door abreast of it.
-    let widest = behind.iter().map(|b| across(&cars[b.0])).chain([across(first)]).max();
+    let widest = behind
+        .iter()
+        .map(|b| across(&cars[b.0]))
+        .chain([across(first)])
+        .max();
     let reach = widest.unwrap_or(0) + BESIDE;
     let mut calls: Vec<(i64, usize)> = Vec::new();
     for (k, &p) in stops.iter().enumerate() {
@@ -661,7 +699,14 @@ pub fn lay(
             .min_by_key(|b| (b.off, b.along));
         if let Some(b) = near {
             let at = b.along - door;
-            calls.push((if round { at.rem_euclid(whole) } else { at.clamp(by, whole) }, k));
+            calls.push((
+                if round {
+                    at.rem_euclid(whole)
+                } else {
+                    at.clamp(by, whole)
+                },
+                k,
+            ));
         }
     }
     calls.sort_unstable();
@@ -743,14 +788,23 @@ pub fn lay(
             stop,
         });
         adds(&mut course, &part, section.stands, half);
-        let at = if hauled.is_empty() { Vec::new() } else { passed(&part, from, to) };
+        let at = if hauled.is_empty() {
+            Vec::new()
+        } else {
+            passed(&part, from, to)
+        };
         for h in &mut hauled {
             let own = trails(&part, &at, &along, lap, h.by, &y)?;
             h.behind.stations.push(h.behind.course.stations.len());
             // It comes to the next stop at the same moment: what it is slower or faster by on its own piece of the way, a
             // few microseconds and on a hill a few milliseconds, it leaves earlier or later.
             let stands = section.stands + part.within - own.within;
-            adds(&mut h.behind.course, &own, stands, if h.back { 180_000 } else { 0 });
+            adds(
+                &mut h.behind.course,
+                &own,
+                stands,
+                if h.back { 180_000 } else { 0 },
+            );
         }
     }
     // It states the time within which it always comes to a stop: no longer than a lap.
@@ -769,7 +823,13 @@ pub fn lay(
 /// Adds to a lap the part of it that begins with a stand of `stands` and ends at the next stop, turned by `half`.
 fn adds(lap: &mut Course, part: &Course, stands: Micros, half: i64) {
     let last = part.stations.len() - 1;
-    for (k, (s, w)) in part.stations.iter().zip(&part.going.ways).take(last).enumerate() {
+    for (k, (s, w)) in part
+        .stations
+        .iter()
+        .zip(&part.going.ways)
+        .take(last)
+        .enumerate()
+    {
         lap.stations.push(Station {
             at: s.at,
             dwell: if k == 0 { stands } else { 0 },
@@ -820,7 +880,7 @@ pub fn begun(laid: &Laid, make: &Make, p: Pose, at_stop: i64, now: Micros) -> R<
     let table = laid.course.load()?;
     let (phase, off) = joins(&table, p, at_stop);
     if off > OFF {
-        return refuse(OFF_WAY, format!("it stands {} mm off its way", off / 1000));
+        return refuse(OFF_WAY, format!("it stands {} mm off its way from stop to stop", off / 1000));
     }
     let still = table.legs[table.legs.partition_point(|l| l.start <= phase) - 1]
         .stop

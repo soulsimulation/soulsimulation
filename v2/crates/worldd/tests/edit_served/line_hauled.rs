@@ -28,8 +28,15 @@ fn seeded(tag: &str) -> Line {
         ));
     };
     let solid = |[x, z]: [i64; 2], y: i64| format!("[0,0,{},{},0,0,{y},0,0]", x / 1000, z / 1000);
-    let mut x = -50_000;
-    add("engine", "locomotive", [x, -100_000], 90_000, solid(FIRST, 3_200));
+    // A hand's breadth from where it stands at the near stop, with the doors of them all abreast of it.
+    let mut x = -41_000;
+    add(
+        "engine",
+        "locomotive",
+        [x, -100_000],
+        90_000,
+        solid(FIRST, 3_200),
+    );
     for (id, apart) in CARS.iter().zip(APART) {
         x -= apart;
         add(id, "rail-wagon", [x, -100_000], 90_000, solid(CAR, 1_450));
@@ -120,8 +127,14 @@ fn i10182_what_a_line_hauls_takes_its_riders_there_and_back() {
     let bea_in = boards_on(&l, car_2, &mut bea, b);
     l.between(4_000);
     let rose = alone(&mut ada, "eden:rise");
-    println!("#10182 a rise between two stops: {} {}", rose.reason, rose.detail);
-    assert_eq!((rose.kind, rose.reason.as_str()), (2, "boarding-frame-away"));
+    println!(
+        "#10182 a rise between two stops: {} {}",
+        rose.reason, rose.detail
+    );
+    assert_eq!(
+        (rose.kind, rose.reason.as_str()),
+        (2, "boarding-frame-away")
+    );
 
     let was = goes_on(&l);
     drop(server);
@@ -181,7 +194,10 @@ fn i10182_whichever_comes_first_stops_before_who_is_on_the_rails() {
             l.near_of(id, half, b)
         });
         println!("#10182 nearest to her, there {to_far}: {near:?} um");
-        assert!(near.iter().all(|&n| n >= 280_000), "none touched her: {near:?}");
+        assert!(
+            near.iter().all(|&n| n >= 280_000),
+            "none touched her: {near:?}"
+        );
         goes(&l, &mut bea, [0, -108_000]);
         l.until("it goes on", |c| c.waits.is_none());
         near

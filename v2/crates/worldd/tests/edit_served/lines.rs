@@ -144,9 +144,7 @@ fn made(
     }
     let text = f.to_json();
     let nodes = import_eden::load(&text).expect("the facts load").nodes;
-    let ids: BTreeMap<String, Id> = (ids.iter())
-        .map(|&k| (k.to_owned(), nodes[k]))
-        .collect();
+    let ids: BTreeMap<String, Id> = (ids.iter()).map(|&k| (k.to_owned(), nodes[k])).collect();
     let w = seed_entries(&d, &text, 2, souls, Some(&entries));
     let author = creator(0xc9);
     static_creator(&w, author.0);
@@ -453,7 +451,12 @@ fn i10182_two_strangers_ride_and_get_off_at_different_stops() {
 
     // The walkers' ground had it while it stood there, and has the ground it left again.
     let cut = maps(&server);
-    println!("#10182 {cut} maps of where it began, stood and left");
+    let health = std::fs::read_to_string(l.w.dir.join("health.json")).unwrap_or_default();
+    let gauge = health.split_once("\"owed_maps\":").map_or("", |(_, o)| o);
+    println!(
+        "#10182 {cut} maps of where it began, stood and left, as the health file has it: {:?}",
+        gauge.split('}').next()
+    );
     assert!(cut >= 3, "{cut} maps");
 
     // Bea, some seconds' walk away, asks at the second stop with three seconds left, and is let in: it leaves later

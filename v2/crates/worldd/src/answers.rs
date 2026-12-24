@@ -9646,12 +9646,14 @@ impl Clock {
                 .map(Engine::waiting_ids)
                 .unwrap_or_default();
             for id in waiting {
+                let steer = self.engine.as_ref().is_some_and(|e| e.steer_waits(id));
+                let why = if steer { "way-search-off" } else { "carry-way-off" };
                 if let Some(e) = self.engine.as_mut() {
                     e.way_late(id);
                 }
                 if let Some(o) = self.open.get(&id) {
                     let (actor, sequence) = (o.actor, o.sequence);
-                    self.end(id, |c| c.refusal(actor, sequence, "carry-way-off"));
+                    self.end(id, |c| c.refusal(actor, sequence, why));
                 }
             }
         }
@@ -11767,9 +11769,14 @@ impl Clock {
             {
                 continue;
             }
-            // A lift still waiting for its way (0.135 R2) is refused by name; the way, when it comes, is dropped.
+            // A lift still waiting for its way (0.135 R2) is refused by name; the way, when it comes, is dropped. So is a
+            // steer (#4932), which names a next step.
+            let steer = self.engine.as_ref().is_some_and(|e| e.steer_waits(id));
             if self.engine.as_mut().is_some_and(|e| e.way_late(id)) {
-                self.end(id, |c| c.refusal(actor, sequence, "carry-way-late"));
+                self.end(id, |c| match steer {
+                    true => c.refused(actor, sequence, &engine::driven::late()),
+                    false => c.refusal(actor, sequence, "carry-way-late"),
+                });
                 continue;
             }
             // #9477: an act's answer and what the world does are one decision. One done in the tick before is answered
