@@ -622,6 +622,10 @@ impl Clock {
                 continue;
             };
             *o.refused.entry(no.reason.name).or_default() += 1;
+            #[cfg(debug_assertions)]
+            if std::env::var_os("WORLDD_TEST_MAP").is_some() {
+                eprintln!("worldd: test-owed: {}: {}", show(load), no.reason);
+            }
             // A stale answer is common and says nothing by itself: said once it has gone on for a while
             // ([`STALE_SAID`]). Something in the way is said at once.
             let stale = no.waits.is_none();
