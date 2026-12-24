@@ -164,9 +164,10 @@ fn i10401_what_went_behind_another_is_said_with_what_to_do() {
     assert!(stood.words.starts_with(&begins), "{}", stood.words);
     let begins = format!("the place {} is back by itself: the ", show(a));
     assert!(back.words.starts_with(&begins), "{}", back.words);
-    for (said, fact) in [(stood, "place"), (back, "there")] {
+    let stops = ", and stops before it when it comes round";
+    for (said, fact, more) in [(stood, "place", ""), (back, "there", stops)] {
         let ends = format!(
-            "{} it went behind has gone on; next: put it behind the other at a stop",
+            "{} it went behind has gone on{more}; next: put it behind the other at a stop",
             show(first)
         );
         assert!(said.words.ends_with(&ends), "{}", said.words);
@@ -177,6 +178,29 @@ fn i10401_what_went_behind_another_is_said_with_what_to_do() {
             (fact, "gone-on", Some(first))
         );
     }
+    // One whose first is gone altogether waits for no one.
+    let no_more = Id::new(Scope([0x77; 16]), 5).unwrap();
+    let gone = vec![stays(a, Fact::There, Why::GoneOn(no_more))];
+    let gone = left(&live, &open, gone).words;
+    let ends =
+        "is back by itself: what it went behind is gone; next: put it behind another at a stop";
+    assert!(gone.ends_with(ends), "{gone}");
+    // One that goes behind the same one again was not left by it.
+    let again = says_behind(&live, a, first);
+    assert_eq!(again.left, [name(CHANGED)]);
+    let ends = format!(
+        "{} again); next: change by hand what should be otherwise",
+        show(first)
+    );
+    assert!(again.words.ends_with(&ends), "{}", again.words);
+    let s = &again.stays[0];
+    assert_eq!((s.why.as_str(), s.other), ("behind", Some(first)));
+}
+
+fn says_behind(live: &Replica, thing: Id, first: Id) -> Said {
+    let open = |_: &Tree, _: Id| false;
+    let behind = stays(thing, Fact::Place, Why::Behind(first));
+    left(live, &open, vec![behind])
 }
 
 /// Many are counted: the words name three and stay within what an answer takes, and the facts are cut too.
