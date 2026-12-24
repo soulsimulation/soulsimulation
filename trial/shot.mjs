@@ -9,7 +9,7 @@ const c = spawn(bin, ['--headless=new', '--no-first-run', '--ignore-gpu-blocklis
   '--remote-debugging-port=9444', `--user-data-dir=${mkdtempSync(join(tmpdir(), 'shot-'))}`, '--window-size=1280,800', 'about:blank'], { stdio: 'ignore' });
 const end = (code) => { c.kill(); process.exit(code); };
 let tab;
-for (let i = 0; i < 60 && !tab; i++) { await sleep(500); try { tab = (await (await fetch('http://127.0.0.1:9444/json')).json()).find((t) => t.type === 'page'); } catch { /* not up */ } }
+for (let i = 0; i < 60 && !tab; i++) { await sleep(500); try { tab = (await (await fetch('http://localhost:9444/json')).json()).find((t) => t.type === 'page'); } catch { /* not up */ } }
 if (!tab) { console.log('SHOT: no browser'); end(1); }
 const ws = new WebSocket(tab.webSocketDebuggerUrl), waits = new Map(), errors = []; let n = 0;
 await new Promise((ok) => ws.addEventListener('open', ok));

@@ -54,8 +54,8 @@ git -C "$A" switch -q -c faster-walk; (cd "$A" && sed -i '/^pub const WALK/,/^};
 S=$RUNNER_TEMP/seat; mkdir -p "$S"; soul() { env HOME="$S" SOULS_HOME="$S/.souls" BRAIN_MODE=fake node "$S/soul.mjs" "$@"; }
 world() { ( cd "$B" && exec v2/tools/dev/run.sh --dir "$RUNNER_TEMP/my-world" --facts "$B/worlds/templates/pond-village/facts.json" --port 7700 ) > "$L/$1.log" 2>&1 & RUN=$!; up "$1" 'world ' && sleep 3; }
 at "fork B's own world, which stays: first start, its first build"
-if world b1; then ADDR=http://127.0.0.1:7700/w/dev/; curl -fsS "${ADDR}soul.mjs" -o "$S/soul.mjs"
-  CODE=$(soul pair "$ADDR" --name Pip | tail -1 | node -p 'JSON.parse(require("fs").readFileSync(0)).code'); curl -fsS -X POST -H 'content-type: application/json' -d "{\"code\":\"$CODE\",\"confirm\":true,\"test_person\":\"Ada\"}" http://127.0.0.1:7700/v1/pair/approve | cut -c1-200; echo
+if world b1; then ADDR=$(sed -n "s|^world  *\\(http[^ ]*\\).*|\\1|p" "$L/b1.log"); BASE=${ADDR%/w/*}; curl -fsS "${ADDR}soul.mjs" -o "$S/soul.mjs"
+  CODE=$(soul pair "$ADDR" --name Pip | tail -1 | node -p 'JSON.parse(require("fs").readFileSync(0)).code'); curl -fsS -X POST -H 'content-type: application/json' -d "{\"code\":\"$CODE\",\"confirm\":true,\"test_person\":\"Ada\"}" "$BASE/v1/pair/approve" | cut -c1-200; echo
   soul start | tail -1 | cut -c1-200; soul act life:join --wait | tail -1 | cut -c1-200; walk soul; soul act walk:0,0 --wait | tail -1 | cut -c1-120; else bad b1; fi; stop
 at "B takes A's feature over"
 git -C "$B" fetch -q "$A" faster-walk && git -C "$B" cherry-pick FETCH_HEAD 2>&1 | head -2
