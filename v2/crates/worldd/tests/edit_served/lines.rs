@@ -804,7 +804,7 @@ fn i10182_what_is_on_the_way_is_never_run_over_and_locks_nobody_in() {
 
 /// Somebody stands three metres before it at its stop: it stays there, inside its stop, for as long as they do, says for
 /// whom, and its rider gets off and on again; so it is after a restart, with nothing written for it; when they have gone
-/// it goes on. And a restart while a rider gets off at the next stop loses nobody and lets it go on.
+/// it goes on. And a restart while a rider gets off at a stop loses nobody and lets it go on.
 #[test]
 fn i10182_somebody_before_it_at_its_stop_keeps_it_there_and_no_restart_changes_that() {
     let l = seeded("line-nose", &ALL);
@@ -848,27 +848,48 @@ fn i10182_somebody_before_it_at_its_stop_keeps_it_there_and_no_restart_changes_t
     println!("#10182 it came {near} um near her");
     assert!(near >= 280_000, "it touched her");
 
-    // Ada begins to get off in the last second of the next stop, and the world is stopped half way through that.
-    l.at("stop_2");
-    let left = || {
-        let stopped = l.table().stopped(l.now()).ok().flatten();
-        stopped.map_or(0, |s| s.left)
-    };
-    while left() > M {
-        pass(&l.w, Duration::from_millis(100));
+    // Ada begins to get off in the last second of a stop, and the world is stopped half way through that: once before
+    // she has left her seat, where she still is then, and once on her way down.
+    let mut server = Some(server);
+    for (k, name, down) in [(1, "stop_2", false), (2, "stop_3", true)] {
+        l.at(name);
+        let left = || {
+            let stopped = l.table().stopped(l.now()).ok().flatten();
+            stopped.map_or(0, |s| s.left)
+        };
+        while left() > M {
+            pass(&l.w, Duration::from_millis(100));
+        }
+        let seat = l.seat(a);
+        ada.send_to("eden:rise", None, BTreeMap::new());
+        pass(&l.w, Duration::from_millis(150));
+        for _ in 0..20 {
+            if !down || l.seat(a).0 != l.bus {
+                break;
+            }
+            pass(&l.w, Duration::from_millis(50));
+        }
+        let said = l.says();
+        assert_eq!((said.at, said.waits), (Some(k), Some((Some(a), None))));
+        assert_eq!(l.seat(a) != seat, down, "how far she is at {name}");
+        drop(server.take());
+        server = Some(l.serve(&[]).0);
+        let from = l.now();
+        l.until("it goes on", |c| c.at.is_none() && c.waits.is_none());
+        println!(
+            "#10182 after a restart at {name} it left within {} ms",
+            (l.now() - from) / 1_000
+        );
+        assert!(l.now() - from < 22 * M, "it waits for nobody");
+        if down {
+            let far = l.off_stop(a, name);
+            println!("#10182 Ada stands {far} mm from {name}");
+            assert!(far < 4_000, "by the stop");
+        } else {
+            assert_eq!(l.seat(a), seat, "in her seat");
+        }
+        ada = again(&l, &ada);
     }
-    ada.send_to("eden:rise", None, BTreeMap::new());
-    pass(&l.w, Duration::from_millis(300));
-    let said = l.says();
-    assert_eq!((said.at, said.waits), (Some(1), Some((Some(a), None))));
-    drop(server);
-    let (_server, _) = l.serve(&[]);
-    l.until("it goes on without her", |c| {
-        c.at.is_none() && c.waits.is_none()
-    });
-    let far = l.off_stop(a, "stop_2");
-    println!("#10182 Ada stands {far} mm from the second stop");
-    assert!(far < 4_000, "by the stop");
 }
 
 /// The way is moved towards the side its rider gets off on: she stands where the thing would be drawn to. It stays where
@@ -904,7 +925,10 @@ fn i10182_it_is_never_drawn_onto_its_way_over_whoever_got_off() {
     let (_, why) = said.fault.expect("why it stands");
     println!("#10182 {why}");
     assert!(why.contains(&replica::world_model::show(a)), "{why}");
+    // Once she has stepped down.
+    pass(&l.w, Duration::from_secs(3));
     let row = l.seat(a);
+    assert_eq!(row.0, l.w.ground);
     pass(&l.w, Duration::from_secs(10));
     assert_eq!(where_is(&l.w, l.bus), stood, "it was drawn over her");
     assert_eq!(l.seat(a), row, "nobody moved her");
@@ -970,13 +994,19 @@ fn i10182_one_whose_entry_lost_its_line_comes_to_a_stand() {
     boards(&l, &mut ada, a);
     l.between(3_000);
     drop(server);
-    let entry = l.w.dir.join("entries/open_bus.json");
+    // As a release brings it to a world that runs.
+    let release = l.w.dir.parent().unwrap().join("release");
+    std::fs::create_dir_all(&release).unwrap();
+    let entry = l.w.dir.join("entries/eden.open_bus.json");
     let mut with = json::parse(&std::fs::read_to_string(&entry).expect("its entry")).unwrap();
     let json::Value::Obj(all) = &mut with else {
         panic!("an entry")
     };
     all.retain(|(k, _)| k != "ride");
-    std::fs::write(&entry, with.to_json()).expect("written");
+    std::fs::write(release.join("open_bus.json"), with.to_json()).expect("written");
+    let (status, out) = entries_cmd("stage", &l.w.dir, &release);
+    assert!(status == 0 && out.contains("1 changed"), "{out}");
+    supervisor::deploy::swap_entries(&l.w.dir, true).unwrap();
     let (_server, _) = l.serve(&[]);
     l.until("it runs no line", |c| *c == Calls::default());
     assert!(l.course().is_none(), "on no course");
