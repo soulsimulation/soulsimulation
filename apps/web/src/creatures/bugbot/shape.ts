@@ -205,7 +205,7 @@ function flows(): Line[] {
         let [P, d] = spot(mid); const [Q] = spot(mid + half), [O] = spot(mid - half);
         let r = clamp(len(sub(Q, O)) * 0.56, 0.0032, 0.0175) * (0.82 + 0.16 * Math.sin(PI * t));
         SPIRALS.forEach((S, n) => {
-          if (S.a * side < 0) return; const e = eyes[n][0], v = sub(P, e), q = len(v), R = S.r + S.tube + 0.002; if (q >= R * 2.2) return;
+          if (S.a * side < 0) return; const e = eyes[n][0], v = sub(P, e), q = len(v), R = S.r + S.tube * 0.45; if (q >= R * 2.2) return;
            const to = Math.sqrt(q * q + R * R * (1 - (q / (R * 2.2)) ** 2)); d = unit(sub(add(e, mul(v, to / q)), BELLY_FROM)); P = cast(coreField, BELLY_FROM, d, 0.16); r *= mix(0.72, 1, q / (R * 2.2));
         });
         line.push([...mad(P, d, -0.22 * r), r, ...d]);
@@ -215,7 +215,7 @@ function flows(): Line[] {
   }
   SPIRALS.forEach((s, i) => {
     const [P, d] = eyes[i], x = unit(cross([0, 1, 0], d)), y = cross(d, x), line: Line = [];
-    for (let k = 0; k <= 34; k++) { const t = k / 34, w = s.spin * t * s.turns * 2 * PI + 0.8, q = s.r * (1 - 0.62 * smooth(0.35, 1, t)); line.push([...add(mad(P, d, 0.0035 - 0.002 * smooth(0.4, 1, t)), add(mul(x, q * Math.cos(w)), mul(y, q * 0.84 * Math.sin(w)))), s.tube * (1 - 0.38 * smooth(0.45, 1, t)), ...d]); }
+    for (let k = 0; k <= 34; k++) { const t = k / 34, w = s.spin * t * s.turns * 2 * PI + 0.8, q = s.r * (1 - 0.62 * smooth(0.35, 1, t)); line.push([...add(mad(P, d, -0.0012 - 0.0015 * smooth(0.4, 1, t)), add(mul(x, q * Math.cos(w)), mul(y, q * 0.84 * Math.sin(w)))), s.tube * (1 - 0.38 * smooth(0.45, 1, t)), ...d]); }
     made.push(line);
   });
   return made;

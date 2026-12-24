@@ -11,7 +11,7 @@ export type Glazes = {
 };
 export const COLOURINGS: Record<string, Glazes> = {
   amber: { body: '#e06408', deep: '#b63a06', rust: '#6e1c0a', pale: '#efe6cd', spot: '#2ba6d6', spotDeep: '#0d4f8c', spotEdge: '#0a1030', lip: '#ec7a12', limb: '#e9dcc0', bandDark: '#1c0d0b', bandWarm: '#8c2c0c', tip: '#e4701a', under: '#030b0b', underLit: '#2c7f76', eye: '#050609', eyeLit: '#16243c', mask: '#ece4cb' },
-  violet: { body: '#4f7fc4', deep: '#6a3f9e', rust: '#3a1a58', pale: '#d9d3ea', spot: '#12121c', spotDeep: '#07070d', spotEdge: '#2b1746', lip: '#e2622a', limb: '#ef7a2c', bandDark: '#a3300e', bandWarm: '#d9551a', tip: '#f08a34', under: '#0a0714', underLit: '#45306e', eye: '#0a2f38', eyeLit: '#2fb3b0', mask: '#9a5fae' },
+  violet: { body: '#4f7fc4', deep: '#6a3f9e', rust: '#3a1a58', pale: '#d9d3ea', spot: '#12121c', spotDeep: '#07070d', spotEdge: '#2b1746', lip: '#e2622a', limb: '#ef7a2c', bandDark: '#a3300e', bandWarm: '#d9551a', tip: '#f08a34', under: '#0a0714', underLit: '#45306e', eye: '#0a2f38', eyeLit: '#2fb3b0', mask: '#cdb9dc' },
   lemon: { body: '#f0b21c', deep: '#dc860e', rust: '#94560c', pale: '#f6f0dc', spot: '#1c66a8', spotDeep: '#0c3566', spotEdge: '#e9efe9', lip: '#f3efe0', limb: '#d99a3a', bandDark: '#1d120a', bandWarm: '#7a4712', tip: '#2a1a0c', under: '#0b0a08', underLit: '#4a4530', eye: '#060608', eyeLit: '#2a2a36', mask: '#f3ecd4' },
   rose: { body: '#dd4a6c', deep: '#b8244e', rust: '#5f0f2c', pale: '#f3dfd6', spot: '#151018', spotDeep: '#08060a', spotEdge: '#5a1230', lip: '#f0a02c', limb: '#ef9a3e', bandDark: '#8a2a12', bandWarm: '#d8601e', tip: '#d43a78', under: '#04130f', underLit: '#1f7a5e', eye: '#0a1c34', eyeLit: '#3f8fd0', mask: '#efb04a' },
   moss: { body: '#4f9a6a', deep: '#22694e', rust: '#4a3a14', pale: '#e6ead2', spot: '#e4c23c', spotDeep: '#b0761a', spotEdge: '#10281e', lip: '#d8a63a', limb: '#dfe2c6', bandDark: '#0f2019', bandWarm: '#5c5a1a', tip: '#e0a838', under: '#050c12', underLit: '#28506e', eye: '#0c0808', eyeLit: '#5a2a16', mask: '#e8ecd6' },
@@ -50,11 +50,12 @@ const shellPoint = (f: Form, a: number, s: number) => { const r = 0.86 * s, w = 
 
 type Pots = Record<keyof Glazes, V>;
 type Brush = (d: Dab, P: V, n: V, p: number, q: number, form: Form) => void;
-function brushes(pot: Pots, shell: Form): Record<string, Brush> {
+function brushes(pot: Pots, shell: Form, own: number): Record<string, Brush> {
   if (!SPOTS[0].at) for (const s of SPOTS) { // each spot lies in the surface: its own flat axes there
     const r = shellPoint(shell, s.a, s.s), up = shellPoint(shell, s.a, s.s - 0.04).p, y0 = unit([up[0] - r.p[0], up[1] - r.p[1], up[2] - r.p[2]]), x0 = unit([y0[1] * r.n[2] - y0[2] * r.n[1], y0[2] * r.n[0] - y0[0] * r.n[2], y0[0] * r.n[1] - y0[1] * r.n[0]]), c = Math.cos(s.t), k = Math.sin(s.t);
     s.at = r.p; s.x = [0, 1, 2].map((i) => x0[i] * c + y0[i] * k); s.y = [0, 1, 2].map((i) => y0[i] * c - x0[i] * k);
   }
+  const drop = pot.spotDeep[1] < pot.spotEdge[1] ? pot.spotDeep : pot.spotEdge;
   marks ??= PITS.map(([a, s, r]) => ({ at: shellPoint(shell, a, s).p, r }));
   const pit = (d: Dab, k: number, depth: number, c: V) => { over(d, c, k * 0.92); d.h -= depth * k; d.r = mix(d.r, 0.5, k); d.o *= 1 - 0.6 * k; };
   const banded = (d: Dab, P: V, at: number, centre: number, half: number, salt: number, around: number) => { // a brushed ring: dark at its edges, warm where it is thin
@@ -80,7 +81,7 @@ function brushes(pot: Pots, shell: Form): Record<string, Brush> {
         if (o.dark) u *= 1 - 0.42 * v; // a drop with its point down
         const w = Math.atan2(v, u), e = Math.hypot(u, v) * (1 + 0.05 * Math.sin(2 * w + o.a) + 0.035 * Math.sin(3 * w + o.s * 9)) + 0.05 * f, line = 0.5 + 0.5 * Math.sin(w * 34 + 2.2 * Math.sin(w * 9 + o.a) + 5 * mist(P, 120, o.a));
         const all = 1 - smooth(0.97, 1.05, e); if (all <= 0 && e > 1.4) continue;
-        over(d, pot.rust, 0.35 * (1 - smooth(1.0, 1.30, e)) * (1 - all)); over(d, o.dark ? pot.spotDeep : pot.spotEdge, all);
+        over(d, pot.rust, 0.35 * (1 - smooth(1.0, 1.30, e)) * (1 - all)); over(d, o.dark ? drop : pot.spotEdge, all);
         d.h += 0.00050 * (1 - smooth(0.84, 1.10, e)) * smooth(0.50, 0.92, e);                    // a low wall of glaze round it
         if (!o.dark) {
           const inn = 1 - smooth(0.66, 0.78, e + 0.05 * fine), depth = smooth(0.05, 0.75, e); over(d, pot.spot, inn); over(d, pot.spotDeep, inn * clamp(0.85 * depth * depth + 0.30 * (line - 0.5) * smooth(0.12, 0.5, e)));
@@ -103,7 +104,9 @@ function brushes(pot: Pots, shell: Form): Record<string, Brush> {
           over(d, pot.rust, 0.25 * front * (1 - smooth(1, 2.6, e))); pit(d, front * (1 - smooth(0.7, 1.12, e)), 0.0016, pot.bandDark);
         }
         for (const [x, y, r] of [[0.0035, 0.0165, 0.0015], [-0.0028, 0.0205, 0.0009], [0.0145, -0.0330, 0.0034], [-0.0205, -0.0300, 0.0013], [0.0215, -0.0265, 0.0009]]) {
-          const e = Math.hypot(P[0] - x, (P[1] - y) * 0.86) / r; if (e < 3) { over(d, pot.rust, 0.25 * front * (1 - smooth(1, 2.2, e))); pit(d, front * (1 - smooth(0.7, 1.12, e)), Math.min(0.0014, r * 0.7), pot.bandDark); }
+          // Every colouring has them elsewhere. The relief is one for all, so these are drawn in colour only.
+          const k = own * 7 + r * 9e3, e = Math.hypot(P[0] * (own % 2 ? -1 : 1) - x - (own ? 0.0050 * Math.sin(k) : 0), (P[1] - y - (own ? 0.0045 * Math.cos(k * 1.7) : 0)) * 0.86) / (r * (own ? 0.8 + 0.3 * Math.sin(k * 2.3) : 1));
+          if (e < 3) { over(d, pot.rust, 0.25 * front * (1 - smooth(1, 2.2, e))); over(d, pot.bandDark, 0.94 * front * (1 - smooth(0.7, 1.12, e))); }
         }
       }
       for (const k of [1, -1]) { const e = Math.hypot(P[0] - k * 0.0205, P[2]); if (P[1] > 0.02) { over(d, pot.bandWarm, 0.55 * (1 - smooth(0.0100, 0.0165, e + 0.004 * m))); over(d, pot.bandDark, 0.9 * (1 - smooth(0.0085, 0.0105, e + 0.002 * m))); } }
@@ -146,7 +149,7 @@ const kindOf = (f: Form) => (f.name === 'shell' ? 'shell' : f.name === 'head' ? 
 export type Picture = { size: number; colour: Uint8Array; relief: Uint8Array; shine: Uint8Array };
 /** Draws a colouring. `colourOnly` skips relief and shine, which all colourings share. */
 export function paint(size: number, name: string, colourOnly = false): Picture {
-  const glazes = COLOURINGS[name], pot = Object.fromEntries(Object.entries(glazes).map(([k, v]) => [k, linear(v)])) as Pots, all = parts(), brush = brushes(pot, all[0]);
+  const glazes = COLOURINGS[name], pot = Object.fromEntries(Object.entries(glazes).map(([k, v]) => [k, linear(v)])) as Pots, all = parts(), brush = brushes(pot, all[0], Object.keys(COLOURINGS).indexOf(name));
   const colour = new Uint8Array(size * size * 4), relief = new Uint8Array(colourOnly ? 0 : size * size * 4), shine = new Uint8Array(colourOnly ? 0 : size * size * 4), k = size / 1024;
   for (let i = 0; i < size * size; i++) { colour[i * 4 + 3] = 255; if (!colourOnly) { relief.set([128, 128, 255, 255], i * 4); shine.set([255, 50, 0, 255], i * 4); } }
   const d: Dab = { c: [0, 0, 0], h: 0, r: 0.2, o: 1, g: 0 };
