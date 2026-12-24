@@ -262,7 +262,11 @@ fn i10415_what_stands_beside_its_place_is_named_unless_it_is_not_for_everyone() 
     let says = |hidden: Hidden<'_>| said(live.tree(), &entries, hidden, &r, false).unwrap();
     let first = a.min(b);
     let open = says(&|_, _| false);
-    assert!(open.words.contains("is 2.0 m beside its place"), "{}", open.words);
+    assert!(
+        open.words.contains("is 2.0 m beside its place"),
+        "{}",
+        open.words
+    );
     assert!(open.words.contains(&show(first)) && open.words.contains("(and 1 more"));
     assert_eq!((open.stays.len(), open.stays[0].other), (2, Some(by)));
     let one = says(&|_, id| id == first || id == by);

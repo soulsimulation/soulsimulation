@@ -153,7 +153,12 @@ pub fn said(
         says.extend((went.len() > NAMED_MOST).then(|| format!("{} so in all", went.len())));
     }
     for (what, named, all, kept) in [
-        (CHANGED, "what was changed since stays", &changed, kept.len()),
+        (
+            CHANGED,
+            "what was changed since stays",
+            &changed,
+            kept.len(),
+        ),
         (NO_UNDO, "what has no undo stays", &never, 0),
     ] {
         if all.is_empty() && kept == 0 {
@@ -187,12 +192,7 @@ pub fn said(
 }
 
 /// Which `thing` stands beside its place, how far and for what, and how many `more` do; none that may be named: how many.
-fn beside(
-    tree: &Tree,
-    hidden: Hidden<'_>,
-    thing: Option<(&Id, &Aside)>,
-    more: usize,
-) -> String {
+fn beside(tree: &Tree, hidden: Hidden<'_>, thing: Option<(&Id, &Aside)>, more: usize) -> String {
     let Some((thing, a)) = thing else {
         return match more {
             1 => "one that is not for everyone stands beside its place".to_owned(),
