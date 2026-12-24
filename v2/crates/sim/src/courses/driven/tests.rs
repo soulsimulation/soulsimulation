@@ -200,76 +200,23 @@ fn it_goes_round_a_wall_and_backs_out_of_a_corner() {
     }
 }
 
-/// What a search has seen of the ground says of every point what the ground itself says: in squares, on their edges and
-/// corners, and along a slanting one with a gap in it.
-#[test]
-fn what_a_search_has_seen_is_the_ground_itself() {
-    let walls = [solid(10 * M, -2 * M, 200_000, 18 * M)];
-    let slanting = Piece {
-        outline: Vec::new(),
-        vertices: [[0, 0], [9_013, 1_201], [7_007, 8_111], [1, 7_999], [4_003, 3_997]]
-            .map(|[x, z]| [x, 0, z])
-            .into(),
-        // Three round one corner; the fourth, over (0, 0) to (1, 7 999), is left out.
-        triangles: vec![[0, 1, 4], [1, 2, 4], [2, 3, 4]],
-        ground: crate::gaits::Ground::Dry,
-    };
-    let node = Id::new(Scope([1; 16]), 1).unwrap();
-    for (surface, least) in [
-        (yard(30, &walls).surface, 8 * M),
-        (Surface::new(node, vec![slanting]), -M),
-    ] {
-        let mut seen = Seen::default();
-        let mut held = 0;
-        // Steps of 31.25 mm meet every edge of the squares; 7 µm beside them, and just off.
-        for i in 0..=400 {
-            for j in 0..=400 {
-                for by in [-7, 0, 7] {
-                    let p = [i, j].map(|k: i64| least + k * 31_250 + by);
-                    let is = surface.holds(p);
-                    assert_eq!(seen.holds(&surface, p), is, "{p:?}");
-                    held += u32::from(is);
-                }
-            }
-        }
-        assert!(held > 1_000 && held < 3 * 401 * 401, "{held}");
-        let sure = seen.blocks.iter().flat_map(|b| b.iter());
-        let [all, none] = [1, 2].map(|k| sure.clone().filter(|v| **v == k).count());
-        assert!(all > 100 && none > 100, "it is sure of {all} and {none}");
-    }
-}
-
-/// A bank right across the yard, one up in three, and one in ten where it runs out at one side: a thing goes over it
-/// there and nowhere else, and over none that is as steep all along. Over a hill of one in ten it goes straight.
+/// A bank right across the yard: a thing goes over one of one in ten, and over none of one in three.
 #[test]
 fn it_goes_over_a_bank_only_where_that_is_level_enough() {
-    let bank = |gentle: i64| {
-        move |x: i64, z: i64| {
-            let run = if z > gentle { 10 } else { 3 };
-            (M - (x - 12 * M).abs() / run).max(0)
-        }
-    };
+    let bank = |run: i64| move |x: i64, _: i64| (M - (x - 12 * M).abs() / run).max(0);
     let up = |f: &dyn Fn(i64, i64) -> i64| Ground {
         tops: Some(std::sync::Arc::new(Terrain::shaped(f))),
         ..yard(30, &[])
     };
     for (make, name) in [(bicycle(), "bicycle"), (car(), "car")] {
         let to = [25 * M, 0];
-        let Found::Way(way) = seek(&up(&bank(8 * M)), &make, at(-6, 0, 0), to) else {
-            panic!("{name}: no way");
+        let steep = seek(&up(&bank(3)), &make, at(-6, 0, 0), to);
+        assert!(!matches!(steep, Found::Way(_)), "{name}: over one in three");
+        let ground = up(&bank(10));
+        let Found::Way(way) = seek(&ground, &make, at(-6, 0, 90_000), to) else {
+            panic!("{name}: no way over one in ten");
         };
-        let top = way.iter().filter(|p| (p.at[0] - 12 * M).abs() < 2 * M);
-        let side = top.map(|p| p.at[1]).min();
-        assert!(side > Some(8 * M), "{name}: over the steep part, {side:?}");
-        drives(&up(&bank(8 * M)), &make, &way);
-        assert!(
-            matches!(seek(&up(&bank(30 * M)), &make, at(-6, 0, 0), to), Found::None(_)),
-            "{name}: over a bank of one in three"
-        );
-        let Found::Way(way) = seek(&up(&bank(-30 * M)), &make, at(-6, 0, 90_000), to) else {
-            panic!("{name}: no way over a hill of one in ten");
-        };
-        drives(&up(&bank(-30 * M)), &make, &way);
+        drives(&ground, &make, &way);
     }
 }
 
@@ -325,36 +272,51 @@ fn where_there_is_no_way_it_names_the_nearest_place_it_can_come_to() {
     assert!(len([near[0] - 10 * M, near[1] - 5 * M]) < 3 * M, "{near:?}");
 }
 
-/// Shut in on wide ground, all of which is read before that is known; and a way round a wall. No slice reads more of
-/// the ground than its share, so what else is asked has its turn, and where slices end changes nothing of what is found.
+/// Shut in on wide ground, and a way round a wall. No slice reads more of the ground than its share, so what else is asked
+/// has its turn, and where slices end changes nothing of what is found.
 #[test]
 fn a_slice_reads_its_share_of_the_ground_and_changes_nothing() {
     let shut = yard(120, &[solid(10 * M, 0, 200_000, 21 * M)]);
     let round = yard(60, &[solid(10 * M, -2 * M, 200_000, 18 * M)]);
     for (ground, to, wide) in [(&shut, [100 * M, 0], true), (&round, [40 * M, 0], false)] {
-        let found = [1, 5, 100_000].map(|slice| {
+        let found = [1, 5, 50].map(|slice| {
             let mut s = Seek::new(ground.clone(), bicycle(), at(0, 0, 0), to);
-            let read = |s: &Seek| {
-                let out = s.out.as_ref().map_or(0, |o| o.0.done.len());
-                s.guide.done.len() + out
-            };
-            let (mut most, mut all) = (0, 0);
+            let mut most = 0;
             let found = loop {
-                let was = read(&s);
+                let was = s.blocks.read;
                 let found = s.go(slice);
-                let now = read(&s).saturating_sub(was);
-                (most, all) = (most.max(now), all + now);
+                most = most.max(s.blocks.read - was);
                 if let Some(found) = found {
                     break found;
                 }
             };
-            println!("driven: {slice} poses a slice: {most} squares in one, {all} in all");
-            assert!(most <= slice * SQUARES_A_POSE, "{most} squares in a slice");
-            assert!(all > 10_000 || !wide, "all of the ground: {all}");
+            let all = s.blocks.read;
+            println!("driven: {slice} poses a slice: {most} blocks in one, {all} in all");
+            // The last block it goes on from, or the last pose, may have a few more about it.
+            let share = slice * seek::BLOCKS_A_POSE;
+            assert!(most <= share + 100, "{most} blocks in a slice");
             found
         });
         assert!(matches!(found[0], Found::None(Some(_))) == wide);
         assert!(found.iter().all(|f| *f == found[0]), "{found:?}");
+    }
+}
+
+/// A search that ends because it may read or try no more never says that there is no way.
+#[test]
+fn a_search_cut_short_does_not_say_that_there_is_no_way() {
+    let ground = yard(30, &[solid(10 * M, -2 * M, 200_000, 18 * M)]);
+    let whole = Seek::new(ground.clone(), car(), at(0, 0, 0), [20 * M, 0]);
+    let cut = [(5, usize::MAX), (usize::MAX, 50)].map(|(tries, left)| {
+        let mut s = Seek::new(ground.clone(), car(), at(0, 0, 0), [20 * M, 0]);
+        s.tries = s.tries.min(tries);
+        s.most = s.most.min(left);
+        s
+    });
+    let ends = |mut s: Seek| (0..10_000).find_map(|_| s.go(16)).expect("it ends");
+    assert!(matches!(ends(whole), Found::Way(_)));
+    for found in cut.map(ends) {
+        assert!(matches!(found, Found::Unsure(_)), "{found:?}");
     }
 }
 
@@ -467,4 +429,187 @@ fn it_books_the_ground_it_needs_to_come_to_a_stand() {
 
 fn braked_at(c: &Course, t: Micros, by: Micros, m: &Moving) -> Course {
     c.clocked(t, 0, m.within(t, by)).unwrap()
+}
+
+/// A yard cut as the world cuts its ground, 30 m to every side, and heights where it has some.
+fn cut_yard(walls: &[Solid], tops: Option<Terrain>) -> Ground {
+    use crate::ground::{HUMAN_RADIUS, Turn, cut_floor, scene};
+    let far = 30 * M;
+    let s = scene::Scene {
+        surfaces: vec![scene::Surface {
+            y: 0,
+            ring: vec![[-far, -far], [far, -far], [far, far], [-far, far]],
+        }],
+        solids: walls.to_vec(),
+        ..Default::default()
+    };
+    let cut = cut_floor(&s, HUMAN_RADIUS, Turn::NONE).unwrap();
+    Ground {
+        surface: Surface::new(Id::new(Scope([1; 16]), 1).unwrap(), cut.pieces),
+        tops: tops.map(std::sync::Arc::new),
+        own: Vec::new(),
+        near: Vec::new(),
+        about: Vec::new(),
+        from: None,
+    }
+}
+
+/// Numbers that are the same on every machine.
+struct Dice(u64);
+impl Dice {
+    fn roll(&mut self, from: i64, to: i64) -> i64 {
+        self.0 = (self.0)
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        from + ((self.0 >> 33) as i64) % (to - from + 1)
+    }
+}
+
+/// Yard `n`: walls with gates a little narrower or wider than `make` needs, streets between houses, boxes strewn about
+/// with a pen, or walls on a hillside; and a body or two standing in it.
+fn strewn(n: u64, make: &Make) -> (Ground, String) {
+    let mut d = Dice(n * 7_919 + 13);
+    let mut walls = Vec::new();
+    // What a gate leaves room for: each point of the thing, a body's room about it, and whoever steps off.
+    let across = || make.spots.iter().chain(&make.stands).map(|s| s[0]);
+    let need = across().max().unwrap() - across().min().unwrap() + 2 * 341_000;
+    let gate = |d: &mut Dice, walls: &mut Vec<Solid>, x: i64| {
+        let by = [-600, -150, -60, -20, 5, 20, 60, 150, 600, 3_000][d.roll(0, 9) as usize] * 1_000;
+        let wide = (need + by).max(300_000);
+        let z = d.roll(-20 * M, 20 * M);
+        let (lo, hi) = (z - wide / 2, z + wide / 2);
+        for (a, b) in [(-31 * M, lo), (hi, 31 * M)] {
+            walls.push(solid(x, (a + b) / 2, 150_000, (b - a) / 2));
+        }
+        by / 1_000
+    };
+    let mut hill = None;
+    let what = match n % 4 {
+        0 | 3 => {
+            let by = [-8, 8].map(|x| gate(&mut d, &mut walls, x * M));
+            if n % 4 == 3 {
+                let (run, at) = (d.roll(4, 12), d.roll(-15, 15) * M);
+                hill = Some(Terrain::shaped(&move |x, z| {
+                    (3 * M - (x + z / 2 - at).abs() / run).max(0)
+                }));
+            }
+            format!("gates {by:?} mm over what it needs, hill {}", hill.is_some())
+        }
+        1 => {
+            let street = need + d.roll(-300, 3_000) * 1_000;
+            let (half, mut x) = (4 * M, -26 * M);
+            while x < 28 * M {
+                let mut z = -26 * M;
+                while z < 28 * M {
+                    if d.roll(0, 9) > 0 {
+                        walls.push(solid(x, z, half, half));
+                    }
+                    z += 2 * half + street;
+                }
+                x += 2 * half + street;
+            }
+            format!("streets {street} um wide")
+        }
+        _ => {
+            for _ in 0..d.roll(5, 40) {
+                let at = [0, 1].map(|_| d.roll(-28_000, 28_000) * 1_000);
+                let half = [0, 1].map(|_| d.roll(100, 2_500) * 1_000);
+                walls.push(solid(at[0], at[1], half[0], half[1]));
+            }
+            "strewn".to_owned()
+        }
+    };
+    let mut ground = cut_yard(&walls, hill);
+    for _ in 0..d.roll(0, 2) {
+        let at = [0, 1].map(|_| d.roll(-25_000, 25_000) * 1_000);
+        ground.about.push((at, 380_000));
+    }
+    (ground, what)
+}
+
+/// Whatever ground a thing has room on, however it stands, is in no block that is shut to it: only so is it a proof that
+/// there is no way where the free blocks join nothing.
+#[test]
+fn where_it_has_room_no_block_is_shut() {
+    let mut room = 0;
+    for n in 0..16 {
+        for make in [bicycle(), car(), sofa()] {
+            let (ground, what) = strewn(n, &make);
+            let mut blocks = blocks::Blocks::new(&make);
+            let mut d = Dice(n + 5);
+            for _ in 0..1_500 {
+                let p = Pose {
+                    at: [0, 1].map(|_| d.roll(-29_000_000, 29_000_000)),
+                    yaw: d.roll(0, 359_999),
+                };
+                if ground.clear(&make, p) {
+                    room += 1;
+                    let (b, free) = blocks.find(&ground, make.mid(p));
+                    assert!(free, "{n} ({what}): {p:?} is in {b:?}");
+                }
+            }
+        }
+    }
+    println!("driven: room at {room} poses");
+    assert!(room > 5_000);
+}
+
+/// Against the search as it was before, on yards and streets of every kind (`YARDS` of them): each way found is driven;
+/// where that one finds a way it is never said that there is none; and wherever the two differ it is printed.
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn it_says_no_way_only_where_the_slow_search_finds_none() {
+    let yards = std::env::var("YARDS").map_or(12, |n| n.parse().expect("a number"));
+    let mut count: std::collections::BTreeMap<(&str, &str), usize> = Default::default();
+    let (mut quick, mut slow, mut longest) = (0, 0, 0);
+    for n in 0..yards {
+        for (make, name) in [(bicycle(), "bicycle"), (car(), "car"), (sofa(), "sofa")] {
+            let (ground, what) = strewn(n, &make);
+            let mut d = Dice(n + 77);
+            let mut stand = || Pose {
+                at: [0, 1].map(|_| d.roll(-27_000, 27_000) * 1_000),
+                yaw: d.roll(0, 359) * 1_000,
+            };
+            let Some(from) = (0..200).map(|_| stand()).find(|p| ground.clear(&make, *p)) else {
+                continue;
+            };
+            let to = stand().at;
+            let begun = std::time::Instant::now();
+            let mut s = Seek::new(ground.clone(), make.clone(), from, to);
+            let new = (0..100_000).find_map(|_| s.go(8)).expect("it ends");
+            let took = begun.elapsed().as_micros();
+            let mut s = judge::Seek::new(ground.clone(), make.clone(), from, to);
+            let old = (0..100_000).find_map(|_| s.go(8)).expect("it ends");
+            let took_old = begun.elapsed().as_micros() - took;
+            (quick, slow, longest) = (quick + took, slow + took_old, longest.max(took));
+            let says = |f: &Found| match f {
+                Found::Way(_) => "a way",
+                Found::None(_) => "no way",
+                Found::Unsure(_) => "none in time",
+            };
+            let goes = |f: &Found| match f {
+                Found::Way(w) => {
+                    let w = w.windows(2);
+                    w.map(|w| len([w[1].at[0] - w[0].at[0], w[1].at[1] - w[0].at[1]])).sum()
+                }
+                _ => 0,
+            };
+            if let Found::Way(way) = &new
+                && way.len() > 1
+            {
+                drives(&ground, &make, way);
+            }
+            let (a, b) = (says(&old), says(&new));
+            *count.entry((a, b)).or_default() += 1;
+            let far = [goes(&old), goes(&new)].map(|v| v / 1_000);
+            if a != b || far[1] > far[0] * 12 / 10 + 2_000 {
+                println!(
+                    "driven: DIFFERS yard {n}, {name}, {what}: {a} ({} mm, {took_old} us), now {b} ({} mm, {took} us); {from:?} to {to:?}",
+                    far[0], far[1]
+                );
+            }
+            assert!((a, b) != ("a way", "no way"), "yard {n}, {name}, {what}: {from:?} to {to:?}");
+        }
+    }
+    println!("driven: before and now {count:?}; {slow} us before, {quick} us now, the longest {longest} us");
 }

@@ -8,11 +8,11 @@ use replica::schedule::course::{Course, Table};
 use replica::schedule::{F_COURSE, F_STEER};
 use sim::courses::driven as way;
 
-/// Where the bicycle stands, where it is steered to and where somebody stands in its way, and where the box lies that is
-/// moved about, mm.
+/// Where the bicycle stands, where it is steered to and where somebody stands beside its way, and where the box lies that
+/// is moved about, mm.
 const START: [i64; 2] = [20_000, 22_000];
 const TO: [i64; 2] = [20_000, -60_000];
-const IN_ITS_WAY: [i64; 2] = [20_000, -20_000];
+const BESIDE: [i64; 2] = [26_000, -20_000];
 const ASIDE: [i64; 2] = [45_000, -90_000];
 /// Where another bicycle stands, farther on along the same line.
 const SECOND: [i64; 2] = [20_000, -78_000];
@@ -170,8 +170,11 @@ impl Yard {
                     } = &c.change
                         && (*node, *field) == (self.bicycle, F_STEER)
                         && let Value::Map(m) = to
-                        && m.get(&6) == Some(&Value::Uint(1))
                     {
+                        println!("#4932 note at {} s: {m:?}", e.envelope.at / 1_000_000);
+                        if m.get(&6) != Some(&Value::Uint(1)) {
+                            continue;
+                        }
                         out.push(m.get(&9).map(|v| replica::effects::read_id(v).unwrap()));
                     }
                 }
@@ -197,14 +200,24 @@ fn rides(y: &Yard, soul: &mut Hand) {
     assert_eq!(got.kind, 1, "off it goes: {got:?}");
 }
 
+/// `soul`, who stands beside its way, walks onto it.
+fn steps_in(y: &Yard, soul: &mut Hand) {
+    let course = y.field(F_COURSE).as_ref().and_then(Course::read);
+    let course = course.expect("under way");
+    let table = course.load().expect("it loads");
+    let places = (0..=course.within / 50_000).map(|k| way::pose_of(&table, 0, k * 50_000).at);
+    let at = places.min_by_key(|p| (p[1] / 1_000 - BESIDE[1]).abs());
+    goes(y, soul, at.expect("a place").map(|v| v / 1_000));
+}
+
 #[test]
 fn i4932_nothing_is_put_where_a_driven_thing_stands_or_is_about_to_go() {
     let y = seeded("driven-put");
     let server = y.serve();
     let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
-    goes(&y, &mut bea, IN_ITS_WAY);
+    goes(&y, &mut bea, BESIDE);
     rides(&y, &mut ada);
-    pass(&y.w, Duration::from_secs(3));
+    steps_in(&y, &mut bea);
     // Under way: where it began is free, and before it and on it is not.
     let got = y.put(1, "where the ride began", START);
     assert_eq!(got.kind, 1, "nobody is there any more: {got:?}");
@@ -218,18 +231,17 @@ fn i4932_nothing_is_put_where_a_driven_thing_stands_or_is_about_to_go() {
     y.until(Some(1));
     pass(&y.w, Duration::from_secs(2));
     let stood = y.now();
-    for (seq, what, off) in [(90, "on it as it waits", 0), (120, "beside it", 700)] {
-        for off in [off, -off] {
-            let got = y.put(seq, what, [stood[0] + off, stood[1]]);
-            assert!(refused.contains(&got.reason.as_str()), "{got:?}");
-            if off == 0 {
-                break;
-            }
-        }
+    for (seq, what, off) in [
+        (90, "on it as it waits", 0),
+        (120, "beside it", 700),
+        (150, "on its other side", -700),
+    ] {
+        let got = y.put(seq, what, [stood[0] + off, stood[1]]);
+        assert!(refused.contains(&got.reason.as_str()), "{got:?}");
     }
     y.until(Some(0));
     y.until(None);
-    let got = y.put(150, "where it waited, once it has gone on", stood);
+    let got = y.put(180, "where it waited, once it has gone on", stood);
     assert_eq!(got.kind, 1, "{got:?}");
     let bea = body_of(&y.w, y.w.souls[1]);
     let named = y.waited_for();
@@ -255,16 +267,18 @@ fn i4932_who_is_private_is_waited_for_and_not_named() {
     let y = seeded("driven-private");
     // Served once: its bodies are born.
     let mut first = y.serve();
-    first.child.kill().unwrap();
-    first.child.wait().unwrap();
+    pass(&y.w, Duration::from_secs(1));
     let soul = y.w.souls[1];
     let bea = body_of(&y.w, soul);
+    first.child.kill().unwrap();
+    first.child.wait().unwrap();
     plant(&y.w, &[bea], replica::who_may::F_OWNER, soul.to_value());
     plant(&y.w, &[bea], replica::who_may::F_ACCESS, Value::Uint(2));
     let _server = y.serve();
     let [mut ada, mut other] = [0, 1].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
-    goes(&y, &mut other, IN_ITS_WAY);
+    goes(&y, &mut other, BESIDE);
     rides(&y, &mut ada);
+    steps_in(&y, &mut other);
     y.until(Some(1));
     y.until(None);
     let named = y.waited_for();
@@ -296,8 +310,9 @@ fn i4932_started_again_in_a_brake_a_wait_or_a_search_it_goes_on_as_it_would_have
     let y = seeded("driven-again");
     let _server = y.serve();
     let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
-    goes(&y, &mut bea, IN_ITS_WAY);
+    goes(&y, &mut bea, BESIDE);
     rides(&y, &mut ada);
+    steps_in(&y, &mut bea);
     let mut copies = Vec::new();
     let mut copy = |what: &'static str| {
         let dir = scratch(&format!("driven-again-{what}")).join("world");
@@ -322,7 +337,10 @@ fn i4932_started_again_in_a_brake_a_wait_or_a_search_it_goes_on_as_it_would_have
     y.until(Some(1));
     let course = y.field(F_COURSE).as_ref().and_then(Course::read);
     let clock = course.expect("under way").going.clock.expect("it brakes");
-    assert!(world_tick(&y.w) * TICK_US < clock.since + clock.over, "{clock:?}");
+    assert!(
+        world_tick(&y.w) * TICK_US < clock.since + clock.over,
+        "{clock:?}"
+    );
     copy("brake");
     pass(&y.w, Duration::from_micros(clock.over as u64 + 2_000_000));
     copy("wait");
@@ -332,7 +350,10 @@ fn i4932_started_again_in_a_brake_a_wait_or_a_search_it_goes_on_as_it_would_have
         }
         pass(&y.w, Duration::from_micros(TICK_US as u64));
     }
-    assert_eq!((note().get(&6), note().get(&10)), (Some(&Value::Uint(1)), Some(&Value::Uint(1))));
+    assert_eq!(
+        (note().get(&6), note().get(&10)),
+        (Some(&Value::Uint(1)), Some(&Value::Uint(1)))
+    );
     copy("search");
     y.until(None);
     let end = world_tick(&y.w);
@@ -351,7 +372,10 @@ fn i4932_started_again_in_a_brake_a_wait_or_a_search_it_goes_on_as_it_would_have
         }
         let after = tick * TICK_US;
         let (is, was) = (told(&w, y.bicycle, after), told(&y.w, y.bicycle, after));
-        println!("#4932 {what}: {} records after tick {tick}, to tick {end}", was.len());
+        println!(
+            "#4932 {what}: {} records after tick {tick}, to tick {end}",
+            was.len()
+        );
         assert!(was.len() >= 3, "{was:#?}");
         assert_eq!(is, was, "{what}");
     }
@@ -363,7 +387,9 @@ fn track(w: &Seeded, thing: Id, start: [i64; 2], to: i64) -> Vec<way::Pose> {
     for e in logged_all(w).iter().flat_map(|p| &p.effects) {
         let Body::Changes(cs) = &e.body else { continue };
         for c in cs {
-            if let Change::Set { node, field, to, .. } = &c.change
+            if let Change::Set {
+                node, field, to, ..
+            } = &c.change
                 && (*node, *field) == (thing, F_COURSE)
             {
                 let table = Course::read(to).map(|c| c.load().expect("it loads"));
@@ -371,7 +397,10 @@ fn track(w: &Seeded, thing: Id, start: [i64; 2], to: i64) -> Vec<way::Pose> {
             }
         }
     }
-    let mut is = way::Pose { at: start.map(|v| v * 1_000), yaw: 0 };
+    let mut is = way::Pose {
+        at: start.map(|v| v * 1_000),
+        yaw: 0,
+    };
     let mut out = Vec::new();
     for t in (0..=to).map(|k| k * TICK_US) {
         if let Some((_, Some(table))) = on.iter().rev().find(|(at, _)| *at <= t) {
@@ -382,8 +411,7 @@ fn track(w: &Seeded, thing: Id, start: [i64; 2], to: i64) -> Vec<way::Pose> {
     out
 }
 
-/// Two that come toward each other on one line: each stops for the other, neither ever touches the other, and both come
-/// to where they were steered.
+/// Two that come toward each other on one line: neither ever touches the other, and both come to where they were steered.
 #[test]
 fn i4932_two_that_come_toward_each_other_never_touch() {
     let y = seeded("driven-two");
@@ -422,7 +450,9 @@ fn i4932_two_that_come_toward_each_other_never_touch() {
             [[half[0], z], [-half[0], z], [x, half[1]], [x, -half[1]]]
         });
         let at = p.at.map(|v| v as f64 / 1e3);
-        round.map(move |[x, z]| [at[0] + c * x + s * z, at[1] - s * x + c * z]).collect::<Vec<_>>()
+        round
+            .map(move |[x, z]| [at[0] + c * x + s * z, at[1] - s * x + c * z])
+            .collect::<Vec<_>>()
     };
     let off = |p: &way::Pose, q: [f64; 2]| {
         let (s, c) = turned(p);
@@ -436,7 +466,10 @@ fn i4932_two_that_come_toward_each_other_never_touch() {
         of.fold(f64::MAX, f64::min)
     });
     let near = near.fold(f64::MAX, f64::min);
-    println!("#4932 two: {near:.0} mm at the nearest, both stand after {:?}", world_since(&y.w, from));
+    println!(
+        "#4932 two: {near:.0} mm at the nearest, both stand after {:?}",
+        world_since(&y.w, from)
+    );
     assert!(near > 0.0, "one goes into the other");
     assert!(near < 5_000.0, "they never met: {near}");
     for (track, to) in [(&a, TO), (&b, to)] {
@@ -459,14 +492,23 @@ fn i4932_one_whose_driver_leaves_the_world_stands_and_is_free() {
     assert_eq!(socket_end(&mut ada.s).kind, 1, "gone");
     let from = world_tick(&y.w);
     while y.field(F_COURSE).as_ref().and_then(Course::read).is_some() {
-        assert!(world_since(&y.w, from) < Duration::from_secs(10), "it goes on");
+        assert!(
+            world_since(&y.w, from) < Duration::from_secs(10),
+            "it goes on"
+        );
         pass(&y.w, Duration::from_millis(200));
     }
-    let stands = track(&y.w, y.bicycle, START, world_tick(&y.w)).pop().unwrap();
+    let stands = track(&y.w, y.bicycle, START, world_tick(&y.w))
+        .pop()
+        .unwrap();
     let far = there[1] - stands.at[1] / 1_000;
     println!("#4932 left: it stands {far} mm on");
     assert!((0..8_000).contains(&far), "{there:?}, {stands:?}");
-    goes(&y, &mut bea, [stands.at[0] / 1_000 - 1_500, stands.at[1] / 1_000]);
+    goes(
+        &y,
+        &mut bea,
+        [stands.at[0] / 1_000 - 1_500, stands.at[1] / 1_000],
+    );
     rides(&y, &mut bea);
     y.until(None);
 }
@@ -484,7 +526,10 @@ fn i4932_what_a_creator_puts_down_farther_on_is_gone_round() {
     assert_eq!(y.put(1, "26 m before it", ahead(26_000)).kind, 1);
     assert_eq!(y.put(30, "and away again", ASIDE).kind, 1);
     pass(&y.w, Duration::from_secs(1));
-    assert!(y.waited_for().is_empty(), "it waits for nothing that is there");
+    assert!(
+        y.waited_for().is_empty(),
+        "it waits for nothing that is there"
+    );
     let at = ahead(24_000);
     assert_eq!(y.put(60, "24 m before it", at).kind, 1);
     y.until(Some(1));
@@ -498,5 +543,8 @@ fn i4932_what_a_creator_puts_down_farther_on_is_gone_round() {
     println!("#4932 round the box: its middle {near:.0} mm off at the nearest");
     assert!(near >= 275.0, "through it");
     let is = track.last().unwrap().at.map(|v| v / 1_000);
-    assert!(((is[0] - TO[0]) as f64).hypot((is[1] - TO[1]) as f64) < 300.0, "{is:?}");
+    assert!(
+        ((is[0] - TO[0]) as f64).hypot((is[1] - TO[1]) as f64) < 300.0,
+        "{is:?}"
+    );
 }
