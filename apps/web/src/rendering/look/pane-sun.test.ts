@@ -65,11 +65,11 @@ void test('the picture is drawn once, and again only when the sun or a pane has 
 });
 
 void test('a pale body gets no more of clear sunlight than any other, and in a patch under a low sun the strength of a high one', () => {
-  const glass = { ...world.glass, sunMiddle: 0.33, lowSunMiddle: 2.2, sunBright: 1.05, lowSunBright: 0.75, sunOnPale: 0.7 }, { frame, sun, look } = view('full', pane(0, 0.5)); look.values({ glass });
-  const [, said] = /gain = (.*?);/.exec(PANE_SUN_GLSL)!, gain = new Function('left', 'uPaneSunOnPale', 'clamp', `return ${said};`), // the shader's own words
-    on = (left: number) => left * gain(left, paneSunUniforms.uPaneSunOnPale.value, THREE.MathUtils.clamp);
-  frame(); assert.equal(on(1), 1); assert.equal(paneSunUniforms.uPaneSunOnPale.value.x, 1); // a high sun: as on everything else
-  sun.position.set(40, 5, 0); frame(); assert.ok(Math.abs(paneSunUniforms.uPaneSunOnPale.value.x - 0.7 / 2.2) < 1e-6);
+  const glass = { ...world.glass, sunMiddle: 0.33, lowSunMiddle: 2.2, sunBright: 1.05, lowSunBright: 0.75, sunOnThings: 0.7 }, { frame, sun, look } = view('full', pane(0, 0.5)); look.values({ glass });
+  const [, said] = /gain = (.*?);/.exec(PANE_SUN_GLSL)!, gain = new Function('left', 'uPaneSunOnThings', 'clamp', `return ${said};`), // the shader's own words
+    on = (left: number) => left * gain(left, paneSunUniforms.uPaneSunOnThings.value, THREE.MathUtils.clamp);
+  frame(); assert.equal(on(1), 1); assert.equal(paneSunUniforms.uPaneSunOnThings.value.x, 1); // a high sun: as on everything else
+  sun.position.set(40, 5, 0); frame(); assert.ok(Math.abs(paneSunUniforms.uPaneSunOnThings.value.x - 0.7 / 2.2) < 1e-6);
   assert.equal(on(1), 1); assert.ok(Math.abs(on(0.75) - 1.05) < 1e-6);
   for (let left = 0.75; left < 1; left += 0.05) assert.ok(on(left) > 0.99 && on(left) < 1.06, `no bright line at the edge of a patch: ${on(left)}`);
   look.dispose();
