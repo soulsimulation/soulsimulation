@@ -1724,7 +1724,7 @@ impl Slots {
     }
 
     /// #4932: whoever sits in a thing on its way is among the near ([`Controller::mark_held`]) where that thing is at
-    /// `now`, not where it was put last: heard and met there, and in nobody's way where it set off. `home` is where the
+    /// `now`, not where it was put last: met there, and in nobody's way where it set off. `home` is where the
     /// world has each thing put, which its places are given by.
     pub fn near_on_the_way(
         &self,
