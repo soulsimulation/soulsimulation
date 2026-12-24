@@ -106,8 +106,9 @@ struct W {
     still: bool,
     /// What crews carry in it.
     loads: Vec<Carried>,
-    /// Things whose records the world refuses.
+    /// Things whose records the world refuses, and how often it did.
     refuses: BTreeSet<Id>,
+    refused: u32,
     /// It is started again once in this time, µs.
     starts: Option<i64>,
     /// The kind of a thing with boxes of its own.
@@ -170,6 +171,7 @@ impl W {
             still: false,
             loads: Vec::new(),
             refuses: BTreeSet::new(),
+            refused: 0,
             starts: None,
             solid,
             cost: Cost::default(),
@@ -366,6 +368,7 @@ impl W {
             .iter()
             .any(|e| self.refuses.contains(&e.envelope.node))
         {
+            self.refused += 1;
             return Err("refused by the test");
         }
         let first = self.live.version();
@@ -787,6 +790,12 @@ fn a_refused_record_loses_nobody_elses() {
     assert_eq!(is[0], was[0], "refused");
     let others = (1..6).filter(|k| is[*k] != was[*k]).count();
     assert!(others >= 4, "{others} of 5 others are written");
+    // Asked with the others' and by itself, then left alone for a while: neither the log nor the clock has it every tick.
+    assert_eq!(w.refused, 2);
+    for _ in 0..60 * M / TICK {
+        w.tick(&[]);
+    }
+    assert!((3..=8).contains(&w.refused), "{} times", w.refused);
     w.refuses.clear();
     for _ in 0..60 * M / TICK {
         w.tick(&[]);

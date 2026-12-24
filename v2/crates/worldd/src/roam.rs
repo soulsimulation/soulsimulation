@@ -257,19 +257,14 @@ impl Out {
         self.set(id, F_ROAM_NOW, Value::Map(why.into_iter().collect()));
     }
 
-    fn records(self, tree: &Tree, now: Micros) -> Vec<Effect> {
-        let of = |(id, set): (Id, BTreeMap<u64, Value>)| {
+    /// The tick's records, each thing's by itself, or why it can have none.
+    fn records(self, tree: &Tree, now: Micros) -> impl Iterator<Item = (Id, Result<Effect, String>)> {
+        self.0.into_iter().map(move |(id, set)| {
             let set = set.into_iter();
             let set = set.map(|(f, v)| crate::carrier::set(id, f, v)).collect();
-            match crate::carrier::entry(tree, id, set, now, Cause::World, Actor::World) {
-                Ok(e) => Some(e),
-                Err(r) => {
-                    eprintln!("worldd: where {} roams was not written: {r}", show(id));
-                    None
-                }
-            }
-        };
-        self.0.into_iter().filter_map(of).collect()
+            let entry = crate::carrier::entry(tree, id, set, now, Cause::World, Actor::World);
+            (id, entry.map_err(|r| r.to_string()))
+        })
     }
 }
 
@@ -289,8 +284,10 @@ pub struct Roaming {
     /// Each body near, where it was last seen to come to and when.
     seen: BTreeMap<Id, ([i64; 2], Micros)>,
     versions: Versions,
-    /// Things whose last record was refused: each is taken up again from the tree.
-    again: BTreeSet<Id>,
+    /// Things whose last record was refused, and until when each is left alone: it goes on as its node says, and is then
+    /// taken up again from the tree.
+    refused: BTreeMap<Id, Micros>,
+    now: Micros,
 }
 
 impl Roaming {
@@ -304,21 +301,30 @@ impl Roaming {
     }
 
     /// Writes `out`, what a tick gave, with `own`, in one part. That refused, each thing's record by itself: one refused
-    /// does not lose the others'. What a refused one says is not so: its thing is taken up again as the tree has it.
+    /// does not lose the others'. What a refused one says is not so: its thing is taken up again as the tree has it, a
+    /// while later.
     pub fn write<E: std::fmt::Display>(
         &mut self,
         out: Vec<Effect>,
         mut own: impl FnMut(Vec<Effect>) -> Result<(), E>,
     ) {
-        if own(out.clone()).is_ok() {
-            return;
-        }
+        let all = own(out.clone()).is_ok();
         for e in out {
             let id = e.envelope.node;
-            if let Err(r) = own(vec![e]) {
-                eprintln!("worldd: where {} roams was not written: {r}", show(id));
-                self.again.insert(id);
+            match if all { Ok(()) } else { own(vec![e]) } {
+                Ok(()) => {
+                    self.refused.remove(&id);
+                }
+                Err(r) => self.refuse(id, &r),
             }
+        }
+    }
+
+    /// `id`'s record was refused: said once, until one of it is taken.
+    fn refuse(&mut self, id: Id, why: &impl std::fmt::Display) {
+        self.things.remove(&id);
+        if self.refused.insert(id, self.now + CHOOSE_AGAIN).is_none() {
+            eprintln!("worldd: where {} roams was not written: {why}", show(id));
         }
     }
 
@@ -334,12 +340,20 @@ impl Roaming {
         now: Micros,
     ) -> Vec<Effect> {
         let mut out = Out::default();
+        self.now = now;
         self.follow(tree, b, entries, effects, &mut out, now);
         if !self.things.is_empty() {
             self.ground_changed(b, now);
             self.go_on(b, loads, now, &mut out);
         }
-        out.records(tree, now)
+        let mut records = Vec::new();
+        for (id, record) in out.records(tree, now) {
+            match record {
+                Ok(e) => records.push(e),
+                Err(r) => self.refuse(id, &r),
+            }
+        }
+        records
     }
 
     /// The things whose moment it is look round, are checked, and choose.
@@ -424,11 +438,12 @@ impl Roaming {
         if !self.any && self.things.is_empty() && !all {
             return;
         }
-        let mut touched = std::mem::take(&mut self.again);
-        for id in &touched {
-            self.things.remove(id);
+        let mut touched = BTreeSet::new();
+        for (id, until) in &self.refused {
+            if *until <= now && !self.things.contains_key(id) {
+                touched.insert(*id);
+            }
         }
-        let refused = touched.clone();
         // The places somebody stands at that were or are now where something changed.
         let mut changed = Vec::new();
         let mut look_at = |s: &mut Roaming, h| {
@@ -467,14 +482,11 @@ impl Roaming {
             }
         }
         for id in touched {
-            // One whose record was refused waits before it asks again.
-            let from = now
-                + if refused.contains(&id) {
-                    CHOOSE_AGAIN
-                } else {
-                    0
-                };
-            self.take_up(tree, b, id, out, now, from);
+            self.take_up(tree, b, id, out, now);
+            // No longer one that roams, and nothing to say of it.
+            if !self.things.contains_key(&id) && !out.0.contains_key(&id) {
+                self.refused.remove(&id);
+            }
         }
         let spots = &self.spots;
         for t in self.things.values_mut() {
@@ -562,7 +574,7 @@ impl Roaming {
         import_eden::entry_name(kind, n.fields())
     }
 
-    /// Takes up `id` as the tree has it, or lets it go. It chooses a walk, when it needs one, from `from` on.
+    /// Takes up `id` as the tree has it, or lets it go.
     fn take_up(
         &mut self,
         tree: &Tree,
@@ -570,7 +582,6 @@ impl Roaming {
         id: Id,
         out: &mut Out,
         now: Micros,
-        from: Micros,
     ) {
         let was = self.things.remove(&id);
         let Some(node) = tree.handle(id).and_then(|h| tree.node(h)) else {
@@ -629,7 +640,7 @@ impl Roaming {
             look: looks_at(id, now, OFTEN),
             said,
             must: !fits || stood,
-            not_before: from,
+            not_before: now,
             choosing: None,
             spots: Vec::new(),
             chosen: now,

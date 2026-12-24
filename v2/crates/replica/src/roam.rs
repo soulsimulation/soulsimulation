@@ -15,10 +15,12 @@
 //! - **A change** ([`Change`]): what the world writes when somebody is in the way: glide to a stand, a few runs with a
 //!   stay after each, the last to a place where the walk rests by then. When it is over, the walk holds again by itself.
 //! - **Stored** as two fields of the thing's node, both written by the world alone: [`F_ROAM`], the walk, `{1: [[x, y, z],
-//!   ...], 2: speed, 3: [shortest, longest rest], 4: bow, 5: seed}`, and [`F_ROAM_NOW`], the last change, `{1: since, 2:
+//!   ...], 2: speed, 3: [shortest, longest rest], 4: bow, 5: seed, 6: the
+//!   formula}`, and [`F_ROAM_NOW`], the last change, `{1: since, 2:
 //!   [x, y, z], 3: facing, 4: glide, 5: went, 6: [[[x, y, z], speed, stay, 1 when it hurries, facing it sees], ...], 7:
 //!   last facing, 9: the way it glides}` (the last item of a run only when it stays for somebody, 9 only when it is not 3). µm, µs and µm a second. A thing that has no
-//!   walk holds an empty map, or none, in the first, and may say in the second why ([`WHY`]).
+//!   walk holds an empty map, or none, in the first, and may say in the second why ([`WHY`]). A walk of another formula
+//!   than this one's ([`FORMULA`]) is not read: the thing is at its home until the world has chosen it another.
 //!
 //! Whole numbers only (T4 rule 3), no platform `sin` or `cos`: every copy agrees to the micrometre. Choices come from
 //! the seed and counters, never from the world's random source. A facing is a unit vector on the ground, `[x, z]` in
@@ -37,6 +39,10 @@ use std::collections::BTreeMap;
 pub const F_ROAM: u64 = 112;
 /// Its last change: what it does until its walk holds again.
 pub const F_ROAM_NOW: u64 = 113;
+
+/// Which formula a walk is read by, said with it: another number when the same fields would put the thing elsewhere. Every
+/// copy reads the world's own number or none, so no two ever have one thing at two places.
+pub const FORMULA: u64 = 1;
 
 /// Whether the node of `fields` holds a walk: one that ceased to have any holds an empty one.
 pub fn has_walk(fields: &BTreeMap<u64, Value>) -> bool {
@@ -957,12 +963,16 @@ impl Walk {
             (3, Value::Array(self.rest.map(int).to_vec())),
             (4, int(self.bow)),
             (5, Value::Uint(self.seed)),
+            (6, Value::Uint(FORMULA)),
         ]))
     }
 
-    /// The walk a field holds, or `None` when it is not one. [`Walk::load`] checks it.
+    /// The walk a field holds, or `None` when it is not one, or one of another formula. [`Walk::load`] checks it.
     pub fn read(v: &Value) -> Option<Walk> {
         let Value::Map(m) = v else { return None };
+        if m.get(&6) != Some(&Value::Uint(FORMULA)) {
+            return None;
+        }
         let (Value::Array(places), Value::Uint(seed)) = (m.get(&1)?, m.get(&5)?) else {
             return None;
         };
