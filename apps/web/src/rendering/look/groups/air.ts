@@ -21,6 +21,8 @@ export const air = {
   /** A beam is light between shade: this much of it is left in open light, with no shade within `shelter` metres. */
   open: 0.15,
   shelter: 8,
+  /** What is left of it before bare sky and the far land: there a beam has nothing dark behind it and reads as a stain, 0 to 1. */
+  sky: 1,
   /** How clearly shade cuts into it: 1 as it is, more: a ray with a little shade in it is a good deal darker. */
   crisp: 5,
   /** The same looking across the sun, where the air should show as beams and not as a veil. */
@@ -64,7 +66,7 @@ registerLookPass({
     const lamps = volumeUniforms(), strength = { uAirBeams: { value: 0 }, uAirGlow: { value: 0 } };
     march = passMaterial(MARCH_FRAG, { ...uniforms, ...airLight, ...none, ...lamps, uAirClose: { value: 0 }, ...strength, uAirThrough: { value: 50 }, uAirShelter: { value: 0 }, uAirClear: { value: 0 } });
     across = passMaterial(ACROSS_FRAG, { ...uniforms, tAir: { value: null }, uAirSize: { value: new THREE.Vector2() } });
-    blur = passMaterial(BLUR_FRAG, { ...uniforms, ...airLight, ...strength, uVolumeLight: lamps?.uVolumeLight ?? none.uVolumeLight, tAir: { value: null }, uAirSize: { value: new THREE.Vector2() }, uAirOpen: { value: 0 }, uAirCrisp: { value: 1 }, uAirShaft: { value: 1 }, uAirTint: { value: new THREE.Color() } });
+    blur = passMaterial(BLUR_FRAG, { ...uniforms, ...airLight, ...strength, uVolumeLight: lamps?.uVolumeLight ?? none.uVolumeLight, tAir: { value: null }, uAirSize: { value: new THREE.Vector2() }, uAirOpen: { value: 0 }, uAirCrisp: { value: 1 }, uAirShaft: { value: 1 }, uAirBare: { value: 1 }, uAirTint: { value: new THREE.Color() } });
     return () => { march?.dispose(); across?.dispose(); blur?.dispose(); march = across = blur = null; };
   },
   draw: ({ record: { air: k, subjects: { box } }, light, height, map, fill }) => {
@@ -72,7 +74,7 @@ registerLookPass({
     const lamps = march.uniforms.uVolumeLight.value as THREE.Color, sun = readAirLight(light, k, box) && k.beams > 0, glow = k.glow > 0 && lamps.r > 0 && !!march.uniforms.uVolume.value;
     if (!sun && !glow) return null;
     if (march.defines.STEPS !== k.steps) { march.defines.STEPS = k.steps; march.needsUpdate = true; }
-    march.uniforms.uAirBeams.value = sun ? k.beams / 100 : 0; march.uniforms.uAirGlow.value = glow ? k.glow / 100 : 0; march.uniforms.uAirClose.value = k.glowFrom; march.uniforms.uAirShelter.value = k.shelter; march.uniforms.uAirThrough.value = k.through; march.uniforms.uAirClear.value = k.clear; blur.uniforms.uAirShaft.value = k.shaft; (blur.uniforms.uAirTint.value as THREE.Color).set(k.tint); blur.uniforms.uAirOpen.value = k.open; blur.uniforms.uAirCrisp.value = k.crisp;
+    march.uniforms.uAirBeams.value = sun ? k.beams / 100 : 0; march.uniforms.uAirGlow.value = glow ? k.glow / 100 : 0; march.uniforms.uAirClose.value = k.glowFrom; march.uniforms.uAirShelter.value = k.shelter; march.uniforms.uAirThrough.value = k.through; march.uniforms.uAirClear.value = k.clear; blur.uniforms.uAirShaft.value = k.shaft; (blur.uniforms.uAirTint.value as THREE.Color).set(k.tint); blur.uniforms.uAirOpen.value = k.open; blur.uniforms.uAirCrisp.value = k.crisp; blur.uniforms.uAirBare.value = k.sky;
     const scale = Math.min(0.5, k.rows / height), rough = map('air-rough', scale), half = map('air-half', scale), to = map('air', scale);
     fill(march, rough);
     across.uniforms.tAir.value = rough.texture; blur.uniforms.tAir.value = half.texture;

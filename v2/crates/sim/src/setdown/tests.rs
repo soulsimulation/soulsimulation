@@ -7,7 +7,7 @@
 //! The bodies are stand-ins (a thing with two hand slots, a Soul's each) placed where the case needs them; walking to
 //! the spot and taking the thing up are N9's and B4's, so the things are put in the hands by B4's transfer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use import_eden::Import;
@@ -26,7 +26,8 @@ use replica::tree::Tree;
 use replica::world_model::{Audience, parse_kinds, plain, show};
 
 use super::{
-    Ask, Chosen, Reach, SetDown, What, World, judge, judge_on, part, plan, rest_on, root_of,
+    Ask, Chosen, NoPlan, Reach, SetDown, What, World, judge, judge_on, part, plan_told, rest_on,
+    root_of,
 };
 use crate::edit::safety::{Known, Who};
 use crate::ground::scene::Scene;
@@ -96,6 +97,12 @@ struct Eden {
     cleared_as_standard: bool,
     /// Whether a set-down is judged by its body's reach (#8798); the checks of where a thing fits are not.
     reach: bool,
+    /// Set-downs are planned as a running world plans them: no kind gives an outline.
+    live: bool,
+    /// How far the clock has got past the tick set-downs are planned at, as when the world owes ticks.
+    owed: Micros,
+    /// What its asker cannot see ([`World::unseen`]).
+    unseen: BTreeSet<Id>,
     spare: Vec<Id>,
     /// The tree as imported, and every part committed since.
     start: Tree,
@@ -195,6 +202,9 @@ fn eden_of(text: &str) -> Eden {
         sizes: BTreeMap::new(),
         cleared_as_standard: false,
         reach: false,
+        live: false,
+        owed: 0,
+        unseen: BTreeSet::new(),
         spare,
         start,
         log: Vec::new(),
@@ -462,10 +472,11 @@ impl Eden {
             reach: self.reach_of(body),
         };
         let (kinds, by_plain) = (&self.kinds, &self.by_plain);
-        let outline = |k: &Name| outline(kinds, by_plain, k);
+        let (live, unseen) = (self.live, &self.unseen);
+        let outline = |k: &Name| (!live).then(|| outline(kinds, by_plain, k)).flatten();
         let mint = &mut self.mint;
         let rules = self.town.doors.rules.clone();
-        let at_now = self.at;
+        let (at_now, clock) = (self.at, self.at + self.owed);
         let sd = self.town.with_ground(|tree, g| {
             let mut w = World {
                 tree,
@@ -473,10 +484,11 @@ impl Eden {
                 ground: g,
                 sized: None,
                 outlines: &outline,
+                unseen: &|id| unseen.contains(&id),
                 header: &hd,
                 mint,
             };
-            plan(&mut w, &ask, at_now)
+            plan_told(&mut w, &ask, at_now, clock).map_err(NoPlan::said)
         })?;
         let p = part(
             &hd,
@@ -1221,6 +1233,7 @@ fn i8990_who_rides_is_what_a_rise_from_the_seat_waits_for() {
         speed: 1_000_000,
         t0: 0,
         within: 1_000 * S,
+        going: Default::default(),
     };
     let (ground, holder) = (e.ground, e.holder.clone());
     let level = Quat::IDENTITY;
@@ -1302,6 +1315,7 @@ fn i8926_what_rides_on_a_seat_is_found_again_from_the_tree_whoever_asks_first() 
             speed: 1_000_000,
             t0,
             within: 1_000 * S,
+            going: Default::default(),
         };
         c.load().expect("it loads");
         c.to_value()
@@ -1408,6 +1422,7 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
             speed: 1_000_000,
             t0: 0,
             within: 1_000 * S,
+            going: Default::default(),
         };
         c.load().expect("it loads");
         c.to_value()
@@ -2033,6 +2048,11 @@ fn a_place_is_not_taken_where_the_thing_would_rest_in_a_box_under_its_footprint(
     assert!(!taken(&low, 0, 0), "under a board lower than it is tall");
 }
 
+mod beside;
+mod choice;
+mod sized;
+mod stated;
+
 /// The Mars campus's facts, with Chiba's projector table where it stood before #8413 when `old`.
 fn campus(old: bool) -> String {
     use import_eden::json::{Json, parse};
@@ -2537,6 +2557,7 @@ fn i8898_a_turned_box_meets_what_its_outline_meets() {
         y1: 3_000_000,
         base: 0,
         ring: super::corners(&wall, half).ok(),
+        sized: false,
     };
     let square = super::Foot { ring: None, ..foot };
     // A thing 0.3 m across at a point of the plan, its bounds.

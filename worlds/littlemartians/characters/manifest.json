@@ -536,8 +536,8 @@
         "cost": "none — no paid APIs or services were used to produce these files"
       },
       "facing": {
-        "yaw": 0,
-        "source": "not oriented (scenery; any facing)"
+        "yaw": 3.141592653589793,
+        "source": "measured from the shading normals and a render from the front (face along −Z)"
       },
       "lore": {
         "role": "background kin — scenery, not Souls",
@@ -796,8 +796,8 @@
         "cost": "none — no paid APIs or services were used to produce these files"
       },
       "facing": {
-        "yaw": 0,
-        "source": "not oriented (scenery; any facing)"
+        "yaw": 3.141592653589793,
+        "source": "measured from the shading normals and a render from the front (face along −Z)"
       },
       "lore": {
         "role": "background kin — scenery, not Souls",

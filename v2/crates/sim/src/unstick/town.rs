@@ -1,7 +1,6 @@
 //! The ladder's reads of the engine as it stands ([`Town`]): N8's turn states, N4's links and N6's surfaces.
 
 use super::Unstick;
-use crate::ground::exits;
 use crate::links::turns::Turn;
 use crate::mover::Floors;
 use crate::walk::town::Town;
@@ -40,15 +39,15 @@ impl Unstick for Town {
 
     fn nearest(&self, node: Id, at: Vec3) -> Option<Vec3> {
         let s = self.surfaces.get(&node)?;
-        exits::nearest(s.pieces(), at).map(|(_, p)| p)
+        s.nearest(at).map(|(_, p)| p)
     }
 
     fn nearest_for(&self, body: Id, node: Id, at: Vec3) -> Option<Vec3> {
         let s = self.surfaces_for(self.size_of(body))?.get(&node)?;
-        exits::nearest(s.pieces(), at).map(|(_, p)| p)
+        s.nearest(at).map(|(_, p)| p)
     }
 
-    /// The nearest point out of every pocket (the walk-out's piece rule, `exits::nearest_where`) when it is clear
+    /// The nearest point out of every pocket (the walk-out's piece rule, `Surface::nearest_where`) when it is clear
     /// and its line clean; else the nearest such point of a 100 mm grid within [`OUT_SEARCH`]
     /// (`slots::clear_spot_where`, as a restart's placing searches), each body of `taken` kept by the widest pair's
     /// distance among them.
@@ -63,7 +62,7 @@ impl Unstick for Town {
         let stands = |p: Vec3| s.holds([p.x, p.z]);
         let ok =
             |p: Vec3| super::clear_of(p, taken) && open(p) && super::leaves_only(at, p, &stands);
-        if let Some((_, p)) = exits::nearest_where(s.pieces(), at, &open)
+        if let Some((_, p)) = s.nearest_where(at, &open)
             && ok(p)
         {
             return Some(p);
@@ -113,14 +112,9 @@ impl Unstick for Town {
             .collect()
     }
 
-    /// A point in a triangle of the ground (found through its cells) is its own nearest point, as `exits::nearest`
-    /// finds it after reading every triangle of the surface; only a point that is not asks that way. A crowd's step
-    /// asides ask this for each spot they try.
+    /// Whether the point is its own nearest legal point ([`crate::mover::Surface::keeps`]). A crowd's step asides ask
+    /// this for each spot they try, on the ground or off it.
     fn legal(&self, node: Id, at: Vec3) -> bool {
-        let Some(s) = self.surfaces.get(&node) else {
-            return false;
-        };
-        s.holds([at.x, at.z])
-            || exits::nearest(s.pieces(), at).is_some_and(|(_, q)| super::len(q, at) == 0)
+        self.surfaces.get(&node).is_some_and(|s| s.keeps(at))
     }
 }

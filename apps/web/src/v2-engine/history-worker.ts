@@ -6,12 +6,13 @@
 import init, { historyTimeline } from 'replica';
 import * as replica from 'replica';
 import { decode } from './source/profile.ts';
-import { nodesOf } from './history-nodes.ts';
-import { coursePlaces, type CoursePlaces } from './course-samples.ts';
+import { gesturesOf, lateWords, nodesOf, type GesturesAt } from './history-nodes.ts';
+import { coursesOver, type CoursePlaces } from './course-samples.ts';
 import {nativeId as key,bundleCarryChanges,type CarryChange} from './source/carry-fields.ts';
 import type {NodeRec} from './source/source.ts';
-import { DAY_US, dayIndexKey, headerKey, walk, type DayIndex } from './history-keys.ts';
-import { dayKeeper, once } from './history-keep.ts';
+import { DAY_US, dayIndexKey, dayIndexOf, headerKey, walk, type DayIndex } from './history-keys.ts';
+import { dayKeeper, named, once } from './history-keep.ts';
+import { GroundSender, buffersOf, groundIn, type GroundNews } from './ground-versions.ts';
 
 /** A node record, the fields the bridge reads (v2/web/src/source/source.ts NodeRec). */
 export type HistoryNode = NodeRec;
@@ -20,14 +21,19 @@ export type HistoryTransition = {at:number;nodes:HistoryNode[];removed:string[];
 export type HistorySample = [string, string, number | null, number, number, number, number, [number,number,number,number]?];
 /** What one seek gives the page: the moment's state, its bundle's samples, and where the next bundle starts. */
 export type Seeked = { seq: number; at: number; start: number; length: number; next: number | null; nodes: HistoryNode[]; samples: HistorySample[]; carryChanges?:CarryChange[]; timeline?:{from:number;transitions:HistoryTransition[]};
+  /** #10286: what the bodies did with themselves over the bundle. */
+  gestures?: GesturesAt[];
   /** K4 (0.135): where each node on a course is over the bundle, worked out here so the page never loads the replica. */
-  courses?: CoursePlaces };
+  courses?: CoursePlaces;
+  /** The open ground over the bundle, as what changed in it since the last one sent (ground-time.ts). */
+  ground?: GroundNews;
+  /** #10378: the world no longer keeps what happened between this bundle and the next (history-keys.ts `thinned`). */
+  thinned?: true };
 export type HistoryMsg = { t: 'seeked'; s: Seeked } | { t: 'error'; seq: number; message: string };
 
-const post = (m: HistoryMsg) => (self as unknown as Worker).postMessage(m);
+const post = (m: HistoryMsg, transfer: ArrayBuffer[] = []) => (self as unknown as Worker).postMessage(m, transfer);
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
 type IdValue = [Uint8Array, number];
-const text = new TextDecoder();
 
 /** #6357: how long a read may take before it fails. A bundle is about 1.8 MB whole, 512 KB a part: a connection that
  *  needs longer is too slow to play the past at all. */
@@ -54,11 +60,7 @@ ready().catch(() => null);
 /** A day's bundle index, `[[start µs, key, SHA-256], ...]`, or null when the day has none. Kept while the worker
  *  lives, but `today`'s (the day of the world's now, still being written) only five seconds (#3358): a seek reads the
  *  bundles written since, and one just after a read ahead asks nothing again. */
-const days = dayKeeper((day: number, base: URL): Promise<DayIndex | null> => get(new URL(dayIndexKey(day), base)).then((b) => {
-  if (!b) return null;
-  const m = decode(b) as Map<number, unknown>;
-  return (m.get(3) as unknown[][]).map((r) => [num(r[0]), text.decode(r[1] as Uint8Array), r[2] as Uint8Array] as [number, string, Uint8Array]);
-}), Date.now);
+const days = dayKeeper((day: number, base: URL): Promise<DayIndex | null> => get(new URL(dayIndexKey(day), base)).then((b) => b && dayIndexOf(decode(b) as Map<number, unknown>)), Date.now);
 const dayIndex = (base: URL, day: number, today: number) => days(day, today, base);
 /** #3358: the stored bytes of the bundles read last (a bundle's key names it for good), so a bundle read ahead, or
  *  read by the seek before, is not fetched again. A failed read is not kept. */
@@ -106,6 +108,7 @@ function readAhead(base: URL, at: number, now: number, floor?: number) {
   }).catch(() => null);
 }
 
+const saidLate = new Set<string>();
 async function seek(base: URL, seq: number, at: number, now: number, floor?: number) {
   round++;
   if (under && under.from <= at && at < under.to) under.wanted = true;
@@ -113,11 +116,14 @@ async function seek(base: URL, seq: number, at: number, now: number, floor?: num
   const head = header(base);
   // V4's walk (history-keys.ts): back over days with no index (a still world's) to the newest that has one, asking for
   // no day after the world's own today (`now`, the page's world time) nor before its first (`floor`)
-  const today = Math.floor(now / DAY_US), found = await walk(at, now, floor, (day) => dayIndex(base, day, today));
-  if (!found) throw new Error(`no history in the year before ${at} µs`);
-  if (under?.key === found.key) Object.assign(under, { stopped: false, wanted: true });
-  // a read ahead stopped before the seek knew it wanted that bundle: read it again
-  const stored = await bundle(base, found.key).catch(() => bundle(base, found.key));
+  const today = Math.floor(now / DAY_US);
+  // read again when a read ahead stopped before the seek knew it wanted that bundle, or the copy it names has gone
+  const got = await named(() => walk(at, now, floor, (day) => dayIndex(base, day, today)), (key) => {
+    if (under?.key === key) Object.assign(under, { stopped: false, wanted: true });
+    return bundle(base, key);
+  }, days.forget);
+  if (!got) throw new Error(`no history in the year before ${at} µs`);
+  const { found, read: stored } = got;
   await ready();
   const inflated=await inflate(stored);
   // Read the extent only to request the validated API. No node/effect is exposed before it validates the entire batch.
@@ -125,13 +131,16 @@ async function seek(base: URL, seq: number, at: number, now: number, floor?: num
   if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||to<from)throw Error('history: invalid bundle extent');
   if(typeof historyTimeline!=='function')throw Error('history: served replica lacks validated node timeline');
   const out=decode(historyTimeline(await head,inflated,found.sha,BigInt(from),BigInt(to))) as Map<number,unknown>;
+  const late=lateWords(saidLate,found.key,out.get(8));if(late)console.warn(late);
   const read=nodesOf(extent),nodes=(out.get(2) as Map<number,unknown>[]).map(read);
   const motion=(nodes:HistoryNode[],at:number):HistorySample[]=>nodes.flatMap(n=>n.parent&&n.at===at?[[n.id,n.parent,n.slot,at,...n.pos,n.rot] as HistorySample]:[]);
   const transitions:HistoryTransition[]=(out.get(3) as Map<number,unknown>[]).map(t=>{const at=num(t.get(1)),nodes=(t.get(2) as Map<number,unknown>[]).map(read);return{at,nodes,removed:(t.get(3) as IdValue[]).map(key),samples:motion(nodes,at)};});
   const samples=motion(nodes,from),later=await found.later(),start=num(out.get(4)),length=num(out.get(5));
-  const courses=replica.courseAt?coursePlaces(replica.courseAt,nodes,start,start+length):{};
-  post({t:'seeked',s:{seq,at,start,length,next:later,nodes,samples,timeline:{from:num(out.get(1)),transitions},carryChanges:bundleCarryChanges(extent),...(Object.keys(courses).length?{courses}:{})}});
+  const courses=replica.courseAt?coursesOver(replica.courseAt,nodes,transitions,start,start+length):{};
+  const steps=(out.get(3) as Map<number,unknown>[]).flatMap(t=>groundIn(t.get(2) as Map<number,unknown>[],num(t.get(1)))),ground=sender.news([...groundIn(out.get(2) as Map<number,unknown>[],num(out.get(1))),...steps]);
+  post({t:'seeked',s:{...(ground?{ground}:{}),seq,at,start,length,next:later,nodes,samples,timeline:{from:num(out.get(1)),transitions},carryChanges:bundleCarryChanges(extent),gestures:gesturesOf(extent),...(found.thinned?{thinned:true as const}:{}),...(Object.keys(courses).length?{courses}:{})}},buffersOf(ground));
 }
+const sender = new GroundSender();
 
 self.onmessage = (e: MessageEvent<{ base: string; seq: number; at: number; now: number; floor?: number; ahead?: true }>) => {
   const { base, seq, at, now, floor, ahead } = e.data;

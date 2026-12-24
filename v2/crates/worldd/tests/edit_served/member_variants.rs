@@ -77,6 +77,8 @@ struct Variant {
     /// A Soul that never joins waits at the first point (mm from the plan). Once a crew has lifted this part, it walks
     /// to the second, into that crew's way, stays there for a minute and goes (#9242).
     walks_in: Option<(&'static str, [(i64, i64); 2])>,
+    /// The one who proposes and a Soul that never joins walk to the plan before the four join, and stay (#9242).
+    onlookers: bool,
     /// A Soul that never joins stands where a carrier must. It moves off once the world has said for 15 s why it waits.
     bystander: bool,
     /// The plan, its stock and everybody's places are turned this far round the plan's point, thousandths of a degree.
@@ -120,6 +122,7 @@ const PLAIN: Variant = Variant {
     change: false,
     stranger: None,
     walks_in: None,
+    onlookers: false,
     bystander: false,
     turned: 0,
     no_rest: false,
@@ -399,6 +402,26 @@ fn variant_shade_somebody_walks_into_a_rails_way_for_a_minute() {
         ..PLAIN
     };
     run("the shade, somebody in the way", "vs11", v);
+}
+
+/// #9242: two who are in no crew are sent to the plan by its name before the work begins, and stay there. They end beside
+/// it, so the build goes on to its end as if they were not there.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_12_two_come_to_see_and_stay() {
+    let onlookers = true;
+    run("onlookers", "v12b", Variant { onlookers, ..PLAIN });
+}
+
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_shade_two_come_to_see_and_stay() {
+    let v = Variant {
+        plan: SHADE,
+        onlookers: true,
+        ..PLAIN
+    };
+    run("onlookers, the shade", "vsh3", v);
 }
 
 #[test]
@@ -842,6 +865,18 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             .unwrap();
         go(&mut hands[5], v3(at.x, 0, at.z), "the bystander");
     }
+    let see = |hand: &mut Hand| {
+        let got = hand.act("eden:walk", site, BTreeMap::new());
+        assert_eq!(got.kind, 1, "{name}: a walk to the plan: {got:?}");
+        let at = body_at(&w, body_of(&w, hand.soul));
+        let off = flat(at, v3(x * 1000, 0, z * 1000));
+        eprintln!(
+            "{name}: an onlooker ends {} mm from the plan's point",
+            off / 1000
+        );
+        off
+    };
+    let beside = v.onlookers.then(|| [4, 5].map(|k| see(&mut hands[k]))[1]);
 
     // The build, read from the log as the world writes it.
     let mut log = std::fs::File::open(w.dir.join("log")).unwrap();
@@ -902,8 +937,24 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     };
     let mut to_join = v.order.to_vec();
     let mut fourth = (!v.fourth_after.is_zero()).then(|| to_join.pop().unwrap());
-    for k in to_join {
+    // #10180: how many more the build says it needs, on its node, and none in a wait that is for something else.
+    let more = || {
+        let (now, _) = served_copy(&w);
+        let node = now.tree().node(now.tree().handle(parent).unwrap()).unwrap();
+        match node.fields().get(&F_MEMBER_WAIT) {
+            Some(Value::Map(wait)) => match wait.get(&10) {
+                Some(Value::Uint(n)) => Some((*n, wait.get(&4).cloned())),
+                _ => None,
+            },
+            _ => None,
+        }
+    };
+    for (k, left) in to_join.into_iter().zip((0..4).rev()) {
         join(&mut hands[k]);
+        if v.short && left > 0 {
+            pass(&w, Duration::from_secs(3));
+            assert_eq!(more(), Some((left, None)), "{name}: {left} more to join");
+        }
     }
     if v.short {
         let mut leave = |k: usize| {
@@ -940,6 +991,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         assert_eq!(said(2), "member.crew-missing");
         let words = "is held until it is braced, which takes 4 together; this build has 3; next: 1 more join this build";
         assert!(said(3).ends_with(words), "{}", said(3));
+        assert_eq!(wait.get(&10), Some(&Value::Uint(1)));
         leave(v.order[0]);
         for k in [v.order[0], v.order[2]] {
             join(&mut hands[k]);
@@ -1516,11 +1568,50 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         }
     }
     row.now = world_tick(&w);
+    if v.short {
+        // The events say what the node said, and with four in nothing says that more are needed, whoever was busy.
+        let parts = logged_all(&w);
+        let events = parts.iter().flat_map(|p| p.effects.iter()).flat_map(|e| {
+            let at = e.envelope.at;
+            e.events.iter().flatten().map(move |ev| (at, ev))
+        });
+        let missing = Value::Bytes(b"member.crew-missing".to_vec());
+        let (mut counts, mut busy) = (Vec::new(), 0);
+        for (at, ev) in events.filter(|(_, ev)| ev.name.as_str() == "souls:member-waiting") {
+            match ev.fields.get(&10) {
+                Some(Value::Uint(n)) => counts.push((at / TICK_US, *n)),
+                _ => busy += usize::from(ev.fields.get(&2) == Some(&missing)),
+            }
+        }
+        eprintln!(
+            "{name}: so many more, by tick: {counts:?}; all in at {third_at}; {busy} waits for a busy member"
+        );
+        // One by one; then the fourth is in and the third out before anything is done, so it is one still; then the first
+        // leaves, and both are back.
+        let said: Vec<u64> = counts.iter().map(|c| c.1).collect();
+        assert_eq!(said, [3, 2, 1, 2, 1], "{name}");
+        // The bay waits for a busy member once, which the shade never does.
+        assert!(
+            v.plan == SHADE || busy > 0,
+            "{name}: nothing to compare with"
+        );
+        assert!(counts.iter().all(|c| c.0 <= third_at), "{name}");
+    }
     if told.get() > 0 {
         eprintln!(
             "{name}: {} join(s) refused as together.too-far, each followed by the walk and one more join",
             told.get()
         );
+    }
+    // Put up, it is walked into as any other thing.
+    if let Some(beside) = beside {
+        let off = see(&mut hands[5]);
+        if off >= beside {
+            row.faults.push(format!(
+                "a walk to the finished plan ends {} mm off, as beside it",
+                off / 1000
+            ));
+        }
     }
     if v.walks_in.is_some() {
         eprintln!("{name}: {way:?}; the nearest {} mm", nearest / 1000);

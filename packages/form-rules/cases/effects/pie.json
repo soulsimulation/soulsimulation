@@ -3,6 +3,140 @@
  "about": "eden:pie (core/pie-pack@1, 2 placed): six slices eaten while held; the last finishes it. A fridge keeps pies.",
  "cases": [
   {
+   "name": "pie_taken_then_eat_a_slice",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:pie",
+      "fields": {}
+     },
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       0,
+       200
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "touch": {
+      "reach_mm": 600
+     },
+     "consume": {
+      "reach_mm": 600
+     },
+     "pour": {
+      "reach_mm": 600
+     },
+     "slide": {
+      "reach_mm": 600
+     }
+    },
+    "now_us": 0
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "eat_a_slice"
+     },
+     "now_us": 0,
+     "receipt": "r0",
+     "expect": {
+      "verdict": "no",
+      "reason": "not_held",
+      "need": 0
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "take"
+     },
+     "now_us": 1000000,
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "t1",
+        "to": {
+         "node": "b1",
+         "hand": "left"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:taken",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "eat_a_slice"
+     },
+     "now_us": 2000000,
+     "receipt": "r2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "slices",
+        "n": 28,
+        "to": 5
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:ate_a_slice",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "b1": {
+     "hands": {
+      "left": "t1",
+      "right": null
+     },
+     "effector_mm": [
+      0,
+      0,
+      200
+     ]
+    }
+   }
+  },
+  {
    "name": "pie_eaten_to_the_last_eat_a_slice",
    "state": {
     "actor": "b1",

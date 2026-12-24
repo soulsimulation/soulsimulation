@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { insertShaderText } from '../material-hooks.ts';
 import { registerLookFrame, registerLookPatch, type LookFrameContext } from '../registry.ts';
 import { lampClusters, VolumeFill, volumeGrid, type LampCluster, type VolumeLamp } from '../light-volume.ts';
+import { placedFiles, placedOver } from '../placed-files.ts';
 import { ShellMask, type ShellPart } from '../shell-mask.ts';
 import { lightKey, publishedLights, shareNightLights, type NightShare } from '../../../WorldNightLights.ts';
 import { lookMatches } from './subjects.ts';
@@ -53,7 +54,8 @@ registerLookPatch({
     && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', `#if defined( RE_IndirectDiffuse )
 if ( uVolumeLight.r + uVolumeLight.g + uVolumeLight.b > 0.0 ) {
   vec3 volumeN = transformNormalByInverseViewMatrix( normal, viewMatrix );
-  vec3 volumeAt = ( vEdenNightWorld + volumeN * uVolumePush - uVolumeMin ) / uVolumeSize;
+  // the cell is chosen by the shape's own normal: moved about by a bump, the lookup would ripple wherever the light changes from cell to cell
+  vec3 volumeAt = ( vEdenNightWorld + transformNormalByInverseViewMatrix( nonPerturbedNormal, viewMatrix ) * uVolumePush - uVolumeMin ) / uVolumeSize;
   if ( all( equal( volumeAt, clamp( volumeAt, 0.0, 1.0 ) ) ) ) {
     vec4 volumeCell = textureLod( uVolume, volumeAt, 0.0 );
     irradiance += max( 0.0, 0.25 * volumeCell.w + 0.5 * dot( volumeCell.xyz, volumeN ) ) * uVolumeLight;
@@ -69,6 +71,8 @@ const FILL_MS = 2;
 const FADE_IN_S = 1.5;
 let lamps: readonly VolumeLamp[] = [], found = '', lookedAt = -Infinity, filling: { fill: VolumeFill; lamps: VolumeLamp[]; outside: VolumeLamp[] } | null = null, fade = 0, version = 0;
 let walls: ShellMask | null = null, building: ShellMask | null = null, shellFound = '', handed: string | null = null;
+/** The shell the light stays in, for the light its walls send back (groups/bounce.ts), which needs it by day too: `wanted`. */
+export const volumeShell = { wanted: false, get now(): ShellMask | null { return walls; } };
 /** For the features that light the same lamps in another way: what the volume shows (on phones: what is painted for
  *  it). `version` goes up with every change of the lamps. */
 export const volumeLamps = { get all() { return lamps; }, get version() { return version; }, clusters: (size: number): LampCluster[] => lampClusters(lamps, size) };
@@ -114,8 +118,12 @@ function shellParts(meshes: readonly THREE.Mesh[]): ShellPart[] {
     });
   });
 }
-/** Names the shell as it stands, so that another one, or the same one moved, is worked out again. */
-const shellKey = (meshes: readonly THREE.Mesh[]) => meshes.map((m) => `${m.geometry.uuid}:${(m as THREE.InstancedMesh).count ?? 1}:${m.matrixWorld.elements.map((e) => e.toFixed(2))}`).sort().join(' ');
+/** Names the shell as it stands, so that another one, or the same one moved, is worked out again; not which level of
+ *  detail of a file is drawn. */
+export function shellKey(meshes: readonly THREE.Mesh[]): string {
+  const files = placedFiles(), where = (o: THREE.Object3D) => o.matrixWorld.elements.map((e) => e.toFixed(2)).join();
+  return [...new Set(meshes.map((m) => { const over = placedOver(files, m); return over ? `${files.get(over)!.uuid}:${(Array.isArray(m.material) ? m.material : [m.material]).map((x) => x.name)}:${where(over)}` : `${m.geometry.uuid}:${(m as THREE.InstancedMesh).count ?? 1}:${where(m)}`; }))].sort().join(' ');
+}
 
 function show(fill: VolumeFill, box: NonNullable<LookFrameContext['record']['subjects']['box']>, push: number) {
   const { nx, ny, nz, dx, dy, dz } = fill.grid, texture = new THREE.Data3DTexture(fill.half as Uint16Array<ArrayBuffer>, nx, ny, nz);
@@ -151,7 +159,8 @@ registerLookFrame({
     const { volume: v, subjects: { box } } = record, light = uniforms.uVolumeLight.value;
     if (changed) { found = shellFound = ''; handed = handed && ''; lookedAt = -Infinity; filling = building = null; }
     if (!box || !(v.strength > 0)) { if (uniforms.uVolume.value || lamps.length || handed !== null) forget(); return; }
-    if (!(night > 0)) { light.setRGB(0, 0, 0); return; } // by day nothing is walked, filled or looked up
+    const day = !(night > 0); if (day) light.setRGB(0, 0, 0);
+    if (day && !(volumeShell.wanted && v.shell.length && tier === 'full')) return; // by day nothing is walked, filled or looked up, but for the shell
     const now = performance.now(), look = !filling && !building && now - lookedAt >= LOOK_AGAIN_MS;
     if (look) lookedAt = now;
     if (tier !== 'full') {
@@ -163,10 +172,11 @@ registerLookFrame({
     const until = now + (shot ? Infinity : FILL_MS);
     if (look) {
       const shell: THREE.Mesh[] | undefined = v.shell.length ? [] : undefined, all = findLamps(scene, record, shell), key = shell?.length ? shellKey(shell) : '';
-      if (key !== shellFound || !shell?.length) { shellFound = key; walls = null; if (shell?.length) building = new ShellMask(box, volumeGrid(box, v.cell), shellParts(shell), v.seal); }
-      if (!building) refill(all, record, box);
+      if (key !== shellFound || !shell?.length) { shellFound = key; if (shell?.length) building = new ShellMask(box, volumeGrid(box, v.cell), shellParts(shell), v.seal); else walls = null; } // the old one holds until then
+      if (!building && !day) refill(all, record, box);
     }
-    if (building?.step(until - performance.now())) { if (building.closed) walls = building; building = null; found = ''; refill(findLamps(scene, record), record, box); }
+    if (building?.step(until - performance.now())) { walls = building.closed ? building : null; building = null; found = ''; if (!day) refill(findLamps(scene, record), record, box); }
+    if (day) return;
     if (filling?.fill.step(until - performance.now())) {
       show(filling.fill, box, v.push); lamps = filling.lamps; version++; hand(lamps, filling.outside, v); filling = null;
     }
@@ -180,5 +190,5 @@ function refill(all: readonly VolumeLamp[], { volume: v }: LookFrameContext['rec
   const shell = walls, out = (l: VolumeLamp) => !!shell?.outside(l.x, l.y, l.z), next = all.filter((l) => !out(l)), key = `${lampsKey(all)}|${shell ? shellFound : ''}`;
   if (key === found) return;
   found = key;
-  filling = { lamps: next, outside: all.filter(out), fill: new VolumeFill(box, next, { ...v, ...(shell && { mask: (x: number, y: number, z: number) => shell.at(x, y, z) }) }, THREE.DataUtils.toHalfFloat) };
+  filling = { lamps: next, outside: all.filter(out), fill: new VolumeFill(box, next, { ...v, ...(shell && { mask: (x: number, y: number, z: number) => shell.share(x, y, z) }) }, THREE.DataUtils.toHalfFloat) };
 }

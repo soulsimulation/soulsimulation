@@ -30,11 +30,11 @@ mod tests;
 
 use super::safety::Who;
 use crate::ground::scene::{
-    F_SURFACES, F_TILE_SIZE, F_TILES, FLOOR, PLACE, ROOM, Terrain, xform_to,
+    F_SURFACES, F_TILE_SIZE, F_TILES, FLOOR, PLACE, ROOM, Terrain, tile_box, tiles_box, xform_to,
 };
 use crate::ground::{HUMAN_RADIUS, MARGIN};
 use replica::edit::{Checked, Op, Ref, Refused};
-use replica::effects::{Header, Part};
+use replica::effects::{Body, Change, ChangeRec, Header, Part};
 use replica::encode::Value;
 use replica::ids::Id;
 use replica::pose::Vec3;
@@ -50,8 +50,23 @@ pub const UNDER_BUILDING: &str = "edit.terrain-under-building";
 pub const UNSETTLED: &str = "edit.terrain-unsettled";
 /// The tiles cannot be read, or their size or sample counts change.
 pub const MALFORMED: &str = "edit.terrain-malformed";
+/// The ground would reach farther than [`GROUND_MOST`].
+pub const TOO_LARGE: &str = "edit.ground-too-large";
+/// New tiles touch neither the ground that is there nor, tile by tile, each other up to it.
+pub const APART: &str = "edit.ground-apart";
 /// Every refusal a terrain edit has of its own (A3's list).
-pub const REFUSED: [&str; 4] = [UNDER_SOUL, UNDER_BUILDING, UNSETTLED, MALFORMED];
+pub const REFUSED: [&str; 6] = [
+    UNDER_SOUL,
+    UNDER_BUILDING,
+    UNSETTLED,
+    MALFORMED,
+    TOO_LARGE,
+    APART,
+];
+
+/// The most the open ground's tiles may reach from side to side on an axis after an edit, µm: 16 km, as a creator's
+/// client has it (#10490).
+pub const GROUND_MOST: i64 = 16_000_000_000;
 
 fn refused(name: &'static str, detail: impl Into<String>) -> Refused {
     Refused {
@@ -260,6 +275,90 @@ impl Guard {
         }
         Ok(())
     }
+}
+
+/// Whether a change of `part` writes the tiles of `ground` or their size.
+fn writes_tiles(part: &Part, ground: Id) -> bool {
+    let of = |c: &ChangeRec| match &c.change {
+        Change::Set { node, field, .. } | Change::Rows { node, field, .. } => {
+            *node == ground && (*field == F_TILES || *field == F_TILE_SIZE)
+        }
+        _ => false,
+    };
+    part.effects
+        .iter()
+        .any(|e| matches!(&e.body, Body::Changes(cs) if cs.iter().any(of)))
+}
+
+/// Refuses the ground `ground` that `part` made of `before`'s, `after`, where [`grows`] does, before anything is cut for
+/// it.
+pub fn grown(before: &Tree, after: &Tree, ground: Id, part: &Part) -> Result<(), Refused> {
+    if !writes_tiles(part, ground) {
+        return Ok(());
+    }
+    let keys = |t| Terrain::keys(t, ground).map_err(|e| refused(MALFORMED, e));
+    let Some((side, now)) = keys(after)? else {
+        return Ok(());
+    };
+    // A ground whose tiles change their size is refused with the guard (`MALFORMED`).
+    let was = keys(before)?.map_or(Vec::new(), |(_, k)| k);
+    grows(side, &was, &now)
+}
+
+/// Refuses tiles `now` (each (tx, tz), `side` µm a side) after `was` where they reach past [`GROUND_MOST`]
+/// ([`TOO_LARGE`]) or some lie apart from the rest ([`APART`]). A ground that reaches farther already may stay so and
+/// change inside, and the first tiles on a ground that has none may lie as they like.
+fn grows(side: i64, was: &[(i64, i64)], now: &[(i64, i64)]) -> Result<(), Refused> {
+    let (from, to) = (tiles_box(side, was), tiles_box(side, now));
+    if let Some(b) = to {
+        let within =
+            from.is_some_and(|a| a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3]);
+        let [w, d] = [0, 1].map(|k| b[k + 2].saturating_sub(b[k]));
+        if !within && (w > GROUND_MOST || d > GROUND_MOST) {
+            // Whole metres, rounded up: what is over the most reads as more than it.
+            let m = |um: i64| um / 1_000_000 + i64::from(um % 1_000_000 > 0);
+            return Err(refused(
+                TOO_LARGE,
+                format!(
+                    "the ground would reach {} m by {} m; it reaches {} m a side at most; next: grow it less far",
+                    m(w),
+                    m(d),
+                    m(GROUND_MOST)
+                ),
+            ));
+        }
+    }
+    let old: BTreeSet<(i64, i64)> = was.iter().copied().collect();
+    let mut new: BTreeSet<(i64, i64)> = now.iter().copied().filter(|k| !old.contains(k)).collect();
+    // From the ground that was there and stays, over each new tile that shares an edge with one reached.
+    let mut reached: Vec<(i64, i64)> = now.iter().copied().filter(|k| old.contains(k)).collect();
+    // Where none of it stays, from the ground that was there.
+    if reached.is_empty() {
+        reached = was.to_vec();
+    }
+    while let Some((x, z)) = reached.pop() {
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let next = (x.saturating_add(dx), z.saturating_add(dz));
+            if new.remove(&next) {
+                reached.push(next);
+            }
+        }
+    }
+    let (Some(there), Some(&far)) = (from, new.first()) else {
+        return Ok(());
+    };
+    let at = |b: [i64; 4]| {
+        let [x0, z0, x1, z1] = b.map(|v| v / 1_000_000);
+        format!("x {x0} to {x1} m, z {z0} to {z1} m")
+    };
+    Err(refused(
+        APART,
+        format!(
+            "new ground at {} does not touch the ground that is there, {}; next: grow the ground edge to edge",
+            at(tile_box(side, far)),
+            at(there)
+        ),
+    ))
 }
 
 /// Off the clock thread, on the frozen copy `before`, with the would-be `part` of `checked`: the guard of an edit that

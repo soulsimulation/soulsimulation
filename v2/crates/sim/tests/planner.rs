@@ -292,6 +292,7 @@ fn k18d_committed_connectivity_and_mixed_batches_keep_exact_map_identity() {
                 door: None,
                 ring: None,
                 aim: None,
+                taken: None,
             },
         }],
         ..Default::default()
@@ -393,7 +394,7 @@ fn k18d_committed_connectivity_and_mixed_batches_keep_exact_map_identity() {
     let called = std::cell::Cell::new(false);
     sim::commit::mark_clock_thread();
     assert!(
-        town.install_then(invalid_map, &invalid, || {
+        town.install_then(&mut Some(invalid_map), &invalid, || {
             called.set(true);
             Ok(())
         })
@@ -406,7 +407,7 @@ fn k18d_committed_connectivity_and_mixed_batches_keep_exact_map_identity() {
     assert_eq!(town.tree.to_state(), before_tree);
     assert_eq!(town.versions, before_versions);
     let refused = town
-        .install_then(refused_map, &part, || {
+        .install_then(&mut Some(refused_map), &part, || {
             Err::<(), _>(replica::effects::Refusal {
                 name: "edit.stale",
                 detail: "injected live refusal".into(),

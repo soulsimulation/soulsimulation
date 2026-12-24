@@ -51,10 +51,13 @@ fn i9197_an_idle_member_under_a_cloth_the_build_sets_down_is_walked_off() {
 fn a_rail_turned_back_each_time_is_set_down_and_its_place_tried_again_a_minute_later() {
     super::member_wait::turned_back(
         "shade-turned-back",
-        "carpentry/shade_site.json",
-        "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
-        "timber_rail",
+        (
+            "carpentry/shade_site.json",
+            "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+        ),
         ["rail_l", "rail_r"],
+        // 310 mm from the side of the rail at -850, which is 100 mm across.
+        (-490, 0),
     );
 }
 

@@ -691,6 +691,44 @@ fn k16_a_world_with_no_header_file_keeps_the_one_its_log_names() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// #10197: a world's header says how many records its log began with, the import of a large ground being several. One
+/// whose log holds fewer (cut short by hand, or restored from a store that was sent only the first of them) is refused
+/// by name: it would run with some of its ground missing, and nothing else would say so.
+#[test]
+fn i10197_a_world_whose_log_lacks_some_of_its_import_is_refused_by_name() {
+    use replica::effects::Header;
+    let d = scratch("i10197-import");
+    let (dir, ..) = seeded(&d);
+    let header = Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap();
+    assert_eq!(header.begins_with(), Some(1));
+    // Its import stands for the first of two: the same world, by a header that says two.
+    let two = header.beginning(2).unwrap();
+    let part = Part::read(&logged(&dir.join("log"))[0]).unwrap();
+    let part = Part::of_effects(two.hash().to_bytes(), part.effects).unwrap();
+    std::fs::write(dir.join("header"), two.stored()).unwrap();
+    std::fs::remove_file(dir.join("log")).unwrap();
+    let (mut log, _) = Log::open(FileStore::open(&dir.join("log")).unwrap(), 1).unwrap();
+    let n = log.append(part.stored().to_vec()).unwrap();
+    log.wait_durable(n + 1).unwrap();
+    drop(log.close());
+    let out = worldd()
+        .args(["serve", "--dir"])
+        .arg(&dir)
+        .arg("--socket")
+        .arg(d.join("s"))
+        .output()
+        .expect("serve runs");
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    println!("{said}");
+    assert!(!out.status.success());
+    assert!(said.contains("log-import-cut-short"), "{said}");
+    assert!(
+        said.contains("began with 2 records and its log holds 1"),
+        "{said}"
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// #4013 A1: while it loads, `serve` tells the service manager it made progress (`EXTEND_TIMEOUT_USEC`, as much as
 /// the unit's 30 s `TimeoutStartSec`), then `READY=1`, and no more progress notices after it.
 #[test]
@@ -1849,7 +1887,7 @@ fn a_world_with_history_and_no_stream_listens_while_its_stream_recovers() {
 
 /// R17 (0.133): only a store that does not answer is waited for. A start whose directory mark is past its own log
 /// (`restart-gap`: its records would be numbered over ones already off the machine) still ends by name, as before,
-/// and never listens on with no claim.
+/// and never listens on with no claim. It leaves the claim in force as it was (#10475).
 // A real process on the real clock.
 #[allow(clippy::disallowed_methods)]
 #[test]
@@ -1906,6 +1944,11 @@ fn r17_a_start_behind_its_directory_mark_ends_restart_gap() {
     println!("behind its mark: {ended}");
     assert!(!status.success());
     assert!(ended.starts_with("worldd serve: restart-gap: "), "{ended}");
+    // #10475: the refused start took no claim, so the right folder's next one is the second.
+    let w = serve_env(&dir, &socket, &args, &env);
+    let epoch = w.line("shipping: epoch ");
+    assert!(epoch.starts_with("shipping: epoch 2 "), "{epoch}");
+    w.kill();
     let _ = std::fs::remove_dir_all(&d);
     let _ = std::fs::remove_dir_all(&behind);
 }
@@ -3964,6 +4007,9 @@ fn o20b_a1_served_words_outlive_sigkill_and_erased_stay_refused() {
 fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
     let d = scratch("o20s");
     let (dir, body, root, ground) = seeded(&d);
+    // The same world as it was made, for the end.
+    let anew = d.join("anew");
+    copy_tree(&dir, &anew);
     let socket = d.join("s");
     let w = serve(&dir, &socket);
     let said = w.line("worldd: backup: ");
@@ -4096,6 +4142,26 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
         vec![line.as_bytes().to_vec(), after.as_bytes().to_vec()],
         "both sentences read on machine-b"
     );
+
+    // #9986: made anew under its name, the world finds the copy of the one before it, and takes no words from it.
+    let before = etag(&text_key);
+    let w = serve_env(
+        &anew,
+        &socket,
+        &[],
+        &[
+            ("SOULS_BACKUP_URL", &url),
+            ("SOULS_BACKUP_KEY_FILE", pass.to_str().unwrap()),
+            ("SOULS_BACKUP_SHIP_S", "1"),
+        ],
+    );
+    wait("the new world's own copy", &|| etag(&text_key) != before);
+    w.kill();
+    let words = std::fs::read(anew.join("log.text/text")).unwrap();
+    for said in [line, after] {
+        let there = words.windows(said.len()).any(|w| w == said.as_bytes());
+        assert!(!there, "{said}");
+    }
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -4206,6 +4272,8 @@ fn i9580_only_the_folder_that_holds_the_claim_writes_the_backup() {
     // A restart claims anew, and ships.
     let last = facts();
     change(&copy, 4);
+    // What is said in it from now on is of this start: `current` only once its own first pass has ended.
+    std::fs::remove_file(copy.join("health.json")).unwrap();
     let b = start(&copy, "b", "machine-b");
     println!("{}", b.line("shipping: epoch 3 "));
     wait("the change in the bucket", &|| facts() != last);
@@ -4629,23 +4697,39 @@ fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_
 }
 
 /// #9726: `worldd schemas` names the format of each thing a world's folder keeps beside its records, for a rollback's
-/// check. 0.197 names none and reads the first of each, so a world may still go back to it. A build that raises one of
-/// them fails here: from then on no world it wrote goes back to a build before it.
+/// check, and each older one it still reads. 0.197 names none and reads the first of each. A build that raises one of
+/// them fails here: from then on no world it wrote goes back to a build before it. Checkpoint 2 holds the ground's
+/// terrain in blocks, which a build before it does not read; a world that holds none, as one made before it, still goes
+/// back (`supervisor::deploy::as_kept`).
 #[test]
 fn i9726_a_build_names_the_formats_it_keeps_a_world_in() {
     use supervisor::deploy::{FIRST_KEPT, rollback_check, schemas_said};
     let said = worldd().arg("schemas").output().expect("worldd").stdout;
     let said = String::from_utf8(said).unwrap();
     let kept = |l: &&str| l.starts_with("kept-");
-    assert_eq!(said.lines().filter(kept).count(), 2 * FIRST_KEPT.len());
+    assert_eq!(said.lines().filter(kept).count(), 2 * FIRST_KEPT.len() + 1);
     let this = schemas_said(&said);
     assert!(this.kept_writes.is_subset(&this.kept_reads), "{this:?}");
-    let first: Vec<&str> = this.kept_writes.iter().map(String::as_str).collect();
-    assert_eq!(first, FIRST_KEPT);
+    assert!(
+        FIRST_KEPT.iter().all(|f| this.kept_reads.contains(*f)),
+        "{this:?}"
+    );
+    let writes: Vec<&str> = this.kept_writes.iter().map(String::as_str).collect();
+    assert_eq!(writes, ["carry 1", "checkpoint 2", "cut 1", "log 1"]);
     // 0.197's answer: this build's without the lines it did not have.
     let before: Vec<&str> = said.lines().filter(|l| !kept(l)).collect();
     let old = schemas_said(&before.join("\n"));
-    assert_eq!(rollback_check(&old, &this, true), Ok(()));
+    assert_eq!(rollback_check(&old, &this, false), Ok(()));
+    let why = rollback_check(&old, &this, true).unwrap_err();
+    assert!(
+        why.starts_with("rollback.kept-unread") && why.contains("checkpoint 2"),
+        "{why}"
+    );
+    assert_eq!(
+        rollback_check(&this, &old, true),
+        Ok(()),
+        "and forward again"
+    );
 }
 
 /// #9726: a world whose log was compacted is rehearsed as any other: its log is read from its cut, as its start reads
@@ -4966,6 +5050,23 @@ fn i9758_a_fork_that_keeps_an_older_reading_of_a_kind_is_rehearsed_with_it() {
     live.kill();
     let r = rehearsed(&dir, &d.join("r"), 200);
     assert!(r.served_kept, "{r:?}");
+    // #10234: a release's new kind is offered to it too: what it keeps for that pin defines it, as at its start.
+    let release = d.join("release");
+    std::fs::create_dir_all(&release).unwrap();
+    let new = r#"{"format": "souls-entry/1", "kind": "eden:trial_box", "owner": "thing",
+        "geometry": {"bounds_mm": [300, 300, 300]}}"#;
+    std::fs::write(release.join("trial_box.json"), new).unwrap();
+    let mut plan = worldd();
+    plan.args(["entries", "plan", "--dir"]).arg(&dir);
+    let out = plan.arg("--kinds").arg(&release).output();
+    let out = out.expect("the plan");
+    let said = String::from_utf8_lossy(&out.stdout);
+    println!("{said}");
+    assert!(out.status.success(), "{said}");
+    assert!(
+        said.contains(": add eden:trial_box ") && !said.contains("refused: "),
+        "{said}"
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
 

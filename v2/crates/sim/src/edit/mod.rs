@@ -347,6 +347,7 @@ fn on_ground(copy: &Replica, ground: Id, part: &Part) -> Result<(), Refused> {
     if after.apply(copy.header(), part).is_err() {
         return Ok(());
     }
+    terrain::grown(before, &after, ground, part)?;
     match crate::ground::open::off_ground(before, &after, ground, &changed) {
         Ok(None) => Ok(()),
         Ok(Some(why)) => Err(refused(OFF_GROUND, why)),
@@ -914,43 +915,17 @@ fn effects(
                 field: on,
                 rows,
             } => {
-                // #3728: the field with the rows merged in, as one set (`replica::edit::merged_rows`); the check has
-                // refused rows that do not merge, so the field as it is stands in for none.
-                // #8380: rows that only replace rows the field holds are written as those rows alone, so a land
-                // edit's part carries the tiles it changes and never the whole terrain again.
                 let n = id(*node);
-                let now = field(tree, &fields, n, *on);
-                // #8380: the check merged these rows into the field as its copy held it. Rows that no longer go into
-                // the field as it is now are refused whole; the field as it was once stood in for them, and the
-                // operation then wrote nothing while the rest of its batch committed.
-                let to = replica::edit::rows_merged(Some(&now), rows).map_err(|why| Refused {
-                    op: Some(index),
-                    name: "edit.stale",
-                    detail: format!(
-                        "the rows no longer go into field {on} of {} as it is now ({why})",
-                        show(n)
-                    ),
-                })?;
-                // #8380: rows that leave the field as it is write nothing. They once wrote the whole field as a set
-                // (a terrain's 5.4 MB for a cells row of no amounts, or for a whole row the field already holds).
-                if to == now {
+                // Whether an operation after this one may read the field as this one leaves it.
+                let read_later = edit.ops[index + 1..].iter().any(|op| match op {
+                    Op::Rows { node: m, field, .. } => m == node && field == on,
+                    Op::Doorway { .. } | Op::Link { .. } | Op::Remove { .. } => true,
+                    _ => false,
+                });
+                let Some(change) =
+                    rows_change(tree, &mut fields, (index, n, *on), rows, read_later)?
+                else {
                     continue;
-                }
-                let change = match replica::edit::changed_rows(&now, &to) {
-                    Some(rows) => {
-                        fields.insert((n, *on), to);
-                        Change::Rows {
-                            node: n,
-                            field: *on,
-                            rows,
-                        }
-                    }
-                    None => Change::Set {
-                        node: n,
-                        field: *on,
-                        to,
-                        by: None,
-                    },
                 };
                 (n, audience(*node), change)
             }
@@ -1036,6 +1011,68 @@ fn effects(
         .collect())
 }
 
+/// The change that the rows operation `rows`, the batch's `index`th, comes to on field `on` of `node`: none when it
+/// leaves the field as it is.
+///
+/// #3728: the field with the rows merged in, as one set (`replica::edit::merged_rows`); the check has refused rows that
+/// do not merge. #8380: rows that only replace rows the field holds are written as those rows alone, so a land edit's
+/// part carries the tiles it changes and never the whole terrain again.
+fn rows_change(
+    tree: &Tree,
+    fields: &mut BTreeMap<(Id, u64), Value>,
+    (index, node, on): (usize, Id, u64),
+    rows: &[Value],
+    read_later: bool,
+) -> Result<Option<Change>, Refused> {
+    let change = |rows, len| Change::Rows {
+        node,
+        field: on,
+        rows,
+        len,
+    };
+    // #10197: the rows alone, of the field where it stands, when nothing else in the batch has to do with the field.
+    // What follows gives the same, and makes the field anew more than once to say so: this runs at the tick, and a large
+    // ground's tiles are the whole world's (86 MB at 4 km a side, 145 ms).
+    if !read_later && !fields.contains_key(&(node, on)) {
+        let held = tree
+            .handle(node)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.fields().get(&on));
+        if let Some(rows) = held.and_then(|now| replica::edit::rows_changed(now, rows)) {
+            return Ok((!rows.is_empty()).then(|| change(rows, None)));
+        }
+    }
+    let now = field(tree, fields, node, on);
+    // #8380: the check merged these rows into the field as its copy held it. Rows that no longer go into the field as
+    // it is now are refused whole; the field as it was once stood in for them, and the operation then wrote nothing
+    // while the rest of its batch committed.
+    let to = replica::edit::rows_merged(Some(&now), rows).map_err(|why| Refused {
+        op: Some(index),
+        name: "edit.stale",
+        detail: format!(
+            "the rows no longer go into field {on} of {} as it is now ({why})",
+            show(node)
+        ),
+    })?;
+    // #8380: rows that leave the field as it is write nothing. They once wrote the whole field as a set (a terrain's
+    // 5.4 MB for a cells row of no amounts, or for a whole row the field already holds).
+    if to == now {
+        return Ok(None);
+    }
+    Ok(Some(match tree.changed_to(on, &now, &to) {
+        Some((rows, len)) => {
+            fields.insert((node, on), to);
+            change(rows, len)
+        }
+        None => Change::Set {
+            node,
+            field: on,
+            to,
+            by: None,
+        },
+    }))
+}
+
 fn field(tree: &Tree, staged: &BTreeMap<(Id, u64), Value>, node: Id, key: u64) -> Value {
     staged
         .get(&(node, key))
@@ -1060,7 +1097,7 @@ mod doorway_lowering_tests {
     use super::*;
     use crate::ground::scene::{F_DOORWAYS, F_OPEN_DOOR_LINK, F_SOLIDS};
     use replica::edit::{DOOR_GEOMETRY, DoorGeometry, Edit};
-    use replica::effects::Actor;
+    use replica::effects::{Actor, Header};
 
     /// #3728: a link operation lowers to the link, its row appended to the owner's field and the door naming it, in
     /// one part that passes its canonical reader; nothing else (no wall is cut).
@@ -1234,6 +1271,131 @@ mod doorway_lowering_tests {
         assert!(
             matches!(&sets[0], Change::Set { node, field: F_SOLIDS, to: Value::Array(r), .. } if *node == wall && *r == want)
         );
+    }
+
+    /// A field of rows `[k, 0, value]`, which no rule reads.
+    const COUNTS: u64 = 77;
+
+    fn count(k: u64, value: u64) -> Value {
+        Value::Array([k, 0, value].map(Value::Uint).into())
+    }
+
+    /// `ops` lowered on `tree`: the changes they come to, and the tree with their part applied as a reader applies it.
+    fn lowered(tree: &Tree, header: &Header, ops: Vec<Op>) -> (Vec<Change>, Tree) {
+        let checked = Checked {
+            edit: Edit {
+                claim: None,
+                intent: Id::new(Scope([0xec; 16]), 1).unwrap(),
+                actor: Actor::Creator(Id::new(Scope([0xed; 16]), 1).unwrap()),
+                planned: 0,
+                ops,
+            },
+            reads: Vec::new(),
+            parents: Vec::new(),
+            geometry: BTreeMap::new(),
+        };
+        let (names, timed) = (BTreeMap::new(), Defaults::default());
+        let lowered = effects(tree, tree.next(), &checked, &names, 0, &timed).unwrap();
+        let bytes = encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(header.hash().to_bytes())),
+            (
+                2,
+                Value::Array(lowered.iter().map(Effect::to_value).collect()),
+            ),
+        ])))
+        .unwrap();
+        let mut after = tree.frozen();
+        after
+            .apply(header, &Part::read(&bytes).unwrap())
+            .expect("applies");
+        let changes = lowered.into_iter().filter_map(|e| match e.body {
+            Body::Changes(c) => Some(c),
+            _ => None,
+        });
+        (changes.flatten().map(|c| c.change).collect(), after)
+    }
+
+    /// A world whose `building` holds the rows 0 to 3 of [`COUNTS`], each with the value 0.
+    fn counted() -> (Tree, Header, Id) {
+        let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+        let node = im.nodes["building"];
+        let to = Value::Array((0..4).map(|k| count(k, 0)).collect());
+        let (_, tree) = lowered(&im.tree, &header, vec![set(node, to)]);
+        (tree, header, node)
+    }
+
+    fn set(node: Id, to: Value) -> Op {
+        Op::Set {
+            node: Ref::Node(node),
+            field: COUNTS,
+            to,
+        }
+    }
+
+    fn rows(node: Id, rows: Vec<Value>) -> Op {
+        Op::Rows {
+            node: Ref::Node(node),
+            field: COUNTS,
+            rows,
+        }
+    }
+
+    fn counts(tree: &Tree, node: Id) -> &Value {
+        &tree.node(tree.handle(node).unwrap()).unwrap().fields()[&COUNTS]
+    }
+
+    /// #10197: rows put into a field that nothing else in the batch has to do with are worked out of the rows alone
+    /// (`replica::edit::rows_changed`), and come to the same change as where something may read the field later, which
+    /// makes it anew. Rows that replace go the first way, a row added goes the second.
+    #[test]
+    fn a_change_of_rows_is_the_same_whether_the_field_is_made_anew_or_not() {
+        let (tree, _, node) = counted();
+        for (rows, alone, some) in [
+            (vec![count(1, 5)], true, true),
+            (vec![count(3, 2), count(0, 1)], true, true),
+            (vec![count(2, 0), count(1, 5)], true, true),
+            (vec![count(1, 0)], true, false),
+            (vec![count(9, 1)], false, true),
+        ] {
+            let change = |read_later| {
+                let at = (0, node, COUNTS);
+                rows_change(&tree, &mut BTreeMap::new(), at, &rows, read_later).unwrap()
+            };
+            let quick = replica::edit::rows_changed(counts(&tree, node), &rows);
+            assert_eq!(quick.is_some(), alone, "{rows:?}");
+            assert_eq!(change(false), change(true), "{rows:?}");
+            assert_eq!(change(false).is_some(), some, "{rows:?}");
+        }
+    }
+
+    /// #10197: two rows operations on one field, the second putting back what the first changed: both are written. The
+    /// rows of the second are the tree's own, so it is judged by the field as the first left it, never by the tree's.
+    #[test]
+    fn rows_changed_and_put_back_in_one_batch_are_both_written() {
+        let (tree, header, node) = counted();
+        let there_and_back = vec![rows(node, vec![count(1, 5)]), rows(node, vec![count(1, 0)])];
+        let (changes, after) = lowered(&tree, &header, there_and_back);
+        assert_eq!(changes.len(), 2, "{changes:?}");
+        assert_eq!(counts(&after, node), counts(&tree, node));
+    }
+
+    /// #10197: rows after a set of their field in one batch are put into what was set, also where they are the rows the
+    /// tree still holds.
+    #[test]
+    fn rows_after_a_set_of_their_field_go_into_what_was_set() {
+        let (tree, header, node) = counted();
+        let all = |one| {
+            Value::Array(
+                (0..4)
+                    .map(|k| count(k, if k == 1 { one } else { 7 }))
+                    .collect(),
+            )
+        };
+        let ops = vec![set(node, all(7)), rows(node, vec![count(1, 0)])];
+        let (changes, after) = lowered(&tree, &header, ops);
+        assert_eq!(changes.len(), 2, "{changes:?}");
+        assert_eq!(counts(&after, node), &all(0));
     }
 
     #[test]

@@ -42,12 +42,15 @@ vec3 lookView( vec2 uv ) { return lookView( uv, lookDepth( uv ) ); }
 vec3 lookWorld( vec3 view ) { return ( uLookToWorld * vec4( view, 1.0 ) ).xyz; }
 // where a point from lookView stands on the picture
 vec2 lookOnScreen( vec3 view ) { vec4 c = uLookProjection * vec4( view, 1.0 ); return c.xy / c.w * 0.5 + 0.5; }
-// the drawn triangle's own side, towards the eye, in view space; taken from the nearer neighbour each way
+// the drawn triangle's own side, towards the eye, in view space; taken from the nearer neighbour each way, in the outermost
+// row and column from the one inside: there is no other
 vec3 lookNormal( vec2 uv, vec3 at ) {
 	vec2 px = 1.0 / uLookSize;
 	vec3 r = lookView( uv + vec2( px.x, 0.0 ) ) - at, l = at - lookView( uv - vec2( px.x, 0.0 ) );
 	vec3 u = lookView( uv + vec2( 0.0, px.y ) ) - at, d = at - lookView( uv - vec2( 0.0, px.y ) );
-	return normalize( cross( abs( r.z ) < abs( l.z ) ? r : l, abs( u.z ) < abs( d.z ) ? u : d ) );
+	ivec2 p = lookPixel( uv ), last = ivec2( uLookSize ) - 1;
+	bool right = p.x == 0 || p.x < last.x && abs( r.z ) < abs( l.z ), above = p.y == 0 || p.y < last.y && abs( u.z ) < abs( d.z );
+	return normalize( cross( right ? r : l, above ? u : d ) );
 }
 ${UNDO_TONE}
 vec3 lookToe( vec3 c ) { float least = min( c.r, min( c.g, c.b ) ); return c - ( least < 0.08 ? least - 6.25 * least * least : 0.04 ); }
@@ -180,8 +183,8 @@ export class ScenePasses implements SceneFinish {
   private readonly quad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)).setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 2, 0, 0, 2], 2)));
   private readonly flat = new THREE.Scene();
   private readonly eye = new THREE.Camera();
-  private last: THREE.ShaderMaterial | null = null;
-  private lastKey = '';
+  /** The end of the frame, one for each set of maps there has been: a pass may have nothing to give for a while, and a program takes some 50 ms to build. */
+  private readonly ends = new Map<string, THREE.ShaderMaterial>();
   private now: LookFrameContext | null = null;
   private readonly size = new THREE.Vector2();
   readonly uniforms = {
@@ -236,13 +239,13 @@ export class ScenePasses implements SceneFinish {
   dispose() { this.stopAll(); this.quad.geometry.dispose(); }
 
   private stop(id: string, r: Running) { this.running.delete(id); try { r.undo?.(); } catch (e) { lookWarn(id, e); } }
-  private free() { for (const t of this.targets.values()) t.dispose(); this.targets.clear(); this.last?.dispose(); this.last = null; this.lastKey = ''; }
+  private free() { for (const t of this.targets.values()) t.dispose(); this.targets.clear(); for (const m of this.ends.values()) m.dispose(); this.ends.clear(); }
   private material(maps: readonly { gives: LookPass['gives']; depth: boolean }[], contact: boolean): THREE.ShaderMaterial {
     const key = `${contact}|${maps.map((m) => m.gives + m.depth).join()}`;
-    if (this.last && key === this.lastKey) return this.last;
-    this.last?.dispose(); this.lastKey = key;
-    return this.last = passMaterial(finishText(maps, contact), { ...this.uniforms, tContact: { value: null }, uContact: { value: 0 },
-      ...Object.fromEntries(maps.flatMap((_, i) => [[`tMap${i}`, { value: null }], [`uMap${i}`, { value: new THREE.Vector2() }]])) });
+    let end = this.ends.get(key);
+    if (!end) this.ends.set(key, end = passMaterial(finishText(maps, contact), { ...this.uniforms, tContact: { value: null }, uContact: { value: 0 },
+      ...Object.fromEntries(maps.flatMap((_, i) => [[`tMap${i}`, { value: null }], [`uMap${i}`, { value: new THREE.Vector2() }]])) }));
+    return end;
   }
   private map(name: string, scale: number, options: THREE.RenderTargetOptions = {}) {
     const width = Math.max(1, Math.round(this.size.x * scale)), height = Math.max(1, Math.round(this.size.y * scale));

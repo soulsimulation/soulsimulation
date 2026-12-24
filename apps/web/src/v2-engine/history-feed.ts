@@ -2,16 +2,19 @@
 // native carry, the window's fork of the page's carried parts. Loaded the first time a past window is played, so the
 // page's first load does not carry it (the bundle gate: history.ts is in a chunk every visitor loads).
 import type { HeldEntry, HeldSet } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
+import type { HeldPicture } from '../../../../mars/viewer/app/engine-view/held-projection.ts';
 import type { CarriedParts } from './take-parts.ts';
 import type { V2Bridge } from './bridge.ts';
+import type { GesturesAt } from './history-nodes.ts';
 import type { HistorySample, Seeked } from './history-worker.ts';
 import type { NativePose } from './recorded-carry.ts';
 import { entityId } from './entity-id.ts';
 import { layerDraws } from './layer-draws.ts';
 import { TICK_US } from './tick.ts';
 import { TICKS, type RecordedChunk } from './takes.ts';
-import { isBody } from './world-state.ts';
+import { isBody, weatherOf, type OldWeather } from './world-state.ts';
 
+type Transition = NonNullable<Seeked['timeline']>['transitions'][number];
 /** How far apart a step of a body under way and its next one can be, world µs. The history keeps the first step a second or more
  *  after the last (views.rs SAMPLE_US), and every start and stop: one further off is no part of the same walk. */
 const STEPS_APART_US = 2 * TICKS * TICK_US;
@@ -59,8 +62,8 @@ export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | un
   // next step is handed on with whatever comes after the one before it: without it the body stood still, and jumped as the next second
   // began. Not with that step itself: a record in another frame is placed at the body's newest step (bridge.ts `moved`).
   let ahead: HistorySample[] = [];
-  const feed = (time: number, nodes: Seeked['nodes'], removed: string[], samples: Seeked['samples'], carryChanges: Seeked['carryChanges'], next: HistorySample[] = []) => {
-    const message = { t: 'part' as const, p: { number: 0, from: time, to: time, nodes, removed, samples, carryChanges, ...(s.courses ? { courses: s.courses } : {}) } };
+  const feed = (time: number, nodes: Seeked['nodes'], removed: string[], samples: Seeked['samples'], carryChanges: Seeked['carryChanges'], next: HistorySample[] = [], did: GesturesAt[] = []) => {
+    const message = { t: 'part' as const, p: { number: 0, from: time, to: time, nodes, removed, samples, carryChanges, ...(s.courses ? { courses: s.courses } : {}), ...(did.length ? { moves: did.flatMap((g) => g.moves), runEnds: did.flatMap((g) => g.runEnds) } : {}) } };
     bridge.receive(ahead.length ? { ...message, p: { ...message.p, samples: [...ahead, ...samples] } } : message); ahead = next;
     parts?.recorded.wholeTo(time); parts?.receive(message); take();
   };
@@ -69,19 +72,26 @@ export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | un
     ahead = []; take();
   };
   if (s.timeline) {
-    const origin = s.timeline.from, changes = s.carryChanges ?? [], next = nextSteps(s, later);
+    const origin = s.timeline.from, changes = s.carryChanges ?? [], gestures = s.gestures ?? [], next = nextSteps(s, later);
     // #10161: a later bundle begins with where each body was just before it, often past its last step in the one before: it is there at its
     // record's own time, not from the bundle's start on. Not one that sat down, got up or came in just as the bundle began: its record
     // has the time of its last step before that
     const walking = first ? [] : s.nodes.filter((n) => n.at !== null && n.at < origin && isBody(n) && bridge.hasIn(n)), since = Math.min(...walking.map((n) => n.at!));
     if (walking.length) bridge.receive({ t: 'part', p: { number: 0, from: since, to: since, nodes: walking, removed: [], samples: [] } });
     // Initial nodes already include every effect <= origin. Earlier carry events retain assignment provenance only.
-    feed(origin, s.nodes, [], s.samples, changes.filter((c) => c.at <= origin && !c.pose), next.get(-1));
+    feed(origin, s.nodes, [], s.samples, changes.filter((c) => c.at <= origin && !c.pose), next.get(-1), gestures.filter((g) => g.at <= origin));
     let last = origin;
-    for (const [i, t] of s.timeline.transitions.entries()) {
+    // #10286: a nod changes no node, so it is no change of the timeline: the bridge is told of it at its own time, before the seconds
+    // it is drawn in are made
+    const changed = new Set(s.timeline.transitions.map((t) => t.at)), times = s.timeline.transitions.map((t, i): [Transition, number | null] => [t, i]);
+    for (const { at } of gestures) if (at > origin && !changed.has(at)) times.push([{ at, nodes: [], removed: [], samples: [] }, null]);
+    times.sort(([a], [b]) => a.at - b.at);
+    for (const [t, i] of times) {
       for (let q = last + step; q < t.at; q += step) quiet(q);
-      if (t.at - last > TICKS * TICK_US) quiet(t.at); // the seconds before a change are made before it is known, so they show what was
-      feed(t.at, t.nodes, t.removed, t.samples, changes.filter((c) => last < c.at && c.at <= t.at), next.get(i)); last = t.at;
+      // the seconds before a change are made before it is known, so they show what was; so of a change a moment after the last one
+      // when a thing goes in it: one put down at the end of its way goes and is there again, all in one moment (#4932)
+      if (t.at - last > (t.removed.length ? 0 : TICKS * TICK_US)) quiet(t.at);
+      feed(t.at, t.nodes, t.removed, t.samples, changes.filter((c) => last < c.at && c.at <= t.at), i === null ? [] : next.get(i), gestures.filter((g) => last < g.at && g.at <= t.at)); last = t.at;
     }
     const remaining = changes.filter((c) => c.at > last);
     if (remaining.length) feed(last = Math.max(last, ...remaining.map((c) => c.at)), [], [], [], remaining);
@@ -92,9 +102,26 @@ export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | un
   }
 }
 
+/** #10286: the moves still under way as the bundle after `s` begins: those of `s` and those that were under way before it. */
+export function underWay(s: Seeked, before: readonly GesturesAt[] = []): GesturesAt[] {
+  const on = new Map<string, { at: number; m: GesturesAt['moves'][number] }>();
+  for (const g of [...before, ...(s.gestures ?? [])]) {
+    for (const m of g.moves) { const k = `${m.body}|${m.name}|${m.start}`; if (m.ended || m.ends.at(-1)! <= (s.next ?? Infinity)) on.delete(k); else on.set(k, { at: g.at, m }); }
+    for (const e of g.runEnds) for (const [k, { m }] of on) if (m.body === e.body && (e.run === undefined || m.run === e.run)) on.delete(k);
+  }
+  return [...on.values()].map(({ at, m }) => ({ at, moves: [m], runEnds: [] }));
+}
+
+/** #10225: the weather bundle `s` tells of, `[world µs, weather]` from each record of the world's own node, in time order. */
+export function weatherIn(s: Seeked): [number, OldWeather][] {
+  const read = (at: number, nodes: Seeked['nodes']) => nodes.flatMap((n): [number, OldWeather][] => { const w = n.parent === null ? weatherOf(n.sky) : null; return w ? [[at, w]] : []; });
+  return [...read(s.timeline?.from ?? s.start, s.nodes), ...(s.timeline?.transitions ?? []).flatMap((t) => read(t.at, t.nodes))];
+}
+
 /** #9849: what the world layer is told of a thing at a past moment, by the layer's id for it: its record, and where it was
- *  (`pose`; null while it is in a hand, or not in the world). */
-export type PastThings = Record<string, { entry: HeldEntry; pose: NativePose | null }>;
+ *  (`pose`; null while it is in a hand, or not in the world). One that is not today as it was comes with its picture
+ *  (`made`, things-then.ts), which stays that file's. */
+export type PastThings = Record<string, { entry?: HeldEntry; pose: Pick<NativePose, 'p' | 'q'> | null; made?: Pick<HeldPicture, 'object' | 'dispose'> }>;
 
 /** #9849: the things that are in a hand at any time in a past window, and where each is at a moment of it. Whether one is in
  *  a hand is read from what the bodies are drawn with (`entities`), so it is never in a hand and at a place at once. */
