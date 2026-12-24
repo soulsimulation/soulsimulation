@@ -37,6 +37,6 @@ jobs:
           restore-keys: v2-cargo-deps-${{ runner.os }}-
       - name: Does it compile
         run: bash .github/trial/run.sh compile
-      - name: What a search costs in the small town, built for release
+      - name: The rides, served
         if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh town
+        run: bash .github/trial/run.sh ride
