@@ -1214,8 +1214,7 @@ impl Engine {
         };
         let needed = on.any(|b| {
             let mut others = booked.by.iter().filter(|(k, _)| !its.contains(k));
-            others.any(|(_, s)| s.needs(&b.ring))
-                || self.line_needs(&b.ring, own, now)
+            others.any(|(_, s)| s.needs(&b.ring)) || self.line_needs(&b.ring, own, now)
         });
         if needed { Err(in_use()) } else { Ok(()) }
     }

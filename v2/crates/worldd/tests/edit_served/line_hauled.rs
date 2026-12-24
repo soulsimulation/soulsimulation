@@ -390,8 +390,8 @@ fn i4932_whoever_asks_all_the_while_as_it_loses_its_first_gets_off_where_it_stan
     asks_all_the_while(&l, l.bus, (car, CAR), riders, (&mut cid, c));
 }
 
-/// While they stand at a stop, a creator puts a crate onto the first one and onto one it hauls, and may put none before
-/// them on the rails. They go on with both.
+/// While they stand at a stop, a creator puts a crate onto the first one and onto one it hauls. They go on with both, and
+/// then none is put before them on the rails.
 #[test]
 fn i4932_what_a_line_hauls_is_loaded_at_a_stop_as_its_first_is() {
     let l = seeded("line-loads");
@@ -419,7 +419,10 @@ fn i4932_what_a_line_hauls_is_loaded_at_a_stop_as_its_first_is() {
             )]),
         };
         let got = member_bay::try_edit_from(&l.w, &l.socket, l.author, seq, &[op], true);
-        println!("#4932 put on {on:?}: {} {} {}", got.kind, got.reason, got.detail);
+        println!(
+            "#4932 put on {on:?}: {} {} {}",
+            got.kind, got.reason, got.detail
+        );
         got
     };
     let car = l.ids[CARS[0]];
@@ -428,8 +431,9 @@ fn i4932_what_a_line_hauls_is_loaded_at_a_stop_as_its_first_is() {
         let got = put(1 + 30 * k as u64, on, [0, 600_000, 0]);
         assert_eq!(got.kind, 1, "{got:?}");
     }
-    let (at, _) = l.table().at(l.now()).expect("where it stands");
-    let got = put(61, l.w.ground, [at.x + FIRST[1] + 2 * M, 0, at.z]);
+    l.between(4_000);
+    let (at, _) = l.table().at(l.now()).expect("where it is");
+    let got = put(61, l.w.ground, [at.x + FIRST[1] + 3 * M, 0, at.z]);
     assert_eq!((got.kind, got.reason.as_str()), (2, "ground-in-use"));
     l.at("far");
     let faults: Vec<Calls> = l.said().into_iter().filter(|c| c.fault.is_some()).collect();
