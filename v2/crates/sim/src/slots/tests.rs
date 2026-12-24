@@ -402,6 +402,64 @@ fn i8726_a_sitter_moved_with_its_thing_rises_where_the_thing_now_is() {
     assert_eq!(w.slots.holder(w.chair), None);
 }
 
+/// #4932: a thing that was driven is put down where its course had it, and only then do its places follow it: nobody gets
+/// on or off it in between, on its course's end neither, and whoever rises after that steps off there. One that is gone,
+/// or has no places any more, is not waited for.
+#[test]
+fn i4932_nobody_gets_off_before_its_places_have_followed_it() {
+    use crate::courses::{Course, Shape, Station};
+    let mut w = world(chair());
+    let original = w.slots.place(w.chair).unwrap().clone();
+    let far = Vec3::new(3_000_000, original.point.y, original.point.z + 2_000_000);
+    let moved = PlaceAt {
+        point: far,
+        ..original.clone()
+    };
+    let b = w.bodies[0];
+    w.sit(&[0], &mv("souls:sit"))[0].1.as_ref().expect("a sit");
+    w.run(i64::MAX);
+    let station = |at| Station { at, dwell: 0 };
+    let course = Course {
+        stations: vec![station(original.point), station(far)],
+        shape: Shape::Once,
+        speed: 1_000_000,
+        t0: 0,
+        within: 30_000_000,
+        going: Default::default(),
+    };
+    let refused = |w: &mut World, now: i64| {
+        let r = rise_at(w, b, now).expect_err("nobody gets off now");
+        assert_eq!(r.name, "boarding-frame-away");
+        assert_eq!(w.slots.holder(w.chair), Some(b), "still in it");
+        r.detail
+    };
+    w.slots.drives(w.chair, &course).expect("a course");
+    assert!(refused(&mut w, 2_000_000).contains("on its way"));
+    // Put down, which the world has not taken yet, or never does: it is on its course again.
+    for _ in 0..2 {
+        w.slots.puts_down(w.chair);
+        assert!(w.slots.follows(w.chair) && w.slots.any_put_down());
+        assert!(refused(&mut w, 20_000_000).contains("next: ask again"));
+        assert!(w.slots.boardable(w.chair, 20_000_000).is_err());
+        w.slots.followed(|_| false);
+        assert!(w.slots.is_put_down(w.chair), "not while it is not written");
+        w.slots.drives(w.chair, &course).expect("a course");
+        assert!(refused(&mut w, 20_000_000).contains("on its way"));
+    }
+    w.slots.puts_down(w.chair);
+    assert!(w.slots.follow(w.chair, vec![moved.clone()]));
+    assert!(!w.slots.any_put_down());
+    let n = rise_at(&mut w, b, 20_050_000).expect("rising");
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    w.run(contact + 1);
+    let p = stepped_off(&mut w, b, contact).position;
+    let off = (p.x - far.x).abs().max((p.z - far.z).abs());
+    assert!(off < 1_000_000, "{off} µm from the thing it rose from");
+    w.slots.puts_down(w.chair);
+    w.slots.followed(|_| true);
+    assert!(!w.slots.any_put_down(), "it has nothing to follow it");
+}
+
 /// #8725, #8726: a thing in use names its user while the body takes the place and while it is in it, and so does what it
 /// rests on; a carried thing offers no place and lets nobody rise until it is set down; one moved while a body was on
 /// its way into it is read again once the body is in it, and not before.
