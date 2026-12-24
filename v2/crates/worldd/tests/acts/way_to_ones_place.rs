@@ -104,6 +104,14 @@ impl Together {
             "steps": [{{ "step": "walk_to", "point": {{ "arg": "place" }} }}{sit}],
             "effects": [{{ "change": "set", "field": "came", "by": 1, "event": "counted" }},
               {{ "change": "reparent", "what": "actor", "into": {{ "arg": "place" }}, "event": "took_a_place" }}] }},
+            "join_and_dance": {{ "who": "anyone", "starts": "act",
+            "takes": {{ "place": {{ "type": "slot",
+              "select": {{ "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }} }} }},
+            "needs": [{{ "need": "slot_free", "slot": {{ "arg": "place" }} }}],
+            "steps": [{{ "step": "walk_to", "point": {{ "arg": "place" }} }},
+              {{ "step": "move", "move": "dance", "for_s": 60 }}],
+            "effects": [{{ "change": "link", "link": "one_of", "from": "actor", "event": "joined" }},
+              {{ "change": "reparent", "what": "actor", "into": {{ "arg": "place" }}, "event": "took_a_place" }}] }},
             "finish": {{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
               "effects": [{{ "change": "set", "field": "over", "to": true, "event": "finished" }},
                 {{ "change": "unlink", "link": "one_of", "from": "all", "event": "all_went" }}] }},
@@ -652,6 +660,38 @@ fn i10423_a_restart_while_one_is_kept_leaves_nothing_kept() {
         assert_eq!(how, Ok(()), "again {again}: {words}");
         run.world.stop();
     }
+}
+
+/// A dancer whose act's time ends while it dances is told so, in words that fit one who stands: it is in its place
+/// still, and may leave it when it wants to.
+#[test]
+fn i10423_a_dancer_whose_time_ends_in_the_dance_is_still_in_its_place() {
+    let all: Vec<Comer> = vec![([-4_000, 0], Some((2, 1)))];
+    let store = Mem::with(Vec::new());
+    let run = begun(&dance(), &all, store.clone());
+    let asks = place_bytes(0, 1, "test:join_and_dance", dance().join(2).1);
+    let mut asks = Intent::read(&asks).unwrap();
+    // (world time, which lockstep counts from 0: 20 s in, its walk of 3 m done, its dance not)
+    asks.expiry = 400 * 50_000;
+    let join = arrive(&run, 1, encode(&asks.to_value()).unwrap());
+    run_to(&run, 440);
+    let (_, how, words) = ended(&join);
+    println!("#10423 time over in the dance: {how:?} {words}");
+    assert_eq!(how, Err(worldd::acts::STILL_SEATED.to_owned()), "{words}");
+    let said = "you are still in your place; next: leave it when you want to go";
+    assert!(words.contains(said), "{words}");
+    run.world.stop();
+    let mut r = built(&all);
+    for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        let part = Part::read(&rec).unwrap();
+        if !part.effects.is_empty() {
+            r.apply(&part).expect("the log replays");
+        }
+    }
+    assert_eq!(parent(&r, dancer(0)), (Some(reel()), Some(2)));
 }
 
 /// Two who stand in each other's places, each asking for the other's: neither waits for ever, and none ends inside the

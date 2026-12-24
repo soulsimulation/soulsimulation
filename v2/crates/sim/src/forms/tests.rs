@@ -6562,10 +6562,11 @@ fn i10423_pushed_off_while_its_sit_waits_it_has_time_for_the_way_back() {
     assert!(b.forms.late.contains(&run), "its act is told");
 }
 
-/// #10423: of several kept from their places of a thing, who wants it hears of the one that tries longest; and once no
-/// new way is begun, that the last try is under way, not "after 0 s".
+/// #10423: of several kept from their places of a thing, who wants the thing itself hears of the one that tries longest;
+/// who wants one place, or the last room of a link, hears of the first to give up, for there is room then. Once no new
+/// way is begun, the last try is under way, not "after 0 s".
 #[test]
-fn i10423_of_several_kept_the_one_that_tries_longest_is_told() {
+fn i10423_of_several_kept_the_one_whose_end_frees_what_is_asked_is_told() {
     let (entry, form) = entries().remove(0);
     let mut b = Bench::new();
     let mut runs = Vec::new();
@@ -6590,6 +6591,31 @@ fn i10423_of_several_kept_the_one_that_tries_longest_is_told() {
         .other_seat_run(thing, thing, None, &none)
         .expect("one keeps it");
     assert_eq!((other.body, walks), (runs[1].1, true));
+
+    let bodies = runs.iter().map(|(_, body)| *body).collect();
+    let first = b.forms.first_to_give_up(&bodies);
+    assert_eq!(first, Some((runs[0].1, 10_000_000)));
+
+    let kind = parse(r#"{"kind": "test:reel", "forms": {"join": {}}}"#).unwrap();
+    let ty = Name::new("test:one_of").unwrap();
+    let act = super::touch::Act {
+        node: thing,
+        entry: &kind,
+        form: "join",
+        args: &Default::default(),
+    };
+    let link = skills::form_runner::Effect::Link {
+        ty: ty.clone(),
+        soul: false,
+        most: Some(3),
+        next: None,
+    };
+    let touch = super::touch::Touch::of(&act, &[], &[link]).expect("told from the entry");
+    for (run, _) in &runs {
+        b.forms.runs.get_mut(run).expect("a run").noted.touch = Some(touch.clone());
+    }
+    let last = b.forms.last_place(thing, thing, &[ty].into());
+    assert_eq!(last.expect("one keeps it").body, runs[0].1);
 
     let some = super::kept_from(40_000_000, 0, "");
     assert!(some.ends_with("after 40 s; next: ask again then"), "{some}");

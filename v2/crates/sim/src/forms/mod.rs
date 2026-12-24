@@ -1596,7 +1596,7 @@ impl Forms {
             .find(|fr| !on_its_way(fr))
             .map(|fr| (fr, false))
             .or_else(|| {
-                // (of several kept from their places, the one that tries longest)
+                // (of several kept from their places, the one that tries longest: the thing itself is free after it)
                 let longest = |fr: &&FormRun| std::cmp::Reverse(self.kept(fr.body));
                 Some((runs().filter(spoilt).min_by_key(longest)?, true))
             })
@@ -1651,7 +1651,14 @@ impl Forms {
                     && on_its_way(fr)
                     && touch.is_some_and(|t| t.adds().keys().any(|ty| full.contains(ty)))
             })
-            .min_by_key(|fr| std::cmp::Reverse(self.kept(fr.body)))
+            // (of several kept from it, the first to give up: then there is room)
+            .min_by_key(|fr| self.kept(fr.body).unwrap_or(Micros::MAX))
+    }
+
+    /// Of `bodies`, the one kept from its place (#10315) that gives up first, and when.
+    fn first_to_give_up(&self, bodies: &BTreeSet<Id>) -> Option<(Id, Micros)> {
+        let kept = |b: &Id| self.kept(*b).map(|until| (*b, until));
+        bodies.iter().filter_map(kept).min_by_key(|(_, until)| *until)
     }
 
     /// Frees run `run`'s reservations: its whole thing's, its own thing's shared hold and its seats'.
@@ -2899,12 +2906,9 @@ impl Forms {
             let mut taken: BTreeSet<Id> = self.seat_holders(thing, slot).into_iter().collect();
             taken.remove(&body);
             if taken.len() >= most {
-                // #10315: one the crowd keeps from it is not in it: until when the last of them tries is said.
-                if let Some((by, until)) = taken
-                    .iter()
-                    .filter_map(|b| self.kept(*b).map(|until| (*b, until)))
-                    .min_by_key(|(_, until)| std::cmp::Reverse(*until))
-                {
+                // #10315: one the crowd keeps from it is not in it: until when is said, of several the first to give
+                // up, for one place is free then.
+                if let Some((by, until)) = self.first_to_give_up(&taken) {
                     return Err(Refusal {
                         name: "place-taken",
                         detail: format!(
