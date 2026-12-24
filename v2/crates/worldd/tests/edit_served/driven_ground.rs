@@ -446,6 +446,46 @@ fn i4932_it_is_taken_away_only_when_it_stands_and_comes_back_there() {
     assert_eq!(got.kind, 1, "taken back: {got:?}");
     pass(&y.w, Duration::from_secs(2));
     assert_eq!(where_is(&y.w, y.bicycle), stood, "where it stood");
+    // #10360: and is used again at once.
+    rides(&y, &mut ada);
+    pass(&y.w, Duration::from_secs(2));
+    assert_eq!(y.does(), Some(0), "it goes on");
+}
+
+/// #10360: its driver leaves the world, and it is taken away while it still brakes. Brought back it stands where it was
+/// put down last, and somebody else rides it at once.
+#[test]
+fn i10360_taken_away_while_it_brakes_it_is_ridden_after_an_undo() {
+    let y = seeded("driven-brakes");
+    let _server = y.serve();
+    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
+    rides(&y, &mut ada);
+    pass(&y.w, Duration::from_secs(4));
+    ada.send_to("life:leave", None, BTreeMap::new());
+    assert_eq!(socket_end(&mut ada.s).kind, 1, "gone");
+    let node = Ref::Node(y.bicycle);
+    let ops = [Op::Remove { node }];
+    let got = member_bay::try_edit_from(&y.w, &y.socket, y.author, 1, &ops, true);
+    assert_eq!(got.kind, 1, "taken away: {got:?}");
+    // It was still on its way: it wrote no end of it.
+    let put_down = logged_all(&y.w).iter().any(|p| {
+        p.effects.iter().any(|e| match &e.body {
+            Body::Changes(cs) => cs.iter().any(|c| {
+                matches!(&c.change, Change::Set { node, field: F_COURSE, to: Value::Map(m), .. }
+                    if *node == y.bicycle && m.is_empty())
+            }),
+            _ => false,
+        })
+    });
+    assert!(!put_down, "it had come to a stand");
+    pass(&y.w, Duration::from_secs(5));
+    let got = member_bay::undo_from(&y.w, &y.socket, y.author, 60);
+    assert_eq!(got.kind, 1, "taken back: {got:?}");
+    pass(&y.w, Duration::from_secs(2));
+    goes(&y, &mut bea, [START[0] - 1_500, START[1]]);
+    rides(&y, &mut bea);
+    pass(&y.w, Duration::from_secs(2));
+    assert_eq!(y.does(), Some(0), "it goes on");
 }
 
 /// Somebody whose body is marked private stands in its way: it waits for them as for anybody, and its note, which
