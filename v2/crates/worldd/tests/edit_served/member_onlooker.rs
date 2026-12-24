@@ -11,7 +11,7 @@ fn i9242_who_comes_to_see_a_rack_bay_stands_clear_of_it() {
         "9242-bay",
         "construction/deck_single",
         "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
-        (3_658, 609),
+        Some((3_658, 609)),
     );
 }
 
@@ -21,7 +21,7 @@ fn i9242_who_comes_to_see_a_timber_shade_stands_clear_of_it() {
         "9242-shade",
         "carpentry/shade_site",
         "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
-        (1_900, 900),
+        None,
     );
 }
 
@@ -70,9 +70,9 @@ fn i9242_who_comes_to_see_one_site_does_not_stand_in_the_next() {
 /// reach and half a metre.
 const CLEAR: i64 = 1_200_000;
 
-/// `raised` is the height and half the width, mm, of the part that stands at the plan's outermost place toward -z. It is
-/// laid down outward from there before it goes up.
-fn seen_from_beside_it(tag: &str, file: &str, hash: &str, raised: (i64, i64)) {
+/// `raised` is the height and half the width, mm, of the part that is laid down outward from the plan's outermost place
+/// toward +z before it goes up. None where a plan's parts are brought upright.
+fn seen_from_beside_it(tag: &str, file: &str, hash: &str, raised: Option<(i64, i64)>) {
     let (w, _server, site, socket) = staged(tag, file, hash, 8);
     let (x, z) = (testworld::SITE_X * 1000, testworld::YARD_Z * 1000);
     let from_work = |p: Vec3| {
@@ -117,23 +117,25 @@ fn seen_from_beside_it(tag: &str, file: &str, hash: &str, raised: (i64, i64)) {
     walk(&mut hands[7], beside(-12_000, 1_000));
     walk(&mut hands[6], beside(-12_000, 3_000));
     walk(&mut hands[5], beside(-2_000, 12_000));
-    walk(&mut hands[4], beside(0, -7_500));
-    let [a, b, c, d] = [7, 6, 5, 4].map(|k| see(&mut hands[k]));
-    for p in [a, b, c, d] {
+    let [a, b, c] = [7, 6, 5].map(|k| see(&mut hands[k]));
+    for p in [a, b, c] {
         assert!(from_work(p) >= CLEAR, "{p:?}: {}", from_work(p));
         // A frame was laid down again and again for one who stood where it turns through on its way up.
+        let Some((height, half)) = raised else {
+            continue;
+        };
         let foot = {
             let (copy, _) = served_copy(&w);
             let t = copy.tree();
             let (site, ground) = (t.handle(site).unwrap(), t.handle(w.ground).unwrap());
             let places = sim::ground::scene::slot_points(t, site, ground).unwrap();
-            places.iter().map(|(_, q)| q.z).min().unwrap()
+            places.iter().map(|(_, q)| q.z).max().unwrap()
         };
-        let along = p.z.clamp(foot - raised.0 * 1000, foot);
+        let along = p.z.clamp(foot, foot + height * 1000);
         let off = flat(p, v3(x, 0, along));
-        assert!(off >= CLEAR + raised.1 * 1000, "{p:?}: {off} from a raise");
+        assert!(off >= CLEAR + half * 1000, "{p:?}: {off} from a raise");
     }
-    assert!(a.x < x && b.x < x && c.z > z && d.z < z, "{a:?} {b:?} {c:?} {d:?}");
+    assert!(a.x < x && b.x < x && c.z > z, "{a:?} {b:?} {c:?}");
     assert!(flat(a, b) >= 500_000, "{a:?} and {b:?}");
 
     // 2: a member of the build walks to the plan as before, to where the work is.

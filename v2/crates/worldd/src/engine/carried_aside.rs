@@ -9,7 +9,7 @@
 //!   it would shut their way there; then bare ground before a place on other things.
 //! - **The way** is the one a leave carries a load back by ([`Engine::lead_there`]): the landing is judged first, off the
 //!   clock, then the crew's ordinary walk is led, searched for room as a build's is, and stopped by whatever stops any.
-//! - **When.** For somebody who came by a crew on its way, once they have stood there for [`GOES_BY`] more.
+//! - **When.** A crew stopped on its way goes aside once it has held its part there for [`GOES_BY`] more.
 //! - **Bounds.** One search in [`AGAIN`], [`PLANS`] rests planned in it, [`WALKS`] ways aside in one lift, crews of two
 //!   (a larger one holds, as it did). With no place, or past them, the crew holds, the build says who stands where, and
 //!   the set-down is asked again each pass, as before.
@@ -34,7 +34,7 @@ const WALKS: usize = 4;
 const STILL: Micros = 10_000_000;
 /// How long a member of the build beneath the part has to step off by the build's own move first ([`Engine::send_off`]).
 const STEPS_OFF: Micros = 5_000_000;
-/// How long somebody beneath a part whose crew was stopped on its way has to walk on first: with the half minute the way
+/// How long whoever or whatever stopped a crew on its way has to go first: with the half minute the way
 /// was given ([`LED_GIVEN_UP`]) no longer than a refused put waits for a body, µs of world time.
 pub(super) const GOES_BY: Micros = crate::assembly::STALLED_CLEARABLE - LED_GIVEN_UP;
 /// How much higher than its carriers' floor a part on bare ground may rest, µm.
@@ -72,7 +72,8 @@ pub(in crate::engine) struct Aside {
 /// Why a crew looks for a place aside.
 #[derive(Clone, Copy)]
 pub(super) enum Because {
-    /// Its set-down is refused where it stands; whoever is beneath it has this long to walk on first.
+    /// Its set-down is refused where it stands; whoever is beneath it has this long to walk on first, as has whatever
+    /// lies there.
     Refused(Micros),
     /// This one cannot walk on past one of its carriers.
     Lets(Id),
@@ -202,8 +203,8 @@ impl Engine {
             let ours = |id: &Id| members.iter().any(|m| m.body == *id);
             let first = match cause {
                 Because::Refused(most) if below.iter().any(ours) => most.max(STEPS_OFF),
-                Because::Refused(most) if !below.is_empty() => most,
-                _ => 0,
+                Because::Refused(most) => most,
+                Because::Lets(_) => 0,
             };
             if now - a.since < first {
                 self.asides.insert(crew, a);

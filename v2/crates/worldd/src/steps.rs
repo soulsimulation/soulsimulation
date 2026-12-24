@@ -7770,8 +7770,8 @@ impl Engine {
                     self.led_near.remove(&crew);
                     self.led.remove(&crew);
                 }
-                // #9242: over somebody, it is carried aside and set down there.
-                if r.name == replica::edit::BURIES {
+                // #9242: over somebody, or where it would tip, it is carried aside and set down there.
+                if carried_aside::rests_elsewhere(&r) {
                     let c = &b.runner.controller;
                     let near = off_walk.unwrap_or_else(|| {
                         self.beside_way(tree, c, crew, parent)
