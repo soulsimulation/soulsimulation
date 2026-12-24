@@ -115,7 +115,8 @@ prove interrupted pending operations or crash replay.
    went behind another on a line that has gone on without it: a move of it is not taken back, for it would stand in
    the way there, and one that was removed is back by itself, each with what to do; the rest of the edit is undone),
    and so does an edit's whose state values were brought to ones their fields take (rule 15: `souls:state-value`,
-   #9928). With either of #10401's, `12: [{1: thing, 2: fact, 3: field, 4: why, 5: other}, ...]` says each as a fact,
+   #9928), and a set-down's whose thing counts as somebody else's from then on (rule 16: `souls:counts-as`). With
+   either of #10401's, `12: [{1: thing, 2: fact, 3: field, 4: why, 5: other}, ...]` says each as a fact,
    at most 32 (the words count the rest): fact `place`, `field` (the one numbered 3), `there` or `join`; why
    `changed` (by the body 5, when everyone may see it), `holds` (5 was put in it since), `in-use` (things are of the
    kind it defines), `gone`, `nowhere` (what it was in or joined to is gone), `with` (it only makes sense with 5,
@@ -420,7 +421,14 @@ where it stepped off.
     the place is chosen and again at the tick that writes it. Past it the refusal is `out-of-reach`: how far it is, how
     far the body reaches, and a point to stand at from which the same words choose the same place; the thing stays in
     the hand. `here` looks for a place only within the reach. What the world itself sets down (a leave's, a crew's) is
-    not asked this. Code: `worldd::setdown`; the
+    not asked this. A set-down `on` a thing that is private to someone else is refused `object.private`, as every other
+    use of it is, with whose it is and what to do instead; it is asked when the place is chosen and again when it is
+    written, and the thing stays in the hand. On private ground or a private floor it is never refused: whoever holds
+    something may always put it down where it stands. A thing with no owner or access of its own counts as whatever it
+    is in, so the receipt of a set-down into something private to another adds `8: words` and `11: [souls:counts-as]`:
+    whose the thing counts as now, and who can take it from there. Nothing in an older world is rewritten: an unmarked
+    thing that lies on such a table is still its owner's to take, and is anyone's again once they put it down on what is
+    everyone's. Code: `worldd::setdown`; the
     daemon's `set-down` command sends it.
 
 **Step 0.** The five orders are ranked fallbacks, a held stance, follow, standing in a queue and taking part.
