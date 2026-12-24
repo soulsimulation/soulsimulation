@@ -5423,7 +5423,11 @@ fn off_its_call(
         let found = line.stops.iter().find(|(station, ..)| *station == k);
         found.map_or(String::new(), |(_, stop, _)| format!(", {},", show(*stop)))
     };
-    let how = if stopped.is_some() { "is leaving its stop" } else { "is on its way" };
+    let how = if stopped.is_some() {
+        "is leaving its stop"
+    } else {
+        "is on its way"
+    };
     Some(match comes {
         Some(c) => {
             let at = c.arrives.max(now);
