@@ -1,0 +1,74 @@
+# Trial, never merged: #10448's steps at the west lake, and the check for all four punts.
+name: trial-n6-lake
+on: { push: { branches: [trial/n6-lake] } }
+permissions: { contents: read }
+concurrency: { group: trial-n6-lake, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+jobs:
+  mend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Free disk
+        run: |
+          free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+          if [ "$free" -ge 60 ]; then echo "$free GB free: nothing cleared"; exit 0; fi
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+      - name: The pinned toolchain
+        working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+      - name: Eden's facts, as the full run makes them
+        run: node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json
+      - name: Format and Clippy
+        if: always()
+        working-directory: v2
+        run: |
+          rustup component add rustfmt clippy
+          cargo fmt --all --check
+          cargo clippy -p worldd --tests --locked -- -D warnings
+      - name: The check, then both punt tests on the west lake's punt
+        if: always()
+        working-directory: v2
+        run: |
+          git rev-parse HEAD; git status --short | head -3
+          export FACTS=$GITHUB_WORKSPACE/.local/import-eden/eden-2026.facts.json; export EDEN_FACTS=$FACTS COVER_FACTS=$FACTS
+          red=
+          cargo test -p worldd --release --locked --no-fail-fast --test eden -- --ignored --exact --nocapture uses_by_class every_punt_lies_at_its_landing > /tmp/1.txt 2>&1 || red=1
+          echo "THE CHECK"; grep "\\.\\.\\. ok\|FAILED\|panicked\|test result\|the west lake:\|the park pond:\|the koi pond:\|the commons pond:" -A2 /tmp/1.txt | cut -c1-500
+          sed -i 's/moored(&punts(facts, tag), 0)/moored(\&punts(facts, tag), 1)/' crates/worldd/tests/eden.rs; git diff --stat
+          cargo test -p worldd --release --locked --no-fail-fast --test eden -- --ignored --exact --nocapture p1_a_soul_boards_rides_steers_and_lands_the_commons_punt p2_only_the_driver_steers_and_nobody_boards_the_punt_offshore > /tmp/2.txt 2>&1 || red=1
+          echo "ON THE WEST LAKE"; grep "\\.\\.\\. ok\|FAILED\|panicked\|test result\|the commons punt:\|rise at the plank\|body-sunk\|feet and ground" -A2 /tmp/2.txt | cut -c1-500
+          [ -z "$red" ]
+  walk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Free disk
+        run: |
+          free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+          if [ "$free" -ge 60 ]; then echo "$free GB free: nothing cleared"; exit 0; fi
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+      - name: The pinned toolchain
+        working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+      - name: Eden's facts, as the full run makes them
+        run: node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json
+      - name: The leg as a pull request runs it
+        run: bash v2/tools/ci.sh walk
+      - run: node --test tools/template-clear/*.test.mjs
