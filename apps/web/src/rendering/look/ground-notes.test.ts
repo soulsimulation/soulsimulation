@@ -70,3 +70,11 @@ void test('what is near the camera comes first, and what is not there yet is sai
   // given up half way: nothing half made stays
   notes.start({ x: 64, z: 0, size: 256, base: 0 }, SIDE, ground, standing, SCALES, [], { x: 5, z: 5 }); notes.step(-Infinity); notes.stop(); assert.ok(!notes.busy && notes.knows(5, 5, 40)); notes.dispose(); assert.equal(notes.height(5, 5), null);
 });
+
+void test('one large slab is no longer piece of work than small things, and a mesh whose numbers were let go is named', () => {
+  const { ground, standing } = place(), notes = new GroundNotes(), slab = new THREE.Mesh(new THREE.BoxGeometry(200, 0.2, 200), new THREE.MeshStandardMaterial()); slab.updateMatrixWorld(true);
+  const pieces = (things: MapThing[]) => { const n = new GroundNotes(); n.start({ x: 0, z: 0, size: 256, base: 0 }, SIDE, ground, things, SCALES, [EVERYWHERE], { x: 0, z: 0 }); let k = 0; while (n.busy) { n.step(-Infinity); k++; } return k; };
+  assert.ok(pieces([...standing, { object: slab, plant: false }]) > pieces(standing) + 1000, 'the slab is cut into many pieces');
+  const copy = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()); copy.name = 'copy'; (copy.geometry.attributes.position as THREE.BufferAttribute).array = new Float32Array(0);
+  notes.start({ x: 0, z: 0, size: 256, base: 0 }, SIDE, ground, [...standing, { object: copy, plant: false }], SCALES, [EVERYWHERE], { x: 0, z: 0 }); finish(notes); assert.deepEqual(notes.missed, ['copy']); assert.equal(notes.looked, ground.length + standing.length + 1);
+});

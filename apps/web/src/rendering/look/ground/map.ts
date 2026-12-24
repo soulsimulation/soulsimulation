@@ -205,6 +205,8 @@ export class GroundMap {
   get side() { return SIDE; }
   /** Is all of this worked out: a square of the world, or so many metres around a place? */
   known(at: Square) { return this.notes.known(at); }
+  /** For the probe: meshes gone through, those that could not be, the longest piece of work since it was last asked. */
+  get checked() { const n = this.notes, longest = n.longest; n.longest = 0; return { looked: n.looked, missed: n.missed, longest }; }
   knows(x: number, z: number, reach: number) { return this.notes.knows(x, z, reach); }
   /** Height of the ground, or null where there is none. */
   height(x: number, z: number): number | null { return this.notes.height(x, z); }
