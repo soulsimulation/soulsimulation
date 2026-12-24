@@ -1,5 +1,6 @@
-//! #10384: a creator's large edit in a world where many are at work. An edit is looked at off the clock and written only
-//! on the ground and beside the bodies it was looked at with, so what others do meanwhile may refuse it. How often, counted.
+//! #10418: a creator's edits in a world where many are at work. An edit is looked at off the clock and written only on the
+//! ground it was looked at with, and so is all else that makes the walkers a new map: each has its turn, and nobody loses
+//! what they do because somebody else was first.
 use super::*;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
@@ -80,8 +81,8 @@ struct Deed {
 }
 
 impl Deed {
-    /// `what`, asked at `at` and answered `got` just now: `done`, or the name of what is in the way.
-    fn new(what: &'static str, at: Instant, got: &Got) -> Deed {
+    /// `what`, asked at `at` and answered `got` after `took`: `done`, or the name of what is in the way.
+    fn new(what: &'static str, at: Instant, took: Duration, got: &Got) -> Deed {
         Deed {
             at,
             what,
@@ -89,7 +90,7 @@ impl Deed {
                 1 => "done".into(),
                 _ => got.reason.clone(),
             },
-            took: at.elapsed(),
+            took,
         }
     }
 }
@@ -175,6 +176,150 @@ impl std::fmt::Display for Told {
     }
 }
 
+/// `many` chairs in one edit, close together in the middle, as the yard's own is.
+fn chairs(w: &Seeded, im: &import_eden::Imported, many: usize) -> Vec<Op> {
+    let source = im.tree.node(im.tree.handle(im.nodes["chair"]).unwrap());
+    let (kind, fields) = source
+        .map(|n| (n.kind().clone(), n.fields().clone()))
+        .unwrap();
+    let chair = |n: i64| Op::Place {
+        name: n as u64 + 1,
+        kind: kind.clone(),
+        parent: Ref::Node(w.ground),
+        at: Spot {
+            slot: None,
+            position: v3((n % 20 - 10) * 600_000, 0, (n / 20 - 5) * 600_000),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: w.ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: fields.clone(),
+    };
+    (0..many as i64).map(chair).collect()
+}
+
+/// `soul` walks to `[x, z]`, m.
+fn goes(soul: &mut Hand, w: &Seeded, [x, z]: [i64; 2]) -> Got {
+    soul.walk_to(w.ground, v3(x * M, 0, z * M));
+    socket_end(&mut soul.s)
+}
+
+/// `soul` picks up the `stool` that stands at `[x, z]` or a metre on, and sets it down at the other of the two: when it
+/// asked for each, and what it was told.
+fn carries(
+    soul: &mut Hand,
+    w: &Seeded,
+    stool: Id,
+    [x, z]: [i64; 2],
+    on: bool,
+) -> [(&'static str, Instant, Duration, Got); 2] {
+    let named = Value::Array(vec![Value::Bytes(b"thing".to_vec()), stool.to_value()]);
+    let named = BTreeMap::from([(1, Value::Array(vec![named]))]);
+    let me = body_of(w, soul.soul);
+    let at = Instant::now();
+    let got = soul.act("eden:pick_up", me, named);
+    let up = ("a stool picked up", at, at.elapsed(), got);
+    goes(soul, w, [x + i64::from(on), z + 2 * z.signum()]);
+    let here = Value::Text(Name::new("place:here").unwrap());
+    let at = Instant::now();
+    let got = soul.act("hands:set-down", stool, BTreeMap::from([(1, here)]));
+    [up, ("a stool set down", at, at.elapsed(), got)]
+}
+
+/// The yard served, with `souls` Souls in it and its creator.
+fn busy(name: &str, souls: usize) -> (Seeded, import_eden::Imported, Actor, PathBuf, Served) {
+    let text = yard();
+    let d = scratch(name);
+    let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let w = seed_entries(&d, &text, souls as u64, (-50, -50), Some(&entries));
+    let im = import_eden::load(&text).unwrap();
+    let author = creator(0xda);
+    static_creator(&w, author.0);
+    let socket = d.join("s");
+    let served = serve_with(&w, &socket, None);
+    served.line("listening ", 120);
+    (w, im, author, socket, served)
+}
+
+/// Waits until `there` counts `all` of those at work, two minutes at most.
+fn all_there(there: &AtomicUsize, all: usize) {
+    let began = Instant::now();
+    while there.load(Relaxed) < all {
+        let within = began.elapsed() < Duration::from_secs(120);
+        assert!(within, "SETUP: they never stood where they work");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// One at work, counted until this goes, however its thread ends.
+struct AtWork<'a>(&'a AtomicUsize);
+
+impl Drop for AtWork<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Relaxed);
+    }
+}
+
+/// Ten Souls set their stools down at once, again and again, while the creator puts twenty chairs down between them and
+/// takes them away: nobody is told that the world went on meanwhile, and every one of it is done at its first asking.
+#[test]
+fn i10418_everybody_has_their_turn() {
+    let (w, im, author, socket, _served) = busy("i10418-turn", 10);
+    let chairs = chairs(&w, &im, 20);
+    let (w, nodes, socket) = (&w, &im.nodes, &socket);
+    let (ready, at_work) = (AtomicUsize::new(0), AtomicUsize::new(10));
+    let (ready, at_work) = (&ready, &at_work);
+    std::thread::scope(|s| {
+        let carrying: Vec<_> = (0..10)
+            .map(|k| {
+                s.spawn(move || {
+                    let _at_work = AtWork(at_work);
+                    let mut soul = Hand::new(socket, w, w.souls[k]);
+                    let [x, z] = post(k);
+                    goes(&mut soul, w, [x, z + z.signum()]);
+                    ready.fetch_add(1, Relaxed);
+                    all_there(ready, 10);
+                    let stool = nodes[format!("stool{k}").as_str()];
+                    (0..6)
+                        .flat_map(|n| carries(&mut soul, w, stool, [x, z], n % 2 == 0))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        all_there(ready, 10);
+        let mut link = connect_socket(socket);
+        link.set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        let (mut version, mut edits) = (0, 0);
+        while at_work.load(Relaxed) > 0 {
+            for asked in [
+                edit_batch_intent(w, author, edits + 1, version, chairs.clone()),
+                asked_intent(w, author, edits + 2, version, &Asked::Undo),
+            ] {
+                let length = u32::try_from(asked.len()).unwrap().to_be_bytes();
+                link.write_all(&length).unwrap();
+                link.write_all(&asked).unwrap();
+                let got = socket_end(&mut link);
+                assert_eq!(got.kind, 1, "after {edits} edits: {got:?}");
+                version = version.max(got.version);
+            }
+            edits += 2;
+        }
+        let mut longest = Duration::ZERO;
+        for deeds in carrying {
+            for (what, _, took, got) in deeds.join().unwrap() {
+                assert_eq!(got.kind, 1, "{what}: {got:?}");
+                longest = longest.max(took);
+            }
+        }
+        println!("#10418 {edits} edits and undos meanwhile; the longest of the Souls' waits {longest:?}");
+        assert!(edits > 2, "SETUP: the creator was at work all the while");
+    });
+}
+
 /// Those at work stop when this goes, however the test ends.
 struct Stops<'a>(&'a AtomicBool);
 
@@ -190,39 +335,9 @@ impl Drop for Stops<'_> {
 #[test]
 #[ignore = "a count, in a release build"]
 fn i10384_how_often_an_edit_is_refused_in_a_busy_world() {
-    let text = yard();
-    let d = scratch("i10384-busy");
-    let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let souls = CARRY + GATES + WALK;
-    let w = seed_entries(&d, &text, souls as u64, (-50, -50), Some(&entries));
-    let im = import_eden::load(&text).unwrap();
-    let author = creator(0xda);
-    static_creator(&w, author.0);
-    let socket = d.join("s");
-    let served = serve_with(&w, &socket, None);
-    served.line("listening ", 120);
-    let source = im.tree.node(im.tree.handle(im.nodes["chair"]).unwrap());
-    let (kind, fields) = source
-        .map(|n| (n.kind().clone(), n.fields().clone()))
-        .unwrap();
-    let chairs: Vec<Op> = (0..200)
-        .map(|n| Op::Place {
-            name: n as u64 + 1,
-            kind: kind.clone(),
-            parent: Ref::Node(w.ground),
-            at: Spot {
-                slot: None,
-                position: v3((n % 20 - 10) * 600_000, 0, (n / 20 - 5) * 600_000),
-                orientation: Quat::IDENTITY,
-                support: Support::Surface {
-                    surface: w.ground,
-                    height: 0,
-                },
-            },
-            audience: Audience::Everyone,
-            fields: fields.clone(),
-        })
-        .collect();
+    let (w, im, author, socket, _served) = busy("i10384-busy", souls);
+    let chairs = chairs(&w, &im, 200);
     let (stop, still) = (AtomicBool::new(false), AtomicBool::new(false));
     let (ready, rest) = (AtomicUsize::new(0), AtomicUsize::new(5_000));
     let deeds = std::sync::Mutex::new(Vec::new());
@@ -233,12 +348,8 @@ fn i10384_how_often_an_edit_is_refused_in_a_busy_world() {
         for k in 0..souls {
             s.spawn(move || {
                 let mut soul = Hand::new(socket, w, w.souls[k]);
-                let goes = |soul: &mut Hand, [x, z]: [i64; 2]| {
-                    soul.walk_to(w.ground, v3(x * M, 0, z * M));
-                    socket_end(&mut soul.s)
-                };
-                let says = |what, at, got: &Got| {
-                    deeds.lock().unwrap().push(Deed::new(what, at, got));
+                let says = |what, at, took, got: &Got| {
+                    deeds.lock().unwrap().push(Deed::new(what, at, took, got));
                 };
                 let [x, z] = if k < CARRY + GATES {
                     post(k)
@@ -248,9 +359,8 @@ fn i10384_how_often_an_edit_is_refused_in_a_busy_world() {
                     [-16, if n % 2 == 0 { 5 } else { -5 }]
                 };
                 let out = z.signum();
-                goes(&mut soul, [x, z + out]);
+                goes(&mut soul, w, [x, z + out]);
                 ready.fetch_add(1, Relaxed);
-                let me = body_of(w, soul.soul);
                 for n in 0.. {
                     // About as long as `rest` says, no two alike, so they do not fall into step.
                     let rests = rest.load(Relaxed) * (50 + (k * 37 + n * 13) % 100) / 100;
@@ -265,35 +375,22 @@ fn i10384_how_often_an_edit_is_refused_in_a_busy_world() {
                     let at = Instant::now();
                     if k < CARRY {
                         let stool = nodes[format!("stool{k}").as_str()];
-                        let named =
-                            Value::Array(vec![Value::Bytes(b"thing".to_vec()), stool.to_value()]);
-                        let named = BTreeMap::from([(1, Value::Array(vec![named]))]);
-                        let got = soul.act("eden:pick_up", me, named);
-                        says("a stool picked up", at, &got);
-                        goes(&mut soul, [x + if there { 1 } else { 0 }, z + 2 * out]);
-                        let here = Value::Text(Name::new("place:here").unwrap());
-                        let here = BTreeMap::from([(1, here)]);
-                        let at = Instant::now();
-                        let got = soul.act("hands:set-down", stool, here);
-                        says("a stool set down", at, &got);
+                        for (what, at, took, got) in carries(&mut soul, w, stool, [x, z], there) {
+                            says(what, at, took, &got);
+                        }
                     } else if k < CARRY + GATES {
                         let gate = nodes[format!("gate{}", k - CARRY).as_str()];
                         let verb = if there { "eden:open" } else { "eden:close" };
                         let got = soul.act(verb, gate, BTreeMap::new());
-                        says("a gate opened or shut", at, &got);
+                        says("a gate opened or shut", at, at.elapsed(), &got);
                     } else {
-                        let got = goes(&mut soul, [if there { 16 } else { -16 }, z]);
-                        says("a walk past", at, &got);
+                        let got = goes(&mut soul, w, [if there { 16 } else { -16 }, z]);
+                        says("a walk past", at, at.elapsed(), &got);
                     }
                 }
             });
         }
-        let began = Instant::now();
-        while ready.load(Relaxed) < souls {
-            let within = began.elapsed() < Duration::from_secs(120);
-            assert!(within, "SETUP: they never stood where they work");
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        all_there(ready, souls);
         let mut link = connect_socket(socket);
         link.set_read_timeout(Some(Duration::from_secs(60)))
             .unwrap();
@@ -306,7 +403,7 @@ fn i10384_how_often_an_edit_is_refused_in_a_busy_world() {
             link.write_all(&bytes).unwrap();
             socket_end(&mut link)
         };
-        let undo = |n, on| asked_intent(w, author.1, n, on, &Asked::Undo);
+        let undo = |n, on| asked_intent(w, author, n, on, &Asked::Undo);
         for (ms, pace) in [(5_000, "about 5 s of rest"), (0, "no rest")] {
             rest.store(ms, Relaxed);
             std::thread::sleep(Duration::from_secs(10));
@@ -320,7 +417,7 @@ fn i10384_how_often_an_edit_is_refused_in_a_busy_world() {
                 let from = Instant::now();
                 for _ in 0..20 {
                     if !placed.until_done(&mut version, |on| {
-                        asks(&|n| edit_batch_intent(w, author.1, n, on, some.to_vec()))
+                        asks(&|n| edit_batch_intent(w, author, n, on, some.to_vec()))
                     }) || undone.until_done(&mut version, |on| asks(&|n| undo(n, on)))
                     {
                         continue;

@@ -1006,6 +1006,8 @@ pub struct MapBasis {
 
 /// Two installations prepared off-clock from the same canonical part and authoritative basis.
 pub struct PreparedMaps {
+    /// The open ground.
+    ground: Id,
     pub part: Arc<Part>,
     pub before: Arc<Versions>,
     pub after: Arc<Versions>,
@@ -1157,6 +1159,7 @@ impl PreparedMaps {
         let checker = Some(live.copy());
         Ok(Self {
             part,
+            ground: source.ground,
             before: Arc::clone(&source.stamp),
             after: Arc::new(live.versions.clone()),
             live: Some(live),
@@ -1167,26 +1170,22 @@ impl PreparedMaps {
         })
     }
 
-    /// Off the clock (B12b): places exactly the edit's affected bodies again, as they stand now, on the kept
-    /// surfaces. Nothing else changes: the map, the part and the bodies judged are the ones first prepared.
+    /// Off the clock (B12b): places the bodies the change concerns again, as they stand now, on the kept surfaces. Others
+    /// than were first prepared (#10418) may stand where no surface was kept: those are built then. Nothing else changes:
+    /// the map, the part and the bodies judged are the ones first prepared, and the commit judges whoever is there.
     pub fn reprepare(
         &mut self,
         current: &[sim::controller::BuildBasis],
     ) -> Result<(), replica::edit::Refused> {
-        let same = current.len() == self.rebinds.len()
-            && current
-                .iter()
-                .zip(&self.rebinds)
-                .all(|(c, r)| c.moved.id == r.before.moved.id);
-        if !same {
-            return Err(replica::edit::Refused {
-                op: None,
-                name: "edit.body-stale",
-                // #8744: why, and the next step
-                detail: sim::controller::BODY_MOVED.into(),
-            });
+        if self.surfaces.hold(current) {
+            self.rebinds = self.surfaces.place(current).map_err(not_placed)?;
+            return Ok(());
         }
-        self.rebinds = self.surfaces.place(current).map_err(not_placed)?;
+        let (surfaces, rebinds) = self
+            .live()?
+            .prepare_rebind_surfaces(current, self.ground)
+            .map_err(not_placed)?;
+        (self.surfaces, self.rebinds) = (surfaces, rebinds);
         Ok(())
     }
 }

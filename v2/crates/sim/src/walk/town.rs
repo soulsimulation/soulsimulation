@@ -941,6 +941,14 @@ impl NotPlaced {
 pub struct RebindSurfaces(pub(crate) BTreeMap<(Size, Id), (Surface, u32)>);
 
 impl RebindSurfaces {
+    /// Whether each of these bodies stands on a kept surface.
+    pub fn hold(&self, bases: &[crate::controller::BuildBasis]) -> bool {
+        bases.iter().all(|b| {
+            let key = (b.build.size, b.moved.pose.frame.node);
+            self.0.contains_key(&key)
+        })
+    }
+
     /// Places exactly these bodies on the kept surfaces: their current point, unchanged; refused when a body's
     /// class or node has no kept surface, or the placing would change its support.
     pub fn place(
