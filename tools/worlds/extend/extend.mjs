@@ -26,7 +26,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
-import { F, THINGS_MOST, arrived, bound, broughtBy, changesOf, compile, editsOf, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, plain, thingsOf, tilesOf, underWay } from './extension.mjs';
+import { F, THINGS_MOST, arrived, bound, broughtBy, changesOf, compile, editsOf, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, looksFor, plain, textOf, thingsOf, tilesOf, underWay } from './extension.mjs';
 
 /** A Soul in the way goes on, and the checker's line gets shorter; an edit refused for one is asked again so often, this long apart. */
 const TRIES = 20, WAIT_MS = 3000;
@@ -57,12 +57,12 @@ export async function pinnedBy(call) { const a = await call({ op: 'describe' });
 
 /** What would be sent, before anything is: the kinds the world lacks, the land, the old things that change, how many new ones, what is in the way. */
 export function planOf(ext, live, pinned, library) {
-  const { names, defines } = kindsFor(ext, pinned, library), land = landOf(ext, live), ground = groundOf(live).id, { changes, kept } = changesOf(ext, live), edits = landEdits(ground, land.rows), there = broughtBy(ext, live);
-  return { ground, names, defines, land, edits, changes, kept, there, inTheWay: inTheWay(ext, live, library), tops: ext.nodes.filter((n) => n.parent === 'ground') };
+  const { names, defines } = kindsFor(ext, pinned, library), land = landOf(ext, live), ground = groundOf(live).id, { changes, kept } = changesOf(ext, live), edits = landEdits(ground, land.rows), there = broughtBy(ext, live), looks = looksFor(ext, live);
+  return { ground, names, defines, land, edits, looks, changes, kept, there, inTheWay: inTheWay(ext, live, library), tops: ext.nodes.filter((n) => n.parent === 'ground') };
 }
 const list = (plan, ext) => ({
   extension: ext.name, kinds_of_its_own: plan.defines.map((d) => d.kind), land: { reaches_m: plan.land.box.map((v) => v * plan.land.tileM), was_m: plan.land.was.map((v) => v * plan.land.tileM), new_tiles: plan.land.rows.length, edits: plan.edits.length },
-  changes: plan.changes.map(({ id, kind, field }) => ({ id, kind, field })), ...(Object.keys(ext.left_out ?? {}).length ? { left_out: ext.left_out } : {}), ...(plan.kept.length ? { left_as_somebody_made_them: plan.kept } : {}),
+  ...(plan.looks.length ? { looks_of_its_own: plan.looks.map(([ref]) => textOf(ref)) } : {}), changes: plan.changes.map(({ id, kind, field }) => ({ id, kind, field })), ...(Object.keys(ext.left_out ?? {}).length ? { left_out: ext.left_out } : {}), ...(plan.kept.length ? { left_as_somebody_made_them: plan.kept } : {}),
   brings: { things: ext.nodes.length, on_the_ground: Object.fromEntries(Object.entries(Object.groupBy(plan.tops, (n) => n.kind)).map(([k, v]) => [k, v.length])) },
   ...(plan.there.length ? { already_there: plan.there.length } : {}), in_the_way: plan.inTheWay,
 });
@@ -80,7 +80,7 @@ export async function send(ext, { call, importOf, library = libraryKinds(), anyw
   const live = await exported(call), plan = planOf(ext, live, await pinnedBy(call), library), stop = (code, detail, more = {}) => ({ ok: false, code, detail, ...more });
   if (plan.there.length) return stop('extend.there', `${plan.there.length} things of ${ext.name} are in this world: take them back first (undo, or back)`);
   if (plan.inTheWay.length && !anyway) return stop('extend.in-the-way', `${plan.inTheWay.length} things stand where it would build: move them, or --anyway`, { in_the_way: plan.inTheWay });
-  const lists = { ground: plan.ground, tiles: new Set(tilesOf(groundOf(live)).at.keys()), changes: plan.changes, made: new Set() };
+  const lists = { ground: plan.ground, tiles: new Set(tilesOf(groundOf(live)).at.keys()), looks: new Set((groundOf(live).fields[F.LOOKS] ?? []).map(([ref]) => textOf(ref))), changes: plan.changes, made: new Set() };
   let k = 0;
   const one = async (ops, step) => {
     guard(ops, lists);
@@ -94,16 +94,19 @@ export async function send(ext, { call, importOf, library = libraryKinds(), anyw
         if (names) { for (const id of Object.values(names)) lists.made.add(id); const late = { ok: true, names, late: true }; await after(++k, ops, late, tries); return late; }
       }
       // the copy it was planned on was behind by the edit before it; a change of an old thing only while that is as it was
-      const behind = a.code === 'edit.stale' && (!ops.some((o) => o.op === 'set') || changesOf(ext, await exported(call)).changes.length === ops.length);
+      const to = ops.filter((o) => o.op === 'set'), behind = a.code === 'edit.stale' && (!to.length || ((c) => to.every((o) => c.some((x) => x.id === o.node && x.field === o.field)))(changesOf(ext, await exported(call)).changes));
       // an edit is made whole or not at all: what stands after giving up are the edits before it
       if (!(behind || SOUL_THERE.has(a.code)) || tries === TRIES) throw Object.assign(new Error(`edit ${k + 1} (${step}): ${a.detail ?? a.code}; given up after ${tries} ${tries > 1 ? 'tries' : 'try'}, the ${k} edits before it stand`), { code: a.code, edits: k });
       await sleep(WAIT_MS);
     }
   };
+  const sets = (own) => plan.changes.filter((c) => (c.id === plan.ground) === own).map((c) => ({ op: 'set', node: c.id, field: c.field, value: c.to }));
   try {
+    // the ground's looks and colours first: a palette this world's version has not is refused before anything stands
+    const first = [...(plan.looks.length ? [{ op: 'rows', node: plan.ground, field: F.LOOKS, rows: plan.looks }] : []), ...sets(true)]; if (first.length) await one(first, 'ground');
     if (plan.defines.length) await one(plan.defines.map((entry, i) => ({ op: 'define', name: i + 1, entry: JSON.stringify(entry) })), 'kinds');
     for (const [i, ops] of plan.edits.entries()) await one(ops, `land-${i + 1}`);
-    if (plan.changes.length) await one(plan.changes.map((c) => ({ op: 'set', node: c.id, field: c.field, value: c.to })), 'backdrop');
+    if (sets(false).length) await one(sets(false), 'backdrop');
     const { file, target } = thingsOf(ext, live, plan.land.lift, plan.names), ids = new Map();
     for (const [i, some] of editsOf(importOf(file, target)).entries()) {
       const { names, ops } = bound(some, ids), a = await one(ops, `things-${i + 1}`);
@@ -124,7 +127,7 @@ const SKY = [70, 79];
 /** What was there before and what is there now: how many nodes are the same in every field (the sky of the whole world left out), and those that are not. */
 export function unchanged(before, after, changes = []) {
   const now = new Map(after.nodes.map((n) => [n.id, n])), differ = [], listed = new Set(changes.map((c) => c.id));
-  const rows = (n) => new Map((n.fields[F.TILES] ?? []).map((r) => [`${r[0]},${r[1]}`, JSON.stringify(r)]));
+  const rows = (n, f) => new Map((n.fields[f] ?? []).map((r) => [JSON.stringify(f === F.TILES ? r.slice(0, 2) : r[0]), JSON.stringify(r)])), kept = new Map([[F.TILES, 'its old tiles'], [F.LOOKS, 'its old definitions']]);
   let same = 0;
   for (const n of before.nodes) {
     const m = now.get(n.id);
@@ -133,7 +136,7 @@ export function unchanged(before, after, changes = []) {
     for (const f of new Set([...Object.keys(n.fields), ...Object.keys(m.fields)])) {
       if (listed.has(n.id) && changes.some((c) => c.id === n.id && String(c.field) === f)) continue;
       if (n.parent === null && Number(f) >= SKY[0] && Number(f) <= SKY[1]) continue;
-      if (Number(f) === F.TILES) { const a = rows(n), b = rows(m); if ([...a].some(([k, v]) => b.get(k) !== v)) what.push('its old tiles'); continue; }
+      if (kept.has(Number(f))) { const a = rows(n, Number(f)), b = rows(m, Number(f)); if ([...a].some(([k, v]) => b.get(k) !== v)) what.push(kept.get(Number(f))); continue; }
       if (JSON.stringify(n.fields[f]) !== JSON.stringify(m.fields[f])) what.push(`field ${f}`);
     }
     if (what.length) differ.push({ id: n.id, kind: plain(n.kind), what: what.join(', ') }); else same++;
@@ -160,7 +163,7 @@ export async function undo(ext, { call, after = () => {}, waitMs = WAIT_MS }) {
 export async function back(ext, { call, send: sending = false, anyway = false, after = () => {} }) {
   const live = await exported(call), mine = broughtBy(ext, live), ids = new Set(mine.map((n) => n.id)), ground = groundOf(live).id;
   const tops = mine.filter((n) => n.parent === ground), others = live.nodes.filter((n) => !ids.has(n.id) && ids.has(n.parent)).map((n) => ({ id: n.id, kind: plain(n.kind), in: n.parent }));
-  const said = { extension: ext.name, takes_away: tops.length, with_what_is_in_them: mine.length, put_there_by_others: others, stays: 'the land and its backdrop' };
+  const said = { extension: ext.name, takes_away: tops.length, with_what_is_in_them: mine.length, put_there_by_others: others, stays: 'the land, its colours and its backdrop' };
   if (!mine.length) return { ok: false, code: 'extend.not-there', detail: `nothing of ${ext.name} is in this world` };
   if (!sending) return { ok: true, sent: false, ...said };
   if (others.length && !anyway) return { ok: false, code: 'extend.others-things', detail: `${others.length} things somebody put there would go with it: move them, or --anyway`, ...said };
