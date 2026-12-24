@@ -900,6 +900,14 @@ struct BasedWindow {
     rows: Vec<Value>,
     base_hash: [u8; 32],
 }
+
+/// The window a record of the window `start` goes into while `open` is the open one: never one before it. A minute, once
+/// begun, is never opened again. A log may hold a record a tick older than the one before it (#10251); over a minute's
+/// border it would close the new minute and open the old one with nothing but itself in it, in that one's place.
+fn not_before(open: Option<i64>, start: i64) -> i64 {
+    open.map_or(start, |open| start.max(open))
+}
+
 #[derive(Default)]
 struct BasedHistory {
     anchor: Option<i64>,
@@ -1108,6 +1116,7 @@ impl Bundler {
                             })?,
                         None => e.envelope.at,
                     };
+                    let start = not_before(mode.open.as_ref().map(|o| o.start), start);
                     let same = mode.open.as_ref().is_some_and(|o| o.start == start);
                     let mut probe = (!same).then(|| {
                         View::new(
@@ -1245,6 +1254,7 @@ impl Bundler {
             for e in told.as_deref().unwrap_or(std::slice::from_ref(whole)) {
                 self.next(e.envelope.sequence);
                 let start = e.envelope.at.div_euclid(WINDOW) * WINDOW;
+                let start = not_before(self.open.as_ref().map(|(s, _, _)| *s), start);
                 if self.open.as_ref().is_some_and(|(s, _, _)| *s != start) {
                     done.extend(self.close()?);
                 }
@@ -1653,7 +1663,11 @@ impl<S: Store> Shelf<S> {
         }
         let (ix, _) = self.day.as_mut().expect("day index");
         self.older.remove(&key);
-        for (_, k, _) in ix.bundles.iter().filter(|(s, k, _)| *s == start && *k != key) {
+        for (_, k, _) in ix
+            .bundles
+            .iter()
+            .filter(|(s, k, _)| *s == start && *k != key)
+        {
             if hashed_start(k).is_some() {
                 self.older.insert(k.clone(), Older::Named);
             }
