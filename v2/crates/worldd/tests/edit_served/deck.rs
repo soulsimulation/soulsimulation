@@ -1592,12 +1592,17 @@ fn a_spare_holder_apart_leaves_mid_way_and_the_part_is_seated() {
 }
 
 /// #9131: a part that comes back is held by its carriers alone. Soul 2, apart from the crew, stands beside the 2x4 where
-/// it is held and takes its third grip as the way in starts. Soul 1, no member, then steps where Soul 3 walks the 2x4 in: the way
-/// is stopped and the 2x4 comes back. Soul 2 is a member still, and no holder: before, it was said to hold the 2x4 from then
-/// on, and the next put read it as a carrier.
+/// it is held and takes its third grip as the way in starts. Soul 1, no member, sets out once Soul 2 is said to hold it,
+/// and steps where Soul 3 walks the 2x4 in: the way is stopped and the 2x4 comes back. Soul 2 is a member still, and no
+/// holder: before, it was said to hold the 2x4 from then on, and the next put read it as a carrier.
+///
+/// On the test clock, each wait for a word of the world's (#9252): a second of the machine's own time put Soul 1 beside
+/// the 2x4 on one run and under it, raised, on another, where it cannot come down.
 #[test]
 fn a_part_that_comes_back_is_held_by_its_carriers_alone() {
-    let mut k = Bay::serve_world("deck-back-alone", 4, (true, true), &[]);
+    use sim::activity::carry::grips::CARRY;
+    let clocked = super::serve_clocked_env;
+    let mut k = Bay::serve_by("deck-back-alone", 4, (true, true), &[], clocked);
     k.frame();
     const PLACE: i64 = 1_082;
     let (high, j, dz) = (k.high, k.fed[1], FED_Z[1]);
@@ -1636,19 +1641,21 @@ fn a_part_that_comes_back_is_held_by_its_carriers_alone() {
         (2, Value::Uint(k.slots["j2"])),
         (4, Value::Array(high.iter().map(|h| h.to_value()).collect())),
     ]);
+    let [stepper, helper, a, b] = [0, 1, 2, 3].map(|n| body_of(&k.w, k.w.souls[n]));
     k.hands[2].send("part:put", c, put);
-    std::thread::sleep(Duration::from_secs(1));
+    grips_said(&k.w, c, |_, h| h.contains(&helper));
     k.walk(
         &[(0, Bay::at(1_700, dz))],
         "Soul 1 steps in the walker's way",
     );
+    let stood = body_at(&k.w, stepper);
     let got = socket_end(&mut k.hands[2].s);
     println!("the put ends {got:?}");
     assert_eq!(got.kind, 2, "Soul 1 stands in the walker's way");
-    // The way back takes as long as the way there.
-    std::thread::sleep(Duration::from_secs(10));
+    // The way back takes as long as the way there. It ends when the crew is said to carry the 2x4 again, without Soul 2.
+    grips_said(&k.w, c, |phase, h| phase == CARRY && !h.contains(&helper));
+    assert_eq!(body_at(&k.w, stepper), stood, "nobody moved Soul 1");
     assert_eq!(where_is(&k.w, j).0, Some(c), "it rides its crew");
-    let [helper, a, b] = [1, 2, 3].map(|n| body_of(&k.w, k.w.souls[n]));
     let said = holders_said(&k.w, c);
     println!("held by, word by word: {said:?}");
     assert!(
