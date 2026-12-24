@@ -11330,6 +11330,29 @@ impl Clock {
                 .collect();
             b.runner.places_of(of);
         }
+        // #9242: a walk to an assembly that is still being put up ends beside it, clear of its crews' work and of where
+        // others are on their way to.
+        if let Some(e) = self.engine.as_ref() {
+            let mut ends = BTreeMap::new();
+            for (id, a) in &asks {
+                let replica::move_check::Ask::Walk {
+                    node, point: None, ..
+                } = a.ask
+                else {
+                    continue;
+                };
+                let others = (b.runner.asks.iter())
+                    .filter(|(who, _)| **who != a.body)
+                    .map(|(_, (t, _))| (t.node, t.point()));
+                let now = ends.values().map(|(_, to): &(Id, (Id, Vec3))| *to);
+                let taken: Vec<_> = others.chain(now).map(|(n, p)| (n, [p.x, p.z])).collect();
+                let on = (&b.runner.controller, &b.town);
+                if let Some(to) = e.beside_work(self.replica.tree(), on, a.body, node, &taken) {
+                    ends.insert(*id, (node, to));
+                }
+            }
+            b.walks_end_beside(ends);
+        }
         // #8513: beside the world, so a walk to a thing is sent to where the thing is now.
         let mut started = b.start_committed_in(self.replica.tree(), asks);
         started.extend(off_floor);
