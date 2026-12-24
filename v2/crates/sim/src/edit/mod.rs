@@ -1096,7 +1096,7 @@ mod doorway_lowering_tests {
     use super::*;
     use crate::ground::scene::{F_DOORWAYS, F_OPEN_DOOR_LINK, F_SOLIDS};
     use replica::edit::{DOOR_GEOMETRY, DoorGeometry, Edit};
-    use replica::effects::Actor;
+    use replica::effects::{Actor, Header};
 
     /// #3728: a link operation lowers to the link, its row appended to the owner's field and the door naming it, in
     /// one part that passes its canonical reader; nothing else (no wall is cut).
@@ -1272,39 +1272,123 @@ mod doorway_lowering_tests {
         );
     }
 
-    /// #10197: rows put into a field that nothing else in the batch has to do with come to the same change as where
-    /// something may read it later, which makes the whole field anew: a row replaced, none that differs, one added.
+    /// A field of rows `[k, 0, value]`, which no rule reads.
+    const COUNTS: u64 = 77;
+
+    fn count(k: u64, value: u64) -> Value {
+        Value::Array([k, 0, value].map(Value::Uint).into())
+    }
+
+    /// `ops` lowered on `tree`: the changes they come to, and the tree with their part applied as a reader applies it.
+    fn lowered(tree: &Tree, header: &Header, ops: Vec<Op>) -> (Vec<Change>, Tree) {
+        let checked = Checked {
+            edit: Edit {
+                claim: None,
+                intent: Id::new(Scope([0xec; 16]), 1).unwrap(),
+                actor: Actor::Creator(Id::new(Scope([0xed; 16]), 1).unwrap()),
+                planned: 0,
+                ops,
+            },
+            reads: Vec::new(),
+            parents: Vec::new(),
+            geometry: BTreeMap::new(),
+        };
+        let (names, timed) = (BTreeMap::new(), Defaults::default());
+        let lowered = effects(tree, tree.next(), &checked, &names, 0, &timed).unwrap();
+        let bytes = encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(header.hash().to_bytes())),
+            (
+                2,
+                Value::Array(lowered.iter().map(Effect::to_value).collect()),
+            ),
+        ])))
+        .unwrap();
+        let mut after = tree.frozen();
+        after
+            .apply(header, &Part::read(&bytes).unwrap())
+            .expect("applies");
+        let changes = lowered.into_iter().filter_map(|e| match e.body {
+            Body::Changes(c) => Some(c),
+            _ => None,
+        });
+        (changes.flatten().map(|c| c.change).collect(), after)
+    }
+
+    /// A world whose `building` holds the rows 0 to 3 of [`COUNTS`], each with the value 0.
+    fn counted() -> (Tree, Header, Id) {
+        let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+        let node = im.nodes["building"];
+        let to = Value::Array((0..4).map(|k| count(k, 0)).collect());
+        let (_, tree) = lowered(&im.tree, &header, vec![set(node, to)]);
+        (tree, header, node)
+    }
+
+    fn set(node: Id, to: Value) -> Op {
+        Op::Set {
+            node: Ref::Node(node),
+            field: COUNTS,
+            to,
+        }
+    }
+
+    fn rows(node: Id, rows: Vec<Value>) -> Op {
+        Op::Rows {
+            node: Ref::Node(node),
+            field: COUNTS,
+            rows,
+        }
+    }
+
+    fn counts(tree: &Tree, node: Id) -> &Value {
+        &tree.node(tree.handle(node).unwrap()).unwrap().fields()[&COUNTS]
+    }
+
+    /// #10197: rows put into a field that nothing else in the batch has to do with are worked out of the rows alone
+    /// (`replica::edit::rows_changed`), and come to the same change as where something may read the field later, which
+    /// makes it anew. Rows that replace go the first way, a row added goes the second.
     #[test]
     fn a_change_of_rows_is_the_same_whether_the_field_is_made_anew_or_not() {
-        let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
-        let wall = im.nodes["building"];
-        let node = im.tree.node(im.tree.handle(wall).unwrap()).unwrap();
-        let Value::Array(rows) = &node.fields()[&F_SOLIDS] else {
-            panic!("solid rows")
-        };
-        let Value::Array(mut first) = rows[0].clone() else {
-            panic!("a row")
-        };
-        first.push(Value::Uint(1));
-        let added = Value::Array(vec![Value::Nint(9_999), Value::Nint(9_999)]);
-        for (rows, some) in [
-            (vec![Value::Array(first)], true),
-            (vec![rows[0].clone()], false),
-            (vec![added], true),
+        let (tree, _, node) = counted();
+        for (rows, alone, some) in [
+            (vec![count(1, 5)], true, true),
+            (vec![count(3, 2), count(0, 1)], true, true),
+            (vec![count(2, 0), count(1, 5)], true, true),
+            (vec![count(1, 0)], true, false),
+            (vec![count(9, 1)], false, true),
         ] {
             let change = |read_later| {
-                rows_change(
-                    &im.tree,
-                    &mut BTreeMap::new(),
-                    (0, wall, F_SOLIDS),
-                    &rows,
-                    read_later,
-                )
-                .unwrap()
+                let at = (0, node, COUNTS);
+                rows_change(&tree, &mut BTreeMap::new(), at, &rows, read_later).unwrap()
             };
-            assert_eq!(change(false), change(true));
-            assert_eq!(change(false).is_some(), some);
+            let quick = replica::edit::rows_changed(counts(&tree, node), &rows);
+            assert_eq!(quick.is_some(), alone, "{rows:?}");
+            assert_eq!(change(false), change(true), "{rows:?}");
+            assert_eq!(change(false).is_some(), some, "{rows:?}");
         }
+    }
+
+    /// #10197: two rows operations on one field, the second putting back what the first changed: both are written. The
+    /// rows of the second are the tree's own, so it is judged by the field as the first left it, never by the tree's.
+    #[test]
+    fn rows_changed_and_put_back_in_one_batch_are_both_written() {
+        let (tree, header, node) = counted();
+        let there_and_back = vec![rows(node, vec![count(1, 5)]), rows(node, vec![count(1, 0)])];
+        let (changes, after) = lowered(&tree, &header, there_and_back);
+        assert_eq!(changes.len(), 2, "{changes:?}");
+        assert_eq!(counts(&after, node), counts(&tree, node));
+    }
+
+    /// #10197: rows after a set of their field in one batch are put into what was set, also where they are the rows the
+    /// tree still holds.
+    #[test]
+    fn rows_after_a_set_of_their_field_go_into_what_was_set() {
+        let (tree, header, node) = counted();
+        let all = |one| Value::Array((0..4).map(|k| count(k, if k == 1 { one } else { 7 })).collect());
+        let ops = vec![set(node, all(7)), rows(node, vec![count(1, 0)])];
+        let (changes, after) = lowered(&tree, &header, ops);
+        assert_eq!(changes.len(), 2, "{changes:?}");
+        assert_eq!(counts(&after, node), &all(0));
     }
 
     #[test]

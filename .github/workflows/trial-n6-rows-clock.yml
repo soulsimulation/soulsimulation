@@ -26,6 +26,18 @@ jobs:
         run: |
           cargo test -p replica --locked --no-fail-fast --lib edit -- --nocapture 2>&1 | tail -n 120
           cargo test -p sim --locked --no-fail-fast --lib edit 2>&1 | tail -n 120
+      - name: Each guard's test is red without it
+        if: always()
+        run: |
+          f=crates/sim/src/edit/mod.rs; git checkout -q -- .
+          without() {
+            sed -i "s/if !read_later \&\& !fields.contains_key(&(node, on)) {/if $1 {/" $f; git --no-pager diff --stat -- $f; git --no-pager diff -U0 -- $f | grep '^[+-] ' || true
+            cargo test -p sim --locked --no-fail-fast --lib edit::doorway_lowering_tests 2>&1 | grep "^test \|panicked\|test result" || true
+            git checkout -q -- $f
+          }
+          echo "== without the look at the batch's later operations"; without '!fields.contains_key(\&(node, on))'
+          echo "== without the look at what the batch has set"; without '!read_later'
+          echo "== whole"; cargo test -p sim --locked --lib edit::doorway_lowering_tests 2>&1 | grep "^test \|test result"
   legs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
