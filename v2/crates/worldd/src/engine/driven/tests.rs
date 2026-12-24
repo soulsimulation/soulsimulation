@@ -197,7 +197,7 @@ fn i4932_the_clock_and_the_write_judge_a_load_alike() {
     let down = held.release(&tree, 6_000_000, ground, None, "souls:partner-left");
     down.unwrap().unwrap();
     // Leaning over by 53 degrees about its length's level cross axis: the post lies out beyond its end.
-    let tilt = Quat::new(894_427_191, 0, 0, -447_213_595).expect("a turn");
+    let tilt = Quat::new(960_383_883, 0, 0, -480_191_942).expect("a turn");
     let turns = [Quat::IDENTITY, Quat::from_yaw_mdeg(37_000).unwrap(), tilt];
     let mut said = [0; 2];
     for turn in turns {
