@@ -87,6 +87,8 @@ export const SELECT = Object.freeze({of: ['things', 'free_slots'], in: ['this', 
  *  least one of two or more fields of this kind is `not` a value, such as sand that is not yet smooth everywhere. `moves`: the
  *  thing argument moves the way the form moves it (`carry` or `push`), by its kind's section 18. */
 export const NEEDS = Object.freeze(['state', 'slot_free', 'within_reach', 'held_by_actor', 'not_in_hand', 'hand', 'linked', 'unlinked', 'most_per', 'room', 'enough', 'sum', 'any', 'moves']);
+/** Which of a thing's ties a `linked` or `unlinked` need counts (#9211): those it made itself, or those made to it. */
+export const SIDES = Object.freeze(['own', 'other']);
 /** The scopes a link's `most_per` may be counted in: `parent`, the things of this kind under one parent (one board). */
 export const PER = Object.freeze(['parent']);
 export const MOVED_BY = Object.freeze(['carry', 'push']);
@@ -268,10 +270,26 @@ function faces(entry, state, links, forms, err) {
       for (const [name, form] of Object.entries(forms)) {
         if (!isObj(form) || !Array.isArray(form.effects)) continue;
         const writes = form.effects.some(e => isObj(e) && e.change === 'set' && e.field === s.else && e.to !== null);
-        const free = Array.isArray(form.needs) && form.needs.some(n => isObj(n) && n.need === 'unlinked' && n.link === s.link && !('end' in n));
+        const free = Array.isArray(form.needs) && form.needs.some(n => isObj(n) && n.need === 'unlinked' && n.link === s.link && !('end' in n) && n.side !== 'other');
         if (writes && !free) err(`forms.${name}.needs`, `kind.face-own-while-linked: it writes "${s.else}", which a face shows only while link "${s.link}" is unlinked; add {"need": "unlinked", "link": "${s.link}"}`);
       }
     }
+  });
+}
+
+/** The types of field a tie may clear (#9211): each holds one plain value, so each has a default to go back to. */
+const CLEARED_TYPES = Object.freeze(['bool', 'enum', 'int', 'duration', 'text']);
+/** #9211: a link's `clears`: the fields of this thing that go back to their defaults, in the same change, when it is tied
+ *  to another by this link. Only the thing's own ties clear: one another thing makes to it changes nothing here. */
+function clears(l, p, state, err) {
+  if (l.from !== 'thing') err(p, `kind.clears-not-a-tie: only a link from a thing clears fields, where this thing is tied to another; this one is from ${l.from}`);
+  if (!(Array.isArray(l.clears) && l.clears.length)) return err(p, 'a list of fields of this kind: those that go back to their defaults when it is tied by this link');
+  l.clears.forEach((name, i) => {
+    const at = `${p}.${i}`, f = typeof name === 'string' && Object.hasOwn(state, name) ? state[name] : undefined;
+    if (!isObj(f)) return err(at, 'kind.clears-no-field: names a state field of this kind');
+    if (l.clears.indexOf(name) !== i) err(at, `kind.clears-twice: "${name}" is named already`);
+    if (!CLEARED_TYPES.includes(f.type)) err(at, `kind.clears-not-plain: "${name}" is ${f.type}; a tie clears a field of one plain value (${CLEARED_TYPES.join(', ')})`);
+    if (f.audience?.rule !== 'everyone') err(at, `kind.clears-not-public: "${name}" is not for everyone; the tie and what it clears are one change, seen by all who see the thing`);
   });
 }
 
@@ -343,7 +361,7 @@ export function validateEntry(entry) {
   for (const [name, l] of Object.entries(links)) {
     const p = `links.${name}`;
     if (!isObj(l)) { err(p, 'a link type is an object'); continue; }
-    only(l, ['n', 'from', 'most', 'most_per', 'per', 'within_mm', 'while_member', 'audience'], p, err);
+    only(l, ['n', 'from', 'most', 'most_per', 'per', 'within_mm', 'while_member', 'clears', 'audience'], p, err);
     if (!(LINK_ENDS.includes(l.from) || (typeof l.from === 'string' && KIND.test(l.from)))) err(`${p}.from`, `must be one of ${LINK_ENDS.join(', ')}, or a kind "namespace:name"`);
     if (l.most !== undefined && !(isInt(l.most) && l.most > 0)) err(`${p}.most`, 'how many may be linked at the from end to one of these, a whole number above zero');
     if (l.most_per !== undefined && !(isInt(l.most_per) && l.most_per > 0)) err(`${p}.most_per`, 'how many of these one from end may be linked to, a whole number above zero');
@@ -353,6 +371,7 @@ export function validateEntry(entry) {
     if (l.within_mm !== undefined && !(isInt(l.within_mm) && l.within_mm > 0 && ['body', 'soul'].includes(l.from)
       && name !== 'owner' && l.audience?.rule === 'everyone'))
       err(`${p}.within_mm`, 'positive whole millimetres on a public body or Soul link other than owner');
+    if (l.clears !== undefined) clears(l, `${p}.clears`, state, err);
     if (l.while_member !== undefined) {
       const w = l.while_member, at = p + '.while_member';
       if (!isObj(w)) err(at, 'names the roles and fields that keep a link with an activity');
@@ -1430,14 +1449,14 @@ function form(f, path, ctx, err) {
       // argument names (`of`). It is that node's kind's field, numbered and with its audience there, so its name and
       // values are checked when the rules read it.
       only(n, ['need', 'link', 'of', 'field', 'is', 'not', 'at_least', 'at_most'], p, err);
-      if ('link' in n && 'of' in n) err(p, 'one of link (the place this thing stands in) or of (the thing an argument names), not both');
+      if ('link' in n && 'of' in n) err(p, 'one of link (the place this thing stands in, or the thing it is tied to) or of (the thing an argument names), not both');
       else if ('link' in n) {
         linkName(n.link, `${p}.link`);
         const l = ctx.links[n.link];
-        if (isObj(l) && !(l.from === 'place' && l.most === 1)) err(`${p}.link`, 'a link to the place this thing stands in: from "place", most 1');
+        if (isObj(l) && !((l.from === 'place' || l.from === 'thing') && l.most === 1)) err(`${p}.link`, 'a link to the place this thing stands in, or to the thing it is tied to: from "place" or "thing", most 1');
       } else if (isArg(n.of)) arg(n.of, `${p}.of`, ['thing']);
       else err(`${p}.of`, 'a thing argument: {"arg": <name>}');
-      if (!(typeof n.field === 'string' && IDENT.test(n.field))) err(`${p}.field`, `names a state field of the ${'link' in n ? 'place\'s' : 'named thing\'s'} kind, lower_snake_case`);
+      if (!(typeof n.field === 'string' && IDENT.test(n.field))) err(`${p}.field`, `names a state field of the ${!('link' in n) ? 'named thing\'s' : ctx.links[n.link]?.from === 'thing' ? 'tied thing\'s' : 'place\'s'} kind, lower_snake_case`);
       const ranged = 'at_least' in n || 'at_most' in n, exact = 'is' in n, negated = 'not' in n;
       if (ranged) {
         if (exact || negated) err(p, 'a range (at_least, at_most) or one of is, not; not both');
@@ -1462,9 +1481,15 @@ function form(f, path, ctx, err) {
     else if (n.need === 'not_in_hand') only(n, ['need'], p, err);
     else if (n.need === 'linked' || n.need === 'unlinked') {
       // `end: "actor"`: the actor is (not) at the other end of this link on this thing (only its author takes it down).
-      only(n, ['need', 'link', 'end'], p, err);
+      only(n, ['need', 'link', 'end', 'side'], p, err);
       linkName(n.link, `${p}.link`);
       if ('end' in n && n.end !== 'actor') err(`${p}.end`, 'actor: whether the actor is one of the link\'s ends; leave it out for whether the link has any end');
+      // `side` (#9211): of the ties between things, only those this thing made (`own`), or only those others made to it.
+      if ('side' in n) {
+        if (!SIDES.includes(n.side)) err(`${p}.side`, `one of ${SIDES.join(', ')}: the ties this thing made, or those other things made to it; leave it out for both`);
+        if ('end' in n) err(`${p}.side`, 'one of end (is the actor linked) or side (which thing made the tie), not both');
+        if (isObj(ctx.links[n.link]) && ctx.links[n.link].from !== 'thing') err(`${p}.side`, `kind.side-not-a-tie: link "${n.link}" is from ${ctx.links[n.link].from}; only a link from a thing has two sides`);
+      }
     } else if (n.need === 'most_per') {
       // The actor is linked by this link to fewer than its most_per things of this kind under this thing's parent.
       only(n, ['need', 'link'], p, err);
@@ -1576,10 +1601,16 @@ function form(f, path, ctx, err) {
       // An unlink may free every end of the link on this thing (`all`: anyone takes down an out-of-date poster); it
       // writes only this thing's own links (Engine v2 T6: a link's node is its owning end). A link is the actor's, or
       // (`{next: <role>}`, #6485) the role's holder who joined next after the actor, wrapping: a turn passed round.
-      if (e.change === 'link' && isObj(e.from)) {
+      // (`{arg: <name>}`, #9211) the thing the act names: this thing is tied to it, and the tie is this thing's own.
+      if (e.change === 'link' && isArg(e.from)) {
+        thingArg(e.from, `${p}.from`);
+        const l = ctx.links[e.link];
+        if (isObj(l) && l.from !== 'thing') err(`${p}.from`, `kind.tie-not-a-thing: link "${e.link}" is from ${l.from}; an act ties this thing to another by a link from "thing"`);
+        else if (isObj(l) && l.audience?.rule !== 'everyone') err(`${p}.from`, `kind.tie-not-public: link "${e.link}" is not for everyone; what an act ties a thing to is seen by all who see the thing`);
+      } else if (e.change === 'link' && isObj(e.from)) {
         only(e.from, ['next'], `${p}.from`, err);
         nextRole(e.from.next, `${p}.from.next`);
-      } else if (!(e.from === 'actor' || (e.change === 'unlink' && e.from === 'all'))) err(`${p}.from`, e.change === 'unlink' ? 'actor, or all (every end of this link on this thing)' : 'actor, or {"next": <a role of this kind>}');
+      } else if (!(e.from === 'actor' || (e.change === 'unlink' && e.from === 'all'))) err(`${p}.from`, e.change === 'unlink' ? 'actor, or all (every end of this link on this thing)' : 'actor, {"next": <a role of this kind>}, or {"arg": <a thing argument>}: the thing this one is tied to');
     } else if (e.change === 'create') {
       only(e, ['change', 'kind', 'into', 'set', 'event'], p, err);
       if (typeof e.kind !== 'string' || !KIND.test(e.kind)) err(`${p}.kind`, 'a kind, "namespace:name"');
