@@ -11,6 +11,7 @@ import { night } from './groups/night.ts';
 import { volume } from './groups/volume.ts';
 import { glints } from './groups/glints.ts';
 import { halos } from './groups/halos.ts';
+import { glow } from './groups/glow.ts';
 import { detail } from './groups/detail.ts';
 import { surface } from './groups/surface.ts';
 import { ceramic } from './groups/ceramic.ts';
@@ -23,7 +24,7 @@ import { bounce } from './groups/bounce.ts';
 import { motion } from './groups/motion.ts';
 import { sky } from './groups/sky.ts';
 
-export const LOOK_DEFAULTS = { subjects, light, environment, tone, glass, orbs, reflections, night, volume, glints, halos, detail, surface,
+export const LOOK_DEFAULTS = { subjects, light, environment, tone, glass, orbs, reflections, night, volume, glints, halos, glow, detail, surface,
   ceramic, plants, ground, bloom, occlusion, air, bounce, motion, sky };
 export type LookRecord = typeof LOOK_DEFAULTS;
 /** Values over the defaults: some groups, some fields of them. */
