@@ -229,10 +229,10 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   }
   // ---- ribbons: strips (lateral bands with tracks) and roads; triangles inside the extent are dropped (exactly enough:
   // straddling quads are split in 4 up to 3 times), the rest drawn over the ground with a polygon offset
-  const insideRect = (x: number, z: number) => x > rect[0] && x < rect[2] && z > rect[1] && z < rect[3];
-  const ribbon = (b: Buf, path: V2[], bands: { o0: number; o1: number; col: (x: number, z: number, o: number) => RGB; det?: Det }[], lift: number, jag: number, jseed: number) => {
-    const pts = resample(path, 18);
-    for (const piece of outsideRect(pts, rect)) {
+  const inside = (box: number[]) => (x: number, z: number) => x > box[0] && x < box[2] && z > box[1] && z < box[3], insideRect = inside(rect);
+  const ribbon = (b: Buf, path: V2[], bands: { o0: number; o1: number; col: (x: number, z: number, o: number) => RGB; det?: Det }[], lift: number, jag: number, jseed: number, box = rect) => {
+    const pts = resample(path, 18), within = box === rect ? insideRect : inside(box);
+    for (const piece of outsideRect(pts, box)) {
       if (piece.length < 2) continue;
       const nrm: V2[] = piece.map((_, i) => { const a = piece[Math.max(0, i - 1)], c = piece[Math.min(piece.length - 1, i + 1)], dx = c[0] - a[0], dz = c[1] - a[1], l = Math.hypot(dx, dz) || 1; return [-dz / l, dx / l]; });
       let sAcc = 0; const sAt: number[] = piece.map((p, i) => (i ? (sAcc += Math.hypot(p[0] - piece[i - 1][0], p[1] - piece[i - 1][1])) : 0));
@@ -248,9 +248,9 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         for (let i = 1; i < row.length; i++) {
           const a = row[i - 1][0], c = row[i - 1][1], d = row[i][0], e = row[i][1];
           const P3 = (k: number): V2 => [b.pos[k * 3], b.pos[k * 3 + 2]];
-          const allOut = [a, c, d, e].every((k) => !insideRect(...P3(k)));
+          const allOut = [a, c, d, e].every((k) => !within(...P3(k)));
           if (allOut) b.quad(a, d, c, e);
-          else if ([a, c, d, e].some((k) => !insideRect(...P3(k)))) splitQuad(b, a, c, d, e, insideRect, 3);
+          else if ([a, c, d, e].some((k) => !within(...P3(k)))) splitQuad(b, a, c, d, e, within, 3);
         }
       }
     }
@@ -280,10 +280,12 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
       bands[bands.length - 1].o1 = hw;
       if (r.dashed) {
         // as core/street draws one inside the world (roads.mesh.ts): white lines at the edges, a dashed one in the middle, no shoulder
+        // it reaches half its width in over the world's edge: a road that crosses the edge aslant ends square there, one corner short
+        const box: typeof rect = [rect[0] + hw, rect[1] + hw, rect[2] - hw, rect[3] - hw];
         const e = hw - 0.41, line = rgb('#ece8dc'), dark = rgb('#4d5054'), all = [-hw, -hw + 0.29, -e, -0.07, 0.07, e, hw - 0.29, hw], tone = (c: RGB) => () => c;
-        ribbon(b, r.path, [dark, line, dark, null, dark, line, dark].flatMap((c, i) => (c ? [{ o0: all[i], o1: all[i + 1], col: tone(c) }] : [])), 0.08, 0, 0);
+        ribbon(b, r.path, [dark, line, dark, null, dark, line, dark].flatMap((c, i) => (c ? [{ o0: all[i], o1: all[i + 1], col: tone(c) }] : [])), 0.08, 0, 0, box);
         const near = ([x, z]: V2) => Math.max(rect[0] - x, x - rect[2], rect[1] - z, z - rect[3]) < 400, pts = resample(r.path, 3);
-        for (let i = 1, k = 0; i < pts.length; i = k) { k = i + 1; const fine = near(pts[i]); if (!fine) while (k < pts.length && !near(pts[k])) k++; ribbon(b, pts.slice(i - 1, k), [{ o0: -0.07, o1: 0.07, col: tone(fine && i % 2 ? line : dark) }], 0.08, 0, 0); }
+        for (let i = 1, k = 0; i < pts.length; i = k) { k = i + 1; const fine = near(pts[i]); if (!fine) while (k < pts.length && !near(pts[k])) k++; ribbon(b, pts.slice(i - 1, k), [{ o0: -0.07, o1: 0.07, col: tone(fine && i % 2 ? line : dark) }], 0.08, 0, 0, box); }
       } else ribbon(b, r.path, bands, 0.08, 0, 0);
       if (r.poles) {
         const off = r.poles.side * (hw + 4), H = r.poles.h;

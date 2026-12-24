@@ -57,6 +57,8 @@ test('far-land/1: a dashed road goes on as core/street draws it: the whole width
     for (let i = 0; i < p.count; i++) { const [r, g, b] = [c[i * 3], c[i * 3 + 1], c[i * 3 + 2]]; if (b < g * 0.5) yellow++; if (Math.abs(p.getZ(i)) < 0.1 && b > 0.5) { light++; far = Math.max(far, Math.abs(p.getX(i))); } wide = Math.max(wide, Math.abs(p.getZ(i))); } return { yellow, light, far, wide }; };
   assert.ok(road(true).yellow > 0);
   const d = road('dashed'); assert.equal(d.yellow, 0); assert.ok(Math.abs(d.wide - 6) < 0.01, `${d.wide}`);
+  const w = world(1200, { roads: [{ pts: [[-2000, 0], [2000, 0]], w: 12, lines: 'dashed' }] }), edge = Math.ceil(600 / TILE_M) * TILE_M, at = (build(w, 'far-land/1').obj.getObjectByName('far land: roads') as THREE.Mesh).geometry.attributes.position;
+  let near = Infinity; for (let i = 0; i < at.count; i++) near = Math.min(near, Math.abs(at.getX(i))); assert.ok(Math.abs(edge - near - 6) < 0.01, `it begins ${edge - near} m inside the edge, under the world's own road`);
   assert.ok(d.light > 200 && d.far > 900 && d.far < 1100, JSON.stringify(d));   // dashes near the world's edge only
 });
 

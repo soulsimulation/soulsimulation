@@ -134,6 +134,12 @@ const TONES = { trailer: ['#d8dcd4', '#cfe0dc', '#e6dcc6', '#d9c9b4', '#c9d3dc']
 /** Walls without a roof, sand on the floor and the paint gone. */
 const RUIN = { schema: 'def/1', name: 'roofless-house', version: 1, extends: 'core/shed@1', description: 'A small house long left alone: its roof is gone, sand lies on the floor and the paint has faded.', tags: ['structure', 'building', 'ruin'], form: 'point', size: { box: [6, 2.7, 6] }, make: { kind: 'gen', gen: 'building/1', args: { style: 'shed' } },
   params: { ...Object.fromEntries(Object.entries({ w: 6, d: 6 }).map(([k, v]) => [k, { type: 'number', min: 2, max: 6, default: v }])), roof: { type: 'enum', values: ['none'], default: 'none' }, material: { type: 'enum', values: ['plaster', 'brick', 'stone', 'wood'], default: 'plaster' }, windows: { type: 'number', min: 0, max: 1, default: 0.6 }, flowerBoxes: { type: 'bool', default: false }, doorLamp: { type: 'bool', default: false }, wear: { type: 'number', min: 0, max: 1, default: 1 } } };
+/** The library's sign with its words in the kind: a template's own state carries no words into a world. */
+const SIGN = JSON.parse(readFileSync(`${ROOT}/packages/world-compiler/src/core-kit/signage.json`, 'utf8')).find((d) => d.name === 'core-sign' && d.version === 1);
+const signs = {}, sign = (name, lines, board = '#efe2c0') => {
+  const def = structuredClone(SIGN); Object.assign(def, { name, description: `A wooden sign on a post that says ${lines.join(', ')}.`, components: { sign: { lines } } });
+  def.params.board.default = def.palette.board = board; def.make.args.faces[0].bg = board; def.size.scale = [0.5, 3]; signs[name] = def; return `${name}@1`;
+};
 const KIND = {
   trailer: (wall) => ({ def: 'core/mobile-home@1', params: { wall } }), cabin: (wall) => ({ def: 'core/cabin@1', params: { wall } }),
   cottage: (wall) => ({ def: 'core/cottage@1', params: { wall, roofPitch: 18, roofColor: '#8d8a82' } }), caravan: (paint) => ({ def: 'core/caravan@1', params: { paint } }),
@@ -174,20 +180,19 @@ const PAINTS = ['#8f6248', '#a8947a', '#6f8a92', '#b9b2a2', '#7d8a6a', '#9c7a56'
 const wreck = (p, r, k) => ({ op: 'place', def: 'core/family-car@1', p, r: r3(r), params: { condition: k % 3 ? 'damaged' : 'worn', paint: PAINTS[k % PAINTS.length], ...(k % 4 === 1 ? { variant: 'estate' } : {}) } });
 const inn = [
   ...[[-8, 15, 0.2], [-3.5, 16.5, -0.1], [6, 15.5, 0.15], [15, 17, -0.3]].map(([b, a, t], k) => ({ op: 'place', def: 'core/family-car@1', p: byInn(b, a), r: r3(Math.PI / 2 + t), params: { condition: 'worn', paint: PAINTS[(k * 3 + 1) % PAINTS.length] } })),
-  { op: 'place', def: 'core/wall@1', name: 'inn-sign-pylon', p: byInn(9, 27), r: 0, params: { w: 1.7, h: 6, d: 0.35, color: '#c9b48c' } },
-  { op: 'place', def: 'core/sign@1', name: 'inn-sign', p: byInn(9.6, 27), r: 0, params: { board: '#b4674c' }, state: { text: 'The Inn\nopen' } },
+  { op: 'place', def: sign('old-inn-sign', ['The Inn', 'open'], '#e8d3a4'), name: 'inn-sign', p: byInn(9, 27), r: r3(Math.PI - 0.5), s: 2.6 },
   { op: 'place', def: 'core/power-pole@1', p: byInn(12.5, 27), params: { condition: 'worn' } },
   ...[0, 1, 2, 3, 4].map((k) => ({ op: 'place', def: 'core/mailbox@1', p: byInn(14 + k * 0.55, 28), r: r3(-Math.PI / 2), params: { box: '#8d9092', post: '#6b5a48' } })),
   { op: 'place', def: 'core/tree@1', p: byInn(-12, 2), s: 1.15, params: { leaf: '#35542c', leaf2: '#3f6133', leaf3: '#486b39' } },
   ...[[-7.5, 7], [8.5, 10]].map(([b, a]) => ({ op: 'place', def: 'core/palm@1', p: byInn(b, a), s: 1.35 })),
   { op: 'place', def: 'core/antenna-mast@1', p: byInn(30, 4), params: { condition: 'worn' } },
-  place('core/deck@1', 'inn-terrace', { area: [[8, -4], [20, -4], [20, 5], [8, 5]].map(([b, a]) => byInn(b, a)) }, { height: 0, rails: false, color: '#9a7650' }),
+  place('core/deck@1', 'inn-terrace', { area: [[8, -4], [20, -4], [20, 5], [8, 5]].map(([b, a]) => byInn(b, a)) }, { height: 0.15, rails: false, color: '#9a7650' }),
   ...[[11, 2], [16.5, 2], [13.5, -1.5]].flatMap(([b, a], t) => [{ op: 'place', def: 'core/round-table@1', p: byInn(b, a) }, ...[0, 1, 2].map((k) => { const w = (k * 2 * Math.PI) / 3 + t, c = BRIGHT[(t * 3 + k) % BRIGHT.length]; return { op: 'place', def: 'core/chair@1', p: byInn(b + 0.85 * Math.cos(w), a - 0.85 * Math.sin(w)), r: r3(-Math.PI / 2 - w), params: { wood: c, cushion: c } }; })]),
 ];
 const driveIn = [
-  { op: 'place', def: 'core/sign@1', name: 'the-drive-in', p: L.DRIVE_IN.sign, r: r3(Math.PI / 2), params: { board: '#f4f2ec' }, state: { text: 'Drive-In' },
+  { op: 'place', def: sign('drive-in-sign', ['Drive-In'], '#f4f2ec'), name: 'the-drive-in', p: L.DRIVE_IN.sign, r: r3(Math.PI / 2), s: 1.6,
     about: { title: 'The Drive-In', what: 'An open sandy lot on Avenue E where rows of old wrecked cars stand before a white wall.', aliases: ['drive-in', 'drive in', 'drive-in cinema', 'the old cars'], kind: 'cinema', role: 'landmark', salience: 3 } },
-  { op: 'place', def: 'core/wall@1', name: 'drive-in-screen', p: L.DRIVE_IN.wall, r: r3(Math.PI / 2), params: { w: 18, h: 8, d: 0.4, color: '#f2f0ea' } },
+  { op: 'place', def: 'core/wall@1', name: 'drive-in-screen', p: L.DRIVE_IN.wall, r: r3(Math.PI / 2), params: { w: 18, h: 8, d: 0.4, color: '#ffffff' } },
   { op: 'place', def: 'core/cottage@1', name: 'drive-in-house', p: L.DRIVE_IN.house, r: 0, params: { w: 18, d: 6, porch: 2.2, roofPitch: 12, floorHeight: 2.6, wall: '#b3ccd8', trim: '#e9e4d8', roofColor: '#8d8a82' } },
   ...L.DRIVE_IN.rows.map((p, k) => (k % 8 === 5 ? { op: 'place', def: 'core/caravan@1', p: p.map(r3), r: r3(-Math.PI / 2), params: { condition: 'damaged', paint: '#cdbb9c', stripe: '#8f6248' } }
     : k === 0 ? { op: 'place', def: 'core/family-car@1', p: p.map(r3), r: r3(-Math.PI / 2 + 0.7), params: { condition: 'damaged', paint: '#2d2927', trim: '#3a2f28', glass: '#1c1b1a', lamp: '#2a2624', rear: '#2a2624' } }   // burnt out
@@ -201,7 +206,7 @@ const places = [
   place('core/pier@1', 'the-pier', { path: [L.PIER.from, L.PIER.to] }, { width: 3, height: 0.9, rails: false, platform: 6 },
     { title: 'The Pier', what: 'A wooden pier out over the Salton Sea, south of the town.', aliases: ['pier', 'jetty'], kind: 'pier', role: 'landmark', salience: 3 }),
   // a sign, not a drawn zone: a named zone is a thing and a place of one name, and a Soul that asks for it has to choose
-  { op: 'place', def: 'core/sign@1', name: 'the-beach', p: [L.BEACH[0] + 12, L.BEACH[1] + 6], r: 2.8, state: { text: 'The Beach\nSalton Sea' },
+  { op: 'place', def: sign('beach-sign', ['The Beach', 'Salton Sea']), name: 'the-beach', p: [L.BEACH[0] + 12, L.BEACH[1] + 6], r: 2.8,
     about: { title: 'The Beach', what: 'The pale shore of the Salton Sea below the town, beside the pier.', aliases: ['beach', 'shore'], kind: 'beach', role: 'landmark', salience: 3 } },
   place('core/zone@1', 'bombay-beach', { area: [[west - 20, north - 20], [east + 20, north - 20], [east + 20, south + 30], [west - 20, south + 30]] }, { use: 'residential' },
     { title: 'Bombay Beach', what: 'A small desert town on the Salton Sea: a grid of quiet streets with trailers and low houses, an inn and a café.', aliases: ['town', 'the town'], kind: 'town', role: 'district', salience: 3 }),
@@ -219,7 +224,7 @@ const template = {
     ...mars.batches.map((b) => (b === old ? { note: 'the land round the camp: the tyre ring, the scrub, the bushy wash, the old shore, the flats and the sea', group: 'land', ops: [...land, far, was('core/panorama@1')] } : b)),
     { note: 'the highway, the railway, the power line, the camp road and the streets', group: 'roads', ops: roads },
     { note: 'the train and its two halts', group: 'rails', ops: [...halts, ...train] },
-    { note: 'the town: the inn, the café, the pier, the beach, the bus with its stops and the houses', group: 'town', ops: [{ op: 'define', def: RUIN }, ...places, ...inn, ...driveIn, ...stops, ...bus, ...town] },
+    { note: 'the town: the inn, the café, the pier, the beach, the bus with its stops and the houses', group: 'town', ops: [{ op: 'define', def: RUIN }, ...Object.values(signs).map((def) => ({ op: 'define', def })), ...places, ...inn, ...driveIn, ...stops, ...bus, ...town] },
     { note: 'what stands in the yards, along the streets and on the beach', group: 'town', ops: [...yards, ...palms, ...shore] },
   ],
 };
