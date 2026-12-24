@@ -143,9 +143,10 @@ enum Until {
     Ground,
     /// A walk does lead there: tried again at this time at the latest.
     At(Micros),
-    /// The ground leads there, but something hangs too low there for this one's head (#8145): others go there meanwhile,
-    /// and it is tried again once that is gone, at this time at the latest.
-    Low(Micros),
+    /// The ground leads there, but something hangs too low for this one's head (#8145): at the place itself (true), or
+    /// about where its walk ended, so that whoever stood still beside that shut its way. Others go there meanwhile. It is
+    /// tried again once the place is clear, at this time at the latest.
+    Low(Micros, bool),
     /// Only nearby ground is usable. Remember an occupant for movement
     /// independently of whether it can be named in a public wait.
     Near(Micros, Option<InTheWay>),
@@ -160,12 +161,12 @@ impl KeptOff {
             _ => self.by,
         }
         .is_some_and(|w| crate::assembly::moved_off(w.stood, body_at(w.body)));
-        moved || (matches!(self.until, Until::Ground | Until::Low(_)) && leads())
+        moved || (matches!(self.until, Until::Ground | Until::Low(_, true)) && leads())
     }
 
     /// Whether its time is up.
     pub(crate) fn due(&self, now: Micros) -> bool {
-        matches!(self.until, Until::At(again) | Until::Low(again) | Until::Near(again, _) if now >= again)
+        matches!(self.until, Until::At(again) | Until::Low(again, _) | Until::Near(again, _) if now >= again)
     }
 
     /// The body it names, as the fact a refusal was tested against.
@@ -189,7 +190,7 @@ pub(super) struct StationOff {
 impl StationOff {
     /// Whether it is off for its body's head alone (#8145).
     fn low(&self) -> bool {
-        matches!(self.kept.until, Until::Low(_))
+        matches!(self.kept.until, Until::Low(..))
     }
 
     /// Whether it is off for `who`: what is too low for one's head is no reason for another.
@@ -261,11 +262,19 @@ fn off_given_up(kept: &KeptOff, public: impl Fn(Id) -> bool) -> (Refusal, Option
         (None, Until::Near(..)) => {
             format!("{place}, though there is standing room nearby on the map")
         }
-        (None, Until::Low(_)) => format!("{place}: something hangs too low there for its head"),
+        (None, Until::Low(_, there)) => format!("{place}: {} for its head", too_low(there)),
         (None, Until::At(_)) => format!("{place}, though the ground leads there"),
     };
     let named = kept.by.filter(|w| !w.member).map(|w| (w.body, w.stood));
     (refusal("member.place-unreachable", detail), named)
+}
+
+/// Where something hangs too low for one's head ([`Until::Low`]).
+fn too_low(there: bool) -> &'static str {
+    match there {
+        true => "something hangs too low there",
+        false => "something hangs too low on its way there",
+    }
 }
 
 fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
@@ -282,7 +291,7 @@ fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
             let by = show(w.body);
             let or = match until {
                 Until::Ground => "the ground there has changed",
-                Until::At(_) | Until::Low(_) | Until::Near(_, _) => "a minute on",
+                Until::At(_) | Until::Low(..) | Until::Near(_, _) => "a minute on",
             };
             let next = match w.member {
                 true => " Next, both wait.".to_owned(),
@@ -296,8 +305,9 @@ fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
         (None, Until::Near(..)) => format!(
             "{place}, though there is standing room nearby on the map. {WAIT} within a minute."
         ),
-        (None, Until::Low(_)) => format!(
-            "{place}: something hangs too low there for its head. {WAIT} by another member whose head is lower, or a minute on. Next, one of no more than {} mm joins.",
+        (None, Until::Low(_, there)) => format!(
+            "{place}: {} for its head. {WAIT} by another member, or a minute on. Next, one of no more than {} mm joins.",
+            too_low(there),
             sim::ground::BODY_HIGH
         ),
         (None, Until::At(_)) => {
@@ -526,14 +536,21 @@ impl Engine {
                 until: Until::Near(now + STATION_AGAIN, by),
             };
         }
+        let by = on_it.or_else(|| {
+            let from = from?;
+            nearest(from, &|p, room| turning::near_chord(from, at, p, room))
+        });
+        // #8145: one that stands beside what hangs too low for its head has less room to get by the others of its build
+        // than they have: one of them may go there in its stead.
+        let shut_in = from.is_some()
+            && by.is_none_or(|w| w.member)
+            && (c.body(body)).is_some_and(|m| b.town.low_near(m, skills::route::RANGE));
         KeptOff {
-            by: on_it.or_else(|| {
-                let from = from?;
-                nearest(from, &|p, room| turning::near_chord(from, at, p, room))
-            }),
+            by: by.filter(|_| !shut_in),
             until: match from {
+                Some(_) if shut_in => Until::Low(now + STATION_AGAIN, false),
                 Some(_) => Until::At(now + STATION_AGAIN),
-                None if low => Until::Low(now + STATION_AGAIN),
+                None if low => Until::Low(now + STATION_AGAIN, true),
                 None => Until::Ground,
             },
         }
@@ -1943,16 +1960,29 @@ impl Engine {
                         )
                     };
                     let mut next = work(&free);
-                    // #8145: where all that is left needs a place too low for the head of one whose turn it is, those go
-                    // whose heads are lower.
-                    let tall = |m: &&Member| {
-                        off.is_some_and(|off| off.iter().any(|s| s.low() && s.body == m.body))
-                    };
-                    if next.is_err() && free.iter().any(tall) {
-                        let mut lower = free.clone();
-                        lower.sort_by_key(tall);
-                        if let Ok(work) = work(&lower) {
-                            (next, free) = (Ok(work), lower);
+                    // #8145: where all that is left needs a place that one was kept off for its head alone, another goes
+                    // there in its stead: one with nothing to do, else the one whose place is nearest to it, for that.
+                    if next.is_err() {
+                        let kept = |m: &Member| {
+                            off.is_some_and(|off| off.iter().any(|s| s.low() && s.body == m.body))
+                        };
+                        let instead = (0..free.len())
+                            .filter(|&i| kept(free[i]))
+                            .flat_map(|i| (0..free.len()).map(move |j| (i, j)))
+                            .filter(|(i, j)| i != j)
+                            .filter_map(|(i, j)| {
+                                let at = c.body(free[i].body)?.pose.position;
+                                let mut order = free.clone();
+                                order.swap(i, j);
+                                let work = work(&order).ok()?;
+                                let far = work.1.get(j).map_or(-1, |(_, p, _)| apart(at, *p));
+                                (order.iter().zip(&work.1))
+                                    .all(|(m, (node, at, _))| comes_to(b, m.body, *node, *at))
+                                    .then_some((far, order, work))
+                            })
+                            .min_by_key(|w| w.0);
+                        if let Some((_, order, work)) = instead {
+                            (next, free) = (Ok(work), order);
                         }
                     }
                     // Whole crews take turns. Nobody waits for one: with no such work for those whose turn it is, or no
@@ -4525,8 +4555,14 @@ mod station_tests {
             (None, Until::At(0), ", though the ground leads there", None),
             (
                 None,
-                Until::Low(0),
+                Until::Low(0, true),
                 ": something hangs too low there for its head",
+                None,
+            ),
+            (
+                None,
+                Until::Low(0, false),
+                ": something hangs too low on its way there for its head",
                 None,
             ),
         ] {
@@ -4710,9 +4746,15 @@ mod station_tests {
                 format!("{place}, though the ground leads there. {wait} a minute on."),
             ),
             (
-                kept(None, Until::Low(0)),
+                kept(None, Until::Low(0, true)),
                 format!(
-                    "{place}: something hangs too low there for its head. {wait} by another member whose head is lower, or a minute on. Next, one of no more than 1800 mm joins."
+                    "{place}: something hangs too low there for its head. {wait} by another member, or a minute on. Next, one of no more than 1800 mm joins."
+                ),
+            ),
+            (
+                kept(None, Until::Low(0, false)),
+                format!(
+                    "{place}: something hangs too low on its way there for its head. {wait} by another member, or a minute on. Next, one of no more than 1800 mm joins."
                 ),
             ),
         ] {
@@ -4804,13 +4846,17 @@ mod station_tests {
         };
         assert!(!stands.changed(|| true, |_| Some(at)));
         assert!(!stands.due(59) && stands.due(60));
-        // #8145: what hangs too low there for its head, once it is gone, and at its time.
-        let low = KeptOff {
-            by: None,
-            until: Until::Low(60),
-        };
-        assert!(!low.changed(|| false, |_| None) && low.changed(|| true, |_| None));
-        assert!(!low.due(59) && low.due(60));
+        // #8145: what hangs too low there for its head, once it is gone, and at its time; what hangs on its way there, at
+        // its time, for the ground leads there all along.
+        for there in [true, false] {
+            let low = KeptOff {
+                by: None,
+                until: Until::Low(60, there),
+            };
+            assert!(!low.changed(|| false, |_| None));
+            assert_eq!(low.changed(|| true, |_| None), there);
+            assert!(!low.due(59) && low.due(60));
+        }
     }
 
     /// #9185: work that needs a kept-off place gives way to the next part, then to the next place; with nothing else to
@@ -4863,7 +4909,7 @@ mod station_tests {
         let low = StationOff {
             kept: KeptOff {
                 by: None,
-                until: Until::Low(60),
+                until: Until::Low(60, true),
             },
             ..off(11, 0)
         };

@@ -800,7 +800,10 @@ fn run_build_as(
                             let joining = pending == "member.crew-missing" && joined_ids.len() < 4;
                             let releasing =
                                 temporary && n == 13 && pending == "member.crew-missing";
-                            if !pending.is_empty() && !joining && !releasing {
+                            // #8145: a tall one shut in between low parts and its mates changes places with one of them.
+                            let instead = pending == "member.place-unreachable"
+                                && text(3).contains("too low on its way there for its head");
+                            if !pending.is_empty() && !joining && !releasing && !instead {
                                 panic!(
                                     "{} us before {remaining} {last} {pending} {} goals={children:?} seated={placed:?}",
                                     env.at,

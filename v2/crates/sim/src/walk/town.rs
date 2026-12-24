@@ -5987,7 +5987,7 @@ impl<'a> View<'a> {
     }
 
     /// Whether something hangs too low for `body`'s head, though not for a usual one's, within `about` µm of it (#8145).
-    pub(crate) fn low_near(&self, body: &Body, about: i64) -> bool {
+    pub fn low_near(&self, body: &Body, about: i64) -> bool {
         let Vec3 { x, z, .. } = body.pose.position;
         let bb = [x - about, z - about, x + about, z + about];
         node_of(body) == self.ground
