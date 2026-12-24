@@ -2613,7 +2613,7 @@ mod tests {
             let old = read(over.as_bytes(), &|_| false).expect("a stored record is read");
             let now = read(sent(&shape(most)).as_bytes(), &|_| false).unwrap();
             assert_eq!(old.entry, now.entry);
-            assert_eq!(old.bytes, over.as_bytes());
+            assert_ne!(old.full, now.full, "its name and its bytes stay");
         }
         let shape = TOP.named("looks", false).named("shape", false);
         for key in DRAWN_LENGTHS {

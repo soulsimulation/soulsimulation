@@ -1170,7 +1170,10 @@ fn i10471_the_first_things_on_an_empty_ground_have_a_span_at_most() {
         let why = off(&mut w, at, half).expect("too far across");
         let said = format!("the first things on the open ground span {span}; ");
         assert!(why.starts_with(&said), "{why}");
-        assert!(why.contains("at most 4000 m; next: place them nearer"), "{why}");
+        assert!(
+            why.contains("at most 4000 m; next: place them nearer"),
+            "{why}"
+        );
     }
 }
 

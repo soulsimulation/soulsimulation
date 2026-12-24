@@ -2000,10 +2000,7 @@ fn i10471_a_box_or_a_surface_larger_than_a_kind_s_is_refused() {
         field,
         to,
     };
-    for (field, to) in [
-        (F_SOLIDS, solids(1_000_000)),
-        (F_SURFACES, flat(1_000_000)),
-    ] {
+    for (field, to) in [(F_SOLIDS, solids(1_000_000)), (F_SURFACES, flat(1_000_000))] {
         let v = w.live.version();
         w.edit(w.creator(), v, vec![set(field, to)])
             .expect("a kilometre each way");

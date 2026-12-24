@@ -26,7 +26,9 @@ pub fn check(field: u64, rows: &Value) -> Result<(), String> {
         return Ok(());
     };
     let past = |r: &Value| match (field, r) {
-        (F_SOLIDS, Value::Array(r)) => (r.iter().take(7).enumerate()).any(|(i, v)| i != 4 && far(v)),
+        (F_SOLIDS, Value::Array(r)) => {
+            (r.iter().take(7).enumerate()).any(|(i, v)| i != 4 && far(v))
+        }
         (F_SURFACES, Value::Array(r)) => r.iter().any(|v| match v {
             Value::Array(ring) => ring.iter().any(|p| match p {
                 Value::Array(p) => p.iter().any(far),
