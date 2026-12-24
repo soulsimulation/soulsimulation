@@ -1359,7 +1359,7 @@ pub struct Config {
     pub engine: Option<(replica::tree::Rules, Vec<replica::activity::ActivityKind>)>,
     /// The places the world's facts gave things of each kind: a smaller one of its kind is given none a release adds
     /// ([`crate::engine::added_slot_rows`]). Empty, no thing is known to be one.
-    pub laid: Arc<import_eden::Laid>,
+    pub laid: Arc<import_eden::FactPlaces>,
     /// Joins and leaves (C3, #3367): a Soul's first intent births its body here; none, the Souls' bodies are the
     /// ones [`Config::bodies`] makes.
     pub join: Option<Join>,

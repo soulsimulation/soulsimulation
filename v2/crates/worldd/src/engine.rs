@@ -1092,7 +1092,7 @@ pub struct Engine {
     /// What [`Engine::resting`] keeps between calls.
     resting: Resting,
     /// The places the world's facts gave things of each kind ([`Engine::with_laid`]).
-    laid: Arc<import_eden::Laid>,
+    laid: Arc<import_eden::FactPlaces>,
     /// The world's entries by kind ([`Engine::with_loads`]): a seat's slots, which a touch reaches a seated body at.
     /// The world's one shared library (M13, #5512).
     entries: Arc<Json>,
@@ -3890,7 +3890,7 @@ impl Engine {
 
     /// The engine knowing which places the world's facts gave things of each kind, which a start asks
     /// ([`Engine::starting_geometry`]).
-    pub fn with_laid(mut self, laid: &Arc<import_eden::Laid>) -> Engine {
+    pub fn with_laid(mut self, laid: &Arc<import_eden::FactPlaces>) -> Engine {
         self.laid = Arc::clone(laid);
         self
     }
@@ -4070,13 +4070,8 @@ impl Engine {
             if start
                 && has_slots
                 && let Some(rows) = &rest.slots
-                && let Some(rows) = added_slot_rows(
-                    kind,
-                    &rest.entry,
-                    fields,
-                    rows,
-                    self.laid.get(plain(kind)),
-                )
+                && let Some(rows) =
+                    added_slot_rows(kind, &rest.entry, fields, rows, self.laid.get(plain(kind)))
             {
                 given.insert(id, rows.clone());
                 sets.push((F_SLOTS, rows));
