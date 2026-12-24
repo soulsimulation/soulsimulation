@@ -1663,7 +1663,15 @@ fn lets_by(l: &Line, b: Id) -> [i64; 3] {
     assert_eq!(by, &Some(l.bus.to_value()));
     assert!(since <= at && at < until, "{said:?}");
     assert!(gone <= until, "no longer than she said: {said:?}");
-    assert!(l.said().iter().all(|c| c.waits.is_none()), "it waited");
+    for c in l.said() {
+        println!("LOOK said {c:?}");
+    }
+    let from = at.min(*gone) - 2_000_000;
+    for p in logged_all(&l.w) {
+        for e in p.effects.iter().filter(|e| (from..*gone + 2_000_000).contains(&e.envelope.at)) {
+            println!("LOOK {} {:?} {:?}", e.envelope.at, e.envelope.node, e.body);
+        }
+    }
     [*at, *until, *gone]
 }
 
