@@ -116,6 +116,7 @@ const gaps = new Map([
   ['variant 4 the stock is laid out from the plan', 'stock from the plan'],
   ['variant 11 somebody walks into a crews way for a minute', 'somebody walks into the way'],
   ['variant 12 somebody stands just beyond a crews place for a minute', 'somebody just beyond the place'],
+  ['variant 12 two stand inside the plan for two minutes', 'two inside'],
   ['variant shade somebody walks into a rails way for a minute', 'the shade, somebody in the way'],
 ]);
 const required = Object.values(expected).flatMap(plans => Object.values(plans).flat()).length;

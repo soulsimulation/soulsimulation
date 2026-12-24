@@ -373,10 +373,9 @@ fn i6499_three_put_up_no_bent_they_cannot_brace_and_a_fourth_sets_the_shade_goin
 
 /// #9242: a Soul that never joined walks to where the front carrier of a crew must go, once the crew has lifted the first
 /// frame, and stays there for a minute. The build must say within 10 s who stands by the way, and set the part down at
-/// 30 s. A gap: the bay is finished, but the crew stands at its place and is refused its turn for that Soul, and the
-/// build neither names who it is nor gives the turn up.
+/// 30 s.
 #[test]
-#[ignore = "gap: #9242"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_11_somebody_walks_into_a_crews_way_for_a_minute() {
     let walks_in = Some(("frame_1", [(1_300, 1_444), (0, 1_444)]));
     let v = Variant { walks_in, ..PLAIN };
@@ -430,9 +429,11 @@ fn variant_shade_two_come_to_see_and_stay() {
 
 /// #9242: two who are in no crew stand inside the plan, at its middle, before the work begins, and stay for two minutes:
 /// they walked to a point, so nobody sent them beside it. The build never moves them, keeps nobody's hands full for them
-/// for good, and goes on to its end once they have gone.
+/// for good, and goes on to its end once they have gone. A gap in the bay: they are not moved and the build names one of
+/// them, but the first frame, set down when they go, leaves the crew of the second no ground to turn it on: it takes that
+/// frame up and puts it down again, and places nothing. The shade is finished.
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "gap: #9242"]
 fn variant_12_two_stand_inside_the_plan_for_two_minutes() {
     let within = Some([(0, 0), (700, 0)]);
     run("two inside", "v12in", Variant { within, ..PLAIN });
