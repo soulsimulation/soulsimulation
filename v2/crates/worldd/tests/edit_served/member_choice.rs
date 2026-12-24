@@ -350,7 +350,7 @@ fn i9142_a_joined_build_hands_its_upper_beams_up() {
 fn i9142_a_joined_build_says_how_many_hand_a_beam_up() {
     let lower: Vec<u64> = (1..=25).collect();
     let row = row("hand-up-three", &lower, (3, -9), &BOTH_SIDES[..4], &[]);
-    assert_eq!(row.first_lifts(1, Duration::from_secs(40)), []);
+    assert!(row.first_lifts(1, Duration::from_secs(40)).is_empty());
     let said = row.said();
     let words = "takes 4 together; this build has 3; next: 1 more join this build";
     assert!(said.iter().any(|s| s.contains(words)), "{said:?}");
