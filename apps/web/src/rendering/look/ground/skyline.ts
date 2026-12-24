@@ -87,7 +87,7 @@ export function plainGeometry(cx: number, cz: number, level: number, inner: numb
       normal[o] = (-out * dx + side * dz) / l; normal[o + 1] = 1 / l; normal[o + 2] = (-out * dz - side * dx) / l;
     }
   }
-  let i = 0; for (let k = 0; k < n - 1; k++) for (let s = 0; s < sectors; s++) { const a = s * n + k, b = ((s + 1) % sectors) * n + k; index.set([a, a + 1, b, b, a + 1, b + 1], i); i += 6; }
+  let i = 0; for (let k = 0; k < n - 1; k++) for (let s = 0; s < sectors; s++) { const a = s * n + k, b = ((s + 1) % sectors) * n + k; index.set([a, b, a + 1, b, b + 1, a + 1], i); i += 6; }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(position, 3)); g.setAttribute('normal', new THREE.BufferAttribute(normal, 3)); g.setIndex(new THREE.BufferAttribute(index, 1));
   return g;
 }
@@ -139,7 +139,8 @@ float rockLit = 1.0, rockOpen = 1.0;
   diffuseColor.rgb = mix( rock, mix( uRockDust, uRockSand, 0.26 ), rubble * 0.85 );
   roughnessFactor = 1.0;
 }`;
-export const ROCK_LIT = /* glsl */`reflectedLight.directDiffuse *= rockLit; reflectedLight.directSpecular *= rockLit; reflectedLight.indirectDiffuse *= 0.35 + 0.65 * rockOpen; reflectedLight.indirectSpecular *= rockOpen;`;
+// no shine: a flank seen at a flat angle would mirror the sky as a white line
+export const ROCK_LIT = /* glsl */`reflectedLight.directDiffuse *= rockLit; reflectedLight.indirectDiffuse *= 0.35 + 0.65 * rockOpen; reflectedLight.directSpecular = reflectedLight.indirectSpecular = vec3( 0.0 );`;
 export const rockPatch = (shader: LookShader) => insertShaderText(shader, 'fragmentShader', '#include <common>', ROCK_PARS) && insertShaderText(shader, 'fragmentShader', '#include <normal_fragment_maps>', ROCK_MAIN) && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', ROCK_LIT);
 
 type Shown = { range: Range; side: Relief; lit: Uint8Array; light: THREE.DataTexture; picture: THREE.DataTexture; mesh: THREE.Mesh };

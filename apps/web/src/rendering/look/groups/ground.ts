@@ -13,6 +13,7 @@ import { meets, Still, type Square } from '../ground/still.ts';
 import { GroundStones } from '../ground/stones.ts';
 import { farAir, farGround, farUniforms, rangesOf, readFarSky, rockPatch, rockUniforms, Skyline } from '../ground/skyline.ts';
 import { Strewn } from '../ground/strewn.ts';
+import { luma } from '../sky/air.ts';
 import { GROUND_LIT, GROUND_MAIN, GROUND_OWN, GROUND_PARS, groundUniforms } from '../ground/surface.ts';
 import { lookMatches } from './subjects.ts';
 
@@ -105,6 +106,8 @@ export function findGround(scene: THREE.Scene, of: readonly string[], plants: re
 function named(scene: THREE.Scene, of: readonly string[]): THREE.Mesh[] {
   const out: THREE.Mesh[] = []; if (of.length) scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !o.userData.lookGround && m.geometry.attributes.position && lookMatches(of, null, m)) out.push(m); }); return out;
 }
+/** `groundTint` of ../ground/surface.ts: a share of the page's own hue at the colour's own brightness. */
+const tint = (c: THREE.Color, own: THREE.Color, share: number) => c.lerp(tinted.copy(own).multiplyScalar(luma(c) / Math.max(luma(own), 0.02)), share), tinted = new THREE.Color();
 /** In place of the page's picture of the far land, the land itself; or that picture given back. */
 function paintSkyline(scene: THREE.Scene, on: boolean, shot: boolean) {
   const picture = on ? scene.getObjectByName('panorama')?.getObjectByProperty('isMesh', true) as THREE.Mesh | undefined : undefined;
@@ -148,7 +151,7 @@ registerLookFrame({
     map ??= new GroundMap();
     if (changed) {
       u.uGroundRelief.value.set(v.ripples, v.crust, v.lumps, v.grains); u.uGroundMix.value.set(v.border, v.dust, 0, v.sand); u.uGroundMore.value.set(v.sparkle, Math.cos(wind), Math.sin(wind), v.bedrock);
-      u.uGroundCoarse.value = v.coarse; u.uGroundDust.value.set(v.dustColor); u.uGroundSand.value.set(v.sandColor); u.uGroundRock.value.set(v.rockColor); u.uGroundOwn.value.set(v.own, v.ownTended, 1, v.tendedLight); const s = rockUniforms; s.uRockDust.value.set(v.dustColor); s.uRockSand.value.set(v.sandColor); s.uRockStone.value.set(v.rockColor); lookedAt = -Infinity; afresh = true;
+      u.uGroundCoarse.value = v.coarse; u.uGroundDust.value.set(v.dustColor); u.uGroundSand.value.set(v.sandColor); u.uGroundRock.value.set(v.rockColor); u.uGroundOwn.value.set(v.own, v.ownTended, 1, v.tendedLight); lookedAt = -Infinity; afresh = true;
     }
     sun.copy(light.sun.position).sub(light.sun.target.position).normalize(); u.uGroundSun.value.copy(sun);
     const until = now + WORK_MS; let anew = false;
@@ -181,6 +184,7 @@ registerLookFrame({
     const direct = luminance(light.sun.color, light.sun.intensity) * Math.max(0, sun.y), rest = luminance(light.hemi.color, light.hemi.intensity);
     if (skyline) {
       skyline.step(sun, shot ? Infinity : now + FAR_MS); skyline.group.visible = skyline.ready; skyline.picture.visible = !skyline.ready;
+      if (plain) { const s = rockUniforms, own = plain.color; tint(s.uRockDust.value.set(v.dustColor), own, v.own); tint(s.uRockSand.value.set(v.sandColor), own, v.own * 0.6); tint(s.uRockStone.value.set(v.rockColor), own, v.own); }
       readFarSky(scene, skyline.air, record.sky.kind, record.sky.drawn);
     }
     u.uGroundOwn.value.z = skyline?.ready ? 0 : 1;
