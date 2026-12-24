@@ -41,4 +41,12 @@ export default [
   veh('rail-wagon', 'A rail wagon (open goods car) on four wheels; rolls along a rail path ref.', ['rail', 'train', 'wagon', 'moving'],
     [cbox([0, 0.95, 0], [1.6, 0.9, 3.4], 'body'), box([0, 1.42, 0], [1.66, 0.06, 3.46], 'trim'), cbox([0, 0.45, 0], [1.2, 0.18, 3.6], 'chassis'), ...[[-0.6, 1.1], [0.6, 1.1], [-0.6, -1.1], [0.6, -1.1]].map(([x, z]) => wheel(x, 0.35, z, 0.35, 0.12, 'wheel', 10)), sph([0, 0.45, 1.9], 0.12, 'chassis', { seg: 5 }), sph([0, 0.45, -1.9], 0.12, 'chassis', { seg: 5 })],
     { body: '#3f6b4f', trim: '#c9b26b', chassis: '#2b2b2b', wheel: '#4a4f4d' }, { components: { carrier: { seats: 6 }, container: { capacity: 30 }, ...ROUTE } }),
+  // #10182: the wagon as one that carries riders: low open sides with a gap where one steps in and six seats to sit on,
+  // instead of a solid body up to its rim. Outline, wheels and places are the first one's.
+  { ...veh('rail-wagon', 'An open rail wagon with six seats on four wheels, its sides low and open in the middle where one gets in; coupled behind a locomotive it goes along the railway.', ['rail', 'train', 'wagon', 'moving'],
+    [cbox([0, 0.45, 0], [1.56, 0.12, 3.6], 'chassis', { collide: true }), ...[-0.77, 0.77].flatMap((x) => [-1.09, 1.09].flatMap((z) => [box([x, 0.76, z], [0.06, 0.5, 1.26], 'body'), box([x, 1.03, z], [0.1, 0.05, 1.3], 'trim')])),
+      ...[-1.7, 1.7].flatMap((z) => [box([0, 0.98, z], [1.6, 0.94, 0.06], 'body'), box([0, 1.42, z], [1.66, 0.06, 0.1], 'trim')]),
+      ...[-1.2, 0, 1.2].flatMap((z) => [-0.45, 0.45].flatMap((x) => [cbox([x, 0.66, z], [0.5, 0.08, 0.42], 'seat'), box([x, 0.565, z], [0.4, 0.11, 0.06], 'chassis')])),
+      ...[[-0.6, 1.1], [0.6, 1.1], [-0.6, -1.1], [0.6, -1.1]].map(([x, z]) => wheel(x, 0.35, z, 0.35, 0.12, 'wheel', 10)), sph([0, 0.45, 1.9], 0.12, 'chassis', { seg: 5 }), sph([0, 0.45, -1.9], 0.12, 'chassis', { seg: 5 })],
+    { body: '#3f6b4f', trim: '#c9b26b', chassis: '#2b2b2b', wheel: '#4a4f4d', seat: '#8a5a3a' }, { components: { carrier: { seats: 6 }, container: { capacity: 30 } } }), version: 2 },
 ];
