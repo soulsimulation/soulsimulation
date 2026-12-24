@@ -900,7 +900,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         off
     };
     let beside = v.onlookers.then(|| [4, 5].map(|k| see(&mut hands[k]))[1]);
-    let inside = v.within.map(|at| {
+    let stayers = v.within.map(|at| {
         for (k, (dx, dz)) in [4, 5].into_iter().zip(at) {
             let to = v3((x + dx) * 1000, 0, (z + dz) * 1000);
             go(&mut hands[k], to, "one who stands inside");
@@ -1597,7 +1597,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             ));
         }
     }
-    if inside.is_some_and(|at| at != [4, 5].map(|k| body_at(&w, bodies[k]))) {
+    if stayers.is_some_and(|at| at != [4, 5].map(|k| body_at(&w, bodies[k]))) {
         row.faults.push("one who stands inside was moved".into());
     }
     if v.walks_in.is_some() {
