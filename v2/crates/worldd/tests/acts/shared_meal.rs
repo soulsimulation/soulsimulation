@@ -205,6 +205,8 @@ fn lunch_with(diners: usize, listed_later: bool) {
     // The cook's ladle, which it takes with the pot (#9134).
     const LADLE: &str = include_str!("../../../../../content/kinds/food/ladle.json");
     rules.push((fullname("eden:ladle"), parse(LADLE).unwrap()));
+    const SPOON: &str = include_str!("../../../../../content/kinds/food/spoon.json");
+    rules.push((fullname("eden:spoon"), parse(SPOON).unwrap()));
     let slot_of = |n: &str| {
         let i = meal
             .get("slots")
@@ -625,12 +627,46 @@ fn lunch_with(diners: usize, listed_later: bool) {
             .unwrap();
         let mine: Vec<_> = moves.iter().filter(|m| m.0 == member(k)).collect();
         assert!(!mine.is_empty(), "{label}: diner {k}'s hand moves");
-        for (_, target, contact, _) in &mine {
+        for (_, target, contact, hands) in &mine {
+            assert_eq!(
+                hands,
+                &["souls:hand-left"],
+                "{label}: diner {k} eats with the hand that took the spoon"
+            );
             assert_eq!(*target, circle(), "{label}: diner {k} eats at the table");
             assert_eq!(contact, own, "{label}: diner {k}'s hand at its own bowl");
         }
     }
     assert_eq!(other, 0, "{label}: nothing but the acts' own records");
+    // #9134: all leave in one tick: each puts back what it took, so the table has all its ladles and spoons again.
+    let t = t + 125 * SECOND;
+    let leave = |k: usize| {
+        let verb = if k == 0 {
+            "test:leave_cook"
+        } else {
+            "test:leave_diner"
+        };
+        intent_bytes(member(k), 50, verb, Some(circle()), BTreeMap::new())
+    };
+    ok(
+        all((0..n).map(leave).collect(), t + 1, t + 10 * SECOND),
+        "all left",
+    );
+    let r = replay(&initial, &store);
+    let tree = r.tree();
+    let table = tree
+        .handle(circle())
+        .and_then(|h| tree.node(h))
+        .expect("the table");
+    assert_eq!(
+        [32, 33].map(|f| table.fields().get(&f).cloned()),
+        [Some(Value::Uint(6)), Some(Value::Uint(12))],
+        "{label}: ladles and spoons as at first"
+    );
+    for k in 0..n {
+        let kept = r.children(member(k), None).unwrap_or_default().len();
+        assert_eq!(kept, usize::from(k == 0 && diners == 2), "{label}: {k}");
+    }
     println!(
         "#8131 {label}: served at {served}, bread passed {passed} times, finished at {finished}; {} part runs",
         runs.len()
