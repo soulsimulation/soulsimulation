@@ -169,12 +169,22 @@ fn shelf_is_put_up(tag: &str, on: &On) {
     let p = y.at(-1_750, 0);
     let high = BTreeMap::from([
         (1, floor.to_value()),
-        (3, Value::Array(vec![int(p.x), int(on.up * 1_000 + 2_500_000), int(p.z)])),
+        (
+            3,
+            Value::Array(vec![int(p.x), int(on.up * 1_000 + 2_500_000), int(p.z)]),
+        ),
     ]);
     let got = y.act(0, "part:put", third, high, "2.5 m over the floor");
     let why = (got.kind, got.reason.as_str());
-    assert_eq!(why, (2, "part.grip-out-of-reach"), "too high for them: {got:?}");
-    assert!(got.detail.contains("mm below it"), "for its height: {got:?}");
+    assert_eq!(
+        why,
+        (2, "part.grip-out-of-reach"),
+        "too high for them: {got:?}"
+    );
+    assert!(
+        got.detail.contains("mm below it"),
+        "for its height: {got:?}"
+    );
     assert_eq!(where_is(&y.w, board).0, Some(third), "still in their hands");
     let place = into(&y, "rail_l");
     y.ok(0, "part:put", third, place, "the board put on");

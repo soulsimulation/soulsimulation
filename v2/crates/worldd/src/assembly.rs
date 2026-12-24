@@ -11713,7 +11713,10 @@ mod tests {
             );
             got.unwrap_or_else(|r| panic!("a floor at {up:?}: {r:?}"));
             let is = |id: Id| {
-                let node = w.tree.node(w.tree.handle(id).expect("there")).expect("there");
+                let node = w
+                    .tree
+                    .node(w.tree.handle(id).expect("there"))
+                    .expect("there");
                 (node.parent(), node.place().expect("placed").position)
             };
             assert_eq!(is(part), (Some(floor), at), "a floor at {up:?}");
