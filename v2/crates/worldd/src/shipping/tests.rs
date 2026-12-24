@@ -31,7 +31,7 @@ fn zone() -> Id {
     Id::new(Scope([0x22; 16]), 1).expect("an id")
 }
 
-fn shipper(store: &Memory, clock: Fake) -> Shipper<&Memory, Fake> {
+fn shipper<S: Store>(store: S, clock: Fake) -> Shipper<S, Fake> {
     let mut dir = Directory::new(store, Name::new("machine-a").expect("a name"));
     dir.set_build(&LINEAGE, zone(), &[0x12; 34]).expect("pins");
     let claim = dir.claim(&LINEAGE, zone()).expect("claims");
@@ -277,6 +277,168 @@ fn o3b_a4_mark_follows_the_pointer_and_an_empty_claim_loses_nothing() {
             (*at, r.as_slice()),
             (n as u64, &item(n as u64, false).bytes[..])
         );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A record of `bytes` bytes, its own number in each.
+fn heavy(record: u64, bytes: usize) -> Item {
+    Item {
+        bytes: vec![record as u8; bytes],
+        ..item(record, false)
+    }
+}
+
+/// The mark in the world's directory record.
+fn mark_in(store: &Memory) -> Option<u64> {
+    let key = WorldRecord::key(&LINEAGE, zone());
+    let rec = store.get(&key).expect("reads").expect("a record");
+    WorldRecord::read(&rec.bytes).expect("a record").mark
+}
+
+/// #10460: with no checkpoint and no act that cannot be undone the directory's mark still moves, once [`MARK_BYTES`]
+/// have landed past it: to the last record landed, and then not again before as much has landed once more.
+#[test]
+fn i10460_the_mark_moves_by_weight_too() {
+    let store = Memory::default();
+    let mut s = shipper(&store, Fake::default());
+    s.low = || false;
+    let mark = s.mark();
+    let pieces = MARK_BYTES / SEAL_BYTES as u64;
+    for n in 1..=pieces + 1 {
+        s.push(heavy(n - 1, SEAL_BYTES)).expect("pushes");
+        s.poll().expect("polls");
+        let moved = if n < pieces { 0 } else { pieces };
+        assert_eq!((mark.landed(), mark.recorded()), (n, moved));
+        assert_eq!(mark_in(&store), moved.checked_sub(1));
+    }
+    assert_eq!(mark.uploads().marks, 1);
+}
+
+/// #10460: on a low disk the mark moves once [`MARK_BYTES_LOW`] have landed past it, on any other it does not yet.
+#[test]
+fn i10460_on_a_low_disk_the_mark_moves_sooner() {
+    for low in [false, true] {
+        let store = Memory::default();
+        let clock = Fake::default();
+        let mut s = shipper(&store, clock.clone());
+        s.low = if low { || true } else { || false };
+        let mark = s.mark();
+        for n in 0..2 {
+            assert_eq!(mark.recorded(), 0, "low {low}, before piece {n}");
+            s.push(heavy(n, MARK_BYTES_LOW as usize / 2))
+                .expect("pushes");
+            clock.advance(LOSS_BAR_US);
+            s.poll().expect("polls");
+        }
+        assert_eq!(mark.landed(), 2);
+        assert_eq!(mark.recorded(), if low { 2 } else { 0 }, "low {low}");
+    }
+}
+
+/// The in-memory store, refusing each write of a key that starts with `no`.
+struct Refusing {
+    store: Memory,
+    no: std::cell::Cell<&'static str>,
+}
+
+impl Store for Refusing {
+    fn get(&self, key: &str) -> R<Option<directoryd::directory::store::Object>> {
+        self.store.get(key)
+    }
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> R<String> {
+        if !self.no.get().is_empty() && key.starts_with(self.no.get()) {
+            return refuse("store-unreachable", key.to_owned());
+        }
+        self.store.put(key, bytes, when)
+    }
+}
+
+/// #10460: the mark never names a record that has not landed, and a move of it the store refused is made with the next
+/// piece, however small: one owed for its weight, and one an act that cannot be undone waits for.
+#[test]
+fn i10460_the_mark_waits_for_the_piece_and_a_refused_move_is_made_with_the_next() {
+    for stakes in [false, true] {
+        let store = Refusing {
+            store: Memory::default(),
+            no: Default::default(),
+        };
+        let clock = Fake::default();
+        let mut s = shipper(&store, clock.clone());
+        s.low = || true;
+        let mark = s.mark();
+        let bytes = if stakes { 8 } else { MARK_BYTES_LOW as usize };
+        let owes = |n| Item {
+            stakes,
+            ..heavy(n, bytes)
+        };
+        store.no.set("part/");
+        s.push(owes(0)).expect("pushes");
+        clock.advance(LOSS_BAR_US);
+        assert_eq!(s.poll().expect_err("refused").name, "store-unreachable");
+        assert_eq!((mark.landed(), mark.recorded()), (0, 0));
+        assert_eq!(mark_in(&store.store), None, "nothing landed, nothing named");
+        store.no.set("");
+        s.poll().expect("polls");
+        assert_eq!((mark.landed(), mark.recorded()), (1, 1));
+
+        store.no.set("world/");
+        s.push(owes(1)).expect("pushes");
+        clock.advance(LOSS_BAR_US);
+        assert_eq!(s.poll().expect_err("refused").name, "store-unreachable");
+        assert_eq!((mark.landed(), mark.recorded()), (2, 1));
+        assert_eq!(mark_in(&store.store), Some(0), "the mark that was");
+        store.no.set("");
+        s.push(heavy(2, 8)).expect("pushes");
+        clock.advance(LOSS_BAR_US);
+        s.poll().expect("polls");
+        assert_eq!((mark.landed(), mark.recorded()), (3, 3), "stakes {stakes}");
+        assert_eq!(mark_in(&store.store), Some(2));
+    }
+}
+
+/// #10460: what a takeover starts from once the mark has moved by weight, past the checkpoint pointer: the record
+/// after the mark, which a log given back up to the mark still holds. A restore reads every landed record from the
+/// pointer on, those past the mark too, and the history from record 0 holds each once, in order.
+#[test]
+fn i10460_a_takeover_after_a_move_by_weight_loses_nothing() {
+    let dir = std::env::temp_dir().join(format!("i10460-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a folder");
+    std::fs::write(dir.join(format!("ckpt-{:020}", 1)), b"checkpoint 1").expect("writes");
+    let store = Memory::default();
+    let clock = Fake::default();
+    let mut a = shipper(&store, clock.clone()).checkpoints(&dir, CHECKPOINT_GAP_US);
+    a.low = || true;
+    let sizes = [8, MARK_BYTES_LOW as usize, 8, 8];
+    for n in 0..3 {
+        a.push(heavy(n, sizes[n as usize])).expect("pushes");
+        clock.advance(LOSS_BAR_US);
+        a.poll().expect("polls");
+    }
+    assert_eq!((a.mark().landed(), a.mark().recorded()), (3, 2));
+    assert_eq!(pointer_in(&store).expect("a pointer").record, 1);
+
+    // The machine restarts: its log was given back up to the mark, so it holds records 2 to the end.
+    let mut c = Directory::new(&store, Name::new("machine-a").expect("a name"));
+    let claim = take_over(&mut c, &LINEAGE, zone(), 2..3).expect("no gap");
+    assert_eq!(claim.takeover.from, 2);
+    let f = fetch(&store, &LINEAGE, zone()).expect("fetches");
+    assert_eq!(f.checkpoint.expect("a checkpoint").0, 1);
+    let got: Vec<u64> = f.pieces.iter().map(|p| p.first).collect();
+    assert_eq!(got, [0, 1, 2], "a restore reads the piece past the mark");
+    let mut s =
+        Shipper::open(c, claim, LINEAGE, zone(), b"header", 2, clock.clone()).expect("opens");
+    assert_eq!(s.mark().recorded(), 2);
+    for n in 2..4 {
+        s.push(heavy(n, sizes[n as usize])).expect("pushes");
+    }
+    s.flush().expect("flushes");
+    let all = from_zero(&store);
+    assert_eq!(all.len(), 4, "every record from 0");
+    for (n, (at, r)) in all.iter().enumerate() {
+        assert_eq!(*at, n as u64);
+        assert!(*r == heavy(n as u64, sizes[n]).bytes, "record {n}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
