@@ -167,7 +167,9 @@ fn one(clients: usize, seed: u64, arm: u8) {
 #[test]
 fn n5_counts() {
     let clients: usize = std::env::var("CLIENTS").unwrap().parse().unwrap();
-    for (seed, arm) in [(1, 3), (2, 3), (1, 0), (1, 1), (1, 2), (2, 0), (2, 1), (2, 2)] {
+    let beside = std::env::var("BESIDE").is_ok_and(|b| b == "1");
+    let pure = vec![(1, 0), (1, 2), (1, 1), (2, 0), (2, 2), (2, 1)];
+    for (seed, arm) in if beside { vec![(1, 3), (2, 3)] } else { pure } {
         {
             one(clients, seed, arm);
         }
