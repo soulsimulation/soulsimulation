@@ -147,7 +147,7 @@ export const HOUSES = 42;
 /** Lots: both sides of every avenue, 25 m apart, 15 m off its middle. The houses take lots spread over the whole grid,
  *  closer together toward the inn and the café. The same numbers every time: no randomness but this small hash. */
 const hash = (i, k) => { let h = Math.imul(i + 11, 374761393) ^ Math.imul(k + 7, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
-export const KINDS = ['trailer', 'trailer', 'cabin', 'trailer', 'cottage', 'caravan', 'trailer', 'cabin'];
+export const KINDS = ['trailer', 'caravan', 'cabin', 'trailer', 'cottage', 'caravan', 'trailer', 'trailer'];
 export function houses(count = HOUSES) {
   const lots = [], xs = AVENUES.slice(0, 8).map(([, e]) => TOWN[0] + e), rows = STREETS.map(([, s]) => TOWN[1] + s);
   let i = 0;
@@ -166,6 +166,12 @@ export function houses(count = HOUSES) {
   }
   return taken.sort((a, b) => a.p[0] - b.p[0] || a.p[1] - b.p[1]).map(({ p, front, kind, tone, jog }) => ({ p: [p[0], p[1] + jog], front, kind, tone }));
 }
+
+/** What stands about in the yards: at every other house one parked thing, beside it along the avenue. */
+export const PARKED = ['car', 'pickup', 'none', 'boat', 'none', 'car', 'none', 'pickup', 'none'];
+/** Palms on both sides of the Aisle of Palms, and the two lines of poles through the town. */
+export const PALMS = [-1, 1].flatMap((side) => Array.from({ length: 13 }, (_, i) => [X('palms') + side * 9, Z('1st') + 35 + i * 44]));
+export const TOWN_POWER = ['b', 'f'].map((id) => [[X(id) - 7, Z('1st') - 12], [X(id) - 7, Z('5th') - 12]]);
 
 /** Clip a path to a box [x0, z0, x1, z1] (its longest run inside), ends cut at the box. */
 export function clip(path, [x0, z0, x1, z1]) {

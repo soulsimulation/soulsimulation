@@ -35,22 +35,29 @@ function cut(poly, [x0, z0, x1, z1] = INNER) {
 }
 const place = (def, name, shape, params, about) => ({ op: 'place', def, name, shape, params, ...(about ? { about } : {}) });
 const path = (def, name, line, params, about) => { const p = L.clip(line, INNER); return p.length < 2 ? [] : [place(def, name, { path: p }, params, about)]; };
-const area = (def, name, poly, params, about) => { const p = cut(poly); return p.length < 3 ? [] : [place(def, name, { area: p }, params, about)]; };
+const area = (def, name, poly, params, about, box) => { const p = cut(poly, box); return p.length < 3 ? [] : [place(def, name, { area: p }, params, about)]; };
 /** A line as a band `w` wide: its one side there, its other side back. */
 const band = (line, w) => [...L.beside(line, w / 2), ...L.beside(line, -w / 2).reverse()];
 
 // --- the land -----------------------------------------------------------------------------------------------------------
 const flats = [...L.FLATS, ...L.SHORE.slice().reverse().map(([x, z]) => [x, z + 30])];
+const DARK = { material: 'dirt', color: '#8b8a72', edge: 10 };
 const thick = { cluster: 0.6, minHeight: 0.8, maxHeight: 2.6, grass: 4 };
 const land = [
   was('tire-ring'), was('race-track-tracks'), was('camp-tracks'),
   ...area('core/lake@1', 'salton-sea', [...L.SHORE, [2600, 2600], [-2800, 2600]], { level: L.SEA_LEVEL, depth: 3, edge: 30 },
-    { title: 'Salton Sea', what: 'The wide shallow salt lake south of the town and the camp.', aliases: ['the sea', 'the lake', 'sea'], kind: 'lake', role: 'landmark', salience: 3 }),
-  ...area('core/ground-paint@1', 'salt-flats', flats, { material: 'sand', color: '#ddd6c8', edge: 10 },
+    { title: 'Salton Sea', what: 'The wide shallow salt lake south of the town and the camp.', aliases: ['the sea', 'the lake', 'sea'], kind: 'lake', role: 'landmark', salience: 3 },
+    // past the bounds by a ground tile (64 m) and its soft edge, so that no bank stands between it and the far water
+    [BOX[0] - 100, BOX[1] - 100, BOX[2] + 100, BOX[3] + 100]),
+  ...area('core/ground-paint@1', 'salt-flats', flats, { material: 'sand', color: '#cbc6bc', edge: 10 },
     { title: 'Salt Flats', what: 'Pale open ground between the old shore and the Salton Sea.', aliases: ['flats', 'mud flats'], kind: 'flats', role: 'district', salience: 1 }),
-  ...[70, 120].flatMap((d, i) => area('core/ground-paint@1', `shore-line-${i + 1}`, band(L.beside(L.OLD_SHORE.slice(1), -d), 14), { material: 'sand', color: '#efebe1', edge: 4 })),
+  ...[60, 95, 150, 230].flatMap((d, i) => area('core/ground-paint@1', `shore-line-${i + 1}`, band(L.beside(L.OLD_SHORE.slice(1), -d), [9, 16, 7, 12][i]), { material: 'sand', color: '#e6e4de', edge: 4 })),
   { ...was('creosote-scrub'), shape: { area: cut([[BOX[0], BOX[1]], [BOX[2], BOX[1]], [BOX[2], 800], [BOX[0], 800]]) }, params: { density: 0.0006, toward: 'e', gradient: 0.5, clear: [[24, -53, 120], [-170, -104, 45]] } },
-  ...area('core/desert-scrub@1', 'old-shore-bushes', band(L.OLD_SHORE, 26), { density: 0.012, ...thick },
+  // the dark ground the bushes stand on: it carries their line where they are too small to see
+  ...area('core/ground-paint@1', 'old-shore-ground', band(L.OLD_SHORE, 30), DARK),
+  ...L.WASHES.flatMap(([line, w], i) => area('core/ground-paint@1', `wash-ground-${i + 1}`, band(line, w), DARK)),
+  ...area('core/ground-paint@1', 'basin-ground', L.BASIN, DARK),
+  ...area('core/desert-scrub@1', 'old-shore-bushes', band(L.OLD_SHORE, 40), { density: 0.03, ...thick },
     { title: 'The Old Shore', what: 'A long curve of dark bushes where the water once stood, from the town round to the green basin.', aliases: ['old shore line', 'line of bushes'], kind: 'scrub', role: 'minor', salience: 1 }),
   ...L.WASHES.flatMap(([line, w], i) => area('core/desert-scrub@1', i ? `wash-strand-${i + 1}` : 'scrub-toward-the-wash', band(line, w), { density: 0.012, ...thick },
     i ? undefined : { title: 'The Bushy Wash', what: 'Dry stream beds side by side, full of green bushes, from the highway down to the green basin east of camp.', aliases: ['wash', 'ravine', 'bushy ravine'], kind: 'wash', role: 'landmark', salience: 2 })),
@@ -65,34 +72,35 @@ if (!land.some((o) => o.name === 'scrub-toward-the-wash')) land.push({ ...was('s
 const far = was('core/far-land@1'), rel = (l) => l.map(([x, z]) => [r3(x - far.p[0]), r3(z - far.p[1])]);
 far.params = {
   radius: 2400,
-  areas: [{ pts: rel([...L.FLATS, [3200, 880], [3200, 2400], [-2700, 2400]]), m: 'flats', edge: 25, shrubs: 30 }, { pts: rel(L.BASIN), m: 'delta', edge: 40, shrubs: 80 }, { pts: rel(L.FAN), m: 'delta', edge: 80, shrubs: 20 }],
+  areas: [{ pts: rel([...L.FLATS, [3200, 880], [3200, 2400], [-2700, 2400]]), m: 'beach', edge: 25, shrubs: 30 }, { pts: rel(L.BASIN), m: 'delta', edge: 40, shrubs: 80 }, { pts: rel(L.FAN), m: 'delta', edge: 80, shrubs: 20 }],
   strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'wash', shrubs: 60 })), { pts: rel(L.OLD_SHORE), w: 30, m: 'scrub', shrubs: 60 }],
   roads: [{ pts: rel([[-3127, 737], ...L.HIGHWAY]), w: 12 }],
   sea: { ...far.params.sea, pts: rel([...L.SHORE, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1640]]) },
 };
 
 // --- roads, rails, poles ------------------------------------------------------------------------------------------------
-const street = (name, line, title, aliases, width = 9) => path('core/road@1', name, line, { width, material: 'asphalt', kerb: false, shoulder: 0.8, lines: false }, { title, what: 'A street of Bombay Beach.', aliases, kind: 'street', role: 'minor', salience: 1 });
+const street = (name, line, title, aliases, width = 9) => path('core/road@1', name, line, { width, material: 'gravel', kerb: false, shoulder: 0, lines: false }, { title, what: 'A street of Bombay Beach.', aliases, kind: 'street', role: 'minor', salience: 1 });
 const [[west, north], [east, south]] = L.TOWN_BOX;
 const roads = [
-  ...path('core/street@1', 'highway-111', L.HIGHWAY, { width: 12, material: 'asphalt', kerb: false, shoulder: 2, lines: true },
+  ...path('core/street@1', 'highway-111', L.HIGHWAY, { width: 12, material: 'asphalt', kerb: false, shoulder: 0, lines: true },
     { title: 'Highway 111', what: 'The two-lane highway north of the town and the camp, from the south-west to the north-east.', aliases: ['the highway', '111', 'main road'], kind: 'road', role: 'landmark', salience: 2 }),
-  ...path('core/road@1', 'camp-road', L.CAMP_ROAD, { width: 9, material: 'dirt', kerb: false, shoulder: 0, lines: false },
+  ...path('core/road@1', 'camp-road', L.CAMP_ROAD, { width: 9, material: 'gravel', kerb: false, shoulder: 0, lines: false },
     { title: 'Camp Road', what: 'The dirt road from the camp, past the tyre ring, to 1st Street in Bombay Beach.', aliases: ['road to town', 'road to camp', 'dirt road'], kind: 'road', role: 'landmark', salience: 2 }),
-  // the bus's one closed way: two wheel-worn lanes on the camp road; in town the asphalt streets lie over it
-  ...path('core/track@1', 'bus-round', L.BUS_ROUND, { width: 3, material: 'dirt', maxGrade: 0 },
+  // the bus's one closed way; it lies on the camp road and the streets, of the same pale gravel, and shows only where it turns
+  ...path('core/track@1', 'bus-round', L.BUS_ROUND, { width: 3, material: 'gravel', shoulder: 0, maxGrade: 0 },
     { title: 'Bus Round', what: 'The way the bus drives: from the camp to Bombay Beach, past the inn, down to the beach, past the café and back.', aliases: ['bus road', 'bus line', 'bus route'], kind: 'road', role: 'minor', salience: 1 }),
   ...street('town-entry', L.ENTRY, 'Avenue A North', ['town entry', 'way to the highway'], 8),
   ...L.AVENUES.flatMap(([id]) => street(`avenue-${id}`, [[L.avenueX(id), north], [L.avenueX(id), south]], id === 'palms' ? 'Aisle of Palms' : `Avenue ${id.toUpperCase()}`, [id === 'palms' ? 'palms' : `${id} avenue`])),
   ...L.STREETS.flatMap(([id]) => street(`street-${id}`, [[west, L.streetZ(id)], [east, L.streetZ(id)]], `${id} Street`, [`${id} st`])),
-  ...path('core/road@1', 'beach-road', L.BEACH_ROAD, { width: 9, material: 'dirt', kerb: false, shoulder: 0, lines: false },
+  ...path('core/road@1', 'beach-road', L.BEACH_ROAD, { width: 9, material: 'gravel', kerb: false, shoulder: 0, lines: false },
     { title: 'Beach Road', what: 'The dirt road from the end of Avenue D down to the beach.', aliases: ['road to the beach'], kind: 'road', role: 'minor', salience: 1 }),
-  ...path('core/track@1', 'beach-path', [[L.avenueX('e'), south], [L.avenueX('e'), south + 90], [L.BEACH[0] + 45, L.BEACH[1] - 25], L.PIER.from], { width: 3.5, material: 'dirt' },
+  ...path('core/track@1', 'beach-path', [[L.avenueX('e'), south], [L.avenueX('e'), south + 90], [L.BEACH[0] + 45, L.BEACH[1] - 25], L.PIER.from], { width: 3.5, material: 'gravel', shoulder: 0 },
     { title: 'Beach Path', what: 'The dirt track from the end of Avenue E down to the beach and the pier.', aliases: ['way to the beach'], kind: 'path', role: 'minor', salience: 1 }),
-  ...path('core/track@1', 'railway-bed', L.RAILWAY, { width: 4, material: 'gravel', maxGrade: 0.02 },
+  ...path('core/track@1', 'railway-bed', L.RAILWAY, { width: 4, material: 'gravel', shoulder: 0, maxGrade: 0.02 },
     { title: 'Railway', what: 'The railway line that runs beside the highway on its far side.', aliases: ['railroad', 'train tracks', 'rails'], kind: 'railway', role: 'landmark', salience: 2 }),
   ...path('core/power-line@1', 'power-line', L.POWER, { spacing: 60, height: 11, wires: 3 },
     { title: 'Power Line', what: 'A line of wooden poles with wires, beside the railway.', aliases: ['power poles', 'electric line'], kind: 'line', role: 'minor', salience: 1 }),
+  ...L.TOWN_POWER.flatMap((line, i) => path('core/power-line@1', `town-poles-${i + 1}`, line, { spacing: 48, height: 9, wires: 2 })),
 ];
 /** The rails: one straight 16 m piece after another along the bed, all copies of one library thing. */
 const PIECE = 16, rails = [];
@@ -115,8 +123,11 @@ const KIND = {
 const town = L.houses().map((h, i) => { const tones = TONES[h.kind]; return { op: 'place', name: `house-${i + 1}`, p: h.p, r: r3(yawOf[h.front]), ...KIND[h.kind](tones[Math.floor(h.tone * tones.length)]) }; });
 /** The bus stops: the open side (−x) toward the road. */
 const STOP = { camp: ['Camp Bus Stop', 'at the west end of the camp, on the Camp Road'], inn: ['Inn Bus Stop', 'across Avenue A from the inn'], cafe: ['Café Bus Stop', 'in front of the café on 2nd Street'], beach: ['Beach Bus Stop', 'on Beach Road, above the beach'] };
-const stops = L.STOPS.map(({ id, at, dir }) => ({ op: 'place', def: 'core/tram-stop@1', name: `stop-${id}`, p: at, r: r3(Math.atan2(dir[0], dir[1]) + Math.PI),
+const stops = L.STOPS.map(({ id, at, dir }) => ({ op: 'place', def: 'core/tram-stop@1', name: `bus-stop-${id}`, p: at, r: r3(Math.atan2(dir[0], dir[1]) + Math.PI),
   about: { title: STOP[id][0], what: `A small shelter with a bench ${STOP[id][1]}, where the bus stops.`, aliases: [`${id} stop`, `bus stop ${id}`], kind: 'stop', role: 'landmark', salience: 2 } }));
+const PARKED = { car: 'core/family-car@1', pickup: 'core/pickup-truck@1', boat: 'core/mars-boat-1@2' };
+const yards = L.houses().flatMap((h, i) => { const def = PARKED[L.PARKED[i % L.PARKED.length]]; return def ? [{ op: 'place', def, p: [h.p[0] + (h.front === 'e' ? 1.5 : -1.5), h.p[1] + 11], r: r3(yawOf[h.front] + (h.tone - 0.5) * 0.4) }] : []; });
+const palms = L.PALMS.map((p) => ({ op: 'place', def: 'core/palm@1', p }));
 const around = ([x, z], w, d) => ({ area: [[x - w, z - d], [x + w, z - d], [x + w, z + d], [x - w, z + d]] });
 const places = [
   { op: 'place', def: 'core/bar@1', name: 'the-inn', p: L.INN.at, r: r3(yawOf[L.INN.front]), params: { roofPitch: 14, wall: '#c9b79a', material: 'plaster' },
@@ -143,7 +154,7 @@ const template = {
     ...mars.batches.map((b) => (b === old ? { note: 'the land round the camp: the tyre ring, the scrub, the bushy wash, the old shore, the flats and the sea', group: 'land', ops: [...land, far, was('core/panorama@1')] } : b)),
     { note: 'the highway, the railway, the power line, the camp road and the streets', group: 'roads', ops: roads },
     ...Array.from({ length: Math.ceil(rails.length / 200) }, (_, i) => ({ note: `the rails ${i + 1}`, group: 'rails', ops: rails.slice(i * 200, (i + 1) * 200) })),
-    { note: 'the town: the inn, the café, the pier, the beach, the bus stops and the houses', group: 'town', ops: [...places, ...stops, ...town] },
+    { note: 'the town: the inn, the café, the pier, the beach, the bus stops and the houses', group: 'town', ops: [...places, ...stops, ...town, ...yards, ...palms] },
   ],
 };
 writeFileSync(OUT, JSON.stringify(template) + '\n');
