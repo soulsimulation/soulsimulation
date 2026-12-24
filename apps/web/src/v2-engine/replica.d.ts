@@ -23,4 +23,19 @@ declare module 'replica' {
   export function historyAt(header: Uint8Array, bundle: Uint8Array, sha256: Uint8Array, at: bigint, withHash: boolean): Uint8Array;
   /** K4 (0.135): a course's `[x, y, z, vx, vy, vz]` µm and µm a second at world time `t` µs (both workers, course-samples.ts). */
   export function courseAt(field: Uint8Array, t: bigint): BigInt64Array;
+  /** #10197: a large ground's sheet and a square's tiles from their files (replica `stream::far`; source/far-ground.ts). Both
+   *  throw when the bytes are not what the hash names. */
+  export class GroundSheet {
+    free(): void;
+    heights(): Int32Array;
+    slopeX(): Int16Array;
+    slopeZ(): Int16Array;
+    steepest(): Uint8Array;
+    lowest(): Int32Array;
+    highest(): Int32Array;
+    classes(): Uint8Array;
+    squares(): string;
+  }
+  export function groundSheet(x: number, z: number, hash: Uint8Array, file: Uint8Array): GroundSheet;
+  export function groundSquare(id: Uint8Array, x: number, z: number, hash: Uint8Array, file: Uint8Array): Uint8Array;
 }

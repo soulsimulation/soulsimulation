@@ -2,7 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { BLOCK_M, FAR_CELLS, FarGround, KEEP_RATIO, REAL_WITHIN_M, WHOLE_GROUND_BLOCKS, blocksOf, largeGround, type Colourer, type Extent, type GroundCells } from './FarGround.ts';
+import { FAR_CELLS, FarGround, KEEP_RATIO, REAL_WITHIN_M, type Colourer, type GroundCells } from './FarGround.ts';
+import { BLOCK_M, WHOLE_GROUND_BLOCKS, blocksOf, largeGround, type Extent } from './ground-size.ts';
 
 const square = (side: number): Extent => [-side / 2, -side / 2, side / 2, side / 2];
 const grey: Colourer = (at, done) => done(new Float32Array(at.length / 4 * 3).fill(0.5));

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {GRADE_GLSL,GRADE_A,GRADE_B} from './grade.ts';
+import {SKY_DEPTH} from './sky-depth.ts';
 /** Sky dome: the Daylight background colour as a gentle gradient, a warm horizon glow toward the sun at
  * dawn and dusk, the sun's disc and glare, the moon with its true phase and a soft halo, a slowly turning
  * star field (two magnitudes, a few coloured, a faint Milky Way) and a drifting, self-shaded cloud layer
@@ -8,7 +9,8 @@ import {GRADE_GLSL,GRADE_A,GRADE_B} from './grade.ts';
  * fogged scene materials (grade.ts) so sky and ground stay one picture. */
 const VERT=/* glsl */`
 varying vec3 vDir;
-void main(){vDir=normalize((modelMatrix*vec4(position,1.0)).xyz-cameraPosition);vec4 p=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.0);gl_Position=p.xyww;gl_Position.z=gl_Position.w*.99999;}`;
+uniform float uSkyDepth;
+void main(){vDir=normalize((modelMatrix*vec4(position,1.0)).xyz-cameraPosition);vec4 p=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.0);gl_Position=p.xyww;gl_Position.z=gl_Position.w*uSkyDepth;}`;
 const FRAG=/* glsl */`
 uniform vec3 uZenith;
 uniform vec3 uHorizon;
@@ -140,7 +142,7 @@ export class SkyDome{
  readonly mesh:THREE.Mesh<THREE.SphereGeometry,THREE.ShaderMaterial>;
  readonly uniforms={uZenith:{value:new THREE.Color()},uHorizon:{value:new THREE.Color()},uCloudLit:{value:new THREE.Color()},uCloudShade:{value:new THREE.Color()},uCloud:{value:new THREE.Vector4()},uSunDir:{value:new THREE.Vector3(0,1,0)},uBow:{value:new THREE.Vector4()},uFlash:{value:new THREE.Vector4()},uNoise:{value:null as THREE.Texture|null},
   uSun:{value:new THREE.Vector4(0,1,0,0)},uSunColor:{value:new THREE.Color(1,1,1)},uMoon:{value:new THREE.Vector4(0,1,0,0)},uMoonLight:{value:new THREE.Vector4()},uDusk:{value:new THREE.Vector4()},uStarRot:{value:new THREE.Matrix3()},
-  uEdenGradeA:{value:GRADE_A},uEdenGradeB:{value:GRADE_B}};
+  uEdenGradeA:{value:GRADE_A},uEdenGradeB:{value:GRADE_B},uSkyDepth:SKY_DEPTH};
  constructor(){
   const m=new THREE.ShaderMaterial({vertexShader:VERT,fragmentShader:FRAG,uniforms:this.uniforms,side:THREE.BackSide,depthWrite:false,fog:false});
   this.mesh=new THREE.Mesh(new THREE.SphereGeometry(400,32,16),m);this.mesh.name='atmosphere: sky and clouds';

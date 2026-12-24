@@ -448,17 +448,20 @@
         {
           "need": "state",
           "field": "phase",
-          "is": "playing"
+          "is": "playing",
+          "says": "game_is_over"
         },
         {
           "need": "state",
           "field": "side_a_score",
-          "at_most": 4
+          "at_most": 4,
+          "says": "a_side_has_5"
         },
         {
           "need": "state",
           "field": "side_b_score",
-          "at_most": 4
+          "at_most": 4,
+          "says": "a_side_has_5"
         },
         {
           "need": "unlinked",
@@ -492,6 +495,12 @@
           "link": "voter",
           "from": "actor",
           "event": "vote_counted"
+        },
+        {
+          "change": "timer",
+          "form": "side_a_wins",
+          "after_us": 3000000,
+          "event": "count_read"
         }
       ]
     },
@@ -502,17 +511,20 @@
         {
           "need": "state",
           "field": "phase",
-          "is": "playing"
+          "is": "playing",
+          "says": "game_is_over"
         },
         {
           "need": "state",
           "field": "side_b_score",
-          "at_most": 4
+          "at_most": 4,
+          "says": "a_side_has_5"
         },
         {
           "need": "state",
           "field": "side_a_score",
-          "at_most": 4
+          "at_most": 4,
+          "says": "a_side_has_5"
         },
         {
           "need": "unlinked",
@@ -546,6 +558,12 @@
           "link": "voter",
           "from": "actor",
           "event": "vote_counted"
+        },
+        {
+          "change": "timer",
+          "form": "side_b_wins",
+          "after_us": 3000000,
+          "event": "count_read"
         }
       ]
     },
@@ -556,7 +574,8 @@
         {
           "need": "state",
           "field": "phase",
-          "is": "playing"
+          "is": "playing",
+          "says": "game_is_over"
         },
         {
           "need": "linked",
@@ -593,8 +612,9 @@
       ]
     },
     "side_a_wins": {
-      "who": "anyone",
-      "starts": "act",
+      "who": "world",
+      "starts": "timer",
+      "ends": "side_a_has_won",
       "needs": [
         {
           "need": "state",
@@ -624,8 +644,9 @@
       ]
     },
     "side_b_wins": {
-      "who": "anyone",
-      "starts": "act",
+      "who": "world",
+      "starts": "timer",
+      "ends": "side_b_has_won",
       "needs": [
         {
           "need": "state",
@@ -814,7 +835,11 @@
     "quiz": "quiz",
     "trivia": "trivia",
     "quiz_board": "quiz board",
-    "howto_quiz": "Join a side in front of the board; anyone votes a point to the side that answered right, one vote for each Soul and question, and a vote stands. Then ask_next_question, which anyone sends once there is a vote, opens the vote again; the Soul that asks a question does not vote on it. The first side to 5 wins; a new game clears the count, and ask_next_question opens its first vote.",
+    "howto_quiz": "Join a side in front of the board; anyone votes a point to the side that answered right, one vote for each Soul and question, and a vote stands. Then ask_next_question, which anyone sends once there is a vote, opens the vote again; the Soul that asks a question does not vote on it. The first side to 5 wins, and the board says so by itself; a new game clears the count, and ask_next_question opens its first vote.",
+    "side_a_has_won": "The game is over: side A has 5 and won. Leave the board, or play again: new_game sets both counts back to 0.",
+    "side_b_has_won": "The game is over: side B has 5 and won. Leave the board, or play again: new_game sets both counts back to 0.",
+    "game_is_over": "The game is over; winner says who won. To play again, new_game sets both counts back to 0.",
+    "a_side_has_5": "A side has 5 and has won: no more votes. The board ends the game in a moment by itself; if it stays at 5, new_game begins the next one from 0 for both sides.",
     "already_voted": "You have voted on this question, and a vote stands. Vote again after ask_next_question.",
     "you_asked": "You asked this question, so others vote on it.",
     "no_votes_yet": "Nobody has voted on this question yet."
