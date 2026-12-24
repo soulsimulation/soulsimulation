@@ -14,7 +14,7 @@ import { keptLook, sameFamily, type KeptLook } from './kept-look.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
 import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
-import { facingAt, facingKey, keepPlaces, lastWay, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
+import { facingAt, facingKey, isDriven, keepPlaces, lastWay, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
 import { needsCar, rideFacts, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
 import type { Heard } from './member-turns.ts';
@@ -740,7 +740,9 @@ export class V2Bridge {
       if (!n.course && !this.places.has(n.id) || isBody(n)) continue;
       const id = n.id;
       const plain = n.kind.split('@')[0].split(':').pop()!;
-      out.push({ entity: this.pageKey(n), label: n.name ?? plain.replace(/_/g, ' '), def: plain, carrier: true,
+      const entity = this.pageKey(n);
+      if (n.turns || this.places.has(facingKey(id))) isDriven(entity);
+      out.push({ entity, label: n.name ?? plain.replace(/_/g, ' '), def: plain, carrier: true,
         at: (t) => { const w = this.world(id, 0, t); return w ? { p: [w.p[0] / 1000, w.p[1] / 1000, w.p[2] / 1000], yaw: -2 * Math.atan2(w.q[2], w.q[0]) } : null; } });
     }
     // N14: each seat of a ride that moves with its cabin, a cabin the page draws where the seat's course has it (its
