@@ -13,12 +13,12 @@
 // No new texture unit: the ground has none left. The light volume (groups/volume.ts) shows lamps after dark, and by day its
 // unit is free, so the picture of the panes is that texture's other content: a volume of one layer.
 //
-// The change at dusk, by the strength of the page's night lights (0 by day, 1 at night), and by the clock where the sun sets
-// at about 18:00:
-//   up to 0.38   17:33  the picture: every patch in its pane's colour. The lamps glow, but throw no light yet.
-//   0.38 to 0.55 17:41  each patch goes over to the mean colour of all panes: sunlight inside stays coloured, evenly.
-//   0.55         17:41  the texture changes hands. Nobody reads it at this moment: the picture's share and the lamps' are 0.
-//   0.55 to 0.75 17:49  the lamps' light comes up while the sun's goes down; at sunset it is all there.
+// The change at dusk, by the strength of the page's night lights (0 by day, 1 at night), and by the clock of a world whose
+// sun sets at about 18:38:
+//   up to 0.38   18:11  the picture: every patch in its pane's colour. The lamps glow, but throw no light yet.
+//   0.38 to 0.55 18:19  each patch goes over to the mean colour of all panes: sunlight inside stays coloured, evenly.
+//   0.55         18:19  the texture changes hands. Nobody reads it at this moment: the picture's share and the lamps' are 0.
+//   0.55 to 0.75 18:27  the lamps' light comes up while the sun's goes down; at sunset it is all there.
 // At dawn the same, backwards. Whoever reads the lamps or the panes elsewhere (./air-light.ts) gets the same shares.
 import * as THREE from 'three';
 import { isPane } from './glass-film.ts';
