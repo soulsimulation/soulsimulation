@@ -27,6 +27,8 @@ export type MovedBody = MovedLook & {
   id: string;
   /** A whole number fixed for this body: what tells it from another of its kind. */
   seed: number;
+  /** It is on a floor of its own, a building's or a deck, not on the open ground: the world's height is that floor's. */
+  floor?: boolean;
   /** How it is at world time `t`, ms. Past the newest word of the world: as if nobody comes along; past the last row, and
    *  before the first, as at that row. */
   at(t: number): MovedState;
@@ -42,7 +44,7 @@ const KEEP = 600;
 const COMES_US = 3_000_000;
 const MDEG = 180_000 / Math.PI;
 
-type Held = { look: MovedLook; seed: number; from: number; rows: Float64Array; gone: number };
+type Held = { look: MovedLook; floor: boolean; seed: number; from: number; rows: Float64Array; gone: number };
 
 /** A whole number from an id (FNV-1a, 32 bits). */
 export function seedOf(id: string): number {
@@ -65,7 +67,7 @@ export class MovedBodies {
   constructor(most = KEEP) { this.most = most; }
 
   /** Adds the rows a word of the world brought, those from the same moments said again in place of what was there. */
-  keep(more: MovedRows | undefined, of: (id: string) => { look: MovedLook; frame: Frame } | null): void {
+  keep(more: MovedRows | undefined, of: (id: string) => { look: MovedLook; frame: Frame; floor?: boolean } | null): void {
     for (const [id, { from, rows }] of Object.entries(more ?? {})) {
       // A live world's that ceased to be such a thing stands where the world has it, at once; one taken away is drawn until
       // the picture is there (`remove`). The past is read back and forth.
@@ -87,7 +89,7 @@ export class MovedBodies {
         all.set(keep); all.set(mine, keep.length);
         first = from - (keep.length / ROW) * STEP_US;
       }
-      this.held.set(id, { look: is.look, seed: seedOf(id), from: first, rows: all, gone: Infinity });
+      this.held.set(id, { look: is.look, floor: !!is.floor, seed: seedOf(id), from: first, rows: all, gone: Infinity });
     }
   }
 
@@ -105,7 +107,7 @@ export class MovedBodies {
     for (const [id, h] of this.held) {
       if (us >= h.gone + 60_000_000 && this.most < Infinity) { this.held.delete(id); continue; }
       if (us >= h.gone || us < h.from - comes || Number.isNaN(h.rows[rowAt(h, us) * ROW])) continue;
-      out.push({ id, seed: h.seed, ...h.look, at: (when) => read(this.held.get(id) ?? h, when * 1000) });
+      out.push({ id, seed: h.seed, ...h.look, floor: h.floor, at: (when) => read(this.held.get(id) ?? h, when * 1000) });
     }
     return out;
   }
@@ -140,6 +142,12 @@ const NONE: readonly MovedBody[] = [];
  *  (WorldMovedBodies.ts). `past`: read from there instead (history.ts), while the page looks back. */
 export const movedBodies = (t: number, past?: { moved(t: number): MovedBody[] } | null): readonly MovedBody[] =>
   past ? past.moved(t) : source?.size ? source.at(t) : NONE;
+
+/** Whether what stands on node `on` has a floor of its own under it, a building's or a deck, and not the open ground. */
+export function onAFloor(on: string | null | undefined, node: (id: string) => { kind: string; parent?: string | null } | undefined): boolean {
+  for (let n = on ? node(on) : undefined, d = 0; n && d < 32; n = n.parent ? node(n.parent) : undefined, d++) if (/:floor(@|$)/.test(n.kind)) return true;
+  return false;
+}
 
 const looksRead = new WeakMap<Uint8Array, MovedLook>();
 /** What a kind's entry says of how such a thing looks and how big it is; an entry is read once. */

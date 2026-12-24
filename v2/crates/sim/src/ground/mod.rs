@@ -1622,23 +1622,25 @@ fn changed_with(before: &Tree, part: &Part, ends: bool) -> Vec<Id> {
     ids
 }
 
+/// Whether walkers go round the thing `id`: it has walk boxes ([`scene::F_SOLIDS`]) or a floor of its own.
+pub fn walked_round(tree: &Tree, id: Id) -> bool {
+    let Some(h) = tree.handle(id) else {
+        return false;
+    };
+    tree.node(h)
+        .is_some_and(|n| n.fields().contains_key(&scene::F_SOLIDS))
+        || tree.children(h).unwrap_or(&[]).iter().any(|&c| {
+            tree.node(c)
+                .is_some_and(|n| plain(n.kind().as_str()) == scene::FLOOR)
+        })
+}
+
 /// Whether `effects` move or remove a thing walkers go round (#7820), read in `before`, the tree they are applied to: a
 /// transfer (a take into a hand, a put out of one), a reparent or a removal of a node with walk boxes
 /// ([`scene::F_SOLIDS`]) or a floor of its own, as [`changed`] reads a transfer's. A form's take of such a thing from the ground, or its put of one, changes the walkers' ground, so it
 /// commits through their prepared maps; one of a thing with no boxes (a cup) changes none.
 pub fn moves_solid(before: &Tree, effects: &[replica::effects::Effect]) -> bool {
-    let solid = |id: Id| {
-        before.handle(id).is_some_and(|h| {
-            before
-                .node(h)
-                .is_some_and(|n| n.fields().contains_key(&scene::F_SOLIDS))
-                || before.children(h).unwrap_or(&[]).iter().any(|&c| {
-                    before
-                        .node(c)
-                        .is_some_and(|n| plain(n.kind().as_str()) == scene::FLOOR)
-                })
-        })
-    };
+    let solid = |id: Id| walked_round(before, id);
     effects.iter().any(|e| match &e.body {
         Body::Changes(changes) => changes.iter().any(|c| match &c.change {
             Change::Remove { node } | Change::Reparent { node, .. } => solid(*node),
