@@ -5196,28 +5196,8 @@ pub fn may(
         .and_then(|h| tree.node(h))
         .is_some_and(|p| plain(p.kind().as_str()) == BODY);
     let holds = parent == Some(body) || (!carried && drives(tree, body, node, entry));
-    let (ends, seen) = match (&who, &thing) {
-        (Who::Link(t), Some(n)) => {
-            // Named by the entry's kind, as its link effect names it: a thing that borrows an entry (#7333) holds the
-            // links that entry's forms made.
-            let kind = entry
-                .get("kind")
-                .and_then(replica::rules::json::Value::str)
-                .unwrap_or(n.kind().as_str());
-            let ty = audience::link_type(kind, t);
-            let links: Vec<_> = tree
-                .links_at(node)
-                .iter()
-                .filter(|e| tree.ty(e).as_str() == ty)
-                .collect();
-            let seen = links.iter().all(|e| match e.audience {
-                Audience::Everyone => true,
-                Audience::Of(a) => {
-                    a == asker || audiences.get(&a).is_some_and(|m| m.contains(&asker))
-                }
-            });
-            (links.iter().map(|e| e.other).collect(), seen)
-        }
+    let (ends, seen) = match &who {
+        Who::Link(t) => part_of(tree, audiences, node, entry, t, asker),
         _ => (Vec::new(), false),
     };
     match who_may::test(&who, &body, soul.as_ref(), holds, Some(&ends)) {
@@ -5252,9 +5232,41 @@ pub fn may(
     }
 }
 
+/// Who has part `link` of the thing `node` (the far ends of its links of that type, as the entry names them), and whether
+/// `asker` may be told so: a member of every one's audience.
+pub fn part_of(
+    tree: &Tree,
+    audiences: &BTreeMap<Id, BTreeSet<Id>>,
+    node: Id,
+    entry: &replica::rules::json::Value,
+    link: &str,
+    asker: Id,
+) -> (Vec<Id>, bool) {
+    let Some(n) = tree.handle(node).and_then(|h| tree.node(h)) else {
+        return (Vec::new(), false);
+    };
+    // Named by the entry's kind, as its link effect names it: a thing that borrows an entry (#7333) holds the links that
+    // entry's forms made.
+    let kind = entry
+        .get("kind")
+        .and_then(replica::rules::json::Value::str)
+        .unwrap_or(n.kind().as_str());
+    let ty = audience::link_type(kind, link);
+    let links: Vec<_> = tree
+        .links_at(node)
+        .iter()
+        .filter(|e| tree.ty(e).as_str() == ty)
+        .collect();
+    let seen = links.iter().all(|e| match e.audience {
+        Audience::Everyone => true,
+        Audience::Of(a) => a == asker || audiences.get(&a).is_some_and(|m| m.contains(&asker)),
+    });
+    (links.iter().map(|e| e.other).collect(), seen)
+}
+
 /// Whether form `f` takes down the actor's own link `t` and makes no new one: a card played hands the turn on, and is
 /// for more than giving it up.
-fn gives_up(f: &replica::rules::json::Value, t: &str) -> bool {
+pub fn gives_up(f: &replica::rules::json::Value, t: &str) -> bool {
     use replica::rules::json::Value as J;
     let is = |e: &J, k: &str, v: &str| e.get(k).and_then(J::str) == Some(v);
     let effects = f.get("effects").and_then(J::arr).unwrap_or(&[]);

@@ -38,6 +38,7 @@ export function nodeRec(v: Map<number, unknown>): NodeRec {
   if (f.has(13)) rec.slots = rows(f.get(13));
   carryFields(rec,f); // membership, holds and (#5134) where an activity's node holds its slots' riders
   if (f.has(32)) rec.body = hex(f.get(32) as Uint8Array);
+  if (f.get(33) instanceof Uint8Array) (rec as NodeRec & { look?: string }).look = text.decode(f.get(33) as Uint8Array); // #10158: a Soul's own look at that time, as the live reader reads it
   if (f.has(80)) rec.course = encode(f.get(80));
   // the world node's calendar (fields 60, 61), which dates each take as the live bridge dates it
   if (f.has(60) && f.has(61)) rec.sky = { 60: num(f.get(60)), 61: num(f.get(61)) };
