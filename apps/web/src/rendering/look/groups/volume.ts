@@ -64,7 +64,8 @@ if ( uVolumeLight.r + uVolumeLight.g + uVolumeLight.b > 0.0 ) {
   vec3 volumeAt = ( vEdenNightWorld + transformNormalByInverseViewMatrix( nonPerturbedNormal, viewMatrix ) * uVolumePush - uVolumeMin ) / uVolumeSize;
   if ( all( equal( volumeAt, clamp( volumeAt, 0.0, 1.0 ) ) ) ) {
     vec4 volumeCell = textureLod( uVolume, volumeAt, 0.0 );
-    irradiance += max( 0.05 * volumeCell.w /* the lit floor's light on the side turned away */, 0.25 * volumeCell.w + 0.5 * dot( volumeCell.xyz, volumeN ) ) * uVolumeLight;
+    // straight from the lamps; and what the lit ground sends back up, in its own warm colour, so a body in front of a lamp is no black hole
+    irradiance += ( max( 0.0, 0.25 * volumeCell.w + 0.5 * dot( volumeCell.xyz, volumeN ) ) + volumeCell.w * 0.07 * ( 1.0 - 0.8 * volumeN.y ) * vec3( 1.0, 0.62, 0.42 ) ) * uVolumeLight;
   }
 }
 #endif`, 'before'),

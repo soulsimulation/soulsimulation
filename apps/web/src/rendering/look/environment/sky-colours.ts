@@ -4,7 +4,7 @@ import type { SkyDome } from '../../../atmosphere/sky.ts';
 /** Scene-linear light arriving from each part of the surroundings. */
 export type SkyColours = { zenith: THREE.Color; horizon: THREE.Color; ground: THREE.Color; dusk: THREE.Color; toSun: THREE.Vector2 };
 export const skyColours = (): SkyColours => ({ zenith: new THREE.Color(), horizon: new THREE.Color(), ground: new THREE.Color(), dusk: new THREE.Color(), toSun: new THREE.Vector2(1, 0) });
-export type SkyTuning = { sky: number; skyHue: number; ground: string; bounce: number; nightSky: number };
+export type SkyTuning = { sky: number; skyHue: number; nightHue: number; ground: string; bounce: number; nightSky: number };
 export type SkyNow = {
   /** The drawn sky's own numbers (WorldAtmosphere), or null where none is drawn. */
   dome: SkyDome['uniforms'] | null;
@@ -31,7 +31,8 @@ export function readSky(now: SkyNow, k: SkyTuning, out: SkyColours): SkyColours 
     out.dusk.setRGB(d.x, d.y, d.z).multiplyScalar(d.w * (1 - veil));
   } else { out.zenith.copy(now.background); out.horizon.copy(now.background); out.dusk.setRGB(0, 0, 0); }
   const level = k.sky * (k.nightSky + (1 - k.nightSky) * now.daylight);
-  hue(out.zenith, k.skyHue).multiplyScalar(level); hue(out.horizon, k.skyHue).multiplyScalar(level); out.dusk.multiplyScalar(level);
+  const keep = k.nightHue + (k.skyHue - k.nightHue) * now.daylight;
+  hue(out.zenith, keep).multiplyScalar(level); hue(out.horizon, keep).multiplyScalar(level); out.dusk.multiplyScalar(level);
   toSun.copy(now.sun.position).sub(now.sun.target.position).normalize();
   const flat = Math.hypot(toSun.x, toSun.z);
   if (flat > 1e-3) out.toSun.set(toSun.x / flat, toSun.z / flat);

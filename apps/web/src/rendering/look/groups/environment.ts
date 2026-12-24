@@ -18,6 +18,8 @@ export const environment = {
   sky: 1,
   /** How much of the drawn sky's colour its light keeps: 1 all, 0 grey of the same brightness. */
   skyHue: 1,
+  /** The same at night, when lamps are warm and the sky should stand cool against them. */
+  nightHue: 1,
   /** The night sky's light, times the drawn night sky. */
   nightSky: 1,
   /** Colour of the ground, as it throws light back up. */
