@@ -2642,7 +2642,7 @@ impl Engine {
             return Ok(vec![]);
         };
         let floors = floors_held(tree, stock, ground);
-        let passed = |a: &crate::assembly::Assembly| a.skipped(plan, slot).is_some();
+        let passed = |a: &crate::assembly::Assembly| a.skipped_with(plan, slot, stock).is_some();
         if self.asm.as_ref().is_none_or(passed) {
             return Ok(vec![]);
         }
@@ -4038,7 +4038,11 @@ impl Engine {
         let loose = self.loose_stock(tree, gh, (plan, members), &claims);
         Self::select_candidate(&ready, |slot, yields| {
             // #8717 part 1b: a place passed over is not served; its reason is the build's when no other place is.
-            if let Some(said) = asm.skipped(plan, slot) {
+            // #9142: where one crew had no way there with its part, one other like it is tried, the nearest to the place:
+            // it may lie on the side the place is still open to.
+            let no_way = asm.no_way(plan, slot).filter(|n| n.len() == 1);
+            let passed = asm.skipped(plan, slot);
+            if let Some(said) = passed.filter(|_| no_way.is_none()) {
                 return Err(said.refusal.clone().into());
             }
             let allowed = self
@@ -4047,10 +4051,13 @@ impl Engine {
                 .get(parent.kind().as_str())
                 .and_then(|k| k.slots.get(&slot))
                 .ok_or_else(|| refusal("slot.unknown", slot.to_string()))?;
-            let mut absent = refusal("member.part-missing", format!("place {slot}"));
+            let mut absent = passed.map_or_else(
+                || refusal("member.part-missing", format!("place {slot}")),
+                |said| said.refusal.clone(),
+            );
             // #8145: what hangs in this place takes from those whose heads it is too low for the room to lift what
             // lies beside the build: they take what lies nearest the place, while they can.
-            let hangs = || {
+            let seat = || {
                 let ph = tree.handle(plan)?;
                 let at = sim::ground::scene::slot_point(tree, ph, slot)?;
                 sim::ground::scene::xform_to(tree, ph, gh)
@@ -4058,8 +4065,9 @@ impl Engine {
                     .point(at)
                     .ok()
             };
+            let seat = seat();
             let hangs =
-                hangs().filter(|at| at.y.saturating_sub(origin.y) >= sim::ground::BODY_HIGH * 1000);
+                seat.filter(|at| at.y.saturating_sub(origin.y) >= sim::ground::BODY_HIGH * 1000);
             let under = |m: &&Member| {
                 hangs.is_some_and(|at| {
                     at.y.saturating_sub(origin.y) < body_room(c, m.body).high * 1000
@@ -4079,6 +4087,9 @@ impl Engine {
                     if avoid.contains(&(slot, n.id())) {
                         return None;
                     }
+                    if no_way.is_some_and(|tried| tried.contains(&n.id())) {
+                        return None;
+                    }
                     let load = self.loads.get(k)?;
                     // A part already laid at this place needs its raising crew. Check
                     // privacy for everyone we would send, before naming any stock.
@@ -4095,7 +4106,8 @@ impl Engine {
                     }
                     let pos = n.place()?.position;
                     let low = free.iter().take(takes as usize).any(under);
-                    let from = hangs.filter(|_| low).unwrap_or(origin);
+                    let near = if no_way.is_some() { seat } else { hangs.filter(|_| low) };
+                    let from = near.unwrap_or(origin);
                     let distance = (i128::from(from.x) - i128::from(pos.x))
                         .unsigned_abs()
                         .pow(2)
@@ -7847,16 +7859,19 @@ impl Engine {
         // #8717 part 1b: the world has asked this crew's part set down and its place is passed over. Nothing more is
         // asked of the crew for that place while it is: no put, no second set-down as the part goes down, and the part
         // is not taken up again. The build says why.
-        if let Some(said) = self.asm.as_ref().and_then(|a| a.skipped(plan, slot)) {
+        let carry = self.carries.get(&crew);
+        let stock = carry.map(|k| k.board).or_else(|| named_load(tree, crew));
+        if let Some(asm) = &self.asm
+            && let Some(said) = match stock {
+                Some(part) => asm.skipped_with(plan, slot, part),
+                None => asm.skipped(plan, slot),
+            }
+        {
             return Err(said.refusal.clone());
         }
+        let stock = stock.ok_or_else(stale)?;
         let m = hands.first().ok_or_else(stale)?.clone();
         let (ground, front) = stands(c, m.body)?;
-        let carry = self.carries.get(&crew);
-        let stock = carry
-            .map(|k| k.board)
-            .or_else(|| named_load(tree, crew))
-            .ok_or_else(stale)?;
         if hands.iter().any(|h| private(tree, plan, stock, h.soul)) {
             return Err(refusal("object.private", ""));
         }
