@@ -24,7 +24,7 @@ const LOOK_AGAIN = 30_000;
 /** How far the drawn ground may be from the world's, m, for a body to be in the picture. */
 const UNEVEN = 1;
 
-type Drawn = { root: THREE.Group; look: string | null; size: string; stand: THREE.Object3D | null; creature: Creature | null; seen: boolean; ask: number };
+type Drawn = { root: THREE.Group; look: string | null; size: string; stand: THREE.Object3D | null; creature: Creature | null; seen: boolean; ask: number; floor: boolean; ground: Ground };
 
 export class WorldMovedBodies {
   readonly group = new THREE.Group();
@@ -64,6 +64,7 @@ export class WorldMovedBodies {
       let d = this.drawn.get(b.id);
       if (d && (d.look !== b.look || d.size !== size)) { this.drop(b.id, d); d = undefined; }
       if (!d) this.drawn.set(b.id, d = this.begin(b, size));
+      if (d.floor !== !!b.floor) { d.floor = !!b.floor; d.seen = false; }
       if (now >= d.ask) this.dress(d, b);
       const tall = Math.max(...b.size_mm) / 1000;
       this.ball.center.set(x, s.y / 1000 + tall / 2, z); this.ball.radius = tall + UNEVEN;
@@ -74,7 +75,7 @@ export class WorldMovedBodies {
         const state = jumped || !d.seen ? { ...s, fresh: true } : s;
         try { d.creature.step(state, jumped ? 0 : step / 1000, b.at); } catch (e) { this.fail(d, b, e); }
       }
-      if (d.stand) { d.stand.position.set(x, this.ground(x, z, s.y / 1000), z); d.stand.rotation.y = s.heading / 1000 * THREE.MathUtils.DEG2RAD; }
+      if (d.stand) { d.stand.position.set(x, d.ground(x, z, s.y / 1000), z); d.stand.rotation.y = s.heading / 1000 * THREE.MathUtils.DEG2RAD; }
       d.seen = true;
     }
     for (const [id, d] of this.drawn) if (!here.has(id)) this.drop(id, d);
@@ -92,7 +93,10 @@ export class WorldMovedBodies {
   }
 
   private begin(b: MovedBody, size: string): Drawn {
-    const root = new THREE.Group(), d: Drawn = { root, look: b.look, size, stand: this.standIn(b), creature: null, seen: false, ask: b.look ? 0 : Infinity };
+    // On a floor of its own the world's height, as for a Soul's feet: the page knows only the terrain, under it or over it.
+    // Asked at each call, by the body and by its feet, so both follow when it is put on another.
+    const ground: Ground = (x, z, y) => d.floor ? y : this.ground(x, z, y);
+    const root = new THREE.Group(), d: Drawn = { root, look: b.look, size, stand: this.standIn(b), creature: null, seen: false, ask: b.look ? 0 : Infinity, floor: !!b.floor, ground };
     root.name = `moved:${b.kind}`; root.add(d.stand!); this.group.add(root);
     return d;
   }
@@ -102,7 +106,7 @@ export class WorldMovedBodies {
     d.ask = Infinity;
     void this.lookOf(b.look!).catch(() => { d.ask = this.now + LOOK_AGAIN; return null; }).then(async (look) => {
       if (!look || this.drawn.get(b.id) !== d) return;
-      const creature = look.make(b.seed, { ground: this.ground, mirror: this.given?.mirrorAt });
+      const creature = look.make(b.seed, { ground: d.ground, mirror: this.given?.mirrorAt });
       await creature.ready;
       if (this.drawn.get(b.id) !== d) { creature.dispose(); return; }
       d.creature = creature; d.seen = false; root.add(creature.object);
