@@ -161,7 +161,7 @@ impl<S: Store> Shelf<S> {
     /// Takes the files of large grounds that came to hand with the minute that starts at `from`, told up to `to`, and
     /// the names of all that the grounds name `now`. A start names all of a ground's again, so the store is asked once
     /// which it has; the others are stored before the first kept minute that may need them ([`Shelf::admits`]).
-    pub(super) fn take_files(
+    pub fn take_files(
         &mut self,
         (files, now): (Vec<File>, BTreeSet<Hash>),
         from: i64,
@@ -203,7 +203,7 @@ impl<S: Store> Shelf<S> {
 
     /// Whether the minute that starts at `start` is written: not one that the mark says is gone. Before one that is, the
     /// files it may need.
-    pub(super) fn admits(&mut self, start: i64) -> R<bool> {
+    pub fn admits(&mut self, start: i64) -> R<bool> {
         if self.kept.keeps(start) {
             while let Some((key, file)) = self.kept.held.first_key_value() {
                 immutable_store(&self.store, key, file)?;

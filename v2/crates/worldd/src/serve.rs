@@ -8804,7 +8804,9 @@ mod tests {
             s.stall_reads(1, std::time::Duration::from_secs(1), &last);
             std::thread::scope(|scope| {
                 scope.spawn(|| {
-                    until("its first copy is there", || folder.join("bundles").exists());
+                    until("its first copy is there", || {
+                        folder.join("bundles").exists()
+                    });
                     store.delete(&last).unwrap();
                 });
                 passed.restore_public().unwrap();
@@ -10689,9 +10691,11 @@ mod tests {
         start.restore_public().unwrap();
         assert_eq!(kept(&under), None, "no damaged file is left");
         let mut shelf = archive::Shelf::new(start.clone(), "");
+        let files = vec![(hash, b"as it was".to_vec())];
         shelf
-            .put_files(vec![(hash, b"as it was".to_vec())])
+            .take_files((files, [hash].into_iter().collect()), 0, 1)
             .unwrap();
+        assert!(shelf.admits(0).unwrap(), "a minute that names it is kept");
         assert_eq!(kept(&under).as_deref(), Some(&b"as it was"[..]));
         let placed = || std::fs::read(dir.join("damaged").join(&key)).unwrap();
         assert_eq!(placed(), b"as it was");
@@ -10860,6 +10864,7 @@ mod tests {
                     .iter()
                     .map(|(start, key)| (*start, (*key).to_owned(), [0; 32]))
                     .collect(),
+                thinned: None,
             }
             .to_bytes()
             .unwrap()
@@ -11368,6 +11373,7 @@ mod tests {
         let index = DayIndex {
             day: 0,
             bundles: vec![(bundle.start, key.clone(), bundle.hash())],
+            thinned: None,
         };
         adapter
             .put(

@@ -55,8 +55,8 @@ fn edits() -> Vec<(i64, At, i32)> {
     out
 }
 
-/// A ground of its own and a fork's, each large and small.
-fn told() -> Vec<Told> {
+/// A ground of its own and a fork's, each large and small; the forks' folders are those of `test` alone.
+fn told(test: &str) -> Vec<Told> {
     let mut out = Vec::new();
     for (large, rows) in [(true, ground(8, 7)), (false, ground(3, 3))] {
         let mut w = World::new(true);
@@ -76,12 +76,7 @@ fn told() -> Vec<Told> {
             dir: None,
             parts,
         });
-        let name = if large {
-            "thinned-large"
-        } else {
-            "thinned-small"
-        };
-        let mut fork = Fork::new(name, &rows);
+        let mut fork = Fork::new(&format!("thinned-{test}-{large}"), &rows);
         let mut parts = vec![fork.world.head.clone()];
         for (at, place, up) in edits() {
             let change = fork.rows(vec![tile(place, up)]);
@@ -152,9 +147,7 @@ fn stands<S: Store + Clone>(a: &mut Archiver<S>, most: Option<u64>) -> Result<We
     while still < 4 {
         at += GRACE;
         let is = a.shelf.thin(most, |_| Ok(()))?;
-        let gone = a
-            .shelf
-            .let_go(at, GRACE, |_| BTreeSet::new(), |_| Ok(()))?;
+        let gone = a.shelf.let_go(at, GRACE, |_| BTreeSet::new(), |_| Ok(()))?;
         still = if gone == 0 && is == was { still + 1 } else { 0 };
         was = is;
     }
@@ -252,7 +245,7 @@ fn draws(held: &Held, what: &str) {
 
 #[test]
 fn i10378_without_a_limit_or_under_it_nothing_goes() {
-    for w in told() {
+    for w in told("limit") {
         let store = Memory::default();
         w.whole(&store, None);
         let all = held(&store);
@@ -277,7 +270,7 @@ fn i10378_without_a_limit_or_under_it_nothing_goes() {
 /// minute back.
 #[test]
 fn i10378_the_first_minute_of_an_hour_draws_as_it_did_and_the_mark_alone_says_what_is_gone() {
-    for w in told() {
+    for w in told("mark") {
         let name = w.name;
         let (all, store) = (Memory::default(), Memory::default());
         w.whole(&all, None);
@@ -327,7 +320,7 @@ fn i10378_the_first_minute_of_an_hour_draws_as_it_did_and_the_mark_alone_says_wh
 /// Ended at any write or removal of the thinning, what is there draws, and the next start finishes it.
 #[test]
 fn i10378_an_end_in_the_middle_leaves_nothing_half() {
-    for w in told() {
+    for w in told("end") {
         let whole = Memory::default();
         let (end, took) = w.ended(&whole, Some(1), usize::MAX);
         end.expect("lives");
@@ -338,9 +331,11 @@ fn i10378_an_end_in_the_middle_leaves_nothing_half() {
             let of = ["/f/", "/index", KEPT].into_iter();
             of.into_iter().find(|s| took[n].contains(s)).unwrap_or("")
         };
-        // With a large ground, wherever it goes from one sort of key to another; else everywhere.
+        // Wherever it goes from one sort of key to another; in a small ground's first hour, everywhere.
+        let next = (begins + 1..took.len()).find(|n| took[*n].ends_with(KEPT));
+        let next = next.expect("a second hour goes");
         let ends: Vec<usize> = (begins + 1..took.len())
-            .filter(|n| !w.is_large() || sort(*n) != sort(*n - 1))
+            .filter(|n| sort(*n) != sort(*n - 1) || !w.is_large() && *n < next)
             .collect();
         assert!(ends.len() >= 8, "{}: {}", w.name, ends.len());
         for left in ends {
@@ -374,7 +369,7 @@ fn i10378_an_end_in_the_middle_leaves_nothing_half() {
 /// that; and nothing goes, nor any index or mark is written, for one who does not hold the world's claim.
 #[test]
 fn i10378_a_reader_in_the_middle_finds_what_it_came_for() {
-    for w in told() {
+    for w in told("reader") {
         let all = Memory::default();
         w.whole(&all, None);
         let all = held(&all);
@@ -438,7 +433,7 @@ fn i10378_a_reader_in_the_middle_finds_what_it_came_for() {
 /// leave for still goes while the second opens. The second goes by the mark, so it counts on none of it.
 #[test]
 fn i10378_a_claim_that_changes_hands_in_the_middle_loses_no_minute() {
-    for w in told() {
+    for w in told("claim") {
         let store = Memory::default();
         let (left, took) = (RefCell::new(usize::MAX), RefCell::default());
         let to = Ending {
@@ -474,7 +469,7 @@ fn i10378_a_claim_that_changes_hands_in_the_middle_loses_no_minute() {
 /// does not know yet what the later ones need.
 #[test]
 fn i10378_a_start_thins_nothing_before_it_has_come_through() {
-    for w in told() {
+    for w in told("start") {
         let store = Memory::default();
         w.whole(&store, None);
         let whole: BTreeSet<String> = held(&store).into_keys().collect();
