@@ -6134,10 +6134,11 @@ async fn b20_a_running_world_refuses_a_part_left_hanging() {
     assert_eq!((got.kind, got.reason.as_str()), (2, "support.none"));
 }
 
-/// #3956: a batch whose fields would outgrow what one log record holds is refused by name (`edit.too-large`) before
-/// it reaches the world, and the world keeps answering: the edit after it commits. The field is set to 7 MB (under
-/// the bulk limit, sent on the world's socket as the gateway hands on a bulk edit); each rows operation writes the
-/// whole field again, so three of them in one batch come to 21 MB, over `replica::edit::WRITTEN_MOST`.
+/// #3956, #10197: a batch counts what it writes against `replica::edit::WRITTEN_MOST`. Three small rows into a field of
+/// 7 MB (set under the bulk limit, sent on the world's socket as the gateway hands on a bulk edit) write those rows and
+/// not the field three times, so they are taken, and the log gains little. Into a field that holds one row twice, each
+/// writes the whole field: three of them come to 18 MB and are refused by name (`edit.too-large`) before they reach the
+/// world, which keeps answering: the edit after it commits.
 #[test]
 fn an_oversize_rows_edit_is_refused_by_name_and_the_world_keeps_answering() {
     let d = scratch("rows-big");
@@ -6184,12 +6185,12 @@ fn an_oversize_rows_edit_is_refused_by_name_and_the_world_keeps_answering() {
     assert_eq!(got.kind, 1, "a 7 MB field of rows: {got:?}");
     let got = edit(vec![rows(Vec::new())]);
     assert_eq!((got.kind, got.reason.as_str()), (2, "edit.rows"), "no rows");
+    let log = std::fs::metadata(w.dir.join("log")).unwrap().len();
     let got = edit((1..4).map(|k| rows(vec![row(k, 64)])).collect());
-    assert_eq!(
-        (got.kind, got.reason.as_str()),
-        (2, "edit.too-large"),
-        "three writes of a 7 MB field in one batch"
-    );
+    assert_eq!(got.kind, 1, "three rows into a 7 MB field: {got:?}");
+    std::thread::sleep(Duration::from_secs(2));
+    let grew = std::fs::metadata(w.dir.join("log")).unwrap().len() - log;
+    assert!(grew < 1 << 20, "three rows of 64 bytes: log +{grew} bytes");
     // #8380: a row the field already holds changes nothing: done, with no entry. The log still gains the intent as
     // it was sent; what it gains is printed.
     std::thread::sleep(Duration::from_secs(2));
@@ -6201,6 +6202,18 @@ fn an_oversize_rows_edit_is_refused_by_name_and_the_world_keeps_answering() {
     let grew = std::fs::metadata(w.dir.join("log")).unwrap().len() - log;
     println!(
         "i8380 served: rows that change nothing of a 7 MB field: answer {got:?}, log +{grew} bytes"
+    );
+    let got = edit(vec![Op::Set {
+        node: Ref::Node(w.ground),
+        field: FIELD,
+        to: Value::Array(vec![row(0, 3 << 20), row(0, 3 << 20)]),
+    }]);
+    assert_eq!(got.kind, 1, "a 6 MB field with a row twice: {got:?}");
+    let got = edit((1..4).map(|k| rows(vec![row(k, 64)])).collect());
+    assert_eq!(
+        (got.kind, got.reason.as_str()),
+        (2, "edit.too-large"),
+        "three writes of a 6 MB field in one batch"
     );
     let got = edit(vec![wall(&w, -30 * M, 30 * M)]);
     assert_eq!(got.kind, 1, "the world still answers and edits: {got:?}");

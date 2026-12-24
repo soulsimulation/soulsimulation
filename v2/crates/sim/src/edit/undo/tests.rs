@@ -1804,7 +1804,8 @@ fn a_rows_edit_and_its_undo_and_redo_carry_only_the_rows_they_change() {
         vec![(cr, ROWS, carried(old.clone(), new.clone()))]
     );
     assert_eq!(held(&w), Some(whole(&after)));
-    // A row the field does not hold is added: the field is set whole, as before.
+    // A row the field does not hold is added after the last, and its part carries that row alone; its undo takes it off
+    // again and carries none (a ground laid on: `Change::Rows`' `len`).
     let c = w.edit(
         vec![Op::Rows {
             node: Ref::Node(cr),
@@ -1813,14 +1814,29 @@ fn a_rows_edit_and_its_undo_and_redo_carry_only_the_rows_they_change() {
         }],
         None,
     );
-    assert!(rows_of(&c.part).is_empty(), "a row added is a set");
-    assert_eq!(
-        held(&w).map(|v| match v {
-            Value::Array(r) => r.len(),
-            _ => 0,
-        }),
-        Some(65)
-    );
+    let len_of = |part: &Part| {
+        let mut all = part.effects.iter().flat_map(|e| e.changes());
+        all.find_map(|c| match &c.change {
+            Change::Rows { len, .. } => *len,
+            _ => None,
+        })
+    };
+    let Value::Array(mut longer) = whole(&after) else {
+        unreachable!()
+    };
+    longer.push(row(64, 9));
+    let longer = Value::Array(longer);
+    assert_eq!(rows_of(&c.part), vec![(cr, ROWS, vec![row(64, 9)])]);
+    assert_eq!(len_of(&c.part), Some(65));
+    assert_eq!(held(&w), Some(longer.clone()));
+    let r = w.undo(&mut ok()).expect("undone");
+    assert_eq!(rows_of(&r.part), vec![(cr, ROWS, Vec::new())]);
+    assert_eq!(len_of(&r.part), Some(64));
+    assert!(r.part.stored().len() < 4 << 10, "no row in it");
+    assert_eq!(held(&w), Some(whole(&after)), "as it was before the row");
+    let r = w.redo().expect("redone");
+    assert_eq!(rows_of(&r.part), vec![(cr, ROWS, vec![row(64, 9)])]);
+    assert_eq!(held(&w), Some(longer));
 }
 
 /// #8380: an edit that changes nothing is a batch of its own: its undo writes nothing and leaves the edit before it in

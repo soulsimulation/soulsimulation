@@ -677,6 +677,16 @@ fn what_a_client_stores_of_a_copy_is_a_copy_again() {
     again.finish(d).unwrap();
     assert_eq!(again.reach().unwrap(), w.copy.reach().unwrap());
     assert_eq!(again.held_bytes(), w.copy.held_bytes());
+    // The client writes its store anew once it is twice what it is told the copy holds. It stored the field whole.
+    let (told, store) = (
+        w.copy.held_whole_bytes(),
+        stored.values().map(Vec::len).sum::<usize>() as u64,
+    );
+    assert!(
+        told >= store && told < 2 * store,
+        "{told} told, {store} stored"
+    );
+    assert!(w.copy.held_bytes() * 10 < store, "packed");
     // One tile other than the world's is not the record asked for.
     let mut other = m;
     let Some(Value::Map(f)) = other.get_mut(&6) else {

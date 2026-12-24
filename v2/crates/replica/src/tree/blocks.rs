@@ -9,10 +9,12 @@
 //! - **A block** holds the rows of [`SIDE`] by [`SIDE`] places, on squares counted from place 0:
 //!   `{1: id, 5: audience, 12: field, 14: [where each row stands in the field, ...], 15: [row packed, ...]}`. A row is
 //!   packed alone ([`packed`]): squares of 32-bit numbers (heights) as differences first, then `stream::lz`.
-//! - **An index** names them, at most [`INDEX_MOST`]: `{1: id, 5: audience, 10: [hash, ...], 11: [[x, z, bytes], ...],
-//!   12: field, 13: level}`. 11 says which square each named record holds and its size, so a reader can ask for the
-//!   near ones first, and never for more at once than a frame holds. At level 0 it names blocks; past
-//!   [`INDEX_MOST`] of them, squares of [`UP`] by [`UP`] get an index each, and an index a level up names those.
+//! - **An index** names them, at most [`INDEX_MOST`]: `{1: id, 5: audience, 10: [hash, ...],
+//!   11: [[x, z, bytes, bytes whole], ...], 12: field, 13: level}`. 11 says which square each named record holds, its
+//!   size, so a reader can ask for the near ones first and never for more at once than a frame holds, and the size of
+//!   its rows as the field holds them, so a reader knows what the field is whole before it opens it. At level 0 it
+//!   names blocks; past [`INDEX_MOST`] of them, squares of [`UP`] by [`UP`] get an index each, and an index a level up
+//!   names those.
 //! - **The field's record** (the node's key 0 names it, as every big field's) is the top index.
 //! - Every record has its node's audience and is hashed with its label, as the field's one record was.
 //!
@@ -247,16 +249,27 @@ fn int(n: i64) -> Value {
     crate::hash::int(n)
 }
 
-/// A record as kept: its hash, its size, and its bytes until a seal has given them.
+/// A record as kept: its hash, its size, that of the rows under it as the field holds them, and its bytes until a seal
+/// has given them.
 #[derive(Clone, Debug)]
 struct Record {
     hash: Hash,
     size: u64,
+    whole: u64,
     bytes: Option<Vec<u8>>,
 }
 
+/// A record as an index names it: its square, its hash, its size and that of the rows under it.
+#[derive(Clone, Copy)]
+struct Named {
+    at: At,
+    hash: Hash,
+    size: u64,
+    whole: u64,
+}
+
 impl Record {
-    fn of(of: &Of, own: impl IntoIterator<Item = (u64, Value)>) -> R<Record> {
+    fn of(of: &Of, whole: u64, own: impl IntoIterator<Item = (u64, Value)>) -> R<Record> {
         let mut m = BTreeMap::from([
             (1, of.id.to_value()),
             (5, crate::hash::audience(of.audience)),
@@ -267,30 +280,52 @@ impl Record {
         Ok(Record {
             hash: Hash::of(purpose(of.audience), &bytes),
             size: bytes.len() as u64,
+            whole,
             bytes: Some(bytes),
         })
     }
 
+    fn named(&self, at: At) -> Named {
+        Named {
+            at,
+            hash: self.hash,
+            size: self.size,
+            whole: self.whole,
+        }
+    }
+
     fn block(of: &Of, rows: &[Value], places: &[u64]) -> R<Record> {
-        let packed = places
-            .iter()
-            .map(|p| packed(&rows[*p as usize]).map(Value::Bytes))
-            .collect::<R<Vec<_>>>()?;
+        let mut whole = 0;
+        let mut packs = Vec::with_capacity(places.len());
+        for p in places {
+            let row = &rows[*p as usize];
+            whole += encoded_len(row) as u64;
+            packs.push(Value::Bytes(packed(row)?));
+        }
         let places = places.iter().map(|p| Value::Uint(*p)).collect();
         Record::of(
             of,
-            [(PLACE, Value::Array(places)), (ROWS, Value::Array(packed))],
+            whole,
+            [(PLACE, Value::Array(places)), (ROWS, Value::Array(packs))],
         )
     }
 
-    fn index(of: &Of, level: u64, named: &[(At, Hash, u64)]) -> R<Record> {
-        let list = named.iter().map(|(_, h, _)| h.to_value()).collect();
+    fn index(of: &Of, level: u64, named: &[Named]) -> R<Record> {
+        let list = named.iter().map(|n| n.hash.to_value()).collect();
         let squares = named
             .iter()
-            .map(|((x, z), _, size)| Value::Array(vec![int(*x), int(*z), Value::Uint(*size)]))
+            .map(|n| {
+                Value::Array(vec![
+                    int(n.at.0),
+                    int(n.at.1),
+                    Value::Uint(n.size),
+                    Value::Uint(n.whole),
+                ])
+            })
             .collect();
         Record::of(
             of,
+            named.iter().map(|n| n.whole).sum(),
             [
                 (LIST, Value::Array(list)),
                 (NAMED, Value::Array(squares)),
@@ -369,16 +404,16 @@ impl Kept {
             Some(r) if r.hash == new.hash => r,
             _ => new,
         };
-        let mut named: Vec<(At, Hash, u64)> = self
+        let mut named: Vec<Named> = self
             .blocks
             .iter()
-            .map(|(at, (_, r))| (*at, r.hash, r.size))
+            .map(|(at, (_, r))| r.named(*at))
             .collect();
         let mut level = 0;
         while named.len() > INDEX_MOST {
-            let mut up: BTreeMap<At, Vec<(At, Hash, u64)>> = BTreeMap::new();
+            let mut up: BTreeMap<At, Vec<Named>> = BTreeMap::new();
             for n in named {
-                let ((x, z), ..) = n;
+                let (x, z) = n.at;
                 up.entry((x.div_euclid(UP), z.div_euclid(UP)))
                     .or_default()
                     .push(n);
@@ -386,7 +421,7 @@ impl Kept {
             named = Vec::with_capacity(up.len());
             for (at, list) in up {
                 let r = same(level + 1, at, Record::index(&of, level, &list)?);
-                named.push((at, r.hash, r.size));
+                named.push(r.named(at));
                 self.indexes.insert((level + 1, at), r);
             }
             level += 1;
@@ -451,6 +486,24 @@ pub fn is_index(record: &BTreeMap<u64, Value>) -> bool {
     record.contains_key(&FIELD) && record.contains_key(&LIST) && !record.contains_key(&6)
 }
 
+/// The bytes of the rows in an index's own blocks as the field holds them: over a field's indexes, what the field is
+/// whole. 0 for an index of indexes, and for any other record.
+pub fn whole(record: &BTreeMap<u64, Value>) -> u64 {
+    let (true, Some(Value::Uint(0)), Some(Value::Array(named))) =
+        (is_index(record), record.get(&LEVEL), record.get(&NAMED))
+    else {
+        return 0;
+    };
+    let one = |n: &Value| match n {
+        Value::Array(n) => match n.as_slice() {
+            [_, _, _, Value::Uint(whole)] => *whole,
+            _ => 0,
+        },
+        _ => 0,
+    };
+    named.iter().map(one).fold(0, u64::saturating_add)
+}
+
 /// Each record an index names, with its size.
 pub fn sizes(record: &BTreeMap<u64, Value>) -> Vec<(Vec<u8>, u64)> {
     let (Some(Value::Array(list)), Some(Value::Array(named))) =
@@ -462,7 +515,7 @@ pub fn sizes(record: &BTreeMap<u64, Value>) -> Vec<(Vec<u8>, u64)> {
         .zip(named)
         .filter_map(|(h, n)| match (h, n) {
             (Value::Bytes(h), Value::Array(n)) => match n.as_slice() {
-                [_, _, Value::Uint(size)] => Some((h.clone(), *size)),
+                [_, _, Value::Uint(size), _] => Some((h.clone(), *size)),
                 _ => None,
             },
             _ => None,
@@ -515,8 +568,8 @@ impl Reading {
         }
     }
 
-    /// The index `m` and everything under it; gives its level.
-    fn index(&mut self, mut m: BTreeMap<u64, Value>, fetch: &mut Fetch<'_>) -> R<u64> {
+    /// The index `m` and everything under it; gives its level, and the bytes of the rows under it.
+    fn index(&mut self, mut m: BTreeMap<u64, Value>, fetch: &mut Fetch<'_>) -> R<(u64, u64)> {
         let Some(Value::Uint(level)) = m.remove(&LEVEL) else {
             return bad("an index without its level");
         };
@@ -525,13 +578,15 @@ impl Reading {
         if hashes.len() != named.len() || hashes.is_empty() {
             return bad("an index names records and squares of another number");
         }
+        let mut all: u64 = 0;
         for (h, n) in hashes.into_iter().zip(named) {
             let (Value::Bytes(h), Value::Array(n)) = (h, n) else {
-                return bad("an index's row is [x, z, bytes]");
+                return bad("an index's row is [x, z, bytes, bytes whole]");
             };
-            let [x, z, Value::Uint(size)] = n.as_slice() else {
-                return bad("an index's row is [x, z, bytes]");
+            let [x, z, Value::Uint(size), Value::Uint(whole)] = n.as_slice() else {
+                return bad("an index's row is [x, z, bytes, bytes whole]");
             };
+            all = all.saturating_add(*whole);
             let (Some(x), Some(z)) = (number(x), number(z)) else {
                 return bad("an index's square");
             };
@@ -542,34 +597,43 @@ impl Reading {
             let record = Record {
                 hash,
                 size: *size,
+                whole: *whole,
                 bytes: Some(bytes),
             };
             let m = self.own(v)?;
-            if level == 0 {
-                let places = self.block(m, (x, z))?;
+            let under = if level == 0 {
+                let (places, under) = self.block(m, (x, z))?;
                 self.kept.blocks.insert((x, z), (places, record));
+                under
             } else {
-                if self.index(m, fetch)? != level - 1 {
+                let (below, under) = self.index(m, fetch)?;
+                if below != level - 1 {
                     return bad("an index of another level");
                 }
                 self.kept.indexes.insert((level, (x, z)), record);
+                under
+            };
+            if under != *whole {
+                return bad("an index's rows have another size");
             }
         }
-        Ok(level)
+        Ok((level, all))
     }
 
-    fn block(&mut self, mut m: BTreeMap<u64, Value>, at: At) -> R<Vec<u64>> {
+    /// Takes a block's rows; gives where they stand, and their bytes as the field holds them.
+    fn block(&mut self, mut m: BTreeMap<u64, Value>, at: At) -> R<(Vec<u64>, u64)> {
         let (places, rows) = (list(&mut m, PLACE)?, list(&mut m, ROWS)?);
         Self::end(&m)?;
         if places.len() != rows.len() {
             return bad("a block holds rows and places of another number");
         }
-        let mut stood = Vec::with_capacity(places.len());
+        let (mut stood, mut whole) = (Vec::with_capacity(places.len()), 0);
         for (p, r) in places.into_iter().zip(rows) {
             let (Value::Uint(p), Value::Bytes(r)) = (p, r) else {
                 return bad("a block's row");
             };
             let row = unpacked(&r)?;
+            whole += encoded_len(&row) as u64;
             let in_square =
                 matches!(&row, Value::Array(r) if r.len() >= 2 && square(&r[0], &r[1]) == Some(at));
             if !in_square || self.rows.insert(p, row).is_some() {
@@ -577,7 +641,7 @@ impl Reading {
             }
             stood.push(p);
         }
-        Ok(stood)
+        Ok((stood, whole))
     }
 }
 
@@ -591,7 +655,7 @@ pub fn read(of: Of, top: (Value, Vec<u8>), hash: &[u8], fetch: &mut Fetch<'_>) -
         kept: Kept::default(),
     };
     let m = r.own(top.0)?;
-    r.index(m, fetch)?;
+    let (_, whole) = r.index(m, fetch)?;
     // In order of place: the last is the number of rows less one only when none is missing.
     if r.rows.last_key_value().map(|(p, _)| *p + 1) != Some(r.rows.len() as u64) {
         return bad("a field's blocks leave out a row");
@@ -604,6 +668,7 @@ pub fn read(of: Of, top: (Value, Vec<u8>), hash: &[u8], fetch: &mut Fetch<'_>) -
     kept.top = Some(Record {
         hash,
         size: top.1.len() as u64,
+        whole,
         bytes: Some(top.1),
     });
     Ok((Value::Array(r.rows.into_values().collect()), kept))

@@ -1,4 +1,4 @@
-//! #8920: what an engine act names, for the one hiding rule (`crate::closed::Closed::hides_from`, asked by the clock at
+//! #8920: what an engine act names, for the one hiding rule (`crate::closed::Closed::sight`, asked by the clock at
 //! intake and each time the act runs). A thing named that is kept from the asker's Soul in a closed container, or is
 //! not in the world, ends the act as a thing not in the world. Letting go is never asked of one who has a part in it:
 //! a member's leave, set-down or turn, a decline by one who was asked, steering by one aboard, and what a member's own

@@ -364,6 +364,10 @@ pub struct Copy {
     loose: BTreeMap<Vec<u8>, Loose>,
 }
 
+/// How an index begins (`tree::blocks`): a map of six keys, its node's id the first. Few other records do, so few are
+/// decoded to be told from one.
+const INDEX: [u8; 2] = [0xa6, 1];
+
 /// What a record names below it, and the sizes it gives of those (a field's index alone: `tree::blocks`).
 type Below = (Vec<Vec<u8>>, Vec<(Vec<u8>, u64)>);
 
@@ -782,8 +786,7 @@ impl Copy {
     /// where the index is asked for ([`Copy::take`]), so what a client stores of a copy is a copy again.
     pub fn record_whole(&self, hash: &[u8]) -> Option<Vec<u8>> {
         let bytes = self.record(hash)?;
-        // An index is a map of six keys, its node's id the first: no other record is decoded here.
-        if bytes.starts_with(&[0xa6, 1])
+        if bytes.starts_with(&INDEX)
             && let Value::Map(index) = decode(bytes).ok()?.value
             && blocks::is_index(&index)
         {
@@ -796,6 +799,17 @@ impl Copy {
     /// The bytes of every record held: what a snapshot of the scope (a sync from nothing) would fetch.
     pub fn held_bytes(&self) -> u64 {
         self.bytes
+    }
+
+    /// The same for a client that stores what it reads ([`Copy::record_whole`]): a field in blocks counts whole too. The
+    /// `soul` client writes its saved copy anew once the file is twice this.
+    pub fn held_whole_bytes(&self) -> u64 {
+        let indexes = self.records.values().filter(|b| b.starts_with(&INDEX));
+        let whole = indexes.map(|b| match decode(b).map(|d| d.value) {
+            Ok(Value::Map(m)) => blocks::whole(&m),
+            _ => 0,
+        });
+        whole.fold(self.bytes, u64::saturating_add)
     }
 
     /// The hashes the scope reaches, each record held and checked; refused by name if one is missing.
