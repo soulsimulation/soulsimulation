@@ -6,15 +6,19 @@
 // such a slab, keep the plain number and are told corner by corner.
 import * as THREE from 'three';
 
-const done = new WeakSet<THREE.BufferAttribute | THREE.InterleavedBufferAttribute>();
+/** The faces that are told, and by which middle: a shell that comes in parts has another one with each part. */
+const done = new WeakMap<THREE.BufferAttribute | THREE.InterleavedBufferAttribute, THREE.Vector3>();
+/** Metres that middle may move before the faces are asked again. */
+const MOVED = 1;
 /** Triangles, or corners, between two looks at the clock. */
 const PORTION = 16_000;
-/** Marks the faces, once for each geometry, in portions: a shell can have half a million triangles. `middle`: the middle of
+/** Marks the faces, once for each geometry and middle, in portions: a shell can have half a million triangles. `middle`: the middle of
  *  the body its box stands in, in the world. */
 export function* markPaneSides(mesh: THREE.Mesh, middle: THREE.Vector3): Generator<void, void, void> {
   const { index, attributes: { position, normal, _pane: pane } } = mesh.geometry;
-  if (!index || !position || !normal || !pane || done.has(pane) || !position.array.length || !pane.array.length) return;
-  const n = position.count, sheet = new Uint32Array(n), to = middle.clone().applyMatrix4(mesh.matrixWorld.clone().invert());
+  if (!index || !position || !normal || !pane || !position.array.length || !pane.array.length) return;
+  const to = middle.clone().applyMatrix4(mesh.matrixWorld.clone().invert()), told = done.get(pane); if (told && told.distanceTo(to) < MOVED) return;
+  const n = position.count, sheet = new Uint32Array(n);
   for (let i = 0; i < n; i++) sheet[i] = i;
   const root = (i: number) => { while (sheet[i] !== i) i = sheet[i] = sheet[sheet[i]]; return i; };
   const at = index.array;
@@ -51,5 +55,5 @@ export function* markPaneSides(mesh: THREE.Mesh, middle: THREE.Vector3): Generat
   }
   yield;
   for (let i = 0; i < n; i++) if (side[turn[i]]) pane.setY(i, Math.floor(pane.getY(i) + 0.5) + side[turn[i]]);
-  pane.needsUpdate = true; done.add(pane);
+  pane.needsUpdate = true; done.set(pane, to);
 }

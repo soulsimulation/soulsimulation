@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { CORNER, paneUniforms, SHARED } from './pane-glass.ts';
+import { CORNER, paneBodies, paneUniforms, SHARED } from './pane-glass.ts';
 import { markPaneSides } from './pane-sides.ts';
 import { LookNext, tiered, type LookFrameContext } from './index.ts';
 import type { LookTier } from './tiered.ts';
@@ -153,6 +153,20 @@ void test('bloom adds its alpha and leaves the panes their colour factors; off g
   look.values(null); assert.deepEqual(state(thick), alone);
   look.set(false); assert.deepEqual([plain, thick].map(state), before);
   look.dispose();
+});
+
+void test('a shell in several things is one body where the record names it as one, and only there', () => {
+  const parts = (x: number, name: string) => { const { group } = shell(4, x); group.children.forEach((c, i) => { c.userData.entity = `${name}-${i}`; ((c as THREE.Mesh).material as THREE.Material).name = name; }); group.updateMatrixWorld(true); return group.children as THREE.Mesh[]; };
+  const box = (b: THREE.Box3) => [...b.min.toArray(), ...b.max.toArray()].map((v) => +v.toFixed(3)), one = shell(1).group; one.updateMatrixWorld(true);
+  const whole = paneBodies(one.children as THREE.Mesh[]).map(box), a = parts(0, 'pane-a'), b = parts(200, 'pane-b'); assert.equal(whole.length, 1);
+  assert.equal(paneBodies(a).length, 4, 'the fault: each part a body of its own');
+  assert.deepEqual(paneBodies(a, ['pane-a']).map(box), whole);
+  assert.equal(paneBodies([...a, ...b], ['pane-a']).length, 1 + 4, 'what is not named stays as it was');
+  const two = shell(1).group, other = shell(1, 60).group; two.children[0].userData.entity = 'c'; other.children[0].userData.entity = 'd'; for (const g of [two, other]) g.updateMatrixWorld(true);
+  assert.equal(paneBodies([...two.children, ...other.children] as THREE.Mesh[], ['pane-a']).length, 2);
+  // a part that comes later moves the middle: the faces are asked again, and look as in the whole
+  const sheet = (m: THREE.Mesh) => { const g = m.geometry, n = g.attributes.position.count; g.setIndex(Array.from({ length: n }, (_, i) => i)); return m; }, all = paneBodies(a, ['pane-a'])[0], at = all.getCenter(new THREE.Vector3()), part = sheet(a[0]), p = part.geometry.attributes._pane as THREE.BufferAttribute;
+  for (const _ of markPaneSides(part, at)); const { version } = p; for (const _ of markPaneSides(part, at.clone().addScalar(0.1))); assert.equal(p.version, version); for (const _ of markPaneSides(part, at.clone().addScalar(9))); assert.equal(p.version, version + 1);
 });
 
 void test('a pane that bends far round, or stands askew, has one outer face and one inner face', () => {
