@@ -89,7 +89,8 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
 
     // bounce, #9945
 
-    // motion, #9946
+    // motion, #9946: the hall is closed and the air in it hardly moves
+    motion: { sway: tiered(0.06, 0) },
 
     // sky, #9997: Mars, with less brown in it than there
     sky: { kind: 'mars-held' },
