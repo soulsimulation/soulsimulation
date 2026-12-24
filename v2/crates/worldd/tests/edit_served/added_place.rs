@@ -149,9 +149,12 @@ impl Site {
         site
     }
 
+    /// Served on the test clock: what is taken and put is solid, so each waits for walkers' maps made off the clock.
     async fn up(w: &Seeded, god: Actor, at: [u64; 2], name: &str) -> (Served, [Hand; 2], Ws) {
         let socket = w.dir.with_file_name(name);
-        let s = serve(w, &socket, &w.dir.with_file_name("bucket"));
+        let bucket = w.dir.with_file_name("bucket");
+        let s = serve_env(w, &socket, Some(&bucket), &[("WORLDD_TEST_CLOCK", "1")]);
+        on_test_clock(w, &socket);
         s.line("listening ", 120);
         let (url, tokens) = gateway(&socket, &[god]).await;
         let ws = sign_in(&url, &tokens[0]).await;
@@ -234,6 +237,9 @@ impl Site {
     async fn placed(&mut self, kind: &str, parent: Id, at: Spot) -> Got {
         let kind = self.pinned(kind);
         let (ws, god, sequence, version) = &mut self.god;
+        let Actor::Creator(who) = *god else {
+            panic!("the creator");
+        };
         loop {
             *sequence += 1;
             let op = Op::Place {
@@ -244,7 +250,11 @@ impl Site {
                 audience: Audience::Everyone,
                 fields: BTreeMap::new(),
             };
-            let (got, _) = send(ws, edit_intent(&self.w, *god, *sequence, *version, op)).await;
+            put(ws, edit_intent(&self.w, *god, *sequence, *version, op)).await;
+            let clock = clock_of(&self.w.dir).expect("served on the test clock");
+            clock.lock().unwrap().sent_one();
+            clock.lock().unwrap().until_answered(who, *sequence);
+            let got = read_answer(&next(ws).await);
             *version = (*version).max(got.version);
             if got.reason != "edit.stale" {
                 return got;
