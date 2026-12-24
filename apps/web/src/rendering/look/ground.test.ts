@@ -229,6 +229,11 @@ void test('the ranges are read from the page\'s picture, over north too; one end
   assert.ok(a.crest[0] < 100, 'the free end comes down to the plain'); assert.ok(a.crest.at(-1)! > 5000, 'the covered one does not');
   assert.equal(rangesOf(farPicture(1).geometry), null, 'a world with a sea keeps the page\'s picture');
 });
+void test('a tooth of the crest stays up there and does not run down to the foot as a fold', () => {
+  const crest = (tooth: number) => Float32Array.from({ length: 300 }, (_, x) => 5000 * (1 - tooth * (x % 14 < 7 ? 1 : 0))), of = (tooth: number) => whole(massif({ heights: crest(tooth), step: 40, rows: 90, seed: 5 }));
+  const even = of(0), toothed = of(0.06), low = (s: typeof even) => { let sum = 0, n = 0; for (let row = 9; row < 40; row++) for (let x = 20; x < 280; x++) { sum += Math.abs(s.along[row * 300 + x]); n++; } return sum / n; };
+  assert.ok(Math.abs(toothed.crest[101] - toothed.crest[108]) > 60, 'the teeth are there'); assert.ok(low(toothed) < 1.15 * low(even), `below, the side is no more folded than without them: ${low(toothed)} against ${low(even)}`);
+});
 void test('a range seen from the front: beds, gullies and rubble under the outline the world gave it, and the sun knows its sides', () => {
   const heights = Float32Array.from({ length: 300 }, (_, x) => 5000 + 600 * Math.sin(x / 40)), side = whole(massif({ heights, step: 40, rows: 90, seed: 5 }));
   for (let x = 20; x < 280; x++) assert.ok(Math.abs(side.crest[x] - heights[x]) < 0.05 * heights[x], `outline at ${x}: ${side.crest[x]} for ${heights[x]}`);
