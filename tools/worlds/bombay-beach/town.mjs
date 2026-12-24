@@ -1,60 +1,108 @@
-// The town of Bombay Beach on its lots, as data: where the houses, sheds, cars, trees and poles stand, and the places a
-// Soul asks for by name. The land, the streets and the shore are layout.mjs's; build.mjs lays both.
+// The town of Bombay Beach on its lots, as data: where the homes, sheds, cars, trees and poles stand, the small lanes, and the
+// places a Soul asks for by name. The land, the streets and the shore are layout.mjs's; build.mjs lays both.
 //
-// Every house here is invented and laid by a rule that gives the same town every time; no building outline is used.
-import { AVENUES, STREETS, TOWN, avenueX, streetZ } from './layout.mjs';
+// Every home here is invented and laid by a rule that gives the same town every time: how many lots of a block side are lived on
+// is written below, which ones a small hash says. No building outline and no real house is used.
+import { AVENUES, STOPS, STREETS, avenueX, streetZ } from './layout.mjs';
+
+const X = avenueX, Z = streetZ, r2 = (v) => Math.round(v * 100) / 100;
+/** The same every time: no randomness but this small hash. */
+const hash = (i, k) => { let h = Math.imul(i + 11, 374761393) ^ Math.imul(k + 7, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+const yawOf = { s: 0, e: Math.PI / 2, n: Math.PI, w: -Math.PI / 2 };
 
 // --- places a Soul asks for by name -----------------------------------------------------------------------------------
-export const INN = { at: [avenueX('a') + 36, streetZ('1st') + 32], front: 'w' };
+/** The inn stands back from Avenue A near 2nd Street, an open sandy lot before it. */
+export const INN = { at: [X('a') + 36, Z('1st') + 69], front: 'w' };
+export const CAFE = { at: [X('e') - 75, Z('2nd') + 20], front: 'n' };
+export const MARKET = { at: [X('a') + 27, Z('3rd') - 25], front: 'w' };
+export const FIRE_HOUSE = { at: [X('b') - 18, Z('3rd') - 21], front: 's' };
+export const MAST = [X('a') + 73, Z('2nd') + 24];
+/** The hall and its park: trees in two rows down Avenue C, a bare field behind. */
+export const COMMUNITY_HALL = { at: [X('c') + 44, Z('3rd') + 26], front: 'n' };
+export const PARK = [X('c') + 9, Z('3rd') + 10, X('c') + 48, Z('3rd') + 112];
+export const CHURCH = { at: [X('h') + 40, Z('4th') + 25], front: 'n' };
+/** North of the town, across 1st Street, on open ground with a gravel yard. */
+export const NORTH_HALL = { at: [X('h') + 55, Z('1st') - 62], front: 's' };
+/** Beside Avenue A where it leaves the highway. */
+export const WELCOME = { at: [X('a') - 17, Z('1st') - 305], yaw: 2.3 };
+/** The wall of old sets, at the edge of 4th Street between Avenues G and H. */
+export const SETS = { at: [X('g') + 57, Z('4th') - 9], front: 's' };
 /** The drive-in: an open lot on the west side of Avenue E, below 3rd Street. Rows of old cars look west at a white wall; beside
  *  the lot, to the north, stands a long low house. */
-export const DRIVE_IN = { sign: [avenueX('e') - 9, streetZ('3rd') + 62], house: [avenueX('e') - 30, streetZ('3rd') + 38], wall: [avenueX('e') - 74, streetZ('3rd') + 88],
-  rows: [-20, -30, -40, -50].flatMap((x, r) => Array.from({ length: 5 }, (_, k) => [avenueX('e') + x + ((k * 7 + r * 3) % 5) * 0.3, streetZ('3rd') + 70 + k * 8 + (r % 2) * 3])).filter((_, i) => ![7, 13].includes(i)) };
-/** Ground the houses leave free: the inn's lot and the drive-in's. [west, north, east, south] */
-const LOTS = [[avenueX('a') + 4, streetZ('1st'), avenueX('a') + 50, streetZ('1st') + 80], [avenueX('e') - 82, streetZ('3rd') + 24, avenueX('e') - 4, streetZ('3rd') + 116]];
-export const CAFE = { at: [TOWN[0] - 85, streetZ('2nd') + 20], front: 'n' };
+export const DRIVE_IN = { sign: [X('e') - 9, Z('3rd') + 62], house: [X('e') - 26, Z('3rd') + 36], wall: [X('e') - 48, Z('3rd') + 88],
+  rows: [-14, -22, -30, -38].flatMap((x, r) => Array.from({ length: 5 }, (_, k) => [X('e') + x + ((k * 7 + r * 3) % 5) * 0.3, Z('3rd') + 70 + k * 8 + (r % 2) * 3])).filter((_, i) => ![7, 13].includes(i)) };
 
-// --- the houses -------------------------------------------------------------------------------------------------------
-export const HOUSES = 102;
-/** How much closer together the houses stand along an avenue: most on A and E. */
-const LIVED = { a: 0.9, e: 0.9, c: 0.3, d: 0.3 };
-/** Lots: both sides of every avenue, 25 m apart, 17 m off its middle, and one or two between every two avenues
- *  on 1st Street and on both sides of 5th Street. The houses take lots spread over the whole grid, closer together in the walked streets and
- *  toward the inn and the café; the others lie empty. The same every time: no randomness but this small hash. */
-const hash = (i, k) => { let h = Math.imul(i + 11, 374761393) ^ Math.imul(k + 7, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
-export const KINDS = ['trailer', 'caravan', 'shack', 'trailer', 'cottage', 'ruin', 'trailer', 'caravan', 'trailer', 'shack', 'cabin', 'trailer', 'shack', 'caravan', 'trailer', 'cottage', 'shack', 'trailer'];
-/** The south side of 5th Street, from Avenue A to past Avenue E: [along the street from its avenue, back from it, kind, tone]. */
-const SOUTH = [['a', 36, 20, 'trailer', 0.3], ['c', 34, 19, 'cottage', 0.1], ['c', 62, 21, 'shack', 0.6], ['d', 40, 19, 'trailer', 0.8], ['d', 66, 20, 'ruin', 0.4], ['e', 38, 21, 'caravan', 0.5]];
-/** The lots taken by the hash, and after them the south side, so that a house more there changes no other. */
-export const houses = () => [...spread(HOUSES), ...SOUTH.map(([id, along, back, kind, tone]) => ({ p: [avenueX(id) + along, streetZ('5th') + back], front: 'n', kind, tone }))];
-function spread(count) {
-  const lots = [], xs = AVENUES.slice(0, 8), rows = STREETS.map(([id]) => streetZ(id));
-  let i = 0;
-  const lot = (p, front, walked = 0, on = '') => {
-    if (LOTS.some(([x0, z0, x1, z1]) => p[0] > x0 - 6 && p[0] < x1 + 6 && p[1] > z0 - 6 && p[1] < z1 + 6)) return;
-    const near = Math.min(...[INN.at, CAFE.at].map((q) => Math.hypot(q[0] - p[0], q[1] - p[1])));
-    i++; if (near >= 32) lots.push({ p, front, on, key: hash(i, 1) + near / 1500 - walked, i });
-  };
-  for (const [id] of xs) for (let r = 0; r + 1 < rows.length; r++) for (let z = rows[r] + 25; z <= rows[r + 1] - 22; z += 25) for (const side of [-1, 1]) {
-    if (id !== 'a' || side > 0) lot([avenueX(id) + side * 17, z], side < 0 ? 'e' : 'w', LIVED[id] ?? 0, id);   // west of Avenue A is desert
+/** Ground the lots leave free, [west, north, east, south]. */
+const KEPT = [[X('a') + 4, Z('1st') + 51, X('a') + 53, Z('2nd') - 5], [CAFE.at[0] - 11, Z('2nd') + 5, CAFE.at[0] + 11, Z('2nd') + 36], [X('a') + 4, Z('3rd') - 44, X('a') + 45, Z('3rd') - 4],
+  [X('b') - 31, Z('3rd') - 44, X('b') - 5, Z('3rd') - 4], [MAST[0] - 6, MAST[1] - 6, MAST[0] + 6, MAST[1] + 6], [PARK[0], PARK[1], X('c') + 62, Z('3rd') + 44], PARK, [X('h') + 28, Z('4th') + 6, X('h') + 52, Z('4th') + 44],
+  [SETS.at[0] - 9, Z('4th') - 22, SETS.at[0] + 9, Z('4th') - 4], [X('e') - 50, Z('3rd') + 24, X('e') - 4, Z('3rd') + 114]];
+const kept = ([x0, z0, x1, z1]) => KEPT.some((k) => x0 < k[2] && k[0] < x1 && z0 < k[3] && k[1] < z1) || STOPS.some(({ at: [x, z] }) => x > x0 - 4 && x < x1 + 4 && z > z0 - 4 && z < z1 + 4);
+
+// --- the lots ---------------------------------------------------------------------------------------------------------
+/** Small dirt lanes through the middle of the blocks north of 3rd Street. */
+export const LANE_WIDTH = 4;
+export const LANES = [Z('1st') + 47, Z('2nd') + 51].map((z) => [[X('a'), z], [X('palms'), z]]);
+/** How many lots of a block side are lived on, west to east. North of 3rd the lots hang on the numbered streets, five a side; south
+ *  of it on the avenues, nine a side: [west side of the block, east side]. */
+const ON_STREETS = [
+  { front: Z('1st') + 9, to: 'n', deep: 35, full: [3, 4, 3, 4, 5, 4, 4, 2] }, { front: Z('2nd') - 9, to: 's', deep: 41, full: [2, 3, 5, 4, 4, 5, 4, 4] },
+  { front: Z('2nd') + 9, to: 'n', deep: 39, full: [3, 5, 3, 3, 4, 4, 4, 4] }, { front: Z('3rd') - 9, to: 's', deep: 37, full: [1, 4, 3, 4, 2, 3, 4, 4] }];
+const ON_AVENUES = [
+  { from: Z('3rd') + 9, to: Z('4th') - 9, full: [[8, 8], [9, 9], [3, 3], [6, 4], [6, 8], [8, 7], [6, 6], [7, 5]] },
+  { from: Z('4th') + 9, to: Z('5th') - 13, full: [[5, 6], [5, 7], [7, 5], [5, 5], [8, 5], [8, 3], [4, 8], [4, 5]] }];
+const DEEP = 40;
+
+/** One in so many. Trailers above all; some low houses, a few caravans lived in, a few fallen in. */
+const HOMES = ['trailer', 'trailer', 'house', 'trailer', 'caravan', 'trailer', 'trailer', 'house', 'trailer', 'trailer', 'ruin', 'trailer', 'house', 'trailer', 'trailer', 'caravan', 'trailer', 'house', 'trailer', 'trailer'];
+/** Every lot of the grid: `p` the middle of its front line, `y` its turn (its front to the street), `w` wide, `deep`; `home` if it is lived on. */
+export const lots = (() => {
+  const all = [], ids = AVENUES.map(([id]) => id); let n = 0;
+  const side = (list, count) => { const free = list.filter((l) => !kept(l.box)).map((l) => ({ ...l, i: ++n })); [...free].sort((a, b) => hash(a.i, 1) - hash(b.i, 1)).slice(0, count).forEach((l) => { l.home = true; }); all.push(...free); };
+  const lot = (p, front, w, deep) => { const y = yawOf[front], s = Math.round(Math.sin(y)), c = Math.round(Math.cos(y)), a = [p[0] - (c * w) / 2, p[1] - (s * w) / 2], b = [p[0] + (c * w) / 2 - s * deep, p[1] + (s * w) / 2 - c * deep]; return { p, y, w, deep, box: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])] }; };
+  for (const { front, to, deep, full } of ON_STREETS) full.forEach((count, k) => { const x0 = X(ids[k]) + 8, w = (X(ids[k + 1]) - 8 - x0) / 5; side(Array.from({ length: 5 }, (_, i) => lot([r2(x0 + (i + 0.5) * w), front], to, w, deep)), count); });
+  for (const { from, to, full } of ON_AVENUES) full.forEach((counts, k) => counts.forEach((count, e) => { const deep = Math.min(DEEP, (X(ids[k + 1]) - X(ids[k])) / 2 - 10), w = (to - from) / 9, x = e ? X(ids[k + 1]) - 9 : X(ids[k]) + 9; side(Array.from({ length: 9 }, (_, i) => lot([x, r2(from + (i + 0.5) * w)], e ? 'e' : 'w', w, deep)), count); }));
+  let h = 0; for (const l of all) if (l.home) l.kind = HOMES[h++ % HOMES.length];
+  return all;
+})();
+/** A place on a lot: `a` metres along its front to the right as one looks out to the street, `b` back from the front line. */
+export const on = (l, a, b) => { const s = Math.sin(l.y), c = Math.cos(l.y); return [r2(l.p[0] + c * a - s * b), r2(l.p[1] - s * a - c * b)]; };
+
+/** What stands on one lot: [what, place, turn, tone or variant]. The home, and with it sheds, shade, cars, a tree, heaps, a fence. */
+function lotThings(l) {
+  const h = (k) => hash(l.i, k), out = [], flip = l.home && h(42) < 0.35 ? -1 : 1, put = (what, a, b, turn = 0, tone = 0) => out.push({ what, p: on(l, flip * a, b), r: l.y + turn, tone });   // flip: the home on the other side of its lot
+  const full = h(9) < 0.2, side = l.w > 18 ? 1 : 0;
+  if (!l.home) {   // empty lots: bare sand, here and there a tree, a wreck or a heap
+    if (h(10) < 0.12) return put('tree', (h(11) - 0.5) * 8, 14 + h(12) * 14, h(13) * 6), out;
+    if (h(14) < 0.1) put('wreck', (h(15) - 0.5) * 7, 10 + h(16) * 12, h(17) * 6, h(18)); else if (h(14) < 0.24) put('heap', (h(15) - 0.5) * 8, 12 + h(16) * 16, h(17) * 6, h(18));
+    return out;
   }
-  for (const [id] of xs) { if (id === 'h') continue; lot([avenueX(id) + 50, rows[0] + 17], 'n'); for (const e of [37, 63]) { lot([avenueX(id) + e, rows.at(-1) - 17], 's', 0.6); lot([avenueX(id) + e, rows.at(-1) + 19], 'n', 0.2); } }
-  const taken = [];
-  for (const l of lots.sort((a, b) => a.key - b.key)) {
-    if (taken.length === count) break;
-    if (taken.some((t) => Math.hypot(t.p[0] - l.p[0], t.p[1] - l.p[1]) < 24)) continue;
-    taken.push({ ...l, kind: KINDS[taken.length % KINDS.length], tone: hash(l.i, 2), jog: Math.round((hash(l.i, 3) - 0.5) * 3) });
-  }
-  return taken.sort((a, b) => a.p[0] - b.p[0] || a.p[1] - b.p[1]).map(({ p, front, kind, tone, jog, on }) => ({ p: /[ew]/.test(front) ? [p[0], p[1] + jog] : [p[0] + jog, p[1]], front, kind, tone, ...(LIVED[on] > 0.5 ? { busy: true } : {}) }));
+  const back = { trailer: 11.5, house: 11, caravan: 9.5, ruin: 11 }[l.kind] + h(2) * 4, a = { trailer: -4, house: -2, caravan: -3.6, ruin: -2 }[l.kind] - side * (0.4 + h(43) * 0.8);
+  out.push({ what: l.kind, p: on(l, flip * a, back), r: l.y + (h(44) - 0.5) * 0.09, tone: h(3), home: true, awning: h(4) < (flip > 0 ? 0.6 : 0) || (l.kind === 'house' && h(4) < 0.5) });
+  const shade = l.kind === 'caravan' && h(5) < 0.5; if (shade) put('shade', 3.6, 8.5);
+  if (h(6) < 0.62 && l.kind !== 'ruin') put('hut', h(7) < 0.5 ? 5.2 : -4.6, 25.5 + h(8) * 5, h(7) < 0.5 ? 0.02 : -0.03, h(19));
+  if (h(20) < 0.62 && l.kind !== 'ruin' && !shade) put(h(21) < 0.72 ? 'car' : 'pickup', 4.9 + side, l.kind === 'house' ? 3.4 : 4 + h(22) * 3, h(23) < 0.5 ? 0 : Math.PI, h(24));
+  if (h(25) < 0.25) put('tree', 5.4 + side, 17.5 + h(26) * 3, h(27) * 6, h(28));
+  else if (h(25) < 0.33) put('palm', -7.1, 4, h(27) * 6);
+  if (full) { put('heap', 5 + side, 13, h(29) * 6, h(30)); put('heap', 0.5, 21.5, h(31) * 6, h(32)); put('wreck', 0.8, 31.5, 1.2 + h(33), h(34)); }
+  else if (h(35) < 0.3) put('heap', 0.8, 22 + h(36) * 3, h(37) * 6, h(38));
+  if (l.kind === 'ruin') put('debris', 4.6, 9, h(39) * 6);
+  else if (h(40) < 0.5) out.push(((what) => ({ what, p: on(l, 0, 0.6), r: l.y, tone: 0 }))(h(41) < 0.22 && !side ? 'boards' : side ? 'fence-wide' : 'fence'));
+  return out;
 }
+export const town = () => lots.flatMap(lotThings).map((t, i) => ({ ...t, i }));
+/** The homes alone, in the order of their names. */
+export const houses = () => town().filter((t) => t.home);
 
-/** What stands on the lots: a fence round every third (on Avenues A and E every second), and at every other house one thing at the roadside in front of it, some of
- *  them wrecks. */
-export const PARKED = ['car', 'estate', 'none', 'wreck', 'car', 'car', 'palm', 'boat', 'none', 'wreck-caravan', 'estate', 'estate', 'palm', 'none', 'wreck'];
-export const fenced = (h, i) => (h.busy ? i % 2 === 1 : i % 3 === 1) && h.kind !== 'ruin';
-/** Palms on both sides of the Aisle of Palms, and the lines of poles through the town. */
-export const PALMS = [...[-1, 1].flatMap((side) => Array.from({ length: 13 }, (_, i) => [avenueX('palms') + side * 9, streetZ('1st') + 35 + i * 44])), ...[['c', 48], ['d', 15], ['d', 53]].map(([id, along]) => [avenueX(id) + along, streetZ('5th') + 15])];
-export const TOWN_POWER = [...[['a', '1st'], ['e', '1st']].map(([id, from]) => [[avenueX(id) + 5.6, streetZ(from) + 12], [avenueX(id) + 5.6, streetZ('5th') - 12]]), ...['b', 'd', 'f', 'h'].map((id) => [[avenueX(id) - 7, streetZ('1st') + 12], [avenueX(id) - 7, streetZ('5th') - 12]]), [[avenueX('a') + 12, streetZ('3rd') + 7], [avenueX('h') - 12, streetZ('3rd') + 7]], [[avenueX('a') + 12, streetZ('5th') + 7], [avenueX('h') - 12, streetZ('5th') + 7]]];
+// --- trees and poles ---------------------------------------------------------------------------------------------------
+/** Round desert trees: the park's two rows, and a dense row north of 1st Street toward its east end. [place, size] */
+export const TREES = [...Array.from({ length: 9 }, (_, i) => [[X('c') + 12 + (i % 2) * 1.5, Z('3rd') + 14 + i * 11], 0.7 + (i % 3) * 0.12]), ...Array.from({ length: 5 }, (_, i) => [[X('c') + 38 + (i % 2) * 3, Z('3rd') + 52 + i * 12], 0.75 + (i % 2) * 0.15]),
+  ...Array.from({ length: 24 }, (_, i) => [[X('f') + 52 + i * 5.6 + hash(i, 51), Z('1st') - 13 - hash(i, 52) * 2], 0.55 + hash(i, 53) * 0.25]).filter(([[x]]) => Math.abs(x - X('h') - 4) > 6)];
+/** Fan palms are few: some along the Aisle of Palms, four in a row on 2nd Street, one here and there. */
+export const PALMS = [...[25, 72, 128, 178, 245, 330, 432, 520].map((z) => [X('palms') - 6.2, Z('1st') + z]), ...[0, 1, 2, 3].map((i) => [X('f') + 52 + i * 3.4, Z('2nd') - 6.4]), [X('d') + 12, Z('2nd') + 6.6], [X('g') + 26, Z('3rd') - 6.4]];
+/** Lines of poles: along Avenue A, down the lanes, on the north side of 4th and 5th Street, and down every second avenue below 3rd. Their
+ *  poles stand between the avenues, not on them. */
+export const POLES = [...[...LANES.map(([[, z]]) => z - LANE_WIDTH / 2 - 0.7), Z('4th') - 6.4, Z('5th') - 6.4].map((z) => ({ line: [[X('a') + 25, z], [X('palms') - 20, z]], spacing: 50 })),
+  { line: [[X('a') + 5.8, Z('1st') - 330], [X('a') + 5.8, Z('5th') - 15]], spacing: 41 }, ...['c', 'e', 'g'].map((id) => ({ line: [[X(id) + 6.2, Z('3rd') + 20], [X(id) + 6.2, Z('5th') - 15]], spacing: 40 }))];
 
 /** The beach: lines of old posts that walk out into the water, and what the water left. [what, at, yaw] */
 export const POSTS = [[[-1660, 1628], [-1668, 1690]], [[-1395, 1652], [-1382, 1712]], [[-1290, 1655], [-1284, 1715]]];
