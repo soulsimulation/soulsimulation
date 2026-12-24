@@ -799,11 +799,12 @@ impl Surface {
         let mut lines: BTreeMap<(usize, i128), Vec<Run>> = BTreeMap::new();
         let mut slant: std::collections::BTreeSet<[[i128; 2]; 2]> = Default::default();
         for q in pieces {
-            for (v, _, across) in &self.cut.pieces[q as usize].tris {
-                if orient(v[0], v[1], v[2]) == 0 {
-                    continue;
-                }
-                for k in (0..3).filter(|&k| across[k] >= SEAM) {
+            let tris = &self.cut.pieces[q as usize].tris;
+            let flat = |(v, ..): &Tri| orient(v[0], v[1], v[2]) == 0;
+            for (v, _, across) in tris.iter().filter(|t| !flat(t)) {
+                // One that has no area is no ground on the other side.
+                let ends = |&k: &usize| tris.get(across[k] as usize).is_none_or(flat);
+                for k in (0..3).filter(ends) {
                     let (a, b) = (v[k], v[(k + 1) % 3]);
                     let meets = |i: usize| a[i].max(b[i]) >= lo[i] && a[i].min(b[i]) <= hi[i];
                     if !(meets(0) && meets(1)) {
