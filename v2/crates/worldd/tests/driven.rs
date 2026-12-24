@@ -687,6 +687,40 @@ fn stopped_in_a_narrow_alley_with_somebody_in_front_its_rider_gets_off() {
     place.end();
 }
 
+/// Somebody asks to get off again and again as the bicycle comes to a stand, several times in each tick: refused until it
+/// stands there with its places, then taken once, and each time they step off beside it.
+#[test]
+fn whoever_asks_to_get_off_all_the_while_steps_off_where_it_stands() {
+    let place = Place::new("asks-off");
+    let served = serve(&place.dir);
+    let (mut a, me) = place.join(1);
+    let mut off = Vec::new();
+    for k in 0..4 {
+        a.form("ride", place.bicycle);
+        let to = [START, [START[0], START[1] - 20_000]][(k + 1) % 2];
+        a.done("carrier:steer", place.bicycle, there(to));
+        let at = to.map(|v| v * 1_000);
+        let from = Instant::now();
+        while !beside(place.ride().now().at, at, 2_500) {
+            assert!(from.elapsed() < Duration::from_secs(30), "it goes there");
+        }
+        let asks = 250;
+        for _ in 0..asks {
+            a.send("eden:stand", Some(me), BTreeMap::new());
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        let taken = (0..asks).filter(|_| a.answer("eden:stand").is_ok());
+        assert!(taken.count() > 0, "SETUP: it stood before the asking ended");
+        let (end, on) = (place.stands(Duration::from_secs(1)).now().at, last_at(&place.on_foot(me)));
+        let [x, z] = [on[0] - end[0], on[1] - end[1]];
+        off.push(((x * x + z * z) as f64).sqrt() / 1e6);
+        println!("ride {k}: it stands at {end:?}, they stepped off {:.2} m from there", off[k]);
+    }
+    assert!(off.iter().all(|m| *m < 1.5), "beside it each time: {off:.2?} m");
+    drop(served);
+    place.end();
+}
+
 /// The world is killed in mid-ride and served again: the bicycle and its rider are where the course has them, go on to
 /// the place, and the rider gets off there. So from its log alone, and from a checkpoint taken under way. Another Soul
 /// that walks straight at it then goes round it: what stands there is in its way.

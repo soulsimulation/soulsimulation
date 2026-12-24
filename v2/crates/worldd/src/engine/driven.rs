@@ -1148,7 +1148,7 @@ impl Engine {
         let (on, at, turn) = h.rest;
         let nodes = |id: Id| live.handle(id);
         let mut boxes = (nodes(carry.board).zip(nodes(on)).zip(nodes(ground)))
-            .filter(|_| false)
+            .filter(|&((_, on), ground)| sim::ground::scene::fixed(live, ground, on))
             .and_then(|((load, on), ground)| solids_there(live, load, (on, at, turn), ground).ok())
             .unwrap_or_default();
         if carry.ground == ground {
