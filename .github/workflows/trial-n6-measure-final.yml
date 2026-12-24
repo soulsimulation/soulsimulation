@@ -1,0 +1,23 @@
+# Trial, never merged: does the measuring build compile. Format (as a patch in the log), compile, its own tests.
+name: trial-n6-measure-final
+on: { push: { branches: [trial/n6-measure-final] } }
+permissions: { contents: read }
+concurrency: { group: trial-n6-measure-final, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_INCREMENTAL: '0'
+jobs:
+  own:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults: { run: { shell: 'bash -eo pipefail {0}', working-directory: v2 } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Format
+        run: |
+          rustup component add rustfmt clippy
+          cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff | base64 -w 0; echo; echo PATCH-END
+      - name: Compile
+        run: cargo check -p worldd --locked 2>&1 | grep -v "Compiling\|Checking" | tail -n 60
