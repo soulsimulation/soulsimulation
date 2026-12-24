@@ -1288,7 +1288,7 @@ impl Activities {
     }
 
     /// Proposes an activity of `kind` under `place`: its node, with no members, expiring after the kind's
-    /// `proposal_lasts`. Reserves nothing. `activity-kind-unknown`, `place-missing`.
+    /// `proposal_lasts`. Reserves nothing. `activity-kind-unknown`, `place-missing`, `activity-open-here` (#10278).
     pub fn propose(
         &mut self,
         tree: &mut Tree,
@@ -1312,6 +1312,7 @@ impl Activities {
                 name: "place-missing",
                 detail: show(place),
             })?;
+        self.no_second(tree, kind, place, ask.at)?;
         let node = Node {
             revision: k.revision,
             state: State::Proposed,
@@ -1829,10 +1830,54 @@ impl Activities {
     fn kept_open(&self, a: Id, l: &Live) -> bool {
         !l.node.members.is_empty()
             && !self.timed_by_offer(a)
-            && self.worked.contains(plain(l.kind.as_str()))
-            && l.under_kind
-                .as_ref()
-                .is_some_and(|k| self.structure.is_assembly(k.as_str()))
+            && self.works_on(&l.kind, l.under_kind.as_ref())
+    }
+
+    /// Whether the world gives the members of an activity of `kind`, made under a node of kind `under`, their work on
+    /// that node: an assembly ([`Activities::set_worked`]).
+    fn works_on(&self, kind: &Name, under: Option<&Name>) -> bool {
+        self.worked.contains(plain(kind.as_str()))
+            && under.is_some_and(|k| self.structure.is_assembly(k.as_str()))
+    }
+
+    /// #10278: refuses a second activity of `kind` at the assembly `place` while one is open there whose members the
+    /// world gives their work on it: two would have the same parts to work on. `activity-open-here`, naming the open one
+    /// (one with a free place first, then the one with the most members, then the oldest) and, when it has a free
+    /// place, how to join it. Anywhere else any number may be open, and one past its expiry is not open.
+    fn no_second(&self, tree: &Tree, kind: &Name, place: Id, now: Micros) -> R<()> {
+        if !self.works_on(kind, kind_of(tree, place).as_ref()) {
+            return Ok(());
+        }
+        let any = name(ANY);
+        let open = self.live.iter().filter(|(a, l)| {
+            plain(l.kind.as_str()) == plain(kind.as_str())
+                && parent(tree, **a) == Some(place)
+                && !self.past_expiry(**a, l, now)
+        });
+        let first = open
+            .map(|(a, l)| {
+                let kind = self.kinds.get(&l.kind);
+                let full =
+                    kind.is_none_or(|k| Self::place_in(k, &self.apart, *a, l, &any).is_err());
+                (full, std::cmp::Reverse(l.node.members.len()), *a)
+            })
+            .min();
+        let Some((full, std::cmp::Reverse(members), a)) = first else {
+            return Ok(());
+        };
+        let (a, at) = (show(a), show(place));
+        let next = if full {
+            "it has no free place; next: wait until somebody leaves it".to_owned()
+        } else {
+            format!("next: `join {a}`")
+        };
+        refuse(
+            "activity-open-here",
+            format!(
+                "{a}, of the same kind, is open at {at} already, with {members} in it: two there would work on the same \
+                 parts; {next}"
+            ),
+        )
     }
 
     /// Ends every unstarted activity past its expiry that no offer or pair waits on (B10): a proposal nobody started,
