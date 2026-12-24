@@ -3383,7 +3383,7 @@ fn sweep() -> (BTreeMap<String, Vec<String>>, Vec<String>) {
                         now += 50_000;
                         tick += 1;
                         let _ = bodies.step(now);
-                        acts.tick(&tree, Some(&mut bodies), tick, now, |_| false);
+                        acts.tick(&tree, Some(&mut bodies), tick, now);
                         let _ = acts.out();
                         how = acts
                             .ended(&tree)

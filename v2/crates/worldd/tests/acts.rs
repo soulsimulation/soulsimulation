@@ -1756,7 +1756,7 @@ fn c24_a_forms_timer_fires_and_starts_its_form_with_the_world_as_actor() {
         now += 50_000;
         tick += 1;
         let _ = b.step(now);
-        acts.tick(r.tree(), Some(&mut b), tick, now, |_| false);
+        acts.tick(r.tree(), Some(&mut b), tick, now);
         let mut out = acts.out();
         for (k, e) in out.iter_mut().enumerate() {
             e.envelope.sequence = r.version() + k as u64;
@@ -1842,7 +1842,7 @@ fn i6369_a_take_lowers_the_stock_and_its_restock_comes_600_s_after_the_last_take
             *now += 50_000;
             *tick += 1;
             let _ = b.step(*now);
-            acts.tick(r.tree(), Some(&mut *b), *tick, *now, |_| false);
+            acts.tick(r.tree(), Some(&mut *b), *tick, *now);
             let mut out = acts.out();
             for (k, e) in out.iter_mut().enumerate() {
                 e.envelope.sequence = r.version() + k as u64;
@@ -1987,7 +1987,7 @@ fn i3991_fired_timers_are_kept_one_tick_over_a_long_run() {
         now += 50_000;
         tick += 1;
         let _ = b.step(now);
-        acts.tick(r.tree(), Some(&mut b), tick, now, |_| false);
+        acts.tick(r.tree(), Some(&mut b), tick, now);
         most = most.max(acts.fired.len());
         total += acts.fired.len();
         let mut out = acts.out();

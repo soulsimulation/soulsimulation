@@ -500,13 +500,12 @@ meaning, so covered by the hash.
 is, never how the engine moves it. `vehicle`: `drive` (a slot admitting one body, posture `sit`: the drive seat; every
 other body slot is a passenger seat), `steer` (a form of this kind, `who` is `holder`, with a `move` step: whoever holds
 the drive seat steers), `speed_mm_s` (whole millimetres per second above zero), `ground` (`level`: ground without doors,
-stairs or ladders; `deep_water`: water deep enough to swim in), and on level ground, optional, `turn_mm` (the radius of its
-tightest bend, whole millimetres; its own length when it says none). Its size is `geometry.bounds_mm`, which is required.
+stairs or ladders; `deep_water`: water deep enough to swim in). Its size is `geometry.bounds_mm`, which is required.
 **Driven over level ground** ([#4932](https://github.com/soulsimulation/soulsimulation/issues/4932),
 `v2/crates/worldd/src/engine/driven.rs`). Whoever sits in the drive seat steers it to a point on the open ground
 (`carrier:steer`, `x` and `z`), and it goes there with everybody in it, by one rule for every such thing: only where there
 is room for all of its size, and beside it for each rider to step off (but for the first metre or so, where they got on),
-on ground level enough for it, in bends no tighter than its turning circle. With no such way the
+on ground level enough for it. With no such way the
 steer is refused `no-way-for-its-size`, naming the nearest place a way was found to, and
 nothing moves; where none was found by the act's deadline, or within what one search may read, it is refused
 `no-way-in-time`, which says that there may be one all the same. On its way it keeps the
@@ -551,7 +550,10 @@ in place of `stops` and `start`: the whole thing goes from stop to stop with its
 ferry (`sim::courses::lines`). The entry names no place. `line.along` is the kinds of drawn way it goes along,
 `line.calls_at` the kinds of thing it stops at, `line.stands_ms` how long it stands at each stop, `line.waits_ms` how long
 at most it waits there past its time for one who is walking to it. `returns` false needs a way that comes back to where it
-begins; true goes to the way's end and back without turning round. `turn_mm`, optional, is the radius of the tightest circle
+begins; true goes to the way's end and back without turning round, or round and round where the way closes. `line.hauls`,
+optional, is the kinds of thing it takes with it: those that stand coupled behind it, one behind the other, each keeps to the
+middle of the way and stops with it; their riders board and get off like its own, and it stops where the whole of it
+stands by the stop. What not everybody may see is no stop of it and is not hauled. Only one that hauls may have the stand points of its seats on both sides: a stop then stands on either. `turn_mm`, optional, is the radius of the tightest circle
 it turns on. The stand points of its seats are all on one side: its stops stand on that side of its way. The world lays
 the line from what stands there, the drawn way under the thing and the stops beside it, and again after a creator's edit;
 where it cannot, the thing stands and says why by name. Its times are read from its course, so every stop's next times are

@@ -596,6 +596,9 @@ pub struct Activities {
     /// ([`Activities::crew_again`]), so it is never behind it.
     apart: BTreeSet<Name>,
     crews: BTreeMap<Id, Vec<Member>>,
+    /// #10060: the bodies of each crew that carries with other ends than the first two who joined, front, back, then
+    /// the rest ([`Activities::carry_as`]). None for a crew that carries as it joined.
+    ends: BTreeMap<Id, Vec<Id>>,
     /// The kinds, by plain name, whose members the world gives their work on an assembly
     /// ([`Activities::set_worked`]).
     worked: BTreeSet<String>,
@@ -791,6 +794,7 @@ impl Activities {
             leaders: BTreeMap::new(),
             apart: BTreeSet::new(),
             crews: BTreeMap::new(),
+            ends: BTreeMap::new(),
             worked: BTreeSet::new(),
             to_face: Vec::new(),
             unplaced: Vec::new(),
@@ -805,7 +809,8 @@ impl Activities {
     /// The crew of `activity`, in the order they joined: its members, but those of a role apart from the crew (#5434,
     /// [`Activities::set_apart`]: one who takes a load from another level). The one reading of who is first, second and
     /// beside in an activity that carries, and of how many carry: nobody apart is ever one of them. Every member when
-    /// the activity has none apart, which is every activity of a kind with no such role.
+    /// the activity has none apart, which is every activity of a kind with no such role. While a crew carries with other
+    /// ends than the first two who joined, those come first ([`Activities::carry_as`]).
     pub fn members(&self, activity: Id) -> Option<&[Member]> {
         let all = self.everyone(activity)?;
         Some(self.crews.get(&activity).map_or(all, Vec::as_slice))
@@ -814,14 +819,60 @@ impl Activities {
     /// Reads `activity`'s crew again ([`Activities::members`]): called wherever its member list changes (it is made,
     /// one joins, one leaves, it is forgotten, a restart reads it).
     fn crew_again(&mut self, activity: Id) {
-        let crew = match self.live.get(&activity) {
-            Some(l) if !self.apart.is_empty() => crew_of(&l.node.members, &self.apart),
-            _ => None,
-        };
-        match crew {
+        match self
+            .live
+            .get(&activity)
+            .and_then(|l| self.crew(activity, l))
+        {
             Some(crew) => self.crews.insert(activity, crew),
             None => self.crews.remove(&activity),
         };
+    }
+
+    /// The crew of `activity`, live as `l`, where it is not simply its members in the order they joined: without those
+    /// apart (#5434), and in the order it carries in (#10060). `None` when it is, as nearly every one.
+    fn crew(&self, activity: Id, l: &Live) -> Option<Vec<Member>> {
+        let crew = match self.apart.is_empty() {
+            true => None,
+            false => crew_of(&l.node.members, &self.apart),
+        };
+        let Some(ends) = self.ends.get(&activity) else {
+            return crew;
+        };
+        let mut crew = crew.unwrap_or_else(|| l.node.members.clone());
+        // One who joined since comes after them, as it joined.
+        crew.sort_by_key(|m| ends.iter().position(|b| *b == m.body).unwrap_or(ends.len()));
+        Some(crew)
+    }
+
+    /// #10060: crew `activity` carries with its bodies in the order `order` (its front, its back, then the rest), as its
+    /// take or its lift read them from who held the load first: [`Activities::members`] answers so from here, so every
+    /// step of the carry has the same ends. An empty `order` ends it, and one that is how they joined keeps nothing.
+    /// It changes nothing else: who is in the crew, and who may leave it, is as before.
+    pub fn carry_as(&mut self, activity: Id, order: &[Id]) {
+        let mut ends = self.joined(activity);
+        let joined = ends.clone();
+        ends.sort_by_key(|b| order.iter().position(|o| o == b).unwrap_or(order.len()));
+        let was = self.ends.remove(&activity);
+        if ends != joined {
+            self.ends.insert(activity, ends);
+        } else if was.is_none() {
+            return;
+        }
+        self.crew_again(activity);
+    }
+
+    /// The crews that carry with other ends than the first two who joined ([`Activities::carry_as`]).
+    pub fn carried_as(&self) -> impl Iterator<Item = Id> + '_ {
+        self.ends.keys().copied()
+    }
+
+    /// The bodies of `activity`'s crew in the order they joined, whoever its ends are while it carries (#10060): the
+    /// first of them opened it.
+    pub fn joined(&self, activity: Id) -> Vec<Id> {
+        let all = self.everyone(activity).unwrap_or_default();
+        let crew = all.iter().filter(|m| !self.apart.contains(&m.role));
+        crew.map(|m| m.body).collect()
     }
 
     /// Every member of `activity`, in the order they joined, those apart from its crew too (#5434): who is in it, who
@@ -852,14 +903,13 @@ impl Activities {
     /// the activities. Costs nothing in a world whose entries state no role apart.
     fn recrew(&mut self) {
         self.crews.clear();
-        if self.apart.is_empty() {
+        if self.apart.is_empty() && self.ends.is_empty() {
             return;
         }
-        for (id, l) in &self.live {
-            if let Some(crew) = crew_of(&l.node.members, &self.apart) {
-                self.crews.insert(*id, crew);
-            }
-        }
+        let crews = self.live.iter();
+        self.crews = crews
+            .filter_map(|(id, l)| Some((*id, self.crew(*id, l)?)))
+            .collect();
     }
 
     /// The other body this member is walking into position to touch. A shared activity
@@ -918,11 +968,6 @@ impl Activities {
             .get(&body)
             .or_else(|| self.talking.get(&body))
             .copied()
-    }
-
-    /// The started activity holding `body`, a conversation left out.
-    pub fn works_in(&self, body: Id) -> Option<Id> {
-        self.holding.get(&body).copied()
     }
 
     /// The started activities of `kind`'s sort (a conversation, or any other) holding each body.
@@ -2149,6 +2194,7 @@ impl Activities {
     pub fn forgotten(&mut self, activity: Id) {
         self.live.remove(&activity);
         self.crews.remove(&activity);
+        self.ends.remove(&activity);
         self.unreadable.remove(&activity);
         self.unknown.remove(&activity);
         self.unclaimed.remove(&activity);

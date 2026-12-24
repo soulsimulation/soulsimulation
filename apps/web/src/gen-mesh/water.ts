@@ -5,16 +5,24 @@
 // Owner: L3. The entity layer can use `waterMaterial()` for lakes and the sea (patch 02).
 import * as THREE from 'three';
 
-const shared = { uTime: { value: 0 } };
+const shared = { uTime: { value: 0 }, uViewEnd: { value: 1e9 } };
 let last = -1;
 /** Advance the shared water clock (idempotent within a frame). */
 export function tickWater(nowMs = performance.now()) { if (nowMs !== last) { last = nowMs; shared.uTime.value = nowMs / 1000; } }
 
 const cache = new Map<string, THREE.MeshStandardMaterial>();
-/** `flow` m/s along +u (rivers), 0 for still water. `color` the deep tint. */
-export function waterMaterial(opts: { flow?: number; color?: string; opacity?: number } = {}): THREE.MeshStandardMaterial {
-  const flow = opts.flow ?? 0, color = opts.color ?? '#3a7ca8', opacity = opts.opacity ?? 0.8;
-  const key = `${flow}|${color}|${opacity}`;
+/** Where water that goes on past the view's end is let go (#10314), in parts of the camera's far end: whole up to the
+ *  first, gone at the second, short of where the camera cuts it off in a line. Never before the line of sight has left the
+ *  sea bed drawn under it (`letGo`, a disc: middle and radius), whose round end would show through. */
+export const LET_GO = [0.84, 0.99] as const;
+const LET_GO_GLSL = `{ vec2 wo = cameraPosition.xz - uBed.xy, wr = vWaterWorld.xz - cameraPosition.xz; float wa = max(dot(wr, wr), 1.0), wb = dot(wo, wr), wd = length(vWaterWorld - cameraPosition);
+  float bedEnd = (sqrt(max(wb * wb - wa * (dot(wo, wo) - uBed.z * uBed.z), 0.0)) - wb) / wa * wd;
+  diffuseColor.a *= 1.0 - smoothstep(clamp(bedEnd, ${LET_GO[0]} * uViewEnd, 0.97 * uViewEnd), ${LET_GO[1]} * uViewEnd, wd); }`;
+export type SeaBed = { x: number; z: number; r: number };
+/** `flow` m/s along +u (rivers), 0 for still water. `color` the deep tint. `letGo`: see LET_GO (waterMesh sets the view's end). */
+export function waterMaterial(opts: { flow?: number; color?: string; opacity?: number; letGo?: SeaBed | null } = {}): THREE.MeshStandardMaterial {
+  const flow = opts.flow ?? 0, color = opts.color ?? '#3a7ca8', opacity = opts.opacity ?? 0.8, bed = opts.letGo ?? null;
+  const key = `${flow}|${color}|${opacity}|${bed ? `${bed.x} ${bed.z} ${bed.r}` : ''}`;
   const hit = cache.get(key); if (hit) return hit;
   // flowing water: a softer glint (no white glare bands at grazing angles)
   const m = new THREE.MeshStandardMaterial({ color, transparent: true, opacity, roughness: flow > 0 ? 0.34 : 0.18, metalness: flow > 0 ? 0.06 : 0.12, side: THREE.DoubleSide, depthWrite: false });
@@ -54,8 +62,12 @@ export function waterMaterial(opts: { flow?: number; color?: string; opacity?: n
       // W5: the cap comes before the fog, so it caps the glint, not the fog: after it, a far lake in rain or fog was
       // clamped back to blue-grey and drew as a flat unfogged quad while the land around it faded into the fog
       .replace('#include <fog_fragment>', '  gl_FragColor.rgb = min(gl_FragColor.rgb, uFlow > 0.0 ? vec3(0.58, 0.74, 0.84) : mix(vec3(0.7, 0.8, 0.87), vec3(0.42, 0.56, 0.66), smoothstep(45.0, 150.0, length(vWaterWorld - cameraPosition))));\n#include <fog_fragment>');
+    if (!bed) return;
+    shader.uniforms.uViewEnd = shared.uViewEnd; shader.uniforms.uBed = { value: new THREE.Vector3(bed.x, bed.z, bed.r) };
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uViewEnd;\nuniform vec3 uBed;')
+      .replace('#include <opaque_fragment>', LET_GO_GLSL + '\n#include <opaque_fragment>');
   };
-  m.customProgramCacheKey = () => `l3-water-${flow > 0 ? 'flow' : 'still'}`;
+  m.customProgramCacheKey = () => `l3-water-${flow > 0 ? 'flow' : 'still'}${bed ? '-let-go' : ''}`;
   cache.set(key, m);
   return m;
 }
@@ -69,6 +81,6 @@ export function setWaterUv(g: THREE.BufferGeometry, uv?: number[]) {
 export function waterMesh(g: THREE.BufferGeometry, m: THREE.Material, name: string): THREE.Mesh {
   if (!g.attributes.waterUv) setWaterUv(g);
   const mesh = new THREE.Mesh(g, m); mesh.name = name; mesh.userData.cameraTransparent = true; mesh.renderOrder = 2;
-  mesh.onBeforeRender = () => tickWater();
+  mesh.onBeforeRender = (_r, _s, camera) => { tickWater(); shared.uViewEnd.value = (camera as THREE.PerspectiveCamera).far; };
   return mesh;
 }

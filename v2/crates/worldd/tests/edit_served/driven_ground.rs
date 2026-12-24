@@ -24,10 +24,10 @@ const ENDS: [[i64; 2]; 2] = [[60_000, -95_000], [60_000, 45_000]];
 /// Where two hold a load beside its way: clear of it as it goes by, and in the room its rider has to step off where it
 /// waits for whoever steps in by [`BESIDE`].
 const LOAD: [i64; 2] = [21_250, -18_250];
-/// Where a box lies that one takes in both hands, and where they stand with it, facing the room its rider has to step off
-/// where it waits.
+/// Where a box lies that one takes in both hands, and where they stand with it beside where it waits: what they set down
+/// goes north of them first, into the room its rider has to step off.
 const HELD: [i64; 2] = [28_000, -18_000];
-const HOLDS: [i64; 2] = [21_600, -18_250];
+const HOLDS: [i64; 2] = [21_000, -18_900];
 /// Where a carpet lies on its straight way, which it may go over, and where a mat lies beside that way: clear of the mat
 /// itself, and over the feet of whoever lies there.
 const CARPET: [i64; 2] = [20_000, -8_000];
@@ -856,9 +856,10 @@ fn i4932_nobody_sets_down_by_hand_where_one_that_waits_needs_the_ground() {
     let here = || BTreeMap::from([(1, Value::Text(Name::new("place:here").unwrap()))]);
     let got = bea.act("hands:set-down", held, here());
     println!("#4932 by hand: {} {} {}", got.kind, got.reason, got.detail);
+    println!("#4932 the box: {:?}", where_is(&y.w, held));
     println!("#4932 it waits at {stood:?}, the box is held at {HOLDS:?}");
     assert_eq!(y.does(), Some(1), "SETUP: it still waits");
-    let beside = (stood[1] - HOLDS[1]).abs() < 500;
+    let beside = (stood[1] - HOLDS[1]).abs() < 1_000;
     assert!(beside, "SETUP: it waits beside whoever holds the box");
     assert_eq!((got.kind, got.reason.as_str()), (2, "ground-in-use"));
     let body = body_of(&y.w, bea.soul);

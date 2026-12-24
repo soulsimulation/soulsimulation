@@ -8946,15 +8946,8 @@ impl Acts {
     }
 
     /// The forms' part of a tick at world time `now`: their walks, each one that stalled ended [`BLOCKED`] (C21), then
-    /// every timer of theirs due by `now`. Whoever `stands` for something that goes by does not stall.
-    pub fn tick(
-        &mut self,
-        tree: &Tree,
-        bodies: Option<&mut Bodies>,
-        tick: u64,
-        now: Micros,
-        stands: impl Fn(Id) -> bool,
-    ) {
+    /// every timer of theirs due by `now`.
+    pub fn tick(&mut self, tree: &Tree, bodies: Option<&mut Bodies>, tick: u64, now: Micros) {
         self.fired.clear();
         self.turning.start(&self.kinds, tree);
         self.turning.expire(now);
@@ -8998,8 +8991,7 @@ impl Acts {
                 let _ = forms.leave(w, body, None, now);
             }
             forms.tick(w, now);
-            let mut asked = std::mem::take(&mut *w.geometry.asked.borrow_mut());
-            asked.retain(|body, _| !stands(*body));
+            let asked = std::mem::take(&mut *w.geometry.asked.borrow_mut());
             watch.keep(&asked.keys().copied().collect(), now);
             for (body, (node, here, aim, to)) in asked {
                 // Its walk, by run and step: legs set aside resume only within it (#7686).

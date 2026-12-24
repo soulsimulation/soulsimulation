@@ -1,7 +1,7 @@
 //! #4932 in a served world: a thing whose entry says it is driven on level ground travels, by one rule for them all.
 //!
 //! N2's test world (`testworld::generate`), served by `worldd serve` from `worldd seed` with the library's entries as
-//! they are (`content/kinds`), with driven things on the open square (their entries' `vehicle`), a wall 60 m long across its
+//! they are (`content/kinds`), with a bicycle on the open square (its entry's `vehicle`), a wall 60 m long across its
 //! way, a pen with no gate and an alley 2.2 m wide. Two Souls act through the world's socket, as the gateway would send
 //! their intents. No mind runs.
 //!
@@ -15,7 +15,7 @@
 // Served worlds on the real clock: their log is waited for in real time.
 #![allow(clippy::disallowed_methods)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -24,7 +24,6 @@ use std::time::{Duration, Instant};
 
 use replica::effects::{Actor, Body, Change, TransferRec};
 use replica::encode::{Name, Value, decode, encode};
-use replica::host::F_LETS_BY;
 use replica::ids::{Id, Scope, Version};
 use replica::intents::{Intent, Target};
 use replica::pose::Vec3;
@@ -179,95 +178,10 @@ const BOXES: [(&str, [i64; 2], [i64; 2]); 8] = [
     ("alley-east", [2_100, -50_000], [1_000, 5_000]),
 ];
 
-/// Boxes far out, so that the ground of a world with one car alone has room for a kilometre.
-const FAR_OUT: [(&str, [i64; 2], [i64; 2]); 2] = [
-    ("far-south", [340_000, -340_000], [100, 100]),
-    ("far-north", [340_000, 215_000], [100, 100]),
-];
-
-/// Where the first driven thing stands at the start, mm.
+/// Where the bicycle stands at the start, mm.
 const START: [i64; 2] = [20_000, 22_000];
 
-/// A thing of the library that is driven, as it stands in the seeded world: its name, its kind there, where, its own
-/// box there (none: it lies on no walkers' map), and what its entry says of its size, its turn and its speed, mm.
-#[derive(Clone, Copy)]
-struct Thing {
-    name: &'static str,
-    kind: &'static str,
-    at: [i64; 2],
-    solid: &'static str,
-    half: [i64; 2],
-    turn: Option<i64>,
-    speed: i64,
-}
-
-const BICYCLE: Thing = Thing {
-    name: "bicycle",
-    kind: "core-bicycle",
-    at: START,
-    solid: "[0, 0, 100, 850, 0, 0, 1000, 0, 0]",
-    half: [275, 900],
-    turn: None,
-    speed: 5_000,
-};
-
-const CAR: Thing = Thing {
-    name: "car",
-    kind: "core-open-car",
-    at: START,
-    solid: "[0, 0, 850, 1850, 0, 0, 1400, 0, 0]",
-    half: [850, 1_850],
-    turn: Some(4_500),
-    speed: 9_000,
-};
-
-/// No road vehicle: a sofa on castors for three, of the test's own library ([`SOFA_ENTRY`]).
-const SOFA: Thing = Thing {
-    name: "sofa",
-    kind: "core-castor_sofa",
-    at: START,
-    solid: "[0, 0, 1000, 450, 0, 0, 900, 0, 0]",
-    half: [1_000, 450],
-    turn: None,
-    speed: 1_500,
-};
-
-const SOFA_ENTRY: &str = r#"{
-  "format": "souls-entry/1", "kind": "eden:castor_sofa", "owner": "thing", "state": {},
-  "points": {
-    "left_foot": {"role": "stand", "at_mm": [660, 0, 800], "yaw_mdeg": 180000},
-    "middle_foot": {"role": "stand", "at_mm": [0, 0, 800], "yaw_mdeg": 180000},
-    "right_foot": {"role": "stand", "at_mm": [-660, 0, 800], "yaw_mdeg": 180000},
-    "arm": {"role": "contact", "at_mm": [940, 600, 200]}
-  },
-  "slots": {
-    "left": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [660, 450, 0], "stand": "left_foot"},
-    "middle": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 450, 0], "stand": "middle_foot"},
-    "right": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [-660, 450, 0], "stand": "right_foot"}
-  },
-  "geometry": {"bounds_mm": [2000, 900, 900]},
-  "forms": {
-    "ride": {
-      "who": "anyone", "starts": "act", "needs": [{"need": "slot_free", "slot": "left"}],
-      "steps": [{"step": "walk_to", "point": "left"}, {"step": "sit", "slot": "left"}],
-      "effects": [{"change": "reparent", "what": "actor", "into": "left", "event": "sat_down"}]
-    },
-    "steer": {
-      "who": "holder", "starts": "act",
-      "takes": {"toward": {"type": "thing", "select": {"of": "things", "in": "here", "anchor": "me", "order": "nearest", "rank": 1}}},
-      "needs": [], "steps": [{"step": "move", "move": "steer", "at": "arm", "toward": {"arg": "toward"}}], "effects": []
-    }
-  },
-  "vehicle": {"drive": "left", "steer": "steer", "speed_mm_s": 1500, "ground": "level"},
-  "motion": {"how": "fixed"}, "loose": {"ever": true},
-  "text": {"card": "A sofa on castors.", "seat": "seat"},
-  "card": {"text": "card", "category": "seat"}
-}"#;
-
-/// A rack frame that stands loose on the open ground, for two to carry.
-const LOAD: (&str, [i64; 2]) = ("load", [28_000, -40_000]);
-
-fn world(driven: &[Thing]) -> String {
+fn world() -> String {
     let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
     let Json::Obj(top) = &mut f else {
         panic!("facts")
@@ -283,25 +197,21 @@ fn world(driven: &[Thing]) -> String {
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
             ("kinds", Json::Arr(a)) => {
-                let kinds: BTreeSet<&str> = driven.iter().map(|d| d.kind).collect();
-                for kind in kinds {
-                    let hash = replica::ids::sha256(format!("souls/testworld/{kind}@1").as_bytes());
-                    let hash = replica::encode::to_hex(&hash);
-                    let name = kind.replacen('-', ":", 1).replace('-', "_");
-                    let kind = format!(
-                        r#"{{"ref": "{kind}@1", "hash": "{hash}", "name": "{name}", "form": "point"}}"#
-                    );
-                    a.push(json::parse(&kind).unwrap());
-                }
+                let hash = replica::ids::sha256(b"souls/testworld/core-bicycle@1");
+                let hash = replica::encode::to_hex(&hash);
+                let kind = format!(
+                    r#"{{"ref": "core-bicycle@1", "hash": "{hash}", "name": "core:bicycle", "form": "point"}}"#
+                );
+                a.push(json::parse(&kind).unwrap());
             }
             ("things", Json::Arr(a)) => {
-                for d in driven {
-                    a.push(on_ground(d.name, d.kind, d.at, d.solid));
-                }
-                a.push(on_ground(LOAD.0, "testworld-rack-upright", LOAD.1, ""));
-                let alone = driven.iter().map(|d| d.name).eq([CAR.name]);
-                let far = FAR_OUT.into_iter().filter(|_| alone);
-                for (id, at, half) in BOXES.into_iter().chain(far) {
+                a.push(on_ground(
+                    "bicycle",
+                    "core-bicycle",
+                    START,
+                    "[0, 0, 100, 850, 0, 0, 1000, 0, 0]",
+                ));
+                for (id, at, half) in BOXES {
                     let solid = format!("[0, 0, {}, {}, 0, 0, 2000, 5, 0]", half[0], half[1]);
                     a.push(on_ground(id, "testworld-box", at, &solid));
                 }
@@ -329,19 +239,13 @@ fn on_foot([x, z]: [i64; 2]) -> BTreeMap<u64, Value> {
 struct Place {
     dir: PathBuf,
     im: import_eden::Import,
-    driven: Vec<Thing>,
-    /// The first of them.
-    thing: Id,
+    bicycle: Id,
     ground: Id,
 }
 
 impl Place {
     fn new(name: &str) -> Place {
-        Place::with(name, &[BICYCLE])
-    }
-
-    fn with(name: &str, driven: &[Thing]) -> Place {
-        let text = world(driven);
+        let text = world();
         let im = import_eden::load(&text).expect("the world loads");
         let base = std::env::var_os("DRIVEN_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
         let tmp = base.join(format!("driven-{name}-{}", std::process::id()));
@@ -349,14 +253,6 @@ impl Place {
         std::fs::create_dir_all(&tmp).unwrap();
         let facts = tmp.join("facts.json");
         std::fs::write(&facts, text).unwrap();
-        let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
-        let entries = tmp.join("entries");
-        for f in walk(&library) {
-            let to = entries.join(f.strip_prefix(&library).unwrap());
-            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-            std::fs::copy(&f, to).unwrap();
-        }
-        std::fs::write(entries.join("castor_sofa.json"), SOFA_ENTRY).unwrap();
         let dir = tmp.join("w");
         let seeded = Command::new(env!("CARGO_BIN_EXE_worldd"))
             .args(["seed", "--facts"])
@@ -364,7 +260,7 @@ impl Place {
             .arg("--dir")
             .arg(&dir)
             .arg("--entries")
-            .arg(&entries)
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds"))
             .args(["--souls", "0", "--at", "0,26"])
             .output()
             .unwrap();
@@ -373,12 +269,11 @@ impl Place {
             "seed: {}",
             String::from_utf8_lossy(&seeded.stderr)
         );
-        let (thing, ground) = (im.nodes[driven[0].name], im.nodes["ground"]);
+        let (bicycle, ground) = (im.nodes["bicycle"], im.nodes["ground"]);
         Place {
             dir,
             im,
-            driven: driven.to_vec(),
-            thing,
+            bicycle,
             ground,
         }
     }
@@ -404,25 +299,16 @@ impl Place {
         (c, last.expect("a body in the log"))
     }
 
-    /// The first driven thing over its whole life so far, as the log has it.
+    /// The bicycle over its whole life so far, as the log has it.
     fn ride(&self) -> Ride {
-        self.ride_of(0)
+        Ride::read(&self.dir, self.bicycle)
     }
 
-    fn ride_of(&self, k: usize) -> Ride {
-        let thing = self.driven[k];
-        Ride::read(&self.dir, self.im.nodes[thing.name], thing)
-    }
-
-    /// Waits until the first driven thing stands on no course, at most `most`; the ride then.
+    /// Waits until the bicycle stands on no course, at most `most`; the ride then.
     fn stands(&self, most: Duration) -> Ride {
-        self.stands_of(0, most)
-    }
-
-    fn stands_of(&self, k: usize, most: Duration) -> Ride {
         let from = Instant::now();
         loop {
-            let ride = self.ride_of(k);
+            let ride = self.ride();
             if ride.stands() {
                 return ride;
             }
@@ -435,29 +321,15 @@ impl Place {
         }
     }
 
-    /// The rows of `body`, those in a driven thing's seat where that thing was put last.
+    /// The rows of `body`, those in the bicycle's saddle where the bicycle was put last, and their jumps: none while it
+    /// is on foot.
     fn on_foot(&self, body: Id) -> Vec<Row> {
-        let things: Vec<Id> = self.driven.iter().map(|d| self.im.nodes[d.name]).collect();
-        rows(&self.dir, &self.im.tree, &things, body)
+        rows(&self.dir, &self.im.tree, &[self.bicycle], body)
     }
 
     fn end(self) {
         let _ = std::fs::remove_dir_all(self.dir.parent().unwrap());
     }
-}
-
-/// Every file under `dir`.
-fn walk(dir: &Path) -> impl Iterator<Item = PathBuf> {
-    let mut left = vec![dir.to_path_buf()];
-    std::iter::from_fn(move || {
-        while let Some(p) = left.pop() {
-            if !p.is_dir() {
-                return Some(p);
-            }
-            left.extend(std::fs::read_dir(p).unwrap().map(|f| f.unwrap().path()));
-        }
-        None
-    })
 }
 
 /// Where a thing is over time, by the log.
@@ -471,9 +343,8 @@ struct Ride {
     clock: (u64, Micros),
 }
 
-/// What moves as `of`, of its whole size and with nowhere to step off.
-fn make(of: Thing) -> Make {
-    let [x, z] = of.half.map(|v| v * 1_000);
+/// A thing of half sizes `x` and `z`, µm, as fast as a bicycle.
+fn make(x: i64, z: i64) -> Make {
     let size = Solid {
         ring: [[-x, -z], [x, -z], [x, z], [-x, z]],
         y0: 0,
@@ -481,14 +352,13 @@ fn make(of: Thing) -> Make {
         loose: false,
         lying: false,
     };
-    let turn = of.turn.map(|t| t * 1_000);
-    Make::new(&[size], Vec::new(), turn, of.speed * 1_000).unwrap()
+    Make::new(&[size], vec![[-600_000, 0]], None, 5_000_000).unwrap()
 }
 
 impl Ride {
-    fn read(dir: &Path, thing: Id, of: Thing) -> Ride {
+    fn read(dir: &Path, thing: Id) -> Ride {
         let mut ride = Ride {
-            make: make(of),
+            make: make(275_000, 900_000),
             legs: Vec::new(),
             said: Vec::new(),
             clock: (0, 0),
@@ -650,12 +520,12 @@ fn a_bicycle_goes_300_m_round_a_wall_and_round_whoever_steps_in_its_way() {
     let (mut b, other) = place.join(2);
     let near = [8_000, -14_000];
     b.done("eden:walk", place.ground, on_foot(near));
-    a.form("ride", place.thing);
+    a.form("ride", place.bicycle);
     let to = [20_000, START[1] - 300_000];
     // A passenger's word is no driver's, and who is not in the saddle steers nothing.
-    let not = b.act("carrier:steer", Some(place.thing), there(to));
+    let not = b.act("carrier:steer", Some(place.bicycle), there(to));
     assert!(not.is_err_and(|e| e.starts_with("not-aboard")));
-    a.done("carrier:steer", place.thing, there(to));
+    a.done("carrier:steer", place.bicycle, there(to));
     // Into its way, where that passes nearest, 6 to 20 s on, and it stays there.
     let (way, now) = (place.ride(), answers::now());
     let ahead = (120..400).map(|k| way.at(now + k * 50_000).at.map(|v| v / 1_000));
@@ -719,11 +589,11 @@ fn a_place_it_cannot_come_to_is_refused_with_the_nearest_it_can() {
     let place = Place::new("no-way");
     let served = serve(&place.dir);
     let (mut a, me) = place.join(1);
-    a.form("ride", place.thing);
+    a.form("ride", place.bicycle);
     let why = a
         .act(
             "carrier:steer",
-            Some(place.thing),
+            Some(place.bicycle),
             there([-20_000, -64_000]),
         )
         .expect_err("no way into the pen");
@@ -741,7 +611,7 @@ fn a_place_it_cannot_come_to_is_refused_with_the_nearest_it_can() {
         .map(|n| n.parse().unwrap())
         .collect();
     let near = [0, 1].map(|k| (near[k] * 1_000.0).round() as i64);
-    a.done("carrier:steer", place.thing, there(near));
+    a.done("carrier:steer", place.bicycle, there(near));
     let ride = place.stands(Duration::from_secs(90));
     ride.check(&[]);
     assert!(
@@ -762,15 +632,15 @@ fn stopped_in_a_narrow_alley_with_somebody_in_front_its_rider_gets_off() {
     let served = serve(&place.dir);
     let (mut a, me) = place.join(1);
     let (mut b, other) = place.join(2);
-    a.form("ride", place.thing);
+    a.form("ride", place.bicycle);
     // While it stands, too, a stop holds against the steer before it, and of two steers the later: the first is for the
     // pen, whose search is long, and is answered as soon as it is overtaken.
     let pen = there([-20_000, -64_000]);
     let asked = Instant::now();
-    a.send("carrier:steer", Some(place.thing), pen.clone());
-    a.send("carrier:stop", Some(place.thing), BTreeMap::new());
-    a.send("carrier:steer", Some(place.thing), pen);
-    a.send("carrier:steer", Some(place.thing), there([0, -40_000]));
+    a.send("carrier:steer", Some(place.bicycle), pen.clone());
+    a.send("carrier:stop", Some(place.bicycle), BTreeMap::new());
+    a.send("carrier:steer", Some(place.bicycle), pen);
+    a.send("carrier:steer", Some(place.bicycle), there([0, -40_000]));
     let mut said = [(); 4].map(|()| a.answer("steer, stop, steer, steer"));
     said.sort();
     let names = said.map(|r| {
@@ -791,12 +661,12 @@ fn stopped_in_a_narrow_alley_with_somebody_in_front_its_rider_gets_off() {
         ride.now()
     );
     b.done("eden:walk", place.ground, on_foot([-1_600, -56_500]));
-    a.done("carrier:steer", place.thing, there([0, -70_000]));
+    a.done("carrier:steer", place.bicycle, there([0, -70_000]));
     b.done("eden:walk", place.ground, on_foot([0, -54_000]));
     std::thread::sleep(Duration::from_millis(2_500));
     // Steered back at the last moment and then told to stop: the stop holds, whenever the other way is found.
-    a.send("carrier:steer", Some(place.thing), there([0, -40_000]));
-    a.send("carrier:stop", Some(place.thing), BTreeMap::new());
+    a.send("carrier:steer", Some(place.bicycle), there([0, -40_000]));
+    a.send("carrier:stop", Some(place.bicycle), BTreeMap::new());
     let mut said = [a.answer("a steer or a stop"), a.answer("a steer or a stop")];
     said.sort();
     assert_eq!(said[0], Ok(()), "the stop");
@@ -834,7 +704,7 @@ fn a_ride_goes_on_from_a_checkpoint_taken_under_way() {
         loop {
             let r = sim::checkpoint::restore(&place.dir.join("checkpoints")).unwrap();
             let order = r.and_then(|r| {
-                let n = r.tree.node(r.tree.handle(place.thing)?)?;
+                let n = r.tree.node(r.tree.handle(place.bicycle)?)?;
                 order_of(n.fields())
             });
             if order.is_some() {
@@ -855,9 +725,9 @@ fn goes_on(name: &str, args: &[&str], under_way: impl Fn(&Place)) {
     let place = Place::new(name);
     let served = serve_with(&place.dir, args);
     let (mut a, me) = place.join(1);
-    a.form("ride", place.thing);
+    a.form("ride", place.bicycle);
     let to = [20_000, -60_000];
-    a.done("carrier:steer", place.thing, there(to));
+    a.done("carrier:steer", place.bicycle, there(to));
     under_way(&place);
     let before = place.ride();
     let at = before.now();
@@ -881,7 +751,7 @@ fn goes_on(name: &str, args: &[&str], under_way: impl Fn(&Place)) {
     a.form("stand", me);
     let rows = place.on_foot(me);
     assert!(beside(last_at(&rows), end.at, 1_500), "off beside it");
-    let on = rows.iter().rposition(|r| r.seat == Some(place.thing));
+    let on = rows.iter().rposition(|r| r.seat == Some(place.bicycle));
     let off = &rows[on.expect("it rode")..];
     assert!(
         jumps(off).0.is_empty(),
@@ -901,11 +771,7 @@ fn goes_on(name: &str, args: &[&str], under_way: impl Fn(&Place)) {
         300
     ));
     // Its own box, narrower than all of it: what a walker keeps clear of.
-    let its = Thing {
-        half: [100, 850],
-        ..BICYCLE
-    };
-    let its = Swept::standing(&make(its), end);
+    let its = Swept::standing(&make(100_000, 850_000), end);
     let near = (rows[first..].iter())
         .filter_map(|r| its.nearer([r.at.x, r.at.z], 10_000_000))
         .min();
@@ -915,334 +781,6 @@ fn goes_on(name: &str, args: &[&str], under_way: impl Fn(&Place)) {
         near.is_some_and(|n| round.contains(&n)),
         "round it, not through it: {near:?}"
     );
-    drop(served);
-    place.end();
-}
-
-/// A car's kilometre with three in it: from the square south, east, and back north. One stops it where they like and
-/// gets out; the second gets out at the end of the next stretch, the driver at the last. Nobody gets out while it goes,
-/// and each stands beside it afterwards, with no jump.
-#[test]
-fn a_car_drives_a_kilometre_and_each_of_its_three_riders_gets_out_where_they_like() {
-    let place = Place::with("car", &[CAR]);
-    let served = serve(&place.dir);
-    let (mut a, driver) = place.join(1);
-    let (mut b, second) = place.join(2);
-    let (mut c, third) = place.join(3);
-    a.form("ride", place.thing);
-    b.form("board", place.thing);
-    c.form("board", place.thing);
-    let out = |who: &mut Client, body: Id, ride: &Ride| {
-        who.form("stand", body);
-        let rows = place.on_foot(body);
-        let end = ride.now();
-        assert!(
-            beside(last_at(&rows), end.at, 2_500),
-            "out beside it: {end:?}"
-        );
-        let on = rows.iter().rposition(|r| r.seat == Some(place.thing));
-        let off = &rows[on.expect("in it")..];
-        assert!(
-            jumps(off).0.is_empty(),
-            "no jump out of it: {:?}",
-            jumps(off).0
-        );
-    };
-    let to = [[20_000, -330_000], [330_000, -330_000], [330_000, 200_000]];
-    // The passenger is no driver, whatever they ask.
-    let not = b.act("carrier:steer", Some(place.thing), there(to[0]));
-    assert!(not.is_err_and(|e| e.starts_with("not-its-driver")));
-    a.done("carrier:steer", place.thing, there(to[0]));
-    std::thread::sleep(Duration::from_secs(14));
-    let under_way = b.act("eden:stand", Some(second), BTreeMap::new());
-    assert!(under_way.is_err(), "nobody gets out of a car that goes");
-    b.done("carrier:stop", place.thing, BTreeMap::new());
-    let ride = place.stands(Duration::from_secs(20));
-    assert!(
-        !beside(ride.now().at, to[0].map(|v| v * 1_000), 20_000),
-        "on the way"
-    );
-    out(&mut b, second, &ride);
-    a.done("carrier:steer", place.thing, there(to[1]));
-    let ride = place.stands(Duration::from_secs(180));
-    assert!(
-        beside(ride.now().at, to[1].map(|v| v * 1_000), 300),
-        "{:?}",
-        ride.now()
-    );
-    out(&mut c, third, &ride);
-    a.done("carrier:steer", place.thing, there(to[2]));
-    let ride = place.stands(Duration::from_secs(120));
-    let end = ride.now();
-    assert!(beside(end.at, to[2].map(|v| v * 1_000), 300), "{end:?}");
-    let (gone, near) = ride.check(&place.on_foot(second));
-    println!(
-        "{:.1} m; {:.3} m from whom it left",
-        gone as f64 / 1e6,
-        near as f64 / 1e6
-    );
-    assert!(gone >= 1_000_000_000, "a kilometre: {gone} µm");
-    out(&mut a, driver, &ride);
-    drop(served);
-    place.end();
-}
-
-/// Two cars, each steered to where the other stands: they meet on the way. Neither goes into the other, no wait of
-/// either is longer than it said, and both come to stand: each where it was steered to, or put down short of it with
-/// its reason said. Then each driver gets out.
-#[test]
-fn two_cars_that_wait_for_each_other_both_come_to_a_stand() {
-    let other = Thing {
-        name: "car-2",
-        at: [20_000, -70_000],
-        ..CAR
-    };
-    let place = Place::with("two-cars", &[CAR, other]);
-    let served = serve(&place.dir);
-    let ids = [place.thing, place.im.nodes["car-2"]];
-    let (mut a, one) = place.join(1);
-    let (mut b, two) = place.join(2);
-    b.done("eden:walk", place.ground, on_foot([22_000, -70_000]));
-    a.form("ride", ids[0]);
-    b.form("ride", ids[1]);
-    // Clear of where the other stood, so that each has a place there.
-    let to = [[20_000, -76_000], [20_000, 14_000]];
-    a.done("carrier:steer", ids[0], there(to[0]));
-    b.done("carrier:steer", ids[1], there(to[1]));
-    let rides = [0, 1].map(|k| place.stands_of(k, Duration::from_secs(240)));
-    let rides = [place.ride_of(0), rides.into_iter().nth(1).unwrap()];
-    for (k, ride) in rides.iter().enumerate() {
-        ride.check(&[]);
-        println!("car {k} stands at {:?}, steered to {:?}", ride.now(), to[k]);
-        for (at, does) in &ride.said {
-            if let Some(Does::Waits { since, until, .. }) = does {
-                assert!(until - since <= 4_000_000, "car {k} at {at}: {does:?}");
-            }
-        }
-    }
-    // At no tick is one in the other.
-    let start = rides[0].legs[1].0.min(rides[1].legs[1].0);
-    let end = rides
-        .iter()
-        .map(|r| r.legs.last().unwrap().0)
-        .max()
-        .unwrap();
-    let mut near = i64::MAX;
-    for t in (start..=end).step_by(50_000) {
-        let [p, q] = [0, 1].map(|k| rides[k].at(t));
-        let one = Swept::standing(&rides[0].make, p);
-        for corner in outline(&rides[1].make, q) {
-            if let Some(d) = one.nearer(corner, 5_000_000) {
-                near = near.min(d);
-            }
-        }
-    }
-    println!("nearest to each other {:.3} m", near as f64 / 1e6);
-    assert!(near > 0, "never one in the other");
-    a.form("stand", one);
-    b.form("stand", two);
-    drop(served);
-    place.end();
-}
-
-/// The edge of a thing of `make` at `p`: a point every 100 mm of it.
-fn outline(make: &Make, p: Pose) -> Vec<[i64; 2]> {
-    let turn = replica::pose::Quat::from_yaw_mdeg(p.yaw).unwrap();
-    let [w, d] = make.half;
-    let put = |x: i64, z: i64| {
-        let v = turn.rotate(Vec3::new(x, 0, z)).unwrap();
-        [p.at[0] + v.x, p.at[1] + v.z]
-    };
-    let mut out = Vec::new();
-    for k in (-w..=w).step_by(100_000) {
-        out.extend([put(k, -d), put(k, d)]);
-    }
-    for k in (-d..=d).step_by(100_000) {
-        out.extend([put(-w, k), put(w, k)]);
-    }
-    out
-}
-
-/// A car and two who carry a rack frame across its way, set off so that both come to the crossing together. The car
-/// touches neither carrier, the crew comes across with its load and sets it down, and the car comes to its place.
-#[test]
-fn a_car_and_a_crew_with_a_load_pass_each_other() {
-    use sim::activity::carry::Load;
-    let place = Place::with("crew", &[CAR]);
-    let served = serve(&place.dir);
-    let (mut d, driver) = place.join(1);
-    let (mut a, one) = place.join(2);
-    let (mut b, two) = place.join(3);
-    let load = place.im.nodes[LOAD.0];
-    let entry = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../content/kinds/construction/rack_upright.json");
-    let entry = json::parse(&std::fs::read_to_string(entry).unwrap()).unwrap();
-    // It stands: its carriers take it along the line they stand on, west to east.
-    let [back, front] = Load::of(&entry).unwrap().places();
-    let by = |x: i64, along: i64| {
-        BTreeMap::from([(
-            1,
-            Value::Array(vec![int(x * 1_000 + along), int(0), int(LOAD.1[1] * 1_000)]),
-        )])
-    };
-    a.done("eden:walk", place.ground, by(LOAD.1[0], front));
-    b.done("eden:walk", place.ground, by(LOAD.1[0], back));
-    let kinds = std::fs::read_to_string(place.dir.join("world.kinds")).expect("world.kinds");
-    let kind = (kinds.lines())
-        .filter_map(|l| l.strip_prefix("# souls-boot-activity "))
-        .filter_map(|l| l.split_once(' ').map(|(_, a)| a))
-        .find(|a| a.split('@').next() == Some("mars:carry_activity"))
-        .expect("the carry's activity is served");
-    let (name, hash) = kind.split_once('@').unwrap();
-    let kind = Value::Array(vec![
-        Value::Text(Name::new(name).unwrap()),
-        Value::Bytes(replica::encode::from_hex(hash).unwrap()),
-    ]);
-    let offer = BTreeMap::from([
-        (1, kind),
-        (2, Value::Text(Name::new("mars:front").unwrap())),
-        (3, Value::Array(vec![two.to_value()])),
-    ]);
-    a.done("activity:offer", place.ground, offer);
-    let mut carry = None;
-    for p in parts(&place.dir) {
-        for e in p.effects {
-            let Body::Changes(cs) = e.body else { continue };
-            for c in cs {
-                if let Change::Create { node, kind, .. } = c.change
-                    && kind.as_str().contains("carry_activity")
-                {
-                    carry = Some(node);
-                }
-            }
-        }
-    }
-    let carry = carry.expect("the carry in the log");
-    b.done("activity:accept", carry, BTreeMap::new());
-    a.done("carry:lift", carry, BTreeMap::from([(1, load.to_value())]));
-    d.form("ride", place.thing);
-    let to = [20_000, -76_000];
-    d.done("carrier:steer", place.thing, there(to));
-    // Across the car's way, 8 m on the far side of it, while the car comes.
-    std::thread::sleep(Duration::from_secs(2));
-    let over = 12_000;
-    let mut end = Ok(());
-    for _ in 0..3 {
-        // Walk parameter 4: the crew that walks with its load.
-        let with = |along| {
-            let mut p = by(over, along);
-            p.insert(4, carry.to_value());
-            p
-        };
-        a.send("eden:walk", Some(place.ground), with(front));
-        b.send("eden:walk", Some(place.ground), with(back));
-        end = a.answer("eden:walk").and(b.answer("eden:walk"));
-        if end.is_ok() {
-            break;
-        }
-    }
-    let ride = place.stands(Duration::from_secs(120));
-    assert!(end.is_ok(), "the crew comes across: {end:?}");
-    b.done("carry:set-down", carry, BTreeMap::new());
-    a.done("activity:leave", carry, BTreeMap::new());
-    b.done("activity:leave", carry, BTreeMap::new());
-    assert!(
-        beside(ride.now().at, to.map(|v| v * 1_000), 300),
-        "{:?}",
-        ride.now()
-    );
-    for who in [one, two] {
-        let (_, near) = ride.check(&place.on_foot(who));
-        println!("nearest to a carrier {:.3} m", near as f64 / 1e6);
-        assert!(near >= 200_000, "{near} µm from a carrier");
-    }
-    d.form("stand", driver);
-    drop(served);
-    place.end();
-}
-
-/// A Soul walks across a car's way while it comes: it stands before the ground the car needs, says on its body for which
-/// thing, since when and until when at most, and walks on once the car has gone by. The car does not stop for it.
-#[test]
-fn whoever_lets_a_car_by_says_for_what_and_for_how_long_at_most() {
-    let place = Place::with("lets-by", &[CAR]);
-    let served = serve(&place.dir);
-    let (mut a, _) = place.join(1);
-    let (mut b, other) = place.join(2);
-    b.done("eden:walk", place.ground, on_foot([17_400, -40_000]));
-    a.form("ride", place.thing);
-    let to = [20_000, -76_000];
-    a.done("carrier:steer", place.thing, there(to));
-    let from = Instant::now();
-    // From there it needs the ground at -40 m before a walker is on it.
-    while place.ride().now().at[1] > -12_000_000 {
-        assert!(from.elapsed() < Duration::from_secs(60), "the car comes");
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    b.done("eden:walk", place.ground, on_foot([23_000, -40_000]));
-    let ride = place.stands(Duration::from_secs(60));
-    let mut said = Vec::new();
-    for p in parts(&place.dir) {
-        for e in p.effects {
-            let at = e.envelope.at;
-            let Body::Changes(cs) = e.body else { continue };
-            for c in cs {
-                if let Change::Set {
-                    node, field, to, ..
-                } = c.change
-                    && (node, field) == (other, F_LETS_BY)
-                    && let Value::Map(m) = to
-                {
-                    let us = |k| m.get(&k).and_then(replica::sky::as_int);
-                    said.push((at, m.get(&1).cloned(), us(2), us(3)));
-                }
-            }
-        }
-    }
-    println!("it said: {said:?}");
-    let [(at, by, since, until), .., (_, none, ..)] = &said[..] else {
-        panic!("it says that it lets the car by, and that it no longer does: {said:?}")
-    };
-    assert_eq!((by, none), (&Some(place.thing.to_value()), &None));
-    let (since, until) = (since.unwrap(), until.unwrap());
-    assert!(
-        since <= *at && *at < until && until - since < 12_000_000,
-        "{said:?}"
-    );
-    assert!(
-        !ride
-            .said
-            .iter()
-            .any(|s| matches!(s.1, Some(Does::Waits { .. }))),
-        "the car went by without a stop: {:?}",
-        ride.said
-    );
-    let (_, near) = ride.check(&place.on_foot(other));
-    assert!(near >= 200_000, "{near} µm from the walker");
-    drop(served);
-    place.end();
-}
-
-/// The same rule for what is no road vehicle: a sofa on castors goes 30 m over the square and stands there.
-#[test]
-fn a_sofa_on_castors_goes_by_the_same_rule() {
-    let place = Place::with("sofa", &[SOFA]);
-    let served = serve(&place.dir);
-    let (mut a, me) = place.join(1);
-    a.form("ride", place.thing);
-    let to = [20_000, -8_000];
-    a.done("carrier:steer", place.thing, there(to));
-    let ride = place.stands(Duration::from_secs(90));
-    let (gone, _) = ride.check(&[]);
-    let end = ride.now();
-    println!("{:.1} m to {end:?}", gone as f64 / 1e6);
-    assert!(
-        gone >= 29_000_000 && beside(end.at, to.map(|v| v * 1_000), 300),
-        "{end:?}"
-    );
-    a.form("stand", me);
-    let rows = place.on_foot(me);
-    assert!(beside(last_at(&rows), end.at, 1_800), "off beside it");
     drop(served);
     place.end();
 }

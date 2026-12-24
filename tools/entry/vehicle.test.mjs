@@ -39,16 +39,6 @@ test('A1: a vehicle that leaves out what Engine v2 needs is refused, at the fiel
   e = copy(bike); e.ride = load('content/kinds/rides/cable_car.json').ride; refused(e, 'ride', 'not both');
 });
 
-test('#4932: the car is driven over level ground from its wheel and says its tightest bend, which only a thing on level ground may', () => {
-  const e = load('content/kinds/vehicles/open_car.json');
-  assert.deepEqual(F.validateEntry(e), []);
-  assert.deepEqual(e.vehicle, {drive: 'driver', steer: 'steer', speed_mm_s: 9000, turn_mm: 4500, ground: 'level'});
-  assert.equal(Object.values(e.slots).filter(s => s.admits === 'body').length, 4);
-  let x = copy(e); x.vehicle.turn_mm = 0; refused(x, 'vehicle.turn_mm', 'above zero');
-  x = copy(e); x.vehicle.turn_mm = 4.5; refused(x, 'vehicle.turn_mm', 'floating-point');
-  x = copy(load('content/kinds/vehicles/rowing_boat.json')); x.vehicle.turn_mm = 4500; refused(x, 'vehicle.turn_mm', 'level ground');
-});
-
 test('A2: a copy of a cable car validates as a ride with a set trip', () => {
   const e = copy(load('content/kinds/rides/cable_car.json'));
   assert.deepEqual(F.validateEntry(e), []);
@@ -81,6 +71,12 @@ test('#10182: a ride whose stops lie apart says its line: what it goes along, wh
   x = copy(e); delete x.ride.returns; refused(x, 'ride.returns');
   x = copy(e); x.points.step_2.at_mm[0] = 1900; refused(x, 'ride.seats', 'one side');
   x = copy(e); x.ride.seats.pop(); refused(x, 'ride.seats', 'seat_4');
+  x = copy(e); x.ride.line.hauls = []; refused(x, 'ride.line.hauls', 'coupled behind it');
+  // One that hauls others along a way of its own: its riders may step off to both sides, never over an end.
+  const train = copy(load('content/kinds/vehicles/locomotive.json'));
+  assert.deepEqual(train.ride.line.hauls, ['eden:rail_wagon']);
+  x = copy(train); delete x.ride.line.hauls; refused(x, 'ride.seats', 'one side');
+  x = copy(train); x.points.cab_left.at_mm[0] = 0; refused(x, 'ride.seats', 'one side');
   // A ride with stops of its own keeps its keys: a line's are refused there.
   x = copy(load('content/kinds/rides/cable_car.json')); x.ride.turn_mm = 9000; refused(x, 'ride.turn_mm', 'unknown key');
 });
