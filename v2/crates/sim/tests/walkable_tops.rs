@@ -2149,3 +2149,109 @@ fn headroom_rechecks_alternate_ends_against_the_current_cut() {
     assert!(c.step(&t.surfaces, TICK, TICK).refused.is_empty());
     assert_eq!(c.body(who).unwrap().pose.position, free);
 }
+
+/// How a body of 2.00 m fares that walks from `from` to `to` (mm) through the strip between two rails too low for it,
+/// where somebody is at `at`, turned by `turned` degrees: lying along that way when `lying`, else standing.
+struct Passed {
+    ended: Option<replica::host::Progress>,
+    ticks: u32,
+    /// The nearest it came to their middle, and to their head and feet as they lie there, um.
+    middle: i64,
+    ends: i64,
+    /// The farthest off the strip's middle, um, and whether it was ever under a rail.
+    out: i64,
+    under: bool,
+}
+
+impl Passed {
+    fn there(&self) -> bool {
+        matches!(self.ended, Some(replica::host::Progress::Done))
+    }
+}
+
+fn past_in_the_strip(at: [i64; 2], turned: i64, from: [i64; 2], to: [i64; 2], lying: bool) -> Passed {
+    use replica::bodies::{Class, SkillShape, Want};
+    use sim::controller::{Part, Stance};
+    let things = [boxes("rails", [0, 0], [900, 1550], 2000, RAILS)];
+    let (mut t, g, _) = yard(&things, [-7000, -7000, 7000, 7000]);
+    let build = of_height(2000);
+    let frame = Frame {
+        node: g,
+        slot: None,
+    };
+    let on = |[x, z]: [i64; 2]| Vec3::new(x * 1000, 0, z * 1000);
+    let along = Quat::from_yaw_mdeg(turned.rem_euclid(360) * 1000).unwrap();
+    let s = &t.surfaces_for(build.size).unwrap()[&g];
+    let walker = s
+        .place_built(id(2), frame, on(from), Quat::IDENTITY, build)
+        .unwrap();
+    let sleeper = t.surfaces[&g].place(id(3), frame, on(at), along).unwrap();
+    let (mut r, mut l) = (Runner::new(TICK), Ladder::new());
+    let c = &mut r.controller;
+    c.add_built(common::humanoid(), walker, build).unwrap();
+    c.add(common::humanoid(), sleeper).unwrap();
+    if lying {
+        let legs = SkillShape {
+            name: replica::encode::Name::new("test:lie").unwrap(),
+            claims: vec![Want::All(Class::Locomotion)],
+            blocks: Vec::new(),
+            cancelled_by: Vec::new(),
+        };
+        let held = c.claim(id(3), &legs).unwrap();
+        c.set(id(3), held, Part::Stance(Stance::Lie)).unwrap();
+    }
+    let end = along.rotate(Vec3::new(570_000, 0, 0)).unwrap();
+    let to = on(to);
+    let way = walk(&mut r, &mut t, walker, SPEED, g, to).expect("a plan");
+    l.add(id(2), id(10_001), SPEED, g, to, way);
+    let mut w = Passed {
+        ended: None,
+        ticks: 0,
+        middle: i64::MAX,
+        ends: i64::MAX,
+        out: 0,
+        under: false,
+    };
+    while !r.runs.is_empty() && w.ticks < 600 {
+        l.step(&mut r, &mut t).unwrap();
+        w.ticks += 1;
+        let p = r.controller.body(id(2)).unwrap().pose.position;
+        w.under |= under_a_rail(p);
+        w.out = w.out.max(p.x.abs());
+        let q = r.controller.body(id(3)).unwrap().pose.position;
+        let far = |k: i64| {
+            let d = [p.x - q.x - k * end.x, p.z - q.z - k * end.z];
+            (d[0].pow(2) + d[1].pow(2)).isqrt()
+        };
+        w.middle = w.middle.min(far(0));
+        w.ends = w.ends.min(far(1).min(far(-1)));
+    }
+    w.ended = r.ended.get(&id(2)).map(|(_, how)| how.clone());
+    w
+}
+
+/// zz
+#[test]
+fn headroom_along_a_rail_past_somebody_who_lies_beside_it() {
+    let (mut n, mut lost, mut edge, mut also) = (0, 0, 0, 0);
+    for lies in (-460..=460).step_by(40) {
+        for turned in [0, 10, 20, 30, 45, 60, 75, 90, 105, 120, 135, 150, 160, 170] {
+            for from in [-200, 0, 200] {
+                let run = |lying| past_in_the_strip([lies, 0], turned, [from, -1833], [0, 1740], lying);
+                let (a, b) = (run(true), run(false));
+                n += 1;
+                let edged = a.out > 457_000;
+                edge += u32::from(edged);
+                let is_lost = !a.there() && b.there();
+                lost += u32::from(is_lost);
+                also += u32::from(!b.there());
+                let late = a.ticks > b.ticks + 40;
+                if a.under || is_lost || late || !b.there() || (edged && a.there() && a.ends.min(a.middle) >= 300_000) {
+                    println!("#10258 at {lies} turned {turned} from {from}: lying {:?} {} ticks, middle {} ends {} out {} under {}; standing {:?} {} ticks, middle {} out {}",
+                        a.ended, a.ticks, a.middle / 1000, a.ends / 1000, a.out / 1000, a.under, b.ended, b.ticks, b.middle / 1000, b.out / 1000);
+                }
+            }
+        }
+    }
+    println!("#10258 {n} layouts: {lost} lost, {also} that end so past one who stands, {edge} at the edge");
+}
