@@ -121,6 +121,18 @@ export const STOPS = [
   return { id: s.id, dir: u, at: [r1(a[0] + (b[0] - a[0]) * s.t - u[1] * (LANE + STOP)), r1(a[1] + (b[1] - a[1]) * s.t + u[0] * (LANE + STOP))] };
 });
 
+// --- the train's two halts -----------------------------------------------------------------------------------------------
+/** The train goes along the railway, there and back, between a halt across the highway from Avenue A and one where the
+ *  rails come nearest to the camp. A halt stands `HALT` metres from the middle of the rails, on the highway's side. */
+export const HALT = 3.2;
+export const HALTS = [
+  { id: 'town', on: [RAILWAY[6], RAILWAY[7]], t: 0.14 },
+  { id: 'camp', on: [RAILWAY[10], RAILWAY[11]], t: 0.19 },
+].map(({ id, on: [a, b], t }) => { const u = unit(a, b), rail = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; return { id, dir: u, rail, at: [r2(rail[0] - u[1] * HALT), r2(rail[1] + u[0] * HALT)] }; });
+/** From behind a halt on foot: over the highway to Avenue A, and over the flats to the tyre ring. */
+const behind = ({ at, dir }) => [r1(at[0] - dir[1] * 1.4), r1(at[1] + dir[0] * 1.4)];
+export const HALT_PATHS = [['town', [behind(HALTS[0]), [-1876, 444]]], ['camp', [behind(HALTS[1]), [-300, -330], [-185, -212]]]];
+
 // --- the sea and the land above it ----------------------------------------------------------------------------------
 export const SHORE = [[-2800, 1640], [-1500, 1660], [-600, 1720], [0, 1780], [900, 1880], [1800, 2000], [2600, 2060]];
 export const SEA_LEVEL = -1.2;

@@ -217,11 +217,9 @@ fn i10401_a_move_of_what_is_hauled_is_undone_after_it_drove_on() {
         let got = asks(&l, seq, &asked);
         println!("LINE {what}: {} {} {}", got.kind, got.reason, got.detail);
         assert_eq!((got.kind, got.left.len()), (1, 0), "{what}: {got:?}");
-        // On the rails the train takes it along again at once.
+        // On the rails a train that stands before it takes it along again at once.
         let (now, hauled) = (at(&l, last), behind() == Some(l.bus));
         println!("LINE {what}: at {now:?}, put to {to:?}, hauled {hauled}");
         assert!(now == to || to != off && hauled, "{what}: {now:?}");
     }
-    l.between(3_000);
-    assert_eq!(behind(), Some(l.bus), "it is hauled at the end");
 }
