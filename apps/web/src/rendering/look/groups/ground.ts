@@ -187,10 +187,11 @@ registerLookFrame({
     const direct = luminance(light.sun.color, light.sun.intensity) * Math.max(0, sun.y), rest = luminance(light.hemi.color, light.hemi.intensity);
     if (skyline) {
       skyline.step(sun, shot ? Infinity : now + FAR_MS); skyline.group.visible = skyline.ready; skyline.picture.visible = !skyline.ready;
+      skyline.group.visible = true; // the plain is there first, before the picture; what is new is not seen yet
       if (plain) { const s = rockUniforms, own = plain.color; tint(s.uRockDust.value.set(v.dustColor), own, v.own); tint(s.uRockSand.value.set(v.sandColor), own, v.own * 0.6); tint(s.uRockStone.value.set(v.rockColor), own, v.own); }
       readFarSky(scene, skyline.air, record.sky.kind, record.sky.drawn);
     }
-    u.uGroundOwn.value.z = skyline?.ready ? 0 : 1;
+    u.uGroundOwn.value.z = skyline?.plainReady ? 0 : 1;
     if (v.stones > 0) {
       if (!stones) { tail = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); tail.name = 'look ground tail'; tail.defines = { ...tail.defines, GROUND_TAIL: '' }; grounds.add(tail); stones = new GroundStones(tail); scene.add(stones.group); }
       stones.light(sun, direct > 0 ? Math.min(0.9, direct / (direct + rest + 0.25)) : 0, u.uGroundDust.value);
