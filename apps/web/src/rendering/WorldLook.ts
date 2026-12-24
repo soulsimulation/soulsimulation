@@ -244,6 +244,15 @@ void main() {
 	gl_FragColor = uDebug > 0.5 ? vec4( vec3( ao ), 1.0 ) : vec4( c.rgb * mix( 1.0, ao, uStrength ), 1.0 );
 }`;
 
+/** The picture as WorldPost has just drawn it, for what the look does with it before the canvas. */
+export type SceneDrawn = { renderer: THREE.WebGLRenderer; camera: THREE.PerspectiveCamera; target: THREE.WebGLRenderTarget; output: THREE.WebGLRenderTarget | null;
+  /** The page's contact shading and how much of it counts; null when it was left out. */
+  contact: THREE.Texture | null; strength: number };
+/** While one stands here for a scene (rendering/look/scene-passes.ts fills it in), the scene is drawn into a half-float
+ *  target and `finish` writes the output; false: the page's own composite does, which can read that target as well. */
+export type SceneFinish = { ownContact: boolean; begin(): void; end(): void; finish(drawn: SceneDrawn): boolean };
+export const sceneFinish = new WeakMap<THREE.Scene, SceneFinish>();
+
 /** One per live view. render() replaces renderer.render(scene, camera) for the main picture. */
 export class WorldPost {
   private readonly size = new THREE.Vector2();
@@ -269,44 +278,50 @@ export class WorldPost {
     this.composite = mat(COMPOSITE_FRAG, { tColor: { value: null }, tAo: { value: null }, uStrength: { value: 0.6 }, uDebug: { value: typeof location !== 'undefined' && new URLSearchParams(location.search).get('post') === 'ao' ? 1 : 0 } });
     this.quad = new THREE.Mesh(geometry, this.ao); this.quad.frustumCulled = false; this.quadScene.add(this.quad);
   }
-  private ensure(renderer: THREE.WebGLRenderer) {
+  private ensure(renderer: THREE.WebGLRenderer, half: boolean) {
     renderer.getDrawingBufferSize(this.size);
     const w = Math.max(1, Math.floor(this.size.x)), h = Math.max(1, Math.floor(this.size.y));
-    if (this.target && this.target.width === w && this.target.height === h) return;
+    if (this.target && this.target.width === w && this.target.height === h && (this.target.texture.type === THREE.HalfFloatType) === half) return;
     this.disposeTargets();
     const depthTexture = new THREE.DepthTexture(w, h); depthTexture.type = THREE.FloatType;  // 32-bit float depth: 24-bit steps band the occlusion on near ground
     // 4× MSAA at one drawing-buffer pixel per CSS pixel, 2× on high-density screens (their pixels are already small)
-    const target = new THREE.WebGLRenderTarget(w, h, { samples: renderer.getPixelRatio() >= 1.5 ? 2 : 4, depthBuffer: true, depthTexture, type: THREE.UnsignedByteType });
+    const target = new THREE.WebGLRenderTarget(w, h, { samples: renderer.getPixelRatio() >= 1.5 ? 2 : 4, depthBuffer: true, depthTexture, type: half ? THREE.HalfFloatType : THREE.UnsignedByteType });
     target.texture.colorSpace = THREE.SRGBColorSpace;
     // ... but stored as plain RGBA8 (display-encoded bytes, read back raw): the multisample buffer is RGBA8 for XR targets
-    target.texture.internalFormat = 'RGBA8';
+    target.texture.internalFormat = half ? 'RGBA16F' : 'RGBA8';
     // draw into it exactly as into the canvas: three tone-maps and encodes for XR targets (WebGLRenderer, WebGLPrograms)
     (target as unknown as { isXRRenderTarget: boolean }).isXRRenderTarget = true;
     target.texture.generateMipmaps = false; target.texture.minFilter = target.texture.magFilter = THREE.NearestFilter;
     // occlusion at half the CSS resolution: half the drawing buffer at ratio 1, a quarter on high-density screens
-    const shift = renderer.getPixelRatio() >= 1.5 ? 2 : 1, hw = Math.max(1, w >> shift), hh = Math.max(1, h >> shift), half = () => { const t = new THREE.WebGLRenderTarget(hw, hh, { depthBuffer: false, type: THREE.UnsignedByteType }); t.texture.generateMipmaps = false; t.texture.minFilter = t.texture.magFilter = THREE.LinearFilter; return t; };
-    this.target = target; this.aoTarget = half(); this.blurTarget = half();
+    const shift = renderer.getPixelRatio() >= 1.5 ? 2 : 1, hw = Math.max(1, w >> shift), hh = Math.max(1, h >> shift), small = () => { const t = new THREE.WebGLRenderTarget(hw, hh, { depthBuffer: false, type: THREE.UnsignedByteType }); t.texture.generateMipmaps = false; t.texture.minFilter = t.texture.magFilter = THREE.LinearFilter; return t; };
+    this.target = target; this.aoTarget = small(); this.blurTarget = small();
   }
   /** Draw scene through the look pass; falls back to a plain draw (and stays there) if a target cannot be made. */
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
     if (this.failed || !(camera as THREE.PerspectiveCamera).isPerspectiveCamera) { renderer.render(scene, camera); return; }
     const previous = renderer.getRenderTarget(), autoReset = renderer.info.autoReset;
     try {
-      this.ensure(renderer);
+      const finish = sceneFinish.get(scene), shaded = !finish?.ownContact;
+      this.ensure(renderer, finish !== undefined);
       const target = this.target!, aoTarget = this.aoTarget!, blurTarget = this.blurTarget!;
       if (autoReset) renderer.info.reset();
       renderer.info.autoReset = false;
-      renderer.setRenderTarget(target); renderer.render(scene, camera);
+      renderer.setRenderTarget(target); finish?.begin();
+      try { renderer.render(scene, camera); } finally { finish?.end(); }
       const cam = camera as THREE.PerspectiveCamera; // projection as drawn (scene.onBeforeRender fits the near plane)
-      const u = this.ao.uniforms, p = this.params;
-      u.tDepth.value = target.depthTexture; u.uProjInv.value.copy(cam.projectionMatrixInverse); u.uDepthSize.value.set(target.width, target.height);
-      u.uTexel.value.set(1 / aoTarget.width, 1 / aoTarget.height);
-      u.uProjScale.value.set(cam.projectionMatrix.elements[0] * 0.5, cam.projectionMatrix.elements[5] * 0.5);
-      u.uRadius.value = p.radius; u.uIntensity.value = p.intensity; u.uFadeFar.value = p.fadeFar;
-      this.quad.material = this.ao; renderer.setRenderTarget(aoTarget); renderer.render(this.quadScene, this.quadCamera);
-      const b = this.blur.uniforms; b.tDepth.value = target.depthTexture; b.uProjInv.value.copy(cam.projectionMatrixInverse); b.uDepthSize.value.set(target.width, target.height); b.tAo.value = aoTarget.texture; b.uTexel.value.set(1 / aoTarget.width, 1 / aoTarget.height);
-      this.quad.material = this.blur; renderer.setRenderTarget(blurTarget); renderer.render(this.quadScene, this.quadCamera);
-      const c = this.composite.uniforms; c.tColor.value = target.texture; c.tAo.value = blurTarget.texture; c.uStrength.value = p.strength;
+      const p = this.params;
+      if (shaded) {
+        const u = this.ao.uniforms;
+        u.tDepth.value = target.depthTexture; u.uProjInv.value.copy(cam.projectionMatrixInverse); u.uDepthSize.value.set(target.width, target.height);
+        u.uTexel.value.set(1 / aoTarget.width, 1 / aoTarget.height);
+        u.uProjScale.value.set(cam.projectionMatrix.elements[0] * 0.5, cam.projectionMatrix.elements[5] * 0.5);
+        u.uRadius.value = p.radius; u.uIntensity.value = p.intensity; u.uFadeFar.value = p.fadeFar;
+        this.quad.material = this.ao; renderer.setRenderTarget(aoTarget); renderer.render(this.quadScene, this.quadCamera);
+        const b = this.blur.uniforms; b.tDepth.value = target.depthTexture; b.uProjInv.value.copy(cam.projectionMatrixInverse); b.uDepthSize.value.set(target.width, target.height); b.tAo.value = aoTarget.texture; b.uTexel.value.set(1 / aoTarget.width, 1 / aoTarget.height);
+        this.quad.material = this.blur; renderer.setRenderTarget(blurTarget); renderer.render(this.quadScene, this.quadCamera);
+      }
+      if (finish?.finish({ renderer, camera: cam, target, output: previous, contact: shaded ? blurTarget.texture : null, strength: p.strength })) return;
+      const c = this.composite.uniforms; c.tColor.value = target.texture; c.tAo.value = blurTarget.texture; c.uStrength.value = shaded ? p.strength : 0;
       this.quad.material = this.composite; renderer.setRenderTarget(previous); renderer.render(this.quadScene, this.quadCamera);
     } catch (e) {
       this.failed = true; console.warn('look pass unavailable; drawing directly', e);

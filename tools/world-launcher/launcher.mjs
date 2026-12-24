@@ -17,7 +17,7 @@
 //   GET  /__sim/templates.json   genesis templates (worlds/templates/*.json) + the empty plain; where New world goes to
 //                                the new engine, its published templates instead (also worlds.json's `templates`)
 //   GET  /__sim/my-souls.json    my-souls/1 (#2466): the signed-in account's own Souls across these worlds (my-souls.mjs), read
-//                                from each world's store (a sleeping world stays asleep; a moved world's from the v2 directory); 401 signed out. GET /__sim/soul-photo/
+//                                from each world's store (a sleeping world stays asleep; a moved world's from the v2 directory; `whole: false` when that could not be read, #9875); 401 signed out. GET /__sim/soul-photo/
 //                                <slug>/<soulId>/<sha256>.png: a live Soul's stored photo or portrait by its hash, immutable
 //   POST /__sim/worlds           {name, template} → creates, waits for /healthz → {slug, url}
 //                                with a cutover binding (or --create-on-new-engine, SOULS_V2_CREATE=1; off: --no-create-on-new-engine,
@@ -149,6 +149,7 @@ import { readLive, serveMetrics } from './metrics.mjs';   // lane L7
 import { readAlertProblems } from './telemetry/alerts.mjs';   // #2541
 import { defaultSiteLog, newEngineClock, soulPathId, withInlineConfig, withWorldClock, withWorldMeta } from './page-meta.mjs';
 import { soulNames } from './soul-names.mjs';
+import { addresses, partsOf, slugOf, thingsJson, thingsLines, worldThings } from './things.mjs';
 import { addressKey, forwardedAddress } from './address-key.mjs';
 import { archiveWorld, archivedSlugs, audit, listArchive, readAudit, restoreWorld, tokenLabel } from './worldops.mjs';
 import { isUnlisted, publicWorlds } from './listing.mjs';
@@ -360,6 +361,35 @@ export async function openLauncher(cfg = {}) {
     const soulName = stream ? await namesReader.nameOf(new URL(stream, cfg.soulNamesOrigin ?? publicOrigin).href, meta.soul, cutover.replicaFiles(w)) : null;
     return soulName ? { ...meta, soulName } : meta;
   };
+  /** #10216: what stands in a world, and one of its places as one GLB (things.mjs): read from the world's public stream
+   *  where a viewer reads it, its models from its own gateway (the uploads any viewer is served). Answers true when it
+   *  took the request; a world without a stream of its own, or an unlisted one, has none (as its llms.txt). */
+  const thingsReader = worldThings({ log: (s) => log(s), ...cfg.worldThings });
+  async function worldThingsRoute(req, res, slug, rest) {
+    const file = rest === '/things.json' ? null : /^\/things\/([^/]{1,200})\.glb$/.exec(rest)?.[1];
+    if (file === undefined || (req.method !== 'GET' && req.method !== 'HEAD')) return false;
+    const w = registry.get(slug) ?? routeOnlyWorld(slug), stream = cutover?.v2Stream(w), replica = stream ? cutover.replicaFiles(w) : null, gateway = stream ? cutover.gatewayAt(w) : null;
+    if (!w || !stream || !replica || !gateway) return false;
+    if (isUnlisted(w)) { json(res, 404, { ok: false, code: 'world.unlisted' }); return true; }
+    const url = `${publicOrigin}${wp(w.slug)}/`, open = { 'access-control-allow-origin': '*' };   // any page may load them, as any viewer may
+    const world = { key: w.slug, name: w.name ?? w.slug, url, stream: new URL(stream, cfg.soulNamesOrigin ?? publicOrigin).href, uploads: `http://${gateway.host}:${gateway.port}/v2/uploads/`, replica };
+    const who = behindProxy ? addressKey(req.headers['x-forwarded-for']) : null;   // #2543
+    try {
+      const { things, readAt } = await thingsReader.list(world, who);
+      if (file === null) { json(res, 200, thingsJson(things, { name: world.name, url, readAt }), { ...open, 'cache-control': 'public, max-age=60' }); return true; }
+      const { by, names } = addresses(things), hit = by.get(slugOf(file));
+      if (!hit) { json(res, 404, { ok: false, code: 'things.unknown', message: `Nothing here is called ${slugOf(file) || 'that'}. These places are: ${[...names].filter(([v]) => v.outline).map(([, n]) => n).join(', ') || 'none'}. Every thing is in ${url}things.json.` }, open); return true; }
+      if (hit.kind) { res.writeHead(302, { ...open, location: `${wp(w.slug)}/v2/uploads/${hit.kind.model}`, 'cache-control': 'no-cache' }).end(); return true; }
+      const got = await thingsReader.glb(world, hit.place, partsOf(things, hit.place), who), etag = `"${got.etag}"`, left = got.left.reduce((n, x) => n + x.count, 0);
+      const head = { ...open, etag, 'cache-control': 'public, max-age=60', 'access-control-expose-headers': 'x-left-out', ...(left ? { 'x-left-out': `${left}; see things.json` } : {}) };
+      if (req.headers['if-none-match'] === etag) { res.writeHead(304, head).end(); return true; }
+      res.writeHead(200, { ...head, 'content-type': 'model/gltf-binary', 'content-length': got.bytes.length, 'content-disposition': `inline; filename="${names.get(hit.place)}.glb"` }).end(req.method === 'HEAD' ? undefined : got.bytes);
+    } catch (e) {
+      if (!e?.code || !e.status) throw e;
+      json(res, e.status, { ok: false, code: e.code, message: e.message }, { ...open, 'cache-control': 'no-store', ...(e.retryS ? { 'retry-after': String(e.retryS), 'access-control-expose-headers': 'retry-after' } : {}) });
+    }
+    return true;
+  }
   /** A world page (`html` of `meta`): at once, or on a Soul's path once its name is read or the bound has passed. */
   const sendPage = (req, res, w, meta, render, head) => {
     const send = (m) => { const body = Buffer.from(render(m)); res.writeHead(200, { ...head, 'content-length': String(body.length) }).end(req.method === 'HEAD' ? undefined : body); };
@@ -389,11 +419,11 @@ export async function openLauncher(cfg = {}) {
   if (oldRoot && B) throw new Error('launcher: --old-worlds-root serves the original worlds at the site root; drop --base');
   if (oldRoot && !authEnvFile) throw new Error('launcher: --old-worlds-root needs --auth-env (the original worlds sign in with Clerk)');
   const redirects = oldRoot ? redirectSwitch(join(dataDir, 'redirects.json'), log) : null;
-  const registry = new Registry(dataDir);
+  const registry = new Registry(dataDir, { keep: true, log });
   // #4986: the web build's files as a set the asset CDN can hold whole; the routed page loads its code from the CDN once
   // the launcher has seen that set's marker there (cutover.mjs `appCdn`). `cfg.edgeFetch` stands in for fetch in tests.
   const webFiles = appFiles(webDir);
-  const cutover = cutoverFence({ binding: cfg.cutoverBinding, log, ...(cfg.cutoverBindingFile ? { file: cfg.cutoverBindingFile } : {}), ...(cfg.edgeFetch ? { fetcher: cfg.edgeFetch } : {}), appSet: () => webFiles()?.set ?? null });
+  const cutover = cutoverFence({ binding: cfg.cutoverBinding, keep: join(dataDir, 'cutover-binding.json.kept'), log, ...(cfg.cutoverBindingFile ? { file: cfg.cutoverBindingFile } : {}), ...(cfg.edgeFetch ? { fetcher: cfg.edgeFetch } : {}), appSet: () => webFiles()?.set ?? null });
   /** D2b (0.134): a registry world its binding routes to the new engine (switched): the launcher never starts, wakes or
    *  keeps its old process; its page, views and reads are answered here (oldCold). A world turned back is old again. */
   const moved = (w) => !!w && !w.routeOnly && !!cutover?.v2Stream(w);
@@ -564,7 +594,7 @@ export async function openLauncher(cfg = {}) {
     const all = [...registry.worlds, ...routeOnlyWorlds()], souls = new Map(all.map((w) => [w, soulsOf(w)]));
     const shown = publicWorlds(all, (w) => souls.get(w));
     await lookGateways(shown);
-    return { contract: 'local-worlds/1', launcher: 'world-launcher/1', worlds: shown.map((w) => (w.routeOnly ? describeRouteOnly(w) : describe(w))), templates: offeredTemplates(), limits: { maxWorlds: MAX_WORLDS, maxRunning: prod.maxRunning, childPorts: range }, auth: auth ? auth.public : { provider: 'dev' } };
+    return { contract: 'local-worlds/1', launcher: 'world-launcher/1', worlds: shown.map((w) => (w.routeOnly ? describeRouteOnly(w) : describe(w))), templates: offeredTemplates(), ...(v2CreateOn() ? { createAsk: true } : {}), limits: { maxWorlds: MAX_WORLDS, maxRunning: prod.maxRunning, childPorts: range }, auth: auth ? auth.public : { provider: 'dev' } };
   }
 
   /** A world the site admin marked not claimable, while it still has no god: nobody may claim it or mint for it. */
@@ -809,12 +839,13 @@ export async function openLauncher(cfg = {}) {
     if ((made.length || gone.size) && !directory.at) await directoryWorlds();
     for (const w of made.map(routeOnlyWorld)) if (w) moved.set(w.slug, w);
     for (const slug of gone) moved.set(slug, { slug, name: directory.rows.get(slug)?.label?.trim?.() || slug, ...moved.get(slug), archived: true });
-    const newEngine = moved.size ? movedSouls(tok, moved) : Promise.resolve([]);
+    const newEngine = moved.size ? movedSouls(tok, moved) : Promise.resolve({ souls: [], whole: true });
+    const answer = async (here) => { const { souls: there, whole } = await newEngine; return { souls: [...here, ...there], whole }; };
     const opts = { file: (w) => join(registry.worldDir(w.slug), 'sim.db'), worldId: worldIdOf, url: (w) => describe(w).url,
       photo: (w, id, hash) => `${B}/__sim/soul-photo/${w.slug}/${encodeURIComponent(id)}/${hash}.png` };
     const souls = accountSouls(worlds, account, opts);
     const live = [...new Set(souls.flatMap((s) => s.worlds.map((x) => x.slug)))].filter((slug) => pool.status(slug).status === 'running');
-    if (!live.length) return [...souls, ...await newEngine];
+    if (!live.length) return answer(souls);
     const current = new Map();
     await Promise.all(live.map(async (slug) => {
       try {
@@ -823,20 +854,24 @@ export async function openLauncher(cfg = {}) {
         current.set(slug, new Map((Array.isArray(me?.souls) ? me.souls : []).flatMap((s) => typeof s?.profile?.photo?.hash === 'string' ? [[s.id, s.profile.photo.hash]] : [])));
       } catch { /* its stored portrait stands */ }
     }));
-    return [...accountSouls(worlds, account, { ...opts, current }), ...await newEngine];
+    return answer(accountSouls(worlds, account, { ...opts, current }));
   }
   // MS (0.132.1): the directory's list of the person's own Souls (`POST /v1/account/souls`), asked with their own sign-in
   // as the directory checks it (a local dev sign-in as its test person, as the page's view-token exchange does), so it
   // answers that account's Souls and no one else's. `moved` maps a new-engine world name to its launcher world, or to
-  // `{ slug, name }` (and `archived`) of a world with no old twin.
+  // `{ slug, name }` (and `archived`) of a world with no old twin. `whole` (#9875): false when the directory could not say
+  // which Souls there are, so that none listed is not read as none owned.
   const directoryUrl = (cfg.v2DirectoryUrl ?? process.env.SOULS_V2_DIRECTORY ?? 'http://127.0.0.1:7310').replace(/\/$/, '');   // the install's (v2/docs/runbook/install.md)
   async function movedSouls(tok, moved) {
     const dev = !auth && tok.startsWith('dev:');
     try {
       const r = await fetch(`${directoryUrl}/v1/account/souls`, { method: 'POST', signal: AbortSignal.timeout(3000),
         headers: { 'content-type': 'application/json', ...(dev ? {} : { authorization: `Bearer ${tok}` }) }, body: JSON.stringify(dev ? { test_person: tok.slice(4, 40) } : {}) });
-      return r.ok ? directorySouls((await r.json())?.souls, moved, (w) => (auth ? `${wp(w.slug)}/` : `${wp(w.slug)}/?dev=1`)) : [];
-    } catch { return []; }   // the directory unreachable: the moved world's Souls are not listed, every other world's are
+      const d = await r.json();
+      if (r.ok && Array.isArray(d?.souls)) return { souls: directorySouls(d.souls, moved, (w) => (auth ? `${wp(w.slug)}/` : `${wp(w.slug)}/?dev=1`)), whole: true };
+      // a 401 is a sign-in the directory does not take (any more); these two are its own trouble, answered so too (route.rs)
+      return { souls: [], whole: r.status === 401 && !['store', 'no-provider'].includes(d?.refused) };
+    } catch { return { souls: [], whole: false }; }   // unreachable, or too slow: every other world's Souls are listed still
   }
   /** A world the new engine runs: the signed-in person's agents (the page's "your agents", join-api.ts) are the directory's
    *  account logins (account.rs: POST /v1/account/agents, POST /v1/account/agents/<id>/revoke), asked there with their own
@@ -1069,11 +1104,15 @@ export async function openLauncher(cfg = {}) {
   // {key, name, template, label}) as that person, so the world is theirs from its name record on. Each request asks
   // with the token it carries and stays under a minute (a Clerk session token lives about 60 s; Cloudflare gives a
   // request 100 s), so a create that takes longer is resumable:
-  // - the first ask mints the click's key and the world's address (slug); every answer that is not final carries both;
+  // - the first ask carries the click's key, made by the page (`ask`, #9899; without one it is made here), and the world's
+  //   address (slug) is chosen for it; every answer that is not final carries both. An `ask` sent again, its first answer
+  //   lost, is the same create: the same address while this launcher remembers it, else the one the directory made for it;
   // - `world-starting` (placement forks the template, starts the world and registers its route), or a route not yet in
   //   the routes file, answers 202 `world.starting`: the page asks again with the same key and slug and a fresh token,
   //   and the directory answers that key with the same world (never a second one, never `<slug>-2`);
-  // - no answer, or `store-unreachable`, is asked again with the same key within the request; still nothing: 503 with
+  // - `worlds-paused` (some minutes of a release, #9694) answers 503 `worlds.paused` with the key: the page says so and
+  //   asks on;
+  // - no answer, `store-unreachable` or `machine-unreachable` (its host agent restarts), is asked again with the same key within the request; still nothing: 503 with
   //   the key, as resumable as 202 (whether the world was begun is not known, so nothing says it was not);
   // - made and routed: 201, the world served at /w/<slug>/ and listed as a world with no old twin (D2).
   // On (Gene's yes, 24 Nov) wherever a cutover binding is in place, as on soul.game; off with --no-create-on-new-engine
@@ -1089,12 +1128,14 @@ export async function openLauncher(cfg = {}) {
   function resumable(name, key, slug) {
     if (typeof key !== 'string' || !KEY_RE.test(key) || typeof slug !== 'string' || !SLUG_RE.test(slug)) return false;
     const known = issued.get(key);
-    if (known && known.slug !== slug) return false;
+    return !(known && known.slug !== slug) && couldBe(name, slug);
+  }
+  function couldBe(name, slug) {
     const base = slugFor(name), n = slug.startsWith(`${base}-`) ? slug.slice(base.length + 1) : null;
     if (slug !== base && !(n && /^[1-9][0-9]{0,3}$/.test(n) && Number(n) >= 2)) return false;
     return !registry.slugs().has(slug) && !archivedSlugs(dataDir).has(slug);
   }
-  const transientAnswer = (r, d) =>!r || r.status === 502 || r.status === 504 || (r.status === 503 && d.refused === 'store-unreachable');
+  const transientAnswer = (r, d) =>!r || r.status === 502 || r.status === 504 || (r.status === 503 && ['store-unreachable', 'machine-unreachable'].includes(d.refused));
   async function createOnNewEngine(body, authorization) {
     const tok = /^Bearer\s+(\S+)$/i.exec(authorization ?? '')?.[1];
     if (!tok || (!auth && !/^dev:[^\s:]{1,36}$/.test(tok))) return [401, { ok: false, code: 'signin-required', message: 'sign in first: a new world belongs to whoever makes it' }];
@@ -1102,38 +1143,54 @@ export async function openLauncher(cfg = {}) {
     const name = typeof body?.name === 'string' ? body.name.trim().replace(/\s+/g, ' ') : '';
     if (!name || name.length > 40) return [400, { ok: false, code: 'invalid', message: 'name: 1–40 characters' }];
     const template = typeof body?.template === 'string' && body.template ? body.template : 'empty';
-    const resume = body?.key !== undefined || body?.slug !== undefined;
+    const resume = body?.key !== undefined || body?.slug !== undefined, ask = typeof body?.ask === 'string' && KEY_RE.test(body.ask) ? body.ask : null;
+    // the page's own key with an address this launcher has since put right (its answer was lost): the right one
+    if (ask && ask === body.key && issued.has(ask) && couldBe(name, issued.get(ask).slug)) body = { ...body, slug: issued.get(ask).slug };
     if (resume && !resumable(name, body.key, body.slug))
       return [400, { ok: false, code: 'invalid', message: 'key and slug: the ones a 202 or 503 answer for this world gave' }];
     let key = body?.key, slug = body?.slug;
     if (!resume) {
       await directoryWorlds();
       const taken = new Set([...registry.slugs(), ...archivedSlugs(dataDir), ...cutover.routeOnly(), ...directory.rows.keys()]);
-      slug = slugFor(name, taken); key = randomBytes(16).toString('hex');
+      key = ask ?? randomBytes(16).toString('hex');
+      const known = issued.get(key)?.slug;
+      slug = known && resumable(name, key, known) ? known : slugFor(name, taken);
+      if (ask) issued.set(key, { slug, at: issued.get(key)?.at ?? Date.now() });   // from now on: its answer may be lost
     }
+    // #9899: an `ask` this launcher no longer remembers, its world made or begun: the name is taken by that world, so the
+    // address above is another. The directory knows the key and refuses the other address; the creates of this name are
+    // then asked for with the key, and it answers its own alone.
+    const others = ask || resume ? [...new Set([...cutover.routeOnly(), ...directory.rows.keys()])].filter((n) => n !== slug && (directory.rows.get(n)?.label ?? name) === name && couldBe(name, n)).slice(0, 8) : [];
     // the directory's test sign-in stands for the local dev sign-in (as My Souls asks it); a provider token goes as it is
     const bearer = !auth ? `test:${tok.slice(4)}` : tok;
     const until = Date.now() + (cfg.v2CreateBudgetMs ?? 60_000), poll = cfg.v2CreatePollMs ?? 1000;
-    const starting = [202, { ok: true, code: 'world.starting', starting: true, key, slug, retry_after: 2,
+    const starting = () => [202, { ok: true, code: 'world.starting', starting: true, key, slug, retry_after: 2,
       message: 'Your world is still starting. It will appear on the world list when it is ready.' }];
     let r = null, d = {};
     for (;;) {
       r = await fetch(`${directoryUrl}/v1/worlds`, { method: 'POST', headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
         body: JSON.stringify({ key, name: slug, template, label: name, ...(isTimeZone(body?.timeZone) ? { time_zone: body.timeZone } : {}) }), signal: AbortSignal.timeout(Math.max(1000, Math.min(20_000, until - Date.now()))) }).catch(() => null);
       d = await r?.json().catch(() => ({})) ?? {};
+      if (d.refused === 'create-key-reused' && others.length) { slug = others.shift(); continue; }
       if (!transientAnswer(r, d) || until - Date.now() <= poll) break;
       await pause(poll);
     }
+    // #9694: the machine's host agent stayed down for the whole request: said by name, so the page can end with it
+    if (d.refused === 'machine-unreachable')
+      return [503, { ok: false, code: 'worlds.machine-unreachable', key, slug, retry_after: 5, message: 'The machine that makes new worlds does not answer. Ask again: the same world is asked for, never a second one.' }];
     if (transientAnswer(r, d))
       return [503, { ok: false, code: 'directory.unreachable', key, slug, retry_after: 5, message: 'The directory did not answer in time. Ask again: the same world is asked for, never a second one.' }];
-    if (r.status === 503 && d.refused === 'world-starting') return starting;
+    if (r.status === 503 && d.refused === 'world-starting') return starting();
+    // #9694: a release pauses new worlds for some minutes; asked again with this key and address, the same world is made
+    if (r.status === 503 && d.refused === 'worlds-paused')
+      return [503, { ok: false, code: 'worlds.paused', key, slug, retry_after: 10, message: 'New worlds are paused for some minutes while the site is updated. Keep this window open: yours is made as soon as they are back.' }];
     if (r.status !== 200 || d.world?.name !== slug) {
       const status = r.status === 401 ? 401 : r.status === 429 ? 429 : r.status === 409 ? 409 : r.status === 503 ? 503 : 400;
       return [status, { ok: false, code: d.refused ?? `directory.${r.status}`, message: d.refused === 'world-limit-machine' && typeof d.limit === 'string' ? d.limit : `the new engine did not make the world: ${d.refused ?? r.status}${d.detail ? ` (${d.detail})` : ''}`, ...(d.retry_after ? { retry_after: d.retry_after } : {}) }];
     }
     // placement registers the route; the world is served and listed from the moment the routes file names it
     while (!cutover.routeOnly().includes(slug)) {
-      if (Date.now() + poll > until) return starting;
+      if (Date.now() + poll > until) return starting();
       await pause(poll);
     }
     // the list's copy of the directory's rows, from an ask that starts after the row exists
@@ -1986,9 +2043,9 @@ export async function openLauncher(cfg = {}) {
       // #4986: the web build's own files, for the mirror to the asset CDN: names and hashes of public, immutable files
       if (path === '/__sim/app-files.json' && req.method === 'GET') { const list = webFiles(); json(res, list ? 200 : 404, list ?? { ok: false, code: 'app-files.none', message: `This web build has no set of files that can be copied whole: ${webFiles.problem()}.` }); return; }
       if (path === '/__sim/my-souls.json' && req.method === 'GET') {
-        const souls = await mySouls(req.headers.authorization);
-        if (!souls) { json(res, 401, { ok: false, code: 'signin-required', message: 'sign in to see your Souls' }, { vary: 'authorization' }); return; }
-        json(res, 200, { contract: 'my-souls/1', souls }, { vary: 'authorization' }); return;
+        const mine = await mySouls(req.headers.authorization);
+        if (!mine) { json(res, 401, { ok: false, code: 'signin-required', message: 'sign in to see your Souls' }, { vary: 'authorization' }); return; }
+        json(res, 200, { contract: 'my-souls/1', ...mine }, { vary: 'authorization' }); return;
       }
       const photoGet = (req.method === 'GET' || req.method === 'HEAD') && /^\/__sim\/soul-photo\/([a-z][a-z0-9-]{0,31})\/([A-Za-z0-9_-]{1,100})\/([a-f0-9]{64})\.png$/.exec(path);
       if (photoGet) {
@@ -2016,7 +2073,7 @@ export async function openLauncher(cfg = {}) {
         // W1: asking again for a world this launcher began (the key it gave back, within 10 minutes) is not another create
         for (const [k, v] of issued) if (Date.now() - v.at > 10 * 60_000) issued.delete(k);
         const v2Create = v2CreateOn();
-        const again = v2Create && typeof body?.key === 'string' && issued.get(body.key)?.slug === body.slug;
+        const again = v2Create && (typeof body?.key === 'string' && body.key !== body.ask ? issued.get(body.key)?.slug === body.slug : typeof body?.ask === 'string' && issued.has(body.ask) && typeof body.name === 'string' && couldBe(body.name.trim(), issued.get(body.ask).slug));
         if (!again && recent.length >= createLimit) { json(res, 429, { ok: false, code: 'slow-down', message: `at most ${createLimit} new worlds per 10 minutes from one place` }, { 'retry-after': '120' }); return; }
         // counted from the ask, so creates still in flight count; given back (this one slot) when the answer is a plain
         // refusal or the create throws
@@ -2030,7 +2087,7 @@ export async function openLauncher(cfg = {}) {
           out = await run;
         } finally { if (!again && (!out || (out[0] >= 400 && !out[1].key))) giveBack(); }
         if (out[1].key) issued.set(out[1].key, { slug: out[1].slug, at: issued.get(out[1].key)?.at ?? Date.now() });
-        else issued.delete(body?.key);   // made (201) or finally refused: nothing left to resume
+        else if (out[0] !== 201) { issued.delete(body?.key); issued.delete(body?.ask); }   // finally refused: nothing left to resume; a 201 may be lost on its way (#9899)
         if (out[0] === 201) worldsCreated++;
         json(res, out[0], out[1], out[1].retry_after ? { 'retry-after': String(out[1].retry_after) } : {}); return;
       }
@@ -2195,7 +2252,7 @@ export async function openLauncher(cfg = {}) {
         const running = registry.worlds.filter((w) => pool.status(w.slug).status === 'running').length;
         const host = hostHealth(dataDir); // deploy/host-health.mjs (timer): `hostOk` (+ short `hostCodes` when not ok) public, the numbers loopback-only
         // lane L1: the guard's findings now, not at the timer's next run: wedged, held, crashloop, bootSlow, halted (codes public, texts loopback)
-        const worldProblems = pool.problems(), wcodes = [...new Set([...worldProblems.map((x) => x.code), ...readAlertProblems(dataDir).map((x) => x.code), ...(diskLow() ? ['disk'] : [])])];   // #2541: firing telemetry alerts too; #2538: the launcher's own disk floor raises `disk` now
+        const worldProblems = pool.problems(), wcodes = [...new Set([...worldProblems.map((x) => x.code), ...readAlertProblems(dataDir).map((x) => x.code), ...(diskLow() ? ['disk'] : []), ...(cutover?.kept?.() ? ['binding-kept'] : []) /* #9991 */])];   // #2541: firing telemetry alerts too; #2538: the launcher's own disk floor raises `disk` now
         // the alerts file read now supersedes the timer's copy of it, so a resolved alert clears at once
         const hc = host && !host.ok ? (host.codes ?? []).filter((c) => !c.startsWith('alert:')) : [];
         const hostOk = (host ? host.ok || (host.codes?.length > 0 && !hc.length) : true) && !wcodes.length, hostCodes = [...new Set([...hc, ...wcodes])];
@@ -2218,10 +2275,11 @@ export async function openLauncher(cfg = {}) {
             if (oldCold(w)) await directoryWorlds();   // its Soul count is the directory's (at most every 10 s)
             const row = w.routeOnly ? describeRouteOnly(w) : describe(w);
             res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'cache-control': 'no-cache' })
-              .end(req.method === 'HEAD' ? undefined : worldLlmsTxt({ ...row, description: templateDescription(row.template) }, { origin: publicOrigin, base: B }));
+              .end(req.method === 'HEAD' ? undefined : worldLlmsTxt({ ...row, description: templateDescription(row.template) }, { origin: publicOrigin, base: B, things: cutover?.v2Stream(w) ? thingsLines(`${publicOrigin}${wp(w.slug)}/`) : [] }));
             return;
           }
         }
+        if (await worldThingsRoute(req, res, world, plain.slice(`/w/${world}`.length))) return;   // #10216
         // a world's site routes answer the relay above, never the public proxy
         if (path.startsWith(`/w/${world}/v1/site/`)) { json(res, 404, { ok: false, code: 'not-found' }); return; }
         await toWorld(req, res, world, url); return;

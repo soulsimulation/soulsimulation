@@ -13,7 +13,7 @@ export type Section = 'agent' | 'forsake';
 export type Outcome = 'done' | 'failed' | 'withdrawn';
 export type Presence = 'listening' | 'working' | 'recent' | 'away';
 export type TicketFocus = { x: number; y: number; z: number; span: number; label?: string; count: number };
-export type Ticket = { id: string; text: string; state: 'sent' | 'delivered' | 'acknowledged'; sentAt: number; deliveredAt?: number; acknowledgedAt?: number; reply?: string; outcome?: Outcome; focus?: TicketFocus; touched?: number };
+export type Ticket = { id: string; text: string; state: 'sent' | 'delivered' | 'acknowledged'; sentAt: number; deliveredAt?: number; acknowledgedAt?: number; reply?: string; outcome?: Outcome; focus?: TicketFocus; touched?: number; /** #9886, a v2 world: when an unanswered command lapses. */ until?: number; /** #9885: the page's connection broke while it was open, so what came of it is not known. */ missed?: true };
 export type GodInbox = { /** G1: the creator's mailbox on a v2 world (no presence is known there). */ v2?: true; connected: boolean; /** #7517: the gateway has not said yet whether the agent is connected. */ unknown?: true; /** #9073: the page's box socket has been down for a while: the world, not the agent, is what is out of reach. */ unavailable?: true; /** #8060: told by the session exchange, before the creator's box has spoken: the time this word stands until. */ early?: number; presence?: Presence; lastSeenAt: number | null; listenedAt?: number | null; listenerExpiresAt?: number | null; workingUntil?: number | null; latest: Ticket | null; queued?: number; log?: Ticket[] };
 
 type State = { open: boolean; section: Section; inbox: GodInbox | null; inboxError: boolean };
@@ -30,12 +30,14 @@ export function closeGod() { set({ open: false, section: 'agent' }); }
 export function toggleGod() { if (state.open) closeGod(); else openGod(); }
 export function showSection(section: Section) { set({ section }); }
 
-/** Ticket status words, as the owner reads them. */
-export function ticketStatus(t: Ticket): { key: 'pending' | 'progress' | Outcome; word: string } {
+/** Ticket status words, as the owner reads them. #9886: `lapsed` was never read in its time, `unanswered` was. */
+export function ticketStatus(t: Ticket, now = Date.now()): { key: 'pending' | 'progress' | 'unknown' | 'lapsed' | 'unanswered' | Outcome; word: string } {
   if (t.state === 'acknowledged') return t.outcome === 'failed' ? { key: 'failed', word: 'Failed' } : t.outcome === 'withdrawn' ? { key: 'withdrawn', word: 'Withdrawn' } : { key: 'done', word: 'Done' };
+  if (t.missed) return { key: 'unknown', word: 'Not known' };
+  if (t.until !== undefined && now >= t.until) return t.state === 'delivered' ? { key: 'unanswered', word: 'Not answered' } : { key: 'lapsed', word: 'Lapsed' };
   return t.state === 'delivered' ? { key: 'progress', word: 'In progress' } : { key: 'pending', word: 'Pending' };
 }
-export const presenceWord = (p: Presence | undefined, connected: boolean) => p === 'working' && connected ? 'Agent working on a command' : p === 'listening' && connected ? 'Agent listening' : 'Agent not currently listening';
+export const presenceWord = (p: Presence | undefined, connected: boolean) => p === 'working' && connected ? 'Agent working on a command' : p === 'listening' && connected ? 'Agent listening' : connected && p === 'away' ? 'Agent connected, not listening' : 'Agent not currently listening';
 
 /** Expire server-issued availability even if an owner poll fails. Pairing/general activity is not a listener. */
 function freshInbox(inbox: GodInbox, now = Date.now()): GodInbox {

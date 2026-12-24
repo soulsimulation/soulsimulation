@@ -159,6 +159,7 @@ fn tree_rules() -> TreeRules {
         fields: Default::default(),
     };
     TreeRules {
+        sizes: Default::default(),
         kinds: BTreeMap::from([
             (pinned(PLACE), k("place", &["body", "thing"], &[])),
             (pinned(OPEN_GROUND), k("place", &["body", "thing"], &[])),
@@ -279,13 +280,26 @@ fn create_with(
     at: Vec3,
     fields: BTreeMap<u64, Value>,
 ) -> Value {
+    let to = Audience::Everyone;
+    create_for(sequence, (node, to), kind, parent, at, fields)
+}
+
+/// The same, shown to `audience`.
+fn create_for(
+    sequence: u64,
+    (node, audience): (Id, Audience),
+    kind: &str,
+    parent: Id,
+    at: Vec3,
+    fields: BTreeMap<u64, Value>,
+) -> Value {
     Effect {
         envelope: Envelope {
             sequence,
             at: 0,
             cause: Cause::World,
             actor: Actor::World,
-            audience: Audience::Everyone,
+            audience,
             node: parent,
         },
         body: Body::Changes(vec![ChangeRec {
@@ -304,7 +318,7 @@ fn create_with(
                         height: 0,
                     },
                 },
-                audience: Audience::Everyone,
+                audience,
                 fields,
             },
             rest: Rest::new(),
@@ -330,17 +344,36 @@ fn booth_stool() -> Id {
 }
 
 /// What a hall has beside its chairs and stool: nothing, or the booth with its stool, owned by the first walker's Soul
-/// or by nobody.
+/// or by nobody; or, where the booth would be, that stool alone, shown to one Soul: the last walker's or the first's.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Booth {
     None,
     Unowned,
     Owned,
+    ShownToLast,
+    ShownToFirst,
 }
 
 /// The booth's creates, numbered from `next`: the booth on `ground`, a stool in it, and its owner's link.
 fn booth_part(header: &Header, next: u64, ground: Id, booth_is: Booth) -> Part {
     let (b, at) = booth();
+    let shown = match booth_is {
+        Booth::ShownToLast => Some(id(110)),
+        Booth::ShownToFirst => Some(w1()),
+        _ => None,
+    };
+    if let Some(soul) = shown {
+        let to = Audience::Of(soul);
+        let stool = create_for(
+            next,
+            (booth_stool(), to),
+            &pinned(STOOL),
+            ground,
+            at,
+            BTreeMap::new(),
+        );
+        return part_of(header, vec![stool]);
+    }
     let mut effects = vec![
         create(next, b, &pinned(BOOTH), ground, at),
         create(next + 1, booth_stool(), &pinned(STOOL), b, Vec3::ZERO),
@@ -372,6 +405,10 @@ fn booth_part(header: &Header, next: u64, ground: Id, booth_is: Booth) -> Part {
             .to_value(),
         );
     }
+    part_of(header, effects)
+}
+
+fn part_of(header: &Header, effects: Vec<Value>) -> Part {
     Part::read(
         &encode(&Value::Map(BTreeMap::from([
             (1, Value::Bytes(header.hash().to_bytes())),
@@ -1076,6 +1113,16 @@ fn p4d_a_served_sit_is_a_move_record_for_viewers() {
     }
 }
 
+/// Every entry of the world's log.
+fn entries(store: &Mem) -> Vec<Effect> {
+    let log = store.0.lock().unwrap().bytes.clone();
+    let records = recover(&log).unwrap().records.into_iter();
+    let parts = records.filter(|r| !sim::recorder::is_input(r));
+    parts
+        .flat_map(|r| Part::read(&r).unwrap().effects)
+        .collect()
+}
+
 /// The world's log replayed on the hall as built.
 fn replayed(store: &Mem, initial: &Replica) -> Replica {
     let log = store.0.lock().unwrap().bytes.clone();
@@ -1315,14 +1362,20 @@ fn i7290_a_bare_sit_takes_the_nearest_free_seat_and_names_it() {
     assert_eq!(none, Err("form-not-offered".to_owned()));
 }
 
-/// `souls:queue` for the seat of `thing`, to sit on it at the head of its line.
-fn queue_for(c: &mut Client, thing: Id) {
+/// `souls:queue` at `thing`, to take it by `act` at the head of its line, or to stand in it alone; for the role `link`
+/// that one holds, where one is named.
+fn queue_for(c: &mut Client, thing: Id, act: Option<&str>, link: Option<&str>) {
     c.2 += 1;
     let i = Intent {
         actor: Actor::Soul(c.1),
         verb: name("souls:queue"),
         target: Some(Target::Node(thing)),
-        parameters: BTreeMap::from([(1, Value::Text(name("eden:sit")))]),
+        parameters: act
+            .map(|a| (1, Value::Text(name(a))))
+            .into_iter()
+            .chain(link.map(|l| (2, Value::Text(name(l)))))
+            .chain(link.map(|_| (3, Value::Uint(1))))
+            .collect(),
         sequence: c.2,
         basis: Version {
             lineage: LINEAGE,
@@ -1342,9 +1395,10 @@ fn queue_for(c: &mut Client, thing: Id) {
 }
 
 /// #8920: what the first two walkers are answered in a hall, with the booth and its stool or without: a sit by a kind
-/// the hall has none of (its hint names the nearest free seat), a queue for the id the booth's stool has, and a sit by
-/// kind on a stool by each walker in turn (the hall's one open stool takes the first; the second is told none is free,
-/// and where the nearest is). Each answer's name and words, and where the first walker sits.
+/// the hall has none of (its hint names the nearest free seat), a queue for the id the booth's stool has, to sit, to
+/// stand in line and for a role, a sit on it by its id, and a sit by kind on a stool by each walker in turn (the hall's
+/// one open stool takes the first; the second is told none is free, and where the nearest is). Each answer's name and
+/// words, and where the first walker sits.
 fn hidden_seat_answers(tag: &str, booth_is: Booth) -> (Vec<(String, String)>, Option<Id>) {
     let (world, store, initial, path, mut clients) = served_with(tag, false, booth_is);
     let mut out = Vec::new();
@@ -1356,8 +1410,18 @@ fn hidden_seat_answers(tag: &str, booth_is: Booth) -> (Vec<(String, String)>, Op
     };
     sit_by(&mut clients[0], "eden:pew");
     said("sit by a kind not there", &mut clients[0]);
-    queue_for(&mut clients[0], booth_stool());
-    said("queue for the stool in the booth", &mut clients[0]);
+    queue_for(&mut clients[0], booth_stool(), Some("eden:sit"), None);
+    said("queue to sit on the stool in the booth", &mut clients[0]);
+    queue_for(&mut clients[0], booth_stool(), None, None);
+    said("stand in line at the stool in the booth", &mut clients[0]);
+    let role = (Some("test:polish"), Some("test:polisher"));
+    queue_for(&mut clients[0], booth_stool(), role.0, role.1);
+    said(
+        "queue for a role at the stool in the booth",
+        &mut clients[0],
+    );
+    sit_ranked(&mut clients[0], &[Seat::Named(booth_stool())]);
+    said("sit on the stool in the booth by its id", &mut clients[0]);
     sit_by(&mut clients[0], STOOL);
     said("the first sits by kind on a stool", &mut clients[0]);
     sit_by(&mut clients[1], STOOL);
@@ -1365,6 +1429,26 @@ fn hidden_seat_answers(tag: &str, booth_is: Booth) -> (Vec<(String, String)>, Op
     let r = replayed(&store, &initial);
     world.stop();
     let _ = std::fs::remove_file(&path);
+    // What goes to everyone names only what everyone may see (#3915): neither an answer nor an order's entries name it.
+    let all = entries(&store);
+    let stool = encode(&booth_stool().to_value()).unwrap();
+    let named = |e: &&Effect| {
+        let e = encode(&e.to_value()).unwrap();
+        let has = |what: &[u8]| e.windows(what.len()).any(|w| w == what);
+        has(&stool) || has(show(booth_stool()).as_bytes())
+    };
+    let to_all = |e: &&Effect| e.envelope.audience == Audience::Everyone;
+    let told: Vec<&Effect> = all.iter().filter(to_all).filter(named).collect();
+    assert!(told.is_empty(), "{tag}: told to everyone: {told:?}");
+    // An order for it that was taken up is its body's own.
+    let is_order = |e: &&Effect| {
+        let mut events = e.events.iter().flatten();
+        events.any(|v| v.name.as_str() == sim::host::restart::ORDER)
+    };
+    let orders = all.iter().filter(is_order).filter(named);
+    let whose: Vec<Audience> = orders.map(|e| e.envelope.audience).collect();
+    let taken_up = usize::from(out[2].0 == "done");
+    assert_eq!(whose, vec![Audience::Of(w1()); taken_up], "{tag}");
     (out, parent(&r, w1()).0)
 }
 
@@ -1383,22 +1467,48 @@ fn i8920_a_seat_in_a_closed_container_is_never_named_bound_or_queued_for() {
     assert_eq!(sat_without, Some(stool().0));
     // What a hall without it says, so the comparison is not of two empty answers.
     assert_eq!(without[0].0, "place.none-of-kind");
-    assert_eq!(
-        without[1],
-        ("order-target-gone".to_owned(), show(booth_stool()))
-    );
-    assert_eq!(without[2].0, "done");
-    assert_eq!(without[3].0, "place.none-free");
+    for queue in &without[1..4] {
+        let gone = ("order-target-gone".to_owned(), show(booth_stool()));
+        assert_eq!(*queue, gone);
+    }
+    assert_ne!(without[4].0, "done");
+    assert_eq!(without[5].0, "done");
+    assert_eq!(without[6].0, "place.none-free");
     for (name, words) in &hidden[..1] {
         assert!(!words.contains(&show(booth_stool())), "{name}: {words}");
     }
     assert!(
-        !hidden[3].1.contains(&show(booth_stool())),
+        !hidden[6].1.contains(&show(booth_stool())),
         "{:?}",
-        hidden[3]
+        hidden[6]
     );
-    // The owner sees in: the hint names its stool, and its queue is not for a thing that is gone.
-    let (owner, _) = hidden_seat_answers("i8920-owned", Booth::Owned);
-    assert!(owner[0].1.contains(&show(booth_stool())), "{:?}", owner[0]);
-    assert_ne!(owner[1].0, "order-target-gone", "{:?}", owner[1]);
+    // The owner sees in, and may stand in line there, for a thing that is not gone. To sit there it waits no more than
+    // it sits there directly (#3915), so a hint and a sit by kind choose for it from the other seats.
+    let (owner, sat) = hidden_seat_answers("i8920-owned", Booth::Owned);
+    assert_eq!(owner[0], without[0], "the hint: a seat it may sit on");
+    assert_eq!(owner[1].0, "place-out-of-sight", "{:?}", owner[1]);
+    assert!(owner[1].1.contains("choose another place"), "{owner:?}");
+    assert_eq!(owner[2].0, "done", "{:?}", owner[2]);
+    assert_eq!(owner[3].0, "order-queue-role", "{:?}", owner[3]);
+    assert_eq!(owner[4], owner[1], "in line as asked directly");
+    assert_eq!((owner[5].0.as_str(), sat), ("done", Some(stool().0)));
+    assert_eq!(owner[6], without[6]);
+}
+
+/// #3915: a stool in the open that is shown to one Soul alone is that Soul's: it is told of it when it names it; every
+/// answer to another is that of a hall without it. Nobody sits on it, so a hint and a sit by kind choose for its Soul from
+/// the other seats.
+#[test]
+fn i3915_a_seat_shown_to_one_soul_is_that_souls_in_every_answer() {
+    let (without, _) = hidden_seat_answers("i3915-none", Booth::None);
+    let (hidden, sat) = hidden_seat_answers("i3915-hidden", Booth::ShownToLast);
+    assert_eq!(hidden, without, "as if that stool never was");
+    assert_eq!(sat, Some(stool().0), "the open stool");
+    let (its, sat) = hidden_seat_answers("i3915-shown", Booth::ShownToFirst);
+    assert_eq!(its[0], without[0], "the hint: a seat it may sit on");
+    assert_eq!(its[1].0, "place-out-of-sight", "{:?}", its[1]);
+    assert_eq!(its[1], its[4], "in line as asked directly");
+    assert_eq!(its[2].0, "done", "it may stand in line: {:?}", its[2]);
+    assert_eq!((its[5].0.as_str(), sat), ("done", Some(stool().0)));
+    assert_eq!(its[6], without[6]);
 }

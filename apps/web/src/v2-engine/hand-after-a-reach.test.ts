@@ -35,25 +35,29 @@ async function template(name: string) {
 
 /** A take or a put by a standing body: the hand (1 left, 2 right), how far ahead and to the right the thing is (mm), and what cuts the reach
  *  short, µs after the world's moment: a walk, another move, sitting down, or the next reach. */
-type Reach = { mode: 'take' | 'put'; hand: 1 | 2; ahead?: number; aside?: number; walk?: number; move?: [name: string, after: number, lasts: number];
-  /** It sits all along (with a second thing, facing them); it begins to sit down this long after; this long after it takes (or puts) a second thing, with the other hand, so far ahead and aside. */
-  seated?: true; sitsDown?: number; then?: { after: number; ahead: number; aside: number; mode?: 'put' };
-  /** #9685: and this long after the first moment the hand that took the first thing lays it down, so far ahead and aside. */
+type Reach = { mode: 'take' | 'put'; hand: 1 | 2; ahead?: number; aside?: number; walk?: number; move?: [name: string, after: number, lasts: number]; /** How high the first thing's grip lies, mm; 800 if not said. */ high?: number;
+  /** It sits all along (with a second thing or `faces`, facing them); it begins to sit down this long after; this long after it takes (or puts) a second thing, with the other hand, so far ahead and aside. */
+  seated?: true; faces?: true; sitsDown?: number; then?: { after: number; ahead: number; aside: number; mode?: 'put'; /** with the same hand */ own?: true };
+  /** #9685: and this long after the first moment the hand that took the first thing (the second, where the first is laid down) lays it down, so far ahead and aside. */
   lays?: { after: number; ahead: number; aside: number };
+  /** #9788: and this long after the first moment it takes hold of a load at its feet with both hands (known 0.7 s before). */
+  loads?: number;
+  /** #9685: and this long after it laid the first thing down that hand takes it up again. */
+  again?: number;
   /** #9637: it walks up to its place this way (degrees; 0 is straight on), and the world ends the walk, turns it to the thing and
    *  hands the thing over in one tick (the walk's last sample is dated the tick after). */
   walksIn?: number;
   /** After that: this long after the moment the world turns it to face this way (degrees); a second thing taken (`then`) turns it too.
    *  The body's size class. All of it is on a thing that moves along its course, this far a second (mm). */
   turns?: { after: number; to: number }; size?: string; rides?: number; /** The take falls this long after the start of a part of the world's record, µs. */ into?: number;
-  /** What the first thing is, and where its grip is on it (mm); a cup held at 40 mm if not said. */ thing?: { kind: string; grip: [number, number, number] } };
+  /** What the first thing is, and where its grip is on it (mm); a cup held at 40 mm if not said. */ thing?: { kind: string; grip: [number, number, number]; /** what it takes up, m */ box?: { min: [number, number, number]; max: [number, number, number] } } };
 const alongAt = (r: Reach, t: number) => (t - T0) / 1e6 * (r.rides ?? 0) / 1000;
 const DEG = Math.PI / 180;
 function takesOf(r: Reach) {
   const b = new V2Bridge({ rulesVersion: 'hand-after-a-reach/1' }), rot = [Q, 0, 0, 0] as const;
   const worn = r.size ? { body: 'ab'.repeat(32) } : {}, node = (id: string, parent: string | null, kind: string, pos: number[], extra = {}) => ({ id, parent, kind, pos, slot: null as number | null, rot, at: null, ...extra });
   const onTable = { parent: 't.1', slot: 2, pos: [0, 0, 0], rot }, inHand = { parent: 'b.7', slot: r.hand, pos: [0, 0, 0], rot }, cup = node('c.1', 't.1', r.thing?.kind ?? CUP, [0, 0, 0], { slot: 2 });
-  const to = r.mode === 'take' ? inHand : onTable, sits = node('b.7', 't.1', BODY, [0, 0, 0], { ...worn, soul: 'fixture-soul', slot: 1, at: r.seated ? T0 : null }), puts = r.then?.mode === 'put', inOther = { ...inHand, slot: 3 - r.hand }, second = node('c.2', puts ? 'b.7' : 't.1', CUP, [0, 0, 0], { slot: puts ? 3 - r.hand : 3 }), other = puts ? { ...onTable, slot: 3 } : inOther;
+  const to = r.mode === 'take' ? inHand : onTable, sits = node('b.7', 't.1', BODY, [0, 0, 0], { ...worn, soul: 'fixture-soul', slot: 1, at: r.seated ? T0 : null }), puts = r.then?.mode === 'put', inOther = { ...inHand, slot: r.then?.own ? r.hand : 3 - r.hand }, second = node('c.2', puts ? 'b.7' : 't.1', CUP, [0, 0, 0], { slot: puts ? 3 - r.hand : 3 }), other = puts ? { ...onTable, slot: 3 } : inOther;
   const way = (r.walksIn ?? 0) * Math.PI / 180, faces = Math.atan2(r.aside ?? 0, r.ahead ?? 450), stops = AT + 50_000, facing = (a: number) => [Math.round(Math.cos(a / 2) * Q), 0, Math.round(-Math.sin(a / 2) * Q), 0];
   const floor = r.rides === undefined ? 'w.0' : 'r.1', turned = r.turns ? AT + r.turns.after : r.then && r.walksIn !== undefined ? AT + r.then.after : Infinity, turnedTo = r.turns ? r.turns.to * DEG : Math.atan2(r.then?.aside ?? 0, r.then?.ahead ?? 450);
   if (r.size) b.looks([{ hash: 'ab'.repeat(32), size: r.size, legacy: [{ family: 'humanoid' }], resources: [['souls:hand-left', 2, 1], ['souls:hand-right', 2, 2]] }]);
@@ -63,7 +67,7 @@ function takesOf(r: Reach) {
   b.receive({ t: 'snapshot', s: { nodes: [node('w.0', null, 'souls:place@1', [0, 0, 0], { family }), ...(r.rides === undefined ? [] : [node('r.1', 'w.0', 'fixture:ride@1', [0, 0, 0], { course: new Uint8Array([1]) })]),
     node('k.1', null, 'souls:kind@1', [0, 0, 0], { defines: CUP, entry: enc({ owner: 'thing', points: { grip: { role: 'grip', at_mm: [0, 40, 0] } } }) }),
     ...(r.thing ? [node('k.3', null, 'souls:kind@1', [0, 0, 0], { defines: r.thing.kind, entry: enc({ owner: 'thing', points: { grip: { role: 'grip', at_mm: r.thing.grip } } }) })] : []),
-    node('k.2', null, 'souls:kind@1', [0, 0, 0], { defines: TABLE, entry: enc({ owner: 'thing', slots: r.seated || r.sitsDown !== undefined ? { seat: { admits: 'body', posture: 'sit', at_mm: [0, 460, 0], yaw_mdeg: r.seated && r.then ? 90_000 : 0 } } : {} }) }), node('t.1', floor, TABLE, [0, 0, 0], { slots: [[1, 0, 460, 0, r.seated && r.then ? 90_000 : 0, 1], [2, r.ahead ?? 450, 760, r.aside ?? 0, 0, 1], [3, r.then?.ahead ?? 450, 760, r.then?.aside ?? 0, 0, 1], ...(r.lays ? [[4, r.lays.ahead, 760, r.lays.aside, 0, 1]] : [])] }), ...(r.then ? [second] : []),
+    node('k.2', null, 'souls:kind@1', [0, 0, 0], { defines: TABLE, entry: enc({ owner: 'thing', slots: r.seated || r.sitsDown !== undefined ? { seat: { admits: 'body', posture: 'sit', at_mm: [0, 460, 0], yaw_mdeg: r.seated && (r.then || r.faces) ? 90_000 : 0 } } : {} }) }), node('t.1', floor, TABLE, [0, 0, 0], { slots: [[1, 0, 460, 0, r.seated && (r.then || r.faces) ? 90_000 : 0, 1], [2, r.ahead ?? 450, (r.high ?? 800) - 40, r.aside ?? 0, 0, 1], [3, r.then?.ahead ?? 450, (r.high ?? 800) - 40, r.then?.aside ?? 0, 0, 1], ...(r.lays ? [[4, r.lays.ahead, (r.high ?? 800) - 40, r.lays.aside, 0, 1]] : [])] }), ...(r.then ? [second] : []),
     r.seated ? sits : node('b.7', floor, BODY, r.walksIn === undefined ? [0, 0, 0] : [Math.round(Math.cos(way) * walked(AT - 2_500_000)), 0, Math.round(Math.sin(way) * walked(AT - 2_500_000))], { ...worn, soul: 'fixture-soul', ...walker }), r.mode === 'put' ? { ...cup, parent: 'b.7', slot: r.hand } : cup], removed: [] } } as never);
   const moves = r.move ? [{ body: 'b.7', name: r.move[0], start: AT + r.move[1], ends: [AT + r.move[1] + r.move[2] / 2, AT + r.move[1] + r.move[2]], target: null as string | null, run: 'm' }] : [];
   if (r.sitsDown !== undefined) moves.push({ body: 'b.7', name: 'souls:sit', start: sat - 500_000, ends: [sat, sat + 300_000], target: 't.1', run: 's' });
@@ -73,24 +77,34 @@ function takesOf(r: Reach) {
     if (r.walksIn !== undefined) for (let t = AT - 2_500_000; t <= stops; t += 50_000) if (here(t)) samples.push(['b.7', floor, null, t, Math.round(Math.cos(way) * walked(t)), 0, Math.round(Math.sin(way) * walked(t))]);
     samples.sort((x, y) => (x as number[])[3] - (y as number[])[3]);
     b.receive({ t: 'part', p: { number: n, from, to: from + PART, removed: [], samples, moves: moves.filter((m) => here(m.start)), runEnds: [],
-      nodes: [...(r.walksIn !== undefined && here(stops) ? [node('b.7', floor, BODY, [0, 0, 0], { ...worn, soul: 'fixture-soul', rot: facing(faces) })] : []), ...(r.walksIn !== undefined && r.walk !== undefined && here(AT + r.walk) ? [node('b.7', floor, BODY, [0, 0, -Math.round((from + PART - AT - r.walk) * 1.3)], { ...worn, soul: 'fixture-soul', rot: facing(-Math.PI / 2) })] : []), ...(here(turned) ? [node('b.7', floor, BODY, [0, 0, 0], { ...worn, soul: 'fixture-soul', rot: facing(turnedTo) })] : []), ...(here(AT) || here(lays) ? [{ ...cup, parent: here(lays) ? 't.1' : to.parent, slot: here(lays) ? 4 : to.slot }] : []), ...(here(sat) ? [sits] : []), ...(here(then) ? [{ ...second, parent: other.parent, slot: other.slot }] : [])],
-      carryChanges: [...(here(AT) ? [{ at: AT, node: 'c.1', pose: to }] : []), ...(here(then) ? [{ at: then, node: 'c.2', pose: other }] : []), ...(here(lays) ? [{ at: lays, node: 'c.1', pose: { ...onTable, slot: 4 } }] : [])] } } as never);
+      nodes: [...(r.walksIn !== undefined && here(stops) ? [node('b.7', floor, BODY, [0, 0, 0], { ...worn, soul: 'fixture-soul', rot: facing(faces) })] : []), ...(r.walksIn !== undefined && r.walk !== undefined && here(AT + r.walk) ? [node('b.7', floor, BODY, [0, 0, -Math.round((from + PART - AT - r.walk) * 1.3)], { ...worn, soul: 'fixture-soul', rot: facing(-Math.PI / 2) })] : []), ...(here(turned) ? [node('b.7', floor, BODY, [0, 0, 0], { ...worn, soul: 'fixture-soul', rot: facing(turnedTo) })] : []), ...(here(AT) || here(lays) && r.mode === 'take' ? [{ ...cup, parent: here(lays) ? 't.1' : to.parent, slot: here(lays) ? 4 : to.slot }] : []), ...(here(sat) ? [sits] : []), ...(here(then) ? [{ ...second, parent: other.parent, slot: other.slot }] : []), ...(here(lays) && r.mode === 'put' ? [{ ...second, parent: 't.1', slot: 4 }] : []), ...(r.again !== undefined && here(AT + r.again) ? [{ ...cup, parent: 'b.7', slot: r.hand }] : [])],
+      carryChanges: [...(here(AT) ? [{ at: AT, node: 'c.1', pose: to }] : []), ...(here(then) ? [{ at: then, node: 'c.2', pose: other }] : []), ...(here(lays) ? [{ at: lays, node: r.mode === 'put' ? 'c.2' : 'c.1', pose: { ...onTable, slot: 4 } }] : []), ...(r.again !== undefined && here(AT + r.again) ? [{ at: AT + r.again, node: 'c.1', pose: inHand }] : [])] } } as never);
   }
   const chunks = (b.view.takes.chunks as unknown as { take: Take }[]).slice().sort((x, y) => x.take.startTick - y.take.startTick), gait = new RecordedGaitContinuity();
   return chunks.map((c) => ({ take: c.take, walked: gait.offsets(chunks as never, c as never) }));
 }
 type Frame = { ms: number; activity: string; palm: Record<'left' | 'right', THREE.Vector3>; holds: boolean; body: HumanViews; root: THREE.Object3D };
+/** A sample without the look its id picks, in the poses it comes from too (a pose of another look is none to come from). */
+function plain<T extends object>({ bodyModel: _, ...p }: T & { bodyModel?: unknown }): T {
+  const o = p as Record<string, { sample?: object; startSample?: object; history?: { sample: object }[] } | undefined>;
+  for (const k of ['seatOrigin', 'clipOrigin', 'heldArmOrigin']) { const from = o[k]; if (from) o[k] = { ...from, ...(from.sample ? { sample: plain(from.sample) } : {}), ...(from.history ? { history: from.history.map((h) => ({ ...h, sample: plain(h.sample) })) } : {}) }; }
+  if (o.seatGlide?.startSample) o.seatGlide = { ...o.seatGlide, startSample: plain(o.seatGlide.startSample) };
+  return p as T;
+}
 /** Every picture from `before` µs before the world's moment (0.6 s) to 2.4 s after it, at 60 a second, `phase` s into the idle turns.
  *  `elsewhere`: looking back from a time when the things lie somewhere again, so the page has no picture of them for the hand. */
 function play(tpl: Awaited<ReturnType<typeof template>>, r: Reach, phase: number, each?: (f: Frame) => void, before = 600_000, elsewhere = false): Frame[] {
   const takes = takesOf(r); let inLayer = true;
-  const picture = (_entry?: unknown, mode?: string) => { if (mode !== 'probe' && (inLayer || elsewhere)) return null; const object = new THREE.Mesh(new THREE.BoxGeometry(.08, .08, .08), new THREE.MeshBasicMaterial()); return { object, grip: [0, .04, 0] as [number, number, number], bounds: { min: [-.04, 0, -.04] as [number, number, number], max: [.04, .08, .04] as [number, number, number] }, dispose() { object.geometry.dispose(); } }; };
+  const picture = (_entry?: unknown, mode?: string) => { if (mode !== 'probe' && (inLayer || elsewhere)) return null; const object = new THREE.Mesh(new THREE.BoxGeometry(.08, .08, .08), new THREE.MeshBasicMaterial()); return { object, grip: r.thing?.box ? r.thing.grip.map((n) => n / 1000) as [number, number, number] : [0, .04, 0] as [number, number, number], bounds: r.thing?.box ?? { min: [-.04, 0, -.04] as [number, number, number], max: [.04, .08, .04] as [number, number, number] }, dispose() { object.geometry.dispose(); } }; };
   const people = new TakePeople(takes[0].take, { heldPicture: picture as never }), views = (people as unknown as { humans: HumanViews }).humans, out: Frame[] = [];
-  const setFrame = views.setFrame.bind(views); views.setFrame = (s, ...more) => setFrame(s.map(({ bodyModel: _, ...p }) => p as never), ...more); // each rig in turn, whatever look the id picks
+  let until = Infinity; // (until it takes hold of the load, s)
+  const load = { hands: { left: [.45, .25, -.25], right: [.45, .25, .25] }, at: { p: [0, 0, 0], yaw: 0 }, known: .7 }, stoop = () => until >= 0 && until <= .7 ? { stoop: { down: { ...load, before: until } } } : {};
+  const setFrame = views.setFrame.bind(views); views.setFrame = (s, ...more) => setFrame(s.map((p) => ({ ...plain(p), ...stoop() }) as never), ...more); // each rig in turn, whatever look the id picks
   people.setTemplates([tpl]);
   try {
     for (let k = 0, t = AT - before; t < AT + 2_400_000; t = AT - before + ++k * FRAME) {
       const tick = t / 50_000, { take, walked } = takes.find((x) => x.take.startTick <= tick && tick < x.take.startTick + x.take.ticks)!;
+      if (r.loads !== undefined) until = (AT + r.loads - t) / 1e6;
       people.setTake(take, walked); people.setWaterHistory(takes.map((x) => x.take).filter((x) => x.startTick <= take.startTick + take.ticks && x.startTick + x.ticks >= tick - 80)); // the windows the live page keeps (WorldMotionHistory)
       people.show((tick - take.startTick) * 0.05, t / 1e6 + phase);
       inLayer = !people.heldEntriesOf(Object.keys(views.bones())[0])?.entries.length; people.heldAgain();
@@ -236,6 +250,8 @@ test('#8874: the knees do not hitch in the frame a wave or a nod cuts a reach sh
 /** The farthest the chest turns in one frame, degrees: 6 in a far lean's own swing, 8 as a body sits down out of it (main, which has
  *  no lean, 8 too); the lean dropped at once was 20 to 58, and the next place's taken at once 25 to 60. */
 const TORSO_FRAME = 10;
+/** The farthest a hand goes in one frame, m, as a body turns round and sits down out of a far lean: 0.116 and 0.123 one after the other, no jump (#9684: those were 0.35 to 0.38). */
+const SITS_DOWN = 0.125;
 const GOES_ON: [string, Reach][] = [...[100_000, 300_000, 600_000].map((at): [string, Reach] => [`sits down ${at / 1e6} s after a far take`, { mode: 'take', hand: 1, ahead: 900, sitsDown: at }]), ['sits down 0.3 s after a far put', { mode: 'put', hand: 2, ahead: 900, aside: 350, sitsDown: 300_000 }],
   ...[500_000, 900_000, 1_300_000].map((after): [string, Reach] => [`takes a near thing with the other hand ${after / 1e6} s after a far one`, { mode: 'take', hand: 1, ahead: 900, aside: -200, then: { after, ahead: 400, aside: 200 } }]),
   ['takes a far thing with the other hand 0.5 s after a near one', { mode: 'take', hand: 2, ahead: 400, aside: 200, then: { after: 500_000, ahead: 900, aside: -200 } }], ['takes two far things, one with each hand', { mode: 'take', hand: 1, ahead: 900, aside: -300, then: { after: 500_000, ahead: 900, aside: 300 } }]];
@@ -250,8 +266,7 @@ test('#8856: a body that sits down out of the lean of a reach, or goes on to ano
           const v = [...(f.body as unknown as { views: Map<string, { spine: { torso: THREE.Object3D } }> }).views.values()][0], now = { torso: v.spine.torso.getWorldQuaternion(new THREE.Quaternion()), palm: f.palm };
           if (was) {
             const turned = now.torso.angleTo(was.torso) / DEG; if (turned > TORSO_FRAME) far.push(`the chest ${turned.toFixed(0)} degrees at ${f.ms.toFixed(0)} ms`);
-            // (a body that sits down goes down onto the seat in its first frames, hands and all, as it did)
-            if (r.then) for (const side of ['left', 'right'] as const) { const d = now.palm[side].distanceTo(was.palm[side]); if (d > ONE_FRAME) far.push(`the ${side} hand ${d.toFixed(2)} m at ${f.ms.toFixed(0)} ms`); }
+            if (f.ms > -500) for (const side of ['left', 'right'] as const) { const d = now.palm[side].distanceTo(was.palm[side]); if (d > (r.then ? ONE_FRAME : SITS_DOWN)) far.push(`the ${side} hand ${d.toFixed(2)} m at ${f.ms.toFixed(0)} ms`); }
           }
           was = now;
         });
@@ -260,16 +275,16 @@ test('#8856: a body that sits down out of the lean of a reach, or goes on to ano
     }
   } finally { setHumanGround(null); }
 });
-test('#8856: a seated body keeps the arms it has: what a reach on the feet gives up and leans for is not asked of it', async () => {
+test('#8856, #9684: a seated body reaches without the lean of one on its feet, and only the hand that reached goes from there to what comes next', async () => {
   setHumanGround(() => 0);
   try {
     const tpl = await template('casual');
     for (const move of [undefined, ['souls:nod', 900_000, 1_500_000], ['souls:wave', 400_000, 2_000_000]] as Reach['move'][]) for (const mode of ['take', 'put'] as const) {
       let faded = 0;
       const frames = play(tpl, { mode, hand: 1, ahead: 400, seated: true, move }, 8, (f) => {
-        const v = [...(f.body as unknown as { views: Map<string, { base: string; prevReach?: unknown; heldArmOrigin?: { hands: string[]; sample: { stood?: boolean } } }> }).views.values()][0];
-        assert.equal(v.base, 'sit'); assert.equal(v.prevReach, undefined);
-        if (v.heldArmOrigin) { faded++; assert.equal(v.heldArmOrigin.sample.stood, undefined); assert.deepEqual(v.heldArmOrigin.hands, ['left'], `${f.ms.toFixed(0)} ms: the hand that never held gives up nothing`); }
+        const v = [...(f.body as unknown as { views: Map<string, { base: string; prevReach?: { sits?: boolean }[]; heldArmOrigin?: { hands: string[]; sample: { stood?: boolean } } }> }).views.values()][0];
+        assert.equal(v.base, 'sit'); assert.ok(!v.prevReach?.some((left) => !left.sits), 'nothing it left leans');
+        if (v.heldArmOrigin) { faded++; assert.deepEqual(v.heldArmOrigin.hands, ['left'], `${f.ms.toFixed(0)} ms: the hand that never held gives up nothing`); }
       });
       assert.ok(frames.some((f) => f.activity === 'reach') && faded > 0, 'it reaches, and its holding hand fades');
     }
@@ -470,7 +485,7 @@ const ONE_TICK = 23 * DEG;
 const AFTERWARDS: [string, Partial<Reach>, number][] = [['nothing', {}, ONE_FRAME], ...[100, 200, 500].flatMap((ms): [string, Partial<Reach>, number][] => [
   [`the world turns it to 90 degrees ${ms} ms later`, { turns: { after: ms * 1000, to: 90 } }, ONE_FRAME], [`the world turns it right round ${ms} ms later`, { turns: { after: ms * 1000, to: 180 } }, .13],
   [`it walks off ${ms} ms later`, { walk: ms * 1000, into: 420_000 }, ONE_FRAME], [`it walks off ${ms} ms later, all in one part`, { walk: ms * 1000 }, Infinity], // (the turn to the thing is then in no record)
-  [`it sits down ${ms} ms later`, { sitsDown: ms * 1000 }, 0], [`it takes a second thing ${ms} ms later`, { then: { after: ms * 1000, ahead: -100, aside: 420 } }, Infinity]])];
+  [`it sits down ${ms} ms later`, { sitsDown: ms * 1000 }, ONE_FRAME], [`it takes a second thing ${ms} ms later`, { then: { after: ms * 1000, ahead: -100, aside: 420 } }, ONE_FRAME]])];
 /** From three sides; and a large body, and all of it on a floor that moves (there a body that walks off is not looked at: it counts as
  *  walking while it stands, as before, and nor are its hands). */
 const ARRIVES: [string, Partial<Reach>][] = [['', { walksIn: -80 }], ['', { walksIn: 0 }], ['', { walksIn: 100 }], [', a large body', { walksIn: 100, size: 'large' }], [', on a floor that moves', { walksIn: 100, rides: 300 }]];
@@ -491,7 +506,7 @@ test('#9637: whatever comes right after a take at the end of a walk starts from 
         const m = most[what] ??= [0, 0]; m[0] = Math.max(m[0], turn / DEG); if (!how.rides) m[1] = Math.max(m[1], hand * 1000);
         assert.ok(turn < ONE_TICK, `the body turns ${(turn / DEG).toFixed(0)} degrees in one tick`);
         if (limit !== Infinity) assert.ok(off.slice(-f.length)[i] < (how.rides ? .05 : .03), `the hand is ${(off.slice(-f.length)[i] * 1000).toFixed(0)} mm from the thing as it changes hands`);
-        if (!how.rides) assert.ok(hand <= (limit || Math.max(ONE_FRAME, farthest(play(rigs[rig], { ...r, walksIn: undefined }, 5)) + .01)), `a hand goes ${hand.toFixed(2)} m in one frame`);
+        if (!how.rides) assert.ok(hand <= limit, `a hand goes ${hand.toFixed(2)} m in one frame`);
       });
     }
   } finally { setHumanGround(null); for (const [what, m] of Object.entries(most)) t.diagnostic(`as it changes: ${what}: ${m[0].toFixed(0)} degrees in a tick, a hand ${m[1].toFixed(0)} mm in a frame`); }
@@ -532,11 +547,95 @@ test('#9685: a body that takes or lays down two things, at once or one soon afte
     }
   } finally { setHumanGround(null); for (const [what, m] of Object.entries(most)) t.diagnostic(`${what}: the first thing ${m[0].toFixed(0)} mm from its hand, the second ${m[1].toFixed(0)} mm; a hand ${m[2].toFixed(0)} mm in a frame, the chest ${m[3].toFixed(1)} degrees, the head ${m[4].toFixed(1)}`); }
 });
+/** #9788: a thing low down (mm up, ahead, aside) and how near the hand comes to it, m: on the ground right beside the feet the arm, the squat and the bend together leave the rest. */
+const LOW: [high: number, ahead: number, aside: number, near: number][] = [500, 200, 40].flatMap((high) => ([[420, -160], [50, -430], [600, -200]] as const).map(([ahead, aside]) => [high, ahead, aside, high === 40 && ahead !== 420 ? .15 : .05] as [number, number, number, number]));
+test('#9788: a body goes down for a thing that lies low: its hand is there at the world\'s moment, its feet stay, its hips are pulled down no faster than looks possible, and it is up again', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) {
+      const tpl = await template(name);
+      for (const [high, ahead, aside, near] of LOW) for (const how of ['takes', 'lays down', 'walks up and takes', 'takes and walks off'] as const) await t.test(`${name} ${how}, ${high} mm up, ${ahead} ahead, ${aside} aside`, (c) => {
+        const hand = how === 'lays down' ? 2 : 1, flip = hand === 1 ? 1 : -1, thing = new THREE.Vector3(ahead / 1000, high / 1000, aside * flip / 1000), walks = how === 'walks up and takes';
+        const r: Reach = { mode: how === 'lays down' ? 'put' : 'take', hand, high, ahead, aside: aside * flip, ...(walks ? { walksIn: 0 } : {}), ...(how === 'takes and walks off' ? { walk: 200_000 } : {}) };
+        const hips: number[] = [], ms: number[] = [], feet: THREE.Vector3[][] = []; let off = Infinity;
+        const f = play(tpl, r, 5, (x) => {
+          const v = [...(x.body as unknown as { views: Map<string, { spine: { body: THREE.Object3D }; legs: { foot: THREE.Object3D }[] }> }).views.values()][0], at = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3());
+          hips.push(at(v.spine.body).y); ms.push(x.ms); feet.push(v.legs.map((l) => at(l.foot)));
+          if (Math.abs(x.ms) < 1) off = x.palm[hand === 1 ? 'left' : 'right'].clone().add(x.root.position).distanceTo(thing);
+        });
+        let hard = 0, far = 0, when = 0, slid = 0;
+        for (let i = 2; i < hips.length; i++) if (ms[i] > -750 && ms[i] < 1_300) hard = Math.max(hard, Math.abs(hips[i] - 2 * hips[i - 1] + hips[i - 2]) * 3600);
+        for (let k = 1; k < f.length; k++) for (const s of ['left', 'right'] as const) { const d = f[k].palm[s].distanceTo(f[k - 1].palm[s]); if (d > far) [far, when] = [d, f[k].ms]; }
+        for (let i = 0; i < feet.length; i++) if (ms[i] <= (how === 'takes and walks off' ? -50 : 2_400)) for (const k of [0, 1]) slid = Math.max(slid, feet[i][k].distanceTo(feet[0][k]));
+        const low = Math.min(...hips), said = `hand ${(off * 1000).toFixed(0)} mm off, hips ${(hips[0] - low).toFixed(2)} m down at ${hard.toFixed(1)} m/s2, a hand ${(far * 1000).toFixed(0)} mm in a frame at ${when.toFixed(0)} ms, feet ${(slid * 1000).toFixed(0)} mm`;
+        c.diagnostic(said);
+        assert.ok(off < (walks ? .16 : near), said); assert.ok(far <= ONE_FRAME, said);
+        if (!walks) assert.ok(slid < .01, said); assert.ok(hard <= 18, said);
+        if (how === 'takes' || how === 'lays down') assert.ok(Math.abs(hips.at(-1)! - hips[0]) < .02, 'up again');
+      });
+    }
+  } finally { setHumanGround(null); }
+});
+/** #9788: what follows a take from low down, µs after it: that hand lays the thing down elsewhere, the other takes one too, or both take hold of a load. */
+const THEN_LOW: [string, Partial<Reach>][] = [...[600_000, 800_000, 1_200_000].map((after): [string, Partial<Reach>] => [`lays it down elsewhere ${after / 1e6} s later`, { lays: { after, ahead: 420, aside: -160 } }]),
+  ...[0, 300_000].map((after): [string, Partial<Reach>] => [`the other hand takes one ${after / 1e6} s later`, { then: { after, ahead: 420, aside: 160 } }]), ...[700_000, 1_000_000].map((loads): [string, Partial<Reach>] => [`takes hold of a load ${loads / 1e6} s later`, { loads }])];
+test('#9788: a body with two low moments goes down as low as the lowest asks, each hand is at its own thing, and nothing of it jumps', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) {
+      const tpl = await template(name);
+      for (const high of [430, 200]) for (const [what, then] of THEN_LOW) await t.test(`${name}, ${high} mm up: ${what}`, (c) => {
+        const r: Reach = { mode: 'take', hand: 1, high, ...(then.lays ? { ahead: 200, aside: -520 } : { ahead: 420, aside: -160 }), ...then }, off = [Infinity, Infinity], hips: number[] = [], ends = then.loads === undefined ? Infinity : then.loads / 1000;
+        const next = then.lays ? { ms: then.lays.after / 1000, side: 'left' as const } : then.then ? { ms: then.then.after / 1000, side: 'right' as const } : undefined, way = then.lays ?? then.then;
+        const hipsOf = (x: Frame) => [...(x.body as unknown as { views: Map<string, { spine: { body: THREE.Object3D } }> }).views.values()][0].spine.body.getWorldPosition(new THREE.Vector3()).y;
+        const at = (x: Frame, side: 'left' | 'right', ahead: number, aside: number) => x.palm[side].clone().add(x.root.position).distanceTo(new THREE.Vector3(ahead / 1000, high / 1000, aside / 1000));
+        const f = play(tpl, r, 5, (x) => { if (x.ms < ends) hips.push(hipsOf(x)); if (Math.abs(x.ms) < 1) off[0] = at(x, 'left', r.ahead!, r.aside!); if (next && Math.abs(x.ms - next.ms) < 9) off[1] = Math.min(off[1], at(x, next.side, way!.ahead, way!.aside)); }).filter((x) => x.ms < ends);
+        let alone = Infinity; play(tpl, { ...r, lays: undefined, then: undefined, loads: undefined }, 5, (x) => { alone = Math.min(alone, hipsOf(x)); });
+        const hand = Math.max(...f.slice(1).flatMap((x, k) => (['left', 'right'] as const).map((s) => x.palm[s].distanceTo(f[k].palm[s])))), hip = Math.max(...hips.slice(1).map((y, k) => Math.abs(y - hips[k])));
+        const said = `hands ${off.map((d) => (d * 1000).toFixed(0)).join(' and ')} mm off, a hand ${(hand * 1000).toFixed(0)} mm and the hips ${(hip * 1000).toFixed(0)} mm in a frame, hips ${((alone - Math.min(...hips)) * 1000).toFixed(0)} mm lower than for the first alone`;
+        c.diagnostic(said);
+        assert.ok(off[0] < .06 && (!next || off[1] < .06), said); assert.ok(hip < .05, said); if (!then.loads) assert.ok(hand <= ONE_FRAME, said); if (then.then) assert.ok(alone - Math.min(...hips) < .03, said);
+      });
+    }
+  } finally { setHumanGround(null); }
+});
 test('#9685: the record of a hand of its own is only in the chunks of a body that reaches with both', () => {
   const says = (r: Reach) => takesOf(r).flatMap(({ take }) => take.changes).filter((c) => c[2] === 'reaches').map((c) => c[3]);
   for (const [what, r] of REACHES) assert.deepEqual(says(r), [], what);
   assert.deepEqual(says({ mode: 'take', hand: 1, ahead: 420, aside: -160, then: { after: 1_300_000, ahead: 420, aside: 160 } }), [], 'one after the other');
   assert.deepEqual(says({ mode: 'take', hand: 1, ahead: 420, aside: -160, then: { after: 100_000, ahead: 420, aside: 160 } }).at(0), { left: [.42, .8, -.16, AT - 400_000], right: [.42, .8, .16, AT - 300_000] });
+});
+
+/** #9685: reaches that overlap in other orders: by hand and moment (ms), where each thing is taken or laid down. Each case on one of the bodies in turn. */
+test('#9685: a hand that acts twice, before or after the other hand or alone, and one that is almost back as the other sets out, is at its thing at each moment and jumps in no frame', async (t) => {
+  setHumanGround(() => 0);
+  type At = readonly [ms: number, side: 'left' | 'right', ahead: number, aside: number];
+  const L = { ahead: 420, aside: -160 }, R = { ahead: 420, aside: 160 }, FAR = { ahead: 600, aside: -100 }, cases: [string, Reach, At[]][] = [], most: Record<string, number[]> = {};
+  for (const d of [350, 500, 800, 1100]) {
+    for (const p of [L, FAR]) cases.push(['one hand takes and lays down', { mode: 'take', hand: 1, ...L, lays: { after: d * 1000, ...p } }, [[0, 'left', 420, -160], [d, 'left', p.ahead, p.aside]]]);
+    for (const then of [300, 700, 1000, 1150]) cases.push(['one hand takes and lays down, then the other takes', { mode: 'take', hand: 1, ...L, lays: { after: d * 1000, ...FAR }, then: { after: (d + then) * 1000, ...R } }, [[0, 'left', 420, -160], [d, 'left', 600, -100], [d + then, 'right', 420, 160]]]);
+  }
+  for (const d of [900, 1000, 1050, 1100, 1150, 1200, 1300]) for (const [hand, a, b] of [[1, L, R], [2, R, L]] as const)
+    cases.push(['one hand lays down, the other takes', { mode: 'put', hand, ...a, then: { after: d * 1000, ...b } }, [[0, hand === 1 ? 'left' : 'right', a.ahead, a.aside], [d, hand === 1 ? 'right' : 'left', b.ahead, b.aside]]]);
+  // The hand that laid down rests on through the other's second act; and a hand that goes on to its own next, seated, does not start afresh.
+  for (const d of [300, 900, 1100]) for (const then of [500, 1100]) for (const [hand, a, b, c] of [[1, L, R, { ahead: 500, aside: 100 }], [2, R, L, FAR]] as const)
+    cases.push(['one hand lays down, the other takes and lays down', { mode: 'put', hand, ...a, then: { after: d * 1000, ...b }, lays: { after: (d + then) * 1000, ...c } }, [[0, hand === 1 ? 'left' : 'right', a.ahead, a.aside], [d, hand === 1 ? 'right' : 'left', b.ahead, b.aside], [d + then, hand === 1 ? 'right' : 'left', c.ahead, c.aside]]]);
+  for (const d of [900, 1000, 1050, 1100, 1150, 1200]) for (const [hand, a, seated] of [[1, L, true], [2, R, true], [1, L, undefined]] as const)
+    cases.push([`one hand lays down and takes${seated ? ', seated' : ''}`, { mode: 'put', hand, ...a, ...(seated ? { seated } : {}), then: { after: d * 1000, ...a, own: true } }, [[0, hand === 1 ? 'left' : 'right', a.ahead, a.aside], [d, hand === 1 ? 'left' : 'right', a.ahead, a.aside]]]);
+  // and one that is back while the other acts sets out again from where it rests
+  for (const d of [100, 500, 900]) for (const again of [1000, 1100, 1200]) for (const seated of [true, undefined]) { const hand = cases.length % 2 ? 2 : 1, [a, b] = hand === 1 ? [L, R] : [R, L], [own, other] = hand === 1 ? ['left', 'right'] as const : ['right', 'left'] as const;
+    cases.push([`one hand lays down, the other takes, the first takes again${seated ? ', seated' : ''}`, { mode: 'put', hand, ...a, ...(seated ? { seated } : {}), then: { after: d * 1000, ...b }, again: again * 1000 }, [[0, own, a.ahead, a.aside], [d, other, b.ahead, b.aside], [again, own, a.ahead, a.aside]]]); }
+  try {
+    const rigs: [string, Awaited<ReturnType<typeof template>>][] = []; for (const name of Object.keys(CHARACTER_WIRE)) rigs.push([name, await template(name)]);
+    for (const [n, [what, r, at]] of cases.entries()) { const [name, tpl] = rigs[n % rigs.length], phase = [0, 5, 17.5][Math.floor(n / 3) % 3]; await t.test(`${name}: ${what}, ${at.map(([ms, side]) => `${side} ${ms} ms`).join(', ')}`, () => {
+      const off = at.map(() => Infinity), m = most[what] ??= [0, 0];
+      const f = play(tpl, r, phase, (x) => at.forEach(([ms, side, a, b], i) => { if (Math.abs(x.ms - ms) < 9) off[i] = Math.min(off[i], x.palm[side].distanceTo(new THREE.Vector3(a / 1000, .8, b / 1000))); }));
+      const steps = f.slice(1).flatMap((x, k) => (['left', 'right'] as const).map((side) => [x.palm[side].distanceTo(f[k].palm[side]), side, x.ms] as const)).sort((a, b) => b[0] - a[0]);
+      m[0] = Math.max(m[0], ...off.map((d) => d * 1000)); m[1] = Math.max(m[1], steps[0][0] * 1000);
+      off.forEach((d, i) => assert.ok(d < .04, `thing ${i + 1} is ${(d * 1000).toFixed(0)} mm from its hand at the world's moment`));
+      assert.ok(steps[0][0] <= ONE_FRAME, `the ${steps[0][1]} hand goes ${steps[0][0].toFixed(2)} m in one frame at ${steps[0][2].toFixed(0)} ms`);
+    }); }
+  } finally { setHumanGround(null); for (const [what, m] of Object.entries(most)) t.diagnostic(`${what}: ${m[0].toFixed(0)} mm from its thing, a hand ${m[1].toFixed(0)} mm in a frame`); }
 });
 
 /** #9685: the hand that took the first thing acts a third time while the other's reach lasts: it lays the thing down, so long after it took it.
@@ -562,6 +661,43 @@ test('#9685: a hand that takes, and lays down again while the other hand takes, 
       }
     }
   } finally { setHumanGround(null); for (const [what, m] of Object.entries(most)) t.diagnostic(`laid down ${what}: the things ${m.slice(0, 3).map((x) => x.toFixed(0)).join(', ')} mm from their hands, a hand ${m[3].toFixed(0)} mm in a frame`); }
+});
+
+/** #9684: reaches of a body that sits, one after the other, overlapping, with a move in them, and what a body does that holds something: by hand and
+ *  moment (ms), where each thing is taken or laid down; `from` ms on. Each case on one of the bodies in turn. */
+test('#9684: a body that sits has each hand at its thing at each moment, whatever it does next, and no hand jumps; nor does the hand that holds something as the body makes a move or speaks', async (t) => {
+  setHumanGround(() => 0);
+  type At = readonly [ms: number, side: 'left' | 'right', ahead: number, aside: number];
+  const L = { ahead: 420, aside: -160 }, R = { ahead: 420, aside: 160 }, FAR = { ahead: 600, aside: -100 }, S = { seated: true, faces: true } as const, cases: [string, Reach, At[], speaks?: true][] = [], most: Record<string, number[]> = {};
+  const sides = (hand: 1 | 2) => hand === 1 ? ['left', 'right', L, R] as const : ['right', 'left', R, L] as const;
+  for (const hand of [1, 2] as const) {
+    const [own, other, a, b] = sides(hand);
+    for (const d of [500, 700, 900, 1100, 1300]) cases.push(['seated, takes and lays down', { mode: 'take', hand, ...a, ...S, lays: { after: d * 1000, ...(hand === 1 ? FAR : a) } }, [[0, own, a.ahead, a.aside], [d, own, hand === 1 ? FAR.ahead : a.ahead, hand === 1 ? FAR.aside : a.aside]]]);
+    for (const d of [300, 600, 900, 1100]) for (const then of [500, 800, 1100]) cases.push(['seated, one hand lays down, the other takes and lays down', { mode: 'put', hand, ...a, ...S, then: { after: d * 1000, ...b }, lays: { after: (d + then) * 1000, ...b } }, [[0, own, a.ahead, a.aside], [d, other, b.ahead, b.aside], [d + then, other, b.ahead, b.aside]]]);
+    for (const d of [100, 400, 700]) for (const again of [1000, 1100, 1250]) cases.push(['seated, a hand, the other, the first again', { mode: 'put', hand, ...a, ...S, then: { after: d * 1000, ...b }, again: again * 1000 }, [[0, own, a.ahead, a.aside], [d, other, b.ahead, b.aside], [again, own, a.ahead, a.aside]]]);
+    for (const [name, at] of [['nod', 100], ['nod', 300], ['wave', 400], ['nod', 900]] as const) for (const mode of ['take', 'put'] as const) cases.push([`seated, a ${name} cuts it short`, { mode, hand, ...a, ...S, move: [`souls:${name}`, at * 1000, 1_500_000] }, [[0, own, a.ahead, a.aside]]]);
+    for (const name of ['nod', 'wave', 'listen', 'dance']) cases.push([`a ${name} with something in the hand`, { mode: 'take', hand, ...a, move: [`souls:${name}`, 1_300_000, 700_000] }, [[0, own, a.ahead, a.aside]]]);
+    for (const at of [1300, 1700]) cases.push(['the free hand waves, then takes', { mode: 'take', hand, ...a, move: ['souls:wave', 500_000, 2_000_000], then: { after: at * 1000, ...b } }, [[0, own, a.ahead, a.aside], [at, other, b.ahead, b.aside]]]);
+    for (const at of [500, 900, 1400]) for (const sits of [{}, S]) cases.push([`speaks and nods${'seated' in sits ? ', seated' : ''}`, { mode: 'take', hand, ...a, ...sits, move: ['souls:nod', at * 1000, 700_000] }, [[0, own, a.ahead, a.aside]], true]);
+    for (const sits of [{}, S]) cases.push([`speaks and lays down${'seated' in sits ? ', seated' : ''}`, { mode: 'put', hand, ...a, ...sits }, [[0, own, a.ahead, a.aside]], true]);
+  }
+  // It nods in the tick its free hand sets out (0.4 s before that hand's moment), or just before: the hand goes out by its own clock.
+  for (const [at, after] of [[500, 400], [500, 450], [700, 400], [900, 400]]) for (const hand of [1, 2] as const) { const [own, other, a, b] = sides(hand); cases.push(['seated, nods as the free hand sets out', { mode: 'take', hand, ...a, ...S, move: ['souls:nod', at * 1000, 1_500_000], then: { after: (at + after) * 1000, ...b } }, [[0, own, a.ahead, a.aside], [at + after, other, b.ahead, b.aside]]]); }
+  // It holds something, and its free hand takes over a move that has only begun, or goes back into it: the move fades from as far as it had come.
+  // (A cheer throws the arms up by itself, 0.15 m a frame at most.)
+  for (const name of ['nod', 'cheer']) for (const at of [700, 1000]) for (const after of [400, 550]) for (const sits of [{}, S]) for (const hand of [1, 2] as const) { const [own, other, a, b] = sides(hand);
+    cases.push([`holds something, begins a ${name} and takes${'seated' in sits ? ', seated' : ''}`, { mode: 'take', hand, ...a, ...sits, move: [`souls:${name}`, at * 1000, 1_500_000], then: { after: (at + after) * 1000, ...b } }, [[0, own, a.ahead, a.aside], [at + after, other, b.ahead, b.aside]]]); }
+  try {
+    const rigs: [string, Awaited<ReturnType<typeof template>>][] = []; for (const name of Object.keys(CHARACTER_WIRE)) rigs.push([name, await template(name)]);
+    for (const [n, [what, r, at, speaks]] of cases.entries()) { const [name, tpl] = rigs[n % rigs.length], phase = [0, 5, 17.5][Math.floor(n / 3) % 3]; await t.test(`${name}: ${what}, ${at.map(([ms, side]) => `${side} ${ms} ms`).join(', ')}${r.move ? `, ${r.move[1] / 1000} ms` : ''}`, () => {
+      const off = at.map(() => Infinity), m = most[what] ??= [0, 0];
+      const f = play(tpl, r, phase, (x) => { if (speaks) x.body.setSpeaking(new Set(Object.keys(x.body.bones()))); at.forEach(([ms, side, a, b], i) => { if (Math.abs(x.ms - ms) < 9) off[i] = Math.min(off[i], x.palm[side].distanceTo(new THREE.Vector3(a / 1000, .8, b / 1000))); }); });
+      const steps = f.slice(1).flatMap((x, k) => (['left', 'right'] as const).map((side) => [x.palm[side].distanceTo(f[k].palm[side]), side, x.ms] as const)).sort((a, b) => b[0] - a[0]);
+      m[0] = Math.max(m[0], ...off.map((d) => d * 1000)); m[1] = Math.max(m[1], steps[0][0] * 1000);
+      off.forEach((d, i) => assert.ok(d < .04, `thing ${i + 1} is ${(d * 1000).toFixed(0)} mm from its hand at the world's moment`));
+      assert.ok(steps[0][0] <= (r.move?.[0] === 'souls:cheer' ? .16 : ONE_FRAME), `the ${steps[0][1]} hand goes ${steps[0][0].toFixed(2)} m in one frame at ${steps[0][2].toFixed(0)} ms`);
+    }); }
+  } finally { setHumanGround(null); for (const [what, m] of Object.entries(most)) t.diagnostic(`${what}: ${m[0].toFixed(0)} mm from its thing, a hand ${m[1].toFixed(0)} mm in a frame`); }
 });
 
 test('#8876: from a take to 1.5 s after it what the hand holds is drawn at the palm, the thing itself or, looking back at a take whose thing lies somewhere again, what the page draws in its place', async (t) => {
@@ -618,4 +754,35 @@ test('#8876: what lies across both hands of a musician goes with neither of them
       });
     }
   } finally { setHumanGround(null); for (const [what, m] of Object.entries(most)) t.diagnostic(`${what}: the hand moved ${(m[0] * 1000).toFixed(0)} mm, followHands took it ${(m[1] * 1000).toFixed(0)} mm nearer its palm, ${(m[2] * 1000).toFixed(0)} mm off the right palm after`); }
+});
+
+/** #9658: things a hand takes and lays down again: what each takes up (m), its grip (mm), and whether its body hung behind the hand. */
+const GRIPPED: [string, [number, number, number], { min: [number, number, number]; max: [number, number, number] }, boolean][] = [
+  ['a handle on the far side', [62, 48, 0], { min: [-.045, 0, -.042], max: [.07, .09, .042] }, true], ['a rim on the far side', [120, 60, 0], { min: [-.12, 0, -.12], max: [.12, .1, .12] }, true],
+  ['a handle on the near side', [-90, 150, 0], { min: [-.13, 0, -.09], max: [.13, .26, .09] }, false], ['a shaft', [-100, 70, 0], { min: [-.15, 0, -.015], max: [.15, .1, .015] }, false], ['a ball', [0, 40, 0], { min: [-.04, 0, -.04], max: [.04, .08, .04] }, false],
+  ['a wide box held by its far side', [150, 60, 0], { min: [-.15, 0, -.09], max: [.15, .26, .09] }, false]];
+test('#9658: a thing with its grip on its far side is held beside the forearm, not through it, and does not turn where it is taken or laid down', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) { const tpl = await template(name); for (const hand of [1, 2] as const) for (const [what, grip, box, turns] of GRIPPED) for (const both of turns ? [false, true] : [false]) await t.test(`${name}: ${what}, ${hand === 1 ? 'left' : 'right'} hand${both ? ', and the other takes one just before it lays this down' : ''}`, () => {
+      const side = hand === 1 ? 'left' : 'right', seen: { ms: number; turn: number; off: number; inside: number }[] = [], at = new THREE.Vector3(...grip).divideScalar(1000), body = new THREE.Box3(new THREE.Vector3(...box.min), new THREE.Vector3(...box.max));
+      const f = play(tpl, { mode: 'take', hand, ahead: 420, aside: hand === 1 ? -160 : 160, thing: { kind: 'fixture:held@1', grip, box }, lays: { after: 1_800_000, ahead: 420, aside: hand === 1 ? -160 : 160 }, ...(both ? { then: { after: 1_500_000, ahead: 420, aside: hand === 1 ? 160 : -160 } } : {}) }, 5, (x) => {
+        const held = [...(x.body as unknown as { heldPictures: Map<string, Map<string, { picture: { object: THREE.Object3D } }>> }).heldPictures.values()].flatMap((m) => [...m.values()])[0]?.picture.object;
+        if (!held || x.ms > 1_799) return;
+        const arm = (x.body as unknown as { views: Map<string, { arms: Arm[] }> }).views.values().next().value!.arms.find((a) => Math.sign(a.side) === (hand === 1 ? 1 : -1))!, turned = x.root.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(held.getWorldQuaternion(new THREE.Quaternion()));
+        const wrist = arm.hand.getWorldPosition(new THREE.Vector3()), elbow = arm.lower.getWorldPosition(new THREE.Vector3());
+        const inside = Math.max(...Array.from({ length: 21 }, (_, k) => held.worldToLocal(wrist.clone().lerp(elbow, k / 20))).map((p) => -body.distanceToPoint(p) || Math.min(...[p.x - body.min.x, body.max.x - p.x, p.y - body.min.y, body.max.y - p.y, p.z - body.min.z, body.max.z - p.z])));
+        seen.push({ ms: x.ms, turn: 2 * Math.atan2(turned.y, turned.w) / DEG, off: held.localToWorld(at.clone()).distanceTo(palm(arm, new THREE.Vector3())), inside });
+      });
+      const least = Math.max(...seen.map((x) => x.off)), rests = seen.filter((x) => x.ms > 950 && x.ms < 1350), step = Math.max(...seen.slice(1).map((x, k) => Math.abs(x.turn - seen[k].turn)));
+      t.diagnostic(`${name}, ${side}, ${what}: turned ${rests[0].turn.toFixed(0)} degrees, ${step.toFixed(1)} at most in a frame, ${seen[0].turn.toFixed(1)} when taken, ${seen.at(-1)!.turn.toFixed(1)} when laid down; the forearm ${(Math.max(...rests.map((x) => x.inside)) * 1000).toFixed(0)} mm in it`);
+      assert.ok(least < .001, `the grip is ${(least * 1000).toFixed(1)} mm from the palm`);
+      assert.ok(Math.abs(seen[0].turn) < 3 && Math.abs(seen.at(-1)!.turn) < 6, `turned ${seen[0].turn.toFixed(1)} degrees when taken, ${seen.at(-1)!.turn.toFixed(1)} when laid down`);
+      assert.ok(step < 8, `it turns ${step.toFixed(1)} degrees in a frame`);
+      for (const x of rests) assert.ok(Math.abs(x.turn - (turns ? hand === 1 ? 90 : -90 : 0)) < .5, `turned ${x.turn.toFixed(0)} degrees`);
+      if (turns) assert.ok(Math.max(...rests.map((x) => x.inside)) < 0, 'the forearm goes through it');
+      const far = Math.max(...f.slice(1).flatMap((x, k) => [x.palm.left.distanceTo(f[k].palm.left), x.palm.right.distanceTo(f[k].palm.right)]));
+      assert.ok(far <= ONE_FRAME, `a hand goes ${far.toFixed(2)} m in one frame`);
+    }); }
+  } finally { setHumanGround(null); }
 });

@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { barOf, failed, fit, medians, row, rows, table } from './slope.mjs';
+import { archiveFaults, barOf, failed, fit, judge, medians, ownHealth, row, rows, table, wholeRow, worldSize, OPEN_MOST_MB } from './slope.mjs';
 import { sizes } from './page-memory.mjs';
 import { nameOf, ours, services, sizeOf, sum } from './procs.mjs';
 
@@ -38,6 +38,71 @@ test('a bar of its own for a process by the start of its name; a bar that is no 
   assert.deepEqual(rows(samples, { slopeMbH: barOf('300,world=25'), endPct: 50 }).map((r) => r.verdict), ['over (slope)', 'flat']);
   assert.equal(barOf(5)('origin'), 5);
   for (const bad of ['x', '5,world', '0', '5,world=x']) assert.throws(() => barOf(bad), /a slope bar/);
+});
+
+test('the world is measured less its archive\'s open object: that saw passes, the same climb beside it does not (#9795)', () => {
+  const MiB = 1048576, open = (m) => (m * 0.55) % 64, world = (grows) => every(40, (m) => 0).map((s) => ({ ...s, name: 'world (worldd)', ...worldSize({
+    memory: { in_use_bytes: (680 + open(s.m) + grows(s.m)) * MiB, held_bytes: 0 }, archive: { state: 'current', open_records: 1, open_bytes: open(s.m) * MiB } }) }));
+  const verdict = (xs) => rows(xs, { from: 10, slopeMbH: barOf('100,world=25'), endPct: Infinity })[0].verdict;
+  assert.equal(verdict(world(() => 0)), 'flat');
+  assert.equal(verdict(world((m) => m * 0.55)), 'over (slope)');
+  const [whole] = wholeRow(world(() => 0), { from: 10 });
+  assert.ok(whole.slope > 30 && whole.verdict === 'not judged', 'and the table shows the world with it, not judged');
+  assert.deepEqual(wholeRow([{ m: 1, name: 'origin', mb: 1 }]), []);
+  assert.equal(worldSize({ memory: { in_use_bytes: 5 * MiB } }).mb, 5, 'an older world says no open object');
+  assert.equal(worldSize(null).mb, null);
+});
+
+test('a run whose archive is not current all through is refused, with the minute and the fault (#9795)', () => {
+  const run = (state, pid = 1) => every(30, () => 1).map((s) => ({ ...s, pid, ...worldSize({ archive: state(s.m) }) }));
+  const is = (state, fault) => ({ state, ...(fault && { fault }) });
+  assert.deepEqual(archiveFaults(run((m) => is(m < 1 ? 'recovering' : 'current'))), []);
+  assert.deepEqual(archiveFaults(run((m) => (m < 8 ? is('current') : is('stopped', 'store-error: x')))), ['stopped at minute 8 (store-error: x)']);
+  assert.deepEqual(archiveFaults(run((m) => is(m > 20 && m < 21 ? 'behind' : 'current'))), ['behind at minute 20.25']);
+  assert.deepEqual(archiveFaults(run(() => is('recovering'))), ['recovering at minute 29.75']);
+  assert.deepEqual(archiveFaults(run((m) => is(m < 12 ? 'recovering' : 'current'))), ['current only at minute 12']);
+  assert.deepEqual(archiveFaults(run(() => undefined)), ['not there at minute 29.75']);
+  assert.deepEqual(archiveFaults([{ m: 0, name: 'origin', mb: 1 }]), ['its state was never read']);
+  const again = [...run(() => is('current')), ...run((m) => is(m < 2 ? 'recovering' : 'current'), 2)];
+  assert.deepEqual(archiveFaults(again), [], 'a restart starts it again');
+});
+
+test('an open object past the packer\'s own limit is refused, however current its archive: subtracted, it would hide a leak (#9795)', () => {
+  const world = (open) => every(30, () => 1).map((s) => ({ ...s, pid: 1, ...worldSize({ memory: { in_use_bytes: 9e8 }, archive: { state: 'current', open_bytes: open(s.m) * 1048576 } }) }));
+  assert.deepEqual(archiveFaults(world((m) => (m * 4) % 64)), []);
+  assert.deepEqual(archiveFaults(world((m) => m * 4)), ['its open object held 119.0 MB at minute 29.75, over its 64, and first at minute 16.25']);
+  const target = readFileSync(new URL('../../../v2/tools/archive/src/lib.rs', import.meta.url), 'utf8').match(/pub const TARGET: usize = (\d+) << 20;/);
+  assert.equal(Number(target?.[1]), OPEN_MOST_MB, 'the limit is the packer\'s target');
+});
+
+test('a reading after the run\'s last minute decides nothing (#9795)', () => {
+  const run = (grows, last) => [...every(30, (m) => 680 + grows * m).map((s) => ({ ...s, name: 'origin' })), { m: 30.1, name: 'origin', mb: last }];
+  const verdict = (xs) => judge(xs, { warm: 10, minutes: 30, slopeMbH: 25, endPct: Infinity }).rs[0].verdict;
+  assert.equal(verdict(run(0, 800)), 'flat');
+  assert.equal(verdict(run(0.6, 650)), 'over (slope)');
+});
+
+test('a process gone or unread before the run\'s end is not measured, however flat it was: a world killed for its memory is no pass (#9795)', () => {
+  const world = (read) => every(75, () => 680).map((s) => ({ ...s, name: 'world (worldd)', pid: 1, ...(read(s.m) ? {} : { mb: null }) }));
+  const verdict = (xs) => judge(xs, { expected: ['world (worldd)'], warm: 10, minutes: 75, slopeMbH: 20, endPct: Infinity }).rs[0].verdict;
+  assert.equal(verdict(world(() => true)), 'flat');
+  assert.equal(verdict(world((m) => m < 28).filter((s) => s.m < 28)), 'not measured (no reading from minute 27.75 to 75)', 'gone');
+  assert.equal(verdict(world((m) => m < 28)), 'not measured (no reading from minute 27.75 to 75)', 'its health not to be read');
+  assert.equal(verdict(world((m) => m < 71)), 'not measured (no reading from minute 70.75 to 75)', 'gone inside the last five minutes');
+  assert.equal(verdict(world((m) => m < 40 || m > 44)), 'not measured (no reading from minute 39.75 to 44.25)');
+  assert.equal(verdict(world((m) => m < 60 || m > 62)), 'flat', 'a restart');
+});
+
+test('a world\'s health is read only when that process wrote it: not the one before its restart (#9795)', () => {
+  const seen = new Map(), at = (t) => ({ at_unix_ms: t });
+  assert.equal(ownHealth(at(90), 1, 100, seen), null, 'written before it was seen');
+  assert.deepEqual(ownHealth(at(110), 1, 115, seen), at(110));
+  assert.equal(ownHealth(at(190), 2, 200, seen), null, 'the old process\'s');
+  assert.equal(ownHealth(at(190), 2, 215, seen), null);
+  assert.deepEqual(ownHealth(at(214), 2, 230, seen), at(214));
+  assert.equal(ownHealth(null, 2, 245, seen), null);
+  assert.deepEqual(ownHealth(at(300), 2, 30_300, seen), at(300));
+  assert.equal(ownHealth(at(300), 2, 30_301, seen), null, 'no longer written');
 });
 
 test('medians fall in their buckets and a line needs three points', () => {

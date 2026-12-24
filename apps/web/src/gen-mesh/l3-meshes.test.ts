@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { prepareFor, queryOf } from '@souls/generators';
+import { centreLine, prepareFor, queryOf } from '@souls/generators';
 import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-compiler';
 import terrainKit from '../../../../packages/world-compiler/src/core-kit/terrain.json' with { type: 'json' };
 import { meshFor, type MeshCtx } from './registry.ts';
@@ -74,6 +74,29 @@ test('every L3 def draws within budget on a small world', () => {
   console.log(JSON.stringify(counts));
 });
 
+test('#10101: a football goal is drawn at its solid posts, on a long pitch, a short one and a turned one', () => {
+  const w = world(), post = new THREE.Color('#f4f4f0');
+  const areas: [number, number][][] = [[[-50, -32], [50, -32], [50, 32], [-50, 32]], [[100, 0], [150, 0], [150, 30], [100, 30]], [[-60, 60], [-20, 90], [-38, 114], [-78, 84]]];
+  for (const [i, area] of areas.entries()) {
+    placeP(w, 'core/football-pitch@1', `goal-${i}`, { area });
+    const e = w.get(`goal-${i}`)!, solid = w.bake(w.resolvedDef(e.def)!, e.params ?? {}, e.seed ?? 0, e.shape).colliders.filter((c) => c.tag === 'goal-post');
+    assert.equal(solid.length, 4);
+    // the post-coloured corners near the ground belong to a post; the crossbar is up at the top
+    const feet = new Set<number>(); let top = 0;
+    draw(w, `goal-${i}`)!.traverse((o) => {
+      const g = (o as THREE.Mesh).geometry; if (!g) return; const p = g.attributes.position, c = g.attributes.color;
+      for (let v = 0; v < p.count; v++) {
+        if (Math.abs(c.getX(v) - post.r) + Math.abs(c.getY(v) - post.g) + Math.abs(c.getZ(v) - post.b) > 0.01) continue;
+        const near = solid.findIndex((q) => Math.hypot(p.getX(v) - q.c[0], p.getZ(v) - q.c[1]) < q.half[0] * 1.5);
+        if (p.getY(v) < 0.5) { assert.ok(near >= 0, `a post is drawn at ${p.getX(v).toFixed(2)}, ${p.getZ(v).toFixed(2)}, where none is solid`); feet.add(near); }
+        top = Math.max(top, p.getY(v));
+      }
+    });
+    assert.equal(feet.size, 4, 'each solid post is drawn');
+    assert.ok(Math.abs(top - solid[0].y1) < 0.1, `drawn ${top.toFixed(2)} m high, solid ${solid[0].y1}`);
+  }
+});
+
 test('the road picture sits on the graded ground; river water at its frozen levels', () => {
   const w = world();
   applyBatch(w, { ops: [{ op: 'place', def: 'core/hill@1', name: 'hill', p: [0, 0], params: { height: 14, radius: 45 } }] }, 'god', 0);
@@ -85,4 +108,118 @@ test('the road picture sits on the graded ground; river water at its frozen leve
   const r = draw(w, 'river')!; const water = r.getObjectByName('river-water') as THREE.Mesh;
   const flow = w.get('river')!.params!.flow as { levels: number[] };
   assert.ok(water && Math.abs((water.geometry.attributes.position as THREE.BufferAttribute).getY(0) - flow.levels[0]) < 1e-6);
+});
+
+/** Square metres in `box` that lie under a path of `whole` and that none of `names` draws (`bare`), and that one draws beside all of `whole` (`loose`). */
+function paving(w: WorldModel, names: string[], box: [number, number, number, number], whole = names): { bare: number; loose: number } {
+  const step = 0.1, tri: [number, number][][] = [];
+  const roads = whole.map((n) => { const e = w.get(n)!; return { c: centreLine(e.shape!), half: Number(e.params!.width) / 2 }; });
+  for (const n of names) {
+    draw(w, n)?.traverse((o) => {
+      const m = o as THREE.Mesh; if (!m.isMesh) return;
+      const at = m.geometry.attributes.position, ix = m.geometry.index, count = ix ? ix.count : at.count;
+      for (let i = 0; i < count; i += 3) tri.push([0, 1, 2].map((k) => { const v = ix ? ix.getX(i + k) : i + k; return [at.getX(v), at.getZ(v)] as [number, number]; }));
+    });
+  }
+  const side = (a: [number, number], b: [number, number], x: number, z: number) => (b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]);
+  let bare = 0, loose = 0;
+  for (let x = box[0] + step / 2; x < box[2]; x += step) for (let z = box[1] + step / 2; z < box[3]; z += step) {
+    let under = false, beside = true;
+    for (const { c, half } of roads) for (let i = 1; i < c.length; i++) {
+      const [ax, az] = c[i - 1], vx = c[i][0] - ax, vz = c[i][1] - az, len = Math.hypot(vx, vz), along = ((x - ax) * vx + (z - az) * vz) / len, k = Math.max(0, Math.min(len, along));
+      const d = Math.hypot(x - ax - (vx / len) * k, z - az - (vz / len) * k);
+      if (d < half - 0.12 && along > 0.12 && along < len - 0.12) under = true;
+      if (d < half + 0.12) beside = false;
+    }
+    if (!under && !beside) continue;
+    const drawn = tri.some(([a, b, c]) => { const p = side(a, b, x, z), q = side(b, c, x, z), r = side(c, a, x, z); return (p >= 0 && q >= 0 && r >= 0) || (p <= 0 && q <= 0 && r <= 0); });
+    if (under && !drawn) bare += step * step; else if (beside && drawn) loose += step * step;
+  }
+  return { bare, loose };
+}
+
+// Three footpaths of Eden's Old Town, and its east promenade with the two paths that go on from it.
+test('paths that end on each other leave no hole between them and no loose pieces (#9953)', () => {
+  const w = world(), plain = { maxGrade: 0, autoBridge: false, edging: false };
+  placeP(w, 'core/footpath@1', 'link', { path: [[120, 63], [127, 63], [130, 66], [147, 66]] }, { ...plain, width: 3, material: 'stone' });
+  placeP(w, 'core/footpath@1', 'short', { path: [[145, 64], [148, 67]] }, { ...plain, width: 2, material: 'gravel' });
+  placeP(w, 'core/footpath@1', 'plaza', { path: [[145, 66], [141, 70], [141, 71], [141, 77], [139, 79], [139, 81]] }, { ...plain, width: 2, material: 'gravel' });
+  // `short` lies across the end of `link`: what sticks out of it on either side is less than its own width, and leads nowhere
+  const town = paving(w, ['link', 'short', 'plaza'], [138, 60, 152, 72], ['link', 'plaza']);
+  placeP(w, 'core/footpath@1', 'promenade', { path: [[105, -40], [105, 90.5], [105, 133]] }, { ...plain, width: 4, material: 'stone' });
+  placeP(w, 'core/footpath@1', 'harbour', { path: [[105, 90.5], [105, 131], [99, 139]] }, { ...plain, width: 3, material: 'gravel' });
+  placeP(w, 'core/footpath@1', 'resort', { path: [[105, 133], [154, 133], [158, 128.5], [170, 128.5], [174, 133], [198, 133], [259, 130]] }, { ...plain, width: 3.5, material: 'stone' });
+  const gate = paving(w, ['promenade', 'harbour', 'resort'], [98, 118, 114, 140]);
+  // a whole flag is left out or kept where another path begins: up to 1 m² of such edges in all
+  assert.ok(town.bare < 1, `Old Town: ${town.bare.toFixed(2)} m² of path is drawn by none`);
+  assert.ok(town.loose < 0.1, `Old Town: ${town.loose.toFixed(2)} m² of paving lies beside every path`);
+  assert.ok(gate.bare < 1, `promenade: ${gate.bare.toFixed(2)} m² of path is drawn by none`);
+});
+
+test('a corner piece lies between two paths that are really there (#9953)', () => {
+  const w = world(), plain = { maxGrade: 0, autoBridge: false, edging: false, material: 'gravel' };
+  placeP(w, 'core/footpath@1', 'through', { path: [[-20, 0], [20, 0]] }, { ...plain, width: 3 });
+  placeP(w, 'core/footpath@1', 'slant', { path: [[0, 0], [8, 13.86]] }, { ...plain, width: 2 });
+  placeP(w, 'core/footpath@1', 'short', { path: [[-12, 3.5], [-12, 14]] }, { ...plain, width: 2 });
+  // `slant` leaves at 60 degrees: beside the wide path's edge its corners begin where its own edges do, at x -0.2 and 2.1
+  for (const [x0, x1] of [[-1.4, -0.4], [2.3, 3.3]]) {
+    const { loose } = paving(w, ['through', 'slant'], [x0, 1.62, x1, 1.72]);
+    assert.ok(loose > 0.095, `slant: ${loose.toFixed(3)} of 0.100 m² beside the edge from x ${x0} is paved`);
+  }
+  // `short` stops 2 m before the wide path: its end is straight
+  const { loose } = paving(w, ['through', 'short'], [-18, -3, -6, 8]);
+  assert.ok(loose < 0.1, `short: ${loose.toFixed(2)} m² of paving lies beside both paths`);
+});
+
+test('a short end past another path is drawn where it is all there is, or leads on (#9953)', () => {
+  const plain = { maxGrade: 0, autoBridge: false, edging: false, material: 'gravel', width: 2 };
+  const bare = (paths: Record<string, [number, number][]>, box: [number, number, number, number]) => {
+    const w = world(); for (const [name, path] of Object.entries(paths)) placeP(w, 'core/footpath@1', name, { path }, plain);
+    return paving(w, Object.keys(paths), box).bare;
+  };
+  const street: [number, number][] = [[-20, 0], [20, 0]];
+  // a front path from the street's middle to a door 1.8 m past its edge: nothing of it lies on the other side
+  const front = bare({ street, front: [[0, 0], [0, 2.8]] }, [-1, 1, 1, 2.8]);
+  assert.ok(front < 0.3, `front path: ${front.toFixed(2)} of 3.60 m² is drawn by none`);
+  // a path that crosses the street and ends 1.8 m past its edge, where a third one goes on
+  const third = bare({ street, cross: [[0, -10], [0, 2.8]], on: [[0, 2.8], [9, 2.8]] }, [-1, 1, 1, 2.8]);
+  assert.ok(third < 0.3, `third path: ${third.toFixed(2)} of 3.60 m² is drawn by none`);
+  // a loop whose two ends meet 1.5 m past the street's edge
+  const loop = bare({ street, loop: [[0, 2.5], [0, -10], [9, -10], [9, 2.5], [0.4, 2.5]] }, [-1, 1, 1, 2.5]);
+  assert.ok(loop < 0.3, `loop: ${loop.toFixed(2)} of 3.00 m² is drawn by none`);
+});
+
+test('a lane along a wider road of the same material is not drawn on it a second time (#10190)', () => {
+  const plain = { maxGrade: 0, autoBridge: false, kerb: false, shoulder: 0, lines: false };
+  const made = (material: string) => {
+    const w = world();
+    placeP(w, 'core/road@1', 'street', { path: [[-60, 0], [60, 0]] }, { ...plain, width: 9, material: 'gravel' });
+    // it comes from beside the street, runs along in its right half and leaves it again
+    placeP(w, 'core/track@1', 'lane', { path: [[-50, 12], [-30, 2.5], [20, 2.5], [40, 12]] }, { ...plain, width: 3, material });
+    return w;
+  };
+  /** Corners the lane draws where all its width lies on the street. */
+  const onStreet = (w: WorldModel) => { let n = 0; draw(w, 'lane')?.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh) return; const at = m.geometry.attributes.position; for (let i = 0; i < at.count; i++) if (Math.abs(at.getX(i) + 5) < 15) n++; }); return n; };
+  const same = made('gravel');
+  assert.ok(paving(same, ['street', 'lane'], [20, 0, 36, 12]).bare < 1, 'nothing of either is missing');
+  assert.equal(onStreet(same), 0, 'the lane itself draws nothing on the street');
+  assert.ok(paving(same, ['lane'], [34, 7, 39, 12]).bare < 1, 'off the street the lane is drawn whole');
+  assert.ok(onStreet(made('dirt')) > 100, 'another material lies on the street and shows');
+  // the street begins on the lane, which comes round its end: one of the two draws the ground they share
+  const w = world();
+  placeP(w, 'core/road@1', 'street', { path: [[-20, 0], [20, 0]] }, { ...plain, width: 9, material: 'gravel' });
+  placeP(w, 'core/track@1', 'lane', { path: [[-22, -20], [-22, -4], [-16, 3], [30, 3]] }, { ...plain, width: 3, material: 'gravel' });
+  const { bare } = paving(w, ['street', 'lane'], [-25, -6, 0, 6]);
+  assert.ok(bare < 1, `${bare.toFixed(1)} m² of the two are drawn by neither`);
+});
+
+test('where two roads of the same look cross, the rim of the round patch lies on them; between other looks it stays above (#10191)', () => {
+  const rimAt = (material: string) => {
+    const w = world(), plain = { kerb: false, lines: false, shoulder: 0 };
+    placeP(w, 'core/road@1', 'one', { path: [[-30, 0], [30, 0]] }, { ...plain, width: 6, material: 'dirt' }); placeP(w, 'core/road@1', 'two', { path: [[0, -30], [0, 30]] }, { ...plain, width: 6, material });
+    const lifts: number[] = [], r = 6 / 2 + 1.4; // the crossing's radius (junctions)
+    for (const n of ['one', 'two']) draw(w, n)!.traverse((o) => { const pos = (o as THREE.Mesh).geometry?.attributes.position; if (pos) for (let i = 0; i < pos.count; i++) if (Math.abs(Math.hypot(pos.getX(i), pos.getZ(i)) - r) < 1e-4) lifts.push(pos.getY(i) - w.terrain.sample(pos.getX(i), pos.getZ(i))); });
+    assert.ok(lifts.length >= 24, `${lifts.length} corners on the rim`); return Math.max(...lifts);
+  };
+  assert.ok(Math.abs(rimAt('dirt') - 0.052) < 1e-3); assert.ok(Math.abs(rimAt('gravel') - 0.075) < 1e-3);
 });

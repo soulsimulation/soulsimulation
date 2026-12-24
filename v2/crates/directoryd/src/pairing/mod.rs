@@ -101,6 +101,9 @@ pub struct Asked {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Poll {
     Pending,
+    /// The directory's own fault, by name (`accounts::session::fault`): nothing is known of the request, which stands as
+    /// it was. Answered as pending, so that a client goes on asking and has the true answer after it (#9892).
+    Fault(&'static str),
     /// Polled too soon: the new interval.
     SlowDown(u64),
     /// Refused by name, and for `soul-connected` the device the Soul is connected to.
@@ -1054,8 +1057,9 @@ impl Pairing {
                 Some(_) => g,
             },
             None => {
+                // #9902: the request stays pending, so that the owner retires a Soul and approves the same code
                 if self.at_soul_cap(account).map_err(|e| (e, None))? {
-                    return refuse("too-many", None);
+                    return Err(("too-many", None));
                 }
                 let id = replica::ids::Id::new(replica::ids::Scope(random()), 0)
                     .expect("counter 0 is an id");
@@ -1118,20 +1122,26 @@ impl Pairing {
     /// A daemon polls with its secret (64 hex digits).
     pub fn poll(&self, secret: &str, now: u64) -> Poll {
         let refused = |name: &str| Poll::Refused(name.to_string(), None);
+        let failed = |name: &'static str| match crate::accounts::session::fault(name) {
+            Some(_) => Poll::Fault(name),
+            None => refused(name),
+        };
         if secret.len() != 64 || from_hex(secret).is_err() {
             return refused("unknown-request");
         }
         let hash = sha256(secret.as_bytes());
         let mut db = self.db.lock().expect("the store");
-        let row: Option<PollRow> = db
+        let row: rusqlite::Result<Option<PollRow>> = db
             .query_row(
                 "SELECT state, device, grant_text, refusal, refusal_device, force FROM pair_requests_v1
                  WHERE secret_hash = ?1",
                 params![to_hex(&hash)],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
             )
-            .optional()
-            .unwrap_or(None);
+            .optional();
+        let Ok(row) = row else {
+            return failed("store");
+        };
         // `force` is kept with the request but no longer matters at delivery (#6304 G2)
         let Some((state, device, grant, refusal, refusal_device, _force)) = row else {
             return refused("unknown-request");
@@ -1153,7 +1163,7 @@ impl Pairing {
                 match Self::again(&db, secret, &to_hex(&hash), &grant, now) {
                     Ok(Some(token)) => Poll::Token { token, grant },
                     Ok(None) => refused("delivered"),
-                    Err(_) => refused("store"),
+                    Err(_) => failed("store"),
                 }
             }
             ("approved", Some(grant)) => {
@@ -1163,18 +1173,18 @@ impl Pairing {
                     |r| r.get(0),
                 ) {
                     Ok(code) => code,
-                    Err(_) => return refused("store"),
+                    Err(_) => return failed("store"),
                 };
                 let world = match Self::request_world(&db, &code) {
                     Ok(world) => world,
-                    Err(e) => return refused(e),
+                    Err(e) => return failed(e),
                 };
                 // A world store that cannot say who owns the world yet leaves the approval as it is: the daemon
                 // polls again, and the token is minted when the owner can be had.
                 let authority = match self.authority(world.as_deref()) {
                     Ok(authority) => authority,
                     Err("world-authority-unavailable") => return Poll::Pending,
-                    Err(e) => return refused(e),
+                    Err(e) => return failed(e),
                 };
                 let unpublished = std::cell::Cell::new(false);
                 if let Some(authority) = &authority
@@ -1183,6 +1193,17 @@ impl Pairing {
                 {
                     return refused("not-the-creator");
                 }
+                // #10094: a creator holds a token in each of their worlds, so only what was given for this one, by any
+                // of its names, gives way below. A Soul has one seat: all of its do.
+                let names = match &authority {
+                    Some(authority) if is_creator_grant(&grant) => {
+                        match self.world_keys(&authority.world) {
+                            Ok(names) => Some(serde_json::json!(names).to_string()),
+                            Err(e) => return failed(e),
+                        }
+                    }
+                    _ => None,
+                };
                 let minted = random::<32>();
                 let token = format!("{grant}.{}", to_hex(&minted));
                 let token_hash = to_hex(&sha256(token.as_bytes()));
@@ -1216,24 +1237,25 @@ impl Pairing {
                         return Err(rusqlite::Error::QueryReturnedNoRows);
                     }
                     // #7283: this grant's other sealed copies name a token it no longer holds; this one is sealed, so a
-                    // poll whose answer was lost is handed it again for a while.
-                    tx.execute(
-                        "DELETE FROM pair_handed_v1 WHERE grant_text = ?1 AND secret_hash <> ?2",
-                        params![grant, to_hex(&hash)],
-                    )?;
+                    // poll whose answer was lost is handed it again for a while. A creator's in another world stays.
+                    Self::forget_ended(&tx, &grant)?;
                     tx.execute(
                         "INSERT OR REPLACE INTO pair_handed_v1(secret_hash, grant_text, token_hash, nonce, sealed, at)
                          VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
                         params![to_hex(&hash), grant, token_hash, to_hex(&nonce), to_hex(&sealed), now as i64],
                     )?;
                     // #6304 G2: an approval of the same grant given before this one and not yet collected is
-                    // superseded, so a device that comes back days later never takes the seat from a newer one.
+                    // superseded, so a device that comes back days later never takes the seat from a newer one. A
+                    // creator's for another world is not (#10094); one that names no world is.
                     tx.execute(
                         "UPDATE pair_requests_v1 SET state = 'refused', refusal = 'superseded'
                           WHERE grant_text = ?1 AND state = 'approved' AND code <> ?2
                             AND COALESCE((SELECT at FROM pair_answered_v1 a WHERE a.code = pair_requests_v1.code), 0)
-                             < COALESCE((SELECT at FROM pair_answered_v1 WHERE code = ?2), ?3)",
-                        params![grant, code, now as i64],
+                             < COALESCE((SELECT at FROM pair_answered_v1 WHERE code = ?2), ?3)
+                            AND (?4 IS NULL OR NOT EXISTS(SELECT 1 FROM pair_request_worlds_v1 w
+                                 WHERE w.code = pair_requests_v1.code
+                                   AND w.world NOT IN (SELECT value FROM json_each(?4))))",
+                        params![grant, code, now as i64, names],
                     )?;
                     // The exact world's files are built from this transaction (only that world's) and sent once the
                     // store is released, before the token is handed over: a failed write puts the request back to
@@ -1263,7 +1285,14 @@ impl Pairing {
                         return Poll::Pending;
                     }
                     Err(rusqlite::Error::QueryReturnedNoRows) => return refused("delivered"),
-                    Err(_) => return refused("store"),
+                    Err(_) => {
+                        // #9919: a commit that failed leaves the world's text waiting with a token nobody was given;
+                        // written again from the store, it names the Soul's earlier device, should this one not return.
+                        if let Some(authority) = &authority {
+                            self.owe(Some(&authority.world));
+                        }
+                        return failed("store");
+                    }
                     Ok(()) => {}
                 }
                 if let Some(authority) = &authority
@@ -1359,6 +1388,18 @@ impl Pairing {
     pub(crate) fn forget_handed(db: &Connection, grant: &str) -> Result<(), rusqlite::Error> {
         db.execute(
             "DELETE FROM pair_handed_v1 WHERE grant_text = ?1",
+            params![grant],
+        )
+        .map(|_| ())
+    }
+
+    /// #10094: a grant's token ended in one world: its sealed copies go, but for those of a token it still holds in
+    /// another (a creator holds one in each of their worlds).
+    pub(crate) fn forget_ended(db: &Connection, grant: &str) -> Result<(), rusqlite::Error> {
+        db.execute(
+            "DELETE FROM pair_handed_v1 WHERE grant_text = ?1
+                AND NOT EXISTS(SELECT 1 FROM paired_world_tokens_v1 t
+                     WHERE t.grant_text = ?1 AND t.token_hash = pair_handed_v1.token_hash)",
             params![grant],
         )
         .map(|_| ())

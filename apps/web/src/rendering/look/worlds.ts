@@ -18,6 +18,9 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
       // lamps
       lamps: ['entity garden-bubble-*'],
 
+      // bodies that throw a sun shadow, #10211
+      bodies: tiered(['body:*'], []),
+
       // box
       box: [-108, -3, -76, 108, 58, 76],
 
@@ -33,7 +36,9 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     tone: { curve: 'neutral', exposure: 1.15, nightExposure: 1.96 },
 
     // panes, #9594
-    glass: { centre: 0.10, rim: 0.75, power: 3, bothSidesFrom: tiered(20, 0) },
+    glass: { centre: 0.10, rim: 0.75, power: 3, bothSidesFrom: tiered(20, 0),
+      // thick coloured panes, #9597
+      thickness: 0.2, edge: 1, covered: 0.05, tilt: 0.4, waves: 0.25, lip: 0.6, dust: 0.12, dustWidth: 0.12, body: 0.8, outside: 2, insideSoft: 1.6, middle: 0.75, rimDepth: 1.3, rimWidth: 0.7, sunlight: 1, sunMiddle: 0.33, lowSunMiddle: 2.2, sunRimWidth: 1.2, sunBright: 1.05, lowSunBright: 1.1, sunHue: 1, sunPale: 0.8, lowSunPale: 1, sunOnThings: 0.7 },
 
     // round glass, #9595
     orbs: { centre: 0.08, rim: 1.32, power: 3, shine: 1.4, mirrorCentre: 0.1, glowByDay: 0, sortEvery: 0.25, roundNearest: tiered(24, 0) },
@@ -42,10 +47,10 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     reflections: { orbs: tiered(true, false), strength: 2.5, floor: -2.2 },
 
     // glow after dusk, #9598
-    night: { glow: 0.3, middle: 1, tight: 9 },
+    night: { glow: 0.3, middle: 1, tight: 9, core: 1 },
 
     // light volume, #9599 and #9600
-    volume: { strength: 10, shell: ['eden-ceramic', 'eden-glass'] },
+    volume: { strength: 10, color: '#ffd4a6', shell: ['eden-ceramic', 'eden-glass'] },
 
     // real lights near the camera, #9601
     glints: { lamps: 6 },
@@ -54,20 +59,46 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     halos: { strength: 0.3, reach: 2.7, start: 0.3, crowd: 1 },
 
     // ceramic, #9607
+    ceramic: {
+      of: ['eden-ceramic'],
+      trim: [{ of: 'eden-seal', colour: '#1b1a19', rough: 0.85, metal: 0 }, { of: 'eden-metal', colour: '#84624a', rough: 0.42, metal: 0.85 }],
+    },
 
     // plants, #9941
+    plants: { kinds: tiered([
+      { of: 'eden-succulents', part: 'kit:ceramic:0*', round: 'kit:paint:4*', variants: 5, lean: 3, stray: 0.09, size: 0.2, rules: [
+        { from: { kind: 'sphere', radial: true }, as: 'rosette' }, { from: { kind: 'sweep' }, as: 'stem', ribs: 4, foot: 2.2, lowHigh: 0.35 }, { from: { kind: 'capsule' }, as: 'bud' }, { from: { kind: 'sphere' }, as: 'none' } ] },
+      { of: 'eden-canopy-plant', part: 'kit:ceramic:0*', variants: 3, lean: 2.5, stray: 0.07, size: 0.16, rules: [
+        { from: { kind: 'sphere', r: [0.5, 9] }, as: 'crown', extra: 2 }, { from: { kind: 'sphere' }, as: 'bud', swell: 1.25 }, { from: { kind: 'sweep' }, as: 'stem', twigs: 2, lowHigh: 1.6 }, { from: { kind: 'capsule' }, as: 'stem', taper: 0.6 }, { from: { kind: 'cyl' }, as: 'tangle', strands: 9, lowHigh: 1.2, dye: '#c2c4a4', dyed: 0.8 } ] },
+      { of: 'eden-ceramic-tree', part: 'kit:ceramic:0*', variants: 1, lean: 0, stray: 0.12, size: 0.14, rules: [
+        { from: { kind: 'sphere', r: [1, 9] }, as: 'crown', extra: 6, leaves: [11, 14], fine: 0.7 }, { from: { kind: 'sphere' }, as: 'bud' }, { from: { kind: 'lathe' }, as: 'trunk', ribs: 13, rib: 0.1, strands: 26, dye: '#bfc1a2', dyed: 0.72 }, { from: { kind: 'sweep', r: [0.32, 0.5] }, as: 'stem', dye: '#bfc1a2', dyed: 0.8, lowHigh: 1 }, { from: { kind: 'sweep' }, as: 'stem', twigs: 2, lowHigh: 3, taper: 0.42 } ] },
+    ], []) },
 
     // ground, #9942
+    ground: {
+      of: ['entity-terrain *', 'lawn *', 'far land: ground'], tended: ['lawn garden-soil'], plants: ['kit plant foliage', 'grown forms'], // leaves the world draws, and the plants of #9941: what they are, not which
+      rocks: ['scatter*mars-rock-litter*', 'scatter*mars-boulder*', 'scatter*slab-outcrop*', 'scatter*basalt-blocks*'], instead: ['scatter*sand-ripples*'],
+      ripples: 1, crust: 0.9, lumps: 1, grains: 1, sparkle: 0.7, bedrock: 1, stones: 1, stoneColors: ['#6b5c55', '#786459', '#856a5c', '#8c6e5e', '#977766'],
+      dustColor: '#a17f69', sandColor: '#574a43', rockColor: '#a48c79', sand: 0.85, own: 0.12, ownTended: 0.62, tendedLight: 0.68,
+      border: 1, dust: 0.9, drift: 0.42, skyline: 1, wind: 25,
+    },
 
     // bloom, #9616
+    bloom: { strength: 0.06 },
 
-    // occlusion, #9943
+    // soft darkening where things meet, #9943
+    occlusion: { strength: 3, wideReach: 10, wide: 1.2, thickness: 2 },
 
     // air, #9944
+    air: { tint: '#ffe2c4', beams: 4, open: 0.03, sky: 0.12, glow: 0.015, specks: 800, haze: 5000 },
 
-    // bounce, #9945
+    // light from the ground, #9945
+    bounce: { strength: 1, lamps: 0.5, across: 256 },
 
     // motion, #9946
+
+    // sky, #9997: Mars, with less brown in it than there
+    sky: { kind: 'mars-held' },
 
     // levels of detail, #9606
     detail: {},

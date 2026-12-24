@@ -54,8 +54,28 @@ pub const MINUTE: Duration = Duration::from_secs(60);
 /// How many calls to the directory one gateway may have in flight at once, across its sockets: a backstop for many
 /// sockets at once, not the first line.
 pub const GATEWAY_CALLS: usize = 64;
-/// What an agent's socket is answered, at once, for a frame over its bounds; the frame starts nothing.
-pub const BUSY: &str = r#"{"mailbox":{"refused":"mailbox.busy"}}"#;
+/// What an agent's socket is answered, at once, for a frame over its bounds; the frame starts nothing. It says which
+/// frame, so that its client sends that one again and no other: `of`, its first key, and the `id` a close names or the
+/// `n` a request counts itself by (`{"mailbox":{"refused":"mailbox.busy","of":"close","id":"m_7"}}`). Neither, when the
+/// frame does not begin with it. A client from before this reads `refused` alone.
+pub fn busy(frame: &str) -> String {
+    let which = PASSED
+        .iter()
+        .find_map(|(first, of)| Some((of, frame.strip_prefix(first)?)))
+        .map_or(String::new(), |(of, rest)| {
+            let count = rest.strip_prefix(":{\"n\":").unwrap_or_default();
+            let n = &count[..count.bytes().take_while(u8::is_ascii_digit).count()];
+            let own = match close_id(frame) {
+                Some(id) => format!(r#","id":"{id}""#),
+                None if (1..=15).contains(&n.len()) && (n.len() == 1 || !n.starts_with('0')) => {
+                    format!(r#","n":{n}"#)
+                }
+                None => String::new(),
+            };
+            format!(r#","of":"{of}"{own}"#)
+        });
+    format!(r#"{{"mailbox":{{"refused":"mailbox.busy"{which}}}}}"#)
+}
 /// What a page's `put` over its socket's bounds is answered, the shape of its other refusals.
 pub const PUT_BUSY: &str = r#"{"sent":{"refused":"busy"}}"#;
 
@@ -236,14 +256,15 @@ pub async fn run(gw: Arc<Gateway>) {
 /// (the directory reads it, and ignores anything else). Once the directory closed the message, the close goes to the
 /// view sockets that watch that grant (W10) as the agent sent it; any other reply goes back to that socket alone.
 /// A frame passed on takes one of the socket's [`Slots`]; over them it starts nothing, and the frame to answer the
-/// socket with at once, [`BUSY`], is returned. `note`, `listening` and `read` frames make no call and are not counted.
+/// socket with at once, [`busy`], is returned. A close the directory did not take, or whose answer did not come (it
+/// restarts, or hangs), is answered the same way once that is known. `note`, `listening` and `read` frames make no call and are not counted.
 pub fn on_text(
     gw: &Arc<Gateway>,
     slots: &mut Slots,
     grant: Grant,
     session: u64,
     text: &str,
-) -> Option<&'static str> {
+) -> Option<String> {
     if text.len() > CLOSE_MOST {
         return None;
     }
@@ -274,7 +295,7 @@ pub fn on_text(
     // With no mailbox set the frame goes nowhere, and is not counted.
     gw.mailbox.get()?;
     let Some(held) = slots.take(gw) else {
-        return Some(BUSY);
+        return Some(busy(text));
     };
     // #5006 row 15: a prayer goes to this world's creator, whom the gateway names (a Soul's grant is not its world's)
     let creator = match *path {
@@ -302,7 +323,11 @@ pub fn on_text(
         .await
         {
             Some(reply) if *path != "close" => gw.post_text(&grant.key(), session, reply),
-            Some(reply) if reply.contains("\"closed\":true") => {
+            // #10276: or an earlier close of it was taken, and the answer came too late: this is its repeat.
+            Some(reply)
+                if reply.contains("\"closed\":true")
+                    || close_id(&body).is_some_and(|id| gw.was_unsure(grant, id)) =>
+            {
                 if let Some(id) = close_id(&body) {
                     gw.closed_mail(grant, id);
                 }
@@ -313,7 +338,18 @@ pub fn on_text(
                 gw.tell_watchers(&grant.key(), body)
             }
             Some(_) => {}
-            None => (gw.log)("a mailbox frame was not taken by the directory"),
+            None => {
+                (gw.log)("a mailbox frame was not taken by the directory");
+                // The agent was told that its message is closed: its client sends a close it hears of again, and the
+                // directory closes a message once. No other frame is answered so: a prayer the directory took, and
+                // whose answer was late, would be prayed twice.
+                if *path == "close" {
+                    if let Some(id) = close_id(&body) {
+                        gw.close_unsure(grant, id);
+                    }
+                    gw.post_text(&grant.key(), session, busy(&body));
+                }
+            }
         }
     });
     None
@@ -381,8 +417,9 @@ pub fn on_view_text(
     let Some(held) = slots.take(gw) else {
         return Some(PUT_BUSY.to_owned());
     };
-    let (gw, body) = (
+    let (gw, key, body) = (
         gw.clone(),
+        Grant::parse(to).map(Grant::key),
         format!(r#"{{"soul":"{to}","text":{}}}"#, json_string(words)),
     );
     tokio::spawn(async move {
@@ -390,6 +427,10 @@ pub fn on_view_text(
         let Some(mb) = gw.mailbox.get() else { return };
         let answer = match http(mb, "POST", "/v1/mailbox/put", "", "", &body).await {
             Some(b) if b.starts_with("{\"id\":\"") => {
+                // #9885: from here on what becomes of it is kept for a page that is away; never its words
+                if let (Some(key), Some(id)) = (&key, b.split('"').nth(3)) {
+                    gw.kept_mail.put(key, id, crate::times::stamp());
+                }
                 gw.mailbox_wake.notify_one();
                 format!(r#"{{"sent":{b}}}"#)
             }
@@ -535,6 +576,39 @@ pub fn phase_of(frame: &[u8]) -> Option<(u64, &'static str, Option<String>)> {
         Value::Uint(3) => Some((sequence, "accepted", None)),
         Value::Uint(4) => Some((sequence, "resolved", named(a.remove(&4)))),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod busy_tests {
+    use super::busy;
+
+    #[test]
+    fn a_busy_refusal_names_the_frame_it_refused() {
+        let named = |which: &str| format!(r#"{{"mailbox":{{"refused":"mailbox.busy"{which}}}}}"#);
+        for (frame, which) in [
+            (
+                r#"{"close":{"id":"m_7","state":"done","outcome":"ok"}}"#,
+                r#","of":"close","id":"m_7""#,
+            ),
+            (r#"{"now":{"n":12,"text":"x"}}"#, r#","of":"now","n":12"#),
+            (r#"{"pray":{"n":0,"text":"x"}}"#, r#","of":"pray","n":0"#),
+            (r#"{"prayers":{"n":3}}"#, r#","of":"prayers","n":3"#),
+            // an answer's `id` is the prayer's, not the frame's: its count names it
+            (
+                r#"{"answer":{"n":4,"id":"p_1","text":"x"}}"#,
+                r#","of":"answer","n":4"#,
+            ),
+            // what could not be written back as it stands is left out
+            (r#"{"close":{"id":"m_\"7"}}"#, r#","of":"close""#),
+            (r#"{"close":{"state":"done"}}"#, r#","of":"close""#),
+            (r#"{"now":{"n":"12"}}"#, r#","of":"now""#),
+            (r#"{"now":{"n":007}}"#, r#","of":"now""#),
+            (r#"{"now":{"n":1234567890123456}}"#, r#","of":"now""#),
+            (r#"{"now":{"text":"x"}}"#, r#","of":"now""#),
+        ] {
+            assert_eq!(busy(frame), named(which), "{frame}");
+        }
     }
 }
 

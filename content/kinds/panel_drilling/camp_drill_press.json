@@ -56,6 +56,42 @@
       800
     ]
   },
+  "forms": {
+    "fit_new_cutter": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "cutter_uses",
+          "at_most": 0,
+          "says": "still_enough"
+        },
+        {
+          "need": "hand",
+          "free": true
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": "front"
+        },
+        {
+          "step": "wait",
+          "us": 4000000
+        }
+      ],
+      "effects": [
+        {
+          "change": "set",
+          "field": "cutter_uses",
+          "to": 4,
+          "event": "cutter_fitted"
+        }
+      ]
+    }
+  },
   "motion": {
     "how": "fixed"
   },
@@ -231,7 +267,8 @@
     "card": "A hand drill press with four cutter uses: bore holes in a wooden panel on it.",
     "drill": "drill",
     "bore": "bore",
-    "workshop": "workshop"
+    "workshop": "workshop",
+    "still_enough": "The cutter has uses left: bore with it first."
   },
   "card": {
     "text": "card",

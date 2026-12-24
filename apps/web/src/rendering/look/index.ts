@@ -28,14 +28,36 @@
  *
  *  Do something each frame:
  *    registerLookFrame({ id: 'rim', frame: ({ record, night, changed }) => { strength.value = night * record.glass.rim; } });
+ *  `groundHeight(x, z)` in it is the height of the page's own ground there, null where it is not known: no read from the card.
  *  `start` may add lights or build maps and returns the undo; `frame` runs before each draw, after the page has set the
  *  sun, sky, camera and exposure (it may render to targets of its own). Neither runs with the look off.
+ *
+ *  Work on the drawn picture (tier `full`; scene-passes.ts says how the scene is kept for it):
+ *    let material: THREE.ShaderMaterial;
+ *    registerLookPass({
+ *      id: 'haze', order: 100, gives: 'light', wants: (record) => record.air.haze > 0,
+ *      start: ({ uniforms }) => {
+ *        material = passMaterial(`uniform float uHaze; void main() { float away = -lookView( vUv ).z, left = exp( -away * uHaze );
+ *          gl_FragColor = vec4( vec3( 0.1 ) * ( 1.0 - left ), left ); }`, { ...uniforms, uHaze: { value: 0 } });
+ *        return () => material.dispose();
+ *      },
+ *      draw: ({ record, map, fill }) => {
+ *        const to = map('haze', 0.5); material.uniforms.uHaze.value = record.air.haze; fill(material, to); return to.texture;
+ *      },
+ *    });
+ *  `gives: 'light'` returns light to add (rgb) and how much of the picture stays behind it (alpha); `gives: 'shade'` returns
+ *  how much of the light from the sky and from bounces is left (rgb), and never touches direct sun, lamps or glow. All of
+ *  SCENE_GLSL can be called: lookDepth, lookIsSky, lookView, lookNormal, lookWorld, lookOnScreen, lookScene. Light is in
+ *  the units of a material's outgoingLight; tone curve and encoding come once, at the end. `map(name, scale)` is a target kept
+ *  between frames. A map smaller than the scene is enlarged along its edges. `ownContact: true` leaves the page's own
+ *  contact shading out. While no pass wants to run, the page draws as it did.
  *
  *  Materials are found in the renderer's own list of what it has just drawn, so loaded, cloned, instanced and merged
  *  ones all arrive without a walk of the scene; the first link and a switch walk it once. */
 export { LookNext } from './runtime.ts';
 export { lookNextWanted, hourOfDay } from './first-load.ts';
-export { registerLookPatch, registerLookFrame, type LookPatch, type LookFrame, type LookFrameContext } from './registry.ts';
+export { registerLookPatch, registerLookFrame, registerLookPass, type LookPatch, type LookFrame, type LookFrameContext, type LookPass, type LookPassContext } from './registry.ts';
+export { passMaterial, SCENE_GLSL } from './scene-passes.ts';
 export { insertShaderText } from './material-hooks.ts';
 export { lookMatches } from './groups/subjects.ts';
 export { tiered, type LookTier } from './tiered.ts';

@@ -295,7 +295,9 @@ test('canonical held quantity, owner and arrival controls follow production palm
           const picture=((warm as unknown as {humans:{heldPictures:Map<string,Map<string,{picture:{object:THREE.Object3D;grip:readonly [number,number,number]}}> >}}).humans.heldPictures.get(sample.id)!.get('same-bowl')!.picture),palm=new THREE.Vector3();
           (warm as unknown as {humans:HumanViews}).humans.palmOf(sample.id,hand,palm);const bodyQ=h.getWorldQuaternion(new THREE.Quaternion());
           assert(picture.object.localToWorld(new THREE.Vector3(...picture.grip)).distanceTo(palm.add(new THREE.Vector3(...offset).multiplyScalar(1e-6).applyQuaternion(bodyQ)))<2e-5,'native grip/local translation unchanged');
-          const expected=bodyQ.multiply(new THREE.Quaternion(rotation[1],rotation[2],rotation[3],rotation[0]).normalize());assert(picture.object.getWorldQuaternion(new THREE.Quaternion()).normalize().angleTo(expected.normalize())<1e-7,'native orientation unchanged');
+          // #9658: a bowl held by its rim, which the world gives no turn of its own, has its body to the holder's middle; a turn the world gives stays
+          const own=hand==='left'?new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),Math.PI/2):new THREE.Quaternion(rotation[1],rotation[2],rotation[3],rotation[0]).normalize();
+          const expected=bodyQ.multiply(own);assert(picture.object.getWorldQuaternion(new THREE.Quaternion()).normalize().angleTo(expected.normalize())<1e-7,'the world\'s turn, or the hold\'s where it gives none');
         }
         assert.equal(JSON.stringify(take),unchanged,'immutable historical take remains byte-identical');
       }finally{warm.dispose();plain.dispose();}

@@ -63,6 +63,11 @@ pub(super) struct LeaveSaid {
 const SAID_AGAIN_AFTER: Micros = 3_000_000;
 
 impl LeaveSaid {
+    /// Whether it was told that it waits for `name`.
+    pub(super) fn was_told(&self, name: &str) -> bool {
+        self.told.contains(name)
+    }
+
     fn why(&self) -> (&'static str, Way) {
         (self.name, self.way)
     }
@@ -79,6 +84,87 @@ impl LeaveSaid {
         };
         self.since = Some((why, since));
         self.again || !self.told.contains(why.0) || now - since >= SAID_AGAIN_AFTER
+    }
+}
+
+/// How often who stops a load on its way down is looked for while it stays stopped (#9914), µs: the check that stops it
+/// each tick does not say who.
+const LOOKED_AFTER: Micros = 500_000;
+
+/// What the world said of a crew's load that waits, kept held or stopped on its way down (`souls:set-down-waiting`), and
+/// who has been in its way since (#9914): the rule of [`LeaveSaid`], for more than one body in the way. Bodies are as
+/// the crew's members are told of them, None for those one of them may not see: one hidden body in the place of another
+/// is nothing new to them.
+#[derive(Clone, Debug, Default)]
+pub(super) struct LoadSaid {
+    /// The reason last said, by name, and who was named with it. None before the first word.
+    said: Option<(&'static str, BTreeSet<Option<Id>>)>,
+    /// Each reason it was told so far.
+    told: BTreeSet<&'static str>,
+    /// Why it waits now, and since when.
+    why: Option<(&'static str, Micros)>,
+    /// Who is in the way now, and since when each of them.
+    there: BTreeMap<Option<Id>, Micros>,
+    /// When it was last looked who is in the way.
+    looked: Option<Micros>,
+    /// It was found stopped on its way down with no word of it here: its crew was told before a restart, or before one
+    /// of them left.
+    found: bool,
+    /// Somebody asks now: what it waits for is said, unless that is what was said last.
+    asked: bool,
+}
+
+impl LoadSaid {
+    /// Whether its wait, now for reason `name` with `who` in the way, is due to be said; it is said then. Each reason
+    /// once as it comes; beside that when the reason, or one of those in the way, is another than was said last and has
+    /// been for [`SAID_AGAIN_AFTER`]. So those who only walk through are not said, one who stays among them is, and
+    /// that one of several has gone is not.
+    fn due(&mut self, name: &'static str, who: &[Option<Id>], now: Micros) -> bool {
+        self.there.retain(|b, _| who.contains(b));
+        for b in who {
+            self.there.entry(*b).or_insert(now);
+        }
+        if self.why.is_none_or(|(was, _)| was != name) {
+            self.why = Some((name, now));
+        }
+        let stands = |since: Micros| now - since >= SAID_AGAIN_AFTER;
+        let since = self.why.map_or(now, |w| w.1);
+        let asked = std::mem::take(&mut self.asked);
+        let found = std::mem::take(&mut self.found);
+        let due = match &self.said {
+            None => true,
+            Some((was, named)) => {
+                let new = |b: &Option<Id>| !named.contains(b);
+                !self.told.contains(name)
+                    || (*was != name && stands(since))
+                    || self.there.iter().any(|(b, at)| new(b) && stands(*at))
+                    || (asked && (*was != name || !self.there.keys().eq(named.iter())))
+            }
+        };
+        if due {
+            self.said = Some((name, who.iter().copied().collect()));
+            self.told.insert(name);
+        }
+        due && (asked || !found)
+    }
+
+    /// The load goes on down: nobody is in its way now. The crew is not told that it does, so what was said stands for
+    /// it: a stop after that for the same is not said again.
+    fn goes_on(&mut self) {
+        self.there.clear();
+        self.why = None;
+    }
+
+    /// Whether to look now who stops the load: as it stops (`stops`), and from then on every [`LOOKED_AFTER`]. One that
+    /// is stopped and of which nothing is kept here was said before: before a restart, or before a member's leave, which
+    /// forgets what was said. What it waits for now is taken as said.
+    fn look(&mut self, stops: bool, now: Micros) -> bool {
+        let look = stops || self.looked.is_none_or(|at| now - at >= LOOKED_AFTER);
+        if look {
+            self.looked = Some(now);
+            self.found = !stops && self.said.is_none();
+        }
+        look
     }
 }
 
@@ -118,6 +204,37 @@ impl Engine {
     /// `id` as a word on `activity` names it: None for one that not every member may be told of.
     pub(super) fn as_told(&self, tree: &Tree, activity: Id, id: Id) -> Option<Id> {
         self.told_of(tree, activity, id).then_some(id)
+    }
+
+    /// Whether the wait of crew `activity`'s load, for reason `name` with `who` in the way, is due to be said now
+    /// ([`LoadSaid::due`]).
+    pub(super) fn load_wait_due(
+        &mut self,
+        activity: Id,
+        name: &'static str,
+        who: &[Option<Id>],
+        now: Micros,
+    ) -> bool {
+        let said = self.load_said.entry(activity).or_default();
+        said.due(name, who, now)
+    }
+
+    /// Whether to look now who stops crew `activity`'s load on its way down ([`LoadSaid::look`]).
+    pub(super) fn looks_who_stops(&mut self, activity: Id, stops: bool, now: Micros) -> bool {
+        let said = self.load_said.entry(activity).or_default();
+        said.look(stops, now)
+    }
+
+    /// Crew `activity`'s load goes on down ([`LoadSaid::goes_on`]).
+    pub(super) fn load_goes_on(&mut self, activity: Id) {
+        if let Some(said) = self.load_said.get_mut(&activity) {
+            said.goes_on();
+        }
+    }
+
+    /// Somebody asks to leave crew `activity`, whose load waits: what is held back is said to them now.
+    pub(super) fn load_wait_asked(&mut self, activity: Id) {
+        self.load_said.entry(activity).or_default().asked = true;
     }
 
     fn is_body(&self, tree: &Tree, id: Id) -> bool {
@@ -380,6 +497,81 @@ mod tests {
             due
         };
         of.filter(due).collect()
+    }
+
+    /// #9914: a load's wait is said once for each reason, and beside that at most once in three seconds, whoever walks
+    /// through; one who stays is said though others come and go; and one hidden body in the place of another is not.
+    #[test]
+    fn a_loads_wait_is_said_for_one_who_stays_and_not_for_those_who_walk_through() {
+        let b = |n: u64| Some(id(n));
+        let mut said = LoadSaid::default();
+        let mut told: Vec<(i64, &'static str, usize)> = Vec::new();
+        // The tenths of a second out of `of` at which it is said, with whom.
+        let mut run = |said: &mut LoadSaid,
+                       of: std::ops::Range<i64>,
+                       at: &dyn Fn(i64) -> (&'static str, Vec<Option<Id>>)| {
+            told.clear();
+            for t in of {
+                let (name, who) = at(t);
+                if said.due(name, &who, t * 100_000) {
+                    told.push((t, name, who.len()));
+                }
+            }
+            told.clone()
+        };
+        let none: Vec<(i64, &'static str, usize)> = Vec::new();
+        // Body 1 stands there all the time; for ten minutes somebody else walks through every second.
+        let crowd = |t: i64| ("a.blocked", vec![b(1), b(10 + t as u64 / 10)]);
+        assert_eq!(run(&mut said, 0..6_000, &crowd), [(0, "a.blocked", 2)]);
+        // One of them stays, though others still walk through.
+        let stays = |t: i64| ("a.blocked", vec![b(1), b(5), b(9_000 + t as u64 / 10)]);
+        let got = run(&mut said, 6_000..6_600, &stays);
+        assert_eq!(got, [(6_030, "a.blocked", 3)], "the one that stays, once");
+        // It goes: nothing. Another reason, the same bodies: at once, the first time.
+        let gone = run(&mut said, 6_600..7_200, &|_| ("a.blocked", vec![b(1)]));
+        assert_eq!(gone, none, "one of them has gone");
+        let other = run(&mut said, 7_200..7_300, &|_| ("b.blocked", vec![b(1)]));
+        assert_eq!(other, [(7_200, "b.blocked", 1)], "another reason");
+        // The two in turn for ten minutes: nothing. Back to the first: once it stands.
+        let turns = |t: i64| (["a.blocked", "b.blocked"][t as usize % 2], vec![b(1)]);
+        assert_eq!(run(&mut said, 7_300..13_300, &turns), none, "in turn");
+        let back = run(&mut said, 13_300..13_400, &|_| ("a.blocked", vec![b(1)]));
+        assert_eq!(back, [(13_330, "a.blocked", 1)], "back to the first");
+        // Nobody named: another reason is said all the same.
+        let bare = run(&mut said, 13_400..13_500, &|_| ("c.blocked", vec![]));
+        assert_eq!(bare, [(13_400, "c.blocked", 0)], "nobody named");
+        // Somebody hidden, said once, whoever it is.
+        let hidden = run(&mut said, 13_500..13_600, &|_| ("c.blocked", vec![None]));
+        assert_eq!(hidden, [(13_530, "c.blocked", 1)], "somebody");
+        let more = run(&mut said, 13_600..13_700, &|_| {
+            ("c.blocked", vec![None, None])
+        });
+        assert_eq!(more, none, "two of them");
+        // Who asks is told at once what was held back, and nothing when that was said.
+        assert!(!said.due("c.blocked", &[b(7)], 1_370_000_000), "held back");
+        said.asked = true;
+        assert!(said.due("c.blocked", &[b(7)], 1_370_100_000), "asked");
+        said.asked = true;
+        assert!(!said.due("c.blocked", &[b(7)], 1_370_200_000), "said");
+        // It goes on down and stops again, for somebody who was there before for a moment: said once it lasts.
+        assert!(!said.due("c.blocked", &[b(8)], 1_380_000_000), "a moment");
+        said.goes_on();
+        let again = run(&mut said, 13_900..14_000, &|_| ("c.blocked", vec![b(8)]));
+        assert_eq!(again, [(13_930, "c.blocked", 1)], "stopped again");
+        said.goes_on();
+        let same = run(&mut said, 14_000..14_100, &|_| ("c.blocked", vec![b(8)]));
+        assert_eq!(same, none, "by the one it was told of");
+        // Found stopped after a restart: its crew was told before. One who comes then and stays is said.
+        let mut said = LoadSaid::default();
+        assert!(said.look(false, 0));
+        assert!(!said.due("a.blocked", &[b(1)], 0), "told before");
+        let after = run(&mut said, 1..100, &|t| {
+            ("a.blocked", vec![b(if t < 50 { 1 } else { 2 })])
+        });
+        assert_eq!(after, [(80, "a.blocked", 1)], "another, once it stays");
+        // Stopped now: said at once.
+        let mut said = LoadSaid::default();
+        assert!(said.look(true, 0) && said.due("a.blocked", &[b(1)], 0));
     }
 
     /// #9563: a body the words of a refusal name is in the way only when the check that gave it says so.

@@ -20,6 +20,8 @@ class Host extends EventEmitter{
 async function until(fn){for(let n=0;n<200;n++){if(fn())return;await new Promise(r=>setTimeout(r,5));}throw Error('Condition timed out');}
 // Drain asynchronous receiver/host continuations without advancing mocked time.
 async function flushTurns(){for(let i=0;i<20;i++)await new Promise(resolve=>setImmediate(resolve));}
+// Mocked time passes in steps, and what each step wakes is done before the next.
+async function pass(t,ms){for(let n=0;n<ms;n+=10){t.mock.timers.tick(10);await flushTurns();}}
 function setup(t,options={}){const dir=mkdtempSync(join(tmpdir(),'souls-supervisor-'));const journal=openJournal(dir,{worldId:'w',soulId:'s',...options});const host=new Host(),stop=new AbortController();t.after(()=>{journal.close();rmSync(dir,{recursive:true,force:true});});let reads=0;const world={read:async()=>({here:'library'}),worldPage:async({after,signal})=>{reads++;await abortableSleep(10000,signal);return {cursor:after,events:[]};},ownerPage:async({after,signal})=>{await abortableSleep(10000,signal);return {cursor:after,events:[]};}};return {dir,journal,host,stop,world,reads:()=>reads};}
 test('event during inference is durably steered and obsolete action is discarded',async t=>{
  const f=setup(t);let effects=0;f.world.write=async()=>{effects++;return {accepted:true};};
@@ -224,13 +226,16 @@ test('a newly chosen listening scope finds ambient speech behind quiet rows and 
  }finally{f.stop.abort();await running;}
 });
 test('busy ambient input never restarts inference; idle bursts are coalesced and empty listening never polls the model',async t=>{
+ // Mocked clock (#9548): with real time a slow runner could spend the 300 ms between the batches before the check
+ // that the second still waits.
+ t.mock.timers.enable({apis:['Date','setTimeout','setInterval'],now:Date.parse('2026-10-30T04:00:00.000Z')});
  const f=setup(t),owner=f.journal.control.claim('setup');f.journal.control.save(owner,0,{listenTo:['s_presenter']});f.journal.control.release(owner);let writes=0;f.world.write=async()=>{writes++;return {accepted:true}};
  const running=runSupervisor({...f,signal:f.stop.signal,ambientWakeMs:300});
  try{
-  await until(()=>f.host.calls.length===1);f.journal.ingest({source:'world',after:null,cursor:'a9',events:Array.from({length:10},(_,i)=>ambient('a'+i))});await new Promise(r=>setTimeout(r,150));assert.equal(f.host.calls.length,1);assert.equal(f.host.steers.length,0);
-  f.host.finish({...waitDecision,call:{type:'write',command:'say',arguments:'{"text":"A freely chosen reply"}'}});await until(()=>f.host.calls.length===2);assert.equal(writes,1);assert.equal(f.host.calls[1].pending.filter(f=>f.event.kind==='speech.ambient').length,10);
-  f.host.finish(waitDecision);await until(()=>f.journal.pending().length===0);f.journal.ingest({source:'world',after:'a9',cursor:'b49',events:Array.from({length:50},(_,i)=>ambient('b'+i))});await new Promise(r=>setTimeout(r,100));assert.equal(f.host.calls.length,2);
-  await until(()=>f.host.calls.length===3);assert.equal(f.host.calls[2].pending.filter(f=>f.event.kind==='speech.ambient').length,50);assert.equal(f.host.steers.length,0);f.host.finish(waitDecision);await until(()=>f.journal.pending().length===0);await new Promise(r=>setTimeout(r,350));assert.equal(f.host.calls.length,3);
+  await flushTurns();assert.equal(f.host.calls.length,1);f.journal.ingest({source:'world',after:null,cursor:'a9',events:Array.from({length:10},(_,i)=>ambient('a'+i))});await pass(t,400);assert.equal(f.host.calls.length,1);assert.equal(f.host.steers.length,0);
+  f.host.finish({...waitDecision,call:{type:'write',command:'say',arguments:'{"text":"A freely chosen reply"}'}});await flushTurns();assert.equal(f.host.calls.length,2);assert.equal(writes,1);assert.equal(f.host.calls[1].pending.filter(f=>f.event.kind==='speech.ambient').length,10);
+  f.host.finish(waitDecision);await flushTurns();assert.equal(f.journal.pending().length,0);f.journal.ingest({source:'world',after:'a9',cursor:'b49',events:Array.from({length:50},(_,i)=>ambient('b'+i))});await pass(t,290);assert.equal(f.host.calls.length,2,'the next batch is not due yet');
+  await pass(t,10);assert.equal(f.host.calls.length,3);assert.equal(f.host.calls[2].pending.filter(f=>f.event.kind==='speech.ambient').length,50);assert.equal(f.host.steers.length,0);f.host.finish(waitDecision);await flushTurns();assert.equal(f.journal.pending().length,0);await pass(t,1000);assert.equal(f.host.calls.length,3);
  }finally{f.stop.abort();await running;}
 });
 test('owner/direct events steer first after a delayed begin acknowledgement, with exact delivered IDs',async t=>{

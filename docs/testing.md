@@ -91,8 +91,9 @@ node v2/tools/walk-gate/walk.mjs --write                    # accept a deliberat
 node --test v2/tools/walk-gate/walk-gate.test.mjs           # the gate, and the faults it plants (V3-walk, nightly)
 ```
 
-It needs cargo and the workspace's packages (the facts are the repository's own export). It runs on the nightly's
-`facts-sim-1` leg (`v2/tools/ci.sh`, step `walk-gate`) and as the release gate's V3-walk. A baseline change, better or
+It needs cargo and the workspace's packages (the facts are the repository's own export). It runs on a pull
+request that changes a file under `worlds/templates/` (job `v2-walk`, about 7 minutes), on the nightly's `facts-sim-1`
+leg (`v2/tools/ci.sh`, step `walk-gate`) and as the release gate's V3-walk. A baseline change, better or
 worse, is in the same pull request as the change that moves it, with one line saying why.
 
 ## Crowd gate
@@ -332,8 +333,8 @@ full run also builds a bay five times and the shade once through real clients (j
 `tools/playtest/rack-bay/nightly.mjs`, #9120): four released Soul clients with fake minds on a local world each send
 `look`, one `join`, wait, and one `leave`. A run fails on an empty place, a missing joint, a client error or more than
 six minutes, and writes a row with its time, client errors and refusals by code to the run's summary. It also runs one local
-world with ten Souls for thirty minutes and fails when a process's memory keeps climbing, naming it (job `memory-flat`,
-`tools/bench/memory-flat/run.mjs`, #8111). The daily run on
+world with ten Souls for 75 minutes and fails when a process's memory keeps climbing, naming it, or when the world's
+history archive was not running all through (job `memory-flat`, `tools/bench/memory-flat/run.mjs`, #8111, #9795). The daily run on
 main, red or green, keeps one comment on the "Nightly battery" issue up to date: every bay build of the night, those of
 the engine alone and those of the real clients, in one table, and for how many nights in a row all of them passed
 (#6503). A build set aside as a known gap makes a night not clean. GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
@@ -533,10 +534,13 @@ gh workflow run away-native.yml --ref main -f idle_minutes=60
 
 `node tools/bench/memory-flat/run.mjs --out <folder>` (Linux) runs one local world on Eden's template with everything
 that serves it, 20 scripted Souls, two real Soul clients, two hosted ones and one open page for two hours, with a world
-restart at minute 60, and reads each process's memory every 15 s: the world's own bytes in use, proportional set size
-with swapped pages for the others. The table gives each process at minute 20 and at the end, and its slope: the
-least-squares line of the 5-minute medians. A process passes under 5 MB an hour and within 10 % of minute 20. `slope.mjs
-<folder>` makes the table again from a run's samples, also while it runs. Pin it to cores of its own (`taskset -c`): the
+restart at minute 60, and reads each process's memory every 15 s: the world's own bytes in use less its archive's open
+object (kept until it makes 64 MiB, then written), proportional set size with swapped pages for the others. The table
+gives each process at minute 20 and at the end, and its slope: the least-squares line of the 5-minute medians; the
+world with that object too, not judged. A process passes under 5 MB an hour and within 10 % of minute 20. A run whose
+archive is not `current` from its first minutes on fails, for a world without an archiver is about 220 MB smaller, and
+so does one whose open object passes 64 MiB, for a buffer past its limit is a leak. `slope.mjs <folder>` makes the
+table again from a run's samples, also while it runs. Pin it to cores of its own (`taskset -c`): the
 file has the machine's load beside every reading.
 
 `--snapshots <minute>,<minute>` keeps heap snapshots, and `heap.mjs <snapshot>` names their largest holders. A run that is

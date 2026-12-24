@@ -2,20 +2,21 @@
 // world-database reads/writes the launcher needs for ownership (god tokens, owner). Nothing here deletes world data:
 // an archived world's folder is moved, whole, under <data>/archive/<id>/world and comes back with one command.
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { addLines } from '../lib/add-lines.mjs';
 /** An old world's snapshot key file (apps/server/src/edge-snapshot.ts): removed on restore, so it boots with a new key. */
 const SNAPSHOT_EPOCH_FILE = 'snapshot-epoch';
 
 export const ARCHIVE_SCHEMA = 'world-archive/1';
-const ID_RE = /^[a-z][a-z0-9-]{0,31}-\d{8}T\d{6}Z(-\d+)?$/;
+const ID_RE = /^[a-z][a-z0-9-]{0,31}-\d{8}T\d{6}Z(-\d+)?$/, ID_STAMP = /-\d{8}T\d{6}Z(-\d+)?$/;
 const writeJson = (file, v) => { const tmp = `${file}.${process.pid}.tmp`; writeFileSync(tmp, JSON.stringify(v, null, 2) + '\n'); renameSync(tmp, file); };
 const stamp = (t) => new Date(t).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
 
 /** Append-only record of who did what to which world (<data>/audit.jsonl). */
 export function audit(dataDir, row) {
-  appendFileSync(join(dataDir, 'audit.jsonl'), JSON.stringify({ at: new Date().toISOString(), ...row }) + '\n');
+  addLines(join(dataDir, 'audit.jsonl'), JSON.stringify({ at: new Date().toISOString(), ...row }) + '\n');
 }
 export function readAudit(dataDir, slug) {
   let lines = []; try { lines = readFileSync(join(dataDir, 'audit.jsonl'), 'utf8').split('\n').filter(Boolean); } catch { return []; }
@@ -24,16 +25,25 @@ export function readAudit(dataDir, slug) {
 
 // ---------- archive
 const archiveRoot = (dataDir) => join(dataDir, 'archive');
+/** An archive's record, or null when it can't be read or is not one. */
+function archiveRecord(dataDir, id) {
+  try {
+    const a = JSON.parse(readFileSync(join(archiveRoot(dataDir), id, 'archived.json'), 'utf8'));
+    return a?.schema === ARCHIVE_SCHEMA && typeof a.slug === 'string' ? a : null;
+  } catch { return null; }
+}
+/** Every archived world, the oldest id first. One whose record can't be read is listed too, by what its id says of it,
+ *  with `unreadable: true` (#9989): its data is kept, and so is its name. A folder with neither record nor data holds
+ *  nothing (the archiving stopped before it began) and is passed over. */
 export function listArchive(dataDir) {
   let ids = []; try { ids = readdirSync(archiveRoot(dataDir)).filter((d) => ID_RE.test(d)).sort(); } catch { return []; }
-  const out = [];
-  for (const id of ids) {
-    try {
-      const a = JSON.parse(readFileSync(join(archiveRoot(dataDir), id, 'archived.json'), 'utf8'));
-      if (a.schema === ARCHIVE_SCHEMA) out.push({ id, slug: a.slug, name: a.entry?.name ?? a.slug, archivedAt: a.at, by: a.by, restoredAt: a.restoredAt ?? null, hasData: existsSync(join(archiveRoot(dataDir), id, 'world')) });
-    } catch { /* a half-written record is skipped */ }
-  }
-  return out;
+  return ids.flatMap((id) => {
+    const at = join(archiveRoot(dataDir), id), a = archiveRecord(dataDir, id), hasData = existsSync(join(at, 'world'));
+    if (!a && !hasData && !existsSync(join(at, 'archived.json'))) return [];
+    if (a) return { id, slug: a.slug, name: a.entry?.name ?? a.slug, archivedAt: a.at, by: a.by, restoredAt: a.restoredAt ?? null, hasData };
+    const slug = id.replace(ID_STAMP, '');
+    return { id, slug, name: slug, archivedAt: null, by: null, restoredAt: null, hasData, unreadable: true };
+  });
 }
 /** Slugs of archived (not restored) worlds: a new world never takes one, so a restore always has its address back. */
 export const archivedSlugs = (dataDir) => new Set(listArchive(dataDir).filter((a) => !a.restoredAt).map((a) => a.slug));
@@ -66,7 +76,9 @@ export async function archiveWorld({ registry, pool, dataDir }, slug, by, reason
 export function restoreWorld({ registry, dataDir }, id, by) {
   if (!ID_RE.test(id ?? '')) return [400, { ok: false, code: 'invalid', message: 'id: an archive id from list-archive' }];
   const dest = join(archiveRoot(dataDir), id), recFile = join(dest, 'archived.json');
-  let rec; try { rec = JSON.parse(readFileSync(recFile, 'utf8')); } catch { return [404, { ok: false, code: 'not-found', message: `no archive ${id}` }]; }
+  if (!existsSync(dest)) return [404, { ok: false, code: 'not-found', message: `no archive ${id}` }];
+  const rec = archiveRecord(dataDir, id);
+  if (!rec) return [409, { ok: false, code: 'unreadable', message: `the record of ${id} (archived.json) can't be read, so it can't be restored by itself; nothing was changed, and what it holds is still there` }];
   if (rec.restoredAt) return [409, { ok: false, code: 'restored', message: `${id} was already restored at ${rec.restoredAt}` }];
   if (registry.slugs().has(rec.slug) || (rec.entry.aliases ?? []).some((s) => registry.slugs().has(s))) return [409, { ok: false, code: 'exists', message: `a world ${rec.slug} is registered; archive or rename it first` }];
   const data = join(dest, 'world'), target = registry.worldDir(rec.slug, rec.entry);

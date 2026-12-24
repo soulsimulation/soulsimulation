@@ -548,11 +548,17 @@ impl Measures {
         }
         ARCHIVE.json_with(
             "archive",
-            &archive_fields(&ARCHIVE, &ARCHIVE_QUEUE, &ARCHIVE_LATE),
+            &format!(
+                "{},{}{}",
+                archive_fields(&ARCHIVE, &ARCHIVE_QUEUE, &ARCHIVE_LATE),
+                ARCHIVE_OPEN.fields(),
+                ARCHIVE_FAULTS.fields()
+            ),
             &mut o,
         );
         HISTORY_EXPORT.json(&mut o);
         HISTORY_COPIES.json(&mut o);
+        KEPT_WORDS.json("kept_words", &mut o);
         CREATOR.json("creator", &mut o);
         EDIT_CHECKS.json(&mut o);
         ACTIVITIES.json("activities", &mut o);
@@ -1208,11 +1214,15 @@ impl Audit {
 /// The sync thread's copy (`crate::syncs`, #1960): its seals, the records requests refused `sync-unknown-hash` (a
 /// record replaced longer ago than its window), and how far back each window of replaced records reached at the last
 /// seal, in seals and ms (`replica::sync::Records::windows`), and the parts it could not read back (#5707: the copy
-/// falls behind by each one, so it is counted, not only printed). One per process, written by the sync thread.
+/// falls behind by each one, so it is counted, not only printed), how many askers' redactions it holds (one for each
+/// Soul here or lately here, #10015), and how many fields' records did not read and are left out of them. One per
+/// process, written by the sync thread.
 pub struct Syncs {
     seals: AtomicU64,
     unknown_hash: AtomicU64,
     unread_parts: AtomicU64,
+    redactions: AtomicU64,
+    left_out: AtomicU64,
     small_seals: AtomicU64,
     small_ms: AtomicU64,
     big_seals: AtomicU64,
@@ -1224,6 +1234,8 @@ pub static SYNCS: Syncs = Syncs {
     seals: AtomicU64::new(0),
     unknown_hash: AtomicU64::new(0),
     unread_parts: AtomicU64::new(0),
+    redactions: AtomicU64::new(0),
+    left_out: AtomicU64::new(0),
     small_seals: AtomicU64::new(0),
     small_ms: AtomicU64::new(0),
     big_seals: AtomicU64::new(0),
@@ -1251,15 +1263,23 @@ impl Syncs {
         self.unread_parts.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// `{"seals":n,"unknown_hash":n,"unread_parts":n,"small_window":{"seals":n,"ms":n},"big_window":{"seals":n,"ms":n}}`.
+    /// How many askers' redactions are held now, and how many fields' records are left out of them unread.
+    pub fn redactions(&self, held: usize, left_out: usize) {
+        self.redactions.store(held as u64, Ordering::Relaxed);
+        self.left_out.store(left_out as u64, Ordering::Relaxed);
+    }
+
+    /// `{"seals":n,"unknown_hash":n,"unread_parts":n,"redactions":n,"left_out":n,"small_window":{"seals":n,"ms":n},"big_window":{"seals":n,"ms":n}}`.
     pub fn json(&self, o: &mut String) {
         let l = |a: &AtomicU64| a.load(Ordering::Relaxed);
         let _ = write!(
             o,
-            "{{\"seals\":{},\"unknown_hash\":{},\"unread_parts\":{},\"small_window\":{{\"seals\":{},\"ms\":{}}},\"big_window\":{{\"seals\":{},\"ms\":{}}}}}",
+            "{{\"seals\":{},\"unknown_hash\":{},\"unread_parts\":{},\"redactions\":{},\"left_out\":{},\"small_window\":{{\"seals\":{},\"ms\":{}}},\"big_window\":{{\"seals\":{},\"ms\":{}}}}}",
             l(&self.seals),
             l(&self.unknown_hash),
             l(&self.unread_parts),
+            l(&self.redactions),
+            l(&self.left_out),
             l(&self.small_seals),
             l(&self.small_ms),
             l(&self.big_seals),
@@ -1406,6 +1426,10 @@ fn last_pass(at: &Mutex<Option<Instant>>) -> Option<String> {
 
 /// #9580: how the backup of the world's own stores stands (`backup` in `health.json`; `worldd::backup_claim::health`).
 pub static WORLD_BACKUP: Stream = Stream(Mutex::new(String::new()));
+/// #9986: what damage costs the world's words (`kept_words` in `health.json`: how many are lost, how many are held
+/// back until the removal list is mended, and in how many places the files are damaged that no start has filled;
+/// `worldd::words::tell`). No field where nothing was ever damaged.
+pub static KEPT_WORDS: Stream = Stream(Mutex::new(String::new()));
 /// R17: the history archive's open (its header, bundle index and public history), as [`SHIPPING`].
 pub static ARCHIVE: Stream = Stream(Mutex::new(String::new()));
 /// R17: the creator's record in the directory, as [`SHIPPING`]. While it is degraded, edits fail closed.
@@ -1493,8 +1517,58 @@ impl Copies {
 /// the disk for it to read once it has caught up (`worldd serve`'s handover sets them, under its own lock).
 pub struct Backlog(Mutex<(u64, u64, u64)>);
 
+/// What has held the history archiver up since the world's start (#9833; `archive.faults` and `archive.last_fault` in
+/// `health.json`): how many times it ended or the store refused a call of it, a call that is tried again counted once,
+/// and the last one's fault. They stay once the archive is `current` again; no field before the first.
+pub struct Faults(Mutex<(u64, String)>);
+
+/// This process's archiver's faults.
+pub static ARCHIVE_FAULTS: Faults = Faults(Mutex::new((0, String::new())));
+
+impl Faults {
+    /// Held up once more, by `fault`.
+    pub fn count(&self, fault: &str) {
+        let mut f = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        *f = (f.0 + 1, fault.to_owned());
+    }
+
+    /// `,"faults":n,"last_fault":"..."`; nothing before the first.
+    pub fn fields(&self) -> String {
+        let f = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match f.0 {
+            0 => String::new(),
+            n => format!(",\"faults\":{n},\"last_fault\":\"{}\"", quoted(&f.1)),
+        }
+    }
+}
+
 /// This process's archiver's backlog.
 pub static ARCHIVE_QUEUE: Backlog = Backlog(Mutex::new((0, 0, 0)));
+
+/// The archive's open object (`archive.open_records` and `archive.open_bytes` in `health.json`, #9795): the records its
+/// packer keeps in memory until they are written, and their bytes. They climb at the log's own rate to the packer's
+/// target (`archive::TARGET`) and fall to 0 when the object closes, so a reader of `memory` can tell that from a leak.
+pub struct OpenObject(Mutex<(u64, u64)>);
+
+/// This process's archiver's open object.
+pub static ARCHIVE_OPEN: OpenObject = OpenObject(Mutex::new((0, 0)));
+
+impl OpenObject {
+    /// The records in it now and their bytes.
+    pub fn set(&self, now: (u64, u64)) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = now;
+    }
+
+    pub fn now(&self) -> (u64, u64) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `"open_records":n,"open_bytes":n`.
+    fn fields(&self) -> String {
+        let (n, b) = self.now();
+        format!("\"open_records\":{n},\"open_bytes\":{b}")
+    }
+}
 
 /// This process's public stream's backlog (`stream_queue` in `health.json`: `queued`, `queued_bytes` and `in_log`,
 /// #2803): the records waiting in its channel and their bytes (at most its window), and the records past them left in
@@ -1592,6 +1666,11 @@ impl Stream {
         ));
     }
 
+    /// What it says now, for a caller that says something else for a while and then this again ([`Stream::set_json`]).
+    pub fn said(&self) -> String {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     /// Whether a running helper waits for the store ([`Stream::behind`]).
     pub fn is_behind(&self) -> bool {
         self.is("behind")
@@ -1628,7 +1707,7 @@ impl Stream {
     }
 
     /// `,"<name>":{...}`, or nothing while unset.
-    fn json(&self, name: &str, o: &mut String) {
+    pub(crate) fn json(&self, name: &str, o: &mut String) {
         let s = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if !s.is_empty() {
             o.push_str(&format!(",\"{name}\":"));
@@ -1827,6 +1906,15 @@ mod tests {
         );
         archive.behind("store-unreachable: k: timeout: receive response", 1, 1000);
         assert!(json().ends_with(",\"behind_s\":0}"), "{}", json());
+    }
+
+    /// #9795: the archive's open object is said beside its state, whatever the state.
+    #[test]
+    fn the_archives_open_object_is_said_beside_its_state() {
+        let open = OpenObject(Mutex::new((0, 0)));
+        assert_eq!(open.fields(), "\"open_records\":0,\"open_bytes\":0");
+        open.set((3, 700));
+        assert_eq!(open.fields(), "\"open_records\":3,\"open_bytes\":700");
     }
 
     /// #9769: the age of the backup's last pass goes on whatever its state says, and a pass ends it.

@@ -692,7 +692,7 @@
      "expect": {
       "verdict": "no",
       "reason": "no_room",
-      "need": 1
+      "need": 2
      }
     },
     {

@@ -198,6 +198,9 @@ test('the request is withdrawn also when the check fails half way', async () => 
   const r = await pairOnce(d.post, d.decline);
   assert.deepEqual(r, { ok: false, step: 'pairing request', why: 'its poll answered refused expired, not pending', withdrawn: true });
   assert.equal(d.pending(), 0);
+  // pending in word, for the clients that wait, with a fault named: not good health
+  const f = directory({ pollAnswer: { status: 200, body: { pending: 'authorization_pending', fault: 'store' } } });
+  assert.deepEqual(await pairOnce(f.post, f.decline), { ok: false, step: 'pairing request', why: 'its poll answered a fault of the directory\'s: store', withdrawn: true });
   // the poll throws
   const t = directory();
   t.post = ((post) => async (path, body) => { if (path === '/v1/pair/poll') throw new Error('socket hang up'); return post(path, body); })(t.post);

@@ -82,7 +82,7 @@ launcher keeps two of its own:
 | Contract | Where | Notes |
 |---|---|---|
 | `local-worlds/1` | `tools/world-launcher/launcher.mjs` | The launcher's world list (`__sim/worlds.json`) |
-| `my-souls/1` | `tools/world-launcher/my-souls.mjs` | The signed-in account's Souls across the launcher's worlds (`__sim/my-souls.json`, the homepage's My Souls) |
+| `my-souls/1` | `tools/world-launcher/my-souls.mjs` | The signed-in account's Souls across the launcher's worlds (`__sim/my-souls.json`, the homepage's My Souls); `whole: false` when those the directory lists could not be read |
 
 ### Changing a contract
 

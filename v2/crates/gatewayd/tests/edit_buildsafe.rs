@@ -660,6 +660,7 @@ fn walkers(
     ground: Id,
 ) -> Result<Bodies, Refusal> {
     let rules = Rules {
+        sizes: Default::default(),
         kinds,
         souls: Default::default(),
         audiences: BTreeMap::new(),

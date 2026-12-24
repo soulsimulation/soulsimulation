@@ -770,6 +770,31 @@ fn a_form_cannot_put_a_creators_solid_thing_into_a_slot_with_a_point() {
     println!("put the birdbath into the bay's pointed slot: {no:?}");
     assert_eq!(no.name, "solid-into-slot", "{}", no.detail);
     put(carried, &mut minter).expect("into a slot with no point, it is carried");
+
+    // #9940: the act's start is told the same, before anybody walks, and nothing of the slot that takes it.
+    let entry =
+        replica::rules::json::parse(r#"{"kind":"gene:bay","forms":{"fill":{"who":"anyone"}}}"#)
+            .expect("JSON");
+    let mut forms = crate::forms::Forms::new();
+    let mut ahead = |node: Id| {
+        let effects = [Bound::Put {
+            what: Of::Node(thing),
+            slot: 1,
+            on: None,
+        }];
+        let act = crate::forms::ahead::Asking {
+            body: room,
+            node,
+            actor: Actor::World,
+            form: (&entry, "fill"),
+            steps: &[],
+            effects: &effects,
+        };
+        let controller = crate::controller::Controller::new();
+        forms.refused_ahead(w.live.tree(), &controller, &minter, &act, 0)
+    };
+    assert_eq!(ahead(fixed), Some((0, no)));
+    assert_eq!(ahead(carried), None);
 }
 
 /// #8809: a put judged in the form's own run, with no act before it (a crew's, a timer's or an activity's form never
@@ -1594,4 +1619,28 @@ fn a_thing_made_into_a_slot_of_places_stands_at_a_free_place() {
     out.extend(second);
     let no = make(&written_now(&out), &mut minter).expect_err("every place taken");
     assert_eq!(no.name, "slot-occupied", "{}", no.detail);
+}
+
+/// #10175: a thing of a creator's kind that borrows an entry has the tops its own record states, never the lent ones.
+#[test]
+fn i10175_a_creators_thing_that_borrows_an_entry_keeps_its_own_tops() {
+    use replica::rules::json::parse;
+    use replica::tree::{F_BORROWS, Rules, Sizes};
+    let mut w = W::new();
+    let stand = r#"{"format":"souls-entry/1","kind":"gene:stand","owner":"thing","geometry":
+        {"bounds_mm":[900,700,500],"tops":[{"top_mm":700,"size_mm":[880,480]}]}}"#;
+    let (_, name) = w.define(1, stand).expect("defined");
+    let lent = Value::Text(Name::new("test:lent").expect("a name"));
+    let fields = BTreeMap::from([(F_BORROWS, lent)]);
+    let placed = place(1, &full(&name), Ref::Node(w.room), fields);
+    let thing = w.edit(vec![placed]).expect("placed")[&1];
+    let lent =
+        r#"{"geometry":{"bounds_mm":[400,300,400],"tops":[{"top_mm":300,"size_mm":[380,380]}]}}"#;
+    let mut rules = Rules::default();
+    let sizes = Sizes::of(&parse(lent).expect("json"));
+    rules.sizes.insert("test:lent".to_owned(), sizes);
+    let sizes = rules.sizes_of(w.live.tree(), thing).expect("its sizes");
+    assert_eq!(sizes.thing, Some([400, 300, 400]), "the lent entry's size");
+    let tops: Vec<_> = sizes.tops.iter().map(|t| (t.top, t.size)).collect();
+    assert_eq!(tops, [(700, [880, 480])], "its own tops");
 }

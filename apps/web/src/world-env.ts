@@ -6,8 +6,9 @@ import { setWeatherInForce } from '@souls/world-compiler/weather-rules';
 import { nightOf, setClockNight, worldSeconds } from './gen-mesh/motion.ts';
 import { bulbSpacing, defLights, flickers, isStrand, lightPhase, PatternNightMap, storeyLayers, strandBulbs, lightKey, paintOnlySources, publishedLights, setNightLightStrength, sharedNightLights, worldNightBounds, type AuthoredLight, type NightBounds, type NightShare, type NightSource } from './WorldNightLights.ts';
 import type { HaloSource } from './atmosphere/halos.ts';
+import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
 
-type WorldStateLike = { weather?: { kind?: string; clouds?: number; rain?: number; wind?: number; fog?: number; intensity?: number; until?: number | null } } | null | undefined;
+type WorldStateLike = { weather?: { kind?: string; clouds?: number; rain?: number; wind?: number; fog?: number; intensity?: number; until?: number | null } | null } | null | undefined;
 
 /** A picture's local time override, in minutes after midnight. Ordinary viewers ignore it. */
 export function parseShotHour(search: string): number | null {
@@ -62,9 +63,29 @@ export function setWeatherOf(state: WorldStateLike, tick = NaN): SetWeather | nu
   return { kind: w.kind!, clouds: n(w.clouds, 0.1), rain: n(w.rain, 0), wind: n(w.wind, 0.1), fog: n(w.fog, 0), intensity: n(w.intensity, 1) };
 }
 
+/** #10225: whether the page draws the living sky: a world's own in the past as live, but for an old recording that names no
+ *  scenery (on plain ground); the old landscape's, which is drawn only live, live only. */
+export const skyDrawn = (o: { god: boolean; expansion: boolean; past: boolean; scene: string | null }): boolean =>
+  o.god ? o.scene !== 'history-unbound' : o.expansion && !o.past;
+
+/** #10225: whether the sky is cut to the moment a frame shows, not eased to it: at each jump of the time shown, `seconds` of the
+ *  world, while looking back and as the page comes back to live. A live world's own jumps still ease (clockEaser). */
+export function momentCuts(jump = 5): (seconds: number, past: boolean) => boolean {
+  let last = NaN, looked = false;
+  return (seconds, past) => {
+    const jumped = Math.abs(seconds - last) > jump, cut = jumped && (past || looked);
+    last = seconds; looked = past || (looked && !jumped);
+    return cut;
+  };
+}
+
 /** The entity layer's world state (its model is private to the layer; read-only here). */
 export const entityWorldState = (layer: unknown): WorldStateLike => (layer as { model?: { state?: WorldStateLike } | null }).model?.state ?? null;
 
+/** The roof probe's and the lamps' rays go by the page's triangle cells (#9934). */
+const RAYS = new WorldVisibilityInstances();
+/** What keeps the rain off: a label or something the camera sees through doesn't. */
+const shelters = (o: THREE.Object3D) => o.visible && !(o as THREE.Sprite).isSprite && !(o.userData as { cameraTransparent?: boolean }).cameraTransparent;
 /** "Is this point under a god-built roof?" — one upward ray into the god's things, at most every 400 ms per point
  *  (rain, leaves and motes are camera-local: they must not fall through a ceiling). */
 export class CoverProbe {
@@ -86,7 +107,7 @@ export class CoverProbe {
     this.last = now; this.at.set(x, y, z);
     this.ray.set(this.at, this.up);
     const roots = this.candidates ? this.candidates(x, z) : this.roots();
-    this.covered = roots.length > 0 && this.ray.intersectObjects(roots, true).some((h) => h.object.visible && !(h.object as THREE.Sprite).isSprite && !(h.object.userData as { cameraTransparent?: boolean }).cameraTransparent);
+    this.covered = RAYS.meets(roots, this.ray, shelters);
     return this.covered;
   }
 }
@@ -150,13 +171,11 @@ function floorUnder(roots: THREE.Object3D[], own: THREE.Object3D | undefined, x:
   if (!roots.length) return null;
   STOREY_PROBE.set(_p.set(x, y + 0.3, z), DOWN); STOREY_PROBE.far = 0.3 + FLOOR_REACH;
   let stands = false, floor = Infinity;
-  for (const h of STOREY_PROBE.intersectObjects(roots, true)) {
-    if (!h.object.visible || (h.object as THREE.Sprite).isSprite || (h.object.userData as { cameraTransparent?: boolean }).cameraTransparent) continue;
-    let mine = false; for (let o: THREE.Object3D | null = h.object; o; o = o.parent) if (o === own) { mine = true; break; }
-    if (mine) continue;
+  RAYS.under(roots, STOREY_PROBE, shelters, (h) => {
+    for (let o: THREE.Object3D | null = h.object; o; o = o.parent) if (o === own) return;
     if (h.point.y >= y - 0.3) stands = true;
     floor = Math.min(floor, h.point.y);
-  }
+  });
   return stands ? floor : null;
 }
 type SkyModel = Pick<ModelLike, 'entities' | 'resolvedDef' | 'worldPose' | 'readPass' | 'constants'> & { ground?(): { waters?: { area?: [number, number][]; level?: number }[] } };
@@ -426,10 +445,11 @@ export class GodWorldLiving {
     const { tracks, band } = skyThingsOf(m as unknown as SkyModel, sky?.balloons);
     this.group.userData.edenBalloonTracks = tracks; this.group.userData.edenFogBand = band;
   }
-  /** For the atmosphere: the god's weather (null = scheduled) and "under a roof" for camera-local rain. */
-  atmosphere(tick = NaN): { weather: SetWeather | null; indoors: (x: number, y: number, z: number) => boolean } {
+  /** For the atmosphere: the god's weather (null = scheduled) and "under a roof" for camera-local rain. `then`: a past moment's
+   *  weather, in place of the world's own now (#10225). */
+  atmosphere(tick = NaN, then?: WorldStateLike): { weather: SetWeather | null; indoors: (x: number, y: number, z: number) => boolean } {
     const probe = sharedCoverProbe(this.layer.group); if (!probe.candidates && this.layer.coverCandidates) probe.candidates = this.layer.coverCandidates;
-    return { weather: setWeatherOf(entityWorldState(this.layer), tick), indoors: (x, y, z) => this.layer.active && probe.test(x, y, z) };
+    return { weather: setWeatherOf(then === undefined ? entityWorldState(this.layer) : then, tick), indoors: (x, y, z) => this.layer.active && probe.test(x, y, z) };
   }
   dispose() { setClockNight(null); this.patterns?.dispose(); this.patterns = null; this.group.removeFromParent(); }
 }

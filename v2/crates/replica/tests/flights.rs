@@ -33,6 +33,7 @@ fn part(name: &str) -> Part {
 
 fn rules() -> Rules {
     Rules {
+        sizes: Default::default(),
         kinds: parse_kinds(FIXTURE_KINDS).unwrap(),
         souls: [dd(100), dd(101)].into(),
         audiences: BTreeMap::new(),

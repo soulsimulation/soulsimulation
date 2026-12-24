@@ -68,8 +68,20 @@ export function refusedLine(refused: unknown): string {
   if (refused === 'soul-connected') return `Not approved: ${CONNECTED_FIX}`;
   if (refused === 'not-the-creator') return 'Not approved: only this world\'s creator, signed in, can approve its agent.';
   if (refused === 'unknown-code') return 'Not approved: this code is no longer waiting. Ask the agent for a new code.';
+  if (refused === 'too-many') return TOO_MANY;
+  if (refused === 'soul-retired') return 'Not approved: this Soul was retired for good and cannot come back. The agent can ask again with a new Soul.';
+  if (refused === 'not-yours') return 'Not approved: this Soul belongs to another account. Sign in with that account, then ask the agent for a new code.';
+  if (refused === 'unknown-soul') return 'Not approved: the Soul it asks for is not known here. The agent can ask again with a new Soul.';
   return `Not approved: ${String(refused ?? 'refused')}. Ask the agent for a new code.`;
 }
+
+/** The most Souls one account may have (`SOUL_CAP`, directoryd's pairing/mod.rs; a test holds the two together). */
+export const SOULS_MOST = 20;
+/** #9902: the account is full. The request stays waiting (`stillWaiting`), so no new code is needed. */
+const TOO_MANY = `Not approved yet: you have ${SOULS_MOST} Souls, the most one account can have. Retire one to make room, then approve this again. `
+  + "A Soul is retired from its card on its world's page or, if its world is archived, under My Souls on the home page.";
+/** Whether a refused approval left the request waiting, so the same click may be made again. */
+export const stillWaiting = (refused: unknown) => refused === 'too-many' || isFault(refused);
 
 /** Whether a refusal is a fault on the directory's side (`accounts/session.rs` `fault`), the request as good as before
  *  (#9850): the same click may be made again, and no new code is needed. */

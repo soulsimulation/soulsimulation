@@ -8,6 +8,8 @@
 .hs-name { display: block; font-size: 16px; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; text-shadow: 0 1px 2px rgba(0, 0, 0, .4); }
 .hs-away { display: block; margin-top: 2px; font-size: 13px; text-shadow: 0 1px 2px rgba(0, 0, 0, .4); }
 .hs-hold { cursor: default; }
+.hs-unread { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 16px; font-size: 15px; }
+.hs-unread + .hs-cards + .hs-cards { margin-top: 16px; }
 .hs-initials { display: grid; place-items: center; color: #fff; font-size: 34px; font-weight: 650; letter-spacing: .02em; }
 
 /* The modal: the body on the left, the details on the right; stacked on a phone */
@@ -32,6 +34,9 @@
 .hs-archived { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 6px 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
 .hs-archived > span:first-child { font-weight: 600; overflow-wrap: anywhere; }
 .hs-archived > p { grid-column: 1 / -1; margin: 0; font-size: 14px; line-height: 1.5; }
+.hs-retire { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.hs-retire > p { flex-basis: 100%; margin: 0; font-size: 14px; line-height: 1.5; }
+.hs-retire > button { min-height: 38px; padding: 7px 14px; border-radius: 8px; font-size: 14px; }
 .hs-go { flex: none; font-size: 13px; color: var(--dim); }
 
 @media (max-width: 960px) { .lh-cards.hs-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); } }

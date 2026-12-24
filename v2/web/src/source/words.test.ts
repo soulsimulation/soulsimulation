@@ -1,10 +1,11 @@
 // V1b (#3361) A3 and A4, end to end: a local world (`worldd gateway-link --www`, built by `cargo build -p worldd`)
 // takes a say, a whisper and a describe over its socket, keeps their words in K16's store and writes its public stream
 // with a text file beside each part; the page's worker (worker.ts, with the WASM replica from v2/tools/ci.sh) plays
-// that stream and hands on each said sentence with its words, and a body's name and description, within the stream's
-// lag. Only the worker's fetch is served from the stream's folder here, as V2 would serve it; no browser. #7986: each
-// part's words file is refused, or breaks off in its body, the first time it is asked for (a part's words are only those new to a reader, so one
-// lost would be lost for good): the worker reads it again before it shows the part.
+// that stream and hands on each said sentence with its words, and a body's name and description, in the part of its own
+// moment, at the first look at the stream that names that part. Only the worker's fetch is served from the stream's
+// folder here, as V2 would serve it; no browser. #7986: each part's words file is refused, or breaks off in its body, the
+// first time it is asked for (a part's words are only those new to a reader, so one lost would be lost for good): the
+// worker reads it again before it shows the part.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
@@ -21,8 +22,6 @@ import type { PartRec } from './source.ts';
 const v2 = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const pkg = resolve(v2, process.env.V2_REPLICA_PKG ?? 'target/wasm-load/pkg');
 const worldd = resolve(v2, 'target/debug/worldd');
-/** The stream's lag: V1's A3 bound on how far the page plays behind the world. */
-const LAG_MS = 2500;
 
 for (const f of [join(pkg, 'replica.js'), worldd]) assert.ok(existsSync(f), `${f}: run v2/tools/ci.sh's wasm steps and cargo build -p worldd`);
 // worker.ts imports `replica` as the page's bundler names it.
@@ -44,6 +43,8 @@ after(() => {
 // The worker's fetch: the WASM file from disk, the stream from its folder (uncached, a miss is a 404).
 const fetched: string[] = [];
 const refusedOnce = new Set<string>();
+/** The newest part named by each of the worker's reads of the pointer. */
+const looks: number[] = [];
 globalThis.fetch = (async (input: string | URL) => {
   const url = new URL(String(input));
   if (url.protocol === 'file:') return new Response(readFileSync(url), { headers: { 'content-type': 'application/wasm' } });
@@ -56,10 +57,12 @@ globalThis.fetch = (async (input: string | URL) => {
     return new Response(new ReadableStream({ pull(c) { c.error(new TypeError('terminated')); } }));
   }
   if (!file.startsWith(www) || !existsSync(file)) return new Response(null, { status: 404 });
-  return new Response(readFileSync(file));
+  const bytes = readFileSync(file);
+  if (url.pathname.endsWith('/pointer')) looks.push(JSON.parse(replica.readPointer(bytes)).newest ?? -1);
+  return new Response(bytes);
 }) as typeof fetch;
 
-test('a said sentence, and a name and description, reach the page through the worker within the lag', async () => {
+test('a said sentence, and a name and description, reach the page through the worker in the part of their moment', async () => {
   const sock = join(work, 'w.sock');
   const lineage = 'ab'.repeat(16);
   world = spawn(worldd, ['gateway-link', '--socket', sock, '--lineage', lineage, '--epoch', '1', '--log', join(work, 'log'), '--rooms', '1', '--bodies', '3', '--no-measures', '--www', www], { stdio: ['ignore', 'pipe', 'inherit'] });
@@ -104,6 +107,8 @@ test('a said sentence, and a name and description, reach the page through the wo
 
   // The page's worker, as the page starts it.
   const parts: PartRec[] = [];
+  /** By part number: how many looks at the pointer had named the part when it reached the page. */
+  const looksAt = new Map<number, number>();
   const errors: string[] = [];
   const realSetInterval = globalThis.setInterval;
   (globalThis as { setInterval: unknown }).setInterval = (f: () => void, ms: number) => {
@@ -111,7 +116,7 @@ test('a said sentence, and a name and description, reach the page through the wo
     timers.push(t);
     return t;
   };
-  const self = { postMessage: (m: { t: string; p: PartRec; message: string }) => (m.t === 'part' ? parts.push(m.p) : m.t === 'error' && errors.push(m.message)), onmessage: null as null | ((e: unknown) => void) };
+  const self = { postMessage: (m: { t: string; p: PartRec; message: string }) => (m.t === 'part' ? (parts.push(m.p), looksAt.set(m.p.number, looks.filter((n) => n >= m.p.number).length)) : m.t === 'error' && errors.push(m.message)), onmessage: null as null | ((e: unknown) => void) };
   (globalThis as { self?: unknown }).self = self;
   await import('./worker.ts');
   self.onmessage!({ data: { stream: `http://local/s/${streamDir.replace(/\/?$/, '/')}` } });
@@ -131,14 +136,18 @@ test('a said sentence, and a name and description, reach the page through the wo
   const key = (id: string) => { const [s, n] = id.split('-'); return `${s}.${n}`; };
   const heard = () => parts.flatMap((p) => p.said ?? []).find((s) => s.words === sentence);
   while (!heard() && Date.now() - sent < 10_000 && !errors.length) await new Promise((r) => setTimeout(r, 10));
-  const delay = Date.now() - sent;
   assert.deepEqual(errors, []);
   const s = heard();
   assert.ok(s, `the said sentence reached the page: ${JSON.stringify(parts.flatMap((p) => p.said ?? []))}`);
   assert.equal(s.speaker, key(a));
   assert.ok(s.length >= 500_000);
-  assert.ok(delay <= LAG_MS, `A3: arrived ${delay} ms after it was said (lag ${LAG_MS} ms)`);
-  console.log(`A3: "${sentence}" reached the worker ${delay} ms after it was said, in part ${parts.find((p) => p.said?.includes(s))?.number}`);
+  // A3, by the world's time and the stream's order, not this machine's clock: the words are in the part whose half second
+  // they were said in, not a later one, and the page has that part at the first look that names it. (How soon the world
+  // writes a part is view_out's to hold.)
+  const part = parts.find((p) => p.said?.includes(s))!;
+  assert.ok(part.from <= s.at && s.at < part.to, `A3: said at ${s.at}, in part ${part.number} of ${part.from} to ${part.to}`);
+  assert.equal(looksAt.get(part.number), 1, `A3: part ${part.number} reached the page at the first look that named it`);
+  console.log(`A3: "${sentence}" reached the worker in part ${part.number}, ${(s.at - part.from) / 1000} ms into it`);
 
   // A4: the body's public name and description, from its node, with their words.
   const named = parts.flatMap((p) => p.nodes).filter((n) => n.id === key(a) && n.name);

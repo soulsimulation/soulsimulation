@@ -155,6 +155,8 @@ function runChain(chain, ctx, state) {
     // An argument the form does not take is refused, never dropped: "play a sad tune" on a form with no mood is no yes.
     const untaken = Object.keys(args).filter(a => !Object.hasOwn(form.takes ?? {}, a));
     if (untaken.length) { refuse(i, `not_taken: ${kind} ${s.form} takes no argument ${untaken.map(a => `"${a}"`).join(', ')}`); continue; }
+    // An argument left out that states its value has it (#10154).
+    for (const [name, t] of Object.entries(form.takes ?? {})) if (!(name in args) && t.default !== undefined) args = {...args, [name]: t.default};
     // A slot argument the chain leaves out is chosen as the engine would choose it, by the form's selector: a free slot of
     // this thing (the request stands everyone in one place, so the first free one in the kind's own order is the nearest).
     // It is chosen before the hand is placed, so a reach for that slot starts there.

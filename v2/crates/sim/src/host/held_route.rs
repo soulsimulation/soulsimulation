@@ -1,8 +1,10 @@
-//! A local way round an outsider's stationary carried material and its holders.
-use super::{Carried, Controller, Moved, View, node_of};
+//! A local way round an outsider's stationary carried material and its holders, and, for a body beside something that
+//! hangs too low for its head, round those who stand still there (#8145).
+use super::{Carried, Controller, Moved, View, near_bodies, node_of};
 use crate::ground::grow_box;
 use replica::kinds::sizes::Size;
-use replica::pose::Vec3;
+use replica::pose::{Support, Vec3};
+use skills::route::RANGE;
 use std::collections::BTreeSet;
 
 type Point = [i64; 2];
@@ -11,6 +13,35 @@ type Quad = [Point; 4];
 /// Extra clearance around a waypoint allows for rounding and for small diversions by the walk's passing guard.
 const WAYPOINT_ROOM: i64 = 60;
 const ROUTE_ROOM: i64 = 15;
+/// The most bodies that stand still, the nearest, one way goes round beside something low.
+const STANDING: usize = 4;
+
+/// Of the bodies `me` keeps off as it walks ([`RANGE`]), the nearest that stand still, where something hangs too low for
+/// its head near it (#8145): a usual body gives way to them under it, this one has no room there. None for any other.
+fn standing(controller: &Controller, town: &View<'_>, me: &Moved) -> Vec<replica::ids::Id> {
+    if me.extent() <= crate::ground::BODY_HIGH * 1000 {
+        return Vec::new();
+    }
+    let at = [me.pose.position.x, me.pose.position.z];
+    let mut near: Vec<_> = near_bodies(controller, me.id, node_of(me), at, RANGE)
+        .into_iter()
+        .filter(|n| n.velocity == Vec3::ZERO)
+        .filter(|n| {
+            // One held in a place is not kept off ([`skills::Geometry::apart`]).
+            let other = controller.body(n.id);
+            other.is_some_and(|b| !matches!(b.pose.support, Support::Slot))
+        })
+        .map(|n| {
+            let d = delta([n.position.x, n.position.z], at);
+            (dot(d, d), n.id)
+        })
+        .collect();
+    if near.is_empty() || !town.low_near(me, RANGE) {
+        return Vec::new();
+    }
+    near.sort_unstable();
+    near.into_iter().take(STANDING).map(|(_, id)| id).collect()
+}
 
 pub(super) fn corner(
     controller: &Controller,
@@ -53,6 +84,9 @@ pub(super) fn corner(
         }
         holders.extend(load.carriers.iter().copied());
     }
+    let still = standing(controller, town, me);
+    let low = !still.is_empty();
+    holders.extend(still);
     for id in holders {
         let (Some(other), Some(build)) = (controller.body(id), controller.build(id)) else {
             continue;
@@ -63,8 +97,9 @@ pub(super) fn corner(
         }
     }
     let ahead = town.corners_ahead(me.id);
-    past(from, aim, &ahead, &obstacles, |a, b| {
-        town.clear_level_from(me, a, b)
+    past(from, aim, &ahead, &obstacles, |a, b| match low {
+        true => town.walks(me, a, b),
+        false => town.clear_level_from(me, a, b),
     })
 }
 

@@ -1,8 +1,10 @@
 import type * as THREE from 'three';
+import { sceneFinish } from '../WorldLook.ts';
 import { lookNextWanted } from './first-load.ts';
 import { lookFrames, lookPatches, lookRegistryVersion, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
 import { lookHookCurrent, lookWarn, releaseMaterial, setMaterialPatches } from './material-hooks.ts';
 import { resolveLook, type LookRecord, type LookValues, type WorldLookEntry } from './record.ts';
+import { drawsHalfFloat, ScenePasses } from './scene-passes.ts';
 import type { LookTier } from './tiered.ts';
 import { WORLD_LOOKS } from './worlds.ts';
 
@@ -30,6 +32,8 @@ export class LookNext {
   private pruneAt = 1024;
   private running = new Map<string, Running>();
   private recordChanged = false;
+  private readonly passes = new ScenePasses();
+  private halfFloat: boolean | null = null;
 
   constructor(options: LookNextOptions) {
     this.options = options;
@@ -72,6 +76,7 @@ export class LookNext {
   frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed'>) {
     const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false };
     if (this.registry !== lookRegistryVersion()) this.reevaluate();
+    const changed = this.recordChanged;
     for (const feature of this.features) {
       let r = this.running.get(feature.id);
       try {
@@ -82,17 +87,25 @@ export class LookNext {
       } catch (e) { lookWarn(feature.id, e); if (r) { undoAll([r.undo]); r.undo = undefined; r.feature = DROPPED; } }
     }
     this.recordChanged = false;
+    ctx.changed = changed; this.passes.frame(ctx);
   }
   dispose() {
     this.set(false);
     for (const ref of this.refs) { const m = ref.deref(); if (m) releaseMaterial(m); }
-    this.refs = [];
+    this.refs = []; this.passes.dispose();
   }
 
   private stopFeatures() { for (const r of [...this.running.values()].reverse()) undoAll([r.undo]); this.running.clear(); }
   private reevaluate() {
     this.registry = lookRegistryVersion(); this.patches = lookPatches(); this.features = lookFrames(); this.generation++;
+    this.choosePasses();
     this.refs = this.refs.filter((ref) => { const m = ref.deref(); if (m) this.visit(m, null); return !!m; });
+  }
+  /** With a pass to run, WorldLook.ts hands the drawn scene over; without one it draws as if there were none. */
+  private choosePasses() {
+    const { scene, renderer, tier } = this.options;
+    if (this.on && this.passes.choose(this.record, tier) && (this.halfFloat ??= drawsHalfFloat(renderer))) sceneFinish.set(scene, this.passes);
+    else { sceneFinish.delete(scene); if (!this.on) this.passes.stopAll(); }
   }
   private visit(material: THREE.Material, object: THREE.Object3D | null) {
     let seen = this.seen.get(material);

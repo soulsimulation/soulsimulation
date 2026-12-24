@@ -287,6 +287,56 @@
           "event": "stroke_erased"
         }
       ]
+    },
+    "lay_out_chalk": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "sum",
+          "fields": [
+            "red",
+            "blue",
+            "yellow"
+          ],
+          "at_most": 16,
+          "says": "still_enough"
+        },
+        {
+          "need": "hand",
+          "free": true
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": "front"
+        },
+        {
+          "step": "wait",
+          "us": 4000000
+        }
+      ],
+      "effects": [
+        {
+          "change": "set",
+          "field": "red",
+          "to": 8,
+          "event": "red_laid_out"
+        },
+        {
+          "change": "set",
+          "field": "blue",
+          "to": 8,
+          "event": "blue_laid_out"
+        },
+        {
+          "change": "set",
+          "field": "yellow",
+          "to": 8,
+          "event": "yellow_laid_out"
+        }
+      ]
     }
   },
   "motion": {
@@ -620,7 +670,8 @@
     "art": "art",
     "chalk": "chalk",
     "pavement_art": "pavement art",
-    "howto_draw": "Kneel at the patch and draw a stroke in one colour; each colour has eight. Erase a stroke for room: the chalk is not given back."
+    "howto_draw": "Kneel at the patch and draw a stroke in one colour; each colour has eight. Erase a stroke for room: the chalk is not given back.",
+    "still_enough": "There is chalk enough of every colour: draw with it first."
   },
   "card": {
     "text": "card",

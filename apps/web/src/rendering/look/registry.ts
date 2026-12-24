@@ -1,4 +1,4 @@
-// What the look lanes register: material patches and per-frame features. index.ts has the overview and examples.
+// What the look lanes register: material patches, per-frame features and screen passes. index.ts has the overview and examples.
 import type * as THREE from 'three';
 import type { Daylight } from '../../daylight.ts';
 import type { LookRecord } from './record.ts';
@@ -40,6 +40,8 @@ export type LookFrameContext = {
   dt: number; seconds: number;
   /** What the camera looks at. */
   target: THREE.Vector3;
+  /** The height of the page's own ground at x, z, or of the water on it; null where it is not known. */
+  groundHeight(x: number, z: number): number | null;
   /** A `?shot` page: be repeatable (no easing by wall time, no randomness). */
   shot: boolean;
 };
@@ -51,7 +53,46 @@ export type LookFrame = {
   frame?(ctx: LookFrameContext): void;
 };
 
-const patches = new Map<string, LookPatch>(), frames = new Map<string, LookFrame>();
+/** A question for whoever looks into a running page: `globalThis[name]()`. The undo takes it away again: it sees what the
+ *  feature sees, so left there it would keep a closed view's scene. */
+export function lookProbe(name: string, ask: () => unknown): () => void {
+  const all = globalThis as Record<string, unknown>; all[name] = ask;
+  return () => { if (all[name] === ask) delete all[name]; };
+}
+
+/** What a screen pass may read, after the scene was drawn and before it reaches the canvas. One reused object. */
+export type LookPassContext = LookFrameContext & {
+  /** Pixels of the drawn scene. */
+  width: number; height: number;
+  /** Everything SCENE_GLSL (scene-passes.ts) declares, up to date: spread them into a pass's own material. */
+  uniforms: Record<string, THREE.IUniform>;
+  /** A target of the pass's own, kept from frame to frame, made anew when the scene's size changes. `scale` of the scene's
+   *  size, half-float and linear filtering unless `options` say otherwise. */
+  map(name: string, scale: number, options?: THREE.RenderTargetOptions): THREE.WebGLRenderTarget;
+  /** Run a full-screen material into a target. */
+  fill(material: THREE.ShaderMaterial, target: THREE.WebGLRenderTarget): void;
+};
+export type LookPass = {
+  id: string; order?: number;
+  /** 'shade': the map's rgb is the share of the light from the sky and from bounces that is left (1: all of it); direct sun,
+   *  lamps, glow, fog and see-through things keep theirs. The least of all such maps counts.
+   *  'light': rgb is light added over the picture, in the units of a material's outgoingLight, and alpha the share of what
+   *  is behind it that still comes through (1: all). These are laid on in order, after the shade. */
+  gives: 'shade' | 'light';
+  /** Asked when the look turns on and when the record changes. While no pass wants to run, the page draws as without any. */
+  wants(record: LookRecord, tier: LookTier): boolean;
+  /** How a map smaller than the scene is enlarged. 'depth' (the default): only from texels at the pixel's own distance, so
+   *  nothing leaks round an edge; 'smooth': plainly, for what has no edges. */
+  enlarge?: 'depth' | 'smooth';
+  /** This pass takes the place of the page's own contact shading, which is then neither made nor applied. */
+  ownContact?: boolean;
+  /** Before its first draw; returns the undo, which runs when it is no longer wanted or the view closes. */
+  start?(ctx: LookPassContext): (() => void) | void;
+  /** The map for this frame; null: nothing this time. One that throws is dropped, not the frame. */
+  draw(ctx: LookPassContext): THREE.Texture | null;
+};
+
+const patches = new Map<string, LookPatch>(), frames = new Map<string, LookFrame>(), passes = new Map<string, LookPass>();
 let version = 0;
 const inOrder = <T extends { id: string; order?: number }>(all: Map<string, T>) => [...all.values()].sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || (a.id < b.id ? -1 : 1));
 function register<T extends { id: string }>(all: Map<string, T>, item: T) {
@@ -61,7 +102,9 @@ function register<T extends { id: string }>(all: Map<string, T>, item: T) {
 }
 export const registerLookPatch = (patch: LookPatch) => register(patches, patch);
 export const registerLookFrame = (frame: LookFrame) => register(frames, frame);
+export const registerLookPass = (pass: LookPass) => register(passes, pass);
 export const lookPatches = () => inOrder(patches);
 export const lookFrames = () => inOrder(frames);
+export const lookPasses = () => inOrder(passes);
 /** Goes up with every registration, so a feature loaded late is picked up. */
 export const lookRegistryVersion = () => version;

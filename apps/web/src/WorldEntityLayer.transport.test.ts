@@ -63,7 +63,8 @@ test('#9849: looking back, a thing is where it was then and hidden while it is i
   // what the layer does not have today is made from its record, once, and let go of with the past
   let made=0,gone=0;const undo=setHeldKindResolver(()=>({}) as never);layer.heldPicture=(()=>{made++;const object=new THREE.Group();return {object,grip:[0,0,0],bounds:{min:[0,0,0],max:[1,1,1]},dispose(){gone++;object.removeFromParent();}};}) as never;
   const copy=(pose:typeof then|null)=>{layer.pastThings({other:{entry,pose}});return a.past.get('other').made?.object as THREE.Object3D|undefined;};
-  assert.equal(copy(null),undefined,'nothing is made for a thing that is in a hand');const o=copy(then)!;assert.deepEqual([o.visible,o.position.toArray(),o.parent===a.thingsGroup],[true,[1,.5,2],true]);
+  assert.equal(copy(null),undefined,'nothing is made for a thing that is in a hand');const world=a.model,real=layer.heldPicture;a.model=null;layer.heldPicture=(()=>null) as never;assert.equal(copy(then),undefined);a.model=world;layer.heldPicture=real;
+  const o=copy(then)!;assert.deepEqual([o.visible,o.position.toArray(),o.parent===a.thingsGroup],[true,[1,.5,2],true]);
   assert.equal(copy(null)!.visible,false);assert.equal(copy(then),o);layer.pastThings();assert.deepEqual([made,gone,o.parent],[1,1,null]);undo();layer.dispose();
  }
 });

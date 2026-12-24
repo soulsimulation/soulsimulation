@@ -3,6 +3,7 @@
 //! basket picked into from a planter, and the planter's own soil, which takes four portions of compost, and its weeds.
 //! Before, nothing emptied any of them, and the act was refused for the rest of the thing's life.
 //! And what runs out is filled again (#9884): the blank notices of a notice board and a pin board, and a camp soup pot.
+//! And a ripe planter is picked by hand when there is no basket (#9893).
 //!
 //! `cargo test -p worldd --test acts amounts_empty -- --nocapture`.
 use super::*;
@@ -38,12 +39,19 @@ fn entry_of(kind: &str) -> Json {
             include_str!("../../../../../content/kinds/together/harvest_together.json")
         }
         "eden:basket" => include_str!("../../../../../content/kinds/garden/basket.json"),
+        "eden:harvest_basket" => {
+            include_str!("../../../../../content/kinds/garden/harvest_basket.json")
+        }
         "eden:tomato" => include_str!("../../../../../content/kinds/garden/tomato.json"),
         "eden:compost_bin" => include_str!("../../../../../content/kinds/garden/compost_bin.json"),
         "eden:weed_bundle" => include_str!("../../../../../content/kinds/garden/weed_bundle.json"),
         "eden:planter" => {
             include_str!("../../../../../content/kinds/garden/planter.json")
         }
+        "eden:workbench" => include_str!("../../../../../content/kinds/furniture/workbench.json"),
+        "eden:pot" => include_str!("../../../../../content/kinds/kitchen/pot.json"),
+        "eden:hand_spindle" => include_str!("../../../../../content/kinds/fibre/hand_spindle.json"),
+        ask_first::POST => ask_first::POST_ENTRY,
         "eden:notice_board" => {
             include_str!("../../../../../content/kinds/calendar/notice_board.json")
         }
@@ -53,7 +61,7 @@ fn entry_of(kind: &str) -> Json {
             include_str!("../../../../../content/kinds/food/camp_soup_pot.json")
         }
         "eden:soup_bowl" => include_str!("../../../../../content/kinds/food/soup_bowl.json"),
-        _ => panic!("no entry of {kind}"),
+        _ => benches_refilled::text_of(kind),
     };
     // The planter's three days until its weeds are back are three seconds here, and a board's hour is thirty.
     let mut text = text
@@ -69,7 +77,12 @@ fn entry_of(kind: &str) -> Json {
 }
 
 /// What the acts here make.
-const MADE: [&str; 3] = ["eden:tomato", "eden:weed_bundle", "eden:calendar_entry"];
+const MADE: [&str; 4] = [
+    "eden:tomato",
+    "eden:weed_bundle",
+    "eden:calendar_entry",
+    "eden:clay_vase",
+];
 
 /// The kinds of `things`, and those their acts make.
 fn kinds_of(things: &[Thing]) -> Vec<&'static str> {
@@ -227,10 +240,8 @@ impl Round {
         let mut loaded = Vec::new();
         for kind in kinds_of(&things) {
             let entry = entry_of(kind);
-            let slots = match kind {
-                "eden:ash_hearth" | "eden:planter" | "eden:school_desk" | "eden:camp_soup_pot" => 1,
-                _ => 0,
-            };
+            // No round here uses more than one place of a thing, its slot 1.
+            let slots = u64::from(entry.get("slots").is_some());
             rules.kinds.insert(
                 pinned(kind),
                 Kind {
@@ -239,7 +250,7 @@ impl Round {
                     slots: (1..=slots)
                         .map(|s| (s, BTreeSet::from(["thing".to_owned()])))
                         .collect(),
-                    hands: Some(1),
+                    hands: Some(if kind == "eden:pot" { 2 } else { 1 }),
                     fields: Default::default(),
                 },
             );
@@ -426,6 +437,32 @@ fn a_full_ash_bucket_is_taken_off_the_hearth_emptied_and_set_back() {
     r.world.stop();
 }
 
+/// #10154: the spindle's `amount` states that it is 1 when the act leaves it out. One said is as it is said.
+#[test]
+fn i10154_a_portion_is_spun_with_no_amount_said() {
+    println!("a hand spindle with three portions of fibre");
+    let mut r = Round::new(vec![(
+        it(),
+        "eden:hand_spindle",
+        it_at(),
+        count(28, 3),
+        None,
+    )]);
+    r.act(it(), "spin_soft", &[], 20);
+    assert_eq!(r.ends(), ["spin_soft: yes"]);
+    assert_eq!(r.field(it(), 28), Some(Value::Uint(2)), "one portion less");
+    assert_eq!(r.field(it(), 29), Some(Value::Uint(1)), "one more spun");
+    r.act(it(), "spin_soft", &[("amount", Value::Uint(2))], 20)
+        .act(it(), "spin_soft", &[], 20);
+    assert_eq!(
+        r.ends(),
+        ["spin_soft: yes", "spin_soft: yes", "spin_soft: not_enough"]
+    );
+    assert_eq!(r.field(it(), 28), Some(Value::Uint(0)), "two as said");
+    assert_eq!(r.field(it(), 29), Some(Value::Uint(3)));
+    r.world.stop();
+}
+
 #[test]
 fn a_dosed_mug_is_emptied() {
     println!("a mug with a dose of grounds");
@@ -497,6 +534,74 @@ fn a_full_basket_gives_up_a_tomato_and_is_picked_into_again() {
     assert_eq!(r.ends(), ["pick: no_room", "take_out: yes", "pick: yes"]);
     assert_eq!(r.field(basket, 28), Some(Value::Uint(6)));
     assert_eq!(r.held().len(), 1, "the tomato in the hand");
+    r.world.stop();
+}
+
+#[test]
+fn ripe_tomatoes_are_picked_by_hand_and_eaten() {
+    println!("a planter with two ripe tomatoes, a harvest basket beside it");
+    let mut two = planter("fruiting", 0);
+    two.3.insert(31, Value::Uint(2));
+    let mut r = Round::new(vec![
+        two,
+        (
+            beside(),
+            "eden:harvest_basket",
+            beside_at(),
+            count(28, 0),
+            None,
+        ),
+    ]);
+    r.act(it(), "pick", &[], 10);
+    assert!(r.why.contains("pick_one"), "it says by hand: {}", r.why);
+    r.act(it(), "pick_last", &[], 10);
+    let way = r.way();
+    r.act(it(), &way, &[], 10);
+    let held = r.held();
+    let [tomato] = held[..] else {
+        panic!("a tomato in the hand: {held:?}")
+    };
+    r.act(tomato, "eat", &[], 10).act(it(), "pick_one", &[], 10);
+    assert!(r.why.contains("pick_last"), "it says the last: {}", r.why);
+    r.act(it(), "pick_last", &[], 10);
+    assert_eq!(
+        r.ends(),
+        [
+            "pick: field_differs",
+            "pick_last: field_differs",
+            "pick_one: yes",
+            "eat: yes",
+            "pick_one: field_differs",
+            "pick_last: yes"
+        ]
+    );
+    assert_eq!(r.field(tomato, 28), Some(Value::Uint(0)), "eaten");
+    assert_eq!(r.held().len(), 2, "the second one in the other hand");
+    assert_eq!(r.field(it(), 31), Some(Value::Uint(0)));
+    assert_eq!(
+        r.field(it(), 29),
+        Some(Value::Text(name("eden:flowering"))),
+        "it flowers again"
+    );
+    r.world.stop();
+}
+
+#[test]
+fn a_planter_is_picked_into_a_harvest_basket() {
+    println!("a fruiting planter, an empty harvest basket beside it");
+    let mut r = Round::new(vec![
+        planter("fruiting", 0),
+        (
+            beside(),
+            "eden:harvest_basket",
+            beside_at(),
+            count(28, 0),
+            None,
+        ),
+    ]);
+    r.act(it(), "pick", &[], 10);
+    assert_eq!(r.ends(), ["pick: yes"]);
+    assert_eq!(r.field(beside(), 28), Some(Value::Uint(3)));
     r.world.stop();
 }
 
@@ -599,6 +704,53 @@ fn an_event_is_posted_from_a_pin_board_with_no_blanks_left() {
     posted_from_an_empty_board("eden:pin_board");
 }
 
+/// A notice that is blank goes back on a board, also on a full one, and is out of the world; with words on it, it does
+/// not (#9927).
+#[test]
+fn a_notice_taken_down_is_put_back_on_the_board() {
+    println!("a full notice board");
+    let mut r = Round::new(vec![(
+        it(),
+        "eden:notice_board",
+        it_at(),
+        count(28, 24),
+        None,
+    )]);
+    r.act(it(), "take_notice", &[], 10);
+    let held = r.held();
+    let [notice] = held[..] else {
+        panic!("a notice in the hand: {held:?}")
+    };
+    let words = Value::Map([(worldd::words::WORDS, Value::Bytes(b"Tea at four".to_vec()))].into());
+    let posted = [
+        ("words", words),
+        ("start", Value::Uint(3_600_000_000)),
+        ("end", Value::Uint(7_200_000_000)),
+    ];
+    r.act(notice, "post", &posted, 10)
+        .act(notice, "put_back", &[], 10);
+    let way = r.way();
+    // The board is full again before the notice comes back.
+    r.wait(30);
+    assert_eq!(r.field(it(), 28), Some(Value::Uint(24)));
+    r.act(notice, &way, &[], 10)
+        .act(notice, "put_back", &[], 10);
+    assert_eq!(
+        r.ends(),
+        [
+            "take_notice: yes",
+            "post: yes",
+            "put_back: field_differs",
+            "take_down: yes",
+            "put_back: yes"
+        ]
+    );
+    assert!(r.held().is_empty(), "the hand is free");
+    let now = replay(&r.initial, &r.store);
+    assert!(now.tree().handle(notice).is_none(), "out of the world");
+    r.world.stop();
+}
+
 #[test]
 fn a_board_is_full_again_an_hour_after_the_first_notice_taken() {
     for kind in ["eden:notice_board", "eden:pin_board"] {
@@ -657,3 +809,10 @@ fn a_soup_pot_that_is_served_out_is_filled_and_cooked_again() {
     assert_eq!(r.field(bowl, 28), Some(Value::Uint(2)));
     r.world.stop();
 }
+
+#[path = "ask_first.rs"]
+mod ask_first;
+
+/// A bench whose supply is used up is filled again by hand (#9918).
+#[path = "benches_refilled.rs"]
+mod benches_refilled;

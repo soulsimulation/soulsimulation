@@ -20,10 +20,14 @@ test('no token: nothing is asked and the list is not known (null)',async()=>{
   assert.equal(await readMySouls({},async()=>{asked++;return new Response('{}');}),null);
   assert.equal(asked,0);
 });
-test('a token: the list, with the token sent; a refusal reads as no Souls',async()=>{
+test('a token: the list, with the token sent; #9875: any failure is a list not read, a 401 too',async()=>{
   const seen=[];
   const get=async(url,init)=>{seen.push([url,init.headers.authorization]);return new Response(JSON.stringify({contract:'my-souls/1',souls:[{id:'s1',name:'Juniper'}]}),{status:200});};
-  assert.deepEqual((await readMySouls({authorization:'Bearer t'},get)).map(s=>s.name),['Juniper']);
+  const all=await readMySouls({authorization:'Bearer t'},get);
+  assert.deepEqual([all.souls.map(s=>s.name),all.whole],[['Juniper'],true]);
   assert.match(seen[0][0],/\/__sim\/my-souls\.json$/);assert.equal(seen[0][1],'Bearer t');
-  assert.deepEqual(await readMySouls({authorization:'Bearer t'},async()=>new Response('{}',{status:401})),[]);
+  const part=await readMySouls({authorization:'Bearer t'},async()=>new Response(JSON.stringify({souls:[{id:'s1',name:'Juniper'}],whole:false})));
+  assert.deepEqual([part.souls.length,part.whole],[1,false],'the launcher says that some could not be read');
+  for(const get of [async()=>new Response('{}',{status:401}),async()=>new Response('{}',{status:503}),async()=>new Response('<html>'),async()=>new Response('{}'),async()=>{throw new TypeError('offline');}])
+    assert.deepEqual(await readMySouls({authorization:'Bearer t'},get),{souls:[],whole:false});
 });

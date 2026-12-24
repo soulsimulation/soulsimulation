@@ -7,6 +7,7 @@ import { SpaceBuilder } from './build.ts';
 import { itemsOf, itemsOfScene, terrainOf, type MapNode } from './inputs.ts';
 import type { SpatialScene } from '../../../../../mars/viewer/engine/spatial/types.ts';
 import type { TileUpdate } from './space-map.ts';
+import { same } from '../../v2-engine/source/same-record.ts';
 
 export type SpaceIn =
   | { t: 'snapshot'; s: { nodes: MapNode[]; removed: string[] } }
@@ -29,6 +30,9 @@ export class SpaceWorkerState {
     for (const id of c.removed) { this.unlink(id); this.nodes.delete(id); this.builder.set(id, [], dirty); this.subtree(id, touched); }
     let terrain = false;
     for (const n of c.nodes) {
+      // the stream names a record again with nothing other in it (the world's own frame, with half the pieces of a busy
+      // town): redrawing what stands on it would redraw the whole world
+      if (same(this.nodes.get(n.id), n)) continue;
       this.unlink(n.id); this.nodes.set(n.id, n);
       if (n.parent) { let s = this.children.get(n.parent); if (!s) this.children.set(n.parent, (s = new Set())); s.add(n.id); }
       if (n.tiles?.length && n.tileSize) terrain = true;

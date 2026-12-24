@@ -19,6 +19,9 @@ function lastAt<T>(list:Timed<T>[]|undefined,time:number,accept?:(row:Timed<T>)=
 function putGrips(list:Timed<CarryGrips>[],at:number,value:CarryGrips){let i=list.findIndex(r=>r.at>at);if(i<0)i=list.length;const prior=list[i-1];if(prior?.at===at&&same(prior.value,value))return;list.splice(i,0,{at,value});}
 /** A body let go, or was no longer in the hold, at `at`; `stood`: where it was then, once asked for. */
 type HoldEnd={at:number;grips:CarryGrips;stood?:NativePose|null};
+type HoldIndex={named:{at:number;body:string}[];ends:Map<string,HoldEnd[]>;held:Map<number,string[]>;loads?:{at:number;by:ReadonlyMap<string,CarryGrips>}};
+/** The drawn moment at which a half-second part of the live stream comes in: PLAY_DELAY (bridge.ts) behind its end. */
+const LIVE_PART=500000,DRAWN_BEHIND=600000;
 export type DrawingAssignment={order:[number,number];source:'historical-boundary'|'current-sample-cosmetic';chosenAt:number};
 export type CarryObservation={grips:CarryGrips;members:CrewMember[]|null;pose:NativePose|null;at:number};
 export class RecordedCarry{
@@ -41,7 +44,8 @@ export class RecordedCarry{
  /** #9802: read once from the holds on record and kept until the record changes (`receive`): each body with the first hold that
   *  names it, in the order of the record (again for a later crew that named it earlier); when each of its holds ended; and who holds
   *  at the moments asked for lately, as a chunk asks for the same ticks for every body. */
- private holdIndex:{named:{at:number;body:string}[];ends:Map<string,HoldEnd[]>;held:Map<number,string[]>}|null=null;
+ private holdIndex:HoldIndex|null=null;
+ private known=new WeakMap<CarryGrips,number>();
  private breakDrawing(id:string,time:number){if(!Number.isFinite(time))return;const h=this.drawingBarriers.get(id)??[];put(h,time,++this.drawingSerial);this.drawingBarriers.set(id,h);}
  private changedMembers(crew:string,members:CrewMember[],time:number){for(const m of at(this.members.get(crew),time)??[])if(!members.some(n=>n.body===m.body&&same(n,m)))this.breakDrawing(m.body,time);}
  /** A page source handoff discards cosmetic choices; recorded native history remains separate. */
@@ -52,7 +56,7 @@ export class RecordedCarry{
   *  thing), and of the hands on it only those the world says still hold it are drawn: no fade of a hold that ended
   *  (nor a hand on its way from one to another load), none reaching early. */
  private kept=new Map<string,Kept>();
- private keptAt(id:string,time:number){const k=this.kept.get(id);return k&&time>=k.from&&time<k.until?k:undefined;}
+ keptAt(id:string,time:number){const k=this.kept.get(id);return k&&time>=k.from&&time<k.until?k:undefined;}
  /** What places thing `id` at `time`: also from its frame's last sample before the part, which its next ones follow. */
  private placing(id:string,time:number){const k=this.kept.get(id);return k&&time>=k.start&&time<k.until?k:undefined;}
  /** Whether a node is a body, or a frame it is in, at any depth, is one. */
@@ -63,6 +67,9 @@ export class RecordedCarry{
  private readonly isBody:(n:NodeRec)=>boolean;
  /** `isBody`: whether a node is a body, whose pose is never composed through a removed frame. */
  constructor(isLoad:(kind:string)=>boolean=()=>false,isBody:(n:NodeRec)=>boolean=n=>!!n.soul){this.isLoad=isLoad;this.isBody=isBody;}
+ /** #10151: nothing is missing up to `time`. A past window is told change by change, each a part of no length, and the time between two
+  *  is no gap in what is known: its bundles are whole. A live stream says its own stretch with each part. */
+ wholeTo(time:number){this.drawingTo=Math.max(this.drawingTo??time,time);}
  private index(n:NodeRec){if(!this.loadIds.has(n.id)&&this.isLoad(n.kind))this.loadIds.add(n.id);}
  /** The load kinds changed (a new part kind was defined): index the kept revisions again. */
  reindex(){this.loadIds.clear();for(const r of this.records.values())for(const x of r)if(x.value)this.index(x.value);}
@@ -105,7 +112,7 @@ export class RecordedCarry{
   if(!p)return;
   if(p.carryError)this.error=p.carryError;
   for(const sample of p.samples){const list=this.samples.get(sample[0])??[];putSample(list,sample);this.samples.set(sample[0],list);}
-  for(const c of p.carryChanges??[])this.change(c);
+  for(const c of p.carryChanges??[]){this.change(c);if(c.grips&&p.to-p.from<=LIVE_PART)this.known.set(c.grips,p.to-DRAWN_BEHIND);}
   if(p.to>p.from)this.trim(p.to-30000000);
  }
  private change(c:CarryChange){
@@ -175,7 +182,7 @@ export class RecordedCarry{
   if(holds.length)out.push({grips:next.value,holds:holds.filter(hold=>{const was=this.releaseBefore(hold.body,time);
    return!was||was.sinceUs+300000<=next.value.sinceUs-300000||!this.keptAt(was.load,time);})});}return out;
  }
- private holdings(){
+ private holdings():HoldIndex{
   if(this.holdIndex)return this.holdIndex;
   const named:{at:number;body:string}[]=[],first=new Map<string,number>(),ends=new Map<string,HoldEnd[]>();
   const end=(body:string,at:number,grips:CarryGrips)=>{const list=ends.get(body);if(list)list.push({at,grips});else ends.set(body,[{at,grips}]);};
@@ -187,6 +194,8 @@ export class RecordedCarry{
   return this.holdIndex={named,ends,held:new Map()};
  }
  private lastEnd(body:string,time:number){let last:HoldEnd|null=null;for(const e of this.holdings().ends.get(body)??[])if(e.at<=time&&(!last||e.grips.sinceUs>last.grips.sinceUs))last=e;return last;}
+ /** #6499: every crew's holds in the order of time, when the page knew of each (drawn time; none: all along), and an object that is another one after every change. */
+ holdsOnRecord(){return{record:this.holdings(),crews:this.grips.values(),known:this.known};}
  /** Last recorded loss of this body's assignment, including removal from a continuing crew. */
  releaseBefore(body:string,time:number):CarryGrips|null{return this.lastEnd(body,time)?.grips??null;}
  contactStates(time:number){
@@ -194,6 +203,12 @@ export class RecordedCarry{
    return{crew,at:time,field:node?.carryField??(grips?'valid' as const:'unknown' as const),grips,members};});
  }
  phaseHistory(crew:string,time:number){return(this.grips.get(crew)??[]).filter(r=>r.at<=time).map(r=>r.value);}
+ /** #10147: every body whose hands the world says are on a load at `time`, with that hold: none for one let go or run out, or of a
+  *  crew that is gone. Kept for the moment asked last, as a page asks for every Soul at once. */
+ loadsAt(time:number):ReadonlyMap<string,CarryGrips>{const index=this.holdings();if(index.loads?.at===time)return index.loads.by;
+  const by=new Map<string,CarryGrips>();if(!this.error)for(const[crew,h]of this.grips){const g=at(h,time);if(!g||g.phase==='souls:released'||g.untilUs!==undefined&&time>=g.untilUs||!this.record(crew,time))continue;
+   for(const{body}of g.holds){const other=by.get(body);if(!other||other.sinceUs<=g.sinceUs)by.set(body,g);}}
+  index.loads={at:time,by};return by;}
  /** The first body `is` accepts that is in an unreleased, unexpired hold at `time`: the world keeps it turned to its hold. */
  holder(time:number,is:(body:string)=>boolean):string|null{const{held}=this.holdings();let bodies=held.get(time);
   if(!bodies){if(held.size>=256)held.clear();held.set(time,bodies=[]);
@@ -261,7 +276,9 @@ export class RecordedCarry{
   const valid=crew&&crew.carryField!=='absent'&&crew.carryField!=='invalid'&&personNode&&this.isBody(personNode)&&active&&(this.sampledFrom.get(active)??active)===source&&Number.isSafeInteger(g.sinceUs)&&g.sinceUs<=time&&(g.untilUs===undefined||Number.isSafeInteger(g.untilUs)&&time<g.untilUs)&&members?.filter(m=>m.body===body).length===1&&g.holds.filter(h=>h.body===body).length===1&&this.record(g.load,time);
   const pair=hold.handsUm;
   const pose=this.pose(g.load,time),person=this.pose(body,time);
-  if(!valid||!pose||!person||[...pose.p,...pose.q,...person.p,...person.q].some(x=>!Number.isFinite(x))){this.breakDrawing(body,time);return null;}
+  // #6499: the hold of a crew that is gone is over, and says nothing of the body's other holds: an old one of a frame long since
+  // bolted broke the choice for the sheet it held, and its hands were off that for the last tenth of a second.
+  if(!valid||!pose||!person||[...pose.p,...pose.q,...person.p,...person.q].some(x=>!Number.isFinite(x))){if(crew)this.breakDrawing(body,time);return null;}
   if(historical)return{order:historical,source:'historical-boundary',chosenAt:firstAt};
   if(this.drawingGaps.some(gap=>gap.from<time&&time<gap.to))return null;
   let byBody=this.drawingOrders.get(first);if(!byBody)this.drawingOrders.set(first,byBody=new Map());

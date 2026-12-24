@@ -3,7 +3,9 @@
 // the same checkout as the copy's engine. The page takes each kind's look from its own build, not from the world, so a
 // page built elsewhere would draw a changed kind as it was.
 //
-//   node copy-page.mjs build                    builds apps/web/dist, or says it is unchanged since the last build here
+//   node copy-page.mjs build <folder>           builds apps/web/dist, or says it is unchanged since the last build here;
+//                                               the copy in <folder> takes it at once and keeps it: a later copy of this
+//                                               checkout builds its own
 //   node copy-page.mjs bind <folder> <client>   writes what the page's launcher reads for the copy in <folder>, whose
 //                                               `routes.json` is there; <client> is the client the copy serves
 //
@@ -11,7 +13,7 @@
 // that differ from what git holds. The engine's own source is left out, for the page has none of it.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../../../tools/lib/is-main.mjs';
@@ -74,8 +76,8 @@ export function bind(dir, client) {
 if (isMain(import.meta.url)) {
   const [what, dir, client] = process.argv.slice(2);
   try {
-    if (what === 'build') build();
+    if (what === 'build' && dir) { build(); cpSync(join(REPO, 'apps/web/dist'), join(dir, 'page/web'), { recursive: true }); }
     else if (what === 'bind' && client) bind(resolve(dir), resolve(client));
-    else throw Error('usage: copy-page.mjs build | bind <folder> <client>');
+    else throw Error('usage: copy-page.mjs build <folder> | bind <folder> <client>');
   } catch (e) { console.error(`run.sh: ${e.message}`); process.exitCode = 1; }
 }

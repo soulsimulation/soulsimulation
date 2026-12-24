@@ -17,7 +17,7 @@ use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::parse;
 use replica::tree::{Handle, Rules, Tree};
 use replica::world_model::{Audience, Kind, plain};
-use sim::activity::carry::{Carry, Fixed, Load, Quad};
+use sim::activity::carry::{Carry, Fixed, Load, Quad, Reading};
 use sim::ground::scene::{
     F_SLOTS, F_SOLIDS, F_SURFACES, F_WHILE_JOINED, Scene, solids_under, xform_to,
 };
@@ -233,7 +233,9 @@ impl World {
     fn commit(&self, tree: &mut Tree, change: Change) {
         // An entry writes its own node, and makes nodes under it.
         let own = match &change {
-            Change::Remove { node } | Change::Set { node, .. } => *node,
+            Change::Remove { node } | Change::Set { node, .. } | Change::Reparent { node, .. } => {
+                *node
+            }
             Change::Create { pose, .. } => pose.frame.node,
             _ => self.ground,
         };
@@ -380,6 +382,174 @@ fn the_ground_kept_is_the_ground_after_every_change() {
         counts.insert(held(&im.tree, w.ground, &format!("change {k}")));
     }
     assert!(counts.len() > 20, "the changes change it");
+}
+
+/// #10083: while a tree is only read, its ground is read once and is the ground; a copy that is changed meanwhile is read
+/// for itself, and what is read afterwards is the ground as it then is.
+#[test]
+fn i10083_a_ground_is_read_once_at_one_time() {
+    let mut im = town(0);
+    let mut w = world(&im);
+    let ground = w.ground;
+    let (mut other, mut after) = (0, 0);
+    for k in 0..100 {
+        w.change(&mut im.tree);
+        let tree = &im.tree;
+        let was = Fixed::of(tree, ground).unwrap();
+        let nodes = |t: &Tree, n: usize| {
+            t.reset_reads();
+            (0..n).for_each(|_| drop(Fixed::of(t, ground).unwrap()));
+            t.reads().0
+        };
+        let one = nodes(tree, 1);
+        assert_eq!(nodes(tree, 3), 3 * one, "change {k}: each reads it");
+        let mut copy = tree.frozen();
+        Fixed::at_one_time(tree, || {
+            // A debug build reads a copy of the tree to compare, which counts nothing here.
+            assert_eq!(nodes(tree, 3), one, "change {k}: the first reads it");
+            let x = 90 + w.any(20) as i64;
+            let c = Change::Create {
+                node: w.mint.mint().unwrap(),
+                kind: w.kind.clone(),
+                pose: w.pose(x * M, 0, 0),
+                audience: Audience::Everyone,
+                fields: BTreeMap::from([(F_SOLIDS, a_box([0, 0], 300, 600))]),
+            };
+            w.commit(&mut copy, c);
+            held(&copy, ground, &format!("change {k}, the copy"));
+            other += usize::from(Fixed::of(&copy, ground).unwrap() != was);
+            // A time within it, for the copy, leaves this one as it was.
+            Fixed::at_one_time(&copy, || {
+                held(&copy, ground, &format!("change {k}, within"))
+            });
+            assert_eq!(nodes(tree, 3), 0, "change {k}: still read");
+            held(tree, ground, &format!("change {k}, the tree"));
+        });
+        w.change(&mut im.tree);
+        held(&im.tree, ground, &format!("change {k}, afterwards"));
+        after += usize::from(Fixed::of(&im.tree, ground).unwrap() != was);
+    }
+    println!("{other} copies and {after} trees had another ground");
+    assert!(other > 20 && after > 20, "{other} copies, {after} trees");
+}
+
+/// #9812: a reading handed to somebody else says of a square whether it is still as it was read. After every change
+/// that shows there it says no, treads that a thing beside them takes or gives back too; it says yes of most others.
+#[test]
+fn i9812_a_reading_handed_over_misses_no_change() {
+    let mut im = town(0);
+    let mut w = world(&im);
+    let nobody = w.mint.mint().unwrap();
+    let (mut still, mut shown, mut needless) = (0, 0, 0);
+    for k in 0..200 {
+        let read = Reading::of(&im.tree, w.ground).expect("the ground reads");
+        for _ in 0..=w.any(2) {
+            w.change(&mut im.tree);
+        }
+        let now = Fixed::afresh(&im.tree, w.ground).unwrap();
+        for _ in 0..20 {
+            let mid = [90 * M, 100 * M, 110 * M][w.any(3) as usize];
+            let (x, z) = (w.any(12_000) as i64, w.any(12_000) as i64);
+            let (x, z) = (mid + (x - 6_000) * 1_000, (z - 6_000) * 1_000);
+            let r = (500 + w.any(3_000) as i64) * 1_000;
+            let square = [x - r, z - r, x + r, z + r];
+            let same = read.fixed().boxes_in(square) == now.boxes_in(square);
+            match read.still(&im.tree, w.ground, nobody, square, 0) {
+                true => {
+                    assert!(same, "change {k}: not the same in {square:?}");
+                    still += 1;
+                }
+                false if same => needless += 1,
+                false => shown += 1,
+            }
+        }
+    }
+    println!("{still} squares still so, {shown} changed, {needless} only near a change");
+    assert!(
+        still > 1_000 && shown > 100,
+        "{still} still, {shown} changed"
+    );
+}
+
+/// #9812: what is asked of a reading of the ground without one load on it. The load itself, somebody with no box and
+/// what changes far off are nothing to it. A box that comes or goes near is, and so is a thing with no box of its own
+/// that is moved in the place it is set in, or taken out of it.
+#[test]
+fn i9812_a_reading_is_asked_about_what_is_near() {
+    let mut im = town(0);
+    let mut w = world(&im);
+    let own = plain(w.kind.as_str()).to_owned();
+    let rule = w.rules.kinds.get_mut(w.kind.as_str()).unwrap();
+    rule.slots.insert(1, BTreeSet::from([own]));
+    let put = |w: &mut World, tree: &mut Tree, pose: Pose, fields: BTreeMap<u64, Value>| {
+        let node = w.mint.mint().unwrap();
+        let c = Change::Create {
+            node,
+            kind: w.kind.clone(),
+            pose,
+            audience: Audience::Everyone,
+            fields,
+        };
+        w.commit(tree, c);
+        node
+    };
+    let boxed = || BTreeMap::from([(F_SOLIDS, a_box([0, 0], 300, 600))]);
+    let slots = [1, 0, 900, 0].map(Value::Uint).to_vec();
+    let slots = BTreeMap::from([(F_SLOTS, Value::Array(vec![Value::Array(slots)]))]);
+    let at = |w: &World, x: i64| w.pose(x * M, 0, 0);
+    let mut poses = [200, 215, 230].map(|x| at(&w, x)).into_iter();
+    let tree = &mut im.tree;
+    let load = put(&mut w, tree, poses.next().unwrap(), boxed());
+    let holder = put(&mut w, tree, poses.next().unwrap(), slots);
+    let old = put(&mut w, tree, poses.next().unwrap(), boxed());
+    let set = |off: i64| Pose {
+        frame: Frame {
+            node: holder,
+            slot: Some(1),
+        },
+        position: Vec3::new(off, 0, 0),
+        orientation: Quat::IDENTITY,
+        support: Support::Slot,
+    };
+    let part = put(&mut w, tree, set(0), BTreeMap::new());
+    let mut bare = tree.frozen();
+    w.commit(&mut bare, Change::Remove { node: load });
+    let read = Reading::of(&bare, w.ground).expect("the ground reads");
+    // Of the squares about the load, the holder and the old box: which are still as they were read.
+    let ground = w.ground;
+    let still = |t: &Tree| {
+        [200, 215, 230].map(|x| {
+            let square = [(x - 3) * M, -3 * M, (x + 3) * M, 3 * M];
+            read.still(t, ground, load, square, M)
+        })
+    };
+    assert_eq!(still(tree), [true; 3], "only the load is there too");
+    let after = |change: Change| {
+        let mut t = tree.frozen();
+        w.commit(&mut t, change);
+        still(&t)
+    };
+    let moved = |node: Id, from: Frame, pose: Pose| Change::Reparent { node, from, pose };
+    let on = at(&w, 0).frame;
+    let mut up = at(&w, 215);
+    up.position.y = 2 * M;
+    assert_eq!(after(moved(load, on, up)), [true; 3], "the load itself");
+    let gone = |node: Id| Change::Remove { node };
+    assert_eq!(after(gone(old)), [true, true, false], "a box taken away");
+    let there = at(&w, 201);
+    let come = after(moved(old, on, there));
+    assert_eq!(
+        come,
+        [false, true, false],
+        "a box moved from one to the other"
+    );
+    let part_moved = after(moved(part, set(0).frame, set(100_000)));
+    assert_eq!(part_moved, [true, false, true], "a part moved in its place");
+    assert_eq!(after(gone(part)), [true, false, true], "a part taken out");
+    let mut t = tree.frozen();
+    let there = at(&w, 199);
+    put(&mut w, &mut t, there, BTreeMap::new());
+    assert_eq!(still(&t), [true; 3], "somebody with no box");
 }
 
 /// A crate set down on a floor 900 mm up reaches over its edge, before the only free edge of the porch next to it: the
@@ -795,6 +965,11 @@ fn i9440_a_box_before_a_porch_is_seen_at_every_distance() {
     }
     held(&im.tree, w.ground, "half a metre free");
     let free = low_box(&im.tree, w.ground, 150 * M, 0);
+    // #9812: a reading of before the box, asked about the porch alone.
+    let (read, porch) = (
+        Reading::of(&im.tree, w.ground).unwrap(),
+        [149 * M, -M, 151 * M, M / 2],
+    );
     let (mut taken, mut unmet) = (0, 0);
     for gap in (0..1_500_000).step_by(50_000) {
         let z = M + gap + 250_000;
@@ -804,6 +979,8 @@ fn i9440_a_box_before_a_porch_is_seen_at_every_distance() {
             taken += 1;
             // How far a box of this size may reach from its middle, whatever way it is turned: under 1.08 m.
             unmet += usize::from(z - 1_080_000 > M);
+            let still = read.still(&im.tree, w.ground, w.ground, porch, 0);
+            assert!(!still, "the porch has lost its tread, {gap} um");
         }
         w.commit(&mut im.tree, Change::Remove { node });
         held(&im.tree, w.ground, &format!("no box {gap} um before it"));
@@ -863,6 +1040,11 @@ fn i9440_a_crate_over_a_sheet_changes_the_porch_beside_the_sheet() {
     w.commit(&mut im.tree, post);
     held(&im.tree, w.ground, "a sheet a part bears");
     assert_eq!(low(&im.tree, w.ground), covered);
+    // #9812: a reading of before the crate, asked about the porch alone, is not so while the crate lies there.
+    let (read, ground) = (Reading::of(&im.tree, w.ground).unwrap(), w.ground);
+    let porch = [149 * M, -M, 151 * M, M / 2];
+    let still = |t: &Tree| read.still(t, ground, ground, porch, 0);
+    assert!(still(&im.tree));
     for k in 0..2 {
         let node = w.mint.mint().unwrap();
         let mut over = Change::Create {
@@ -878,9 +1060,11 @@ fn i9440_a_crate_over_a_sheet_changes_the_porch_beside_the_sheet() {
         w.commit(&mut im.tree, over);
         held(&im.tree, w.ground, &format!("a crate over the sheet, {k}"));
         assert_eq!(low(&im.tree, w.ground), free);
+        assert!(!still(&im.tree), "the porch has another tread, {k}");
         w.commit(&mut im.tree, Change::Remove { node });
         held(&im.tree, w.ground, &format!("the crate gone, {k}"));
         assert_eq!(low(&im.tree, w.ground), covered);
+        assert!(still(&im.tree), "all is as it was read, {k}");
     }
     assert!(under > 0);
 }

@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { check, money, PARTS, PRICES, price, priceEntries, readProcess, sample, tableRows, useFromSamples, writePage } from './cost.mjs';
+import { check, daySamples, money, PARTS, PRICES, price, priceEntries, readProcess, sample, tableRows, useFromSamples, writePage } from './cost.mjs';
 
 const prices = JSON.parse(readFileSync(PRICES, 'utf8'));
 const MIN = 60_000;
@@ -116,6 +116,17 @@ test('A1: the sampler reads a real process and the page shows dollars by six par
   }
   assert.ok(priced.rows.alpha.bytes_served > 0 && priced.rows.alpha.memory > 0 && priced.rows.alpha.local_disk > 0);
   assert.equal(priced.rows.beta.memory, 0);
+});
+
+test('#9989: a sample after one cut short is kept: only the cut line is lost', () => {
+  const root = mkdtempSync(join(tmpdir(), 'o11-cut-')), t0 = Date.UTC(2026, 11, 7, 12);
+  for (const w of ['alpha', 'beta']) mkdirSync(join(root, 'worlds', w), { recursive: true });
+  const file = join(root, 'health', 'cost', '2026-12-07.jsonl'), none = { alpha: null, beta: null };
+  sample(root, none, t0);
+  writeFileSync(file, readFileSync(file, 'utf8') + '{"at_ms":17');
+  sample(root, none, t0 + MIN); sample(root, none, t0 + 2 * MIN);
+  assert.deepEqual(daySamples(root, '2026-12-07').map((s) => [s.world, (s.at_ms - t0) / MIN]), [['alpha', 0], ['beta', 0], ['alpha', 1], ['beta', 1], ['alpha', 2], ['beta', 2]]);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
 });
 
 test('#6588 a folder measure over 10 s is carried and taken again every tenth minute, and the sample says so; a sleeping world uses none', () => {

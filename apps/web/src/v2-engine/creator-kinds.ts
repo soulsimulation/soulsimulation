@@ -19,6 +19,7 @@ import {entityId} from './entity-id.ts';
 // of a kind the page has no entry for at all (#7242: a content kind newer than the page's build), from its solids.
 import { defSchema, hashOf, coreLibrary, type StoredDef } from '@souls/world-compiler';
 import { KIT_ROLES } from '@souls/generators';
+import { same as sameRecord } from './source/same-record.ts';
 import { alike, drawnState, inHand, kindFieldsNow, placedOf, thingState, tintState, turnOf, type LayerLike, type WorldDiff } from './world-state.ts';
 import { isFrame, layerDraws } from './layer-draws.ts';
 import { planPlaces } from './plan-entry.ts';
@@ -284,6 +285,10 @@ function shownState(fields: Fields | undefined, d: Drawn): Record<string, boolea
   return power && !('on' in out) ? { ...out, on: out[power] !== 'off' } : out;
 }
 
+/** What the look of a thing reads of a frame it is in or on, at any depth: where that stands (`placedOf`), whether it is a
+ *  body (`inHand`), and the layer's thing it is (`entityOf`). */
+const UNDER = ['parent', 'slot', 'slots', 'pos', 'rot', 'kind', 'soul', 'origin'] as const satisfies readonly (keyof NodeLike)[];
+
 /** What the stream says of the creator's kinds and the things of them, kept as parts arrive; `next` makes the diff. */
 export class CreatorKinds {
   private nodes = new Map<string, NodeLike>();
@@ -491,18 +496,21 @@ export class CreatorKinds {
     const c = parent == null ? undefined : this.children.get(parent);
     if (c?.delete(id) && !c.size) this.children.delete(parent!);
   }
-  /** A node's new record is kept: it and what is in or on it are to be looked at, unless it says what the last one did. */
+  /** A node's new record is kept. It is to be looked at unless it says what the last one did, value for value: in most
+   *  parts of a busy world the stream names the world's own frame as changed, with nothing in its record other, and in Eden
+   *  nearly everything stands in that frame.
+   *  What is in or on it is looked at again only for what those looks read of it (`UNDER`). */
   private keep(n: NodeLike): void {
     const was = this.nodes.get(n.id);
     this.nodes.set(n.id, n);
-    if (alike(was, n)) return;
+    if (alike(was, n) || sameRecord(was, n)) return;
     if (!was) this.order.set(n.id, this.count++);
     if (was?.parent !== n.parent) {
       this.leave(was?.parent, n.id);
       if (n.parent != null) { const c = this.children.get(n.parent); if (c) c.add(n.id); else this.children.set(n.parent, new Set([n.id])); }
     }
     if (n.origin && !n.origin.includes('/') && !this.oldDefs.has(plain(n.kind))) this.unnamed.add(n.id);
-    if (this.due) for (const id of this.under(n.id)) this.due.add(id);
+    if (this.due) for (const id of !was || UNDER.some((k) => !sameRecord(was[k], n[k])) ? this.under(n.id) : [n.id]) this.due.add(id);
   }
   private drop(id: string): void {
     const n = this.nodes.get(id);

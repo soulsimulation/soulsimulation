@@ -252,6 +252,7 @@ fn setdown_with(
         ground: &mut flat,
         sized: None,
         outlines: &outline,
+        unseen: &|_| false,
         header: &h,
         mint: &mut mint,
     };

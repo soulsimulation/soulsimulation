@@ -24,7 +24,6 @@
 //! (O16, #2809; `v2/docs/runbook/gateway-upgrade.md`).
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
 use gatewayd::receipts::Receipts;
@@ -265,24 +264,10 @@ async fn main() {
     );
     tokio::spawn(gatewayd::views::run(gw.clone(), views));
     if let (Some(socket), Some(name)) = (arg("--wake"), arg("--world-name")) {
-        // Off the socket's task: one line to the local daemon, its answer read and dropped.
-        let wake_socket = socket.clone();
-        let say = move |line: String| {
-            let socket = wake_socket.clone();
-            std::thread::spawn(move || {
-                use std::io::{Read, Write};
-                match std::os::unix::net::UnixStream::connect(&socket) {
-                    Ok(mut s) => {
-                        let _ = s.write_all(format!("{line}\n").as_bytes());
-                        let _ = s.read(&mut [0u8; 64]);
-                    }
-                    Err(e) => eprintln!("gatewayd: {line}: {e}"),
-                }
-            });
-        };
-        let (wake, wake_name) = (say, name.clone());
-        gw.link
-            .set_wake(Arc::new(move || wake(format!("wake {wake_name}"))));
+        gw.link.set_wake(gatewayd::wake::by_daemon(
+            PathBuf::from(&socket),
+            name.clone(),
+        ));
         // #6531: whether any agent could see the world, so the daemon wakes it for its due changes only then; told
         // now (none yet), and each time that changes.
         let _ = gw
@@ -303,6 +288,8 @@ async fn main() {
             if let Some(f) = reread.tokens_file.get() {
                 f.refresh(&reread.tokens);
             }
+            // #9885: what is kept of an owner's messages goes with the agent's token
+            reread.tidy_mail();
         }
     });
     let listener = match tokio::net::TcpListener::bind(&listen).await {
@@ -345,6 +332,7 @@ async fn main() {
             gw.closing.send_replace(true);
         }
     };
+    let listener = gatewayd::listed::prompt(listener);
     if let Err(e) = axum::serve(listener, socket::router(gw.clone()))
         .with_graceful_shutdown(stopping)
         .await

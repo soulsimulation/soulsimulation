@@ -1126,8 +1126,9 @@ async fn o2_an_agents_sync_or_intent_wakes_a_sleeping_world_once() {
         wakes.clone(),
         tokio::runtime::Handle::current(),
     );
-    gw.link.set_wake(Arc::new(move || {
+    gw.link.set_wake(Arc::new(move |heard| {
         n.fetch_add(1, Ordering::SeqCst);
+        let _ = heard.send("ok".into());
         let p = p.clone();
         rt.spawn(async move {
             tokio::time::sleep(WAKE).await;
@@ -1195,6 +1196,52 @@ async fn o2_an_agents_sync_or_intent_wakes_a_sleeping_world_once() {
         took.as_millis(),
         WAKE.as_millis()
     );
+}
+
+/// #9931: the first request for a sleeping world is lost (the alarm daemon was away for a moment). It is asked for again
+/// while the act waits, and the world that comes up answers the act; then nobody asks for it any more.
+#[tokio::test]
+async fn an_act_held_for_a_sleeping_world_is_answered_though_the_first_request_was_lost() {
+    use std::time::Duration;
+    let mut tokens = Tokens::default();
+    let t = issue(&mut tokens, soul(31));
+    let path = std::env::temp_dir().join(format!("gw-9931-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let gw = Gateway::new(tokens, BUILD.to_vec(), Arc::new(|_: &str| {}));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let (p, n) = (path.clone(), asked.clone());
+    gw.link.set_wake(Arc::new(move |heard| {
+        // The first is lost: no answer, nothing started.
+        if n.fetch_add(1, Ordering::SeqCst) == 0 {
+            return;
+        }
+        let _ = heard.send("ok".into());
+        let listener = UnixListener::bind(&p).unwrap();
+        tokio::spawn(world(listener, Arc::new(AtomicUsize::new(0))));
+    }));
+    tokio::spawn(world_link::run(gw.clone(), path));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}{}", listener.local_addr().unwrap(), socket::PATH);
+    tokio::spawn(axum::serve(listener, socket::router(gw.clone())).into_future());
+    let (mut ws, o) = connect(&url, t.reveal(), None).await;
+    assert_eq!(o, "stream.started");
+    let mut act = decode(&intent(soul(31), 1)).unwrap().value;
+    if let Value::Map(m) = &mut act {
+        let expiry = u64::try_from(unix_us() + 60_000_000).unwrap();
+        m.insert(7, Value::Uint(expiry));
+    }
+    put(&mut ws, encode(&act).unwrap()).await;
+    let answer = tokio::time::timeout(Duration::from_secs(20), next(&mut ws))
+        .await
+        .expect("answered")
+        .unwrap();
+    assert_eq!(frame_sequence(&answer), Some(1));
+    assert!(
+        frame_version(&answer).is_some(),
+        "the world's receipt, not the gateway's refusal: {answer:?}"
+    );
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(asked.load(Ordering::SeqCst), 2, "asked for though it is up");
 }
 
 /// O16 (#2809): a stopping gateway closes every signed-in socket with 1012, Service Restart; the client reconnects.

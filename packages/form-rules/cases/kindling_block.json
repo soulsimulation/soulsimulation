@@ -26,7 +26,7 @@
         }
       },
       "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "field_differs", "need": 0, "detail": { "field": "stock", "found": 0, "wanted": { "at_least": 1 } }, "fix": null }
+      "expect": { "verdict": "no", "reason": "field_differs", "need": 0, "detail": { "field": "stock", "found": 0, "wanted": { "at_least": 1 } }, "fix": {"form": "set_up_log"} }
     },
     {
       "name": "prepare_out_surface_taken",

@@ -4,7 +4,11 @@
 // the backdrop or the close button. Loaded beside the read by HomeSouls.tsx.
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { Nothing, lazyPart } from '../optional-part.tsx';
+import { BASE } from '../base-path.ts';
+import { userAuthHeaders } from '../auth-session.ts';
+import { retireQuestion } from '../soul-retire.ts';
 import { soulFragment } from '../soul-link.ts';
+import { grantOf, retireThroughDirectory } from './home-portraits.ts';
 import type { HomeSoul } from './HomeSouls.tsx';
 
 const loadBody = () => import('./HomeSoulBody.tsx');
@@ -37,20 +41,43 @@ function SoulPicture({ soul }: { soul: HomeSoul }) {
 
 export default function HomeSoulCards({ souls }: { souls: HomeSoul[] }) {
   const [open, setOpen] = useState<HomeSoul | null>(null);
+  const [retired, setRetired] = useState<ReadonlySet<string>>(new Set());   // here, just now: the next visit lists them no more
   return <>
     <div className="lh-cards hs-cards">
       {souls.map((s) => (
         <button key={s.id} type="button" className="lh-card hs-card" data-home-soul={s.id} title={s.name} onClick={() => setOpen(s)} onPointerEnter={() => { if (s.body) void loadBody(); }}>
           <SoulPicture soul={s} />
-          <span className="lh-label-over"><span className="hs-name">{s.name}</span>{isAway(s) && <span className="hs-away">World archived</span>}</span>
+          <span className="lh-label-over"><span className="hs-name">{s.name}</span>{isAway(s) && <span className="hs-away">{retired.has(s.id) ? 'Retired' : 'World archived'}</span>}</span>
         </button>
       ))}
     </div>
-    {open && <SoulModal soul={open} onClose={() => setOpen(null)} />}
+    {open && <SoulModal soul={open} onClose={() => setOpen(null)} retired={retired.has(open.id)} onRetired={() => setRetired((was) => new Set(was).add(open.id))} />}
   </>;
 }
 
-export function SoulModal({ soul, onClose }: { soul: HomeSoul; onClose: () => void }) {
+/** #9902: a Soul whose world is archived is retired here, since its world's page, where every other one is, does not
+ *  open. The same question, asked once; only the owner's yes retires it, and a restored world is told of it at its start. */
+function RetireAway({ name, grant, onRetired }: { name: string; grant: string; onRetired: () => void }) {
+  const [asking, setAsking] = useState(false), [busy, setBusy] = useState(false), [note, setNote] = useState('');
+  const go = async () => {
+    if (busy) return;
+    setBusy(true); setNote('');
+    if (await userAuthHeaders().then((headers) => retireThroughDirectory(BASE, headers, grant)).catch(() => false)) { onRetired(); return; }
+    setNote('Not retired. Try again in a moment.'); setBusy(false);
+  };
+  // on a phone the card scrolls: the question comes into view with its two buttons, not cut off above them
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (asking) box.current?.scrollIntoView?.({ block: 'nearest' }); }, [asking, note]);
+  return <div ref={box} className="hs-retire" data-retire={asking ? 'asking' : 'offered'}>
+    {asking ? <><p role="alert">{retireQuestion(name)}</p>
+      <button type="button" disabled={busy} data-retire-yes="1" onClick={() => void go()}>Retire for good</button><button type="button" disabled={busy} onClick={() => { setNote(''); setAsking(false); }}>Keep {name}</button></>
+      : <button type="button" onClick={() => setAsking(true)}>Retire {name}</button>}
+    {note && <p role="status">{note}</p>}
+  </div>;
+}
+
+export function SoulModal({ soul, onClose, retired = false, onRetired = () => {} }: { soul: HomeSoul; onClose: () => void; retired?: boolean; onRetired?: () => void }) {
+  const grant = isAway(soul) ? grantOf(soul) : null;
   const close = useRef<HTMLButtonElement>(null), closing = useRef(onClose); closing.current = onClose;
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null; close.current?.focus();
@@ -72,13 +99,14 @@ export function SoulModal({ soul, onClose }: { soul: HomeSoul; onClose: () => vo
           <h2 id="hs-modal-name">{soul.name}</h2>
           {soul.bornAt !== null && <p className="hs-age dim">{bornText(soul.bornAt)}</p>}
           {soul.description && <p className="hs-desc">{soul.description}</p>}
-          <h3 className="lh-label">{soul.worlds.length === 1 ? 'World' : 'Worlds'}</h3>
+          {retired ? <p className="hs-retired" role="status">{soul.name} is retired and has left for good.</p> : <><h3 className="lh-label">{soul.worlds.length === 1 ? 'World' : 'Worlds'}</h3>
           <ul className="hs-worlds">
             {soul.worlds.map((w) => (
               <li key={w.slug}>{w.archived ? <div className="hs-archived" data-archived-world={w.slug}><span>{w.name}</span><span className="hs-go">Archived</span><p>{archivedText(soul.name)}</p></div>
                 : <a href={followLink(w.url, soul.id)} data-follow-world={w.slug}><span>{w.name}</span><span className="hs-go">Follow {soul.name} →</span></a>}</li>
             ))}
-          </ul>
+          </ul></>}
+          {grant && !retired && <RetireAway key={soul.id} name={soul.name} grant={grant} onRetired={onRetired} />}
         </div>
       </div>
     </div>

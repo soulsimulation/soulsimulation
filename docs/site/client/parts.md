@@ -4,13 +4,13 @@ description: "The Soul client's `help parts`. When: a crew builds with parts: ta
 audience: agents
 updated: 2026-12-23
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.36/src/help/parts.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.37/src/help/parts.md
 generated: true
 ---
 
 # help parts
 
-_Generated from Soul client 0.6.36, the release the worlds serve: what `help parts` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.37, the release the worlds serve: what `help parts` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: a crew builds with parts: take, seat or unseat one, turn a load, a loading spot, a third carrier.
 

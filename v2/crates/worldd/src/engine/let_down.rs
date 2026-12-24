@@ -7,7 +7,9 @@
 //!    crew's break-off judges it (`Carry::release_borne`).
 //! 2. **The clock takes the first place with nobody in the way**, anywhere between where the load hangs and where it will
 //!    lie, and sends one change through the walkers' maps and their guards ([`crate::assembly::Step::LetDown`]): the
-//!    load lies there, and its node no longer says it hangs. No crew is made for it and nobody holds it.
+//!    load lies there, and its node no longer says it hangs. No crew is made for it and nobody holds it. The ground is
+//!    the one the search read: the clock only asks what has changed about the load since ([`Without::still`], #9812),
+//!    and reads the ground itself if something has.
 //! 3. **Just before it is written** the live world is asked all of it again ([`Engine::still_lets_down`]).
 //!
 //! The whole world has one search a second at most, the load that has waited longest first; each load has one in 1 s to
@@ -17,7 +19,9 @@ use super::lowering::{Slow, let_go_at, pose_now};
 use super::*;
 use replica::kinds::solid::Solid;
 use replica::pose::{Frame, Pose, Quat, Support};
-use sim::activity::carry::{F_LEFT_IN_AIR, Quad, RESTS_ON, overlap, rest_top, resting_outline};
+use sim::activity::carry::{
+    F_LEFT_IN_AIR, Quad, RESTS_ON, Reading, overlap, rest_top, resting_outline,
+};
 use sim::ground::scene::Terrain;
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -54,7 +58,7 @@ impl Hung {
     pub(super) fn new(since: Micros, now: Micros) -> Hung {
         Hung {
             since,
-            slow: Slow::new(0, now),
+            slow: Slow::new(now),
             looked: None,
             leans: false,
             lost: false,
@@ -68,14 +72,19 @@ struct Search {
     /// Where the load hung then, as its node says it.
     at: Value,
     since: Micros,
-    back: Mutex<Receiver<Vec<Place>>>,
+    back: Mutex<Receiver<Looked>>,
 }
+
+/// What a search found: the places, and the ground it found them on, if any.
+type Looked = (Vec<Place>, Option<Arc<Without>>);
 
 /// The places a search found that are not tried yet, nearest first, and the bodies met at those that were.
 struct Found {
     load: Id,
     at: Value,
     places: VecDeque<Place>,
+    /// The ground as the search read it.
+    ground: Option<Arc<Without>>,
     near: BTreeSet<Id>,
     /// The place whose let-down was refused as it was to be written, and is tried once more.
     again: Option<Place>,
@@ -91,32 +100,52 @@ pub(super) struct LettingDown {
     next: Micros,
 }
 
-/// The world without a load that hangs, so that its own boxes are nothing it could meet or rest on.
+/// The ground of a load that hangs, without the load, so that its own boxes are nothing it could meet or rest on: the
+/// fixed geometry with the parts seated on it.
 struct Without {
-    tree: Tree,
     fixed: Fixed,
+    /// What a search read it from, and the loads as they were stated then. None where the clock read it, or on a floor.
+    read: Option<(Reading, BTreeMap<String, Load>)>,
 }
 
 impl Without {
-    /// `tree` without `h`, and its ground's fixed geometry and seated parts as they are then. It reads the whole ground,
-    /// so a search does it on its own thread.
+    /// The ground of `h` as `tree` has it, once `h` is taken out of `tree`. It reads the whole ground, so a search does
+    /// it on its own thread, and keeps what it read (`keep`).
     fn of(
-        mut tree: Tree,
+        tree: &mut Tree,
         mut log: sim::slots::hands::Log,
         loads: &BTreeMap<String, Load>,
         h: &Hanging,
         now: Micros,
+        keep: bool,
     ) -> R<Without> {
         use replica::effects::{Body, Change, ChangeRec, Rest};
-        let load = h.carry.board;
+        let (load, ground) = (h.carry.board, h.carry.ground);
         let gone = Body::Changes(vec![ChangeRec {
             change: Change::Remove { node: load },
             rest: Rest::new(),
         }]);
-        log.write(&mut tree, now, vec![(load, h.carry.audience, gone)])?;
-        let (fixed, _) = fixed_seated(&tree, loads, h.carry.ground)
-            .map_err(|e| refusal("carry.ground-unread", e))?;
-        Ok(Without { tree, fixed })
+        log.write(tree, now, vec![(load, h.carry.audience, gone)])?;
+        let unread = |e| refusal("carry.ground-unread", e);
+        if let Some(read) = keep.then(|| Reading::of(tree, ground)).flatten() {
+            let parts = seated(tree, loads, ground, None).map_err(unread)?;
+            return Ok(Without {
+                fixed: with_seated(read.fixed(), &parts),
+                read: Some((read, loads.clone())),
+            });
+        }
+        let (fixed, _) = fixed_seated(tree, loads, ground).map_err(unread)?;
+        Ok(Without { fixed, read: None })
+    }
+
+    /// Whether `live` still has everything `h` can meet or rest on as it was read here (#9812).
+    fn still(&self, live: &Tree, loads: &BTreeMap<String, Load>, h: &Hanging) -> bool {
+        let reach = |v: Vec3| v.x.abs() + v.y.abs() + v.z.abs();
+        let far = loads.values().map(|l| reach(l.middle) + reach(l.half));
+        let far = far.max().unwrap_or(0);
+        self.read.as_ref().is_some_and(|(read, by)| {
+            by == loads && read.still(live, h.carry.ground, h.carry.board, h.about(), far)
+        })
     }
 }
 
@@ -160,10 +189,10 @@ pub(super) fn leans(tree: &Tree, load: Id) -> bool {
 }
 
 /// The height of ground `ground` under `at`, in its frame: a floor's own, or the open ground's.
-fn floor_under(w: &Without, ground: Id, at: Vec3) -> i64 {
+fn floor_under(w: &Without, tree: &Tree, ground: Id, at: Vec3) -> i64 {
     w.fixed.level().unwrap_or_else(|| {
         let near = [at.x - 1, at.z - 1, at.x + 1, at.z + 1];
-        let terrain = Terrain::within(&w.tree, ground, near).ok().flatten();
+        let terrain = Terrain::within(tree, ground, near).ok().flatten();
         Terrain::ground(terrain.as_ref(), at.x, at.z, at.y)
     })
 }
@@ -174,10 +203,23 @@ impl Hanging {
         self.carry.load.at_height(middle.y, floor)
     }
 
+    /// How far it goes to lie beside where it hangs, µm: its own length.
+    fn far(&self) -> i64 {
+        let half = self.carry.load.half;
+        2 * half.x.max(half.y).max(half.z)
+    }
+
+    /// The square of its ground it takes up something of, wherever it goes (µm: least, then most).
+    fn about(&self) -> [i64; 4] {
+        // Its corners are nearer its middle than its length, whatever way it is turned.
+        let (m, r) = (self.middle, 2 * self.far() + RING);
+        [m.x - r, m.z - r, m.x + r, m.z + r]
+    }
+
     /// Where it lies set down from `middle`, if it may: nothing at the height it hangs on the way straight across,
     /// nothing under it there but what it comes to rest on, and balanced on that, the ground or a lower box.
-    fn place(&self, w: &Without, middle: Vec3) -> Option<Place> {
-        let floor = floor_under(w, self.carry.ground, middle);
+    fn place(&self, w: &Without, tree: &Tree, middle: Vec3) -> Option<Place> {
+        let floor = floor_under(w, tree, self.carry.ground, middle);
         let on_floor = |m: Vec3| (Vec3::new(m.x, floor, m.z), Quat::IDENTITY);
         let load = self.over(middle, floor);
         let fixed = w.fixed.seen_from(floor);
@@ -200,7 +242,7 @@ impl Hanging {
     }
 
     /// The places that take it, nearest first, of the [`LOOKS`] nearest.
-    fn places(&self, w: &Without) -> Vec<Place> {
+    fn places(&self, w: &Without, tree: &Tree) -> Vec<Place> {
         const ROUND: [[i64; 2]; 16] = [
             [1_000_000, 0],
             [0, 1_000_000],
@@ -219,15 +261,13 @@ impl Hanging {
             [382_683, -923_880],
             [923_880, -382_683],
         ];
-        let half = self.carry.load.half;
-        let far = 2 * half.x.max(half.y).max(half.z);
-        let beside = (1..=far / RING)
+        let beside = (1..=self.far() / RING)
             .flat_map(|r| ROUND.map(|[x, z]| [r * RING * x / 1_000_000, r * RING * z / 1_000_000]));
         let m = self.middle;
         std::iter::once([0, 0])
             .chain(beside)
             .take(LOOKS)
-            .filter_map(|[x, z]| self.place(w, Vec3::new(m.x + x, m.y, m.z + z)))
+            .filter_map(|[x, z]| self.place(w, tree, Vec3::new(m.x + x, m.y, m.z + z)))
             .collect()
     }
 
@@ -289,10 +329,30 @@ impl Engine {
         Some(Hanging { carry, lay, middle })
     }
 
-    /// The world `live` without `h`.
-    fn world_without(&self, live: &Tree, h: &Hanging, now: Micros) -> R<Without> {
-        let log = sim::slots::hands::Log::new(self.header.clone(), self.rules.clone(), live.next());
-        Without::of(live.frozen(), log, &self.loads, h, now)
+    /// The ground of `h` as `live` has it, without `h`: what its search `read`, as long as nothing about `h` has changed
+    /// since, else read here.
+    fn ground_without(
+        &self,
+        live: &Tree,
+        h: &Hanging,
+        read: Option<&Arc<Without>>,
+        now: Micros,
+    ) -> R<Arc<Without>> {
+        let whole = || {
+            let (header, rules) = (self.header.clone(), self.rules.clone());
+            let log = sim::slots::hands::Log::new(header, rules, live.next());
+            Without::of(&mut live.frozen(), log, &self.loads, h, now, false)
+        };
+        let Some(w) = read.filter(|w| w.still(live, &self.loads, h)) else {
+            return whole().map(Arc::new);
+        };
+        // A debug build holds it to the ground as it is.
+        debug_assert!(
+            whole()?.fixed.boxes_in(h.about()) == w.fixed.boxes_in(h.about()),
+            "the ground about {} is not as its search read it",
+            show(h.carry.board)
+        );
+        Ok(Arc::clone(w))
     }
 
     /// The bodies anywhere `h` passes on its way to `place`.
@@ -320,7 +380,7 @@ impl Engine {
         h: &Hanging,
         now: Micros,
     ) -> R<(bool, BTreeSet<Id>)> {
-        let (middle, floor) = (h.middle, floor_under(w, h.carry.ground, h.middle));
+        let (middle, floor) = (h.middle, floor_under(w, live, h.carry.ground, h.middle));
         let on = Vec3::new(middle.x, floor, middle.z);
         let (at, _) = h.carry.load.resting(on, Quat::IDENTITY)?;
         let at = Vec3::new(at.x, at.y.min(h.lay.0.y), at.z);
@@ -380,10 +440,12 @@ impl Engine {
                 }
                 // A thread that ended without a word found none.
                 got => {
+                    let (places, ground) = got.unwrap_or_default();
                     self.in_air.down.found = Some(Found {
                         load: s.load,
                         at: s.at,
-                        places: got.unwrap_or_default().into(),
+                        places: places.into(),
+                        ground,
                         near: BTreeSet::new(),
                         again: None,
                     });
@@ -419,7 +481,7 @@ impl Engine {
         let (Some(h), Some(at)) = (self.hanging(live, load), pose_now(live, load)) else {
             return Ok(());
         };
-        let (tree, loads) = (live.frozen(), self.loads.clone());
+        let (mut tree, loads) = (live.frozen(), self.loads.clone());
         let log = sim::slots::hands::Log::new(self.header.clone(), self.rules.clone(), tree.next());
         let (tx, rx) = channel();
         std::thread::Builder::new()
@@ -427,14 +489,18 @@ impl Engine {
             .spawn(move || {
                 #[cfg(debug_assertions)]
                 test_slow(load);
-                let places = match Without::of(tree, log, &loads, &h, now) {
-                    Ok(w) => h.places(&w),
+                let looked = match Without::of(&mut tree, log, &loads, &h, now, true) {
+                    Ok(w) => {
+                        let places = h.places(&w, &tree);
+                        let ground = (!places.is_empty()).then(|| Arc::new(w));
+                        (places, ground)
+                    }
                     Err(r) => {
                         eprintln!("worldd: no place is found for {}: {r}", show(load));
-                        Vec::new()
+                        Looked::default()
                     }
                 };
-                let _ = tx.send(places);
+                let _ = tx.send(looked);
             })
             .map_err(|e| refusal("carry.no-thread", e.to_string()))?;
         self.in_air.down.search = Some(Search {
@@ -458,7 +524,7 @@ impl Engine {
         let Some(h) = self.hanging(live, load).filter(|_| still) else {
             return;
         };
-        let read = (self.world_without(live, &h, now))
+        let read = (self.ground_without(live, &h, f.ground.as_ref(), now))
             .and_then(|w| Ok((self.under_it(&w, live, c, &h, now)?, w)));
         let ((crew, under), w) = match read {
             Ok(read) => read,
@@ -513,7 +579,7 @@ impl Engine {
         now: Micros,
     ) -> Result<(), (Refusal, BTreeSet<Id>)> {
         let none = |r: Refusal| (r, BTreeSet::new());
-        if h.place(w, place.middle) != Some(*place) {
+        if h.place(w, live, place.middle) != Some(*place) {
             return Err(none(refusal(CHANGED, "the place is not as it was")));
         }
         if self.other_hands(live, h, place).map_err(none)? {
@@ -579,7 +645,8 @@ impl Engine {
             .filter(|(load, _)| *load == r.activity)
             .ok_or_else(gone)?;
         let h = self.hanging(live, *load).ok_or_else(gone)?;
-        let w = self.world_without(live, &h, now)?;
+        let read = (self.in_air.down.found.as_ref()).and_then(|f| f.ground.as_ref());
+        let w = self.ground_without(live, &h, read, now)?;
         self.takes_it(&w, live, c, &h, place, now)
             .map_err(|(why, _)| why)
     }

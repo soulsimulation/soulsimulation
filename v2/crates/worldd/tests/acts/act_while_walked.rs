@@ -228,11 +228,11 @@ fn lands(g: &Game, ty: &str, k: usize, sent: i64) -> i64 {
     g.when(|r| link_of(r, wheel(), ty, member(k)).is_some()) / 50_000 - sent
 }
 
-/// The table's `phase` (29) as last written.
-fn phase(r: &Replica) -> Option<Value> {
-    field(r, wheel(), PHASE)
+/// The table's `pile` (30) as last written.
+fn pile(r: &Replica) -> Option<Value> {
+    field(r, wheel(), PILE)
 }
-const PHASE: u64 = 29;
+const PILE: u64 = 30;
 
 /// An act that takes 15 s and needs nobody's card on top is let in while a Soul walks up, as it writes nothing that one
 /// needs. That Soul sits and puts itself on top before the act is done, so the act ends with the need's reason, that it
@@ -242,26 +242,26 @@ fn i9214_a_slow_act_writes_nothing_once_a_walker_has_changed_what_it_needs() {
     let t = table_at();
     let far = Vec3::new(t.x, 0, t.z - 12_000_000);
     let mut g = Game::from(vec![start_of(1), far]);
-    let was = phase(&g.now());
+    let was = pile(&g.now());
     let walker = g.sent(1, "test:sit_on_top", 2);
     let slow = g.sent(0, "test:tidy_up", 500);
     assert_eq!(walker(), vec![Ok(())], "the walker sits");
     let r = g.now();
     assert_eq!(linked(&r, wheel(), ":top", 2), 1, "and is on top");
     let slow = slow();
-    println!("#9214 the slow act: {slow:?}, phase {:?}", phase(&r));
+    println!("#9214 the slow act: {slow:?}, pile {:?}", pile(&r));
     let why = slow[0].clone().expect_err("refused as it lands");
     assert!(why.starts_with("already_linked: "), "{why}");
     assert!(
         why.contains("it changed before you were done") && why.contains("; next: "),
         "{why}"
     );
-    assert_eq!(phase(&r), was, "nothing written");
+    assert_eq!(pile(&r), was, "nothing written");
     // With nobody on top by its end, the same act is done.
     let mut g = Game::from(vec![start_of(1), far]);
     let slow = g.sent(0, "test:tidy_up", 500);
     assert_eq!(slow(), vec![Ok(())], "nothing changed");
-    assert_ne!(phase(&g.now()), was, "written");
+    assert_ne!(pile(&g.now()), was, "written");
     g.world.stop();
 }
 

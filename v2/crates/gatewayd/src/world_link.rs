@@ -19,8 +19,9 @@
 //! so what the world answers after that goes to the next gateway rather than to sockets that are closing.
 //!
 //! A sleeping world (O2, #2731): with a wake set ([`Link::set_wake`], the gateway's `--wake`), an intent that
-//! arrives while the world is away is held instead, and the gateway asks once for the world to be woken; the held
-//! intents go when it is reachable, as on any reconnect, and one whose deadline passes first is answered as below.
+//! arrives while the world is away is held instead, and the gateway asks for the world to be woken, again and again
+//! while somebody waits for it ([`crate::wake`], #9931); the held intents go when it is reachable, as on any reconnect,
+//! and one whose deadline passes first is answered as below.
 //! A sync request asks too: only an agent sends one (viewers read the public stream, which wakes nothing), and an
 //! agent's client syncs before it sends its first intent, so without it a Soul arriving at a sleeping world waited
 //! forever. The sync request itself is still answered [`RESTARTING`]: the client asks again once the world is up.
@@ -53,7 +54,7 @@
 //! [`SYNC_TURN`] of an agent's are in that line at a time and the rest wait here, in order, bounded in bytes by
 //! [`SYNCS_MOST`]; one past that is refused [`SLOW_DOWN`] at once and never sent.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -63,12 +64,13 @@ use replica::encode::{Name, Value, decode, encode};
 use replica::sync::wire;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::Gateway;
 use crate::receipts::Outcome;
 use crate::resume::Cursor;
 use crate::times;
+use crate::wake::Wake;
 
 /// Opt-in native delivery evidence. Hashes correlate frames without exposing actor ids or payloads.
 pub(crate) struct DeliveryTrace {
@@ -247,9 +249,6 @@ pub const EXPIRED: &str = "intent.expired";
 /// The gateway's answer to an intent whose deadline passed unanswered before its expiry.
 pub const TIMED_OUT: &str = "act.timed-out";
 
-/// Asks for the sleeping world to be woken; it must not block.
-pub type Wake = Arc<dyn Fn() + Send + Sync>;
-
 /// A sync answer for a socket: the actor's bytes, the asking socket's session, and the frame under its number.
 type Synced = (Vec<u8>, u64, Vec<u8>);
 
@@ -270,6 +269,8 @@ pub enum Sent {
 #[derive(Default)]
 pub struct Link {
     state: Mutex<State>,
+    /// A first request for the sleeping world was made ([`State::rouse`]).
+    wanted: Notify,
 }
 
 /// A kept intent: its actor's bytes, its bytes, when it was received and handed to the link (O4's gateway in, the
@@ -306,9 +307,14 @@ struct State {
     now: Option<Value>,
     /// Sync requests sent and not yet answered, by the gateway's number.
     syncs: BTreeMap<u64, Asked>,
-    /// How to wake a sleeping world, and whether it was asked since the world was last reachable.
+    /// How to wake a sleeping world, and whether it is being asked for ([`crate::wake::run`] asks again).
     wake: Option<Wake>,
     asked: bool,
+    /// The answer to the newest request, until [`crate::wake::run`] takes it.
+    heard: Option<oneshot::Receiver<String>>,
+    /// The agents that asked something since the world went away, and how often any did.
+    askers: BTreeSet<Vec<u8>>,
+    asks: u64,
     /// S2: each agent's intents in the world's line now, and those waiting their turn, by number, oldest first.
     flying: BTreeMap<Vec<u8>, usize>,
     waiting: BTreeMap<Vec<u8>, VecDeque<u64>>,
@@ -325,6 +331,35 @@ struct State {
     /// O8: each agent's sync requests in the world's sync line now ([`SYNC_TURN`]), and those waiting their turn.
     sync_flying: BTreeMap<Vec<u8>, usize>,
     sync_waiting: BTreeMap<Vec<u8>, VecDeque<u64>>,
+}
+
+impl State {
+    /// The world is away and the agent `key` wants it (`None`: an act of before is still unanswered): it is asked for,
+    /// unless it is being asked for already.
+    fn rouse(&mut self, key: Option<&[u8]>, wanted: &Notify) {
+        if self.wake.is_none() {
+            return;
+        }
+        if let Some(key) = key {
+            self.asks += 1;
+            if !self.askers.contains(key) {
+                self.askers.insert(key.to_vec());
+            }
+        }
+        if !std::mem::replace(&mut self.asked, true) {
+            self.ask();
+            wanted.notify_one();
+        }
+    }
+
+    /// One request for the sleeping world.
+    fn ask(&mut self) {
+        if let Some(wake) = &self.wake {
+            let (tell, heard) = oneshot::channel();
+            self.heard = Some(heard);
+            wake(tell);
+        }
+    }
 }
 
 /// A sync request kept until the world answers it (O8): its actor's bytes, its asking socket's session, the client's
@@ -524,13 +559,11 @@ impl Link {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let out = s.out.clone();
         if out.is_none() {
-            let Some(wake) = s.wake.clone() else {
+            if s.wake.is_none() {
                 return Sent::Restarting;
-            };
-            // The world may be asleep: hold the intent and ask, once, for the world to be woken.
-            if !std::mem::replace(&mut s.asked, true) {
-                wake();
             }
+            // The world may be asleep: hold the intent and ask for the world to be woken.
+            s.rouse(Some(&key), &self.wanted);
         }
         if s.index.contains_key(&(key.clone(), sequence)) {
             // Sent again while still unanswered: it is answered once.
@@ -623,11 +656,8 @@ impl Link {
             // An active client syncs before its first intent, so it must be able to wake a sleeping world.
             // Passive inbox metadata reads are different: they never wake it. Active requests still receive
             // `world.restarting` and ask again once the world is up.
-            if passive.is_none()
-                && let Some(wake) = s.wake.clone()
-                && !std::mem::replace(&mut s.asked, true)
-            {
-                wake();
+            if passive.is_none() {
+                s.rouse(Some(&key), &self.wanted);
             }
             return Sent::Restarting;
         };
@@ -678,6 +708,42 @@ impl Link {
     /// Sets how to wake a sleeping world: from now, an intent while the world is away is held and a wake asked.
     pub fn set_wake(&self, wake: Wake) {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).wake = Some(wake);
+    }
+
+    /// Resolves once a first request for the sleeping world was made since it last did.
+    pub(crate) async fn wanted(&self) {
+        self.wanted.notified().await;
+    }
+
+    /// The answer to the newest request for the sleeping world, taken once.
+    pub(crate) fn heard(&self) -> Option<oneshot::Receiver<String>> {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.heard.take()
+    }
+
+    /// Asks again for a world still away, while an act waits for it or an agent that asked for it still holds a socket
+    /// (`here`). `false`, with nothing asked, once it is up or nobody waits: the next to come asks anew.
+    pub(crate) fn ask_again(&self, here: impl Fn(&[u8]) -> bool) -> bool {
+        let (askers, asks) = {
+            let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            (s.askers.clone(), s.asks)
+        };
+        // Looked up with the link's lock let go: the gateway's own is taken for it.
+        let here: BTreeSet<Vec<u8>> = askers.into_iter().filter(|key| here(key)).collect();
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.out.is_some() {
+            return false;
+        }
+        // One who asked just now is kept for the next look.
+        if s.asks == asks {
+            s.askers = here;
+        }
+        if s.askers.is_empty() && s.pending.is_empty() {
+            s.asked = false;
+            return false;
+        }
+        s.ask();
+        true
     }
 
     /// Whether the world is reachable now.
@@ -876,6 +942,8 @@ impl Link {
         s.out = Some(tx);
         s.connection += 1;
         s.asked = false;
+        s.heard = None;
+        s.askers.clear();
         s.flying.clear();
         s.waiting.clear();
         let kept: Vec<u64> = s.pending.keys().copied().collect();
@@ -897,11 +965,8 @@ impl Link {
         s.out = None;
         // A world that went to sleep with intents still unanswered here (one arrived as it went): asked awake at
         // once, as a new intent would ask (O2, 0.133 S3b), so they are not left to their deadlines.
-        if !s.pending.is_empty()
-            && let Some(wake) = s.wake.clone()
-            && !std::mem::replace(&mut s.asked, true)
-        {
-            wake();
+        if !s.pending.is_empty() {
+            s.rouse(None, &self.wanted);
         }
         s.sync_charged.clear();
         s.sync_flying.clear();
@@ -914,9 +979,10 @@ impl Link {
 }
 
 /// Holds the link to the world at `path` for as long as the gateway runs, reconnecting whenever it drops, and answers
-/// kept intents past their deadlines ([`deadlines`]).
+/// kept intents past their deadlines ([`deadlines`]). A sleeping world is asked for until it is up ([`crate::wake`]).
 pub async fn run(gw: Arc<Gateway>, path: PathBuf) {
     tokio::spawn(deadlines(gw.clone()));
+    tokio::spawn(crate::wake::run(gw.clone()));
     link(gw, path).await;
 }
 

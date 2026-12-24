@@ -19,6 +19,25 @@
       "audience": {
         "rule": "everyone"
       }
+    },
+    "eaten": {
+      "n": 31,
+      "type": "bool",
+      "default": false,
+      "audience": {
+        "rule": "everyone"
+      }
+    },
+    "ladles": {
+      "n": 32,
+      "type": "int",
+      "unit": "count",
+      "default": 6,
+      "min": 0,
+      "max": 6,
+      "audience": {
+        "rule": "everyone"
+      }
     }
   },
   "links": {
@@ -390,6 +409,14 @@
   "roles": {
     "cook": {
       "need": "required",
+      "part": {
+        "act": "ladle",
+        "on": "this",
+        "while": {
+          "field": "served",
+          "is": true
+        }
+      },
       "leads": [
         "diner"
       ],
@@ -452,6 +479,17 @@
           "slot": {
             "arg": "place"
           }
+        },
+        {
+          "need": "hand",
+          "free": true,
+          "says": "hand_for_the_ladle"
+        },
+        {
+          "need": "state",
+          "field": "ladles",
+          "at_least": 1,
+          "says": "no_ladle_left"
         }
       ],
       "steps": [
@@ -476,6 +514,31 @@
             "arg": "place"
           },
           "event": "stood_at_the_pot"
+        },
+        {
+          "change": "set",
+          "field": "eaten",
+          "to": false,
+          "event": "table_set_again"
+        },
+        {
+          "change": "set",
+          "field": "ladles",
+          "by": -1,
+          "event": "took_the_ladle"
+        },
+        {
+          "change": "create",
+          "kind": "eden:ladle",
+          "into": "actor_hand",
+          "event": "took_the_ladle"
+        },
+        {
+          "change": "timer",
+          "form": "lay_out_ladles",
+          "after_us": 120000000,
+          "keep_pending": true,
+          "event": "ladles_due"
         }
       ]
     },
@@ -498,6 +561,13 @@
           "what": "actor",
           "into": "here",
           "event": "left_the_pot"
+        },
+        {
+          "change": "remove",
+          "what": {
+            "held": "eden:ladle"
+          },
+          "event": "put_the_ladle_back"
         }
       ]
     },
@@ -600,6 +670,17 @@
           "field": "served",
           "is": false,
           "says": "already_served"
+        },
+        {
+          "need": "state",
+          "field": "eaten",
+          "is": false,
+          "says": "meal_was_eaten"
+        },
+        {
+          "need": "hand",
+          "holds": "eden:ladle",
+          "says": "no_ladle"
         }
       ],
       "steps": [
@@ -663,6 +744,34 @@
           "at": {
             "arg": "bowl"
           },
+          "for_s": 3600
+        }
+      ],
+      "effects": []
+    },
+    "ladle": {
+      "who": {
+        "link": "cook"
+      },
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "served",
+          "is": true,
+          "says": "not_served_yet"
+        },
+        {
+          "need": "hand",
+          "holds": "eden:ladle",
+          "says": "no_ladle"
+        }
+      ],
+      "steps": [
+        {
+          "step": "move",
+          "move": "serve",
+          "at": "pot",
           "for_s": 3600
         }
       ],
@@ -816,9 +925,24 @@
         }
       ]
     },
+    "lay_out_ladles": {
+      "who": "world",
+      "starts": "timer",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "ladles",
+          "to": 6,
+          "event": "ladles_laid_out"
+        }
+      ]
+    },
     "finish": {
       "who": "world",
       "starts": "timer",
+      "ends": "meal_is_over",
       "needs": [
         {
           "need": "state",
@@ -833,6 +957,12 @@
           "field": "served",
           "to": false,
           "event": "meal_finished"
+        },
+        {
+          "change": "set",
+          "field": "eaten",
+          "to": true,
+          "event": "meal_eaten"
         }
       ]
     }
@@ -1394,12 +1524,17 @@
     "lunch": "lunch",
     "eat": "eat",
     "serve": "serve",
-    "howto_cook": "Take the pot, serve the meal, and stay as long as you cook; step away from the pot to go.",
+    "howto_cook": "Take the pot and serve the meal once; it ends by itself two minutes later, also when you are gone. Then step away from the pot to go; for another meal, a cook takes the pot anew and serves.",
     "howto_eat": "Sit down at a free place at the table; once the cook serves, you eat from your bowl; take the bread from beside you and set it down beyond you for your neighbour; leave the table to go.",
     "already_served": "the meal is served already",
+    "meal_is_over": "The meal is over: everyone has eaten. Leave the table; for another meal, a cook takes the pot anew and serves.",
+    "meal_was_eaten": "the meal is over: for another one, step away from the pot; whoever takes it next sets the table and serves",
     "not_served_yet": "the cook has not served yet",
     "no_bread_to_lay": "there is no bread to lay out until the cook serves",
-    "bread_out_already": "a roll is out at the head of the table already"
+    "bread_out_already": "a roll is out at the head of the table already",
+    "hand_for_the_ladle": "the cook takes the ladle: free one hand first",
+    "no_ladle_left": "no ladle is left by the pot: more are laid out within two minutes",
+    "no_ladle": "you hold no ladle: step away from the pot and take it anew, the ladle comes with it"
   },
   "card": {
     "text": "card",

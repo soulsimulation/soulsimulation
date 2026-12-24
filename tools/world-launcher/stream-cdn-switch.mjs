@@ -86,7 +86,7 @@ if (isMain(import.meta.url)) { // production runs it through /srv/sim-worlds/pro
   }
   const st = statSync(file);
   copyFileSync(file, `${file}.bak.${Date.now()}`);
-  writeFileSync(`${file}.new`, JSON.stringify(out, null, 1) + '\n', { mode: st.mode & 0o777 });
+  writeFileSync(`${file}.new`, JSON.stringify(out, null, 1) + '\n', { mode: st.mode & 0o777, flush: true });
   try { chownSync(`${file}.new`, st.uid, st.gid); } catch { /* not root: the file is this user's, as before */ }
   renameSync(`${file}.new`, file);
   if (site) console.log(JSON.stringify({ streamOriginDefault: out.streamOriginDefault || null }));

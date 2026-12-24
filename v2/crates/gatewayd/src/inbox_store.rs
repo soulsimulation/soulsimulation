@@ -20,6 +20,9 @@ const FILE_BYTES: u64 = 128 * 1024;
 /// #9515: the file beside the inboxes that says how far each Soul's words were heard ([`Store::reached_json`]): no words
 /// and no speaker. Not named as an inbox is, so an older gateway passes it by.
 const REACHED: &str = "heard";
+/// #9923: what follows the name of an inbox's file that could not be taken and was set aside ([`Store::set_aside`]). Not
+/// named as an inbox is, so an older gateway passes it by.
+const UNREAD: &str = ".unread";
 /// How many ids of words kept lately an inbox holds, by which one that comes again is told.
 const SEEN: usize = 256;
 
@@ -68,6 +71,10 @@ pub struct Store {
     disk: std::sync::Arc<std::sync::Mutex<Disk>>,
     /// #9515: [`REACHED`] was there and could not be read, whole or in part ([`Store::reached_unread`]).
     reached_unread: bool,
+    /// #9923: the files set aside, each with when it goes: no word in it lives longer ([`Store::let_unread_go`]).
+    unread: BTreeMap<String, i64>,
+    /// #9923: those of them this start set aside, for the log.
+    set_aside: Vec<String>,
 }
 
 /// What is on disk, changed only while its file is written.
@@ -348,6 +355,42 @@ impl Entry {
         }
         (bytes(&e) <= BYTES && e.seen.len() <= SEEN && e.snapshots.len() <= 8).then_some(e)
     }
+    /// #9923: takes in what an inbox of the same Soul kept before this one: its words that are not here and never were,
+    /// by when they were said, and the losses it had not told yet.
+    fn take_in(&mut self, before: Entry, now: i64) {
+        let new = |i: &Json| {
+            let (Some(id), Some(at)) = (text(i, "id"), num(i, "saidAt")) else {
+                return false;
+            };
+            let own = format!("{id}-{at}");
+            !self.items.iter().any(|i| text(i, "id") == Some(id))
+                && !self.seen.iter().any(|(s, _)| s == id || *s == own)
+        };
+        let words: Vec<Json> = before.items.into_iter().filter(new).collect();
+        self.items.extend(words);
+        self.items
+            .make_contiguous()
+            .sort_by_key(|i| num(i, "saidAt"));
+        for (id, at) in before.seen {
+            if !self.seen.iter().any(|(s, _)| *s == id) {
+                self.seen.push_back((id, at));
+            }
+        }
+        self.seen.make_contiguous().sort_by_key(|(_, at)| *at);
+        let untold = |all: u64, told: u64| all.saturating_sub(told);
+        let (overflow, expired) = before.acknowledged;
+        self.overflow += untold(before.overflow, overflow);
+        self.expired += untold(before.expired, expired);
+        self.until = self.until.max(before.until);
+        self.expire(now);
+        while self.items.len() > COUNT || bytes(self) > BYTES {
+            self.items.pop_front();
+            self.overflow += 1;
+        }
+        while self.seen.len() > SEEN {
+            self.seen.pop_front();
+        }
+    }
 }
 impl Store {
     pub fn open(path: PathBuf) -> io::Result<Self> {
@@ -363,34 +406,121 @@ impl Store {
             changes: 0,
             disk: Default::default(),
             reached_unread: false,
+            unread: BTreeMap::new(),
+            set_aside: Vec::new(),
         };
+        let now = i64::try_from(crate::unix_ms()).unwrap_or(i64::MAX);
+        let mut names = Vec::new();
         for f in fs::read_dir(&s.path)? {
-            let f = f?;
-            if f.path().extension().and_then(|s| s.to_str()) != Some("json") {
+            // A name that is no text is none of the store's.
+            names.extend(f?.file_name().into_string());
+        }
+        names.sort();
+        // #9923: a file that cannot be taken is set aside and stops nothing: cut, empty, too long, in a form not known,
+        // not readable, not named for its Soul, or one there is no room for. Only a folder that fails is an error.
+        let (inboxes, rest): (Vec<_>, Vec<_>) =
+            names.into_iter().partition(|name| name.ends_with(".json"));
+        for name in inboxes {
+            match s.read(&name, &name).filter(|(g, e)| s.fits(g, e)) {
+                Some((grant, e)) => s.enter(&grant, e),
+                None => s.set_aside(name)?,
+            }
+        }
+        // One set aside before is tried again: its owner may be put right, or the build that wrote it be back.
+        for name in rest {
+            let Some((inbox, _)) = name
+                .split_once(UNREAD)
+                .filter(|(i, _)| i.ends_with(".json"))
+            else {
                 continue;
+            };
+            let goes = s.goes(&name, now);
+            let back = s.read(&name, inbox).filter(|_| goes > now);
+            let back = back.map(|(grant, before)| {
+                let e = match s.entries.get(&grant).cloned() {
+                    Some(mut e) => {
+                        e.take_in(before, now);
+                        e
+                    }
+                    None => before,
+                };
+                (grant, e)
+            });
+            let back = back.filter(|(g, e)| s.fits(g, e));
+            // Its words are on disk in the inbox's own file before it goes.
+            if back.is_some_and(|(grant, e)| s.commit(&grant, e).is_ok()) {
+                let _ = fs::remove_file(s.path.join(&name));
+            } else {
+                s.unread.insert(name, goes);
             }
-            if s.entries.len() >= REGISTRATIONS || f.metadata()?.len() > FILE_BYTES {
-                return Err(bad());
-            }
-            let mut raw = String::new();
-            File::open(f.path())?
-                .take(FILE_BYTES + 1)
-                .read_to_string(&mut raw)?;
-            let v = json::parse(&raw).map_err(|_| bad())?;
-            let grant = text(&v, "grant").ok_or_else(bad)?.to_owned();
-            if f.path() != s.file(&grant) {
-                return Err(bad());
-            }
-            let e = Entry::read(&v).ok_or_else(bad)?;
-            s.stale_at.insert(grant.clone(), stale_at(&e));
-            s.entries.insert(grant, e);
         }
-        s.total = s.entries.values().map(bytes).sum();
-        if s.total > GLOBAL_BYTES {
-            return Err(bad());
-        }
+        s.let_unread_go(now);
         s.read_reached();
         Ok(s)
+    }
+    /// #9923: the recipient and the inbox in file `name`, whose own name is `inbox`. None when it cannot be taken.
+    fn read(&self, name: &str, inbox: &str) -> Option<(String, Entry)> {
+        let mut raw = String::new();
+        let file = File::open(self.path.join(name)).ok()?;
+        file.take(FILE_BYTES + 1).read_to_string(&mut raw).ok()?;
+        let v = json::parse(&raw)
+            .ok()
+            .filter(|_| raw.len() as u64 <= FILE_BYTES)?;
+        let grant = text(&v, "grant")?.to_owned();
+        let e = Entry::read(&v)?;
+        (self.file(&grant) == self.path.join(inbox)).then_some((grant, e))
+    }
+    /// Whether the store has room for `e` as the inbox of `grant`.
+    fn fits(&self, grant: &str, e: &Entry) -> bool {
+        let old = self.entries.get(grant).map(bytes);
+        (old.is_some() || self.entries.len() < REGISTRATIONS)
+            && self.total.saturating_sub(old.unwrap_or(0)) + bytes(e) <= GLOBAL_BYTES
+    }
+    /// #9923: puts the inbox file `name` under a name of its own, never over one set aside before.
+    fn set_aside(&mut self, name: String) -> io::Result<()> {
+        let now = i64::try_from(crate::unix_ms()).unwrap_or(i64::MAX);
+        let mut aside = format!("{name}{UNREAD}");
+        let mut n = 1;
+        while fs::symlink_metadata(self.path.join(&aside)).is_ok() {
+            n += 1;
+            aside = format!("{name}{UNREAD}.{n}");
+        }
+        fs::rename(self.path.join(&name), self.path.join(&aside))?;
+        File::open(&self.path)?.sync_all()?;
+        self.unread.insert(aside.clone(), self.goes(&aside, now));
+        self.set_aside.push(aside);
+        Ok(())
+    }
+    /// #9923: when the file `name` set aside goes: once every word in it is past its lifetime, by when it was written.
+    fn goes(&self, name: &str, now: i64) -> i64 {
+        let written = fs::symlink_metadata(self.path.join(name)).and_then(|m| m.modified());
+        let written = written.ok().and_then(|at| {
+            let since = at.duration_since(std::time::UNIX_EPOCH).ok()?;
+            i64::try_from(since.as_millis()).ok()
+        });
+        written.map_or(now, |at| at.min(now)).saturating_add(TTL)
+    }
+    /// #9923: the files this start set aside, by name: neither a Soul nor a word is in it.
+    pub fn set_aside_now(&self) -> &[String] {
+        &self.set_aside
+    }
+    /// #9923: removes the files set aside whose words are all past their lifetime. When the next one goes.
+    pub fn let_unread_go(&mut self, now: i64) -> Option<i64> {
+        let path = &self.path;
+        self.unread.retain(|name, goes| {
+            let stays = *goes > now;
+            if !stays {
+                let _ = fs::remove_file(path.join(name));
+            }
+            stays
+        });
+        self.unread.values().min().copied()
+    }
+    /// #9923: the files set aside that were this recipient's inbox.
+    fn unread_of(&self, grant: &str) -> Vec<String> {
+        let own = format!("{}{UNREAD}", self.name(grant));
+        let its = self.unread.keys().filter(|name| name.starts_with(&own));
+        its.cloned().collect()
     }
     /// #9515: takes up how far each Soul's words were heard, as the gateway before this one wrote it. Without it, or
     /// for a Soul it does not name, the restart is a gap: nothing here is refused, and a file that cannot be read is no
@@ -498,9 +628,11 @@ impl Store {
         let told = u64::try_from(told.div_euclid(1_000) + 1).unwrap_or(0);
         Some((second.max(told), second >= told))
     }
+    fn name(&self, grant: &str) -> String {
+        format!("{}.json", to_hex(&sha256(grant.as_bytes())))
+    }
     fn file(&self, grant: &str) -> PathBuf {
-        self.path
-            .join(format!("{}.json", to_hex(&sha256(grant.as_bytes()))))
+        self.path.join(self.name(grant))
     }
     pub fn entries(&self) -> &BTreeMap<String, Entry> {
         &self.entries
@@ -522,11 +654,15 @@ impl Store {
             // Its newest state is on disk now, burst words and all.
             self.unwritten.remove(grant);
         }
+        self.enter(grant, e);
+        Ok(())
+    }
+    /// `e` as the inbox of `grant`, in memory.
+    fn enter(&mut self, grant: &str, e: Entry) {
         let old = self.entries.get(grant).map_or(0, bytes);
         self.total = self.total.saturating_sub(old) + bytes(&e);
         self.stale_at.insert(grant.into(), stale_at(&e));
         self.entries.insert(grant.into(), e);
-        Ok(())
     }
     /// #7045: keeps a burst of words, `(recipient, word)`, as [`Store::put`] keeps each, and gives back the file of
     /// every recipient whose entry is not on disk yet, to write once each ([`Flush::write`], a group commit) after
@@ -601,7 +737,8 @@ impl Store {
             since: now,
             heard_from: None,
             heard_at: 0,
-            gap_at: None,
+            // #9923: what its inbox held is in a file nobody could read: a word may be lost.
+            gap_at: (!self.unread_of(grant).is_empty()).then_some(now),
             reached: None,
         });
         // Retention belongs to the authenticated recipient, not one device token.
@@ -615,6 +752,13 @@ impl Store {
         self.unwritten.remove(grant);
         let mut disk = self.disk.lock().unwrap_or_else(|e| e.into_inner());
         disk.newest.insert(grant.into(), self.changes);
+        // #9923: nor what was set aside of its words.
+        for name in self.unread_of(grant) {
+            match fs::remove_file(self.path.join(&name)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => {}
+                _ => drop(self.unread.remove(&name)),
+            }
+        }
         let removed = fs::remove_file(self.file(grant));
         // #9515: nor how far its words were heard: now, and not by what was taken before.
         disk.removed.insert(grant.into(), self.changes);
@@ -1180,6 +1324,240 @@ mod tests {
         fs::remove_file(path.join(REACHED)).unwrap();
         fs::create_dir(path.join(REACHED)).unwrap();
         assert!(Store::open(path).unwrap().reached_unread());
+    }
+    /// The words an inbox holds, by id, and whether it says that it has them all.
+    fn holds(s: &mut Store, grant: &str, now: i64) -> (Vec<String>, bool) {
+        let f = s.frame(grant, now).unwrap();
+        let f = f.get("inbox").unwrap();
+        let items = f.get("items").unwrap().arr().unwrap().iter();
+        let whole = f.get("coverage").unwrap().get("complete") == Some(&Json::Bool(true));
+        (
+            items.map(|i| text(i, "id").unwrap().into()).collect(),
+            whole,
+        )
+    }
+    /// #9923: one Soul's file that cannot be taken stops nothing: it is set aside and named once, the other Souls have
+    /// their words, and that Soul's inbox says for as long as a word is kept that some may be missing. Once the file can
+    /// be read, a start brings its words back, beside those kept since, and none twice.
+    #[test]
+    fn i9923_one_file_that_cannot_be_read_is_set_aside_and_stops_nothing() {
+        let now = i64::try_from(crate::unix_ms()).unwrap();
+        let mode = |file: &std::path::Path, mode| {
+            fs::set_permissions(file, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let ids = |ids: &[&str]| ids.iter().map(|i| (*i).to_owned()).collect::<Vec<_>>();
+        let another = |of: &[u8], from: &str, to: &str| {
+            let was = String::from_utf8(of.to_vec()).unwrap();
+            assert!(was.contains(from));
+            was.replace(from, to).into_bytes()
+        };
+        type Harm<'a> = &'a dyn Fn(&[u8]) -> Vec<u8>;
+        let harms: [(&str, Harm); 7] = [
+            ("cut", &|w| w[..w.len() / 2].to_vec()),
+            ("empty", &|_| Vec::new()),
+            ("no text", &|_| vec![0xff; 40]),
+            ("too long", &|w| {
+                let space = vec![b' '; usize::try_from(FILE_BYTES).unwrap()];
+                [w.to_vec(), space].concat()
+            }),
+            ("newer", &|w| another(w, "\"version\":1", "\"version\":2")),
+            ("another's", &|w| {
+                another(w, "\"grant\":\"b\"", "\"grant\":\"d\"")
+            }),
+            ("closed", &|w| w.to_vec()),
+        ];
+        for (harm, harmed) in harms {
+            let path = burst_dir(&format!("unread-{}", harm.replace(' ', "-")));
+            let mut s = Store::open(path.clone()).unwrap();
+            for (n, grant) in (1..).zip(["a", "b", "c"]) {
+                s.register(grant, [1; 32], now).unwrap();
+                s.put(grant, item(n, now), now).unwrap();
+            }
+            let file = s.file("b");
+            drop(s);
+            let good = fs::read(&file).unwrap();
+            let bad = harmed(&good);
+            fs::write(&file, &bad).unwrap();
+            if harm == "closed" {
+                mode(&file, 0);
+                if File::open(&file).is_ok() {
+                    println!("#9923 {harm}: not asked, this user reads every file");
+                    continue;
+                }
+            }
+            let aside = format!("{}.unread", file.file_name().unwrap().to_str().unwrap());
+            let mut s = Store::open(path.clone())
+                .unwrap_or_else(|e| panic!("{harm}: the store does not open: {e}"));
+            assert_eq!(
+                s.set_aside_now(),
+                std::slice::from_ref(&aside),
+                "{harm}: named"
+            );
+            assert_eq!(holds(&mut s, "a", now).0, ids(&["i_1"]), "{harm}");
+            assert_eq!(holds(&mut s, "c", now).0, ids(&["i_3"]), "{harm}");
+            assert!(!s.entries().contains_key("b"), "{harm}");
+            assert!(!file.exists(), "{harm}");
+            let kept = path.join(&aside);
+            if harm != "closed" {
+                assert_eq!(fs::read(&kept).unwrap(), bad, "{harm}: as it was");
+            }
+            // The Soul signs in again: everything is heard from here on, and yet a word may be missing.
+            s.register("b", [1; 32], now).unwrap();
+            s.heard("b", now).unwrap();
+            assert_eq!(holds(&mut s, "b", now), (ids(&[]), false), "{harm}");
+            s.heard("b", now + TTL).unwrap();
+            assert!(holds(&mut s, "b", now + TTL).1, "{harm}: a day later");
+            drop(s);
+
+            // The next start names it no more. The Soul's inbox goes bad as well: neither is written over the other.
+            let mut s = Store::open(path.clone()).unwrap();
+            assert!(s.set_aside_now().is_empty(), "{harm}: named once");
+            s.put("b", item(4, now + 1), now).unwrap();
+            drop(s);
+            let since = fs::read(&file).unwrap();
+            fs::write(&file, b"{").unwrap();
+            let s = Store::open(path.clone()).unwrap();
+            assert_eq!(s.set_aside_now(), [format!("{aside}.2")], "{harm}");
+            drop(s);
+            assert_eq!(fs::read(path.join(format!("{aside}.2"))).unwrap(), b"{");
+
+            // Both can be read again, as where a newer build is back or the owner is put right.
+            mode(&kept, 0o600);
+            fs::write(&kept, &good).unwrap();
+            fs::write(path.join(format!("{aside}.2")), &since).unwrap();
+            let mut s = Store::open(path.clone()).unwrap();
+            assert_eq!(holds(&mut s, "b", now).0, ids(&["i_2", "i_4"]), "{harm}");
+            assert_eq!(holds(&mut s, "a", now).0, ids(&["i_1"]), "{harm}");
+            assert!(s.unread.is_empty(), "{harm}");
+            drop(s);
+            let left = fs::read_dir(&path).unwrap().map(|f| f.unwrap().file_name());
+            let left: Vec<_> = left.map(|n| n.into_string().unwrap()).collect();
+            assert!(!left.iter().any(|n| n.contains(UNREAD)), "{harm}: {left:?}");
+            // Said again by the world, it is still one word.
+            let mut s = Store::open(path).unwrap();
+            s.put("b", item(2, now), now).unwrap();
+            assert_eq!(holds(&mut s, "b", now).0, ids(&["i_2", "i_4"]), "{harm}");
+        }
+    }
+    /// #9923: a file set aside is private and does not outlive the words in it: it goes a day after it was written, and at
+    /// once with its Soul's inbox. A word read and let go since does not come back with it.
+    #[test]
+    fn i9923_a_file_set_aside_goes_with_its_words_and_with_its_soul() {
+        let now = i64::try_from(crate::unix_ms()).unwrap();
+        let path = burst_dir("unread-goes");
+        let begin = || {
+            let mut s = Store::open(path.clone()).unwrap();
+            s.register("b", [1; 32], now).unwrap();
+            s.put("b", item(2, now), now).unwrap();
+            let file = s.file("b");
+            drop(s);
+            let good = fs::read(&file).unwrap();
+            fs::write(&file, &good[..good.len() / 2]).unwrap();
+            let s = Store::open(path.clone()).unwrap();
+            let aside = path.join(&s.set_aside_now()[0]);
+            assert!(aside.exists());
+            (s, aside, good)
+        };
+        let (mut s, aside, _) = begin();
+        let goes = s.let_unread_go(now).expect("it is there");
+        assert!((now + TTL - 1_000..=now + TTL + 60_000).contains(&goes));
+        assert!(aside.exists());
+        assert_eq!(s.let_unread_go(goes), None);
+        assert!(!aside.exists(), "a day later");
+        drop(s);
+        let (mut s, aside, _) = begin();
+        s.register("b", [1; 32], now).unwrap();
+        s.remove("b").unwrap();
+        assert!(!aside.exists(), "its Soul's inbox was removed");
+        drop(s);
+        // One written longer ago than a word is kept goes at the start that finds it.
+        let (s, aside, good) = begin();
+        drop(s);
+        fs::write(&aside, &good).unwrap();
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_millis(crate::unix_ms())
+            - std::time::Duration::from_millis(u64::try_from(TTL).unwrap());
+        File::options()
+            .write(true)
+            .open(&aside)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let s = Store::open(path.clone()).unwrap();
+        assert!(!aside.exists() && !s.entries().contains_key("b"));
+        drop(s);
+        // The word came again since, and was read and let go.
+        let (mut s, aside, good) = begin();
+        s.register("b", [1; 32], now).unwrap();
+        s.put("b", item(2, now), now).unwrap();
+        s.ack("b", &["i_2".into()], None).unwrap();
+        drop(s);
+        fs::write(&aside, &good).unwrap();
+        let mut s = Store::open(path.clone()).unwrap();
+        assert!(!aside.exists());
+        assert_eq!(holds(&mut s, "b", now).0, Vec::<String>::new());
+    }
+    /// #9923: a good file there is no room for is set aside too, and comes back whole at the first start with room for it.
+    #[test]
+    fn i9923_an_inbox_there_is_no_room_for_comes_back_at_the_first_start_with_room() {
+        let now = i64::try_from(crate::unix_ms()).unwrap();
+        let path = burst_dir("unread-no-room");
+        let mut s = Store::open(path.clone()).unwrap();
+        s.register("0", [1; 32], now).unwrap();
+        s.put("0", item(1, now), now).unwrap();
+        let e = s.entries()["0"].clone();
+        for n in 1..=REGISTRATIONS {
+            let grant = n.to_string();
+            fs::write(s.file(&grant), e.json(&grant).to_json()).unwrap();
+        }
+        drop(s);
+        let s = Store::open(path.clone()).unwrap();
+        assert_eq!(s.entries().len(), REGISTRATIONS);
+        let [aside] = s.set_aside_now() else {
+            panic!("one too many: {:?}", s.set_aside_now())
+        };
+        let aside = path.join(aside);
+        let out = (0..=REGISTRATIONS).map(|n| n.to_string());
+        let out: Vec<_> = out.filter(|g| !s.entries().contains_key(g)).collect();
+        let [out] = &out[..] else {
+            panic!("one is out: {out:?}")
+        };
+        drop(s);
+        // Still no room: it stays, and is named no more.
+        let mut s = Store::open(path.clone()).unwrap();
+        assert!(s.set_aside_now().is_empty() && aside.exists());
+        assert!(!s.entries().contains_key(out));
+        let one = s.entries().keys().next().unwrap().clone();
+        s.remove(&one).unwrap();
+        drop(s);
+        let mut s = Store::open(path).unwrap();
+        assert!(!aside.exists());
+        assert_eq!(s.entries().len(), REGISTRATIONS);
+        assert_eq!(holds(&mut s, out, now).0, ["i_1"], "its word is back");
+    }
+    /// #9923: the gateway's own opening goes on past such a file and says once which it is: no Soul's name, no word.
+    #[tokio::test]
+    async fn i9923_the_gateway_opens_past_the_file_and_says_which_it_is() {
+        let now = i64::try_from(crate::unix_ms()).unwrap();
+        let path = burst_dir("unread-said");
+        let mut s = Store::open(path.clone()).unwrap();
+        s.register("soul-b", [1; 32], now).unwrap();
+        let file = s.file("soul-b");
+        drop(s);
+        fs::write(&file, b"{").unwrap();
+        for times in [1, 0] {
+            let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let to = said.clone();
+            let log = move |line: &str| to.lock().unwrap().push(line.to_owned());
+            let profiles = path.with_extension("souls");
+            let opened = crate::inbox::Runtime::open_when_free(path.clone(), profiles, &log).await;
+            drop(opened.unwrap_or_else(|e| panic!("it does not open: {e}")));
+            let said = said.lock().unwrap();
+            println!("#9923 {said:?}");
+            let name = file.file_name().unwrap().to_str().unwrap();
+            let its = said.iter().filter(|line| line.contains(name));
+            assert_eq!(its.count(), times);
+            assert!(!said.iter().any(|line| line.contains("soul-b")));
+        }
     }
     /// #7045: a burst is kept in memory under the store's lock, then written with one file for each recipient; the
     /// store opened again from its folder holds every word.

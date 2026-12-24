@@ -135,7 +135,7 @@
         {
           "change": "unlink",
           "link": "opener",
-          "from": "actor",
+          "from": "all",
           "event": "stopped_looking"
         }
       ]
@@ -204,7 +204,7 @@
     }
   },
   "links": {
-    "opener": { "n": 1, "from": "soul", "most": 1, "audience": { "rule": "everyone" } }
+    "opener": { "n": 1, "from": "soul", "most": 40, "audience": { "rule": "everyone" } }
   },
   "closed": {
     "audience": {

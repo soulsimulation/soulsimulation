@@ -301,7 +301,7 @@ jobs:
       # of, and its 9 GB took them 3 to 7 minutes to restore for nothing (#7648).
       - name: Restore cargo cache
         id: cargo-cache
-        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools' && matrix.leg != 'speed-bars' && matrix.leg != 'crowd-gate') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
+        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools' && matrix.leg != 'speed-bars' && matrix.leg != 'crowd-gate' && matrix.leg != 'walk') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -510,6 +510,10 @@ jobs:
               media=$(node tools/set-down/heights.mjs --media)
               pnpm assets:pull --quiet --only "$media"
               node --test tools/set-down/*.test.mjs
+              ;;
+            template-clear)
+              # #10061: nothing new lies where it can't in a template; what does today stands in tools/template-clear/known.json
+              node --test tools/template-clear/*.test.mjs
               ;;
             playtest)
               # tools/playtest's unit tests (#6669), picked by tools/playtest changes (ci-scope.mjs) and the full runs; the
@@ -863,18 +867,23 @@ jobs:
           exit "$rc"
 
   # Memory stays flat (#8107, #8111): one local world on Eden's template and everything that serves it, ten scripted Souls
-  # and two real clients for thirty minutes, each process's memory read every 15 s. From minute 10 a process whose
-  # memory climbs faster than the bar fails the job, which names it. The bar, MB an hour, from the steepest 20-minute
-  # slopes measured on 22 Dec: 25 for the world (11 in the two-hour run of #8107, 6 in a clean run of this job), 300 for
-  # the two real Soul clients together (203 and 90), 100 for each other process (19 here; its collectors swing more on a
-  # loaded machine). A stand-in leak of 10 MB a minute (--leak 10) read 553 and failed the job by name. The size at the
-  # end is not judged here: 20 minutes are too short. A slower leak is the two-hour run's to find.
+  # and two real clients for 75 minutes, each process's memory read every 15 s. From minute 10 a process whose memory
+  # climbs faster than the bar fails the job, which names it. 75 minutes, not 30: minutes 10 to 30 read the same world 41,
+  # 56 and 60 MB an hour in three runs, minutes 10 to 75 are good to about 1 (#9795). The world is measured less its
+  # archive's open object (kept until it makes 64 MiB, 32 MB an hour here), and a run whose archive is not `current` all
+  # through, whose object passes 64 MiB, or in which a process was gone for 3 minutes, fails too: the first bar was
+  # measured on worlds whose archiver had died.
+  # The bar, MB an hour, from two runs of 75 minutes on 23 Dec: 20 for the world, whose rest read 3 and 10, so a doubling
+  # fails; it comes down when the cause of those 10 is mended (#9795). 150 for the two real Soul clients together (36 and
+  # 43), 100 for each other process (35 at most, the gateway's). A stand-in leak of 10 MB a minute (--leak 10) read 553
+  # and failed the job by name. The size at the end is not judged here. A slower leak needs a longer run
+  # without a restart (--minutes 120 --restart 0): one in the middle hides the climb on both sides of it.
   # Daily and manual full runs only. tools/bench/memory-flat/run.mjs says what runs.
   memory-flat:
     needs: scope
     if: needs.scope.outputs.any == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     # The pinned `soul` client's download, as smoke's (#7312).
     env:
       GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
@@ -935,12 +944,12 @@ jobs:
           (cd v2/web && V2_REPLICA_PKG="$SOULS_REPLICA_PKG" npx vite build --logLevel warn)
       - name: Install caddy
         run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
-      - name: Thirty minutes, ten Souls
+      - name: Seventy-five minutes, ten Souls
         env:
           BRAIN_MODE: fake
         run: |
-          node tools/bench/memory-flat/run.mjs --out "$RUNNER_TEMP/memory-flat" --minutes 30 --warm 10 --restart 0 \
-            --souls 10 --clients 2 --hosted 0 --page no --slope-mb-h '100,Soul client=300,world=25' --end-pct Infinity
+          node tools/bench/memory-flat/run.mjs --out "$RUNNER_TEMP/memory-flat" --minutes 75 --warm 10 --restart 0 \
+            --souls 10 --clients 2 --hosted 0 --page no --slope-mb-h '100,Soul client=150,world=20' --end-pct Infinity
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

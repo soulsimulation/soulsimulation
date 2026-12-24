@@ -6,9 +6,9 @@
     "stand": { "role": "stand", "at_mm": [0, 0, 650], "yaw_mdeg": 180000 }
   },
   "slots": {
-    "bay_left": { "admits": "thing", "most": 1, "at_mm": [-380, 1000, 0], "fits_mm": [300, 250, 300] },
-    "bay_middle": { "admits": "thing", "most": 1, "at_mm": [0, 1000, 0], "fits_mm": [300, 250, 300] },
-    "bay_right": { "admits": "thing", "most": 1, "at_mm": [380, 1000, 0], "fits_mm": [300, 250, 300] }
+    "bay_left": { "admits": "thing", "most": 1, "at_mm": [-380, 1000, 0], "fits_mm": [300, 1200, 300] },
+    "bay_middle": { "admits": "thing", "most": 1, "at_mm": [0, 1000, 0], "fits_mm": [300, 1200, 300] },
+    "bay_right": { "admits": "thing", "most": 1, "at_mm": [380, 1000, 0], "fits_mm": [300, 1200, 300] }
   },
   "geometry": { "bounds_mm": [1200, 1100, 420] },
   "forms": {

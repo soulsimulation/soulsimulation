@@ -13,7 +13,7 @@ const FINER = 2;
 const DIMMED = 0.35;
 /** What groups/tone.ts puts in the materials' own text, backwards: the map holds light, and the curve comes once, where
  *  the glass is drawn. The page's curve is straight in the range used here; 'agx' is not undone. */
-const UNDO_TONE = /* glsl */`
+export const UNDO_TONE = /* glsl */`
     vec3 undoToe( vec3 c, float veil ) { float least = max( min( c.r, min( c.g, c.b ) ), 0.0 ); return c + ( least < veil ? 2.0 * sqrt( veil * least ) - least : veil ); }
     vec3 undoNeutral( vec3 c ) {
       float peak = min( max( c.r, max( c.g, c.b ) ), 0.98 ); if ( peak < 0.76 ) return c;

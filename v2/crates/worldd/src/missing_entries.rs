@@ -15,7 +15,7 @@
 //! header and history pin its kinds, not the file, so a thing of that kind keeps what is recorded of it.
 
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use replica::rules::json;
 use supervisor::deploy::{
@@ -26,6 +26,11 @@ use worldd::measures;
 fn served(dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(dir.join(ENTRIES_SERVED)).ok()?;
     Some(text.trim().to_owned())
+}
+
+/// Whether the world served a set of entries before.
+pub fn had(dir: &Path) -> bool {
+    served(dir).is_some()
 }
 
 /// Before the start reads the entries: puts back a set that is certainly the one the world last served. The digest of
@@ -58,23 +63,24 @@ pub fn put_back(dir: &Path) -> Option<String> {
 }
 
 /// An entry file's text, for a start's read of them: none for one that can't be read, which goes to `unread` with why.
-pub fn text(file: &Path, unread: &mut Vec<String>) -> Option<String> {
+pub fn text(file: &Path, unread: &mut Vec<(PathBuf, String)>) -> Option<String> {
     let text = std::fs::read_to_string(file).map_err(|e| e.to_string());
     match text.and_then(|t| json::parse(&t).map(|_| t)) {
         Ok(t) => Some(t),
         Err(why) => {
-            unread.push(format!("{}: {why}", file.display()));
+            unread.push((file.to_owned(), why));
             None
         }
     }
 }
 
 /// The entry files a start passed over ([`text`]): each said in the log, and in `health.json` how many and what to do.
-pub fn tell(unread: &[String]) {
-    for f in unread {
+pub fn tell(unread: &[(PathBuf, String)]) {
+    for (f, why) in unread {
         let _ = writeln!(
             std::io::stderr(),
-            "worldd: entries.unread: {f}: passed over; things of its kind keep what is recorded of them"
+            "worldd: entries.unread: {}: {why}: passed over; things of its kind keep what is recorded of them",
+            f.display()
         );
     }
     if !unread.is_empty() {

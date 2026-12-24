@@ -17,7 +17,7 @@ export const FORMAT = 'souls-entry/1';
 /** Every section has a number, so a section can be added without moving the others. Sections 1 to 19 are the kind's
  *  meaning and are covered by its hash; sections 20 and up sit beside it under their own hash (contract T3, #2640).
  *  Section 10 is Engine v2 T3's table of referenced kinds, written by the encoder, never in a file; 12 is `reactions`. */
-export const SECTIONS = Object.freeze({format: 0, kind: 1, owner: 2, state: 3, links: 4, points: 5, slots: 6, geometry: 7, forms: 8, closed: 9, children: 11, vehicle: 13, ride: 14, stock: 15, areas: 16, roles: 17, motion: 18, loose: 19,
+export const SECTIONS = Object.freeze({format: 0, kind: 1, owner: 2, state: 3, links: 4, points: 5, slots: 6, geometry: 7, forms: 8, closed: 9, children: 11, roams: 12, vehicle: 13, ride: 14, stock: 15, areas: 16, roles: 17, motion: 18, loose: 19,
   looks: 20, text: 21, card: 22, howtos: 23, building: 24, ground: 25, crew: 26});
 export const BESIDE_FROM = 20;
 /** The key naming the short file an entry is written from (#6478): no section, never hashed. */
@@ -79,6 +79,8 @@ export const STARTS = Object.freeze(['act', 'timer']);
  *  the placement words (packages/form-rules/placements.json), chosen when the form is done. */
 export const ARG_TYPES = Object.freeze(['slot', 'part', 'thing', 'text', 'duration', 'count', 'field', 'value', 'placement']);
 export const CHOICE_TYPES = Object.freeze(['field', 'value']);
+/** An argument that is a whole number, zero or more. */
+export const NUMBER_TYPES = Object.freeze(['count', 'duration']);
 /** A described target: one closed list with Engine v2 E2 (#2709): a candidate set, an anchor, an order and a rank;
  *  optional `kind` and `has` (a state field the thing must have, #8585) narrow the set. */
 export const SELECT = Object.freeze({of: ['things', 'free_slots'], in: ['this', 'here', 'parent', 'held'], anchor: ['me', 'this'], order: ['nearest', 'furthest']});
@@ -87,6 +89,8 @@ export const SELECT = Object.freeze({of: ['things', 'free_slots'], in: ['this', 
  *  least one of two or more fields of this kind is `not` a value, such as sand that is not yet smooth everywhere. `moves`: the
  *  thing argument moves the way the form moves it (`carry` or `push`), by its kind's section 18. */
 export const NEEDS = Object.freeze(['state', 'slot_free', 'within_reach', 'held_by_actor', 'not_in_hand', 'hand', 'linked', 'unlinked', 'most_per', 'room', 'enough', 'sum', 'any', 'moves']);
+/** Which of a thing's ties a `linked` or `unlinked` need counts (#9211): those it made itself, or those made to it. */
+export const SIDES = Object.freeze(['own', 'other']);
 /** The scopes a link's `most_per` may be counted in: `parent`, the things of this kind under one parent (one board). */
 export const PER = Object.freeze(['parent']);
 export const MOVED_BY = Object.freeze(['carry', 'push']);
@@ -268,10 +272,26 @@ function faces(entry, state, links, forms, err) {
       for (const [name, form] of Object.entries(forms)) {
         if (!isObj(form) || !Array.isArray(form.effects)) continue;
         const writes = form.effects.some(e => isObj(e) && e.change === 'set' && e.field === s.else && e.to !== null);
-        const free = Array.isArray(form.needs) && form.needs.some(n => isObj(n) && n.need === 'unlinked' && n.link === s.link && !('end' in n));
+        const free = Array.isArray(form.needs) && form.needs.some(n => isObj(n) && n.need === 'unlinked' && n.link === s.link && !('end' in n) && n.side !== 'other');
         if (writes && !free) err(`forms.${name}.needs`, `kind.face-own-while-linked: it writes "${s.else}", which a face shows only while link "${s.link}" is unlinked; add {"need": "unlinked", "link": "${s.link}"}`);
       }
     }
+  });
+}
+
+/** The types of field a tie may clear (#9211): each holds one plain value, so each has a default to go back to. */
+const CLEARED_TYPES = Object.freeze(['bool', 'enum', 'int', 'duration', 'text']);
+/** #9211: a link's `clears`: the fields of this thing that go back to their defaults, in the same change, when it is tied
+ *  to another by this link. Only the thing's own ties clear: one another thing makes to it changes nothing here. */
+function clears(l, p, state, err) {
+  if (l.from !== 'thing') err(p, `kind.clears-not-a-tie: only a link from a thing clears fields, where this thing is tied to another; this one is from ${l.from}`);
+  if (!(Array.isArray(l.clears) && l.clears.length)) return err(p, 'a list of fields of this kind: those that go back to their defaults when it is tied by this link');
+  l.clears.forEach((name, i) => {
+    const at = `${p}.${i}`, f = typeof name === 'string' && Object.hasOwn(state, name) ? state[name] : undefined;
+    if (!isObj(f)) return err(at, 'kind.clears-no-field: names a state field of this kind');
+    if (l.clears.indexOf(name) !== i) err(at, `kind.clears-twice: "${name}" is named already`);
+    if (!CLEARED_TYPES.includes(f.type)) err(at, `kind.clears-not-plain: "${name}" is ${f.type}; a tie clears a field of one plain value (${CLEARED_TYPES.join(', ')})`);
+    if (f.audience?.rule !== 'everyone') err(at, `kind.clears-not-public: "${name}" is not for everyone; the tie and what it clears are one change, seen by all who see the thing`);
   });
 }
 
@@ -335,6 +355,7 @@ export function validateEntry(entry) {
   roles(entry, err);
   motion(entry, err);
   ground(entry, err);
+  roams(entry, err);
   nowLine(entry, err);
   if (entry.vehicle !== undefined) vehicle(entry, err);
   if (entry.ride !== undefined) ride(entry, err);
@@ -343,7 +364,7 @@ export function validateEntry(entry) {
   for (const [name, l] of Object.entries(links)) {
     const p = `links.${name}`;
     if (!isObj(l)) { err(p, 'a link type is an object'); continue; }
-    only(l, ['n', 'from', 'most', 'most_per', 'per', 'within_mm', 'while_member', 'audience'], p, err);
+    only(l, ['n', 'from', 'most', 'most_per', 'per', 'within_mm', 'while_member', 'clears', 'audience'], p, err);
     if (!(LINK_ENDS.includes(l.from) || (typeof l.from === 'string' && KIND.test(l.from)))) err(`${p}.from`, `must be one of ${LINK_ENDS.join(', ')}, or a kind "namespace:name"`);
     if (l.most !== undefined && !(isInt(l.most) && l.most > 0)) err(`${p}.most`, 'how many may be linked at the from end to one of these, a whole number above zero');
     if (l.most_per !== undefined && !(isInt(l.most_per) && l.most_per > 0)) err(`${p}.most_per`, 'how many of these one from end may be linked to, a whole number above zero');
@@ -353,6 +374,7 @@ export function validateEntry(entry) {
     if (l.within_mm !== undefined && !(isInt(l.within_mm) && l.within_mm > 0 && ['body', 'soul'].includes(l.from)
       && name !== 'owner' && l.audience?.rule === 'everyone'))
       err(`${p}.within_mm`, 'positive whole millimetres on a public body or Soul link other than owner');
+    if (l.clears !== undefined) clears(l, `${p}.clears`, state, err);
     if (l.while_member !== undefined) {
       const w = l.while_member, at = p + '.while_member';
       if (!isObj(w)) err(at, 'names the roles and fields that keep a link with an activity');
@@ -459,10 +481,24 @@ export function validateEntry(entry) {
   if (entry.geometry !== undefined) {
     if (!isObj(entry.geometry)) err('geometry', 'an object');
     else {
-      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'floors', 'stairs', 'ladders', 'under', 'parts'], 'geometry', err); movingParts(entry, err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
+      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'tops', 'floors', 'stairs', 'ladders', 'under', 'parts'], 'geometry', err); movingParts(entry, err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
       // The thing's own walk boxes, [cx, cz, hx, hz, yaw_mdeg, y0, y1] in whole mm, as the engine reads them (solids_of).
       const sol = entry.geometry.solids_mm;
       if (sol !== undefined && !(Array.isArray(sol) && sol.length > 0 && sol.every(r => Array.isArray(r) && r.length === 7 && r.every(isInt) && r[2] >= 0 && r[3] >= 0 && r[5] >= 0 && r[6] > r[5]))) err('geometry.solids_mm', 'a list of walk boxes, each seven whole millimetres [cx, cz, hx, hz, yaw_mdeg, y0, y1]: half sizes and heights none below 0, the top above the bottom');
+      // #10175: the tops things are set down on, as drawn (replica::kinds::ways::Top)
+      const tops = entry.geometry.tops, pair = v => Array.isArray(v) && v.length === 2 && v.every(isInt);
+      if (tops !== undefined && !(Array.isArray(tops) && tops.length > 0 && tops.length <= 16)) err('geometry.tops', 'a list of 1 to 16 tops, or left out');
+      else (tops ?? []).forEach((t, k) => {
+        const p = `geometry.tops.${k}`;
+        if (!isObj(t)) { err(p, 'an object'); return; }
+        only(t, ['top_mm', 'size_mm', 'at_mm'], p, err);
+        if (!(isInt(t.top_mm) && t.top_mm > 0)) err(`${p}.top_mm`, 'a whole number of mm above 0');
+        if (!(pair(t.size_mm) && t.size_mm.every(v => v > 0))) err(`${p}.size_mm`, '[x, z] in whole mm, above 0 each way');
+        if (t.at_mm !== undefined && !pair(t.at_mm)) err(`${p}.at_mm`, '[x, z] in whole mm');
+        // Within the thing's bounds, but for 50 mm (kinds::defined::tops_within).
+        const b = entry.geometry.bounds_mm, past = (i, k) => 2 * Math.abs(t.at_mm?.[i] ?? 0) + t.size_mm[i] > b[k] + 100;
+        if (pair(t.size_mm) && Array.isArray(b) && (t.top_mm > b[1] + 50 || past(0, 0) || past(1, 2))) err(p, 'a top lies within geometry.bounds_mm');
+      });
       if (entry.geometry.front !== undefined && !FRONTS.includes(entry.geometry.front)) err('geometry.front', `one of ${FRONTS.join(', ')}: "z" is the front the frame names, "none" a thing with no front (a round table)`);
       // The ground under its slots (E107): "boxed", the default, blocks the span of its legs up to a seat or a top; "open" never does (a rack's parts).
       if (entry.geometry.under !== undefined && !['boxed', 'open'].includes(entry.geometry.under)) err('geometry.under', '"boxed" (the default) or "open": whether the ground under its slots is blocked');
@@ -860,6 +896,41 @@ function ground(entry, err) {
   }
 }
 
+/** Section 12, `roams` (#10179): a thing the world itself moves. It wanders round where a creator puts it and makes way
+ *  for everybody: `within_mm` how far from there it goes, `speed_mm_s` how fast it walks, `hurry_mm_s` how fast it gets out
+ *  of somebody's way (left out: twice as fast), `rest_us` its shortest and its longest rest, and `body` the released body
+ *  it is drawn with (left out: its own look). It is a thing: it has no mind and nobody can tell it what to do. */
+export const ROAMS = Object.freeze({within_mm: [1_000, 30_000], speed_mm_s: [50, 1_200], hurry_mm_s: [50, 2_400], rest_us: [2_000_000, 120_000_000]});
+/** The longest side such a thing may have: it walks where a grown body may, and is no wider. */
+export const ROAMS_SIDE_MOST_MM = 1_500;
+function roams(entry, err) {
+  const r = entry.roams;
+  if (r === undefined) return;
+  if (entry.owner !== 'thing') return err('roams', 'a thing wanders; a body goes where its Soul sends it');
+  if (!isObj(r)) return err('roams', 'an object: {"within_mm", "speed_mm_s", "hurry_mm_s"?, "rest_us": [shortest, longest], "body"?}');
+  only(r, ['within_mm', 'speed_mm_s', 'hurry_mm_s', 'rest_us', 'body'], 'roams', err);
+  const inside = (v, [least, most]) => isInt(v) && v >= least && v <= most;
+  const says = {within_mm: 'how far from where it was put it goes, whole millimetres', speed_mm_s: 'how fast it walks, whole millimetres a second', hurry_mm_s: 'how fast it makes way, whole millimetres a second'};
+  for (const [k, what] of Object.entries(says)) {
+    if (k === 'hurry_mm_s' && r[k] === undefined) continue;
+    if (!inside(r[k], ROAMS[k])) err(`roams.${k}`, `${what}, ${ROAMS[k].join(' to ')}`);
+  }
+  if (isInt(r.hurry_mm_s) && r.hurry_mm_s < r.speed_mm_s) err('roams.hurry_mm_s', 'no slower than it walks');
+  const rest = r.rest_us;
+  if (!(Array.isArray(rest) && rest.length === 2 && rest.every((v) => inside(v, ROAMS.rest_us)) && rest[0] <= rest[1]))
+    err('roams.rest_us', `its shortest and its longest rest, microseconds, ${ROAMS.rest_us.join(' to ')}`);
+  // Its walk is laid out ten minutes at a time: the longest way there and back, and a rest, fit in half of that.
+  else if (r.within_mm > 0 && r.speed_mm_s > 0 && 4 * (r.within_mm / r.speed_mm_s) + rest[1] / 1e6 > 300)
+    err('roams.speed_mm_s', 'too slow for how far it goes: twice across and back, and its longest rest, take more than five minutes');
+  if (r.body !== undefined && !(typeof r.body === 'string' && /^[a-z][a-z0-9_]*$/.test(r.body))) err('roams.body', 'the name of a released body');
+  const sides = entry.geometry?.bounds_mm;
+  if (!(Array.isArray(sides) && sides.length === 3 && sides.every((v) => isInt(v) && v > 0) && Math.max(sides[0], sides[2]) <= ROAMS_SIDE_MOST_MM))
+    err('geometry.bounds_mm', `a thing that wanders says how large it is, no longer or wider than ${ROAMS_SIDE_MOST_MM} mm`);
+  if (entry.geometry?.solids_mm !== undefined) err('geometry.solids_mm', 'a thing that wanders stands in nobody\'s way: leave it out');
+  for (const k of ['slots', 'children', 'vehicle', 'ride']) if (entry[k] !== undefined) err(k, 'a thing that wanders has none: nothing is put on it');
+  if (entry.motion?.how !== 'fixed') err('motion.how', 'fixed: nobody carries or pushes a thing that wanders');
+}
+
 export const MOTIONS = Object.freeze(['one_hand', 'two_hands', 'pushed_by_one', 'two_souls', 'wheeled', 'fixed']);
 export const CARRIED = Object.freeze({one_hand: 1, two_hands: 2});
 export const PUSHED = Object.freeze({pushed_by_one: 1, wheeled: 1, two_souls: 2});
@@ -932,16 +1003,42 @@ function vehicle(entry, err) {
   }
 }
 
+/** How long a line stands at a stop at least, ms: a rider crosses to it in two seconds, or off it (sim's `CROSSING`). */
+const LINE_STANDS_MS = 5000;
+
+/** A ride's line (#10182): its stops lie apart in the world, so the whole thing goes from one to the next with its riders. */
+function line(entry, r, slots, points, err) {
+  if (!isObj(r.line)) { err('ride.line', 'an object: {"along", "calls_at", "stands_ms", "waits_ms"}'); return; }
+  only(r.line, ['along', 'calls_at', 'stands_ms', 'waits_ms'], 'ride.line', err);
+  const kinds = (k, what) => {
+    const v = r.line[k];
+    if (!Array.isArray(v) || !v.length || v.some(n => typeof n !== 'string' || !/^[a-z][a-z0-9_]*:[a-z][a-z0-9_]*$/.test(n)) || new Set(v).size !== v.length) err(`ride.line.${k}`, `one or more kinds of ${what}, each once, as "eden:<name>"`);
+  };
+  kinds('along', 'drawn way it goes along');
+  kinds('calls_at', 'thing it stops at, beside that way');
+  if (!(isInt(r.line.stands_ms) && r.line.stands_ms >= LINE_STANDS_MS)) err('ride.line.stands_ms', `how long it stands at each stop, whole milliseconds, ${LINE_STANDS_MS} or more: a rider crosses in two seconds`);
+  if (!(isInt(r.line.waits_ms) && r.line.waits_ms >= 0)) err('ride.line.waits_ms', 'how long at most it waits at a stop for one who is on the way to it, whole milliseconds');
+  if (r.turn_mm !== undefined && !(isInt(r.turn_mm) && r.turn_mm > 0)) err('ride.turn_mm', 'the radius of the tightest circle it turns on, whole millimetres above zero');
+  if (r.ground === 'air') err('ride.ground', 'a line goes along a drawn way: over the ground or on water');
+  if (typeof r.returns !== 'boolean') err('ride.returns', 'true if it goes to the end of its way and back without turning round, false if its way is a round');
+  // Its stops stand on the side its riders step off to: all the places a body takes in it have their stand points there.
+  const bodies = Object.entries(slots).filter(([, s]) => s?.admits === 'body');
+  const sides = new Set(bodies.map(([, s]) => Math.sign(points[s.stand]?.at_mm?.[0] ?? 0)));
+  if (!(sides.size === 1 && !sides.has(0))) err('ride.seats', 'the stand points of a line\'s seats are all on one side of it: its stops stand there');
+  if (Array.isArray(r.seats)) for (const [n] of bodies) if (!r.seats.includes(n)) err('ride.seats', `names every slot a body takes in it: "${n}" goes along too`);
+}
+
 /** A ride: a set trip between stops, as a ride on a track (Engine v2 N12). Nobody steers; it may go across and back. */
 function ride(entry, err) {
   const r = entry.ride, slots = isObj(entry.slots) ? entry.slots : {}, points = isObj(entry.points) ? entry.points : {}, forms = isObj(entry.forms) ? entry.forms : {};
-  if (!isObj(r)) { err('ride', 'an object: {"seats", "stops", "returns", "start", "speed_mm_s", "ground"}'); return; }
-  only(r, ['seats', 'stops', 'returns', 'start', 'speed_mm_s', 'ground'], 'ride', err);
+  if (!isObj(r)) { err('ride', 'an object: {"seats", "stops", "returns", "start", "speed_mm_s", "ground"}, or with a "line" for stops that lie apart'); return; }
+  only(r, r.line === undefined ? ['seats', 'stops', 'returns', 'start', 'speed_mm_s', 'ground'] : ['seats', 'line', 'returns', 'speed_mm_s', 'turn_mm', 'ground'], 'ride', err);
   if (entry.owner !== 'thing') err('owner', 'a ride is a thing');
   if (!Array.isArray(entry.geometry?.bounds_mm)) err('geometry.bounds_mm', 'a ride says its size: the bounds');
   speed(r, 'ride', err);
   if (!Array.isArray(r.seats) || !r.seats.length) err('ride.seats', 'a list of slots that admit a body');
   else r.seats.forEach((n, i) => { if (!(slots[n]?.admits === 'body')) err(`ride.seats.${i}`, 'names a slot of this kind that admits a body'); });
+  if (r.line !== undefined) { line(entry, r, slots, points, err); return; }
   if (!Array.isArray(r.stops) || r.stops.length < 2) err('ride.stops', 'two or more stand points, in the order of the trip');
   else r.stops.forEach((n, i) => { if (points[n]?.role !== 'stand') err(`ride.stops.${i}`, 'names a point of this kind whose role is stand'); });
   if (typeof r.returns !== 'boolean') err('ride.returns', 'true if the trip goes back the way it came, false if it ends at the last stop');
@@ -1348,9 +1445,16 @@ function form(f, path, ctx, err) {
   for (const [name, a] of Object.entries(takes)) {
     const p = `${path}.takes.${name}`;
     if (!IDENT.test(name) || !isObj(a)) { err(p, 'an argument is a lower_snake_case name and an object'); continue; }
-    only(a, CHOICE_TYPES.includes(a.type) ? ['type', 'of'] : ['slot', 'part'].includes(a.type) ? ['type', 'select', 'of'] : ['type', 'select'], p, err);
+    only(a, CHOICE_TYPES.includes(a.type) ? ['type', 'of', 'default'] : ['slot', 'part'].includes(a.type) ? ['type', 'select', 'of'] : NUMBER_TYPES.includes(a.type) ? ['type', 'select', 'default'] : ['type', 'select'], p, err);
     if (!ARG_TYPES.includes(a.type)) err(`${p}.type`, `must be one of ${ARG_TYPES.join(', ')}`);
     if (a.select !== undefined) select(a.select, `${p}.select`, err);
+    // #10154: the value the argument has when the act leaves it out, of its own type: only a Soul's act leaves one out.
+    if (a.default !== undefined && (CHOICE_TYPES.includes(a.type) || NUMBER_TYPES.includes(a.type))) {
+      if (NUMBER_TYPES.includes(a.type)) { if (!(Number.isSafeInteger(a.default) && a.default >= 0)) err(`${p}.default`, `the ${a.type} it is when the act leaves it out: a whole number, zero or more`); }
+      else if (!(Array.isArray(a.of) && a.of.includes(a.default))) err(`${p}.default`, 'the choice it is when the act leaves it out: one of its "of"');
+      if (a.select !== undefined) err(`${p}.default`, 'an argument is chosen by its "select" or states its value, not both');
+      if (f.starts !== 'act') err(`${p}.default`, 'only a form a Soul starts (starts: act) has arguments to leave out');
+    }
     // #7036: a slot argument may list its choices, slots of this thing (a role's own places): any other is refused
     // (`not_a_choice`), and one left out is chosen among them.
     if (a.type === 'slot' && a.of !== undefined) {
@@ -1430,14 +1534,14 @@ function form(f, path, ctx, err) {
       // argument names (`of`). It is that node's kind's field, numbered and with its audience there, so its name and
       // values are checked when the rules read it.
       only(n, ['need', 'link', 'of', 'field', 'is', 'not', 'at_least', 'at_most'], p, err);
-      if ('link' in n && 'of' in n) err(p, 'one of link (the place this thing stands in) or of (the thing an argument names), not both');
+      if ('link' in n && 'of' in n) err(p, 'one of link (the place this thing stands in, or the thing it is tied to) or of (the thing an argument names), not both');
       else if ('link' in n) {
         linkName(n.link, `${p}.link`);
         const l = ctx.links[n.link];
-        if (isObj(l) && !(l.from === 'place' && l.most === 1)) err(`${p}.link`, 'a link to the place this thing stands in: from "place", most 1');
+        if (isObj(l) && !((l.from === 'place' || l.from === 'thing') && l.most === 1)) err(`${p}.link`, 'a link to the place this thing stands in, or to the thing it is tied to: from "place" or "thing", most 1');
       } else if (isArg(n.of)) arg(n.of, `${p}.of`, ['thing']);
       else err(`${p}.of`, 'a thing argument: {"arg": <name>}');
-      if (!(typeof n.field === 'string' && IDENT.test(n.field))) err(`${p}.field`, `names a state field of the ${'link' in n ? 'place\'s' : 'named thing\'s'} kind, lower_snake_case`);
+      if (!(typeof n.field === 'string' && IDENT.test(n.field))) err(`${p}.field`, `names a state field of the ${!('link' in n) ? 'named thing\'s' : ctx.links[n.link]?.from === 'thing' ? 'tied thing\'s' : 'place\'s'} kind, lower_snake_case`);
       const ranged = 'at_least' in n || 'at_most' in n, exact = 'is' in n, negated = 'not' in n;
       if (ranged) {
         if (exact || negated) err(p, 'a range (at_least, at_most) or one of is, not; not both');
@@ -1462,9 +1566,15 @@ function form(f, path, ctx, err) {
     else if (n.need === 'not_in_hand') only(n, ['need'], p, err);
     else if (n.need === 'linked' || n.need === 'unlinked') {
       // `end: "actor"`: the actor is (not) at the other end of this link on this thing (only its author takes it down).
-      only(n, ['need', 'link', 'end'], p, err);
+      only(n, ['need', 'link', 'end', 'side'], p, err);
       linkName(n.link, `${p}.link`);
       if ('end' in n && n.end !== 'actor') err(`${p}.end`, 'actor: whether the actor is one of the link\'s ends; leave it out for whether the link has any end');
+      // `side` (#9211): of the ties between things, only those this thing made (`own`), or only those others made to it.
+      if ('side' in n) {
+        if (!SIDES.includes(n.side)) err(`${p}.side`, `one of ${SIDES.join(', ')}: the ties this thing made, or those other things made to it; leave it out for both`);
+        if ('end' in n) err(`${p}.side`, 'one of end (is the actor linked) or side (which thing made the tie), not both');
+        if (isObj(ctx.links[n.link]) && ctx.links[n.link].from !== 'thing') err(`${p}.side`, `kind.side-not-a-tie: link "${n.link}" is from ${ctx.links[n.link].from}; only a link from a thing has two sides`);
+      }
     } else if (n.need === 'most_per') {
       // The actor is linked by this link to fewer than its most_per things of this kind under this thing's parent.
       only(n, ['need', 'link'], p, err);
@@ -1576,10 +1686,16 @@ function form(f, path, ctx, err) {
       // An unlink may free every end of the link on this thing (`all`: anyone takes down an out-of-date poster); it
       // writes only this thing's own links (Engine v2 T6: a link's node is its owning end). A link is the actor's, or
       // (`{next: <role>}`, #6485) the role's holder who joined next after the actor, wrapping: a turn passed round.
-      if (e.change === 'link' && isObj(e.from)) {
+      // (`{arg: <name>}`, #9211) the thing the act names: this thing is tied to it, and the tie is this thing's own.
+      if (e.change === 'link' && isArg(e.from)) {
+        thingArg(e.from, `${p}.from`);
+        const l = ctx.links[e.link];
+        if (isObj(l) && l.from !== 'thing') err(`${p}.from`, `kind.tie-not-a-thing: link "${e.link}" is from ${l.from}; an act ties this thing to another by a link from "thing"`);
+        else if (isObj(l) && l.audience?.rule !== 'everyone') err(`${p}.from`, `kind.tie-not-public: link "${e.link}" is not for everyone; what an act ties a thing to is seen by all who see the thing`);
+      } else if (e.change === 'link' && isObj(e.from)) {
         only(e.from, ['next'], `${p}.from`, err);
         nextRole(e.from.next, `${p}.from.next`);
-      } else if (!(e.from === 'actor' || (e.change === 'unlink' && e.from === 'all'))) err(`${p}.from`, e.change === 'unlink' ? 'actor, or all (every end of this link on this thing)' : 'actor, or {"next": <a role of this kind>}');
+      } else if (!(e.from === 'actor' || (e.change === 'unlink' && e.from === 'all'))) err(`${p}.from`, e.change === 'unlink' ? 'actor, or all (every end of this link on this thing)' : 'actor, {"next": <a role of this kind>}, or {"arg": <a thing argument>}: the thing this one is tied to');
     } else if (e.change === 'create') {
       only(e, ['change', 'kind', 'into', 'set', 'event'], p, err);
       if (typeof e.kind !== 'string' || !KIND.test(e.kind)) err(`${p}.kind`, 'a kind, "namespace:name"');
@@ -1692,7 +1808,7 @@ function hatch(f, path, ctx, err) {
       if (!t || !['bool', 'enum', 'int', 'duration', 'list'].includes(t)) err(`${p}.answers.fields.${i}`, 'names a bool, enum, int, duration or list state field of this kind');
     });
   } else err(`${p}.answers`, '"verdict", {"field": <a state field of this kind>} or {"fields": [<state fields>]}');
-  if (!(typeof h.why === 'string' && h.why in ctx.text)) err(`${p}.why`, 'names an entry of the text table saying what no declared form could do');
+  if (!(typeof h.why === 'string' && h.why in ctx.text)) err(`${p}.why`, 'names an entry of the text table: what the Soul is told when the function says no');
 }
 
 /** A draw: a table of outcomes, each a name, a weight (a whole number, or one int field of this kind), an event and the

@@ -224,6 +224,7 @@ fn tree_rules() -> TreeRules {
         fields: Default::default(),
     };
     TreeRules {
+        sizes: Default::default(),
         kinds: BTreeMap::from([
             (full(PLACE), k("place", &["body", LECTURE])),
             (full(WALKER), k("family", &[])),

@@ -49,8 +49,11 @@ pub const RESTART_STEPS: i64 = 10;
 pub const EXIT_PIN_MISSING: i32 = 77;
 pub const EXIT_BUILD_MISSING: i32 = 78;
 pub const EXIT_BUILD_MISMATCH: i32 = 79;
-/// The launcher's refusal that no retry fixes (#7783): the directory holds no record of the world, or its archive guard
-/// refuses it. The unit does not restart on it (`RestartPreventExitStatus`): the world is held, stopped, with the
+/// The launcher could not learn whether the world is archived ([`held_guard`]): it starts nothing, and the unit tries
+/// again.
+pub const EXIT_ARCHIVE_UNREAD: i32 = 80;
+/// The launcher's refusal that no retry fixes (#7783): the directory holds no record of the world, or the world is
+/// archived. The unit does not restart on it (`RestartPreventExitStatus`): the world is held, stopped, with the
 /// reason in its restart record, never left looping.
 pub const EXIT_HELD: i32 = 76;
 
@@ -58,6 +61,13 @@ pub const EXIT_HELD: i32 = 76;
 /// record of the world. A store out of reach, or a cached copy that cannot be read, may be fixed by the next try.
 pub fn held_refusal(e: &str) -> bool {
     e.starts_with("pin.missing: record-missing")
+}
+
+/// Whether an [`archive_guard`] refusal `e` is one no retry fixes ([`EXIT_HELD`]): the world is archived, or its local
+/// fence is there and bad. Anything else says only that the answer could not be read now (the world list, the store's
+/// settings, the fences' folder), which may pass: held for it, a world would stay down after the trouble is gone.
+pub fn held_guard(e: &str) -> bool {
+    e == "world-archived" || e == "archive-fence-invalid"
 }
 
 /// A world by its unit's instance name: `<lineage>-<zone scope>-<zone counter>`, the two 16-byte parts in hex.
@@ -262,9 +272,8 @@ pub fn archive_fences() -> PathBuf {
     )
 }
 
-/// A known local archive fence wins even during a Store outage. An unavailable Store otherwise leaves the
-/// established pin-cache path intact; the caller still requires its ordinary valid cached pin/build.
-pub fn archive_guard<S: Store>(store: S, fences: &Path, world: &World) -> Result<(), String> {
+/// The world's local archive fence, which needs no store: refused where there is one, `world-archived` or bad.
+pub fn archive_fence(fences: &Path, world: &World) -> Result<(), String> {
     let fence = fences.join(world.name());
     match std::fs::symlink_metadata(&fence) {
         Ok(meta) => {
@@ -272,12 +281,18 @@ pub fn archive_guard<S: Store>(store: S, fences: &Path, world: &World) -> Result
                 return Err("archive-fence-invalid".into());
             }
             let bytes = std::fs::read(&fence).map_err(|_| "archive-fence-unreadable")?;
-            return directoryd::worlds::list::archive::check_fence(&bytes, &world.name())
-                .map_err(|e| e.name.to_owned());
+            directoryd::worlds::list::archive::check_fence(&bytes, &world.name())
+                .map_err(|e| e.name.to_owned())
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return Err("archive-fence-unreadable".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("archive-fence-unreadable".into()),
     }
+}
+
+/// A known local archive fence wins even during a Store outage. An unavailable Store otherwise leaves the
+/// established pin-cache path intact; the caller still requires its ordinary valid cached pin/build.
+pub fn archive_guard<S: Store>(store: S, fences: &Path, world: &World) -> Result<(), String> {
+    archive_fence(fences, world)?;
     match directoryd::worlds::list::archive::instance_blocked(&store, &world.lineage, world.zone) {
         Ok(false) => Ok(()),
         Ok(true) => Err("world-archived".into()),

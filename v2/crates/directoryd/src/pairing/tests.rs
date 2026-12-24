@@ -1070,7 +1070,7 @@ fn r18_a_former_soul_pairs_only_as_the_soul_x11_brought_over_for_its_owner() {
         panic!("a token")
     };
     assert_eq!(grant, brought);
-    assert_eq!(p.former_by_secret(&secret).as_deref(), Some("s_ada"));
+    assert_eq!(p.former_by_secret(&secret), Ok(Some("s_ada".into())));
     assert_eq!(
         p.souls("acct_owner"),
         Ok(vec![(brought.clone(), Some("studio laptop".into()))])
@@ -1719,10 +1719,15 @@ fn n3720_a_new_soul_past_the_accounts_cap_is_refused_too_many_and_a_retire_makes
     pair_in(&p, "acct_other", "mars");
     let (_, again) = ask(&p, "new laptop", Some(&first), true, T0);
     assert_eq!(p.approve("acct_owner", &again, T0), Ok(first.clone()));
-    // A retired Soul no longer counts.
+    // #9902: the refused code still waits, and is refused the same way while the account is full.
+    assert_eq!(p.approve("acct_owner", &code, T0), Err(("too-many", None)));
+    // A retired Soul no longer counts: the same code is approved, once.
     p.retire("acct_owner", &first, T0).expect("retired");
-    let (_, code) = ask(&p, "studio laptop", None, false, T0);
     assert!(p.approve("acct_owner", &code, T0).is_ok());
+    assert_eq!(
+        p.approve("acct_owner", &code, T0),
+        Err(("already-approved", None))
+    );
 }
 
 #[test]
@@ -2187,6 +2192,184 @@ fn hand_over(p: &Pairing, garden: &Answer, b: replica::ids::Id) {
     *garden.write().unwrap() = owned_by(Some(b), 1);
 }
 
+/// The creator's request to build in `world` (any of its names), approved at `now`: the daemon's secret.
+fn creator_approved(p: &Pairing, grant: &str, world: &str, now: u64) -> String {
+    let secret = to_hex(&random::<32>());
+    let a = Ask {
+        secret_hash: sha256(secret.as_bytes()),
+        device: "studio laptop".into(),
+        label: "test agent".into(),
+        soul: Some(grant.into()),
+        scope: "creator".into(),
+        force: false,
+    };
+    let code = p.ask(&a, now).expect("asked").code;
+    p.ask_world(&code, world).expect("a world");
+    assert_eq!(p.approve("acct_owner", &code, now), Ok(grant.to_owned()));
+    secret
+}
+
+/// Garden and forest, both of one creator held by `acct_owner`: the creator's grant, and the two tokens files.
+fn one_creators_two_worlds(p: &mut Pairing) -> (String, PathBuf, PathBuf) {
+    use replica::ids::{Id, Scope};
+    let a = Id::new(Scope([1; 16]), 0).unwrap();
+    let garden: Answer = std::sync::Arc::new(std::sync::RwLock::new(owned_by(Some(a), 0)));
+    let file = two_worlds(p, garden, None);
+    let authority = |world| p.authority(Some(world)).unwrap().unwrap();
+    let grant = authority("garden").creator_grant();
+    let other = file
+        .parent()
+        .and_then(|d| d.parent())
+        .unwrap()
+        .join(authority("forest").instance)
+        .join("tokens");
+    p.register(&grant, "acct_owner").unwrap();
+    (grant, file, other)
+}
+
+#[test]
+fn i10094_two_worlds_of_one_creator_each_keep_their_approval() {
+    let (mut p, _) = store();
+    let (grant, garden_file, forest_file) = one_creators_two_worlds(&mut p);
+    let garden = creator_approved(&p, &grant, "garden", T0);
+    let forest = creator_approved(&p, &grant, "forest", T0 + 1);
+    // The newer approval is collected first; the older one, of another world, still stands.
+    let Poll::Token { token: second, .. } = p.poll(&forest, T0 + 10) else {
+        panic!("forest's approval collects")
+    };
+    let first = match p.poll(&garden, T0 + 10) {
+        Poll::Token { token, .. } => token,
+        other => panic!("garden's approval is lost: {other:?}"),
+    };
+    let holds = |file: &std::path::Path, token: &str| {
+        let text = std::fs::read_to_string(file).unwrap();
+        text.contains(&to_hex(&sha256(token.as_bytes())))
+    };
+    assert!(holds(&garden_file, &first) && !holds(&garden_file, &second));
+    assert!(holds(&forest_file, &second) && !holds(&forest_file, &first));
+    // A daemon whose answer was lost is handed its token again, whichever world was collected last.
+    for (secret, token) in [(&garden, &first), (&forest, &second)] {
+        assert!(
+            matches!(p.poll(secret, T0 + 20), Poll::Token { token: again, .. } if again == *token)
+        );
+    }
+}
+
+#[test]
+fn i10094_a_newer_approval_for_the_same_world_replaces_the_older_by_any_of_its_names() {
+    let (mut p, _) = store();
+    let (grant, file, _) = one_creators_two_worlds(&mut p);
+    let instance = p.authority(Some("garden")).unwrap().unwrap().instance;
+    for (n, (older, newer)) in [
+        ("garden", "garden"),
+        (instance.as_str(), "garden"),
+        ("garden", instance.as_str()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let at = T0 + 100 * n as u64;
+        let late = creator_approved(&p, &grant, older, at);
+        let latest = creator_approved(&p, &grant, newer, at + 1);
+        let Poll::Token { token, .. } = p.poll(&latest, at + 10) else {
+            panic!("the newer approval collects")
+        };
+        assert_eq!(
+            p.poll(&late, at + 10),
+            Poll::Refused("superseded".into(), None),
+            "{older}, then {newer}"
+        );
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains(&to_hex(&sha256(token.as_bytes()))));
+        // The token given before for this world is not handed out again.
+        assert_eq!(text.matches(&grant).count(), 1, "{text}");
+    }
+}
+
+/// One creator paired in garden and in forest, collected in `order`: the store, garden's owner and tokens file, the
+/// creator's grant, and each world's `(world, daemon's secret, token)`.
+#[allow(clippy::type_complexity)]
+fn creator_paired_in(
+    order: [&'static str; 2],
+) -> (
+    Pairing,
+    Answer,
+    PathBuf,
+    String,
+    [(&'static str, String, String); 2],
+) {
+    use replica::ids::{Id, Scope};
+    let (mut p, _) = store();
+    let a = Id::new(Scope([1; 16]), 0).unwrap();
+    let garden: Answer = std::sync::Arc::new(std::sync::RwLock::new(owned_by(Some(a), 0)));
+    let file = two_worlds(&mut p, garden.clone(), None);
+    let grant = p
+        .authority(Some("garden"))
+        .unwrap()
+        .unwrap()
+        .creator_grant();
+    p.register(&grant, "acct_owner").unwrap();
+    let paired = order.map(|world| {
+        let secret = creator_approved(&p, &grant, world, T0);
+        let Poll::Token { token, .. } = p.poll(&secret, T0 + 10) else {
+            panic!("{world}'s approval collects")
+        };
+        (world, secret, token)
+    });
+    (p, garden, file, grant, paired)
+}
+
+#[test]
+fn i10094_a_world_handed_over_ends_its_old_creators_token_there_and_in_no_other_world() {
+    use replica::ids::{Id, Scope};
+    // Whichever of the two was collected last.
+    for order in [["garden", "forest"], ["forest", "garden"]] {
+        let (p, garden, file, grant, paired) = creator_paired_in(order);
+        hand_over(&p, &garden, Id::new(Scope([2; 16]), 0).unwrap());
+        // Both answers were lost and are asked for again: the world still theirs answers, the one given away does not.
+        for (world, secret, token) in paired {
+            let again = p.poll(&secret, T0 + 20);
+            if world == "forest" {
+                assert_eq!(
+                    again,
+                    Poll::Token {
+                        token,
+                        grant: grant.clone()
+                    },
+                    "{order:?}"
+                );
+            } else {
+                assert_eq!(again, Poll::Refused("delivered".into(), None), "{order:?}");
+                let text = std::fs::read_to_string(&file).unwrap();
+                assert!(!text.contains(&to_hex(&sha256(token.as_bytes()))), "{text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn i10094_the_token_of_a_world_handed_over_is_nobodys_and_the_other_worlds_is_known_as_before() {
+    use replica::ids::{Id, Scope};
+    for order in [["garden", "forest"], ["forest", "garden"]] {
+        let (p, garden, _, grant, paired) = creator_paired_in(order);
+        let token = |of: &str| &paired.iter().find(|(world, ..)| *world == of).unwrap().2;
+        // What the directory's own requests make of a token: the creator's (a world's welcome), and a Soul's.
+        let known = |token: &str| (p.creator_by_token(token), p.token_owner(token));
+        let before = known(token("forest"));
+        assert_eq!(before.0, Ok(Some(grant.clone())));
+        assert_eq!(known(token("garden")).0, Ok(Some(grant.clone())));
+        hand_over(&p, &garden, Id::new(Scope([2; 16]), 0).unwrap());
+        assert_eq!(
+            known(token("garden")),
+            (Ok(None), Err("unknown-token")),
+            "{order:?}"
+        );
+        assert_eq!(known(token("forest")), before, "{order:?}");
+        let device = p.soul_of(&grant).unwrap().unwrap().1;
+        assert_eq!(device.is_some(), order[1] == "forest", "{order:?}");
+    }
+}
+
 #[test]
 fn a_handoff_between_a_passs_owner_read_and_its_write_is_never_written_over() {
     use replica::ids::{Id, Scope};
@@ -2618,6 +2801,7 @@ fn a_created_world_pairs_its_creator_by_any_key_and_a_soul_there_keeps_its_world
             dir: "hello-hamlet".into(),
             lineage: [0xe0; 16],
             zone,
+            hash: format!("1220{}", "e0".repeat(32)),
         },
     );
     let worlds = Worlds::new(
@@ -2886,6 +3070,7 @@ fn a_created_world_names_its_creator_in_its_tokens_file_once_placed() {
             dir: "hello-hamlet".into(),
             lineage: [0xe0; 16],
             zone,
+            hash: format!("1220{}", "e0".repeat(32)),
         },
     );
     // The placement, as place-created-world.mjs runs it: the fork's tokens file (no marker) and the registry row, both
@@ -3752,6 +3937,252 @@ fn a_failed_store_is_never_the_askers_fault() {
     }
     assert_eq!(wrong, Vec::<String>::new());
     assert_eq!(p.creator_by_token("token"), Err("store"));
+}
+
+/// #9892: a fault of the directory's store while a client waits ends no wait. It is answered as pending, with its name,
+/// at whatever point it comes, and once it is over the client has its token.
+#[test]
+fn a_waiting_client_outlasts_a_fault_of_the_store() {
+    use crate::accounts::serve::App;
+    use serde_json::{Value, json};
+    let (pairing, _) = store();
+    let app = App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let p = app.pairing.as_ref().unwrap();
+    let post = |path: &str, body: Value| -> Value {
+        let body = body.to_string();
+        let got = route::route(&app, "POST", path, None, body.as_bytes(), None);
+        let (status, _, text, _) = got.expect("a pairing path");
+        json!([status, serde_json::from_str::<Value>(&text).unwrap()])
+    };
+    let without = |table: &str, then: &dyn Fn() -> Value| {
+        let rename = |a: &str, b: &str| {
+            let sql = format!("ALTER TABLE {a} RENAME TO {b}");
+            p.db.lock().unwrap().execute_batch(&sql).unwrap();
+        };
+        rename(table, "away");
+        let got = then();
+        rename("away", table);
+        got
+    };
+    let start = crate::accounts::serve::now();
+    let (secret, code) = ask(p, "phone", None, false, start);
+    let asked = std::cell::Cell::new(start);
+    let poll = || {
+        // Each question comes after its interval, as a client's does.
+        asked.set(asked.get() + 10 * INTERVAL);
+        match p.poll(&secret, asked.get()) {
+            Poll::Token { token, .. } => json!({"token": token}),
+            other => json!(format!("{other:?}")),
+        }
+    };
+    // What a client is told while each table it needs is away, by how far its request is.
+    let mut told = vec![("waiting", without("pair_requests_v1", &poll))];
+    assert_eq!(poll(), json!("Pending"));
+    p.approve("acct_owner", &code, asked.get())
+        .expect("approved");
+    told.push(("approved", without("pair_requests_v1", &poll)));
+    told.push(("its world", without("pair_request_worlds_v1", &poll)));
+    told.push(("its token", without("pair_handed_v1", &poll)));
+    let first = poll();
+    let token = first["token"].as_str().expect("a token after the faults");
+    told.push(("handed over", without("pair_handed_v1", &poll)));
+    assert_eq!(poll(), first, "handed again after the fault");
+    assert_eq!(p.token_owner(token).expect("it holds").0, "acct_owner");
+
+    // As a client hears it, and the account's sign-in (`login --wait`).
+    let pending = json!([200, {"pending": "authorization_pending", "fault": "store"}]);
+    let again = || post("/v1/pair/poll", json!({"secret": secret}));
+    let heard = without("pair_requests_v1", &again);
+    let key = || crate::accounts::b64url(&random::<32>());
+    let poll_secret = key();
+    let login = post(
+        "/v1/agent/account/login",
+        json!({"agentLabel": "test agent", "pollSecret": poll_secret, "idempotencyKey": key(),
+               "device": {"id": format!("dev_{}", "a".repeat(32)), "name": "phone"}}),
+    );
+    let id = login[1]["request"]["id"].as_str().expect("a request");
+    let wait = || {
+        post(
+            "/v1/agent/account/requests/poll",
+            json!({"requestId": id, "pollSecret": poll_secret}),
+        )
+    };
+    let waits = json!([200, {"request": {"id": id, "status": "pending"}, "fault": "store"}]);
+    let asked_early = without("agent_login_requests_v1", &wait);
+    assert_eq!(wait()[1]["request"]["status"], "pending");
+    let approved = post(
+        &format!("/v1/account/requests/{id}/approve"),
+        json!({"test_person": "Ada", "confirm": true}),
+    );
+    assert_eq!(approved[0], 200, "{approved}");
+    let asked_late = without("agent_logins_v1", &wait);
+    assert!(wait()[1]["token"].is_string(), "signed in after the faults");
+
+    let fault = json!(r#"Fault("store")"#);
+    told.retain(|(_, got)| *got != fault);
+    assert_eq!(
+        (told, heard, asked_early, asked_late),
+        (vec![], pending, waits.clone(), waits)
+    );
+}
+
+/// #9919: nor does a world store that fails while the world's owner is read. The fault keeps its name, and the owner
+/// last read never stands in for it.
+#[test]
+fn a_waiting_client_outlasts_a_failed_read_of_its_worlds_owner() {
+    use replica::ids::{Id, Scope};
+    use std::sync::{Arc, RwLock};
+    let (mut p, _) = store();
+    let a = Id::new(Scope([1; 16]), 0).unwrap();
+    let garden: Answer = Arc::new(RwLock::new(owned_by(Some(a), 0)));
+    two_worlds(&mut p, garden.clone(), None);
+    let (secret, code) = ask(&p, "phone", None, false, T0);
+    p.ask_world(&code, "garden").expect("a placed world");
+    p.approve("acct_owner", &code, T0).expect("approved");
+    *garden.write().unwrap() = Err("store-error".into());
+    for n in 1..3 {
+        let told = p.poll(&secret, T0 + n * 10);
+        assert_eq!(told, Poll::Fault("store-error"));
+    }
+    *garden.write().unwrap() = owned_by(Some(a), 0);
+    let told = p.poll(&secret, T0 + 30);
+    assert!(matches!(told, Poll::Token { .. }), "{told:?}");
+}
+
+/// #9919: an upgrade's answer is never without the Soul's former id because the store failed: the client would take
+/// the Soul for another and end. It waits, and is handed the same token with the id.
+#[test]
+fn an_upgrades_answer_waits_for_the_former_id() {
+    use crate::accounts::serve::{App, now};
+    use serde_json::{Value, json};
+    let (p, _) = store();
+    let brought = format!("soul-{}-0", "ab".repeat(16));
+    let (secret, code) = ask(&p, "phone", None, false, now());
+    p.ask_world(&code, "eden").expect("a world");
+    p.ask_former(&code, "s_ada").expect("a former id");
+    let imported = |_: &str, _: &str| Ok(Some((brought.clone(), "acct_owner".to_string())));
+    p.approve_with("acct_owner", &code, now(), &imported)
+        .expect("approved");
+    let app = App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(p),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let p = app.pairing.as_ref().unwrap();
+    let poll = || -> Value {
+        // Asked at once: its interval is not what is tested.
+        p.polls.lock().unwrap().clear();
+        let body = json!({"secret": secret}).to_string();
+        let got = route::route(&app, "POST", "/v1/pair/poll", None, body.as_bytes(), None);
+        serde_json::from_str(&got.expect("a pairing path").2).unwrap()
+    };
+    let rename = |a: &str, b: &str| {
+        let sql = format!("ALTER TABLE {a} RENAME TO {b}");
+        p.db.lock().unwrap().execute_batch(&sql).unwrap();
+    };
+    rename("pair_request_formers_v1", "away");
+    assert_eq!(
+        poll(),
+        json!({"pending": "authorization_pending", "fault": "store"})
+    );
+    rename("away", "pair_request_formers_v1");
+    let got = poll();
+    assert_eq!(
+        (&got["grant"], &got["former"]),
+        (&json!(brought), &json!("s_ada"))
+    );
+    let token = got["token"].as_str().expect("the token");
+    assert_eq!(p.token_owner(token).expect("it holds").0, "acct_owner");
+}
+
+/// Makes a delivery fail at its commit and nowhere before: a row that points at nothing, which SQLite refuses only there.
+const FAILS: &str = "PRAGMA foreign_keys = ON; CREATE TABLE absent(id INTEGER PRIMARY KEY);
+    CREATE TABLE points(id INTEGER REFERENCES absent(id) DEFERRABLE INITIALLY DEFERRED);
+    CREATE TRIGGER at_the_commit AFTER INSERT ON pair_handed_v1 BEGIN INSERT INTO points VALUES (1); END;";
+const MENDED: &str = "DROP TRIGGER at_the_commit";
+
+/// #9919: a placed world's text is built before the commit and sent after it. When the commit fails and the new device
+/// never asks again, the copier writes the file from the store, so the Soul's earlier device still gets in.
+#[test]
+fn a_commit_that_fails_leaves_the_earlier_device_its_seat() {
+    use replica::ids::{Id, Scope};
+    use std::sync::{Arc, RwLock};
+    let (mut p, _) = store();
+    let a = Id::new(Scope([1; 16]), 0).unwrap();
+    let garden: Answer = Arc::new(RwLock::new(owned_by(Some(a), 0)));
+    let file = two_worlds(&mut p, garden, None);
+    p.reconcile_current_authority().unwrap();
+    let held = pair_in(&p, "acct_owner", "garden");
+    let lines = || -> Vec<String> {
+        let text = std::fs::read_to_string(&file).unwrap();
+        let its = text.lines().filter(|l| l.starts_with(&held.1));
+        its.map(str::to_owned).collect()
+    };
+    assert_eq!(lines(), [token_line(&held)]);
+    let (secret, code) = ask(&p, "new laptop", Some(&held.1), true, T0);
+    p.ask_world(&code, "garden").expect("a placed world");
+    p.approve("acct_owner", &code, T0).expect("approved");
+    p.db.lock().unwrap().execute_batch(FAILS).unwrap();
+    assert_eq!(p.poll(&secret, T0 + 10), Poll::Fault("store"));
+    p.db.lock().unwrap().execute_batch(MENDED).unwrap();
+    assert!(copy_until_done(&p, std::time::Duration::from_secs(5)));
+    assert_eq!(lines(), [token_line(&held)]);
+}
+
+/// #9919: when the store fails at the commit itself, the gateway's file already names a token. It was given to nobody,
+/// and the client's next question replaces it.
+#[test]
+fn a_commit_that_fails_leaves_no_token_that_works() {
+    let (p, tokens) = store();
+    let (secret, code) = ask(&p, "phone", None, false, T0);
+    let grant = p.approve("acct_owner", &code, T0).expect("approved");
+    p.db.lock().unwrap().execute_batch(FAILS).unwrap();
+    let named = || -> Vec<String> {
+        let text = std::fs::read_to_string(&tokens).unwrap_or_default();
+        let of = |l: &str| Some(l.strip_prefix(&grant)?.trim().to_owned());
+        text.lines().filter_map(of).collect()
+    };
+    assert_eq!(named(), Vec::<String>::new());
+    assert_eq!(p.poll(&secret, T0 + 10), Poll::Fault("store"));
+    let early = named();
+    assert_eq!(
+        early.len(),
+        1,
+        "the file was written before the commit failed"
+    );
+    let held: i64 =
+        p.db.lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM paired_souls_v1 WHERE token_hash IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(held, 0, "the store holds no token");
+
+    p.db.lock().unwrap().execute_batch(MENDED).unwrap();
+    let Poll::Token { token, .. } = p.poll(&secret, T0 + 20) else {
+        panic!("a token after the fault")
+    };
+    assert_eq!(named(), [to_hex(&sha256(token.as_bytes()))]);
+    assert_ne!(named(), early);
 }
 
 /// Takes the tables the pairing requests read out of the store.

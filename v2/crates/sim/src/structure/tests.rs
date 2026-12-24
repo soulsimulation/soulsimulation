@@ -175,6 +175,7 @@ fn rules(rack: &Rack, souls: &[Id]) -> Rules {
         .children
         .insert("test:hold".into());
     Rules {
+        sizes: Default::default(),
         kinds,
         souls: souls.iter().copied().collect(),
         audiences: BTreeMap::new(),

@@ -150,22 +150,27 @@ fn keys<'a>(v: &'a Json, out: &mut BTreeSet<&'a str>) {
 }
 
 /// Whether a form of `entry` moves what is in its slot `slot` out of it: into a hand, or anywhere but a slot of the
-/// thing. A form that takes from no slot by name takes from every one; one that moves the thing itself, from none.
+/// thing. A form that takes from no slot by name takes from every one; one that moves the thing itself, from none. A
+/// body gets up from a slot that admits bodies and is no way to a thing in another, nor the other way round.
 fn takes_out(entry: &Json, slot: &str) -> bool {
     let list = |f: &Json, key: &str| f.get(key).and_then(Json::arr).unwrap_or(&[]).to_vec();
     let is = |v: &Json, key: &str, word: &str| v.get(key).and_then(Json::str) == Some(word);
+    let admits = obj(entry, "slots").iter().find(|(s, _)| s == slot);
+    let admits = admits
+        .and_then(|(_, s)| s.get("admits"))
+        .and_then(Json::str);
     obj(entry, "forms").iter().any(|(_, f)| {
         let out = list(f, "effects").iter().any(|e| {
             let into = e.get("into").and_then(Json::str);
             is(e, "change", "reparent")
                 && !is(e, "what", "this")
+                && admits.is_none_or(|a| (a == "body") == is(e, "what", "actor"))
                 && into.is_some_and(|i| obj(entry, "slots").iter().all(|(s, _)| s != i))
         });
-        let mut from = list(f, "steps")
-            .into_iter()
-            .filter(|s| is(s, "step", "take"));
-        let named = |s: Json| s.get("slot").and_then(Json::str).map(str::to_owned);
-        out && from.all(|s| named(s).is_none_or(|s| s == slot))
+        let steps = list(f, "steps");
+        let takes = steps.iter().filter(|s| is(s, "step", "take"));
+        let mut named = takes.map(|s| s.get("slot").and_then(Json::str)).peekable();
+        out && (named.peek().is_none() || named.any(|s| s.is_none_or(|s| s == slot)))
     })
 }
 
@@ -605,6 +610,22 @@ mod tests {
         let itself = hand.replace(r#"{"arg": "thing"}"#, r#""this""#);
         assert!(!takes_out(&of(&itself), "inside"), "the thing itself");
         assert!(!takes_out(&of("{}"), "inside"));
+        let both = r#"{"step": "take", "slot": "top"}, {"step": "take", "slot": "inside"}"#;
+        let two = hand.replace(r#"{"step": "take", "slot": "inside"}"#, both);
+        assert!(takes_out(&of(&two), "inside") && takes_out(&of(&two), "top"));
+        // A slot for bodies and one for things: who gets up takes nothing out, and a thing taken out is nobody.
+        let of = |forms: &str| {
+            json::parse(&format!(
+                r#"{{"slots": {{"spot": {{"admits": "body"}}, "under": {{"admits": "thing"}}}}, "forms": {{"f": {forms}}}}}"#
+            ))
+            .unwrap()
+        };
+        let up = r#"{"effects": [{"change": "reparent", "what": "actor", "into": "here"}]}"#;
+        assert!(takes_out(&of(up), "spot"));
+        assert!(!takes_out(&of(up), "under"), "a body that gets up");
+        let hand = hand.replace(r#", "slot": "inside""#, "");
+        assert!(takes_out(&of(&hand), "under"));
+        assert!(!takes_out(&of(&hand), "spot"), "a thing taken out");
     }
 
     /// #9512: a kind keeps the release's entry while a thing has a link, or is in a slot, that the earlier one could not

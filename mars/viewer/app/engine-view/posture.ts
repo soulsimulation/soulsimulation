@@ -131,8 +131,21 @@ export const reachTurn = (more: number) => { const k = Math.max(0, Math.min(1, m
 /** #8856: how far a body on its feet bends at the hips for one hand to reach `t`, rad: the least bend, from `least` on,
  *  that brings the thing within the arm's reach, or, where none up to `most` does, the one that brings the shoulder
  *  nearest to it. The knees stay as they are: a person leans over a table, they do not squat at it. `turns`: how much of its turn
- *  the chest has for this hand, 0 with the other hand out as far (#9685). */
-export function reachBend(d: Dims, t: Target, least: number, most: number, turns = 1): number {
+ *  the chest has for this hand, 0 with the other hand out as far (#9685).
+ *  #9788: for a thing no bend brings near enough the hips go down too, both feet where they stand, by the least that does, at most
+ *  `lowest`. */
+export function reachDown(d: Dims, t: Target, least: number, most: number, turns: number, lowest: number): { bend: number; drop: number } {
+  const from = bendFor(d, t, least, most, turns);
+  if (from.short <= 0 || !(lowest > 0)) return { bend: from.bend, drop: 0 };
+  const down = (drop: number) => bendFor(d, { ...t, up: t.up + drop }, least, most, turns);
+  let lo = 0, hi = lowest;
+  for (let i = 0; i < 12; i++) { const mid = (lo + hi) / 2; if (down(mid).short <= 0) hi = mid; else lo = mid; }
+  return { bend: down(hi).bend, drop: hi };
+}
+/** #9788: and with its hips down by `drop`: what is still short then a bend beyond `most` makes up for, the more the lower it is (one that
+ *  squats bends over its knees), up to 20 degrees more from 0.3 m on. */
+export const reachBend = (d: Dims, t: Target, least: number, most: number, turns: number, drop: number) => bendFor(d, { ...t, up: t.up + drop }, least, most + 20 * DEG * Math.min(1, drop / 0.3), turns).bend;
+function bendFor(d: Dims, t: Target, least: number, most: number, turns: number): { bend: number; short: number } {
   const side = t.lat >= 0 ? 1 : -1;
   const far = (bend: number) => {
     const s = shoulderAt(d, { ...NEUTRAL, bend }), turn = turns * reachTurn(bend - least), on = d.shHalf * Math.sin(turn);
@@ -140,14 +153,14 @@ export function reachBend(d: Dims, t: Target, least: number, most: number, turns
   };
   const n = Math.max(1, Math.ceil((most - least) / DEG)), step = (most - least) / n;
   let best = least, short = far(least), before = short;
-  if (short <= 0) return least;
+  if (short <= 0) return { bend: least, short };
   for (let i = 1; i <= n; i++) {
     const bend = least + i * step, now = far(bend);
-    if (now <= 0) return bend - step * now / (now - before);
+    if (now <= 0) return { bend: bend - step * now / (now - before), short: now };
     if (now < short) [best, short] = [bend, now];
     before = now;
   }
-  return best;
+  return { bend: best, short };
 }
 
 /** Pelvis drop of a one-knee kneel for this rig: hip joints straight above a knee resting on the floor. */
@@ -183,6 +196,46 @@ export function solvePosture(d: Dims, ts: Target[], style: Style, reach = PLAN_R
   }
   return best;
 }
+
+/** How a body goes down to a load it holds with both hands, as one movement from standing (0) to the lowest it gets (1):
+ *  the back leans from the first, the knees follow, and at the bottom it squats with the back well forward. Beside its
+ *  feet (nearer than LOAD_AHEAD m) it goes down by the knees first: leaning would take its shoulders past the load. It
+ *  never kneels: who lifts with others stays on both feet. */
+const LOAD_BEND = 92 * DEG, LOAD_KNEES = 1.15, LOAD_AHEAD = 0.3, LOAD_STEPS = 64;
+/** #6499: the posture of a body holding a load: as little of that movement as brings both hands within `reach` of their
+ *  points, or, where none does, the one that comes nearest. One movement, so that a load going up or down takes the body
+ *  with it. The free search above chose between a squat, a bend and one knee at each height: at a pick-up the body lay
+ *  on one knee with its head at the ground, was in a squat a tenth of a second later, and stood with bent knees under a
+ *  load at its waist. */
+export function loadPosture(d: Dims, ts: Target[], reach: number): Posture {
+  if (!ts.length) return NEUTRAL;
+  const knees = Math.max(0, d.hipH - SQUAT_HIP), low = Math.min(...ts.map((t) => t.up));
+  // hands at shoulder height or above ask nothing of the knees: the body only leans in
+  const share = Math.max(0, Math.min(1, (d.pivotH + d.sh.up - low) / d.armLen));
+  const ahead = Math.max(0, Math.min(1, ts.reduce((n, t) => n + t.f, 0) / ts.length / LOAD_AHEAD));
+  const at = (k: number): Posture => ({ drop: knees * share * k ** LOAD_KNEES, bend: LOAD_BEND * k ** (3 - 2 * ahead), rise: 0, kneel: 0 });
+  const short = (k: number) => {
+    const s = shoulderAt(d, at(k));
+    return Math.max(...ts.map((t) => Math.hypot(t.f - s.f, t.up - s.up, t.lat - (t.lat >= 0 ? 1 : -1) * d.shHalf))) - reach * d.armLen;
+  };
+  const gaps = [short(0)];
+  if (gaps[0] <= 0) return NEUTRAL;
+  for (let i = 1; i <= LOAD_STEPS; i++) {
+    const now = short(i / LOAD_STEPS);
+    if (now <= 0) return at((i - now / (now - gaps[i - 1])) / LOAD_STEPS);
+    gaps.push(now);
+  }
+  // out of reach (a load above the head): the nearest, between the steps, so that it does not hop from step to step,
+  // and as far up on the toes as the arms, stretched as far as they go, still fall short
+  const i = gaps.indexOf(Math.min(...gaps)), a = gaps[i - 1], b = gaps[i], c = gaps[i + 1];
+  const k = (i + (a === undefined || c === undefined || a + c === 2 * b ? 0 : (a - c) / (a + c - 2 * b) / 2)) / LOAD_STEPS;
+  const lacks = short(k) - (BODY_MODEL.maxExtension - reach) * d.armLen;
+  return { ...at(k), rise: share > 0 ? 0 : Math.max(0, Math.min(RISE_MAX, lacks)) };
+}
+
+/** The shortest time a body's hips take to go down (or come up) by `depth` m, s: eased at both ends, they are never
+ *  pulled down faster than they would fall. */
+export const downTime = (depth: number) => Math.max(0.3, Math.sqrt(6 * Math.max(0, depth) / 9.81));
 
 /** Move `cur` toward `goal` at most `rate` × full range per call (drop in m, bend in rad, kneel 0–1). */
 export function approach(cur: Posture, goal: Posture, k: number): Posture {

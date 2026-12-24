@@ -168,13 +168,14 @@
 .failed .gm-glyph { background: var(--gm-off); border-color: var(--gm-off); }
 .failed .gm-glyph::before, .failed .gm-glyph::after { content: ''; position: absolute; left: 8px; top: 4px; width: 1.8px; height: 9px; background: var(--panel); transform: rotate(45deg); }
 .failed .gm-glyph::after { transform: rotate(-45deg); }
-.withdrawn .gm-glyph { border-style: dashed; border-color: color-mix(in srgb, var(--fg) 30%, transparent); }
+.withdrawn .gm-glyph, .lapsed .gm-glyph, .unanswered .gm-glyph, .unknown .gm-glyph { border-style: dashed; border-color: color-mix(in srgb, var(--fg) 30%, transparent); }
 .gm-tbody { min-width: 0; }
 .gm-cmd { margin: 0; color: var(--fg); font-size: 14.5px; line-height: 1.4; overflow-wrap: anywhere; white-space: pre-wrap; }
 .withdrawn .gm-cmd { color: var(--gm-dim); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--fg) 35%, transparent); }
 .gm-reply { margin: 4px 0 0; padding-left: 10px; border-left: 2px solid var(--gm-line); color: color-mix(in srgb, var(--fg) 82%, transparent); font-size: 13.5px; overflow-wrap: anywhere; }
 .done .gm-reply { border-left-color: color-mix(in srgb, var(--gm-on) 55%, transparent); }
 .failed .gm-reply { border-left-color: color-mix(in srgb, var(--gm-off) 55%, transparent); }
+.gm-tbody .gm-note { margin: 4px 0 0; line-height: 1.45; color: color-mix(in srgb, var(--fg) 82%, transparent); }
 .gm-tmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 5px; font-size: 12px; color: var(--gm-dim); }
 .gm-status { font-weight: 650; letter-spacing: .01em; }
 .progress .gm-status { color: var(--gm-prog); }
