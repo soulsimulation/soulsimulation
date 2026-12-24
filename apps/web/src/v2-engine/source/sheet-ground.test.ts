@@ -73,3 +73,12 @@ test('the scene is offered once its ground\'s sheets are here; its size is the g
   from.receive({ t: 'snapshot', s: { nodes: [node], removed: [] } }); assert.equal(offered, 0); from.ground({ t: 'sheets', ground: 'g', sheets: SHEETS.slice(2), gone: [] }); assert.equal(offered, 1);
   assert.deepEqual(streamSnapshot([node], 'w', undefined, undefined, whole()).ground.extent, [-1500, -1500, 1500, 1500]);
 });
+
+test('a sheet that is late does not hold up the picture where the ground says how large it is: level until it comes', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const far = SHEETS.map(({ x, z, hash }) => ({ x, z, hash, bytes: 1 })), node = { id: 'g', kind: 'content:ground@1', parent: null, far, farBox: EXTENT } as unknown as NodeRec;
+  let offered = 0; const from = new SceneFromStream('w', () => { offered++; }); from.receive({ t: 'snapshot', s: { nodes: [node], removed: [] } }); from.ground({ t: 'sheets', ground: 'g', sheets: SHEETS.slice(0, 3), gone: [] });
+  t.mock.timers.tick(2900); assert.equal(offered, 0); t.mock.timers.tick(200); assert.equal(offered, 1); from.ground({ t: 'sheets', ground: 'g', sheets: SHEETS.slice(3), gone: [] }); assert.equal(offered, 1, 'offered once');
+  const land = new SheetGround(); land.receive({ t: 'sheets', ground: 'g', sheets: SHEETS.slice(0, 3), gone: [] }); assert.deepEqual(streamSnapshot([node], 'w', undefined, undefined, land).ground.extent, [-1500, -1500, 1500, 1500]);
+  const ground = terrain(); fixTerrain(ground, land); assert.equal(ground.sample(700, 700), 0); assert.equal(land.form(3, 3), null);
+});

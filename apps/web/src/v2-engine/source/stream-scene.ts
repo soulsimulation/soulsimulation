@@ -166,7 +166,7 @@ export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: 
   const toward0 = (v: number) => Math.sign(v) * Math.floor(Math.abs(v) / 100) * 100;
   const covered = keys.length
     ? [Math.min(...keys.map((k) => k[0])) * TILE_M, Math.min(...keys.map((k) => k[1])) * TILE_M, (Math.max(...keys.map((k) => k[0])) + 1) * TILE_M, (Math.max(...keys.map((k) => k[1])) + 1) * TILE_M]
-    : land?.covered() ?? [-500, -500, 500, 500];
+    : ground?.farBox ?? land?.covered() ?? [-500, -500, 500, 500];
   const hundreds = covered.map(toward0);
   const ext = (hundreds[2] > hundreds[0] && hundreds[3] > hundreds[1] ? hundreds : covered) as [number, number, number, number];
   const defs = new Map<string, StoredDef>(), entities: Entity[] = [], held: Entity[] = [], waters: Ground['waters'] = [], plain = new Set<string>();
@@ -230,6 +230,8 @@ export function stateOf(world: NodeRec | undefined, ground?: NodeRec): Record<st
     ...(f[60] === undefined || Number(f[60]) === 86_400 ? { time: { clock: 'real' } } : {}) };
 }
 
+/** How long the first picture waits for a sheet of a large ground that is late. */
+const SHEETS_MS = 3000;
 /** Keeps the stream's nodes as the reader shows them, and offers the snapshot once the open ground is there. */
 export class SceneFromStream {
   private readonly nodes = new Map<string, NodeRec>();
@@ -242,7 +244,9 @@ export class SceneFromStream {
   /** `onHeld`: hears of the things in a hand in that snapshot (WorldState.knows). */
   constructor(worldId: string, onHeld: (held: readonly Entity[]) => void = () => {}) { this.worldId = worldId; this.onHeld = onHeld; }
   /** A large world's ground as it comes (V2Bridge.ground): before the first picture, and with each change after it. */
-  ground(m: GroundMsg): void { if (!this.land) { this.land = new SheetGround(); this.land.ask = (squares) => this.ask(squares); } this.land.receive(m); this.offer(); }
+  ground(m: GroundMsg): void { this.sheets().receive(m); this.offer(); }
+  private sheets(): SheetGround { if (!this.land) { this.land = new SheetGround(); this.land.ask = (squares) => this.ask(squares); } return this.land; }
+  private waits = false; private waited = false;
   receive(msg: { t: string; s?: { nodes: NodeRec[]; removed: string[] }; p?: { nodes: NodeRec[]; removed: string[] } }): void {
     const c = msg.t === 'snapshot' ? msg.s : msg.t === 'part' ? msg.p : undefined;
     if (!c || this.done) return;
@@ -253,9 +257,14 @@ export class SceneFromStream {
   }
   private offer(): void {
     const ground = [...this.nodes.values()].find((n) => plainKind(n.kind).endsWith(':ground')); if (this.done || !ground) return;
-    if (ground.far && !this.land?.has(ground.far)) return;   // its sheets come with the first nodes, or right after them
+    // its sheets come with the first nodes, or right after them; where the ground says how large it is, a late one is not
+    // waited for long: its land is level until it comes
+    if (ground.far && !this.land?.has(ground.far) && !(ground.farBox && this.waited)) {
+      if (ground.farBox && !this.waits) { this.waits = true; setTimeout(() => { this.waited = true; this.offer(); }, SHEETS_MS); }
+      return;
+    }
     this.done = true;
-    const s = streamSnapshot([...this.nodes.values()], this.worldId, undefined, undefined, ground.far ? this.land : null);
+    const s = streamSnapshot([...this.nodes.values()], this.worldId, undefined, undefined, ground.far ? this.sheets() : null);
     (globalThis as { __soulsStreamScene?: unknown }).__soulsStreamScene = { entities: s.entities.length, defs: s.defs.length, tiles: s.heights.size, waters: s.ground.waters.length, plain: s.plain };
     this.onHeld(s.held);
     offerScene(s);
