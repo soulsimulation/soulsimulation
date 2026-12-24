@@ -8,7 +8,7 @@
 //! with (the one `boot` names) under the file's name, and in [`Changes`] the hash of each text a release put in its
 //! place. A file is right by `boot`'s hash or by one of those. [`LEFT`] beside them has what a rollback took out.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub use directoryd::backup::ENTRIES_MADE;
@@ -36,10 +36,11 @@ pub enum By {
 }
 
 /// Each text a release or the world's operator put in place of a fork's entry, or added to them (#10234):
-/// `<world>/`[`ENTRIES_MADE`]`/`[`Changes::FILE`], one line each, `<SHA-256 in hex> <release|taken> <file>`. Lines are
-/// only ever added, and before the entries themselves change, so the set a world has at any moment is right by it.
+/// `<world>/`[`ENTRIES_MADE`]`/`[`Changes::FILE`], one line each, `<SHA-256 in hex> <release|taken> <file>`. None is
+/// ever taken away, and each is there before the entries themselves change, so the set a world has at any moment is right
+/// by it. The last line of a file is of the text a start last found in its place, or of one staged since.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Changes(BTreeMap<(String, String), By>);
+pub struct Changes(Vec<(String, String, By)>);
 
 impl Changes {
     /// No entry's file: those end in `.json`.
@@ -62,24 +63,40 @@ impl Changes {
                 "taken" => By::Taken,
                 _ => return None,
             };
-            Some(((file.to_owned(), hash.to_owned()), by))
+            Some((file.to_owned(), hash.to_owned(), by))
         };
         Ok(Changes(text.lines().filter_map(line).collect()))
     }
 
-    /// `file` with the bytes of `hash` is `by`'s from here on.
+    /// `file` with the bytes of `hash` is `by`'s from here on, and the last of `file`.
     pub fn add(&mut self, file: &str, hash: &[u8], by: By) {
-        self.0.insert((file.to_owned(), to_hex(hash)), by);
+        let hash = to_hex(hash);
+        self.0.retain(|(f, h, _)| f != file || *h != hash);
+        self.0.push((file.to_owned(), hash, by));
     }
 
     /// Who wrote `file` with the bytes of `hash`, if one of them did.
     pub fn by(&self, file: &str, hash: &[u8]) -> Option<By> {
-        self.0.get(&(file.to_owned(), to_hex(hash))).copied()
+        let hash = to_hex(hash);
+        let mut all = self.0.iter();
+        all.find(|(f, h, _)| f == file && *h == hash)
+            .map(|(_, _, by)| *by)
+    }
+
+    /// The hash of each text of `file`, in hex, the last first.
+    pub fn of<'a>(&'a self, file: &'a str) -> impl Iterator<Item = &'a str> {
+        let all = self.0.iter().rev().filter(move |(f, _, _)| f == file);
+        all.map(|(_, hash, _)| hash.as_str())
+    }
+
+    /// The files it has a text of, each once.
+    pub fn files(&self) -> BTreeSet<&str> {
+        self.0.iter().map(|(file, _, _)| file.as_str()).collect()
     }
 
     /// The file's text.
     pub fn text(&self) -> String {
-        let line = |((file, hash), by): (&(String, String), &By)| {
+        let line = |(file, hash, by): &(String, String, By)| {
             let by = match by {
                 By::Release => "release",
                 By::Taken => "taken",
