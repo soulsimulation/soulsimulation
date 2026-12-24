@@ -205,4 +205,10 @@ test('a lane along a wider road of the same material is not drawn on it a second
   assert.equal(onStreet(same), 0, 'the lane itself draws nothing on the street');
   assert.ok(paving(same, ['lane'], [34, 7, 39, 12]).bare < 1, 'off the street the lane is drawn whole');
   assert.ok(onStreet(made('dirt')) > 100, 'another material lies on the street and shows');
+  // the street begins on the lane, which comes round its end: one of the two draws the ground they share
+  const w = world();
+  placeP(w, 'core/road@1', 'street', { path: [[-20, 0], [20, 0]] }, { ...plain, width: 9, material: 'gravel' });
+  placeP(w, 'core/track@1', 'lane', { path: [[-22, -20], [-22, -4], [-16, 3], [30, 3]] }, { ...plain, width: 3, material: 'gravel' });
+  const { bare } = paving(w, ['street', 'lane'], [-25, -6, 0, 6]);
+  assert.ok(bare < 1, `${bare.toFixed(1)} m² of the two are drawn by neither`);
 });

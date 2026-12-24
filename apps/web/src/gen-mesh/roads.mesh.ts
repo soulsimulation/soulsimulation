@@ -167,12 +167,14 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
   const L = line(centreLine(e.shape));
   const ground = (x: number, z: number) => ctx.model.terrain.sample(x, z);
   const grade = gradeOf(p, e.shape), spans: Span[] = grade?.spans ?? [];
-  const others = otherRoads(ctx.model, e), juncs = junctions(e.id, L, w, others), tips = tipsPast(L, w, juncs, others);
+  const others = otherRoads(ctx.model, e), juncs = junctions(e.id, L, w, others), look = lookOf(mat, p.color);
+  // a way that runs along a wider one of the same look is that one's surface: drawn twice, its edge shows as a line down the
+  // road. So this road gives way to the wider ones, and to none that gives way to it: one of the two draws the ground they share
+  const under = others.filter((o) => o.w > w && !o.bridged && o.look === look), over = new Set(spans.length ? [] : others.filter((o) => o.w < w && o.look === look));
+  const meets = juncs.filter((j) => j.kind !== 't-mine' || !over.has(j.other)), tips = tipsPast(L, w, meets, others);
   const inSpan = (q: number) => spans.some((sp) => q >= sp.from - 0.01 && q <= sp.to + 0.01) || tips.some(([a, b]) => q >= a && q <= b);
   const inJunc = (x: number, z: number, pad = 0) => juncs.some((j) => kerbCut(j, x, z, pad));
-  // a way that runs along a wider one of the same look is that one's surface: drawn twice, its edge shows as a line down the road
-  const under = others.filter((o) => o.w > w && !o.bridged && o.look === lookOf(mat, p.color));
-  const giveWay = (x: number, z: number) => under.some((o) => inBB(o, x, z) && paves(o, x, z)) || juncs.some((j) => (j.kind === 'x' && inPatch(j, x, z, -0.3)) || (j.kind === 't-mine' && !j.whole && inBB(j.other, x, z) && paves(j.other, x, z)));
+  const giveWay = (x: number, z: number) => under.some((o) => inBB(o, x, z) && paves(o, x, z)) || meets.some((j) => (j.kind === 'x' && inPatch(j, x, z, -0.3)) || (j.kind === 't-mine' && !j.whole && inBB(j.other, x, z) && paves(j.other, x, z)));
   const base = rgb(typeof p.color === 'string' && /^#/.test(p.color) ? p.color : BASE[mat] ?? BASE.cobble);
   const soup = new Soup();
   const G = (x: number, z: number, lift: number): V3 => [x, ground(x, z) + lift, z];
