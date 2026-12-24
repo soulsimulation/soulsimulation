@@ -442,6 +442,8 @@ pub enum Event {
     Way(Box<(engine::WayAsk, engine::Way)>),
     /// A crew's way with its part, searched there too (#6034), or its refusal.
     CrewWay(Box<(engine::CrewAsk, engine::CrewWay)>),
+    /// A driven thing's way searched, or that there is none (#4932).
+    DriveWay(Box<(engine::driven::DriveAsk, sim::courses::driven::Found)>),
     /// The way thread ended, however it ended: the ways it held never come back (0.135 R2).
     WaysGone,
     /// The edit checker's thread ended, however it ended: the jobs it held never come back (#8788).
@@ -2198,6 +2200,8 @@ struct Clock {
     ways: Option<Sender<engine::Search>>,
     /// Ways back since the last tick, in the order they were asked: their lifts run again at the next (0.135 R2).
     ways_back: Vec<(engine::WayAsk, engine::Way)>,
+    /// The driven things' ways come back and not yet taken (#4932).
+    drives_back: Vec<(engine::driven::DriveAsk, sim::courses::driven::Found)>,
     /// Ways sent to the way thread and not yet back: each is outstanding.
     ways_out: usize,
     /// The way thread ended (`Event::WaysGone`): the lifts still waiting are refused `carry-way-off` at the next tick.
@@ -8952,6 +8956,7 @@ impl Clock {
         // #6300: a crew's bodies and the load they carry take each tick of the controller together, or the crew stands.
         let mut ended = match self.engine.as_mut() {
             Some(e) => {
+                e.road_ground(&b.town);
                 let mut joint = e.joint(self.replica.tree(), &b.town.versions);
                 // #8513: beside the world, so a walk to a thing ends where the thing is now.
                 b.step_jointly_in(self.replica.tree(), now, &mut joint)
@@ -9611,6 +9616,14 @@ impl Clock {
                 }
                 acts.extend(e.way_back(ask, way));
             }
+            // #4932: and the steers whose ways came back; the world's own go to the engine's tick.
+            for (ask, found) in std::mem::take(&mut self.drives_back) {
+                if let Some(id) = ask.intent.filter(|id| !self.open.contains_key(id)) {
+                    e.way_late(id);
+                    continue;
+                }
+                acts.extend(e.drive_back(ask, found));
+            }
             // #5067: acts held while a carry's lift or set-down ran, whose track has ended: run again, answered now.
             acts.extend(e.reruns());
             self.engine_done.extend(e.answered());
@@ -9625,6 +9638,7 @@ impl Clock {
         if std::mem::take(&mut self.ways_gone) {
             if let Some(e) = self.engine.as_mut() {
                 e.routes_off();
+                e.drives_off();
             }
             let waiting = self
                 .engine
@@ -9778,6 +9792,34 @@ impl Clock {
             if let Some(o) = self.open.get(&id) {
                 let (actor, sequence) = (o.actor, o.sequence);
                 self.end(id, |c| c.refusal(actor, sequence, "carry-way-off"));
+            }
+        }
+        // #4932: and the driven things' ways.
+        let asked = self
+            .engine
+            .as_mut()
+            .map(Engine::drives_asked)
+            .unwrap_or_default();
+        for ask in asked {
+            let intent = ask.intent;
+            if self
+                .ways
+                .as_ref()
+                .is_some_and(|tx| tx.send(engine::Search::Drive(Box::new(ask))).is_ok())
+            {
+                self.outstanding += 1;
+                self.ways_out += 1;
+                continue;
+            }
+            if let Some(e) = self.engine.as_mut() {
+                e.drives_off();
+                if let Some(id) = intent {
+                    e.way_late(id);
+                }
+            }
+            if let Some((id, o)) = intent.and_then(|id| Some((id, self.open.get(&id)?))) {
+                let (actor, sequence) = (o.actor, o.sequence);
+                self.end(id, |c| c.refusal(actor, sequence, "way-search-off"));
             }
         }
         // #6034: the crews' ways go the same way. With no thread to search them the crews go as before.
@@ -10158,20 +10200,17 @@ impl Clock {
     fn still_free(&self, effects: &[Effect], by: &[Id]) -> R<()> {
         self.bodies.as_ref().map_or(Ok(()), |b| {
             let (c, tree) = (&b.runner.controller, self.replica.tree());
-            // #10182: what the world puts down at a stop has its riders in it: they stay where they are.
+            // #4932, #10182: what the world puts down has its riders in it: they stay where they are.
             let e = self.engine.as_ref();
-            let puts = |e: &Effect, down: &dyn Fn(Id) -> bool| match &e.body {
+            let down = |n: Id| e.is_some_and(|e| e.puts_down(n));
+            let puts = |e: &Effect| match &e.body {
+                Body::Transfer(TransferRec::Leave { node, .. }) => down(*node),
                 Body::Changes(all) => (all.iter())
                     .any(|c| matches!(&c.change, Change::Reparent { node, .. } if down(*node))),
                 _ => false,
             };
-            let down = |n: Id| e.is_some_and(|e| e.puts_down(n));
-            if effects.iter().any(|e| puts(e, &down)) {
-                let taken = effects.iter().filter(|e| !puts(e, &down)).cloned();
-                b.slots.still_free(c, tree, &taken.collect::<Vec<_>>(), by)?;
-            } else {
-                b.slots.still_free(c, tree, effects, by)?;
-            }
+            let taken: Vec<Effect> = effects.iter().filter(|e| !puts(e)).cloned().collect();
+            b.slots.still_free(c, tree, &taken, by)?;
             // #8800: nor is anything put into a hand that a crew's load has taken since.
             self.engine
                 .as_ref()
@@ -12246,6 +12285,8 @@ impl Clock {
             && self.away.next_due().is_none()
             // #7320: a withdrawn kind's live activity is let go before the world sleeps.
             && self.engine.as_ref().is_none_or(|e| !e.withdrawing())
+            // #4932: nor while anything is driven: it looks where it goes at every tick.
+            && self.engine.as_ref().is_none_or(|e| !e.driving())
             // #7408: a landing judged off the clock is answered, and the load goes down, before the world sleeps.
             && self.seated.is_empty()
             && self.engine.as_ref().is_none_or(|e| !e.landing_judged())
@@ -13935,6 +13976,7 @@ pub fn start<S: Storage + 'static>(
         alone: BTreeSet::new(),
         ways,
         ways_back: Vec::new(),
+        drives_back: Vec::new(),
         ways_out: 0,
         ways_gone: false,
         edited: Vec::new(),
@@ -14164,6 +14206,10 @@ pub fn start<S: Storage + 'static>(
                         {
                             eprintln!("worldd: the activities were not restored: {r}");
                         }
+                        // #4932: and what somebody was driving goes on from where the log has it.
+                        if let (Some(e), Some(b)) = (c.engine.as_mut(), c.bodies.as_mut()) {
+                            e.drives_restored(c.replica.tree(), &mut b.slots, &b.town);
+                        }
                     }
                     Err(e) => eprintln!("worldd: the bodies did not start, moves are refused: {e}"),
                 }
@@ -14245,6 +14291,11 @@ pub fn start<S: Storage + 'static>(
                         c.ways_out = c.ways_out.saturating_sub(1);
                         c.outstanding = c.outstanding.saturating_sub(1);
                         c.ways_back.push(*k);
+                    }
+                    Event::DriveWay(k) => {
+                        c.ways_out = c.ways_out.saturating_sub(1);
+                        c.outstanding = c.outstanding.saturating_sub(1);
+                        c.drives_back.push(*k);
                     }
                     Event::CrewWay(k) => {
                         c.ways_out = c.ways_out.saturating_sub(1);
@@ -14638,6 +14689,15 @@ fn way_searcher(events: Sender<Event>) -> std::io::Result<Sender<engine::Search>
                             continue;
                         };
                         Event::CrewWay(Box::new((*ask, way)))
+                    }
+                    engine::Search::Drive(mut ask) => {
+                        let none = sim::courses::driven::Found::None(None);
+                        let found = caught(|| Ok(ask.go_on())).unwrap_or(Some(none));
+                        let Some(found) = found else {
+                            waiting.push_back(engine::Search::Drive(ask));
+                            continue;
+                        };
+                        Event::DriveWay(Box::new((*ask, found)))
                     }
                 };
                 if events.send(back).is_err() {
