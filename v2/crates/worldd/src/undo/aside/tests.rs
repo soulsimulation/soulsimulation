@@ -498,7 +498,7 @@ fn i10415_it_goes_down_a_slope_and_not_over_an_edge() {
     // How far the ground falls over the metre east of its place, mm, and where the thing goes then.
     for (falls, to) in [(500, [300, -150, 0]), (1_000, [0, 0, 300])] {
         let mut w = world(&[([30_000, 0], 300)]);
-        let high = |x: i64| if x > HERE[0] { -falls as i32 } else { 0 };
+        let high = |x: i64| if x > HERE[0] { -falls } else { 0 };
         let tile = |tx: i64, tz: i64| {
             let row = (0..=16).flat_map(|i| high(tx * 16 + i).to_le_bytes());
             let row: Vec<u8> = row.collect();
