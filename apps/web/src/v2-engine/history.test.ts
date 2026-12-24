@@ -392,7 +392,7 @@ test('#9849: looking back, a thing taken and laid down elsewhere is where it was
     const at = T0 + us, tick = at / TICK_US, c = chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!, now = sampleTake(c.take as unknown as Take, (at - c.fromTick * TICK_US) / 1e6).entities;
     const things = h.carry(at)!.things(now as never, at), hand = Object.values(now).some((e) => (e.state?.heldEntries as { entries: { id: string }[] } | undefined)?.entries.some((x) => x.id === 'thing'));
     const said = Object.entries(things); assert.equal(said.length, 1, 'only what is in a hand at some time in the window is told');
-    const { entry, pose } = said[0][1]; assert.equal(entry.id, 'thing');
+    const { entry, pose } = said[0][1]; assert.equal(entry!.id, 'thing');
     if (hand) { seen.hand++; assert.equal(pose, null, 'in the hand, so nowhere else'); continue; }
     if (at < down) { seen.before++; assert.deepEqual(pose!.p, [2, .5, 0]); } else { seen.after++; assert.deepEqual(pose!.p, [3, 0, 1]); assert.equal(Math.abs(pose!.q[2]), 1, 'turned as it was laid'); }
   }
