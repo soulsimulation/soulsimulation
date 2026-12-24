@@ -11943,6 +11943,7 @@ impl Clock {
             }
         }
         at[5] = mark();
+        let mut laps: Vec<(&str, std::time::Instant)> = vec![("start", std::time::Instant::now())];
         tilt::advance(&mut self.turns.0, &mut self.turns.1, &self.effects);
         remember_orders(&mut self.order_records, &self.effects);
         // #8354: the parts this tick's effects turned, which the page draws turning for a while after.
@@ -11976,6 +11977,7 @@ impl Clock {
                 due: u64::try_from(due).unwrap_or(0),
             });
         }
+        laps.push(("orders, turned", std::time::Instant::now()));
         // 5. The tick's input record, then its part: effects, answers, the bodies that moved, the tick, the state.
         for i in &self.inputs {
             if let Input::Intent { id, soul, .. } = i {
@@ -11996,6 +11998,7 @@ impl Clock {
             .as_mut()
             .map(Bodies::moved_and_poses)
             .unwrap_or_default();
+        laps.push(("inputs, poses", std::time::Instant::now()));
         // #9150: who hears is measured from where a body in a place is, which the log does not say.
         let placed = crate::views::placed::measured(&self.effects).then(|| {
             let engine = self.engine.as_ref();
@@ -12009,6 +12012,7 @@ impl Clock {
                 now,
             )
         });
+        laps.push(("placed", std::time::Instant::now()));
         let record = (!self.rows.is_empty()
             || !self.effects.is_empty()
             || !moved.is_empty()
@@ -12021,6 +12025,7 @@ impl Clock {
                 .filter_map(|id| self.opened.get(id).map(Reopened::to_value))
                 .collect();
             let state = self.state_of(&poses);
+            laps.push(("state", std::time::Instant::now()));
             let mut fields = BTreeMap::from([
                 (1, Value::Bytes(self.replica.header().hash().to_bytes())),
                 (
@@ -12057,8 +12062,22 @@ impl Clock {
             if !opened.is_empty() {
                 fields.insert(OPENED, Value::Array(opened));
             }
-            encode(&Value::Map(fields)).unwrap_or_default()
+            laps.push(("effects as values", std::time::Instant::now()));
+            let whole = encode(&Value::Map(fields)).unwrap_or_default();
+            laps.push(("encoded", std::time::Instant::now()));
+            whole
         });
+        if laps[0].1.elapsed().as_millis() >= 15 {
+            let parts: Vec<String> = laps
+                .windows(2)
+                .map(|w| format!("{} {:.1}", w[1].0, (w[1].1 - w[0].1).as_secs_f64() * 1e3))
+                .collect();
+            eprintln!(
+                "record-parts: tick {n}, {} bytes: {}",
+                record.as_ref().map_or(0, Vec::len),
+                parts.join(", ")
+            );
+        }
         // The next tick's writes start with a whole record's room.
         sim::commit::open_room(sim::commit::TICK_PARTS_MOST);
         if record.is_some() {

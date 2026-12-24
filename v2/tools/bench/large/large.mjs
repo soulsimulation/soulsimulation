@@ -223,7 +223,7 @@ async function measure({ size, layout, arm, repeat }, o) {
       for (const x of store) (minutes[/\/(\d{20})(?:-|$)/.exec(x.f)?.[1] ?? '?'] ??= []).push(x);
       const busiest = Object.entries(minutes).map(([m, l]) => [m, l.length, sum(l)]).sort((x, y) => y[2] - x[2]).slice(0, 4), all = list(join(dir, 'w/store'), '*');
       const got = { storeMb: sum(all), bundles: store.length, bundlesMb: sum(store), minutes: Object.keys(minutes).length, busiest, groundFiles: all.filter((x) => /\/history\/f\//.test(x.f)).length, groundMb: sum(all.filter((x) => /\/history\/f\//.test(x.f))), publicMb: sum(list(join(dir, 'w/world/history'), '*')),
-        said: [...read(wlog).matchAll(/^.*(?:history|archive).*$/gmi)].map((m) => m[0].slice(0, 300)).slice(-8), threads: execFileSync('ps', ['-L', '-o', 'time=,comm=', '-p', String(p.worldd)], { encoding: 'utf8' }).split('\n').filter(Boolean).sort().slice(-12) };
+        said: [...read(wlog).matchAll(/^.*(?:history|archive|record-parts).*$/gmi)].map((m) => m[0].slice(0, 300)).slice(-60), threads: execFileSync('ps', ['-L', '-o', 'time=,comm=', '-p', String(p.worldd)], { encoding: 'utf8' }).split('\n').filter(Boolean).sort().slice(-12) };
       // The last finished minute with something in it, read as a page reads it (history-worker.ts).
       const at = join(dir, 'w/world/history'), last = list(at, '*/bundles/*').filter((x) => /\/\d{20}(?:-|$)/.test(x.f)).sort((x, y) => (x.f < y.f ? 1 : -1)), starts = [...new Set(last.map((x) => /\/(\d{20})/.exec(x.f)[1]))], one = last.find((x) => x.f.includes(starts[1] ?? starts[0]));
       if (one) {
