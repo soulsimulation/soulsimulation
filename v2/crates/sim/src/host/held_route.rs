@@ -176,17 +176,27 @@ impl Obstacle {
         }
     }
 
+    /// Whether it stands in no leg between places in the box with these corners: one face has them all outside.
+    fn beside(&self, corners: &Quad) -> bool {
+        match self {
+            Self::Material { room, .. } => outside_face(corners, room),
+            Self::Holder { room, .. } => outside_face(corners, room),
+        }
+    }
+
     fn clear(&self, a: Point, b: Point) -> bool {
+        #[cfg(test)]
+        tests::LOOKS.set(tests::LOOKS.get() + 1);
         let d = delta(b, a);
         match self {
             Self::Material { ring, room, .. } => {
                 // As in the stationary sweep, a walker already close to a
                 // corner can leave when the entire load lies behind the step.
-                outside_face(a, b, room)
+                outside_face(&[a, b], room)
                     || (a != b && ring.iter().all(|&p| dot(delta(a, p), d) >= 0))
             }
             Self::Holder { at, room, .. } => {
-                outside_face(a, b, room)
+                outside_face(&[a, b], room)
                     || (a != b
                         && (dot(delta(a, *at), d) >= 0
                             || room.iter().all(|&p| side(a, b, p) >= 0)
@@ -209,13 +219,14 @@ fn side(a: Point, b: Point, p: Point) -> i128 {
     dot([-z, x], delta(p, a))
 }
 
-fn outside_face(a: Point, b: Point, ring: &[Point]) -> bool {
+/// Whether one face of `ring` has all of `points` outside, and so every step between two places among them.
+fn outside_face(points: &[Point], ring: &[Point]) -> bool {
     (0..ring.len()).any(|i| {
         let p = ring[i];
         let q = ring[(i + 1) % ring.len()];
         let inside = side(p, q, ring[(i + 2) % ring.len()]).signum();
         let outside = |r| side(p, q, r) * inside <= 0;
-        inside != 0 && outside(a) && outside(b)
+        inside != 0 && points.iter().all(|&p| outside(p))
     })
 }
 
@@ -234,18 +245,58 @@ fn crossing(a: Point, b: Point, p: Point, q: Point) -> Option<Point> {
     Some([along(0)?, along(1)?])
 }
 
+/// How much longer than the straight line a way is looked for among the places near it first ([`Legs::first_corner`]).
+const DETOUR: u128 = 4_000_000;
+/// How many of those ways are struck for a leg without ground before every place is looked at.
+const STRUCK: usize = 4;
+
 fn detour(
     from: Point,
     aim: Point,
     obstacles: &[Obstacle],
     supported: impl Fn(Point, Point) -> bool,
 ) -> Option<Point> {
-    let clear = |a, b| obstacles.iter().all(|o| o.clear(a, b));
-    let mut nodes = vec![from, aim];
+    let corner = way(from, aim, obstacles, &supported);
+    #[cfg(debug_assertions)]
+    assert_eq!(
+        corner,
+        nearest_first(
+            &places(from, aim, obstacles),
+            |a, b| obstacles.iter().all(|o| o.clear(a, b)),
+            supported
+        ),
+        "the way round is not the shortest there is"
+    );
+    corner
+}
+
+/// The first corner of the shortest way round `obstacles`.
+fn way(
+    from: Point,
+    aim: Point,
+    obstacles: &[Obstacle],
+    supported: impl Fn(Point, Point) -> bool,
+) -> Option<Point> {
+    let places = places(from, aim, obstacles);
+    let most = length(from, aim) + DETOUR;
+    let near = near(&places, most);
+    let bounds = bounds(near.iter().map(|&k| places[k]));
+    // What stands beside all of these places stands in no leg between them.
+    let among: Vec<_> = obstacles.iter().filter(|o| !o.beside(&bounds)).collect();
+    Legs::new(&places, supported).first_corner(
+        (&near, most),
+        &|a, b| among.iter().all(|o| o.clear(a, b)),
+        &|a, b| obstacles.iter().all(|o| o.clear(a, b)),
+    )
+}
+
+/// The places a way from `from` to `aim` may turn at, after those two: the corners round each obstacle, and where the
+/// straight line passes from one face of a load to the next.
+fn places(from: Point, aim: Point, obstacles: &[Obstacle]) -> Vec<Point> {
+    let mut places = vec![from, aim];
     let mut offer = |p| {
-        // Each place once: a second one at the same spot has the same legs, and is never the earlier.
-        if !nodes.contains(&p) && clear(p, p) {
-            nodes.push(p);
+        if p != from && p != aim {
+            places.push(p);
         }
     };
     for obstacle in obstacles {
@@ -261,19 +312,36 @@ fn detour(
             Obstacle::Holder { corners, .. } => corners.iter().copied().for_each(&mut offer),
         }
     }
-    let mut legs = Legs::new(&nodes, clear, &supported);
-    let corner = legs.first_corner();
-    #[cfg(debug_assertions)]
-    assert_eq!(
-        corner,
-        nearest_first(&nodes, |a, b| clear(a, b) && supported(a, b)),
-        "the way round is not the shortest there is"
-    );
-    corner
+    places
 }
 
-/// After so many legs without ground a way asks for the ground of each leg as it comes to it ([`Legs::first_corner`]).
-const STRUCK: usize = 8;
+/// Which of `places` a way of at most `most` from the first to the second may touch. A leg's length is rounded down, by
+/// less than one, and a way has fewer legs than there are places.
+fn near(places: &[Point], most: u128) -> Vec<usize> {
+    let (from, aim) = (places[0], places[1]);
+    let reach = most + places.len() as u128;
+    let half = i128::try_from(reach).unwrap_or(i128::MAX) / 2 + 1;
+    // Further from the middle of the line than half the way, along one axis.
+    let aside = |p: Point, k: usize| {
+        let twice = 2 * i128::from(p[k]) - i128::from(from[k]) - i128::from(aim[k]);
+        twice.abs() / 2 > half
+    };
+    (0..places.len())
+        .filter(|&k| {
+            let p = places[k];
+            !aside(p, 0) && !aside(p, 1) && length(from, p) + length(p, aim) <= reach
+        })
+        .collect()
+}
+
+/// The corners of the box round `points`.
+fn bounds(points: impl Iterator<Item = Point>) -> Quad {
+    let start = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
+    let [x0, z0, x1, z1] = points.fold(start, |b, [x, z]| {
+        [b[0].min(x), b[1].min(z), b[2].max(x), b[3].max(z)]
+    });
+    [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]
+}
 
 /// What is known of the leg from one place of a way to another.
 #[derive(Clone, Copy, PartialEq)]
@@ -285,95 +353,132 @@ enum Leg {
     Barred,
 }
 
-/// The legs between the places a way may take: where it begins, the goal at index 1, then the corners, each place once.
-/// Whether something stands in a leg is cheap to say, whether it has ground is not.
-struct Legs<'a, C, S> {
+/// Whether nothing stands in the leg between two points.
+type Clear<'c> = &'c dyn Fn(Point, Point) -> bool;
+
+/// The legs between the places a way may take ([`places`]), and what is known of them.
+struct Legs<'a, S> {
     places: &'a [Point],
-    clear: C,
     supported: S,
+    /// By place, whether one can be there with nothing in the way; the first two are where the way begins and ends.
+    fit: Vec<Option<bool>>,
     /// By place, once a leg from there was looked at, and by the place the leg goes to.
     known: Vec<Vec<Leg>>,
-    searches: usize,
 }
 
-impl<'a, C: Fn(Point, Point) -> bool, S: Fn(Point, Point) -> bool> Legs<'a, C, S> {
-    fn new(places: &'a [Point], clear: C, supported: S) -> Self {
+impl<'a, S: Fn(Point, Point) -> bool> Legs<'a, S> {
+    fn new(places: &'a [Point], supported: S) -> Self {
+        let mut fit = vec![None; places.len()];
+        fit[..2].fill(Some(true));
         Self {
             places,
-            clear,
             supported,
+            fit,
             known: vec![Vec::new(); places.len()],
-            searches: 0,
         }
     }
 
-    /// First place of the shortest way whose legs all are clear and have ground, to the goal.
+    /// First place of the shortest way to the goal whose legs all are clear and have ground.
     ///
-    /// The shortest way is found as if every clear leg had ground, and only its own legs are asked, from its beginning;
-    /// one that has none is struck and the way is found again. What is found so is the shortest there is: the search
-    /// left out no leg that may be taken. Of equal ways it is the same one, since a leg too many never goes before an
-    /// equal one that comes earlier. No leg is asked that a search asking each leg it comes to would not ask: the way
-    /// to where it begins is firm by then, and shorter than any to the goal. Where many legs have no ground such a
-    /// search ends it, so there are [`STRUCK`] + 1 at the most.
-    fn first_corner(&mut self) -> Option<Point> {
-        while self.searches < STRUCK {
-            let way = self.shortest(Self::open)?;
-            if way.windows(2).all(|leg| self.firm(leg[0], leg[1])) {
-                return Some(self.places[way[1]]);
+    /// First among the places `near`, all that a way of at most `most` may touch, with `among`, which says as `clear`
+    /// does for those: where that finds a way so short, no other is shorter. It is found as if every clear leg had
+    /// ground, and only its own legs are asked, from its beginning; one that has none is struck and the way is found
+    /// again. The search left out no leg that may be taken, so a way whose legs all have ground is the shortest.
+    /// Otherwise every place is looked at, and a leg is asked as it takes the place it goes to.
+    ///
+    /// Of equal ways each gives the one a search gives that asks every leg it comes to: the places keep their order,
+    /// and a leg too many never goes before an equal one that comes earlier. None asks for ground such a search would
+    /// not ask, and none asks twice.
+    fn first_corner(
+        &mut self,
+        (near, most): (&[usize], u128),
+        among: Clear<'_>,
+        clear: Clear<'_>,
+    ) -> Option<Point> {
+        // Where no leg here has ground at the beginning, a way among these is not looked for.
+        if near.iter().any(|&j| j != 0 && self.firm(0, j, among)) {
+            for _ in 0..STRUCK {
+                let found = self.shortest(near, among, false);
+                let Some((way, _)) = found.filter(|(_, long)| *long <= most) else {
+                    break;
+                };
+                if way.windows(2).all(|leg| self.firm(leg[0], leg[1], among)) {
+                    return Some(self.places[way[1]]);
+                }
             }
         }
-        self.shortest(Self::firm).map(|way| self.places[way[1]])
+        let all: Vec<_> = (0..self.places.len()).collect();
+        let (way, _) = self.shortest(&all, clear, true)?;
+        Some(self.places[way[1]])
+    }
+
+    fn fits(&mut self, k: usize, clear: Clear<'_>) -> bool {
+        let p = self.places[k];
+        *self.fit[k].get_or_insert_with(|| clear(p, p))
     }
 
     /// Whether the leg may be one, as far as is known without asking for its ground.
-    fn open(&mut self, i: usize, j: usize) -> bool {
+    fn open(&mut self, i: usize, j: usize, clear: Clear<'_>) -> bool {
         if self.known[i].is_empty() {
             self.known[i] = vec![Leg::Unseen; self.places.len()];
         }
         if self.known[i][j] == Leg::Unseen {
-            self.known[i][j] = match (self.clear)(self.places[i], self.places[j]) {
-                true => Leg::Open,
-                false => Leg::Barred,
-            };
+            let open = self.fits(j, clear) && clear(self.places[i], self.places[j]);
+            self.known[i][j] = if open { Leg::Open } else { Leg::Barred };
         }
         self.known[i][j] != Leg::Barred
     }
 
     /// Whether the leg is one. Its ground is asked for once.
-    fn firm(&mut self, i: usize, j: usize) -> bool {
-        if self.open(i, j) && self.known[i][j] == Leg::Open {
-            self.known[i][j] = match (self.supported)(self.places[i], self.places[j]) {
-                true => Leg::Firm,
-                false => Leg::Barred,
-            };
+    fn firm(&mut self, i: usize, j: usize, clear: Clear<'_>) -> bool {
+        if self.open(i, j, clear) && self.known[i][j] == Leg::Open {
+            let firm = (self.supported)(self.places[i], self.places[j]);
+            self.known[i][j] = if firm { Leg::Firm } else { Leg::Barred };
         }
         self.known[i][j] == Leg::Firm
     }
 
-    /// The places of the shortest way to the goal over the legs that `may` be taken.
-    fn shortest(&mut self, may: fn(&mut Self, usize, usize) -> bool) -> Option<Vec<usize>> {
-        self.searches += 1;
+    /// The shortest way to the goal over the places `of`, and its length: over the clear legs, or, `asked`, over those
+    /// that have ground too, each asked when the place it goes to is taken. A place whose leg has none waits for its
+    /// next best one.
+    fn shortest(
+        &mut self,
+        of: &[usize],
+        clear: Clear<'_>,
+        asked: bool,
+    ) -> Option<(Vec<usize>, u128)> {
         let n = self.places.len();
         let mut distance = vec![u128::MAX; n];
-        let mut visited = vec![false; n];
         let mut before = vec![0; n];
+        let mut visited = vec![false; n];
+        let mut taken = Vec::new();
         distance[0] = 0;
         loop {
-            let i = (0..n)
+            let i = (of.iter().copied())
                 .filter(|&k| !visited[k] && distance[k] != u128::MAX)
                 .min_by_key(|&k| distance[k])?;
+            if asked && i != 0 && !self.firm(before[i], i, clear) {
+                distance[i] = u128::MAX;
+                for &k in &taken {
+                    let d = distance[k] + length(self.places[k], self.places[i]);
+                    if d < distance[i] && self.open(k, i, clear) {
+                        (distance[i], before[i]) = (d, k);
+                    }
+                }
+                continue;
+            }
             if i == 1 {
                 break;
             }
             visited[i] = true;
-            for j in 0..n {
+            taken.push(i);
+            for &j in of {
                 if visited[j] {
                     continue;
                 }
                 let d = distance[i] + length(self.places[i], self.places[j]);
-                if d < distance[j] && may(self, i, j) {
-                    distance[j] = d;
-                    before[j] = i;
+                if d < distance[j] && self.open(i, j, clear) {
+                    (distance[j], before[j]) = (d, i);
                 }
             }
         }
@@ -382,7 +487,7 @@ impl<'a, C: Fn(Point, Point) -> bool, S: Fn(Point, Point) -> bool> Legs<'a, C, S
             way.push(before[k]);
         }
         way.reverse();
-        Some(way)
+        Some((way, distance[1]))
     }
 }
 
@@ -391,9 +496,16 @@ fn length(a: Point, b: Point) -> u128 {
     dot(d, d).isqrt() as u128
 }
 
-/// The same first place, by a search that asks every leg it comes to: what [`Legs::first_corner`] is held to.
+/// The same first place, by a search over every place that asks every leg it comes to: what [`way`] is held to.
 #[cfg(any(test, debug_assertions))]
-fn nearest_first(nodes: &[Point], visible: impl Fn(Point, Point) -> bool) -> Option<Point> {
+fn nearest_first(
+    places: &[Point],
+    clear: impl Fn(Point, Point) -> bool,
+    supported: impl Fn(Point, Point) -> bool,
+) -> Option<Point> {
+    let (ends, corners) = places.split_at(2);
+    let mut nodes = ends.to_vec();
+    nodes.extend(corners.iter().copied().filter(|&p| clear(p, p)));
     let mut distance = vec![u128::MAX; nodes.len()];
     let mut visited = vec![false; nodes.len()];
     let mut first = vec![None; nodes.len()];
@@ -412,7 +524,7 @@ fn nearest_first(nodes: &[Point], visible: impl Fn(Point, Point) -> bool) -> Opt
                 continue;
             }
             let d = distance[i] + length(a, b);
-            if d < distance[j] && visible(a, b) {
+            if d < distance[j] && clear(a, b) && supported(a, b) {
                 distance[j] = d;
                 first[j] = first[i].or(Some(b));
             }
@@ -619,129 +731,235 @@ mod tests {
         }
     }
 
-    /// Asks, in the order they were asked, of a search over a made-up ground.
-    type Asked = std::cell::RefCell<Vec<(Point, Point)>>;
-
-    /// #8109: ways among a few places on a small grid, so that many are of equal length, with legs barred and legs
-    /// without ground at random. The first corner is that of the search that asks every leg it comes to, no leg is
-    /// asked that it does not ask, none twice, and the searches have an end.
-    #[test]
-    fn i8109_a_way_asks_only_its_own_legs_for_ground_and_is_the_same() {
-        let mut x = 8109_u64;
-        let mut next = |n: u64| {
-            x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
-            let mut z = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-            (z ^ (z >> 31)) % n
-        };
-        let (mut ways, mut none, mut ties, mut ended) = (0, 0, 0, 0);
-        let (mut few, mut all) = (0, 0);
-        for _ in 0..80_000 {
-            let (side, count) = (2 + next(5), 2 + next(14) as usize);
-            let mut places: Vec<Point> = Vec::new();
-            for _ in 0..count {
-                let p = [next(side) as i64, next(side) as i64];
-                if !places.contains(&p) {
-                    places.push(p);
-                }
-            }
-            if places.len() < 2 {
-                continue;
-            }
-            // Of ten legs, how many are barred and how many have no ground: from none to all.
-            let (barred, bare, seed) = (next(8), next(11), next(u64::MAX));
-            let of = |a: Point, b: Point, salt: u64| {
-                let key = [a[0], a[1], b[0], b[1]].iter().fold(seed ^ salt, |h, &v| {
-                    (h ^ v as u64).wrapping_mul(0x100_0000_01b3).rotate_left(23)
-                });
-                (key ^ (key >> 31)).wrapping_mul(0x94d0_49bb_1331_11eb) >> 40
-            };
-            let clear = |a: Point, b: Point| of(a, b, 1) % 10 >= barred;
-            let ground = |a: Point, b: Point| of(a, b, 2) % 10 >= bare;
-            let every = Asked::default();
-            let was = nearest_first(&places, |a, b| {
-                clear(a, b) && {
-                    every.borrow_mut().push((a, b));
-                    ground(a, b)
-                }
-            });
-            let own = Asked::default();
-            let mut legs = Legs::new(&places, clear, |a, b| {
-                own.borrow_mut().push((a, b));
-                ground(a, b)
-            });
-            let now = legs.first_corner();
-            let searches = legs.searches;
-            assert_eq!(now, was, "{places:?}");
-            let (every, own) = (every.into_inner(), own.into_inner());
-            assert!(own.iter().all(|leg| every.contains(leg)), "{places:?}");
-            assert!((1..own.len()).all(|i| !own[..i].contains(&own[i])));
-            assert!(searches <= STRUCK + 1);
-            // Of equal ways the other one, where there is one: the goal and the corners the other way about.
-            let mut turned = places.clone();
-            turned[2..].reverse();
-            let other = nearest_first(&turned, |a, b| clear(a, b) && ground(a, b));
-            ways += usize::from(was.is_some());
-            none += usize::from(was.is_none());
-            ties += usize::from(other != was);
-            ended += usize::from(searches == STRUCK + 1);
-            few += own.len();
-            all += every.len();
-        }
-        assert!(
-            ways > 5_000 && none > 5_000 && ties > 500 && ended > 100,
-            "{ways} {none} {ties} {ended}"
-        );
-        println!("asked {few} of {all}; ways {ways}, none {none}, ties {ties}, ended {ended}");
-        assert!(few < all, "{few} of {all}");
+    thread_local! {
+        /// How often an obstacle was asked whether it stands in a leg.
+        pub(super) static LOOKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     }
 
-    /// #8109: a long load and its four holders on level ground, passed by one walker: the ground is asked for the legs
-    /// of the way taken. Where no leg has any, as often as before and no more.
-    #[test]
-    fn i8109_a_way_round_a_load_asks_the_ground_a_few_times() {
-        let size = Size::Standard;
-        let ring = [
-            [-2_000_000, -200_000],
-            [2_000_000, -200_000],
-            [2_000_000, 200_000],
-            [-2_000_000, 200_000],
-        ];
-        let holders = [
-            [-1_500_000, 500_000],
-            [1_500_000, 500_000],
-            [-1_500_000, -500_000],
-            [1_500_000, -500_000],
-        ];
-        let mut obstacles = vec![Obstacle::material(ring, size)];
-        obstacles.extend(holders.map(|at| Obstacle::holder(at, size, size)));
-        let clear = |a, b| obstacles.iter().all(|o| o.clear(a, b));
-        let (from, aim) = ([0, -3_000_000], [100_000, 3_000_000]);
-        let mut places = vec![from, aim];
-        for o in &obstacles {
-            let corners = match o {
-                Obstacle::Material { corners, .. } => &corners[..],
-                Obstacle::Holder { corners, .. } => &corners[..],
-            };
-            places.extend(corners.iter().filter(|&&p| clear(p, p)));
+    /// Numbers that look drawn, the same ones in every run.
+    struct Drawn(u64);
+
+    impl Drawn {
+        fn next(&mut self, n: u64) -> u64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            mixed(self.0) % n
         }
-        for level in [true, false] {
+
+        fn between(&mut self, low: i64, high: i64) -> i64 {
+            low + self.next((high - low) as u64) as i64
+        }
+
+        /// A point at most `off` from `p` along each axis.
+        fn beside(&mut self, p: Point, off: i64) -> Point {
+            p.map(|v| v + self.between(-off, off))
+        }
+    }
+
+    fn mixed(x: u64) -> u64 {
+        let z = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        let z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    /// Of ten legs, `of` as if at random, always the same ones.
+    fn some(seed: u64, a: Point, b: Point, of: u64) -> bool {
+        let key = [a[0], a[1], b[0], b[1]];
+        key.iter().fold(seed, |h, &v| mixed(h ^ v as u64)) % 10 < of
+    }
+
+    /// The legs asked for ground in one search.
+    type Asked = std::cell::RefCell<Vec<(Point, Point)>>;
+
+    /// How many legs are in each: every one of `own` is in `every`, at least as often.
+    fn within(own: Asked, every: Asked) -> [usize; 2] {
+        let (mut own, mut every) = (own.into_inner(), every.into_inner());
+        let asked = [own.len(), every.len()];
+        own.sort_unstable();
+        every.sort_unstable();
+        let mut left = every.into_iter();
+        assert!(own.iter().all(|a| left.any(|b| *a == b)));
+        asked
+    }
+
+    /// #8109: ways among a few places on a small grid, so that many are of equal length and some places the same, with
+    /// legs barred and legs without ground at random. The first corner is that of the search that asks every leg it
+    /// comes to, however far from the line a way is looked for first, and no leg is asked that it does not ask.
+    #[test]
+    fn i8109_a_way_asks_few_legs_for_ground_and_is_the_same() {
+        let mut x = Drawn(8109);
+        let (mut ways, mut none, mut ties) = (0, 0, 0);
+        let mut asked = [0, 0];
+        for _ in 0..80_000 {
+            let (side, count) = (2 + x.next(5), x.next(18));
+            let mut at = || [x.next(side) as i64, x.next(side) as i64];
+            let (from, aim) = (at(), at());
+            if from == aim {
+                continue;
+            }
+            let mut places = vec![from, aim];
+            places.extend((0..count).map(|_| at()).filter(|&p| p != from && p != aim));
+            // From no leg barred, and none without ground, to most barred and all without.
+            let (barred, bare, seed) = (x.next(8), x.next(11), x.next(u64::MAX));
+            let clear = |a: Point, b: Point| !some(seed, a, b, barred);
+            let ground = |a: Point, b: Point| !some(!seed, a, b, bare);
             let (every, own) = (Asked::default(), Asked::default());
-            let was = nearest_first(&places, |a, b| {
-                clear(a, b) && {
-                    every.borrow_mut().push((a, b));
-                    level
+            let asks = |list: &Asked, a: Point, b: Point| {
+                list.borrow_mut().push((a, b));
+                ground(a, b)
+            };
+            let was = nearest_first(&places, clear, |a, b| asks(&every, a, b));
+            let most = length(from, aim) + u128::from(x.next(4));
+            let near = near(&places, most);
+            let now = Legs::new(&places, |a, b| asks(&own, a, b)).first_corner(
+                (&near, most),
+                &clear,
+                &clear,
+            );
+            assert_eq!(now, was, "{places:?}");
+            let [few, all] = within(own, every);
+            asked = [asked[0] + few, asked[1] + all];
+            // Of equal ways the other one, where there is one: the corners the other way about.
+            let mut turned = places.clone();
+            turned[2..].reverse();
+            ways += usize::from(was.is_some());
+            none += usize::from(was.is_none());
+            ties += usize::from(nearest_first(&turned, clear, ground) != was);
+        }
+        println!("legs asked {asked:?}; ways {ways}, none {none}, ties {ties}");
+        assert!(ways > 5_000 && none > 5_000 && ties > 500);
+        assert!(asked[0] < asked[1]);
+    }
+
+    /// A load `long` and `thick` to each side of `at`, turned, and somebody holding it at each end.
+    fn held(at: Point, [long, thick]: Point, [c, s, r]: [i64; 3]) -> ([Obstacle; 3], Quad) {
+        let size = Size::Standard;
+        let put = |u: i64, v: i64| [at[0] + (c * u - s * v) / r, at[1] + (s * u + c * v) / r];
+        let ring = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(|[u, v]| put(u * long, v * thick));
+        let hand = |end: i64| Obstacle::holder(put(end * (long + 300_000), 0), size, size);
+        ([Obstacle::material(ring, size), hand(-1), hand(1)], ring)
+    }
+
+    /// `loads` standing about, from a box to a plank of 16 m, and a walk between two points, of which one in three is
+    /// beside a load or in its room.
+    fn yard(x: &mut Drawn, loads: usize) -> (Point, Point, Vec<Obstacle>) {
+        let turns = [
+            [1, 0, 1],
+            [3, 4, 5],
+            [5, 12, 13],
+            [-7, 24, 25],
+            [-20, 21, 29],
+        ];
+        let wide = 3_000_000 + 1_500 * (loads as i64 * 1_000_000).isqrt();
+        let (mut obstacles, mut rings) = (Vec::new(), Vec::new());
+        for _ in 0..loads {
+            let most = [800_000, 3_000_000, 8_000_000][x.next(3) as usize];
+            let half = [x.between(300_000, most), x.between(50_000, 700_000)];
+            let (all, ring) = held(x.beside([0, 0], wide), half, turns[x.next(5) as usize]);
+            obstacles.extend(all);
+            rings.push(ring);
+        }
+        let ends = [(); 2].map(|()| match x.next(3) {
+            0 => {
+                let ring = rings[x.next(loads as u64) as usize];
+                let corner = ring[x.next(4) as usize];
+                x.beside(corner, 700_000)
+            }
+            _ => x.beside([0, 0], 2 * wide),
+        });
+        (ends[0], ends[1], obstacles)
+    }
+
+    /// #8109: the way round among loads and holders, from one load to fifty, on level ground (0), on ground with none
+    /// at all (1), on a level patch about the walker (2), and with some legs without ground (3): the corner is that of
+    /// the search over every place. No more legs are asked for ground, and where none has any no obstacle is looked at
+    /// more often. An obstacle left out near the line stands in no leg there.
+    #[test]
+    fn i8109_the_way_round_many_loads_is_the_same_and_asks_less() {
+        let mut x = Drawn(10_343);
+        for (loads, rounds) in [(1, 120), (2, 120), (4, 80), (8, 24), (20, 6), (50, 2)] {
+            for kind in 0..4 {
+                let (mut asked, mut looks) = ([0, 0], [0, 0]);
+                let (mut ways, mut done, mut left) = (0, 0, 0);
+                while done < rounds {
+                    let (from, aim, obstacles) = yard(&mut x, loads);
+                    let clear = |a, b| obstacles.iter().all(|o| o.clear(a, b));
+                    if from == aim || clear(from, aim) || !clear(aim, aim) {
+                        continue;
+                    }
+                    done += 1;
+                    let seed = x.next(u64::MAX);
+                    let patch = |p: Point| length(p, from) < 2_500_000;
+                    let ground = |a: Point, b: Point| match kind {
+                        0 => true,
+                        1 => false,
+                        2 => patch(a) && patch(b),
+                        _ => !some(seed, a, b, 4),
+                    };
+                    let (every, own) = (Asked::default(), Asked::default());
+                    let asks = |list: &Asked, a: Point, b: Point| {
+                        list.borrow_mut().push((a, b));
+                        ground(a, b)
+                    };
+                    let places = places(from, aim, &obstacles);
+                    let start = LOOKS.get();
+                    let was = nearest_first(&places, clear, |a, b| asks(&every, a, b));
+                    let then = LOOKS.get();
+                    let now = way(from, aim, &obstacles, |a, b| asks(&own, a, b));
+                    let look = [LOOKS.get() - then, then - start];
+                    assert_eq!(now, was);
+                    assert!(kind != 1 || look[0] <= look[1], "{look:?}");
+                    looks = [looks[0] + look[0], looks[1] + look[1]];
+                    let [few, all] = within(own, every);
+                    asked = [asked[0] + few, asked[1] + all];
+                    ways += usize::from(was.is_some());
+                    if loads <= 8 {
+                        let near = near(&places, length(from, aim) + DETOUR);
+                        let near: Vec<_> = near.iter().map(|&k| places[k]).collect();
+                        let bounds = bounds(near.iter().copied());
+                        for o in obstacles.iter().filter(|o| o.beside(&bounds)) {
+                            left += 1;
+                            assert!(near.iter().all(|&a| near.iter().all(|&b| o.clear(a, b))));
+                        }
+                    }
                 }
-            });
-            let mut legs = Legs::new(&places, clear, |a, b| {
-                own.borrow_mut().push((a, b));
-                level
-            });
-            assert_eq!(legs.first_corner(), was);
-            assert_eq!(was.is_some(), level);
-            let (every, own) = (every.into_inner().len(), own.into_inner().len());
-            assert!(own <= every, "{own} of {every}");
-            assert!(!level || own <= 5 && every >= 3 * own, "{own} of {every}");
+                println!("{loads} loads, ground {kind}: {ways} ways of {rounds}, legs asked {asked:?}, looks {looks:?}, left out {left}");
+                assert!(kind != 0 || asked[0] < asked[1] && looks[0] <= looks[1]);
+            }
+        }
+    }
+
+    /// #8109: a plank whose middle is 11 m from the line and whose end reaches beside it, or only its room: the way
+    /// round the box in the middle keeps off it, and no leg goes through it.
+    #[test]
+    fn i8109_a_plank_that_reaches_in_from_far_off_is_kept_off() {
+        let (from, aim) = ([0, -2_000_000], [0, 2_000_000]);
+        let (first, _) = held([-200_000, 0], [600_000, 300_000], [1, 0, 1]);
+        let alone = way(from, aim, &first, |_, _| true).unwrap();
+        assert!(alone[0] > 0, "{alone:?}");
+        // From the end that lies in the way to one that ends short of the places the way may take.
+        for (end, turn) in [
+            (900_000, [1, 0, 1]),
+            (1_300_000, [1, 0, 1]),
+            (1_300_000, [24, 7, 25]),
+        ] {
+            let long = 10_000_000;
+            let [c, s, r] = turn;
+            let middle = [end + c * long / r, s * long / r];
+            let (plank, _) = held(middle, [long, 40_000], turn);
+            let places = places(from, aim, &first);
+            let near = near(&places, length(from, aim) + DETOUR);
+            let bounds = bounds(near.iter().map(|&k| places[k]));
+            assert!(!plank[0].beside(&bounds), "the plank is left out");
+            let (box_, _) = held([-200_000, 0], [600_000, 300_000], [1, 0, 1]);
+            let all: Vec<_> = box_.into_iter().chain(plank).collect();
+            let now = way(from, aim, &all, |_, _| true).unwrap();
+            let clear = |a, b| all.iter().all(|o| o.clear(a, b));
+            assert!(clear(from, now));
+            assert_eq!(
+                Some(now),
+                nearest_first(&super::places(from, aim, &all), clear, |_, _| true)
+            );
+            assert_ne!(now, alone, "the plank changes nothing");
         }
     }
 }
