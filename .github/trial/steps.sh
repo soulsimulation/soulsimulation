@@ -13,6 +13,8 @@ case "$1" in
     say entry-tests node --test tools/entry/*.test.mjs
     say form-rules pnpm --filter ./packages/form-rules test
     say wheels node --test apps/web/src/gen-mesh/rolling.test.ts
+    say page node --test apps/web/src/v2-engine/take-bodies.test.ts apps/web/src/v2-engine/take-rides.test.ts apps/web/vite.test.ts
+    say typecheck pnpm typecheck
     say compiler pnpm --filter ./packages/world-compiler test ;;
   acts)
     say acts cargo test -p worldd --locked --no-fail-fast --test acts
