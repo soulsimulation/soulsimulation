@@ -19,7 +19,8 @@
 //! - **An edit under it.** It brakes on the way it had, is put down where it comes to stand, its course taken away, and
 //!   is laid again from there. Where it cannot be, because its way or its stops are gone, it stays there as an ordinary
 //!   thing that stands, says why by name, and its riders get off. With riders in it, it is never moved to a new way
-//!   beside it.
+//!   beside it; with nobody in it, it is drawn onto its way only where no body, load, booked ground or solid thing is
+//!   between, and says who or that something is while it waits for that.
 //! - **A restart** finds course, calls and where it was last put down in the log and goes on with them. What a tick asks
 //!   is where the course has it now and whether that is where it was put down, never whether an arrival was seen.
 //!
@@ -98,6 +99,9 @@ struct Kept {
     put: Vec3,
     /// Something was written for it, with this course: the next tick finds that in the tree, or goes on from what is there.
     wrote: Option<Option<Course>>,
+    /// The ground it is to be drawn over to stand on its way, and what moves or is booked there, once that was asked
+    /// ([`Lines::asked`]).
+    draws: Option<(Swept, Option<Met>)>,
     /// Nothing is done for it before this world time.
     rest: Micros,
 }
@@ -205,6 +209,20 @@ impl Under {
         leg.stop.map(|_| phase - into + leg.start + leg.dur)
     }
 
+    /// The last of its stand at the stop it is at at `phase`, or at the next it comes to, both of its course's own time: by
+    /// then it stands, whatever it brakes for. So it comes to stand between two stops or at one, and never rolls off a
+    /// stop with its clock stopped.
+    fn latest(&self, phase: Micros) -> Micros {
+        let t = self.table();
+        let into = phase.rem_euclid(t.period);
+        let on = t.legs.partition_point(|l| l.start <= into).max(1) - 1;
+        let begins = phase - into;
+        let laps = [(&t.legs[on..], begins), (&t.legs[..], begins + t.period)];
+        let mut legs = (laps.into_iter()).flat_map(|(l, at)| l.iter().map(move |l| (l, at)));
+        let stop = legs.find(|(l, _)| l.stop.is_some());
+        stop.map_or(Micros::MAX, |(l, at)| at + l.start + l.dur - 1)
+    }
+
     /// The ground it goes over in a span of its course's own time, in two where a lap ends in it: each with the time its
     /// lap begins.
     fn over(&self, [from, to]: [Micros; 2]) -> Vec<(Micros, Swept)> {
@@ -245,6 +263,7 @@ impl Under {
         let [phase, stands] = self.going.span(at);
         let Some(stood) = self.stood() else {
             if let Some((by, who)) = self.first([phase, stands], met) {
+                let by = by.min(self.latest(phase));
                 self.clock(at, 0, self.going.within(at, by))?;
                 self.held = Some(Held::by(who, at));
             }
@@ -252,8 +271,9 @@ impl Under {
         };
         if at < stood {
             if let Some((by, who)) = self.first([phase, stands], met)
-                && by + 50_000 < stands
+                && by.min(self.latest(phase)) + 50_000 < stands
             {
+                let by = by.min(self.latest(phase));
                 self.clock(at, 0, self.going.within(at, by))?;
                 self.held.get_or_insert(Held::by(who, at));
             }
@@ -328,8 +348,9 @@ impl Under {
 #[derive(Default)]
 pub struct Lines {
     kept: BTreeMap<Id, Kept>,
-    /// Whether the world was read for them.
+    /// Whether the world was read for them, and whether it ever was.
     read: bool,
+    known: bool,
     /// Those put down in what the last tick wrote, their riders in them.
     down: BTreeSet<Id>,
     /// When it was last asked whether the world has to stay awake for them, and the answer ([`Lines::awake`]).
@@ -345,6 +366,9 @@ pub struct On<'a> {
     pub town: &'a Town,
     pub now: Micros,
     pub tick: Micros,
+    /// Whether everybody may be told of the one with this id ([`crate::closed::Closed::tells_of`]): it says for whom it
+    /// waits on its own node, which every reader of it has.
+    pub told: &'a dyn Fn(Id) -> bool,
 }
 
 /// The number a field holds, mm, in µm.
@@ -570,6 +594,7 @@ impl Kept {
             said: Calls::default(),
             put,
             wrote: None,
+            draws: None,
             rest: Micros::MIN,
         };
         slots.stands(thing);
@@ -585,14 +610,20 @@ impl Kept {
                 station: c.station,
                 stop: 0,
             });
+            // At a stop it waits for one who gets on or off, or walks to it; else it is held by what is before it, there
+            // or between two stops.
+            let since = course.going.clock.map_or(on.now, |c| c.since);
+            let boards = said.waits.filter(|_| said.at.is_some()).and_then(|w| {
+                let crossing = slots.unsettled(thing).map(|who| (who, None));
+                let walks = w.1.map(|until| (w.0.unwrap_or(thing), Some(until)));
+                walks.or(crossing)
+            });
             let line = Line {
                 calls: calls.collect(),
                 at: said.at,
-                waiting: said.waits.filter(|_| said.at.is_some()).map(|(who, _)| who),
-                until: said
-                    .waits
-                    .filter(|_| said.at.is_some())
-                    .and_then(|(_, until)| until),
+                waiting: boards.map(|(who, _)| who),
+                walks: boards.is_some_and(|(_, until)| until.is_some()),
+                until: boards.map(|(_, until)| until.unwrap_or(since.saturating_add(waits))),
                 wake: Micros::MIN,
             };
             let as_laid = same.is_some_and(|(laid, calls)| {
@@ -608,14 +639,16 @@ impl Kept {
                 && let Ok(mut under) = Under::new(course, line, make, top)
                 && slots.calls(thing, &under.course, put, stops, waits).is_ok()
             {
-                // It stood between two stops for this one, put down there or not yet.
+                // It stood for this one, between two stops put down there or not yet. Whether its way is free is asked
+                // anew, half a second long.
                 under.held = said
                     .waits
-                    .filter(|_| said.at.is_none())
+                    .filter(|_| boards.is_none())
                     .map(|(who, until)| Held {
-                        down: until.is_none(),
-                        ..Held::by(who, on.now)
+                        down: said.at.is_none() && until.is_none(),
+                        ..Held::by(who.unwrap_or(thing), on.now)
                     });
+                slots.shuts(thing, under.line.until);
                 kept.under = Some(under);
                 // One that was braking to be laid again when the world closed is.
                 kept.lay = !as_laid || (stands && said.waits.is_none());
@@ -633,6 +666,22 @@ impl Kept {
 }
 
 impl Found {
+    /// What solid thing stands where `thing` is drawn over `way` to its line.
+    fn between(&self, on: &On<'_>, thing: Id, way: &Swept) -> Option<Option<Id>> {
+        let [lo, hi] = way.bounds;
+        let boxes = on.town.boxes_near([lo[0], lo[1], hi[0], hi[1]], thing);
+        let boxes: Vec<(Id, &Solid)> = boxes.collect();
+        let tops = on.town.open_ground().and_then(|(_, tops)| tops);
+        let own = placed(on.live, thing).map_or(0, |(p, _)| p.position.y);
+        let height = |p: Xz| {
+            tops.as_ref()
+                .and_then(|t| t.height_at(p[0], p[1]))
+                .unwrap_or(own)
+        };
+        let met = lines::blocked(&self.make, way, &boxes, self.top, height);
+        met.map(|(_, whose)| Some(whose))
+    }
+
     /// The line laid from this: its course from its first call, and its calls as they are said.
     fn lay(&self, on: &On<'_>, thing: Id) -> R<(lines::Laid, Vec<Said>)> {
         let Some(way) = &self.way else {
@@ -727,9 +776,41 @@ impl Lines {
         out
     }
 
-    /// Whether none is under way.
+    /// Whether none is under way or asks for the ground to its way.
     pub fn is_empty(&self) -> bool {
-        self.kept.values().all(|k| k.under.is_none())
+        self.kept
+            .values()
+            .all(|k| k.under.is_none() && k.draws.is_none())
+    }
+
+    /// The things to be drawn onto their ways, each with the ground it goes over there: whoever knows the bodies, the
+    /// loads and what is booked [answers](Lines::answer) before the tick.
+    pub(crate) fn asked(&self) -> Vec<(Id, Swept)> {
+        let asks = |(&id, k): (&Id, &Kept)| Some((id, k.draws.as_ref()?.0.clone()));
+        self.kept.iter().filter_map(asks).collect()
+    }
+
+    pub(crate) fn answer(&mut self, thing: Id, met: Met) {
+        if let Some((_, answer)) = self.kept.get_mut(&thing).and_then(|k| k.draws.as_mut()) {
+            *answer = Some(met);
+        }
+    }
+
+    /// Whether two of them come so near each other on their ways that one could stand in the other's: asleep each goes by
+    /// its course alone, so the world stays awake for them.
+    fn meet(&self) -> bool {
+        let way = |(_, u): (Id, &Under)| {
+            let legs = u.table().legs.iter().filter(|l| l.stop.is_none());
+            let line: Vec<Xz> = legs
+                .flat_map(|l| [[l.from.x, l.from.z], [l.to.x, l.to.z]])
+                .collect();
+            (line, u.going.make.reach())
+        };
+        let ways: Vec<(Vec<Xz>, i64)> = self.under_way().map(way).collect();
+        ways.iter().enumerate().any(|(k, (a, far))| {
+            let mut others = ways[k + 1..].iter();
+            others.any(|(b, r)| lines::apart(a, b) < far + r)
+        })
     }
 
     fn under_way(&self) -> impl Iterator<Item = (Id, &Under)> {
@@ -798,7 +879,7 @@ impl Lines {
         {
             return awake;
         }
-        let awake = self.kept.values().any(|k| k.awake(standing));
+        let awake = self.kept.values().any(|k| k.awake(standing)) || self.meet();
         *last = Some((now, awake));
         awake
     }
@@ -832,11 +913,34 @@ impl Lines {
             }
             true
         });
+        // One the log has on its way whose entry says no line any more is brought to a stand and put down.
+        let left = match std::mem::replace(&mut self.known, true) {
+            true => Vec::new(),
+            false => under_way(on.live, on.town.ground),
+        };
+        for thing in left {
+            if !found.contains_key(&thing) {
+                let kept = Kept::restored(on, slots, thing, None);
+                self.kept.insert(thing, kept);
+            }
+        }
         for (thing, f) in found {
             let kept = Kept::restored(on, slots, thing, Some(f));
             self.kept.insert(thing, kept);
         }
     }
+}
+
+/// The things on `ground` that go from stop to stop as the log has it.
+fn under_way(live: &Tree, ground: Id) -> Vec<Id> {
+    let ground = live.handle(ground);
+    let all = ground.and_then(|h| live.children(h).ok()).unwrap_or(&[]);
+    let calls = |n: &NodeRef<'_>| n.fields().get(&F_CALLS).and_then(Calls::read);
+    all.iter()
+        .filter_map(|&h| live.node(h))
+        .filter(|n| calls(n).is_some_and(|c| !c.calls.is_empty()))
+        .map(|n| n.id())
+        .collect()
 }
 
 impl Kept {
@@ -909,7 +1013,7 @@ impl Kept {
                 out.push(set(thing, F_COURSE, Value::Map(BTreeMap::new())));
             }
         };
-        let mut out = Vec::new();
+        let (mut out, mut again) = (Vec::new(), false);
         let Some(found) = &self.found else {
             ends(&mut out);
             out.extend(self.says(thing, Calls::default()));
@@ -917,6 +1021,7 @@ impl Kept {
         };
         // With somebody in it, it goes on from where it stands and is moved nowhere.
         let aboard = slots.holder(thing).is_some();
+        let draws = self.draws.take();
         let laid = found.lay(on, thing).and_then(|(laid, calls)| {
             let (_, here) = placed(on.live, thing)?;
             let at_stop = if aboard { AS_ONE.0 } else { lines::MEET };
@@ -924,22 +1029,53 @@ impl Kept {
             let under = Under::new(course, Line::new(laid.calls), found.make.clone(), found.top)?;
             let (to, yaw, _) = under.here(on.now)?;
             let far = lines::off(&[here.at], [to.x, to.z]);
-            if aboard && (far > AS_ONE.0 || turn(yaw, here.yaw).abs() > AS_ONE.1) {
-                return Err(refusal(
-                    lines::OFF_WAY,
-                    format!(
-                        "it stands {} mm off its way with somebody in it: it goes on once they have got off",
-                        far / 1000
-                    ),
-                ));
+            let by = turn(yaw, here.yaw).abs();
+            let drawn = far > AS_ONE.0 || by > AS_ONE.1;
+            let off = |why: &str| {
+                let turned = match by > AS_ONE.1 {
+                    true => format!(" and turned {} degrees from it", by / 1000),
+                    false => String::new(),
+                };
+                let words = format!("it stands {} mm off its way{turned}, {why}", far / 1000);
+                refusal(lines::OFF_WAY, words)
+            };
+            if drawn && aboard {
+                again = true;
+                return Err(off("with somebody in it: it goes on once they have got off"));
             }
-            Ok((under, calls, to, yaw))
+            if drawn {
+                let on_way = Pose {
+                    at: [to.x, to.z],
+                    yaw,
+                };
+                let way = Swept::drawn(&found.make, here, on_way);
+                let Some((_, Some(met))) = draws.filter(|(asked, _)| *asked == way) else {
+                    return Ok(Err(way));
+                };
+                if let Some(who) = met.map(|m| m.1).or_else(|| found.between(on, thing, &way)) {
+                    let who = match who.filter(|who| (on.told)(*who)) {
+                        Some(who) => show(who),
+                        None => "somebody or something".to_owned(),
+                    };
+                    again = true;
+                    return Err(off(&format!(
+                        "with {who} in between: it goes on once that is free"
+                    )));
+                }
+            }
+            Ok(Ok((under, calls, to, yaw)))
         });
         let (under, calls, to, yaw) = match laid {
-            Ok(l) => l,
+            Ok(Ok(l)) => l,
+            Ok(Err(way)) => {
+                // Drawn there at the next tick, once it is known who is between.
+                self.draws = Some((way, None));
+                self.lay = true;
+                return Ok(out);
+            }
             Err(r) => {
-                // Asked again when somebody has got off, or an edit changed something.
-                self.lay = r.name == lines::OFF_WAY && aboard;
+                // Asked again when somebody has got off or gone, or an edit changed something.
+                self.lay = again;
                 self.rest = on.now + 1_000_000;
                 let fault = Name::new(r.name).map(|n| (n, r.detail));
                 let said = Calls {
@@ -1056,6 +1192,8 @@ impl Kept {
                 said.at = None;
                 said.next = Some(k);
             }
+            // Once its clock stands it is left so, whoever it waits for next: since when it stands says until when.
+            Some(Do::Waits(_)) if u.stood().is_some() => (),
             Some(Do::Waits(_)) => u.clock(on.now, 0, 0)?,
             Some(Do::Goes) => match &mut u.held {
                 // Not while something stands before it: that is asked anew first.
@@ -1063,19 +1201,24 @@ impl Kept {
                 None => u.clock(on.now, FULL_RATE, 0)?,
             },
         }
-        said.waits = match (u.line.waiting, u.held, u.stood()) {
-            (Some(who), ..) => Some((who, u.line.until)),
+        let waits_for = match (u.line.waiting, u.held, u.stood()) {
+            (Some(who), ..) => Some((who, u.line.until.filter(|_| u.line.walks))),
             (None, Some(held), Some(stood)) => {
                 let until = (between && !held.down).then(|| stood + STANDS);
                 Some((held.who, until))
             }
             _ => None,
         };
+        // Whom not everybody may be told of is not named; nor is the thing itself, which stands for one it did not name
+        // before the world was closed.
+        let told = |who: &Id| *who != thing && (on.told)(*who);
+        said.waits = waits_for.map(|(who, until)| (Some(who).filter(told), until));
         if u.unwritten {
             slots.calls(thing, &u.course, self.put, stops_of(on.live, &said), waits)?;
             out.push(set(thing, F_COURSE, u.course.to_value()));
             u.unwritten = false;
         }
+        slots.shuts(thing, u.line.until);
         out.extend(self.says(thing, said));
         Ok(out)
     }

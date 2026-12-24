@@ -586,6 +586,17 @@ impl Engine {
         }
     }
 
+    /// Whether anybody or anything that moves is where a line's thing is to be drawn onto its way, for each that asks.
+    pub(crate) fn lines_asked(&mut self, c: &Controller, now: Micros) {
+        if self.road.ground.is_none() {
+            return;
+        }
+        for (id, way) in self.lines.asked() {
+            let met = self.met(c, id, &way, now);
+            self.lines.answer(id, met);
+        }
+    }
+
     /// Whether the world stays awake for the things that go from stop to stop: one of them could come to a body
     /// that stands on its way.
     pub(crate) fn lines_awake(&self, c: &Controller, ground: Id) -> bool {

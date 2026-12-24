@@ -665,9 +665,11 @@ pub struct Line {
     pub calls: Vec<Call>,
     /// The call it stands at, put down there.
     pub at: Option<usize>,
-    /// Whom it waits for at this stop.
+    /// Whom it waits for at this stop, and whether that one still walks to it.
     pub waiting: Option<Id>,
-    /// Until when it waits at this stop for one who walks to it: set by the first it waits for there, once a stop.
+    pub walks: bool,
+    /// Until when it waits at this stop for one who walks to it, and takes in anybody new: set by the first it waits for
+    /// there, once a stop.
     pub until: Option<Micros>,
     /// Nothing is asked of it before this world time.
     pub wake: Micros,
@@ -679,6 +681,7 @@ impl Line {
             calls,
             at: None,
             waiting: None,
+            walks: false,
             until: None,
             wake: Micros::MIN,
         }
@@ -723,6 +726,10 @@ impl Line {
             self.until = None;
             return Some(Do::Arrives(call));
         }
+        // Its clock stands for what is before it: it leaves once that runs again, and is asked then.
+        if self.waiting.is_none() && table.clock.is_some_and(|c| c.to == 0) {
+            return None;
+        }
         // Asked from when nobody can begin to board any more: whoever is on the way to it, or begins to get off in its last
         // moments, holds it.
         let last = CROSSING + tick;
@@ -731,12 +738,9 @@ impl Line {
             return None;
         }
         let until = self.until.unwrap_or(now.saturating_add(waits));
-        let who = match boarding() {
-            Boarding::Crossing(who) => who,
-            Boarding::Coming(who) if now < until => {
-                self.until = Some(until);
-                who
-            }
+        let (who, walks) = match boarding() {
+            Boarding::Crossing(who) => (who, false),
+            Boarding::Coming(who) if now < until => (who, true),
             _ => {
                 if self.waiting.take().is_some() {
                     return Some(Do::Goes);
@@ -744,12 +748,31 @@ impl Line {
                 return None;
             }
         };
-        if self.waiting == Some(who) {
+        self.until = Some(until);
+        if (self.waiting, self.walks) == (Some(who), walks) {
             return None;
         }
-        self.waiting = Some(who);
+        (self.waiting, self.walks) = (Some(who), walks);
         Some(Do::Waits(who))
     }
+}
+
+/// How near the lines `a` and `b` come to each other, µm: 0 where they cross.
+pub fn apart(a: &[Xz], b: &[Xz]) -> i64 {
+    // On which side of the line through `p` and `q` the point `r` is.
+    let side = |p: Xz, q: Xz, r: Xz| {
+        let ([ux, uz], [vx, vz]) = (minus(q, p), minus(r, p));
+        (i128::from(ux) * i128::from(vz) - i128::from(uz) * i128::from(vx)).signum()
+    };
+    let cross = |p: &[Xz], q: &[Xz]| {
+        side(p[0], p[1], q[0]) * side(p[0], p[1], q[1]) < 0
+            && side(q[0], q[1], p[0]) * side(q[0], q[1], p[1]) < 0
+    };
+    if a.windows(2).any(|p| b.windows(2).any(|q| cross(p, q))) {
+        return 0;
+    }
+    let ends = (a.iter().map(|p| off(b, *p))).chain(b.iter().map(|p| off(a, *p)));
+    ends.min().unwrap_or(i64::MAX)
 }
 
 /// The place of the thing at call `k` of `course`: where it is put down there.

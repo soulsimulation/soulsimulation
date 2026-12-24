@@ -54,7 +54,7 @@ test('A2: a copy of a cable car validates as a ride with a set trip', () => {
 });
 
 test('#10182: a ride whose stops lie apart says its line: what it goes along, what it calls at, how long it stands and waits', () => {
-  const e = copy(load('content/kinds/vehicles/bus.json'));
+  const e = copy(load('content/kinds/vehicles/open_bus.json'));
   assert.deepEqual(F.validateEntry(e), []);
   assert.deepEqual(e.ride.line.calls_at, ['eden:tram_stop']);
   // The same section with no word of a road: one that goes along water and back.

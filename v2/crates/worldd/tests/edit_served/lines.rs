@@ -33,10 +33,11 @@ const ALL: [&str; 4] = ["stop_1", "stop_2", "stop_3", "stop_4"];
 const HALF: [i64; 2] = [1_280_000, 5_065_000];
 const BOX: [i64; 2] = [0, -100_000];
 
-/// The way's points, once round from before the first stop, with every stop on the side its riders step off to.
-fn way() -> String {
-    let [x0, x1, z0, z1] = EDGES;
-    let mut out = vec![[x1, -90_000]];
+/// The points of the way with the edges `edges`, once round from before its first stop, with every stop on the side its
+/// riders step off to.
+fn way(edges: [i64; 4]) -> String {
+    let [x0, x1, z0, z1] = edges;
+    let mut out = vec![[x1, z1 - 20_000]];
     // Each corner's middle, and the angle it begins at, from +x towards +z.
     for (x, z, from) in [
         (x1 - CORNER, z0 + CORNER, 360),
@@ -64,15 +65,39 @@ struct Line {
     bus: Id,
 }
 
+/// A drawn way of these points, a thing that goes along one and a stop beside one, as the test world's facts have them.
+fn road(id: &str, points: &str) -> String {
+    format!(
+        r#"{{"id":"{id}","def":"core-road@1","ref":"core-road@1","parent":null,"pose":[0,0,0,0],"scale_ppm":1000000,"name":"{id}","shape":{{"path":{points},"width":7000}}}}"#
+    )
+}
+
+fn thing(id: &str, [x, z]: [i64; 2], yaw: i64) -> String {
+    format!(
+        r#"{{"id":"{id}","def":"core-open-bus@1","ref":"core-open-bus@1","parent":null,"pose":[{x},0,{z},{yaw}],"scale_ppm":1000000,"name":"{id}","solids":[[0,0,1280,5065,0,0,3050,0,0]]}}"#
+    )
+}
+
+fn stop(id: &str, [x, z]: [i64; 2], yaw: i64) -> String {
+    format!(
+        r#"{{"id":"{id}","def":"core-tram-stop@1","ref":"core-tram-stop@1","parent":null,"pose":[{x},0,{z},{yaw}],"scale_ppm":1000000,"name":"{id}","solids":[[880,0,20,1400,0,0,2500,0,0]]}}"#
+    )
+}
+
 /// The test world with the line, `stops` of its stops standing, and two Souls by the first stop.
 fn seeded(tag: &str, stops: &[&str]) -> Line {
+    seeded_with(tag, stops, &[])
+}
+
+/// [`seeded`], with `more` things, each with its id.
+fn seeded_with(tag: &str, stops: &[&str], more: &[(&str, String)]) -> Line {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
     for f in [
         "body/humanoid.json",
-        "vehicles/bus.json",
+        "vehicles/open_bus.json",
         "vehicles/tram_stop.json",
     ] {
         let name = Path::new(f).file_name().unwrap();
@@ -83,27 +108,20 @@ fn seeded(tag: &str, stops: &[&str]) -> Line {
         panic!("facts")
     };
     let mut things = vec![
-        format!(
-            r#"{{"id":"way","def":"core-road@1","ref":"core-road@1","parent":null,"pose":[0,0,0,0],"scale_ppm":1000000,"name":"way","shape":{{"path":{},"width":7000}}}}"#,
-            way()
-        ),
-        format!(
-            r#"{{"id":"bus","def":"core-bus@1","ref":"core-bus@1","parent":null,"pose":[{},0,-84000,180000],"scale_ppm":1000000,"name":"bus","solids":[[0,0,1280,5065,0,0,3050,0,0]]}}"#,
-            EDGES[1]
-        ),
+        road("way", &way(EDGES)),
+        thing("bus", [EDGES[1], -84_000], 180_000),
     ];
     things.push(format!(
         r#"{{"id":"box","def":"core-plinth@1","ref":"core-plinth@1","parent":null,"pose":[{},0,{},0],"scale_ppm":1000000,"name":"box","solids":[[0,0,600,600,0,0,1000,0,0]]}}"#,
         BOX[0], BOX[1]
     ));
-    for (id, [x, z], yaw) in STOPS.iter().filter(|s| stops.contains(&s.0)) {
-        things.push(format!(
-            r#"{{"id":"{id}","def":"core-tram-stop@1","ref":"core-tram-stop@1","parent":null,"pose":[{x},0,{z},{yaw}],"scale_ppm":1000000,"name":"{id}","solids":[[880,0,20,1400,0,0,2500,0,0]]}}"#
-        ));
+    for (id, at, yaw) in STOPS.iter().filter(|s| stops.contains(&s.0)) {
+        things.push(stop(id, *at, *yaw));
     }
+    things.extend(more.iter().map(|(_, facts)| facts.clone()));
     let kinds = [
         ("road", "path"),
-        ("bus", "point"),
+        ("open-bus", "point"),
         ("tram-stop", "point"),
         ("plinth", "point"),
     ];
@@ -129,6 +147,7 @@ fn seeded(tag: &str, stops: &[&str]) -> Line {
     let text = f.to_json();
     let nodes = import_eden::load(&text).expect("the facts load").nodes;
     let ids: BTreeMap<String, Id> = (stops.iter().copied().chain(["way", "bus", "box"]))
+        .chain(more.iter().map(|(k, _)| *k))
         .map(|k| (k.to_owned(), nodes[k]))
         .collect();
     let w = seed_entries(&d, &text, 2, (56, -96), Some(&entries));
@@ -261,12 +280,16 @@ impl Line {
 
     /// The entries since part `from` of the log that change something of the line's thing, each as its changes.
     fn entries(&self, from: usize) -> Vec<Vec<Change>> {
+        self.entries_of(self.bus, from)
+    }
+
+    fn entries_of(&self, thing: Id, from: usize) -> Vec<Vec<Change>> {
         let mut out = Vec::new();
         for p in &logged_all(&self.w)[from..] {
             for e in &p.effects {
                 let Body::Changes(cs) = &e.body else { continue };
                 let of = cs.iter().map(|c| c.change.clone()).filter(|c| match c {
-                    Change::Set { node, .. } | Change::Reparent { node, .. } => *node == self.bus,
+                    Change::Set { node, .. } | Change::Reparent { node, .. } => *node == thing,
                     _ => false,
                 });
                 let of: Vec<Change> = of.collect();
@@ -280,7 +303,11 @@ impl Line {
 
     /// Everything the line has said of itself, in order.
     fn said(&self) -> Vec<Calls> {
-        let changes = self.entries(0).into_iter().flatten();
+        self.said_of(self.bus)
+    }
+
+    fn said_of(&self, thing: Id) -> Vec<Calls> {
+        let changes = self.entries_of(thing, 0).into_iter().flatten();
         changes
             .filter_map(|c| match c {
                 Change::Set { field, to, .. } if field == F_CALLS => Calls::read(&to),
@@ -289,8 +316,50 @@ impl Line {
             .collect()
     }
 
-    /// How near the thing came to `body` while that was on the ground, µm, at every tick the log has of the two.
-    fn nearest(&self, body: Id) -> i64 {
+    /// How near `a` and `b`, two such things, came to each other, µm, at every tick since the log has both on a course.
+    fn apart(&self, a: Id, b: Id) -> i64 {
+        let mut courses = [a, b].map(|_| Vec::<(i64, Table)>::new());
+        for p in logged_all(&self.w) {
+            let Some(Value::Uint(tick)) = p.rest.get(&answers::TICK) else {
+                continue;
+            };
+            for e in &p.effects {
+                let Body::Changes(cs) = &e.body else { continue };
+                for c in cs {
+                    let Change::Set {
+                        node, field, to, ..
+                    } = &c.change
+                    else {
+                        continue;
+                    };
+                    let k = [a, b].iter().position(|id| id == node);
+                    if let (Some(k), true, Some(c)) = (k, *field == F_COURSE, Course::read(to)) {
+                        let table = c.load().expect("it loads");
+                        courses[k].push((*tick as i64 * TICK_US, table));
+                    }
+                }
+            }
+        }
+        let make = self.make();
+        let from = courses.iter().map(|c| c[0].0).max().expect("two");
+        const FAR: i64 = 20 * M;
+        let mut near = FAR;
+        for t in (from..self.now()).step_by(TICK_US as usize) {
+            let [one, two] = [0, 1].map(|k| {
+                let on = courses[k].iter().rfind(|(from, _)| *from <= t);
+                let table = &on.expect("on its course").1;
+                let (phase, _) = table.phase(t).expect("its time");
+                Swept::standing(&make, pose_of(table, 0, phase))
+            });
+            let (points, r) = one.points();
+            let gaps = points.into_iter().filter_map(|q| two.nearer(q, near + r));
+            near = near.min(gaps.min().map_or(near, |gap| gap - r));
+        }
+        near
+    }
+
+    /// The thing's size, as the ground it goes over has it.
+    fn make(&self) -> Make {
         let [x, z] = HALF;
         let size = Solid {
             ring: [[-x, -z], [x, -z], [x, z], [-x, z]],
@@ -299,7 +368,12 @@ impl Line {
             loose: false,
             lying: false,
         };
-        let make = Make::new(&[size], Vec::new(), None, 8 * M).expect("its size");
+        Make::new(&[size], Vec::new(), None, 8 * M).expect("its size")
+    }
+
+    /// How near the thing came to `body` while that was on the ground, µm, at every tick the log has of the two.
+    fn nearest(&self, body: Id) -> i64 {
+        let make = self.make();
         let (mut table, mut on, mut last) = (None::<Table>, None::<[i64; 2]>, 0);
         let mut near = i64::MAX;
         for p in logged_all(&self.w) {
@@ -383,6 +457,13 @@ fn goes(l: &Line, soul: &mut Hand, [x, z]: [i64; 2]) -> Id {
     body
 }
 
+/// The same Soul with a new connection, after a restart.
+fn again(l: &Line, soul: &Hand) -> Hand {
+    let mut again = Hand::new(&l.socket, &l.w, soul.soul);
+    again.sequence = soul.sequence;
+    again
+}
+
 /// `soul` gets on, and its seat.
 fn boards(l: &Line, soul: &mut Hand, body: Id) -> u64 {
     let got = soul.act("eden:board", l.bus, BTreeMap::new());
@@ -449,7 +530,7 @@ fn i10182_two_strangers_ride_and_get_off_at_different_stops() {
     let waited = l
         .said()
         .iter()
-        .any(|c| c.waits.is_some_and(|(who, _)| who == b));
+        .any(|c| c.waits.is_some_and(|(who, _)| who == Some(b)));
     assert!(waited, "it says that it waits for Bea");
     l.between(0);
     println!("#10182 it left {} ms late", (l.now() - leaves) / 1000);
@@ -627,7 +708,7 @@ fn i10182_what_is_on_the_way_is_never_run_over_and_locks_nobody_in() {
     let holds = |who: Id, down: bool| {
         move |c: &Calls| {
             c.waits
-                .is_some_and(|(w, until)| w == who && c.at.is_none() && until.is_none() == down)
+                .is_some_and(|(w, until)| w == Some(who) && c.at.is_none() && until.is_none() == down)
         }
     };
     l.until("it waits for her", holds(b, false));
@@ -654,8 +735,20 @@ fn i10182_what_is_on_the_way_is_never_run_over_and_locks_nobody_in() {
     );
     println!("#10182 {}", got.detail);
     drop(server);
-    let (_server, _) = l.serve(&[]);
+    let (server, _) = l.serve(&[]);
     assert_eq!(l.says(), said, "it goes on as it was");
+    // One that not everybody may be told of is not named to them, nor after one more start.
+    drop(server);
+    let private = replica::who_may::F_ACCESS;
+    plant(&l.w, &[b], private, Value::Uint(2));
+    let (server, _) = l.serve(&[]);
+    let untold = |c: &Calls| c.waits == Some((None, None));
+    l.until("it waits for somebody", untold);
+    drop(server);
+    let (_server, _) = l.serve(&[]);
+    assert!(untold(&l.says()), "it goes on as it was");
+    let itself = |c: &Calls| c.waits.is_some_and(|(who, _)| who == Some(l.bus));
+    assert!(!l.said().iter().any(itself), "it waits for another");
     let [mut ada, mut bea] = [&ada, &bea].map(|s| {
         let mut again = Hand::new(&l.socket, &l.w, s.soul);
         again.sequence = s.sequence;
@@ -706,4 +799,176 @@ fn i10182_what_is_on_the_way_is_never_run_over_and_locks_nobody_in() {
         println!("#10182 nearest to {who}: {near} um");
     }
     assert!(l.nearest(b) >= 280_000, "it touched her");
+}
+
+/// Somebody stands three metres before it at its stop: it stays there, inside its stop, for as long as they do, says for
+/// whom, and its rider gets off and on again; so it is after a restart, with nothing written for it; when they have gone
+/// it goes on. And a restart while a rider gets off at the next stop loses nobody and lets it go on.
+#[test]
+fn i10182_somebody_before_it_at_its_stop_keeps_it_there_and_no_restart_changes_that() {
+    let l = seeded("line-nose", &ALL);
+    let (server, _) = l.serve(&[]);
+    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
+    let said = l.until("it is laid", |c| !c.calls.is_empty());
+    let stop = l.course().expect("a course").stations[said.calls[0].station].at;
+    let a = goes(&l, &mut ada, [EDGES[1] + 6_000, -98_000]);
+    let nose = (stop.z - HALF[1]) / 1_000;
+    let b = goes(&l, &mut bea, [stop.x / 1_000, nose - 3_000]);
+    l.until("it stands at its first stop", |c| c.at == Some(0));
+    boards(&l, &mut ada, a);
+    let held = |c: &Calls| c.at == Some(0) && c.waits == Some((Some(b), None));
+    let said = l.until("it says for whom it stays", held);
+    let stays = |when: &str| {
+        let (at, v) = l.table().at(l.now()).expect("where it is");
+        assert_eq!((at, v), (stop, Vec3::ZERO), "it stands at its stop {when}");
+        assert_eq!(where_is(&l.w, l.bus).2, stop, "put down there {when}");
+        assert_eq!(l.says(), said, "{when}");
+    };
+    pass(&l.w, Duration::from_secs(30));
+    stays("half a minute later");
+    let rose = alone(&mut ada, "eden:rise");
+    assert_eq!(rose.kind, 1, "she gets off there: {rose:?}");
+    boards(&l, &mut ada, a);
+    drop(server);
+    let (server, _) = l.serve(&[]);
+    let from = logged_all(&l.w).len();
+    let [mut ada, mut bea] = [&ada, &bea].map(|s| again(&l, s));
+    pass(&l.w, Duration::from_secs(5));
+    stays("after a restart");
+    assert_eq!(l.entries(from), Vec::<Vec<Change>>::new());
+    goes(&l, &mut bea, [EDGES[1] + 9_000, nose - 3_000]);
+    let from = l.now();
+    l.until("it goes on", |c| c.at.is_none() && c.waits.is_none());
+    println!("#10182 it left {} ms after she had gone", (l.now() - from) / 1_000);
+    let near = l.nearest(b);
+    println!("#10182 it came {near} um near her");
+    assert!(near >= 280_000, "it touched her");
+
+    // Ada begins to get off in the last second of the next stop, and the world is stopped half way through that.
+    l.at("stop_2");
+    let left = || {
+        let stopped = l.table().stopped(l.now()).ok().flatten();
+        stopped.map_or(0, |s| s.left)
+    };
+    while left() > M {
+        pass(&l.w, Duration::from_millis(100));
+    }
+    ada.send_to("eden:rise", None, BTreeMap::new());
+    pass(&l.w, Duration::from_millis(300));
+    let said = l.says();
+    assert_eq!((said.at, said.waits), (Some(1), Some((Some(a), None))));
+    drop(server);
+    let (_server, _) = l.serve(&[]);
+    l.until("it goes on without her", |c| c.at.is_none() && c.waits.is_none());
+    let far = l.off_stop(a, "stop_2");
+    println!("#10182 Ada stands {far} mm from the second stop");
+    assert!(far < 4_000, "by the stop");
+}
+
+/// The way is moved towards the side its rider gets off on: she stands where the thing would be drawn to. It stays where
+/// it is, says who is in between, and is drawn onto its way once she has gone.
+#[test]
+fn i10182_it_is_never_drawn_onto_its_way_over_whoever_got_off() {
+    let l = seeded("line-draw", &ALL);
+    let (_server, _) = l.serve(&[]);
+    let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+    let a = goes(&l, &mut ada, [EDGES[1] + 6_000, -98_000]);
+    l.at("stop_1");
+    boards(&l, &mut ada, a);
+    l.between(3_000);
+    let at = Spot {
+        slot: None,
+        position: v3(M, 0, 0),
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: l.w.ground,
+            height: 0,
+        },
+    };
+    let node = Ref::Node(l.ids["way"]);
+    l.edit(1, Op::Move { node, at });
+    let says = |words: &'static str| {
+        move |c: &Calls| c.fault.as_ref().is_some_and(|(_, why)| why.contains(words))
+    };
+    l.until("it stands with her in it", says("with somebody in it"));
+    let stood = where_is(&l.w, l.bus);
+    let rose = alone(&mut ada, "eden:rise");
+    assert_eq!(rose.kind, 1, "she gets off where it stands: {rose:?}");
+    let said = l.until("it says who is in between", says("in between"));
+    let (_, why) = said.fault.expect("why it stands");
+    println!("#10182 {why}");
+    assert!(why.contains(&replica::world_model::show(a)), "{why}");
+    let row = l.seat(a);
+    pass(&l.w, Duration::from_secs(10));
+    assert_eq!(where_is(&l.w, l.bus), stood, "it was drawn over her");
+    assert_eq!(l.seat(a), row, "nobody moved her");
+    goes(&l, &mut ada, [EDGES[1] + 9_000, stood.2.z / 1_000]);
+    l.until("it goes on its new way", |c| c.next.is_some());
+}
+
+/// Two whose ways cross twice, begun so that both come to one crossing at once: one waits there for the other, neither
+/// comes near the other, and both keep going round.
+#[test]
+fn i10182_two_lines_whose_ways_cross_wait_for_each_other() {
+    let edges = [-30_000, 30_000, -150_000, -90_000];
+    let more = [
+        ("other_way", road("other_way", &way(edges))),
+        ("other", thing("other", [9_000, edges[3]], 90_000)),
+        ("other_1", stop("other_1", [edges[1] + ASIDE, -115_000], 0)),
+        ("other_2", stop("other_2", [edges[0] - ASIDE, -115_000], 180_000)),
+    ];
+    let l = seeded_with("line-cross", &ALL, &more);
+    let (_server, _) = l.serve(&[]);
+    for _ in 0..40 {
+        pass(&l.w, Duration::from_secs(10));
+    }
+    let both = [l.bus, l.ids["other"]];
+    let mut waited = 0;
+    for (thing, of) in [(both[0], both[1]), (both[1], both[0])] {
+        let said = l.said_of(thing);
+        assert!(said.iter().all(|c| c.fault.is_none()), "{said:#?}");
+        let stops = said.last().expect("a line").calls.len();
+        let came: Vec<usize> = said.iter().filter_map(|c| c.at).collect();
+        let for_it = |c: &&Calls| c.waits.is_some_and(|(who, _)| who == Some(of));
+        let waits = said.iter().filter(for_it).count();
+        println!("#10182 one of two: {} times at its {stops} stops, {waits} waits for the other", came.len());
+        for k in 0..stops {
+            assert!(came.iter().filter(|c| **c == k).count() >= 2, "stop {k}: {came:?}");
+        }
+        waited += waits;
+    }
+    assert!(waited > 0, "they never came to a crossing at once");
+    let near = l.apart(both[0], both[1]);
+    println!("#10182 the two came {near} um near each other");
+    assert!(near > 0, "they met");
+}
+
+/// The entry of a thing on its way says no line any more when the world is served again: it comes to a stand, is put down
+/// there as an ordinary thing, and its rider gets off.
+#[test]
+fn i10182_one_whose_entry_lost_its_line_comes_to_a_stand() {
+    let l = seeded("line-lost", &ALL);
+    let (server, _) = l.serve(&[]);
+    let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+    let a = goes(&l, &mut ada, [EDGES[1] + 6_000, -98_000]);
+    l.at("stop_1");
+    boards(&l, &mut ada, a);
+    l.between(3_000);
+    drop(server);
+    let entry = l.w.dir.join("entries/open_bus.json");
+    let mut with = json::parse(&std::fs::read_to_string(&entry).expect("its entry")).unwrap();
+    let json::Value::Obj(all) = &mut with else {
+        panic!("an entry")
+    };
+    all.retain(|(k, _)| k != "ride");
+    std::fs::write(&entry, with.to_json()).expect("written");
+    let (_server, _) = l.serve(&[]);
+    l.until("it runs no line", |c| *c == Calls::default());
+    assert!(l.course().is_none(), "on no course");
+    let stood = where_is(&l.w, l.bus);
+    let mut ada = again(&l, &ada);
+    let rose = alone(&mut ada, "eden:rise");
+    assert_eq!(rose.kind, 1, "she gets off where it stands: {rose:?}");
+    pass(&l.w, Duration::from_secs(5));
+    assert_eq!(where_is(&l.w, l.bus), stood, "it stands");
 }

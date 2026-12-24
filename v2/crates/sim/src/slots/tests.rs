@@ -6614,3 +6614,56 @@ fn i9082_a_sit_cut_at_three_quarters_glides_back_no_faster_than_a_walk() {
         "back where its glide on began"
     );
 }
+
+/// #10182: a thing that goes from stop to stop waits at one for those who are getting on or off, for as long as that
+/// takes; nobody new gets on once its wait is over, or two who get on and off in turns would hold it there for good. And
+/// one that stands between two stops says that it is held, not only when its next stop would be.
+#[test]
+fn i10182_nobody_new_gets_on_a_line_whose_wait_is_over() {
+    use crate::courses::{Course, Shape, Station};
+    const S: i64 = 1_000_000;
+    let mut w = world(chair());
+    let home = w.slots.place(w.chair).expect("the chair").point;
+    let far = Vec3::new(home.x, home.y, home.z + 30 * S);
+    let station = |at| Station { at, dwell: 10 * S };
+    let course = Course {
+        stations: vec![station(home), station(far)],
+        shape: Shape::ThereAndBack,
+        speed: S,
+        t0: 0,
+        within: 300 * S,
+        going: Default::default(),
+    };
+    let stops = vec![(0, w.bodies[0], home), (1, w.bodies[0], far)];
+    let calls = |w: &mut World, c: &Course| {
+        let done = (w.slots).calls(w.chair, c, home, stops.clone(), 60 * S);
+        done.expect("a course");
+    };
+    calls(&mut w, &course);
+    assert!(w.slots.boardable(w.chair, 5 * S).is_ok());
+    // It waits from its fifth second on, until its twentieth at most.
+    calls(&mut w, &course.clocked(5 * S, 0, 0).expect("a clock"));
+    w.slots.shuts(w.chair, Some(20 * S));
+    assert!(w.slots.boardable(w.chair, 19 * S).is_ok());
+    let shut = w.slots.boardable(w.chair, 20 * S).expect_err("its wait is over");
+    assert_eq!(shut.refusal.name, "boarding-frame-away");
+    assert!(shut.refusal.detail.contains("is leaving its stop"), "{shut}");
+    assert!(
+        w.slots.off_its_stop(w.chair, 90 * S, 0).is_none(),
+        "whoever gets off still may"
+    );
+    // At its next stop it is open again.
+    w.slots.shuts(w.chair, None);
+    assert!(w.slots.boardable(w.chair, 21 * S).is_ok());
+    // Between its stops: on its way, and held there.
+    calls(&mut w, &course);
+    let away = |w: &World| {
+        let r = w.slots.boardable(w.chair, 20 * S);
+        r.expect_err("between two stops").refusal.detail
+    };
+    let goes = away(&w);
+    assert!(goes.contains("is on its way") && !goes.contains("it stands now"), "{goes}");
+    calls(&mut w, &course.clocked(15 * S, 0, 0).expect("a clock"));
+    let held = away(&w);
+    assert!(held.contains("it stands now for somebody or something"), "{held}");
+}

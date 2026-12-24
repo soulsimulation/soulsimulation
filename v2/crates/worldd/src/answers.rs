@@ -9043,13 +9043,15 @@ impl Clock {
             e.newest_due = self.newest_due;
             e.lockstep = self.lockstep;
             // #10182: what goes from stop to stop comes to its stops and leaves them, or waits for whoever gets on.
-            let forms = &self.forms.forms;
+            let (forms, live) = (&self.forms.forms, self.replica.tree());
             e.lines_tick(
-                self.replica.tree(),
+                live,
+                &b.runner.controller,
                 &mut b.slots,
                 &b.town,
                 (now, self.tick_us),
                 &|thing| forms.coming(thing),
+                &|who| self.closed.tells_of(live, who, None),
             );
             e.keep_open_departures(|id, body, soul| {
                 self.open.get(&id).is_some_and(|o| {
