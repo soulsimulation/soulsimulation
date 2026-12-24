@@ -63,7 +63,7 @@ pub fn piece_of<'a>(pieces: impl IntoIterator<Item = &'a Piece>, at: Vec3) -> Op
 }
 
 /// The point of segment `a`–`b` nearest `p`, and its squared distance.
-pub(crate) fn on_segment(a: P, b: P, p: P) -> (P, i128) {
+fn on_segment(a: P, b: P, p: P) -> (P, i128) {
     let e = [b[0] - a[0], b[1] - a[1]];
     let ee = e[0] * e[0] + e[1] * e[1];
     let t = if ee == 0 {
