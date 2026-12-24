@@ -35,6 +35,7 @@ const WORLD: NodeRec[] = [
   at('bench', 'eden:bench@1', 'room', [2_000_000, 0, 0], { origin: 'e_bench1', def: 'core-bench@1' }),
   at('door', 'eden:door@1', 'g', [1_000_000, 0, 2_000_000], { origin: 'e_door1', def: 'core-door@2', fields: { 6: 1 } }),
   at('odd', 'eden:lab_thing@1220abcd', 'g', [5_000_000, 0, 5_000_000], { origin: 'e_odd1', def: 'lab-thing@1', solids: [[0, 0, 500, 250, 0, 0, 2000, 0, 0]] }),
+  at('water', 'eden:place@1', 'g', [0, 0, 0], { origin: 'e_pond1.water', outline: [[10_000, 10_000], [20_000, 10_000], [20_000, 20_000]], waterLevel: -200 }),
   at('shore', 'eden:place@1', 'g', [0, 0, 0], { origin: 'e_pond1.shore', outline: [[0, 0], [1, 0], [1, 1]] }),
   at('soul', 'souls:humanoid@1', 'g', [0, 0, 0], { soul: 's_1' }),
 ];
