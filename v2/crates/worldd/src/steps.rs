@@ -2484,7 +2484,7 @@ impl Engine {
             if child.is_some_and(|a| self.working(c, a, now)) {
                 if let Some(a) = child {
                     self.lift_waits(&mut tree, c, (activity, a), now);
-                    self.pass_waits(&mut tree, b, (activity, plan, a), &free, now);
+                    self.clear_pass(&tree, b, (activity, plan, a), &free, now);
                 }
                 continue;
             }
@@ -4129,69 +4129,46 @@ impl Engine {
         });
     }
 
-    /// #7794: crew `crew` of build `parent` takes its part out, or back, walking beside it, and somebody stands in the
-    /// way of one of them: the part waits where it is. One of the build's own who stands there with nothing to do steps
-    /// clear of both their ways ([`StepClear`]); nothing else sends it anywhere, and the crew goes on once it is past.
-    /// Whoever else it is, and one with nowhere to step to, is named on the build past [`SETTLING_SAID`].
-    fn pass_waits(
+    /// #7794: crew `crew` of build `parent` takes its part out, or back, walking beside it, and one of the build's own
+    /// stands in the way of one of them with nothing to do: it steps clear of both their ways ([`StepClear`]), and the
+    /// crew goes on once it is past. Nothing else sends it anywhere. Nobody but a member of the same build is sent.
+    fn clear_pass(
         &mut self,
-        tree: &mut Tree,
+        tree: &Tree,
         b: &crate::bodies::Bodies,
         (parent, plan, crew): (Id, Id, Id),
         free: &[&Member],
         now: Micros,
     ) {
-        const NAME: &str = "member.pass-held";
-        let Some(held) = self.asm.as_ref().and_then(|asm| asm.paused_pass(crew)) else {
-            if matches!(self.build_waits.get(&parent), Some(BuildWait::Refused(r, _)) if r.name == NAME)
-            {
-                self.build_wait(tree, parent, None, now);
-            }
-            return;
-        };
         let c = &b.runner.controller;
-        if held.by.is_some_and(|by| self.step_clears.contains_key(&by)) {
+        let Some(held) = self.asm.as_ref().and_then(|asm| asm.paused_pass(crew)) else {
             return;
-        }
-        let idle = (free.iter())
-            .find(|m| Some(m.body) == held.by && self.may_send(tree, c, (plan, held.part), m));
-        if let Some(m) = idle {
-            // Clear of where they work beside the part as well, where there is such ground.
-            let to = [Some(STEP_CLEAR_WORK), None].into_iter().find_map(|by| {
-                let ways: Vec<Way> = (held.walks.iter())
-                    .filter_map(|w| {
-                        let from = c.body(w.body)?.pose.position;
-                        let by = by.unwrap_or(class_radius(c, w.body) * 1000);
-                        Some(([from, w.to], by))
-                    })
-                    .collect();
-                step_clear_to(c, &b.town, m.body, held.ground, &ways)
-            });
-            if let Some((to, _)) = to {
-                let part = (tree.handle(plan))
-                    .and_then(|h| tree.node(h)?.place())
-                    .map_or(to, |p| p.position);
-                let step = StepClear::back(parent, m, (held.ground, to), part, now);
-                self.step_clears.insert(m.body, step);
-                return;
-            }
-        }
-        if now - held.since < SETTLING_SAID {
-            return;
-        }
-        let part = show(held.part);
-        let why = match held.by {
-            Some(by) => crate::assembly::in_the_way(NAME, tree, &self.closed, by, |who| {
-                format!("{part} waits on its way beside {}: {who} stands in its carriers' way. Next, {who} moves away.", show(plan))
-            }),
-            None => refusal(
-                NAME,
-                format!("{part} waits on its way beside {}: a carrier has no level ground to go on over", show(plan)),
-            )
-            .into(),
         };
-        let wait = BuildWait::Refused(why.refusal, why.tested);
-        self.build_wait(tree, parent, Some(wait), now);
+        let idle = |m: &&&Member| {
+            m.body == held.by
+                && !self.step_clears.contains_key(&m.body)
+                && self.may_send(tree, c, (plan, held.part), m)
+        };
+        let Some(m) = free.iter().find(idle) else {
+            return;
+        };
+        // Clear of where they work beside the part as well, where there is such ground.
+        let to = [Some(STEP_CLEAR_WORK), None].into_iter().find_map(|by| {
+            let ways: Vec<Way> = (held.walks.iter())
+                .filter_map(|w| {
+                    let from = c.body(w.body)?.pose.position;
+                    let by = by.unwrap_or(class_radius(c, w.body) * 1000);
+                    Some(([from, w.to], by))
+                })
+                .collect();
+            step_clear_to(c, &b.town, m.body, held.ground, &ways)
+        });
+        let Some((to, _)) = to else { return };
+        let middle = (tree.handle(plan))
+            .and_then(|h| tree.node(h)?.place())
+            .map_or(to, |p| p.position);
+        let step = StepClear::back(parent, m, (held.ground, to), middle, now);
+        self.step_clears.insert(m.body, step);
     }
 
     /// Crew `crew` of build `parent` lifts its part, or its part goes down. A lift a body holds is said on the build past

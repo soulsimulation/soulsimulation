@@ -2427,7 +2427,7 @@ pub(crate) fn guard_wide_passes(
         }
         if back {
             asm.pause_return(activity, now, stopped);
-            asm.paused_for(activity, in_way, now);
+            asm.paused_for(activity, in_way);
         } else {
             // #8717: what stops the pass is stated as the put states it: what is at rest, else the body in the way.
             let room = body_class(c, walk.body).radius_mm() + sim::ground::CUT_ROOM;
