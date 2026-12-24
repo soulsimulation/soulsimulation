@@ -29,14 +29,14 @@ jobs:
       - name: Eden's facts, as the full run makes them
         run: node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json
       - name: Format and Clippy
-        if: always()
+        if: ${{ !cancelled() }}
         working-directory: v2
         run: |
           rustup component add rustfmt clippy
           cargo fmt --all --check
           cargo clippy -p worldd --tests --locked -- -D warnings
       - name: The check, then both punt tests on the commons' punt and on the west lake's
-        if: always()
+        if: ${{ !cancelled() }}
         working-directory: v2
         run: |
           git rev-parse HEAD; git status --short | head -3
@@ -76,12 +76,12 @@ jobs:
       - name: The leg as a pull request runs it
         run: bash v2/tools/ci.sh walk
       - name: The baselines as this town writes them
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           node v2/tools/walk-gate/walk.mjs --template eden-2026,mars-two --write
           echo "BASELINES"; git diff -U0 v2/tools/walk-gate/baseline; echo "END BASELINES"
       - name: The tests that read the town, the deck's words and the legs
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           node --test tools/template-clear/*.test.mjs .github/scripts/ci-scope.test.mjs
           node --test --experimental-strip-types apps/web/src/gen-mesh/deck-rails.test.ts
