@@ -6064,6 +6064,15 @@ impl Engine {
                     );
                     let grip_points: Vec<crate::held_way::Grip> =
                         grips_held.iter().map(|g| g.0.clone()).collect();
+                    // #9142: how high its node is once it is over the heads of those who carry it.
+                    let over = |crew: &[crate::assembly::Carrier], turn: replica::pose::Quat| {
+                        let at = (Vec3::ZERO, turn);
+                        let (_, band) = sim::activity::carry::outline_at(&load, at, 0).ok()?;
+                        let head = |k: &crate::assembly::Carrier| {
+                            k.feet.y + body_room(bodies, k.body).high * 1000
+                        };
+                        Some(crew.iter().map(head).max()? - band[0])
+                    };
                     let reads = |t: &Tree| crate::assembly::Reads {
                         fixed: geometry(t).clone(),
                         ground: town.versions.of(ground),
@@ -6088,6 +6097,7 @@ impl Engine {
                         radius: &radius,
                         apart: &stays,
                         grips: &grip_points,
+                        over: &over,
                         reads: &reads,
                     };
                     // #5612: what a put's step of its own carrier just clear of its part is judged against, read only
