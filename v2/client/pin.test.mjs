@@ -10,7 +10,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { after, test } from 'node:test';
-import { check, checkProtocol, download, fetchRelease, PIN, pinTo, previousRelease, readPin, releaseVerdict, REPOSITORY, served, SOULS, stale, worldProtocol } from './pin.mjs';
+import { addressOf, check, checkProtocol, download, downloadPublic, fetchFromRelease, fetchRelease, PIN, pinTo, previousRelease, readPin, releaseVerdict, REPOSITORY, served, signedIn, SOULS, stale, worldProtocol } from './pin.mjs';
 import { answer } from './served/serve.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'souls-k36b-pin-'));
@@ -307,4 +307,41 @@ test('a gh download that fails or times out is tried once more, then refused pin
   download(r, join(dir, 'second.tar'), { run: secondWorks });
   assert.equal(n, 2);
   assert.throws(() => download(r, join(dir, 'limited.tar'), { run: () => ({ status: 1, stderr: 'HTTP 403: API rate limit exceeded\n' }) }), /rate limit exceeded$/);
+});
+
+test('#10183: signed out, or with no gh, the release comes over plain https; signed in, by gh; the hash is held either way', async () => {
+  const r = release('6.0.0'), cache = join(dir, 'cache-public'), asked = [];
+  const site = (body, status = 200) => async (address) => { asked.push(address); return new Response(body, { status }); };
+  const by = (get, signed = false) => (what, to) => fetchFromRelease(what, to, { signed: () => signed, gh: (_, out) => { asked.push('gh'); writeFileSync(out, readFileSync(r.tar)); }, open: (w, out) => downloadPublic(w, out, { get }) });
+  assert.equal(readFileSync(await fetchRelease(r.pin, { cache, fetchFile: by(site(readFileSync(r.tar))) })).equals(readFileSync(r.tar)), true);
+  assert.deepEqual(asked, ['https://github.com/soulsimulation/soul/releases/download/v6.0.0/soul-client-6.0.0.tar']);
+  assert.equal(addressOf(r.pin), asked[0]);
+  // Signed in: gh alone, as before.
+  await fetchRelease(r.pin, { cache: join(dir, 'cache-gh'), fetchFile: by(site(''), true) });
+  assert.deepEqual(asked.slice(1), ['gh']);
+  // Other bytes are refused, from either, and leave no file.
+  const bad = join(dir, 'cache-bad');
+  await assert.rejects(fetchRelease(r.pin, { cache: bad, fetchFile: by(site('not the release')) }), { code: 'pin.hash-mismatch' });
+  await assert.rejects(fetchRelease(r.pin, { cache: bad, fetchFile: (_, to) => fetchFromRelease(r.pin, to, { signed: () => true, gh: (__, out) => writeFileSync(out, 'not the release') }) }), { code: 'pin.hash-mismatch' });
+  assert.deepEqual(readdirSync(bad), []);
+});
+
+test('#10183: a plain download that fails is tried once more, then refused with the address and what to do', async () => {
+  const cache = join(dir, 'cache-down'), r = { version: '6.0.1', sha256: 'ab'.repeat(32), bytes: 1 };
+  let n = 0;
+  const get = async () => { n++; throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } }); };
+  await assert.rejects(fetchRelease(r, { cache, fetchFile: (w, to) => downloadPublic(w, to, { get }) }), (e) => e.code === 'pin.unreachable'
+    && /could not be downloaded from https:\/\/github\.com\/soulsimulation\/soul\/releases\/download\/v6\.0\.1\/soul-client-6\.0\.1\.tar \(2 tries\): ENOTFOUND\. Check the connection and run it again; .*NODE_USE_ENV_PROXY=1.*SOUL_RELEASE_FROM$/.test(e.message));
+  assert.equal(n, 2);
+  assert.deepEqual(readdirSync(cache), []);
+  await assert.rejects(downloadPublic(r, join(dir, 'gone.tar'), { get: async () => new Response('', { status: 404 }) }), /it answered 404/);
+});
+
+test('#10183: signed in is a token in the environment with gh here, or gh\'s own sign-in, and the token is never read', () => {
+  const calls = [], run = (status, error) => (cmd, args, opts) => { calls.push([cmd, ...args, opts.stdio]); return { status, error }; };
+  assert.equal(signedIn({ run: run(0), env: {} }), true);
+  assert.equal(signedIn({ run: run(1), env: {} }), false);
+  assert.equal(signedIn({ run: run(0), env: { GH_TOKEN: 'made-up' } }), true);
+  assert.equal(signedIn({ run: run(null, new Error('ENOENT')), env: { GH_TOKEN: 'made-up' } }), false);
+  assert.deepEqual(calls, [['gh', 'auth', 'token', 'ignore'], ['gh', 'auth', 'token', 'ignore'], ['gh', '--version', 'ignore'], ['gh', '--version', 'ignore']]);
 });

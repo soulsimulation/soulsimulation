@@ -55,7 +55,7 @@ use super::Activities;
 pub use super::carry::SLOT;
 use super::carry::{origin_laid, origin_taken};
 use crate::ground::HUMAN_RADIUS;
-use crate::ground::scene::stands_in_but;
+use crate::ground::scene::{Room, stands_in_but};
 use crate::slots::hands::{Entry, in_slot};
 use crate::structure::Structure;
 
@@ -276,7 +276,7 @@ impl Seating {
     /// body stands where the part would be, N19; `walking`, the crew's carriers who will walk beside the part on its
     /// set-in track, are left out until the track ends, #5067), then B18's on the seating as it would be committed. Not
     /// a way out: G2 judges that at the commit.
-    /// Every body is judged as a standard one ([`Seating::check_by`] judges each by its own radius).
+    /// Every body is judged as a standard one ([`Seating::check_by`] judges each by its own room).
     #[allow(clippy::too_many_arguments)]
     pub fn check(
         &self,
@@ -298,12 +298,12 @@ impl Seating {
             target,
             (feet, reach),
             walking,
-            &|_| HUMAN_RADIUS,
+            &|_| HUMAN_RADIUS.into(),
         )
     }
 
-    /// [`Seating::check`], each body judged by its own `radius` (mm) where the part would be (#7566: its size class's,
-    /// as the walkers' map cuts round it and the commit's guard judges it).
+    /// [`Seating::check`], each body judged by its own `room` where the part would be (#7566: its size class's, as the
+    /// walkers' map cuts round it and the commit's guard judges it; #8145: to its own head).
     #[allow(clippy::too_many_arguments)]
     pub fn check_by(
         &self,
@@ -315,7 +315,7 @@ impl Seating {
         target: &Target,
         (feet, reach): (i64, i64),
         walking: &[Id],
-        radius: &dyn Fn(Id) -> i64,
+        room: &dyn Fn(Id) -> Room,
     ) -> R<()> {
         let n = acts.members(activity).map_or(0, <[_]>::len);
         if n < CREW {
@@ -359,7 +359,7 @@ impl Seating {
             to,
             place,
             turn,
-            radius,
+            room,
             &body,
             walking,
         );

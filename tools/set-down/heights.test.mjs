@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+import {common, row, topAt} from './tops.mjs';
 import {OFF, drawnWhen, heights, measure, offAt, topBox, worst} from './heights.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -50,6 +51,23 @@ test('topBox: the highest box a cup fits on, with none of the others over it', (
   assert.equal(topBox([top, lamp]).y1, 1000);
   assert.equal(topBox([[...top.slice(0, 2), 600, 400, 0, 0, 750], leg]), null, 'a post through its middle');
   assert.equal(topBox(undefined), null);
+});
+
+test('heights: a stated top is what is measured, not the box beside it', () => {
+  const table = slab(720, 750), leg = [0, 0, 60, 60, 0, 0, 695], tops = [{top_mm: 750, size_mm: [980, 980]}];
+  assert.equal(worst(heights(table, {solids: [leg], places: []})).off, -55, 'on the leg, in the top');
+  assert.deepEqual(heights(table, {solids: [leg], places: [], tops}).map(r => [r.what, r.mm]), [['set down on it', [0, 0, 0, 0, 0]]]);
+  assert.equal(worst(heights(table, {solids: [leg], places: [], tops: [{...tops[0], top_mm: 850}]})).off, 100);
+});
+
+test('tops: the largest free rectangle at one height, what all defs of a kind have', () => {
+  const lamp = [[true, 1000], [false, 750]].map(([up, y]) => [up, false, [300, y, -500], [500, y, 500], [500, y, -500]]).concat([[true, 1000], [false, 750]].map(([up, y]) => [up, false, [300, y, -500], [300, y, 500], [500, y, 500]]));
+  const free = topAt(slab(720, 750), 750), beside = topAt([...slab(720, 750), ...lamp], 750);
+  assert.deepEqual(row(free), {top_mm: 750, size_mm: [990, 990]});
+  assert.deepEqual(row(beside), {top_mm: 750, size_mm: [790, 990], at_mm: [-100, 0]});
+  assert.equal(topAt(slab(720, 750, 60), 750), null, 'no room for a cup');
+  assert.deepEqual(row(common([free, beside])), row(beside));
+  assert.equal(common([free, {...beside, top: 780}]), null, 'two heights are no one top');
 });
 
 test('drawnWhen: a part shows in the default state or not', () => {

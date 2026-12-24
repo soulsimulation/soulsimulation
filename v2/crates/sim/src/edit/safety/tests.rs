@@ -536,6 +536,7 @@ fn a_rows_edit_on_a_seat_in_use_is_refused_in_use() {
             node: chair,
             field: F_SOLIDS,
             rows: vec![row],
+            len: None,
         }],
         std::slice::from_ref(&sitter),
     );
@@ -1055,8 +1056,9 @@ fn class_guard_and_atomic_install_preserve_each_actual_footprint() {
     )
     .unwrap();
     let (rejected, accepted) = rebuilt.into_pair();
+    let mut rejected = Some(rejected);
     assert_eq!(
-        town.install_then(rejected, &part, || Err::<(), _>(
+        town.install_then(&mut rejected, &part, || Err::<(), _>(
             replica::effects::Refusal {
                 name: "paired-refusal",
                 detail: String::new()
@@ -1065,6 +1067,10 @@ fn class_guard_and_atomic_install_preserve_each_actual_footprint() {
         .unwrap_err()
         .name,
         "paired-refusal"
+    );
+    assert!(
+        rejected.is_some(),
+        "a refusal leaves the ground with its caller"
     );
     assert_eq!(town.tree.to_state(), before);
     assert_eq!(town.versions, versions);

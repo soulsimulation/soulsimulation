@@ -47,6 +47,18 @@ test('emitted bytes → verified world loader → SAME registry → real soup2/1
   const stale=structuredClone(f.stored);stale.hash='a'.repeat(64);kinds.apply([{id:'ground',kind:'souls:ground',parent:null,defBodies:[[f.stored.ref,JSON.stringify(stale)]]}],[]);assert.equal(layer.heldPicture(entry),null,'mismatched live source StoredDef cannot project');
  }finally{drawn.delete(entry.origin);release();layer.dispose();}
 });
+test('#10416: a bowl made since is drawn in the hand from the entry of its own revision; the ties of the template\'s things stay, and another revision has no picture of it',async()=>{
+ const {value}=await loaded(),f=appearanceFixture(),kinds=new CreatorKinds();
+ kinds.apply([{id:'ground',kind:'souls:ground',parent:null,defBodies:[[f.stored.ref,JSON.stringify(f.stored)]]}],[]);kinds.appearances(value.rows);
+ const made={id:'made-bowl',kind:KIND,parent:'native-body',slot:1,pos:[0,0,0]as const,rot:[2**30,0,0,0]as const,fields:{28:2}},own=kinds.held({...made,def:f.stored.ref,origin:'e_bowl0001'});
+ assert.ok(own);const live=kinds.held(made);assert.deepEqual([live?.def,live?.grip,live?.state],[own.def,own.grip,own.state]);
+ for(const tied of [{def:f.stored.ref},{origin:'e_bowl0001'},{def:'other@1',origin:'e_bowl0001'},{def:f.stored.ref,origin:'e_other001'}])assert.equal(kinds.held({...made,...tied}),null,JSON.stringify(tied));
+ const copy=KIND.replace(/.$/,'e');assert.equal(kinds.held({...made,kind:copy}),null,'a changed copy, its own entry not read yet');
+ const entry=JSON.parse(JSON.stringify(value.rows.find(r=>r.kind===KIND)!.entry));entry.looks.shape.shapes=entry.looks.shape.shapes.slice(0,1);
+ kinds.apply([{id:'copy',kind:'souls:kind',parent:null,defines:copy,entry:new TextEncoder().encode(JSON.stringify(entry))}],[]);
+ const changed=kinds.held({...made,kind:copy});assert.ok(changed);assert.notDeepEqual(changed.def,live!.def,'and with it, the copy\'s own look');assert.deepEqual(kinds.held(made)?.def,live!.def,'the first keeps its own');
+});
+
 test('loader rejects world/stream/asset/entry hash mismatch and leaves absent metadata unknown',async()=>{
  const x=await loaded();assert.equal(await loadCanonicalAppearance(undefined,x.options),null);
  for(const patch of [{world:'other'},{stream:'/s/old/'},{sha256:'a'.repeat(64)},{url:'https://foreign.example/file'}])await assert.rejects(loadCanonicalAppearance({...x.descriptor,...patch},x.options),/canonical-appearance/);

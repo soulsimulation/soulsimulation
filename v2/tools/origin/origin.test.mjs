@@ -54,6 +54,20 @@ test('a part is public, kept a year, immutable, not transformed, with its SHA-25
   assert.deepEqual(Buffer.from(await r.arrayBuffer()), part);
 });
 
+test('#10197: a file of a large ground, named by its hash beside a generation\'s parts, is served as they are, and only in its own stream', async () => {
+  const hash = `1220${'5e'.repeat(32)}`, file = Buffer.from('a square of the ground'), generation = `g/${'ab'.repeat(32)}`;
+  mkdirSync(join(dir, stream, generation, 'f'), { recursive: true });
+  writeFileSync(join(dir, stream, generation, 'f', hash), file);
+  writeFileSync(join(dir, stream, generation, '0'), part);
+  const [ground, beside] = await Promise.all([`f/${hash}`, '0'].map((name) => fetch(`${base}/${generation}/${name}`)));
+  assert.deepEqual([ground.status, beside.status], [200, 200]);
+  assert.deepEqual(Buffer.from(await ground.arrayBuffer()), file);
+  for (const h of ['cache-control', 'content-type', 'access-control-allow-origin']) assert.equal(ground.headers.get(h), beside.headers.get(h), h);
+  // the hash is no key: it opens nothing in another generation, in another world, or in a stream that is not there
+  const others = [`${base}/g/${'cd'.repeat(32)}/f/${hash}`, `${base.replace('ab12', 'cd34')}/${generation}/f/${hash}`, `${base}/f/${hash}`];
+  assert.deepEqual(await Promise.all(others.map(async (url) => (await fetch(url)).status)), [404, 404, 404]);
+});
+
 test('W7 (#2826): a text file is kept a minute at most, so its words written again without a removed sentence reach every cache', async () => {
   const r = await fetch(`${base}/7.text`);
   assert.equal(r.status, 200);

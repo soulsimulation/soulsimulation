@@ -1,0 +1,115 @@
+//! #9242: whoever comes to see an assembly that is being put up, and is no member of its build, is sent to stand beside
+//! it: outside its places and the room its crews need, on the side they come from. Its members walk to it as before.
+//! Whoever a full build has no place for is told where to stand clear of it.
+use super::member_join::staged;
+use super::member_unloaded::flat;
+use super::*;
+
+#[test]
+fn i9242_who_comes_to_see_a_rack_bay_stands_clear_of_it() {
+    seen_from_beside_it(
+        "9242-bay",
+        "construction/deck_single",
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+    );
+}
+
+#[test]
+fn i9242_who_comes_to_see_a_timber_shade_stands_clear_of_it() {
+    seen_from_beside_it(
+        "9242-shade",
+        "carpentry/shade_site",
+        "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+    );
+}
+
+/// How far from every place of the plan and from every loose part's middle an onlooker's feet are at least, µm: a hold's
+/// reach and half a metre.
+const CLEAR: i64 = 1_200_000;
+
+fn seen_from_beside_it(tag: &str, file: &str, hash: &str) {
+    let (w, _server, site, socket) = staged(tag, file, hash, 8);
+    let (x, z) = (testworld::SITE_X * 1000, testworld::YARD_Z * 1000);
+    let from_work = |p: Vec3| {
+        let (copy, rules) = served_copy(&w);
+        let t = copy.tree();
+        let ground = t.handle(w.ground).unwrap();
+        let places = sim::ground::scene::slot_points(t, t.handle(site).unwrap(), ground).unwrap();
+        let takes = &rules.kinds[t.node(t.handle(site).unwrap()).unwrap().kind().as_str()];
+        let loose = t.children(ground).unwrap().iter().filter_map(|h| {
+            let n = t.node(*h)?;
+            let kind = replica::world_model::plain(n.kind().as_str());
+            let part = n.slot().is_none() && takes.slots.values().any(|k| k.contains(kind));
+            part.then_some(n.place()?.position)
+        });
+        let all = places.iter().map(|(_, q)| *q).chain(loose);
+        all.map(|q| flat(q, p)).min().unwrap()
+    };
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let feet = |h: &Hand| body_at(&w, body_of(&w, h.soul));
+    let walk = |h: &mut Hand, to: Vec3| {
+        h.walk_to(w.ground, to);
+        let got = socket_end(&mut h.s);
+        assert_eq!(got.kind, 1, "a walk to {to:?}: {got:?}");
+        let at = feet(h);
+        assert!(flat(at, to) <= 300_000, "walked to {at:?}, not {to:?}");
+    };
+    let see = |h: &mut Hand| {
+        let got = h.act("eden:walk", site, BTreeMap::new());
+        assert_eq!(got.kind, 1, "a walk to the plan: {got:?}");
+        let at = feet(h);
+        println!(
+            "{tag}: stands ({}, {}) mm from the plan's point, {} mm from the work",
+            (at.x - x) / 1000,
+            (at.z - z) / 1000,
+            from_work(at) / 1000
+        );
+        at
+    };
+
+    // 1: two come from one side and one from the other, before anybody builds: each beside the plan, on its own side.
+    let beside = |dx: i64, dz: i64| v3(x + dx * 1000, 0, z + dz * 1000);
+    walk(&mut hands[7], beside(-12_000, 1_000));
+    walk(&mut hands[6], beside(-12_000, 3_000));
+    walk(&mut hands[5], beside(-2_000, 12_000));
+    let [a, b, c] = [7, 6, 5].map(|k| see(&mut hands[k]));
+    for p in [a, b, c] {
+        assert!(from_work(p) >= CLEAR, "{p:?}: {}", from_work(p));
+    }
+    assert!(a.x < x && b.x < x && c.z > z, "{a:?} {b:?} {c:?}");
+    assert!(flat(a, b) >= 500_000, "{a:?} and {b:?}");
+
+    // 2: a member of the build walks to the plan as before, to where the work is.
+    let pin = pinned_activity(&w, "mars:carry_activity");
+    let got = hands[0].act("activity:propose", site, BTreeMap::from([(1, pin)]));
+    assert_eq!(got.kind, 1, "{got:?}");
+    let build = created_by(&w, &got.entries, "mars:carry_activity@");
+    let got = hands[0].act("activity:join", build, BTreeMap::new());
+    assert_eq!(got.kind, 1, "{got:?}");
+    let at = see(&mut hands[0]);
+    assert!(from_work(at) < CLEAR, "{at:?}");
+    walk(&mut hands[0], beside(-3_000, 8_000));
+
+    // 3: a walk to a point is nobody's but the walker's. One who stands in the work when the build is full is told where
+    // to stand clear of it, on their side; from there they are told no more than that it is full.
+    walk(&mut hands[7], beside(-800, 0));
+    for h in &mut hands[1..6] {
+        let got = h.act("activity:join", build, BTreeMap::new());
+        assert_eq!(got.kind, 1, "{got:?}");
+    }
+    let got = hands[7].act("activity:join", build, BTreeMap::new());
+    assert_eq!((got.kind, got.reason.as_str()), (2, "activity-full"));
+    let stand = got
+        .stand
+        .unwrap_or_else(|| panic!("a place: {}", got.detail));
+    assert_eq!(
+        (stand.on, stand.again, stand.carried),
+        (w.ground, false, false)
+    );
+    let words = format!("next: {}, clear of it", stand.clause(true));
+    assert!(got.detail.ends_with(&words), "{words}: {}", got.detail);
+    walk(&mut hands[7], v3(stand.at[0], stand.at[1], stand.at[2]));
+    let got = hands[7].act("activity:join", build, BTreeMap::new());
+    assert_eq!((got.kind, got.reason.as_str()), (2, "activity-full"));
+    assert!(got.stand.is_none(), "{got:?}");
+}
