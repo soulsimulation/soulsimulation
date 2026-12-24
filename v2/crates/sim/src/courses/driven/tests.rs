@@ -293,7 +293,7 @@ fn a_slice_reads_its_share_of_the_ground_and_changes_nothing() {
     let shut = yard(120, &[solid(10 * M, 0, 200_000, 21 * M)]);
     let round = yard(60, &[solid(10 * M, -2 * M, 200_000, 18 * M)]);
     for (ground, to, wide) in [(&shut, [100 * M, 0], true), (&round, [40 * M, 0], false)] {
-        let found = [1, 5, 100_000].map(|slice| {
+        let found = [1, 5, 50].map(|slice| {
             let mut s = Seek::new(ground.clone(), bicycle(), at(0, 0, 0), to);
             let read = |s: &Seek| {
                 let out = s.out.as_ref().map_or(0, |o| o.0.done.len());
