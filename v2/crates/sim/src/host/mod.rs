@@ -161,6 +161,11 @@ pub trait Geometry {
     fn in_passage(&self, _body: Id, _at: Vec3, _more: i64) -> bool {
         false
     }
+    /// Whether another body keeps `body` off the stand point `at` of `node` its walk at step `step` went to, out of its
+    /// next move's reach ([`Host::kept_off`]); `false` by default.
+    fn kept_off(&self, _body: Id, _step: usize, _node: Id, _at: Vec3) -> bool {
+        false
+    }
     /// How far apart `body` and `other` keep at rest, µm ([`Host::apart`], #7359); `None` by default.
     fn apart(&self, _body: Id, _other: Id) -> Option<i64> {
         None
@@ -474,6 +479,11 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
         self.geometry.in_passage(self.body, at, more)
     }
 
+    fn kept_off(&self, step: usize, node: Id, at: Vec3) -> bool {
+        self.count();
+        self.geometry.kept_off(self.body, step, node, at)
+    }
+
     fn apart(&self, other: Id) -> Option<i64> {
         self.count();
         self.geometry.apart(self.body, other)
@@ -761,11 +771,13 @@ pub fn carry_past(
                 }
             }
             // Any other crossing (#7549): at its end it lands on a free spot along the end instead when a body stands
-            // where it lands ([`Controller::land_along`]); and none is being carried across the link the other way,
-            // one begun this tick too (#6719, #7664: its line is one track).
+            // where it lands ([`Controller::land_along`]); none is being carried across the link the other way, one
+            // begun this tick too (#6719, #7664: its line is one track); and whoever goes the same way is a body's room
+            // ahead (#10258).
             Ok(Some(t))
                 if !controller.landing_taken(body, &t, LANDING_ROOM, &leaving)
-                    && !controller.oncoming(body, &t) =>
+                    && !controller.oncoming(body, &t)
+                    && !controller.abreast(body, &t, LANDING_ROOM) =>
             {
                 let lands = links.lands_on(body);
                 let ends = along_end(links, &b, link, &t);
@@ -782,7 +794,7 @@ pub fn carry_past(
                 r
             }
             // A shut door being opened, a body standing where it would land (#4215), or one being carried across the
-            // link the other way (#6719): it stands and asks again.
+            // link the other way (#6719) or beside it (#10258): it stands and asks again.
             Ok(_) => controller.set(
                 body,
                 driver,

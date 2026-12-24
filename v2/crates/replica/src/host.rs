@@ -242,6 +242,11 @@ pub trait Host {
     fn apart(&self, _other: Id) -> Option<i64> {
         None
     }
+    /// Whether another body rests on `at` of `node` (µm), the stand point this body's walk at step `step` went to, and
+    /// the move after it does not reach from where the walk ended. `false` when the world does not say.
+    fn kept_off(&self, _step: usize, _node: Id, _at: Vec3) -> bool {
+        false
+    }
     /// Whether a body standing at `at` (µm, the frame of the floor the body stands on) stands in the way of a link: near
     /// one of its ends there, or on its line (a doorway, a stair, a ladder; #9251); with `more`, that much farther from
     /// its ends too, µm. `false` when the world does not say.

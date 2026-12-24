@@ -15,6 +15,7 @@ is −z, east is +x, metres, the camp at 0, 0.
 | The Bushy Wash, the Green Basin | 1.0 to 2 km east | green strands of bushes that meet above the flats (whole size only) |
 
 A bus's round is drawn as one closed way (`bus-round`), with stops at the camp, the inn, the beach and the café.
+An open bus drives it by itself, in that order from the camp: inn, beach, café and back. A round takes about a quarter of an hour.
 
 ## How it is made
 
