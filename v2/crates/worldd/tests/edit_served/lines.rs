@@ -451,6 +451,18 @@ fn maps(server: &Served) -> usize {
     maps.len()
 }
 
+/// Runs the world until its walkers have a map with nothing shut about where a thing was put down last, as a start would
+/// build it.
+fn opens(l: &Line, server: &Served) {
+    let from = l.now();
+    let open = |l: String| l.contains("test-map differ=0 shut=0 ");
+    while !server.lines.try_iter().any(open) {
+        assert!(l.now() - from < 5 * M, "where it stood stays shut");
+        pass(&l.w, Duration::from_millis(250));
+    }
+    println!("#10182 open after {} ms more", (l.now() - from) / 1_000);
+}
+
 /// `soul`'s intent with no target.
 fn alone(soul: &mut Hand, verb: &str) -> Got {
     soul.send_to(verb, None, BTreeMap::new());
@@ -1134,18 +1146,10 @@ fn i10182_the_ground_it_has_left_is_open_with_somebody_aboard() {
     let b = goes(&l, &mut bea, [EDGES[1] - 3_500, Z]);
     l.at("stop_1");
     boards(&l, &mut ada, a);
+    // What was said before it had her aboard tells nothing of her ride.
+    maps(&server);
     l.between(0);
-    // Every map its walkers get says how much is shut about where it was put down last.
-    let from = l.now();
-    let open = || {
-        let mut said = server.lines.try_iter();
-        said.any(|l| l.contains("test-map differ=0 shut=0 "))
-    };
-    while !open() {
-        assert!(l.now() - from < 5 * M, "where it stood stays shut");
-        pass(&l.w, Duration::from_millis(250));
-    }
-    println!("#10182 open {} ms after it left", (l.now() - from) / 1_000);
+    opens(&l, &server);
     let had = l.rows(b).len();
     goes(&l, &mut bea, [EDGES[1] + 2_500, Z]);
     let aside = |r: &(Id, Option<u64>, Vec3)| (r.2.z / 1_000 - Z).abs();
