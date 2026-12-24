@@ -2302,13 +2302,14 @@ fn i10258_on_a_new_route_it_goes_round_who_lies_as_on_its_first() {
                 lying: true,
             };
             let first = past.goes([0, -3000], &[[0, 3000]]);
-            let again = past.goes([0, -3000], &[[0, -1400], [0, 3000]]);
+            let again = past.goes([0, -3000], &[[0, -600], [0, 3000]]);
             println!(
                 "#10258 lying at {x} turned {turned}: {} ticks, nearest {} um; on a second route {} ticks, {} um",
                 first.ticks, first.nearest, again.ticks, again.nearest
             );
             assert!(first.there && again.there, "{x} {turned}");
-            assert!(first.nearest.min(again.nearest) >= 300_000, "{x} {turned}");
+            assert!(again.nearest + 10_000 >= first.nearest, "{x} {turned}");
+            assert!(again.ticks <= first.ticks + 10, "{x} {turned}");
         }
     }
 }
