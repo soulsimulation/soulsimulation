@@ -120,7 +120,7 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
       const y = m + (read(beds.to, m + tilt) - m - tilt) * wear;
       field[i] = clamp(y + 0.8 * (read(thin.to, y + tilt) - y - tilt) * wear, 0, crest);
     }
-    if (x % 16 === 15) yield;
+    if (x % 8 === 7) yield;
   }
   // rubble falls from the foot of a cliff and lies at its angle of rest, wider the further down: from the back to the front,
   // each place is at least as high as the one behind it less that slope; how much lies there differs along the range
@@ -133,7 +133,7 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
       const h = Math.min(Math.max(field[i], from), field[i] + most), lies = 0.62 + 0.7 * noise(X * 9, z * stepIn * unit * 9, seed + 33); down[x] = lies; // not all rubble lies at one angle
       loose[i] = h - field[i]; heap[i] = h;
     }
-    if (z % 6 === 0) yield;
+    if (z % 3 === 0) yield;
   }
   // and is rounded where two cones meet
   for (let z = 1; z < D - 1; z++) for (let x = 1; x < W - 1; x++) { const i = z * W + x, much = 0.8 * clamp(loose[i] / (0.006 * tall)); field[i] = heap[i] + much * ((heap[i - 1] + heap[i + 1] + heap[i - W] + heap[i + W]) * 0.17 + (heap[i - W - 1] + heap[i - W + 1] + heap[i + W - 1] + heap[i + W + 1]) * 0.08 - heap[i]); }
@@ -143,9 +143,9 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
   const open = new Float32Array(W * D);
   for (const [size, weight] of [[0.035, 0.45], [0.13, 0.55]] as const) {
     const rx = Math.max(1, Math.round(size * tall / step)), rz = Math.max(1, Math.round(size * tall / stepIn)), a = new Float32Array(W * D), b = new Float32Array(W * D);
-    for (let z = 0; z < D; z++) { let sum = 0; const o = z * W; for (let i = -rx; i <= rx; i++) sum += field[o + clamp(i, 0, W - 1)]; for (let x = 0; x < W; x++) { a[o + x] = sum / (2 * rx + 1); sum += field[o + Math.min(W - 1, x + rx + 1)] - field[o + Math.max(0, x - rx)]; } }
+    for (let z = 0; z < D; z++) { let sum = 0; const o = z * W; for (let i = -rx; i <= rx; i++) sum += field[o + clamp(i, 0, W - 1)]; for (let x = 0; x < W; x++) { a[o + x] = sum / (2 * rx + 1); sum += field[o + Math.min(W - 1, x + rx + 1)] - field[o + Math.max(0, x - rx)]; } if (z % 100 === 99) yield; }
     yield;
-    for (let x = 0; x < W; x++) { let sum = 0; for (let i = -rz; i <= rz; i++) sum += a[clamp(i, 0, D - 1) * W + x]; for (let z = 0; z < D; z++) { b[z * W + x] = sum / (2 * rz + 1); sum += a[Math.min(D - 1, z + rz + 1) * W + x] - a[Math.max(0, z - rz) * W + x]; } if (x % 256 === 255) yield; }
+    for (let x = 0; x < W; x++) { let sum = 0; for (let i = -rz; i <= rz; i++) sum += a[clamp(i, 0, D - 1) * W + x]; for (let z = 0; z < D; z++) { b[z * W + x] = sum / (2 * rz + 1); sum += a[Math.min(D - 1, z + rz + 1) * W + x] - a[Math.max(0, z - rz) * W + x]; } if (x % 64 === 63) yield; }
     for (let i = 0; i < W * D; i++) open[i] += weight * clamp(0.5 + 1.15 * (field[i] - b[i]) / (size * tall));
     yield;
   }
@@ -167,7 +167,7 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
       out.rubble[o] = Math.max(ease(0.008 * tall, 0.03 * tall, loose[i]) * (1 - ease(0.68, 1.0, steep)), 1 - ease(0.02, 0.08 + 0.16 * noise(x * step * unit * 2.4, 6.5, seed + 34), y / tall));
       out.bed[o] = (0.62 * read(beds.hard, y + leans[x]) + 0.38 * read(thin.hard, y + leans[x])) * (0.62 + 0.55 * noise(x * step * unit * 1.5, y * unit * 5, seed + 25));
     }
-    if (x % 64 === 63) yield;
+    if (x % 16 === 15) yield;
   }
   return out;
 }
