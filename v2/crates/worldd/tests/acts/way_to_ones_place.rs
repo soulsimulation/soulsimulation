@@ -640,11 +640,7 @@ fn names(words: &str, hidden: bool, about: &str) {
 /// it, kept from it by the crowd, or holding the thing whole. Else it is somebody.
 #[test]
 fn i10487_who_holds_a_place_is_named_only_to_one_who_may_see_it() {
-    let on_its_way: Vec<Comer> = vec![
-        ([-9_000, 0], Some((2, 1))),
-        HOST,
-        ([3_000, 7_500], None),
-    ];
+    let on_its_way: Vec<Comer> = vec![([-9_000, 0], Some((2, 1))), HOST, ([3_000, 7_500], None)];
     let mut kept = shut_in();
     kept.extend([HOST, ([3_000, 7_500], None)]);
     let mut whole = on_its_way.clone();
@@ -653,7 +649,12 @@ fn i10487_who_holds_a_place_is_named_only_to_one_who_may_see_it() {
         for (about, all, first, at) in [
             ("on its way", &on_its_way, None, 40),
             ("kept from it", &kept, None, 280),
-            ("holds it whole", &whole, Some((0, Then::JoinsAndCounts(2), 1)), 40),
+            (
+                "holds it whole",
+                &whole,
+                Some((0, Then::JoinsAndCounts(2), 1)),
+                40,
+            ),
         ] {
             let n = all.len();
             let mut then: Vec<_> = first.into_iter().collect();
@@ -681,6 +682,7 @@ fn i10487_an_act_that_waited_names_a_holder_only_to_one_who_may_see_it() {
             ];
             let then = [(1, Then::Joins(2), at)];
             let (_, said) = played_with(&meal(), &all, &then, 1_200, hidden);
+            println!("#10487 asked again at {at}: {said:?}");
             let Some((_, Err(why), words)) = said[0].as_ref() else {
                 continue;
             };
