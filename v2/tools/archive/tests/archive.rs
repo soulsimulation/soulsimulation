@@ -7,8 +7,8 @@ use archive::{
     Archiver, Segment, fetch, rebuild_bundles, restore, state_hash, stored_bundles, words,
     words_in_bundle, words_in_object,
 };
-use directoryd::directory::store::{Memory, Store};
-use replica::effects::{Header, schema_hash};
+use directoryd::directory::store::{Memory, Object, Store, When};
+use replica::effects::{Header, Refusal, schema_hash};
 use replica::encode::{Name, Value, decode, encode, to_hex};
 use replica::history::Bundle;
 use std::cell::RefCell;
@@ -558,7 +558,6 @@ fn w3c_initial_fork_base_matches_newest_checkpoint_and_complete_source() {
 
 #[test]
 fn w3c_actual_fork_base_physical_inputs_restart_store_only_and_rolling_seek() {
-    use directoryd::directory::store::When;
     use replica::encode::{Value, encode};
     use replica::history::{DAY, public_snapshot};
     use replica::views::Redactions;
@@ -2147,17 +2146,26 @@ fn i10267_a_busy_hour_keeps_each_minute_once_and_a_few_copies_of_the_open_one() 
     assert_eq!(bundles.len(), 60);
 }
 
+/// A stored bundle, read.
+fn bundle_of(stored: &[u8]) -> Bundle {
+    let bytes = archive::bundle_body(stored).expect("inflates");
+    Bundle::read(&bytes).expect("a bundle")
+}
+
 /// #10267: a minute, once begun, is never opened again. Two busy minutes, and on the second one's first tick a record a
 /// tick older than the one before it (#10251): it stands in the second, and the first is what it was.
 #[test]
 fn i10267_a_record_a_tick_back_over_a_minutes_border_leaves_both_minutes_whole() {
     const SECOND: i64 = 1_000_000;
-    let two_minutes = |a: &mut Archiver<&Memory>, store: &Memory, mut n: u64, part: &mut dyn FnMut(i64, u64) -> Vec<u8>| {
+    let two_minutes = |a: &mut Archiver<&Memory>,
+                       store: &Memory,
+                       mut n: u64,
+                       part: &mut dyn FnMut(i64, u64) -> Vec<u8>| {
         let minutes = || -> Vec<(i64, Bundle)> {
             let (_, rows) = bundles_and_rows(store);
             let read = |key: &str| store.get(key).expect("get").expect("stored").bytes;
             rows.iter()
-                .map(|(start, key)| (*start, Bundle::read(&read(key)).expect("a bundle")))
+                .map(|(start, key)| (*start, bundle_of(&read(key))))
                 .collect()
         };
         let mut push = |a: &mut Archiver<&Memory>, at| {
@@ -2167,7 +2175,10 @@ fn i10267_a_record_a_tick_back_over_a_minutes_border_leaves_both_minutes_whole()
         };
         push(a, 60 * SECOND);
         let start = minutes()[0].0;
-        for at in (1..60).map(|s| start + s * SECOND).filter(|at| *at > 60 * SECOND) {
+        for at in (1..60)
+            .map(|s| start + s * SECOND)
+            .filter(|at| *at > 60 * SECOND)
+        {
             push(a, at);
         }
         let before = minutes();
@@ -2186,7 +2197,11 @@ fn i10267_a_record_a_tick_back_over_a_minutes_border_leaves_both_minutes_whole()
         assert_eq!(starts, [start, next]);
         assert!(first.records() > 50);
         assert_eq!(after[0].1.hash(), first.hash(), "the first is what it was");
-        assert_eq!(after[1].1.records(), 61, "and the second holds every record");
+        assert_eq!(
+            after[1].1.records(),
+            61,
+            "and the second holds every record"
+        );
     };
 
     let mut w = script::World::new();
@@ -2211,6 +2226,32 @@ fn i10267_a_record_a_tick_back_over_a_minutes_border_leaves_both_minutes_whole()
     });
 }
 
+/// A running world's store at a start, over what the last run left: a finished minute or a day's index that is there
+/// already is written over, as `worldd` writes it.
+#[derive(Clone, Copy)]
+struct Restarted<'a>(&'a Memory);
+
+impl Store for Restarted<'_> {
+    fn get(&self, key: &str) -> Result<Option<Object>, Refusal> {
+        self.0.get(key)
+    }
+
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> Result<String, Refusal> {
+        match (when, self.0.get(key)?) {
+            (When::Absent, Some(old)) => self.0.put(key, bytes, When::Is(&old.etag)),
+            _ => self.0.put(key, bytes, when),
+        }
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<String>, Refusal> {
+        self.0.list(prefix)
+    }
+
+    fn delete(&self, key: &str) -> Result<(), Refusal> {
+        self.0.delete(key)
+    }
+}
+
 /// #10267: what is refused stays and goes later; nothing goes while another holds the claim; the last minute of a day
 /// goes like any other; and what a stop leaves goes with the next start.
 #[test]
@@ -2225,7 +2266,7 @@ fn i10267_an_older_copy_that_stays_goes_later_or_with_the_next_start() {
         );
         a.shelf.let_go(at, grace, |_| match ours {
             true => Ok(()),
-            false => Err(replica::effects::Refusal {
+            false => Err(Refusal {
                 name: "claim-taken",
                 detail: String::new(),
             }),
@@ -2279,10 +2320,12 @@ fn i10267_an_older_copy_that_stays_goes_later_or_with_the_next_start() {
     let (left, _) = run(&mut a, 86_406..86_408);
     assert_eq!(left.len(), 5, "two of them older");
     drop(a);
-    let mut a = opened(&store, &w.header, root, &kind);
+    let mut a = Archiver::open(Restarted(&store), PREFIX, &w.header, root, kind).expect("opens");
+    a.packer.set_target(20_000);
     for t in 86_460..86_462u64 {
-        parts.push(script::tick(&mut w, t * 20, 2, 0));
+        script::tick(&mut w, t * 20, 2, 0);
     }
+    parts.append(&mut queue.borrow_mut());
     for (n, p) in parts.iter().enumerate() {
         a.push(n as u64, p.clone()).expect("archives again");
     }
