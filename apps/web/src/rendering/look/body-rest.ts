@@ -6,7 +6,10 @@
  *  stands before the middle of the light. So the dark is strongest below the body, soft, weaker the higher it floats, and
  *  leans away from the lamps. It is a share of the lamps' light only, reckoned where the ground reads that light anyway:
  *  no pass, no texture, nothing by day, nothing on phones. A lamp's own sharp shadow is left out: the lamps stand low and
- *  are many, and it would lie metres away from the body. */
+ *  are many, and it would lie metres away from the body.
+ *
+ *  True as that is, nobody sees it: four percent for a head 1.2 m up, and the eye takes the head for pasted on. A strength
+ *  over 1 is a stand-in: it raises small shares by so much, up to MOST, and draws the dark together under the body. */
 import * as THREE from 'three';
 import { insertShaderText } from './material-hooks.ts';
 import { lookPatches, type LookPatch } from './registry.ts';
@@ -15,6 +18,8 @@ import { lookPatches, type LookPatch } from './registry.ts';
 export const REST_MOST = 8, REST_REACH = 25;
 /** The last part of that way over which a body's share comes in, so none appears at once. */
 const FADE = 0.25;
+/** Raised, a body never takes more than this. */
+const MOST = 0.55;
 /** A body fills about half the disc of the ball round it. */
 const FILLS = 0.75;
 
@@ -47,12 +52,13 @@ uniform float uRestMuch;
 /** The share of the lamps' light left at a point of the ground. cell: towards the lamps, and how strong they are. */
 float restLeaves( vec3 at, vec3 up, vec4 cell ) {
 	if ( uRestBodies == 0 ) return 1.0;
-	vec3 from = normalize( up + cell.xyz / max( cell.w, 1e-5 ) ); float left = 1.0;
+	vec3 from = normalize( up + 0.5 * cell.xyz / max( cell.w, 1e-5 ) ); float left = 1.0;
 	for ( int i = 0; i < uRestBodies; i ++ ) {
 		vec3 to = uRestAt[ i ].xyz - at; float r = uRestAt[ i ].w, d = max( length( to ), r + 1e-4 );
-		left *= 1.0 - max( dot( to, from ), 0.0 ) * r * r / ( d * d * d );
+		float over = max( dot( to, from ), 0.0 ) / d, share = over * r * r / ( d * d ), cube = over * over * over;
+		left *= 1.0 - max( min( 1.0, uRestMuch ) * share, ${MOST} * ( 1.0 - exp( - uRestMuch * share * cube * cube / ${MOST} ) ) );
 	}
-	return pow( left, uRestMuch );
+	return left;
 }`;
 /** What comes straight from the lamps, as groups/volume.ts reckons it; what else it adds stays as it is. */
 const LAMPS = 'max( 0.0, 0.25 * volumeCell.w + 0.5 * dot( volumeCell.xyz, volumeN ) )';

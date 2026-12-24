@@ -27,7 +27,8 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     },
 
     // the sun against the fill, #9592
-    light: { sun: 1.45, hemi: 0.72, wholeShadows: true }, // shadows: #10211
+    // shadows: #10211. underBodies is a stand-in: for one head 1.2 m up in even light four percent is the truth, and nobody sees it
+    light: { sun: 1.45, hemi: 0.72, wholeShadows: true, underBodies: 40 },
 
     // light from the sky and the ground, #9591
     environment: { on: tiered(true, false), strength: 0.72, skyHue: 0.4, ground: '#b79a6f', bounce: 0.4, nightSky: 2.1, anisotropy: tiered(8, 0) },

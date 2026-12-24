@@ -17,8 +17,8 @@ export const light = {
   wholeShadows: false,
   /** With them: a soft edge from nine reads placed by the map's texels (../sun-shade.ts); false: from the page's sixteen. */
   placedReads: true,
-  /** At night: how much of the lamps' light a floating body (`subjects.bodies`) keeps from the ground below it; 1: as much
-   *  as a ball of its size hides, 0: none (../body-rest.ts). Computers only. */
+  /** At night: how much of the lamps' light a floating body (`subjects.bodies`) keeps from the ground below it. 1: as much
+   *  as a ball of its size hides; 0: none; more is a stand-in that can be seen (../body-rest.ts). Computers only. */
   underBodies: 1,
 };
 registerLookFrame(stillSun());
