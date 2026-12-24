@@ -309,7 +309,10 @@ fn i4932_what_is_written_of_each_on_its_way_stands_or_falls_by_itself() {
     e.drives_tick(&tree, &c, &mut slots, &town, 6_100_000);
     let mut out = std::mem::take(&mut e.out);
     let its = out.len();
-    assert!(its >= 3 && put_at(&out).is_some(), "a leave, an arrive, its fields");
+    assert!(
+        its >= 3 && put_at(&out).is_some(),
+        "a leave, an arrive, its fields"
+    );
     // Something else on the same ground, and a change of two things at once, one of them this.
     let other = mint_id(705);
     let new = Change::Create {
@@ -383,7 +386,10 @@ fn i4932_what_was_not_written_is_tried_again_and_ends_with_it_put_down() {
     let out = tick(&mut e, &mut slots, &tree);
     assert_eq!(Some(put_at(&out)), stands);
     let z = stands.flatten().expect("where it stands").z;
-    assert!(z > -8 * M && z < 7 * M, "SETUP: it was on its way there: {z}");
+    assert!(
+        z > -8 * M && z < 7 * M,
+        "SETUP: it was on its way there: {z}"
+    );
     // Something else in the same part: that is said, as it always was.
     let mut more = out.clone();
     more.push(does(town.ground, 7_000_000, Change::Remove { node: thing }));

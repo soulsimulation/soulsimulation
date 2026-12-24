@@ -515,13 +515,14 @@ impl Engine {
             let let_go = driven || self.lines.puts_down(thing);
             self.lines.of(thing).or(let_go.then_some(thing))
         };
-        let its = |c: &Change, thing: Id| {
-            matches!(c, Change::Set { node, .. } | Change::Reparent { node, .. } if *node == thing)
+        let of = |c: &Change| match c {
+            Change::Set { node, .. } | Change::Reparent { node, .. } => Some(*node),
+            _ => None,
         };
         let whose = |e: &Effect| match &e.body {
             Body::Changes(all) => {
                 let thing = e.envelope.node;
-                let own = all.iter().all(|c| its(&c.change, thing));
+                let own = all.iter().all(|c| of(&c.change) == Some(thing));
                 goes(thing).filter(|_| own)
             }
             Body::Transfer(TransferRec::Leave { node, .. }) => goes(*node),
