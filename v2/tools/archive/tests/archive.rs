@@ -2118,7 +2118,7 @@ fn i10267_a_busy_hour_keeps_each_minute_once_and_a_few_copies_of_the_open_one() 
         let now = std::time::Duration::from_secs(five * 5);
         gone += a
             .shelf
-            .let_go(began + now, grace, |_| Ok(()))
+            .let_go(began + now, grace, |_| BTreeSet::new(), |_| Ok(()))
             .expect("lets go");
         let (bundles, rows) = bundles_and_rows(&store);
         assert_eq!(rows.len() as u64, five / 12 + 1, "a row for each minute");
@@ -2141,10 +2141,66 @@ fn i10267_a_busy_hour_keeps_each_minute_once_and_a_few_copies_of_the_open_one() 
     assert!(gone > 600, "{gone} older copies went");
     // The world stands still: the last ones go too, and each minute is there once, as the index names it.
     let still = began + std::time::Duration::from_secs(3600) + grace;
-    a.shelf.let_go(still, grace, |_| Ok(())).expect("lets go");
+    a.shelf
+        .let_go(still, grace, |_| BTreeSet::new(), |_| Ok(()))
+        .expect("lets go");
     let (bundles, rows) = bundles_and_rows(&store);
     assert_eq!(bundles, rows.into_iter().map(|(_, k)| k).collect());
     assert_eq!(bundles.len(), 60);
+}
+
+/// #10267: a store that refused for a while has many copies due at once: each call removes sixteen, and one that another
+/// index names stays as long as it does.
+#[test]
+#[allow(clippy::disallowed_methods)] // A start for made-up times; no clock is read after it.
+fn many_older_copies_go_a_few_at_a_time_and_none_another_index_names() {
+    let grace = std::time::Duration::from_secs(60);
+    let began = std::time::Instant::now();
+    let store = Memory::default();
+    let queue = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
+    let q = queue.clone();
+    let mut w = script::world(
+        1,
+        10,
+        Some(Box::new(move |b: &[u8]| q.borrow_mut().push(b.to_vec()))),
+    );
+    let root = w.tree.node(w.tree.root()).expect("root").id();
+    let kind = w.tree.node(w.tree.root()).expect("root").kind().clone();
+    let mut a = opened(&store, &w.header, root, &kind);
+    let mut n = 0u64;
+    for second in 0..40u64 {
+        script::tick(&mut w, second * 20, 2, 0);
+        for p in queue.borrow_mut().drain(..) {
+            a.push(n, p).expect("archives");
+            n += 1;
+        }
+        a.publish_open().expect("publishes");
+    }
+    let (all, rows) = bundles_and_rows(&store);
+    let named: BTreeSet<String> = rows.into_iter().map(|(_, k)| k).collect();
+    let older: Vec<&String> = all.difference(&named).collect();
+    assert!(older.len() > 2 * archive::LET_GO_MOST, "{}", older.len());
+    let elsewhere = BTreeSet::from([older[0].clone()]);
+    let mut go = |s: u64, named: &BTreeSet<String>| {
+        let at = began + std::time::Duration::from_secs(s);
+        a.shelf
+            .let_go(at, grace, |_| named.clone(), |_| Ok(()))
+            .expect("goes")
+    };
+    assert_eq!(go(0, &elsewhere), 0);
+    let mut went = Vec::new();
+    while let Some(k) = Some(go(60, &elsewhere)).filter(|k| *k > 0) {
+        went.push(k);
+    }
+    assert_eq!(went.iter().sum::<usize>(), older.len() - 1);
+    let (last, full) = went.split_last().expect("some went");
+    assert!(full.iter().all(|k| *k == archive::LET_GO_MOST), "{went:?}");
+    assert!(*last <= archive::LET_GO_MOST);
+    let mut left = named.clone();
+    left.extend(elsewhere);
+    assert_eq!(bundles_and_rows(&store).0, left);
+    assert_eq!(go(60, &BTreeSet::new()), 1, "nobody names it any more");
+    assert_eq!(bundles_and_rows(&store).0, named);
 }
 
 /// A stored bundle, read.
@@ -2272,13 +2328,18 @@ fn i10267_an_older_copy_that_stays_goes_later_or_with_the_next_start() {
             began + std::time::Duration::from_secs(s),
             std::time::Duration::from_secs(60),
         );
-        a.shelf.let_go(at, grace, |_| match ours {
-            true => Ok(()),
-            false => Err(Refusal {
-                name: "claim-taken",
-                detail: String::new(),
-            }),
-        })
+        a.shelf.let_go(
+            at,
+            grace,
+            |_| BTreeSet::new(),
+            |_| match ours {
+                true => Ok(()),
+                false => Err(Refusal {
+                    name: "claim-taken",
+                    detail: String::new(),
+                }),
+            },
+        )
     };
     let queue = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
     let q = queue.clone();
