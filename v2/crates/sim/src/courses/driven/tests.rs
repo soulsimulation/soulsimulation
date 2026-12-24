@@ -42,6 +42,7 @@ fn yard(x: i64, walls: &[Solid]) -> Ground {
         own: Vec::new(),
         near: Vec::new(),
         about: Vec::new(),
+        from: None,
     }
 }
 
@@ -174,11 +175,60 @@ fn a_body_in_the_way_is_gone_round_and_its_own_place_is_no_wall() {
     ground.near = vec![solid(0, M, 100_000, 100_000)];
     assert!(!ground.clear(&make, at(0, 0, 0)));
     ground.near.clear();
-    ground.about = vec![([5 * M, 0], 700_000)];
+    ground.about = vec![([5 * M, 0], 300_000)];
     let Found::Way(way) = seek(&ground, &make, at(0, 0, 90_000), [12 * M, 0]) else {
         panic!("round it");
     };
     let t = drives(&ground, &make, &way);
     let near = passing(&t, &make, 0, 0).map(|(_, p)| make.off(p, [5 * M, 0])).min().unwrap();
-    assert!(near >= 400_000, "{near} um from the body");
+    assert!(near >= 299_000, "{near} um from the body");
+}
+
+/// It books what it needs to come to a stand, and braking begun a step later ends within it; one that waits books only
+/// where it stands; told of something in front it brakes short of it.
+#[test]
+fn it_books_the_ground_it_needs_to_come_to_a_stand() {
+    let ground = yard(120, &[]);
+    for make in [bicycle(), car(), sofa()] {
+        let Found::Way(way) = seek(&ground, &make, at(0, 0, 90_000), [100 * M, 0]) else {
+            panic!("a way");
+        };
+        let c = course(&way, &make, |_| 0, 0).unwrap();
+        let on = |c: &Course| Moving {
+            make: make.clone(),
+            table: c.load().unwrap(),
+            placed: 90_000,
+        };
+        let step = 50_000;
+        for k in 0..c.within / step {
+            let t = k * step;
+            let [_, to] = on(&c).span(t);
+            let m = on(&c);
+            let braked = c.clocked(t + step, 0, m.within(t + step, Micros::MAX / 4)).unwrap();
+            let [_, end] = on(&braked).span(t + step);
+            assert!(end <= to, "{k}: {end} past {to}");
+        }
+        // A body 10 m on is seen when the booked ground reaches it, and the thing stands short of it.
+        let body = [10 * M, 0];
+        let seen = (0..).map(|k| k * step).find(|&t| {
+            let m = on(&c);
+            m.over(m.span(t)).meets(body, 300_000).is_some()
+        });
+        let t = seen.unwrap();
+        let m = on(&c);
+        let by = m.over(m.span(t)).meets(body, 300_000).unwrap();
+        let braked = on(&c.clocked(t, 0, m.within(t, by)).unwrap());
+        let [_, end] = braked.span(t);
+        let stood = pose_of(&braked.table, 0, end);
+        let off = make.off(stood, body);
+        println!("driven: seen at {t} us, it stands {off} um short");
+        assert!((280_000..1_500_000).contains(&off), "{off}");
+        let still = on(&braked_at(&c, t, by, &m));
+        assert_eq!(still.span(t + 60 * M), [end, end]);
+        assert_eq!(still.over([end, end]).poses().count(), 1);
+    }
+}
+
+fn braked_at(c: &Course, t: Micros, by: Micros, m: &Moving) -> Course {
+    c.clocked(t, 0, m.within(t, by)).unwrap()
 }

@@ -23,7 +23,7 @@ use std::sync::Arc;
 use replica::effects::Refusal;
 use replica::kinds::sizes::Size;
 use replica::pose::{Quat, Vec3};
-use replica::schedule::course::{Course, Going, Shape, Station, Table, Way, turn};
+use replica::schedule::course::{Course, FULL_RATE, Going, Shape, Station, Table, Way, turn};
 use replica::time::Micros;
 
 use crate::ground::scene::{Solid, Terrain, Xz};
@@ -151,8 +151,11 @@ impl Make {
 
     /// How far `q` is from the thing where it stands at `p`, µm: 0 in it.
     pub fn off(&self, p: Pose, q: Xz) -> i64 {
-        let [right, ahead] = axes(p.yaw);
-        let d = [q[0] - p.at[0], q[1] - p.at[1]];
+        self.off_by(p.at, axes(p.yaw), q)
+    }
+
+    fn off_by(&self, at: Xz, [right, ahead]: [Xz; 2], q: Xz) -> i64 {
+        let d = [q[0] - at[0], q[1] - at[1]];
         let along = |a: Xz| {
             ((i128::from(a[0]) * i128::from(d[0]) + i128::from(a[1]) * i128::from(d[1])) >> 20) as i64
         };
@@ -190,6 +193,9 @@ pub struct Ground {
     pub near: Vec<Solid>,
     /// What stands on that ground and is on no map, a body or a thing set down since: a point and the room round it, µm.
     pub about: Vec<(Xz, i64)>,
+    /// Where the thing stood when its driver set off, and how near it a place to step off is not asked for: they got on
+    /// there, however narrow it is beside it.
+    pub from: Option<(Xz, i64)>,
 }
 
 /// How far `p` is from the four-sided outline `ring`, µm: 0 in it.
@@ -218,9 +224,6 @@ impl Ground {
     /// Whether a body could stand at `p`, the thing itself out of the way.
     fn open(&self, p: Xz) -> bool {
         let body = Size::Standard.radius_mm() * 1000;
-        if self.about.iter().any(|(q, r)| len([p[0] - q[0], p[1] - q[1]]) < *r) {
-            return false;
-        }
         self.surface.holds(p)
             || (self.own.iter().any(|r| off_ring(r, p) <= body + 1_000)
                 && self.near.iter().all(|s| off_ring(&s.ring, p) >= body))
@@ -236,10 +239,14 @@ impl Ground {
     /// the ground under it is level enough.
     pub fn clear(&self, make: &Make, p: Pose) -> bool {
         let axes = axes(p.yaw);
-        make.spots
-            .iter()
-            .chain(&make.stands)
-            .all(|&s| self.open(put(p.at, axes, s)))
+        let near = |(q, r): (Xz, i64)| len([p.at[0] - q[0], p.at[1] - q[1]]) <= r;
+        let stands: &[Xz] = if self.from.is_some_and(near) {
+            &[]
+        } else {
+            &make.stands
+        };
+        self.about.iter().all(|(q, r)| make.off(p, *q) >= *r)
+            && (make.spots.iter().chain(stands)).all(|&s| self.open(put(p.at, axes, s)))
             && self.level(make, p, axes)
     }
 
@@ -313,6 +320,171 @@ pub fn passing(
     ends.into_iter().map(move |t| (t, pose_of(table, placed, t)))
 }
 
+/// A thing on its way, as everything about it has to know it: what it is and the course it goes.
+///
+/// It **books** the ground it needs to come to a stand ([`Moving::booked`]) and goes on only where that is free; nobody
+/// steps onto what is booked. So at every tick there is a way to stop short of whatever is in front, and none is needed
+/// for what comes from the side. A thing that waits books only where it stands.
+#[derive(Clone, Debug)]
+pub struct Moving {
+    pub make: Make,
+    pub table: Table,
+    /// The heading its node was placed with, of a course that says none.
+    pub placed: i64,
+}
+
+/// How far ahead of the time it is read for the booked ground reaches, µs: two steps of the bodies, so what is booked at
+/// one step has room for braking begun at the next.
+const AHEAD: Micros = 100_000;
+
+impl Moving {
+    /// The time the thing takes to brake from its full speed to a stand, or to come up to it, µs.
+    pub fn brakes(&self) -> Micros {
+        self.make.speed * 1_000_000 / BRAKE
+    }
+
+    /// Where it is at world time `t`.
+    pub fn at(&self, t: Micros) -> Pose {
+        let phase = self.table.phase(t).map_or(0, |(p, _)| p);
+        pose_of(&self.table, self.placed, phase)
+    }
+
+    /// The course's own time it is at at world time `t`, and the time at which it is at a stand when it brakes a step
+    /// after `t`: what is booked. Both the same for one that stands.
+    pub fn span(&self, t: Micros) -> [Micros; 2] {
+        let Ok((phase, rate)) = self.table.phase(t) else {
+            return [0, 0];
+        };
+        if let Some(c) = self.table.clock
+            && c.to == 0
+        {
+            let end = c.since.saturating_add(c.over).max(t);
+            return [phase, self.table.phase(end).map_or(phase, |(p, _)| p)];
+        }
+        if rate == 0 && self.table.clock.is_none() {
+            return [phase, phase];
+        }
+        let (then, rate) = (self.table.phase(t.saturating_add(AHEAD))).unwrap_or((phase, rate));
+        [phase, then.saturating_add(self.stops(rate))]
+    }
+
+    /// How much of the course's own time goes by while it brakes to a stand from `rate` parts per million.
+    fn stops(&self, rate: i64) -> Micros {
+        let full = i128::from(FULL_RATE);
+        (i128::from(self.brakes()) * i128::from(rate) * i128::from(rate) / (2 * full * full)) as i64
+    }
+
+    /// What it would book on its way at full speed from the course's own time `phase`: what has to be free before one
+    /// that waits goes on.
+    pub fn wants(&self, phase: Micros) -> [Micros; 2] {
+        [phase, phase.saturating_add(AHEAD + self.stops(FULL_RATE))]
+    }
+
+    /// The ground it goes over in a span of the course's own time, both its ends among it.
+    pub fn over(&self, [from, to]: [Micros; 2]) -> Swept {
+        let one = |t| (t, pose_of(&self.table, self.placed, t));
+        let mut poses = vec![one(from)];
+        if to > from {
+            let on = passing(&self.table, &self.make, self.placed, from);
+            poses.extend(on.take_while(|(t, _)| *t < to).filter(|(t, _)| *t > from));
+            poses.push(one(to));
+        }
+        Swept::new(&self.make, &poses)
+    }
+
+    /// The course's clock from `t` on for braking to a stand no later than at the course's own time `by` (all it needs
+    /// at [`BRAKE`] when that is sooner): how long it takes, µs of the world. 0 where it must stand at once.
+    pub fn within(&self, t: Micros, by: Micros) -> Micros {
+        let Ok((phase, rate)) = self.table.phase(t) else {
+            return 0;
+        };
+        let gentle = (i128::from(self.brakes()) * i128::from(rate) / i128::from(FULL_RATE)) as i64;
+        // A rate falling evenly to nothing goes half as far as it would have.
+        let left = i128::from((by - phase).max(0)) * 2 * i128::from(FULL_RATE);
+        let hard = left / i128::from(rate.max(1));
+        gentle.min(Micros::try_from(hard).unwrap_or(gentle))
+    }
+}
+
+/// The ground a thing goes over, or stands on: its outline at each of its poses on the way.
+#[derive(Clone, Debug)]
+pub struct Swept {
+    make: Make,
+    /// Each pose with the course's own time of it and the thing's axes there.
+    poses: Vec<(Micros, Pose, [Xz; 2])>,
+    /// The least and the most of the ground about them all.
+    pub bounds: [Xz; 2],
+}
+
+impl Swept {
+    fn new(make: &Make, poses: &[(Micros, Pose)]) -> Swept {
+        let r = make.reach();
+        let end = |k: usize, by: i64| {
+            let all = poses.iter().map(move |(_, p)| p.at[k] + by);
+            if by < 0 { all.min() } else { all.max() }.unwrap_or(0)
+        };
+        Swept {
+            bounds: [[end(0, -r), end(1, -r)], [end(0, r), end(1, r)]],
+            poses: poses.iter().map(|&(t, p)| (t, p, axes(p.yaw))).collect(),
+            make: make.clone(),
+        }
+    }
+
+    /// The ground a thing that stands at `p` is on.
+    pub fn standing(make: &Make, p: Pose) -> Swept {
+        Swept::new(make, &[(0, p)])
+    }
+
+    /// Each pose, with the course's own time of it.
+    pub fn poses(&self) -> impl Iterator<Item = (Micros, Pose)> + '_ {
+        self.poses.iter().map(|&(t, p, _)| (t, p))
+    }
+
+    /// How far `q` is from `bounds`, µm: no farther than it is from the ground itself.
+    fn about(&self, q: Xz) -> i64 {
+        let [lo, hi] = self.bounds;
+        len([0, 1].map(|k| (lo[k] - q[k]).max(q[k] - hi[k]).max(0)))
+    }
+
+    /// Whether `q` is nearer than `room` to it, µm; and if so, how near.
+    pub fn nearer(&self, q: Xz, room: i64) -> Option<i64> {
+        if self.about(q) >= room {
+            return None;
+        }
+        let off = |(_, p, a): &(Micros, Pose, [Xz; 2])| self.make.off_by(p.at, *a, q);
+        self.poses.iter().map(off).min().filter(|d| *d < room)
+    }
+
+    /// The course's own time by which the thing must stand not to come nearer than `room` to `q`, µm: that of the last
+    /// pose before the first that is nearer. `None` where it comes no nearer.
+    pub fn meets(&self, q: Xz, room: i64) -> Option<Micros> {
+        if self.about(q) >= room {
+            return None;
+        }
+        let k = (self.poses.iter()).position(|(_, p, a)| self.make.off_by(p.at, *a, q) < room)?;
+        Some(self.poses[k.saturating_sub(1)].0)
+    }
+
+    /// Points that cover all of it, and how far about each it reaches at most, µm.
+    pub fn points(&self) -> (Vec<Xz>, i64) {
+        // Every second pose and the last: the ground between two is within one step of a pose of one of them.
+        let last = self.poses.len().saturating_sub(1);
+        let some = self.poses.iter().enumerate();
+        let some = some.filter(|(k, _)| k % 2 == 0 || *k == last);
+        let points = some.flat_map(|(_, &(_, p, a))| {
+            let make = &self.make;
+            make.spots.iter().map(move |&s| put(p.at, a, s))
+        });
+        (points.collect(), COVERS + POSES)
+    }
+
+    /// Whether the ground about both could meet.
+    pub fn beside(&self, other: &Swept) -> bool {
+        let ([a, b], [c, d]) = (self.bounds, other.bounds);
+        (0..2).all(|k| a[k] <= d[k] && c[k] <= b[k])
+    }
+}
+
 /// Where a thing on `table` is when `phase` µs of the course's own time have gone.
 pub fn pose_of(table: &Table, placed: i64, phase: Micros) -> Pose {
     let (at, yaw) = table.pose(phase);
@@ -373,7 +545,9 @@ impl Guide {
         let m = self.middle(s);
         let round = make.half[0].min(make.half[1]) - COVERS;
         let ring = [[0, 1], [1, 0], [0, -1], [-1, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+        let least = make.half[0].min(make.half[1]);
         let free = ground.open(m)
+            && (ground.about.iter()).all(|(q, r)| len([m[0] - q[0], m[1] - q[1]]) >= r + least)
             && (round <= 0
                 || ring.iter().all(|d| {
                     let r = if d[0] != 0 && d[1] != 0 { round * 7 / 10 } else { round };
