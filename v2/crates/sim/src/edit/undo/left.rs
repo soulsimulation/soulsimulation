@@ -14,10 +14,13 @@
 //! - **What goes behind another on its line is put back only where it goes with it again** ([`alone`]): that one stands, and
 //!   it comes behind it as it was. Else it would stand on the way by itself, where the line stops before it and waits
 //!   for ever. So one that was moved stays where it is; one that was taken away is back, for it has to be somewhere. Both
-//!   are named ([`Why::GoneOn`]), and what to do about it.
+//!   are named ([`Why::GoneOn`]), and what to do about it. One that goes behind that very one again keeps the place it
+//!   has there ([`Why::Behind`]).
 //! - **What only makes sense together goes together** ([`together`]), or stays together: which entry a thing borrows and
 //!   everything it has by it, its owner and who may use it, the ends of a link and what the edit wrote on them, and the
 //!   things that take turns in one slot.
+//! - **What stayed is asked again** ([`Kept`]) by the undo after a redo, and by the redo after that: it is taken back if it
+//!   can be by then, else named again. So no answer says less than what stayed.
 //! - **What can never be taken back any more is no reason to refuse either:** a thing that is gone, one whose place is
 //!   gone, a definition that things are still of. It is named with the rest.
 
@@ -67,8 +70,10 @@ pub enum Why {
     Nowhere,
     /// It only makes sense with this, which stays; the thing itself where that is another fact of it.
     With(Id),
-    /// It went behind this on its line, and that is elsewhere by now or on its way.
+    /// It went behind this on its line, and that is elsewhere by now, on its way or gone.
     GoneOn(Id),
+    /// It goes behind this on its line again, wherever that is.
+    Behind(Id),
     /// The world has no way back from it: a field's first value, where no value reads as none.
     Never,
 }
@@ -120,6 +125,44 @@ pub(super) struct Left {
 impl Left {
     pub(super) fn within(&self) -> impl Iterator<Item = Id> + '_ {
         self.within.iter().copied()
+    }
+}
+
+/// What an undo or a redo of an edit left as it is, for the next but one: the writes that would have taken it back, with
+/// what the edit left of their facts.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Kept {
+    pub(super) writes: Vec<Write>,
+    left: Vec<Left>,
+    /// What was in each thing that was taken away, and is elsewhere by now.
+    within: BTreeMap<Id, Vec<Id>>,
+}
+
+impl Kept {
+    /// The things it is about.
+    pub(super) fn ids(&self) -> impl Iterator<Item = Id> + '_ {
+        let written = self.writes.iter().filter_map(|w| node_of(&w.change));
+        let within = self.left.iter().flat_map(Left::within);
+        let elsewhere = self.within.values().flatten().copied();
+        written.chain(within).chain(elsewhere)
+    }
+
+    /// Has the edit whose inverse is `writes`, with `left` of their facts, ask for these again.
+    pub(super) fn again(&self, writes: &mut Vec<Write>, left: &mut Vec<Left>) {
+        for (w, l) in writes.iter().zip(left.iter_mut()) {
+            if let Change::Remove { node } = &w.change {
+                l.within.extend(self.within.get(node).into_iter().flatten());
+            }
+        }
+        let mut with: BTreeMap<usize, usize> = BTreeMap::new();
+        for (w, l) in self.writes.iter().zip(&self.left) {
+            let first = *with.entry(l.with).or_insert(writes.len());
+            writes.push(w.clone());
+            left.push(Left {
+                with: first,
+                ..l.clone()
+            });
+        }
     }
 }
 
@@ -422,11 +465,42 @@ fn directly_in(tree: &Tree, node: Id) -> BTreeSet<Id> {
 /// the nearest first.
 pub(super) type Row = Vec<(Id, Place)>;
 
+/// What a thing went with on a line, and where it is to stand with it.
+#[derive(Clone, Debug)]
+pub(super) struct Went {
+    pub(super) row: Row,
+    at: Place,
+}
+
+/// The thing that `w` puts somewhere, and where.
+fn put_by(w: &Write) -> Option<(Id, Place)> {
+    let (Change::Create { node, pose, .. } | Change::Reparent { node, pose, .. }) = &w.change else {
+        return None;
+    };
+    let place = Place {
+        position: pose.position,
+        orientation: pose.orientation,
+        support: pose.support,
+    };
+    Some((*node, place))
+}
+
+/// What each thing that `writes` put somewhere goes with there, by the `row` it was of when it stood there.
+pub(super) fn went(writes: &[Write], row: impl Fn(Id) -> Option<Row>) -> BTreeMap<Id, Went> {
+    let put = writes.iter().filter_map(put_by);
+    put.filter_map(|(id, at)| Some((id, Went { row: row(id)?, at })))
+        .collect()
+}
+
+/// The thing that one with these `fields` goes behind on a line.
+fn behind(fields: &BTreeMap<u64, Value>) -> Option<Id> {
+    Calls::read(fields.get(&F_CALLS)?)?.behind
+}
+
 /// The row that `id` is of, when it goes with others.
 pub(super) fn row(tree: &Tree, id: Id) -> Option<Row> {
     let node = |id: Id| tree.node(tree.handle(id)?);
     let n = node(id).filter(|n| has_line(n.fields()))?;
-    let behind = |f: &BTreeMap<u64, Value>| Calls::read(f.get(&F_CALLS)?)?.behind;
     let first = behind(n.fields()).unwrap_or(id);
     let stands = node(first)?.place()?;
     let all = tree.children(tree.handle(node(first)?.parent()?)?)?;
@@ -467,45 +541,38 @@ fn seen_from(a: &Place, b: &Place) -> Option<[i128; 3]> {
 /// how far apart they stood is not known here.
 const AS_IT_STOOD: i64 = COUPLES / 10;
 
+fn as_it_stood(now: [i128; 3], then: [i128; 3]) -> bool {
+    let off = (0..3).map(|k| (now[k] - then[k]).pow(2)).sum::<i128>();
+    off <= i128::from(AS_IT_STOOD).pow(2)
+}
+
 /// Whether `b` stands behind `a` as it did in `was`.
 fn coupled([a, b]: [&Place; 2], was: [&Place; 2]) -> bool {
     let both = seen_from(a, b).zip(seen_from(was[0], was[1]));
-    both.is_some_and(|(now, then)| {
-        let off = (0..3).map(|k| (now[k] - then[k]).pow(2)).sum::<i128>();
-        off <= i128::from(AS_IT_STOOD).pow(2)
-    })
+    both.is_some_and(|(now, then)| as_it_stood(now, then))
 }
 
 /// Of the things that went with others on a line, by their `rows`, those that would stand by themselves once `writes`
-/// are written, each with the first of its row. The first one put back leaves those behind it that stand elsewhere. Where
-/// the first is gone altogether there is nothing to stand in the way of.
+/// are written, each with the first of its row; and those that go with the others again. The first one put back leaves
+/// those behind it that stand elsewhere. One that is put somewhere else than with them has nothing to do with them.
 fn alone<'a>(
     tree: &Tree,
     writes: impl Iterator<Item = &'a Write>,
-    rows: &BTreeMap<Id, Row>,
-) -> BTreeMap<Id, Id> {
-    let mut out = BTreeMap::new();
+    rows: &BTreeMap<Id, Went>,
+) -> (BTreeMap<Id, Id>, BTreeSet<Id>) {
+    let (mut out, mut again) = (BTreeMap::new(), BTreeSet::new());
     if rows.is_empty() {
-        return out;
+        return (out, again);
     }
-    let mut to: BTreeMap<Id, Place> = BTreeMap::new();
-    for w in writes {
-        if let Change::Create { node, pose, .. } | Change::Reparent { node, pose, .. } = &w.change {
-            let place = Place {
-                position: pose.position,
-                orientation: pose.orientation,
-                support: pose.support,
-            };
-            to.insert(*node, place);
-        }
-    }
+    let to: BTreeMap<Id, Place> = writes.filter_map(put_by).collect();
+    let spot = |p: &Place| [p.position.x, p.position.y, p.position.z].map(i128::from);
     let node = |id: Id| tree.node(tree.handle(id)?);
     let stands = |id: Id| to.get(&id).copied().or_else(|| node(id)?.place());
-    for (id, row) in rows {
-        let first = row[0].0;
-        if stands(first).is_none() {
+    for (id, Went { row, at }) in rows {
+        if !(to.get(id)).is_some_and(|p| as_it_stood(spot(p), spot(at))) {
             continue;
         }
+        let first = row[0].0;
         // Where one on its way was put down last says nothing of where it is.
         let here = to.contains_key(&first)
             || node(first).is_some_and(|n| !n.fields().get(&F_CALLS).is_some_and(on_its_way));
@@ -514,13 +581,16 @@ fn alone<'a>(
             now.is_some_and(|(a, b)| coupled([&a, &b], [&two[0].1, &two[1].1]))
         });
         let with = pairs.take_while(|with| *with && here).count();
+        if row.iter().take(with + 1).any(|(other, _)| other == id) {
+            again.insert(*id);
+        }
         for (other, _) in row.iter().skip(with + 1) {
             if other == id || (*id == first && node(*other).is_some()) {
                 out.insert(*other, first);
             }
         }
     }
-    out
+    (out, again)
 }
 
 /// Whether `node` is somebody's body.
@@ -823,6 +893,10 @@ pub(super) struct Admits {
     pub(super) stays: Vec<Stays>,
     /// What a redo writes besides: where the edit had put what stood in its old place already ([`Then::Stood`]).
     pub(super) again: Vec<Write>,
+    /// What stays, to be asked again.
+    pub(super) kept: Kept,
+    /// Those that go with others on a line where they are put, and nowhere else.
+    pub(super) exact: BTreeSet<Id>,
 }
 
 /// Which of `writes`, an edit's inverse, are written on the tree as it stands, and what stays as it is; `left` is what
@@ -830,7 +904,7 @@ pub(super) struct Admits {
 pub(super) fn admit(
     unset: &Unset<'_>,
     writes: &[Write],
-    (left, rows): (&[Left], &BTreeMap<Id, Row>),
+    (left, rows): (&[Left], &BTreeMap<Id, Went>),
     since: &Since,
     beside: &Asides,
 ) -> Result<Admits, Refused> {
@@ -873,6 +947,7 @@ pub(super) fn admit(
                     done.insert(i);
                 } else if !ends.iter().all(|id| there(&id)) {
                     done.insert(i);
+                    own.insert(i);
                     if let Some(end) = ends.iter().find(|id| alive(**id)) {
                         stay(i, *end, Fact::Join, Why::Nowhere);
                     }
@@ -907,10 +982,10 @@ pub(super) fn admit(
         }
     }
     // What would stand by itself on the way of what it went behind stays too, and may leave another so.
-    let alone = loop {
+    let (alone, exact) = loop {
         let goes = writes.iter().zip(left);
         let goes = goes.filter(|(_, l)| !held.contains_key(&l.with));
-        let alone = alone(tree, goes.map(|(w, _)| w), rows);
+        let (alone, exact) = alone(tree, goes.map(|(w, _)| w), rows);
         let before = held.len();
         for (i, (w, l)) in writes.iter().zip(left).enumerate() {
             let Change::Reparent { node, .. } = &w.change else {
@@ -918,13 +993,18 @@ pub(super) fn admit(
             };
             let first = alone.get(node).filter(|_| !done.contains(&i));
             if let Some(first) = first.filter(|_| !held.contains_key(&l.with)) {
-                stay(i, *node, Fact::Place, Why::GoneOn(*first));
+                let n = tree.handle(*node).and_then(|h| tree.node(h));
+                let why = match n.and_then(|n| behind(n.fields())) == Some(*first) {
+                    true => Why::Behind(*first),
+                    false => Why::GoneOn(*first),
+                };
+                stay(i, *node, Fact::Place, why);
                 own.insert(i);
                 held.insert(l.with, *node);
             }
         }
         if held.len() == before {
-            break alone;
+            break (alone, exact);
         }
     };
     // A definition is not taken from under the things that are of its kind (#3697).
@@ -949,6 +1029,11 @@ pub(super) fn admit(
     }
     let mut out = Vec::new();
     let mut made: BTreeSet<Id> = BTreeSet::new();
+    let mut kept = Kept::default();
+    let keep = |kept: &mut Kept, i: usize| {
+        kept.writes.push(writes[i].clone());
+        kept.left.push(left[i].clone());
+    };
     for (i, (w, l)) in writes.iter().zip(left).enumerate() {
         if let Some(cause) = held.get(&l.with) {
             // What stays only for another's sake is named too, by its own fact; the sky's has a rule of its own.
@@ -966,9 +1051,14 @@ pub(super) fn admit(
                 let (node, fact) = fact_of(w);
                 stay(i, node, fact, Why::With(*cause));
             }
+            // What goes with others is asked again with all of them.
+            keep(&mut kept, i);
             continue;
         }
         if done.contains(&i) {
+            if own.contains(&i) {
+                keep(&mut kept, i);
+            }
             continue;
         }
         let there = |id: Id| alive(id) || made.contains(&id);
@@ -977,12 +1067,14 @@ pub(super) fn admit(
                 for id in elsewhere(tree, *node, &l.within) {
                     let by = since.by(id, Fact::Place);
                     stay(i, id, Fact::Place, Why::Changed(by));
+                    kept.within.entry(*node).or_default().push(id);
                 }
             }
             // What it was in stays away, or is gone: one that was in it when it was taken away goes with it.
             Change::Create { node, pose, .. } => {
                 if !there(pose.frame.node) {
                     stay(i, *node, Fact::There, Why::With(pose.frame.node));
+                    keep(&mut kept, i);
                     continue;
                 }
                 made.insert(*node);
@@ -990,7 +1082,14 @@ pub(super) fn admit(
                     stay(i, *node, Fact::There, Why::GoneOn(*first));
                 }
             }
-            Change::Link { ends, .. } if !ends.iter().all(|id| there(*id)) => continue,
+            Change::Link { ends: [a, b], .. } if !(there(*a) && there(*b)) => {
+                let (end, other) = if there(*a) { (a, b) } else { (b, a) };
+                if there(*end) {
+                    stay(i, *end, Fact::Join, Why::With(*other));
+                }
+                keep(&mut kept, i);
+                continue;
+            }
             _ => {}
         }
         // Those that went behind what is put back here, and stand elsewhere.
@@ -1011,5 +1110,7 @@ pub(super) fn admit(
         writes: out,
         stays,
         again,
+        kept,
+        exact,
     })
 }

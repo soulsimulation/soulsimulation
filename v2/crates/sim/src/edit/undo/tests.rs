@@ -981,10 +981,11 @@ fn i10422_a_thing_in_motion_comes_back_at_rest_where_it_was() {
     let r = w.undo(&mut ok()).expect("undone");
     assert_eq!((facts(&r), &r.stopped), (vec![], &vec![cr]));
     assert_eq!(moving(&w), (pose.position, false));
-    // Taken away again it was at rest: nothing to say.
-    w.redo().expect("redone");
-    let r = w.undo(&mut ok()).expect("undone again");
+    // Taken away again and back, it is still not in motion as it was before the edit.
+    let r = w.redo().expect("redone");
     assert!(r.stopped.is_empty() && facts(&r).is_empty());
+    let r = w.undo(&mut ok()).expect("undone again");
+    assert_eq!((facts(&r), &r.stopped), (vec![], &vec![cr]));
     assert_eq!(moving(&w), (pose.position, false));
     w.undo(&mut ok()).expect("the one before");
 }
