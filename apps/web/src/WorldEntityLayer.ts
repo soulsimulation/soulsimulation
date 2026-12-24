@@ -1868,9 +1868,9 @@ export class WorldEntityLayer {
     else if ((us !== null || groundTime.named) && !this.groundAsked) { this.groundAsked = true; import('./ground-maker.ts').then((m) => { this.groundMaker = new m.GroundMaker(this as unknown as GroundHost); }, () => setTimeout(() => { this.groundAsked = false; }, 5000)); }
   }
   private watersShown: Ground['waters'] | null = null;
-  /** The waters of the present (v2-engine/waters.ts), as the stream has them: each that is another than drawn is drawn again. */
+  /** The waters of the present (v2-engine/waters.ts), as the stream has them, or of the past that is shown: each that is another than drawn is drawn again. */
   private followWaters() {
-    const { waters } = groundTime; if (!waters || waters === this.watersShown || !this.fromStream) return;
+    const waters = groundTime.watersThen ?? groundTime.waters; if (!waters || waters === this.watersShown || !this.fromStream) return;
     this.watersShown = waters; this.model!.ground().waters = waters; if (this.rebuildWater()) this.cover.dealAgain();
   }
   private rebuildWater(): boolean {

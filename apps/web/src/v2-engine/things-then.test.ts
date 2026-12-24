@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WorldModel } from '@souls/world-compiler';
 import { entityId } from './creator-kinds.ts';
+import { groundTime } from './ground-time.ts';
+import { nodeRec } from './history-nodes.ts';
 import type { NodeRec } from './source/source.ts';
 import { changesIn, picturesOf, ThingsPast, thingsThen, type PastWindow, type Picture, type ThenHost } from './things-then.ts';
 
@@ -84,4 +86,22 @@ test('what a hand\'s record says of a thing stands over this; a load is where it
 test('a bundle\'s changes are those of things, not of bodies', () => {
   const t = (at: number, nodes: NodeRec[], removed: string[] = []) => ({ at, nodes, removed, samples: [] });
   assert.deepEqual(changesIn({ timeline: { from: 0, transitions: [t(1, [node('b', 'x:body', [0, 0, 0], { soul: 's' })]), t(2, [node('c', 'x:cup')]), t(3, [], ['c'])] } } as never), [2, 3]);
+});
+
+/** A record as either reader has it from the wire: a road of the world's own, laid along a line, 3 m wide, and at a scale. */
+const raw = (fields: [number, unknown][]) => new Map<number, unknown>([[1, [new Uint8Array(16), 9]], [2, 'eden:road@1'], [3, [new Uint8Array(16), 1]], [6, new Map<number, unknown>([[1, new TextEncoder().encode('e_road0001')], ...fields])]]);
+test('a road that was not touched is the same thing then: the history reads a record\'s shape as the stream does', () => {
+  const line: [number, unknown][] = [[16, [[0, 0], [9_000, 0]]], [17, 3_000], [23, 1_500_000]], a = nodeRec(raw(line)), wider = nodeRec(raw([line[0], [17, 5_000], line[2]]));
+  assert.deepEqual([a.line, a.lineWidth, a.scale], [[[0, 0], [9_000, 0]], 3_000, 1_500_000]);
+  const up = node(a.parent!, 'eden:ground', [0, 0, 0], { parent: 'root' });
+  assert.deepEqual(said(world(up, a), world(up, { ...a })), {}); assert.deepEqual(said(world(up, a), world(up, wider)).e_road0001?.[1], false);
+});
+
+test('the waters are those of then: a pond dug since is not there, one raised since stands at its old level, and in the present they are today\'s', () => {
+  const ring = [[0, 0], [8_000, 0], [8_000, 8_000]], ground = node('g', 'eden:ground'), pond = (id: string, waterLevel: number) => node(id, 'eden:place', [0, 0, 0], { parent: 'g', outline: ring, waterLevel }), line = { parent: 'g', line: [[0, 0], [9_000, 0]], lineWidth: 3_000, waterLevel: 0 };
+  const river = [node('r', 'eden:river', [0, 0, 0], { origin: 'e_river1', ...line }), node('rw', 'eden:place', [0, 0, 0], { origin: 'e_river1.water', ...line })];
+  const { host } = page(), then = [root, ground, pond('p1', -300), ...river], now = world(ground, pond('p1', 200), pond('p2', 0));
+  const from = { changes: [], parts: { recorded: { *nodesAt() { yield* then; }, hasSamples: () => false } } } as unknown as PastWindow, past = new ThingsPast(() => now);
+  past.at(1, host, from, {}, {}, () => 0); assert.deepEqual(groundTime.watersThen?.map((w) => [w.id, w.level]), [[entityId('p1'), -.3]], 'the river draws its own');
+  past.at(null, host, null); assert.equal(groundTime.watersThen, null);
 });

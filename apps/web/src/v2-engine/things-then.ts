@@ -5,6 +5,7 @@
 // pictures go and today's things show, nothing made again.
 // Loaded with the first past window (history-feed.ts), so the first load does not carry it. What is in a hand in the window
 // is thingsHeld's (history-feed.ts), a body or a thing on a course the takes'. A thing's state (a lamp that was lit) is today's.
+import type { Water } from '@souls/ground';
 import type { Entity, StoredDef } from '@souls/world-compiler';
 import type { HeldPicture } from '../../../../mars/viewer/app/engine-view/held-projection.ts';
 import { buildNodes } from './creator-build.ts';
@@ -16,6 +17,8 @@ import type { Seeked } from './history-worker.ts';
 import type { NativePose, RecordedCarry } from './recorded-carry.ts';
 import type { NodeRec } from './source/source.ts';
 import { streamSnapshot } from './source/stream-scene.ts';
+import { groundTime } from './ground-time.ts';
+import { Waters } from './waters.ts';
 import { inHand, isBody, placedOf } from './world-state.ts';
 
 type Nodes = ReadonlyMap<string, NodeRec>;
@@ -122,9 +125,17 @@ export function picturesOf(ids: ReadonlySet<string>, then: Nodes, now: Nodes, mo
   return out;
 }
 
+/** The open waters of then; a river that was a thing of its own draws its own (its picture here, or today's). */
+function watersThen(then: Nodes): Water[] {
+  const w = new Waters(), things = new Set<string>();
+  w.take([...then.values()].filter(there));
+  for (const n of then.values()) if (n.line && n.origin && !isFrame(n.kind)) things.add(n.origin);
+  return w.list.filter((x) => !(x.path && things.has(x.id)));
+}
+
 /** A picture made, or null where none could be. */
 type Kept = { made: Pick<HeldPicture, 'object' | 'dispose'> | null };
-type Shown = { things: Map<string, Differs>; then: Map<string, NodeRec>; from: PastWindow; pictures: Map<string, Picture>; made: Map<string, Kept> };
+type Shown = { waters: Water[] | null; things: Map<string, Differs>; then: Map<string, NodeRec>; from: PastWindow; pictures: Map<string, Picture>; made: Map<string, Kept> };
 /** A past window (history.ts): its records, and the times (world µs) at which a thing in it changes. */
 export type PastWindow = { parts: { recorded: RecordedCarry }; changes: readonly number[] };
 /** The times in one bundle at which anything but a body changes. */
@@ -156,7 +167,7 @@ export class ThingsPast {
     const until = clock() + MAKE_MS;
     if (from) this.look(us, from, now, clock());
     while (this.work && !this.next && clock() < until) { const r = this.work.steps.next(); if (r.done) { this.next = r.value; this.work = null; } }
-    if (this.next && this.make(this.next, host, now, until, clock)) { this.shown = this.next; this.next = null; this.forget(); }
+    if (this.next && this.make(this.next, host, now, until, clock)) { this.shown = this.next; this.next = null; groundTime.watersThen = this.shown.waters; this.forget(); }
     const s = this.shown;
     if (!s?.things.size) return held;
     if (!this.next) this.make(s, host, now, until, clock); // one the camera has come to
@@ -183,7 +194,9 @@ export class ThingsPast {
       const then = new Map<string, NodeRec>();
       let k = 0;
       for (const n of from.parts.recorded.nodesAt(us)) { then.set(n.id, n); if (++k % (STEP * 5) === 0) yield; }
-      return { things: then.size ? yield* thingsThen(then, now) : new Map(), then, from, pictures: new Map(), made: new Map() };
+      if (!then.size) return { waters: null, things: new Map(), then, from, pictures: new Map(), made: new Map() };
+      yield;
+      return { waters: watersThen(then), things: yield* thingsThen(then, now), then, from, pictures: new Map(), made: new Map() };
     })() };
   }
 
@@ -219,5 +232,6 @@ export class ThingsPast {
     for (const k of this.kept.values()) k.made?.dispose();
     this.kept.clear();
     this.shown = this.next = this.seen = this.work = null;
+    groundTime.watersThen = null;
   }
 }
