@@ -3823,7 +3823,8 @@ impl Clock {
             Some(l) => l.life.body_of(*soul)?,
             None => *soul,
         };
-        let words = crate::needs::legs_held(&self.bodies.as_ref()?.slots, body)?;
+        let b = self.bodies.as_ref()?;
+        let words = crate::needs::legs_held(&b.slots, body, b.runner.now)?;
         let mut out = answer.clone();
         if let Answer::Refused { detail, .. } = &mut out {
             *detail = said(reason.as_str(), &words);
@@ -11546,7 +11547,9 @@ impl Clock {
         }
         // #10315: a rise asked while its body's form still brings it to its place is told to wait until it is in it.
         let rises = |a: &crate::bodies::Asked| {
-            a.ask == replica::move_check::Ask::Rise && self.forms.forms.to_a_place(a.body)
+            a.ask == replica::move_check::Ask::Rise
+                && self.forms.forms.to_a_place(a.body)
+                && b.slots.held_by(a.body).is_none()
         };
         let early: BTreeSet<Id> = (asks.iter().filter(|(_, a)| rises(a)))
             .map(|(id, _)| *id)

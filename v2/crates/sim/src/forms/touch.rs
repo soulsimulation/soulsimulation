@@ -439,6 +439,18 @@ impl Touch {
         seen
     }
 
+    /// Whether this act takes one of `places`, which a body whose act is `walker` holds, or the last of a link
+    /// (`full`, [`super::Forms::full`]) that both add their actor to (#10315).
+    pub fn takes_from(
+        &self,
+        walker: &Touch,
+        places: &[(Id, u64)],
+        full: &BTreeSet<Name>,
+    ) -> bool {
+        places.iter().any(|p| self.places.contains(p))
+            || (full.iter()).any(|ty| self.adds.contains_key(ty) && walker.adds.contains_key(ty))
+    }
+
     /// Whether this act, done at `node`, could make the end of a walk wrong: that of a body whose act is `walker`, done
     /// at `at`, on its way to `places`. `full`: the links this act adds its actor to that have no room for it beside
     /// those there and those coming ([`super::Forms::full`]).
