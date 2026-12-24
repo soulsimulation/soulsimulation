@@ -134,6 +134,7 @@ fn made_way(n: i64, m: &Moved, t: i64) -> Change {
             since: t,
             from: now.at,
             facing: now.facing,
+            heads: now.heads,
             glide: now.speed,
             went: now.went,
             runs: vec![
