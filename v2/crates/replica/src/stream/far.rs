@@ -117,7 +117,12 @@ impl Given {
         let n = classes.len().isqrt();
         let h = |i: usize, j: usize| {
             let at = (j * (n + 1) + i) * 4;
-            i32::from_le_bytes([heights[at], heights[at + 1], heights[at + 2], heights[at + 3]])
+            i32::from_le_bytes([
+                heights[at],
+                heights[at + 1],
+                heights[at + 2],
+                heights[at + 3],
+            ])
         };
         let (half, quarter, cell_mm) = (n / 2, n / 4, TILE_M * 1000 / n as i64);
         let mut g = Given {
@@ -167,7 +172,8 @@ impl Given {
                 for i in 0..half {
                     counts[usize::from(classes[(j0 + j) * n + i0 + i].min(OUTSIDE))] += 1;
                     let (p, q, r, s) = (at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1));
-                    let up = |x: i64, z: i64| x.saturating_mul(x).saturating_add(z.saturating_mul(z));
+                    let up =
+                        |x: i64, z: i64| x.saturating_mul(x).saturating_add(z.saturating_mul(z));
                     steepest = up(q - p, r - p).max(up(s - r, s - q)).max(steepest);
                 }
             }
@@ -282,7 +288,8 @@ impl Sheet {
                 // To the nearest, halves up: the same whatever machine reckons it.
                 run_mm => (rise[way].saturating_mul(SLOPE_ONE * 2) + run_mm)
                     .div_euclid(run_mm * 2)
-                    .clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16,
+                    .clamp(i64::from(i16::MIN), i64::from(i16::MAX))
+                    as i16,
             };
             (s.slope_x[p], s.slope_z[p]) = (mean(0), mean(1));
         }
@@ -365,7 +372,10 @@ impl Sheet {
         };
         let (points, cells) = (POINTS * POINTS, CELLS * CELLS);
         let heights = numbers(bytes(4, points * 4)?);
-        let (slope_x, slope_z) = (slopes(bytes(5, points * 4)?)?, slopes(bytes(6, points * 4)?)?);
+        let (slope_x, slope_z) = (
+            slopes(bytes(5, points * 4)?)?,
+            slopes(bytes(6, points * 4)?)?,
+        );
         let steepest = bytes(7, points)?;
         let lowest = numbers(bytes(8, cells * 4)?);
         let above = numbers(bytes(9, cells * 4)?);
@@ -534,7 +544,12 @@ impl Far {
                 self.tiles.insert(at, given);
             }
         }
-        let gone: Vec<At> = self.tiles.keys().filter(|t| !now.contains(t)).copied().collect();
+        let gone: Vec<At> = self
+            .tiles
+            .keys()
+            .filter(|t| !now.contains(t))
+            .copied()
+            .collect();
         for t in gone {
             self.tiles.remove(&t);
             sheets.extend(sheets_at(t));
@@ -591,7 +606,13 @@ impl Far {
 
 /// The sheets a tile gives points or cells to: its own, and those whose edge it touches.
 fn sheets_at(tile: At) -> impl Iterator<Item = At> {
-    let one = |t: i64| [(t - 1).div_euclid(TILES_ACROSS), t.div_euclid(TILES_ACROSS), (t + 1).div_euclid(TILES_ACROSS)];
+    let one = |t: i64| {
+        [
+            (t - 1).div_euclid(TILES_ACROSS),
+            t.div_euclid(TILES_ACROSS),
+            (t + 1).div_euclid(TILES_ACROSS),
+        ]
+    };
     one(tile.0)
         .into_iter()
         .flat_map(move |x| one(tile.1).into_iter().map(move |z| (x, z)))
