@@ -45,8 +45,15 @@ export type LookFrameContext = {
   /** A `?shot` page: be repeatable (no easing by wall time, no randomness). */
   shot: boolean;
 };
+/** What there is before the page's first frame: no camera, no clock yet. */
+export type LookEarlyContext = Pick<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId'>;
 export type LookFrame = {
   id: string; order?: number;
+  /** Before the scene's programs are first linked, while the page's cover hides it: neither `start` nor `frame` has run, and no frame
+   *  will until the cover goes. What stands in the scene after this is linked with all the rest, beside the page and not in the
+   *  first frame that draws it; what takes long can begin here. It may run more than once, also in a scene that is not all there
+   *  yet, so it asks for what it needs and does nothing twice. Returns the undo, as `start` does. */
+  beforeLink?(ctx: LookEarlyContext): (() => void) | void;
   /** When the look turns on; returns the undo, which runs when it turns off or the view closes. */
   start?(ctx: LookFrameContext): (() => void) | void;
   /** Before every draw while the look is on, after the page has set the sun, sky, camera and exposure. */
