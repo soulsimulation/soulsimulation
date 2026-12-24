@@ -146,7 +146,8 @@ pub const WALKS_OUT: u32 = 4;
 /// there that only bring it back to the same place.
 pub const BACKS: u32 = 2;
 /// How long, all of it together, a walk that keeps off somebody's head or feet may gain no ground, µs (#10258): then it
-/// keeps off the middles alone until it ends. However people lie and whatever stands about them, they hold it no longer.
+/// keeps off the middles alone until it ends. It bounds that time and no more: a walk they sent another way first may take
+/// longer for it than it would have, where it is narrow.
 pub const LOST_BY_ENDS: Micros = 700_000;
 /// How long a walk held in the way of a link that found no room to stand waits before it looks again, µs (#9251): the
 /// search tries up to [`RANGE`] / [`OUT_STEP`] rings of sixteen points, and the walk stays held until somebody moves.
@@ -736,6 +737,8 @@ impl Skill for Route {
             });
         if let Some((n, legs, leg, crossing)) = new {
             (self.route, self.legs, self.leg) = (n, legs, leg);
+            // What it saw and how near it came were of the old route's leg of that number (#10258).
+            (self.sees, self.nearest) = (None, None);
             (self.crossing, self.last, self.crowd, self.kept) = (crossing, None, 0, 0);
             // Taken: the legs are the walk's own now. The field keeps the count alone, so a read of this body (each
             // walker near it reads it every tick) does not copy the legs (#3213).
@@ -1826,6 +1829,14 @@ impl Skill for Route {
                 _ => self.blocked = 0,
             }
         }
+        // A step the world refuses ends a walk, but none that somebody's head or feet bent (#10258): from here on they count
+        // no more, and it goes on without them in the next tick.
+        let bent = self.lost < LOST_BY_ENDS
+            && (kept.iter().any(|n| n.end) || self.lying.iter().any(|(_, keeps)| *keeps));
+        if bent && step != [0, 0] && host.step_refused(walking(step), self.tick) {
+            self.ends_count_no_more();
+            step = [0, 0];
+        }
         self.last = Some((p, step, turn));
         walk(host, step);
         Progress::Going
@@ -1839,7 +1850,7 @@ impl Route {
     /// another's mat is at its legs, and whoever goes to its own place gets there. Nor those of one with no way round,
     /// which is seen when that one first is in its way: across a passage they would shut it. Where there is a way round
     /// and the walk's line leads over them, it sets out on it then, unless it waits for its link (`wait`). None at all
-    /// once they cost it [`LOST_BY_ENDS`].
+    /// once they cost it [`LOST_BY_ENDS`], or a step the world would refuse.
     fn ends_kept(
         &mut self,
         host: &mut dyn Host,
@@ -1897,14 +1908,19 @@ impl Route {
         if !kept.is_empty() && !self.gains(p, to) {
             self.lost += self.tick;
             if self.lost >= LOST_BY_ENDS {
-                // From here on as if they had no heads and no feet: nor does it go on round one.
-                if !self.out {
-                    (self.detour, self.exit, self.retry, self.blocked) = (None, None, None, 0);
-                }
+                self.ends_count_no_more();
                 return Vec::new();
             }
         }
         kept
+    }
+
+    /// From here on it walks as if those who lie had no heads and no feet: nor does it go on round one.
+    fn ends_count_no_more(&mut self) {
+        self.lost = self.lost.max(LOST_BY_ENDS);
+        if !self.out {
+            (self.detour, self.exit, self.retry, self.blocked) = (None, None, None, 0);
+        }
     }
 
     /// Whether the walk, at `p`, came nearer to its leg's end `to` than ever before by a quarter of a tick's free walk at
