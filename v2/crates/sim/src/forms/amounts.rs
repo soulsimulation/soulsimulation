@@ -1823,7 +1823,7 @@ fn can_take(view: &View, rules: &replica::tree::Rules, by: Asks, thing: Id) -> b
 type What<'a> = (Option<Id>, &'a Name);
 
 /// Where in slot `slot` of `into`, a slot of places, `what` goes now, as its own pose there: the first of its free places
-/// where nothing loose on `into` would stand in it, whoever could take that away ([`met`]). Where something does at each,
+/// where nothing loose on `into` would stand in it, whoever could take that away ([`Loose::met`]). Where something does at each,
 /// the first free one, which [`clear_there`] then judges. None with none free. The one choice of a put, a make and the
 /// walk and the reach before them.
 fn spot_there(
@@ -1842,7 +1842,8 @@ fn spot_there(
     // One place alone is no choice.
     let clear = (spots.len() > 1).then(|| {
         let point = scene::slot_point(view.tree, view.tree.handle(into)?, slot)?;
-        let free = |at: Vec3| met(view, rules, what, into, (at, turn), &|_| true).is_none();
+        let loose = loose_on(view, rules, what, into);
+        let free = |at: Vec3| loose.met(at, turn, &|_| true).is_none();
         spots.into_iter().find(|o| point.plus(*o).is_ok_and(free))
     });
     Some((clear.flatten().unwrap_or(first), turn))
@@ -1886,7 +1887,7 @@ fn clear_there(
     )
 }
 
-/// The thing resting loose on `into` that `what` would stand in at its spot in slot `slot` ([`spot_there`], [`met`]). None
+/// The thing resting loose on `into` that `what` would stand in at its spot in slot `slot` ([`spot_there`], [`Loose::met`]). None
 /// when the slot gives no point, or has no free place. Nor is one that `by` could not take away ([`can_take`]): the
 /// refusal would ask what cannot be done, and the place would stay shut for good.
 fn in_the_way(
@@ -1906,32 +1907,58 @@ fn in_the_way(
     };
     let at = point.plus(offset).ok()?;
     let could = |id: Id| can_take(view, rules, by, id);
-    met(view, rules, what, into, (at, turn), &could)
+    loose_on(view, rules, what, into).met(at, turn, &could)
 }
 
-/// The thing resting loose on `into`, of those that `counts`, that `what` would stand in at `at` turned `turn` (in
-/// `into`'s frame): the two's boxes overlap by more than what only touches ([`crate::edit::safety::TOUCH`]).
+/// Things that lie loose in one frame, each with its boxes there.
+type Lying = Vec<(Id, Vec<Solid>)>;
+
+/// What lies loose on a thing, looked for once ([`loose_on`]) and then compared with each place something could go to
+/// there ([`Loose::met`]), which reads nothing more: a choice among many places costs one look around.
+struct Loose {
+    /// The boxes of what goes there ([`shape`]).
+    own: BTreeMap<u64, Value>,
+    /// For each thing that holds some of what lies there, the nearest first: the way from the frame of what it lies on to
+    /// that thing's, and those it holds.
+    lies: Vec<(crate::ground::scene::Xform, Lying)>,
+}
+
+impl Loose {
+    /// The first of those that `counts` that what goes there would stand in at `at` turned `turn` (in the frame of what
+    /// they lie on): the two's boxes overlap by more than what only touches ([`crate::edit::safety::TOUCH`]).
+    fn met(&self, at: Vec3, turn: Quat, counts: &dyn Fn(Id) -> bool) -> Option<Id> {
+        self.lies.iter().find_map(|(x, things)| {
+            let own = stood(&self.own, x.point(at).ok()?, x.rot.then(turn).ok()?);
+            let meets = |theirs: &[Solid]| {
+                own.iter().any(|a| {
+                    theirs
+                        .iter()
+                        .any(|b| crate::edit::safety::through(a, b).is_some())
+                })
+            };
+            things
+                .iter()
+                .find(|(id, theirs)| meets(theirs) && counts(*id))
+                .map(|(id, _)| *id)
+        })
+    }
+}
+
+/// What rests loose on `into`, for `what` to be compared with.
 ///
 /// Only a thing in no slot, resting on `into` itself, is asked of. What the entry gives a place (a lid on its pot, a book
 /// in its rest, the things of one shelf) stands where its author put it, and never bars another place. A thing with no
 /// boxes and no size stated bars nothing.
-fn met(
-    view: &View,
-    rules: &replica::tree::Rules,
-    (thing, kind): What,
-    into: Id,
-    (at, turn): (Vec3, Quat),
-    counts: &dyn Fn(Id) -> bool,
-) -> Option<Id> {
-    use crate::ground::scene;
+fn loose_on(view: &View, rules: &replica::tree::Rules, (thing, kind): What, into: Id) -> Loose {
     let tree = view.tree;
-    let holder = tree.handle(into)?;
-    let mut up = Some(holder);
-    while let Some(frame) = up {
-        let n = tree.node(frame)?;
+    let holder = tree.handle(into);
+    let mut lies = Vec::new();
+    let mut up = holder;
+    while let (Some(holder), Some(frame)) = (holder, up) {
+        let Some(n) = tree.node(frame) else { break };
         up = n.parent().and_then(|p| tree.handle(p));
         // What rests on it is a child of the nearest thing over it that holds things: itself, its room, the ground.
-        let mut own: Option<Vec<Solid>> = None;
+        let mut things = Vec::new();
         for c in tree.children(frame).unwrap_or(&[]) {
             let Some(other) = tree.node(*c) else { continue };
             let (id, Some(place)) = (other.id(), other.place()) else {
@@ -1943,7 +1970,7 @@ fn met(
                 node: n.id(),
                 slot: None,
             });
-            if !rests || Some(id) == thing || view.at(id) != loose || !counts(id) {
+            if !rests || Some(id) == thing || view.at(id) != loose {
                 continue;
             }
             let theirs = boxes(
@@ -1954,34 +1981,22 @@ fn met(
                 place.position,
                 place.orientation,
             );
-            if theirs.is_empty() {
-                continue;
-            }
-            if own.is_none() {
-                let Ok(x) = scene::xform_to(tree, holder, frame) else {
-                    break;
-                };
-                let (Ok(at), Ok(turn)) = (x.point(at), x.rot.then(turn)) else {
-                    break;
-                };
-                own = Some(boxes(view, rules, thing, kind, at, turn));
-            }
-            let mine = own.as_deref().unwrap_or(&[]);
-            if mine.iter().any(|a| {
-                theirs
-                    .iter()
-                    .any(|b| crate::edit::safety::through(a, b).is_some())
-            }) {
-                return Some(id);
+            if !theirs.is_empty() {
+                things.push((id, theirs));
             }
         }
+        if !things.is_empty()
+            && let Ok(x) = crate::ground::scene::xform_to(tree, holder, frame)
+        {
+            lies.push((x, things));
+        }
     }
-    None
+    let own = shape(view, rules, thing, kind);
+    Loose { own, lies }
 }
 
-/// The boxes of a thing of `kind` (`node`, or one about to be made) standing at `at` turned `turn`: its own, else one as
-/// large as its entry says it is ([`sizes`]). None for what is no thing (a body), and for one that states neither.
-fn boxes(
+/// The boxes of a thing of `kind` (`node`, or one about to be made) standing at `at` turned `turn` ([`shape`]).
+pub(crate) fn boxes(
     view: &View,
     rules: &replica::tree::Rules,
     node: Option<Id>,
@@ -1989,9 +2004,25 @@ fn boxes(
     at: Vec3,
     turn: Quat,
 ) -> Vec<Solid> {
+    stood(&shape(view, rules, node, kind), at, turn)
+}
+
+/// The boxes `shape` states, standing at `at` turned `turn`.
+fn stood(shape: &BTreeMap<u64, Value>, at: Vec3, turn: Quat) -> Vec<Solid> {
+    replica::kinds::solid::now(shape, at, turn).unwrap_or_default()
+}
+
+/// The field with the boxes of a thing of `kind` (`node`, or one about to be made): its own, else one box as large as its
+/// entry says it is ([`sizes`]). None for what is no thing (a body), and for one that states neither.
+fn shape(
+    view: &View,
+    rules: &replica::tree::Rules,
+    node: Option<Id>,
+    kind: &Name,
+) -> BTreeMap<u64, Value> {
     let of = rules.kinds.get(kind.as_str());
     if of.is_some_and(|k| k.owner != "thing") {
-        return Vec::new();
+        return BTreeMap::new();
     }
     let own = match node {
         Some(n) => view.field(n, crate::ground::scene::F_SOLIDS),
@@ -2003,8 +2034,9 @@ fn boxes(
         let row = row.into_iter().collect::<Option<Vec<_>>>()?;
         Some(Value::Array(vec![Value::Array(row)]))
     });
-    let fields = rows.map(|v| (crate::ground::scene::F_SOLIDS, v));
-    replica::kinds::solid::now(&fields.into_iter().collect(), at, turn).unwrap_or_default()
+    rows.map(|v| (crate::ground::scene::F_SOLIDS, v))
+        .into_iter()
+        .collect()
 }
 
 /// No kinds: a [`Cx`] given these asks no slot what it takes (a bench without a world's kinds).

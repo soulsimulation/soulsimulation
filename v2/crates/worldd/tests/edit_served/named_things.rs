@@ -339,6 +339,11 @@ impl Room {
         (n.parent(), n.place().expect("a place").position)
     }
 
+    /// Where Soul `who`'s feet are now, as the world's last row of its body has them.
+    pub(super) fn feet(&self, who: usize) -> Vec3 {
+        body_at(&self.w, body_of(&self.w, self.w.souls[who]))
+    }
+
     /// Refused as `name`, its words holding `says`, with nothing moved and nothing poured.
     pub(super) fn refused(
         &mut self,
