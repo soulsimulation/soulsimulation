@@ -32,6 +32,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+pub mod kept;
 mod named;
 
 use replica::effects::{Actor, Body, Change, Effect, Part, Refusal, TransferRec, read_id};
@@ -399,10 +400,21 @@ pub(crate) fn field_kept(
 impl Closed {
     /// The closed sections of `entries` (`(kind, entry)`); an entry with none, or an audience rule outside the
     /// closed list, adds nothing.
+    ///
+    /// A kind with no entry among them goes by the rule that stands for it ([`kept`]).
     pub fn of(entries: &[(String, Json)]) -> Closed {
+        Closed::with(entries, kept::standing())
+    }
+
+    /// [`Closed::of`], with `standing` for the kinds that have no entry.
+    fn with(entries: &[(String, Json)], standing: &[(String, Json)]) -> Closed {
         let mut kinds = BTreeMap::new();
         let mut kept = BTreeMap::new();
-        for (kind, entry) in entries {
+        let none = |k: &str| !entries.iter().any(|(e, _)| plain(e) == k);
+        for (kind, entry) in entries
+            .iter()
+            .chain(standing.iter().filter(|(k, _)| none(k)))
+        {
             let fields = kept_fields(kind, entry);
             if !fields.is_empty() {
                 kept.insert(plain(kind).to_owned(), fields);
@@ -476,9 +488,15 @@ impl Closed {
         std::sync::Arc::new(self.kinds.keys().cloned().collect())
     }
 
+    /// One hash of what is kept from the public: the closed kinds and the kept fields.
+    pub fn digest(&self) -> String {
+        let all = format!("{:?} {:?}", self.names(), self.kept_names());
+        replica::encode::to_hex(&replica::ids::sha256(all.as_bytes()))
+    }
+
     /// Whether `entry`'s kind is a closed container, as [`Closed::of`] reads it: what is in it is kept from the public.
     pub fn closes(entry: &Json) -> bool {
-        !Closed::of(&[(String::from("k:k"), entry.clone())]).is_empty()
+        !Closed::with(&[(String::from("k:k"), entry.clone())], &[]).is_empty()
     }
 
     fn rule(&self, tree: &Tree, id: Id) -> Option<&Rule> {

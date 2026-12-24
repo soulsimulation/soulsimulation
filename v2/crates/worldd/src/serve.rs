@@ -28,6 +28,8 @@
 //! - `entries/`: the Soul Actions entries (`souls-entry/1`), one file each, read into the checkers' rules by kind.
 //!   An entry whose `roles` name two or more roles is also an activity kind (C30, [`activity_kinds`]).
 //!   `moves.json`, when there, is each move's reach (`{<move>: {reach_mm}}`).
+//! - `entries.shown`: what each kind the world has had keeps from view, so that what was hidden stays hidden
+//!   ([`worldd::closed::kept`]). Written by each start.
 //! - `log`: K4's log. Its first record is the import's part (`seed_parts`: its first few, for a large ground), every node and link the loader committed, so the log
 //!   holds the world from empty and a stream written from it draws the whole world. Once compacted (`compactor`,
 //!   #3837), the bytes before `log.cut` are a hole and the log is read from the cut.
@@ -1698,6 +1700,47 @@ pub(crate) fn template_pins(dir: &Path) -> R<(Vec<Name>, String)> {
     Ok((parent.kinds, built.kinds_text))
 }
 
+/// The world's kinds by full name, each with its owner, by this build's rules or by `header.kinds`: those its header
+/// pins, and those an earlier start defined in it. A creator's own have their records in the world and are left out.
+fn own_kinds(
+    dir: &Path,
+    built: &Built,
+    tree: &replica::tree::Tree,
+) -> Vec<(String, Option<String>)> {
+    use replica::kinds::defined;
+    let owners = owners(dir);
+    let pins = built.header.kinds.iter().map(|k| k.as_str().to_owned());
+    let earlier = defined::nodes(tree)
+        .into_iter()
+        .filter(|(_, full, bytes)| defined::stored(full, bytes).is_none())
+        .map(|(_, full, _)| full);
+    let owner = |k: &String| match built.rules.kinds.get(k) {
+        Some(rules) => Some(rules.owner.to_string()),
+        None => owners.get(k).cloned(),
+    };
+    pins.chain(earlier)
+        .map(|k| (k.clone(), owner(&k)))
+        .collect()
+}
+
+/// The plain kinds of the floors and rooms of the world, and of what they are in, at any depth.
+fn with_floors(tree: &replica::tree::Tree) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    let mut todo = vec![tree.root()];
+    while let Some(h) = todo.pop() {
+        todo.extend(tree.children(h).unwrap_or_default());
+        let Some(n) = tree.node(h) else { continue };
+        if [import_eden::FLOOR, import_eden::ROOM].contains(&plain(n.kind().as_str())) {
+            let mut at = Some(n);
+            while let Some(n) = at {
+                out.insert(plain(n.kind().as_str()).to_owned());
+                at = n.parent().and_then(|id| tree.node(tree.handle(id)?));
+            }
+        }
+    }
+    out
+}
+
 /// A world creator's principal as `world.json` and `seed --creator` write it, `<32 hex>-<counter>` (its grant is
 /// `creator-<32 hex>-<counter>`, G7b).
 fn creator_of(text: &str) -> R<Id> {
@@ -1719,6 +1762,16 @@ fn instance(root: Id) -> String {
 
 /// Every `souls-entry/1` file under `dir`, by kind.
 pub(crate) fn entries(dir: &Path, out: &mut Vec<(String, Json)>) -> R<()> {
+    let mut text = |p: &Path| std::fs::read_to_string(p).map(Some).map_err(io(p));
+    entries_by(dir, out, &mut text)
+}
+
+/// [`entries`], each file's text as `text` reads it: none passes the file over.
+fn entries_by(
+    dir: &Path,
+    out: &mut Vec<(String, Json)>,
+    text: &mut dyn FnMut(&Path) -> R<Option<String>>,
+) -> R<()> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(io(dir))?
         .filter_map(|e| Some(e.ok()?.path()))
@@ -1726,9 +1779,9 @@ pub(crate) fn entries(dir: &Path, out: &mut Vec<(String, Json)>) -> R<()> {
     paths.sort();
     for p in paths {
         if p.is_dir() {
-            entries(&p, out)?;
+            entries_by(&p, out, text)?;
         } else if p.extension().is_some_and(|x| x == "json") {
-            let text = std::fs::read_to_string(&p).map_err(io(&p))?;
+            let Some(text) = text(&p)? else { continue };
             let Ok(v) = json::parse(&text) else { continue };
             if v.get("format").and_then(Json::str) != Some("souls-entry/1") {
                 continue;
@@ -3233,7 +3286,7 @@ impl Again {
             return Err(e);
         }
         if key.starts_with("bundles/") && key.ends_with("/index") {
-            self.grounds_again();
+            self.grounds_again(key);
         }
         if let Some(c) = &self.copier {
             c.hand(key, write, Some(bytes), &self.pending);
@@ -3246,7 +3299,13 @@ impl Again {
     /// #10197: the files of large grounds that the export directory did not take (a full disk), copied again before the
     /// day's index `mirrored` writes next, a few at a time. A bundle or an index is written again and so copied again; a
     /// ground's file is written once and named for good, and a page that looks back went without it until the next start.
-    fn grounds_again(&self) {
+    /// None while the thread has some of them left, or still the last `index`: they go before it ([`Copies::sorted_by`]),
+    /// and with more each time a slow folder's index would stand still until the last file is there.
+    fn grounds_again(&self, index: &str) {
+        let busy = |w: &Copies| w.in_store > 0 || w.copy.contains_key(index);
+        if self.copier.as_ref().is_some_and(|c| busy(&c.lock())) {
+            return;
+        }
         for (key, write) in self.pending.grounds_again() {
             match &self.copier {
                 Some(c) => c.hand_again(&key, write),
@@ -4402,12 +4461,14 @@ fn archive_parts(
             feed.cut
         );
     }
-    // How far its closed objects reach, for the log's compactor (#3837), and what the open one holds (#9795).
-    let publish = |a: &Archiver<Again>| {
+    // How far its closed objects reach, for the log's compactor (#3837), and no farther than the parts taken since it
+    // began: each of those was found to be the one that is archived ([`Archiver::push`]). And what the open one holds
+    // (#9795).
+    let publish = |a: &Archiver<Again>, place: &Place| {
         measures::ARCHIVE_OPEN.set(a.packer.open_records());
-        closed(a.durable_cursor())
+        closed(a.durable_cursor().min(place.at))
     };
-    publish(&a);
+    publish(&a, &feed.place);
     let mut indexed = a.shelf.writes.bundles;
     // One that began anew publishes nothing of the day it is in until it has taken every part it had taken before, so what
     // viewers have stays as long as it was; then at once, also when no part comes, and has caught up
@@ -4437,7 +4498,7 @@ fn archive_parts(
             }
             a.publish_open()?;
             a.shelf.flush()?;
-            publish(&a);
+            publish(&a, &feed.place);
             last.done.store(true, std::sync::atomic::Ordering::Release);
             loop {
                 std::thread::park();
@@ -4480,7 +4541,7 @@ fn archive_parts(
             a.shelf.flush()?;
             indexed = a.shelf.writes.bundles;
         }
-        publish(&a);
+        publish(&a, &feed.place);
         let due = match feed.place.ended {
             0 => viewed.elapsed() >= VIEWS_EVERY,
             _ => feed.place.at >= feed.place.furthest,
@@ -4534,10 +4595,11 @@ struct Feed {
 
 impl Feed {
     /// #9833: for an archiver that began anew as `a`: every part it needs is read from the log again, before any the
-    /// world hands on from here. A fork's needs those its closed objects do not hold. Any other makes its public history
-    /// again, so it needs every part from the log's cut as that is now, and takes those before it from its closed objects
-    /// ([`Archiver::resume_public`], which refuses a log that starts after they end). The channel's parts are let go: each
-    /// is in the log.
+    /// world hands on from here. A fork's needs those its closed objects do not hold, and of those they hold the ones
+    /// not compared with them yet since the world's start, the last one taken too: it may be the one that ended it. Any
+    /// other makes its public history again, so it needs every part from the log's cut as that is now, and takes those
+    /// before it from its closed objects ([`Archiver::resume_public`], which refuses a log that starts after they end).
+    /// The channel's parts are let go: each is in the log.
     fn read_again(&mut self, a: &Archiver<Again>) -> Result<(), Refusal> {
         let cut =
             sim::log::compact::read_cut(&self.log.path)?.map_or((0, 0), |c| (c.at.record, c.note));
@@ -4552,7 +4614,9 @@ impl Feed {
                     ),
                 });
             }
-            (at, at)
+            let compared = self.place.at.saturating_sub(1).max(self.base);
+            let from = at.min(compared).max(cut.0);
+            (from, from)
         } else {
             self.cut = cut.1;
             cut
@@ -5220,9 +5284,22 @@ fn serve(args: &[String]) -> R<()> {
     if meta.get("fork") == Some(&Json::Bool(true)) && crate::entries_mend::at_start(&dir)? {
         read = supervisor::deploy::entries_digest(&dir.join("entries"));
     }
+    let mut unread = Vec::new();
     if dir.join("entries").is_dir() {
-        entries(&dir.join("entries"), &mut kinds)?;
+        entries_by(&dir.join("entries"), &mut kinds, &mut |p| {
+            Ok(crate::missing_entries::text(p, &mut unread))
+        })?;
+        crate::missing_entries::tell(&unread);
     }
+    let lost = {
+        use worldd::closed::kept::Lost;
+        let name = |(p, _): &(PathBuf, String)| Some(p.file_name()?.to_string_lossy().into_owned());
+        match read {
+            _ if !unread.is_empty() => Lost::Files(unread.iter().filter_map(name).collect()),
+            None if kinds.is_empty() && crate::missing_entries::had(&dir) => Lost::Set,
+            _ => Lost::Nothing,
+        }
+    };
     stamp("entries");
     let _ = COURSES_CACHE.set(dir.join("facts.courses"));
     // S5: a world's newest checkpoint is read while its facts are built, once (#5513): the engine takes what is read,
@@ -5516,6 +5593,20 @@ fn serve(args: &[String]) -> R<()> {
     // planner commit the edits that change the ground (BUILDSAFE) under their doors' rules, made before: each takes the
     // rules as they are now, a changed added kind at the world's revision included.
     let mut define = added_kinds(&mut built, &town.tree, &kinds);
+    {
+        use worldd::closed::kept::{Lost, Read, start};
+        let places = match lost {
+            Lost::Nothing => Default::default(),
+            _ => with_floors(&town.tree),
+        };
+        let read = Read {
+            entries: &kinds,
+            kinds: &own_kinds(&dir, &built, &town.tree),
+            lost: &lost,
+            places: &places,
+        };
+        start(&dir, &read);
+    }
     let kind_bindings = served_kind_bindings(
         &built,
         replica::kinds::defined::nodes(&town.tree)
@@ -5785,7 +5876,8 @@ fn serve(args: &[String]) -> R<()> {
     .map_err(|e| format!("the text store: {}", refusal(e)))?;
     let text = Arc::new(text);
     worldd::words::tell(&text, 0);
-    let mend = worldd::words::mend(&text);
+    let first = resumed.is_none() && !answers::ticked(&found.records);
+    let mend = worldd::words::mend(&text, first);
     // A removal of a person's words asked while the world runs, taken on a thread of its own (W7, `worldd::removal`).
     worldd::removal::watch(dir.clone(), Arc::clone(&text)).map_err(|e| e.to_string())?;
     let (mut off, with) = match &bucket {
@@ -6207,6 +6299,7 @@ fn serve(args: &[String]) -> R<()> {
     let stream_history = disk.clone();
     // What a closed container holds stays out of the public stream too (#3948).
     let stream_closed = closed_kinds.clone();
+    let stream_hides = closed_kinds.digest();
     let (stream_tx, stream_rx) = channel::<(u64, Vec<u8>)>();
     // At most [`STREAM_WINDOW`] of records wait in that channel; past it they stay in the log for the stream to read.
     let stream_hand = Handover::gauged(STREAM_WINDOW, &measures::STREAM_QUEUE);
@@ -6358,6 +6451,7 @@ fn serve(args: &[String]) -> R<()> {
                                     &stream_header,
                                     &stream_store,
                                     &fault,
+                                    &stream_hides,
                                     answers::now() / 1000,
                                 ) {
                                     Ok(a) => {
@@ -8066,6 +8160,11 @@ mod tests {
 
         /// [`Staged::new`], only its first `most` parts in its log yet.
         fn logging(name: &str, fork: bool, most: usize) -> Staged {
+            Self::living(name, fork, most, u64::MAX)
+        }
+
+        /// [`Staged::logging`], a life of the same world that goes another way from tick `alike` on.
+        fn living(name: &str, fork: bool, most: usize, alike: u64) -> Staged {
             use archive::script;
             use sim::checkpoint::{Blobs, Checkpoints};
             let dir = std::env::temp_dir().join(format!("{name}-{fork}-{}", std::process::id()));
@@ -8091,7 +8190,7 @@ mod tests {
                 ArchiveBase::read(w.header.stored(), &bytes).unwrap()
             });
             for t in 0..180u64 {
-                script::tick(&mut w, t * 60, 2, 30 * 20);
+                script::tick(&mut w, t * 60, if t < alike { 2 } else { 3 }, 30 * 20);
             }
             let parts = made.borrow().clone();
             let most = most.min(parts.len());
@@ -8796,6 +8895,116 @@ mod tests {
             let _ = std::fs::remove_dir_all(&first.dir);
             let _ = std::fs::remove_dir_all(&second.dir);
         }
+    }
+
+    /// #9833: the archive holds what another life of the world wrote after a start they share. The archiver finds it at
+    /// the first part that differs: it ends for good and `health.json` says so, nothing is added, and the compactor is
+    /// never told that those parts are archived, so the log keeps its own.
+    #[test]
+    fn i9833_an_archive_of_another_life_is_told_and_the_log_keeps_its_own() {
+        use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        for fork in [false, true] {
+            let other = Staged::new("archiver-other", fork);
+            let own = Staged::living("archiver-own", fork, usize::MAX, 90);
+            let both = other.parts.iter().zip(&own.parts);
+            let shared = both.take_while(|(a, b)| a == b).count();
+            assert!(shared > 0 && shared < own.parts.len(), "{shared}");
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let mut work = other.at_work(&s, "w");
+            for (n, p) in other.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            work.ends().1.expect("the other life is archived");
+            let private = || -> Vec<String> {
+                let keys = s.paths().into_iter();
+                keys.filter(|k| k.contains("/archive/")).collect()
+            };
+            let held = private();
+            let reach = Arc::new(AtomicU64::new(0));
+            let told = Arc::clone(&reach);
+            let closed = move |n| {
+                told.fetch_max(n, SeqCst);
+            };
+            let mut work = own.at_work_with(&s, "w", Box::new(|| Ok(())), closed);
+            for (n, p) in own.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            until("it ends", || work.thread.is_finished());
+            let e = work.ends().1.expect_err("it ends");
+            let want = format!("record {shared} is archived with other bytes");
+            assert_eq!((e.name, e.detail), ("archive-source-mismatch", want));
+            let said = measures::ARCHIVE.said();
+            let want = "{\"state\":\"stopped\",\"fault\":\"archive-source-mismatch: ";
+            assert!(said.starts_with(want), "fork {fork}: {said}");
+            assert_eq!(private(), held, "fork {fork}: nothing is added");
+            let reach = reach.load(SeqCst);
+            assert!(reach <= shared as u64, "fork {fork}: {reach} of {shared}");
+            let _ = std::fs::remove_dir_all(&other.dir);
+            let _ = std::fs::remove_dir_all(&own.dir);
+        }
+    }
+
+    /// #9833: an archiver that begins anew before it has compared all that its closed objects hold goes on comparing where
+    /// it was: another life's archive is told as it is without a fault, wherever the panic came.
+    #[test]
+    fn i9833_an_archiver_that_begins_anew_compares_what_it_had_not_yet() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        let other = Staged::new("archiver-other-anew", true);
+        let own = Staged::living("archiver-own-anew", true, usize::MAX, 90);
+        let both = other.parts.iter().zip(&own.parts);
+        let shared = both.take_while(|(a, b)| a == b).count();
+        let archived = shared + 20;
+        assert!(shared > 0 && archived < own.parts.len(), "{shared}");
+        let mut panicked = 0;
+        for k in 0..12 {
+            let name = format!("w{k}");
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let mut work = other.at_work(&s, &name);
+            for (n, p) in other.parts[..archived].iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            work.ends().1.expect("the other life is archived");
+            // It asks for its claim as it begins anew: only once the world has handed on all its parts.
+            let handed = Arc::new(AtomicBool::new(false));
+            let ours = {
+                let handed = Arc::clone(&handed);
+                move || {
+                    until("all is handed on", || handed.load(SeqCst));
+                    Ok(())
+                }
+            };
+            let reach = Arc::new(AtomicU64::new(0));
+            let told = Arc::clone(&reach);
+            let closed = move |n| {
+                told.fetch_max(n, SeqCst);
+            };
+            let public = own.dir.join(&name).join("history");
+            STAGED_PANICS.lock().unwrap().insert(public.clone(), k);
+            let mut work = own.at_work_with(&s, &name, Box::new(ours), closed);
+            for (n, p) in own.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            handed.store(true, SeqCst);
+            until("it ends", || work.thread.is_finished());
+            if STAGED_PANICS.lock().unwrap().remove(&public).is_none() {
+                assert_eq!(work.opens(), 2, "{name}: it began anew");
+                panicked += 1;
+            }
+            let e = work.ends().1.expect_err("it ends");
+            let want = format!("record {shared} is archived with other bytes");
+            assert_eq!(
+                (e.name, e.detail),
+                ("archive-source-mismatch", want),
+                "{name}"
+            );
+            let reach = reach.load(SeqCst);
+            assert!(reach <= shared as u64, "{name}: {reach} of {shared}");
+        }
+        assert!(panicked >= 4, "{panicked} panics before it was told");
+        let _ = std::fs::remove_dir_all(&other.dir);
+        let _ = std::fs::remove_dir_all(&own.dir);
     }
 
     /// #9833: a public file that is there with other bytes is written over only by the process that holds the claim.
@@ -9862,6 +10071,200 @@ mod tests {
                 assert_eq!(there(), files.len().min(n * GROUNDS_AGAIN));
             }
             assert_eq!(again.pending.before(), Some(Default::default()));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #10197: the folder never holds a bundle without the ground's files that the bundle names, whenever the copies'
+    /// thread runs, whatever waits, and also at a start that copies all of them. The archiver writes the files first.
+    #[test]
+    fn i10197_the_folder_has_a_grounds_files_before_the_bundle_that_names_them() {
+        use replica::history::{Bundle, DayIndex, WINDOW_LEAST};
+        use replica::ids::{Hash, Purpose};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("grounds-first-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        // How many copies the thread places after a file is written, after its bundle is and after the index is.
+        for (case, (after_file, after_bundle, after_index)) in [
+            (0, 0, 0),
+            (0, 0, 1),
+            (0, 1, 0),
+            (1, 0, 0),
+            (1, 1, 0),
+            (0, 1, 2),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let under = || Under {
+                store: bucket.clone(),
+                prefix: format!("w{case}/"),
+            };
+            let public = dir.join(format!("history-{case}"));
+            let opened = |copier: &Arc<Copier>| {
+                let mut again = Again::new(under(), public.clone(), header.stored().to_vec());
+                again.copier = Some(Arc::clone(copier));
+                again
+            };
+            // The ground's file of each bundle, by the bundle's key.
+            let mut file_of = std::collections::BTreeMap::new();
+            let steps = |again: &Again,
+                         copier: &Copier,
+                         file_of: &std::collections::BTreeMap<String, String>,
+                         n: usize| {
+                for _ in 0..n {
+                    if !again.place_first(copier) {
+                        break;
+                    }
+                    for key in again.exported_bundles() {
+                        let there = public.join(&file_of[&key]).is_file();
+                        assert!(there, "case {case}: {key} is there, and not its ground");
+                    }
+                }
+            };
+            let copier = Arc::new(Copier::new(1 << 20));
+            let again = opened(&copier);
+            again.put("header", header.stored(), When::Absent).unwrap();
+            again.restore_public().unwrap();
+            let mut index = DayIndex::default();
+            // Six publishes a window, each a new copy of it that names a file of its own.
+            for publish in 0..24i64 {
+                let start = publish / 6 * WINDOW_LEAST * 2;
+                let bytes = format!("a ground's file {publish}").into_bytes();
+                let hash = Hash::of(Purpose::Sheet, &bytes).to_bytes();
+                let file = format!("{}{}", archive::GROUNDS, to_hex(&hash));
+                let state =
+                    Value::Map([(1, Value::Array(vec![])), (2, Value::Array(vec![]))].into());
+                let bundle = Bundle::new(
+                    header.hash().to_bytes(),
+                    start,
+                    WINDOW_LEAST + publish,
+                    state,
+                    Value::Map(Default::default()),
+                )
+                .unwrap();
+                let key = format!("bundles/00000000/{start:020}-{}", to_hex(&bundle.hash()));
+                file_of.insert(key.clone(), file.clone());
+                again.put(&file, &bytes, When::Absent).unwrap();
+                steps(&again, &copier, &file_of, after_file);
+                again
+                    .put(&key, &archive::bundle_stored(&bundle), When::Absent)
+                    .unwrap();
+                steps(&again, &copier, &file_of, after_bundle);
+                index.bundles.retain(|(s, _, _)| *s != start);
+                index.bundles.push((start, key, bundle.hash()));
+                let bytes = index.to_bytes().unwrap();
+                again
+                    .put("bundles/00000000/index", &bytes, When::Absent)
+                    .unwrap();
+                steps(&again, &copier, &file_of, after_index);
+            }
+            steps(&again, &copier, &file_of, usize::MAX);
+            assert_eq!(again.pending.before(), Some(Default::default()));
+            drop(again);
+            // A start with an empty folder copies the bundles that the index names, each after its ground.
+            std::fs::remove_dir_all(&public).unwrap();
+            let copier = Arc::new(Copier::new(1 << 20));
+            let start = opened(&copier);
+            start.restore_public().unwrap();
+            steps(&start, &copier, &file_of, usize::MAX);
+            let named: Vec<String> = index.bundles.into_iter().map(|(_, key, _)| key).collect();
+            assert_eq!(named.len(), 4);
+            let mut there = start.exported_bundles();
+            there.sort();
+            assert_eq!(there, named);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #10197: files of a large ground copied again never hold a day's index back for long, behind a folder so slow that it
+    /// takes only half of them between two publishes; and those that the folder never takes keep none of the others out.
+    #[test]
+    fn i10197_ground_files_copied_again_hold_back_neither_the_index_nor_each_other() {
+        use replica::history::DayIndex;
+        use replica::ids::{Hash, Purpose};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("grounds-slow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        // As many files that never go in as are copied again at a time, and before the others; or none.
+        for (case, never) in [0, GROUNDS_AGAIN].into_iter().enumerate() {
+            let under = Under {
+                store: bucket.clone(),
+                prefix: format!("w{case}/"),
+            };
+            let public = dir.join(format!("history-{case}"));
+            let mut again = Again::new(under, public.clone(), header.stored().to_vec());
+            again.put("header", header.stored(), When::Absent).unwrap();
+            again.restore_public().unwrap();
+            let copier = Arc::new(Copier::new(1 << 20));
+            again.copier = Some(Arc::clone(&copier));
+            std::fs::create_dir_all(public.join("history")).unwrap();
+            std::fs::write(public.join("history/f"), b"in the way").unwrap();
+            let files: Vec<String> = (0..(never + 4 * GROUNDS_AGAIN) as u8)
+                .map(|n| {
+                    let bytes = [n; 40];
+                    let hash = Hash::of(Purpose::Sheet, &bytes).to_bytes();
+                    let key = format!("{}{}", archive::GROUNDS, to_hex(&hash));
+                    again.put(&key, &bytes, When::Absent).unwrap();
+                    key
+                })
+                .collect();
+            while again.place_first(&copier) {}
+            // The folder takes files again, but for those whose place a directory has.
+            std::fs::remove_file(public.join("history/f")).unwrap();
+            let (stuck, others) = files.split_at(never);
+            for key in stuck {
+                std::fs::create_dir_all(public.join(key)).unwrap();
+            }
+            let index_key = "bundles/00000000/index";
+            let mut index = DayIndex::default();
+            let mut last = 0;
+            for publish in 1..=20 {
+                let start = publish as i64 * 60;
+                let key = format!("bundles/00000000/{start:020}");
+                index.bundles.push((start, key, [0; 32]));
+                let bytes = index.to_bytes().unwrap();
+                again.put(index_key, &bytes, When::Absent).unwrap();
+                for _ in 0..GROUNDS_AGAIN / 2 {
+                    again.place_first(&copier);
+                }
+                if let Ok(there) = std::fs::read(public.join(index_key)) {
+                    last = DayIndex::read(&there).unwrap().bundles.len();
+                }
+                assert!(
+                    publish - last < 3,
+                    "case {case}: after {publish} publishes the folder's index is that of the {last}th"
+                );
+            }
+            assert!(
+                others.iter().all(|k| public.join(k).is_file()),
+                "case {case}"
+            );
+            while again.place_first(&copier) {}
+            let left: Vec<String> = again.pending.before().unwrap().into_iter().collect();
+            let mut never = stuck.to_vec();
+            never.sort();
+            assert_eq!(left, never, "case {case}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
