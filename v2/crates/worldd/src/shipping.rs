@@ -984,7 +984,8 @@ pub fn take_over<S: Store>(
     zone: Id,
     held: std::ops::Range<u64>,
 ) -> R<Claim> {
-    dir.claim_where(lineage, zone, |from| {
+    dir.claim_where(lineage, zone, |next| {
+        let from = next.from;
         if from < held.start || from > held.end {
             return refuse(
                 "restart-gap",

@@ -15,11 +15,11 @@ and `o9-move.sh`, the move table and the kill table). It builds on the shipped l
    it on its disk, acknowledges it, seals and ships its last piece, and moves the directory record's off-machine mark
    to its last record. It reports the exact version it sealed: records, effects (the tree's next sequence), the
    public state hash, and its last tick. From here it writes nothing.
-3. **Fence.** The target fetches the pieces after what it prepared and proves it reaches that exact version. Only
-   then does the epoch rise, naming the target: W8's claim, compare-and-set on the source's epoch, with the record's
-   mark at the sealed record, so the target's claim starts exactly there. A version that differs is `fence-short`;
-   a record that moved is `fence-moved`; a claim that went to another is `claimed-by-another`. **Any failure before
-   the claim: the source resumes,** paying the ticks it owes.
+3. **Fence.** The target fetches the pieces after what it prepared and proves it reaches that exact version. Only then
+   does the epoch rise, naming the target: W8's claim, compare-and-set on the source's epoch, with the record's mark at
+   the sealed record, so the target's claim starts exactly there. A version that differs is `fence-short`; a record
+   that moved is `fence-moved`; a claim that went to another is `claimed-by-another`. Refused, the fence writes nothing
+   (#10506). **Any failure before the claim: the source resumes,** paying the ticks it owes.
 4. **Resume.** The target opens its own log (its first record is the sealed one), starts its clock at the tick after
    the source's last, and runs every owed tick back to back to reach now ([time.md](../time.md) rule 11). The gate
    points at the new epoch and releases what it held, in order.

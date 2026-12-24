@@ -794,16 +794,22 @@ fn restore_world(store: Bucket, machine: Name, dir: &Path, t0: u64, scratch: &Pa
     let hash = version_of(&wr.w, records, last.unwrap_or(0))?.hash;
     let checked = unix_us();
     let mut d = wr.directory();
-    let claim = d.claim(&lineage, zone)?;
-    let from = claim.takeover.from;
+    let first = f.pieces.first().map_or(records, |p| p.first);
+    // Refused, it takes no claim (#10506).
+    let claim = d.claim_where(&lineage, zone, |next| {
+        if next.from.max(first) > records {
+            return refuse(
+                "restore-gap",
+                format!(
+                    "the claim starts at {}; the bucket gave records to {records}",
+                    next.from
+                ),
+            );
+        }
+        Ok(())
+    })?;
     let claimed = unix_us();
-    let ship_from = from.max(f.pieces.first().map_or(records, |p| p.first));
-    if ship_from > records {
-        return refuse(
-            "restore-gap",
-            format!("the claim starts at {from}; the bucket gave records to {records}"),
-        );
-    }
+    let ship_from = claim.takeover.from.max(first);
     say(&format!(
         "restored {records} {bytes} {} {} {} {equal} {hash}",
         (fetched - t) / 1000,
@@ -869,6 +875,52 @@ mod tests {
             s.paths().iter().any(|p| p.starts_with("souls/o12/ckpt/")),
             "the checkpoint went to the bucket"
         );
+        Ok(())
+    }
+
+    /// #10506: a restore whose bucket lacks the last piece under the mark is refused `restore-gap` and writes nothing: the
+    /// world's record is as it was, its writer's claim in force.
+    #[test]
+    fn i10506_a_refused_restore_takes_no_claim() -> R<()> {
+        let root = std::env::temp_dir().join(format!("ops-10506-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let spec = format!("folder:{}", root.join("bucket").display());
+        let store = Shared(Arc::new(Store_::parse(&spec, |_| String::new())?));
+        let t0 = unix_us();
+        let mut a = source_world(store.clone(), name("machine-a"), &root.join("a"), t0)?;
+        // Two pieces, the second under the mark too.
+        for (tick, agent) in [(0u64, 0u32), (1, 1)] {
+            a.intents.push_back((tick, agent));
+            a.run_tick()?;
+            let mark = a.ship.as_ref().expect("it ships").1.clone();
+            mark.ask();
+            for _ in 0..1_200 {
+                a.ack()?;
+                if mark.recorded() >= a.appended {
+                    break;
+                }
+                std::thread::sleep(shipping::POLL);
+            }
+            assert_eq!(mark.recorded(), a.appended, "its piece is under the mark");
+        }
+        a.seal()?;
+        let f = shipping::fetch(&store, &a.lineage, a.zone)?;
+        assert!(f.pieces.len() >= 2, "{:?}", f.log);
+        let last = f.pieces.last().expect("a piece").first;
+        let (key, ..) = shipping::piece_at(&store, &f.record, last)?.expect("the last piece");
+        store.delete(&key)?;
+        let mut d = Directory::new(store.clone(), name("machine-c"));
+        let before = d.world(&a.lineage, a.zone)?;
+        let refused = restore_world(
+            store.clone(),
+            name("machine-b"),
+            &root.join("b"),
+            t0,
+            &root.join("b.scratch"),
+        );
+        assert_eq!(refused.err().map(|e| e.name), Some("restore-gap"));
+        assert_eq!(d.world(&a.lineage, a.zone)?, before, "nothing is written");
+        let _ = std::fs::remove_dir_all(&root);
         Ok(())
     }
 

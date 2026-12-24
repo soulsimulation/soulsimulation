@@ -686,12 +686,12 @@ fn i10475_a_mark_that_moves_meanwhile_is_asked_about_again() {
     let mut b = Directory::new(&store, Name::new("machine-b").expect("a name"));
     let mut asked = Vec::new();
     let e = b
-        .claim_where(&LINEAGE, zone(), |from| {
-            asked.push(from);
+        .claim_where(&LINEAGE, zone(), |next| {
+            asked.push(next.from);
             if asked.len() == 1 {
                 a.ship(&mut running, 7).expect("the mark moves");
             }
-            if from > 5 {
+            if next.from > 5 {
                 return refuse("restart-gap", "too old");
             }
             Ok(())

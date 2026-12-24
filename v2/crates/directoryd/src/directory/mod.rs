@@ -164,14 +164,14 @@ impl<S: Store> Directory<S> {
         self.claim_where(lineage, zone, |_| Ok(()))
     }
 
-    /// [`Directory::claim`], unless `fits` refuses the record it would start from (#10475): then nothing is written and
-    /// the claim in force stays so. A mark that moves meanwhile is asked about again, as the write is on condition of
-    /// the version read.
+    /// [`Directory::claim`], unless `fits` refuses the takeover it would write, its epoch and its first record (#10475,
+    /// #10506): then nothing is written and the claim in force stays so. A mark that moves meanwhile is asked about
+    /// again, as the write is on condition of the version read.
     pub fn claim_where(
         &mut self,
         lineage: &[u8; 16],
         zone: Id,
-        mut fits: impl FnMut(u64) -> R<()>,
+        mut fits: impl FnMut(&Takeover) -> R<()>,
     ) -> R<Claim> {
         let token = Token::draw()?;
         let machine = self.machine.clone();
@@ -184,14 +184,14 @@ impl<S: Store> Directory<S> {
                     format!("epoch {} became {epoch}", seen.unwrap_or(0)),
                 );
             }
-            let from = rec.mark.map_or(0, |m| m + 1);
-            fits(from)?;
-            rec.takeovers.push(Takeover {
+            let next = Takeover {
                 epoch: epoch + 1,
-                from,
+                from: rec.mark.map_or(0, |m| m + 1),
                 machine: machine.clone(),
                 token,
-            });
+            };
+            fits(&next)?;
+            rec.takeovers.push(next);
             Ok(())
         })?;
         let takeover = record

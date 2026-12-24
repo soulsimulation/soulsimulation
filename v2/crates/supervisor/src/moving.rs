@@ -79,9 +79,9 @@ impl Sealed {
 }
 
 /// Step 3: the epoch rises, naming this machine, only when `reached` is exactly `sealed` and the record still names
-/// the source's epoch with the mark at the sealed record. The claim is compare-and-set (W8), so of two claims from one
-/// epoch one wins; a claim that went to another is refused `claimed-by-another`. The new claim's pieces start at the
-/// sealed record.
+/// the source's epoch with the mark at the sealed record. The claim is compare-and-set (W8) and asks that of the version
+/// it is written on, so of two claims from one epoch one wins; one that went to another meanwhile is refused
+/// `claimed-by-another`. Refused, nothing is written (#10506). The new claim's pieces start at the sealed record.
 pub fn fence<S: Store>(
     dir: &mut Directory<S>,
     lineage: &[u8; 16],
@@ -99,33 +99,21 @@ pub fn fence<S: Store>(
             format!("reached {}, sealed {}", reached.line(), sealed.line()),
         );
     }
-    let rec = dir.world(lineage, zone)?;
-    let epoch = rec.current().map_or(0, |t| t.epoch);
-    let want = sealed.records.checked_sub(1);
-    if epoch != source_epoch || rec.mark != want {
-        return refuse(
-            "fence-moved",
-            format!(
-                "the record holds epoch {epoch} and mark {:?}; the move expected {source_epoch} and {want:?}",
-                rec.mark
-            ),
-        );
-    }
-    let claim = dir.claim(lineage, zone)?;
-    if claim.takeover.epoch != source_epoch + 1 || claim.takeover.from != sealed.records {
-        // Another claim got in between our read and ours: what we hold is not the move's.
-        return refuse(
-            "claimed-by-another",
-            format!(
-                "claimed epoch {} from {}, the move expected {} from {}",
-                claim.takeover.epoch,
-                claim.takeover.from,
-                source_epoch + 1,
-                sealed.records
-            ),
-        );
-    }
-    Ok(claim)
+    dir.claim_where(lineage, zone, |next| {
+        if next.epoch != source_epoch + 1 || next.from != sealed.records {
+            return refuse(
+                "fence-moved",
+                format!(
+                    "the record's next claim is epoch {} from {}; the move expected {} from {}",
+                    next.epoch,
+                    next.from,
+                    source_epoch + 1,
+                    sealed.records
+                ),
+            );
+        }
+        Ok(())
+    })
 }
 
 /// A side of a move.
@@ -280,6 +268,61 @@ mod tests {
         let mut wrong = rec.takeovers[1].clone();
         wrong.token = rec.takeovers[0].token;
         assert!(history(&rec, &[part_key(&lineage, z, &wrong, 11)]).is_err());
+    }
+
+    /// The in-memory store, where another machine claims the world right after its record is first read.
+    struct Rival<'a> {
+        store: &'a Memory,
+        waits: std::cell::Cell<bool>,
+    }
+
+    impl Store for Rival<'_> {
+        fn get(&self, key: &str) -> R<Option<directoryd::directory::store::Object>> {
+            let read = self.store.get(key);
+            if self.waits.replace(false) {
+                let mut c = Directory::new(self.store, Name::new("machine-c").expect("a name"));
+                c.claim(&[0xab; 16], zone()).expect("the rival claims");
+            }
+            read
+        }
+        fn put(
+            &self,
+            key: &str,
+            bytes: &[u8],
+            when: directoryd::directory::store::When,
+        ) -> R<String> {
+            self.store.put(key, bytes, when)
+        }
+    }
+
+    /// #10506: a fence that comes too late is refused and writes nothing: the record is as the other claim left it.
+    #[test]
+    fn i10506_a_refused_fence_takes_no_claim() {
+        let store = Memory::default();
+        let (lineage, z) = ([0xab; 16], zone());
+        let mut a = Directory::new(&store, Name::new("machine-a").expect("a name"));
+        a.set_build(&lineage, z, &[0x12; 34]).expect("pinned");
+        let mut claim = a.claim(&lineage, z).expect("claimed");
+        a.ship(&mut claim, 9).expect("the source's mark");
+        let mut record = || a.world(&lineage, z).expect("read");
+        let before = record();
+        let mut b = Directory::new(&store, Name::new("machine-b").expect("a name"));
+        let e = fence(&mut b, &lineage, z, 1, &sealed(11), &sealed(11)).unwrap_err();
+        assert_eq!(e.name, "fence-moved");
+        assert_eq!(record(), before, "a mark elsewhere: nothing is written");
+        let rival = Rival {
+            store: &store,
+            waits: true.into(),
+        };
+        let mut b = Directory::new(rival, Name::new("machine-b").expect("a name"));
+        let e = fence(&mut b, &lineage, z, 1, &sealed(10), &sealed(10)).unwrap_err();
+        assert_eq!(e.name, "claimed-by-another");
+        let now = record().current().cloned().expect("a claim");
+        assert_eq!(
+            (now.epoch, now.machine),
+            (2, Name::new("machine-c").expect("a name")),
+            "the rival's claim stays in force"
+        );
     }
 
     #[test]
