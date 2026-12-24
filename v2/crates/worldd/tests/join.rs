@@ -1477,12 +1477,31 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
     assert!(motions > 500, "the run wrote motion: {motions}");
     // #9310: a sit can start after the mover has stepped. The restart row and the handoff
     // must already face the unturned chair's +z, even though this body walked up at an angle.
-    let start = Part::read(&records[951]).unwrap();
-    assert_eq!(start.rest.get(&answers::TICK), Some(&Value::Uint(945)));
+    // The first record a sit starts in, and the one before it: the tick the sit starts at.
+    let sit_of = |k: usize| {
+        if sim::recorder::is_input(&records[k]) {
+            return None;
+        }
+        let part = Part::read(&records[k]).unwrap();
+        let mut events = part.effects.iter().flat_map(|e| e.events.iter().flatten());
+        let event = events.find(|ev| ev.name.as_str() == "souls:form-move")?;
+        match event.fields.get(&3) {
+            Some(Value::Map(f)) if f.get(&2) == Some(&Value::Bytes(b"souls:sit".to_vec())) => {
+                Some((k, f.clone()))
+            }
+            _ => None,
+        }
+    };
+    let (sat, form) = (0..records.len()).find_map(sit_of).expect("a sit starts");
+    let start = Part::read(&records[sat - 1]).unwrap();
+    let Some(Value::Uint(tick)) = start.rest.get(&answers::TICK) else {
+        panic!("no tick at the start of the sit");
+    };
+    let began = tick * 50_000;
     let Some(Value::Array(rows)) = start.rest.get(&answers::BODIES) else {
         panic!("no restart poses at the start of the sit");
     };
-    let handoff = Part::read(&records[952]).unwrap();
+    let handoff = Part::read(&records[sat]).unwrap();
     let changes: Vec<_> = handoff
         .effects
         .iter()
@@ -1494,18 +1513,8 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
         .map(|c| &c.change)
         .collect();
     // The sit starts on the floor. The form names both the sitter and its chair.
-    let event = handoff
-        .effects
-        .iter()
-        .flat_map(|e| e.events.iter().flatten())
-        .find(|ev| ev.name.as_str() == "souls:form-move")
-        .expect("a form starts");
-    let Some(Value::Map(form)) = event.fields.get(&3) else {
-        panic!("no form record")
-    };
-    assert_eq!(form.get(&2), Some(&Value::Bytes(b"souls:sit".to_vec())));
     assert_eq!(form.get(&5), Some(&chair().to_value()));
-    assert_eq!(form.get(&7), Some(&Value::Uint(47_250_000)));
+    assert_eq!(form.get(&7), Some(&Value::Uint(began)));
     let (sitter, pose, _) = rows
         .iter()
         .filter_map(worldd::bodies::read_row)
@@ -1513,7 +1522,7 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
         .expect("the sitter's turn is in the restart row");
     assert_eq!(pose.frame.node, ground());
     assert_eq!(pose.orientation, Quat::from_yaw_mdeg(-90_000).unwrap());
-    assert!(changes.iter().any(|c| matches!(c, Change::Motion(h) if h.node == sitter && h.at == 47_250_000 && h.pose == pose)),
+    assert!(changes.iter().any(|c| matches!(c, Change::Motion(h) if h.node == sitter && h.at == began as i64 && h.pose == pose)),
         "the handoff keeps that pose at the start of the sit");
     assert!(
         changes.iter().any(
@@ -1602,8 +1611,20 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// Re-pinned by #9310. Of 982 records and 1,703 motion samples, only records 951 and 952 (zero-based) change.
 /// The sit turns body 4 toward the chair's +z at tick 945. Its restart row and the handoff carry that heading.
 /// Reverting only the immediate turn at the start of a sit restores all 982 records byte for byte (93936a2f...).
+/// Re-pinned by #10188: a body beside the asker, when it alone shuts the straight way in to a place, is walked round, so
+/// it keeps no place by the point from the asker. Of the 44 moves' ends, 33 are the same, tick, place and answer. The
+/// second walks of Souls 0, 9, 21 and 24 end 2.12, 0.72, 0.70 and 0.75 m from their points (2.82, 2.83, 2.81 and
+/// 2.83 m before), 16 to 55 ticks later; those of Souls 6, 18 and 27 end 0.70, 0.71 and 0.70 m short (0.73, 0.70 and
+/// 0.70 m before). Soul 1's last walk ends 23 ticks later at its point, and Soul 2 sits 24 ticks sooner. No answer
+/// changes its name: 990 records, 1,761 motion samples. With only that rule switched off the run writes the previous pin
+/// (d2633c53...), so the rule is the whole difference.
+/// Re-pinned by #9252: a walker goes round a body at rest that closes its way and keeps to that way. One walk differs,
+/// Soul 1's last: from tick 815 it passes a body that stands 0.26 m off its straight way up to 0.09 m farther out, and
+/// ends `done` one tick sooner, 33 mm from its point (0 before). Every other body's motion is the same, tick for tick:
+/// 990 records, 1,760 motion samples. With main's `skills/src/route.rs` the run writes the previous pin (97b14835...),
+/// so the rule is the whole difference.
 const PINNED_MOTION_HISTORY: &str =
-    "d2633c53c7645bb0e9d596c0cb6144bfab2a24416908a076d5c09ef301d645ec";
+    "1d9adce906fcd5aefcd96f7e7c33b8ef750e61fb2048f3b93a844de8fef86dae";
 
 /// R21: private membership is checked against the joined actor's authoritative body, not its principal id.
 #[test]

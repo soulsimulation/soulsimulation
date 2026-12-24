@@ -337,7 +337,7 @@ impl Walks {
             if !paused && !crate::orders::pause(b, follower) {
                 continue;
             }
-            let started = b.start(vec![(
+            let started = b.start_own(vec![(
                 walk,
                 Asked {
                     body: follower,

@@ -6,6 +6,8 @@
 //! - **Who:** the world's one creator, and nobody else (`edit.not-the-creator`).
 //! - **Marks:** an owner or access mark (`who_may::F_OWNER`, `F_ACCESS`, #3700) reads as one (`edit.owner-malformed`),
 //!   and a tint (`tint::F_TINT`, 0.134 R4) as rows of a part and a colour (`edit.tint-malformed`).
+//! - **Shape:** each length of the boxes and surfaces it writes on a thing is at most 1 km, as in a kind's own shape
+//!   (`edit.shape-too-large`, [`reach`], #10471).
 //! - **Size:** at most [`OPS_MOST`] operations (`edit.too-many-operations`) and [`NODES_MOST`] changed nodes, a removed
 //!   subtree counted whole (`edit.too-many-nodes`).
 //! - **Structure:** a placed kind is known by its full `namespace:name@hash` (`edit.kind-unknown`), and the parent's
@@ -28,11 +30,12 @@
 pub mod cells;
 pub mod claims;
 pub mod kept;
+pub mod reach;
 pub mod wire;
 
 use crate::apply::Replica;
 use crate::effects::{Actor, Cause, Effect};
-use crate::encode::{Name, Value};
+use crate::encode::{Name, Value, encoded_len};
 use crate::ids::Id;
 use crate::kinds::defined;
 use crate::pose::{Frame, Pose, Quat, Support, Vec3};
@@ -222,6 +225,91 @@ pub fn rows_replaced(now: Option<&Value>, rows: &[Value]) -> Result<Value, &'sta
     rows_put(now, rows, false)
 }
 
+/// The field `now` with `rows` as [`crate::effects::Change::Rows`] applies them: [`rows_replaced`], or with `len` each
+/// row not there added after the last and the first `len` rows kept. Refused ([`ROWS_SHAPE`]) when fewer are left.
+pub fn rows_applied(
+    now: Option<&Value>,
+    rows: &[Value],
+    len: Option<u64>,
+) -> Result<Value, &'static str> {
+    let Some(len) = len else {
+        return rows_replaced(now, rows);
+    };
+    let Value::Array(mut out) = rows_put(now, rows, true)? else {
+        return Err(ROWS_SHAPE);
+    };
+    if len > out.len() as u64 {
+        return Err(ROWS_SHAPE);
+    }
+    out.truncate(len as usize);
+    Ok(Value::Array(out))
+}
+
+/// The rows, and the length when it changes, that [`rows_applied`] makes `to` of `now` from: [`changed_rows`], or for a
+/// field that grew after its last row or lost its last ones, the rows that differ and those added. `None` when `to` is
+/// not `now` changed so, or not at all; the change is then a set of the whole field.
+pub fn changed_to(now: &Value, to: &Value) -> Option<(Vec<Value>, Option<u64>)> {
+    let (Value::Array(a), Value::Array(b)) = (now, to) else {
+        return None;
+    };
+    if a.len() == b.len() {
+        return changed_rows(now, to).map(|rows| (rows, None));
+    }
+    let both = a.len().min(b.len());
+    if both == 0 {
+        return None;
+    }
+    let mut keys = BTreeSet::new();
+    for r in a.iter().chain(&b[both..]) {
+        if !keys.insert(row_key(r)?) {
+            return None;
+        }
+    }
+    let mut rows = Vec::new();
+    for (was, is) in a.iter().zip(b) {
+        if row_key(was) != row_key(is) {
+            return None;
+        }
+        if was != is {
+            rows.push(is.clone());
+        }
+    }
+    rows.extend_from_slice(&b[both..]);
+    Some((rows, Some(b.len() as u64)))
+}
+
+/// The rows of a field that a rows change of no length wrote ([`crate::effects::Change::Rows`]), as they were (`was`)
+/// and as they are (`now`), each a field of its own in the field's order: the rows `written` names by their first two
+/// values. Every other row is the same in both, so what differs between these is what differs between the fields.
+/// `None` when a row is named by anything but two whole numbers, or the fields are not rows of one length.
+pub fn rows_written(now: &Value, was: &Value, written: &[&Value]) -> Option<(Value, Value)> {
+    use crate::tree::number;
+    let (Value::Array(a), Value::Array(b)) = (now, was) else {
+        return None;
+    };
+    let at = |x: &Value, z: &Value| Some((number(x)?, number(z)?));
+    let of = |r: &Value| match r {
+        Value::Array(r) => at(r.first()?, r.get(1)?),
+        r => cells::key(r).ok().and_then(|[x, z]| at(x, z)),
+    };
+    let named: BTreeSet<(i64, i64)> = written.iter().map(|r| of(r)).collect::<Option<_>>()?;
+    if a.len() != b.len() {
+        return None;
+    }
+    let mut out = (Vec::new(), Vec::new());
+    for (a, b) in a.iter().zip(b) {
+        let (is, was) = (of(a)?, of(b)?);
+        if is != was {
+            return None;
+        }
+        if named.contains(&is) {
+            out.0.push(a.clone());
+            out.1.push(b.clone());
+        }
+    }
+    Some((Value::Array(out.0), Value::Array(out.1)))
+}
+
 /// [`rows_replaced`], `None` for any refusal.
 pub fn replaced_rows(now: Option<&Value>, rows: &[Value]) -> Option<Value> {
     rows_replaced(now, rows).ok()
@@ -268,23 +356,106 @@ pub fn changed_rows_as(now: &Value, to: &Value, write: bool) -> Option<Vec<Value
     (!out.is_empty()).then_some(out)
 }
 
+/// What a rows operation ([`Op::Rows`]) changes of the field `now`, without making the field anew: the rows
+/// [`changed_rows`] gives of `now` and what [`rows_merged`] makes of it, none when that is `now` itself. `None` when it
+/// does not say, and the caller makes the field: a row to be added or refused, or a field whose rows are not each named
+/// once by two whole numbers.
+pub fn rows_changed(now: &Value, rows: &[Value]) -> Option<Vec<Value>> {
+    rows_changed_as(now, rows, cells::writing())
+}
+
+/// [`rows_changed`], with cells rows written or not as `write` says, whatever the process's switch.
+fn rows_changed_as(now: &Value, rows: &[Value], write: bool) -> Option<Vec<Value>> {
+    use crate::tree::number;
+    let Value::Array(now) = now else {
+        return None;
+    };
+    let named = |x: &Value, z: &Value| Some((number(x)?, number(z)?));
+    let of = |r: &Value| match r {
+        Value::Array(r) if r.len() >= 2 => named(&r[0], &r[1]),
+        _ => None,
+    };
+    let keys: Vec<(i64, i64)> = rows
+        .iter()
+        .map(|r| match cells::in_place(r) {
+            true => cells::key(r).ok().and_then(|[x, z]| named(x, z)),
+            false => of(r),
+        })
+        .collect::<Option<_>>()?;
+    let mut at: BTreeMap<(i64, i64), Option<usize>> = keys.iter().map(|k| (*k, None)).collect();
+    // A list that holds a cells row names each key once.
+    if at.len() < keys.len() && rows.iter().any(cells::in_place) {
+        return None;
+    }
+    let mut all = Vec::with_capacity(now.len());
+    for (i, r) in now.iter().enumerate() {
+        let k = of(r)?;
+        if let Some(there) = at.get_mut(&k) {
+            *there = Some(i);
+        }
+        all.push(k);
+    }
+    all.sort_unstable();
+    if all.windows(2).any(|two| two[0] == two[1]) {
+        return None;
+    }
+    let mut to: BTreeMap<usize, Value> = BTreeMap::new();
+    for (r, k) in rows.iter().zip(&keys) {
+        let i = at[k]?;
+        let is = match (cells::in_place(r), &now[i]) {
+            (true, Value::Array(was)) => Value::Array(cells::apply(was, r).ok()?),
+            _ => r.clone(),
+        };
+        to.insert(i, is);
+    }
+    let differ = to.into_iter().filter(|(i, is)| now[*i] != *is);
+    Some(
+        differ
+            .map(|(i, is)| match (&now[i], &is) {
+                (Value::Array(a), Value::Array(b)) if write => cells::write(a, b).unwrap_or(is),
+                _ => is,
+            })
+            .collect(),
+    )
+}
+
 /// The most values a link's row carries.
 pub const LINK_ROW_MOST: usize = 16;
 
-/// The most encoded bytes the fields a batch sets may hold, all together (`edit.too-large` above it). Each set and
-/// each rows operation writes its whole field, so a grown field can outgrow what one log record holds (64 MB,
-/// `sim::log::record::MAX_RECORD`); this keeps a batch's part well under it, with room for the rest of its tick.
+/// The most encoded bytes a batch may write into fields, all together (`edit.too-large` above it): a set its whole
+/// field, a rows operation what [`rows_size`] says. One log record holds 64 MB (`sim::log::record::MAX_RECORD`); this
+/// keeps a batch's part well under it, with room for the rest of its tick.
 pub const WRITTEN_MOST: usize = 16 << 20;
 
-/// `written` and the encoded size of `to` together, or `edit.too-large` over [`WRITTEN_MOST`].
+/// The most encoded bytes that `rows` write into a field, making it `to`: the whole field, as a set does; or `alone`,
+/// those rows as they then stand, so a small edit of a large ground is a small one. Alone only where the field stands
+/// in blocks before and after ([`crate::tree::Tree::keeps_in_blocks`]) and nothing in the batch wrote it before: what
+/// the world keeps of it is then bounded by its blocks, and every write of a field holds the one before it until the
+/// batch is in, so a second write counts whole.
+pub(crate) fn rows_size(rows: &[Value], to: &Value, alone: bool) -> usize {
+    let Value::Array(made) = to else {
+        return encoded_len(to);
+    };
+    if !alone {
+        return encoded_len(to);
+    }
+    let sent: BTreeSet<Vec<u8>> = rows
+        .iter()
+        .filter_map(|r| place_key(r).ok().map(|(k, _)| k))
+        .collect();
+    made.iter()
+        .filter(|r| row_key(r).is_some_and(|k| sent.contains(&k)))
+        .map(encoded_len)
+        .sum()
+}
+
+/// `written` and `more` bytes together, or `edit.too-large` over [`WRITTEN_MOST`].
 pub(crate) fn write_size(
     here: Option<usize>,
     written: usize,
-    to: &Value,
+    more: usize,
 ) -> Result<usize, Refused> {
-    let total = crate::encode::encode(to)
-        .map_or(usize::MAX, |b| b.len())
-        .saturating_add(written);
+    let total = more.saturating_add(written);
     if total > WRITTEN_MOST {
         return refuse(
             here,
@@ -321,6 +492,24 @@ pub struct Refused {
     pub op: Option<usize>,
     pub name: &'static str,
     pub detail: String,
+}
+
+/// What an edit is told besides, when it names a slot `slot` that the world's own list of the parent's kind `of` has not:
+/// a world keeps the kinds of its facts with the slots they were made with, whatever a release adds to their entries, and
+/// a Soul's put goes by the entry. Nothing for a slot the list has: what that takes is the reason.
+pub(crate) fn not_a_slot(of: &crate::world_model::Kind, slot: u64) -> String {
+    if of.slots.contains_key(&slot) {
+        return String::new();
+    }
+    let has: Vec<String> = of.slots.keys().take(5).map(u64::to_string).collect();
+    let (has, next) = match has.is_empty() {
+        true => ("none".to_owned(), "name none"),
+        false => (has.join(", "), "name one it has"),
+    };
+    format!(
+        ": this world's list of its slots has no {slot} (it has {has}); next: {next}; a Soul can put a thing \
+         into one that a release added"
+    )
 }
 
 fn refuse<T>(
@@ -585,11 +774,12 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     here,
                     "edit.child-not-admitted",
                     format!(
-                        "{} ({}) does not admit {} ({}) (slot {slot:?})",
+                        "{} ({}) does not admit {} ({}) (slot {slot:?}){}",
                         plain(parent),
                         ref_text(at),
                         plain(child),
-                        ref_text(of)
+                        ref_text(of),
+                        slot.map_or(String::new(), |s| not_a_slot(pk, s))
                     ),
                 )
             }
@@ -640,6 +830,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     }
                     if let Err(why) = crate::tint::check(*f, v) {
                         return refuse(here, "edit.tint-malformed", why);
+                    }
+                    if let Err(why) = reach::check(*f, v) {
+                        return refuse(here, reach::TOO_LARGE, why);
                     }
                     // #8148: the ground's palette, on the open ground alone and a palette of the list
                     if let Err(why) = crate::ground_palette::check(*f, k, v) {
@@ -712,6 +905,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 if let Err(why) = crate::tint::check(*field, to) {
                     return refuse(here, "edit.tint-malformed", why);
                 }
+                if let Err(why) = reach::check(*field, to) {
+                    return refuse(here, reach::TOO_LARGE, why);
+                }
                 // #5006: where new Souls arrive, on the world's root: a place of the world, or none.
                 if *field == crate::arrival::F_ARRIVAL {
                     if named(*node)?.1.is_some() {
@@ -743,7 +939,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         }
                     }
                 }
-                written = write_size(here, written, to)?;
+                written = write_size(here, written, encoded_len(to))?;
                 if let Ref::Node(id) = node {
                     reads.push((i, *id));
                 }
@@ -791,7 +987,8 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     );
                 }
                 named(*node)?;
-                let to = match rows_merged(value(*node, *field).as_ref(), rows) {
+                let now = value(*node, *field);
+                let to = match rows_merged(now.as_ref(), rows) {
                     Ok(to) => to,
                     // #8380: a cells row made on other bytes than the field holds was planned on an older field.
                     Err(cells::BASIS) => {
@@ -815,7 +1012,14 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 if let Err(why) = crate::tint::check(*field, &to) {
                     return refuse(here, "edit.tint-malformed", why);
                 }
-                written = write_size(here, written, &to)?;
+                if let Err(why) = reach::check(*field, &Value::Array(rows.clone())) {
+                    return refuse(here, reach::TOO_LARGE, why);
+                }
+                let kept = |v: &Value| tree.keeps_in_blocks(*field, v);
+                let alone = !fields.contains_key(&(*node, *field))
+                    && now.as_ref().is_some_and(kept)
+                    && kept(&to);
+                written = write_size(here, written, rows_size(rows, &to, alone))?;
                 if let Ref::Node(id) = node {
                     reads.push((i, *id));
                 }
@@ -935,6 +1139,11 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
             } => {
                 if new.contains_key(name) || !links.insert(*name) {
                     return refuse(here, "edit.name-twice", format!("{name} is placed twice"));
+                }
+                for rows in [closed, open] {
+                    if let Err(why) = reach::check(SOLIDS, &Value::Array(rows.clone())) {
+                        return refuse(here, reach::TOO_LARGE, why);
+                    }
                 }
                 let (kind, parent) = named(*door)?;
                 let already_linked = match door {

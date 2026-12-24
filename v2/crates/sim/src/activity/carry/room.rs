@@ -70,6 +70,11 @@ pub struct Ask {
     pub sides: Vec<[i64; 2]>,
     /// The radius of the widest of its carriers.
     pub radius: i64,
+    /// How far over their feet something must be to be over each carrier's head ([`Room::high`], #8145): its end
+    /// carriers', then its sides'.
+    ///
+    /// [`Room::high`]: crate::ground::scene::Room::high
+    pub highs: Vec<i64>,
     /// Where its end carriers stand, and where they are sent.
     pub from: Ends,
     pub to: Ends,
@@ -394,6 +399,12 @@ impl<'a> Room<'a> {
         ))
     }
 
+    /// How far over its feet something must be to be over the head of carrier `k`.
+    fn high(&self, k: usize) -> i64 {
+        let own = self.ask.highs.get(k).copied();
+        own.unwrap_or(BODY_HIGH * 1000)
+    }
+
     /// Where each carrier stands.
     fn bodies(&self, e: Ends) -> impl Iterator<Item = Xz> + '_ {
         let sides = self.ask.sides.iter().map(move |&p| at_place(e, p));
@@ -425,18 +436,20 @@ impl<'a> Room<'a> {
             let near = self.fixed.near([q[0] - r, q[1] - r, q[0] + r, q[1] + r]);
             let boxes = near.into_iter().filter_map(|n| {
                 let ([lo, hi], f) = (self.fixed.heights[n], &self.fixed.quads[n]);
-                let met = lo < BODY_HIGH * 1000 && hi > BODY_LOW * 1000;
-                (met && !self.seated.contains(f)).then_some((f, r))
+                let met = lo < self.high(k) && hi > BODY_LOW * 1000;
+                (met && !self.seated.contains(f)).then_some((f, r, lo >= BODY_HIGH * 1000))
             });
-            let seated = self.seated.iter().map(|f| (f, self.walk));
-            // Where it is sent to stand nearer a box than the ground is cut round it, that is how near it may come.
-            let meets = |(f, r): &(&Quad, i64)| {
-                walks_into(f, p, q, *r) && {
-                    let end = self.bodies(self.ask.to).map(|e| quad_distance(f, e)).min();
-                    walks_into(f, p, q, (*r).min(end.unwrap_or(*r)).max(self.walk))
-                }
+            let seated = self.seated.iter().map(|f| (f, self.walk, false));
+            // Where it is sent to stand nearer a box than the ground is cut round it, that is how near it may come: but
+            // no step is let under what hangs too low for a head (#8145).
+            let meets = |(f, r, hangs): &(&Quad, i64, bool)| {
+                walks_into(f, p, q, *r)
+                    && (*hangs || {
+                        let end = self.bodies(self.ask.to).map(|e| quad_distance(f, e)).min();
+                        walks_into(f, p, q, (*r).min(end.unwrap_or(*r)).max(self.walk))
+                    })
             };
-            if let Some((f, _)) = boxes.chain(seated).find(meets) {
+            if let Some((f, ..)) = boxes.chain(seated).find(meets) {
                 return Ok(Some(Stop::Carrier(k, *f)));
             }
         }
@@ -711,13 +724,14 @@ impl<'a> Room<'a> {
         let (_, high) = self.ask.load.as_held()?;
         let middle = |e: Ends| [(e.0[0] + e.1[0]) / 2, (e.0[1] + e.1[1]) / 2];
         let ends = [middle(from), middle(to)];
+        // What one of them walks under does not shut the crew's middle out: which of them goes there is not known here.
+        let high_of = (0..2 + self.ask.sides.len()).map(|k| self.high(k)).min();
+        let body = [BODY_LOW * 1000, high_of.unwrap_or(BODY_HIGH * 1000)];
         let shut = |c: Xz| {
             let near = (self.fixed).near([c[0] - CLOSE, c[1] - CLOSE, c[0] + CLOSE, c[1] + CLOSE]);
             near.into_iter().any(|n| {
                 let ([lo, hi], f) = (self.fixed.heights[n], &self.fixed.quads[n]);
-                let met = [high, [BODY_LOW * 1000, BODY_HIGH * 1000]]
-                    .iter()
-                    .any(|h| lo < h[1] && hi > h[0]);
+                let met = [high, body].iter().any(|h| lo < h[1] && hi > h[0]);
                 let closes = |p: Xz| quad_distance(f, p) < CLOSE;
                 met && closes(c) && !ends.into_iter().any(closes)
             })

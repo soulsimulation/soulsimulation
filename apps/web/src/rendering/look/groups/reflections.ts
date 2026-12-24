@@ -1,9 +1,10 @@
 // #9596: glass mirrors the inside of the space it stands in: one picture of it from one point (../inside-mirror.ts), in
 // place of the sky's light those materials read, so no texture lookup is added. `full` only.
 import * as THREE from 'three';
-import { isFilm, setFilmReflection } from '../glass-film.ts';
+import { isFilm, isPane, setFilmReflection } from '../glass-film.ts';
 import { InsideMirror } from '../inside-mirror.ts';
 import { insertShaderText } from '../material-hooks.ts';
+import { placedFiles } from '../placed-files.ts';
 import { registerLookFrame, registerLookPatch, type LookFrameContext } from '../registry.ts';
 import type { LookRecord } from '../record.ts';
 import { lookMatches } from './subjects.ts';
@@ -32,7 +33,8 @@ export const reflections = {
 type Values = LookRecord['reflections'];
 type Box = NonNullable<LookRecord['subjects']['box']>;
 
-const uniforms = {
+/** Where the picture was taken and what it shows stands: MEET reads them. */
+export const mirrorPlace = {
   uMirrorAt: { value: new THREE.Vector3() },
   /** Middle of the floor; w is 1 while there is a picture and it is to be seen as near. */
   uMirrorMiddle: { value: new THREE.Vector4() },
@@ -41,7 +43,7 @@ const uniforms = {
 const LOOKUP = 'envMapRotation * reflectVec';
 /** Where a mirrored ray meets the wall or the floor, seen from where the picture was taken. A ray that leaves the space
  *  keeps its direction. */
-const MEET = /* glsl */`
+export const MEET = /* glsl */`
 uniform vec3 uMirrorAt, uMirrorSpan; uniform vec4 uMirrorMiddle;
 vec3 mirrorMeet( vec3 ray ) {
   vec3 p = ( vEdenNightWorld - uMirrorMiddle.xyz ) / uMirrorSpan, d = ray / uMirrorSpan;
@@ -53,8 +55,8 @@ vec3 mirrorMeet( vec3 ray ) {
 }`;
 const wanted = (group: 'orbs' | 'glass', { reflections: v, subjects }: LookRecord) => v[group] && !!subjects.box;
 registerLookPatch({
-  id: 'reflections', order: 210, uniforms,
-  applies: (material, object, record, tier) => tier === 'full' && (['orbs', 'glass'] as const).some((g) => wanted(g, record) && isFilm(g, material, object, record)),
+  id: 'reflections', order: 210, uniforms: mirrorPlace,
+  applies: (material, object, record, tier) => tier === 'full' && (['orbs', 'glass'] as const).some((g) => wanted(g, record) && isFilm(g, material, object, record)) && !isPane(material, object, record), // thick panes have two sides, and look it up themselves (../pane-glass.ts)
   patch: (shader) => {
     const chunk = THREE.ShaderChunk.envmap_physical_pars_fragment, name = '#include <envmap_physical_pars_fragment>';
     // vEdenNightWorld is the world position the page's painted night map reads (WorldNightLights.installNightLighting)
@@ -68,12 +70,13 @@ registerLookPatch({
 const LOOK_AGAIN = 2;
 const sphere = new THREE.Sphere(), size = new THREE.Vector3(), toSun = new THREE.Vector3(), plain = THREE.Object3D.prototype.onBeforeRender;
 /** What of the scene is in the picture. `left` is not drawn; `still` is drawn without its own hook; `key` names the large
- *  things, so that another one is noticed. */
+ *  things, so that another one is noticed, but not another level of detail of one. */
 export function chooseSubjects(scene: THREE.Scene, record: LookRecord, at: THREE.Vector3): { left: THREE.Object3D[]; still: THREE.Object3D[]; key: string } {
-  const { reflections: v, subjects } = record, box = subjects.box!, left: THREE.Object3D[] = [], still: THREE.Object3D[] = [], large: string[] = [];
+  const { reflections: v, subjects } = record, box = subjects.box!, left: THREE.Object3D[] = [], still: THREE.Object3D[] = [], large = new Set<string>(), files = placedFiles();
   const pixels = v.size / 2, step = Math.min(box[3] - box[0], box[4] - box[1], box[5] - box[2]) / 4; // how far away a small thing of many mostly stands
-  const visit = (o: THREE.Object3D, sky: boolean) => {
+  const visit = (o: THREE.Object3D, sky: boolean, file: THREE.Object3D | null) => {
     if (!o.visible) return;
+    file ??= files.get(o) ?? null;
     if (o.userData.lookGround) { o.traverse((c) => { left.push(c); }); return; } // small stones and sand the ground lays round the camera: they come and go
     sky ||= o.name.startsWith('atmosphere'); // the sky's light is what shows where nothing stands
     const mesh = o as THREE.InstancedMesh, any = o as THREE.Object3D & { isPoints?: boolean; isLine?: boolean; isSprite?: boolean; isSkinnedMesh?: boolean };
@@ -85,13 +88,13 @@ export function chooseSubjects(scene: THREE.Scene, record: LookRecord, at: THREE
         || (!orb && lookMatches(subjects.glass, material, o))) left.push(o);
       else {
         if (o.onBeforeRender !== plain) still.push(o);
-        if (px > 8 && !orb) large.push(`${o.id}:${mesh.geometry.id}`);
+        if (px > 8 && !orb) large.add(file ? `${file.id}` : `${o.id}:${mesh.geometry.id}`);
       }
     }
-    for (const c of o.children) visit(c, sky);
+    for (const c of o.children) visit(c, sky, file);
   };
-  visit(scene, false);
-  return { left, still, key: large.join(' ') };
+  visit(scene, false, null);
+  return { left, still, key: [...large].join(' ') };
 }
 /** Radius over distance; a thing that stands around the point fills the view, unless it is small: then it only hides it. */
 function across(mesh: THREE.InstancedMesh, at: THREE.Vector3, step: number): number {
@@ -107,14 +110,16 @@ let lookedAt = -Infinity, takenAt = -Infinity, seenKey = '', settled = 0, anew =
 function forget() {
   if (!mirror) return;
   setFilmReflection('orbs', null); setFilmReflection('glass', null);
-  mirror.dispose(); mirror = subjects = taken = next = null; lookedAt = takenAt = -Infinity; seenKey = ''; settled = 0; uniforms.uMirrorMiddle.value.w = 0;
+  mirror.dispose(); mirror = subjects = taken = next = null; lookedAt = takenAt = -Infinity; seenKey = ''; settled = 0; mirrorPlace.uMirrorMiddle.value.w = 0;
 }
 function place(v: Values, box: Box) {
   const [x0, y0, z0, x1, y1, z1] = box, floor = v.floor ?? y0;
-  uniforms.uMirrorMiddle.value.set((x0 + x1) / 2, floor, (z0 + z1) / 2, 0);
-  uniforms.uMirrorSpan.value.set(x1 - x0, 2 * (y1 - floor), z1 - z0).multiplyScalar(0.5);
-  if (v.at) uniforms.uMirrorAt.value.fromArray(v.at); else uniforms.uMirrorAt.value.set((x0 + x1) / 2, floor + (y1 - floor) / 4, (z0 + z1) / 2);
+  mirrorPlace.uMirrorMiddle.value.set((x0 + x1) / 2, floor, (z0 + z1) / 2, 0);
+  mirrorPlace.uMirrorSpan.value.set(x1 - x0, 2 * (y1 - floor), z1 - z0).multiplyScalar(0.5);
+  if (v.at) mirrorPlace.uMirrorAt.value.fromArray(v.at); else mirrorPlace.uMirrorAt.value.set((x0 + x1) / 2, floor + (y1 - floor) / 4, (z0 + z1) / 2);
 }
+/** The last whole picture of the inside, filtered as three filters an environment; null while there is none. */
+export const insidePicture = (): THREE.Texture | null => taken && mirror ? mirror.texture : null;
 const lightNow = ({ light, night }: LookFrameContext, key: string): Taken => ({ sun: toSun.copy(light.sun.position).sub(light.sun.target.position).normalize().clone(), light: light.sun.intensity, night, key });
 /** Far enough from the light and the things of the last picture to show. */
 export const mirrorStale = (was: Taken | null, now: Taken, turn: number) => !was || was.key !== now.key || Math.abs(was.night - now.night) > 0.08
@@ -132,11 +137,11 @@ registerLookFrame({
       // a still picture holds the clock: there frames count, and the picture is taken whole, again until the page has settled
       if (shot ? ++settled % (settled > 60 ? 60 : 2) : seconds - lookedAt < LOOK_AGAIN) return show(record);
       lookedAt = seconds;
-      subjects = chooseSubjects(scene, record, uniforms.uMirrorAt.value);
+      subjects = chooseSubjects(scene, record, mirrorPlace.uMirrorAt.value);
       const still = subjects.key === seenKey; seenKey = subjects.key;
       next = lightNow(ctx, seenKey);
       if (!still || (!shot && seconds - takenAt < v.every) || !mirrorStale(anew ? null : taken, next, v.turn)) return show(record);
-      anew = false; mirror.begin(uniforms.uMirrorAt.value);
+      anew = false; mirror.begin(mirrorPlace.uMirrorAt.value);
       if (!shot) return show(record); // looking and drawing are not for one frame
     }
     do if (mirror.step(renderer, scene, sky, daylight, subjects!.left, subjects!.still, record.tone)) { taken = next; takenAt = seconds; } while (shot && mirror.busy);
@@ -144,6 +149,6 @@ registerLookFrame({
   },
 });
 function show(record: LookRecord) {
-  uniforms.uMirrorMiddle.value.w = taken && record.reflections.near ? 1 : 0; // until then the sky's light is looked up, and that has no place
+  mirrorPlace.uMirrorMiddle.value.w = taken && record.reflections.near ? 1 : 0; // until then the sky's light is looked up, and that has no place
   for (const g of ['orbs', 'glass'] as const) { const on = taken && wanted(g, record); setFilmReflection(g, on ? mirror!.texture : null, on ? record.reflections.strength : 1); }
 }

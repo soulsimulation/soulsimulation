@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { historyBase, V2History } from './history.ts';
-import { dayIndexKey, headerKey, walk, yearCountsKey, type DayIndex } from './history-keys.ts';
+import { dayIndexKey, dayIndexOf, headerKey, walk, yearCountsKey, type DayIndex } from './history-keys.ts';
 import { TICK_US, TICKS } from './takes.ts';
 import { defaultLookOf, entityWithLook, type CatalogueBody } from './take-bodies.ts';
 import { V2Bridge } from './bridge.ts';
@@ -282,6 +282,25 @@ test('Eden daylight: a world at 15:25 in New York in late November draws dayligh
   } finally { setEquatorSun(false); }
 });
 
+test('#10225: the past has the world\'s zone and the weather of its moment, read from the records the history holds', async () => {
+  const { nodeRec } = await import('./history-nodes.ts'), { CarriedParts, bundledEntries } = await import('./take-parts.ts');
+  (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/x/' };
+  const EST = -5 * 3_600_000_000, origin = Date.UTC(2026, 10, 25, 20, 25) * 1000 - T0, rains = T0 + 5_000_000;
+  // the world's own node as `historyTimeline` gives it: whole numbers may come as bigints
+  const world = (weather: string, rain: number) => ({ ...nodeRec(new Map<number, unknown>([[1, [new Uint8Array(16).fill(1), 0]], [2, 'souls:place@1'],
+    [6, new Map<number, unknown>([[60, 86_400], [61, BigInt(origin)], [62, [[0, EST]]], [75, `souls:${weather}`], [76, 90], [77, rain], [78, 20], [79, BigInt(T0 + BUNDLE)]])]])), id: 'w.0' });
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    const s: Seeked = { seq: m.seq, at: m.at, start: T0, length: BUNDLE, next: null, nodes: [world('cloudy', 0), body(0)], samples: [], timeline: { from: T0, transitions: [{ at: rains, nodes: [world('rain', 80)], removed: [], samples: [] }] } };
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const h = new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' }, undefined, new CarriedParts({ apply: () => {} }, bundledEntries({})));
+  const from = T0 / TICK_US, got = await h.chunks(from, from + 10 * TICKS, 10);
+  assert.match((got[0].take as { finalState: { env: { datetime: string } } }).finalState.env.datetime, /^2026-11-25T15:25/, 'lit at New York\'s hour, not at UTC\'s');
+  assert.deepEqual([h.weather(T0 + 1_000_000)?.kind, h.weather(rains - 1)?.rain, h.weather(rains)?.kind, h.weather(T0 + 9_000_000)?.rain], ['cloudy', 0, 'rain', 0.8]);
+  assert.equal(h.weather(T0 - 60_000_000), null, 'a moment of no window that is held');
+  h.stop();
+});
+
 test('#3358: a read ahead asks the worker for the window\'s first bundle, from the world\'s first moment on, and waits for no answer', async () => {
   const { encode } = await import('cborg');
   const DAY = 86_400_000_000, day = 20781, first = day * DAY + 50_000_000_000;
@@ -373,7 +392,7 @@ test('#9849: looking back, a thing taken and laid down elsewhere is where it was
     const at = T0 + us, tick = at / TICK_US, c = chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!, now = sampleTake(c.take as unknown as Take, (at - c.fromTick * TICK_US) / 1e6).entities;
     const things = h.carry(at)!.things(now as never, at), hand = Object.values(now).some((e) => (e.state?.heldEntries as { entries: { id: string }[] } | undefined)?.entries.some((x) => x.id === 'thing'));
     const said = Object.entries(things); assert.equal(said.length, 1, 'only what is in a hand at some time in the window is told');
-    const { entry, pose } = said[0][1]; assert.equal(entry.id, 'thing');
+    const { entry, pose } = said[0][1]; assert.equal(entry!.id, 'thing');
     if (hand) { seen.hand++; assert.equal(pose, null, 'in the hand, so nowhere else'); continue; }
     if (at < down) { seen.before++; assert.deepEqual(pose!.p, [2, .5, 0]); } else { seen.after++; assert.deepEqual(pose!.p, [3, 0, 1]); assert.equal(Math.abs(pose!.q[2]), 1, 'turned as it was laid'); }
   }
@@ -427,4 +446,32 @@ test('#6357: a first moment that fails to read (a 503, a dropped connection) is 
   } finally {
     globalThis.fetch = realFetch; (globalThis as { location?: unknown }).location = realLocation;
   }
+});
+
+test('#10378: in a day whose oldest hours keep only their first minute, a moment after it is shown, and said, as that minute left the world', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://127.0.0.1/w/x/' };
+  const HOUR = 3_600_000_000, day0 = Math.floor(T0 / (24 * HOUR)), three = day0 * 24 * HOUR + 15 * HOUR, key = (n: number) => new TextEncoder().encode(`b${n}`);
+  // 3:00 and 4:00 stay of their hours, thinned up to 5:00; from there every minute is kept
+  const starts = [three, three + HOUR, three + 2 * HOUR, three + 2 * HOUR + BUNDLE], rows = starts.map((t, n) => [t, key(n), new Uint8Array(32)]);
+  const index = dayIndexOf(new Map<number, unknown>([[1, 1], [2, day0], [3, rows], [4, three + 2 * HOUR]]));
+  assert.equal(index.thinned, three + 2 * HOUR);
+  assert.equal(dayIndexOf(new Map<number, unknown>([[1, 1], [2, day0], [3, rows]])).thinned, undefined, 'a day kept whole says nothing');
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    void walk(m.at, three + 3 * HOUR, three, async (d) => (d === day0 ? index : null)).then(async (f) => {
+      const start = starts[Number(f!.key.slice(1))];
+      const s: Seeked = { seq: m.seq, at: m.at, start, length: BUNDLE, next: await f!.later(), nodes: [place, body(0)], samples: [], ...(f!.thinned ? { thinned: true } : {}) };
+      w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent);
+    });
+  }, terminate() {} };
+  const h = new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' });
+  const look = async (at: number) => { const from = Math.floor(at / TICK_US); return (await h.chunks(from, from + 4 * TICKS, 4)).length; };
+  const min = (n: number) => three + n * BUNDLE;
+  assert.equal(await look(min(24)), 4, 'a picture, not a hole');
+  assert.equal(h.asItWasAt(min(24)), three);
+  assert.equal(h.asItWasAt(three + 30_000_000), null, 'within the minute that stayed the picture is the moment\'s own');
+  assert.equal(h.asItWasAt(min(60)), null, 'and at the next one');
+  await look(min(59.5));
+  assert.equal(h.asItWasAt(min(59.5)), three);
+  await look(min(121.5));
+  assert.equal(h.asItWasAt(min(121.5)), null, 'a quiet time in an hour kept whole is as nothing happened');
 });

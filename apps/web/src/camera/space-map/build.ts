@@ -2,7 +2,8 @@
 // and doorways in world metres. A pure function of its input; `SpaceBuilder` keeps the items by owner (a node id) so an
 // edit redraws only the tiles the owner's old and new items touch.
 
-import { CELL, DOOR, KEY_SPAN, N, ROOFED, SOFT_COVER, TILE, WATER, emptyRooms, terrainAt, tileKey, type Rooms, type Terrain, type Tile, type TileUpdate } from './space-map.ts';
+import { eachCell, ownRect, type Rect } from '@souls/ground/cells';
+import { CELL, DOOR, N, ROOFED, SOFT_COVER, TB, TILE, WATER, cm, emptyRooms, inRing, terrainAt, tileKey, tileOf, type Rooms, type Terrain, type Tile, type TileUpdate } from './space-map.ts';
 
 /** An oriented box: centre, half sizes, yaw (about +y, three's sense), height span; `rel`: heights above the terrain at
  *  its centre (a path's or an area's own boxes); `soft`: soft cover (a canopy), which sight sees through as SOFT. */
@@ -36,11 +37,11 @@ export function boundsOf(it: Item): [number, number, number, number] {
   return [x0 - w, z0 - w, x1 + w, z1 + w];
 }
 
-/** The tile keys an item's bounds reach. */
-function tilesOf(it: Item, out: Set<number>): void {
-  const [x0, z0, x1, z1] = boundsOf(it);
-  if (!Number.isFinite(x0)) return;
-  for (let tz = Math.floor(z0 / TILE); tz <= Math.floor(z1 / TILE); tz++) for (let tx = Math.floor(x0 / TILE); tx <= Math.floor(x1 / TILE); tx++) out.add(tileKey(tx, tz));
+/** The tile keys an item's bounds reach, within the world; what a thing has of its own (not a lake or a river, which lie
+ *  as the land does) at most 1 km across (packages/ground cells.ts). */
+function tilesOf(it: Item, world: Rect | null, out: Set<number>): void {
+  const b = boundsOf(it);
+  eachCell(it.t === 'water' && world ? b : ownRect(b), TILE, world, (tx, tz) => out.add(tileKey(tx, tz)));
 }
 
 /** Distance from (x, z) to a line's nearest segment. */
@@ -77,7 +78,40 @@ function ringMask(r: Float64Array, ox: number, oz: number, mask: Uint8Array, xs:
   return any;
 }
 
-const cm = (v: number) => Math.max(-32767, Math.min(32766, Math.round(v * 100)));
+/** Whether a ring holds a tile whole: no edge of it touches the tile, and the tile's middle is inside. */
+function holdsTile(r: Float64Array, x0: number, z0: number): boolean {
+  const x1 = x0 + TILE, z1 = z0 + TILE;
+  for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+    const ax = r[i], az = r[i + 1], bx = r[j], bz = r[j + 1];
+    if ((ax < x0 && bx < x0) || (ax > x1 && bx > x1) || (az < z0 && bz < z0) || (az > z1 && bz > z1)) continue;
+    const side = (x: number, z: number) => (bx - ax) * (z - az) - (bz - az) * (x - ax), a = side(x0, z0), b = side(x1, z0), c = side(x0, z1), d = side(x1, z1);
+    if (!((a > 0 && b > 0 && c > 0 && d > 0) || (a < 0 && b < 0 && c < 0 && d < 0))) return false;
+  }
+  return inRing(r, x0 + TILE / 2, z0 + TILE / 2);
+}
+/** The highest the terrain comes in a tile, by its blocks' highest samples (0 where one is missing, as `terrainAt`);
+ *  null: the tile has none of it, and its ground is flat at 0. */
+function terrainTop(t: Terrain | null, x0: number, z0: number): number | null {
+  if (!t) return null;
+  const b = t.size / TB;
+  let top = -Infinity, some = false;
+  for (let j = Math.floor(z0 / b); j < (z0 + TILE) / b; j++) for (let i = Math.floor(x0 / b); i < (x0 + TILE) / b; i++) {
+    const tx = Math.floor(i / TB), tz = Math.floor(j / TB), m = t.max.get(tileKey(tx, tz));
+    if (m) some = true;
+    top = Math.max(top, m ? m[(j - tz * TB) * TB + i - tx * TB] : 0);
+  }
+  return some ? top : null;
+}
+/** The level at which a tile holds water and nothing else: one water lies over the whole of it, over all its ground and as
+ *  high as any other water there. Where the map has no ground a tile's is flat at 0, and that is the level of a water under
+ *  it, as `drawTile` has it. Null: it is drawn cell by cell. */
+export function openLevel(tx: number, tz: number, items: readonly Item[], terrain: Terrain | null): number | null {
+  if (!items.length || items.some((it) => it.t !== 'water')) return null;
+  const waters = items as readonly Water[], level = Math.max(...waters.map((w) => w.level)), x = tx * TILE, z = tz * TILE;
+  if (!waters.some((w) => w.level === level && !w.line && w.ring && holdsTile(w.ring, x, z))) return null;
+  const top = terrainTop(terrain, x, z);
+  return top === null ? Math.max(level, 0) : top <= level ? level : null;
+}
 
 /** Draws one tile from the items that reach it, or null when none stands there. */
 export function drawTile(tx: number, tz: number, items: readonly Item[], terrain: Terrain | null, roomIndex: (id: string) => number, rooms: Rooms): Tile | null {
@@ -197,6 +231,15 @@ export class SpaceBuilder {
   private rooms: Rooms = emptyRooms();
   private roomsDirty = false;
   terrain: Terrain | null = null;
+  /** How far the world goes, when the ground says so. */
+  private world: Rect | null = null;
+
+  /** Tells how far the world goes; what is held is entered again when it is another extent. */
+  setWorld(world: Rect | null, dirty: Set<number>): void {
+    if (String(world) === String(this.world)) return;
+    this.world = world;
+    for (const [owner, { items }] of [...this.owners]) this.set(owner, items, dirty);
+  }
 
   /** Sets (or with no items, removes) one owner's items; returns the tiles it touched before and now. */
   set(owner: string, items: Item[], dirty: Set<number>): void {
@@ -205,7 +248,7 @@ export class SpaceBuilder {
     if (!items.length) { this.owners.delete(owner); return; }
     const tiles = new Set<number>();
     for (const it of items) {
-      tilesOf(it, tiles);
+      tilesOf(it, this.world, tiles);
       if (it.t === 'room') this.room(it);
     }
     this.owners.set(owner, { items, tiles });
@@ -228,15 +271,17 @@ export class SpaceBuilder {
 
   /** Redraws the dirty tiles: the update to send (whole tiles; tiles nothing stands on any more are gone). */
   draw(dirty: Iterable<number>): TileUpdate {
-    const tiles: Tile[] = [], gone: number[] = [];
+    const tiles: Tile[] = [], gone: number[] = [], water = new Map<number, number[]>();
     for (const k of dirty) {
       const owners = this.byTile.get(k), items: Item[] = [];
       if (owners) for (const o of owners) for (const it of this.owners.get(o)!.items) items.push(it);
-      const tx = Math.floor(k / KEY_SPAN) - KEY_SPAN / 2, tz = (k % KEY_SPAN) - KEY_SPAN / 2;
+      const [tx, tz] = tileOf(k), level = openLevel(tx, tz, items, this.terrain);
+      if (level !== null) { const l = water.get(level); if (l) l.push(k); else water.set(level, [k]); continue; }
       const t = drawTile(tx, tz, items, this.terrain, (id) => this.roomIx.get(id) ?? 0, this.rooms);
       if (t) tiles.push(t); else { gone.push(k); this.byTile.delete(k); }
     }
     const u: TileUpdate = { tiles, gone };
+    if (water.size) u.water = [...water].map(([level, keys]) => ({ level, keys }));
     if (this.roomsDirty) { u.rooms = this.rooms; this.roomsDirty = false; }
     return u;
   }

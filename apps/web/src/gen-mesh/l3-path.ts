@@ -8,7 +8,7 @@ export function line(c: [number, number][]): Line { const s = arcLengths(c); ret
 /** World x,z at arc length q and lateral offset t (left positive). */
 export function at(L: Line, q: number, t = 0): [number, number] {
   const { c, s, f } = L;
-  let i = 1; while (i < s.length - 1 && s[i] < q) i++;
+  let i = 1, last = s.length - 1; while (i < last) { const m = (i + last) >> 1; if (s[m] < q) i = m + 1; else last = m; }   // the first station at or past q; the last one past the end
   const k = s[i] - s[i - 1] ? Math.min(1, Math.max(0, (q - s[i - 1]) / (s[i] - s[i - 1]))) : 0;
   const x = c[i - 1][0] + (c[i][0] - c[i - 1][0]) * k, z = c[i - 1][1] + (c[i][1] - c[i - 1][1]) * k;
   let nx = f[i - 1].n[0] + (f[i].n[0] - f[i - 1].n[0]) * k, nz = f[i - 1].n[1] + (f[i].n[1] - f[i - 1].n[1]) * k; const l = Math.hypot(nx, nz) || 1; nx /= l; nz /= l;

@@ -1,6 +1,7 @@
 // W2 (0.135): the one hand-off between the v2 hook and the entity layer for a world drawn from its stream
 // (stream-scene.ts builds the snapshot; WorldEntityLayer draws it). Kept apart and small: the layer loads it with the
 // page, and nothing here pulls the stream's reader or the library into the layer's chunk.
+import type { Heights } from '../ground-time.ts';
 import { TILE_N, tileKey, type Terrain } from '@souls/ground';
 import type { StreamSnapshot } from './stream-scene.ts';
 
@@ -33,8 +34,10 @@ export function streamScene(signal: AbortSignal): Promise<StreamSnapshot | null>
   return Promise.race([theOffer().promise, new Promise<null>((r) => signal.addEventListener('abort', () => r(null), { once: true }))]);
 }
 
-/** The terrain draws the stream's heights: each tile as the stream has it, flat at the base where it has none. */
-export function fixTerrain(t: Terrain, heights: ReadonlyMap<string, Float32Array>): void {
+/** The terrain draws the stream's heights: each tile as the stream has it, flat at the base where it has none; a large
+ *  world's from its sheets and near squares (sheet-ground.ts). */
+export function fixTerrain(t: Terrain, heights: StreamSnapshot['heights'] | Heights): void {
+  if ('fix' in heights) { heights.fix(t); return; }
   const flat = new Float32Array(TILE_N * TILE_N).fill(t.ground.base);
   Object.assign(t, { fixed: true, tile: (tx: number, tz: number) => heights.get(tileKey(tx, tz)) ?? flat, peek: (x: number, z: number) => t.sample(x, z) });
 }

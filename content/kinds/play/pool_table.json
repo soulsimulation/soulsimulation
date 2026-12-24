@@ -17,7 +17,7 @@
     "break_end": { "admits": "body", "most": 1, "at_mm": [-1350, 0, 0], "stand": "by_break_end" },
     "side": { "admits": "body", "most": 1, "at_mm": [-600, 0, 750], "stand": "by_side" }
   },
-  "geometry": { "bounds_mm": [2554, 912, 1352] },
+  "geometry": { "bounds_mm": [2554, 912, 1352], "tops": [{ "top_mm": 775, "size_mm": [1050, 990], "at_mm": [-50, 0] }] },
   "forms": {
     "play": {
       "who": "anyone",
