@@ -1,0 +1,90 @@
+# A trial, not for main: 0.197's own programs and page with the Soul client on soul's main, built here as 0.6.38,
+# in the pinned one's place. One job. Nothing is published, and no pin is committed.
+name: client-candidate
+on:
+  push:
+    branches: ['trial/n1-walk-0197']
+permissions:
+  contents: read
+concurrency: { group: n1-walk-0197, cancel-in-progress: true }
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.e2e/browsers
+      GH_TOKEN: ${{ github.token }}
+      BRAIN_MODE: fake
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Same dest, store path and key as the qualify legs, so this job reads main's pnpm store entry (restore only).
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - name: Locate the pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Restore pnpm store
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      # The engine's programs as the v2 legs build them: the pinned toolchain and the one v2 cargo cache, restored only
+      # (the v2 rust leg saves it). run.sh's programs (debug, as run.sh builds them in CI), register-world, which the
+      # start registers the world's creator with, and replica's WASM package, as v2/tools/ci.sh makes it.
+      - name: Install the pinned Rust toolchain
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+          cargo --version
+      - name: Restore cargo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - name: Build the engine's programs
+        timeout-minutes: 30
+        working-directory: v2
+        run: |
+          cargo build --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --locked -p assets --bin assets-check
+          cargo build --locked -p directoryd --bin register-world
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/debug"; echo "V2_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+      # caddy for run.sh and the front door: the pinned release, checked against its published checksums.
+      - name: Install caddy
+        run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: The candidate client, built from soul as its release builds it, in the pinned one's place (this checkout only)
+        env: { SOUL_SHA: cfe9f14305ee2d3aa7dc757356b13d666145faf2, PIN: .github/pin-now.json }   # the window as main has it: 0.6.37 and each one before it
+        run: |
+          git clone -q https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" && cd "$RUNNER_TEMP/soul" && git checkout -q "$SOUL_SHA"
+          npm install --no-audit --no-fund && node tools/kit.mjs fetch && node tools/release.mjs build --version 0.6.38 --commit "$SOUL_SHA" --out "$RUNNER_TEMP/new"
+          cd "$GITHUB_WORKSPACE"
+          node -e '
+            const fs = require("fs"), f = "v2/client/release.json", p = JSON.parse(fs.readFileSync(process.env.PIN)), r = JSON.parse(fs.readFileSync(process.argv[1] + "/release.json"));
+            const of = ({ version, sha256, bytes }) => ({ version, sha256, bytes });
+            fs.writeFileSync(f, JSON.stringify({ version: r.version, sha256: r.sha256, bytes: r.bytes, kit: { version: r.kit.version, protocol: r.kit.protocol }, minVersion: p.minVersion, supported: [of(p), ...p.supported] }, null, 2) + "\n");
+          ' "$RUNNER_TEMP/new"
+          head -15 v2/client/release.json
+          echo "SOUL_RELEASE_FROM=$RUNNER_TEMP/new/soul-client-0.6.38.tar" >> "$GITHUB_ENV"
+      - name: The pick-up check, as the pull request that pins it runs it
+        run: node v2/client/pin.mjs check
+      - name: The walk with every supported client
+        if: always()
+        timeout-minutes: 14
+        working-directory: v2
+        run: |
+          for k in 0 1 2 3; do WALK_PART=$k/4 node --test --test-reporter=tap client/test/compat/pinned/walk.test.mjs > walk$k.tap 2>&1 & done; wait
+          grep -hE "^ *not ok " walk?.tap && rc=1 || rc=0; [ "$(grep -hcE '^# fail 0' walk?.tap | paste -sd+ - | bc)" = 4 ] || rc=1; grep -hE "^ *ok " walk?.tap; grep -hE -A24 "^ *not ok " walk?.tap || true; grep -hE "^# (tests|pass|fail)" walk?.tap; grep -hE "name-first|needs a name" walk?.tap | sort | uniq -c | cut -c1-400 | head; exit $rc
