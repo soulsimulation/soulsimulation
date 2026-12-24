@@ -2287,6 +2287,51 @@ fn i10094_a_newer_approval_for_the_same_world_replaces_the_older_by_any_of_its_n
 }
 
 #[test]
+fn i10094_a_world_handed_over_ends_its_old_creators_token_there_and_in_no_other_world() {
+    use replica::ids::{Id, Scope};
+    use std::sync::{Arc, RwLock};
+    // Whichever of the two was collected last.
+    for order in [["garden", "forest"], ["forest", "garden"]] {
+        let (mut p, _) = store();
+        let a = Id::new(Scope([1; 16]), 0).unwrap();
+        let garden: Answer = Arc::new(RwLock::new(owned_by(Some(a), 0)));
+        let file = two_worlds(&mut p, garden.clone(), None);
+        let grant = p
+            .authority(Some("garden"))
+            .unwrap()
+            .unwrap()
+            .creator_grant();
+        p.register(&grant, "acct_owner").unwrap();
+        let paired = order.map(|world| {
+            let secret = creator_approved(&p, &grant, world, T0);
+            let Poll::Token { token, .. } = p.poll(&secret, T0 + 10) else {
+                panic!("{world}'s approval collects")
+            };
+            (world, secret, token)
+        });
+        hand_over(&p, &garden, Id::new(Scope([2; 16]), 0).unwrap());
+        // Both answers were lost and are asked for again: the world still theirs answers, the one given away does not.
+        for (world, secret, token) in paired {
+            let again = p.poll(&secret, T0 + 20);
+            if world == "forest" {
+                assert_eq!(
+                    again,
+                    Poll::Token {
+                        token,
+                        grant: grant.clone()
+                    },
+                    "{order:?}"
+                );
+            } else {
+                assert_eq!(again, Poll::Refused("delivered".into(), None), "{order:?}");
+                let text = std::fs::read_to_string(&file).unwrap();
+                assert!(!text.contains(&to_hex(&sha256(token.as_bytes()))), "{text}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_handoff_between_a_passs_owner_read_and_its_write_is_never_written_over() {
     use replica::ids::{Id, Scope};
     use std::sync::{Arc, RwLock, mpsc};

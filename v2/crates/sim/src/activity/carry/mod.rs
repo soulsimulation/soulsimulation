@@ -2206,6 +2206,30 @@ impl Fixed {
         seen
     }
 
+    /// Whether this is the very reading `other` is, with nothing read anew between them.
+    pub fn same_reading(&self, other: &Fixed) -> bool {
+        Arc::ptr_eq(&self.boxes, &other.boxes)
+    }
+
+    /// The outlines within about `far` of `q` with their heights, in an order of their own: two readings that give the
+    /// same have the same standing there (#10083).
+    pub fn about(&self, q: &Quad, far: i64) -> Vec<(Quad, [i64; 2])> {
+        let [x0, z0, x1, z1] = bounds(q);
+        let [x0, z0, x1, z1] = [x0 - far, z0 - far, x1 + far, z1 + far];
+        let near = self.near([x0, z0, x1, z1]);
+        // Those under its floor too: a crew that stands lower meets them ([`Fixed::seen_from`]).
+        let under = self.under.iter().copied().filter(|(q, _)| {
+            let [a0, c0, a1, c1] = bounds(q);
+            a0 <= x1 && a1 >= x0 && c0 <= z1 && c1 >= z0
+        });
+        let mut all: Vec<_> = (near.into_iter())
+            .map(|k| (self.quads[k], self.heights[k]))
+            .chain(under)
+            .collect();
+        all.sort_unstable();
+        all
+    }
+
     /// The fixed outlines a walking body meets that meet the box `b` (`[x0, z0, x1, z1]`, µm), each once: for
     /// drawing, and B9's checks.
     pub fn within(&self, b: [i64; 4]) -> Vec<&Quad> {

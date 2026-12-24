@@ -4689,6 +4689,57 @@ fn table_of(pack: u64, cloak_ticket: bool) -> TableHeld {
     }
 }
 
+/// #9990: a creator's kind with two parts, where each of ten acts for one gives the other, and the other way round: every
+/// act leads to ten more. However many there are, one refusal asks about a fixed number of them and says to choose
+/// another act. (Without that number it asks about 10 + 100 + 1,000 + 10,000.)
+#[test]
+fn i9990_one_refusal_asks_about_a_fixed_number_of_acts() {
+    let w = table_held(false);
+    let forms: Vec<String> = (0..10)
+        .flat_map(|n| [("a", n, "right", "left"), ("b", n, "left", "right")])
+        .map(|(name, n, has, gives)| {
+            format!(
+                r#""{name}{n}": {{"who": {{"link": "{has}"}}, "starts": "act", "steps": [], "needs": [],
+                    "effects": [{{"change": "link", "link": "{gives}", "from": "actor", "event": "e"}}]}}"#
+            )
+        })
+        .collect();
+    let entry = replica::rules::json::parse(&format!(
+        r#"{{"kind": "test:relay", "forms": {{{}}}}}"#,
+        forms.join(", ")
+    ))
+    .expect("JSON");
+    let asked = std::cell::Cell::new(0);
+    let on = ways::On {
+        tree: &w.tree,
+        bodies: None,
+        near: &Default::default(),
+        now: 0,
+        out: &Default::default(),
+        asked: &asked,
+        deep: 0,
+    };
+    let act = ways::Act {
+        body: w.bodies[0],
+        node: w.table,
+        entry: &entry,
+        form: "a0",
+        args: &Default::default(),
+    };
+    let who = "who may: its right, and it has none now";
+    let told = w
+        .acts
+        .with_a_way(on, act, Told::from(refusal("not-permitted", who)));
+    let words = told.refusal.detail;
+    println!("#9990 {} acts asked about: {words}", asked.get());
+    assert_eq!(asked.get(), ways::ASKS);
+    assert!(
+        words.starts_with(who) && words.ends_with("; next: choose another act"),
+        "{words}"
+    );
+    assert_eq!(told.next, None);
+}
+
 /// Every change `out` writes.
 fn changes_of(out: &[Effect]) -> Vec<replica::effects::Change> {
     out.iter()

@@ -248,7 +248,8 @@ export const optionalArgs = (usage) => [...String(usage ?? '').matchAll(/\[(\w+)
  *  refused `arg-type`). → {result, why} or {} */
 export function argDefect(code, detail, usage) {
   if (code !== 'arg-missing' && code !== 'arg-type') return {};
-  const arg = String(detail ?? '');
+  // The detail is the argument's name, or (#9990) says it first: `it needs drawer (one of top, bottom); next: ...`.
+  const arg = /^it needs (\w+) \(/.exec(String(detail ?? ''))?.[1] ?? String(detail ?? '');
   if (code === 'arg-missing' && optionalArgs(usage).includes(arg)) return { result: 'defect', why: 'optional-arg-required' };
   if (arg && String(usage ?? '').includes(`${arg}=<part>`)) return { result: 'defect', why: 'part-names-unlisted' };
   return {};
