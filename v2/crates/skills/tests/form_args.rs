@@ -248,6 +248,84 @@ fn i9728_a_leave_leaves_out_the_steps_at_a_thing_that_is_gone() {
     assert!(!r.take_effect(), "once");
 }
 
+/// #10197: a step at a thing asks where it stands, never for the whole of it.
+#[test]
+fn a_step_at_a_thing_asks_where_it_stands_and_not_for_the_whole_of_it() {
+    struct Places(Fake, Option<Id>);
+    impl Host for Places {
+        fn now(&self) -> Micros {
+            self.0.now()
+        }
+        fn body(&self) -> Id {
+            self.0.body()
+        }
+        fn read(&self, n: Id) -> Option<Seen> {
+            panic!("the whole of {n:?} was asked for");
+        }
+        fn placed(&self, n: Id) -> Option<(Option<Id>, Vec3)> {
+            Some((self.1, *self.0.places.get(&n)?))
+        }
+        fn ask(&self, q: &Ask) -> Option<Answer> {
+            self.0.ask(q)
+        }
+        fn set_timer(&mut self, after: Micros, n: Name) -> Id {
+            self.0.set_timer(after, n)
+        }
+        fn clear_timer(&mut self, id: Id) {
+            self.0.clear_timer(id);
+        }
+        fn draw(&mut self) -> u64 {
+            self.0.draw()
+        }
+        fn control(&mut self, input: ControllerInput) {
+            self.0.control(input);
+        }
+        fn cross(&mut self, id: Id, speed: i64) {
+            self.0.cross(id, speed);
+        }
+        fn emit(&mut self, c: Vec<Change>, e: Option<Event>) -> Result<(), Refusal> {
+            self.0.emit(c, e)
+        }
+    }
+    let host = |places: &[(Id, Vec3)], stands_in| {
+        let fake = Fake {
+            places: places.iter().copied().collect(),
+            next: 0,
+            reads: RefCell::default(),
+        };
+        Places(fake, stands_in)
+    };
+    let visit =
+        || bind_with(&entry(), "visit", &args(&[("other", Arg::Node(other()))])).expect("binds");
+    // A walk to a thing, then a move at it.
+    let mut h = host(&[(other(), mm(5, 0, 5))], None);
+    let mut r = Runner::new(visit(), node(), Limits::default());
+    assert!(matches!(r.wake(&mut h, Woke::Start), Next::Walk(_)));
+    let next = r.wake(&mut h, Woke::Walked(replica::host::Progress::Done));
+    assert!(matches!(next, Next::Move { node: n, .. } if n == other()));
+    // A leave whose thing goes during the walk.
+    let mut r = Runner::new(visit(), node(), Limits::default());
+    r.leave(true);
+    assert!(matches!(r.wake(&mut h, Woke::Start), Next::Walk(_)));
+    h.0.places.clear();
+    let next = r.wake(&mut h, Woke::Walked(replica::host::Progress::Done));
+    assert!(matches!(next, Next::End(n) if n.as_str() == "done"));
+    // A thing used in the hand: it stands in the body, or it is not held.
+    for (stands_in, how) in [
+        (Some(fixture(1)), "done"),
+        (Some(fixture(0)), "not-held"),
+        (None, "not-held"),
+    ] {
+        let mut h = host(&[(node(), Vec3::ZERO)], stands_in);
+        let mut r = Runner::new(vec![Step::UseHeld], node(), Limits::default());
+        let next = r.wake(&mut h, Woke::Start);
+        assert!(
+            matches!(&next, Next::End(n) if n.as_str() == how),
+            "{stands_in:?}: {how}"
+        );
+    }
+}
+
 #[test]
 fn a1_a_move_with_no_point_and_a_take_with_no_move() {
     let e = entry();
