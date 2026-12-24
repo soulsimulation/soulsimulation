@@ -798,6 +798,31 @@ fn stretches(pc: &Piece, sq: (i32, i32), id: u32, lines: &mut BTreeMap<(bool, i6
     }
 }
 
+/// The pairs of stretches of one line, of two squares each, that share ground of it: `(earlier, later, from, to)` by
+/// their places in `list`, in the order that comparing each with every later one finds them, as their portals are
+/// numbered. Found by a sweep along the line: a line crosses the whole ground, and comparing all of its stretches took
+/// the clock's tick longer the larger the ground was (#10541).
+fn meetings(list: &[Stretch]) -> Vec<(usize, usize, i64, i64)> {
+    let mut by_start: Vec<usize> = (0..list.len()).collect();
+    by_start.sort_by_key(|&k| list[k].0);
+    let (mut open, mut out): (Vec<usize>, Vec<_>) = (Vec::new(), Vec::new());
+    for k in by_start {
+        let s = &list[k];
+        // Those begun before it that reach past its start.
+        open.retain(|&o| list[o].1 > s.0);
+        for &o in &open {
+            let t = &list[o];
+            let (lo, hi) = (s.0.max(t.0), s.1.min(t.1));
+            if s.2 != t.2 && hi > lo {
+                out.push((o.min(k), o.max(k), lo, hi));
+            }
+        }
+        open.push(k);
+    }
+    out.sort_unstable();
+    out
+}
+
 /// What [`Map::build_cut`] gives: the map, the buildings it read (the open ground's gates last), before their floors
 /// were joined, and those joins.
 pub type Cut = (Map, Vec<Building>, Vec<(usize, Link)>);
@@ -907,18 +932,9 @@ impl Map {
         }
         // Shared stretches of neighbouring squares' pieces.
         for ((vertical, c), list) in &lines {
-            for (u, s) in list.iter().enumerate() {
-                for t in &list[u + 1..] {
-                    if s.2 == t.2 {
-                        continue;
-                    }
-                    let (lo, hi) = (s.0.max(t.0), s.1.min(t.1));
-                    if hi <= lo {
-                        continue;
-                    }
-                    let pt = |v: i64| if *vertical { [*c, v] } else { [v, *c] };
-                    m.add_portal([s.3, t.3], pt(lo), pt(hi), NONE, 0);
-                }
+            for (u, t, lo, hi) in meetings(list) {
+                let pt = |v: i64| if *vertical { [*c, v] } else { [v, *c] };
+                m.add_portal([list[u].3, list[t].3], pt(lo), pt(hi), NONE, 0);
             }
         }
         // Each building: its floors, in its frame, and its stairs and ladders.
@@ -1224,18 +1240,13 @@ impl Map {
             }
         }
         for ((vertical, c), list) in &lines {
-            for (u, s) in list.iter().enumerate() {
-                for t in &list[u + 1..] {
-                    if s.2 == t.2 || !(set.contains(&s.2) || set.contains(&t.2)) {
-                        continue;
-                    }
-                    let (lo, hi) = (s.0.max(t.0), s.1.min(t.1));
-                    if hi <= lo {
-                        continue;
-                    }
-                    let pt = |v: i64| if *vertical { [*c, v] } else { [v, *c] };
-                    self.add_portal([s.3, t.3], pt(lo), pt(hi), NONE, 0);
+            for (u, t, lo, hi) in meetings(list) {
+                let (s, t) = (list[u], list[t]);
+                if !(set.contains(&s.2) || set.contains(&t.2)) {
+                    continue;
                 }
+                let pt = |v: i64| if *vertical { [*c, v] } else { [v, *c] };
+                self.add_portal([s.3, t.3], pt(lo), pt(hi), NONE, 0);
             }
         }
         // The new pieces' shores and wet portals: across the edges each shares with a piece of its square or the four
@@ -3697,4 +3708,49 @@ fn funnel(portals: &[([i64; 2], [i64; 2])]) -> Vec<[i64; 2]> {
         out.push(end);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Stretch, meetings};
+
+    /// #10541: the sweep finds the pairs that comparing every stretch of a line with every later one finds, in that order.
+    #[test]
+    fn a_sweep_along_a_line_finds_every_pair_in_the_order_of_comparing_them_all() {
+        let every_pair = |list: &[Stretch]| {
+            let mut out = Vec::new();
+            for (u, s) in list.iter().enumerate() {
+                for (t, r) in list.iter().enumerate().skip(u + 1) {
+                    let (lo, hi) = (s.0.max(r.0), s.1.min(r.1));
+                    if s.2 != r.2 && hi > lo {
+                        out.push((u, t, lo, hi));
+                    }
+                }
+            }
+            out
+        };
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut drawn = |m: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % m) as i64
+        };
+        let mut found = 0;
+        for case in 0..2_000 {
+            // Stretches that meet end to end, lie in one another, repeat, and come in any order; of few squares and many.
+            let (len, squares) = (1 + drawn(60), 1 + drawn(6) as u64);
+            let list: Vec<Stretch> = (0..len)
+                .map(|k| {
+                    let lo = 500 * (drawn(80) - 40) + if drawn(3) == 0 { drawn(500) } else { 0 };
+                    let long = 1 + if drawn(2) == 0 { 499 } else { drawn(6_000) };
+                    (lo, lo + long, (drawn(squares) as i32, 0), k as u32)
+                })
+                .collect();
+            let wanted = every_pair(&list);
+            found += wanted.len();
+            assert_eq!(meetings(&list), wanted, "case {case}");
+        }
+        assert!(found > 10_000, "{found} pairs");
+    }
 }
