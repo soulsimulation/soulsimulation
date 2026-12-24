@@ -1,0 +1,68 @@
+name: trial-9192
+on:
+  push:
+    branches: [trial/9192-real-step-2]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          # Only in this trial: the rule chosen by a variable, so that they are measured in one build.
+          cat > ../rule.py <<'PY'
+          p='crates/skills/src/route.rs'; t=open(p).read()
+          a='''            } else if host.step_position(walking(step), self.tick).is_some() {
+          '''
+          b='''            } else if rule() != 0 && host.step_position(walking(step), self.tick).is_some() {
+          '''
+          assert t.count(a)==1; t=t.replace(a,b)
+          a='''&near, |_| squeeze + SLACK);
+          '''
+          b='''&near, |n| {
+                              let stands = self.resting.iter().any(|(i, k)| *i == n.id && *k >= STANDING);
+                              if rule() == 2 || rule() == 3 && stands { clearance(n) + SLACK } else { squeeze + SLACK }
+                          });
+          '''
+          assert t.count(a)==1; t=t.replace(a,b)
+          t+='''
+          /// 0 as on main, 1 the least room, 2 the whole room, 3 the whole room off one who stands, else the least.
+          fn rule() -> u8 {
+              static R: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+              *R.get_or_init(|| std::env::var("STEP_RULE").ok().and_then(|v| v.parse().ok()).unwrap_or(1))
+          }
+          '''
+          open(p,'w').write(t)
+          PY
+          python3 ../rule.py || exit 1
+          for r in 0 1 2 3; do
+            echo "== skills, rule $r"
+            STEP_RULE=$r cargo test -p skills -- --nocapture i9192 2>&1 | grep -E 'shoulder turn|panicked|test result: F|FAILED|^error' -A3 | cut -c1-900
+            STEP_RULE=$r cargo test -p skills 2>&1 | grep -E '^test .*FAILED|test result: F' | sort | uniq -c | head -20
+          done
+          echo "EXITS done"
