@@ -311,6 +311,118 @@ fn i10360_a_chair_in_a_room_is_sat_on_after_an_undo() {
     s.sits((&mut ada, a), chair, None, false);
 }
 
+impl Seats {
+    /// The chair moved to `to`, and `more` others put down close together from `on` on: an edit whose places take a while
+    /// to find.
+    fn moved_with(&self, chair: Id, to: [i64; 2], (more, on): (i64, [i64; 2])) -> Vec<Op> {
+        let mut ops = vec![Op::Move {
+            node: Ref::Node(chair),
+            at: self.spot(to),
+        }];
+        ops.extend((0..more).map(|n| {
+            let mut op = self.chair(on);
+            if let Op::Place { name, at, .. } = &mut op {
+                *name = n as u64 + 1;
+                at.position.x += n % 15 * 600_000;
+                at.position.z += n / 15 * 600_000;
+            }
+            op
+        }));
+        ops
+    }
+
+    /// `ops` sent, planned on the world as it is, and not waited for: its answer comes on what is returned.
+    fn sends(&self, ops: Vec<Op>) -> UnixStream {
+        let planned = served_copy(&self.w).0.version();
+        let bytes = edit_batch_intent(&self.w, self.author.1, self.seq(), planned, ops);
+        let mut link = connect_socket(&self.socket);
+        link.set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        let length = u32::try_from(bytes.len()).unwrap().to_be_bytes();
+        link.write_all(&length).unwrap();
+        link.write_all(&bytes).unwrap();
+        link
+    }
+
+    /// How many chairs stand on the open ground.
+    fn chairs(&self) -> usize {
+        let copy = served_copy(&self.w).0;
+        let t = copy.tree();
+        let on = t.children(t.handle(self.w.ground).unwrap()).unwrap();
+        on.iter()
+            .filter(|h| t.node(**h).unwrap().kind() == &self.kind)
+            .count()
+    }
+}
+
+/// #10384: where an edit's places are taken from is found while it is checked, which may take a while. Until it is through
+/// nothing of it is there: a second edit of the same thing waits, and is told that the world changed; whoever sits down
+/// meanwhile sits on the thing where it stands, and keeps it; and a world stopped meanwhile starts with none of it.
+#[test]
+fn i10384_until_an_edit_is_through_nothing_of_it_is_there() {
+    let s = Seats::new("i10384-between");
+    let served = s.serve();
+    let (mut ada, a) = s.soul(0);
+    let chair = s.edit(&[s.chair([0, -3])])[&1];
+    let at = || where_is(&s.w, chair).2;
+    let (first, second) = (at(), s.spot([5, -3]).position);
+    let others = s.chairs();
+    // Two edits of it, the second sent before the first is through.
+    let sent = Instant::now();
+    let mut one = s.sends(s.moved_with(chair, [5, -3], (30, [10, 2])));
+    let mut two = s.sends(s.moved_with(chair, [-5, -3], (0, [0, 0])));
+    let (one, took) = (socket_end(&mut one), sent.elapsed());
+    let two = socket_end(&mut two);
+    println!("#10384 the first of two edits: {one:?} after {took:?}");
+    println!("#10384 the second: {} {}", two.reason, two.detail);
+    assert_eq!(one.kind, 1, "the first is done: {one:?}");
+    assert_eq!((two.kind, two.reason.as_str()), (2, "edit.stale"));
+    assert_eq!((at(), s.chairs()), (second, others + 30));
+    // Somebody sits down on it while the next edit takes it away from there: they keep it, and nothing of the edit is done.
+    s.sits((&mut ada, a), chair, None, false);
+    let sent = Instant::now();
+    let mut back = s.sends(s.moved_with(chair, [0, -3], (60, [10, 4])));
+    s.sits((&mut ada, a), chair, None, true);
+    let sat = sent.elapsed();
+    let back = socket_end(&mut back);
+    println!(
+        "#10384 she sat down after {sat:?}; the edit after {:?}: {} {} {}",
+        sent.elapsed(),
+        back.kind,
+        back.reason,
+        back.detail
+    );
+    let there = (at(), s.chairs());
+    if back.kind == 1 {
+        // On a machine that slow it was through before she was at the chair: she sits where it is now.
+        assert_eq!(there, (first, others + 90));
+    } else {
+        assert_eq!(there, (second, others + 30));
+        let moves = s.moved_with(chair, [0, -3], (0, [0, 0]));
+        let got = socket_end(&mut s.sends(moves));
+        assert_eq!((got.kind, got.reason.as_str()), (2, replica::edit::IN_USE));
+    }
+    assert_eq!(s.on(a), chair, "she sits on it");
+    s.rises(&mut ada);
+    // The world is stopped while an edit is looked at: it starts with nothing of it, and the chair is sat on where it is.
+    let before = (at(), s.chairs());
+    let lost = s.sends(s.moved_with(chair, [-5, -3], (60, [24, 2])));
+    std::thread::sleep(Duration::from_millis(300));
+    drop((served, lost));
+    let _served = s.serve();
+    let after = (at(), s.chairs());
+    println!("#10384 stopped meanwhile: {before:?}, then {after:?}");
+    let whole = (s.spot([-5, -3]).position, before.1 + 60);
+    assert!(
+        after == before || after == whole,
+        "all of it or none: {after:?}"
+    );
+    let sequence = ada.sequence;
+    let mut ada = Hand::new(&s.socket, &s.w, s.w.souls[0]);
+    ada.sequence = sequence;
+    s.sits((&mut ada, a), chair, None, false);
+}
+
 /// Flat ground with a pond 1.5 m deep from 8 to 28 m east, and a canoe on it, its seats 3 m
 /// from the shore and its own stand point 1.8 m, too far for a walk to that point to end on the shore.
 fn pond() -> String {
