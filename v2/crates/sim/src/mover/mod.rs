@@ -313,6 +313,9 @@ impl Body {
     }
 }
 
+/// How far a point rounded to whole µm along both axes, twice, can lie from where it was, µm (under 2 · √2).
+const ROUNDED: i128 = 3;
+
 fn cell(v: i128) -> i64 {
     (v as i64).div_euclid(SQUARE * 1000)
 }
@@ -623,6 +626,35 @@ impl Surface {
                     && (0..3).all(|k| orient(v[k], v[(k + 1) % 3], p) >= 0)
             })
         })
+    }
+
+    /// Whether `crate::ground::exits::nearest` gives `at` back: a triangle holds it, or it is a triangle's centre as
+    /// rounded to whole µm, which can lie just off a very thin one. Every triangle of the surface is read only for a
+    /// point that near to one ([`ROUNDED`]): off the ground the answer is no from the point's own cells.
+    pub fn keeps(&self, at: Vec3) -> bool {
+        self.holds([at.x, at.z])
+            || self.touches([i128::from(at.x), i128::from(at.z)])
+                && crate::ground::exits::nearest(self.pieces(), at).is_some_and(|(_, p)| p == at)
+    }
+
+    /// Whether an edge of a triangle comes within [`ROUNDED`] of `p`, by the pieces of the cells that near.
+    fn touches(&self, p: [i128; 2]) -> bool {
+        let cells = |v: i128| cell(v - ROUNDED)..=cell(v + ROUNDED);
+        cells(p[0])
+            .flat_map(|i| cells(p[1]).map(move |j| (i, j)))
+            .filter_map(|c| self.cut.cells.get(&c))
+            .flat_map(|qs| qs.iter())
+            .flat_map(|&q| &self.cut.pieces[q as usize].tris)
+            .any(|(v, ..)| {
+                let near = |k: usize| {
+                    let (least, most) = (v[0][k].min(v[1][k]), v[0][k].max(v[1][k]));
+                    least.min(v[2][k]) - ROUNDED <= p[k] && p[k] <= most.max(v[2][k]) + ROUNDED
+                };
+                let edge = |k: usize| {
+                    crate::ground::exits::on_segment(v[k], v[(k + 1) % 3], p).1 <= ROUNDED * ROUNDED
+                };
+                near(0) && near(1) && (0..3).any(edge)
+            })
     }
 
     /// The piece and triangle holding `p`, other than piece `not`.
