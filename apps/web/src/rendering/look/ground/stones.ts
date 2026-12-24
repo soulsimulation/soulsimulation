@@ -23,7 +23,7 @@ const PLAIN = 80;
 const WORN = 45, AGAIN = 0.1;
 /** Beyond how many metres a stone of a class is drawn in its plainer shape. */
 export const plainBeyond = (c: StoneClass) => c.worn ? WORN * c.most + AGAIN * c.reach : PLAIN * c.most;
-const shapeOf = (c: StoneClass, seed: number, plain: boolean) => c.worn ? lumpGeometry(seed, plain ? 6 : 16, plain) : stoneGeometry(seed, c.detail, false, plain);
+const shapeOf = (c: StoneClass, seed: number, plain: boolean) => c.worn ? lumpGeometry(seed, plain ? 4 : 12, plain) : stoneGeometry(seed, c.detail, false, plain);
 
 export function hash(i: number, j: number, s: number): number {
   let h = (Math.imul(i, 374761393) + Math.imul(j, 668265263) + Math.imul(s, 1442695041)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; h = Math.imul(h, 2246822519); h ^= h >>> 13;
@@ -105,10 +105,11 @@ vStoneAt = ( modelMatrix * vec4( position, 1.0 ) ).xz;
 varying vec3 vStoneOwn; varying vec2 vStoneKind, vStoneAt;${reach ? '' : ' varying vec2 vStoneHigh;'} uniform vec3 uStoneDust;
 uniform sampler2D uGroundColour, uGroundField; uniform vec4 uGroundRegion, uGroundOwn;
 ${GROUND_TINT}
-/** The dust here is that of the ground here: red on what lies in red soil, tan out in the open. */
+/** The dust here is that of the ground here: red on what lies in red soil, tan out in the open; and how high the ground lies. */
+float stoneLand = -30000.0;
 vec3 stoneDust() {
   vec2 at = ( vStoneAt - uGroundRegion.xy ) * uGroundRegion.z + 0.5; vec4 own = texture2D( uGroundColour, at ); float tended = texture2D( uGroundField, at ).a;
-  if ( uGroundRegion.w <= 0.0 || max( abs( at.x - 0.5 ), abs( at.y - 0.5 ) ) > 0.5 || own.a < -20000.0 ) return uStoneDust;
+  if ( uGroundRegion.w <= 0.0 || max( abs( at.x - 0.5 ), abs( at.y - 0.5 ) ) > 0.5 || own.a < -20000.0 ) return uStoneDust; stoneLand = own.a;
   return groundTint( uStoneDust, own.rgb, mix( uGroundOwn.x, uGroundOwn.y, tended ) );
 }
 // noise on a turned lattice: its squares lie with no edge of the stone and no line of the screen
@@ -125,13 +126,16 @@ vec4 stoneAt( vec3 p, vec3 by, float off ) { vec4 n = stoneNoise( STONE_TURN * (
 vec4 stoneSkin( vec3 p, float px ) {${reach ? `
   vec4 skin = 0.55 * stoneAt( p, vec3( 4.0 ), 0.0 ) + 0.22 * smoothstep( 0.050, 0.018, px ) * stoneAt( p, vec3( 11.0 ), 3.0 );
   if ( vStoneKind.x < 0.22 ) { vec4 n = stoneAt( p, vec3( 9.0 ), 5.0 ); float t = clamp( ( n.x - 0.62 ) / 0.30, 0.0, 1.0 ); skin -= 0.45 * smoothstep( 0.050, 0.018, px ) * vec4( t * t * ( 3.0 - 2.0 * t ), 6.0 * t * ( 1.0 - t ) / 0.30 * n.yzw ); }` : `
-  // the skin of a break: lumps some 8 cm apart, pits in patches, then grit and grain; each ends where the
+  // the skin of a break: lumps some 8 cm apart, coarse grain, two cracks, then grit; each ends where the
   // picture could no longer show it
   vec4 skin = vec4( 0.30, 0.0, 0.0, 0.0 ); float torn = 0.35 + 0.65 * smoothstep( 0.35, 0.65, stoneNoise( STONE_TURN * p * 0.45 + 17.0 ).x );
   float show = smoothstep( 0.45, 0.20, px * 2.1 ); vec3 bent = p; if ( show > 0.0 ) { vec4 n = stoneAt( p, vec3( 2.1 ), 0.0 ); bent += 0.02 * n.yzw; skin += 0.62 * show * torn * ( n - vec4( 0.5, 0.0, 0.0, 0.0 ) ); }
-  show = smoothstep( 0.45, 0.20, px * 4.6 ); if ( show > 0.0 ) {
-    vec4 n = stoneAt( bent, vec3( 4.6 ), 5.0 ); float t = clamp( ( n.x - 0.56 ) / 0.24, 0.0, 1.0 ); skin -= 0.42 * show * torn * smoothstep( 0.45, 0.62, stoneNoise( STONE_TURN * p * 0.9 + 31.0 ).x ) * vec4( t * t * ( 3.0 - 2.0 * t ), 6.0 * t * ( 1.0 - t ) / 0.24 * n.yzw );
-    skin += 0.55 * show * torn * ( stoneAt( bent, vec3( 5.3 ), 11.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );
+  show = smoothstep( 0.45, 0.20, px * 5.3 ); if ( show > 0.0 ) skin += 0.50 * show * torn * ( stoneAt( bent, vec3( 5.3 ), 11.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );
+  // two cracks, each on a bent sheet through the stone, open here and closed there
+  show = smoothstep( 0.16, 0.05, px ); if ( show > 0.0 ) for ( float k = 0.0; k < 2.0; k += 1.0 ) {
+    float turn = 6.283 * vStoneKind.x + 1.9 * k; vec3 way = normalize( vec3( cos( turn ), 0.7 * k - 0.25, sin( turn ) ) ); vec4 n = stoneAt( p, vec3( 0.55 ), 41.0 + 9.0 * k ), f = stoneAt( p, vec3( 2.6 ), 45.0 );
+    float off = dot( vStoneOwn, way ) + 1.7 * ( n.x - 0.5 ) + 0.22 * ( f.x - 0.5 ) - ( 1.2 * vStoneKind.y - 0.6 ), wide = 0.05 + 0.8 * px, c = max( 0.0, 1.0 - abs( off ) / wide ) * show * smoothstep( 0.42, 0.60, stoneNoise( p * 0.37 + 53.0 + 7.0 * k ).x );
+    skin.x -= 0.55 * c; skin.yzw += 0.45 * step( 0.001, c ) * sign( off ) * c / wide * 0.12 * ( way + 1.7 * n.yzw + 0.22 * f.yzw );
   }
   show = smoothstep( 0.45, 0.20, px * 11.0 ); if ( show > 0.0 ) skin += 0.30 * show * ( stoneAt( p, vec3( 11.0 ), 3.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );
   show = smoothstep( 0.45, 0.20, px * 24.0 ); if ( show > 0.0 ) skin += 0.15 * show * ( stoneAt( p, vec3( 24.0 ), 7.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );`}
@@ -146,14 +150,15 @@ vec4 stoneSkin( vec3 p, float px ) {${reach ? `
   float up = mix( face, inverseTransformDirection( normal, viewMatrix ).y, ${reach ? '0.3' : '0.15'} );${reach ? `
   float dusty = smoothstep( 0.35, 0.90, up + ( stoneNoise( p * 2.3 ).x - 0.5 ) * 0.35 + ( stoneNoise( p * 9.0 ).x - 0.5 ) * 0.25 * near + 0.45 * ( 0.35 - skin ) ) * ( 0.62 + 0.38 * vStoneKind.y );
   dusty = max( dusty, 0.55 * smoothstep( 0.10, -0.30, vStoneOwn.y ) );` : `
+  vec3 dust = stoneDust(); float high = stoneLand < -20000.0 ? vStoneHigh.x : cameraPosition.y - ( vec4( vViewPosition, 0.0 ) * viewMatrix ).y - stoneLand; // over the ground that lies here
   // dust: in soft passages on what faces up, thick in the hollows and where the sand is near, none on edges
   float broad = stoneAt( p, vec3( 0.40 ), 21.0 ).x - 0.5, less = stoneAt( p, vec3( 1.3 ), 23.0 ).x - 0.5, low = 0.30 - skin;
   float dusty = smoothstep( 0.25, 0.95, up + 0.55 * broad + 0.25 * less + 0.30 * low + 0.55 * vStoneHigh.y ) * ( 0.62 + 0.38 * vStoneKind.y );
-  float foot = 0.75 * ( 1.0 - smoothstep( 0.0, 0.30, vStoneHigh.x + 0.30 * broad + 0.12 * less - 0.10 * low ) ); dusty = dusty + foot - dusty * foot; // sand blown against it, thinning upwards
+  float foot = 0.95 * ( 1.0 - smoothstep( 0.04, 0.40, high + 0.46 * broad + 0.26 * less - 0.16 * low ) ); // sand blown against it, thinning upwards, in tongues
   diffuseColor.rgb *= ( 1.0 + 0.45 * broad ) * mix( vec3( 1.0 ), vec3( 1.10, 0.97, 0.86 ), smoothstep( -0.1, 0.2, less + 0.6 * broad ) ); // no stone has one colour
   diffuseColor.rgb *= clamp( 1.0 - 0.55 * max( 0.0, vStoneHigh.y ), 0.4, 1.0 );`}
-  diffuseColor.rgb *= mix( 1.0, ${reach ? '0.78 + 0.55 * clamp( skin + 0.1, 0.0, 1.0 )' : 'clamp( 0.92 + 0.85 * ( skin - 0.30 ), 0.35, 1.25 )'}, near ); diffuseColor.rgb = mix( diffuseColor.rgb, stoneDust(), dusty * 0.8 );${reach ? '' : `
-  diffuseColor.rgb *= 1.0 - 0.32 * ( 1.0 - smoothstep( 0.0, 0.20, vStoneHigh.x + 0.10 * broad ) ); // where it stands little of the sky reaches it, as the ground before it`}
+  diffuseColor.rgb *= mix( 1.0, ${reach ? '0.78 + 0.55 * clamp( skin + 0.1, 0.0, 1.0 )' : 'clamp( 0.92 + 0.85 * ( skin - 0.30 ), 0.35, 1.25 )'}, near ); ${reach ? 'diffuseColor.rgb = mix( diffuseColor.rgb, stoneDust(), dusty * 0.8 );' : 'diffuseColor.rgb = mix( diffuseColor.rgb, dust, max( dusty * 0.8, foot ) );'}${reach ? '' : `
+  diffuseColor.rgb *= 1.0 - 0.40 * ( 1.0 - smoothstep( 0.05, 0.24, high + 0.16 * broad + 0.08 * less ) ); // where it stands little of the sky reaches it, as the ground before it`}
 }`);
   };
   m.customProgramCacheKey = () => `look-ground-stone:${reach}:${near ? near.fine : ''}`; return m;

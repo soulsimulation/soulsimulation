@@ -8,34 +8,40 @@ import { noise, quiet, smooth } from './stones.ts';
 export type Foot = { x: number; z: number; reach: number[] };
 export const AROUND = 36;
 /** Metres: the most sand at a rock's face. It is no wall: a body that walks by goes round it. */
-const MOST = 0.2, RINGS = 6;
+const MOST = 0.24, RINGS = 6;
+/** Of its rings from inside the rock outwards: how far out, and how much of the shade in the crevice each has. */
+const OUT = [0, 0, 0, 0.18, 0.42, 0.70, 1], TOUCH = [1, 1, 0.8, 0.22, 0, 0, 0], SHADE = 0.55;
 export type Placed = { feet: readonly Foot[]; matrix: THREE.Matrix4 };
 
 /** One mesh for all of them, in the world's own frame; null: nowhere is the ground known. */
 export function rockFeet(placed: readonly Placed[], map: Pick<GroundMap, 'height'>, wind: number): THREE.BufferGeometry | null {
-  const pos: number[] = [], index: number[] = [], at = new THREE.Vector3(), mid = new THREE.Vector3(), wx = Math.cos(wind), wz = Math.sin(wind);
+  const pos: number[] = [], index: number[] = [], shade: number[] = [], at = new THREE.Vector3(), mid = new THREE.Vector3(), wx = Math.cos(wind), wz = Math.sin(wind);
   for (const { feet, matrix } of placed) for (const { x, z, reach } of feet) {
     mid.set(x, 0, z).applyMatrix4(matrix); if (map.height(mid.x, mid.z) === null) continue;
     const first = pos.length / 3; let whole = true;
     for (let k = 0; k < AROUND; k++) {
       const a = k / AROUND * Math.PI * 2; at.set(x + Math.cos(a) * reach[k], 0, z + Math.sin(a) * reach[k]).applyMatrix4(matrix); const dx = at.x - mid.x, dz = at.z - mid.z, far = Math.hypot(dx, dz) || 1, lee = (dx * wx + dz * wz) / far;
-      const uneven = 0.6 * noise(at.x / 0.9, at.z / 0.9, 14) + 0.4 * noise(at.x / 0.35, at.z / 0.35, 15), h = Math.min(MOST, 0.22 * far) * (0.68 + 0.32 * lee) * (0.35 + 1.2 * uneven), wide = 0.14 + h * (2.6 + 2.2 * Math.max(0, lee)) + 0.25 * uneven * Math.min(1, far);
-      for (let r = 0; r <= RINGS; r++) { const t = r / RINGS, d = far * 0.86 + (far * 0.14 + wide) * t, px = mid.x + dx / far * d, pz = mid.z + dz / far * d, y = map.height(px, pz); if (y === null) { whole = false; break; } const u = smooth(0, 1, Math.max(0, (d - far) / wide)); pos.push(px, y + h * (1 - u) ** 1.5 - 0.012 * u, pz); }
+      const uneven = 0.6 * noise(at.x / 0.9, at.z / 0.9, 14) + 0.4 * noise(at.x / 0.35, at.z / 0.35, 15), h = Math.min(MOST, 0.24 * far) * (0.70 + 0.30 * lee) * (0.12 + 1.5 * smooth(0.25, 0.75, uneven)) / 1.3, wide = 0.14 + h * (2.6 + 2.2 * Math.max(0, lee)) + 0.25 * uneven * Math.min(1, far), dark = SHADE * (0.45 + 0.9 * noise(at.x / 0.28, at.z / 0.28, 16));
+      for (let r = 0; r <= RINGS; r++) { const d = r === 0 ? far * 0.6 : r === 1 ? Math.max(far * 0.7, far - 0.10) : far + (r === 2 ? Math.min(0.03, 0.1 * wide) : wide * OUT[r]), px = mid.x + dx / far * d, pz = mid.z + dz / far * d, y = map.height(px, pz); if (y === null) { whole = false; break; } const u = smooth(0, 1, Math.max(0, (d - far) / wide)); pos.push(px, y + h * (1 - u) ** 1.5 - 0.012 * u, pz); shade.push(dark * TOUCH[r]); }
       if (!whole) break;
     }
-    if (!whole) { pos.length = first * 3; continue; }
+    if (!whole) { pos.length = first * 3; shade.length = first; continue; }
     for (let k = 0; k < AROUND; k++) for (let r = 0; r < RINGS; r++) { const a = first + k * (RINGS + 1) + r, b = first + (k + 1) % AROUND * (RINGS + 1) + r; index.push(a, b, a + 1, b, b + 1, a + 1); }
   }
-  return index.length ? shape(pos, index) : null;
+  if (!index.length) return null; const g = shape(pos, index); g.setAttribute('shade', new THREE.Float32BufferAttribute(shade.flatMap((v) => [0, 0, 0, v]), 4)); return g;
 }
 function shape(pos: number[], index: number[]) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(index); g.computeVertexNormals(); return g; }
 
-type Laid = { ground: string; pos: Float32Array; normal: Float32Array; index: ArrayLike<number> };
+type Laid = { ground: string; pos: Float32Array; normal: Float32Array; shade: Float32Array; index: ArrayLike<number> };
 const NONE = new Float32Array(0);
+/** Little of the sky reaches into it. */
+const DARK = new THREE.MeshBasicMaterial({ name: 'look ground crevice', vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 /** Between two looks of what is laid so far, while more is to come. */
 const SHOW_MS = 200;
 export class RockFeet {
   mesh: THREE.Mesh | null = null;
+  /** The dark crevice between a rock and its sand, on the same points. */
+  private crevice: THREE.Mesh | null = null;
   private ground = ''; private of: readonly Placed[] | null = null; private names: string[] = []; private missing: number[] = []; private dirty = false; private shownAt = -Infinity;
   private readonly laid = new Map<string, Laid>();
   /** Lays it at the rocks of `placed`, in that order: some in a frame, until `until`, and at least one. What lies there already is
@@ -48,15 +54,18 @@ export class RockFeet {
       this.missing = this.names.flatMap((n, i) => this.laid.get(n)?.ground === ground ? [] : [i]).reverse();
     }
     for (let i = this.missing.pop(); i !== undefined; i = this.missing.pop()) {
-      const g = rockFeet([placed[i]], map, wind); this.laid.set(this.names[i], { ground, pos: g ? g.attributes.position.array as Float32Array : NONE, normal: g ? g.attributes.normal.array as Float32Array : NONE, index: g ? g.index!.array : [] }); this.dirty = true; if (performance.now() >= until) break;
+      const g = rockFeet([placed[i]], map, wind); this.laid.set(this.names[i], { ground, pos: g ? g.attributes.position.array as Float32Array : NONE, normal: g ? g.attributes.normal.array as Float32Array : NONE, shade: g ? g.attributes.shade.array as Float32Array : NONE, index: g ? g.index!.array : [] }); this.dirty = true; if (performance.now() >= until) break;
     }
     if (!this.dirty || this.missing.length && performance.now() - this.shownAt < SHOW_MS) return;
     this.dirty = false; this.shownAt = performance.now(); let points = 0, corners = 0; for (const l of this.laid.values()) { points += l.pos.length; corners += l.index.length; }
-    this.mesh?.geometry.dispose(); if (!corners) { this.mesh?.removeFromParent(); this.mesh = null; return; }
-    const pos = new Float32Array(points), normal = new Float32Array(points), index = new Uint32Array(corners); let p = 0, c = 0;
-    for (const l of this.laid.values()) { pos.set(l.pos, p); normal.set(l.normal, p); for (let k = 0; k < l.index.length; k++) index[c + k] = l.index[k] + p / 3; p += l.pos.length; c += l.index.length; }
+    this.mesh?.geometry.dispose(); this.crevice?.geometry.dispose(); if (!corners) { this.bare(); return; }
+    const pos = new Float32Array(points), normal = new Float32Array(points), shade = new Float32Array(points / 3 * 4), index = new Uint32Array(corners); let p = 0, c = 0;
+    for (const l of this.laid.values()) { pos.set(l.pos, p); normal.set(l.normal, p); shade.set(l.shade, p / 3 * 4); for (let k = 0; k < l.index.length; k++) index[c + k] = l.index[k] + p / 3; p += l.pos.length; c += l.index.length; }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(normal, 3)); g.setIndex(new THREE.BufferAttribute(index, 1)); g.computeBoundingSphere();
     if (this.mesh) this.mesh.geometry = g; else { this.mesh = new THREE.Mesh(g, sand); quiet(this.mesh, 'look ground at rocks'); group.add(this.mesh); }
+    const s = new THREE.BufferGeometry(); s.setAttribute('position', g.attributes.position); s.setAttribute('color', new THREE.BufferAttribute(shade, 4)); s.setIndex(g.index); s.boundingSphere = g.boundingSphere;
+    if (this.crevice) this.crevice.geometry = s; else { this.crevice = new THREE.Mesh(s, DARK); quiet(this.crevice, 'look ground crevice'); this.crevice.receiveShadow = false; group.add(this.crevice); }
   }
-  dispose() { this.mesh?.removeFromParent(); this.mesh?.geometry.dispose(); this.mesh = null; this.ground = ''; this.of = null; this.names = []; this.missing = []; this.dirty = false; this.laid.clear(); }
+  private bare() { for (const m of [this.mesh, this.crevice]) { m?.removeFromParent(); m?.geometry.dispose(); } this.mesh = this.crevice = null; }
+  dispose() { this.bare(); this.ground = ''; this.of = null; this.names = []; this.missing = []; this.dirty = false; this.laid.clear(); }
 }
