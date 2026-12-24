@@ -640,7 +640,7 @@ fn shipped_parts_say_where_their_crews_stand_in_their_crew_section() {
     // upright's y from its middle 1829 mm up (the world's stations and the client read `p[axis] - middle`).
     for (file, carry, off) in [
         ("deck_beam", [[0, 0, -760], [0, 0, 760]], Some(450)),
-        ("plywood_sheet", [[-1264, 0, 0], [1264, 0, 0]], None),
+        ("plywood_sheet", [[-1200, 0, 0], [1200, 0, 0]], None),
         ("rack_upright_12ft", [[0, -31, 0], [0, 3689, 0]], None),
         ("stair_flight", [[-1595, 0, 0], [1595, 0, 0]], None),
         ("two_by_four", [[-1082, 0, 0], [1082, 0, 0]], None),

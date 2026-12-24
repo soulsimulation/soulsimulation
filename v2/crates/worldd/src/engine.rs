@@ -1005,6 +1005,8 @@ pub struct Engine {
     held_filled: [BTreeSet<String>; 2],
     /// Each load's grips by its entry's point names, by plain kind (#5067, [`grips::grips_of`]).
     grips: BTreeMap<String, Vec<Grip>>,
+    /// Where one apart from a load's crew takes it over, by plain kind (#9142, [`grips::HAND_OVER`]).
+    hand_overs: BTreeMap<String, Vec<Grip>>,
     /// The parts that are raised about a foot, by plain kind (#5067, `sim::activity::carry::raise::Spec`), and each
     /// crew's part on its way up or down ([`raise`]).
     raise_specs: BTreeMap<String, sim::activity::carry::raise::Spec>,
@@ -1490,6 +1492,7 @@ impl WayAsk {
 pub struct Stated {
     loads: BTreeMap<String, Load>,
     grips: BTreeMap<String, Vec<Grip>>,
+    hand_overs: BTreeMap<String, Vec<Grip>>,
     raises: BTreeMap<String, sim::activity::carry::raise::Spec>,
     unread: BTreeMap<String, Refusal>,
 }
@@ -1548,8 +1551,10 @@ impl Stated {
                 && let Some(d) = replica::kinds::defined::stored(&full, &bytes)
                 && let Ok(load) = Load::of(&d.entry)
                 && let Ok(g) = grips::grips_of(&d.entry)
+                && let Ok(over) = grips::hand_overs_of(&d.entry)
             {
                 out.loads.insert(full.clone(), load);
+                out.hand_overs.insert(full.clone(), over);
                 out.grips.insert(full, g);
             }
         }
@@ -1580,6 +1585,7 @@ impl Stated {
                     Some(load) => Some((
                         load,
                         grips::grips_of(e).map_err(unread("its grips do not read"))?,
+                        grips::hand_overs_of(e).map_err(unread("its grips do not read"))?,
                     )),
                     None => None,
                 };
@@ -1590,8 +1596,9 @@ impl Stated {
                     if let Some(spec) = raise {
                         stated.raises.insert(kind.to_owned(), spec);
                     }
-                    if let Some((load, g)) = load {
+                    if let Some((load, g, over)) = load {
                         stated.loads.insert(kind.to_owned(), load);
+                        stated.hand_overs.insert(kind.to_owned(), over);
                         stated.grips.insert(kind.to_owned(), g);
                     }
                 }
@@ -4087,6 +4094,7 @@ impl Engine {
         self.activities.set_worked(steps::worked_kinds(entries));
         self.loads = stated.loads;
         self.grips = stated.grips;
+        self.hand_overs = stated.hand_overs;
         self.raise_specs = stated.raises;
         self.unread = stated.unread;
     }
@@ -4404,6 +4412,7 @@ impl Engine {
             unread: BTreeMap::new(),
             held_filled: Default::default(),
             grips: BTreeMap::new(),
+            hand_overs: BTreeMap::new(),
             set_sides: BTreeMap::new(),
             set_held: BTreeMap::new(),
             walk_back: Vec::new(),
@@ -6354,7 +6363,12 @@ impl Engine {
                             })
                         })
                         .collect();
-                    let grips_held = Self::grips_held(&self.grips, &self.loads, &tree, activity);
+                    let grips_held = Self::grips_held(
+                        [&self.grips, &self.hand_overs],
+                        &self.loads,
+                        &tree,
+                        activity,
+                    );
                     let grip_points: Vec<crate::held_way::Grip> =
                         grips_held.iter().map(|g| g.0.clone()).collect();
                     let reads = |t: &Tree| crate::assembly::Reads {
@@ -14325,10 +14339,10 @@ impl Engine {
     }
 
     /// #9131: each grip of crew `activity`'s load as its node holds it: where it is and who holds it, and the hold of
-    /// one who takes it there ([`grips::hold_at`], its body not set). In the entry's order; none for a load
-    /// of no grips.
+    /// one who takes it there ([`grips::hold_at`], its body not set). In the entry's order, then the points only one
+    /// apart from the crew takes it at ([`grips::HAND_OVER`]); none for a load of no grips.
     fn grips_held(
-        grips: &BTreeMap<String, Vec<Grip>>,
+        [grips, over]: [&BTreeMap<String, Vec<Grip>>; 2],
         loads: &BTreeMap<String, Load>,
         tree: &Tree,
         activity: Id,
@@ -14346,7 +14360,9 @@ impl Engine {
         ) else {
             return Vec::new();
         };
+        let over = over.for_kind(n.kind().as_str()).into_iter().flatten();
         g.iter()
+            .chain(over)
             .filter_map(|g| {
                 let hold = grips::hold_at(g, l, (at.position, at.orientation), h.load).ok()?;
                 let point = |p| at.position.plus(at.orientation.rotate(p).ok()?).ok();

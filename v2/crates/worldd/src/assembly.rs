@@ -292,6 +292,8 @@ pub struct Setting {
     /// #9131: the members apart from the crew who take hold on a fed set-in's way ([`Fed::takes`]): each one's grip
     /// in the node's frame, when it takes it and when it lets go again, if it does.
     pub taken: Vec<(Id, Vec3, Micros, Option<Micros>)>,
+    /// #9142: how far over `feet` each of them who holds the part as its way ends reaches ([`reach_of`]).
+    above: Vec<(Id, i64)>,
     /// Whether the walks beside a fed part's slide have been started ([`Assembly::slides`]), on the way back the walks
     /// back beside it ([`Assembly::slides_back`]).
     walked: bool,
@@ -501,6 +503,12 @@ fn within_reach(above: i64, reach: i64) -> R<()> {
         ));
     }
     Ok(())
+}
+
+/// #9142: how far over its crew's feet a part may be seated, µm: as high as the crew reaches (`crew`), or as the
+/// highest of those apart from it who hold the part there (`above`, each its own). Nobody above holds it: the crew's.
+fn reach_of(crew: i64, above: &[(Id, i64)]) -> i64 {
+    above.iter().map(|a| a.1).fold(crew, i64::max)
 }
 
 /// How high a crew stands on its ground, µm (#9963): the middle of its two `ends`' feet among `carriers`, as a take
@@ -2553,6 +2561,7 @@ impl Setting {
             pre: None,
             fed: Vec::new(),
             taken: Vec::new(),
+            above: Vec::new(),
             walked: true,
             asides: Vec::new(),
             paused: None,
@@ -2652,6 +2661,17 @@ impl Setting {
             .chain((next..).map(move |k| t0 + k * tick))
             .take_while(move |t| *t < due)
             .chain([due])
+    }
+
+    /// #9274: `gone`, apart from the crew, holds the part no more on its way in: its reach counts no more either.
+    fn drop_hold(&mut self, gone: Id) {
+        self.taken.retain(|t| t.0 != gone);
+        self.above.retain(|a| a.0 != gone);
+    }
+
+    /// How far over its crew's feet its part may be seated ([`reach_of`]): by those who hold it to the end now.
+    fn reach_at_end(&self) -> i64 {
+        reach_of(self.reach, &self.above)
     }
 
     /// #9131: the members apart from the crew who hold the part at `at` on its way in ([`Setting::taken`]).
@@ -5638,6 +5658,13 @@ impl Assembly {
         // again when its track ends ([`Assembly::due`]).
         let walking: Vec<Id> = carriers.iter().map(|c| c.body).collect();
         let feet = feet_of(carriers, ends);
+        // #9142: those on the level above who hold a fed part as it is seated reach higher than its carriers do.
+        let above: Vec<(Id, i64)> = feeding
+            .iter()
+            .flat_map(|f| f.takes.iter().filter(|t| t.3.is_none()))
+            .filter_map(|t| feed?.apart.iter().find(|a| a.body == t.0))
+            .map(|a| (a.body, a.reach.saturating_add(a.feet.y - feet)))
+            .collect();
         self.seating
             .check_by(
                 tree,
@@ -5646,7 +5673,7 @@ impl Assembly {
                 activity,
                 part,
                 &target,
-                (feet, reach),
+                (feet, reach_of(reach, &above)),
                 &walking,
                 &|b| room_of(around, b),
             )
@@ -5970,6 +5997,7 @@ impl Assembly {
                 pre,
                 fed: lets,
                 taken,
+                above,
                 walked,
                 asides,
                 feet,
@@ -6372,7 +6400,7 @@ impl Assembly {
                 )
             },
         )?;
-        s.taken.retain(|t| t.0 != gone);
+        s.drop_hold(gone);
         Ok(())
     }
 
@@ -6609,7 +6637,7 @@ impl Assembly {
                         activity,
                         s.part,
                         &s.target,
-                        (s.feet, s.reach),
+                        (s.feet, s.reach_at_end()),
                         &[],
                         room,
                     )
@@ -10343,6 +10371,59 @@ mod tests {
             ),
             Some(Vec3::new(-1_450_000, 0, 0))
         );
+    }
+
+    /// A part handed up is seated by those above who hold it to the end, and no higher once they have let go.
+    #[test]
+    fn a_part_is_seated_as_high_as_those_who_hold_it_there_reach() {
+        let reach = sim::slots::standing_reach(sim::slots::STANDARD_BUILD);
+        // A deck 2,010 mm over the crew's feet, a place 3,942 mm over them.
+        let id = Id::new(replica::ids::Scope([1; 16]), 1).expect("an id");
+        let up = (id, 2_010_000 + reach);
+        let place = 3_942_000;
+        assert!(within_reach(place, reach_of(reach, &[up])).is_ok());
+        // Nobody above holds it, or the one who did has left: the crew's own reach, as before.
+        let r = within_reach(place, reach_of(reach, &[])).expect_err("refused");
+        assert_eq!(r.name, "reach.too-high");
+        // One on the crew's own level adds nothing, nor does one who does not stand.
+        for low in [reach, i64::MIN] {
+            assert_eq!(reach_of(reach, &[(up.0, low)]), reach);
+        }
+        // Higher than those above reach is refused as well.
+        assert!(within_reach(up.1 + 1, reach_of(reach, &[up])).is_err());
+        // On its way in: judged at its end by the one above, and once that one has left (#9274) by the crew alone.
+        let here = (Vec3::ZERO, Quat::IDENTITY);
+        let target = Target {
+            to: Frame {
+                node: id,
+                slot: None,
+            },
+            place: Vec3::ZERO,
+            turn: Quat::IDENTITY,
+            at: Vec3::ZERO,
+            joins: Vec::new(),
+            hold: false,
+        };
+        let ends = ((here, 0), (here, 1));
+        let mut s = Setting {
+            taken: vec![(id, Vec3::ZERO, 0, None)],
+            above: vec![up],
+            ..Setting::new(
+                id,
+                target,
+                (id, id),
+                id,
+                reach,
+                ends.0,
+                ends.1,
+                0,
+                Vec::new(),
+            )
+        };
+        assert!(within_reach(place, s.reach_at_end()).is_ok());
+        s.drop_hold(id);
+        assert!(s.taken.is_empty());
+        assert_eq!(s.reach_at_end(), reach);
     }
 
     /// A take of a part above its carriers' standing reach is refused by name (the served test world has none that
