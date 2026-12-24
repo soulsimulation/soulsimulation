@@ -36,14 +36,8 @@ pub(super) struct Counted {
     reserved: Vec<Id>,
     /// How many entries it wrote.
     entries: usize,
-    /// Each field it wrote, as the world held it then.
+    /// Each field it wrote, as it was read: as the world held it and what was emitted before it had made of it.
     was: Vec<(Id, u64, Option<Value>)>,
-}
-
-/// Field `field` of `node` as `tree` holds it; `None` when the node is gone.
-fn held(tree: &Tree, node: Id, field: u64) -> Option<Option<&Value>> {
-    let n = tree.handle(node).and_then(|h| tree.node(h))?;
-    Some(n.fields().get(&field))
 }
 
 impl Counted {
@@ -63,11 +57,9 @@ impl Counted {
             Body::Changes(changes) => changes.as_slice(),
             _ => &[],
         });
-        let tree = cx.view.tree;
         let was = changes.filter_map(|c| match &c.change {
             Change::Set { node, field, .. } => {
-                let has = held(tree, *node, *field).flatten().cloned();
-                Some((*node, *field, has))
+                Some((*node, *field, cx.view.field(*node, *field)))
             }
             _ => None,
         });
@@ -83,11 +75,10 @@ impl Counted {
         })
     }
 
-    /// Whether `tree` holds something else now than it read, on things that are all still there.
-    fn changed(&self, tree: &Tree) -> bool {
-        let now = |(node, field, _): &(Id, u64, Option<Value>)| held(tree, *node, *field);
-        self.was.iter().all(|w| now(w).is_some())
-            && (self.was.iter()).any(|w| now(w).is_some_and(|v| v != w.2.as_ref()))
+    /// Whether it would read something else in `view` than it did, on things that are all still there.
+    fn changed(&self, view: &amounts::View<'_>) -> bool {
+        (self.was.iter()).all(|(node, ..)| view.tree.handle(*node).is_some())
+            && (self.was.iter()).any(|(node, field, was)| view.field(*node, *field) != *was)
     }
 }
 
@@ -103,10 +94,12 @@ impl Forms {
             let Some((key, ..)) = key_of(&effects[at]) else {
                 continue;
             };
-            let Some(counted) = self.counts.get(&key).filter(|c| c.changed(tree)) else {
+            let out = &effects[..at];
+            let view = amounts::View { tree, out };
+            let Some(counted) = self.counts.get(&key).filter(|c| c.changed(&view)) else {
                 continue;
             };
-            let entries = match self.count_again(tree, &effects[..at], counted, &effects[at]) {
+            let entries = match self.count_again(tree, out, counted, &effects[at]) {
                 Ok(entries) => entries,
                 Err(r) => return Some((key.0, r)),
             };

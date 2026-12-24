@@ -217,11 +217,7 @@ jobs:
           arm() { python3 ../cost.py && cp ../cost.rs crates/worldd/tests/acts/n20_cost.rs && cargo test --release --locked --no-run -p worldd --test acts 2>&1 | tee ../b-$1.txt | grep -aE '^error|^ +-->|^warning: unused|Executable|Finished' | head -60
             X=$(sed -n 's/.*Executable.*(\(.*\))$/\1/p' ../b-$1.txt); cp "$X" ../acts-$1; ls -la ../acts-$1; }
           arm mine
-          git checkout -q -- . ; git clean -fdq crates
-          git -c gc.auto=0 fetch -q --depth 1 origin $MAIN && git checkout -q $MAIN -- . && git diff --name-status --diff-filter=A $MAIN HEAD -- . | cut -f2 | sed 's#^v2/##' | xargs -r rm -f
-          git diff --stat $MAIN -- . | tail -2; echo "(nothing above: this arm is main)"
-          arm main
           nproc
           r=0
-          for a in main mine mine main; do echo "== ARM $a"; ( cd crates/worldd; ../../../acts-$a --nocapture --test-threads=1 n20_tick_cost ) > ../r.txt 2>&1 || r=1; grep -aE 'COST|panicked|test result|assert' ../r.txt | cut -c1-300; done
+          for a in mine mine; do echo "== ARM $a"; ( cd crates/worldd; ../../../acts-$a --nocapture --test-threads=1 n20_tick_cost ) > ../r.txt 2>&1 || r=1; grep -aE 'COST|panicked|test result|assert' ../r.txt | cut -c1-300; done
           echo "NOW r=$r"; exit $r

@@ -1,11 +1,15 @@
-//! A stock that refills starts refilling whenever it is low, not only when an act took from it.
+//! A stock that refills never stays empty: its refill begins without an act where no act could begin it.
 //!
 //! A stock is a whole number of a thing's that an act of the thing takes from, and in the same act sets the timer of a
 //! form of the world's that fills it again (a stall's apples, a toilet's water, the ladles beside a pot). That timer was
 //! the only way a refill began. A stock that came to be low in another way (an edit, an undo, a world begun so) had none,
 //! and where nothing was left no act could take from it and set one: it stayed empty for good, whatever its words said.
 //!
-//! So after each tick's commits every thing whose fields they wrote is looked at ([`Refills::due`]), and each thing of the
+//! So, where nothing is left, or no more than the refill's own needs say, the world sets that timer itself. A stock that
+//! only holds fewer than its refill makes it, with no need that says when it is low, stays as its creator set it until
+//! somebody takes from it.
+//!
+//! After each tick's commits every thing whose fields they wrote is looked at ([`Refills::due`]), and each thing of the
 //! world at a start's first tick: where a refill could be done now and none is pending, its timer is set, as the act
 //! that takes would. It is read from the entries alone ([`of`]), so it is one rule for every kind, a creator's too.
 
@@ -53,7 +57,8 @@ struct Refill {
 }
 
 impl Refill {
-    /// Whether it would be done on a thing whose fields hold `has`, and fill something.
+    /// Whether it would be done on a thing whose fields hold `has`, and fill something: where its needs say at how many,
+    /// and with no need, a count that is at its least.
     fn low(&self, has: &dyn Fn(&Count) -> i64) -> bool {
         let filled = |(c, fill): &(Count, Fill)| match fill {
             Fill::To(to) => Some(*to),
@@ -62,7 +67,10 @@ impl Refill {
         self.needs.iter().all(|(c, most)| has(c) <= *most)
             && (self.fills.iter())
                 .all(|f| filled(f).is_some_and(|v| v >= f.0.min && f.0.max.is_none_or(|m| v <= m)))
-            && (self.fills.iter()).any(|f| filled(f).is_some_and(|v| v > has(&f.0)))
+            && (self.fills.iter()).any(|f| {
+                filled(f).is_some_and(|v| v > has(&f.0))
+                    && (!self.needs.is_empty() || has(&f.0) <= f.0.min)
+            })
     }
 }
 
@@ -339,8 +347,12 @@ mod tests {
             (&[1][..], Fill::By(4), 0, true),
             (&[1], Fill::By(4), 1, true),
             (&[1], Fill::By(4), 2, false),
-            (&[], Fill::By(4), 3, false),
-            (&[], Fill::To(6), 5, true),
+            (&[], Fill::By(4), 0, true),
+            (&[], Fill::By(4), 1, false),
+            (&[], Fill::To(6), 0, true),
+            (&[], Fill::To(6), 1, false),
+            (&[], Fill::To(6), 5, false),
+            (&[5], Fill::To(6), 5, true),
             (&[], Fill::To(6), 6, false),
             (&[0], Fill::To(6), 5, false),
         ] {

@@ -9295,9 +9295,17 @@ impl Clock {
     /// After the tick's acts: the refill of each stock that is low and has none on its way ([`crate::refill`]).
     fn set_refills(&mut self, now: Micros) {
         let timers = (self.forms).refills(self.replica.tree(), &self.effects, now);
-        if !timers.is_empty() {
-            match self.try_own(timers.clone()) {
-                Ok(()) => self.forms.effect_timers(&timers),
+        if timers.is_empty() {
+            return;
+        }
+        if self.try_own(timers.clone()).is_ok() {
+            self.forms.effect_timers(&timers);
+            return;
+        }
+        // One the world refuses takes no other's with it.
+        for one in timers.chunks(1) {
+            match self.try_own(one.to_vec()) {
+                Ok(()) => self.forms.effect_timers(one),
                 Err(r) => eprintln!("worldd: a stock's refill was not set: {r}"),
             }
         }
@@ -10304,9 +10312,14 @@ impl Clock {
                     None => groups.push((of, vec![e])),
                 }
             }
-            for ((of, _), group) in groups {
-                let Err(r) = self.commit_free(group.clone()) else {
-                    continue;
+            for ((of, _), mut group) in groups {
+                // #10484: a count is worked out without what a refused act before this one would have made of it.
+                let r = match (self.forms.forms).recount(self.replica.tree(), &mut group) {
+                    Some((_, r)) => r,
+                    None => match self.commit_free(group.clone()) {
+                        Ok(()) => continue,
+                        Err(r) => r,
+                    },
                 };
                 // #8867: a give refused here keeps its offer.
                 if let (Some(id), Some(e)) = (of, self.engine.as_mut()) {
@@ -10315,6 +10328,7 @@ impl Clock {
                 self.group_refused(of, group, &r, false, now);
             }
         }
+        self.forms.forms.counts_written();
         if let Some(e) = self.engine.as_mut() {
             e.gives_written();
         }
@@ -10410,7 +10424,6 @@ impl Clock {
             }
             self.group_refused(Some(id), group, &r, false, now);
         }
-        self.forms.forms.counts_written();
     }
 
     /// #7820: the forms' entries of each intent whose entries move a thing walkers go round
