@@ -2501,7 +2501,7 @@ impl Engine {
                         let job = ((*slot, *part), at.position);
                         self.choices.seen((activity, joins), job, &left, now);
                         if let Some(asm) = self.asm.as_mut() {
-                            asm.taken_up(plan, *slot, *part);
+                            asm.taken_up(plan, *slot, *part, now);
                         }
                     }
                     next
@@ -4280,8 +4280,9 @@ impl Engine {
                 return Err(refusal("member.support-missing", first).into());
             }
             // #9142: where one crew had no way there with its part, one other like it is tried, the nearest to the place:
-            // it may lie on the side the place is still open to.
-            let no_way = asm.no_way(plan, slot).filter(|n| shut && n.len() == 1);
+            // it may lie on the side the place is still open to. For a place that others wait for, each is tried once.
+            let awaited = || self.awaited(tree, plan, &ready, slot);
+            let no_way = (asm.no_way(plan, slot)).filter(|n| shut && (n.len() == 1 || awaited()));
             let passed = asm.skipped(plan, slot).filter(|_| shut);
             if let Some(said) = passed.filter(|_| no_way.is_none()) {
                 return Err(said.refusal.clone().into());
@@ -8027,6 +8028,13 @@ impl Engine {
             })
     }
 
+    /// Whether another open place of `ready` waits for place `slot` of `plan` ([`Self::inner_first`]).
+    fn awaited(&self, tree: &Tree, plan: Id, ready: &BTreeMap<u64, Vec<u64>>, slot: u64) -> bool {
+        ready
+            .keys()
+            .any(|&other| self.inner_first(tree, plan, ready, other) == Some(slot))
+    }
+
     fn member_raise_lay(
         &self,
         tree: &Tree,
@@ -8933,6 +8941,9 @@ impl Engine {
         }
         let joins = self.build_joins(parent);
         let about = self.about_way(tree, &b.runner.controller, crew, (m.body, place.0), now)?;
+        let ready = (self.asm.as_ref()).and_then(|a| a.structure().waits(tree, place.0));
+        let awaited = ready.is_some_and(|ready| self.awaited(tree, place.0, &ready, place.1));
+        let about = about.before(awaited);
         let asm = self
             .asm
             .as_mut()
