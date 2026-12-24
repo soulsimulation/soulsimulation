@@ -17,7 +17,7 @@ const all = { has: () => true };
 test('a record with no walk, or an emptied one, is no such thing', () => {
   assert.deepEqual(roamOf(new Map(), bytes), {});
   assert.deepEqual(roamOf(new Map([[WALK, new Map()]]), bytes), {});
-  assert.equal(roamOf(new Map([[WALK, new Map([[5, 1]])], [CHANGE, new Map([[1, 7_000_000n]])]]), bytes).roam?.since, 7_000_000);
+  assert.equal(roamOf(new Map<number, unknown>([[WALK, new Map([[5, 1]])], [CHANGE, new Map([[1, 7_000_000n]])]]), bytes).roam?.since, 7_000_000);
 });
 
 test('rows go on from where they were read, a little ahead of the world; a new thing has none from before it was there', () => {

@@ -298,7 +298,7 @@ fn what_is_stored_is_what_is_read() {
 fn a_walk_out_of_bounds_does_not_load() {
     let good = made_up(1).walk().clone();
     let p = |x| Vec3::new(x, 0, 0);
-    let cases: [(&str, Walk); 7] = [
+    let cases: [(&str, Walk); 8] = [
         (
             "no place",
             Walk {

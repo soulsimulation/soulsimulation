@@ -21,12 +21,13 @@ use std::sync::Arc;
 use replica::effects::{Actor, Body as Rec, Cause, Change, Effect, TransferRec};
 use replica::encode::Value;
 use replica::ids::Id;
+use replica::kinds::defined;
 use replica::kinds::roams::Roams;
 use replica::pose::{ControllerInput, Frame, Mode, Quat, Vec3};
 use replica::roam::{Doing, F_ROAM, F_ROAM_NOW, Moved, ONE, Reading, mix, unit};
 use replica::rules::json::Value as Json;
 use replica::time::Micros;
-use replica::tree::Tree;
+use replica::tree::{NodeRef, Tree};
 use replica::world_model::show;
 use sim::controller::Controller;
 use sim::ground::Versions;
@@ -218,8 +219,11 @@ struct About {
 #[derive(Default)]
 pub struct Roaming {
     entries: Option<Arc<Json>>,
+    /// The kinds a creator defined in this world, by full name: each revision is read by itself.
+    defined: BTreeSet<String>,
+    /// By [`Roaming::name_of`], what a kind that roams is to do.
     wants: BTreeMap<String, Wants>,
-    /// By entry, where somebody stands to use such a thing, µm in its frame.
+    /// By the same name, where somebody stands to use such a thing, µm in its frame.
     points: BTreeMap<String, Vec<Vec3>>,
     /// Every such place on the open ground's plan, and whether the ground or the entries have changed since.
     spots: Vec<[i64; 2]>,
@@ -339,8 +343,7 @@ impl Roaming {
         let mut out = Vec::new();
         if let Some(g) = tree.handle(ground) {
             each(tree, |h, n| {
-                let name = import_eden::entry_name(n.kind().as_str(), n.fields());
-                if let Some(points) = self.points.get(name)
+                if let Some(points) = self.points.get(self.name_of(n))
                     && let Ok(x) = xform_to(tree, h, g)
                 {
                     out.extend(points.iter().filter_map(|p| x.point(*p).ok()).map(flat));
@@ -362,34 +365,17 @@ impl Roaming {
         now: Micros,
     ) {
         let mut touched = BTreeSet::new();
-        if self
-            .entries
-            .as_ref()
-            .is_none_or(|e| !Arc::ptr_eq(e, entries))
-        {
+        let same = |e: &Arc<Json>| Arc::ptr_eq(e, entries);
+        if !self.entries.as_ref().is_some_and(same) || defines(effects) {
             let first = self.entries.replace(Arc::clone(entries)).is_none();
-            let all = entries.obj().unwrap_or(&[]).iter();
-            self.wants = all
-                .filter_map(|(name, e)| Some((name.clone(), wants_of(e)?)))
-                .collect();
+            self.read(tree, entries);
             if self.wants.is_empty() && self.things.is_empty() && !first {
                 return;
             }
-            self.points.clear();
             self.stale = true;
-            if !self.wants.is_empty() {
-                for (name, e) in entries.obj().unwrap_or(&[]) {
-                    let points = sim::slots::hand_places::work_points(e);
-                    if !points.is_empty() {
-                        let at = points.into_iter().map(|(_, p)| p).collect();
-                        self.points.insert(name.clone(), at);
-                    }
-                }
-            }
             each(tree, |_, n| {
-                let name = import_eden::entry_name(n.kind().as_str(), n.fields());
                 let held = |f| !empty(n.fields().get(f));
-                if self.wants.contains_key(name) || held(&F_ROAM) {
+                if self.wants.contains_key(self.name_of(n)) || held(&F_ROAM) {
                     touched.insert(n.id());
                 }
             });
@@ -400,6 +386,48 @@ impl Roaming {
         for id in touched {
             self.take_up(tree, b, id, out, now);
         }
+    }
+
+    /// What the world's `entries` and the kinds a creator defined in `tree` say of things that roam and, when any does,
+    /// of where somebody stands to use a thing.
+    fn read(&mut self, tree: &Tree, entries: &Arc<Json>) {
+        let own: Vec<_> = defined::nodes(tree)
+            .into_iter()
+            .filter_map(|(_, full, bytes)| {
+                let d = defined::stored(&full, &bytes)?;
+                Some((full, d))
+            })
+            .collect();
+        self.defined = own.iter().map(|(full, _)| full.clone()).collect();
+        let all = || {
+            let theirs = own.iter().map(|(full, d)| (full, &d.entry));
+            let boot = entries.obj().unwrap_or(&[]).iter();
+            boot.map(|(name, e)| (name, e)).chain(theirs)
+        };
+        self.wants = all()
+            .filter_map(|(name, e)| Some((name.clone(), wants_of(e)?)))
+            .collect();
+        self.points.clear();
+        if self.wants.is_empty() {
+            return;
+        }
+        for (name, e) in all() {
+            let points = sim::slots::hand_places::work_points(e);
+            if !points.is_empty() {
+                let at = points.into_iter().map(|(_, p)| p).collect();
+                self.points.insert(name.clone(), at);
+            }
+        }
+    }
+
+    /// The name `n`'s kind is kept by: the entry it borrows, else its own full name when a creator defined it, else its
+    /// plain one.
+    fn name_of<'a>(&self, n: &'a NodeRef<'_>) -> &'a str {
+        let kind = n.kind().as_str();
+        if !n.fields().contains_key(&import_eden::F_ENTRY) && self.defined.contains(kind) {
+            return kind;
+        }
+        import_eden::entry_name(kind, n.fields())
     }
 
     fn take_up(&mut self, tree: &Tree, b: &Bodies, id: Id, out: &mut Vec<Effect>, now: Micros) {
@@ -468,8 +496,7 @@ impl Roaming {
     /// building and with no box of its own in the ground.
     fn fits(&self, tree: &Tree, b: &Bodies, id: Id) -> Option<(Wants, Placed)> {
         let n = tree.node(tree.handle(id)?)?;
-        let name = import_eden::entry_name(n.kind().as_str(), n.fields());
-        let wants = *self.wants.get(name)?;
+        let wants = *self.wants.get(self.name_of(n))?;
         if n.slot().is_some() || !empty(n.fields().get(&F_SOLIDS)) {
             return None;
         }
@@ -588,7 +615,7 @@ fn empty(v: Option<&Value>) -> bool {
 }
 
 /// `f` for every node of `tree`, its root first.
-fn each(tree: &Tree, mut f: impl FnMut(replica::tree::Handle, &replica::tree::NodeRef<'_>)) {
+fn each(tree: &Tree, mut f: impl FnMut(replica::tree::Handle, &NodeRef<'_>)) {
     let mut next = vec![tree.root()];
     while let Some(h) = next.pop() {
         next.extend(tree.children(h).unwrap_or(&[]).iter().copied());
@@ -596,6 +623,15 @@ fn each(tree: &Tree, mut f: impl FnMut(replica::tree::Handle, &replica::tree::No
             f(h, &n);
         }
     }
+}
+
+/// Whether `effects` define a kind.
+fn defines(effects: &[Effect]) -> bool {
+    let new = |c: &Change| matches!(c, Change::Create { kind, .. } if defined::is_definition(kind.as_str()));
+    effects.iter().any(|e| match &e.body {
+        Rec::Changes(cs) => cs.iter().any(|c| new(&c.change)),
+        _ => false,
+    })
 }
 
 /// The nodes `effects` made, moved or took away.

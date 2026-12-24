@@ -43,7 +43,13 @@ export class V2History {
   /** #10179: what the world itself moved over the windows read last. */
   private movedWindows: { from: number; to: number; bodies: MovedBodies }[] = [];
   /** The things the world itself moved that were there at world time `t`, ms, a moment the page shows from the past. */
-  moved(t: number): MovedBody[] { return this.movedWindows.findLast((w) => w.from <= t && t <= w.to)?.bodies.at(t) ?? []; }
+  moved(t: number): MovedBody[] {
+    for (let i = this.movedWindows.length - 1; i >= 0; i--) {
+      const w = this.movedWindows[i];
+      if (w.from <= t && t <= w.to) return w.bodies.at(t);
+    }
+    return [];
+  }
   private readonly parts:CarriedParts|undefined;
   constructor(base: string, make: () => Worker, frame: Omit<Frame, 'datetime'>, hour?: string,parts?:CarriedParts) { this.base = base; this.make = make; this.frame = frame; this.hour = hour; this.parts=parts; }
   /** The world's body catalogue, as the live bridge is given it (use-v2-souls.ts): without it every past body was drawn
