@@ -77,6 +77,11 @@ fn told(frame: &str) -> Option<(&str, Told<'_>)> {
     named(r#"{"close":{"id":""#).map(|(id, _)| (id, Told::Close(frame)))
 }
 
+/// Whether a close frame has the agent's reply in it. Inside a JSON text a quote is escaped, so this is its key.
+fn replies(close: &str) -> bool {
+    close.contains(r#","reply":""#) && !close.contains(r#","reply":"""#)
+}
+
 /// Each grant's messages by its key, the one longest unchanged first, and the bytes of them all.
 #[derive(Default)]
 struct Kept {
@@ -175,10 +180,12 @@ impl KeptMail {
             // a note that comes after the close tells nothing any more
             Told::Note(note) if m.close.is_none() => m.note = Some(note.to_owned()),
             Told::Note(_) => {}
-            Told::Close(close) => {
+            // #10276: a repeat of a close without its reply does not take the place of the one that has it
+            Told::Close(close) if replies(close) || !m.close.as_deref().is_some_and(replies) => {
                 m.note = None;
                 m.close = Some(close.to_owned());
             }
+            Told::Close(_) => {}
         });
     }
 
@@ -307,6 +314,23 @@ mod tests {
             [seen, close("m_1", "here"), whole]
         );
         assert!(k.frames(b"another", 10 * SECOND).is_empty());
+    }
+
+    #[test]
+    fn a10276_a_close_without_a_reply_never_takes_the_place_of_one_that_has_it() {
+        let k = KeptMail::default();
+        let plain = r#"{"close":{"id":"m_1","state":"done","outcome":"done"}}"#;
+        k.told(KEY, plain, 0);
+        assert_eq!(k.frames(KEY, 0), [plain]);
+        for (said, kept) in [
+            (close("m_1", "here"), close("m_1", "here")),
+            (plain.to_owned(), close("m_1", "here")),
+            (close("m_1", ""), close("m_1", "here")),
+            (close("m_1", "there"), close("m_1", "there")),
+        ] {
+            k.told(KEY, &said, SECOND);
+            assert_eq!(k.frames(KEY, SECOND), [kept], "after {said}");
+        }
     }
 
     #[test]

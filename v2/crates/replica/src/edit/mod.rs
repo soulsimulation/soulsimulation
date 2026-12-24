@@ -353,6 +353,69 @@ pub fn changed_rows_as(now: &Value, to: &Value, write: bool) -> Option<Vec<Value
     (!out.is_empty()).then_some(out)
 }
 
+/// What a rows operation ([`Op::Rows`]) changes of the field `now`, without making the field anew: the rows
+/// [`changed_rows`] gives of `now` and what [`rows_merged`] makes of it, none when that is `now` itself. `None` when it
+/// does not say, and the caller makes the field: a row to be added or refused, or a field whose rows are not each named
+/// once by two whole numbers.
+pub fn rows_changed(now: &Value, rows: &[Value]) -> Option<Vec<Value>> {
+    rows_changed_as(now, rows, cells::writing())
+}
+
+/// [`rows_changed`], with cells rows written or not as `write` says, whatever the process's switch.
+fn rows_changed_as(now: &Value, rows: &[Value], write: bool) -> Option<Vec<Value>> {
+    use crate::tree::number;
+    let Value::Array(now) = now else {
+        return None;
+    };
+    let named = |x: &Value, z: &Value| Some((number(x)?, number(z)?));
+    let of = |r: &Value| match r {
+        Value::Array(r) if r.len() >= 2 => named(&r[0], &r[1]),
+        _ => None,
+    };
+    let keys: Vec<(i64, i64)> = rows
+        .iter()
+        .map(|r| match cells::in_place(r) {
+            true => cells::key(r).ok().and_then(|[x, z]| named(x, z)),
+            false => of(r),
+        })
+        .collect::<Option<_>>()?;
+    let mut at: BTreeMap<(i64, i64), Option<usize>> = keys.iter().map(|k| (*k, None)).collect();
+    // A list that holds a cells row names each key once.
+    if at.len() < keys.len() && rows.iter().any(cells::in_place) {
+        return None;
+    }
+    let mut all = Vec::with_capacity(now.len());
+    for (i, r) in now.iter().enumerate() {
+        let k = of(r)?;
+        if let Some(there) = at.get_mut(&k) {
+            *there = Some(i);
+        }
+        all.push(k);
+    }
+    all.sort_unstable();
+    if all.windows(2).any(|two| two[0] == two[1]) {
+        return None;
+    }
+    let mut to: BTreeMap<usize, Value> = BTreeMap::new();
+    for (r, k) in rows.iter().zip(&keys) {
+        let i = at[k]?;
+        let is = match (cells::in_place(r), &now[i]) {
+            (true, Value::Array(was)) => Value::Array(cells::apply(was, r).ok()?),
+            _ => r.clone(),
+        };
+        to.insert(i, is);
+    }
+    let differ = to.into_iter().filter(|(i, is)| now[*i] != *is);
+    Some(
+        differ
+            .map(|(i, is)| match (&now[i], &is) {
+                (Value::Array(a), Value::Array(b)) if write => cells::write(a, b).unwrap_or(is),
+                _ => is,
+            })
+            .collect(),
+    )
+}
+
 /// The most values a link's row carries.
 pub const LINK_ROW_MOST: usize = 16;
 
