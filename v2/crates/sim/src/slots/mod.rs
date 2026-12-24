@@ -1481,6 +1481,8 @@ pub struct Slots {
     /// The things that move on a course (a punt, #3603): their loaded tracks and their homes. A seat on one is taken
     /// only while it stands at its home with time to cross left, and left only there.
     moving: BTreeMap<Id, (crate::courses::Table, Vec3)>,
+    /// Those of them somebody drives (#4932): nobody gets on or off one until it is put down.
+    driven: BTreeSet<Id>,
     /// The seats that move with their cabin (N14): each one's loaded run, and the seat as it stands at each station
     /// where riders get on and off.
     runs: BTreeMap<Key, Run>,
@@ -1613,7 +1615,91 @@ impl Slots {
     /// course that does not load is refused by its own name.
     pub fn moving(&mut self, thing: Id, course: &crate::courses::Course, home: Vec3) -> R<()> {
         self.moving.insert(thing, (course.load()?, home));
+        self.driven.remove(&thing);
         Ok(())
+    }
+
+    /// #4932: thing `thing` is driven on `course`, over ground where it may stop anywhere: nobody gets on or off it, at
+    /// its course's end neither, until it is put down there ([`Slots::stands`]). Called again when its course changes.
+    pub fn drives(&mut self, thing: Id, course: &crate::courses::Course) -> R<()> {
+        let end = course.stations.last().map_or(Vec3::ZERO, |s| s.at);
+        self.moving(thing, course, end)?;
+        self.driven.insert(thing);
+        Ok(())
+    }
+
+    /// #4932: thing `thing` moves on no course any more: it stands where it is put down, its places with it
+    /// ([`Slots::follow`]).
+    pub fn stands(&mut self, thing: Id) {
+        self.moving.remove(&thing);
+        self.driven.remove(&thing);
+    }
+
+    /// #4932: where thing `thing` is at `now` while it is driven, in the open ground's frame.
+    pub fn driven_at(&self, thing: Id, now: Micros) -> Option<Vec3> {
+        let (table, _) = self
+            .moving
+            .get(&thing)
+            .filter(|_| self.driven.contains(&thing))?;
+        Some(table.pose(table.phase(now).ok()?.0).0)
+    }
+
+    /// The things that take their riders along over the ground, for [`Slots::near_on_the_way`]: each sort is named here
+    /// and nowhere else.
+    fn on_the_way(&self) -> impl Iterator<Item = Id> + '_ {
+        self.driven.iter().copied()
+    }
+
+    /// #4932: whoever sits in a thing on its way is among the near ([`Controller::mark_held`]) where that thing is at
+    /// `now`, not where it was put last: met there, and in nobody's way where it set off. `home` is where the
+    /// world has each thing put, which its places are given by.
+    pub fn near_on_the_way(
+        &self,
+        c: &mut Controller,
+        home: &dyn Fn(Id) -> Option<Vec3>,
+        now: Micros,
+    ) {
+        for thing in self.on_the_way() {
+            let Some(((table, _), home)) = self.moving.get(&thing).zip(home(thing)) else {
+                continue;
+            };
+            let Ok((phase, _)) = table.phase(now) else {
+                continue;
+            };
+            let (is, heading) = table.pose(phase);
+            for (key, h) in self.held_on(thing) {
+                let Some(at) = self.places.get(&seat_of(*key)) else {
+                    continue;
+                };
+                // The place in its thing's own axes, turned as the thing is now.
+                let (from, k) = (
+                    Vec3::new(at.point.x - home.x, 0, at.point.z - home.z),
+                    key.2,
+                );
+                let faces = heading.map_or(Ok(at.facing), Quat::from_yaw_mdeg);
+                let own = at.facing.unrotate(from);
+                let own = own.map(|o| Vec3::new(o.x + at.spot(k).x, 0, o.z + at.spot(k).z));
+                if let Ok(o) = own.and_then(|o| faces?.rotate(o)) {
+                    c.mark_held(h.body, at.floor, [is.x + o.x, is.z + o.z]);
+                }
+            }
+        }
+    }
+
+    /// The body that has the place `slot` of `thing`, and whether it is settled there: not on its way into it or out of
+    /// it.
+    pub fn in_place(&self, thing: Id, slot: u64) -> Option<(Id, bool)> {
+        let mut at = self.held.range((thing, slot, 0)..=(thing, slot, u32::MAX));
+        at.next()
+            .map(|(_, h)| (h.body, matches!(h.state, State::Seated(_))))
+    }
+
+    /// The first body on its way into a place of `thing` or out of it.
+    pub fn unsettled(&self, thing: Id) -> Option<Id> {
+        let (_, h) = self
+            .held_on(thing)
+            .find(|(_, h)| !matches!(h.state, State::Seated(_)))?;
+        Some(h.body)
     }
 
     /// Thing `thing`, a ride that flies a loop from its stop with no course in the tree (a world seeded before its rides
@@ -1806,6 +1892,14 @@ impl Slots {
     /// how many whole seconds it does, when its course brings it back; `None` while it does, or does not move.
     fn off_its_stop(&self, thing: Id, now: Micros, left: Micros) -> Option<Away> {
         let (t, home) = self.moving.get(&thing)?;
+        if self.driven.contains(&thing) {
+            let words = format!(
+                "{} is on its way: nobody gets on or off it until it stands; next: a rider stops it anywhere with \
+                 carrier:stop, and then rises",
+                show(thing)
+            );
+            return Some((words, None));
+        }
         let now = self.judged(now);
         let here = t.at(now).map(|(p, _)| p);
         match (t.stopped(now), here) {

@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { grow, partOf, measure, plan, ruleFor, shapesOf, unitOf, whole, type GrownKind, type Shape } from './plan.ts';
+import { SEATS, seat } from '../worker-seats.ts';
+import { GrowAway } from './away.ts';
+import { grow, packed, partOf, measure, plan, ruleFor, shapesOf, unitOf, unpacked, whole, type GrownKind, type Packed, type Shape } from './plan.ts';
 
 /** A made-up kind: a flower of two rings and a heart, a stem with a bud, a cap on a trunk, and a glass ball. */
 const args = { v: 2, shapes: [
@@ -20,7 +22,7 @@ const kind: GrownKind = { of: 'made-up', part: 'kit:ceramic:0*', variants: 3, le
 const UNIT = unitOf(shapesOf(args)!);
 /** The places, kept as fractions of the unit, as metres. */
 const metres = (g: THREE.BufferGeometry) => { const p = g.attributes.position, a = new Float32Array(p.count * 3); for (let i = 0; i < p.count; i++) for (let k = 0; k < 3; k++) a[i * 3 + k] = p.getComponent(i, k) * UNIT; g.setAttribute('position', new THREE.BufferAttribute(a, 3)); g.boundingBox = g.boundingSphere = null; };
-const made = (variant: number, fine: number) => plan(shapesOf(args)!, kind, variant).map((g): [string, THREE.BufferGeometry] => { const made = whole(grow(g, fine, UNIT)); assert.ok(made.index!.count <= whole(measure(g, fine)).corners); metres(made); return [g.name, made]; });
+const made = (variant: number, fine: number) => plan(shapesOf(args)!, kind, variant).map((g): [string, THREE.BufferGeometry] => { const made = unpacked(whole(grow(g, fine, UNIT))); assert.ok(made.index!.count <= whole(measure(g, fine)).corners); metres(made); return [g.name, made]; });
 const numbers = (g: THREE.BufferGeometry, name: string) => [...(g.attributes[name] as THREE.BufferAttribute).array];
 
 void test('a shape goes to the first rule that fits it, and its part has the name the page gives it', () => {
@@ -59,22 +61,50 @@ void test('what grows stays near what is published', () => {
 });
 void test('a stem that ends close under a crown goes on into it; a root that runs along the ground below one does not', () => {
   const pad = { kind: 'sphere', at: [0, 5, 0], r: 1.2, scale: [1, 0.3, 1], material: 'ceramic' }, sweep = (path: number[][]) => ({ kind: 'sweep', path, r: 0.1, material: 'ceramic' });
-  const top = (path: number[][]) => { const [stems] = plan(shapesOf({ shapes: [pad, sweep(path)] })!, { ...kind, rules: [{ from: { kind: 'sweep' }, as: 'stem' }, { from: { kind: 'sphere' }, as: 'crown', extra: 0 }] }, 0).filter((g) => g.name === 'stems'); const unit = unitOf([pad as unknown as Shape]), made = whole(grow(stems, 1, unit)); return made.boundingBox!.max.y * unit; };
+  const top = (path: number[][]) => { const [stems] = plan(shapesOf({ shapes: [pad, sweep(path)] })!, { ...kind, rules: [{ from: { kind: 'sweep' }, as: 'stem' }, { from: { kind: 'sphere' }, as: 'crown', extra: 0 }] }, 0).filter((g) => g.name === 'stems'); const unit = unitOf([pad as unknown as Shape]), made = unpacked(whole(grow(stems, 1, unit))); return made.boundingBox!.max.y * unit; };
   assert.ok(top([[0.5, 0, 0], [0.6, 2, 0], [0.7, 4, 0], [0.8, 4.5, 0]]) > 4.7);
   assert.ok(top([[0.1, 0.6, 0], [0.4, 0.3, 0], [0.7, 0.1, 0], [1, 0.05, 0]]) < 1);
 });
 void test('a stem with roots is closed: no gap where its last column meets its first', () => {
   const only: GrownKind = { ...kind, rules: [{ from: { kind: 'sweep' }, as: 'stem' }] }, sweep = shapesOf(args)!.filter((s) => s.kind === 'sweep');
   for (let v = 0; v < 3; v++) for (const fine of [0.8, 0.34, 0.13]) {
-    const [group] = plan(sweep, only, v), g = whole(grow(group, fine, UNIT)), p = g.attributes.position, i = g.index!, open = new Map<string, number>(), key = (n: number) => [p.getX(n), p.getY(n), p.getZ(n)].map((x) => Math.round(x * 32767)).join();
+    const [group] = plan(sweep, only, v), g = unpacked(whole(grow(group, fine, UNIT))), p = g.attributes.position, i = g.index!, open = new Map<string, number>(), key = (n: number) => [p.getX(n), p.getY(n), p.getZ(n)].map((x) => Math.round(x * 32767)).join();
     for (let t = 0; t < i.count; t += 3) for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) { const [x, y] = [key(i.getX(t + a)), key(i.getX(t + b))]; if (x === y) continue; open.set(`${x}|${y}`, (open.get(`${x}|${y}`) ?? 0) + 1); open.set(`${y}|${x}`, (open.get(`${y}|${x}`) ?? 0) - 1); }
     // its lower end lies open under the ground
     const above = [...open].filter(([k, n]) => n !== 0 && Number(k.split('|')[0].split(',')[1]) > 0); assert.deepEqual(above, [], `variant ${v}, fineness ${fine}`);
   }
 });
 void test('a bud that is far away, its body alone, faces outward', () => {
-  const [group] = plan(shapesOf(args)!.filter((s) => s.kind === 'capsule'), { ...kind, rules: [{ from: { kind: 'capsule' }, as: 'bud' }] }, 0), g = whole(grow(group, 0.13, UNIT)), p = g.attributes.position, n = g.attributes.normal;
+  const [group] = plan(shapesOf(args)!.filter((s) => s.kind === 'capsule'), { ...kind, rules: [{ from: { kind: 'capsule' }, as: 'bud' }] }, 0), g = unpacked(whole(grow(group, 0.13, UNIT))), p = g.attributes.position, n = g.attributes.normal;
   g.computeBoundingBox(); const c = g.boundingBox!.getCenter(new THREE.Vector3()), at = new THREE.Vector3(), way = new THREE.Vector3(); let out = 0;
   for (let i = 0; i < p.count; i++) if (way.fromBufferAttribute(n, i).dot(at.fromBufferAttribute(p, i).sub(c)) > 0) out++;
   assert.ok(out > p.count * 0.95, `${out} of ${p.count}`);
+});
+
+void test('what a worker hands over is the plant the page would have grown', () => {
+  const levels = [0.8, 0.2], all = structuredClone(packed(args, kind, levels)!); assert.equal(all.length, kind.variants);
+  all.forEach((groups, v) => plan(shapesOf(args)!, kind, v).forEach((group, k) => { assert.equal(groups[k].error, group.error); levels.forEach((fine, n) => {
+    const here = unpacked(whole(grow(group, fine, UNIT))), there = unpacked(groups[k].levels[n]); assert.deepEqual(Object.keys(there.attributes), Object.keys(here.attributes));
+    for (const name of Object.keys(here.attributes)) { assert.deepEqual(numbers(there, name), numbers(here, name)); assert.equal(there.attributes[name].normalized, here.attributes[name].normalized); }
+    assert.deepEqual([...there.index!.array], [...here.index!.array]); assert.ok(there.boundingSphere!.equals(here.boundingSphere!));
+  }); }));
+  assert.equal(packed({ shapes: [{ kind: 'sphere', at: ['x'] }] }, kind, levels), null);
+});
+void test('each kind has a worker for as long as it needs one; a failure gives the kind back', async () => {
+  const made: { onmessage?: (e: unknown) => void; onerror?: () => void; ended: boolean; asked: unknown }[] = [], away = new GrowAway(() => { const w = { ended: false, asked: null as unknown, terminate() { w.ended = true; }, postMessage(m: unknown) { w.asked = m; } }; made.push(w); return w as unknown as Worker; });
+  const plants: Packed[][] = [], jobs = Array.from({ length: 9 }, () => away.grow(args, kind, [1])); const at = made.length; assert.ok(at >= 1 && at <= SEATS);
+  made[0].onmessage!({ data: { plants } }); assert.equal(await jobs[0], plants); assert.ok(made[0].ended); assert.equal(made.length, at + 1);
+  made.at(-1)!.onerror!(); assert.equal(await jobs[at], null); assert.equal(made.length, at + 2);
+  // whoever else of the look wants a worker waits for the same seats
+  let sat = 0; const free: (() => void)[] = []; seat((leave) => { sat++; free.push(leave); }); assert.equal(sat, 0);
+  away.dispose(); assert.ok(made.every((w) => w.ended)); assert.equal(sat, 1); assert.equal(made.length, at + 2, 'what nobody waits for is not begun'); free[0](); free[0]();
+  const taken: (() => void)[] = []; for (let i = 0; i < 9; i++) seat((leave) => taken.push(leave)); assert.equal(taken.length, at); for (const leave of taken) leave(); for (const leave of taken) leave();
+  assert.equal(await new GrowAway(() => { throw Error('none'); }).grow(args, kind, [1]), null);
+});
+void test('what was begun early is handed over once, to who asks for the same', async () => {
+  const made: { onmessage?: (e: unknown) => void; terminate(): void; postMessage(): void }[] = [], away = new GrowAway(() => { const w = { terminate() {}, postMessage() {} }; made.push(w); return w as unknown as Worker; }), plants: Packed[][] = [];
+  away.begin(args, kind, [1]); away.begin(structuredClone(args), kind, [1]); assert.equal(made.length, 1); made[0].onmessage!({ data: { plants } });
+  assert.equal(await away.grow(structuredClone(args), kind, [1]), plants); assert.equal(made.length, 1);
+  void away.grow(args, kind, [1]); assert.equal(made.length, 2); made[1].onmessage!({ data: { plants } });
+  away.begin(args, kind, [2]); void away.grow(args, kind, [1]); assert.equal(made.length, 4); away.forget(); made[2].onmessage!({ data: { plants } }); void away.grow(args, kind, [2]); assert.equal(made.length, 5); away.dispose();
 });

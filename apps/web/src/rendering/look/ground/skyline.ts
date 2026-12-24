@@ -215,7 +215,7 @@ export class Skyline {
       land = walkedOf(all, cx, cz); inner = Math.min(least * 1.45, most * 0.8, Math.max(LOW, least + CLEAR)); // before it rises anywhere
     }
     const { x, y, z } = sun, light = { x, y, z }; this.middle.set(cx, cz);
-    this.asks = { floor: this.desk.ask({ plain: { cx, cz, level: this.level, inner, ranges, sectors: 900, land, sun: light } }), rough: ranges.map((r) => this.asked(r, ROUGH, light)), fine: ranges.map((r) => this.asked(r, 1, light)), poor: ranges.map((r) => () => this.sideAsk(r, POOR, light)) };
+    this.asks = { floor: this.desk.ask({ plain: { cx, cz, level: this.level, inner, ranges, sectors: 900, land, sun: light } }), rough: ranges.map((r) => this.desk.ask(this.sideAsk(r, ROUGH, light))), fine: ranges.map((r) => this.desk.ask(this.sideAsk(r, 1, light), 1)), poor: ranges.map((r) => () => this.sideAsk(r, POOR, light)) };
     this.work = this.make(this.asks);
   }
   private *make({ floor, rough, fine, poor }: Asks): Generator<Turn, void, void> {
@@ -227,7 +227,6 @@ export class Skyline {
     for (const k of later) yield* this.side(this.ranges[k], yield* fine[k].get());
     this.done = true; this.desk.close();
   }
-  private asked(range: Range, scale: number, sun: Sun) { const ask = this.sideAsk(range, scale, sun); return this.desk.ask(ask, ask.side.heights.length * ask.side.rows / 1e4); }
   private sideAsk(range: Range, scale: number, sun: Sun): SideAsk {
     const span = range.to - range.from, texels = scale * TEXELS * Math.min(1, Math.max(0.4, Math.sqrt(Math.exp(-range.away / this.air) / 0.33))), width = Math.min(WIDEST, Math.round(span * texels)), heights = new Float32Array(width), step = span * DEG * range.away / width; let top = 0;
     for (let x = 0; x < width; x++) { const b = range.from + (x + 0.5) / width * span, l = range.layer; heights[x] = crestAt(range, b) * (1 - 0.06 * Math.pow(noise(b * 1.7, l, 91), 2) - 0.02 * noise(b * 5.3, l, 92) - 0.009 * noise(b * 14, l, 93)); // no edge of rock is that even

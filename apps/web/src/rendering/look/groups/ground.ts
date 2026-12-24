@@ -12,6 +12,7 @@ import { Drift } from '../ground/drift.ts';
 import { meets, Still, type Square } from '../ground/still.ts';
 import { GroundStones } from '../ground/stones.ts';
 import { arrivalOver } from '../../../arrival-marks.ts';
+import { BEHIND_MS, behindCard } from '../behind-card.ts';
 import { farBy } from '../ground/far-desk.ts';
 import { farAir, farGround, farUniforms, rangesOf, readFarSky, rockPatch, rockUniforms, Skyline } from '../ground/skyline.ts';
 import { Strewn } from '../ground/strewn.ts';
@@ -140,14 +141,22 @@ function paintSkyline(scene: THREE.Scene, on: boolean) {
   const far = picture.geometry.attributes.far, colour = picture.geometry.attributes.color; for (let i = 0; i < far.count; i++) if (far.getZ(i) < 0) { plain.color.setRGB(colour.getX(i), colour.getY(i), colour.getZ(i)); break; }
   skyline = new Skyline(picture, ranges, plain, scene.getObjectByName('far land')?.children.find((o) => (o as THREE.Mesh).isMesh) as THREE.Mesh | undefined ?? null); stood = -1; came = ''; scene.add(skyline.group);
 }
-/** Behind the page's cover: the far land takes seconds to work out, and its programs want linking with the scene's. Only once the
- *  picture, the ring of land before it and the sun are there. */
-function beginSkyline(scene: THREE.Scene) {
-  if (!scene.getObjectByName('panorama') || !scene.getObjectByName('far land')) return;
-  let light: THREE.DirectionalLight | null = null; scene.traverse((o) => { const l = o as THREE.DirectionalLight; if (l.isDirectionalLight && l.castShadow && (!light || l.intensity > light.intensity)) light = l; });
-  const by = light as THREE.DirectionalLight | null; if (!by || by.position.x === 0 && by.position.z === 0) return;
-  const was = skyline; paintSkyline(scene, true); if (skyline && skyline !== was) skyline.linked(); skyline?.ask(sun.copy(by.position).sub(by.target.position).normalize());
+/** Towards the sun as the page has set it; null: it has not yet. */
+function sunIn(scene: THREE.Scene): THREE.Vector3 | null {
+  let by = lamp; if (!by) scene.traverse((o) => { const l = o as THREE.DirectionalLight; if (l.isDirectionalLight && l.castShadow && (!by || l.intensity > by.intensity)) by = l; });
+  const light = lamp = by as THREE.DirectionalLight | null; return !light || light.position.x === 0 && light.position.z === 0 ? null : sun.copy(light.position).sub(light.target.position).normalize();
 }
+/** Behind the page's cover: the far land takes seconds to work out, and its programs want linking with the scene's. Begins once the
+ *  picture, the ring of land before it and the sun are there; from then on what is ready is put up. */
+function readySkyline(renderer: THREE.WebGLRenderer, scene: THREE.Scene, until: number) {
+  if (!skyline) {
+    const now = performance.now(); if (now - soughtAt < SEEK_MS) return; soughtAt = now;
+    if (!scene.getObjectByName('panorama') || !scene.getObjectByName('far land') || !sunIn(scene)) return;
+    paintSkyline(scene, true);
+  }
+  const towards = sunIn(scene); if (skyline && towards) { skyline.send = (t) => renderer.initTexture(t); skyline.step(towards, until, false); }
+}
+const SEEK_MS = 100; let soughtAt = -Infinity, lamp: THREE.DirectionalLight | null = null, behind: (() => void) | null = null;
 
 /** The material a ground mesh wears while the look is on: its own, copied, with the hooks it had before the look. Tended ground is
  *  laid over open land, often at the very same height: it is drawn a hair nearer, or the two flicker. */
@@ -176,7 +185,11 @@ const luminance = (c: THREE.Color, k: number) => (0.2126 * c.r + 0.7152 * c.g + 
 
 registerLookFrame({
   id: 'ground', order: 60,
-  beforeLink({ scene, record: { ground: v }, tier }) { if (tier === 'full' && v.of.length && v.skyline > 0) beginSkyline(scene); return () => forget(scene); },
+  beforeLink({ renderer, scene, record: { ground: v }, tier }) {
+    if (tier !== 'full' || !v.of.length || !v.skyline) return;
+    if (behind) { soughtAt = -Infinity; readySkyline(renderer, scene, performance.now() + BEHIND_MS); skyline?.linked(); } else behind = behindCard('start', (until) => readySkyline(renderer, scene, until));
+    return () => { behind?.(); behind = lamp = null; soughtAt = -Infinity; forget(scene); };
+  },
   start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ maps: map?.version ?? 0, making: !!map?.busy, ms: took, why, get notes() { return map?.checked; }, far: came, farBy: farBy.value })); return () => { unask(); forget(scene); }; },
   frame({ renderer, scene, camera, record, tier, changed, light, target, shot, reshaped: tell }: LookFrameContext) {
     reshaped = tell ?? nobody; // made here, it would keep this frame's scene

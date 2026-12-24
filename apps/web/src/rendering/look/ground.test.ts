@@ -11,6 +11,7 @@ import { massif, sunlit } from './ground/massif.ts';
 import { FOOT, lumpGeometry, rockGeometry, rockTriangles } from './ground/rock.ts';
 import { AROUND, RockFeet, rockFeet } from './ground/rock-foot.ts';
 import { FarDesk, farBy } from './ground/far-desk.ts';
+import { SEATS, seat } from './worker-seats.ts';
 import { farBuffers, farShape, plainShape, risesAt, shadowOver, walkedOf, type FarAsk, type PlainAsk } from './ground/far-shapes.ts';
 import { airBefore, plainGeometry, rangesOf, Skyline } from './ground/skyline.ts';
 const whole = <T>(work: Generator<unknown, T, void>): T => { let r = work.next(); while (!r.done) r = work.next(); return r.value; };
@@ -249,16 +250,20 @@ void test('a worker works the far land out as the page would; where none starts 
   class Broken extends Told { override reply() { this.onerror?.(); } } const queue: (() => void)[] = []; globalThis.Worker = Told as unknown as typeof Worker;
   try {
     const run = (desk: FarDesk) => { const work = desk.ask(ask).get(); let waits = 0, r = work.next(); while (!r.done) { if (r.value) waits++; queue.shift()?.(); r = work.next(); } return { out: r.value, waits }; };
-    farBy.value = ''; const told = run(new FarDesk(() => new Told() as unknown as Worker)); assert.equal(told.waits, 1); assert.equal(farBy.value, 'worker'); assert.deepEqual(told.out, own); assert.equal(asked, 1);
-    const broken = run(new FarDesk(() => new Broken() as unknown as Worker)); assert.deepEqual(broken.out, own); assert.equal(farBy.value, 'page', 'the probe says who did it'); assert.equal(ended, 1, 'a worker that fails is ended');
+    farBy.value = ''; const told = run(new FarDesk(() => new Told() as unknown as Worker)); assert.equal(told.waits, 1); assert.equal(farBy.value, 'worker'); assert.deepEqual(told.out, own); assert.deepEqual([asked, ended], [1, 1], 'it goes with its last answer, and its seat is free');
+    const broken = run(new FarDesk(() => new Broken() as unknown as Worker)); assert.deepEqual(broken.out, own); assert.equal(farBy.value, 'page', 'the probe says who did it'); assert.equal(ended, 2, 'a worker that fails is ended');
     assert.deepEqual(run(new FarDesk(() => { throw Error('no'); })).out, own); const now = new FarDesk(() => { throw Error('asked for one'); }); now.hurry = true; assert.deepEqual(run(now), { out: own, waits: 0 });
   } finally { globalThis.Worker = real; }
 });
+void test('of those who wait for a worker\'s seat, what is seen first goes first', () => {
+  const free: (() => void)[] = [], sat: string[] = [], sit = (name: string, rank?: number) => seat((leave) => { sat.push(name); free.push(leave); }, rank); for (let i = 0; i < SEATS; i++) sit('a'); const full = sat.length;
+  sit('b'); sit('c'); const gone = sit('d', 0); sit('e', 0); sit('f', 0); gone(); while (free.length) free.shift()!(); assert.deepEqual(sat.filter((n) => n !== 'a'), ['e', 'f', 'b', 'c']); assert.ok(full >= 1);
+});
 void test('asked for behind the cover, the far land stands in the first frame: the fine ranges where they are ready, the rough ones where not', () => {
-  const picture = farPicture(), ranges = rangesOf(picture.geometry)!.map((r) => ({ ...r, crest: r.crest.map((y) => y / 20) })), sun = new THREE.Vector3(0.3, 0.8, 0.2).normalize(), real = globalThis.Worker, asked: { id: number; ask: FarAsk }[] = []; let hand!: Quiet;
-  class Quiet { onmessage: ((ev: unknown) => void) | null = null; onerror: (() => void) | null = null; constructor() { hand = this; } terminate() {} postMessage(m: { id: number; ask: FarAsk }) { asked.push(m); } } const answer = (n: number) => { for (const m of asked.splice(0, n)) hand.onmessage?.({ data: { id: m.id, out: whole(farShape(m.ask)) } }); };
+  const picture = farPicture(), ranges = rangesOf(picture.geometry)!.map((r) => ({ ...r, crest: r.crest.map((y) => y / 20) })), sun = new THREE.Vector3(0.3, 0.8, 0.2).normalize(), real = globalThis.Worker, asked: { id: number; ask: FarAsk; by: Quiet }[] = []; const hands: Quiet[] = [];
+  class Quiet { onmessage: ((ev: unknown) => void) | null = null; onerror: (() => void) | null = null; constructor() { hands.push(this); } terminate() {} postMessage(m: { id: number; ask: FarAsk }) { asked.push({ ...m, by: this }); } } const answer = (n: number) => { for (const m of asked.splice(0, n)) m.by.onmessage?.({ data: { id: m.id, out: whole(farShape(m.ask)) } }); };
   globalThis.Worker = Quiet as unknown as typeof Worker; try {
-    const s = new Skyline(picture, ranges, new THREE.MeshStandardMaterial(), null, new FarDesk(() => new Quiet() as unknown as Worker)); s.linked(); s.ask(sun); assert.equal(asked.length, 5, 'the plain, two rough ranges, two fine ones: all at once');
+    const s = new Skyline(picture, ranges, new THREE.MeshStandardMaterial(), null, new FarDesk(() => new Quiet() as unknown as Worker)); s.linked(); s.ask(sun); assert.equal(asked.length, 5, 'the plain, two rough ranges, two fine ones: all at once'); assert.equal(hands.length, 2); assert.ok(asked.slice(0, 3).every((m) => m.by === hands[0]) && asked.slice(3).every((m) => m.by === hands[1]), 'what is seen first has a worker of its own');
     const wide = () => s.rocks.map((m) => m.userData.rock.uRockSide.value?.image.width ?? 0), frame = () => s.step(sun, performance.now() + 1e4, false), full = asked.slice(3).map((m) => 'side' in m.ask ? m.ask.side.heights.length : 0);
     answer(4); frame(); frame(); assert.ok(s.ready && !s.done && s.plainReady); assert.deepEqual([wide()[0], wide()[1] < full[1] / 2], [full[0], true]);
     answer(1); frame(); assert.ok(s.done); assert.deepEqual(wide(), full); s.dispose();
