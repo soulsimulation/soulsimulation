@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { WebGLRenderLists } from 'three/src/renderers/webgl/WebGLRenderLists.js';
 import { insertShaderText, LookNext, lookMatches, lookNextWanted, registerLookFrame, registerLookPatch, tiered, hourOfDay, type LookFrameContext } from './index.ts';
 import { compileUnderLook, keyValueUnderLook, LOOK_ON, versionUnderLook } from './first-load.ts';
 import { LOOK_DEFAULTS, resolveLook } from './record.ts';
@@ -107,6 +108,23 @@ void test('the sun and the fill take the record\'s numbers by day; the night\'s 
   assert.deepEqual(got, [[1.5, 0.7, 1], [1.5, 0.85, 1], [1.5, 1, 1], [1.5, 0.7, 1], [1, 1, 1]]);
 });
 
+type List = { init(): void; push(...item: unknown[]): void; finish(): void };
+void test('a render that ended in an error, and a material that cannot be dressed, leave the others their look', () => {
+  const off = comment('p', 1), lists = new (WebGLRenderLists as unknown as new () => { get(scene: THREE.Scene, depth: number): List })(), scene = new THREE.Scene(), own = lists.get;
+  const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer: { renderLists: lists } as unknown as THREE.WebGLRenderer, scene, available: true, worlds: {} }), warn = console.warn, said: string[] = [];
+  let open = 0; // renders three has not closed: it takes the list with that number
+  const frame = () => { look.frame({ shot: true } as Parameters<LookNext['frame']>[0]); const list = lists.get(scene, open); list.init(); scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) list.push(m, m.geometry, m.material as THREE.Material, 0, 0, null, { reversedDepth: false }); }); list.finish(); look.collect(); };
+  const has = (m: THREE.Mesh) => compile(m.material as THREE.Material).fragmentShader.includes('/p'), add = (name: string) => { const m = mesh(new THREE.MeshStandardMaterial({ name }), name); scene.add(m); return m; };
+  console.warn = (...a) => { said.push(a.join(' ')); };
+  try {
+    add('first'); frame(); open = 1; const late = add('late'); frame(); assert.ok(has(late), 'drawn from the second list');
+    const bad = add('bad'), next = add('next'); Object.defineProperty(bad.material, 'needsUpdate', { set() { throw Error('no'); } });
+    frame(); frame(); assert.ok(has(next), 'after the bad one'); assert.equal(said.filter((x) => x.includes("material 'bad'")).length, 1, said.join());
+    assert.equal(said.filter((x) => x.includes('never closed')).length, 1, 'and said once');
+    look.set(false); assert.equal(lists.get, own, 'three has its own back'); look.dispose();
+  } finally { console.warn = warn; off(); }
+});
+
 void test('a patched material stays in its merged batch through the switch', async () => {
   const off = comment('batch', 1);
   try {
@@ -123,6 +141,16 @@ void test('a patched material stays in its merged batch through the switch', asy
     look.set(true); await batches.prepare([root], { generation: 2, sharePlainMaterials: true }); assert.equal(render().usedLastRender, 2, 'and is merged when patched already');
     batches.dispose(); look.dispose();
   } finally { off(); }
+});
+
+void test('what a feature does before the first link is linked with the scene, once dressed, and undone when the look goes off', () => {
+  const made = new THREE.MeshStandardMaterial(), thing = mesh(made), told: string[] = [];
+  const offs = [registerLookPatch({ id: 'test-early', order: 1, applies: (m) => m === made, patch: () => true }), registerLookFrame({ id: 'test-early', start() { told.push('start'); }, beforeLink({ scene }) { if (!thing.parent) scene.add(thing); told.push('before'); return () => { thing.removeFromParent(); told.push('undone'); }; } }),
+    registerLookFrame({ id: 'test-broken', beforeLink() { throw Error('not the others\' trouble'); } })];
+  try {
+    const v = view('?look=next'), was = compileUnderLook(made); assert.notEqual(made.onBeforeCompile, was, 'the look is on it before any frame'); v.look.scan(v.scene); v.look.scan(thing); assert.deepEqual(told, ['before', 'before'], 'a part of the scene does not call it');
+    v.look.set(false); assert.deepEqual([thing.parent, told.at(-1)], [null, 'undone']); v.look.dispose();
+  } finally { for (const off of offs) off(); }
 });
 
 void test('subjects match a material, the object or what it is part of; hours read the drawn clock', () => {

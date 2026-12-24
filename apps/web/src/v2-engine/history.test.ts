@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { historyBase, V2History } from './history.ts';
-import { dayIndexKey, headerKey, walk, yearCountsKey, type DayIndex } from './history-keys.ts';
+import { dayIndexKey, dayIndexOf, headerKey, walk, yearCountsKey, type DayIndex } from './history-keys.ts';
+import { ROW } from './source/moving.ts';
 import { TICK_US, TICKS } from './takes.ts';
 import { defaultLookOf, entityWithLook, type CatalogueBody } from './take-bodies.ts';
 import { V2Bridge } from './bridge.ts';
@@ -392,7 +393,7 @@ test('#9849: looking back, a thing taken and laid down elsewhere is where it was
     const at = T0 + us, tick = at / TICK_US, c = chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!, now = sampleTake(c.take as unknown as Take, (at - c.fromTick * TICK_US) / 1e6).entities;
     const things = h.carry(at)!.things(now as never, at), hand = Object.values(now).some((e) => (e.state?.heldEntries as { entries: { id: string }[] } | undefined)?.entries.some((x) => x.id === 'thing'));
     const said = Object.entries(things); assert.equal(said.length, 1, 'only what is in a hand at some time in the window is told');
-    const { entry, pose } = said[0][1]; assert.equal(entry.id, 'thing');
+    const { entry, pose } = said[0][1]; assert.equal(entry!.id, 'thing');
     if (hand) { seen.hand++; assert.equal(pose, null, 'in the hand, so nowhere else'); continue; }
     if (at < down) { seen.before++; assert.deepEqual(pose!.p, [2, .5, 0]); } else { seen.after++; assert.deepEqual(pose!.p, [3, 0, 1]); assert.equal(Math.abs(pose!.q[2]), 1, 'turned as it was laid'); }
   }
@@ -446,4 +447,53 @@ test('#6357: a first moment that fails to read (a 503, a dropped connection) is 
   } finally {
     globalThis.fetch = realFetch; (globalThis as { location?: unknown }).location = realLocation;
   }
+});
+
+test('#10378: in a day whose oldest hours keep only their first minute, a moment after it is shown, and said, as that minute left the world', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://127.0.0.1/w/x/' };
+  const HOUR = 3_600_000_000, day0 = Math.floor(T0 / (24 * HOUR)), three = day0 * 24 * HOUR + 15 * HOUR, key = (n: number) => new TextEncoder().encode(`b${n}`);
+  // 3:00 and 4:00 stay of their hours, thinned up to 5:00; from there every minute is kept
+  const starts = [three, three + HOUR, three + 2 * HOUR, three + 2 * HOUR + BUNDLE], rows = starts.map((t, n) => [t, key(n), new Uint8Array(32)]);
+  const index = dayIndexOf(new Map<number, unknown>([[1, 1], [2, day0], [3, rows], [4, three + 2 * HOUR]]));
+  assert.equal(index.thinned, three + 2 * HOUR);
+  assert.equal(dayIndexOf(new Map<number, unknown>([[1, 1], [2, day0], [3, rows]])).thinned, undefined, 'a day kept whole says nothing');
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    void walk(m.at, three + 3 * HOUR, three, async (d) => (d === day0 ? index : null)).then(async (f) => {
+      const start = starts[Number(f!.key.slice(1))];
+      const s: Seeked = { seq: m.seq, at: m.at, start, length: BUNDLE, next: await f!.later(), nodes: [place, body(0)], samples: [], ...(f!.thinned ? { thinned: true } : {}) };
+      w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent);
+    });
+  }, terminate() {} };
+  const h = new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' });
+  const look = async (at: number) => { const from = Math.floor(at / TICK_US); return (await h.chunks(from, from + 4 * TICKS, 4)).length; };
+  const min = (n: number) => three + n * BUNDLE;
+  assert.equal(await look(min(24)), 4, 'a picture, not a hole');
+  assert.equal(h.asItWasAt(min(24)), three);
+  assert.equal(h.asItWasAt(three + 30_000_000), null, 'within the minute that stayed the picture is the moment\'s own');
+  assert.equal(h.asItWasAt(min(60)), null, 'and at the next one');
+  await look(min(59.5));
+  assert.equal(h.asItWasAt(min(59.5)), three);
+  await look(min(121.5));
+  assert.equal(h.asItWasAt(min(121.5)), null, 'a quiet time in an hour kept whole is as nothing happened');
+});
+
+test('#10378: who left while the world kept nothing is gone from the next kept minute on, and a thing the world itself moves too', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/gap/' };
+  const HOUR = 3_600_000_000, S = 1_000_000, roams = { id: 'a.1', kind: 'yard:small@1', parent: 'w.0', slot: null, pos: [0, 0, 0] as [number, number, number], rot: place.rot, at: null, roam: { walk: Uint8Array.of(1) } };
+  // b.8 and a.1 are there in the first hour's minute and not in the next hour's; b.9 goes in that minute itself, b.6 comes in it and leaves later
+  const others = (...ids: string[]) => ids.map((id) => ({ ...body(0), id }));
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    const second = m.at >= T0 + HOUR, start = second ? T0 + HOUR : T0;
+    const nodes = second ? [place, body(0)] : [place, body(0), roams, ...others('b.8', 'b.9')];
+    const transitions = second ? [] : [{ at: T0 + 20 * S, nodes: others('b.6'), removed: ['b.9'], samples: [] }];
+    const rows = new Float64Array((HOUR / 100_000 + 1) * ROW).fill(1);
+    const s = { seq: m.seq, at: m.at, start, length: BUNDLE, next: second ? null : T0 + HOUR, nodes, samples: [], timeline: { from: start, transitions }, ...(second ? {} : { thinned: true, moved: { 'a.1': { from: T0, rows } } }) } as unknown as Seeked;
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const h = new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' }), from = (T0 + HOUR - 5 * S) / TICK_US;
+  const got = await h.chunks(from, from + 12 * TICKS, 12);
+  const there = got.map((c) => [(c.fromTick * TICK_US - T0 - HOUR) / S, Object.keys(sampleTake(c.take as unknown as Take, 0).entities).length]);
+  assert.deepEqual(there, [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6].map((t) => [t, t < 0 ? 3 : 1]));
+  const moved = (t: number) => h.moved((T0 + HOUR + t * S) / 1000).map((b) => b.id);
+  assert.deepEqual([moved(-2), moved(-0.1), moved(0.1), moved(3)], [['a.1'], ['a.1'], [], []]);
 });

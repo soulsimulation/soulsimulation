@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { CORNER, paneBodies, paneUniforms, SHARED } from './pane-glass.ts';
+import { markPaneSides } from './pane-sides.ts';
 import { LookNext, tiered, type LookFrameContext } from './index.ts';
 import type { LookTier } from './tiered.ts';
 import type { WorldLookEntry } from './record.ts';
@@ -56,6 +58,15 @@ void test('the colour follows its panes: hidden with what they are part of, fade
   room.visible = true; (thick.material as THREE.Material).opacity = 0.25; frame(); assert.deepEqual(colours().map((c) => [c.visible, c.material.uniforms.uShown.value]), [[true, 0.5], [false, 0.5], [true, 0.5]]);
   scene.add(copy); drawn.transparent.push({ object: copy, material: copy.material as THREE.Material }); frame(); assert.equal(colours().length, 6);
   drawn.transparent.length = 0; room.remove(thick); copy.removeFromParent(); frame(); assert.equal(colours().length, 0);
+  look.dispose();
+});
+
+void test('a mesh of panes that takes the place of another has its colour in the same frame, before any list names it', () => {
+  const first = pane('pane-1', true), second = new THREE.Mesh(first.geometry.clone(), first.material), third = new THREE.Mesh(first.geometry.clone(), first.material); second.scale.copy(first.scale); third.scale.copy(first.scale); third.visible = false;
+  const { look, scene, frame, colours } = view('full', first, third), of = () => colours().filter((c) => c.visible).map((c) => c.geometry);
+  assert.deepEqual(new Set(of()), new Set([first.geometry]));
+  first.removeFromParent(); scene.add(second); second.updateMatrixWorld(true); frame(); assert.ok(of().length === 2 && of().every((g) => g === second.geometry), 'exchanged');
+  second.visible = false; third.visible = true; frame(); assert.ok(of().length === 2 && of().every((g) => g === third.geometry), 'hidden, and another shown');
   look.dispose();
 });
 
@@ -151,4 +162,52 @@ void test('bloom adds its alpha and leaves the panes their colour factors; off g
   look.values(null); assert.deepEqual(state(thick), alone);
   look.set(false); assert.deepEqual([plain, thick].map(state), before);
   look.dispose();
+});
+
+void test('a shell in several things is one body where the record names it as one, and only there', () => {
+  const parts = (x: number, name: string) => { const { group } = shell(4, x); group.children.forEach((c, i) => { c.userData.entity = `${name}-${i}`; ((c as THREE.Mesh).material as THREE.Material).name = name; }); group.updateMatrixWorld(true); return group.children as THREE.Mesh[]; };
+  const box = (b: THREE.Box3) => [...b.min.toArray(), ...b.max.toArray()].map((v) => +v.toFixed(3)), one = shell(1).group; one.updateMatrixWorld(true);
+  const whole = paneBodies(one.children as THREE.Mesh[]).map(box), a = parts(0, 'pane-a'), b = parts(200, 'pane-b'); assert.equal(whole.length, 1);
+  assert.equal(paneBodies(a).length, 4, 'the fault: each part a body of its own');
+  assert.deepEqual(paneBodies(a, ['pane-a']).map(box), whole);
+  assert.equal(paneBodies([...a, ...b], ['pane-a']).length, 1 + 4, 'what is not named stays as it was');
+  const two = shell(1).group, other = shell(1, 60).group; two.children[0].userData.entity = 'c'; other.children[0].userData.entity = 'd'; for (const g of [two, other]) g.updateMatrixWorld(true);
+  assert.equal(paneBodies([...two.children, ...other.children] as THREE.Mesh[], ['pane-a']).length, 2);
+  // a part that comes later moves the middle: the faces are asked again, and look as in the whole
+  const sheet = (m: THREE.Mesh) => { const g = m.geometry, n = g.attributes.position.count; g.setIndex(Array.from({ length: n }, (_, i) => i)); return m; }, all = paneBodies(a, ['pane-a'])[0], at = all.getCenter(new THREE.Vector3()), part = sheet(a[0]), p = part.geometry.attributes._pane as THREE.BufferAttribute;
+  for (const _ of markPaneSides(part, at)); const { version } = p; for (const _ of markPaneSides(part, at.clone().addScalar(0.1))); assert.equal(p.version, version); for (const _ of markPaneSides(part, at.clone().addScalar(9))); assert.equal(p.version, version + 1);
+  // the same window in two houses: the first one tells the faces, the other never asks again
+  const first = sheet(shell(1).group.children[0] as THREE.Mesh), second = new THREE.Mesh(first.geometry, first.material), q = first.geometry.attributes._pane as THREE.BufferAttribute; second.position.x = 60; second.updateMatrixWorld(true);
+  const before = q.version; for (let i = 0; i < 2; i++) for (const m of [first, second]) for (const _ of markPaneSides(m, at)); assert.equal(q.version, before + 1);
+});
+
+void test('a pane that bends far round, or stands askew, has one outer face and one inner face', () => {
+  // a slab bent through 150 degrees, whose middle of bend is not the middle of its body: corner by corner one face is both
+  const g = new THREE.BufferGeometry(), at: number[] = [], n: number[] = [], index: number[] = [], STEPS = 20;
+  for (const face of [1, -1]) for (let i = 0; i <= STEPS; i++) for (const y of [0, 4]) {
+    const a = (i / STEPS) * Math.PI * 150 / 180, r = 5 + 0.05 * face; at.push(20 + r * Math.cos(a), y, r * Math.sin(a)); n.push(face * Math.cos(a), 0, face * Math.sin(a));
+  }
+  for (const face of [0, 1]) for (let i = 0; i < STEPS; i++) { const o = face * (STEPS + 1) * 2 + i * 2; index.push(...(face ? [o, o + 2, o + 1, o + 1, o + 2, o + 3] : [o, o + 1, o + 2, o + 1, o + 3, o + 2])); }
+  const count = at.length / 3, half = count / 2; g.setIndex(index);
+  g.setAttribute('position', new THREE.Float32BufferAttribute(at, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3));
+  g.setAttribute('_pane', new THREE.Float32BufferAttribute(Array.from({ length: count }, () => [0.1, 7, 1]).flat(), 3));
+  const middle = new THREE.Vector3(18, 1, 6), away = Array.from({ length: half }, (_, i) => n[i * 3] * (at[i * 3] - middle.x) + n[i * 3 + 2] * (at[i * 3 + 2] - middle.z) > 0);
+  assert.ok(away.includes(true) && away.includes(false), 'the fault: told by corners the face has two sides');
+  const mesh = new THREE.Mesh(g), told = () => Array.from({ length: count }, (_, i) => g.attributes._pane.getY(i));
+  assert.ok([...markPaneSides(mesh, middle)].length > 1, 'in portions');
+  assert.equal(new Set(told().slice(0, half)).size, 1); assert.equal(new Set(told().slice(half)).size, 1);
+  assert.equal(Math.abs(told()[0] - 7), 0.25); assert.equal(told()[0] + told()[half], 14, 'one is outside, the other inside');
+  const before = told(), version = (g.attributes._pane as THREE.BufferAttribute).version; for (const _ of markPaneSides(mesh, middle)); assert.deepEqual(told(), before); assert.equal((g.attributes._pane as THREE.BufferAttribute).version, version, 'once for each geometry');
+  // the quarter is for the side alone: every shader gets the plain number, so nothing drawn by it jumps when the faces are told apart
+  assert.match(CORNER, /number = floor\( _pane\.y \+ 0\.5 \)/); assert.match(CORNER, /vPane = vec4\( _pane\.x, number,/);
+  // a single sheet is no slab, and keeps its number
+  const flat = new THREE.PlaneGeometry(); flat.setAttribute('_pane', new THREE.Float32BufferAttribute([0.1, 3, 1, 0.1, 3, 1, 0.1, 3, 1, 0.1, 3, 1], 3));
+  for (const _ of markPaneSides(new THREE.Mesh(flat), middle)); assert.equal(flat.attributes._pane.getY(0), 3);
+});
+
+void test('seen from outside by day a pane has more of its colour, at night no more than before', () => {
+  const { look, frame } = view('full', pane('pane-1', true)), at = (night: number) => { frame(night); return paneUniforms.uPaneOutside.value; };
+  assert.equal(at(0), 0, 'neutral: nothing changes');
+  look.values({ glass: { outside: 2 } }); assert.equal(at(0), 2); const dusk = at(0.25); assert.ok(dusk > 0 && dusk < 2); assert.equal(at(1), 0);
+  look.dispose(); assert.match(SHARED, /side > 0\.0 \? pow\( left/, 'outer faces alone');
 });

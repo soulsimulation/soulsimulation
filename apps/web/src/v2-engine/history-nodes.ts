@@ -7,13 +7,15 @@ import {nativeId as key,carryFields} from './source/carry-fields.ts';
 import {fieldsOf} from './source/kinds-state.ts';
 import {defaultFamilyOf} from './source/family-record.ts';
 import {skyFields} from './source/sky-record.ts';
+import {shapeFields} from './source/shape-fields.ts';
 import {publicSoul,type NodeRec} from './source/source.ts';
+import {gestureEvent,type Gestures} from './source/move-record.ts';
 import {courseOf} from './course-samples.ts';
+import {ifRead,roamOf,type RoamAt} from './source/moving.ts';
 
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 type IdValue = [Uint8Array, number];
-const rows = (v: unknown) => (v as unknown[][] | undefined)?.map((r) => r.map(num));
 const text = new TextDecoder();
 
 export function nodeRec(v: Map<number, unknown>): NodeRec {
@@ -36,12 +38,12 @@ export function nodeRec(v: Map<number, unknown>): NodeRec {
   if(f.get(19) instanceof Uint8Array)try{rec.params=JSON.parse(text.decode(f.get(19) as Uint8Array));}catch{ /* retained canonical defaults */ }
   if(Array.isArray(f.get(102)))rec.defBodies=(f.get(102) as unknown[][]).flatMap(r=>r[0] instanceof Uint8Array&&r[1] instanceof Uint8Array?[[text.decode(r[0]),text.decode(r[1])] as [string,string]]:[]);
   if (f.get(1) instanceof Uint8Array) rec.origin = text.decode(f.get(1) as Uint8Array);
-  if (Array.isArray(f.get(11))) rec.outline = rows(f.get(11)); // where its entry's places are, as in the live reader
-  if (f.has(13)) rec.slots = rows(f.get(13));
+  shapeFields(rec, f); // as in the live reader
   carryFields(rec,f); // membership, holds and (#5134) where an activity's node holds its slots' riders
   if (f.has(32)) rec.body = hex(f.get(32) as Uint8Array);
   if (f.get(33) instanceof Uint8Array) (rec as NodeRec & { look?: string }).look = text.decode(f.get(33) as Uint8Array); // #10158: a Soul's own look at that time, as the live reader reads it
   if (f.has(80)) Object.assign(rec, courseOf(f.get(80), encode));
+  Object.assign(rec, roamOf(f, encode)); // #10179
   // the world node's calendar, zone and weather, as the live reader reads them (#10225: without the zone the past was lit at UTC)
   const sky = skyFields(f);
   if (sky) rec.sky = sky;
@@ -73,10 +75,24 @@ function bundleSouls(bundle: unknown): Map<string, string> {
   return out;
 }
 
-/** Reads the timeline nodes of a decoded bundle: each by `nodeRec`, a Soul's body with its Soul, as the live page has it. */
-export function nodesOf(bundle: unknown): (n: Map<number, unknown>) => ReturnType<typeof nodeRec> {
+/** Reads the timeline nodes of a decoded bundle: each by `nodeRec`, a Soul's body with its Soul, as the live page has it.
+ *  `roamAt`: the replica's, which says where a thing the world itself moves is. */
+export function nodesOf(bundle: unknown, roamAt?: RoamAt): (n: Map<number, unknown>) => ReturnType<typeof nodeRec> {
   const souls = bundleSouls(bundle);
-  return (n) => { const rec = nodeRec(n), soul = souls.get(rec.id); return soul ? { ...rec, soul } : rec; };
+  return (n) => { const rec = ifRead(nodeRec(n), roamAt), soul = souls.get(rec.id); return soul ? { ...rec, soul } : rec; };
+}
+
+/** #10286: what the bodies did with themselves over a decoded bundle (a nod, a wave, a sit; a run cut short), at each time a record
+ *  says so, in time order: the events the live page draws gestures from, by the same reader (`gestureEvent`). */
+export type GesturesAt = Gestures & { at: number };
+export function gesturesOf(bundle: unknown): GesturesAt[] {
+  const view = isMap(bundle) ? bundle.get(6) : null, out = new Map<number, GesturesAt>();
+  for (const e of list(isMap(view) && view.get(8))) for (const v of list(isMap(e) && e.get(8))) {
+    if (!isMap(v)) continue;
+    const at = num((e as Map<number, unknown>).get(2)), of = out.get(at) ?? { at, moves: [], runEnds: [] };
+    if (gestureEvent(of, v.get(1), v.get(2), at) && (of.moves.length || of.runEnds.length)) out.set(at, of);
+  }
+  return [...out.values()].sort((a, b) => a.at - b.at);
 }
 
 /** #10251: what to say of a bundle whose `historyTimeline` counted records older than the one before them (`8: [how many, the

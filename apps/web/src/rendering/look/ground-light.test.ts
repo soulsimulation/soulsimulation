@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { commonLevel, FADED, GroundLight, groundAhead, groundLight, type GroundLightNow, groundMiddle, LAYERS, layerHeight, sortScene } from './ground-light.ts';
+import { commonLevel, FADED, GroundLight, groundAhead, groundLight, type GroundLightNow, groundMiddle, FACED, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged, WALLS_UP } from './ground-light.ts';
 import './index.ts';
 import { lookPatches, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -73,7 +73,7 @@ void test('one lookup in every lit material on full, none on phones, and off by 
   for (const name of ['standard', 'lambert', 'phong', 'toon'] as const) {
     const shader = { fragmentShader: THREE.ShaderLib[name].fragmentShader, vertexShader: THREE.ShaderLib[name].vertexShader, uniforms: {} } as Parameters<NonNullable<typeof patch.patch>>[0];
     assert.equal(patch.patch!(shader, { material: lit, record: resolveLook('full', world), tier: 'full' }), true, name);
-    assert.equal(shader.fragmentShader.split('textureLod( uGroundLight').length, 2);
+    assert.equal(shader.fragmentShader.split('textureLod( uGroundLight').length, 3); assert.match(shader.fragmentShader, /c\.a > 0\.0 && front < 5\.0 \? textureLod/, 'the second only low down in a hall or beside one');
   }
   assert.equal(groundLight.uGroundLightOn.value, 0);
 });
@@ -94,7 +94,20 @@ void test('a new map is drawn over a dozen frames, in one even light, and the pa
   assert.deepEqual(drawn, [...Array(4).fill('colour'), ...Array(4).fill('height')]); assert.equal(light.drawings, 1);
   assert.ok(groundLight.uGroundLightOn.value > 0 && groundLight.uGroundLightOn.value < 1, 'it comes up softly'); assert.equal(groundLight.uGroundLightMin.value.y, -2.5);
   now.seconds = 60; for (let i = 0; i < 3; i++) light.frame(now); assert.equal(light.drawings, 1, 'nothing came or went');
+  // while nothing changes it hardly works at all; a new light wakes it
+  const { render } = renderer, fills = (frames: number, each = () => {}) => { let n = 0; renderer.render = (o) => { if (o !== scene) n++; render(o); }; for (let i = 0; i < frames; i++) { each(); light.frame(now); } renderer.render = render; return n; };
+  const rests = () => { const n = fills(80); assert.ok(n >= 10 && n <= 12, `at rest one part in eight frames, the hall's own is two: ${n}`); };
+  fills(100); rests(); sun.position.x += 0.01; rests();
+  sun.intensity = 2; assert.ok(fills(80) >= 240, 'all of it again'); rests();
+  // a sun that goes down slowly: no frame differs from the one before by much, but all of them from what was worked out last
+  let slow = 0; assert.ok(fills(20, () => { sun.intensity *= 0.999; slow++; }) <= 4, 'two in a hundred is nothing yet'); assert.ok(fills(100, () => { sun.intensity *= 0.999; slow++; }) >= 240, `awake after ${slow} frames`);
+  sun.intensity = 3;
   light.dispose(); assert.equal(groundLight.uGroundLightOn.value, 0);
+});
+
+void test('a light has changed by its share of what it was, a dark one too', () => {
+  assert.equal(lightChanged([1, 0.5, 0.2], [1.02, 0.5, 0.2]), false); assert.equal(lightChanged([1, 0.5, 0.2], [1.05, 0.5, 0.2]), true);
+  assert.equal(lightChanged([0, 0, 0], [0.01, 0, 0]), true); assert.equal(lightChanged([], [0, 0, 0]), true); assert.equal(lightChanged([5, 5, 5, 0.1, 0, 0], [5, 5, 5, 0.2, 0, 0]), true, 'each colour for itself');
 });
 
 void test('roughness and metalness of one picture are read as one, and two pictures as two', () => {
@@ -116,4 +129,35 @@ void test('a shell without a hall is walked once, not every frame, and once more
   performance.now = () => (clock += 3);
   try { mask.at = wide.at; mask.grid = wide.grid; light.forget(); enter(); assert.ok(asked > 0 && asked < 40); assert.equal(plain.hall, null); for (let i = 0; i < 200 && !plain.hall; i++) enter(); assert.ok(plain.hall); assert.equal(asked, 160, 'each cell once'); } finally { performance.now = now; }
   light.dispose();
+});
+
+void test('the outer side of a hall\'s wall is outside down to its foot, wherever the grid\'s cells fall, and its inner side inside', () => {
+  const [, args, body] = IN_THE_HALL.match(/float inTheHall\(([^)]*)\) \{([\s\S]*?)\n\}/)!, smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const share = new Function('smoothstep', 'step', ...args.split(',').map((a) => a.trim().split(' ')[1]), body) as (s: typeof smooth, e: (a: number, x: number) => number, there: number, ahead: number, high: number) => number;
+  // a hall 9 m high on one side of a wall that crosses the grid at any slant, its cells 256 m / 96 wide
+  const cell = 256 / 96, high = 9;
+  for (const slant of [0, 0.3, 0.52, 0.785]) for (let phase = 0; phase < 4; phase += 0.2) for (let along = 0; along < 22; along += 0.7) for (const y of [0.1, 0.5, 1.3, 3, 6]) {
+    const nx = Math.cos(slant), nz = Math.sin(slant), cellAt = (i: number, j: number) => ((i + 0.5) * nx + (j + 0.5) * nz) * cell < phase ? high : 0;
+    const a = (off: number) => { const u = (off * nx - along * nz) / cell - 0.5, v = (off * nz + along * nx) / cell - 0.5, i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j; return (cellAt(i, j) * (1 - f) + cellAt(i + 1, j) * f) * (1 - g) + (cellAt(i, j + 1) * (1 - f) + cellAt(i + 1, j + 1) * f) * g; };
+    const side = (off: number, way: number) => { const front = 1.5 + 0.5 * y; return share(smooth, (e, x) => +(x >= e), a(off + way * front), a(off + way * Math.max(front, FACED)), y + 0.5); };
+    assert.equal(side(phase - 0.4, 1), 0, `outer side, ${slant} ${phase} ${along} ${y}`);
+    if (y < 5) assert.ok(side(phase - 1.5, -1) > 0.9, `inner side, ${slant} ${phase} ${along} ${y}`);
+  }
+});
+
+void test('another hall: the light of the last one stays until the new one is looked at all round, and goes over in a second; no hall any more: it goes as softly', () => {
+  type Inside = { enter(now: unknown): void; lookRound(now: unknown, h: unknown): void; follow(now: unknown, settling: boolean): void; draw(): void; fill(): void; blend(r: unknown, m: unknown, to: unknown, share: number): void; hall: { mask: unknown; next: number; seen: boolean } | null; coming: { mask: unknown; next: number } | null; walled: number; changing: number; going: boolean; leave(): void };
+  const round = () => ({ at: (x: number, y: number, z: number) => Number(Math.hypot(x, y, z) < 20), share: () => 1, outside: () => false, box: [-24, 0, -24, 24, 24, 24], grid: { nx: 12, ny: 6, nz: 12, dx: 4, dy: 4, dz: 4 } });
+  const light = new GroundLight() as unknown as Inside, shares: number[] = []; light.draw = light.fill = () => {}; light.blend = (_r, _m, _to, share) => { shares.push(share); };
+  const scene = new THREE.Scene(), sun = new THREE.DirectionalLight(); sun.position.set(0, 5, 1);
+  const now = (mask: unknown) => ({ shell: mask ? { mask, is: () => false } : null, tuning: { walls: 1, across: 64 }, shot: false, dt: 1 / 60, scene, renderer: {}, light: { sun, hemi: new THREE.HemisphereLight() } });
+  const enter = (mask: unknown, done: () => boolean) => { for (let i = 0; i < 5000 && !done(); i++) light.enter(now(mask)); assert.ok(done()); }, a = round(), b = round();
+  enter(a, () => !!light.hall); const first = light.hall!; for (let i = 0; i < 12; i++) light.lookRound(now(a), first); assert.ok(first.seen);
+  let frames = 0; while (light.walled < 1 && frames < 500) { light.follow(now(a), false); frames++; } assert.ok(Math.abs(frames - 60 * WALLS_UP) <= 1, `${frames} frames to come up`);
+  enter(b, () => !!light.coming); const next = light.coming!; assert.equal(light.hall, first);
+  for (let i = 0; i < 12; i++) { assert.equal(light.hall, first); assert.equal(light.walled, 1); light.lookRound(now(b), next); }
+  assert.equal(light.hall, next); assert.equal(light.coming, null); assert.equal(light.walled, 1, 'never without'); assert.equal(light.changing, 1);
+  shares.length = 0; light.follow(now(b), false); assert.ok(shares[0] > 0 && shares[0] < 0.1, `${shares[0]} in one frame`);
+  light.enter(now(null)); assert.equal(light.hall, next); assert.ok(light.going); const was = light.walled; light.follow(now(null), false); assert.ok(was - light.walled > 0 && was - light.walled < 0.02);
+  light.leave(); assert.equal(light.hall, null); assert.equal(light.walled, 0);
 });

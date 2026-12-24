@@ -640,6 +640,44 @@ pub enum NextStep {
     Find { kinds: Vec<Name>, set: FindIn },
 }
 
+/// The most facts that a receipt says an undo or a redo left ([`Stayed`]); its words count the rest.
+pub const STAYED_MOST: usize = 32;
+
+/// A fact that an undo or a redo left as it is now, beside the words that say it: `{1: thing, 2: fact, 3: field, 4: why,
+/// 5: other}`, 3 and 5 left out when there is none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stayed {
+    pub thing: Id,
+    /// `place`, where it is; `field`, the one numbered `field`; `there`, that it is there or is not; `join`, what joins it
+    /// to another thing.
+    pub fact: Name,
+    pub field: Option<u64>,
+    /// `changed`: somebody has changed it since, `other` when everyone may see who. `holds`: `other` was put in it since.
+    /// `in-use`: things are of the kind it defines. `gone`: it is gone itself. `nowhere`: what it was in, or was joined
+    /// to, is gone. `with`: it only makes sense with `other`, which stays, `thing` itself where that is another fact of
+    /// it. `gone-on`: it went behind `other` on a line, which is elsewhere by now: of a `place`, it stays where it is; of
+    /// `there`, it is back, by itself. `behind`, of a `place`: it goes behind `other` on a line again. `no-undo`:
+    /// the world has no way back from it. `stopped`, of a `place`: it was in motion when it was taken away, and is back
+    /// at rest where it was. `beside`, of a `place`: `other` stands there by now, so the thing is put beside it. `taken`:
+    /// `other` stands there by now and there is no other spot for the thing, so its `place` or the `field` that gives it
+    /// its shape stays, or it is not `there` again.
+    pub why: Name,
+    pub other: Option<Id>,
+}
+
+impl Stayed {
+    fn to_value(&self) -> Value {
+        let mut m = vec![
+            (1, self.thing.to_value()),
+            (2, Value::Text(self.fact.clone())),
+            (4, Value::Text(self.why.clone())),
+        ];
+        m.extend(self.field.map(|n| (3, Value::Uint(n))));
+        m.extend(self.other.map(|id| (5, id.to_value())));
+        Value::Map(m.into_iter().collect())
+    }
+}
+
 /// Where an act takes a thing to look for ([`NextStep::Find`]) from, by the words an entry's selector has for it (`in`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FindIn {
@@ -740,8 +778,10 @@ pub enum Answer {
     /// A receipt of something that went otherwise than it was asked: `{.., 8: words, 11: [name, ...]}` beside a
     /// receipt's own fields. 11 names what, 8 says it in words, UTF-8 bytes. An undo or a redo left something the edit
     /// had set as it is now, since the world has changed it by itself (`souls:weather`, #9771); an edit's state values
-    /// were brought to ones that their fields take (`souls:state-value`, #9928). A reader that knows neither reads a
-    /// receipt.
+    /// were brought to ones that their fields take (`souls:state-value`, #9928); an undo or a redo left what somebody has
+    /// changed since as it is now (`souls:changed-since`), or what went behind another on a line goes with it no more
+    /// (`souls:gone-on`), and `12: [...]` says each as a fact ([`Stayed`]), left out when there is none; a thing set down
+    /// counts as somebody else's now (`souls:counts-as`). A reader that knows none of these reads a receipt.
     ReceiptLeft {
         actor: Actor,
         sequence: u64,
@@ -750,6 +790,7 @@ pub enum Answer {
         names: BTreeMap<u64, Id>,
         left: Vec<Name>,
         words: String,
+        stays: Vec<Stayed>,
     },
     /// `{1: actor, 2: sequence, 3: 2, 4: reason, 5: version now, 6: [node, ...] changed since the basis, 7: the
     /// failing operation, 8: detail}`: 6 left out when empty; 7, an edit's operation by its place in the batch (rule
@@ -830,6 +871,7 @@ impl Answer {
                 names,
                 left,
                 words,
+                stays,
             } => {
                 let mut m = head(a, sequence, 1);
                 let entries = entries.iter().map(|e| Value::Uint(*e));
@@ -842,6 +884,12 @@ impl Answer {
                 }
                 m.push((8, Value::Bytes(words.as_bytes().to_vec())));
                 m.push((11, Value::Array(left.collect())));
+                if !stays.is_empty() {
+                    m.push((
+                        12,
+                        Value::Array(stays.iter().map(Stayed::to_value).collect()),
+                    ));
+                }
                 map(m)
             }
             Answer::Refused {

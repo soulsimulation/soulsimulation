@@ -42,7 +42,7 @@ export { heldKindOf } from './held-kind.ts';
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; pos?: [number, number, number]; rot?: [number, number, number, number];
   def?: string; defBodies?: [string,string][]; slot?: number | null; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; entry?: Uint8Array; tint?: [string, number][];
-  line?: number[][]; lineWidth?: number; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; links?: [string, string][]; solids?: number[][]; gone?: true; name?: string | null };
+  line?: number[][]; lineWidth?: number; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; links?: [string, string][]; solids?: number[][]; gone?: true; name?: string | null; roam?: object };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
 type Json = Record<string, unknown>;
 
@@ -285,6 +285,16 @@ function shownState(fields: Fields | undefined, d: Drawn): Record<string, boolea
   return power && !('on' in out) ? { ...out, on: out[power] !== 'off' } : out;
 }
 
+/** Whether a picture by a kind's own shape can show this field: its shapes or its table name it, or it says whether the thing
+ *  runs; a kind with tags is drawn by code that may read any of them. */
+const looksText = new WeakMap<object, string>();
+const reads = (d: Drawn, k: string): boolean => {
+  const make = d.def.make as unknown as { args?: Record<string, unknown> };
+  let text = looksText.get(make);
+  if (text === undefined) { const { looks_units: _u, ...args } = make.args ?? {}; looksText.set(make, text = JSON.stringify(args)); }
+  return !!d.def.tags?.length || k === 'on' || k === 'lit' || new RegExp(`(?<![\\w-])${k}(?![\\w-])`).test(text); // `"field":"full"` in a table, `@full&!open` in a `when`
+};
+
 /** What the look of a thing reads of a frame it is in or on, at any depth: where that stands (`placedOf`), whether it is a
  *  body (`inHand`), and the layer's thing it is (`entityOf`). */
 const UNDER = ['parent', 'slot', 'slots', 'pos', 'rot', 'kind', 'soul', 'origin'] as const satisfies readonly (keyof NodeLike)[];
@@ -401,18 +411,24 @@ export class CreatorKinds {
     if (!entry.kind.includes('@') || ![...this.definers.values()].includes(entry.kind)) return null;
     const d = this.defs.get(entry.kind) ?? this.shapes.get(entry.kind);
     if (!d || d.def.ref.endsWith('-box@1')) return null;
-    if (d.appearance) {
+    // A thing the world's template placed says its definition and origin: only those the appearance lists are bound to it
+    // (#5236), any other keeps its stand-in. #10416: one made or placed since (a book off a shelf) says neither: it is of
+    // this very revision, so it is drawn from that revision's own entry, as a kind no template uses is (#7092).
+    if (d.appearance && (entry.def !== undefined || entry.origin !== undefined)) {
       if (entry.def !== d.appearance.ref || !entry.origin || !d.appearance.origins.includes(entry.origin)) return null;
       const hash = this.sourceHashes.has(d.appearance.ref) ? this.sourceHashes.get(d.appearance.ref) : coreLibrary().get(d.appearance.ref)?.hash;
       if (hash !== d.appearance.hash) return null;
     }
     const grips = Object.values(d.points ?? {}).filter(p => p.role === 'grip');
     if (grips.length !== 1) return null;
-    // Recorded JSON preserves big/timed values losslessly, but this look converter has no recorded clock/decoder.
-    // Refuse that representation rather than silently showing default contents.
-    if (entry.fields && Object.values(entry.fields).some(value => value === null || typeof value === 'object' || typeof value === 'number' && !Number.isSafeInteger(value))) return null;
+    // Recorded JSON preserves big values losslessly, but this look converter has no decoder for them: refuse that
+    // representation rather than silently showing default contents. #10528: a value that changes with time is left out, as
+    // for a thing that stands somewhere (`lookState`): refused too, a kettle once switched on was a hammer in every hand.
+    const timed = new Set(Object.values(d.fields ?? {}).filter(f => f.type === 'timed').map(f => String(f.n)));
+    const fields = entry.fields && Object.fromEntries(Object.entries(entry.fields).filter(([n]) => !timed.has(n)));
+    if (fields && Object.values(fields).some(value => value === null || typeof value === 'object' || typeof value === 'number' && !Number.isSafeInteger(value))) return null;
     const tint = tintState(entry.tint?.map(([name, colour]) => [name, colour]));
-    const state: Record<string, boolean | number | string> = { ...(d.fields ? lookState(entry.fields as Fields | undefined, d.fields) : entry.state ?? {}), ...(tint !== undefined ? {tint} : {}) };
+    const state: Record<string, boolean | number | string> = { ...(d.fields ? lookState(fields as Fields | undefined, d.fields) : entry.state ?? {}), ...(tint !== undefined ? {tint} : {}) };
     return { def: d.def, grip: grips[0].at, points: d.points ?? {}, state };
   }
 
@@ -543,6 +559,15 @@ export class CreatorKinds {
     return this.selfs.get(kind) ?? undefined;
   }
 
+  /** #10372: the state a thing of this record, today's or another moment's, is drawn by as the layer's `e` (`look` gives a
+   *  thing its state so); its words are not in it. */
+  stateOf(n: NodeLike, e: { def?: string }, resolvedDef: (ref: string) => unknown): Record<string, boolean | number | string> {
+    const d = [this.defs.get(n.kind), this.selfDrawn(n.kind), this.shapes.get(n.kind)].find((x) => x?.def.ref === e.def);
+    // without its origin: `thingState` hands on the words of a thing that has one
+    const state = d ? (d.fields ? Object.fromEntries(Object.entries(shownState(n.fields as Fields | undefined, d)).filter(([k]) => reads(d, k))) : {}) : drawnState(thingState({ ...n, origin: undefined }) ?? {}, (e.def ? resolvedDef(e.def) : null) as Parameters<typeof drawnState>[1]);
+    return { ...state, tint: tintState(n.tint) ?? '' };
+  }
+
   /** The layer's id of a node: its own origin when the world's scene draws it, else the one this class gives it. */
   private entityOf(id: string): string { const n = this.nodes.get(id); return n?.origin && layerDraws(n) ? n.origin : entityId(id); }
 
@@ -628,6 +653,7 @@ export class CreatorKinds {
     const live = new Set<string>();
     const look = (id: string, n: NodeLike): void => {
       if (n.gone) return; // #8850: out of the world for now (take-parts.ts)
+      if (n.roam) return; // #10179: the world itself moves it, and the page draws it where it goes (WorldMovedBodies.ts)
       let self = this.selfDrawn(n.kind);
       if (layerDraws(n)) { // the world's own scene: the layer has it, and world-state.ts moves it
         const eid = n.origin, e = eid ? m.entities.get(eid) : undefined;
@@ -731,4 +757,7 @@ export class CreatorKinds {
 }
 
 // A callback into the live hook's existing catalogue; no duplicate registry or definition ownership.
-export const setHeldKinds = (kinds: CreatorKinds | null) => setHeldKindResolver(kinds ? entry => kinds.held(entry) : null);
+let live: CreatorKinds | null = null;
+/** The kinds the page's world draws by (for things-then.ts); null before there is one. */
+export const liveKinds = () => live;
+export const setHeldKinds = (kinds: CreatorKinds | null) => (live = kinds, setHeldKindResolver(kinds ? entry => kinds.held(entry) : null));

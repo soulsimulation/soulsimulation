@@ -27,7 +27,9 @@
 //! Not here: walking to the spot (a move's), the form that asks for a make (#6520), a thing's lifetime (F10).
 
 use replica::apply::Replica;
-use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Refusal, Rest, Told};
+use replica::effects::{
+    Actor, Body, Cause, Change, ChangeRec, Effect, Refusal, Rest, Told, TransferRec,
+};
 use std::collections::BTreeMap;
 
 use replica::encode::{Name, Value};
@@ -36,11 +38,12 @@ use replica::intents::{Intent, Stand, Target};
 use replica::kinds::Kinds;
 use replica::kinds::place::{Facing, Outlines, Word};
 use replica::kinds::sizes::Size;
-use replica::pose::{Frame, Pose, Support, Vec3};
+use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::Value as Json;
 use replica::time::Micros;
 use replica::tree::{Place, Rules, Tree};
 use replica::world_model::show;
+use sim::compare::{Boxes, Pairs};
 use sim::edit::safety::{self, Guard, Known, Who};
 use sim::ground::scene::{slot_point, xform_to};
 use sim::setdown::{self as e4, What};
@@ -54,6 +57,9 @@ type R<T> = Result<T, Refusal>;
 
 /// The verb of a set-down.
 pub const VERB: &str = "hands:set-down";
+/// The name by which a receipt says, beside its words, that what was put down counts as somebody else's now
+/// (`replica::who_may::counts_as`).
+pub const COUNTS_AS: &str = "souls:counts-as";
 /// The namespace of a placement word or a facing in the intent: a text in a part is a namespaced name
 /// (`v2/docs/effects.md`), so `here` is sent as `place:here`.
 pub const NS: &str = "place:";
@@ -105,19 +111,62 @@ pub(crate) fn descent_blockers(
     rest: &[replica::kinds::solid::Solid],
     rise: i64,
 ) -> R<Vec<Id>> {
+    let standing = bodies_on(tree, (entries, now), controller, ground)?;
+    blockers_among(&standing, rest, rise)
+}
+
+/// A body as a landing meets it: the point it stands at in the ground's frame, and its measure.
+#[derive(PartialEq)]
+pub(crate) struct Standing {
+    id: Id,
+    at: Vec3,
+    radius_mm: i64,
+    height_mm: i64,
+    /// How much farther than its radius it may reach as it lies or sits, µm.
+    long: i64,
+}
+
+/// [`descent_blockers`] of the bodies `standing` ([`bodies_on`]).
+pub(crate) fn blockers_among(
+    standing: &[Standing],
+    rest: &[replica::kinds::solid::Solid],
+    rise: i64,
+) -> R<Vec<Id>> {
     use sim::ground::{BODY_HIGH, BODY_LOW, cut_round, scene};
 
-    let bad = |detail: String| refusal("setdown.body-check", detail);
     if rest.is_empty()
         || rise < 0
         || rest
             .iter()
             .any(|q| q.y1 <= q.y0 || q.y1.checked_add(rise).is_none())
     {
-        return Err(bad(
-            "a resting load needs an outline and a positive height span".into(),
-        ));
+        let why = "a resting load needs an outline and a positive height span";
+        return Err(refusal("setdown.body-check", why));
     }
+    let bars = |b: &&Standing| {
+        rest.iter().any(|q| {
+            let touches = q.y1 + rise > b.at.y
+                && q.y0 < b.at.y + b.height_mm * 1000
+                && scene::within(&q.ring, [b.at.x, b.at.z], b.radius_mm * 1000 + b.long);
+            let off_ground = q.y1 > b.at.y + BODY_LOW * 1000
+                && q.y0 < b.at.y + BODY_HIGH * 1000
+                && cut_round(&q.ring, [b.at.x, b.at.z], b.radius_mm);
+            touches || off_ground
+        })
+    };
+    let mut blocked: Vec<Id> = standing.iter().filter(bars).map(|b| b.id).collect();
+    blocked.sort();
+    Ok(blocked)
+}
+
+/// Where each body `controller` has stands on `ground` at `now`.
+pub(crate) fn bodies_on(
+    tree: &Tree,
+    (entries, now): (&Json, Micros),
+    controller: &sim::controller::Controller,
+    ground: Id,
+) -> R<Vec<Standing>> {
+    let bad = |detail: String| refusal("setdown.body-check", detail);
     let frame = tree
         .handle(ground)
         .ok_or_else(|| bad("no resting ground".into()))?;
@@ -128,7 +177,7 @@ pub(crate) fn descent_blockers(
     } else {
         replica::pose::Quat::new(w, -x, -y, -z).map_err(|e| bad(format!("{e:?}")))?
     };
-    let mut blocked = Vec::new();
+    let mut out = Vec::new();
     for id in controller.ids() {
         let body = controller
             .body(id)
@@ -165,10 +214,9 @@ pub(crate) fn descent_blockers(
             world.y - to_root.pos.y,
             world.z - to_root.pos.z,
         );
-        let p = inverse
+        let at = inverse
             .rotate(relative)
             .map_err(|e| bad(format!("{e:?}")))?;
-        let radius = build.size.radius_mm();
         let lies = controller
             .input(id)
             .ok_or_else(|| bad(format!("no input for {}", show(id))))?
@@ -179,20 +227,15 @@ pub(crate) fn descent_blockers(
         } else {
             0
         };
-        if rest.iter().any(|q| {
-            let touches = q.y1 + rise > p.y
-                && q.y0 < p.y + build.height_mm * 1000
-                && scene::within(&q.ring, [p.x, p.z], radius * 1000 + long);
-            let off_ground = q.y1 > p.y + BODY_LOW * 1000
-                && q.y0 < p.y + BODY_HIGH * 1000
-                && cut_round(&q.ring, [p.x, p.z], radius);
-            touches || off_ground
-        }) {
-            blocked.push(id);
-        }
+        out.push(Standing {
+            id,
+            at,
+            radius_mm: build.size.radius_mm(),
+            height_mm: build.height_mm,
+            long,
+        });
     }
-    blocked.sort();
-    Ok(blocked)
+    Ok(out)
 }
 
 /// A set-down as the clock thread takes it, for the checker.
@@ -252,9 +295,12 @@ pub struct Checked {
     pub open: bool,
     /// What its words named ([`Ask::named`]), asked the hiding rule again at the commit (#8921).
     pub named: [Option<Id>; 2],
-    /// Where in `parent` it goes, and what was near that point when it was chosen ([`came`]).
+    /// What it is put on, where in `parent` it goes, and what was near that point when it was chosen ([`came`]).
+    pub surface: Id,
     pub at: Vec3,
-    pub beside: BTreeMap<Id, Place>,
+    pub beside: BTreeMap<Id, Rests>,
+    /// Whether what it goes in and what it stands on were private to someone else when it was chosen ([`shut`]).
+    pub shut: [bool; 2],
 }
 
 /// The ask of intent `id` driving `body`: its thing, words and facing, or the reason it is not one. `at`: the tick's
@@ -558,7 +604,7 @@ pub fn check(
             header,
             mint,
         };
-        e4::plan_told(&mut w, &ask, a.at)
+        e4::plan_told(&mut w, &ask, a.at, a.clock)
     });
     // #8833: a place out of reach, with where to stand for it as a fact beside the words.
     let planned = planned.map_err(|n| far_told(n, open))?;
@@ -583,8 +629,9 @@ pub fn check(
     if let Some(o) = safety::refused(&found, |_| false) {
         return Err(refusal(safety::OVERLAPS, o.text()).into());
     }
-    let (parent, at) = (planned.chosen.parent, planned.chosen.pose.position);
-    let beside = beside(copy.tree(), parent, at, (a.thing, &souls));
+    let (parent, surface) = (planned.chosen.parent, planned.chosen.surface);
+    let at = planned.chosen.pose.position;
+    let beside = beside(copy.tree(), [parent, surface], at, (a.thing, &souls)).collect();
     Ok(Checked {
         thing: a.thing,
         body: a.body,
@@ -600,8 +647,10 @@ pub fn check(
         stood: stands.then_some((frame.node, position)),
         open: frame.node == open,
         named: a.named(),
+        surface,
         at,
         beside,
+        shut: not_ones_own(copy.tree(), [parent, surface], a.soul),
     })
 }
 
@@ -980,32 +1029,154 @@ pub fn part_verdict(v: &[replica::edit::Unsafe]) -> Result<(), PartRefusal> {
 /// hands carry.
 const BESIDE: u64 = 5_000_000;
 
-/// What rests in `parent` (in no place of it, and not moving) within [`BESIDE`] of point `at` of its frame, each where it
-/// is, but for `thing` and the bodies `souls`. Lookups only.
-fn beside(tree: &Tree, parent: Id, at: Vec3, (thing, souls): (Id, &[Who])) -> BTreeMap<Id, Place> {
-    let near = |p: Vec3| p.x.abs_diff(at.x) <= BESIDE && p.z.abs_diff(at.z) <= BESIDE;
-    tree.handle(parent)
-        .and_then(|h| tree.children(h))
-        .unwrap_or(&[])
-        .iter()
-        .filter_map(|&h| {
-            let n = tree
-                .node(h)
-                .filter(|n| n.slot().is_none() && n.moved().is_none())?;
-            let place = n.place().filter(|p| near(p.position))?;
-            let counts = n.id() != thing && souls.iter().all(|w| w.body != n.id());
-            counts.then(|| (n.id(), place))
+/// Where a thing rests: the node it is on or in, its place there when it is in one, and its pose.
+pub type Rests = (Id, Option<u64>, Place);
+
+/// What rests within [`BESIDE`] of point `at` of node `parent`, in `parent` or on `surface` (what the thing is put on),
+/// in a place that has a point or in none, but for `thing` and the bodies `souls`: what is carried goes with its body.
+/// Lookups only.
+fn beside<'a>(
+    tree: &'a Tree,
+    [parent, surface]: [Id; 2],
+    at: Vec3,
+    (thing, souls): (Id, &'a [Who]),
+) -> impl Iterator<Item = (Id, Rests)> + 'a {
+    let other = Some(surface).filter(|s| *s != parent);
+    [Some(parent), other]
+        .into_iter()
+        .flatten()
+        .filter_map(move |on| {
+            let spot = e4::across(tree, parent, at, on).ok()?;
+            Some((on, tree.handle(on)?, spot))
         })
-        .collect()
+        .flat_map(move |(on, h, spot)| {
+            let of = tree.children(h).unwrap_or(&[]).iter();
+            of.filter_map(move |&c| {
+                let n = tree.node(c).filter(|n| n.moved().is_none())?;
+                let place = n.place()?;
+                let point = match n.slot() {
+                    Some(slot) => slot_point(tree, h, slot)?,
+                    None => Vec3::ZERO,
+                };
+                let p = point.plus(place.position).ok()?;
+                let near = p.x.abs_diff(spot.x) <= BESIDE && p.z.abs_diff(spot.z) <= BESIDE;
+                let counts = near && n.id() != thing && souls.iter().all(|w| w.body != n.id());
+                counts.then(|| (n.id(), (on, n.slot(), place)))
+            })
+        })
 }
 
-/// A thing that came to rest near where `c` goes since it was chosen, if one did: two Souls who put something on one
-/// table in one moment are each planned on a table without the other's, so the second is planned again.
-pub fn came(tree: &Tree, c: &Checked) -> Option<Id> {
-    beside(tree, c.parent, c.at, (c.thing, &c.souls))
-        .into_iter()
-        .find(|(id, place)| c.beside.get(id) != Some(place))
-        .map(|(id, _)| id)
+/// A thing that a form or a crew brings to rest and that is not written yet ([`landing`]): the node it goes to, where in that
+/// node's frame, and whether it is only made then.
+pub struct Landing {
+    thing: Id,
+    on: Id,
+    at: Vec3,
+    turn: Quat,
+    made: bool,
+}
+
+/// The things `effects`, not written yet, move or make: each that goes to a place with a point or to none.
+pub fn landing<'a>(tree: &Tree, effects: impl Iterator<Item = &'a Effect>) -> Vec<Landing> {
+    let mut out = Vec::new();
+    let mut lands = |thing: Id, pose: &Pose, made: bool| {
+        let (on, turn) = (pose.frame.node, pose.orientation);
+        out.extend(point_in(tree, pose).map(|at| Landing {
+            thing,
+            on,
+            at,
+            turn,
+            made,
+        }));
+    };
+    for e in effects {
+        match &e.body {
+            Body::Transfer(TransferRec::Leave { node, pose, .. }) => lands(*node, pose, false),
+            Body::Changes(changes) => {
+                for c in changes {
+                    match &c.change {
+                        Change::Create { node, pose, .. } => lands(*node, pose, true),
+                        Change::Reparent { node, pose, .. } => lands(*node, pose, false),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Where `pose` is in the frame of the node it is on or in; none in a place with no point (a hand).
+fn point_in(tree: &Tree, pose: &Pose) -> Option<Vec3> {
+    let point = match pose.frame.slot {
+        Some(slot) => slot_point(tree, tree.handle(pose.frame.node)?, slot)?,
+        None => Vec3::ZERO,
+    };
+    point.plus(pose.position).ok()
+}
+
+impl Landing {
+    /// Whether it goes to `parent` or `surface`, within [`BESIDE`] of point `at` of `parent`.
+    fn near(&self, tree: &Tree, [parent, surface]: [Id; 2], at: Vec3) -> bool {
+        let close = |a: i64, b: i64| a.abs_diff(b) <= BESIDE;
+        [parent, surface].contains(&self.on)
+            && e4::across(tree, parent, at, self.on)
+                .is_ok_and(|p| close(p.x, self.at.x) && close(p.z, self.at.z))
+    }
+}
+
+/// Whether a thing came to rest where `c` goes since that was chosen: two Souls who put something on one table in one
+/// moment are each planned on a table without the other's, so the second is planned again. One that rests clear of it
+/// changes nothing. `lands` is what is put there and written after it, counted the same way; one only made then is
+/// not there to be measured, and counts wherever it is near. All of it is compared as a choice of place compares what
+/// lies there ([`Pairs`]).
+pub fn came(tree: &Tree, rules: &Rules, c: &Checked, lands: &[Landing]) -> bool {
+    let Some(own) = Boxes::outlines(c.outline.clone()) else {
+        return false;
+    };
+    let pairs = Pairs::default();
+    let own = (&own, &pairs);
+    let to = [c.parent, c.surface];
+    beside(tree, to, c.at, (c.thing, &c.souls)).any(|(id, rests)| {
+        c.beside.get(&id) != Some(&rests) && e4::meets(rules, tree, id, c.parent, own)
+    }) || land(tree, rules, lands, (c.thing, to, c.at), own)
+}
+
+/// Whether one of `lands` comes to rest where `thing` goes: at `at` of the first of `to`, put on the second, over `own`.
+fn land(
+    tree: &Tree,
+    rules: &Rules,
+    lands: &[Landing],
+    (thing, to, at): (Id, [Id; 2], Vec3),
+    own: (&Boxes<sim::activity::carry::Quad>, &Pairs),
+) -> bool {
+    lands.iter().any(|l| {
+        let there = (l.thing, l.on, l.at, l.turn);
+        l.thing != thing
+            && l.near(tree, to, at)
+            && (l.made || e4::will_meet(rules, tree, there, to[0], own))
+    })
+}
+
+/// Whether one of `lands`, not written yet, comes to rest where the world would put a thing down by `p` ([`came`]).
+pub fn lands_there(tree: &Tree, rules: &Rules, p: &e4::SetDown, lands: &[Landing]) -> bool {
+    let (c, pairs) = (&p.chosen, Pairs::default());
+    let goes = (c.thing, [c.parent, c.surface], c.pose.position);
+    Boxes::outlines(p.outline.clone())
+        .is_some_and(|own| land(tree, rules, lands, goes, (&own, &pairs)))
+}
+
+/// Which of `on` are private to someone other than `soul`.
+fn not_ones_own(tree: &Tree, on: [Id; 2], soul: Id) -> [bool; 2] {
+    on.map(|n| replica::who_may::private_to(tree, n, soul).is_some())
+}
+
+/// Whether what `c` goes in or stands on was made private to someone other than `soul` since that was chosen: it is
+/// planned again, so the words asked for choose as on a thing that was private all along.
+pub fn shut(tree: &Tree, c: &Checked, soul: Id) -> bool {
+    let now = not_ones_own(tree, [c.parent, c.surface], soul);
+    now.iter().zip(c.shut).any(|(now, then)| *now && !then)
 }
 
 /// The commit's lookups: the thing is still in the same hand of the same body, and its new parent still stands.
@@ -1091,4 +1262,86 @@ fn near_on(tree: &Tree, c: &Checked, on: Id, from: Vec3) -> Result<(), Told> {
         ),
         None => words(e4::WALK_NEARER),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use replica::effects::Envelope;
+    use replica::world_model::Audience;
+
+    /// #10498: what the world puts down from a ride waits while something else comes to rest there in the same tick, and
+    /// not for what comes to rest farther off, or is the same thing.
+    #[test]
+    fn i10498_what_lands_there_in_the_same_tick_is_seen() {
+        let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+        let (ground, left, new) = (id(1), id(2), id(3));
+        let tree = Tree::start(ground, Name::new("souls:zone").unwrap());
+        let rules = Rules {
+            kinds: BTreeMap::new(),
+            souls: std::collections::BTreeSet::new(),
+            audiences: BTreeMap::new(),
+            plain: BTreeMap::new(),
+            lends: BTreeMap::new(),
+            sizes: BTreeMap::new(),
+        };
+        let pose = |x: i64| Pose {
+            frame: Frame {
+                node: ground,
+                slot: None,
+            },
+            position: Vec3::new(x, 0, 0),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: ground,
+                height: 0,
+            },
+        };
+        let goes = e4::SetDown {
+            chosen: e4::Chosen {
+                thing: left,
+                parent: ground,
+                pose: pose(1_000_000),
+                surface: ground,
+                ring: 0,
+                k: 0,
+            },
+            entries: Vec::new(),
+            hand_off: None,
+            walk: false,
+            outline: vec![[[0, 0], [2_000_000, 0], [2_000_000, 9_000], [0, 9_000]]],
+            rest: None,
+        };
+        let lands = |node: Id, x: i64| {
+            let made = Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: ground,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: Change::Create {
+                        node,
+                        kind: Name::new("test:thing").unwrap(),
+                        pose: pose(x),
+                        audience: Audience::Everyone,
+                        fields: BTreeMap::new(),
+                    },
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            };
+            let lands = landing(&tree, std::iter::once(&made));
+            assert_eq!(lands.len(), 1);
+            lands_there(&tree, &rules, &goes, &lands)
+        };
+        assert!(lands(new, 1_500_000));
+        assert!(!lands(new, 60_000_000), "far off");
+        assert!(!lands(left, 1_500_000), "itself");
+        assert!(!lands_there(&tree, &rules, &goes, &[]));
+    }
 }

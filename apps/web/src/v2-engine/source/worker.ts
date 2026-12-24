@@ -15,6 +15,7 @@ import { happenedInPart } from './sound-record.ts';
 import { readChanged } from './changed.ts';
 import { same } from './same-record.ts';
 import { skyFields } from './sky-record.ts';
+import { shapeFields } from './shape-fields.ts';
 import { defaultFamilyOf } from './family-record.ts';
 import { BEHIND_US, CUT_US } from './clock.ts';
 import { LateWords, readWords } from './late-words.ts';
@@ -22,8 +23,9 @@ import { fieldsOf } from './kinds-state.ts';
 import { courseLeaves, courseOf, coursePlaces, type CoursePlaces } from '../course-samples.ts';
 import { GO_ON_US, stands } from '../still-time.ts';
 import { unreadFormat } from '../stream-format.ts';
+import { ifRead, Moving, roamOf } from './moving.ts';
 import {nativeId as key,carryFields,carryChangesInPart} from './carry-record.ts';
-import { moveRec } from './move-record.ts';
+import { gestureEvent } from './move-record.ts';
 import { backoffMs } from './backoff.ts';
 import { PollDue } from './poll-due.ts';
 import { PartAsk, varied, WAITS } from './part-ask.ts';
@@ -161,7 +163,6 @@ const SAID = 'souls:said';
 const SAID_PRIVATELY = 'souls:said-privately'; // #3775: who spoke in a private conversation, and when; no words
 const PLACE_NAME = 4;
 const ALIASES = 101, WHAT = 106, PLACE_IN = 107, PART_BOX = 108; // the catalog's fields (docs/design/soul-catalog.md)
-const MOVED = 'souls:form-move', RUN_ENDED = 'souls:form-ended';
 const NAME = 30;
 const DESCRIPTION = 31;
 const COURSE = 80; // a moving node's course (#3603)
@@ -183,6 +184,7 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   };
   const links = publicLinks(v.get(9), key); // C05 (#5345): membership and reservations, for the camera
   if (links) rec.links = links;
+  ifRead(Object.assign(rec, roamOf(f, encode)), replica.roamAt); // #10179: a thing the world itself moves, if the replica can say where it is or it has a look to stand in
   // The importer's fields share numbers with a kind's own state fields (a fridge's `open` is field 1): each is read
   // only in the shape the importer writes it.
   const o = f.get(1);
@@ -202,18 +204,12 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   // the open ground's palette (import-eden's field 103, `souls:<palette>`), which the page colours its ground by
   const palette = f.get(103);
   if (typeof palette === 'string' && f.has(25)) rec.groundPalette = palette;
-  if (Array.isArray(f.get(11))) rec.outline = rows(f.get(11));
+  shapeFields(rec, f);
   if (Array.isArray(f.get(12))) rec.solids = rows(f.get(12));
-  if (Array.isArray(f.get(13))) rec.slots = rows(f.get(13));
-  if (f.has(14)) rec.surfaces = (f.get(14) as unknown[][]).map((r) => [num(r[0]), rows(r[1])!]);
   const ways = wayRows(f.get(21), key); // E205: a floor's stair and ladder links (`sim::links::F_STAIRS`)
   if (ways) rec.ways = ways;
-  if (Array.isArray(f.get(16))) rec.line = rows(f.get(16));
-  if (f.has(17)) rec.lineWidth = num(f.get(17));
-  if (f.has(18)) rec.waterLevel = num(f.get(18));
   // C06: a doorway's owning end, `[link, kind, x, z, yaw mdeg, width, height]` (import-eden's field 22), for the space map
   if (Array.isArray(f.get(22))) rec.doorways = (f.get(22) as unknown[]).flatMap((r) => (Array.isArray(r) && r.length >= 7 ? [r.slice(2, 7).map(num)] : []));
-  if (f.has(23)) rec.scale = num(f.get(23));
   if (f.has(24)) rec.tileSize = num(f.get(24));
   const tiles = f.get(25);
   if (Array.isArray(tiles)) rec.tiles = (tiles as unknown[][]).map((t) => [num(t[0]), num(t[1]), t[2] as Uint8Array, t[3] as Uint8Array]);
@@ -242,10 +238,6 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   if (Array.isArray(inside) && Array.isArray(inside[0])) rec.placeIn = { building: key(inside[0] as IdValue), level: inside.length > 1 ? num(inside[1]) : null };
   const box = f.get(PART_BOX);
   if (Array.isArray(box) && box.length === 6) rec.partBox = box.map(num);
-  // R4 (0.134): a creator's tint, `[part, rgb]` rows (field 145)
-  const tint = f.get(145);
-  const text = (t: unknown) => (typeof t === 'string' ? t : t instanceof Uint8Array ? new TextDecoder().decode(t) : null);
-  if (Array.isArray(tint)) rec.tint = tint.flatMap((r) => (Array.isArray(r) && r.length === 2 && text(r[0]) !== null ? [[text(r[0])!, num(r[1])] as [string, number]] : []));
   carryFields(rec,f); // membership, holds and (#5134) where an activity's node holds its slots' riders
   const fields = fieldsOf(f); // #3871: its kind's state, by field number
   if (fields) rec.fields = fields;
@@ -260,10 +252,6 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   const family = defaultFamilyOf(f); // #5068: what the world's default body is made of (the world node's field 146)
   if (family) rec.family = family;
   return rec;
-}
-
-function runKey(run: unknown): string | undefined {
-  return run === undefined ? undefined : typeof run === 'number' || typeof run === 'bigint' ? String(run) : key(run as IdValue);
 }
 
 type StreamPointer = Pointer & { header: string; baseline?: string; generation?: string; legacyVersion?: number; legacyNext?: number; legacyHash?: string; handoffFrom?: string };
@@ -480,6 +468,7 @@ async function run(stream: URL) {
     const s = under.get(n.parent);
     if (s?.delete(n.id) && !s.size) under.delete(n.parent);
   };
+  const moving = new Moving(); // #10179
   const onCourse = () => [...coursed].filter(id => drawn.has(id)).map(id => known.get(id)!);
   const observe = (nodes: NodeRec[], removed: string[], samples: PartRec['samples'], rest?: Omit<PartRec, 'nodes' | 'removed' | 'samples'>) => {
     const ending: NodeRec[] = [];
@@ -528,10 +517,12 @@ async function run(stream: URL) {
     // First-day round 4: when each still thing on a course moves on (a balloon at its stop takes off). A part that spans
     // the kept time's start also says it as of that start, as the parts before it, which are given none, would have.
     const leaves = kept ? { ...(rest.from < keepFrom ? courseLeaves(replica.courseAt, onCourse(), keepFrom) : {}), ...courseLeaves(replica.courseAt, onCourse(), rest.to) } : {};
+    moving.know(nodes, removed, rest?.from);
+    const moved = rest && moving.rows(replica.roamAt, drawn, rest.to);
     // #5584: a node this part removed (not one only hidden: it is still known), in a frame that is still drawn
     const ended = new Set(gone.filter(id => !known.has(id)));
     const removedSamples = ended.size ? samples.filter(s => ended.has(s[0]) && drawn.has(s[1])) : [];
-    if (rest) post({ t: 'part', p: { ...rest, nodes: visible, removed: gone, samples: samples.filter(s => drawn.has(s[0])), ...(removedSamples.length ? { removedSamples } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}) } }, transfer);
+    if (rest) post({ t: 'part', p: { ...rest, nodes: visible, removed: gone, samples: samples.filter(s => drawn.has(s[0])), ...(removedSamples.length ? { removedSamples } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(moved ? { moved } : {}) } }, transfer);
     else post({ t: 'snapshot', s: { nodes: visible, removed: gone } }, transfer);
     letWordsGo();
   };
@@ -696,15 +687,7 @@ async function run(stream: URL) {
           private: { conversation: key(conv), members: ((f.get(3) ?? []) as IdValue[]).map(key) } });
         continue;
       }
-      if (e.get(1) === MOVED || e.get(1) === RUN_ENDED) {
-        const f = e.get(2) as Map<number, unknown>;
-        try {
-          if (e.get(1) === RUN_ENDED) runEnds.push({ body: key(f.get(2) as IdValue), at: num(e.get(4)), how: text.decode(f.get(3) as Uint8Array), ...(f.has(1) ? { run: runKey(f.get(1)) } : {}) });
-          else moves.push(moveRec(f.get(3) as Map<number, unknown>, f.get(1)));
-        } catch { /* a record the page cannot read is not drawn */ }
-        continue;
-      }
-      if (e.get(1) !== SAID) continue;
+      if (gestureEvent({ moves, runEnds }, e.get(1), e.get(2), num(e.get(4))) || e.get(1) !== SAID) continue;
       const f = e.get(2) as Map<number, unknown>, ref = refOf(f.get(1));
       if (ref) said.push({ speaker: key(e.get(3) as IdValue), at: num(e.get(4)), length: num(f.get(4)), reach: num(f.get(2)), ref, words: null });
     }
@@ -745,7 +728,8 @@ async function run(stream: URL) {
       leaves = courseLeaves(replica.courseAt, onCourse(), to);
       coursedTo = ahead!;
     }
-    post({ t: 'pointer', p: { ...ptr, quietUntil: quiet, ...(standing ? { stands: true } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(ask?.asked ? { asks: { asked: ask.asked, early: ask.early, fallbacks: ask.fallbacks, looks: ask.looks, lateTurns: ask.lateTurns } } : {}) } });
+    const moved = to === null ? undefined : moving.rows(replica.roamAt, drawn, to); // #10179: a still world's go on too
+    post({ t: 'pointer', p: { ...ptr, quietUntil: quiet, ...(moved ? { moved } : {}), ...(standing ? { stands: true } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(ask?.asked ? { asks: { asked: ask.asked, early: ask.early, fallbacks: ask.fallbacks, looks: ask.looks, lateTurns: ask.lateTurns } } : {}) } });
   };
   // #6354: the first install is tried until it holds, as the first pointer is read: a refused or unanswered header or
   // baseline at page start (a 503, a dropped connection, a release swapping the stream) is said and tried again, the

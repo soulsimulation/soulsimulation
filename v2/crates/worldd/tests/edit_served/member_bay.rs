@@ -98,7 +98,7 @@ fn four_bodies_two_metres_tall_fill_every_place_of_a_shade() {
 /// #8145: two of them with two of the usual height, who walk and stand under what the others go round: each is judged by
 /// its own head, in whichever order they joined.
 #[test]
-#[ignore = "nightly: two whole joined builds (#8145)"]
+#[ignore = "nightly: three whole joined builds (#8145)"]
 fn two_tall_and_two_usual_bodies_fill_every_place_of_a_bay() {
     tall("mixed-bay", BAY, ["tall", "usual", "tall", "usual"]);
     tall(
@@ -106,16 +106,27 @@ fn two_tall_and_two_usual_bodies_fill_every_place_of_a_bay() {
         BAY,
         ["usual", "usual", "tall", "tall"],
     );
+    tall(
+        "mixed-bay-tall-first",
+        BAY,
+        ["tall", "tall", "usual", "usual"],
+    );
 }
 
 #[test]
-#[ignore = "nightly: two whole joined builds (#8145)"]
+#[ignore = "nightly: three whole joined builds (#8145)"]
 fn two_tall_and_two_usual_bodies_fill_every_place_of_a_shade() {
     tall("mixed-shade", ROOF, ["tall", "usual", "tall", "usual"]);
     tall(
         "mixed-shade-tall-last",
         ROOF,
         ["usual", "usual", "tall", "tall"],
+    );
+    // The two tall ones set out for the cloth from its two ends and meet between the rails.
+    tall(
+        "mixed-shade-tall-first",
+        ROOF,
+        ["tall", "tall", "usual", "usual"],
     );
 }
 
@@ -310,6 +321,41 @@ pub(super) fn try_edit_from(
         return got;
     }
     panic!("stale setup")
+}
+
+/// The creator takes back what they did last, asked from intent `first` on.
+pub(super) fn undo_from(w: &Seeded, socket: &Path, author: (Id, Actor), first: u64) -> Got {
+    asks_from(w, socket, author, first, &Asked::Undo)
+}
+
+/// The creator's undo or redo, asked from intent `first` on.
+pub(super) fn asks_from(
+    w: &Seeded,
+    socket: &Path,
+    author: (Id, Actor),
+    first: u64,
+    asked: &Asked,
+) -> Got {
+    let mut maker = connect_socket(socket);
+    maker
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    let mut basis = 0;
+    for seq in first..first + 20 {
+        let bytes = asked_intent(w, author.1, seq, basis, asked);
+        maker
+            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        maker.write_all(&bytes).unwrap();
+        clock_sent(&maker, clock_of(&w.dir).as_ref(), author.0, seq);
+        let got = socket_end(&mut maker);
+        if got.reason == "edit.stale" || got.reason == "edit.body-stale" {
+            basis = got.version;
+            continue;
+        }
+        return got;
+    }
+    panic!("the world went on at each")
 }
 
 // A proposal names its place. Its Create change names the activity that must start.
@@ -802,7 +848,8 @@ fn run_build_as(
                                 temporary && n == 13 && pending == "member.crew-missing";
                             // #8145: a tall one shut in between low parts and its mates changes places with one of them.
                             let instead = pending == "member.place-unreachable"
-                                && text(3).contains("too low on its way there for its head");
+                                && text(3)
+                                    .contains("little room beside something too low for its head");
                             if !pending.is_empty() && !joining && !releasing && !instead {
                                 panic!(
                                     "{} us before {remaining} {last} {pending} {} goals={children:?} seated={placed:?}",

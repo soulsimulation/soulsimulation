@@ -25,8 +25,8 @@
 
 use super::Turn;
 use super::scene::{
-    Doorway, F_WHILE_JOINED, FLOOR, Scene, Surface, TREAD_DEPTH, Terrain, Water, Xz, high_edges,
-    kind_of, looks_about, may_fill, span_of, surfaces_held, xform_to,
+    Doorway, F_WHILE_JOINED, FLOOR, Scene, Surface, TREAD_DEPTH, Terrain, Water, Xz, drawn_box,
+    high_edges, kind_of, looks_about, may_fill, span_of, surfaces_held, xform_to,
 };
 use super::{Meet, OpenGround, Piece, SQUARE, Wet, prepare_on};
 use replica::ids::Id;
@@ -212,6 +212,15 @@ impl Index {
         bb: [i64; 4],
         skip: Id,
     ) -> impl Iterator<Item = &super::scene::Solid> {
+        self.boxes_near(bb, skip).map(|(_, s)| s)
+    }
+
+    /// [`Self::solids_near`], each with the child of the ground whose it is.
+    pub fn boxes_near(
+        &self,
+        bb: [i64; 4],
+        skip: Id,
+    ) -> impl Iterator<Item = (Id, &super::scene::Solid)> {
         self.parts
             .iter()
             .filter(move |(k, p)| {
@@ -220,7 +229,7 @@ impl Index {
                         b[0] <= bb[2] && bb[0] <= b[2] && b[1] <= bb[3] && bb[1] <= b[3]
                     })
             })
-            .flat_map(|(_, p)| p.scene.solids.iter())
+            .flat_map(|(k, p)| p.scene.solids.iter().map(move |s| (*k, s)))
     }
 
     /// The child of the ground whose part of the scene holds the doorway `link` (a step off one of its floors, a
@@ -379,11 +388,21 @@ fn water_order(tree: &Tree, gh: Handle, parts: &BTreeMap<Id, Part>) -> Vec<(Id, 
 /// How far past the open ground's extent a thing may stand on a ground with no terrain, µm (#3958): 100 m.
 pub const REACH: i64 = 100_000_000;
 
+/// The most that the first things on a ground with no terrain and nothing on it may span together on an axis, µm
+/// (#10471): 4 km. They are the ground's extent from then on.
+pub const FIRST_SPAN: i64 = 4_000_000_000;
+
+/// How far past the open ground a path, a fence or a planted area may be drawn, µm (#10490): 1 km.
+pub const DRAWN_PAST: i64 = 1_000_000_000;
+
 /// Why the nodes `changed` leave something off the open ground `ground` (#3958), read from the tree `after` they were
 /// changed into from `before`: a child of the ground whose geometry reaches past the ground's extent. The extent is
 /// the box the terrain's tiles cover, or, with no terrain, the box of the ground's children's origins grown by
 /// [`REACH`], each joined with the changed children's old bounds (a thing already there may stay). The open ground is
 /// cut in squares over its whole extent, so a thing far off it would have the walkers' maps cut squares without end.
+/// The first things on a ground with neither terrain nor children make its extent, up to [`FIRST_SPAN`] (#10471).
+/// What is drawn along a line or over an outline of its own ([`drawn_box`]) is held to that extent and [`DRAWN_PAST`]
+/// past it (#10490).
 pub fn off_ground(
     before: &Tree,
     after: &Tree,
@@ -430,25 +449,73 @@ pub fn off_ground(
         }
     }
     let Some(extent) = extent else {
-        return Ok(None);
+        let mut first = None;
+        for k in index.children(after, changed) {
+            if let Some(h) = after.handle(k)
+                && let Some(b) = reach(after, ga, h)?
+            {
+                first = Some(join(first, b));
+            }
+        }
+        for &k in changed {
+            if let Some(h) = after.handle(k)
+                && let Some(b) = drawn_box(after, ga, h)?
+            {
+                first = Some(join(first, b));
+            }
+        }
+        return Ok(first.and_then(|b| {
+            let [w, d] = [0, 1].map(|k| b[k + 2].saturating_sub(b[k]));
+            // Whole metres, rounded up: what is over the most reads as more than it.
+            let m = |v: i64| v / 1_000_000 + i64::from(v % 1_000_000 > 0);
+            (w > FIRST_SPAN || d > FIRST_SPAN).then(|| {
+                format!(
+                    "the first things on the open ground span {} m by {} m; with no terrain they span at most {} m; \
+                     next: place them nearer to each other",
+                    m(w),
+                    m(d),
+                    m(FIRST_SPAN)
+                )
+            })
+        }));
     };
+    let past = |b: [i64; 4], e: [i64; 4]| b[0] < e[0] || b[1] < e[1] || b[2] > e[2] || b[3] > e[3];
+    let mm = |b: [i64; 4]| {
+        let [x0, z0, x1, z1] = b.map(|v| v / 1000);
+        format!("x {x0} to {x1} mm, z {z0} to {z1} mm")
+    };
+    for &k in changed {
+        let Some(h) = after.handle(k) else { continue };
+        let b = match drawn_box(after, ga, h) {
+            Ok(Some(b)) => b,
+            Ok(None) => continue,
+            Err(e) => return Ok(Some(format!("{}'s line or outline: {e}", show(k)))),
+        };
+        // One drawn farther off before may stay there.
+        let was = before
+            .handle(k)
+            .and_then(|h| drawn_box(before, gb, h).ok()?);
+        let most = join(was, grow(extent, DRAWN_PAST));
+        if past(b, most) {
+            return Ok(Some(format!(
+                "{} is drawn over {}; it may be drawn from {}; next: draw it nearer to the ground",
+                show(k),
+                mm(b),
+                mm(most)
+            )));
+        }
+    }
     for k in index.children(after, changed) {
         let Some(h) = after.handle(k) else { continue };
         let Some(b) = reach(after, ga, h)? else {
             continue;
         };
-        if b[0] < extent[0] || b[1] < extent[1] || b[2] > extent[2] || b[3] > extent[3] {
+        if past(b, extent) {
             return Ok(Some(format!(
-                "{} reaches x {} to {} mm, z {} to {} mm, past the open ground's x {} to {} mm, z {} to {} mm",
+                "{} reaches {}, past the open ground's {}",
                 show(k),
-                b[0] / 1000,
-                b[2] / 1000,
-                b[1] / 1000,
-                b[3] / 1000,
-                extent[0] / 1000,
-                extent[2] / 1000,
-                extent[1] / 1000,
-                extent[3] / 1000
+                mm(b),
+                mm(extent)
             )));
         }
     }

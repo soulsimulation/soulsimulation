@@ -230,7 +230,8 @@ impl W {
     /// hands an edit's and an undo's.
     fn install(&mut self, mut maps: PreparedMaps, part: Arc<Part>) {
         let map = maps.checker.take();
-        self.walkers.install(maps.live, &part).expect("installed");
+        let live = maps.live.take().expect("prepared");
+        self.walkers.install(live, &part).expect("installed");
         self.checker.add(Taken {
             seed: None,
             parts: vec![Committed {
@@ -249,7 +250,7 @@ impl W {
         // The checker's town catches up with the edits committed since, before the undo is looked at.
         self.checker.on(&copy, Some(self.ground), false);
         let (actor, live) = (self.actor(), &mut self.live);
-        let effects = self.history.preview(redo, live, &self.world, actor, 9);
+        let would = self.history.preview(redo, live, &self.world, actor, 9);
         let sizes = CLASSES.into_iter().enumerate();
         let sizes = sizes.map(|(k, s)| (Id::new(Scope([0x77; 16]), k as u64 + 1).unwrap(), s));
         let before = safety::cuts();
@@ -258,9 +259,10 @@ impl W {
                 actor,
                 creator: Some(self.world.creator),
                 redo,
-                effects: effects.expect("an undo"),
+                would: would.expect("an undo"),
                 copy: &copy,
                 kinds: &self.world.kinds,
+                entries: &Arc::new(Json::Obj(Vec::new())),
                 moving: &[],
                 sizes: &sizes.collect(),
                 source: Some(source),

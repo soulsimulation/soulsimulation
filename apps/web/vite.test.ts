@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { checkPhaseOne, grownSinceMain, kindBounds, phaseOne, PHASE_ONE_CEILING } from './vite.config.ts';
+import { checkPhaseOne, grownSinceMain, kindBounds, kindModels, phaseOne, PHASE_ONE_CEILING } from './vite.config.ts';
+import { LOOKS } from './src/creatures/looks.ts';
 
 // #8653: 145 kinds declare the one point a hand holds them by; the page's copy dropped it, so a hand went to a thing's foot
 // and the thing was drawn its grip's height inside the table it was taken from or put on.
@@ -26,11 +27,12 @@ test('#10093: what an entry says of its ride goes with its looks', () => {
   const context = { addWatchFile(f: string) { read.push(f); }, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
   (plugin.configResolved as (c: { command: string }) => void)({ command: 'build' });
   (plugin.transform as (this: typeof context, code: string, id: string) => unknown).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
-  const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, { ride?: object; points?: Record<string, object> }>; let rides = 0;
-  for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as { kind: string; ride?: { ground: string; returns: boolean; stops: string[] }; points?: Record<string, object> }; if (!looks[e.kind]) continue;
-    assert.deepEqual(looks[e.kind].ride, e.ride && { ground: e.ride.ground, returns: e.ride.returns, stops: e.ride.stops }, e.kind);
-    for (const s of e.ride?.stops ?? []) assert.deepEqual(looks[e.kind].points?.[s], e.points![s], `${e.kind}: where its stop ${s} is`); if (e.ride) rides++; }
-  assert.ok(rides >= 4, `${rides} rides`);
+  const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, { ride?: object; points?: Record<string, object> }>; const rides: string[] = [];
+  for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as { kind: string; ride?: { ground: string; returns: boolean; stops?: string[] }; points?: Record<string, object> }; if (!looks[e.kind]) continue;
+    // The page's copy is JSON: a ride without stops of its own (#10182: it calls at stops that stand in the world) has none there.
+    assert.deepEqual(looks[e.kind].ride, e.ride && JSON.parse(JSON.stringify({ ground: e.ride.ground, returns: e.ride.returns, stops: e.ride.stops })), e.kind);
+    for (const s of e.ride?.stops ?? []) assert.deepEqual(looks[e.kind].points?.[s], e.points![s], `${e.kind}: where its stop ${s} is`); if (e.ride) rides.push(e.kind); }
+  assert.ok(rides.length >= 4 && rides.includes('eden:open_bus'), `the rides: ${rides}`);
 });
 
 test('physical entries with roles retain their shape, state and declared slot posture; activities stay object-free', async () => {
@@ -97,4 +99,16 @@ test('past the ceiling the build also names the first phase files that grew sinc
   assert.throws(() => checkPhaseOne({ total: 2, modules }, 1, () => grown), /Grown since main \(source bytes\): apps\/web\/src\/new\.ts \+400; apps\/web\/src\/a\.ts \+300\. Largest/);
   assert.equal(grownSinceMain(modules, () => { throw Error('no git'); }, () => 1), null);
   assert.throws(() => checkPhaseOne({ total: 2, modules }, 1), /Grown since main \(source bytes\): unknown/);
+});
+
+test('a kind whose entry names a look of its own is said with it: beside its shape, and to the workers (#10510)', () => {
+  const emitted = new Map<string, string>(), context = { addWatchFile() {}, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
+  const of = (plugin: ReturnType<typeof kindBounds>, id: string) => { (plugin.configResolved as ((c: { command: string }) => void) | undefined)?.({ command: 'build' }); return (plugin.transform as unknown as (this: typeof context, code: string, id: string) => { code: string } | null).call(context, '', id); };
+  const models = JSON.parse(of(kindModels(), '/src/v2-engine/source/kind-models.ts')!.code.match(/export const KIND_MODELS = (.*);/)![1]) as Record<string, string>;
+  assert.equal(models['eden:bugbot'], 'look:bugbot');
+  // Hundreds of entries name a look the page has not: only what roams is said, and each of those the page has.
+  for (const [kind, look] of Object.entries(models)) assert.ok(Object.hasOwn(LOOKS, look), `${kind}: ${look}`);
+  assert.equal(of(kindModels(), '/src/v2-engine/source/worker.ts'), null);
+  of(kindBounds(), '/src/v2-engine/source/kind-bounds.ts'); const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, { looks: { model?: string } }>;
+  assert.deepEqual(Object.fromEntries(Object.entries(looks).flatMap(([k, e]) => e.looks.model ? [[k, e.looks.model]] : [])), Object.fromEntries(Object.entries(models).filter(([k]) => looks[k])));
 });

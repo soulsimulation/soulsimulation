@@ -59,12 +59,14 @@ observation returns `history-none`; the existing previous-day search covers wind
 are immutable at `bundles/<day>/<start>-<SHA-256>`. Extending an open window produces a new key and CAS-replaces only
 that start's row in the day index. Older cached indices still name exact unchanged bytes for sixty seconds: then the
 copy that no index names goes, in the store and in the world's folder (a page keeps an index for five seconds and gives
-a read thirty). A copy that cannot be deleted is said once and tried again, and the next start removes what a stop left.
+a read thirty). They go at most sixteen at a time, on the thread that saves. One that the folder's own index still names
+stays until the newer index is placed there. A copy that cannot be deleted is said once and tried again, and the next
+start removes what a stop left.
 A minute, once begun, is never opened again: a record that is a tick older than the one before it stands in the minute
 that is open. Replaying the same base and source rebuilds the same bundle and event/count index hashes.
 
-The server mirrors only the validated header, bundles, bundle day indices, and `history/everyone` event/count
-objects into the existing world `history/` export, using atomic writes and refusing symlink traversal. The public
+The server mirrors only the validated header, bundles, bundle day indices, the files of large grounds and
+`history/everyone` event/count objects into the existing world `history/` export, using atomic writes and refusing symlink traversal. The public
 pointer names `history/`, resolved by the existing configured world history URL. Private base, checkpoint, source,
 range, head and input objects remain private. This export does not add a proxy route or a storage lifecycle.
 
@@ -72,8 +74,10 @@ A file system cannot hold a day's event index at `events/<day>` and its split ho
 day has a split hour, its index sits in the day's directory as `events/<day>/day`; an index placed earlier as a file
 moves there. The viewers' origin serves it at the day's URL, so readers fetch the same keys. A copy the mirror cannot
 place is skipped: the store holds it, `health.json` counts it (`history_export`: `faults`, `last`), and each key is
-logged once. Bytes that fail their check (header, index, bundle, event or count) are still refused, so a corrupt
-archive stops the start.
+logged once. A file of a large ground is written once and never again, so one that was skipped is copied again as a
+day's index is written, sixteen at most each time (#10197). Bytes that fail their check (header, index, bundle, event
+or count) are still refused, so a corrupt archive stops the start; a ground's file that does is skipped with one line,
+and a page that looks for that square of the past finds none.
 
 A served world places its copies on a thread of its own (#8031), so the archiver's next store write never waits for
 the last one's copy: a key written again before its copy is placed waits once, with its newest bytes, and stays in
@@ -97,6 +101,7 @@ a store path inside a value is a byte string, since text in v2 is always a name.
 | `archive/day/<day>` | A **manifest**: `{1: format, 2: world day, 3: [[key, epoch, first record, records, SHA-256], ...], 4: previous day's manifest}` | Each time its day gains an object, over the version it read (`If-Match`) |
 | `archive/head` | The **head**: `{1: format, 2: root id, 3: root kind, 4: newest manifest}` | When a new day's first object is written |
 | `bundles/<day>/<start µs>` | A **bundle**, deflated (RFC 1951): `{1: format, 2: header hash, 3: start µs, 4: length µs, 5: snapshot, 6: view}` | Once, create-only, when its window closes |
+| `history/f/<hash>` | A file of a large ground ([viewer-cache.md](viewer-cache.md), rule 7): a sheet or a square, by the hash of what it holds | Once, before the first bundle that names it; kept as long as the world's archive |
 | `bundles/<day>/index` | A **day index**: `{1: format, 2: day, 3: [[start µs, key, SHA-256 before deflate], ...]}` | When the day closes, and at shutdown; empty, ahead of its first bundle, when the day before is first written, so the day after a day with a bundle has an index from its first minute, still or not. A day after a still day has none until its first bundle |
 | `history/everyone/events/<day>` | A **day of the event index** (V4): `{1: format, 2: day, 4: [kind, ...], 5: [[at µs, kind number, node, actor], ...], 6: [split hour, ...]}`, the rows of its hours that have no object of their own | When a later day's event arrives, and at shutdown |
 | `history/everyone/events/<day>/<hour>` | An **hour of the event index** (V4), an hour of 1,000 events or more: as a day's, with `3: hour` | When a later hour's event arrives, and at shutdown |
@@ -145,11 +150,39 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    and a window the remake no longer writes is gone after it (#8939): once the run has passed a window, a bundle the
    last run left there that it did not write again leaves its day's index and then the store (`Shelf::drop_stale`;
    a fork's open, which makes every window again, drops them all at once). A served world's export copy goes with
-   it. **A bundle is stored deflated** (#3284,
+   it. A bundle that is made again and that the store has as it was made is neither sent nor read back (#10008): the
+   store's list, which a start reads anyway, gives each object's size and ETag, and the ETag of an object put in one
+   piece is the MD5 of its bytes. Any other ETag, or a list without them (the folder store's), and the bundle is
+   written if none is there, else read and compared. **A bundle is stored deflated** (#3284,
    `bundle_stored`): its snapshot repeats in every bundle and is most of a quiet minute's bytes, and deflates to about
    a twentieth. The day index names the SHA-256 of the bytes before deflate, so a reader inflates (to a limit) and
    then checks, and a bundle made again is equal by what it holds, not by how it was compressed. Measured below
    (rule 14).
+   **A large ground is not in its bundles (#10197).** A bundle holds the public state at its start, a fork's twice, as
+   its snapshot and its baseline. With a ground of 4 km a side that was 86 MB in every minute in which something
+   happened, and a fork's 172 MB, more than a bundle may inflate to. A ground in more than 49 squares of 256 m, in a world whose header
+   keeps tiles in blocks, stands there as its sheets' names, as in the viewers' stream, and a land edit as the new
+   names (`replica::stream::named`). The sheets and squares are files of their own, `history/f/<hash>`, stored once
+   each. One that a start reads and finds damaged in the store is removed there, and the start's remake writes it again (a
+   fork's at its next start). A start reads those its export directory lacks or that are pending, and every one at each
+   16th start or a week after it last did. They go only with the minutes that need them (below), or with the world's
+   whole archive. Every other world's bundles are as they were, byte for byte, and a bundle from before, its ground in
+   it, is read as ever.
+   **The oldest hours may be thinned (#10378).** Without a limit every minute stays for good. A world given one
+   (`WORLDD_HISTORY_MOST_BYTES`, [operations](../../docs/operations.md)) keeps every minute until its bundles and its
+   ground's files weigh more than it, each file counted as 16 KiB at least; then the oldest hour keeps its first
+   minute only, then the next (`Shelf::thin`, `v2/tools/archive/src/thin.rs`). The hour of the newest minute and the
+   one before it stay whole. When no hour is left to thin nothing more goes, and `health.json` says so.
+   A minute that stays needs no other: it holds the public state at its start. A ground's file goes when no minute that
+   stays needs it, from the first minute that named it to the last, and only after those minutes are gone.
+   The order: `history/kept`, the mark, says before which world time only the first minute of each hour is kept; then
+   the day's index is written without the others, its key 4 saying the same for that day; a minute later their bundles
+   go, a few at a time and at most once a second, and a minute after those the files. A folder that did not take that
+   index (a full disk) is given it again each minute, and keeps the minutes it names until a minute after it has. The archiver's thread does it, never
+   the clock's, one hour at a time, after it has asked for the world's claim. Every start goes by the mark as it makes
+   the history again, so it finishes what an end in the middle left and brings nothing back. The archive's objects and
+   the event index are never thinned: with the mark removed, a start makes every minute again, byte for byte.
+   A fork's history is its own: it is made from the fork's checkpoint, never from its parent's minutes.
 7. **No words.** A record holds text by reference only (`{21: id}`, T8 and K4), so objects and bundles do too. Words
    reach a viewer beside a reference, at delivery ([audience.md](audience.md) rule 8), never from history. The check
    decodes every object, record and bundle, refuses a reference with words beside it, and searches the bytes for every
@@ -160,7 +193,8 @@ a store path inside a value is a byte string, since text in v2 is always a name.
 8. **A seek** (`archive::seek`, applied by `replica::history::seek::state_at`, which builds for WASM) gives the public
    state at world time `t`: it reads the day's bundle index, takes the last bundle that starts at or before `t` (a
    day with none, or with no index after a still day, sends it to the day before, back to the newest day that has
-   one: a year at most, never before day 0), inflates it, checks it by the SHA-256 the index names,
+   one: a year at most, never before day 0; in a thinned hour that is the hour's first minute, and the index's key 4
+   says that more happened after it), inflates it, checks it by the SHA-256 the index names,
    and applies the bundle's records up to `t` on its snapshot. Two requests, nothing kept between seeks. The state is
    the history level's: motion samples less than a second apart are thinned (rule 5).
 9. **The event index** is a view, keyed by audience; only the public audience's (`everyone`) is built. Each public

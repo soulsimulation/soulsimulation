@@ -230,6 +230,12 @@ fn serve_clocked_env(w: &Seeded, socket: &Path, envs: &[(&str, &str)]) -> Served
     let mut all = envs.to_vec();
     all.push(("WORLDD_TEST_CLOCK", "1"));
     let s = serve_env(w, socket, None, &all);
+    on_test_clock(w, socket);
+    s
+}
+
+/// The world of `w`, served on `socket` with the test clock, is run by the test from here.
+fn on_test_clock(w: &Seeded, socket: &Path) {
     CLOCKED.lock().unwrap().insert(socket.to_owned());
     CLOCKS.lock().unwrap().insert(
         w.dir.clone(),
@@ -241,7 +247,6 @@ fn serve_clocked_env(w: &Seeded, socket: &Path, envs: &[(&str, &str)]) -> Served
             answered: Default::default(),
         })),
     );
-    s
 }
 
 /// `d` of world time: on the test clock the world runs that many ticks on; on the wall clock, a sleep.
@@ -1393,9 +1398,30 @@ struct Got {
     detail: String,
     /// Where a refusal says to stand (its field 9).
     stand: Option<replica::intents::Stand>,
+    /// What an undo left as it is (its field 12).
+    left: Vec<LeftAsIs>,
     version: u64,
     names: BTreeMap<u64, Id>,
     entries: Vec<u64>,
+}
+
+/// A thing, its fact, the fact's field, why it was left, and who or what.
+type LeftAsIs = (Id, String, Option<u64>, String, Option<Id>);
+
+fn read_left(v: &Value) -> LeftAsIs {
+    let Value::Map(m) = v else {
+        panic!("a fact left")
+    };
+    let id = |k| m.get(&k).map(|v| replica::effects::read_id(v).unwrap());
+    let text = |k| match m.get(&k) {
+        Some(Value::Text(t)) => t.as_str().to_owned(),
+        _ => panic!("a text"),
+    };
+    let field = m.get(&3).map(|v| match v {
+        Value::Uint(n) => *n,
+        _ => panic!("a field"),
+    });
+    (id(1).expect("a thing"), text(2), field, text(4), id(5))
 }
 
 fn read_answer(v: &Value) -> Got {
@@ -1428,6 +1454,10 @@ fn read_answer(v: &Value) -> Got {
             _ => String::new(),
         },
         stand: a.get(&9).and_then(replica::intents::Stand::from_value),
+        left: match a.get(&12) {
+            Some(Value::Array(all)) => all.iter().map(read_left).collect(),
+            _ => Vec::new(),
+        },
         version,
         names: match a.get(&6) {
             Some(Value::Map(names)) => names
@@ -4265,8 +4295,8 @@ async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refuse
     );
     let seat = replica::world_model::show(chair);
     assert!(
-        jumped.detail.contains(&format!("held sitting by {seat}"))
-            && jumped.detail.contains("a rise ends it"),
+        jumped.detail.contains(&format!("sitting in {seat}"))
+            && jumped.detail.contains("next: rise, then ask again"),
         "the refusal names the seat and the rise: {}",
         jumped.detail
     );
@@ -4277,6 +4307,8 @@ async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refuse
     assert_eq!(rose.kind, 1, "still seated, so it rises: {rose:?}");
 }
 
+#[path = "edit_served/added_place.rs"]
+mod added_place;
 #[path = "edit_served/arrival_point.rs"]
 mod arrival_point;
 #[path = "edit_served/asked_places.rs"]
@@ -4364,14 +4396,22 @@ mod edge_walk;
 mod edit_order;
 #[path = "edit_served/entries_back.rs"]
 mod entries_back;
+#[path = "edit_served/far_ground.rs"]
+mod far_ground;
 #[path = "edit_served/field_audience.rs"]
 mod field_audience;
+#[path = "edit_served/kinds_shown.rs"]
+mod kinds_shown;
+#[path = "edit_served/lines.rs"]
+mod lines;
 #[path = "edit_served/live_cut_off.rs"]
 mod live_cut_off;
 #[path = "edit_served/live_ground.rs"]
 mod live_ground;
 #[path = "edit_served/member_bay.rs"]
 mod member_bay;
+#[path = "edit_served/member_choice.rs"]
+mod member_choice;
 #[path = "edit_served/member_crew.rs"]
 mod member_crew;
 #[path = "edit_served/member_frame.rs"]
@@ -4390,6 +4430,8 @@ mod member_unloaded;
 mod member_variants;
 #[path = "edit_served/member_wait.rs"]
 mod member_wait;
+#[path = "edit_served/mended_fork.rs"]
+mod mended_fork;
 #[path = "edit_served/panel_stage.rs"]
 mod panel_stage;
 #[path = "edit_served/put_off_surface.rs"]
@@ -4398,6 +4440,8 @@ mod put_off_surface;
 mod reopened;
 #[path = "edit_served/restart_overlap.rs"]
 mod restart_overlap;
+#[path = "edit_served/roams.rs"]
+mod roams;
 #[path = "edit_served/state_values.rs"]
 mod state_values;
 #[path = "edit_served/step_out.rs"]
@@ -4406,8 +4450,12 @@ mod step_out;
 mod take_entry;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
+#[path = "edit_served/undo_after.rs"]
+mod undo_after;
 #[path = "edit_served/undo_first.rs"]
 mod undo_first;
+#[path = "edit_served/undo_places.rs"]
+mod undo_places;
 
 /// The kind names of the content entries (`souls-entry/1`) under `dir`, read as `worldd seed --entries` reads them.
 fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {
@@ -9686,6 +9734,25 @@ fn a_frame_is_raised_into_its_bays_upright_slot_and_held_from_outside_the_bay() 
             (5, Value::Uint(k)),
         ])
     };
+    // Into a bay that is private to a Soul outside the crew: refused by whose it is, the frame still lying there.
+    let mut marked = |field: u64, to: Value| {
+        let node = Ref::Node(bay);
+        let got = creator_edit(Op::Set { node, field, to });
+        assert_eq!(got.kind, 1, "the bay marked: {got:?}");
+    };
+    marked(replica::who_may::F_OWNER, w.souls[3].to_value());
+    marked(replica::who_may::F_ACCESS, Value::Uint(2));
+    let got = hands[0].act("part:raise", crew, into(slots["upright_a"]));
+    println!("raised into a private bay: {got:?}");
+    assert_eq!(
+        (got.kind, got.reason.as_str()),
+        (2, "object.private"),
+        "{got:?}"
+    );
+    let (parent, _, at) = where_is(&w, frame);
+    assert_eq!(parent, Some(g), "lying still");
+    assert!(apart_mm(at, foot) <= 1, "where it lay: {at:?} {foot:?}");
+    marked(replica::who_may::F_ACCESS, Value::Uint(1));
     // Its foot 2.9 m from upright_b: refused by name, nothing moves.
     let far = hands[0].act("part:raise", crew, into(slots["upright_b"]));
     println!(
@@ -12499,8 +12566,8 @@ fn an_old_humanoid_brought_up_to_the_release_takes_dance_for_60() {
 
 /// A change the world's state may no longer fit is kept out by name, and that entry of the world stays as it is: the
 /// release's humanoid without its `posture` state, which every body holds (#7412: held, not a refusal of the world); a
-/// world that keeps no header is refused, and a fork keeps its own. Staged and swapped in on two copies of one world,
-/// the upgrade gives the same bytes, and each copy starts at the same state.
+/// world that keeps no header is refused, and a fork gets it as well (#10234). Staged and swapped in on two copies of
+/// one world, the upgrade gives the same bytes, and each copy starts at the same state.
 #[test]
 fn an_entries_upgrade_is_refused_by_name_and_is_the_same_on_two_copies() {
     let d = scratch("entries-no");
@@ -12566,16 +12633,20 @@ fn an_entries_upgrade_is_refused_by_name_and_is_the_same_on_two_copies() {
         format!("{fields}, \"fork\": true}}"),
     )
     .unwrap();
-    // A fork's entries are pinned by its `boot` (#6802): the release's other revision of one is kept out, never changed.
+    let header =
+        replica::effects::Header::read(&std::fs::read(fork.join("header")).unwrap()).unwrap();
+    let names = ["eden.humanoid.json".to_owned()];
+    let boot = worldd::boot::boot_of(&fork, &header.kinds, &names).unwrap();
+    std::fs::write(fork.join("boot"), boot).unwrap();
+    // The body's kind keeps its hash, so a fork takes the release's entry of it (#10234).
     let (status, out) = entries_cmd("stage", &fork, &release);
     assert_eq!(status, 0, "{out}");
     assert!(
-        out.contains("entries: fork: a fork's boot pins them, kept as they are: eden:humanoid")
-            && out.contains("nothing to stage")
-            && !out.contains(" change "),
+        out.contains("entries: fork: change eden:humanoid ")
+            && out.contains("1 changed and 0 added staged")
+            && !out.contains("kept: "),
         "{out}"
     );
-    assert!(!fork.join("entries.next").exists(), "{out}");
     // Two copies, one upgrade each: the same bytes, and the same state at their starts.
     let mut starts = Vec::new();
     let mut bytes = Vec::new();
@@ -14504,46 +14575,9 @@ fn pin_in(line: &str, plain: &str) -> Name {
     Name::new(&line[start..end]).unwrap()
 }
 
-/// #6802: a world made from a template (a fork) gets the release's new kinds. The `empty` template is published on a
-/// library of the body and `eden:railing`; the release's adds `eden:part`, a group gesture and a new thing kind,
-/// `eden:trial_railing` (the railing's entry under another name: a thing kind that is no rack part), and changes the
-/// railing's entry. The fork's creator places a railing; then the release's move: `entries plan` lists the three as
-/// added and no change
-/// (the fork's railing is kept, its `boot` pins it), `entries stage` and the deploy's swap put them in the fork's
-/// entries, and the next start defines them in its history. The creator's place of the new thing kind and of a part
-/// (`label`'s place of `eden:part`, without its words) commit; before the move both are refused `edit.kind-unknown`.
-/// The railing placed before keeps its pin and its bytes, `header` and `boot` are the same bytes, the log before the
-/// move is unchanged record for record and the whole log applies; a second start defines nothing again.
-#[test]
-fn a_fork_gets_the_releases_new_kinds_at_its_move_and_defines_them_at_its_start() {
-    let d = scratch("fk6802");
-    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
-    let (old, release) = (d.join("old"), d.join("release"));
-    for f in [&old, &release] {
-        std::fs::create_dir_all(f).unwrap();
-        std::fs::copy(content.join("body/humanoid.json"), f.join("humanoid.json")).unwrap();
-    }
-    let railing = std::fs::read_to_string(content.join("street/railing.json")).unwrap();
-    std::fs::write(old.join("railing.json"), &railing).unwrap();
-    std::fs::write(
-        release.join("railing.json"),
-        railing.replacen("never leaned on.", "never leaned on, changed.", 1),
-    )
-    .unwrap();
-    std::fs::write(
-        release.join("trial_railing.json"),
-        railing.replacen("\"eden:railing\"", "\"eden:trial_railing\"", 1),
-    )
-    .unwrap();
-    std::fs::copy(content.join("places/part.json"), release.join("part.json")).unwrap();
-    // A group Soul Action too: a child of the open ground's kind, which changes no pin the fork's header holds.
-    std::fs::create_dir_all(release.join("greetings")).unwrap();
-    std::fs::copy(
-        content.join("greetings/wave_together.json"),
-        release.join("greetings/wave_together.json"),
-    )
-    .unwrap();
-    // New world, as the placement makes one: the template seeded and published on the earlier library, then forked.
+/// New world, as the placement makes one: the `empty` template seeded and published with the entries under `old`, then
+/// forked for the creator `ab..:1`. The world's folder and its ground.
+fn made_from_empty(d: &Path, old: &Path) -> (PathBuf, Id) {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let facts = format!("{root}/worlds/templates/empty/facts.json");
     let text = std::fs::read_to_string(&facts).unwrap();
@@ -14598,6 +14632,48 @@ fn a_fork_gets_the_releases_new_kinds_at_its_move_and_defines_them_at_its_start(
         "--scope".as_ref(),
         "cd".repeat(16).as_ref(),
     ]);
+    (dir, ground)
+}
+
+/// #6802: a world made from a template (a fork) gets the release's new kinds. The `empty` template is published on a
+/// library of the body and `eden:railing`; the release's adds `eden:part`, a group gesture and a new thing kind,
+/// `eden:trial_railing` (the railing's entry under another name: a thing kind that is no rack part), and changes the
+/// railing's words. The fork's creator places a railing; then the release's move: `entries plan` lists the three as
+/// added and the railing as changed (its kind keeps its hash, #10234), `entries stage` and the deploy's swap put them in
+/// the fork's entries, and the next start defines them in its history. The creator's place of the new thing kind and of a part
+/// (`label`'s place of `eden:part`, without its words) commit; before the move both are refused `edit.kind-unknown`.
+/// The railing placed before keeps its pin and its bytes, `header` and `boot` are the same bytes, the log before the
+/// move is unchanged record for record and the whole log applies; a second start defines nothing again.
+#[test]
+fn a_fork_gets_the_releases_new_kinds_at_its_move_and_defines_them_at_its_start() {
+    let d = scratch("fk6802");
+    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let (old, release) = (d.join("old"), d.join("release"));
+    for f in [&old, &release] {
+        std::fs::create_dir_all(f).unwrap();
+        std::fs::copy(content.join("body/humanoid.json"), f.join("humanoid.json")).unwrap();
+    }
+    let railing = std::fs::read_to_string(content.join("street/railing.json")).unwrap();
+    std::fs::write(old.join("railing.json"), &railing).unwrap();
+    std::fs::write(
+        release.join("railing.json"),
+        railing.replacen("never leaned on.", "never leaned on, changed.", 1),
+    )
+    .unwrap();
+    std::fs::write(
+        release.join("trial_railing.json"),
+        railing.replacen("\"eden:railing\"", "\"eden:trial_railing\"", 1),
+    )
+    .unwrap();
+    std::fs::copy(content.join("places/part.json"), release.join("part.json")).unwrap();
+    // A group Soul Action too: a child of the open ground's kind, which changes no pin the fork's header holds.
+    std::fs::create_dir_all(release.join("greetings")).unwrap();
+    std::fs::copy(
+        content.join("greetings/wave_together.json"),
+        release.join("greetings/wave_together.json"),
+    )
+    .unwrap();
+    let (dir, ground) = made_from_empty(&d, &old);
     let header =
         replica::effects::Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap();
     let pinned = |plain: &str| {
@@ -14681,7 +14757,7 @@ fn a_fork_gets_the_releases_new_kinds_at_its_move_and_defines_them_at_its_start(
             .success()
     );
 
-    // The release's move (A6): the added kinds listed and no change, though the release changed the fork's railing.
+    // The release's move (A6): the added kinds listed, and the railing's words as a change.
     let (status, said) = entries_cmd("plan", &dir, &release);
     println!("plan: {said}");
     assert_eq!(status, 0, "{said}");
@@ -14689,8 +14765,8 @@ fn a_fork_gets_the_releases_new_kinds_at_its_move_and_defines_them_at_its_start(
         said.contains("entries: w: add eden:part ")
             && said.contains("entries: w: add eden:trial_railing ")
             && said.contains("entries: w: add eden:wave_together ")
-            && !said.contains(" change ")
-            && said.contains("a fork's boot pins them, kept as they are: eden:railing"),
+            && said.contains("entries: w: change eden:railing ")
+            && said.contains("1 would change, 3 would be added"),
         "{said}"
     );
     let (status, said) = entries_cmd("stage", &dir, &release);

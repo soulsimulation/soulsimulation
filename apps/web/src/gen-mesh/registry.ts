@@ -10,7 +10,8 @@ import { applyLook, buildOnOutline, buildOnOutlineSteps, lookKey } from './vocab
 export type MeshCtx = {
   /** Immutable architectural capture: no implicit camera-dependent roof/storey cuts. */
   canonicalContext?: boolean;
-  /** A preview build (God mode's ghost of an edit): drawn once, with no live hooks (#5766: a slide face is not registered). */
+  /** A preview build (God mode's ghost of an edit): drawn once, with no live hooks (#5766: a slide face is not registered), or the picture of a
+   *  thing at another moment (#10372). What a builder remembers of the live thing by its id is neither read nor written. */
   preview?: boolean;
   def: StoredDef;
   entity: Entity;
@@ -34,6 +35,9 @@ export type MeshBuilder = {
   instanceKey?(ctx: MeshCtx): string | null;
   /** True if the builder places things in world coordinates (path/area forms that drape on terrain). */
   world?: boolean;
+  /** For a `world` builder whose things have no path and no area: what its picture reads of the ground, when that is less than
+   *  all of it. `edge`: the tiles along the world's edge; `none`: no height at all. A change elsewhere does not build it again. */
+  ground?: 'edge' | 'none';
   /** #7047: the same picture in steps, for a builder whose one thing can be seconds of work (a wide draped area): each
    *  `yield` is a point where the page may hand the main thread back. `build` is these steps run to the end. */
   buildSteps?(ctx: MeshCtx): Generator<void, THREE.Object3D | null>;

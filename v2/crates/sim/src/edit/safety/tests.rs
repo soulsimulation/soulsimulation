@@ -1056,8 +1056,9 @@ fn class_guard_and_atomic_install_preserve_each_actual_footprint() {
     )
     .unwrap();
     let (rejected, accepted) = rebuilt.into_pair();
+    let mut rejected = Some(rejected);
     assert_eq!(
-        town.install_then(rejected, &part, || Err::<(), _>(
+        town.install_then(&mut rejected, &part, || Err::<(), _>(
             replica::effects::Refusal {
                 name: "paired-refusal",
                 detail: String::new()
@@ -1066,6 +1067,10 @@ fn class_guard_and_atomic_install_preserve_each_actual_footprint() {
         .unwrap_err()
         .name,
         "paired-refusal"
+    );
+    assert!(
+        rejected.is_some(),
+        "a refusal leaves the ground with its caller"
     );
     assert_eq!(town.tree.to_state(), before);
     assert_eq!(town.versions, versions);
@@ -1136,6 +1141,109 @@ fn a_box_moved_far_off_the_open_ground_is_off_it() {
     let why = off(&w, 100_000 * M).expect("100 km east is off the ground");
     println!("{why}");
     assert_eq!(off(&w, 30 * M), None, "10 m east stays on it");
+}
+
+/// #10471: the first things on a ground with no terrain and nothing on it may be as large as a kind may, and not farther
+/// apart than [`crate::ground::open::FIRST_SPAN`]; that is said by name as for a ground with something on it.
+#[test]
+fn i10471_the_first_things_on_an_empty_ground_have_a_span_at_most() {
+    let mut w = world();
+    let (empty, place) = w.new_box(on(w.ground, Vec3::ZERO, surface(w.ground)), &[]);
+    w.setup(vec![place]);
+    let off = |w: &mut W, at: &[i64], half: i64| {
+        let row = solid(0, 0, half, half, 100);
+        let to = |x: i64| on(empty, Vec3::new(x, 0, 0), Support::None);
+        let made = at.iter().map(|&x| w.new_box(to(x), &[row]));
+        let (things, places): (Vec<Id>, Vec<Change>) = made.collect();
+        let p = w.part(creator(), places);
+        let mut after = w.tree.frozen();
+        after.apply(&w.header, &p).expect("the places apply");
+        crate::ground::open::off_ground(&w.tree, &after, empty, &things).expect("read")
+    };
+    assert_eq!(off(&mut w, &[0], 1_000_000), None, "2 km across");
+    assert_eq!(off(&mut w, &[50_000 * M], 500), None, "wherever it is");
+    assert_eq!(off(&mut w, &[0, 3_000 * M], 500), None, "3 km apart");
+    for (at, half, span) in [
+        (&[0][..], 2_000_001, "4001 m by 4001 m"),
+        (&[0, 4_000 * M][..], 500, "4001 m by 1 m"),
+    ] {
+        let why = off(&mut w, at, half).expect("too far across");
+        let said = format!("the first things on the open ground span {span}; ");
+        assert!(why.starts_with(&said), "{why}");
+        assert!(
+            why.contains("at most 4000 m; next: place them nearer"),
+            "{why}"
+        );
+    }
+}
+
+/// #10490: a path or a planted area is drawn on the ground it belongs to or up to 1 km past it, wherever its own place
+/// is; one drawn farther off before may change there.
+#[test]
+fn i10490_a_line_is_drawn_near_the_ground_it_belongs_to() {
+    use crate::ground::scene::{F_LINE, F_OUTLINE};
+    let mut w = world();
+    let g = w.ground;
+    let ring = |x: i64| {
+        let at = [[0, 0], [x, 0], [x, 9_000]];
+        let points = at.map(|p| Value::Array(p.into_iter().map(int).collect()));
+        Value::Array(points.to_vec())
+    };
+    let (path, place) = w.new_box(on(g, Vec3::ZERO, Support::None), &[]);
+    w.setup(vec![place]);
+    let set = |field, x| Change::Set {
+        node: path,
+        field,
+        to: ring(x),
+        by: None,
+    };
+    let off = |w: &W, change| {
+        let p = w.part(creator(), vec![change]);
+        let mut after = w.tree.frozen();
+        after.apply(&w.header, &p).expect("the set applies");
+        crate::ground::open::off_ground(&w.tree, &after, g, &[path]).expect("read")
+    };
+    for field in [F_LINE, F_OUTLINE] {
+        for x in [900_000, -900_000] {
+            assert_eq!(off(&w, set(field, x)), None, "900 m off");
+        }
+        for x in [16_000_000, -16_000_000] {
+            let why = off(&w, set(field, x)).expect("too far off");
+            let [from, to] = [x.min(0), x.max(0)];
+            let drawn = format!("is drawn over x {from} to {to} mm, z 0 to 9000 mm");
+            assert!(why.contains(&drawn), "{why}");
+            assert!(why.contains("; it may be drawn from x "), "{why}");
+            assert!(why.contains("; next: "), "{why}");
+        }
+        for x in [2_000_000_000, i64::MAX, i64::MIN] {
+            let why = off(&w, set(field, x)).expect("no place in the world");
+            assert!(why.contains("whole mm within the world"), "{why}");
+        }
+    }
+    w.setup(vec![set(F_LINE, 16_000_000)]);
+    assert_eq!(off(&w, set(F_LINE, 15_000_000)), None, "it was there");
+    assert!(off(&w, set(F_LINE, 17_000_000)).is_some());
+}
+
+/// #10471: a world that holds boxes larger than an edit may write now is read and built, and they are met where they are.
+#[test]
+fn i10471_a_world_with_larger_boxes_from_before_is_built() {
+    let mut w = world();
+    let far = Vec3::new(1_800 * M, 0, 0);
+    let boxes = [solid(0, 0, 1_500_000, 1_500_000, 1_000); 64];
+    let (_, wide) = w.new_box(on(w.ground, far, surface(w.ground)), &boxes);
+    w.setup(vec![wide]);
+    let fixed = crate::activity::carry::Fixed::of(&w.tree, w.ground).expect("read");
+    let at = |x: i64| {
+        let r = 200_000;
+        [[x - r, -r], [x + r, -r], [x + r, r], [x - r, r]]
+    };
+    assert!(fixed.hit(&at(1_800 * M)).is_some());
+    assert!(fixed.hit(&at(3_400 * M)).is_none());
+    assert_eq!(fixed.within([1_000 * M, -M, 1_001 * M, M]).len(), 64);
+    let town = w.town();
+    assert!(town.surfaces[&w.ground].holds([20 * M, 20 * M]));
+    assert!(!town.surfaces[&w.ground].holds([1_800 * M, 0]));
 }
 
 /// #6708: the after side's exact lookup and the mover agree on the open ground, on and beside every square's line,

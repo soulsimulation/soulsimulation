@@ -122,6 +122,7 @@ use replica::time::Micros;
 use replica::tree::{Handle, Tree};
 use replica::world_model::{Audience, plain};
 
+use crate::ground::grid::{BoxGrid, CELL};
 use crate::ground::scene::{FLOOR, GROUND, Scene, Xform, Xz, carried, xform_to};
 use crate::ground::{BODY_HIGH, BODY_LOW};
 use crate::slots::hands::{Entry, Log};
@@ -1849,9 +1850,6 @@ fn bounds(q: &Quad) -> [i64; 4] {
         })
 }
 
-/// Cells of the index, µm.
-const CELL: i64 = 4_000_000;
-
 /// Preserve the surface used for body-height and overhead boxes. Only a box that
 /// was below every such span needs a new reference height. A nearby higher floor
 /// must never turn an existing lintel into a low support.
@@ -1894,7 +1892,7 @@ pub struct FixedBoxes {
     /// Each outline's height span above the floor or ground under it, µm (0.135 C7: a load carried over a low box
     /// passes it).
     pub heights: Vec<[i64; 2]>,
-    cells: BTreeMap<(i64, i64), Vec<u32>>,
+    cells: BoxGrid,
 }
 
 impl std::ops::Deref for Fixed {
@@ -2072,12 +2070,7 @@ impl Fixed {
             cells,
         } = &mut **self;
         for (q, height) in more {
-            let (k, b) = (quads.len() as u32, bounds(&q));
-            for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
-                for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
-                    cells.entry((i, j)).or_default().push(k);
-                }
-            }
+            cells.enter(quads.len() as u32, bounds(&q));
             quads.push(q);
             heights.push(height);
         }
@@ -2146,25 +2139,18 @@ impl Fixed {
             }
             overlap(q, f)
         };
-        for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
-            for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
-                for &k in self.cells.get(&(i, j)).into_iter().flatten() {
-                    let f = &self.quads[k as usize];
-                    let [lo, hi] = self.heights[k as usize];
-                    let meets = lo < band[1] && hi > band[0];
-                    if !meets {
-                        continue;
-                    }
-                    let hit = meets_plan(f);
-                    #[cfg(test)]
-                    assert_eq!(hit, overlap(q, f));
-                    if hit && !but.contains(f) {
-                        return Some((f, [lo, hi]));
-                    }
-                }
+        let k = self.cells.first(b, |k| {
+            let f = &self.quads[k as usize];
+            let [lo, hi] = self.heights[k as usize];
+            if lo >= band[1] || hi <= band[0] {
+                return false;
             }
-        }
-        None
+            let hit = meets_plan(f);
+            #[cfg(test)]
+            assert_eq!(hit, overlap(q, f));
+            hit && !but.contains(f)
+        })?;
+        Some((&self.quads[k as usize], self.heights[k as usize]))
     }
 
     /// Every fixed outline `q` overlaps, each once.
@@ -2204,19 +2190,7 @@ impl Fixed {
 
     /// The indices of the outlines indexed in the cells that meet the box `b`, each once.
     fn near(&self, b: [i64; 4]) -> BTreeSet<usize> {
-        let mut seen = BTreeSet::new();
-        for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
-            for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
-                seen.extend(
-                    self.cells
-                        .get(&(i, j))
-                        .into_iter()
-                        .flatten()
-                        .map(|k| *k as usize),
-                );
-            }
-        }
-        seen
+        self.cells.near(b)
     }
 
     /// Whether this is the very reading `other` is, with nothing read anew between them.

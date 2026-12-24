@@ -27,7 +27,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     },
 
     // the sun against the fill, #9592
-    light: { sun: 1.45, hemi: 0.72 },
+    light: { sun: 1.45, hemi: 0.72, wholeShadows: true }, // shadows: #10211
 
     // light from the sky and the ground, #9591
     environment: { on: tiered(true, false), strength: 0.72, skyHue: 0.4, ground: '#b79a6f', bounce: 0.4, nightSky: 2.1, anisotropy: tiered(8, 0) },
@@ -37,8 +37,8 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
 
     // panes, #9594
     glass: { centre: 0.10, rim: 0.75, power: 3, bothSidesFrom: tiered(20, 0),
-      // thick coloured panes, #9597
-      thickness: 0.2, edge: 1, covered: 0.05, tilt: 0.4, waves: 0.25, lip: 0.6, dust: 0.12, dustWidth: 0.12, body: 0.8, insideSoft: 1.6 },
+      // thick coloured panes, #9597; `outside`: at 2 the roof was nearly black at noon, and nothing behind a front showed
+      thickness: 0.2, edge: 1, covered: 0.05, tilt: 0.4, waves: 0.25, lip: 0.6, dust: 0.12, dustWidth: 0.12, body: 0.8, outside: 0.8, insideSoft: 1.6, middle: 0.75, rimDepth: 1.3, rimWidth: 0.7, sunlight: 1, sunMiddle: 0.33, lowSunMiddle: 2.2, sunRimWidth: 1.2, sunBright: 1.05, lowSunBright: 1.1, sunHue: 1, lowSunHue: 1, sunSoft: true, sunPale: 0.8, lowSunPale: 1, lowSunRed: 1.8, sunOnThings: 0.7 },
 
     // round glass, #9595
     orbs: { centre: 0.08, rim: 1.32, power: 3, shine: 1.4, mirrorCentre: 0.1, glowByDay: 0, sortEvery: 0.25, roundNearest: tiered(24, 0) },
@@ -61,7 +61,9 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // ceramic, #9607
     ceramic: {
       of: ['eden-ceramic'],
-      trim: [{ of: 'eden-seal', colour: '#1b1a19', rough: 0.85, metal: 0 }, { of: 'eden-metal', colour: '#84624a', rough: 0.42, metal: 0.85 }],
+      // the Little Martians' heads; off until the pictures are approved; 0.5 is meant
+      scans: { of: ['verdelis', 'kalama', 'kweku', 'mycos', 'ada', 'shuijing', 'nyx'].map((of) => `body:${of}`), share: 0, rough: 0.28, matt: [0.65, 0.9] },
+      trim: [{ of: 'eden-seal', colour: '#8c9080', rough: 0.85, metal: 0 }, { of: 'eden-metal', colour: '#8c8274', rough: 0.8, metal: 0.15 }],
     },
 
     // plants, #9941
@@ -80,14 +82,14 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
       rocks: ['scatter*mars-rock-litter*', 'scatter*mars-boulder*', 'scatter*slab-outcrop*', 'scatter*basalt-blocks*'], instead: ['scatter*sand-ripples*'],
       ripples: 1, crust: 0.9, lumps: 1, grains: 1, sparkle: 0.7, bedrock: 1, stones: 1, stoneColors: ['#6b5c55', '#786459', '#856a5c', '#8c6e5e', '#977766'],
       dustColor: '#a17f69', sandColor: '#574a43', rockColor: '#a48c79', sand: 0.85, own: 0.12, ownTended: 0.62, tendedLight: 0.68,
-      border: 1, dust: 0.9, drift: 0.42, skyline: 1, wind: 25,
+      border: 4, dust: 0.9, drift: 0.42, skyline: 1, wind: 25,
     },
 
     // bloom, #9616
     bloom: { strength: 0.06 },
 
     // soft darkening where things meet, #9943
-    occlusion: { strength: 3, wideReach: 10, wide: 1.2, thickness: 2 },
+    occlusion: { strength: 2, wideReach: 10, wide: 1.2, thickness: 2, fine: 0.334 },
 
     // air, #9944
     air: { tint: '#ffe2c4', beams: 4, open: 0.03, sky: 0.12, glow: 0.015, specks: 800, haze: 5000 },
@@ -95,7 +97,8 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // light from the ground, #9945
     bounce: { strength: 1, lamps: 0.5, across: 256 },
 
-    // motion, #9946
+    // motion, #9946: slow, but plain to see within a few seconds
+    motion: { sway: tiered(0.5, 0), leaf: 0.025, period: 5.5 },
 
     // sky, #9997: Mars, with less brown in it than there
     sky: { kind: 'mars-held' },

@@ -35,6 +35,7 @@ const WORLD: NodeRec[] = [
   at('bench', 'eden:bench@1', 'room', [2_000_000, 0, 0], { origin: 'e_bench1', def: 'core-bench@1' }),
   at('door', 'eden:door@1', 'g', [1_000_000, 0, 2_000_000], { origin: 'e_door1', def: 'core-door@2', fields: { 6: 1 } }),
   at('odd', 'eden:lab_thing@1220abcd', 'g', [5_000_000, 0, 5_000_000], { origin: 'e_odd1', def: 'lab-thing@1', solids: [[0, 0, 500, 250, 0, 0, 2000, 0, 0]] }),
+  at('water', 'eden:place@1', 'g', [0, 0, 0], { origin: 'e_pond1.water', outline: [[10_000, 10_000], [20_000, 10_000], [20_000, 20_000]], waterLevel: -200 }),
   at('shore', 'eden:place@1', 'g', [0, 0, 0], { origin: 'e_pond1.shore', outline: [[0, 0], [1, 0], [1, 1]] }),
   at('soul', 'souls:humanoid@1', 'g', [0, 0, 0], { soul: 's_1' }),
 ];
@@ -60,6 +61,11 @@ test('a hamlet from its stream: things at their world pose by their library defs
   // the snapshot is one the old page's model reads
   const m = WorldModel.fromSnapshot({ constants: s.constants, state: s.state, seed: s.seed, seq: 0, editSeq: 0, defs: s.defs, entities: s.entities, ground: s.ground } as never);
   assert.equal(m.entities.size, 5);
+});
+
+test('#10179: a thing the world itself moves is not among the things that stand: the page draws it where it goes', () => {
+  const s = streamSnapshot(WORLD.map((n) => (n.id === 'bench' ? { ...n, roam: { walk: new Uint8Array(1) } } : n)), 'hamlet');
+  assert.deepEqual(s.entities.map((e) => e.id).sort(), ['e_door1', 'e_hall1', 'e_odd1', 'e_pond1']);
 });
 
 test('W3: a thing\'s recorded params (field 19) are drawn as the import carried them', () => {

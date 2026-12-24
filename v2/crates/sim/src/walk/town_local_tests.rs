@@ -1491,6 +1491,50 @@ fn a_wall_near_a_square_edge_equals_the_whole_in_each_class() {
     }
 }
 
+/// #10490: a ground whose parts lie far apart is cut only near them, and what comes between them brings squares of its
+/// own. A wall 40 km from either part is placed and removed: the squares come and go with it, and the town equals the
+/// whole each time, in every prepared class. A wall on the far part is still rebuilt locally.
+#[test]
+fn i10490_between_parts_far_apart_a_wall_comes_and_goes_as_in_the_whole() {
+    let tile = |x: i64| {
+        format!(
+            r#"{{"tx": {x}, "tz": {x}, "heights": "AAAAAAAAAAAAAAAAAAAAAA==", "classes": "AA=="}}"#
+        )
+    };
+    let text = format!(
+        r#"{{"format": "souls/import-eden/1",
+          "kinds": [{{"ref": "core-block@1", "hash": "ab", "name": "core:block", "form": "point"}}],
+          "things": [{{"id": "e_1", "def": "core-block@1", "ref": "core-block@1", "parent": null,
+            "pose": [8000, 0, 8000, 0], "world": [8000, 0, 8000, 0], "scale_ppm": 1000000,
+            "solids": [[0, 0, 500, 500, 0, 0, 900, 1, 0]]}}],
+          "doors": [], "places": [], "bake": {{}}, "byRef": {{}},
+          "ground": {{"tileM": 32, "tiles": [{}, {}]}}}}"#,
+        tile(0),
+        tile(2_500)
+    );
+    let mut t = town_of(&text);
+    t.prepare_classes(CLASSES).unwrap();
+    let squares = |t: &Town| t.basis().open.squares.len();
+    let before = squares(&t);
+    for (m, local) in [(40_008, false), (80_008, true)] {
+        for there in [true, false] {
+            let wall = new_id(&t, 10);
+            let p = match there {
+                true => wall_at(&t, Vec3::new(m * M, 0, m * M)),
+                false => part_on(&t, wall, vec![Change::Remove { node: wall }]),
+            };
+            let (whole, why, _) = apply(&mut t, &p);
+            assert_eq!(whole, !local, "at {m} m, there: {there}: {why:?}");
+            let mut w = whole_of(&t);
+            let d = differences(&mut t, &mut w, 0);
+            assert!(d.is_empty(), "at {m} m, there: {there}: {d:?}");
+            let beside = t.surfaces[&t.ground].holds([m * M, (m + 4) * M]);
+            assert_eq!(beside, there || local, "at {m} m, there: {there}");
+        }
+        assert_eq!(squares(&t), before, "at {m} m: as before");
+    }
+}
+
 /// The facts `text` with a deck as Eden's commons deck is exported (#5216): a thing of one floor with no room, 3 m by
 /// 2 m from (x, z) m, 0.24 m up (above a step, so a floor of its own and no ground cover).
 fn with_deck(text: &str, (x, z): (i64, i64)) -> String {
@@ -4598,4 +4642,65 @@ fn headroom_rejects_a_persistent_roof_over_a_runners_live_landing() {
     assert!(t.check_landings(&blocked[0], &run.controller).is_err());
     run.controller.glide(body_id, glide(goal)).unwrap();
     t.check_landings(&blocked[0], &run.controller).unwrap();
+}
+
+/// #10197: whether a body may land somewhere is asked on the clock for each walk that leaves by a door, for points on
+/// the ground and off it: none of them reads the whole ground.
+#[test]
+fn a_landing_off_the_ground_reads_the_ground_about_it_alone() {
+    let t = town_of(&testworld::generate(1, 0).expect("the test world").text);
+    let ground = &t.surfaces[&t.ground];
+    let frame = Frame {
+        node: t.ground,
+        slot: None,
+    };
+    // All over the ground and 5 m past its rim, and close beside the rim.
+    let of = |k: usize| {
+        let all = ground.pieces().iter().flat_map(|p| p.vertices.iter());
+        let (lo, hi) = all.fold((i64::MAX, i64::MIN), |(lo, hi), v| {
+            (lo.min(v[k].into()), hi.max(v[k].into()))
+        });
+        (lo * 1000, hi * 1000)
+    };
+    let ((x0, x1), (z0, z1)) = (of(0), of(2));
+    let at = |a: i64, b: i64, k: i64| a - 5 * M + (b - a + 10 * M) * k / 120;
+    let spots = (0..=120).flat_map(|i| (0..=120).map(move |j| (i, j)));
+    let spots = spots.map(|(i, j)| Vec3::new(at(x0, x1, i), 0, at(z0, z1, j)));
+    let (on, off): (Vec<Vec3>, Vec<Vec3>) = spots.partition(|p| ground.holds([p.x, p.z]));
+    let beside: Vec<Vec3> = (4..=116)
+        .map(|j| Vec3::new(x0 - 50_000, 0, at(z0, z1, j)))
+        .collect();
+    let body = on
+        .iter()
+        .find_map(|&at| ground.place(new_id(&t, 1), frame, at, Quat::IDENTITY).ok())
+        .expect("a body on the ground");
+    let whole = &crate::ground::exits::WHOLE_READS;
+    whole.set(0);
+    let land = |spots: &[Vec3]| -> Vec<Option<Vec3>> {
+        let spots = spots.iter();
+        spots.map(|&p| t.landing(&body, t.ground, p)).collect()
+    };
+    let lands = [&on, &off, &beside].map(|spots| land(spots));
+    assert_eq!(whole.get(), 0, "times the whole ground was read");
+    let [lands_on, lands_off, lands_beside] =
+        [0, 1, 2].map(|k: usize| lands[k].iter().flatten().count());
+    println!(
+        "{lands_on} of {} on the ground, {lands_off} of {} off it, {lands_beside} of {} beside its rim",
+        on.len(),
+        off.len(),
+        beside.len()
+    );
+    assert!(lands_on > 1_000 && off.len() > 200 && lands_off < off.len() / 2);
+    assert!(lands_beside > 0);
+    // Off it, each lands where the nearest point of every triangle says.
+    for (p, landed) in off
+        .iter()
+        .chain(&beside)
+        .zip(lands[1].iter().chain(&lands[2]))
+    {
+        let (_, q) = crate::ground::exits::nearest(ground.pieces(), *p).expect("there is ground");
+        let near = flat2(q, *p) <= i128::from(LAND).pow(2) && ground.land(&body, q).is_ok();
+        let there = ground.land(&body, *p).is_ok().then_some(*p);
+        assert_eq!(*landed, there.or(near.then_some(q)), "{p:?}");
+    }
 }
