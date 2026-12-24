@@ -26,8 +26,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use replica::effects::{Actor, Cause, Refusal};
+use replica::effects::{Actor, Cause, Refusal, read_id};
 use replica::encode::Value;
+use replica::host::F_LETS_BY;
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::Vec3;
@@ -39,10 +40,10 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::show;
 use sim::controller::Controller;
-use sim::courses::driven::{self as way, Found, Ground, Make, Moving, Pose, Seek, Swept};
+use sim::courses::driven::{self as way, AHEAD, Found, Ground, Make, Moving, Pose, Seek, Swept};
 use sim::courses::punts::STEER_RANGE;
 use sim::ground::scene::{Terrain, Xz, solids_under};
-use sim::mover::Surface;
+use sim::mover::{Body, Surface};
 use sim::slots::Slots;
 use sim::walk::town::Town;
 
@@ -63,6 +64,8 @@ const GONE_ON: Micros = 10_000_000;
 /// has booked, more than that, so nobody who waits beside its way stops it.
 const ROOM: i64 = 20_000;
 const KEEPS: i64 = 150_000;
+/// The longest step of a walker, µm: one kept from its next stands no farther than this from what keeps it.
+const STEP: i64 = 150_000;
 
 /// What a driven thing does, as its F_STEER field says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,7 +113,7 @@ impl Order {
 
     fn read(v: &Value) -> Option<Order> {
         let Value::Map(m) = v else { return None };
-        let id = |k: u64| m.get(&k).and_then(|v| replica::effects::read_id(v).ok());
+        let id = |k: u64| m.get(&k).and_then(|v| read_id(v).ok());
         let Some(Value::Array(to)) = m.get(&5) else {
             return None;
         };
@@ -221,8 +224,19 @@ pub(super) struct Road {
     back: Vec<(Id, Pose, Xz, Found)>,
     /// Those put down in what the engine wrote last.
     down: BTreeSet<Id>,
+    /// The bodies kept where they stand by ground a thing on its way has booked.
+    holds: BTreeMap<Id, Hold>,
     /// Nobody searches ways any more.
     off: bool,
+}
+
+/// A body kept where it stands: for which thing, since when, until when at most, and whether it says so
+/// ([`F_LETS_BY`]).
+struct Hold {
+    by: Id,
+    since: Micros,
+    until: Micros,
+    said: bool,
 }
 
 /// What stops a thing: the course's own time it has to stand by, and whom or what it is (none: the ground).
@@ -240,6 +254,15 @@ fn nearest(met: &mut Met, by: Option<Micros>, who: Option<Id>) {
 fn away(town: &Town, thing: Id) -> bool {
     let n = town.tree.handle(thing).and_then(|h| town.tree.node(h));
     n.is_some_and(|n| sim::ground::scene::under_way(n.fields()))
+}
+
+/// The bodies on `ground` about a way.
+fn near_way<'a>(c: &'a Controller, ground: Id, way: &Swept) -> impl Iterator<Item = &'a Body> {
+    let [lo, hi] = way.bounds;
+    let middle = [0, 1].map(|k| lo[k] + (hi[k] - lo[k]) / 2);
+    let far = (hi[0] - lo[0]).max(hi[1] - lo[1]) + 2_000_000;
+    let near = c.near().bodies_within(ground, middle, far);
+    near.into_iter().filter_map(move |(id, _)| c.body(id))
 }
 
 fn radius(c: &Controller, body: Id) -> i64 {
@@ -448,12 +471,7 @@ impl Engine {
     fn met(&self, c: &Controller, thing: Id, way: &Swept, at: Micros) -> Met {
         let ground = self.road.ground.as_ref()?.0;
         let mut met: Met = None;
-        let [lo, hi] = way.bounds;
-        let middle = [0, 1].map(|k| lo[k] + (hi[k] - lo[k]) / 2);
-        let far = (hi[0] - lo[0]).max(hi[1] - lo[1]) + 2_000_000;
-        let near = c.near().bodies_within(ground, middle, far);
-        let near = near.into_iter().filter_map(|(id, _)| c.body(id));
-        for b in near.chain(c.crossers()) {
+        for b in near_way(c, ground, way).chain(c.crossers()) {
             let (node, q) = sim::index::place_of(b);
             if node == ground {
                 nearest(&mut met, way.meets(q, radius(c, b.id) + ROOM), Some(b.id));
@@ -631,6 +649,80 @@ impl Engine {
         }
     }
 
+    /// Whether body `id` is kept where it stands by something that goes by: its walk does not stall meanwhile.
+    pub(crate) fn lets_by(&self, id: Id) -> bool {
+        self.road.holds.contains_key(&id)
+    }
+
+    /// Who wants to go on and stands before ground a thing on its way has booked says so, once it has stood a while:
+    /// for which thing, since when and until when at most.
+    fn drives_hold(&mut self, live: &Tree, c: &Controller, now: Micros) {
+        let mut held: BTreeMap<Id, (Id, Micros)> = BTreeMap::new();
+        if let Some(ground) = self.road.ground.as_ref().map(|g| g.0) {
+            for (&id, d) in &self.road.on {
+                let [phase, stands] = d.going.span(now);
+                let way = d.going.over([phase, stands]);
+                for b in near_way(c, ground, &way) {
+                    let wants = c.input(b.id).is_some_and(|i| i.velocity != Vec3::ZERO);
+                    let (node, q) = sim::index::place_of(b);
+                    let room = radius(c, b.id) + KEEPS + STEP;
+                    if !wants
+                        || node != ground
+                        || b.linear != Vec3::ZERO
+                        || way.nearer(q, room).is_none()
+                    {
+                        continue;
+                    }
+                    let until = match d.order.does {
+                        Does::Waits { until, .. } => until,
+                        // Until the last of it has gone by.
+                        _ => {
+                            let to = phase.saturating_add(GONE_ON).min(d.course.within);
+                            let on = d.going.over([phase, to.max(stands)]);
+                            let on = on.poses().filter(|(_, p)| d.going.make.off(*p, q) <= room);
+                            now + on.last().map_or(0, |(t, _)| t - phase) + AHEAD
+                        }
+                    };
+                    let is = held.entry(b.id).or_insert((id, until));
+                    if is.1 < until {
+                        *is = (id, until);
+                    }
+                }
+            }
+        }
+        let gone: Vec<Id> = (self.road.holds.keys().copied())
+            .filter(|id| !held.contains_key(id))
+            .collect();
+        let mut says: Vec<(Id, Value)> = Vec::new();
+        for id in gone {
+            if self.road.holds.remove(&id).is_some_and(|h| h.said) {
+                says.push((id, Value::Map(BTreeMap::new())));
+            }
+        }
+        for (id, (by, until)) in held {
+            let h = self.road.holds.entry(id).or_insert(Hold {
+                by,
+                since: now,
+                until,
+                said: false,
+            });
+            if !h.said || h.by != by || now >= h.until {
+                (h.by, h.until, h.said) = (by, until, false);
+            }
+            if !h.said && now - h.since >= CLEAR {
+                h.said = true;
+                let what = [(1, by.to_value()), (2, int(h.since)), (3, int(h.until))];
+                says.push((id, Value::Map(what.into())));
+            }
+        }
+        for (id, what) in says {
+            let what = vec![set(id, F_LETS_BY, what)];
+            // One that has left the world meanwhile says nothing.
+            self.out
+                .extend(entry(live, id, what, now, Cause::World, Actor::World));
+        }
+    }
+
     /// The driven things' part of the engine's tick: the ways come back are taken, those that have to be are asked for,
     /// those at their end are put down, and what changed is written.
     pub(super) fn drives_tick(
@@ -648,6 +740,9 @@ impl Engine {
                 self.road.parked.remove(&id);
                 self.drive_restored(live, slots, town, id);
             }
+        }
+        if !self.road.on.is_empty() || !self.road.holds.is_empty() {
+            self.drives_hold(live, c, now);
         }
         if self.road.on.is_empty() && self.road.parked.is_empty() {
             return;
@@ -1054,6 +1149,18 @@ impl Engine {
             let Some(n) = live.node(h) else { continue };
             if order_of(n.fields()).is_some() {
                 self.drive_restored(live, slots, town, n.id());
+            }
+            // Whoever was kept standing says so again, or no longer.
+            if let Some(Value::Map(m)) = n.fields().get(&F_LETS_BY)
+                && let Some(by) = m.get(&1).and_then(|v| read_id(v).ok())
+            {
+                let hold = Hold {
+                    by,
+                    since: 0,
+                    until: 0,
+                    said: true,
+                };
+                self.road.holds.insert(n.id(), hold);
             }
         }
     }

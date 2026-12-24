@@ -335,7 +335,7 @@ pub struct Moving {
 
 /// How far ahead of the time it is read for the booked ground reaches, µs: two steps of the bodies, so what is booked at
 /// one step has room for braking begun at the next.
-const AHEAD: Micros = 100_000;
+pub const AHEAD: Micros = 100_000;
 
 impl Moving {
     /// The time the thing takes to brake from its full speed to a stand, or to come up to it, µs.
