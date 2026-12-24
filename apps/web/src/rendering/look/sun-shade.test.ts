@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { bakedSunShadowChunk } from '../WorldLook.ts';
 import { resolveLook } from './record.ts';
-import { sunShadePatch } from './sun-shade.ts';
+import { sunShadePatch, sunShadeUniforms, tellSunRim } from './sun-shade.ts';
 
 const patched = (material: THREE.Material, fragmentShader = THREE.ShaderLib.standard.fragmentShader) => {
   const shader = { vertexShader: '', fragmentShader, uniforms: {} }; assert.equal(sunShadePatch.patch!(shader as never, { material } as never), true); return shader.fragmentShader;
@@ -26,4 +26,10 @@ void test('only where one map holds the whole space, on a computer', () => {
     sunShadePatch.applies(m, null, { ...record, light: { ...record.light, wholeShadows: whole }, subjects: { ...record.subjects, box: b } } as never, tier);
   assert.equal(asks(true, box, 'full'), true); assert.equal(asks(false, box, 'full'), false); assert.equal(asks(true, null, 'full'), false); assert.equal(asks(true, box, 'phone'), false);
   assert.equal(asks(true, box, 'full', new THREE.MeshBasicMaterial()), false);
+});
+
+void test('what the page\'s own square holds fades over its last five metres, however large it is, and is asked for no more often', () => {
+  const text = patched(new THREE.MeshStandardMaterial()), all = text.slice(text.indexOf('float lookSunShade()')); assert.match(all, /smoothstep\( 0\.0, max\( uSunRim/); assert.equal(all.split('sunRead(').length - 1, 1); assert.ok(!/uSunRim/.test(text.slice(text.indexOf('float lookSunStill()'), text.indexOf('float lookSunShade()'))), 'the whole space\'s map has no rim');
+  const { shadow } = new THREE.DirectionalLight(); for (const half of [24, 160]) { shadow.camera.left = -half; shadow.camera.right = half; tellSunRim(shadow); assert.ok(Math.abs(sunShadeUniforms.uSunRim.value * 2 * half - 5) < 1e-9); }
+  tellSunRim(undefined); assert.equal(sunShadeUniforms.uSunRim.value, 0);
 });
