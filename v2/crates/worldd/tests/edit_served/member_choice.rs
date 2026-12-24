@@ -269,6 +269,6 @@ fn i9142_a_part_like_the_one_without_a_way_goes_in_from_the_other_side() {
 #[test]
 fn i9142_the_last_frame_of_a_row_is_raised_from_outside_it() {
     // frame_2, frame_1 and the four beams between them stand; the seventh place is frame_3
-    let row = row("outside", 6, &EAST, &[]);
+    let row = row("outside", (6, 4), &EAST, &[]);
     assert_eq!(row.fills(7, Duration::from_secs(150)), row.frames[0]);
 }
