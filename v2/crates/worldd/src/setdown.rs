@@ -39,7 +39,7 @@ use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Pose, Support, Vec3};
 use replica::rules::json::Value as Json;
 use replica::time::Micros;
-use replica::tree::{Rules, Tree};
+use replica::tree::{Place, Rules, Tree};
 use replica::world_model::show;
 use sim::edit::safety::{self, Guard, Known, Who};
 use sim::ground::scene::{slot_point, xform_to};
@@ -252,6 +252,9 @@ pub struct Checked {
     pub open: bool,
     /// What its words named ([`Ask::named`]), asked the hiding rule again at the commit (#8921).
     pub named: [Option<Id>; 2],
+    /// Where in `parent` it goes, and what was near that point when it was chosen ([`came`]).
+    pub at: Vec3,
+    pub beside: BTreeMap<Id, Place>,
 }
 
 /// The ask of intent `id` driving `body`: its thing, words and facing, or the reason it is not one. `at`: the tick's
@@ -580,11 +583,13 @@ pub fn check(
     if let Some(o) = safety::refused(&found, |_| false) {
         return Err(refusal(safety::OVERLAPS, o.text()).into());
     }
+    let (parent, at) = (planned.chosen.parent, planned.chosen.pose.position);
+    let beside = beside(copy.tree(), parent, at, (a.thing, &souls));
     Ok(Checked {
         thing: a.thing,
         body: a.body,
         hand,
-        parent: planned.chosen.parent,
+        parent,
         entries: planned.entries,
         walk: planned.walk,
         guard,
@@ -595,6 +600,8 @@ pub fn check(
         stood: stands.then_some((frame.node, position)),
         open: frame.node == open,
         named: a.named(),
+        at,
+        beside,
     })
 }
 
@@ -967,6 +974,43 @@ pub fn part_verdict(v: &[replica::edit::Unsafe]) -> Result<(), PartRefusal> {
         reason,
         unsafe_bodies: v.to_vec(),
     })
+}
+
+/// How far on the plan from where a thing is put down another put down since is looked at, µm: past the size of what
+/// hands carry.
+const BESIDE: u64 = 5_000_000;
+
+/// What rests in `parent` (in no place of it, and not moving) within [`BESIDE`] of point `at` of its frame, each where it
+/// is, but for `thing` and the bodies `souls`. Lookups only.
+fn beside(
+    tree: &Tree,
+    parent: Id,
+    at: Vec3,
+    (thing, souls): (Id, &[Who]),
+) -> BTreeMap<Id, Place> {
+    let near = |p: Vec3| p.x.abs_diff(at.x) <= BESIDE && p.z.abs_diff(at.z) <= BESIDE;
+    tree.handle(parent)
+        .and_then(|h| tree.children(h))
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|&h| {
+            let n = tree
+                .node(h)
+                .filter(|n| n.slot().is_none() && n.moved().is_none())?;
+            let place = n.place().filter(|p| near(p.position))?;
+            let counts = n.id() != thing && souls.iter().all(|w| w.body != n.id());
+            counts.then(|| (n.id(), place))
+        })
+        .collect()
+}
+
+/// A thing that came to rest near where `c` goes since it was chosen, if one did: two Souls who put something on one
+/// table in one moment are each planned on a table without the other's, so the second is planned again.
+pub fn came(tree: &Tree, c: &Checked) -> Option<Id> {
+    beside(tree, c.parent, c.at, (c.thing, &c.souls))
+        .into_iter()
+        .find(|(id, place)| c.beside.get(id) != Some(place))
+        .map(|(id, _)| id)
 }
 
 /// The commit's lookups: the thing is still in the same hand of the same body, and its new parent still stands.
