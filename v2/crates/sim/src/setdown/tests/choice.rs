@@ -324,7 +324,8 @@ fn a_choice_among_many_slots_looks_around_once() {
     assert_eq!(asked(other), 0, "nothing lies on it");
 }
 
-/// Of a slot of more places than are looked at, with those taken, none is free, as a put finds it; another slot's are.
+/// Of a slot of more places than are looked at, with those taken, none is free, as a put finds it; another slot's are,
+/// until it holds as many things as it has places, though they stand beside these.
 #[test]
 fn i10498_a_slot_whose_first_places_are_taken_is_full() {
     let most = i64::try_from(SLOT_PLACES_MOST).unwrap();
@@ -350,6 +351,10 @@ fn i10498_a_slot_whose_first_places_are_taken_is_full() {
     let (tree, rules) = (&e.town.tree, &e.town.doors.rules);
     assert_eq!(spot_now(tree, rules, thing, on, 1), None);
     assert!(spot_now(tree, rules, thing, on, 2).is_some());
+    stands_in(&mut e, on, 2, 15);
+    assert_eq!(full(&e), [true, false], "one beside the two places");
+    stands_in(&mut e, on, 2, 25);
+    assert_eq!(full(&e), [true, true], "two beside the two places");
 }
 
 /// A place in the gap between a thing's boxes is clear while its boxes are compared one by one, and counts as taken where

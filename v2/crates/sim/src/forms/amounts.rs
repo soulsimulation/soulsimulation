@@ -1939,14 +1939,17 @@ impl<'a> Around<'a> {
         takes_there(&self.view, self.rules, self.thing?, into, slot).err()
     }
 
-    /// Whether slot `slot` of `into` names places and a put finds none of them free: all that are looked at are taken
-    /// ([`crate::ground::scene::slot_spots`]).
+    /// Whether slot `slot` of `into` names places and a put finds none of them free: it holds as many things as it has
+    /// places, wherever in it they stand, or all that are looked at are taken ([`crate::ground::scene::slot_spots`]).
     pub fn full(&self, into: Id, slot: u64) -> bool {
-        let slots = self.view.read(into, crate::ground::scene::F_SLOTS);
-        slots.is_some_and(|v| crate::ground::scene::slot_has_places(v, slot))
-            && self
-                .free(into, slot)
-                .is_some_and(|(free, _)| free.is_empty())
+        use crate::ground::scene;
+        let slots = self.view.read(into, scene::F_SLOTS);
+        let Some(v) = slots.filter(|v| scene::slot_has_places(v, slot)) else {
+            return false;
+        };
+        let free = self.free(into, slot);
+        self.view.taken_in(into, slot).len() >= scene::slot_places(v, slot)
+            || free.is_some_and(|(free, _)| free.is_empty())
     }
 
     /// [`Around::clear`]: `None` when nothing `by` could take away is in the way there now.
