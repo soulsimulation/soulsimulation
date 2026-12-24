@@ -2,7 +2,7 @@
 // on one another (a floor over a plain) draw the same sand, and their border is where the colours mix, not where a mesh ends.
 import * as THREE from 'three';
 import { LAYER, SLOPE, TILE } from './detail.ts';
-import { DUSTY, DUSTY_OFF, DUSTY_ON } from './dusty.ts';
+import { DUSTY, DUSTY_OFF, DUSTY_ON, dustySun } from './dusty.ts';
 
 export const groundUniforms = {
   uGroundDetail: { value: null as THREE.Texture | null },
@@ -107,7 +107,7 @@ float groundSparkle = 0.0, groundTouch = 0.0, groundDusty = 1.0; vec3 groundToSu
   float gPixel = max( length( groundDx ), length( groundDy ) ) * uGroundCoarse;
   #define SEEN( size ) smoothstep( size, 0.45 * size, gPixel )
   vec3 gN = inverseTransformDirection( nonPerturbedNormal, viewMatrix ); if ( gN.y < 0.0 ) gN = - gN;
-  if ( uGroundDusty > 0.0 ) { vec3 gEye = normalize( cameraPosition - gP ); groundToSun = normalize( ( viewMatrix * vec4( uGroundSun, 0.0 ) ).xyz ); groundDusty = groundDustyBy( dot( gN, uGroundSun ), dot( gN, gEye ), dot( gEye, uGroundSun ), uGroundDusty ); }
+  ${dustySun('gN', 'gP')}
   vec2 wind = uGroundMore.yz; mat2 toWind = mat2( wind.x, - wind.y, wind.y, wind.x ); vec2 inWind = toWind * gp;
   // slow changes over the land, stored: a cell of them is 4 metres and less than one
   vec4 soft = groundRaw( gp, 1.0 / 81.0, vec2( 0.8829, 0.4695 ) ), fine = vec4( 0.5 );

@@ -10,7 +10,7 @@ const { LookNext } = await import('../index.ts');
 const { SKIES, airNow, luma, readAir } = await import('./air.ts');
 const { drawAir, isFarLand, isSkyDome, lightFar } = await import('./dome.ts');
 const { loadTurning, turning, turnSky } = await import('./moons.ts');
-const { HIGH_TURN, highUniforms } = await import('./high.ts');
+const { BANDS, HIGH_PARS, highUniforms } = await import('./high.ts');
 const { heightFor, readWeather, weatherNow } = await import('./weather-now.ts');
 const { WORLD_LOOKS } = await import('../worlds.ts');
 const { resolveLook } = await import('../record.ts');
@@ -127,20 +127,21 @@ void test('the page\'s dome takes the drawing, and a dome with other text is lef
 });
 
 void test('the high sky is off unless it is asked for, and changes neither the light nor the two colours others read', () => {
-  assert.equal(resolveLook('full').sky.high, 0);
+  assert.equal(resolveLook('full').sky.high, 0); assert.equal(resolveLook('full').sky.bands, 0);
   const h = highUniforms, own = Object.keys(h);
   for (const [clock, ice] of [['2026-12-23T12:00:00', 0.3], ['2026-12-23T22:30:00', 0]] as const) {
     const p = page(clock), read = () => JSON.stringify([p.light.sun.color, p.light.hemi.color, p.light.fill.color, p.light.sun.intensity, p.light.hemi.intensity, Object.entries(p.dome).filter(([k]) => !own.includes(k) && !['uNoise', 'uCloud', 'uBow', 'uStarRot', 'uSun', 'uAirDust'].includes(k)).map(([, u]) => u.value)]);
     p.look.set(true); p.look.values({ sky: { kind: 'mars-held', drawn: true } }); p.frame(3); const was = read();
-    assert.deepEqual([h.uAirHigh.value.x, h.uAirHigh.value.y, h.uAirHigh.value.w, h.uAirHighWind.value.z], [0, 0, 0, 0]);
-    p.look.values({ sky: { kind: 'mars-held', drawn: true, high: 1 } }); p.frame(3); assert.equal(read(), was);
+    assert.deepEqual([h.uAirHigh.value.x, h.uAirHigh.value.y, h.uAirHigh.value.z, h.uAirHighTurn.value.z], [0, 0, 0, 0]);
+    p.look.values({ sky: { kind: 'mars-held', drawn: true, high: 1 } }); p.frame(3); assert.equal(read(), was); assert.equal(h.uAirHigh.value.y + h.uAirHigh.value.z, 0, 'the colour alone');
+    p.look.values({ sky: { kind: 'mars-held', drawn: true, high: 1, bands: 1 } }); p.frame(3); assert.equal(read(), was);
     assert.ok(ice ? h.uAirHigh.value.y > ice : h.uAirHigh.value.y > 0 && h.uAirHigh.value.y < 0.04, `ice at ${clock}: ${h.uAirHigh.value.y}`);
     p.done();
   }
 });
 
-void test('where its drift starts over, the ice looks the same', () => {
-  const text = readFileSync(new URL('./high.ts', import.meta.url), 'utf8'), along = [...text.matchAll(/vec2\( a \* ([\d.]+)/g)].map((m) => Number(m[1]));
-  assert.ok(along.length >= 5);
-  for (const by of [...along, 0.06 * 2, 0.06 * 6.5]) assert.ok(Math.abs(by * HIGH_TURN - Math.round(by * HIGH_TURN)) < 1e-9, String(by));
+void test('the bands of ice lie apart, off the ground and off the zenith, wherever one looks at most a few', () => {
+  assert.equal(HIGH_PARS.match(/clear \*= airBand\(/g)?.length, BANDS.length);
+  for (const [, height, , , wide, dense] of BANDS) assert.ok(height > 12 && height < 45 && wide < 5 && dense <= 0.8);
+  for (let at = 0; at < 360; at += 5) { const n = BANDS.filter(([round]) => Math.abs(((round - at + 540) % 360) - 180) < 33).length; assert.ok(n >= 1 && n <= 3, `${n} at ${at}`); }
 });

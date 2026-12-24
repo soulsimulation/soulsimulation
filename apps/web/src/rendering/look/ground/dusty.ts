@@ -35,4 +35,6 @@ export const dustyFits = () => { const c = THREE.ShaderChunk.lights_pars_begin, 
 export const DUSTY_ON = /* glsl */`
 #define getDirectionalLightInfo( from, light ) light.color = from.color * ( dot( from.direction, groundToSun ) > 0.9999 ? groundDusty : 1.0 ); light.direction = from.direction; light.visible = true
 `;
+/** What it needs, from a smooth normal and a place in the world. */
+export const dustySun = (normal: string, place: string) => `if ( uGroundDusty > 0.0 ) { vec3 dustyEye = normalize( cameraPosition - ${place} ); groundToSun = normalize( ( viewMatrix * vec4( uGroundSun, 0.0 ) ).xyz ); groundDusty = groundDustyBy( dot( ${normal}, uGroundSun ), dot( ${normal}, dustyEye ), dot( dustyEye, uGroundSun ), uGroundDusty ); }`;
 export const DUSTY_OFF = '#undef getDirectionalLightInfo\n';

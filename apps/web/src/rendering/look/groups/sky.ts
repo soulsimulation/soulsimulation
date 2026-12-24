@@ -25,12 +25,10 @@ export const sky = {
   /** How dense the high veil of ice is on a day that has one, 0 to 1, and the share of the time there is some. */
   ice: 0.45,
   iceTime: 0.12,
-  /** A deeper sky overhead, combed streaks of ice and veils of dust low over the land, 0 to 1. The light on
-   *  things stays; that other ice makes way. */
+  /** A deeper and browner sky overhead, 0 to 1. The light on things stays. */
   high: 0,
-  /** Where the wind up there goes, degrees from +x towards +z. Parallel streaks run together where it goes to and comes from: keep both
-   *  away from the low sun, or they look like its rays. */
-  highWind: 35,
+  /** A few thin bands of ice and veils of dust low over the land, 0 to 1. That other ice makes way. */
+  bands: 0,
   /** How plain the banks and the uneven haze of the dust are by day, 0 to 1. */
   dust: 1,
   /** Edges of the sun's shadows, times the page's own softness: light from a dusty sky comes from all around the sun. */
@@ -108,10 +106,10 @@ registerLookFrame({
     around.value.set(air.around.r * air.glow * open, air.around.g * air.glow * open, air.around.b * air.glow * open, 1 / air.reach);
     near.value.set(air.near.r, air.near.g, air.near.b, (0.9 + 0.5 * low) * open * smooth(-6, 0, height));
     const ms = clockMs(light.clock), sky = ms !== null && turnSky(ms, h.turning, dome.uStarRot.value) ? open * (0.2 + 0.8 * (1 - day)) : 0;
-    disc.value.set(low, 0.0098, ms === null ? 0 : k.ice * iceAt(ms, k.iceTime) * open * (1 - k.high), w.stars);
+    disc.value.set(low, 0.0098, ms === null ? 0 : k.ice * iceAt(ms, k.iceTime) * open * (1 - k.bands), w.stars);
     // round the sky once in 18 and in 27 hours: nobody sees that move, and no two hours are alike
     const hours = (ms ?? 0) / 3600e3; dust.value.set((hours / 18) % 1 * TURN, (hours / 27) % 1 * TURN, k.dust * open * (1 - w.dust) * smooth(-4, 8, height), 0);
-    setHigh(k.high * open * (1 - w.dust), height, low, hours, k.highWind, air.horizon, air.near);
+    setHigh(k.high * open * (1 - w.dust), k.bands * open * (1 - w.dust), height, low, hours, air.horizon, air.near);
     ice.value.copy(ICE).multiplyScalar(Math.min(1, 1.25 * luma(air.horizon) + 0.02));
     for (const [to, m] of [[m1, h.turning.near], [m2, h.turning.far]] as const) to.value.copy(at.set(m.x, m.y, m.z, sky * smooth(-0.01, 0.05, m.y)));
   },

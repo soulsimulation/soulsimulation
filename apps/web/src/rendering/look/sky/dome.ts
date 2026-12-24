@@ -103,7 +103,7 @@ ${AIR_BEHIND}${HIGH_PARS}vec3 airSky( vec3 col, vec3 d, float up ) {
     float bend = texture2D( uNoise, p * vec2( 0.05, 0.09 ) ).g, threads = texture2D( uNoise, vec2( p.x * 0.07, p.y * 0.55 + bend * 0.5 ) ).r, sheet = texture2D( uNoise, p * 0.06 + 0.4 ).a;
     col = mix( col, uAirIce, uAirSun.z * smoothstep( 0.35, 0.85, sheet ) * ( 0.35 + 0.65 * smoothstep( 0.3, 0.8, threads ) ) * smoothstep( 0.02, 0.22, d.y ) );
   }
-  if ( uAirHigh.y > 0.0 ) col = airHigh( col, d, off );
+  if ( uAirHigh.y > 0.0 || uAirHigh.z > 0.0 ) col = airHigh( col, d, off );
   return col;
 }
 `;
