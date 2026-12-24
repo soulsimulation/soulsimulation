@@ -10343,8 +10343,7 @@ mod tests {
         );
     }
 
-    /// A take of a part above its carriers' standing reach is refused by name (the served test world has none that
-    /// high: its frames stand on a low stand and its beams lie on the ground).
+    /// A part handed up is seated by those above who hold it to the end, and no higher once they have let go.
     #[test]
     fn a_part_is_seated_as_high_as_those_who_hold_it_there_reach() {
         let reach = sim::slots::standing_reach(sim::slots::STANDARD_BUILD);
@@ -10387,6 +10386,8 @@ mod tests {
         assert_eq!(s.reach_at_end(), reach);
     }
 
+    /// A take of a part above its carriers' standing reach is refused by name (the served test world has none that
+    /// high: its frames stand on a low stand and its beams lie on the ground).
     #[test]
     fn a_part_above_standing_reach_is_refused_by_name() {
         let reach = sim::slots::standing_reach(sim::slots::STANDARD_BUILD);

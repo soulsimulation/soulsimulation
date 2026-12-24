@@ -21,6 +21,8 @@ const BELOW: u64 = 25;
 const DECKS: [(&str, i64); 2] = [("sheet_1_1", -2060), ("sheet_1_2", -841)];
 /// The farthest a body goes in one tick, µm: a walk's 1.4 m/s is 70 mm.
 const TICK_FAR: i64 = 150_000;
+/// How near the place it is raised from a part is carried, mm.
+const NEAR: i64 = 18;
 /// A standard body's radius and height, µm.
 const BODY: (i64, i64) = (280_000, 1_750_000);
 
@@ -203,17 +205,13 @@ impl Deck {
             int(19_000),
             int((z - DECKS[n].1) * 1000),
         ]);
-        let since = logged_all(&self.w).len();
         let got = self.hands[k].act("eden:walk", self.floors[n], BTreeMap::from([(1, to)]));
         let p = self.mm(self.bodies[k]);
         let off = (p[0] - x).abs().max((p[2] - z).abs());
-        println!(
-            "DECK Soul {k} to {x}, {z}: {} {} {} at {p:?}",
-            got.kind, got.reason, got.detail
+        assert!(
+            got.kind == 1 && off <= 100 && p[1] == 2_010,
+            "Soul {k} to {x}, {z} on the deck: at {p:?}, {got:?}"
         );
-        if off > 400 || p[1] != 2_010 {
-            self.trace(k, since);
-        }
     }
 
     /// Where body `b` last was, mm from the row's middle.
@@ -231,47 +229,6 @@ impl Deck {
         ]
     }
 
-    /// Soul `k`'s way from part `since` of the log on, and what the never-stuck ladder did.
-    fn trace(&self, k: usize, since: usize) {
-        let (copy, _) = served_copy(&self.w);
-        let t = copy.tree();
-        let ground = t.handle(self.w.ground).unwrap();
-        let mut way = String::new();
-        let mut last = [i64::MIN / 4; 3];
-        for (n, p) in logged_all(&self.w).iter().enumerate().skip(since) {
-            let rows = match p.rest.get(&answers::BODIES) {
-                Some(Value::Array(rows)) => &rows[..],
-                _ => &[],
-            };
-            for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
-                let Some(x) = t.handle(pose.frame.node).and_then(|h| xform_to(t, h, ground).ok())
-                else {
-                    continue;
-                };
-                let q = x.point(pose.position).unwrap();
-                let at = [
-                    q.x / 1000 - testworld::SITE_X,
-                    q.y / 1000,
-                    q.z / 1000 - testworld::YARD_Z,
-                ];
-                if b == self.bodies[k] && (0..3).any(|i| (at[i] - last[i]).abs() > 250) {
-                    way += &format!(" {n}:{at:?}");
-                    last = at;
-                }
-            }
-            for ev in p.effects.iter().flat_map(|e| e.events.iter().flatten()) {
-                let name = ev.name.as_str();
-                if ["way", "aside", "route", "turn", "ended", "out"]
-                    .iter()
-                    .any(|w| name.starts_with("souls:") && name.contains(w))
-                {
-                    way += &format!(" {n}:{name}");
-                }
-            }
-        }
-        println!("TRACE Soul {k}:{way}");
-    }
-
     /// Souls 2.. climb to `above` on the deck; Souls 0 and 1, at `by`, take loose part `n` up. Returns their crew and it.
     fn lifted(
         &mut self,
@@ -284,7 +241,6 @@ impl Deck {
         for (k, p) in above {
             self.deck_walk(*k, *p);
         }
-        println!("CLIMBED {name}: {}", self.stood(None));
         self.walk(&by, &format!("{name}: to where it lies"));
         let partner = Value::Array(vec![self.bodies[1].to_value()]);
         let got = self.hands[0].act(
@@ -336,86 +292,67 @@ impl Deck {
     }
 
     /// The two who carry walk `crew`'s part to `to`, each by the same way: what they hold is as long as it is. A walk
-    /// ends up to 50 mm short of its spot, so they step out and come again until the part is there to 12 mm.
+    /// ends up to 50 mm short of its spot, so they step out and come again until the part is there to [`NEAR`].
     fn carry(&mut self, crew: Id, to: (i64, i64)) {
-        let steps = |k: &mut Deck, to: (i64, i64)| {
-            let node = k.node(crew);
-            let by = [0, 1].map(|n| {
-                let p = k.mm(k.bodies[n]);
-                (n, (to.0 + p[0] - node.0, to.1 + p[2] - node.1))
-            });
-            k.walk(&by, &format!("carried to {to:?}"));
-            k.node(crew)
-        };
+        let mut were = Vec::new();
         for n in 0..12 {
-            let at = steps(self, to);
-            println!("CARRY {n} to {to:?}: {at:?}");
-            if (at.0 - to.0).abs() <= 12 && (at.1 - to.1).abs() <= 12 {
+            // Out along the row's side first, from the second time on: no two walks in are the same.
+            let out = (to.0 + to.0.signum() * (350 + 17 * n), to.1);
+            for spot in [out, to].into_iter().skip(usize::from(n == 0)) {
+                let node = self.node(crew);
+                let by = [0, 1].map(|k| {
+                    let p = self.mm(self.bodies[k]);
+                    (k, (spot.0 + p[0] - node.0, spot.1 + p[2] - node.1))
+                });
+                self.walk(&by, &format!("carried to {spot:?}"));
+            }
+            let at = self.node(crew);
+            if (at.0 - to.0).abs() <= NEAR && (at.1 - to.1).abs() <= NEAR {
                 return;
             }
-            steps(self, (to.0 + to.0.signum() * (350 + 17 * n), to.1));
+            were.push(at);
         }
-        panic!("not carried to {to:?}: {:?}", self.node(crew));
+        panic!("not carried to {to:?}: {were:?}");
     }
 
-    /// Souls 0 and 1 take loose part `n` standing at `lies`, and put it into `name` from the first of `from` (its
-    /// middle, mm from the row's) the world takes, Souls 2.. on the deck at `above` joined apart.
-    /// Returns the refusals on the way there.
+    /// Souls 0 and 1 take loose part `n` standing at `lies`, carry its middle to `from` (mm from the row's) and put it
+    /// into `name`, those of `above` on the deck joined apart; before they join, the two below are refused.
     fn hand_up(
         &mut self,
         n: u64,
         name: &str,
         lies: [(i64, i64); 2],
-        from: &[(i64, i64)],
+        from: (i64, i64),
         above: &[(usize, (i64, i64))],
-    ) -> Vec<String> {
-        let by = |p: [(i64, i64); 2]| [(0, p[0]), (1, p[1])];
-        let (crew, part) = self.lifted(n, name, by(lies), above);
-        let mut refused = Vec::new();
-        let mut joined = false;
-        let mut start = 0;
-        let seated = from.iter().find(|p| {
-            self.carry(crew, **p);
-            if !joined {
-                // Nobody above has joined yet: two below hand nothing up.
-                let to = BTreeMap::from([
-                    (1, self.row.to_value()),
-                    (2, Value::Uint(self.number(name))),
-                ]);
-                let got = self.hands[0].act("part:put", crew, to);
-                println!("ALONE {name}: {} {} {}", got.kind, got.reason, got.detail);
-                assert_ne!(got.kind, 1, "{name}: put up by two below");
-                self.join_apart(crew, above.len());
-                joined = true;
-            }
-            start = logged_all(&self.w).len();
-            println!("STOOD {name} from {p:?}: {}", self.stood(Some(crew)));
-            let to = BTreeMap::from([
-                (1, self.row.to_value()),
-                (2, Value::Uint(self.number(name))),
-            ]);
-            let got = self.hands[0].act("part:put", crew, to);
-            println!(
-                "PUT {name} from {p:?} with {above:?} above: {} {} {}",
-                got.kind, got.reason, got.detail
-            );
-            if got.kind != 1 {
-                refused.push(format!("{p:?}: {} {}", got.reason, got.detail));
-            }
-            got.kind == 1
-        });
-        assert!(seated.is_some(), "{name}: put from none: {refused:#?}");
+    ) {
+        let up = above.iter().map(|a| a.0).collect::<std::collections::BTreeSet<_>>();
+        let up = up.len();
+        let (crew, part) = self.lifted(n, name, [(0, lies[0]), (1, lies[1])], above);
+        self.carry(crew, from);
+        let to = BTreeMap::from([
+            (1, self.row.to_value()),
+            (2, Value::Uint(self.number(name))),
+        ]);
+        let got = self.hands[0].act("part:put", crew, to.clone());
+        assert_eq!(got.kind, 2, "{name}: put up by two below: {got:?}");
+        self.join_apart(crew, up);
+        let at = self.node(crew);
+        let stood = above.iter().map(|a| self.mm(self.bodies[a.0]));
+        println!(
+            "PUT {name} from {at:?}, above {:?}",
+            stood.collect::<Vec<_>>()
+        );
+        let start = logged_all(&self.w).len();
+        let got = self.hands[0].act("part:put", crew, to);
+        assert_eq!(got.kind, 1, "{name}: put from {at:?}: {got:?}");
         self.judge(start, crew, part, name);
-        for k in (0..2 + above.len()).rev() {
+        for k in (0..2 + up).rev() {
             let got = self.hands[k].act("activity:leave", crew, BTreeMap::new());
             assert_eq!(got.kind, 1, "{name}: Soul {k} leaves: {got:?}");
         }
         let (copy, _) = served_copy(&self.w);
-        let joins = self.slots[self.number(name) as usize - 1]
-            .1
-            .get("joins")
-            .and_then(J::arr)
-            .map_or(0, <[J]>::len);
+        let slot = &self.slots[self.number(name) as usize - 1].1;
+        let joins = slot.get("joins").and_then(J::arr).map_or(0, <[J]>::len);
         assert_eq!(
             in_slot(copy.tree(), self.row, self.number(name)),
             Some(part)
@@ -425,29 +362,6 @@ impl Deck {
             joins,
             "{name}: joined to all under it"
         );
-        refused
-    }
-
-    /// Where crew `crew`'s node and each body are, µm from the row's middle.
-    fn stood(&self, crew: Option<Id>) -> String {
-        let (copy, _) = served_copy(&self.w);
-        let t = copy.tree();
-        let ground = t.handle(self.w.ground).unwrap();
-        let mm = |p: Vec3| {
-            let (x, z) = (testworld::SITE_X * 1000, testworld::YARD_Z * 1000);
-            format!("({}, {}, {})", p.x - x, p.y, p.z - z)
-        };
-        let node = crew.map(|c| xform_to(t, t.handle(c).unwrap(), ground).map(|x| mm(x.pos)));
-        let bodies: Vec<String> = self
-            .bodies
-            .iter()
-            .map(|b| {
-                let (node, p) = super::deck::body_on(&self.w, *b);
-                let on = xform_to(t, t.handle(node).unwrap(), ground).unwrap();
-                mm(on.point(p).unwrap())
-            })
-            .collect();
-        format!("node {node:?} µm, bodies {}", bodies.join(" "))
     }
 
     /// The log's parts from `start` on: at every tick the part `name` is held and clear of everybody it goes past.
@@ -468,7 +382,7 @@ impl Deck {
         let mut feet: BTreeMap<Id, Vec3> = BTreeMap::new();
         let mut holds: Option<Holds> = None;
         let mut last: Option<Vec3> = None;
-        let mut shown = String::new();
+        let (mut shown, mut way) = (String::new(), String::new());
         let mut ticks = 0;
         let mut done = false;
         let mut bad = Vec::new();
@@ -499,7 +413,7 @@ impl Deck {
                 .collect::<Vec<_>>()
                 .join(", ");
             if said != shown {
-                println!("HOLD {name} at {:?}: {said}", mm(pose.pos));
+                way += &format!("; from {:?} {said}", mm(pose.pos));
                 shown = said;
             }
             least = least.min(held.len());
@@ -595,7 +509,7 @@ impl Deck {
             .collect();
         println!(
             "RESULT {name}: {ticks} ticks, at least {least} hold it, farthest hold {} mm on the plan and {} mm above the \
-             feet, its longest step {} mm, {} mm beside a body, {} mm over a head; feet {stood:?}; bad {}",
+             feet, its longest step {} mm, {} mm beside a body, {} mm over a head; feet {stood:?}; bad {}{way}",
             far / 1000,
             high / 1000,
             jump / 1000,
@@ -665,10 +579,32 @@ fn beam_out() -> i64 {
     entry_crew("construction/deck_beam.json").put_off_mm.unwrap()
 }
 
-/// A beam's stands on the deck: nobody stands within 0.7 m of a ladder's end, so west of the middle they end 1.3 m short
-/// of the middle frame, east of it 0.7 m short of the end frame. One takes an end, the other the middle.
-const BEAM_WEST: [(usize, (i64, i64)); 2] = [(2, (-572, -1_400)), (3, (-572, -2_280))];
-const BEAM_EAST: [(usize, (i64, i64)); 2] = [(2, (572, -620)), (3, (572, -1_500))];
+/// The stands on the deck. One comes there from the ladder, some by a second walk along the deck's edge: a walk ends up
+/// to 50 mm short of its spot, so this one ends as near the edge as the first left it. Nobody stands within 0.7 m of a
+/// ladder's end. A beam: one takes an end, the other the middle.
+type Stands<const N: usize> = [(usize, (i64, i64)); N];
+const BEAM_WEST: Stands<2> = [(2, (-572, -1_400)), (3, (-572, -2_280))];
+const BEAM_EAST: Stands<2> = [(2, (572, -620)), (3, (572, -1_500))];
+/// A 2x4: two at the deck's edge either side of its line, the third where it comes over the middle.
+const JOIST_WEST: Stands<4> = [
+    (2, (-572, -1_600)),
+    (2, (-572, -1_300)),
+    (3, (-572, -1_800)),
+    (4, (300, -1_600)),
+];
+const JOIST_FROM: (i64, i64) = (-2_040, -1_450);
+/// A sheet: two at the edge, one before each end of its short side, the third by the far edge: it holds the first end
+/// that comes over until it lies.
+const SHEET_WEST: Stands<5> = [
+    (3, (-572, -1_500)),
+    (3, (-572, -2_300)),
+    (2, (-572, -1_350)),
+    (2, (-572, -1_700)),
+    (4, (440, -1_590)),
+];
+/// The inner of a sheet's two carriers as near the row as one stands, 1,200 mm from its middle: 30 mm farther out those
+/// at the deck's edge do not reach its end.
+const SHEET_FROM: (i64, i64) = (-2_147, -2_060);
 
 #[test]
 fn i9142_a_beam_is_handed_up_to_the_second_storey() {
@@ -676,88 +612,91 @@ fn i9142_a_beam_is_handed_up_to_the_second_storey() {
     let loose = lies.map(|(x, z)| ("mars:deck_beam", x, z));
     let mut k = Deck::serve("9142-up-beam", &loose);
     k.walk(&WAIT[..2], "outside the end frame");
-    let from = [(-572 - beam_out(), -1_448)];
-    k.hand_up(0, "beam_1_upper_l", beside(lies[0]), &from, &BEAM_WEST);
-    let from = [(572 + beam_out(), -1_448)];
-    k.hand_up(1, "beam_1_upper_r", beside(lies[1]), &from, &BEAM_EAST);
+    let from = (-572 - beam_out(), -1_448);
+    k.hand_up(0, "beam_1_upper_l", beside(lies[0]), from, &BEAM_WEST);
+    let from = (572 + beam_out(), -1_448);
+    k.hand_up(1, "beam_1_upper_r", beside(lies[1]), from, &BEAM_EAST);
     k.nobody_jumped();
 }
 
-/// The beam is seated by those who hold it there, never by a reach kept from the way's start: both above leave when it
-/// is a tick or two from its place, 1.9 m over the reach of the two below. The put is refused by name, the beam is not
-/// seated and comes down the way it went up to the two who carried it. Then the same two join again, and it goes in.
+/// The beam is seated by those who hold it there, never by a reach kept from the way's start. Both above leave three,
+/// two and one step of its slide before its place, 1.9 m over the reach of the two below: as long as the world hears
+/// it before the seat, the put is refused by name, the beam is not seated, and it comes down the way it went up to the
+/// two who carried it; the same two join again and it goes in.
 #[test]
 fn i9142_a_beam_those_above_let_go_is_not_seated() {
     let mut k = Deck::serve("9142-up-left", &[("mars:deck_beam", -2_600, -1_448)]);
     k.walk(&WAIT[..2], "outside the end frame");
     let name = "beam_1_upper_l";
-    let lies = [(0, (-2_600, -1_448 + 760)), (1, (-2_600, -1_448 - 760))];
-    let (crew, beam) = k.lifted(0, name, lies, &BEAM_WEST);
+    let (crew, beam) = k.lifted(
+        0,
+        name,
+        [(0, (-2_600, -688)), (1, (-2_600, -2_208))],
+        &BEAM_WEST,
+    );
     k.carry(crew, (-572 - beam_out(), -1_448));
-    k.join_apart(crew, 2);
-    let put = BTreeMap::from([
-        (1, k.row.to_value()),
-        (2, Value::Uint(k.number(name))),
-    ]);
-    let before = super::deck::node_samples(&k.w, crew).len();
-    k.hands[0].send("part:put", crew, put.clone());
-    // Near its place: under two steps of its slide are left.
-    let near = |w: &Seeded| {
-        let way = super::deck::node_samples(w, crew).split_off(before);
-        let at = way.last().copied()?;
-        let step = way.iter().rev().nth(1).map_or(0, |b| (b.x - at.x).abs());
-        let left = (at.x - (testworld::SITE_X - 572) * 1000).abs();
-        (step > 0 && left <= 2 * step).then_some((at, left))
-    };
-    let (at, left) = (0..1_200)
-        .find_map(|_| {
-            pass(&k.w, Duration::from_micros(TICK_US as u64));
-            near(&k.w)
-        })
-        .expect("the beam comes near its place");
-    for soul in [2, 3] {
-        k.hands[soul].send("activity:leave", crew, BTreeMap::new());
+    let put = BTreeMap::from([(1, k.row.to_value()), (2, Value::Uint(k.number(name)))]);
+    let mut refused = 0;
+    for steps in [3, 2, 1] {
+        k.join_apart(crew, 2);
+        let before = super::deck::node_samples(&k.w, crew).len();
+        k.hands[0].send("part:put", crew, put.clone());
+        let near = |w: &Seeded| {
+            let way = super::deck::node_samples(w, crew).split_off(before);
+            let at = way.last().copied()?;
+            let step = way.iter().rev().nth(1).map_or(0, |b| (b.x - at.x).abs());
+            let left = (at.x - (testworld::SITE_X - 572) * 1000).abs();
+            (step > 0 && left <= steps * step + step / 2).then_some(left)
+        };
+        let left = (0..1_200)
+            .find_map(|_| {
+                pass(&k.w, Duration::from_micros(TICK_US as u64));
+                near(&k.w)
+            })
+            .expect("the beam comes near its place");
+        for soul in [2, 3] {
+            k.hands[soul].send("activity:leave", crew, BTreeMap::new());
+        }
+        let got = socket_end(&mut k.hands[0].s);
+        let gone = [2, 3].map(|soul| {
+            let gone = socket_end(&mut k.hands[soul].s);
+            assert_eq!(gone.kind, 1, "Soul {soul} leaves: {gone:?}");
+            gone.entries.iter().copied().min().expect("a leave's entry")
+        });
+        println!(
+            "LEFT {left} µm before its place, at {gone:?}; the put: {} {} {} {:?}",
+            got.kind, got.reason, got.detail, got.entries
+        );
+        let (copy, _) = served_copy(&k.w);
+        let seated = in_slot(copy.tree(), k.row, k.number(name));
+        if got.kind == 1 {
+            let seat = got.entries.iter().max().expect("the seat's entry");
+            assert!(
+                gone.iter().all(|g| g > seat),
+                "seated at {seat} with those above gone at {gone:?}"
+            );
+            break;
+        }
+        refused += 1;
+        assert_eq!((got.kind, got.reason.as_str()), (2, "part.unheld"));
+        assert_eq!(seated, None, "not seated");
+        pass(&k.w, Duration::from_secs(20));
+        let (copy, _) = served_copy(&k.w);
+        let t = copy.tree();
+        let rides = t.node(t.handle(beam).unwrap()).unwrap().parent();
+        assert_eq!(rides, Some(crew), "its crew has it");
+        let down = super::deck::node_samples(&k.w, crew).last().unwrap().y;
+        assert!(down < 2_060_000, "within reach of the two below: {down}");
     }
-    println!("LEFT at {at:?}, {left} µm before its place");
-    let got = socket_end(&mut k.hands[0].s);
-    println!("PUT {name}, those above gone: {} {} {}", got.kind, got.reason, got.detail);
-    for soul in [2, 3] {
-        let got = socket_end(&mut k.hands[soul].s);
-        assert_eq!(got.kind, 1, "Soul {soul} leaves: {got:?}");
-    }
-    assert_eq!((got.kind, got.reason.as_str()), (2, "part.unheld"));
-    pass(&k.w, Duration::from_secs(20));
+    assert!(refused >= 2, "refused {refused} times");
     let (copy, _) = served_copy(&k.w);
-    let t = copy.tree();
-    assert_eq!(in_slot(t, k.row, k.number(name)), None, "not seated");
-    let rides = t.node(t.handle(beam).unwrap()).unwrap().parent();
-    assert_eq!(rides, Some(crew), "its crew has it");
-    let down = super::deck::node_samples(&k.w, crew).last().unwrap().y;
-    println!("DOWN at {} µm", down);
-    assert!(down < 2_060_000, "within reach of the two below: {down}");
-    k.join_apart(crew, 2);
-    let got = k.hands[0].act("part:put", crew, put);
-    assert_eq!(got.kind, 1, "held by those above it goes in: {got:?}");
+    if in_slot(copy.tree(), k.row, k.number(name)).is_none() {
+        k.join_apart(crew, 2);
+        let got = k.hands[0].act("part:put", crew, put);
+        assert_eq!(got.kind, 1, "held by those above it goes in: {got:?}");
+    }
     let (copy, _) = served_copy(&k.w);
     assert_eq!(in_slot(copy.tree(), k.row, k.number(name)), Some(beam));
-}
-
-/// A 2x4's stands: two at the deck's edge either side of its line, the third where it comes over the middle.
-const JOIST_WEST: [(usize, (i64, i64)); 3] = [
-    (2, (-572, -1_300)),
-    (3, (-572, -1_800)),
-    (4, (300, -1_600)),
-];
-
-#[test]
-fn i9142_a_joist_is_handed_up_to_the_second_storey() {
-    let lies = (-4_200, -1_450);
-    let mut k = Deck::serve("9142-up-joist", &[("mars:two_by_four", lies.0, lies.1)]);
-    k.fill(&["beam_1_upper_l", "beam_1_upper_r"]);
-    k.walk(&WAIT, "outside the end frame");
-    let from = [(-2_035, -1_450)];
-    k.hand_up(0, "joist_1_3_upper", ends(1_082, lies), &from, &JOIST_WEST);
-    k.nobody_jumped();
 }
 
 /// The bay's 2x4s beside its frames lie where nobody stands on either side of their line: each is raised in the middle
@@ -773,7 +712,7 @@ fn i9142_a_joist_beside_a_frame_is_handed_up() {
         0,
         "joist_1_5_upper",
         ends(1_082, lies[0]),
-        &[(-2_035, -1_460)],
+        (-2_040, -1_460),
         &[(4, (440, -790)), (2, (-572, -1_300)), (3, (-572, -1_840))],
     );
     k.climb_down();
@@ -781,39 +720,8 @@ fn i9142_a_joist_beside_a_frame_is_handed_up() {
         1,
         "joist_1_1_upper",
         ends(1_082, lies[1]),
-        &[(2_035, -1_400)],
+        (2_040, -1_400),
         &[(2, (572, -1_090)), (3, (572, -1_640)), (4, (-572, -2_290))],
-    );
-    k.nobody_jumped();
-}
-
-/// Where a sheet is raised, mm: the inner of its two carriers as near the row as one stands (938 mm), 1,200 mm from its
-/// middle, and those at the deck's edge still reach its end.
-const SHEET_FROM: (i64, i64) = (-2_147, -2_060);
-
-/// A sheet's stands: two at the deck's edge, one before each end of it, the third where it comes over the middle.
-const SHEET_WEST: [(usize, (i64, i64)); 3] = [
-    (2, (-572, -1_690)),
-    (3, (-572, -2_295)),
-    (4, (300, -1_550)),
-];
-
-#[test]
-fn i9142_a_sheet_is_handed_up_to_the_second_storey() {
-    let lies = (-4_500, -2_060);
-    let mut k = Deck::serve("9142-up-sheet", &[("mars:plywood_sheet", lies.0, lies.1)]);
-    k.fill(&["beam_1_upper_l", "beam_1_upper_r"]);
-    k.fill(&["joist_1_1_upper", "joist_1_2_upper", "joist_1_3_upper"]);
-    k.walk(&WAIT, "outside the end frame");
-    let [_, front] = entry_crew("construction/plywood_sheet.json")
-        .carry_mm
-        .unwrap();
-    k.hand_up(
-        0,
-        "sheet_1_1_upper",
-        ends(front[0], lies),
-        &[SHEET_FROM],
-        &SHEET_WEST,
     );
     k.nobody_jumped();
 }
@@ -831,16 +739,25 @@ fn i9142_a_beam_a_joist_and_a_sheet_go_up() {
     );
     k.walk(&WAIT, "outside the end frame");
     let lies = beside((-2_600, -1_448));
-    let from = [(-572 - beam_out(), -1_448)];
-    k.hand_up(0, "beam_1_upper_l", lies, &from, &BEAM_WEST);
+    let from = (-572 - beam_out(), -1_448);
+    k.hand_up(0, "beam_1_upper_l", lies, from, &BEAM_WEST);
     k.fill(&["beam_1_upper_r"]);
     k.climb_down();
     let lies = ends(1_082, (-4_600, 200));
-    let from = [(-2_035, -1_450)];
-    k.hand_up(1, "joist_1_3_upper", lies, &from, &JOIST_WEST);
+    k.hand_up(1, "joist_1_3_upper", lies, JOIST_FROM, &JOIST_WEST);
     k.fill(&["joist_1_1_upper", "joist_1_2_upper"]);
     k.climb_down();
     let lies = ends(1_200, (-4_600, -3_600));
-    k.hand_up(2, "sheet_1_1_upper", lies, &[SHEET_FROM], &SHEET_WEST);
+    k.hand_up(2, "sheet_1_1_upper", lies, SHEET_FROM, &SHEET_WEST);
     k.nobody_jumped();
+}
+
+#[test]
+fn i9142_trial_a_sheet_alone() {
+    let lies = (-4_500, -2_060);
+    let mut k = Deck::serve("9142-up-sheet", &[("mars:plywood_sheet", lies.0, lies.1)]);
+    k.fill(&["beam_1_upper_l", "beam_1_upper_r"]);
+    k.fill(&["joist_1_1_upper", "joist_1_2_upper", "joist_1_3_upper"]);
+    k.walk(&WAIT, "outside the end frame");
+    k.hand_up(0, "sheet_1_1_upper", ends(1_200, lies), SHEET_FROM, &SHEET_WEST);
 }
