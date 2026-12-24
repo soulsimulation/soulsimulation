@@ -5,12 +5,15 @@ import { GROUND_LIGHT_GLSL, GroundLight, groundLight } from '../ground-light.ts'
 import { insertShaderText } from '../material-hooks.ts';
 import { lookPatches, registerLookFrame, registerLookPatch } from '../registry.ts';
 import { lookMatches } from './subjects.ts';
+import { volumeShell } from './volume.ts';
 
 export const bounce = {
   /** Strength of the light from below; 1 is physical, 0: no map, no lookup. */
   strength: 0,
   /** The lamps' share of it: less than 1 where many lamps close to the ground light it more evenly than they would. */
   lamps: 1,
+  /** What the walls of a closed hall (`volume.shell`) send back, 1 is physical; 0: the hall is lit as the open is. */
+  walls: 1,
   /** Metres of ground in the map, along a side. The light from it fades out a third of that away from the viewer; there
    *  the sky's light keeps its one colour of ground (#9591). */
   across: 128,
@@ -46,13 +49,15 @@ if ( uGroundLightOn > 0.0 ) {
 let mine: GroundLight | null = null;
 registerLookFrame({
   id: 'bounce', order: 20,   // after the sky's light and the lamps, before what mirrors them
-  start: () => () => { mine?.dispose(); mine = null; },
+  start: () => () => { mine?.dispose(); mine = null; volumeShell.wanted = false; },
   frame({ renderer, scene, camera, target, light, dt, seconds, shot, changed, tier, daylight, record: { bounce: k, tone, volume: v } }) {
-    if (tier !== 'full' || !(k.strength > 0) || daylight === null) { mine?.dispose(); mine = null; return; }
+    if (tier !== 'full' || !(k.strength > 0) || daylight === null) { mine?.dispose(); mine = null; volumeShell.wanted = false; return; }
+    volumeShell.wanted = k.walls > 0;
     mine ??= new GroundLight();
     if (changed) mine.forget();
     mine.tone = tone;
     const lamps = v.strength > 0 ? lookPatches().find((p) => p.id === 'volume')?.uniforms : null;
-    mine.frame({ renderer, scene, eye: camera.position, target, light, dt, seconds, shot, tuning: k, lamps: (lamps ?? null) as Parameters<GroundLight['frame']>[0]['lamps'] });
+    mine.frame({ renderer, scene, eye: camera.position, target, light, dt, seconds, shot, tuning: k, lamps: (lamps ?? null) as Parameters<GroundLight['frame']>[0]['lamps'],
+      shell: volumeShell.now && k.walls > 0 ? { mask: volumeShell.now, is: (mesh) => lookMatches(v.shell, Array.isArray(mesh.material) ? mesh.material[0] : mesh.material, mesh) } : null });
   },
 });
