@@ -112,7 +112,8 @@ struct Held {
     /// Whom or what it waits for, and when that was found.
     who: Id,
     said: Micros,
-    /// Since when nothing is in its way any more.
+    /// Whether its way was asked about since, and since when nothing is in it any more.
+    asked: bool,
     free: Option<Micros>,
     /// It was put down where it stands, between two stops.
     down: bool,
@@ -123,6 +124,7 @@ impl Held {
         Held {
             who,
             said,
+            asked: false,
             free: None,
             down: false,
         }
@@ -284,6 +286,7 @@ impl Under {
         }
         let first = self.first(self.going.wants(phase), met);
         if let Some(held) = &mut self.held {
+            held.asked = true;
             match first {
                 None => {
                     held.free.get_or_insert(at);
@@ -954,7 +957,9 @@ impl Kept {
         }
         if u.stood().is_some() {
             // Put down, or at a stop, it stays there for as long as what is in its way does.
-            let stays = |h: Held| h.free.is_none() && (h.down || self.said.at.is_some());
+            let stays = |h: Held| {
+                h.asked && h.free.is_none() && (h.down || self.said.at.is_some())
+            };
             return !u.held.is_some_and(stays);
         }
         if u.wall.is_some() || u.read[1] - u.read[0] < u.table().period {
@@ -1180,6 +1185,7 @@ impl Kept {
             (None, Some(who)) => Boarding::Coming(who),
             (None, None) => Boarding::None,
         };
+        let waited = u.line.waiting;
         match u.line.due(&u.going.table, on.now, on.tick, waits, boarding) {
             None => (),
             Some(Do::Arrives(k)) => {
@@ -1197,11 +1203,20 @@ impl Kept {
             // Once its clock stands it is left so, whoever it waits for next: since when it stands says until when.
             Some(Do::Waits(_)) if u.stood().is_some() => (),
             Some(Do::Waits(_)) => u.clock(on.now, 0, 0)?,
-            Some(Do::Goes) => match &mut u.held {
-                // Not while something stands before it: that is asked anew first.
-                Some(held) => held.free = None,
-                None => u.clock(on.now, FULL_RATE, 0)?,
-            },
+            // Not while something stands before it, or whoever just got on or off is still beside it: that is asked first.
+            Some(Do::Goes) => {
+                let crossed = waited.filter(|_| !u.line.walks);
+                match u.held.or(crossed.map(|who| Held::by(who, on.now))) {
+                    Some(held) => {
+                        u.held = Some(Held {
+                            asked: false,
+                            free: None,
+                            ..held
+                        });
+                    }
+                    None => u.clock(on.now, FULL_RATE, 0)?,
+                }
+            }
         }
         let waits_for = match (u.line.waiting, u.held, u.stood()) {
             (Some(who), ..) => Some((who, u.line.until.filter(|_| u.line.walks))),
