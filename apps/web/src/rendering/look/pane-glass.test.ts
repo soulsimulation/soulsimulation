@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { CORNER } from './pane-glass.ts';
+import { CORNER, paneUniforms, SHARED } from './pane-glass.ts';
 import { markPaneSides } from './pane-sides.ts';
 import { LookNext, tiered, type LookFrameContext } from './index.ts';
 import type { LookTier } from './tiered.ts';
@@ -177,4 +177,11 @@ void test('a pane that bends far round, or stands askew, has one outer face and 
   // a single sheet is no slab, and keeps its number
   const flat = new THREE.PlaneGeometry(); flat.setAttribute('_pane', new THREE.Float32BufferAttribute([0.1, 3, 1, 0.1, 3, 1, 0.1, 3, 1, 0.1, 3, 1], 3));
   for (const _ of markPaneSides(new THREE.Mesh(flat), middle)); assert.equal(flat.attributes._pane.getY(0), 3);
+});
+
+void test('seen from outside by day a pane has more of its colour, at night no more than before', () => {
+  const { look, frame } = view('full', pane('pane-1', true)), at = (night: number) => { frame(night); return paneUniforms.uPaneOutside.value; };
+  assert.equal(at(0), 0, 'neutral: nothing changes');
+  look.values({ glass: { outside: 2 } }); assert.equal(at(0), 2); const dusk = at(0.25); assert.ok(dusk > 0 && dusk < 2); assert.equal(at(1), 0);
+  look.dispose(); assert.match(SHARED, /side > 0\.0 \? pow\( left/, 'outer faces alone');
 });
