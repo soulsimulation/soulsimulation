@@ -7,7 +7,7 @@ import { rounder } from './rounder.ts';
 import { MotionInstancer } from './MotionInstancer.ts';
 import { EntityInstancer } from './EntityInstancer.ts';
 
-beforeEach(() => { drawOrder.materials.clear(); drawOrder.eye.set(0, 0, 0); drawOrder.forward.set(0, 0, -1); Object.assign(drawOrder.round, { count: 0, within: 0, detail: 3 }); });
+beforeEach(() => { drawOrder.materials.clear(); drawOrder.eye.set(0, 0, 0); drawOrder.forward.set(0, 0, -1); Object.assign(drawOrder.round, { count: 0, within: 0, detail: 3 }); Object.assign(drawOrder.finest, { count: 0, size: 0.09, detail: 8 }); });
 const look = (x: number, y: number, z: number, at: [number, number, number] = [0, 0, -1]) => { drawOrder.eye.set(x, y, z); drawOrder.forward.set(...at); };
 const glass = () => new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.4 });
 const depths = (m: THREE.InstancedMesh) => Array.from({ length: m.count }, (_, i) => m.instanceMatrix.array[i * 16] ? -m.instanceMatrix.array[i * 16 + 14] : null);
@@ -54,6 +54,18 @@ void test('the nearest in view draw last, in a rounder shape; what stands behind
   assert.deepEqual(depths(near()!), [10]); assert.equal(near(), made, 'the set changes by copying matrices');
   bodies.forEach((b) => { b.visible = false; }); inst.sync(); assert.equal(near()!.visible, false);
   drawOrder.materials.clear(); inst.sync(); assert.equal(inst.group.children.length, 1); assert.equal(pool().count, 5);
+  inst.dispose();
+});
+
+void test('of the nearest, the few that fill the picture get the finest cut, and give it back as the eye goes away', () => {
+  const { inst, material, pool, near } = floating([5, 30, 10, 20]), finest = () => inst.group.children[2] as THREE.InstancedMesh, triangles = (m: THREE.InstancedMesh) => m.geometry.attributes.position.count / 3;
+  drawOrder.materials.add(material); Object.assign(drawOrder.round, { count: 3, within: 25 }); drawOrder.finest.count = 2; inst.sync();
+  assert.deepEqual([pool(), near()!, finest()].map(depths), [[30], [20], [10, 5]]); // a ball of 1 m is that large up to 11 m away
+  assert.equal(triangles(finest()), triangles(pool()) * 64); assert.equal(triangles(near()!), triangles(pool()) * 9);
+  assert.ok(finest().boundingSphere!.center.z > near()!.boundingSphere!.center.z, 'three draws them last');
+  const made = finest(); look(0, 0, 3); inst.sync(); assert.deepEqual([pool(), near()!, finest()].map(depths), [[30], [20, 10], [5]]); assert.equal(finest(), made);
+  look(0, 0, 9); inst.sync(); assert.equal(finest().visible, false); assert.equal(finest().count, 0);
+  drawOrder.materials.clear(); inst.sync(); assert.equal(inst.group.children.length, 1); assert.equal(pool().count, 4);
   inst.dispose();
 });
 
