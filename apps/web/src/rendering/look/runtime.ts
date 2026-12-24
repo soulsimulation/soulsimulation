@@ -1,5 +1,5 @@
 import type * as THREE from 'three';
-import { compileObject } from '../../gen-mesh/texture-budget.ts';
+import { compileObject, waitForPrograms } from '../../gen-mesh/texture-budget.ts';
 import { sceneFinish } from '../WorldLook.ts';
 import { lookNextWanted } from './first-load.ts';
 import { lookFrames, lookPatches, lookRegistryVersion, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
@@ -7,6 +7,8 @@ import { lookHookCurrent, lookWarn, releaseMaterial, setMaterialPatches } from '
 import { resolveLook, type LookRecord, type LookValues, type WorldLookEntry } from './record.ts';
 import { drawsHalfFloat, ScenePasses } from './scene-passes.ts';
 import type { LookTier } from './tiered.ts';
+import { arrivalOver, whenMarked } from '../../arrival-marks.ts';
+import { Unhurried } from './unhurried.ts';
 import { WORLD_LOOKS } from './worlds.ts';
 
 export type LookNextOptions = { worldId: string; tier: LookTier; search: string; renderer: THREE.WebGLRenderer; scene: THREE.Scene;
@@ -35,7 +37,11 @@ export class LookNext {
   /** The undo of what was done before the first link, by feature. */
   private readonly early = new Map<string, () => void>();
   private recordChanged = false;
-  private readonly passes = new ScenePasses();
+  private readonly unhurried = new Unhurried();
+  private readonly passes: ScenePasses;
+  /** The first picture is not whole yet: programs it needs are still being linked beside the page. The page's cover stays till then. */
+  waiting = false;
+  private waitedFrom = 0; private rest = 0;
   private halfFloat: boolean | null = null;
   private list: { list: DrawList; undo: () => void } | null = null;
   private gathered = false;
@@ -44,6 +50,7 @@ export class LookNext {
     this.options = options;
     this.world = (options.worlds ?? WORLD_LOOKS)[options.worldId] ?? {};
     this.record = resolveLook(options.tier, this.world);
+    this.passes = new ScenePasses(options.scene, this.unhurried);
     this.set(lookNextWanted(options.search, this.world.on === true));
   }
 
@@ -52,7 +59,7 @@ export class LookNext {
     on = on && this.options.available;
     if (on === this.on) return;
     this.on = on;
-    if (!on) { this.stopFeatures(); this.list?.undo(); this.list = null; }
+    if (!on) { this.stopFeatures(); this.list?.undo(); this.list = null; this.hurry(); }
     this.reevaluate();
     if (on) this.scan(this.options.scene);
   }
@@ -88,7 +95,30 @@ export class LookNext {
     list.finish = mine; this.list = { list, undo: () => { if (list.finish === mine) list.finish = finish; } };
   }
   /** After a draw: what was not looked at before it (a draw without `frame`) is patched for the next one. */
-  collect() { if (!this.gathered) this.gather(this.options.renderer.renderLists.get(this.options.scene, 0)); this.gathered = false; }
+  collect() { if (!this.gathered) this.gather(this.options.renderer.renderLists.get(this.options.scene, 0)); this.gathered = false; if (this.waiting) this.arrive(); }
+
+  /** Before the page's first picture, its cover still up. True: the frames ask for the programs themselves, each draw for its own, and
+   *  nothing is held up for one; nobody need link the whole scene first, and `waiting` ends with the first whole picture. What is
+   *  not in it is asked for once the cover is gone. False: link the scene as ever. */
+  asksItself(): boolean {
+    if (!this.on || this.options.tier !== 'full' || arrivalOver() || sceneFinish.get(this.options.scene) !== this.passes || !this.unhurried.start(this.options.renderer)) return false;
+    this.unhurried.only = null; this.waitedFrom = 0; return this.waiting = true;
+  }
+  private arrive() {
+    const now = performance.now(); this.waitedFrom ||= now;
+    if (this.unhurried.count()) { if (now - this.waitedFrom > LONGEST_MS) this.unhurried.stop(); return; } // the next frame then waits for what is left
+    this.waiting = false; if (!this.unhurried.on) return;
+    const late = new Set<THREE.Material>(), turn = ++this.rest; this.unhurried.only = late;
+    void whenMarked('card-done').then(() => this.askRest(late, () => turn === this.rest && this.on));
+  }
+  /** Everything of the scene that no picture has shown yet: its programs are asked for one at a time, and it is drawn once they are there. */
+  private async askRest(late: Set<THREE.Material>, current: () => boolean) {
+    const { scene, renderer } = this.options, todo: THREE.Object3D[] = [], drawn = (m: THREE.Material) => (renderer.properties.get(m) as { __version?: number }).__version !== undefined;
+    if (current()) scene.traverse((o) => { const m = (o as THREE.Mesh).material; if (m) for (const one of Array.isArray(m) ? m : [m]) if (!late.has(one) && !drawn(one)) { late.add(one); if (todo.at(-1) !== o) todo.push(o); } });
+    for (const o of todo) { await new Promise((r) => { setTimeout(r, REST_MS); }); if (!current()) return; const m = (o as THREE.Mesh).material; for (const one of Array.isArray(m) ? m : [m]) this.visit(one, o); void compileObject(Object.create(o, { children: { value: [] } }) as THREE.Object3D); } // it alone, without what hangs on it
+    await waitForPrograms(renderer, new Set(late), current, LONGEST_MS); if (current()) this.unhurried.stop();
+  }
+  private hurry() { this.waiting = false; this.rest++; this.unhurried.stop(); }
   private gather(list: DrawList) {
     if (this.registry !== lookRegistryVersion()) this.reevaluate();
     let last: THREE.Material | null = null;
@@ -150,6 +180,8 @@ export class LookNext {
     setMaterialPatches(material, mine.filter((p) => p.patch || p.uniforms), { record, tier });
   }
 }
+/** How long the cover may stay for programs, and how much of the time the page has to itself between two of the rest; ms. */
+const LONGEST_MS = 20_000, REST_MS = 16;
 type DrawList = ReturnType<THREE.WebGLRenderer['renderLists']['get']>;
 const DROPPED: LookFrame = { id: 'dropped' };
 function undoAll(all: readonly ((() => void) | void)[]) { for (const undo of all) if (undo) try { undo(); } catch (e) { console.warn('look: undo', e); } }

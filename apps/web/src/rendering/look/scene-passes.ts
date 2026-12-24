@@ -19,6 +19,7 @@ import { insertShaderText, lookWarn } from './material-hooks.ts';
 import { lookPasses, registerLookPatch, type LookFrameContext, type LookPass, type LookPassContext, type LookShader } from './registry.ts';
 import type { LookRecord } from './record.ts';
 import type { LookTier } from './tiered.ts';
+import type { Unhurried } from './unhurried.ts';
 
 const VERT = 'varying vec2 vUv;\nvoid main() { vUv = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }';
 /** What a pass's fragment shader can call. `uv` is 0..1 over the picture, distances are metres, y is up in the world. */
@@ -189,7 +190,8 @@ export class ScenePasses implements SceneFinish {
     uLookProjection: { value: new THREE.Matrix4() }, uLookUnproject: { value: new THREE.Matrix4() }, uLookToWorld: { value: new THREE.Matrix4() },
     uLookSize: { value: this.size }, uLookExposure: { value: 1 }, uLookCurve: { value: 0 },
   };
-  constructor() { this.quad.frustumCulled = false; this.flat.add(this.quad); }
+  private readonly scene: THREE.Scene | null; private readonly unhurried: Unhurried | null;
+  constructor(scene: THREE.Scene | null = null, unhurried: Unhurried | null = null) { this.scene = scene; this.unhurried = unhurried; this.quad.frustumCulled = false; this.flat.add(this.quad); }
 
   /** Which passes run from now on; true: some do. */
   choose(record: LookRecord, tier: LookTier): boolean {
@@ -202,8 +204,8 @@ export class ScenePasses implements SceneFinish {
   private contactOwned() { this.ownContact = this.wanted.some((p) => p.ownContact && !this.dropped.has(p)); }
   /** What the frame features were told: the passes of the same frame are told the same. */
   frame(now: LookFrameContext) { this.now = now; }
-  begin() { share.value = 1; }
-  end() { share.value = 0; }
+  begin() { share.value = 1; if (this.scene) this.unhurried?.begin(this.scene); }
+  end() { share.value = 0; this.unhurried?.end(); }
 
   finish({ renderer, camera, target, output, contact, strength }: SceneDrawn): boolean {
     if (!this.now) return false;
@@ -252,7 +254,8 @@ export class ScenePasses implements SceneFinish {
     return t;
   }
   private fill(renderer: THREE.WebGLRenderer, material: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget | null) {
-    this.quad.material = material; renderer.setRenderTarget(to); renderer.render(this.flat, this.eye);
+    this.quad.material = material; renderer.setRenderTarget(to); this.unhurried?.begin(this.flat);
+    try { renderer.render(this.flat, this.eye); } finally { this.unhurried?.end(); }
   }
 }
 
