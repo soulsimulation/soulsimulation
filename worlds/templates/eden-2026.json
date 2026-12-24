@@ -116456,7 +116456,7 @@
         {
           "op": "place",
           "def": "core/zone@1",
-          "name": "commons-punt-steps",
+          "name": "commons-steps-down-to-the-punt",
           "shape": {
             "area": [
               [
@@ -116483,7 +116483,7 @@
         },
         {
           "op": "set",
-          "id": "commons-punt-steps",
+          "id": "commons-steps-down-to-the-punt",
           "about": {
             "title": "Steps to the Commons Punt",
             "what": "Low wooden steps down the bank of the Commons pond to the water, where a rowing punt lies.",
@@ -116924,7 +116924,7 @@
         {
           "op": "place",
           "def": "core/zone@1",
-          "name": "west-lake-punt-steps",
+          "name": "west-lake-steps-down-to-the-punt",
           "shape": {
             "area": [
               [
@@ -116951,7 +116951,7 @@
         },
         {
           "op": "set",
-          "id": "west-lake-punt-steps",
+          "id": "west-lake-steps-down-to-the-punt",
           "about": {
             "title": "Steps to the West Lake Punt",
             "what": "Low wooden steps down the bank of West Lake to the water, where a rowing punt lies.",
