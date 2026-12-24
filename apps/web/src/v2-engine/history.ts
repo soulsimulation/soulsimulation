@@ -5,7 +5,7 @@
 // a live one. Nothing here draws.
 import { decode } from 'cborg';
 import type {CarriedParts} from './take-parts.ts';
-import type {thingsHeld} from './history-feed.ts';
+import type {thingsHeld,weatherIn} from './history-feed.ts';
 import type {activitiesOf} from './past-activities.ts';
 import { BEHIND_US, V2Bridge } from './bridge.ts';
 import { seededLooksReady, type CatalogueBody } from './take-bodies.ts';
@@ -39,8 +39,10 @@ export class V2History {
   private readonly frame: Omit<Frame, 'datetime'>;
   /** V6 (0.133): `hour=HH:MM`, as the live bridge has it: the past is drawn in that light too, its clock unchanged. */
   private readonly hour: string | undefined;
-  private carryWindows:{from:number;to:number;activity:ReturnType<typeof activitiesOf>;parts:CarriedParts;bodies:ReadonlyMap<string,string>;things:ReturnType<typeof thingsHeld>}[]=[];
+  private carryWindows:{from:number;to:number;activity:ReturnType<typeof activitiesOf>;parts:CarriedParts;bodies:ReadonlyMap<string,string>;things:ReturnType<typeof thingsHeld>;weather:ReturnType<typeof weatherIn>}[]=[];
   carry(at:number){for(let i=this.carryWindows.length-1;i>=0;i--){const w=this.carryWindows[i];if(w.from<=at&&at<=w.to)return w;}return null;}
+  /** #10225: the weather at world µs `at` of a past window that is held, as the world had it then; null: its history says none. */
+  weather(at: number) { return this.carry(at)?.weather.filter((w) => w[0] <= at).at(-1)?.[1] ?? null; }
   private readonly parts:CarriedParts|undefined;
   private ground: GroundPast | null = null;
   private readonly grounds = new WeakMap<Seeked, GroundSpan>();
@@ -120,13 +122,13 @@ export class V2History {
   async chunks(from: number, to: number, limit: number, signal?: AbortSignal, nowTick?: number | null): Promise<RecordedChunk[]> {
     // one-second chunks, as the old /v1/takes gives a past window (B3-4: the live page plays half-second ones)
     // the bundle feed (native carry playback, history-feed.ts) is loaded on the first past window, not with the page
-    const { feedBundle, thingsHeld } = await import('./history-feed.ts'), { activitiesOf } = await import('./past-activities.ts');
+    const { feedBundle, thingsHeld, weatherIn } = await import('./history-feed.ts'), { activitiesOf } = await import('./past-activities.ts');
     groundTime.past = this.ground ??= new (await import('./ground-versions.ts')).GroundPast();
     const bridge = new V2Bridge(this.frame, this.hour, TICKS), got = new Map<number, RecordedChunk>(), endUs = to * TICK_US;
     if (this.catalogue) bridge.looks(this.catalogue);
     bridge.listsSouls = false;
     await seededLooksReady().catch(() => {}); // the looks of Souls with none of their own: a past chunk is made once and kept
-    const parts=this.parts?.fork(),bodies=new Map<string,string>(),spans:{at:number;span:GroundSpan}[]=[];
+    const parts=this.parts?.fork(),bodies=new Map<string,string>(),weather:ReturnType<typeof weatherIn>=[],spans:{at:number;span:GroundSpan}[]=[];
     const now = (nowTick ?? to) * TICK_US;
     let at = await this.start(from * TICK_US, endUs), first = true, next: number | null = null, read: Seeked | null = null;
     const last = Math.min(endUs + STEP_US, at + limit * TICKS * TICK_US + BEHIND_US); // no bundle from here on is needed
@@ -141,6 +143,7 @@ export class V2History {
       // the bundle's time, and the quiet after it until the next bundle: a world with no records writes no bundle, so
       // past the newest one (no next yet) the world is as that bundle left it, and a minute ago is played from there
       const until = Math.min(s.next ?? Infinity, endUs + 2 * STEP_US);
+      weather.push(...weatherIn(s));
       feedBundle(s, bridge, parts, take, first, STEP_US, read);
       const span = this.grounds.get(s); if (span) spans.push({ at: s.timeline?.from ?? s.start, span });
       first = false;
@@ -159,7 +162,7 @@ export class V2History {
       return this.chunks(from2, from2 + (to - from), limit, signal, nowTick ?? to);
     }
     if(got.size)this.ground.window(Math.min(...got.keys())*TICK_US,Math.max(...[...got.values()].map(c=>c.toTick))*TICK_US,spans);
-    if(parts&&got.size){const values=[...got.values()];this.carryWindows.push({from:Math.min(...values.map(c=>c.fromTick))*TICK_US,to:Math.max(...values.map(c=>c.toTick))*TICK_US,activity:activitiesOf(values),parts,bodies,things:thingsHeld(values,parts,bodies)});if(this.carryWindows.length>12)this.carryWindows.shift();}
+    if(parts&&got.size){const values=[...got.values()];this.carryWindows.push({from:Math.min(...values.map(c=>c.fromTick))*TICK_US,to:Math.max(...values.map(c=>c.toTick))*TICK_US,activity:activitiesOf(values),parts,bodies,things:thingsHeld(values,parts,bodies),weather});if(this.carryWindows.length>12)this.carryWindows.shift();}
     return [...got.values()].sort((a, b) => a.fromTick - b.fromTick).slice(0, limit);
   }
 
