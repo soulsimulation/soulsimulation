@@ -588,6 +588,62 @@ fn what_it_has_gone_falls_away() {
     assert!(most < 150, "{most} stations");
 }
 
+/// How far `p` is from the line through `way`, µm.
+fn off_way(way: &[Pose], p: Xz) -> i64 {
+    let off = |w: &[Pose]| {
+        let [a, b] = [w[0].at, w[1].at];
+        let d = [b[0] - a[0], b[1] - a[1]].map(i128::from);
+        let q = [p[0] - a[0], p[1] - a[1]].map(i128::from);
+        let l = (d[0] * d[0] + d[1] * d[1]).max(1);
+        let on = (d[0] * q[0] + d[1] * q[1]).clamp(0, l);
+        len([0, 1].map(|k| (q[k] - d[k] * on / l) as i64))
+    };
+    way.windows(2).map(off).min().unwrap()
+}
+
+/// A slight bend is gone at full speed, a sharper one as fast as one that leads it a metre off the tightest one's line at
+/// most, and a corner on the tightest. Where something stands beside that line it is as tight as it has to be.
+#[test]
+fn a_bend_is_as_wide_as_its_speed_wants_and_as_there_is_room() {
+    let tight = |make: &Make, from: Pose, to: Xz| {
+        let s = Seek::new(yard(30, &[]), make.clone(), from, to);
+        let bend = s.toward(from, to, make.turn).unwrap();
+        std::iter::once(from).chain(bend).collect::<Vec<_>>()
+    };
+    let from = at(0, -18, 0);
+    // The point's side, 34 m on; how fast it goes through the bend at least and at most, µm/s.
+    for (x, least, most) in [
+        (100_000, 7_900_000, 8_000_000),
+        (1_000_000, 7_900_000, 8_000_000),
+        (4_000_000, 7_000_000, 8_000_000),
+        (12_000_000, 4_000_000, 5_500_000),
+    ] {
+        let to = [x, 16 * M];
+        let Found::Way(way) = seek(&yard(30, &[]), &car(), from, to) else {
+            panic!("a way to {to:?}")
+        };
+        drives(&yard(30, &[]), &car(), &way);
+        let line = tight(&car(), from, to);
+        let off = way.iter().map(|p| off_way(&line, p.at)).max().unwrap();
+        // Gone through at speed, in the middle of a way that begins with 60 m straight on.
+        let whole: Vec<Pose> = std::iter::once(at(0, -78, 0)).chain(way).collect();
+        let t = course(&whole, &car(), |_| 0, 0).unwrap().load().unwrap();
+        let in_bend = (0..t.legs.len() as i64 * M).step_by(50_000);
+        let turns = in_bend.filter(|at| t.yaw(*at) != t.yaw(*at + 50_000));
+        let slow = turns.map(|at| speed(&t, at)).min().unwrap();
+        println!("{x} um aside over 34 m: {slow} um/s in its bend, {off} um off the tightest line");
+        assert!((least..=most).contains(&slow), "{x}: {slow} um/s");
+        assert!(off <= 1_050_000, "{x}: {off} um off it");
+    }
+    // A wall along the outer side of the bend, where the tightest one has just room.
+    let to = [12 * M, 16 * M];
+    let walls = [solid(-2 * M, 0, 200_000, 18 * M)];
+    let Found::Way(way) = seek(&yard(30, &walls), &car(), from, to) else {
+        panic!("a way beside the wall")
+    };
+    drives(&yard(30, &walls), &car(), &way);
+}
+
 /// What lies up to 120 degrees off its front is onward, what lies behind it is not.
 #[test]
 fn what_is_onward_of_it() {
