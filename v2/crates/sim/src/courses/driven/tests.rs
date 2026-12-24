@@ -173,9 +173,10 @@ fn over_open_ground_it_turns_once_and_goes_straight() {
         };
         let t = drives(&ground, &make, &way);
         assert_eq!(way.last().unwrap().at, [300 * M, 5 * M]);
-        // A bend of a quarter turn at most in eight pieces and one straight, which is laid 64 m at a time.
+        // A bend of a quarter turn at most in eight pieces and one straight, which is laid 64 m at a time; the first of
+        // these begins with what the bend is off the line, on a wide circle and so in two pieces more.
         assert!(
-            way.len() <= 11 + 300usize.div_ceil(64),
+            way.len() <= 13 + 300usize.div_ceil(64),
             "{name}: {} poses",
             way.len()
         );
@@ -439,6 +440,266 @@ fn it_books_the_ground_it_needs_to_come_to_a_stand() {
 
 /// One whose entry, kept from before there was a most, says a speed and a bend past all measure goes by the most there is:
 /// how it brakes, what it books and its way are reckoned as any other's.
+/// The speed it goes at world time `t` on `table`, µm/s, along the ground.
+fn speed(table: &Table, t: Micros) -> i64 {
+    let (_, v) = table.at(t).unwrap();
+    len([v.x, v.z])
+}
+
+/// The slowest it goes on `table` from world time `a` to `b`, µm/s.
+fn slowest(table: &Table, a: Micros, b: Micros) -> i64 {
+    let at = (0..=(b - a) / 50_000).map(|k| speed(table, a + k * 50_000));
+    at.min().unwrap()
+}
+
+/// From piece to piece of `c` it brakes and speeds up no harder than at [`BRAKE`].
+fn is_gentle(c: &Course) {
+    let far = |k: usize| {
+        let [a, b] = [c.stations[k].at, c.stations[k + 1].at];
+        len([b.x - a.x, b.z - a.z])
+    };
+    for k in 0..c.stations.len() - 2 {
+        let [p, q] = [k, k + 1].map(|k| i128::from(c.going.ways[k].pace));
+        let by = (p * p - q * q).abs();
+        let most = 2 * i128::from(BRAKE) * i128::from(far(k) + far(k + 1));
+        assert!(by <= most + most / 100, "from {p} to {q} um/s at piece {k}");
+    }
+}
+
+/// The bend of `by` from `from` on the circle of radius `turn`, ten degrees at a time, and `on` straight on.
+fn round(from: Pose, turn: i64, by: i64, on: i64) -> Vec<Pose> {
+    let mut way = vec![from];
+    let side = by.signum() * 5_000;
+    for _ in 0..by.abs() / 10_000 {
+        let p = way[way.len() - 1];
+        // The chord of ten degrees, along the way it faces half through it.
+        let at = put(p.at, axes(p.yaw + side), [0, turn * 174_311 / 1_000_000]);
+        let yaw = (p.yaw + 2 * side).rem_euclid(360_000);
+        way.push(Pose { at, yaw });
+    }
+    let p = way[way.len() - 1];
+    way.push(Pose {
+        at: put(p.at, axes(p.yaw), [0, on]),
+        ..p
+    });
+    way
+}
+
+/// Two ways of 100 m, one laid on to the other: before it brakes for the end of the first it goes on as if both had been
+/// one from the start; while it brakes, from the speed it has; and what it went before stays as it was.
+#[test]
+fn a_way_laid_on_before_it_brakes_is_gone_without_a_stand() {
+    let flat = |_: Xz| 0;
+    let [first, on] = [[at(0, 0, 0), at(0, 100, 0)], [at(0, 100, 0), at(0, 200, 0)]];
+    // With so many parts of its braking left before the end of the first, it goes on no slower than so many of its speed: a
+    // slow thing's braking is only a piece or two.
+    for (make, late) in [
+        (sofa(), vec![]),
+        (bicycle(), vec![(50, 30)]),
+        (car(), vec![(50, 40), (25, 10)]),
+    ] {
+        let whole = course(&[first[0], on[1]], &make, flat, 0).unwrap();
+        let c = course(&first, &make, flat, 0).unwrap();
+        let table = c.load().unwrap();
+        let brakes = make.speed * 1_000_000 / BRAKE;
+        let early = [(brakes + 2_000_000, 90)].into_iter();
+        for (left, least) in early.chain(late.iter().map(|(p, l)| (brakes * p / 100, *l))) {
+            let by = c.within - left;
+            let joined = join(&c, &table, by, &on, &make, flat).unwrap();
+            let to = joined.load().unwrap();
+            for t in (0..=by).step_by(50_000) {
+                assert_eq!(table.at(t), to.at(t), "what is gone by {by} stays: at {t}");
+            }
+            let slow = slowest(&to, brakes, joined.within - brakes);
+            println!("{left} us before its end: {slow} um/s at least");
+            assert!(
+                slow >= make.speed * least / 100,
+                "{left} us before its end: {slow} um/s"
+            );
+            is_gentle(&joined);
+            assert_eq!(pose_of(&to, 0, joined.within).at, on[1].at);
+            if left > brakes {
+                let late = joined.within - whole.within;
+                assert!(
+                    late.abs() < 100_000,
+                    "as one from the start: {late} us later"
+                );
+            }
+        }
+        // Its last piece has begun: it stands at its end, as it was to.
+        assert!(join(&c, &table, c.within - 1, &on, &make, flat).is_none());
+        // Nor is anything laid on where it does not end.
+        assert!(join(&c, &table, 0, &[at(0, 99, 0), on[1]], &make, flat).is_none());
+    }
+}
+
+/// While it waits for somebody on its way, its clock at a stand, the way on is laid on all the same: it stands where it
+/// did, and goes on over both once its clock runs.
+#[test]
+fn a_way_is_laid_on_while_it_waits() {
+    let (make, flat) = (car(), |_: Xz| 0);
+    let c = course(&[at(0, 0, 0), at(0, 100, 0)], &make, flat, 0).unwrap();
+    let on = [at(0, 100, 0), at(0, 200, 0)];
+    let m = Moving {
+        make: make.clone(),
+        table: c.load().unwrap(),
+        placed: 0,
+    };
+    let waits = c.clocked(5_000_000, 0, m.brakes()).unwrap();
+    let table = waits.load().unwrap();
+    let t = 60_000_000;
+    let stood = pose_of(&table, 0, table.phase(t).unwrap().0);
+    let joined = join(&waits, &table, table.phase(t).unwrap().0, &on, &make, flat).unwrap();
+    let to = joined.load().unwrap();
+    assert_eq!(joined.going.clock, waits.going.clock);
+    assert_eq!(pose_of(&to, 0, to.phase(t).unwrap().0), stood);
+    // Nothing of it is let go while its clock stands.
+    assert_eq!(since(&joined, &to, t), joined);
+    let goes = joined.clocked(t, FULL_RATE, m.brakes()).unwrap();
+    let to = goes.load().unwrap();
+    let end = (t..)
+        .step_by(1_000_000)
+        .find(|t| to.phase(*t).unwrap().0 >= goes.within);
+    let end = end.unwrap();
+    let slow = slowest(&to, t + m.brakes(), end - m.brakes() - 1_000_000);
+    assert!(slow >= make.speed * 9 / 10, "{slow} um/s");
+    assert_eq!(pose_of(&to, 0, goes.within).at, on[1].at);
+}
+
+/// Laid on again and again it does not grow: the legs it has gone fall away, and from then on it is where it was to be at
+/// every time.
+#[test]
+fn what_it_has_gone_falls_away() {
+    let (make, flat) = (car(), |_: Xz| 0);
+    let mut c = course(&[at(0, 0, 0), at(0, 100, 0)], &make, flat, 7_000_000).unwrap();
+    let mut most = 0;
+    for k in 1..=10 {
+        let table = c.load().unwrap();
+        // Eight seconds before it would stand it is told where to go on to: round a corner each time.
+        let now = c.t0 + c.within - 8_000_000;
+        let from = pose_of(&table, 0, c.within);
+        let way = round(
+            from,
+            make.turn,
+            if k % 2 == 0 { 40_000 } else { -40_000 },
+            90 * M,
+        );
+        let by = table.phase(now).unwrap().0 + AHEAD;
+        let joined = join(&c, &table, by, &way, &make, flat).unwrap();
+        let long = joined.load().unwrap();
+        let less = since(&joined, &long, now - 2_000_000);
+        let short = less.load().unwrap();
+        for t in (now - 2_000_000..now + 40_000_000).step_by(50_000) {
+            assert_eq!(long.at(t), short.at(t), "after {k}: at {t}");
+            assert_eq!(long.yaw(t), short.yaw(t), "after {k}: turned at {t}");
+        }
+        assert!(less.t0 <= now - 2_000_000);
+        most = most.max(less.stations.len());
+        // Once it is off, the turn at each corner is its slowest: it stands nowhere.
+        let slow = slowest(&short, now, less.t0 + less.within - 6_000_000);
+        is_gentle(&less);
+        assert!(slow > 2 * M, "after {k} it goes {slow} um/s at least");
+        c = less;
+    }
+    println!("{most} stations at most");
+    assert!(most < 150, "{most} stations");
+}
+
+/// How far `p` is from the line through `way`, µm.
+fn off_way(way: &[Pose], p: Xz) -> i64 {
+    let off = |w: &[Pose]| {
+        let [a, b] = [w[0].at, w[1].at];
+        let d = [b[0] - a[0], b[1] - a[1]].map(i128::from);
+        let q = [p[0] - a[0], p[1] - a[1]].map(i128::from);
+        let l = (d[0] * d[0] + d[1] * d[1]).max(1);
+        let on = (d[0] * q[0] + d[1] * q[1]).clamp(0, l);
+        len([0, 1].map(|k| (q[k] - d[k] * on / l) as i64))
+    };
+    way.windows(2).map(off).min().unwrap()
+}
+
+/// How fast it goes at least while it turns on `way`, before which it comes 60 m straight on, µm/s.
+fn in_bend(make: &Make, way: &[Pose]) -> i64 {
+    let before = Pose {
+        at: put(way[0].at, axes(way[0].yaw), [0, -60 * M]),
+        yaw: way[0].yaw,
+    };
+    let whole: Vec<Pose> = std::iter::once(before).chain(way.iter().copied()).collect();
+    let c = course(&whole, make, |_| 0, 0).unwrap();
+    let t = c.load().unwrap();
+    let yaw = |at: i64| t.yaw(at).unwrap();
+    (0..c.within - 50_000)
+        .step_by(50_000)
+        .filter(|at| yaw(*at) != yaw(*at + 50_000))
+        .map(|at| speed(&t, at))
+        .min()
+        .unwrap()
+}
+
+/// A slight bend is gone at full speed, a sharper one as fast as one that leads it a metre off the tightest one's line at
+/// most.
+#[test]
+fn a_bend_is_as_wide_as_its_speed_wants() {
+    let (from, ground) = (at(0, -18, 0), yard(30, &[]));
+    // The point's side, 34 m on; how fast it goes through the bend at least and at most, µm/s.
+    for (x, least, most) in [
+        (100_000, 7_900_000, 8_000_000),
+        (1_000_000, 7_900_000, 8_000_000),
+        (4_000_000, 7_000_000, 8_000_000),
+        (12_000_000, 4_000_000, 5_500_000),
+    ] {
+        let to = [x, 16 * M];
+        let Found::Way(way) = seek(&ground, &car(), from, to) else {
+            panic!("a way to {to:?}")
+        };
+        drives(&ground, &car(), &way);
+        let tight = Seek::new(yard(30, &[]), car(), from, to);
+        let mut line = vec![from];
+        line.extend(tight.toward(from, to, car().turn).unwrap());
+        let off = way.iter().map(|p| off_way(&line, p.at)).max().unwrap();
+        let slow = in_bend(&car(), &way);
+        println!("driven: {x} um aside over 34 m: {slow} um/s, {off} um off the tightest line");
+        assert!((least..=most).contains(&slow), "{x}: {slow} um/s");
+        assert!(off <= 1_050_000, "{x}: {off} um off it");
+    }
+}
+
+/// Where something stands beside the bend that its speed wants, it takes one half as wide, and where that has no room
+/// either the tightest.
+#[test]
+fn a_bend_is_no_wider_than_there_is_room() {
+    let (from, to) = (at(0, -18, 0), [12 * M, 16 * M]);
+    for (post, least, most) in [
+        ([-1_200_000, -12_500_000], 3_000_000, 3_600_000),
+        ([-700_000, -12_000_000], 2_500_000, 2_800_000),
+    ] {
+        let ground = yard(30, &[solid(post[0], post[1], 200_000, 200_000)]);
+        let Found::Way(way) = seek(&ground, &car(), from, to) else {
+            panic!("a way beside {post:?}")
+        };
+        drives(&ground, &car(), &way);
+        let slow = in_bend(&car(), &way);
+        println!("driven: beside {post:?}: {slow} um/s in its bend");
+        assert!((least..=most).contains(&slow), "{post:?}: {slow} um/s");
+    }
+}
+
+/// What lies up to 120 degrees off its front is onward, what lies behind it is not.
+#[test]
+fn what_is_onward_of_it() {
+    let p = at(10, 10, 90_000);
+    for (to, is) in [
+        ([50, 10], true),
+        ([10, 50], true),
+        ([10, -30], true),
+        ([0, 30], true),
+        ([-30, 10], false),
+        ([-10, 20], false),
+    ] {
+        assert_eq!(onward(p, to.map(|v| v * M)), is, "{to:?}");
+    }
+}
+
 #[test]
 fn it_has_a_fastest_speed_and_a_widest_bend_whatever_its_entry_says() {
     let most = i64::MAX / 1_000 * 1_000;

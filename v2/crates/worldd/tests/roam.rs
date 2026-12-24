@@ -14,6 +14,7 @@
 //!   it takes its first step within seconds, and a hundred do not take theirs together.
 //! - **The world's own**: nobody else writes a walk; a thing taken away or put elsewhere is followed; nothing of it keeps a
 //!   world awake.
+//! - **On a building's floor** (`roam/floors.rs`): in a room, upstairs and on a roof as on the open ground.
 //!
 //! `ROAM_MINUTES` sets how long the walkers walk (default 20 minutes of world time).
 
@@ -41,6 +42,9 @@ use sim::walk::town::Town;
 use skills::wind_down;
 use worldd::bodies::{Ask, Asked, Bodies};
 use worldd::roam::Roaming;
+
+#[path = "roam/floors.rs"]
+mod floors;
 
 const M: i64 = 1_000_000;
 const TICK: i64 = 50_000;
@@ -96,6 +100,8 @@ struct W {
     live: Replica,
     root: Id,
     ground: Id,
+    /// The world's nodes by name (`building/floor-1`, ...).
+    nodes: BTreeMap<String, Id>,
     world: World,
     minter: Minter,
     intents: Minter,
@@ -159,6 +165,7 @@ impl W {
             live: Replica::restored(h, im.tree, next),
             root,
             ground,
+            nodes: im.nodes,
             world: World {
                 creator: Id::new(Scope([0xc0; 16]), 1).expect("an id"),
                 kinds: im.rules.kinds.clone(),
@@ -207,14 +214,37 @@ impl W {
 
     /// The height of the open ground at `p`, where a body may stand there.
     fn stands(&self, p: [i64; 2]) -> Option<i64> {
+        self.stands_on(self.ground, p)
+    }
+
+    /// The height of `floor` at `p` of its frame, where a body may stand there.
+    fn stands_on(&self, floor: Id, p: [i64; 2]) -> Option<i64> {
         let frame = Frame {
-            node: self.ground,
+            node: floor,
             slot: None,
         };
-        self.bodies.town.surfaces[&self.ground]
-            .place(self.ground, frame, Vec3::new(p[0], 0, p[1]), Quat::IDENTITY)
+        self.bodies.town.surfaces[&floor]
+            .place(floor, frame, Vec3::new(p[0], 0, p[1]), Quat::IDENTITY)
             .ok()
             .map(|b| b.pose.position.y)
+    }
+
+    /// The floor thing `id` stands on, or the open ground, and where its parent's frame stands there.
+    fn floor(&self, id: Id) -> (Id, Vec3) {
+        let tree = self.live.tree();
+        let up = |id: Id| tree.node(tree.handle(id)?)?.parent();
+        let parent = up(id).expect("a parent");
+        let mut on = Some(parent);
+        while let Some(f) = on.filter(|f| !self.bodies.town.surfaces.contains_key(f)) {
+            on = up(f);
+        }
+        let Some(floor) = on else {
+            return (self.ground, Vec3::ZERO);
+        };
+        let of = |id: Id| tree.handle(id).expect("a node");
+        let to = sim::ground::scene::xform_to(tree, of(parent), of(floor)).expect("above it");
+        assert_eq!(to.rot, Quat::IDENTITY);
+        (floor, to.pos)
     }
 
     fn define(&self, name: u64, bytes: &[u8]) -> (Op, String) {
@@ -400,9 +430,9 @@ impl W {
         tree.node(tree.handle(id)?)?.fields().get(&field).cloned()
     }
 
-    /// Whether a thing at `p` is as far from every doorway as it keeps.
-    fn off_ways(&self, p: Vec3) -> bool {
-        let (town, node) = (&self.bodies.town, self.ground);
+    /// Whether a thing at `p` of floor `node` is as far from every doorway as it keeps.
+    fn off_ways(&self, node: Id, p: Vec3) -> bool {
+        let town = &self.bodies.town;
         let frame = Frame { node, slot: None };
         let body = town.surfaces[&node].place(node, frame, p, Quat::IDENTITY);
         body.is_ok_and(|b| !town.in_passage_by(&b, node, b.pose.position, 300_000))
@@ -440,15 +470,17 @@ impl W {
 /// `m` read tick by tick: on ground a body may stand on, at its height, in its circle, and never a jump.
 fn walks_well(w: &W, id: Id, m: &Moved, from: i64, for_s: i64) {
     let (home, half) = (w.home(id), w.things[&id]);
+    let (floor, off) = w.floor(id);
     let within = if half == SMALL { 4 * M } else { 6 * M };
     let mut last: Option<Vec3> = None;
     for r in m.window(from, 200_000, usize::try_from(for_s * 5).unwrap()) {
-        let y = w.stands(flat(r.at));
+        let on = r.at.plus(off).expect("near");
+        let y = w.stands_on(floor, flat(on));
         assert!(
-            y.is_some_and(|y| (y - r.at.y).abs() <= 260_000),
+            y.is_some_and(|y| (y - on.y).abs() <= 260_000),
             "{id:?}: {r:?} on {y:?}"
         );
-        assert!(w.off_ways(r.at), "{id:?} in a doorway: {r:?}");
+        assert!(w.off_ways(floor, on), "{id:?} in a doorway: {r:?}");
         let far = dist(flat(r.at), flat(home));
         assert!(far <= within + 700_000, "{id:?} is {far} um from home");
         if let Some(was) = last {

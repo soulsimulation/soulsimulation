@@ -1,6 +1,7 @@
 // #10179: a thing the world itself moves says how far, how fast and how long its rests are in section 12, `roams`.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import * as F from './format.mjs';
 
 const BUG = {
@@ -40,4 +41,14 @@ test('it is a small thing nobody carries, sits on or fills, and a body never say
   assert.ok(errorsOf({geometry: {...BUG.geometry, solids_mm: [[0, 0, 200, 200, 0, 0, 250]]}}).includes('geometry.solids_mm'));
   assert.ok(errorsOf({motion: {how: 'one_hand'}}).includes('motion.how'));
   assert.ok(errorsOf({owner: 'family'}).includes('roams'));
+});
+
+test('the bugbot roams as its look walks: its size, its pace and the most it hurries', () => {
+  const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+  const bugbot = JSON.parse(read('content/kinds/creatures/bugbot.json'));
+  assert.deepEqual(F.validateEntry(bugbot), []);
+  assert.ok(read('apps/web/src/creatures/looks.ts').includes(`'${bugbot.looks.model}'`), 'the page has the look it names');
+  // Its feet were tried at these (apps/web/src/creatures/bugbot/bugbot.test.ts); a faster one needs them tried again.
+  assert.ok(bugbot.roams.speed_mm_s <= 250 && bugbot.roams.hurry_mm_s <= 600);
+  assert.ok(bugbot.geometry.bounds_mm.every((mm) => mm > 300 && mm < 450));
 });

@@ -77,6 +77,8 @@ export const roadGen: Generator = {
     kerb: { type: 'bool', default: true }, shoulder: { type: 'number', min: 0, max: 4, default: 0.6 },
     maxGrade: { type: 'number', min: 0, max: 0.2, default: 0.08, doc: 'carve/fill to keep slope below this (0 = follow terrain)' },
     autoBridge: { type: 'bool', default: true }, lines: { type: 'bool', default: false },
+    color: { type: 'color', doc: "the surface's own colour instead of its material's" }, wear: { type: 'number', min: 0, max: 1, default: 0, doc: "how worn it is: 0 new, 1 ragged at its edges, with the ground's own sand and dust drifted over it (asphalt, gravel, dirt, sand)" },
+    surface: { type: 'bool', default: true, doc: 'false: only a line to go along; nothing is drawn, and the ground or the road under it shows' },
     grade: { type: 'json', doc: 'frozen by prepareRoad: {sig, h[], spans[]} — profile per centre-line point and bridge spans' },
   },
   physics({ params, shape }) { return roadPhysics(params, shape, { width: 6, material: 'cobble', tag: 'road' }); },
