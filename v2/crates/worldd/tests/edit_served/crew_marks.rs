@@ -149,27 +149,24 @@ fn a_crews_step_at_a_private_thing_is_answered_as_one_souls_is() {
     m.refused((3, "carry:goal", crew), goal, (bay, 5), None);
 }
 
-/// A part whose owner took it with a crew and has left: the others set it down, and build it into nothing, also not into
-/// a site that is anyone's.
+/// A part that has become somebody else's alone while a crew holds it: the crew takes it out and sets it down, and does
+/// not put it in again, also not into a site that is anyone's.
 #[test]
-fn a_part_whose_owner_has_left_the_crew_is_set_down_not_put_in() {
-    let d = scratch("crew-left");
+fn a_held_part_of_somebody_elses_is_set_down_not_put_in() {
+    let d = scratch("crew-theirs");
     let (facts, slots) = deck_world(&d);
     let mut m = Marked::serve(&d, &facts, 4, slots);
     let frame = m.y.id("deck-frame-1");
     m.y.walk(
-        &[
-            (1, (1_060, -1_448)),
-            (2, (-1_060, -1_448)),
-            (3, (0, -2_000)),
-        ],
+        &[(1, (1_060, -1_448)), (2, (-1_060, -1_448))],
         "beside the frame",
     );
-    m.mark(frame, 3, 2);
-    let crew = m.y.crew(1, &[2, 3]);
+    let crew = m.y.crew(1, &[2]);
     m.y.ok(1, "part:take", crew, Yard::part(frame), "taken");
-    m.y.leave(3, crew);
     let into = m.y.slot_in("upright_a", &[]);
+    m.y.ok(1, "part:put", crew, into.clone(), "in the site");
+    m.mark(frame, 3, 2);
+    m.y.ok(1, "part:unseat", crew, Yard::part(frame), "taken out");
     m.refused((1, "part:put", crew), into, (frame, 3), Some(frame));
     m.y.ok(1, "carry:set-down", crew, BTreeMap::new(), "set down");
     assert_eq!(
