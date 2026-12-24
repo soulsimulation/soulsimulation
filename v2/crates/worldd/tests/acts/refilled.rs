@@ -104,7 +104,13 @@ fn pending(w: &Laid) -> usize {
 }
 
 /// The creator's `sequence`th edit, sent for tick `at`: the stand's `field` set to `to`.
-fn edits(w: &Laid, sequence: u64, field: u64, to: u64, at: i64) -> std::sync::mpsc::Receiver<Vec<u8>> {
+fn edits(
+    w: &Laid,
+    sequence: u64,
+    field: u64,
+    to: u64,
+    at: i64,
+) -> std::sync::mpsc::Receiver<Vec<u8>> {
     let set = replica::edit::Op::Set {
         node: replica::edit::Ref::Node(pegs()),
         field,
@@ -126,7 +132,11 @@ fn i10483_a_stock_refills_however_it_came_to_be_low() {
     let emptied = edits(&w, 1, LEFT, 0, 11);
     ran_to(&w, 14);
     assert_eq!(last_word(&emptied), Ok(()));
-    assert_eq!((left(&w, LEFT, 5), pending(&w)), (0, 1), "its refill is set");
+    assert_eq!(
+        (left(&w, LEFT, 5), pending(&w)),
+        (0, 1),
+        "its refill is set"
+    );
     w.run.stop();
 
     let w = served(&made, &store);
