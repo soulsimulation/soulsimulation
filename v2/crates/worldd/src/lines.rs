@@ -52,7 +52,7 @@ use sim::slots::Slots;
 use sim::walk::town::Town;
 
 use crate::carrier::{entry, set};
-use crate::engine::driven::{CLEAR, Met};
+use crate::engine::driven::Met;
 
 type R<T> = Result<T, Refusal>;
 
@@ -60,6 +60,8 @@ type R<T> = Result<T, Refusal>;
 /// what a rounding makes, nothing that is seen.
 const AS_ONE: (i64, i64) = (50_000, 1_000);
 
+/// How long its way must have been free before it goes on, µs: whoever stepped out of it has gone on.
+const CLEAR: Micros = 500_000;
 /// How long it stands between two stops for what is in its way before it is put down there, µs: as long as a stop lasts,
 /// so a rider who wants out is never kept in longer than one.
 const STANDS: Micros = 20_000_000;
