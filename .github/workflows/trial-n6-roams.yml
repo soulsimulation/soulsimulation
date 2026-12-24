@@ -1,0 +1,75 @@
+# Trial, never merged: how often a roaming thing's first walk begins with a long stand (#10179), on main and on main with #10332.
+name: trial-n6-roams
+on: { push: { branches: [trial/n6-roams] } }
+permissions: { contents: read }
+concurrency: { group: trial-n6-roams, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_INCREMENTAL: '0'
+jobs:
+  twenty:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { engine: [main, with-10332] } }
+    defaults: { run: { shell: 'bash -eo pipefail {0}', working-directory: v2 } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: With 10332
+        if: matrix.engine == 'with-10332'
+        run: |
+          git -c user.name=trial -c user.email=trial@users.noreply.github.com merge -q --no-edit 863ac8dc44c443fa1b329ef89efbeeca9d5d9052
+          git log --oneline -1 | cat; grep -c "fn nearest_within" crates/sim/src/mover/mod.rs
+      - name: Format
+        run: |
+          rustup component add rustfmt clippy
+          cargo fmt --all --check || cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff | base64 -w 0; echo; echo PATCH-END
+      - name: How long 20,000 first walks stand, on open ground
+        run: |
+          cat >> crates/sim/src/roam/tests.rs <<'P'
+
+          #[test]
+          fn trial_how_long_a_first_walk_stands() {
+              let yard = Yard(vec![]);
+              let mut stood: Vec<i64> = Vec::new();
+              let mut places = std::collections::BTreeMap::new();
+              for n in 0..20_000 {
+                  let t = 1_798_118_640 * S + some(n, 1, 0, 100_000_000) * 1_000;
+                  let mut thing = Thing::new(&Yard(vec![]), n, SMALL, t);
+                  let home = Vec3::new(0, 0, 0);
+                  let walk = chosen(&yard, thing.seed, home, home, SMALL, Vec::new());
+                  *places.entry(walk.places.len()).or_insert(0) += 1;
+                  let begins = replica::roam::Reading { at: home, facing: [0, replica::roam::ONE], heads: [0, replica::roam::ONE], speed: 0, went: 0, doing: Doing::Stands, sees: None };
+                  let roam = walk.load().unwrap();
+                  let change = onto(&begins, t, None, &roam, &SMALL, &[], &yard);
+                  assert!(change.is_some());
+                  thing.moved = Moved { roam, change };
+                  let off = |k: i64| { let p = thing.moved.at(t + k * 100_000).at; p.x.abs().max(p.z.abs()) >= 300_000 };
+                  stood.push((0..6_000).find(|k| off(*k)).map_or(600_000, |k| k * 100));
+              }
+              stood.sort();
+              let over = |ms: i64| stood.iter().filter(|s| **s >= ms).count();
+              println!("PROBE places {places:?}");
+              println!("PROBE of {}: 300 mm off home later than 25 s: {}, 30 s: {}, 40 s: {}, 60 s: {}; longest {} ms, middle {} ms", stood.len(), over(25_000), over(30_000), over(40_000), over(60_000), stood.last().unwrap(), stood[stood.len() / 2]);
+          }
+          P
+          cargo test -p sim --locked --release --lib trial_how_long -- --nocapture 2>&1 | grep -v Compiling | tail -n 30
+          git checkout -q -- crates/sim/src/roam/tests.rs
+      - name: The served test, 20 times, 4 at once
+        run: |
+          cargo test -p worldd --locked --test edit_served --no-run --message-format=json > /tmp/m.json
+          exe=$(python3 -c "
+          import json
+          for l in open('/tmp/m.json'):
+              m=json.loads(l)
+              if m.get('reason')=='compiler-artifact' and m['target']['name']=='edit_served' and m.get('executable'): print(m['executable'])" | tail -1)
+          cd crates/worldd
+          one() { mkdir -p /tmp/t$1; CARGO_MANIFEST_DIR=$PWD TMPDIR=/tmp/t$1 "$exe" --exact roams::a_thing_the_world_moves_is_placed_through_the_gateway_and_read_from_the_stream --nocapture > /tmp/run-$1.txt 2>&1 || true; }
+          export -f one; export exe
+          seq 1 20 | xargs -P 4 -I{} bash -c 'one {}'
+          for i in $(seq 1 20); do
+            old=$(awk '/^track /{n++; dx=$3+30000; dz=$5-30000; if(dx<0)dx=-dx; if(dz<0)dz=-dz; m=dx>dz?dx:dz; if(m>f)f=m} END{print n" rows, up to "f+0" mm in 25 s"}' /tmp/run-$i.txt)
+            echo "RUN $i | $old | $(grep -h 'places, up to' /tmp/run-$i.txt) | $(grep -h 'stands in the log' /tmp/run-$i.txt) | $(grep -h '^test result' /tmp/run-$i.txt | cut -c1-40)"
+          done
+          grep -h "panicked" -A2 /tmp/run-*.txt || true
