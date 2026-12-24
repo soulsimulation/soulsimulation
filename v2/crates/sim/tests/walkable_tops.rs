@@ -1207,7 +1207,7 @@ fn headroom_follows_support_and_stature_in_both_directions() {
                 assert_eq!(step.unwrap_err().name, "no-route");
                 assert_eq!(probe, body);
                 // A goal under it is refused. One past it is not, whatever hangs over the straight line (#9691): the
-                // body sets out, and is held before it.
+                // body goes round it (#8145; it was held before it).
                 let path = walk(&mut runner, &mut town, body, SPEED, g, Vec3::ZERO);
                 assert_eq!(path.unwrap_err().name, "no-route");
                 walk(&mut runner, &mut town, body, SPEED, g, to).unwrap();
@@ -1219,7 +1219,10 @@ fn headroom_follows_support_and_stature_in_both_directions() {
                     let p = runner.controller.body(who).unwrap().pose.position;
                     assert!(p.x.abs() > 1_200_000 || p.z.abs() > 1_200_000, "{p:?}");
                 }
-                assert!(arrived(&runner, who).is_none());
+                assert!(
+                    arrived(&runner, who).is_some(),
+                    "{height}, {side}, {build:?}"
+                );
                 continue;
             }
             walk(&mut runner, &mut town, body, SPEED, g, to).unwrap();
@@ -1431,6 +1434,17 @@ struct Went {
 
 /// A body `height` mm tall walks from `from` to `to` (mm) among `things`, with the never-stuck ladder, for at most 60 s.
 fn went(things: &[Placed], height: i64, from: [i64; 2], to: [i64; 2]) -> Went {
+    went_past(things, height, from, to, &[])
+}
+
+/// [`went`] with usual bodies who stand at `standing` (mm) all the while.
+fn went_past(
+    things: &[Placed],
+    height: i64,
+    from: [i64; 2],
+    to: [i64; 2],
+    standing: &[[i64; 2]],
+) -> Went {
     let build = replica::kinds::sizes::Build {
         height_mm: height,
         ..replica::kinds::sizes::Build::STANDARD
@@ -1449,6 +1463,12 @@ fn went(things: &[Placed], height: i64, from: [i64; 2], to: [i64; 2]) -> Went {
     r.controller
         .add_built(common::humanoid(), body, build)
         .unwrap();
+    for (k, p) in (100..).zip(standing) {
+        let still = t.surfaces_for(build.size).unwrap()[&g]
+            .place(id(k), frame, at(*p), Quat::IDENTITY)
+            .unwrap();
+        r.controller.add(common::humanoid(), still).unwrap();
+    }
     t.spent.set(Spent::default());
     let legs = walk(&mut r, &mut t, body, SPEED, g, at(to)).expect("a plan");
     l.add(who, id(10_001), SPEED, g, at(to), legs);
@@ -1555,6 +1575,89 @@ fn headroom_on_the_only_way_ends_the_walk_by_name() {
     }
 }
 
+/// #8145: nothing is between a body and its goal but what hangs 1.88 m up. One of 1.75 m walks straight under it; one of
+/// 1.9 m goes round it and is never under it. Before, it stood where the thing began until its walk ended.
+#[test]
+fn headroom_is_gone_round_where_the_ground_under_it_is_open() {
+    let things = [boxes(
+        "low",
+        [0, 0],
+        [300, 3000],
+        1980,
+        "[0,0,300,3000,0,1880,1980]",
+    )];
+    let (from, to) = ([-3000, 0], [3000, 0]);
+    let usual = went(&things, 1750, from, to);
+    assert!(usual.arrived, "{:?} {}", usual.ended, usual.skill);
+    assert!(usual.places.iter().all(|p| p.z.abs() < 50_000));
+    let w = went(&things, 1900, from, to);
+    assert!(w.arrived, "{:?} {}", w.ended, w.skill);
+    assert!(w.searches <= 5, "{} searches", w.searches);
+    for p in &w.places {
+        assert!(
+            p.x.abs() > 300_000 || p.z.abs() > 3_000_000,
+            "under it at {p:?}"
+        );
+    }
+}
+
+/// The same round a beam on two pairs of posts, from beside it to a place on its other side: every turn is taken wide
+/// enough that no step of it ends under the beam.
+#[test]
+fn headroom_is_gone_round_from_close_by() {
+    let posts = "[-850,-1500,50,50,0,0,1800],[-850,1500,50,50,0,0,1800],[850,-1500,50,50,0,0,1800],\
+                 [850,1500,50,50,0,0,1800]";
+    let beam = "[-850,0,50,1550,0,1900,2000]";
+    let solids = format!("{posts},{beam}");
+    let things = [boxes("shade", [1000, 0], [900, 1550], 2000, &solids)];
+    // Its room beside what stands: its radius and the ground's margin.
+    let edge = 150 - 50 - 341;
+    for (from, to) in [
+        ([-300, 960], [1900, 960]),
+        ([edge - 10, -960], [1900, 960]),
+        ([1900, 960], [-300, 960]),
+        ([-300, 960], [600, -960]),
+    ] {
+        let w = went(&things, 2000, from, to);
+        assert!(w.arrived, "{from:?} to {to:?}: {:?} {}", w.ended, w.skill);
+        assert!(
+            w.searches <= 8,
+            "{from:?} to {to:?}: {} searches",
+            w.searches
+        );
+        for p in &w.places {
+            let off = [(p.x - 150_000).abs() - 50_000, p.z.abs() - 1_550_000].map(|d| d.max(0));
+            let far = off[0].pow(2) + off[1].pow(2) >= 280_000_i64.pow(2);
+            assert!(far, "{from:?} to {to:?}: under it at {p:?}");
+        }
+    }
+}
+
+/// #8145: somebody stands at the beam's end, where the shortest way round it goes. The way goes round them too, not in
+/// between, where a usual body would give way under the beam. With both ends shut the walk ends by name, as any other
+/// does that comes no nearer.
+#[test]
+fn headroom_is_gone_round_past_somebody_who_stands_at_its_end() {
+    let beam = "[-850,0,50,1550,0,1900,2000]";
+    let things = [boxes("shade", [1000, 0], [900, 1550], 2000, beam)];
+    let (from, to) = ([1400, 960], [-400, -700]);
+    for height in [1750, 2000] {
+        let w = went_past(&things, height, from, to, &[[1000, 1740]]);
+        assert!(w.arrived, "{height} mm: {:?} {}", w.ended, w.skill);
+        for p in &w.places {
+            let off = [p.x - 1_000_000, p.z - 1_740_000];
+            let far = off[0].pow(2) + off[1].pow(2) >= 500_000_i64.pow(2);
+            assert!(far, "{height} mm: into who stands there, at {p:?}");
+        }
+    }
+    let wall = "[-850,0,50,1550,0,1900,2000],[-850,1900,50,350,0,0,2400],[-850,-1900,50,350,0,0,2400],\
+                [400,2200,1300,50,0,0,2400],[400,-2200,1300,50,0,0,2400],[1650,0,50,2250,0,0,2400]";
+    let shut = [boxes("shut", [1000, 0], [1700, 2250], 2400, wall)];
+    assert!(went(&shut, 1750, from, to).arrived, "a usual one walks out");
+    let w = went_past(&shut, 2000, from, to, &[[1000, 1740]]);
+    assert!(!w.arrived && w.ended.is_some(), "{:?} {}", w.ended, w.skill);
+}
+
 #[test]
 fn headroom_preflights_track_and_glide_landings_before_departure() {
     use replica::kinds::sizes::Build;
@@ -1593,6 +1696,22 @@ fn headroom_preflights_track_and_glide_landings_before_departure() {
                 .unwrap();
             assert_eq!(t.stands(&body, g, Vec3::ZERO), fits);
             assert!(t.stands(&body, g, from));
+            // #8145: nor is it a place its walk could end at. One 20 mm under its edge is taken to be beside it.
+            for (at, fits) in [(Vec3::ZERO, fits), (from, true)] {
+                assert_eq!(t.may_walk_to(&body, at), fits, "{at:?}");
+                assert_eq!(t.walk_spot(&body, g, at).is_some(), fits, "{at:?}");
+                assert_eq!(t.beside_low(&body, g, at), at);
+            }
+            let edge = -(1_200 + 341) * 1000;
+            let under = Vec3::new(edge + 20_000, 0, 0);
+            let beside = if fits {
+                under
+            } else {
+                Vec3::new(edge - 2_000, 0, 0)
+            };
+            assert_eq!(t.may_walk_to(&body, under), fits);
+            assert_eq!(t.beside_low(&body, g, under), beside);
+            assert!(t.may_walk_to(&body, beside));
             let launch = || {
                 let mut r = Runner::new(TICK);
                 let c = &mut r.controller;

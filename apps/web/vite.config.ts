@@ -11,6 +11,7 @@ import { PWA_MANIFEST, pwaHeadTags, pwaManifest, type PwaIcons } from './src/pwa
 import { archiveMonths, changelogHtml, parseChangelog } from './src/changelog-page.ts';
 import { buildDocs } from './src/docs-site.ts';
 import { chatAppDoorOn } from './src/chat-app-door-switch.ts';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -175,6 +176,8 @@ function docsSite(): Plugin {
 // 10 Dec 2026, #6854: the soundscape loads on the first gesture: 1,826,220 measured with #6852, rounded up (36 x 51,200).
 // 10 Dec 2026, #6855: the build sites load with the first site: 1,795,725 measured with #6852 and #6854, which still rounds
 // up to 36 x 51,200, so the ceiling stays.
+// 24 Dec 2026: the old kits' definition tables left (@souls/world-compiler: tea-facts.ts, watering-can-facts.ts,
+// board-facts.ts, vocab/stretch.ts); the page had only wanted the constants beside them.
 export const PHASE_ONE_CEILING = 1_843_200;
 type PhaseChunk = { fileName: string; name: string; code: string; imports: readonly string[]; modules: Record<string, { renderedLength: number }> };
 export type PhaseModule = { id: string; bytes: number; file: string };
@@ -188,11 +191,24 @@ export function phaseOne(chunks: readonly PhaseChunk[], early: string) {
   modules.sort((a, b) => b.bytes - a.bytes);
   return { files, modules, total: files.reduce((n, f) => n + f.bytes, 0) };
 }
-/** Throws when the first phase's raw total passes `ceiling`, naming the ten largest modules. */
-export function checkPhaseOne(p: { total: number; modules: readonly PhaseModule[] }, ceiling = PHASE_ONE_CEILING) {
+/** The first phase's modules whose source grew since main (the commit this one left it at), most first; null when git
+ *  cannot say. Source bytes, comments included. A file that did not change but is newly imported is not among them. */
+export function grownSinceMain(modules: readonly PhaseModule[], git: (...args: string[]) => string, size: (id: string) => number) {
+  try {
+    const base = git('merge-base', 'HEAD', 'origin/main'), root = git('rev-parse', '--show-toplevel') + '/';
+    const was = (path: string) => { try { return Number(git('cat-file', '-s', `${base}:${path}`)); } catch { return 0; } };
+    const changed = new Set((git('diff', '--name-only', base) + '\n' + git('ls-files', '--others', '--exclude-standard', '--full-name', root)).split('\n'));
+    return modules.filter((m) => m.id.startsWith(root) && changed.has(m.id.slice(root.length)))
+      .map((m) => ({ path: m.id.slice(root.length), by: size(m.id) - was(m.id.slice(root.length)) })).filter((m) => m.by > 0).sort((a, b) => b.by - a.by);
+  } catch { return null; }
+}
+/** Throws when the first phase's raw total passes `ceiling`, naming the ten largest modules and what `grown` lists. */
+export function checkPhaseOne(p: { total: number; modules: readonly PhaseModule[] }, ceiling = PHASE_ONE_CEILING, grown: () => { path: string; by: number }[] | null = () => null) {
   if (p.total <= ceiling) return;
+  const since = grown();
+  const grew = since === null ? 'unknown (no origin/main here)' : since.slice(0, 10).map((m) => `${m.path} +${m.by}`).join('; ') || 'none (is something newly imported?)';
   const top = p.modules.slice(0, 10).map((m) => `${m.id.replace(/^.*?\/(apps|packages|mars|node_modules)\//, '$1/')} ${m.bytes} (${m.file})`);
-  throw Error(`first phase: ${p.total} raw bytes, over the ceiling of ${ceiling} (PHASE_ONE_CEILING, apps/web/vite.config.ts). Largest modules: ${top.join('; ')}`);
+  throw Error(`first phase: ${p.total} raw bytes, over the ceiling of ${ceiling} (PHASE_ONE_CEILING, apps/web/vite.config.ts). Grown since main (source bytes): ${grew}. Largest modules: ${top.join('; ')}`);
 }
 
 // Lane VENDOR: the chunk graph vendorGroups promises, checked on every build. Phase one (early's static imports) loads no
@@ -227,7 +243,8 @@ function checkChunks(): Plugin {
           '| file | raw | gzip | brotli |', '|---|---|---|---|', ...rows, '', 'modules over 20 KB raw:',
           '| module | raw (share of its file) | rendered | file | first imported by (from the early entry) |', '|---|---|---|---|---|', ...mods].join('\n'));
       }
-      checkPhaseOne(p);
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: fileURLToPath(new URL('.', import.meta.url)), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      checkPhaseOne(p, PHASE_ONE_CEILING, () => grownSinceMain(p.modules, git, (id) => statSync(id).size));
       const inMain = new Set(Object.keys(main.modules));
       for (const c of chunks) if (['vendor', 'app-shared'].includes(c.name) && c.imports.includes(main.fileName)) {
         const edges = Object.keys(c.modules).flatMap((m) => (this.getModuleInfo(m)?.importedIds ?? []).filter((i) => inMain.has(i)).map((i) => `${m} -> ${i}`));
