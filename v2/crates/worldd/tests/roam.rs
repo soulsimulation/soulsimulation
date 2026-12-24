@@ -1511,7 +1511,12 @@ fn what_they_cost_in_a_world_of_facts() {
         let goes = std::mem::take(&mut w.cost);
         let one = w.things.keys().next().map(|id| w.at(*id));
         let at = one.unwrap_or(Vec3::ZERO);
-        let wall = w.boxed(1, Vec3::new(at.x + 2 * M, at.y, at.z), [60_000, M], [0, 2 * M]);
+        let wall = w.boxed(
+            1,
+            Vec3::new(at.x + 2 * M, at.y, at.z),
+            [60_000, M],
+            [0, 2 * M],
+        );
         let (_, effects) = w.build(vec![wall]);
         w.tick(&effects);
         for _ in 1..M / TICK {
