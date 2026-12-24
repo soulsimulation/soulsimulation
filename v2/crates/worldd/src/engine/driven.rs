@@ -801,8 +801,9 @@ impl Engine {
                     continue;
                 }
                 // Of what goes from stop to stop also those with nobody near.
-                let about = [i64::min as fn(i64, i64) -> i64, i64::max]
-                    .map(|f| [0, 1].map(|k| b.ring.iter().skip(1).fold(b.ring[0][k], |a, p| f(a, p[k]))));
+                let about = [i64::min as fn(i64, i64) -> i64, i64::max].map(|f| {
+                    [0, 1].map(|k| b.ring.iter().skip(1).fold(b.ring[0][k], |a, p| f(a, p[k])))
+                });
                 let lines = self.lines.booked(now, Some(about));
                 let mut lines = lines.iter().filter(|(k, _)| !its.contains(k));
                 if others.iter().any(|s| s.needs(&b.ring)) || lines.any(|(_, s)| s.needs(&b.ring)) {
