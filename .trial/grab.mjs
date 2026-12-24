@@ -28,12 +28,14 @@ try {
   const { stream } = await (await net(`${world.page}views/world.json`)).json(), at = new URL(stream.endsWith('/') ? stream : `${stream}/`, world.page).href;
   await import('../apps/web/src/v2-engine/source/worker.ts');
   globalThis.self.onmessage({ data: { stream: at } });
-  for (let i = 0; i < 1200 && !told.some((m) => m.t === 'snapshot'); i++) await sleep(100);
+  for (let i = 0; i < 1200 && !told.some((m) => (m.s ?? m.p)?.nodes?.some((n) => n.waterLevel !== undefined)); i++) await sleep(100);
   await sleep(10_000);
   const kinds = {}; for (const m of told) kinds[m.t] = (kinds[m.t] ?? 0) + 1;
   console.log(`WORLD ${size} m, messages ${JSON.stringify(kinds)}`, told.filter((m) => m.t === 'error').slice(0, 3));
-  const nodes = told.find((m) => m.t === 'snapshot').s.nodes, ground = nodes.find((n) => n.farBox || n.tiles);
-  console.log(`GROUND far ${ground.far?.length ?? 'none'}, farBox ${JSON.stringify(ground.farBox)}, tiles ${ground.tiles?.length ?? 'none'}; ${nodes.length} nodes`);
+  const nodes = told.flatMap((m) => (m.t === 'snapshot' ? m.s.nodes : m.t === 'part' ? m.p.nodes : [])), ground = nodes.find((n) => n.farBox || n.tiles || n.far);
+  console.log(`NODES ${nodes.length}: ${JSON.stringify(Object.entries(nodes.reduce((c, n) => ((c[n.kind] = (c[n.kind] ?? 0) + 1), c), {})).sort((x, y) => y[1] - x[1]).slice(0, 25))}`);
+  for (const n of nodes) if (/ground|land|world|zone|lake|water/.test(n.kind)) console.log(`NODE ${n.kind} ${Object.entries(n).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}:${v?.length ?? (typeof v === 'object' ? 'o' : v)}`).join(' ')}`.slice(0, 600));
+  if (ground) console.log(`GROUND ${ground.kind}: far ${ground.far?.length ?? 'none'}, farBox ${JSON.stringify(ground.farBox)}, tiles ${ground.tiles?.length ?? 'none'}`); else console.log('GROUND none');
   for (const n of nodes) if (n.waterLevel !== undefined) console.log(`WATER ${n.kind} level ${n.waterLevel} mm, outline ${n.outline?.length ?? 'none'}, line ${n.line?.length ?? 'none'}`);
   writeFileSync(out, serialize(told.filter((m) => m.t === 'snapshot' || m.t === 'part')));
 } catch (e) { console.log(e); console.log(readFileSync(join(dir, 'run.log'), 'utf8').slice(-3000)); code = 1; } finally { await stopWorld(world); }
