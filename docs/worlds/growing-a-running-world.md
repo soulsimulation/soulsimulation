@@ -1,0 +1,33 @@
+# Growing a running world
+
+A world made from a smaller template can get what a larger one has round the same middle (its land, roads, places and
+vehicles) while it runs. `tools/worlds/extend/extend.mjs` does it as ordinary edits of the world's creator. Nothing
+restarts, Souls go on with what they do, and what people have built stays as it is.
+
+| Step | Command (`node tools/worlds/extend/extend.mjs …`) |
+|---|---|
+| 1. What the larger template has more | `make --name <name> --from <export> --to <export> [--about <batch>] --out <file>` |
+| 2. What would be sent, and what is in the way | `list <file> --home <home> --creator <c_…>` |
+| 3. Send it | `send <file> --home <home> --creator <c_…>` |
+| Take it back before the world restarts | `souls-god.mjs undo --build <name>` |
+| Take it back after a restart | `back <file> --home <home> --creator <c_…> [--send]` |
+
+The two exports for step 1 come from throwaway local worlds of the two templates (`v2/tools/dev/run.sh --facts <file>`,
+then `god export`), never from the world that grows. The batch of words is `v2/tools/import-eden/export/about.ts`'s.
+
+What it holds to:
+
+- **Old things are not touched.** They are matched by what they are and where they stand, never by id. Each edit is
+  checked before it is sent: one that would change, move or remove a thing that was there, or lay an old tile again, is
+  not sent (`extend.touches`). The one old thing that changes is the far backdrop, which begins at the new edge.
+- **The land joins as it is.** New tiles start at the height the old edge has now and ease to the template's, so a hill
+  somebody raised at the edge has no step behind it. The land goes in pieces of about 96 tiles, so that no edit takes
+  the world longer than a step.
+- **Kinds.** A world takes things of the kinds it pins. A kind it lacks that no library entry gives, or a building that
+  could not hold its floors there, comes as a kind of the extension's own (`<name>:road`); it looks the same. A library
+  kind that the world lacks comes with a release (`extend.kind-missing`).
+- **In the way.** A thing that somebody put where a road, a house or water would go is listed, and nothing is sent
+  until it is moved, or `--anyway` is given.
+- **Taking it back.** `undo` takes back everything, the land and the backdrop too, while the extension's edits are the
+  newest. `back` knows the things by the names the extension gave them. It takes those away and leaves the land, since
+  no edit removes tiles; what somebody put in one of its houses goes with the house, so that is listed first.
