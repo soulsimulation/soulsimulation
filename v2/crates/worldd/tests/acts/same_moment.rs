@@ -104,6 +104,8 @@ enum Does {
 struct Ended {
     /// Each one's answer, or its refusal's name.
     answers: Vec<Result<(), String>>,
+    /// The words of the refusals, in their order.
+    words: Vec<String>,
     /// Whose hand each mug is in, if any.
     held: Vec<Option<Id>>,
     /// Where each mug is in the root's frame, mm.
@@ -193,6 +195,7 @@ fn acted(top: [u64; 2], does: &[Does], with: impl FnOnce(&mut Config)) -> Ended 
     let to = answers::Event::RunTo { tick: 100, done };
     run.world.events.send(to).unwrap();
     ran.recv().unwrap();
+    let mut words = Vec::new();
     let got: Vec<_> = answers
         .iter()
         .map(|rx| {
@@ -201,16 +204,17 @@ fn acted(top: [u64; 2], does: &[Does], with: impl FnOnce(&mut Config)) -> Ended 
             assert!(ends.next().is_none(), "one final answer");
             let got = answer_in(&end).1.map(|_| ());
             if got.is_err() {
-                println!("[words] {}", super::place_on_another::detail_in(&end));
+                words.push(super::place_on_another::detail_in(&end));
             }
             got
         })
         .collect();
     let (held, at) = mugs_in(&run.replay_on(made.frozen()), does.len());
     run.world.stop();
-    println!("[ended] {top:?}: {got:?}, {held:?}, {at:?}");
+    println!("[ended] {top:?}: {got:?} {words:?}, {held:?}, {at:?}");
     Ended {
         answers: got,
+        words,
         held,
         at,
     }
@@ -244,8 +248,10 @@ fn i10296_past_the_last_plan_a_mug_stays_in_the_hand_and_is_never_put_into_anoth
     let ended = acted([1200, 700], &[Does::On; 3], |cfg| {
         cfg.test_set_down_again(1);
     });
-    let again = Err("edit.body-stale".to_owned());
-    assert_eq!(ended.answers, vec![Ok(()), Ok(()), again]);
+    let taken = Err("setdown.place-taken".to_owned());
+    assert_eq!(ended.answers, vec![Ok(()), Ok(()), taken]);
+    let words = "others keep putting things down where it would go; next: ask again";
+    assert_eq!(ended.words, vec![words]);
     assert_eq!(ended.held, vec![None, None, Some(walkers()[2])]);
     let at = ended.at;
     assert!(clear(at[0], at[1]), "one in the other: {at:?}");
