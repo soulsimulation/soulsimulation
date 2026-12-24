@@ -179,7 +179,7 @@ impl Field {
         let (part, cut) = self.part(vec![change]);
         let mut read = Projection::of_undo(&self.copy, &part, &self.w.entries).unwrap();
         let entry = self.w.town.entry();
-        read.stands_after(&self.w.town, &part, Some(&cut), entry, None)
+        read.stands_after(&self.w.town, &part, Some(&cut), entry, None, &|| true)
             .unwrap();
         self.commits(cut, &part);
         let mine = read.0.iter().find(|d| d.0 == Ref::Node(thing));
@@ -549,7 +549,7 @@ fn i10384_what_filing_an_edits_places_costs_on_the_clock() {
             };
             let was = book(&slots);
             let started = Instant::now();
-            off.stands_after(&f.w.town, &part, Some(&cut), entry, None)
+            off.stands_after(&f.w.town, &part, Some(&cut), entry, None, &|| true)
                 .unwrap();
             let search = ms(started);
             let mut slots = Slots::new();

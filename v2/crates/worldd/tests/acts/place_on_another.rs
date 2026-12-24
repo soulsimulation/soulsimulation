@@ -3194,6 +3194,9 @@ fn lift_shut_away_and_fill(
 /// ends as a thing not in the world, in the intake's words; the plank stays in the locker; the prepared carry is
 /// cancelled, so both carriers leave their crew at once. On main a plank shut away while the lift's part was prepared
 /// was still lifted, out of the locker. Shut away only after the lift was written, the lift stands.
+///
+/// Both make the walkers a new map, one after the other as they were asked (#10418): so the shutting away that comes first
+/// is asked first, before the lift or in its tick.
 #[test]
 fn i8920_a_load_shut_away_before_its_prepared_lift_is_written_is_not_lifted() {
     let locker = id(150);
@@ -3204,12 +3207,14 @@ fn i8920_a_load_shut_away_before_its_prepared_lift_is_written_is_not_lifted() {
     println!("#8920 B the lift alone is written at tick {written}");
     assert!(written > 21, "written a tick or more after it was asked");
     let mut in_window = 0;
-    for after in 0..=(written - 21) {
-        let (lifted, shut, on, carry, free) = lift_with_the_load_shut_away_at(after);
+    for after in -2..=(written - 21) {
+        let (lifted, shut, on, carry, free, _) =
+            lift_shut_away_and_fill((after, true), Fill::Nothing);
         let (lift_at, lift) = lifted.expect("the lift is answered");
         let (shut_at, shut) = shut.expect("the shutting away is answered");
         if shut.is_ok() && shut_at <= lift_at {
-            in_window += 1;
+            // Not one told at its asking, when the plank was in the locker already.
+            in_window += usize::from(lift_at > 21);
             assert_eq!(
                 lift.err(),
                 Some(gone(plank())),
@@ -3517,7 +3522,8 @@ fn i8991_an_offer_with_no_node_is_hidden_where_it_was_made() {
 /// thing not in the world, in the intake's words, never `hands-full`. With the hiding check back before the hands check
 /// (as before #8969) those runs were answered `hands-full`, words about a load the Soul cannot see.
 ///
-/// (Until #9223 a take written in the lift's own tick filled the hand: the lift's check now sees that one.)
+/// (Until #9223 a take written in the lift's own tick filled the hand: the lift's check now sees that one.) The shutting away
+/// is asked before the lift, whose turn is after it (#10418).
 #[test]
 fn i8991_a_prepared_lift_with_full_hands_and_a_hidden_load_answers_the_hidden_load() {
     let (alone, ..) = lift_with_the_load_shut_away_at(300);
@@ -3532,8 +3538,8 @@ fn i8991_a_prepared_lift_with_full_hands_and_a_hidden_load_answers_the_hidden_lo
     );
     assert_eq!(took.expect("answered").1, Ok(()), "the tag is in its hand");
     let mut both = 0;
-    for after in 0..=(written - 21) {
-        let (lifted, shut, on, _, _, took) = lift_shut_away_and_fill((after, false), Fill::Pass);
+    for after in -2..=(written - 21) {
+        let (lifted, shut, on, _, _, took) = lift_shut_away_and_fill((after, true), Fill::Pass);
         let (lift_at, lift) = lifted.expect("the lift is answered");
         let (shut_at, shut) = shut.expect("the shutting away is answered");
         let (took_at, took) = took.expect("the accept is answered");
@@ -3548,7 +3554,7 @@ fn i8991_a_prepared_lift_with_full_hands_and_a_hidden_load_answers_the_hidden_lo
                 Some(id(150)),
                 "after {after}: the plank stays shut away"
             );
-            both += usize::from(took.is_ok());
+            both += usize::from(took.is_ok() && lift_at > 21);
         }
     }
     println!("#8991 lift written at {written}: {both} runs with both in its window");

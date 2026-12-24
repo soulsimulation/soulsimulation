@@ -268,6 +268,7 @@ impl W {
                 source: Some(source),
                 movers: &[],
                 stages: &measures::EditStages::start(),
+                awaited: &|| true,
             },
             &mut self.checker,
         )

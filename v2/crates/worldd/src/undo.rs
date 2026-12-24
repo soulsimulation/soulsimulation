@@ -122,6 +122,8 @@ pub struct Ask<'a> {
     pub movers: &'a [sim::controller::BuildBasis],
     /// Where its time goes, recorded as an edit's (#5216, #8714).
     pub stages: &'a measures::EditStages,
+    /// Whether its asker still waits for it (#10418).
+    pub awaited: &'a dyn Fn() -> bool,
 }
 
 /// Off the clock: the creator, G2's rule on `town` (or on the copy's whole ground without one) and the maps.
@@ -178,7 +180,10 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
     if let Some(t) = t {
         let live = maps.as_ref().and_then(|m| m.live.as_ref());
         // An undo is never refused for this: where the ground can't be tried here, the commit finds what it can on it.
-        if let Err(e) = places.stands_after(t, &part, live, entry, None) {
+        if let Err(e) = places.stands_after(t, &part, live, entry, None, a.awaited) {
+            if !(a.awaited)() {
+                return Err(e);
+            }
             eprintln!("worldd: undo places not found off the clock: {}", e.detail);
         }
     }

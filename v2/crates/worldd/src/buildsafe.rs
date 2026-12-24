@@ -958,13 +958,15 @@ pub struct Moving(
 );
 
 /// The edit checker's asks for a fresh snapshot (S10): whether one is wanted, and the tick the newest was built at,
-/// which a waiting checker watches; and whether the clock has stopped, so a checker waiting with no deadline wakes.
+/// which a waiting checker watches; whether the clock has stopped, so a checker waiting with no deadline wakes; and the
+/// last edit or undo that was answered while it was looked at, which is looked at no further (#10418).
 #[derive(Default)]
 pub struct Asked {
     wanted: AtomicBool,
     built: Mutex<u64>,
     done: Condvar,
     closed: AtomicBool,
+    over: AtomicU64,
 }
 
 /// What the clock thread handed the edit checker since it last took (#3743): the town to seed its own with, once,
@@ -1226,6 +1228,17 @@ impl Moving {
         let _built = self.4.built.lock().unwrap_or_else(|e| e.into_inner());
         self.4.closed.store(true, Ordering::Release);
         self.4.done.notify_all();
+    }
+
+    /// Clock thread: edit or undo `id` was answered, while the edit checker looks at it (#10418).
+    pub fn over(&self, id: Id) {
+        self.4.over.store(id.counter(), Ordering::Release);
+    }
+
+    /// Edit checker: whether anybody waits for edit or undo `id` still: a large one takes seconds, and all that makes the
+    /// walkers a new map waits for its end.
+    pub fn awaited(&self, id: Id) -> bool {
+        self.4.over.load(Ordering::Acquire) != id.counter()
     }
 
     /// Clock thread: whether the edit checker has asked for a snapshot since the last build (S10).

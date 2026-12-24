@@ -1125,7 +1125,8 @@ impl Projection {
     /// with the actor's `reach`, places by a passage are judged first ([`Projection::passages`]): an undo's are not, since
     /// what it brings back stood there. A private town shares the prepared geometry; it never advances the checker's
     /// committed town, `before`. With no map worker, this preview is built here. `entry`: the world's
-    /// ([`sim::walk::town::Town::entry`]), which the checker's town does not know.
+    /// ([`sim::walk::town::Town::entry`]), which the checker's town does not know. `awaited`: whether its asker still waits
+    /// for it, asked place by place ([`ended`]).
     pub fn stands_after(
         &mut self,
         before: &sim::walk::town::Town,
@@ -1133,6 +1134,7 @@ impl Projection {
         maps: Option<&sim::walk::town::Rebuilt>,
         entry: Option<(Id, Vec3)>,
         reach: Option<i64>,
+        awaited: &dyn Fn() -> bool,
     ) -> Result<(), Refused> {
         if self.0.iter().all(|d| d.1.is_empty()) {
             return Ok(());
@@ -1160,8 +1162,7 @@ impl Projection {
             self.passages(&after.view(), reach)?;
         }
         after.enter(entry);
-        self.stand(&after.view(), true);
-        Ok(())
+        self.stand(&after.view(), true, awaited)
     }
 
     /// Each place taken from where a start has it taken from on the ground of `view` ([`crate::places::file`]): its stand
@@ -1169,13 +1170,21 @@ impl Projection {
     /// a rider there. So a god-placed table's place whose stand point lies in its own box is walked to and risen from as
     /// the same table's is in a world seeded with it. Ground to board from is searched for only with `boards`: never on
     /// the clock.
-    fn stand(&mut self, view: &sim::walk::town::View<'_>, boards: bool) {
+    fn stand(
+        &mut self,
+        view: &sim::walk::town::View<'_>,
+        boards: bool,
+        awaited: &dyn Fn() -> bool,
+    ) -> Result<(), Refused> {
         let ground = view.ground();
         let mut boxes = crate::places::Boxes::default();
         let mut floors = boards.then(crate::places::Floors::default);
         let mut unboarded = BTreeSet::new();
         for (thing, places, _, runs, ..) in &mut self.0 {
             for (p, _, reach) in places {
+                if !awaited() {
+                    return Err(ended());
+                }
                 if !crate::places::file(view, ground, p, *reach, (&mut boxes, floors.as_mut())) {
                     unboarded.insert((*thing, p.place.slot));
                 }
@@ -1185,6 +1194,7 @@ impl Projection {
             }
         }
         self.3 = Some(unboarded);
+        Ok(())
     }
 
     /// A passage may displace a declared stand point. First apply the same adjustment as installation, then ask
@@ -1276,7 +1286,7 @@ impl Projection {
             }
         }
         if let (None, Some(t)) = (&self.3, town) {
-            self.stand(&t.view(), false);
+            let _ = self.stand(&t.view(), false, &|| true);
         }
         for (thing, own) in self.1 {
             if slots.place(thing).is_some() {
@@ -1320,6 +1330,15 @@ impl Projection {
             }
         }
         Ok(nobody)
+    }
+}
+
+/// #10418: an edit or an undo that is looked at no further: its asker was answered meanwhile, so nobody reads this.
+pub fn ended() -> Refused {
+    Refused {
+        op: None,
+        name: crate::answers::TIMED_OUT,
+        detail: "its time was up while it was looked at".into(),
     }
 }
 
@@ -1856,7 +1875,7 @@ mod tests {
         for maps in [None, Some(&rebuilt)] {
             let mut projected = make_place();
             projected
-                .stands_after(&before, &part, maps, None, Some(reach))
+                .stands_after(&before, &part, maps, None, Some(reach), &|| true)
                 .unwrap();
             let checked = projected.0[0].1[0].0.stand().unwrap();
             assert_ne!(checked, at, "new doorway changed the stand before commit");
@@ -1889,7 +1908,7 @@ mod tests {
         );
         let mut projected = make_place();
         projected
-            .stands_after(&before, &removed, None, None, Some(reach))
+            .stands_after(&before, &removed, None, None, Some(reach), &|| true)
             .unwrap();
         assert_eq!(
             projected.0[0].1[0].0.stand().unwrap(),

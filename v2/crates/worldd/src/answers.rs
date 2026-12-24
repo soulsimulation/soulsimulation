@@ -4285,6 +4285,9 @@ impl Clock {
         self.steps.remove(&id);
         // What an edit was sent as is dropped off the clock, however large (#10418).
         if let (Some(a), Some(q)) = (self.asked_edits.remove(&id), &self.edits) {
+            if q.turns.borrow().waits(id).is_some() {
+                q.walkers.over(id);
+            }
             let _ = q.send(CheckJob::Spent(vec![Box::new(a)]));
         }
         self.chosen.remove(&id);
@@ -15746,6 +15749,7 @@ fn edit_checker(
                                     source: snapshot.map.as_deref(),
                                     movers: &snapshot.movers,
                                     stages: &stages,
+                                    awaited: &|| walkers.awaited(id),
                                 },
                                 &mut town,
                             )
@@ -16280,6 +16284,10 @@ fn edit_checker(
                             planned.map(|p| (basis, update, physical, brought, p))
                         })
                         .and_then(|(basis, update, physical, brought, mut p)| {
+                            let awaited = || walkers.awaited(id);
+                            if !awaited() {
+                                return Err(crate::edit_places::ended());
+                            }
                             let kept = p.take_map();
                             let (mut places, places_part) =
                                 crate::edit_places::Projection::prepare(
@@ -16321,6 +16329,7 @@ fn edit_checker(
                                     maps.as_ref().and_then(|m| m.live.as_ref()),
                                     entry,
                                     Some(seat_reach),
+                                    &awaited,
                                 )?;
                             }
                             stages.end(measures::EDIT_MAPS);

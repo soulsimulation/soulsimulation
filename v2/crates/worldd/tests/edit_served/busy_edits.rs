@@ -284,9 +284,11 @@ impl Drop for AtWork<'_> {
 /// takes them away: nobody is told that the world went on meanwhile, and every one of it is done at its first asking.
 #[test]
 fn i10418_everybody_has_their_turn() {
-    let (w, im, author, socket, _served) = busy("i10418-turn", 10);
+    let (w, im, author, socket, served) = busy("i10418-turn", 10);
     let chairs = chairs(&w, &im, 20);
     let (w, nodes, socket) = (&w, &im.nodes, &socket);
+    let _tells = Tells(w, &served, Instant::now());
+    let began = Instant::now();
     let (ready, at_work) = (AtomicUsize::new(0), AtomicUsize::new(10));
     let (ready, at_work) = (&ready, &at_work);
     std::thread::scope(|s| {
@@ -300,9 +302,16 @@ fn i10418_everybody_has_their_turn() {
                     ready.fetch_add(1, Relaxed);
                     all_there(ready, 10);
                     let stool = nodes[format!("stool{k}").as_str()];
-                    (0..6)
-                        .flat_map(|n| carries(&mut soul, w, stool, [x, z], n % 2 == 0))
-                        .collect::<Vec<_>>()
+                    let mut deeds = Vec::new();
+                    for n in 0..6 {
+                        for deed in carries(&mut soul, w, stool, [x, z], n % 2 == 0) {
+                            let (what, at, took, got) = &deed;
+                            let at = *at - began;
+                            println!("#10418 {k}: {what}, asked at {at:?}, after {took:?}: {got:?}");
+                            deeds.push(deed);
+                        }
+                    }
+                    deeds
                 })
             })
             .collect();
@@ -324,6 +333,8 @@ fn i10418_everybody_has_their_turn() {
                 version = version.max(got.version);
             }
             edits += 2;
+            let at = began.elapsed();
+            println!("#10418 {edits} edits and undos at {at:?}: {}", ticks(w));
         }
         let mut longest = Duration::ZERO;
         for deeds in carrying {
@@ -337,6 +348,20 @@ fn i10418_everybody_has_their_turn() {
         );
         assert!(edits > 2, "SETUP: the creator was at work all the while");
     });
+}
+
+/// Says what the world said, and how long its ticks took, when a test fails.
+struct Tells<'a>(&'a Seeded, &'a Served, Instant);
+
+impl Drop for Tells<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            println!("#10418 failed after {:?}: {}", self.2.elapsed(), ticks(self.0));
+            for line in self.1.lines.try_iter() {
+                println!("  {line}");
+            }
+        }
+    }
 }
 
 /// Those at work stop when this goes, however the test ends.
