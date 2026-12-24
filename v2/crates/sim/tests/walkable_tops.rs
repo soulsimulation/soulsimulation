@@ -1904,8 +1904,9 @@ fn i9252_somebody_on_a_slope_is_walked_round_as_on_level_ground() {
                 });
                 println!(
                     "I9252 {what}, {slope} mm a metre, back {back}: {how:?} after {} ticks, nearest {least} mm, \
-                     heights {low} to {high} mm",
-                    places.len() - 1
+                     heights {low} to {high} mm, way {:x}",
+                    places.len() - 1,
+                    places.iter().fold(0u64, |h, p| (h ^ p.x as u64).wrapping_mul(0x100_0000_01b3) ^ p.z as u64)
                 );
                 if how.as_deref() != Some("Done") || least < 290 {
                     wrong.push((what, slope, back, how, least));
