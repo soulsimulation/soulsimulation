@@ -194,9 +194,11 @@ nothing: the copy there can be that of a world that had its name before.
 
 `backup-sealed` in such a line means that the saved copy does not open. As it cannot be compared, nothing of that store is
 saved, also when its files on the disk are whole. See first that the file `SOULS_BACKUP_KEY_FILE` names holds the
-passphrase that the copies were made with. If it does, the copy is damaged: move that object aside in the bucket
-(`store/worlds/<world>/text`, or `removals`) and keep it. The next look, at most a minute later, saves the files as they
-are.
+passphrase that the copies were made with; the world reads that file at its start, so restart it after correcting it. If
+the lines name both stores, suspect the passphrase; if only one, that object. If the passphrase is right, the copy is
+damaged: move that object (`store/worlds/<world>/text`, or `removals`) to `aside/store/worlds/<world>/` in the bucket.
+The next look, at most a minute later, saves the files as they are. Delete the object put aside once that save has gone
+through and nobody needs it to look into the damage: words that are erased later are still in it.
 
 Before going back to 0.197 or older after such a start, wait until a save has gone through (`lost` and `held_back` are
 0, or stay as they are after `backup: text: … damaged place(s)`): the older build does not mend, and saves the file as
