@@ -149,15 +149,18 @@ impl Yard {
         }
         let ids = place(&w, &socket, author, &ops);
         let site = ids[&1];
+        // Where each part's node lies, not where it was asked for: what stands later has its foot there.
+        let laid: Vec<(String, Id, Vec3)> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let id = ids[&(i as u64 + 2)];
+                (r.0.clone(), id, where_is(&w, id).2)
+            })
+            .collect();
         let named = |start: &str| -> Vec<(String, Id, Vec3)> {
-            let of = rows.iter().enumerate();
-            of.filter(|(_, r)| r.0.starts_with(start))
-                .map(|(i, r)| {
-                    // Where its node lies, not where it was asked for: what stands later has its foot there.
-                    let id = ids[&(i as u64 + 2)];
-                    (r.0.clone(), id, where_is(&w, id).2)
-                })
-                .collect()
+            let of = laid.iter().filter(|r| r.0.starts_with(start));
+            of.cloned().collect()
         };
         let frames = named(if shade { "bent" } else { "frame" });
         let beams = named(if whole { "" } else { "beam" });

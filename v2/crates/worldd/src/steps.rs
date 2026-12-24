@@ -9050,6 +9050,28 @@ impl Engine {
             {
                 return self.member_lays_down(tree, b, crew, (plan, slot, stock), &hands, now);
             }
+            // What is carried out standing is taken by its ends: one who held it may have stepped in from its own, to
+            // let another part by.
+            if let Some(slot) = n.slot().filter(|_| seated)
+                && self.part_stands(tree, stock)
+                && let Some(on) = holds_on(tree, crew).filter(|h| h.load == stock)
+            {
+                for h in &hands {
+                    let Some(x) = on.holds.iter().find(|x| x.body == h.body) else {
+                        continue;
+                    };
+                    let other = Some(-x.hands[0].x.signum());
+                    let (c, at) = (&b.runner.controller, (ground, plan));
+                    let places = self.holder_places(tree, c, at, (stock, slot), &[h], other)?;
+                    let feet = stands(c, h.body)?.1;
+                    if let Some(&(_, point, face)) = places.first()
+                        && apart(feet, point) > crate::bodies::ON_PLACE
+                        && !self.takes_held_up(crew, point, feet, now)
+                    {
+                        return Ok(Some(ApproachWalk::Lead(h.clone(), ground, point, face)));
+                    }
+                }
+            }
             // Out of its place and not yet back where it lay (it was laid down first, or set down on the way), it is
             // taken up again.
             let verb = if seated { Verb::Unseat } else { Verb::Take };
