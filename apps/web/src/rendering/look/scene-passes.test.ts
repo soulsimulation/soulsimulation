@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import type { Daylight } from '../../daylight.ts';
 import { LookNext, registerLookPass, type LookPass, type LookPassContext } from './index.ts';
+import { SCENE_GLSL } from './scene-passes.ts';
 import { sceneFinish, type SceneDrawn } from '../WorldLook.ts';
 
 const FLOATS = { extensions: { has: () => true }, getContext: () => ({ getInternalformatParameter: () => [4, 2] }) };
@@ -87,4 +88,16 @@ void test('the share of sky and bounced light goes into the alpha of opaque lit 
     look.set(false); assert.deepEqual([glow[0].blending, glow[0].blendSrcAlpha, glow[1].blendDstAlpha], [THREE.AdditiveBlending, null, null], 'the look is off: as they were');
     look.dispose();
   } finally { off(); }
+});
+
+void test('a surface\'s side is taken from inside the picture at its rim, and from the nearer neighbour elsewhere', () => {
+  const rule = /bool right = ([^;]*), above = ([^;]*);/.exec(SCENE_GLSL)!; // the shader's own words, which are also JavaScript
+  const at = (words: string, axis: 'x' | 'y', pixel: number, next: number, before: number) => {
+    const own = { p: { [axis]: pixel }, last: { [axis]: 99 }, r: { z: next }, l: { z: before }, u: { z: next }, d: { z: before }, abs: Math.abs };
+    return new Function(...Object.keys(own), `return ${words};`)(...Object.values(own)) as boolean;
+  };
+  for (const [words, axis] of [[rule[1], 'x'], [rule[2], 'y']] as const) {
+    assert.equal(at(words, axis, 0, 5, 0), true, 'first: the next one, though the one outside, the pixel itself, is nearer'); assert.equal(at(words, axis, 99, 0, 5), false, 'last: the one before');
+    assert.equal(at(words, axis, 50, -1, 2), true); assert.equal(at(words, axis, 50, 3, -2), false);
+  }
 });

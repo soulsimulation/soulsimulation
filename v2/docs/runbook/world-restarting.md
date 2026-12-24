@@ -241,7 +241,7 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   begins anew in <ms> ms`, then `the archive caught up`; `health.json` says `behind` meanwhile. Every other refusal
   says that the history does not fit together (`archive-gap`, `archive-missing`, `archive-hash`, `archive-crc`, a
   record this build does not read, `archive-source-mismatch`: the log's record of that number is not the one that is
-  archived, …) or that another process holds the claim (`claim-taken`). It ends the archiver for good with
+  archived ([what to do](#an-archive-that-is-not-the-logs)), …) or that another process holds the claim (`claim-taken`). It ends the archiver for good with
   `"state":"stopped"` and its fault, nothing is written past it, and the log on the disk is no longer cut. A restart
   meets the same bytes, and a world that is no fork may end at its start on them: look at the named object first
   ([alerts.md](alerts.md), `archive`). `"faults"` and `"last_fault"` in `"archive"` count what held the archiver up
@@ -329,6 +329,67 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   kept, in use growing by more than the archive's `open_bytes` is a leak. A release does not install `worldd@.service` (its move ships only the directory's and the origin's
   units): the install does (`install-v2.yml` apply, [install](install.md)), and a world takes the unit's environment at
   its next start.
+
+## An archive that is not the log's
+
+A world's archive holds its log's records again, packed and numbered. `archive-source-mismatch` says that one of them
+is not the log's: the archive is of another life of the world, as after a restore that ended before the archive did.
+The world runs, writes no history, and never cuts its log. A restart mends nothing. `ops` is the release's
+(`/var/lib/souls/releases/<sha>/bin/ops`); it reads the store from `$WORLDD_STORE` or `$DIRECTORY_STORE_URL`, with the
+settings the machine's worlds start with, and the world's store generation from its folder.
+
+**Look.** `ops archive-compare <instance> --dir <the world's folder>` reads the archive and the shipped log from record 0
+and compares them, record by record, as far as the archive reaches. It writes nothing and the world may run meanwhile; a
+read-only key is enough. It reads as much as the world has ever logged, one piece after the other: reckon with about 20
+minutes for each day the world has run (reckoned at 0.14 s a piece, not measured on a real world). It ends with 0 and `the archive's <n> closed
+parts are the log's` (a fork's: records), or with 1 and why:
+
+| it says | what to do |
+|---|---|
+| `archive-source-mismatch` | the first record that differs, and its object: make the archive again, below |
+| `archive-hash`, `archive-crc`, `archive-missing`, `archive-gap` | an object is damaged or gone: the same |
+| `archive-ahead` | the archive holds records the shipped log lacks. A running world: compare again a minute later. A stopped one: its last records may not have been shipped, and nothing else holds them, so keep both as they are and file an issue |
+| `archive-remake-unfinished` | a remake was cut off: run it again. First make sure that none still runs |
+| `log-ends-early` | a piece of the shipped log is missing: the log ends before its mark, the last record the world's directory record says is stored. Neither command goes on. Keep both as they are and file an issue |
+| `archive-head-missing` | the archive has no head (or, a fork's, not its base), but objects of it or a copy put aside are there. When it names a copy: make the archive again by it, below. Else keep all of it as it is and file an issue |
+| `archive-bad` | the archive's head, or the mark of a remake, cannot be read. Neither command goes on. Keep everything as it is and file an issue |
+| `archive-older-epoch` | the archive also holds records of an older epoch, which this tool does not know. Keep it and file an issue |
+
+**Before a release** whose worlds look at their archive more strictly than the last one's, run it once for each world: one
+that differs is found while it still runs as before.
+
+**Make it again.** `bash v2/tools/ops/world-stop.sh <world>`, then `ops archive-remake <instance> --dir <the world's
+folder>`, then `bash v2/tools/ops/world-start.sh <world>`. It first reads the whole shipped log, and changes nothing if
+that ends before its mark. Then it copies the archive to `aside/archive-<generation>-<seconds>/` in the store and reads
+each copy back, takes the old one away, packs the log into a new one and compares that. An archive that is the log's
+already it leaves as it is. It reads the log up to four times, so it takes up to four times as long as a look, and the
+world is stopped meanwhile. A request that the store does not answer it makes again, up to five times.
+
+It holds the lock of the log in the world's folder all the while, so a world that runs is refused (`log-locked`), and so is
+a second remake, and the world cannot start meanwhile. A folder without a log has no lock: that is refused too
+(`log-missing`). `--without-lock` goes on without it, also with `--generation` in place of `--dir`: then nothing here
+tells a running world for sure. A running world writes its directory record only with a checkpoint, at most once in ten
+minutes; a remake that sees it written stops (`archive-world-runs`), but a shorter one passes over it. So first make sure
+that the world is stopped on every machine.
+
+One run at a time. Cut off at any place, it is finished by running it again; when only the connection dropped, first make
+sure that the run has ended on the machine. Without the lock a second run takes over, and the first stops
+(`archive-remake-other`). If the archive that is there by then is ahead of the log, the next run takes nothing away
+(`archive-ahead`, above).
+
+**An archive without its head or its base** (`archive-head-missing`), as a remake that was disturbed can leave it. With the
+world stopped and no remake running: `ops archive-remake <instance> --dir <the world's folder> --from-copy <label>`, the
+label one of those it named (`archive-<generation>-<seconds>`). It takes only the archive's identity from that copy and the
+records from the shipped log, and first puts what is left of the archive aside too. Its last line names both copies, and
+says when what was left reaches past the log's end: then nothing else holds that. Then compare.
+
+The world's start then makes its public history from the new archive. The copy under `aside/` stays: it may be the only
+place that holds the records of the other life, and the last line says so when it reached past the log. Delete it only on
+the owner's word.
+
+The drill is part of `cargo test -p ops --test world_restore` (its step A5): a restored world is given another last
+record in its archive, its archiver ends by name, a remake while it serves is refused, and after the one that follows its
+stop it archives on.
 
 ## The machine is full
 

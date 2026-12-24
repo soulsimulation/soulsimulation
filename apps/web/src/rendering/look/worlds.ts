@@ -83,14 +83,14 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
       rocks: ['scatter*mars-rock-litter*', 'scatter*mars-boulder*', 'scatter*slab-outcrop*', 'scatter*basalt-blocks*'], instead: ['scatter*sand-ripples*'],
       ripples: 1, crust: 0.9, lumps: 1, grains: 1, sparkle: 0.7, bedrock: 1, stones: 1, stoneColors: ['#6b5c55', '#786459', '#856a5c', '#8c6e5e', '#977766'],
       dustColor: '#a17f69', sandColor: '#574a43', rockColor: '#a48c79', sand: 0.85, own: 0.12, ownTended: 0.62, tendedLight: 0.68,
-      border: 1, dust: 0.9, drift: 0.42, skyline: 1, wind: 25,
+      border: 4, dust: 0.9, drift: 0.42, skyline: 1, wind: 25,
     },
 
     // bloom, #9616
     bloom: { strength: 0.06 },
 
     // soft darkening where things meet, #9943
-    occlusion: { strength: 3, wideReach: 10, wide: 1.2, thickness: 2 },
+    occlusion: { strength: 2, wideReach: 10, wide: 1.2, thickness: 2, fine: 0.334 },
 
     // air, #9944
     air: { tint: '#ffe2c4', beams: 4, open: 0.03, sky: 0.12, glow: 0.015, specks: 800, haze: 5000 },

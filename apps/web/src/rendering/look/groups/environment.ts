@@ -33,21 +33,28 @@ const lit = new WeakMap<THREE.Scene, Lit>(), colours = skyColours();
 
 registerLookFrame({
   id: 'environment', order: -50,
+  // whether there is a map, and its size, is part of every lit program: put there only by the first frame, the programs linked
+  // before it are linked a second time. It is the map itself, still empty, so nothing about it can differ later
+  beforeLink: ({ renderer, scene, record: { environment: k } }) => { if (!k.on) return; hang(renderer, scene, k.strength); return () => off(scene); },
   start: ({ scene, light, renderer }) => () => { off(scene, light); queueMicrotask(() => applyAnisotropy(renderer)); },   // after the materials gave theirs back
   frame: ({ renderer, scene, light, record: { environment: k }, daylight, changed, shot }) => {
     applyAnisotropy(renderer);
     if (!k.on) { off(scene, light); return; }
-    let mine = lit.get(scene); const first = !mine;
-    if (!mine) lit.set(scene, mine = { map: new SkyLight(renderer), environment: scene.environment, intensity: scene.environmentIntensity });
+    const { map } = hang(renderer, scene, k.strength);
     light.setSkyShare(k.hemi);
     const dome = (scene.userData.skyNow as (() => SkyDome['uniforms'] | null) | undefined)?.() ?? null;
-    mine.map.update(renderer, readSky({ dome, background: scene.background as THREE.Color, sun: light.sun, daylight: daylight ?? 1 }, k, colours), first || changed || shot);
-    scene.environment = mine.map.texture; scene.environmentIntensity = k.strength;
+    map.update(renderer, readSky({ dome, background: scene.background as THREE.Color, sun: light.sun, daylight: daylight ?? 1 }, k, colours), map.draws === 0 || changed || shot);
   },
 });
-function off(scene: THREE.Scene, light: { setSkyShare(k: number): void }) {
+function hang(renderer: THREE.WebGLRenderer, scene: THREE.Scene, strength: number): Lit {
+  let mine = lit.get(scene);
+  if (!mine) lit.set(scene, mine = { map: new SkyLight(renderer), environment: scene.environment, intensity: scene.environmentIntensity });
+  scene.environment = mine.map.texture; scene.environmentIntensity = strength;
+  return mine;
+}
+function off(scene: THREE.Scene, light?: { setSkyShare(k: number): void }) {
   const mine = lit.get(scene); if (!mine) return;
-  lit.delete(scene); light.setSkyShare(1);
+  lit.delete(scene); light?.setSkyShare(1);
   scene.environment = mine.environment; scene.environmentIntensity = mine.intensity;
   mine.map.dispose();
 }
