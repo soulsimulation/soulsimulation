@@ -13,7 +13,7 @@ case "$1" in
     say entry-tests node --test tools/entry/*.test.mjs
     say form-rules pnpm --filter ./packages/form-rules test
     say wheels node --test apps/web/src/gen-mesh/rolling.test.ts
-    say page node --test apps/web/src/v2-engine/take-bodies.test.ts apps/web/src/v2-engine/take-rides.test.ts apps/web/vite.test.ts
+    say page node --test --test-concurrency=4 'apps/web/src/v2-engine/**/*.test.ts' 'apps/web/src/gen-mesh/*.test.ts' 'mars/viewer/app/engine-view/*.test.ts' apps/web/vite.test.ts
     say typecheck pnpm typecheck
     say compiler pnpm --filter ./packages/world-compiler test ;;
   acts)
