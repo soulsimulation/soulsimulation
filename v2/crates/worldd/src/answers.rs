@@ -5566,7 +5566,7 @@ impl Clock {
                     Err(r) => self.end(id, |c| c.edit_refusal(actor, sequence, &r)),
                 }
             }
-            Taken::SetDown(a) => self.plan_set_down(a, 0, (actor, sequence)),
+            Taken::SetDown(a) => self.plan_set_down(a, (0, false), (actor, sequence)),
         }
     }
 
@@ -5852,17 +5852,20 @@ impl Clock {
     }
 
     /// Sends set-down `a` to the checker, planned again `again` times so far; answered at once when there is none. One
-    /// of a thing walkers go round makes them a new map, so it goes in its turn (#10418).
+    /// of a thing walkers go round makes them a new map, so it goes in its turn (#10418). `behind` all that waits there
+    /// goes one whose place is where one of those puts something: planned before that one it would choose the same again.
     fn plan_set_down(
         &mut self,
         a: crate::setdown::Ask,
-        again: u32,
+        (again, behind): (u32, bool),
         (actor, sequence): (Actor, u64),
     ) {
         let id = a.id;
         let round = sim::ground::walked_round(self.replica.tree(), a.thing);
         let job = CheckJob::SetDown(a.clone());
-        let sent = if round {
+        let sent = if behind && let (Some(q), true) = (&self.edits, self.bodies.is_some()) {
+            q.in_turn(job, false, false).is_ok()
+        } else if round {
             self.asks_in_turn(job, again > 0)
         } else {
             let sent = self.edits.as_ref().is_some_and(|q| q.send(job).is_ok());
@@ -5886,14 +5889,15 @@ impl Clock {
     /// (`edit.map-unchecked` when no maps were prepared).
     ///
     /// One whose spot another thing came to rest on since its check is planned again on the world as it is now, before it
-    /// is written ([`crate::setdown::came`], which also counts what the forms put there and is written after this);
+    /// is written ([`crate::setdown::came`], which also counts what the forms put there and is written after this: behind
+    /// one that waits for its map);
     /// one whose maps went stale is refused before that. Of those that chose one spot in one tick the first is written, so
     /// each round there is one fewer; past [`SET_DOWN_AGAIN`] rounds it is refused by name, the thing still in the hand,
     /// and never written into another.
     fn set_downs(&mut self, now: Micros) {
         let mut kept = Vec::new();
-        let lands = match self.set_down.is_empty() {
-            true => Vec::new(),
+        let [lands, waiting] = match self.set_down.is_empty() {
+            true => [Vec::new(), Vec::new()],
             false => self.landing(),
         };
         for (id, checked) in std::mem::take(&mut self.set_down) {
@@ -5930,7 +5934,7 @@ impl Clock {
                     let (mut a, again) = (a.clone(), *again);
                     let clock = self.opened(now);
                     (a.planned, a.at, a.clock) = (self.replica.version(), now, clock);
-                    self.plan_set_down(a, again + 1, (actor, sequence));
+                    self.plan_set_down(a, (again + 1, false), (actor, sequence));
                     continue;
                 }
                 // #8744: a stale one with its words, which say why and the next step; any other by its name, as before.
@@ -5969,14 +5973,21 @@ impl Clock {
             // Whose Soul puts it down, and what it puts: what became of it is said when it is done.
             let puts = self.soul_of(actor, asker);
             let thing = checked.as_ref().ok().map(|(c, _)| c.thing);
-            if let (Ok((c, _)), Some((mut a, again)), Some(e)) = (&checked, asked, &self.engine)
-                && (crate::setdown::came(self.replica.tree(), e.hand_rules(), c, &lands)
-                    || crate::setdown::shut(self.replica.tree(), c, puts))
-            {
+            let again_on = match (&checked, &self.engine) {
+                (Ok((c, _)), Some(e)) => {
+                    let (tree, rules) = (self.replica.tree(), e.hand_rules());
+                    let now = crate::setdown::came(tree, rules, c, &lands)
+                        || crate::setdown::shut(tree, c, puts);
+                    let again = now || crate::setdown::came(tree, rules, c, &waiting);
+                    again.then_some(!now)
+                }
+                _ => None,
+            };
+            if let (Some(behind), Some((mut a, again))) = (again_on, asked) {
                 keep(&mut checked);
                 if again < self.set_down_again {
                     (a.planned, a.at, a.clock) = (self.replica.version(), now, clock);
-                    self.plan_set_down(a, again + 1, (actor, sequence));
+                    self.plan_set_down(a, (again + 1, behind), (actor, sequence));
                 } else {
                     let r = Refusal {
                         name: "setdown.place-taken",
@@ -9171,12 +9182,13 @@ impl Clock {
 
     /// What the forms bring to rest that is worked out and not written yet: this tick's, written after the edits and the
     /// set-downs ([`Clock::write_forms`]), and what waits for its walkers' maps ([`Clock::hold_solids`]).
-    fn landing(&self) -> Vec<crate::setdown::Landing> {
+    fn landing(&self) -> [Vec<crate::setdown::Landing>; 2] {
         let forms = &self.forms.forms;
         let solid = forms.map_effects.iter().flat_map(|(_, group)| group);
         let held = self.held.values().flat_map(|h| &h.first);
-        let all = forms.out.iter().chain(solid).chain(held);
-        crate::setdown::landing(self.replica.tree(), all)
+        let tree = self.replica.tree();
+        let soon = crate::setdown::landing(tree, forms.out.iter());
+        [soon, crate::setdown::landing(tree, solid.chain(held))]
     }
 
     /// The creator's weather a batch asks for (#3695), checked against world time `now`: none when it sets no weather
