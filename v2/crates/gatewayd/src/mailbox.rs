@@ -323,7 +323,11 @@ pub fn on_text(
         .await
         {
             Some(reply) if *path != "close" => gw.post_text(&grant.key(), session, reply),
-            Some(reply) if reply.contains("\"closed\":true") => {
+            // #10276: or an earlier close of it was taken, and the answer came too late: this is its repeat.
+            Some(reply)
+                if reply.contains("\"closed\":true")
+                    || close_id(&body).is_some_and(|id| gw.was_unsure(grant, id)) =>
+            {
                 if let Some(id) = close_id(&body) {
                     gw.closed_mail(grant, id);
                 }
@@ -340,6 +344,9 @@ pub fn on_text(
                 // directory closes a message once. No other frame is answered so: a prayer the directory took, and
                 // whose answer was late, would be prayed twice.
                 if *path == "close" {
+                    if let Some(id) = close_id(&body) {
+                        gw.close_unsure(grant, id);
+                    }
                     gw.post_text(&grant.key(), session, busy(&body));
                 }
             }
