@@ -36,7 +36,8 @@ and rolling builds (O1, O7) are not here.
    meanwhile wait on its disk and are shipped under that claim, its history archive writes nothing until the claim is
    held, and acts with stakes (rule 2) stay fenced, since the mark cannot move before it. Any refusal of the claim
    other than a store out of reach (`restart-gap`, another writer's claim, a record that does not decode) still ends
-   the start by name.
+   the start by name. `restart-gap`, a folder whose log does not reach the mark, is found in the record the claim is
+   conditioned on, so that start writes nothing and the claim in force stays (#10475).
 6. **A lease is for liveness, never for safety.** It is elapsed time on the writer's own machine, never a comparison
    of clocks across machines, counted from when its last renewing write was sent. A writer renews by moving the mark,
    or, with nothing new, by rewriting the record (a heartbeat, which changes its bytes: rule 10). Past its lease it

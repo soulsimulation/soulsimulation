@@ -92,10 +92,11 @@ node --test v2/tools/walk-gate/walk-gate.test.mjs           # the gate, and the 
 ```
 
 It needs cargo and the workspace's packages (the facts are the repository's own export). It runs on a pull
-request that changes a file under `worlds/templates/` (job `v2-walk`, about 20 minutes with two of Eden's own tests: its
-pond has its punt, a medium body can use what a standard one can), on the nightly's `facts-sim-1`
+request that changes a file under `worlds/templates/` (job `v2-walk`, about 7 minutes), on the nightly's `facts-sim-1`
 leg (`v2/tools/ci.sh`, step `walk-gate`) and as the release gate's V3-walk. A baseline change, better or
-worse, is in the same pull request as the change that moves it, with one line saying why.
+worse, is in the same pull request as the change that moves it, with one line saying why. A change of Eden's own template
+also runs two of its facts tests (job `v2-eden-uses`, about 10 minutes): each water has its punt at its landing, and a medium body
+can use what a standard one can.
 
 ## Crowd gate
 

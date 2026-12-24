@@ -1410,6 +1410,9 @@ struct Skipped {
     filled: Option<usize>,
     /// #6034: what stood or lay about its way then.
     about: Option<About>,
+    /// #9142: the parts its crews had no way there with. Another like them may lie where there is one: empty where it is
+    /// passed over for any part.
+    no_way: std::collections::BTreeSet<Id>,
 }
 
 /// What may have shut a crew's way round (#6034), as it was when its place was passed over: the search names only what is
@@ -3841,6 +3844,66 @@ pub fn turned_into_slots(
             _ => turn,
         };
     }
+}
+
+/// A creator's place or move into a place that its holder's entry (of `entries`) gives a point and the holder, which
+/// stands in `tree`, lists none for, is refused `slot-unknown`, as a Soul's put is ([`sim::forms::amounts::no_point`]):
+/// it would stand at the holder's own origin. One moved within the place it is in already is not asked.
+pub fn places_there(
+    edit: &replica::edit::Edit,
+    entries: &replica::rules::json::Value,
+    tree: &Tree,
+) -> Result<(), replica::edit::Refused> {
+    use replica::edit::{Op, Ref};
+    use replica::world_model::plain;
+    // Each holder's kind, and the entry it goes by, is read once: an edit may fill many places of many things.
+    let mut read: BTreeMap<(String, String), Option<replica::tree::Sizes>> = BTreeMap::new();
+    for (i, op) in edit.ops.iter().enumerate() {
+        let (into, slot) = match op {
+            Op::Place {
+                parent: Ref::Node(into),
+                at,
+                ..
+            } => (Some(*into), at.slot),
+            Op::Move {
+                node: Ref::Node(node),
+                at,
+            } => {
+                let moved = tree.handle(*node).and_then(|h| tree.node(h));
+                let other = moved.filter(|n| n.slot() != at.slot);
+                (other.and_then(|n| n.parent()), at.slot)
+            }
+            _ => continue,
+        };
+        let (Some(into), Some(slot)) = (into, slot) else {
+            continue;
+        };
+        let Some(holder) = tree.handle(into).and_then(|h| tree.node(h)) else {
+            continue;
+        };
+        let (kind, fields) = (holder.kind().as_str(), holder.fields());
+        let name = import_eden::entry_name(kind, fields);
+        let borrows = name != plain(kind);
+        let key = (kind.to_owned(), name.to_owned());
+        let sizes = read.entry(key).or_insert_with(|| {
+            // One of a creator's kind goes by the definition it was made with, whatever the kind's newest says.
+            let own = (!borrows).then(|| replica::kinds::defined::entry_named(tree, kind));
+            let own = own.flatten().map(|e| replica::tree::Sizes::of(&e));
+            own.or_else(|| entries.get(name).map(replica::tree::Sizes::of))
+        });
+        let listed = fields.get(&sim::ground::scene::F_SLOTS);
+        let why = sizes
+            .as_ref()
+            .and_then(|s| sim::forms::amounts::no_point(s, listed, slot));
+        if let Some(why) = why {
+            return Err(replica::edit::Refused {
+                op: Some(i),
+                name: "slot-unknown",
+                detail: format!("slot {slot} of {}: {why}", replica::world_model::show(into)),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// #7748: a creator's place into a slot its holder gives a point stands at the slot's first free place, turned as the
@@ -7454,6 +7517,7 @@ impl Assembly {
                 again,
                 filled: None,
                 about: None,
+                no_way: std::collections::BTreeSet::new(),
             },
         );
         refusal
@@ -7510,6 +7574,10 @@ impl Assembly {
             stood,
             again,
             filled: Some(filled(tree, plan)),
+            no_way: (self.no_way(plan, slot).into_iter().flatten())
+                .chain(&about.ours)
+                .copied()
+                .collect(),
             about: Some(about),
         };
         self.skipped.insert((plan, slot), skipped);
@@ -7553,6 +7621,19 @@ impl Assembly {
     /// What the build says of place `slot` of `plan` while it is passed over.
     pub(crate) fn skipped(&self, plan: Id, slot: u64) -> Option<&Stated> {
         self.skipped.get(&(plan, slot)).map(|s| &s.said)
+    }
+
+    /// [`Assembly::skipped`] for a crew whose part is `part`: a place passed over because there was no way to it with
+    /// others is open to this one (#9142).
+    pub(crate) fn skipped_with(&self, plan: Id, slot: u64, part: Id) -> Option<&Stated> {
+        self.skipped(plan, slot)
+            .filter(|_| self.no_way(plan, slot).is_none_or(|n| n.contains(&part)))
+    }
+
+    /// The parts there was no way with to place `slot` of `plan`, while it is passed over for that.
+    pub(crate) fn no_way(&self, plan: Id, slot: u64) -> Option<&std::collections::BTreeSet<Id>> {
+        let skipped = self.skipped.get(&(plan, slot))?;
+        Some(&skipped.no_way).filter(|n| !n.is_empty())
     }
 
     /// Pair the current pass with the stock the worker actually stood on.
@@ -8421,12 +8502,21 @@ mod tests {
         let joins = std::collections::BTreeSet::from([a]);
         let about = About::new(&w.tree, w.crew, [], Vec::new(), 0);
         let place = (plan, slot);
+        let again = reason.clone();
         let said = (w.asm).skip_no_way(&w.tree, place, reason, joins.clone(), None, about);
         let until = "passed over until something about its way has moved, another place is filled or emptied, or a member joins: no way";
         assert!(said.detail.ends_with(until), "{said:?}");
         w.asm
             .retry_skipped(&w.tree, plan, &joins, &|_| None, 60 * TRIED_AGAIN_AFTER);
         assert!(w.asm.skipped(plan, slot).is_some());
+        // #9142: it is open to another part than the one there was no way with, until that one had none either
+        let (tried, other) = (w.crew, w.holders[0]);
+        assert!(w.asm.skipped_with(plan, slot, tried).is_some());
+        assert!(w.asm.skipped_with(plan, slot, other).is_none());
+        let about = About::new(&w.tree, other, [], Vec::new(), 0);
+        (w.asm).skip_no_way(&w.tree, place, again, joins.clone(), None, about);
+        assert!(w.asm.skipped_with(plan, slot, tried).is_some());
+        assert!(w.asm.skipped_with(plan, slot, other).is_some());
         let was = w.asm.skipped.get_mut(&(plan, slot)).unwrap();
         was.filled = was.filled.map(|n| n + 1);
         w.asm.retry_skipped(&w.tree, plan, &joins, &|_| None, 0);
