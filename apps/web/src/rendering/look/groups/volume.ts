@@ -18,6 +18,9 @@ export const volume = {
   /** Metres. */
   reach: 28,
   soft: 2,
+  /** What a body smaller than a head gives, a bulb or a bead, beside a mean lamp's 1: 0.12 is enough for what is right under
+   *  it. 0: it is seen, and lights nothing. */
+  bulb: 0,
   /** Where crowded lamps level off (1/m²). */
   limit: 0.3,
   /** Metres per cell. */
@@ -76,6 +79,8 @@ export const volumeShell = { wanted: false, get now(): ShellMask | null { return
  *  it). `version` goes up with every change of the lamps. */
 export const volumeLamps = { get all() { return lamps; }, get version() { return version; }, clusters: (size: number): LampCluster[] => lampClusters(lamps, size) };
 
+/** Metres: a lamp up to this radius is a bulb. */
+const BULB = 0.2;
 const sphere = new THREE.Sphere(), matrix = new THREE.Matrix4(), point = new THREE.Vector3();
 /** Every lamp of the record and every published light in the box that keeps still and steady. A thing made of several
  *  matching meshes is one lamp. `shell`, when given, receives the meshes the record names as the shell. */
@@ -98,9 +103,9 @@ export function findLamps(scene: THREE.Scene, { subjects, volume: v }: LookFrame
     let thing: THREE.Object3D = mesh; for (let p: THREE.Object3D | null = mesh; p; p = p.parent) if (p.userData.entity !== undefined) { thing = p; break; }
     add(thing, mesh.matrixWorld, mesh.geometry);
   });
-  const all = [...parts.values()], mean = all.reduce((s, p) => s + p.radius ** 2, 0) / Math.max(1, all.length);
+  const all = [...parts.values()], large = all.filter((p) => p.radius > BULB), mean = large.reduce((s, p) => s + p.radius ** 2, 0) / Math.max(1, large.length);
   // a larger body gives more light, by its surface
-  for (const { center: c, radius } of all) out.push({ x: c.x, y: c.y, z: c.z, weight: Math.max(0.3, Math.min(3, radius ** 2 / mean)), from: 'subject' });
+  for (const { center: c, radius } of all) if (radius > BULB || v.bulb > 0) out.push({ x: c.x, y: c.y, z: c.z, weight: radius > BULB ? Math.max(0.3, Math.min(3, radius ** 2 / mean)) : v.bulb, from: 'subject' });
   return out.filter((l) => l.x >= box[0] && l.x <= box[3] && l.y >= box[1] && l.y <= box[4] && l.z >= box[2] && l.z <= box[5]);
 }
 

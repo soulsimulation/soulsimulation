@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { sceneFinish } from '../../WorldLook.ts';
 import { crowdShare, LampHalos, neighbours } from '../lamp-halos.ts';
-import { registerLookFrame, type LookFrameContext } from '../registry.ts';
+import { lookPatches, registerLookFrame, type LookFrameContext } from '../registry.ts';
 import { lookMatches } from './subjects.ts';
 
 export const halos = {
@@ -24,15 +24,17 @@ export const halos = {
 
 /** How often the scene is walked for lamps that came or went, at night only. */
 const LOOK_AGAIN_MS = 2000;
+type Which = (material: THREE.Material, object: THREE.Object3D) => boolean;
 type Lamp = { object: THREE.Object3D; /** Of an instanced mesh: which one. */ slot: number; /** In the object's own space. */ middle: THREE.Vector3; radius: number };
-const sphere = new THREE.Sphere(), matrix = new THREE.Matrix4(), point = new THREE.Vector3(), colour = new THREE.Color();
+const sphere = new THREE.Sphere(), matrix = new THREE.Matrix4(), point = new THREE.Vector3();
 
 /** Every body the record names, as something to follow. A thing made of several matching meshes is one lamp. */
-export function findBodies(scene: THREE.Scene, { subjects }: LookFrameContext['record']): Lamp[] {
+export function findBodies(scene: THREE.Scene, { subjects }: LookFrameContext['record'], which: Which = () => true): Lamp[] {
   const things = new Map<THREE.Object3D, THREE.Sphere>(), out: Lamp[] = [];
   scene.traverse((o) => {
     const mesh = o as THREE.InstancedMesh;
-    if (!mesh.isMesh || !lookMatches(subjects.lamps, Array.isArray(mesh.material) ? mesh.material[0] : mesh.material, mesh)) return;
+    if (!mesh.isMesh) return;
+    const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material; if (!lookMatches(subjects.lamps, material, mesh) || !which(material, mesh)) return;
     if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
     const own = mesh.geometry.boundingSphere!;
     if (mesh.isInstancedMesh) { for (let slot = 0; slot < mesh.count; slot++) out.push({ object: mesh, slot, middle: own.center, radius: own.radius }); return; }
@@ -56,26 +58,37 @@ export function placeBodies(lamps: readonly Lamp[], at: Float32Array, box: LookF
   }
 }
 
-let drawn: LampHalos | null = null, lamps: Lamp[] = [], lookedAt = -Infinity;
-const hide = () => { if (drawn?.mesh) drawn.mesh.visible = false; };
-const forget = () => { drawn?.dispose(); drawn = null; lamps = []; lookedAt = -Infinity; };
+/** Halos around one sort of the lamps the record names, followed and drawn. */
+export class BodyHalos {
+  private drawn: LampHalos | null = null;
+  private lamps: Lamp[] = [];
+  private lookedAt = -Infinity;
+  hide() { if (this.drawn?.mesh) this.drawn.mesh.visible = false; this.lookedAt = -Infinity; } // while hidden nothing is walked, copied or drawn
+  forget() { this.drawn?.dispose(); this.drawn = null; this.lamps = []; this.lookedAt = -Infinity; }
+  /** `strength`: on screen where a halo starts, 0 to 1; `reach`, `start`, `crowd`, `crowdReach`: see `halos`. */
+  draw({ scene, record, changed }: LookFrameContext, which: Which, { strength, reach, start, crowd, crowdReach }: typeof halos) {
+    const drawn = this.drawn ??= new LampHalos(scene), now = performance.now(), look = changed || now - this.lookedAt >= LOOK_AGAIN_MS;
+    if (look) { this.lookedAt = now; this.lamps = findBodies(scene, record, which); drawn.resize(this.lamps.length); }
+    const { lamps } = this; if (!drawn.mesh) return;
+    drawn.mesh.visible = lamps.length > 0; if (!lamps.length) return;
+    placeBodies(lamps, drawn.at, record.subjects.box);
+    if (look) { const near = neighbours(drawn.at, lamps.length, crowdReach); for (let i = 0; i < lamps.length; i++) drawn.share[i] = crowdShare(near[i], crowd); }
+    drawn.moved();
+    drawn.uniforms.uShape.value.set(Math.max(reach, start + 0.01), start);
+    drawn.uniforms.uColour.value.set(record.volume.color).convertLinearToSRGB().multiplyScalar(strength); // straight to the screen
+  }
+}
+const all = new BodyHalos();
 registerLookFrame({
   id: 'halos', order: 1, // after the volume has looked at the lamps
-  start: () => forget,
-  frame({ scene, record, tier, night, changed }) {
-    const { halos: v, volume, subjects } = record;
-    const strength = v.strength * (record.bloom.strength > 0 && sceneFinish.has(scene) ? record.bloom.halos : 1); // a lens that glows needs no drawn halo
-    if (tier !== 'full' || !(strength > 0) || !subjects.lamps.length) { if (drawn) forget(); return; }
-    if (!(night > 0)) { hide(); lookedAt = -Infinity; return; } // by day nothing is walked, copied or drawn
-    drawn ??= new LampHalos(scene);
-    const now = performance.now(), look = changed || now - lookedAt >= LOOK_AGAIN_MS;
-    if (look) { lookedAt = now; lamps = findBodies(scene, record); drawn.resize(lamps.length); }
-    if (!drawn.mesh || !lamps.length) { hide(); return; }
-    placeBodies(lamps, drawn.at, subjects.box);
-    if (look) { const near = neighbours(drawn.at, lamps.length, v.crowdReach); for (let i = 0; i < lamps.length; i++) drawn.share[i] = crowdShare(near[i], v.crowd); }
-    drawn.moved(); drawn.mesh.visible = true;
-    drawn.uniforms.uShape.value.set(Math.max(v.reach, v.start + 0.01), v.start);
-    colour.set(volume.color).convertLinearToSRGB(); // straight to the screen
-    drawn.uniforms.uColour.value.copy(colour).multiplyScalar(strength * Math.min(1, night));
+  start: () => () => all.forget(),
+  frame(now) {
+    const { scene, record, tier, night } = now, { halos: v, subjects, bloom, glow } = record;
+    const strength = v.strength * (bloom.strength > 0 && sceneFinish.has(scene) ? bloom.halos : 1); // a lens that glows needs no drawn halo
+    if (tier !== 'full' || !(strength > 0) || !subjects.lamps.length) { all.forget(); return; }
+    if (!(night > 0)) { all.hide(); return; }
+    // small bodies of light have their own (glow.ts)
+    const own = glow.on && glow.air > 0 ? lookPatches().find((p) => p.id === 'glow') : undefined;
+    all.draw(now, (m, o) => !own?.applies(m, o, record, tier), { ...v, strength: strength * Math.min(1, night) });
   },
 });

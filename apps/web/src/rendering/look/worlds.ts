@@ -16,7 +16,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
       orbs: ['*kit:glass:2', '*kit:glass:3', '*kit:glass:4'],
 
       // lamps
-      lamps: ['entity garden-bubble-*'],
+      lamps: ['entity garden-bubble-*', '*kit:paint:4*'], // and what the kit's painted shapes with the strongest glow draw
 
       // bodies that throw a sun shadow, #10211
       bodies: tiered(['body:*'], []),
@@ -56,6 +56,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     glints: { lamps: 6 },
 
     // halos, #9602
+    glow: { on: true },
     halos: { strength: 0.3, reach: 2.7, start: 0.3, crowd: 1 },
 
     // ceramic, #9607

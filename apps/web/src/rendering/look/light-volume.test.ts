@@ -66,6 +66,13 @@ void test('lamps: one per thing whatever its parts, one per placed instance, and
   assert.deepEqual(found, [[10, 1.2, 0, 'published'], [4, 2, 0, 'subject'], [-10, 3, 0, 'subject'], [-20, 3, 0, 'subject']]);
 });
 
+void test('a bulb gives little beside a lamp the size of a head, and takes nothing from it', () => {
+  const scene = new THREE.Scene(), ball = (x: number, r: number) => { const m = new THREE.Mesh(new THREE.SphereGeometry(r)); m.name = 'lamp'; m.position.set(x, 1, 1); scene.add(m); };
+  const of = (bulb = 0.1) => { scene.updateMatrixWorld(true); return findLamps(scene, resolveLook('full', { subjects: { box: [0, 0, 0, 20, 5, 5], lamps: ['lamp'] }, volume: { strength: 1, bulb } })).map((l) => +l.weight.toFixed(2)); };
+  ball(2, 0.5); assert.deepEqual(of(), [1]);
+  ball(4, 0.1); assert.deepEqual(of(), [1, 0.1]); assert.deepEqual(of(0), [1], 'one that is only seen');
+});
+
 void test('the feature: nothing by day, no lookup on phones; at night one lookup lit by strength; a moved lamp fills it again; off lets go', (t) => {
   installNightLighting();
   for (const tier of ['full', 'phone'] as const) {
