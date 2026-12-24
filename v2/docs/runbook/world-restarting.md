@@ -57,6 +57,13 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   "do":"…"}` with the command to run while the world is stopped. The field is gone at the first start with entries.
   This is decided: a world that stays down is worse than one with a hole. Its things of those kinds keep what the world
   has recorded of them, an act or edit that needs their rules is refused, and they are whole again with the entries.
+- **An entry file that can't be read** (#10016). The start passes it over, says `worldd: entries.unread: <file>: <why>`
+  for each, and `health.json` has `"entries":{"state":"unread","files":<n>,"do":"…"}`. Its kind is as one of a world
+  with no entries, above, and every other kind is served. Bring the file back from a backup while the world is stopped;
+  the field is gone at the first start that reads them all.
+- **An entry taken out on purpose.** What it kept from view stays so, and each start names such kinds
+  (`worldd: entries.shown: …`). To show such a kind again, put an entry for it back into the stopped world's `entries/`,
+  without the `closed` section and with no `audience` on its state fields, and start the world.
 - **A world on an old library entry** (#7412). `health.json` has `"entries_held":[{"kind":"…","why":"…"}]` for each kind
   whose new entry the last deploy, or the last `entries take`, did not give the world, and `"entries_pinned":<n>` for a
   fork, whose start pins its own. The world runs well on what it has. The reason says what holds it: a value on that many
@@ -71,8 +78,8 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   machine's templates and the ones set aside beside them, puts the file back and says so: `worldd: entries.mended: <file>:
   …`. The changed file is kept in the world's `entries.damaged/`, under the time of that start. Nothing is to be done; the
   folder may be removed once somebody has looked at it. Without such a copy the start is refused,
-  `served-fork-support-mismatch`, with the file's name: bring the world's entries back from a backup
-  ([restore the stores](restore-stores.md)), then start it.
+  `served-fork-support-mismatch`, with the file's name: [restore](restore.md) into a new folder, copy only the named files
+  from its `entries/` into the stopped world, and start the world.
 - **A full disk** (O10, #2806). The running world exits 87 at the first write the disk refuses; nothing unwritten
   was acknowledged. Its restart waits for room before it writes anything: `worldd: disk.full: <free> bytes free under
   the world, <need> to start (<short> short); the start waits for room` (`need` is 4 MiB and the largest checkpoint's
@@ -137,7 +144,8 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   the world asks to sleep) at the end itself: an address no earlier generation has, so a cache that kept the old
   stream holds nothing under it. Viewers start again from its baseline. A stream refused again before any start
   recovered it is not set aside a second time within a day (`worldd: the public stream is not set aside:
-  stream-anew-again`): the world stays degraded as above, and both chains are there to look at. A build from before
+  stream-anew-again`): the world stays degraded as above, and both chains are there to look at. One begun by a start
+  that kept other things from view than this start does is (`hides` in the record). A build from before
   this rule that starts between the set-aside and the first generation refuses as it refused the stream (it finds
   the store's copy of the chain, or a pointer and no chain: `stream-recovery-missing`); after it, it finds an
   ordinary chain.

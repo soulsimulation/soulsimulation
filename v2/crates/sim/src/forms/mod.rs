@@ -1651,13 +1651,16 @@ impl Forms {
             .collect()
     }
 
-    /// Each body whose step in progress is a walk right before a `move`: the move's name, so the world can end the walk
-    /// within that move's own reach of the thing (#4072: a `touch` on a long bench).
-    pub fn walk_moves(&self) -> BTreeMap<Id, Name> {
+    /// Each body whose step in progress is a walk right before a `move`: the move's name, the thing it is made at and
+    /// the point of it, if it names one, so the world can end the walk within that move's own reach of the thing
+    /// (#4072: a `touch` on a long bench).
+    pub fn walk_moves(&self) -> BTreeMap<Id, (Name, Id, Option<Name>)> {
         self.runs
             .values()
             .filter_map(|fr| match (fr.runner.step()?, fr.runner.next_step()?) {
-                (Step::WalkTo { .. }, Step::Move { name, .. }) => Some((fr.body, name.clone())),
+                (Step::WalkTo { .. }, Step::Move { name, at, on, .. }) => {
+                    Some((fr.body, (name.clone(), on.unwrap_or(fr.node), at.clone())))
+                }
                 _ => None,
             })
             .collect()
@@ -1709,6 +1712,12 @@ impl Forms {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Whether `body`'s run has a place still to take, or is taking it now (#10315).
+    pub fn to_a_place(&self, body: Id) -> bool {
+        let run = self.by_body.get(&body).and_then(|r| self.runs.get(r));
+        run.is_some_and(|fr| (fr.runner.ahead().iter()).any(|s| matches!(s, Step::Sit { .. })))
     }
 
     /// Whether `body` has a run open, or an act waiting for one (#4187).
@@ -3015,7 +3024,13 @@ impl Forms {
                     .build(body)
                     .unwrap_or(crate::slots::STANDARD_BUILD);
                 crate::slots::hand_places::aim_walk(
-                    w.tree, node, entry, &effects, grips, build, &mut steps,
+                    (w.tree, self.rules()),
+                    node,
+                    entry,
+                    &effects,
+                    grips,
+                    build,
+                    &mut steps,
                 )?;
                 Ok((steps, effects))
             }

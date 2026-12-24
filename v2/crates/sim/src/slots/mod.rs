@@ -1034,9 +1034,13 @@ pub fn slot_taken(thing: Id, slot: u64, most: usize) -> Refusal {
     }
 }
 
+/// What a rise is told while its body is still on its way into its place, on foot or on its way down.
+pub const ON_ITS_WAY: &str =
+    "you are still on your way into your place; next: wait until you are in it, then rise";
+
 /// The refusal `not-seated` of a rise by a body in no place, or `on_way` (into its place, or out of it): what is so, and
 /// what to do next.
-fn not_seated(on_way: Option<&'static str>) -> Refusal {
+pub fn not_seated(on_way: Option<&'static str>) -> Refusal {
     Refusal {
         name: "not-seated",
         detail: on_way
@@ -1733,7 +1737,8 @@ impl Slots {
     /// waited for no longer. One somebody is still on their way into or out of is read again.
     pub fn followed(&mut self, written: impl Fn(Id) -> bool) {
         let stale = &self.stale;
-        self.unfollowed.retain(|t| stale.contains(t) || !written(*t));
+        self.unfollowed
+            .retain(|t| stale.contains(t) || !written(*t));
     }
 
     /// #4932: where thing `thing` is at `now` while it is driven, in the open ground's frame.
@@ -3819,9 +3824,7 @@ impl Slots {
         let driver = match hold.state {
             State::Seated(driver) => driver,
             State::Lowering { .. } => {
-                return Err(not_seated(Some(
-                    "you are still on your way into your place; next: wait until you are in it, then rise",
-                )));
+                return Err(not_seated(Some(ON_ITS_WAY)));
             }
             State::Rising(_) => {
                 return Err(not_seated(Some(

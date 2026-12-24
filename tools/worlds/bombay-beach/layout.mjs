@@ -60,6 +60,8 @@ export const DOOR = 'right';
 export const LANE = 2.5, TURN = 15, CORNER = 14;
 const unit = (a, b) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; };
 const r1 = (v) => Math.round(v * 10) / 10;
+/** The round in whole centimetres: its bends are pieces 1 m long, and 10 cm on those makes corners too sharp for a bus. */
+const r2 = (v) => Math.round(v * 100) / 100;
 /** The line `d` metres to the right of `path` as it is driven, its corners where the two moved sides meet. */
 export function right(path, d) {
   return path.map((p, i) => {
@@ -101,13 +103,13 @@ export const BUS_ROUND = (() => {
   const camp = turnRound(BUS_ROAD[0], BUS_ROAD[1]), beach = turnRound(BEACH_ROAD.at(-1), BEACH_ROAD.at(-2));
   const out = rounded(right([...BUS_ROAD, [X('a'), Z('1st')], [X('a'), Z('5th')], ...BEACH_ROAD], LANE));
   const back = rounded(right([...BEACH_ROAD.slice().reverse(), [X('d'), Z('2nd')], [X('e'), Z('2nd')], [X('e'), Z('1st')], ...BUS_ROAD.slice().reverse()], LANE));
-  const all = [...out.slice(0, -1), ...beach, ...back.slice(1, -1), ...camp].map(([x, z]) => [r1(x), r1(z)]);
+  const all = [...out.slice(0, -1), ...beach, ...back.slice(1, -1), ...camp].map(([x, z]) => [r2(x), r2(z)]);
   const line = all.filter((p, i) => !i || Math.hypot(p[0] - all[i - 1][0], p[1] - all[i - 1][1]) > 0.8);
   return DOOR === 'right' ? [...line, line[0]] : [...line, line[0]].reverse();
 })();
 /** The stops: at the road's outer edge, `STOP` metres from the bus's line; `drives` is the way of a bus with its door on
  *  the right, and turns the shelter's open side to the road. */
-const STOP = 3.5;
+export const STOP = 3.5;
 export const STOPS = [
   { id: 'inn', at: [X('a') - LANE - STOP, Z('1st') + 45], drives: 's' },
   { id: 'beach', at: [X('d') - LANE - STOP, 1480], drives: 's' },

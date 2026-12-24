@@ -1062,7 +1062,9 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   A put, or a thing made into a place, is refused `place-blocked` when something loose on the same thing lies where it
   would go, with what lies there and the next step (take it away, then ask again) (#9806). What stands in a slot is not
   loose, and what the Soul could not take away itself bars nothing: a thing no hand carries, one that needs more hands
-  than its body has, one private to someone else. A set-down with no spot named goes to the middle of a top, so a slot there is
+  than its body has, one private to someone else. In a slot of several places (`places_mm`) it goes to the first free one
+  where nothing loose lies in its way, whoever's that is; only with something in the way at each is the first free one
+  judged so (#10329). A set-down with no spot named goes to the middle of a top, so a slot there is
   barred by the first cup set down: put a slot beside the middle where the top is also a place to set things on. The
   world asks this; the rules (`@souls/form-rules`) do not.
   A thing no hand carries (`motion.how` other than `one_hand` and `two_hands`) comes into a hand only by a form that
