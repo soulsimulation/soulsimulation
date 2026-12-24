@@ -761,12 +761,32 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
         assert!(Instant::now() < end, "{}", w.seen.join("\n"));
         w.drain(Duration::from_millis(200));
     }
+    // While the world serves, its log's lock refuses a remake, and nothing of its archive is touched.
+    let of_archives = || {
+        let mut all = files(&bucket_dir);
+        all.retain(|k, _| k.to_string_lossy().contains("archive"));
+        all
+    };
+    let before = of_archives();
+    assert!(!before.is_empty());
+    let (made, said) = archive(&ops, "archive-remake", &instance, &c, &spec);
+    assert!(!made && said.contains("ops: log-locked: "), "{said}");
+    assert_eq!(of_archives(), before);
     w.stop();
     let (same, said) = archive(&ops, "archive-compare", &instance, &c, &spec);
     assert!(
         !same && said.contains("ops: archive-source-mismatch: "),
         "{said}"
     );
+    // Nor from a folder whose claim is not the one in force.
+    let claim = c.join(worldd::backup_claim::FILE);
+    let kept = std::fs::read(&claim).expect("the world's folder keeps its claim");
+    std::fs::write(&claim, "0".repeat(kept.len())).unwrap();
+    let before = of_archives();
+    let (made, said) = archive(&ops, "archive-remake", &instance, &c, &spec);
+    assert!(!made && said.contains("ops: claim-taken: "), "{said}");
+    assert_eq!(of_archives(), before);
+    std::fs::write(&claim, kept).unwrap();
     let (made, said) = archive(&ops, "archive-remake", &instance, &c, &spec);
     assert!(
         made && said.contains("made again from the shipped log"),
