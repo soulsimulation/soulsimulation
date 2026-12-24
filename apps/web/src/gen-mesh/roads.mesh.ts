@@ -29,11 +29,30 @@ function otherRoads(model: WorldModel, self: Entity): Other[] {
   }
   return out;
 }
-function nearestOn(L: Line, x: number, z: number): { d: number; q: number } {
-  let best = Infinity, bq = 0;
-  for (let i = 1; i < L.c.length; i++) {
-    const a = L.c[i - 1], b = L.c[i], vx = b[0] - a[0], vz = b[1] - a[1], n = vx * vx + vz * vz; let t = n ? ((x - a[0]) * vx + (z - a[1]) * vz) / n : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
-    const d = Math.hypot(x - a[0] - vx * t, z - a[1] - vz * t); if (d < best) { best = d; bq = L.s[i - 1] + (L.s[i] - L.s[i - 1]) * t; }
+/** A line's pieces in runs of `RUN`, each with its bounds [x0, z0, x1, z1]: what is far from a run is not measured against its
+ *  pieces (#10191: every corner of every flag of a long road asks for the roads near it). */
+const RUN = 16, lineRuns = new WeakMap<Line, Float64Array>();
+function runsOf(L: Line): Float64Array {
+  let b = lineRuns.get(L); if (b) return b;
+  const n = Math.max(0, L.c.length - 1), count = Math.ceil(n / RUN); lineRuns.set(L, b = new Float64Array(count * 4));
+  for (let r = 0; r < count; r++) {
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (let i = r * RUN; i <= Math.min(n, (r + 1) * RUN); i++) { const [x, z] = L.c[i]; x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
+    b.set([x0, z0, x1, z1], r * 4);
+  }
+  return b;
+}
+const SLACK = 1e-6; // m: more than rounding can move a distance, so that a run is only left out where none of its pieces can count
+export function nearestOn(L: Line, x: number, z: number): { d: number; q: number } {
+  let best = Infinity, bq = 0; const b = runsOf(L);
+  let most = Infinity; if (b.length > 4) for (let i = 0; i < L.c.length; i += RUN) { const dx = L.c[i][0] - x, dz = L.c[i][1] - z; most = Math.min(most, dx * dx + dz * dz); }
+  most = Math.sqrt(most) + SLACK;
+  for (let r = 0, k = 0; k < b.length; r++, k += 4) {
+    const ox = Math.max(b[k] - x, 0, x - b[k + 2]), oz = Math.max(b[k + 1] - z, 0, z - b[k + 3]), reach = Math.min(most, best + SLACK); if (ox * ox + oz * oz > reach * reach) continue;
+    for (let i = r * RUN + 1; i < Math.min(L.c.length, (r + 1) * RUN + 1); i++) {
+      const a = L.c[i - 1], e = L.c[i], vx = e[0] - a[0], vz = e[1] - a[1], n = vx * vx + vz * vz; let t = n ? ((x - a[0]) * vx + (z - a[1]) * vz) / n : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const d = Math.hypot(x - a[0] - vx * t, z - a[1] - vz * t); if (d < best) { best = d; bq = L.s[i - 1] + (L.s[i] - L.s[i - 1]) * t; }
+    }
   }
   return { d: best, q: bq };
 }
@@ -79,8 +98,11 @@ function junctions(id: string, L: Line, w: number, others: Other[]): Junction[] 
     for (const j of tees) { j.whole = whole; j.join = tees.some((k) => k.kind !== j.kind && Math.hypot(k.x - j.x, k.z - j.z) < r + 3); }
     tees = tees.filter((j) => !j.join || j.kind === (whole ? 't-theirs' : 't-mine'));
     out.push(...tees);
+    const runs = runsOf(o.L);
     for (let i = 1; i < L.c.length; i++) for (let j = 1; j < o.L.c.length; j++) {
-      const p = L.c[i - 1], p2 = L.c[i], q = o.L.c[j - 1], q2 = o.L.c[j];
+      const p = L.c[i - 1], p2 = L.c[i];
+      if (j % RUN === 1) { const k = (j - 1) / RUN * 4; if (Math.max(p[0], p2[0]) < runs[k] - SLACK || Math.min(p[0], p2[0]) > runs[k + 2] + SLACK || Math.max(p[1], p2[1]) < runs[k + 1] - SLACK || Math.min(p[1], p2[1]) > runs[k + 3] + SLACK) { j += RUN - 1; continue; } }
+      const q = o.L.c[j - 1], q2 = o.L.c[j];
       const rx = p2[0] - p[0], rz = p2[1] - p[1], sx = q2[0] - q[0], sz = q2[1] - q[1], den = rx * sz - rz * sx; if (Math.abs(den) < 1e-9) continue;
       const t = ((q[0] - p[0]) * sz - (q[1] - p[1]) * sx) / den, u = ((q[0] - p[0]) * rz - (q[1] - p[1]) * rx) / den;
       if (t < 0 || t > 1 || u < 0 || u > 1) continue;
