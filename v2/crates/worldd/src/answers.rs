@@ -2171,9 +2171,10 @@ struct Clock {
     /// tree is first read for them (a restart finds those still riding). The third: no place fitted at a stop, and it
     /// is not tried again before then (a try reads every footprint in the world).
     aboard: Option<BTreeMap<Id, (Id, u64, Micros)>>,
-    /// #8920: each set-down out at the checker, by intent: its body and the things its words named at the intake
-    /// ([`crate::setdown::Ask::named`]), for the hiding rule asked at its commit whatever the checker answers.
-    set_down_named: BTreeMap<Id, (Id, [Option<Id>; 2])>,
+    /// Each set-down out at the checker, by intent, and how often it was planned again: its body and the things its
+    /// words named at the intake (#8920, [`crate::setdown::Ask::named`]) are asked the hiding rule at its commit,
+    /// whatever the checker answers.
+    set_down_out: BTreeMap<Id, (crate::setdown::Ask, u32)>,
     /// Forms' things made where the body stands, placed since the last tick, handed to the forms at the next (#6520).
     made: Vec<(acts::MakeKey, R<crate::setdown::CheckedMakes>)>,
     /// #7820: form runs' entries that move a thing walkers go round, by intent, held until the walkers' maps are
@@ -3718,6 +3719,9 @@ fn bind_spot(s: Box<SpotAct>, body: Id, actor: Actor) -> Result<Asked, String> {
     })
 }
 
+/// How often a set-down is planned again because something came to rest near its spot meanwhile.
+const SET_DOWN_AGAIN: u32 = 32;
+
 /// #8926: whether a planned put-down of a thing left on a ride waits half a minute before it is tried again: no place
 /// fits, or the thing is one walkers go round (its put needs their maps made again, off the clock, and the clock does
 /// not). Only a put written now does not wait.
@@ -5257,17 +5261,25 @@ impl Clock {
                     Err(r) => self.end(id, |c| c.edit_refusal(actor, sequence, &r)),
                 }
             }
-            Taken::SetDown(a) => {
-                let named = (a.body, a.named());
-                if let Some(tx) = &self.edits
-                    && tx.send(CheckJob::SetDown(a)).is_ok()
-                {
-                    self.set_down_named.insert(id, named);
-                    self.edit_job_out();
-                } else {
-                    self.end(id, |c| c.refusal(actor, sequence, EDIT_NO_CHECKER));
-                }
-            }
+            Taken::SetDown(a) => self.plan_set_down(a, 0, (actor, sequence)),
+        }
+    }
+
+    /// Sends set-down `a` to the checker, planned again `again` times so far; answered at once when there is none.
+    fn plan_set_down(
+        &mut self,
+        a: crate::setdown::Ask,
+        again: u32,
+        (actor, sequence): (Actor, u64),
+    ) {
+        let id = a.id;
+        if let Some(tx) = &self.edits
+            && tx.send(CheckJob::SetDown(a.clone())).is_ok()
+        {
+            self.set_down_out.insert(id, (a, again));
+            self.edit_job_out();
+        } else {
+            self.end(id, |c| c.refusal(actor, sequence, EDIT_NO_CHECKER));
         }
     }
 
@@ -5277,11 +5289,15 @@ impl Clock {
     /// that puts down a thing walkers go round commits through the walkers' prepared maps as an edit does
     /// (`Bodies::commit_map`): the town they route on and the planner's copy take the same part, or nothing is written
     /// (`edit.map-unchecked` when no maps were prepared).
+    ///
+    /// One whose spot another thing came to rest near since its check is planned again on the world as it is now, before
+    /// anything is refused or written ([`crate::setdown::came`]). Of those that chose one spot in one tick the first is
+    /// written, so each round there is one fewer; past [`SET_DOWN_AGAIN`] rounds it is written as it was checked.
     fn set_downs(&mut self, now: Micros) {
         let mut kept = Vec::new();
         for (id, checked) in std::mem::take(&mut self.set_down) {
             let mut checked = checked;
-            let asked = self.set_down_named.remove(&id);
+            let asked = self.set_down_out.remove(&id);
             let mut keep = |c: &mut Result<SetDownChecked, Told>| {
                 if let Ok((_, Some(maps))) = c {
                     kept.push(std::mem::take(&mut maps.surfaces));
@@ -5320,6 +5336,8 @@ impl Clock {
             // its refusal (out of reach, no room, an overlap) can be about a thing shut away since: the body and the
             // things named are those kept at the intake, and a refusal's words about a hidden thing are never sent.
             let hidden = asked
+                .as_ref()
+                .map(|(a, _)| (a.body, a.named()))
                 .or_else(|| checked.as_ref().ok().map(|(c, _)| (c.body, c.named)))
                 .and_then(|(body, named)| {
                     self.first_hidden(self.replica.tree(), body, named.into_iter().flatten(), None)
@@ -5336,6 +5354,15 @@ impl Clock {
             // #8906: where a rider's seat is, as the check had it: by the clock, not at a tick the world owes. Read only
             // for a set-down being committed: a tick counted from past its start says so to the recorder.
             let clock = self.opened(now);
+            if let (Ok((c, _)), Some((mut a, again))) = (&checked, asked)
+                && again < SET_DOWN_AGAIN
+                && crate::setdown::came(self.replica.tree(), c).is_some()
+            {
+                keep(&mut checked);
+                (a.planned, a.at, a.clock) = (self.replica.version(), now, clock);
+                self.plan_set_down(a, again + 1, (actor, sequence));
+                continue;
+            }
             let done = checked.and_then(|(c, maps)| {
                 crate::setdown::still_held(self.replica.tree(), &c)?;
                 crate::setdown::still_near(
@@ -14046,7 +14073,7 @@ pub fn start<S: Storage + 'static>(
         editing,
         set_down: Vec::new(),
         aboard: None,
-        set_down_named: BTreeMap::new(),
+        set_down_out: BTreeMap::new(),
         made: Vec::new(),
         held: BTreeMap::new(),
         held_back: Vec::new(),
