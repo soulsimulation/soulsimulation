@@ -289,7 +289,9 @@ fn with_nobody_it_keeps_its_times_and_is_asked_next_to_nothing() {
         .collect();
     assert_eq!(next[..7], [1, 2, 3, 0, 1, 2, 3]);
     assert!(!did.iter().any(|(_, d)| matches!(d, Do::Waits(_) | Do::Goes)));
-    assert!(asked <= 8 * 2, "asked {asked} times in two laps");
+    // Only in the last two seconds of each stop, once a tick.
+    let most = 8 * (CROSSING / TICK + 2);
+    assert!(i64::from(asked) <= most, "asked {asked} times in two laps, at most {most}");
 }
 
 #[test]
@@ -363,18 +365,18 @@ fn it_begins_where_it_stands() {
     let mut p = pose(&t, stop.arrives);
     p.at[0] += 200_000;
     let now = 1_700_000_000 * S;
-    let there = begun(&laid, &c.make, p, now).unwrap().load().unwrap();
+    let there = begun(&laid, &c.make, p, MEET, now).unwrap().load().unwrap();
     let first = there.next(now, None, 1)[0];
     assert_eq!((first.station, first.leaves), (stop.station, now + c.section.stands));
     // On its way between two: from a stand, there.
     let between = pose(&t, stop.leaves + 10 * S);
-    let there = begun(&laid, &c.make, between, now).unwrap().load().unwrap();
+    let there = begun(&laid, &c.make, between, MEET, now).unwrap().load().unwrap();
     assert!(len(minus(pose(&there, now).at, between.at)) < 1_000);
     assert_eq!(there.at(now).unwrap().1, Vec3::ZERO);
     assert!(there.stopped(now).unwrap().is_none());
     // Beside its way: not.
     p.at = [p.at[0] + 40 * M, p.at[1] + 40 * M];
-    assert_eq!(begun(&laid, &c.make, p, now).unwrap_err().name, OFF_WAY);
+    assert_eq!(begun(&laid, &c.make, p, MEET, now).unwrap_err().name, OFF_WAY);
 }
 
 #[test]

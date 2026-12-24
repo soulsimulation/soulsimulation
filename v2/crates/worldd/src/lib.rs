@@ -27,6 +27,7 @@ pub mod follow_walks;
 pub mod handover;
 pub mod held_way;
 pub mod kept_ways;
+pub mod lines;
 pub mod loose;
 pub mod measures;
 pub mod moves;

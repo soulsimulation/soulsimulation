@@ -128,6 +128,11 @@ const RESERVED: &[Reserved] = &[
         "kinds::defined::F_UNDER_OPEN",
         On::Thing,
     ),
+    r(
+        crate::schedule::calls::F_CALLS,
+        "schedule::calls::F_CALLS",
+        On::Thing,
+    ),
     r(140, "edit::claims F_DISTRICTS (#3879)", On::Place),
     r(141, "edit::claims F_CLAIMS (#3879)", On::Place),
     r(142, "F_ZONES (#3913)", On::Place),

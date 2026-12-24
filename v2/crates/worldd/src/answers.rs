@@ -9037,6 +9037,15 @@ impl Clock {
             // #8305: how far the clock has got, for the waits this tick starts on work done off the clock thread.
             e.newest_due = self.newest_due;
             e.lockstep = self.lockstep;
+            // #10182: what goes from stop to stop comes to its stops and leaves them, or waits for whoever gets on.
+            let forms = &self.forms.forms;
+            e.lines_tick(
+                self.replica.tree(),
+                &mut b.slots,
+                &b.town,
+                (now, self.tick_us),
+                &|thing| forms.coming(thing),
+            );
             e.keep_open_departures(|id, body, soul| {
                 self.open.get(&id).is_some_and(|o| {
                     o.body == body
@@ -10149,7 +10158,20 @@ impl Clock {
     fn still_free(&self, effects: &[Effect], by: &[Id]) -> R<()> {
         self.bodies.as_ref().map_or(Ok(()), |b| {
             let (c, tree) = (&b.runner.controller, self.replica.tree());
-            b.slots.still_free(c, tree, effects, by)?;
+            // #10182: what the world puts down at a stop has its riders in it: they stay where they are.
+            let e = self.engine.as_ref();
+            let puts = |e: &Effect, down: &dyn Fn(Id) -> bool| match &e.body {
+                Body::Changes(all) => (all.iter())
+                    .any(|c| matches!(&c.change, Change::Reparent { node, .. } if down(*node))),
+                _ => false,
+            };
+            let down = |n: Id| e.is_some_and(|e| e.puts_down(n));
+            if effects.iter().any(|e| puts(e, &down)) {
+                let taken = effects.iter().filter(|e| !puts(e, &down)).cloned();
+                b.slots.still_free(c, tree, &taken.collect::<Vec<_>>(), by)?;
+            } else {
+                b.slots.still_free(c, tree, effects, by)?;
+            }
             // #8800: nor is anything put into a hand that a crew's load has taken since.
             self.engine
                 .as_ref()

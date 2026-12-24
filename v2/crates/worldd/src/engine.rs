@@ -931,6 +931,8 @@ pub struct Engine {
     edited: bool,
     /// The boats steered off their own loops (#3603).
     steered: BTreeSet<Id>,
+    /// The things that go from stop to stop (#10182).
+    lines: crate::lines::Lines,
     /// Whether the rides' seat courses (N14) were written to their things at this start.
 
     /// The moves an activity's roles may name (0.134 T1): content's, [`crate::moves::library`].
@@ -3975,6 +3977,7 @@ impl Engine {
             waits: Vec::new(),
             edited: false,
             steered: BTreeSet::new(),
+            lines: crate::lines::Lines::default(),
 
             asm: None,
             raise_specs: BTreeMap::new(),
@@ -15824,10 +15827,35 @@ impl Engine {
         std::mem::take(&mut self.waits)
     }
 
+    /// The lines' part of a tick (#10182), before the acts': `coming` is who walks to a place of a thing.
+    pub(crate) fn lines_tick(
+        &mut self,
+        live: &Tree,
+        slots: &mut Slots,
+        town: &sim::walk::town::Town,
+        (now, tick): (Micros, Micros),
+        coming: &dyn Fn(Id) -> Option<Id>,
+    ) {
+        let on = crate::lines::On {
+            live,
+            kinds: &self.entries,
+            town,
+            now,
+            tick,
+        };
+        self.out.extend(self.lines.tick(&on, slots, coming));
+    }
+
+    /// Whether what the world wrote last puts `thing` down with its riders in it, where they stay (#10182).
+    pub(crate) fn puts_down(&self, thing: Id) -> bool {
+        self.lines.puts_down(thing)
+    }
+
     /// A creator's edit was committed (E209): at the next tick, every assembly whose facts it changed has them written
     /// ([`crate::assembly::Assembly::facts`]).
     pub fn edited(&mut self, live: &Tree) {
         self.edited = true;
+        self.lines.edited();
         if let Some(asm) = self.asm.as_mut() {
             asm.reset_filled(live);
         }
