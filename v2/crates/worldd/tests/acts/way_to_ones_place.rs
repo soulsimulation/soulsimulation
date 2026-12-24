@@ -860,16 +860,22 @@ fn wound(what: &Together) -> Json {
     Json::Obj(entry)
 }
 
-/// The table, which walkers go round, and those who come to it, the first private to itself when `hidden`.
+/// Another such table, 8 m from the first.
+fn far_reel() -> Id {
+    id(401)
+}
+
+/// Both tables, which walkers go round, and those who come to them, the first private to itself when `hidden`.
 fn solid_built(comers: &[Comer], hidden: bool) -> Replica {
     let g = ground();
     let row = [0, 0, 300, 300, 0, 0, 400].map(Value::Uint).to_vec();
     let solids = Value::Array(vec![Value::Array(row)]);
     let solids = [(sim::ground::scene::F_SOLIDS, solids)];
-    let table = create(reel(), "test:borrower", g, reel_at());
+    let table = |thing, at| borrowing(create(thing, "test:borrower", g, at), REEL, &solids);
     let mut built = vec![
         create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
-        borrowing(table, REEL, &solids),
+        table(reel(), reel_at()),
+        table(far_reel(), about([0, 8_000])),
     ];
     for (k, (from, _)) in comers.iter().enumerate() {
         let mut made = create(dancer(k), WALKER, g, about(*from));
@@ -911,43 +917,50 @@ fn told_to_all(store: &Mem) -> Vec<(String, Vec<String>)> {
     out
 }
 
-/// The world packs a table up in the tick in which somebody sits down at it: that waits for the walkers' maps, and is
-/// refused as they are ready. What the world writes of it for everybody names them only if everybody may see them.
+/// The world packs two tables up in one tick. Each waits for the walkers' maps, the second for new ones once the first is
+/// gone, and somebody sits down at it meanwhile: that is refused as they are ready. What the world writes of it for
+/// everybody names them only if everybody may see them.
 #[test]
 fn i10487_a_refused_timer_names_nobody_kept_from_everyone() {
     let what = meal();
-    let comers: Vec<Comer> = vec![([-1_500, 0], Some((2, 1))), HOST];
+    let comers: Vec<Comer> = vec![([-1_500, 0], Some((2, 1))), HOST, ([3_000, 7_500], None)];
     let who = replica::world_model::show(dancer(0));
     let mut told = Vec::new();
     for hidden in [false, true] {
         let mut in_the_way = 0;
-        for at in 70..=88 {
-            let store = Mem::with(Vec::new());
-            let made = solid_built(&comers, hidden);
-            let (entry, host) = (wound(&what), Some(dancer(1)));
-            let run = begun_on(&what, entry, &comers, made, host, store.clone());
-            let wind = intent_bytes(dancer(1), 1, "test:wind", Some(reel()), BTreeMap::new());
-            let wound = arrive(&run, 1, wind);
-            let sit = intent_bytes(dancer(0), 1, "eden:sit", Some(reel()), BTreeMap::new());
-            let sat = arrive(&run, at, sit);
-            run_to(&run, 200);
-            let said = [ended(&wound), ended(&sat)].map(|(_, how, words)| (how, words));
-            run.world.stop();
-            let all = told_to_all(&store);
-            let names: Vec<&str> = all.iter().map(|(event, _)| event.as_str()).collect();
-            println!("#10487 hidden {hidden}, sat at {at}: {said:?}; {names:?}");
-            for (event, texts) in &all {
-                if event == worldd::acts::TIMER_REFUSED {
-                    println!("#10487 hidden {hidden}, sat at {at}, refused: {texts:?}");
-                    in_the_way += usize::from(texts.iter().any(|t| t == "thing-in-use"));
-                }
-                if hidden && texts.iter().any(|t| t.contains(&who)) {
-                    told.push((at, event.clone(), texts.clone()));
+        for (first, second) in [(reel(), far_reel()), (far_reel(), reel())] {
+            for at in 78..=86 {
+                let store = Mem::with(Vec::new());
+                let made = solid_built(&comers, hidden);
+                let (entry, host) = (wound(&what), Some(dancer(1)));
+                let run = begun_on(&what, entry, &comers, made, host, store.clone());
+                let wind = |k, on| intent_bytes(dancer(k), 1, "test:wind", Some(on), p(&[]));
+                let wound = [(1, first), (2, second)].map(|(k, on)| arrive(&run, 1, wind(k, on)));
+                let sit = intent_bytes(dancer(0), 1, "eden:sit", Some(reel()), p(&[]));
+                let sat = arrive(&run, at, sit);
+                run_to(&run, 200);
+                let said = [ended(&wound[0]), ended(&wound[1]), ended(&sat)];
+                let said = said.map(|(_, how, words)| (how, words));
+                run.world.stop();
+                let all = told_to_all(&store);
+                let names: Vec<&str> = all.iter().map(|(event, _)| event.as_str()).collect();
+                println!("#10487 hidden {hidden}, sat at {at}: {said:?}; {names:?}");
+                for (event, texts) in &all {
+                    if event == worldd::acts::TIMER_REFUSED {
+                        println!("#10487 hidden {hidden}, sat at {at}, refused: {texts:?}");
+                        in_the_way += usize::from(texts.iter().any(|t| t == "thing-in-use"));
+                    }
+                    if hidden && texts.iter().any(|t| t.contains(&who)) {
+                        told.push((at, event.clone(), texts.clone()));
+                    }
                 }
             }
         }
         println!("#10487 hidden {hidden}: {in_the_way} refused for one in a place");
-        assert!(in_the_way > 0, "SETUP: nobody was in the way, hidden {hidden}");
+        assert!(
+            in_the_way > 0,
+            "SETUP: nobody was in the way, hidden {hidden}"
+        );
     }
     assert!(told.is_empty(), "told to everyone: {told:?}");
 }
