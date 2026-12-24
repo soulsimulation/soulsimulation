@@ -130,10 +130,12 @@ function since(on: Held['on'], from: number, is: MovedOn): Held['on'] {
 
 /** Puts row `i` of `rows`, said in the frame `f`, into the world's. */
 function place(rows: Float64Array, i: number, { p, q }: Frame): void {
-  const at = turn(q, rows[i], rows[i + 1], rows[i + 2]), face = turn(q, rows[i + 3], 0, rows[i + 4]), sees = turn(q, rows[i + 8], 0, rows[i + 9]);
-  rows.set([at[0] + p[0], at[1] + p[1], at[2] + p[2], face[0], face[2]], i);
-  rows.set([sees[0], sees[2]], i + 8);
+  const at = turn(q, rows[i], rows[i + 1], rows[i + 2]), face = turn(q, rows[i + 3], 0, rows[i + 4]);
+  rows[i] = at[0] + p[0]; rows[i + 1] = at[1] + p[1]; rows[i + 2] = at[2] + p[2]; rows[i + 3] = face[0]; rows[i + 4] = face[2];
+  if (rows[i + 8] || rows[i + 9]) { const sees = turn(q, rows[i + 8], 0, rows[i + 9]); rows[i + 8] = sees[0]; rows[i + 9] = sees[2]; }
 }
+/** The two rows a reading lies between, placed: read and done with at once. */
+const TWO = new Float64Array(2 * ROW);
 
 /** The row that holds at `us`: the last one said before it. */
 const rowAt = (h: Held, us: number) => Math.min(h.rows.length / ROW - 1, Math.max(0, Math.floor((us - h.from) / STEP_US)));
@@ -144,8 +146,11 @@ function read(h: Held, us: number): MovedState {
   while (i > 0 && Number.isNaN(r[i * ROW])) i--; // asked for a time after it ceased: as it last was
   let a = i * ROW, b = i < last && !Number.isNaN(r[a + ROW]) ? a + ROW : a;
   if (h.on.length) {
-    const on = h.on.findLast((o) => o.from <= us) ?? h.on[0], frame = on.ride?.(us) ?? on.frame;
-    r = Float64Array.of(...r.subarray(a, a + ROW), ...r.subarray(b, b + ROW)); a = 0; b = ROW;
+    let k = h.on.length - 1;
+    while (k > 0 && h.on[k].from > us) k--;
+    const frame = h.on[k].ride?.(us) ?? h.on[k].frame;
+    for (let j = 0; j < ROW; j++) { TWO[j] = r[a + j]; TWO[ROW + j] = r[b + j]; }
+    r = TWO; a = 0; b = ROW;
     place(r, a, frame); place(r, b, frame);
   }
   const f = i < now ? 0 : Math.min(1, Math.max(0, (us - h.from) / STEP_US - i)), mix = (k: number) => r[a + k] + (r[b + k] - r[a + k]) * f;
