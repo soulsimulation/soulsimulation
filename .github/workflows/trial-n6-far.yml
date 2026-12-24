@@ -1,0 +1,59 @@
+# Trial, never merged: the most a box or a floor may be is of its length, wherever a fence, a road or a pier lies.
+name: trial-n6-far
+on: { push: { branches: [trial/n6-far] } }
+permissions: { contents: read }
+concurrency: { group: trial-n6-far, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: The pinned toolchain
+        working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update -c rustfmt -c clippy
+      - name: Format
+        working-directory: v2
+        run: git rev-parse HEAD; git log -1 --format=%P; cargo fmt -p replica -p sim -p worldd; echo FMT-BEGIN; git diff -- crates; echo FMT-END; test -z "$(git status --porcelain crates)"
+      - name: The check of an edit
+        if: ${{ !cancelled() }}
+        working-directory: v2
+        run: |
+          set -o pipefail
+          cargo test -p replica --locked 2>&1 | grep -v "\.\.\. ok$" | tail -60
+          cargo test -p replica --lib --locked -- edit::reach 2>&1 | tail -12
+      - name: Edits of a world
+        if: ${{ !cancelled() }}
+        working-directory: v2
+        run: |
+          set -o pipefail
+          cargo test -p worldd --locked --test edit 2>&1 | tail -60
+          cargo test -p sim --lib --locked -- edit:: 2>&1 | tail -30
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        working-directory: v2
+        run: cargo clippy -p replica -p sim -p worldd --all-targets --locked -- -D warnings 2>&1 | tail -40
+      - name: With the old rule for all, the two new tests fail
+        if: ${{ !cancelled() }}
+        working-directory: v2
+        run: |
+          git checkout -q -- crates; sed -i 's/^pub fn check(field: u64, rows: &Value, laid: bool) -> Result<(), String> {$/&\n    let laid = laid \&\& false;/' crates/replica/src/edit/reach.rs; git diff --stat
+          cargo test -p replica --lib --locked -- edit::reach 2>&1 | grep "^test \|test result"; cargo test -p worldd --locked --test edit i10541 2>&1 | grep "^test \|test result\|TOO\|too-large" | head
+  served:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: The pinned toolchain
+        working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+      - name: Every served edit
+        working-directory: v2
+        run: |
+          set -o pipefail; git rev-parse HEAD; git log -1 --format=%P
+          cargo test -p worldd --locked --test edit_served 2>&1 | grep -v "\.\.\. ok$" | tail -60
