@@ -3,7 +3,8 @@
 //!
 //! ```text
 //! ops archive-compare <instance> (--dir <world folder> | --generation <label|none>) [--store <store>]
-//! ops archive-remake  <instance> (--dir <world folder> | --generation <label|none>) [--store <store>]
+//! ops archive-remake  <instance> (--dir <world folder> | --generation <label|none> --without-lock) [--store <store>]
+//!                     [--from-copy <label>]
 //! ```
 //!
 //! A world's log is shipped to the store in pieces, from record 0 on, and its archiver packs the same records into closed
@@ -21,10 +22,13 @@
 //! **Remake** is for a world that is stopped. An archive that is the log's it leaves as it is, and one that is ahead of the
 //! log it refuses. Any other one it copies to `aside/archive-<generation>-<seconds>/`, reads each copy back, and only then
 //! takes it away and packs the shipped records into a new one, which it compares. The copy stays: it may hold records
-//! nothing else does. With `--dir` it holds the log's lock, and it stops if the world's directory record is written
-//! meanwhile. From before the first removal until the new one is compared the store holds a mark ([`MARK`]) with the run's
-//! own token; a run that was cut off is finished by the next, which takes the mark over. One run at a time: one whose
-//! mark is no longer its own removes nothing more.
+//! nothing else does. It holds the lock of the log in `--dir`, which a running world has; `--without-lock` says that the
+//! operator has made sure otherwise that the world is stopped, as where its folder or log is gone. It also stops if the
+//! world's directory record is written meanwhile, but a running world writes that only with a checkpoint, at most once in
+//! ten minutes. From before the first removal until the new one is compared the store holds a mark ([`MARK`]) with the run's
+//! own token; a run that was cut off is finished by the next, which takes the mark over, unless the archive that is there
+//! by then is ahead of the log. One run at a time: one whose mark is no longer its own removes nothing more. Two at once
+//! can leave an archive without its head, and no mark: `--from-copy` makes it again by the head of a copy put aside.
 //!
 //! The store is `--store`, else `$WORLDD_STORE`, else `$DIRECTORY_STORE_URL`, as `ops world-restore` reads it. The world's
 //! store generation has to be said, by its folder (whose `generation` file names it) or by its label: without it the tool
@@ -32,7 +36,8 @@
 
 use std::collections::VecDeque;
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
 use std::time::Duration;
 
 use archive::{Head, Packer, R, Row, refuse};
@@ -44,7 +49,7 @@ use supervisor::bucket::{Bucket, Generation, Under};
 use worldd::shipping::{self, Piece};
 
 use crate::world::err;
-use crate::world_restore::ReadOnly;
+use crate::world_restore::{ReadOnly, support_world};
 
 /// Beside the archive while it is made again: the label under `aside/` that holds the one before, and the run's token.
 const MARK: &str = "archive.remake";
@@ -55,8 +60,7 @@ struct Asked {
     prefix: String,
     /// What the labels of its archives put aside begin with: its store generation is in them, whose objects lie apart.
     copies: String,
-    dir: Option<PathBuf>,
-    store: Tried<Generation<Bucket>>,
+    store: Generation<Bucket>,
     key: String,
     record: WorldRecord,
 }
@@ -119,29 +123,31 @@ impl<S: Store> Store for Tried<S> {
     }
 }
 
-fn asked(args: &[String], command: &str) -> R<Asked> {
-    let usage = || {
-        err(
-            "usage",
-            &format!(
-                "ops {command} <instance> (--dir <world folder> | --generation <label|none>) [--store <store>]"
-            ),
-        )
-    };
-    let arg = |name: &str| {
-        let at = args.iter().position(|a| a == name);
-        at.and_then(|k| args.get(k + 1)).cloned()
-    };
+const COMPARE: &str = "ops archive-compare <instance> (--dir <world folder> | --generation <label|none>) [--store <store>]";
+const REMAKE: &str = "ops archive-remake <instance> (--dir <world folder> | --generation <label|none> --without-lock) \
+                      [--store <store>] [--from-copy <label>]: it holds the lock of the log in the world's folder; \
+                      --without-lock says that you have made sure otherwise that the world is stopped";
+
+fn arg(args: &[String], name: &str) -> Option<String> {
+    let at = args.iter().position(|a| a == name);
+    at.and_then(|k| args.get(k + 1)).cloned()
+}
+
+fn asked(args: &[String], usage: &str) -> R<Asked> {
+    let usage = || err("usage", usage);
+    let arg = |name: &str| arg(args, name);
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
     let instance = args.first().ok_or_else(usage)?;
     let world = supervisor::World::parse(instance).map_err(|e| err("usage", &e))?;
-    let dir = arg("--dir").map(PathBuf::from);
-    let label = match (arg("--generation"), &dir) {
+    let label = match (arg("--generation"), arg("--dir")) {
         (Some(label), None) => Some(label).filter(|l| l != "none"),
         (None, Some(dir)) => {
+            let dir = Path::new(&dir);
             if !dir.join("world.json").is_file() {
                 return refuse("usage", format!("{}: no world's folder", dir.display()));
             }
+            // Another world's folder would give another's generation, and another's lock.
+            support_world(dir, instance)?;
             supervisor::generation(dir).map_err(|e| err("generation-bad", &e))?
         }
         _ => return Err(usage()),
@@ -152,20 +158,19 @@ fn asked(args: &[String], command: &str) -> R<Asked> {
         .ok_or_else(usage)?;
     let generation = label.as_deref().unwrap_or("none");
     println!("generation: {generation}");
-    let store = Tried(Generation::new(
+    let store = Generation::new(
         Bucket::from_spec(&spec)?.for_world(),
         world,
         label.as_deref(),
-    ));
+    );
     let key = WorldRecord::key(&world.lineage, world.zone);
-    let Some(record) = store.get(&key)? else {
+    let Some(record) = Tried(&store).get(&key)? else {
         return refuse("record-missing", key.as_str());
     };
     Ok(Asked {
         instance: instance.clone(),
         prefix: format!("h/{instance}/{}/", to_hex(&world.lineage)),
         copies: format!("archive-{generation}-"),
-        dir,
         record: WorldRecord::read(&record.bytes)?,
         key,
         store,
@@ -193,8 +198,8 @@ fn to_the_mark(
 }
 
 pub fn compare(args: &[String]) -> R<()> {
-    let a = asked(args, "archive-compare")?;
-    let store = ReadOnly(&a.store);
+    let a = asked(args, COMPARE)?;
+    let store = ReadOnly(Tried(&a.store));
     let piece = to_the_mark(a.record.mark, |at| {
         Ok(shipping::piece_at(&store, &a.record, at)?.map(|p| p.1))
     });
@@ -223,13 +228,20 @@ pub fn compare(args: &[String]) -> R<()> {
 }
 
 pub fn remake(args: &[String]) -> R<()> {
-    let a = asked(args, "archive-remake")?;
-    let _log = a.dir.as_deref().map(held_log).transpose()?;
+    // Before the world's record is read: nothing the world wrote until it stopped is missing from that.
+    let _log = match (args.iter().any(|a| a == "--without-lock"), arg(args, "--dir")) {
+        (true, _) => None,
+        (false, Some(dir)) => Some(held_log(Path::new(&dir))?),
+        (false, None) => return Err(err("usage", REMAKE)),
+    };
+    let a = asked(args, REMAKE)?;
+    let store = Tried(&a.store);
     let piece = to_the_mark(a.record.mark, |at| {
-        Ok(shipping::piece_at(&a.store, &a.record, at)?.map(|p| p.1))
+        Ok(shipping::piece_at(&store, &a.record, at)?.map(|p| p.1))
     });
-    // A running world ships, and each time writes its record.
-    let still = || match a.store.get(&a.key)? {
+    // A world that runs writes its record with each checkpoint, at most once in ten minutes: this finds one only in a
+    // remake that takes longer. The lock is what tells a running world.
+    let still = || match store.get(&a.key)? {
         Some(now) if WorldRecord::read(&now.bytes)? == a.record => Ok(()),
         _ => refuse(
             "archive-world-runs",
@@ -242,6 +254,7 @@ pub fn remake(args: &[String]) -> R<()> {
         copies: a.copies.clone(),
         at: (worldd::answers::now() / 1_000_000) as u64,
         token: format!("{random:016x}-{}", std::process::id()),
+        from_copy: arg(args, "--from-copy"),
     };
     let done = remade(&a.store, &a.prefix, &run, still, piece)?;
     println!("archive-remake: {}: {done}", a.instance);
@@ -249,21 +262,39 @@ pub fn remake(args: &[String]) -> R<()> {
 }
 
 /// The lock of the log in the world's folder, as long as the file is kept: a world that runs has it, and one cannot
-/// start meanwhile. None when the folder has no log.
-fn held_log(dir: &Path) -> R<Option<File>> {
+/// start meanwhile. The lock is on the file, not on its name: a compaction may put another in its place between the two,
+/// so it counts only while the path still names the file it is on (as `sim::log::FileStore::open`).
+fn held_log(dir: &Path) -> R<File> {
     let path = dir.join("log");
-    let file = match File::open(&path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return refuse("io", format!("{}: {e}", path.display())),
-        Ok(file) => file,
-    };
-    if file.try_lock().is_err() {
-        return refuse(
-            "log-locked",
-            "the world runs, or another remake of its archive does",
-        );
+    let io = |e: std::io::Error| err("io", &format!("{}: {e}", path.display()));
+    for _ in 0..3 {
+        let file = match File::open(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return refuse(
+                    "log-missing",
+                    format!(
+                        "{}: no log there, so no lock to tell a running world by: make sure that it is stopped, and say \
+                         so with --without-lock",
+                        dir.display()
+                    ),
+                );
+            }
+            file => file.map_err(io)?,
+        };
+        if file.try_lock().is_err() {
+            return refuse(
+                "log-locked",
+                "the world runs, or another remake of its archive does",
+            );
+        }
+        let held = file.metadata().map_err(io)?;
+        match std::fs::metadata(&path) {
+            Ok(named) if (named.dev(), named.ino()) == (held.dev(), held.ino()) => return Ok(file),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)),
+            _ => {}
+        }
     }
-    Ok(Some(file))
+    refuse("log-moved", "the log is replaced each time: the world runs")
 }
 
 fn counted(n: u64, head: &Head) -> String {
@@ -443,23 +474,74 @@ struct Run {
     copies: String,
     at: u64,
     token: String,
+    /// The label of a copy put aside, for an archive that has lost its head.
+    from_copy: Option<String>,
 }
 
-/// No head: a world that has not begun an archive has nothing of one either, and no copy of one put aside.
+/// An archive without its head, or whose head names a base that is not whole, cannot be read, nor made again by itself.
+/// Without a head only a world that has not begun one passes: it has nothing of an archive, and no copy put aside.
 fn none_begun<S: Store>(store: &S, prefix: &str, copies: &str) -> R<()> {
     let left = store.list(&format!("{prefix}archive/"))?.len();
+    let head = format!("/{prefix}archive/head");
     let aside = store.list(&format!("aside/{copies}"))?;
-    let aside = aside.iter().find(|k| k.contains(&format!("/{prefix}")));
-    if left == 0 && aside.is_none() {
+    let of = |k: &String| Some(k.strip_prefix("aside/")?.strip_suffix(&head)?.to_owned());
+    let labels: Vec<String> = aside.iter().filter_map(of).collect();
+    if left == 0 && labels.is_empty() {
         return Ok(());
     }
     refuse(
         "archive-head-missing",
-        format!(
-            "the archive has no head, but {left} objects of it are there{}: keep all of it as it is",
-            aside.map_or_else(String::new, |k| format!(", and a copy put aside ({k})"))
-        ),
+        match labels.is_empty() {
+            true => format!(
+                "no head, or not its base; {left} objects of it are there, and no copy put aside: keep them"
+            ),
+            false => format!(
+                "no head, or not its base; {left} objects of it are there. Copies put aside: {}. Make it again by one \
+                 of them: --from-copy <label>",
+                labels.join(", ")
+            ),
+        },
     )
+}
+
+/// The refusals of an archive with an object or a list of it missing or damaged: it can be made again. Its base cannot.
+const DAMAGED: [&str; 4] = [
+    "archive-missing",
+    "archive-hash",
+    "archive-crc",
+    "archive-gap",
+];
+
+/// Everything under `archive/` copied to `aside/<label>/`, each copy read back.
+fn put_aside<S: Store>(store: &S, prefix: &str, label: &str) -> R<()> {
+    let under = |prefix: String| Under { store, prefix };
+    let (history, aside) = (
+        under(prefix.to_owned()),
+        under(format!("aside/{label}/{prefix}")),
+    );
+    let (mut objects, mut bytes) = (0, 0);
+    for key in history.list("archive/")? {
+        let Some(o) = history.get(&key)? else {
+            return refuse(
+                "archive-changed",
+                format!("{key} went; is the world stopped?"),
+            );
+        };
+        if let Err(e) = aside.put(&key, &o.bytes, When::Absent)
+            && e.name != "precondition-failed"
+        {
+            return Err(e);
+        }
+        if aside.get(&key)?.is_none_or(|c| c.bytes != o.bytes) {
+            return refuse(
+                "aside-copy-differs",
+                format!("the copy of {key} under aside/{label}/; nothing was taken away"),
+            );
+        }
+        (objects, bytes) = (objects + 1, bytes + o.bytes.len());
+    }
+    println!("copied to aside/{label}/ and read back: {objects} objects, {bytes} bytes");
+    Ok(())
 }
 
 /// The world's archive under `prefix` made again from the shipped records if it is not theirs, the one before copied to
@@ -471,87 +553,79 @@ fn remade<S: Store>(
     still: impl Fn() -> R<()>,
     mut piece: impl FnMut(u64) -> R<Option<Piece>>,
 ) -> R<String> {
-    let history = Under {
-        store,
-        prefix: prefix.to_owned(),
+    let patient = &Tried(store);
+    let under = |prefix: String| Under {
+        store: patient,
+        prefix,
     };
+    let history = under(prefix.to_owned());
+    let fresh = format!("{}{}", run.copies, run.at);
     let mark = history.get(MARK)?;
+    let live = history.get("archive/head")?;
+    // Whether its own head and base can be gone by.
+    let able = match &live {
+        None => false,
+        Some(live) => match archive::stored_base(&history, "", &Head::read(&live.bytes)?) {
+            Ok(_) => true,
+            Err(e) if e.name == "archive-missing" || e.name == "archive-base-hash" => false,
+            Err(e) => return Err(e),
+        },
+    };
     // The mark: the copy's label, and the token of the run that goes on with it.
-    let label = match &mark {
-        Some(m) => std::str::from_utf8(&m.bytes)
+    let label = match (&mark, &run.from_copy) {
+        (Some(m), _) => std::str::from_utf8(&m.bytes)
             .ok()
             .and_then(|m| Some(m.rsplit_once(' ')?.0.to_owned()))
             .ok_or_else(|| err("archive-bad", "the remake's mark names no label"))?,
-        None => format!("{}{}", run.copies, run.at),
-    };
-    let aside = Under {
-        store,
-        prefix: format!("aside/{label}/{prefix}"),
-    };
-    let live = match &mark {
-        Some(_) => None,
-        None => {
-            let Some(live) = history.get("archive/head")? else {
-                none_begun(store, prefix, &run.copies)?;
-                return Ok("no archive yet: the world's next start begins one".into());
-            };
-            let head = Head::read(&live.bytes)?;
-            match compared(&history, &head, &mut piece) {
-                Ok(Compared::Same(reach)) => {
-                    return Ok(format!(
-                        "nothing changed: the archive's {} are the log's",
-                        counted(reach, &head)
-                    ));
-                }
-                Ok(ahead @ Compared::Ahead { .. }) => {
-                    same(ahead)?;
-                }
-                Ok(Compared::Differs { .. }) => {}
-                // An object or a list of it that is missing or damaged. Its base is not made again.
-                Err(e)
-                    if [
-                        "archive-missing",
-                        "archive-hash",
-                        "archive-crc",
-                        "archive-gap",
-                    ]
-                    .contains(&e.name) => {}
-                Err(e) => return Err(e),
-            }
-            archive::stored_base(&history, "", &head)?;
-            Some(live)
+        (None, Some(copy)) if able || !copy.starts_with(&run.copies) => {
+            return refuse(
+                "usage",
+                format!(
+                    "--from-copy {copy}: only for an archive without its head or its base, and a copy {}...",
+                    run.copies
+                ),
+            );
         }
+        (None, Some(copy)) => copy.clone(),
+        (None, None) => fresh.clone(),
     };
+    let aside = under(format!("aside/{label}/{prefix}"));
+    if let Some(live) = &live {
+        let head = Head::read(&live.bytes)?;
+        match compared(&history, &head, &mut piece) {
+            // A run that was cut off may have packed some of it: only a whole remake takes its mark away.
+            Ok(Compared::Same(reach)) if mark.is_none() => {
+                return Ok(format!(
+                    "nothing changed: the archive's {} are the log's",
+                    counted(reach, &head)
+                ));
+            }
+            // Also under a mark: the world may have run since that run was cut off.
+            Ok(ahead @ Compared::Ahead { .. }) => {
+                same(ahead)?;
+            }
+            Ok(_) => {}
+            Err(e) if DAMAGED.contains(&e.name) || (!able && e.name == "archive-base-hash") => {}
+            Err(e) => return Err(e),
+        }
+    }
+    if mark.is_none() && !able {
+        if run.from_copy.is_none() {
+            none_begun(patient, prefix, &run.copies)?;
+            return Ok("no archive yet: the world's next start begins one".into());
+        }
+        let Some(head) = head_of(&aside)? else {
+            return refuse("archive-missing", format!("aside/{label}/ holds no head"));
+        };
+        archive::stored_base(&aside, "", &head)?;
+    }
     // Every piece is read once before anything is taken away.
     let mut log = Shipped::new(&mut piece, true)?;
     while log.next()?.is_some() {}
-    if let Some(live) = live {
-        let (mut objects, mut bytes) = (0, 0);
-        for key in history.list("archive/")? {
-            let Some(o) = history.get(&key)? else {
-                return refuse(
-                    "archive-changed",
-                    format!("{key} went; is the world stopped?"),
-                );
-            };
-            if let Err(e) = aside.put(&key, &o.bytes, When::Absent)
-                && e.name != "precondition-failed"
-            {
-                return Err(e);
-            }
-            if aside.get(&key)?.is_none_or(|c| c.bytes != o.bytes) {
-                return refuse(
-                    "aside-copy-differs",
-                    format!("the copy of {key} under aside/{label}/; nothing was taken away"),
-                );
-            }
-            (objects, bytes) = (objects + 1, bytes + o.bytes.len());
-        }
-        println!("copied to aside/{label}/ and read back: {objects} objects, {bytes} bytes");
-        if history
-            .get("archive/head")?
-            .is_none_or(|h| h.etag != live.etag)
-        {
+    if mark.is_none() {
+        put_aside(patient, prefix, &fresh)?;
+        let now = history.get("archive/head")?;
+        if now.map(|h| h.etag) != live.map(|h| h.etag) {
             return refuse(
                 "archive-changed",
                 "the archive's head changed while it was copied; is the world stopped? Nothing was taken away",
@@ -573,19 +647,32 @@ fn remade<S: Store>(
             "precondition-failed" => other(),
             _ => e,
         })?;
-    // Read before each removal: a run whose mark another has taken over removes nothing more.
-    let held = || match history.get(MARK)? {
-        Some(m) if m.bytes == ours.as_bytes() => Ok(()),
-        _ => Err(other()),
+    // A run whose mark another has taken over removes nothing more. The mark is read right before each try, also when the
+    // one before got no answer: the store has no removal under a condition, so one request's time stays open.
+    let raw = Under {
+        store,
+        prefix: prefix.to_owned(),
+    };
+    let remove = |key: &str| {
+        let mut lost = false;
+        tried(key, || {
+            match raw.get(MARK)? {
+                Some(m) if m.bytes == ours.as_bytes() => {}
+                // Its own removal got no answer and was done.
+                None if lost && key == MARK => return Ok(()),
+                _ => return Err(other()),
+            }
+            let answer = raw.delete(key);
+            lost |= matches!(&answer, Err(e) if e.name == "store-unreachable");
+            answer
+        })
     };
     // From here on every object under `archive/` has its copy, or was made of the shipped records by a run cut off.
     let head = head_of(&aside)?.ok_or_else(|| err("archive-missing", "the copied head"))?;
     let base = archive::stored_base(&aside, "", &head)?;
-    held()?;
-    history.delete("archive/head")?;
+    remove("archive/head")?;
     for key in history.list("archive/")? {
-        held()?;
-        history.delete(&key)?;
+        remove(&key)?;
     }
     let mut log = Shipped::new(&mut piece, base.is_some())?;
     let mut packer = match &base {
@@ -602,8 +689,7 @@ fn remade<S: Store>(
     if reach != end {
         return refuse("archive-gap", format!("made again to {reach}, not {end}"));
     }
-    held()?;
-    history.delete(MARK)?;
+    remove(MARK)?;
     let rows = archive::closed_rows(&aside, &head).ok();
     let before = match rows.as_ref().and_then(|rows| rows.last()) {
         None => "; how far it reached is not readable".into(),
