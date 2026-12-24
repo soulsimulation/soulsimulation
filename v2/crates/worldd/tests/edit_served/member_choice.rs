@@ -228,23 +228,27 @@ impl Row {
         said
     }
 
-    /// The first part a crew of the build lifted within `most` of the last join.
-    fn first_lift(&self, most: Duration) -> Option<Id> {
+    /// The parts crews of the build lifted, in that order.
+    fn lifts(&self) -> Vec<Id> {
+        logged(&self.w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| ev.name.as_str() == "souls:carry-track")
+            .filter(|ev| matches!(ev.fields.get(&3), Some(Value::Text(t)) if t.as_str() == "souls:lifted"))
+            .filter_map(|ev| read_id(&ev.fields[&2]).ok())
+            .collect()
+    }
+
+    /// The first `n` of them, or as many as there are `most` after the last join.
+    fn first_lifts(&self, n: usize, most: Duration) -> Vec<Id> {
         loop {
-            let lifted = logged(&self.w)
-                .iter()
-                .flat_map(|p| p.effects.iter())
-                .flat_map(|e| e.events.iter().flatten())
-                .filter(|ev| ev.name.as_str() == "souls:carry-track")
-                .filter(|ev| matches!(ev.fields.get(&3), Some(Value::Text(t)) if t.as_str() == "souls:lifted"))
-                .find_map(|ev| read_id(&ev.fields[&2]).ok());
+            let mut lifted = self.lifts();
             let since = world_since(&self.w, self.from);
-            if lifted.is_some() || since > most {
-                let said = self.said();
-                println!(
-                    "lifted {:?} after {since:?}; said {said:?}",
-                    lifted.map(show)
-                );
+            if lifted.len() >= n || since > most {
+                lifted.truncate(n);
+                let named: Vec<_> = lifted.iter().map(|id| show(*id)).collect();
+                println!("lifted {named:?} after {since:?}; said {:?}", self.said());
                 return lifted;
             }
             pass(&self.w, Duration::from_millis(500));
@@ -257,10 +261,9 @@ impl Row {
 #[test]
 fn i9142_a_crew_lifts_the_long_part_it_first_walks_to() {
     let row = row("choice-kept", &[], (4, -9), &EAST, &[]);
-    let lifted = row.first_lift(Duration::from_secs(60));
-    let part = lifted.expect("a frame is lifted");
     assert_eq!(
-        part, row.frames[0],
+        row.first_lifts(1, Duration::from_secs(60)),
+        [row.frames[0]],
         "the one nearest to them as they set out"
     );
 }
@@ -347,7 +350,7 @@ fn i9142_a_joined_build_hands_its_upper_beams_up() {
 fn i9142_a_joined_build_says_how_many_hand_a_beam_up() {
     let lower: Vec<u64> = (1..=25).collect();
     let row = row("hand-up-three", &lower, (3, -9), &BOTH_SIDES[..4], &[]);
-    assert_eq!(row.first_lift(Duration::from_secs(40)), None);
+    assert_eq!(row.first_lifts(1, Duration::from_secs(40)), []);
     let said = row.said();
     let words = "takes 4 together; this build has 3; next: 1 more join this build";
     assert!(said.iter().any(|s| s.contains(words)), "{said:?}");
@@ -397,24 +400,14 @@ fn i9142_a_build_too_small_after_one_left_from_above_says_so() {
     println!("said {:?}", row.said());
 }
 
-/// The two frames nearest to the first place lie shut in between pallets, the third lies free. Each is tried once for
-/// that place, which the others wait for, and the third goes in.
+/// Pallets bar the ground of the place the others wait for. Each of the three loose frames is brought for it once
+/// before one of them is lifted again.
 #[test]
 fn i9142_each_loose_frame_is_tried_for_the_place_the_others_wait_for() {
-    // Beside each frame at both ends of its length, and before its foot and its head.
-    let about = |out: i64| {
-        [
-            (1_650, 0),
-            (4_000, 1_550),
-            (4_000, -1_550),
-            (7_400, 1_550),
-            (7_400, -1_550),
-            (10_250, 0),
-        ]
-        .map(|(x, z)| (out * x, -3_048 + z))
-    };
-    let pallets = [about(-1), about(1)].concat();
-    let row = row("each-tried", &[], (4, -9), &EAST, &pallets);
-    assert_eq!(row.fills(1, Duration::from_secs(700)), row.frames[2]);
-    println!("said {:?}", row.said());
+    let row = row("each-tried", &[], (4, -9), &EAST, &[(0, 900), (0, -900)]);
+    let mut lifted = row.first_lifts(3, Duration::from_secs(400));
+    lifted.sort();
+    let mut all = row.frames.clone();
+    all.sort();
+    assert_eq!(lifted, all);
 }

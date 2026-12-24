@@ -82,13 +82,14 @@ use replica::rules::json::Value as Json;
 use replica::time::Micros;
 use replica::tree::Tree;
 use sim::controller::{Controller, Driver};
+use sim::forms::amounts::Around;
 use sim::forms::{Asked, Forms, Intent, Places, RunId, Settle, World};
 use sim::ground::scene::xform_to;
 use sim::host::{Geometry, Staged};
 use sim::mover::Body as Moved;
 use sim::moves::{Moves, Reach};
 use sim::timers::{DueList, Timer};
-use sim::walk::stall::{Watch, blocker, closers, placed_closers};
+use sim::walk::stall::{OnLine, Watch, blocker, closers, placed_closers};
 use sim::walk::town::{Split, View};
 use skills::form_runner::Limits;
 
@@ -180,12 +181,14 @@ fn closed_by(by: &[(Option<(Id, i64)>, bool)]) -> Option<String> {
 }
 
 /// [`closed_by`] as the Soul of `body` may be told it: a body it may not be told of ([`crate::closed::Closed::tells_of`])
-/// is "somebody", at no distance. What every order whose walk was closed off says (#9344).
+/// is "somebody", at no distance. What every order whose walk was closed off says (#9344). With nobody there who could
+/// step aside (`by`), those in their places who close the way are named (`placed`, [`stopped_by`]).
 pub(crate) fn way_closed(
     closed: &crate::closed::Closed,
     tree: &Tree,
     body: Id,
-    by: Vec<(Id, i64, bool)>,
+    by: OnLine,
+    placed: OnLine,
 ) -> Option<String> {
     let by: Vec<_> = by
         .into_iter()
@@ -194,7 +197,9 @@ pub(crate) fn way_closed(
             (seen.then_some((id, far)), still)
         })
         .collect();
-    closed_by(&by)
+    let seen = |id: Id| closed.tells_of(tree, id, Some(body)).then_some(id);
+    let placed: Vec<_> = placed.iter().map(|(id, ..)| seen(*id)).collect();
+    closed_by(&by).or_else(|| (!placed.is_empty()).then(|| stopped_by(&placed, "")))
 }
 
 /// What a walk ended [`BLOCKED`] says when nobody who could step aside closes its way (#10423): those held in a place of
@@ -791,6 +796,7 @@ fn free_place_of(
         for slot in thing_slots(entry, take) {
             match refuses(slot) {
                 Some(Shut::Unfit) => no.unfit = true,
+                Some(Shut::Full) => no.taken = true,
                 why => {
                     no.taken = true;
                     // A full place is full whatever lies on it too: taking that away would open nothing.
@@ -804,11 +810,12 @@ fn free_place_of(
     })
 }
 
-/// Why the put would refuse a place, free or not: it does not take the thing, or something loose lies where it goes,
-/// which can be taken away as what is in a taken place can.
+/// Why the put would refuse a place: it does not take the thing; it names places, and none of them is free; or, free or
+/// not, something loose lies where it goes, which can be taken away as what is in a taken place can.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Shut {
     Unfit,
+    Full,
     Blocked,
 }
 
@@ -852,24 +859,24 @@ fn put_there(f: &Json, key: &str, node: Id, all: &skills::form_runner::Args) -> 
     }
 }
 
-/// Whether slot `slot` of `on` would refuse `thing` at the put ([`sim::forms::amounts::place_takes`], over the rules the
+/// Whether slot `slot` of `on` would refuse the thing `around` is of at the put ([`Around::refused`], over the rules the
 /// put itself asks, [`sim::forms::Forms::rules`]; #8809): by kind, or a thing with solids into fixed ground; else whether
-/// something loose lies where it goes ([`sim::forms::amounts::place_blocked`]). So a place the world chooses is never one
-/// the put refuses. Never for no thing.
+/// none of its places is free ([`Around::full`]), or something loose lies where it goes ([`Around::blocked`]). So a place
+/// the world chooses is never one the put refuses. Never for no thing.
 fn refused_there(
-    tree: &Tree,
-    rules: &replica::tree::Rules,
+    around: Option<&Around>,
     by: sim::forms::amounts::Asks,
-    thing: Option<Id>,
     on: Id,
     slot: u64,
 ) -> Option<Shut> {
-    use sim::forms::amounts::{place_blocked, place_takes};
-    let t = thing?;
-    if place_takes(tree, rules, t, on, slot).is_some() {
+    let around = around?;
+    if around.refused(on, slot).is_some() {
         return Some(Shut::Unfit);
     }
-    place_blocked(tree, rules, by, t, on, slot).map(|_| Shut::Blocked)
+    if around.full(on, slot) {
+        return Some(Shut::Full);
+    }
+    around.blocked(by, on, slot).map(|_| Shut::Blocked)
 }
 
 /// #8809: a place the caller names for argument `key` that would refuse `thing` at the put, refused before any walk by
@@ -1059,6 +1066,9 @@ fn none_takes_refusal(key: &str, thing: Id, on: Id) -> Refusal {
 /// A walker's ask for its way (C21): the node it stands on, where it stands, the corner it aims at and its leg's end.
 type Way = (Id, [i64; 2], [i64; 2], [i64; 2]);
 
+/// One way a form asked for: its cursor, and which of its questions.
+pub(crate) type WayAsked = (FormKey, u64);
+
 /// The current request for each exact form cursor. A new payload or map gets a new generation.
 #[derive(Default)]
 struct Planning {
@@ -1066,7 +1076,12 @@ struct Planning {
     current: BTreeMap<FormKey, (FormQuestion, Arc<Versions>)>,
     answers: BTreeMap<FormKey, FormAnswer>,
     queued: BTreeMap<FormKey, FormQuestion>,
+    /// How many maps in a row went by before the answer (#10418). None: not one.
+    lost: BTreeMap<FormKey, usize>,
 }
+
+/// How many maps in a row may go by before a way is found, at most, before the next one waits for it (#10418).
+const WAY_LOST_MOST: usize = 10;
 
 impl Planning {
     fn keep(&mut self, context: &BTreeMap<Id, (Id, usize, usize)>) {
@@ -1074,6 +1089,7 @@ impl Planning {
             .retain(|k, _| context.get(&k.body) == Some(&(k.intent, k.stage, k.step)));
         self.answers.retain(|k, _| self.current.contains_key(k));
         self.queued.retain(|k, _| self.current.contains_key(k));
+        self.lost.retain(|k, _| self.current.contains_key(k));
     }
 
     fn receive(&mut self, answers: BTreeMap<FormKey, FormAnswer>) {
@@ -1086,6 +1102,33 @@ impl Planning {
                 self.answers.insert(key, a);
             }
         }
+    }
+
+    /// The ways asked for on `map` and not found yet, of those that [`WAY_LOST_MOST`] maps in a row left without an
+    /// answer. One left over from another map is asked no more: it would be asked again on this one.
+    fn asked(&self, map: &Arc<Versions>) -> Vec<WayAsked> {
+        let waits = |(k, (_, m)): &(&FormKey, &(FormQuestion, Arc<Versions>))| {
+            let lost = self.lost.get(*k).is_some_and(|n| *n >= WAY_LOST_MOST);
+            lost && Arc::ptr_eq(m, map) && !self.answers.contains_key(*k)
+        };
+        let open = self.current.iter().filter(waits);
+        open.map(|(k, (q, _))| (*k, q.generation)).collect()
+    }
+
+    /// Those of `ways` that are not found yet have had their time: what they lost is counted anew, so that a way that
+    /// takes long to find holds up one map in [`WAY_LOST_MOST`], not each of them.
+    fn late(&mut self, ways: &[WayAsked]) {
+        for way in ways {
+            if self.waits(way) {
+                self.lost.remove(&way.0);
+            }
+        }
+    }
+
+    /// Whether `way` is asked for still, and not found.
+    fn waits(&self, (key, generation): &WayAsked) -> bool {
+        let same = |(q, _): &(FormQuestion, _)| q.generation == *generation;
+        self.current.get(key).is_some_and(same) && !self.answers.contains_key(key)
     }
 
     fn answer(&self, key: &FormKey, map: &Arc<Versions>) -> Option<&FormResult> {
@@ -1132,6 +1175,11 @@ impl Planning {
                 && Arc::ptr_eq(m, map)
         });
         if !unchanged {
+            match self.current.get(&key) {
+                Some((_, m)) if Arc::ptr_eq(m, map) => {}
+                Some(_) => *self.lost.entry(key).or_default() += 1,
+                None => _ = self.lost.remove(&key),
+            }
             self.generation += 1;
             let q = FormQuestion {
                 key,
@@ -1142,8 +1190,9 @@ impl Planning {
             self.current.insert(key, (q, Arc::clone(map)));
             self.answers.remove(&key);
         }
-        if let Some(answer) = self.answer(&key, map) {
-            return Some(answer.clone());
+        if let Some(answer) = self.answer(&key, map).cloned() {
+            self.lost.remove(&key);
+            return Some(answer);
         }
         self.queued.insert(key, self.current[&key].0.clone());
         None
@@ -7385,6 +7434,22 @@ impl Acts {
         self.no_reach = Arc::new(next);
     }
 
+    /// The ways Souls' forms asked for on the walkers' map `map` and that are not found yet, of those lost to
+    /// [`WAY_LOST_MOST`] maps before it (#10418).
+    pub(crate) fn ways_asked(&self, map: &Arc<Versions>) -> Vec<WayAsked> {
+        self.planning.borrow().asked(map)
+    }
+
+    /// Whether `way` is asked for still, and not found.
+    pub(crate) fn way_waits(&self, way: &WayAsked) -> bool {
+        self.planning.borrow().waits(way)
+    }
+
+    /// The time the next map waited for `ways` is over.
+    pub(crate) fn ways_late(&self, ways: &[WayAsked]) {
+        self.planning.borrow_mut().late(ways);
+    }
+
     /// #9046: the place classes of `touched` are sent to be judged again, off the clock.
     pub fn places_sent(&mut self, touched: &BTreeSet<Id>) {
         self.places_out.sent(touched);
@@ -8185,9 +8250,8 @@ impl Acts {
                             now,
                         )
                     };
-                    let refuses = |on: Id, s: u64| {
-                        refused_there(tree, self.forms.rules(), asks, thing, on, s)
-                    };
+                    let around = thing.and_then(|t| Around::thing(tree, self.forms.rules(), t));
+                    let refuses = |on: Id, s: u64| refused_there(around.as_ref(), asks, on, s);
                     let needs = if walks_to(f, key) {
                         put_needs(tree, &self.closed, f, key, (*node, None), body, &all)
                     } else {
@@ -8416,8 +8480,8 @@ impl Acts {
                     }
                     let anchor = slot_anchor(tree, take, *node, (body_at, node_at));
                     let thing = put_there(f, key, *node, &all);
-                    let refuses =
-                        |s: u64| refused_there(tree, self.forms.rules(), asks, thing, *node, s);
+                    let around = thing.and_then(|t| Around::thing(tree, self.forms.rules(), t));
+                    let refuses = |s: u64| refused_there(around.as_ref(), asks, *node, s);
                     // The first place the put is sure from (#8799); with none, the first there is: told below.
                     let needs = if walks_to(f, key) {
                         put_needs(tree, &self.closed, f, key, (*node, Some(*node)), body, &all)
@@ -9342,7 +9406,8 @@ impl Acts {
                     && (0..2).any(|k| (to[k] - here[k]).abs() > skills::route::AT_SPOT)
                 {
                     let by = closers(&b.runner.controller, body, node, here, aim);
-                    if let Some(by) = way_closed(&self.closed, tree, body, by) {
+                    let placed = placed_closers(&b.runner.controller, body, node, here, aim);
+                    if let Some(by) = way_closed(&self.closed, tree, body, by, placed) {
                         self.held_short.insert(body, by);
                     }
                 }
@@ -9388,13 +9453,9 @@ impl Acts {
         // #9248: a Soul that closes the way is what is named, with what to do; else those in their places who do, or the
         // thing or the edge nearest (#10423).
         for (body, by, placed, thing) in blocked {
-            let by = way_closed(&self.closed, tree, body, by);
-            let words = by.unwrap_or_else(|| {
-                let seen = |id: Id| self.closed.tells_of(tree, id, Some(body)).then_some(id);
-                let placed: Vec<_> = placed.iter().map(|(id, ..)| seen(*id)).collect();
-                stopped_by(&placed, &thing)
-            });
-            self.blocked.insert(body, words);
+            let by = way_closed(&self.closed, tree, body, by, placed);
+            self.blocked
+                .insert(body, by.unwrap_or_else(|| stopped_by(&[], &thing)));
         }
         self.approached = approached;
         for t in fired {

@@ -1618,8 +1618,13 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// 0.70 m before). Soul 1's last walk ends 23 ticks later at its point, and Soul 2 sits 24 ticks sooner. No answer
 /// changes its name: 990 records, 1,761 motion samples. With only that rule switched off the run writes the previous pin
 /// (d2633c53...), so the rule is the whole difference.
+/// Re-pinned by #9252: a walker goes round a body at rest that closes its way and keeps to that way. One walk differs,
+/// Soul 1's last: from tick 815 it passes a body that stands 0.26 m off its straight way up to 0.09 m farther out, and
+/// ends `done` one tick sooner, 33 mm from its point (0 before). Every other body's motion is the same, tick for tick:
+/// 990 records, 1,760 motion samples. With main's `skills/src/route.rs` the run writes the previous pin (97b14835...),
+/// so the rule is the whole difference.
 const PINNED_MOTION_HISTORY: &str =
-    "97b14835cfa9c1ce055ac5123dbf12beed05e77975bc675d47f009032768a1d6";
+    "1d9adce906fcd5aefcd96f7e7c33b8ef750e61fb2048f3b93a844de8fef86dae";
 
 /// R21: private membership is checked against the joined actor's authoritative body, not its principal id.
 #[test]
