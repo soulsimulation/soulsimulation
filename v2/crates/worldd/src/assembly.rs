@@ -5465,10 +5465,17 @@ impl Assembly {
                                     let fed = || fed_from(&*tree, end, from.0, feed);
                                     match feed.apart {
                                         [] => fed(),
-                                        _ => over::held_from(
-                                            &*tree, &judged, from, end, feed, &under,
-                                        )
-                                        .or_else(fed),
+                                        _ => {
+                                            let t0 = std::time::Instant::now();
+                                            let h = over::held_from(
+                                                &*tree, &judged, from, end, feed, &under,
+                                            );
+                                            eprintln!("worldd: COST held_from {} us, found {}", t0.elapsed().as_micros(), h.is_some());
+                                            let t0 = std::time::Instant::now();
+                                            let f = fed();
+                                            eprintln!("worldd: COST fed_from {} us, found {}", t0.elapsed().as_micros(), f.is_some());
+                                            h.or(f)
+                                        }
                                     }
                                 }));
                             }

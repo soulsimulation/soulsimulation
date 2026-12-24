@@ -160,7 +160,12 @@ pub(super) fn held_from<T>(
     };
     let holds = |p: Vec3| {
         let ask = |feed: &Feed<T>| holds_from(t, carriers, (from, p, to), feed, under);
-        ask(&unswept) && ask(feed)
+        let t0 = std::time::Instant::now();
+        let a = ask(&unswept);
+        let t1 = std::time::Instant::now();
+        let b = a && ask(feed);
+        eprintln!("worldd: COST place {p:?}: unswept {a} {} us, swept {b} {} us", (t1 - t0).as_micros(), t1.elapsed().as_micros());
+        b
     };
     let along = starts_along(from.0, to, feed).map(|(p, ..)| [p.x, p.z]);
     let about = spots_about(from.0, to.0, feed.most);
