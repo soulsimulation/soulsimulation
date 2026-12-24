@@ -9830,7 +9830,8 @@ impl Clock {
         // late wake), but that can be before what this tick already wrote (a place's hand-off of the body at `now`,
         // then the form's link stamped a tick earlier). There the effect happens at its commit, as a delayed part's
         // does (`crews_parts`): never before an entry the log already holds, so its world time never runs backward.
-        // ([`Clock::commit_free`]: each part of its own too, when the acts are written one by one.)
+        // ([`Clock::commit_forms`]: so is each part of its own when the acts are written one by one, and a refused
+        // one's end.)
         if !effects.is_empty() && self.commit_free(effects.clone()).is_err() {
             let mut groups: Vec<(Option<Id>, Vec<Effect>)> = Vec::new();
             for e in effects {
@@ -10182,7 +10183,8 @@ impl Clock {
     }
 
     /// `effects` numbered from the replica's next sequence and applied as one part, each handed to the forms as
-    /// logged; or the world's refusal, nothing written.
+    /// logged; or the world's refusal, nothing written. None is before what the tick already wrote, a refused run's
+    /// end too ([`Clock::never_back`]).
     fn commit_forms(&mut self, mut effects: Vec<Effect>) -> R<()> {
         // A kept leave's answer is part of its acceptance: written in the same part that keeps it.
         engine::steps::append_member_leave_answers(&mut effects, |intent| {
@@ -10194,6 +10196,7 @@ impl Clock {
                 request: Intent::read(&encode(&open.intent).ok()?).ok()?,
             })
         })?;
+        self.never_back(&mut effects);
         for (k, e) in effects.iter_mut().enumerate() {
             e.envelope.sequence = self.replica.version() + k as u64;
         }

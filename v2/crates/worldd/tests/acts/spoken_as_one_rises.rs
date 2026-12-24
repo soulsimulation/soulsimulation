@@ -4,9 +4,9 @@
 //! by the strict reader the page uses.
 use super::*;
 
-/// The first Soul sits on the sofa and rises at tick 700; the second says a word at each of `words`. Every entry
-/// logged.
-fn sat_and_rose(words: &[i64]) -> Vec<Part> {
+/// The first Soul does each of `acts` (at a tick, a form, its thing); the second says a word at each of `words`. Every
+/// entry logged.
+fn beside_words(acts: &[(i64, &str, Option<Id>)], words: &[i64]) -> Vec<Part> {
     let run = lockstep();
     let (reply, _answers) = std::sync::mpsc::channel();
     let arrive = |tick, bytes| {
@@ -17,8 +17,9 @@ fn sat_and_rose(words: &[i64]) -> Vec<Part> {
             .unwrap();
     };
     let none = BTreeMap::new;
-    arrive(31, intent_bytes(w1(), 1, "test:sit", Some(sofa()), none()));
-    arrive(700, intent_bytes(w1(), 2, "eden:rise", None, none()));
+    for (n, (tick, form, thing)) in (1..).zip(acts) {
+        arrive(*tick, intent_bytes(w1(), n, form, *thing, none()));
+    }
     for (n, tick) in (1..).zip(words) {
         let said = Value::Map(BTreeMap::from([(23, Value::Bytes(b"well".to_vec()))]));
         let p = BTreeMap::from([(1, said)]);
@@ -30,7 +31,6 @@ fn sat_and_rose(words: &[i64]) -> Vec<Part> {
         .send(answers::Event::RunTo { tick: 900, done })
         .unwrap();
     ran.recv().unwrap();
-    assert_eq!(parent(&run.replay(), w1()).0, Some(ground()), "it rose");
     let store = run.store.clone();
     run.stop();
     let bytes = store.0.lock().unwrap().bytes.clone();
@@ -41,6 +41,22 @@ fn sat_and_rose(words: &[i64]) -> Vec<Part> {
         .filter(|record| !sim::recorder::is_input(record))
         .map(|record| Part::read(&record).unwrap())
         .collect()
+}
+
+/// The time of an entry is never before the one written before it.
+fn in_order(parts: &[Part]) {
+    let effects: Vec<_> = parts.iter().flat_map(|p| &p.effects).collect();
+    for pair in effects.windows(2) {
+        let (a, b) = (&pair[0].envelope, &pair[1].envelope);
+        assert!(
+            a.at <= b.at,
+            "the log's time runs back: sequence {} at {} then sequence {} at {}",
+            a.sequence,
+            a.at,
+            b.sequence,
+            b.at,
+        );
+    }
 }
 
 /// Each entry with an event named `name`: its sequence and its time.
@@ -55,6 +71,10 @@ fn events(parts: &[Part], name: &str) -> Vec<(u64, i64)> {
 
 #[test]
 fn i10251_a_word_said_as_another_rises_never_turns_the_logs_time_back() {
+    let sat_and_rose = |words: &[i64]| {
+        let acts = [(31, "test:sit", Some(sofa())), (700, "eden:rise", None)];
+        beside_words(&acts, words)
+    };
     let moved = |parts: &[Part]| {
         let mut all = events(parts, "souls:form-move");
         all.retain(|(_, at)| *at >= 700 * 50_000);
@@ -75,18 +95,7 @@ fn i10251_a_word_said_as_another_rises_never_turns_the_logs_time_back() {
         "a word is written straight before a record of the rise: {said:?}, {:?}",
         moved(&parts)
     );
-    let effects: Vec<_> = parts.iter().flat_map(|p| &p.effects).collect();
-    for pair in effects.windows(2) {
-        let (a, b) = (&pair[0].envelope, &pair[1].envelope);
-        assert!(
-            a.at <= b.at,
-            "the log's time runs back: sequence {} at {} then sequence {} at {}",
-            a.sequence,
-            a.at,
-            b.sequence,
-            b.at,
-        );
-    }
+    in_order(&parts);
     let initial = world();
     let state = initial.tree().to_state();
     let redactions = replica::views::Redactions::default();
@@ -113,4 +122,27 @@ fn i10251_a_word_said_as_another_rises_never_turns_the_logs_time_back() {
         60_000_000,
     )
     .expect("the minute plays");
+}
+
+/// An act the world refuses at its last step still writes its run's end, on its own, with the time of the bodies' last
+/// step: not before a word written in the same tick either.
+#[test]
+fn i10251_a_refused_acts_end_beside_a_word_never_turns_the_logs_time_back() {
+    let refused = |words: &[i64]| beside_words(&[(31, "test:overstock_late", Some(rack()))], words);
+    let quiet = events(&refused(&[]), "souls:form-ended");
+    let [(_, ended)] = quiet[..] else {
+        panic!("one run, one end: {quiet:?}")
+    };
+    // A word in each tick about the one that writes the end: one of them is written in that very tick.
+    let tick = ended / 50_000;
+    let parts = refused(&[tick, tick + 1, tick + 2]);
+    let said = events(&parts, "souls:said");
+    assert_eq!(said.len(), 3, "every word is in the log");
+    let ends = events(&parts, "souls:form-ended");
+    assert_eq!(ends.len(), 1, "the refused run ends once: {ends:?}");
+    assert!(
+        said.iter().any(|(n, at)| *n < ends[0].0 && *at > ended),
+        "a word later than the run's last step is written before its end: {said:?}, {ends:?}, {ended}"
+    );
+    in_order(&parts);
 }
