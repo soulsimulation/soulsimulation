@@ -34,18 +34,69 @@ fn a_retained_holder_does_not_keep_its_old_pickup() {
     );
 }
 
+/// #8145: four as visitors come: the usual body, two that float and one that walks, those three of the class nearly
+/// all the released bodies are of, as high as the released ones are. Nobody is refused and no part turns back.
+#[test]
+#[ignore = "nightly: a whole joined build (#8145)"]
+fn a_crew_of_the_bodies_visitors_wear_fills_every_place() {
+    run_build_as(
+        "visitors",
+        "construction/deck_single",
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        (13, 24),
+        Some(["usual", "wide-floater", "wide", "wide-floater"]),
+        false,
+        Duration::ZERO,
+    );
+}
+
+/// #8145: four of the class nearly all the released bodies are of. Two of them stop each other where their ways to a
+/// part meet: one goes on and the other after it, and nobody is told to wait. The bay, and a build that is no rack.
+#[test]
+#[ignore = "nightly: two whole joined builds (#8145)"]
+fn four_bodies_of_the_class_visitors_mostly_wear_fill_every_place() {
+    for (tag, file, hash, size) in [
+        (
+            "four-wide",
+            "construction/deck_single",
+            "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+            (13, 24),
+        ),
+        (
+            "four-wide-shade",
+            "carpentry/shade_site",
+            "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+            (5, 6),
+        ),
+    ] {
+        run_build_as(
+            tag,
+            file,
+            hash,
+            size,
+            Some(["wide"; 4]),
+            false,
+            Duration::ZERO,
+        );
+    }
+}
+
 pub(super) fn install_presets(w: &Seeded, roster: [&str; 4]) -> Catalogue {
     let text = format!(
         r#"{{"format":"souls/bodies/1","bodies":[
           {{"preset":"medium","hash":"{}","size":"medium","height":2000,"hover":0}},
           {{"preset":"large","hash":"{}","size":"large","height":2500,"hover":0}},
           {{"preset":"floater","hash":"{}","size":"large","height":1450,"hover":1450}},
-          {{"preset":"tall","hash":"{}","size":"standard","height":2000,"hover":0}}
+          {{"preset":"tall","hash":"{}","size":"standard","height":2000,"hover":0}},
+          {{"preset":"wide","hash":"{}","size":"medium","height":1750,"hover":0}},
+          {{"preset":"wide-floater","hash":"{}","size":"medium","height":559,"hover":1191}}
         ]}}"#,
         "61".repeat(32),
         "62".repeat(32),
         "63".repeat(32),
-        "64".repeat(32)
+        "64".repeat(32),
+        "65".repeat(32),
+        "66".repeat(32)
     );
     let catalogue = Catalogue::read(&text).unwrap();
     std::fs::write(w.dir.join("bodies.json"), text).unwrap();
@@ -58,7 +109,9 @@ pub(super) fn install_presets(w: &Seeded, roster: [&str; 4]) -> Catalogue {
         let J::Arr(row) = row else { panic!("Soul row") };
         assert_eq!(row.len(), 3);
         assert_eq!(num(&row[0]) as u64, w.souls[i].counter());
-        row.push(J::s(preset));
+        if preset != "usual" {
+            row.push(J::s(preset));
+        }
     }
     super::member_steps::set(&mut world, "souls", J::Arr(rows));
     std::fs::write(path, world.to_json()).unwrap();
@@ -229,7 +282,55 @@ pub(super) fn build(tag: &str, file: &str, hash: &str, n: usize, joints: usize) 
     run_build(tag, file, hash, n, joints, false);
 }
 
+/// #6499: once the frames are braced all four are free, and the crews take turns: nobody who brought one of the last
+/// seven parts brings the next.
+fn crews_took_turns(w: &Seeded) {
+    let mut crews: Vec<(Id, BTreeSet<Id>)> = Vec::new();
+    for e in logged(w).iter().flat_map(|p| &p.effects) {
+        for v in e.events.iter().flatten() {
+            if v.name.as_str() != grips::GRIPS {
+                continue;
+            }
+            let h = grips::Holds::read(&Value::Map(v.fields.clone())).unwrap();
+            if h.phase == grips::LIFT && crews.last().is_none_or(|(load, _)| *load != h.load) {
+                crews.push((h.load, h.holds.iter().map(|g| g.body).collect()));
+            }
+        }
+    }
+    let last = &crews[crews.len() - 7..];
+    assert!(
+        last.windows(2).all(|two| two[0].1.is_disjoint(&two[1].1)),
+        "the same ones again: {last:?}"
+    );
+}
+
 fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff: bool) {
+    run_build_joined(tag, file, hash, (n, joints), handoff, Duration::ZERO);
+}
+
+/// [`run_build`], the others joining `late` after the first (#10038).
+pub(super) fn run_build_joined(
+    tag: &str,
+    file: &str,
+    hash: &str,
+    (n, joints): (usize, usize),
+    handoff: bool,
+    late: Duration,
+) {
+    let crew = handoff.then_some(["floater", "medium", "large", "medium"]);
+    run_build_as(tag, file, hash, (n, joints), crew, handoff, late);
+}
+
+/// [`run_build_joined`] by a `crew` of these bodies: one of the presets each, or "usual" for the usual one.
+fn run_build_as(
+    tag: &str,
+    file: &str,
+    hash: &str,
+    (n, joints): (usize, usize),
+    crew: Option<[&'static str; 4]>,
+    handoff: bool,
+    late: Duration,
+) {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let kinds = root.join("content/kinds");
@@ -267,8 +368,7 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
         (x / 1000 - 4, z / 1000 - 5),
         Some(&entries),
     );
-    let roster = ["floater", "medium", "large", "medium"];
-    let presets = handoff.then(|| install_presets(&w, roster));
+    let presets = crew.map(|roster| (roster, install_presets(&w, roster)));
     let content = seeded_entries(&w);
     let activity = worldd::activity_kinds::activity_kinds(&content)
         .unwrap()
@@ -399,7 +499,10 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
     assert_eq!(got.kind, 1, "{got:?}");
     let parent = created_by(&w, &got.entries, "mars:carry_activity@");
     let mut hands = [0, 1, 2, 3].map(|i| Hand::new(&socket, &w, w.souls[i]));
-    for h in &mut hands {
+    for (i, h) in hands.iter_mut().enumerate() {
+        if i == 1 && !late.is_zero() {
+            pass(&w, late);
+        }
         h.send("activity:join", parent, BTreeMap::new());
     }
     let mut receipts = BTreeMap::new();
@@ -423,16 +526,27 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
         ms.iter().map(|m| m.intent).collect::<BTreeSet<_>>().len(),
         4
     );
-    if let Some(catalogue) = presets {
-        for ((m, h), preset) in ms.iter().zip(&hands).zip(roster) {
+    let mut hover = [0; 4];
+    if let Some((roster, catalogue)) = presets {
+        for (((m, h), preset), hover) in ms.iter().zip(&hands).zip(roster).zip(&mut hover) {
             assert_eq!(m.soul, h.soul);
+            if preset == "usual" {
+                continue;
+            }
             let n = t.node(t.handle(m.body).unwrap()).unwrap();
             let actual = n.fields().get(&BODY);
             let expected = catalogue.find(preset).unwrap();
             assert_eq!(actual, Some(&Value::Bytes(expected.hash.to_vec())));
             assert_eq!(catalogue.build_of(actual).unwrap(), expected.build);
-            assert_eq!(n.place().unwrap().support, expected.build.support(w.ground));
+            let support = expected.build.support(w.ground);
+            assert_eq!(n.place().unwrap().support, support);
+            let Support::Surface { height, .. } = support else {
+                panic!("{support:?}")
+            };
+            *hover = height;
         }
+    }
+    if handoff {
         return check_handoff(&w, &mut log, &base, cursor, &mut copy, (parent, site), &ms);
     }
     let mut proposals = BTreeMap::new();
@@ -444,7 +558,7 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
         (-4500, -4134),
         (-5000, -5000),
     ];
-    for ((h, m), (dx, dz)) in hands.iter().zip(&ms).zip(stations) {
+    for (((h, m), (dx, dz)), hover) in hands.iter().zip(&ms).zip(stations).zip(hover) {
         assert_eq!(h.soul, m.soul);
         assert!(
             t.links_at(m.soul)
@@ -454,8 +568,8 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
         );
         let body = t.node(t.handle(m.body).unwrap()).unwrap();
         assert_eq!((body.parent(), body.slot()), (Some(w.ground), None));
-        let p = body.place().unwrap().position;
-        assert_eq!(p, point(dx, dz));
+        let p = point(dx, dz);
+        assert_eq!(body.place().unwrap().position, Vec3 { y: hover, ..p });
         let diameter = 2 * sim::ground::HUMAN_RADIUS * 1000;
         assert!(feet.iter().all(|q| flat(*q, p) > diameter));
         feet.push(p);
@@ -779,6 +893,9 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
         ms
     );
     holders_were_there(&w);
+    if n == 13 {
+        crews_took_turns(&w);
+    }
     let (replay, _) = served_copy(&w);
     assert_eq!(copy.version(), replay.version());
     assert_eq!(

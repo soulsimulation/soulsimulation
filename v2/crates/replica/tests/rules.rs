@@ -795,6 +795,20 @@ fn a2_unknown_only_for_a_field_outside_the_audience_or_a_node_held_at_an_index_l
             no_pose += 1;
             continue;
         }
+        // Nor is a tie whose maker the input does not say (#9211): the world always says it (a node's `owned`), so the
+        // input must not.
+        if sv == &s("unknown") && server.get("side").is_some() {
+            let node = server.get("node").and_then(Value::str).unwrap();
+            let nodes = case.get("state").and_then(|st| st.get("nodes"));
+            assert!(
+                nodes
+                    .and_then(|n| n.get(node))
+                    .and_then(|n| n.get("owned"))
+                    .is_none(),
+                "{file} {name}"
+            );
+            continue;
+        }
         assert_ne!(
             sv,
             &s("unknown"),

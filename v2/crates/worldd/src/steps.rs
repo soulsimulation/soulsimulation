@@ -18,7 +18,7 @@ const HELD_CLEAR: i64 = 300_000;
 /// How long before the world gives that walk up, sets the part down and passes its place over (#9201): two of a
 /// walk's own limits without progress (15 s each), so a crowd that passes, or one body that steps aside when told,
 /// has had a whole second try; the place walker's own retries would hold the part up for 90 s.
-pub(super) const LED_GIVEN_UP: Micros = 30_000_000;
+pub(crate) const LED_GIVEN_UP: Micros = 30_000_000;
 /// How far beyond the room a carried part's way takes a body may stand to be the one whose move has the place tried
 /// again, µm.
 const LED_NEAR: i64 = 1_000_000;
@@ -219,6 +219,11 @@ pub(crate) fn station_points(
     (!points.is_empty()).then_some(points)
 }
 
+/// Whether the ground leads `body` to the working place `at` or to a point near enough to it to work from.
+pub(crate) fn comes_to(b: &crate::bodies::Bodies, body: Id, node: Id, at: Vec3) -> bool {
+    leads_to(b, body, node, at) || station_points(b, body, node, at).is_some()
+}
+
 /// [`off_place`] for a crew whose walk with its part is given up (#9201): what kept its leader off, and the body that
 /// names, with where it stood, as the fact stated beside it: both say the same one. A member of the build is
 /// left anonymous, for nobody is asked to move it. When the place is tried again is said by what passes it over
@@ -264,7 +269,7 @@ fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
                 Until::At(_) | Until::Near(_, _) => "a minute on",
             };
             let next = match w.member {
-                true => String::new(),
+                true => " Next, both wait.".to_owned(),
                 false => format!(" Next, {by} moves away."),
             };
             format!("{place}: {by} is in the way. {WAIT} once {by} has moved, or {or}.{next}")
@@ -280,6 +285,31 @@ fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
         }
     };
     refusal("member.place-unreachable", detail)
+}
+
+/// A joined build's member's turn at its work ([`by_turn`]).
+#[derive(Clone, Copy, Default)]
+pub(super) struct Turn {
+    /// The part its crew has, or had last and has not brought into its place: laid down to be taken up again, it is
+    /// still this turn's.
+    part: Option<Id>,
+    /// When its last turn ended: a part of its crew's came into its place, and it let go of it.
+    ended: Option<Micros>,
+    /// It has not worked since, nor been sent back from the build ([`Engine::stand_back`]).
+    stays: bool,
+}
+
+/// Puts first, of a build's `free` members in the order they joined, the `crew` whose turn it is: whose last turns
+/// ended longest ago, one who has had none before all of them, equals as they joined. Turns are taken only while enough
+/// have nothing in hand for two whole crews, those of the build who are `stepping` back from it among them, and a crew
+/// stays in the order it joined.
+fn by_turn(free: &mut [&Member], crew: usize, stepping: usize, turns: &BTreeMap<Id, Turn>) {
+    if free.len() < crew || free.len() + stepping < 2 * crew {
+        return;
+    }
+    let mut waited = free.to_vec();
+    waited.sort_by_key(|m| turns.get(&m.body).and_then(|t| t.ended));
+    free.sort_by_key(|m| !waited[..crew].iter().any(|w| w.body == m.body));
 }
 
 /// The work `choose` gives without the working places in `off` (#9185): one that needs such a place is passed over
@@ -592,7 +622,7 @@ impl Engine {
                 continue;
             };
             // #9201: a step clear is its Soul's leave going on, not a step of the build's; nor is that of one who stands
-            // back from a finished build and has left it by now.
+            // back from the build and has left it by now.
             let gone = !self.member(activity, body);
             let left = |s: &StepClear| gone || matches!(s.why, Steps::Left(_));
             if !self.join_current(activity, body, join)
@@ -621,15 +651,8 @@ impl Engine {
     /// The opt-in belongs to the hashed entry's state, never to an engine kind or role name.
     pub(crate) fn member_mode(&self, kind: &Name) -> Option<&str> {
         let name = plain(kind.as_str()).strip_suffix("_activity")?;
-        self.entries
-            .obj()?
-            .iter()
-            .find(|(k, _)| k == name)?
-            .1
-            .get("state")?
-            .get("member_steps")?
-            .get("default")?
-            .str()
+        let entries = self.entries.obj()?;
+        mode_of(&entries.iter().find(|(k, _)| k == name)?.1)
     }
 
     /// An activity whose members are given their moves starts once its joins fill it: existing admission decides
@@ -666,6 +689,21 @@ impl Engine {
     }
 }
 
+/// How an entry gives the members of its activity their steps, if it does.
+fn mode_of(entry: &Json) -> Option<&str> {
+    let steps = entry.get("state")?.get("member_steps")?;
+    steps.get("default")?.str()
+}
+
+/// The activity kinds, by plain name, whose members the world gives their work on an assembly (`member_steps` is
+/// `assembly`, [`Engine::member_mode`]).
+pub(super) fn worked_kinds(entries: &Json) -> BTreeSet<String> {
+    let all = entries.obj().unwrap_or(&[]).iter();
+    all.filter(|(_, e)| mode_of(e) == Some("assembly"))
+        .map(|(k, _)| format!("{k}_activity"))
+        .collect()
+}
+
 use replica::activity::Member;
 use replica::pose::Quat;
 
@@ -690,7 +728,7 @@ const STEP_CLEAR_MORE: i64 = 300_000;
 const STEP_CLEAR_WORK: i64 = sim::activity::carry::GRIP_REACH + 500_000;
 /// The step of that search, µm, and how far out it looks at most.
 const STEP_CLEAR_PITCH: i64 = 250_000;
-/// How far apart, middle to middle, the members of a finished build stand back from it, µm ([`Engine::stand_back`]).
+/// How far apart, middle to middle, the members of a build stand back from it, µm ([`Engine::stand_back`]).
 const STAND_APART: i64 = 1_250_000;
 const STEP_CLEAR_MOST: i64 = 8_000_000;
 
@@ -865,8 +903,8 @@ pub(super) struct StepClear {
 enum Steps {
     /// Its leave: its answer says the walk ([`sim::activity::Engine::stepping_clear`]).
     Left(Id),
-    /// The build is finished ([`Engine::stand_back`]), its middle here: where the walk ends the member turns to it.
-    Finished(Vec3),
+    /// It has no more to do on the build for now ([`Engine::stand_back`]), whose middle is here: it turns to it there.
+    Back(Vec3),
 }
 
 impl StepClear {
@@ -889,14 +927,14 @@ impl StepClear {
         }
     }
 
-    /// Member `m` of finished build `build` stands back to `at` and turns to its `middle`: a walk under its join, said
+    /// Member `m` of build `build` stands back to `at` and turns to its `middle`: a walk under its join, said
     /// as its others were.
     fn back(build: Id, m: &Member, (ground, at): (Id, Vec3), middle: Vec3, since: Micros) -> Self {
         Self {
             build,
             soul: m.soul,
             join: m.intent,
-            why: Steps::Finished(middle),
+            why: Steps::Back(middle),
             ground,
             to: (at, turned_to(at, middle)),
             said: true,
@@ -908,14 +946,14 @@ impl StepClear {
     fn goes_on_through(&self, q: &Act) -> bool {
         match self.why {
             Steps::Left(leave) => q.id == leave,
-            Steps::Finished(_) => q.verb == Verb::Leave,
+            Steps::Back(_) => q.verb == Verb::Leave,
         }
     }
 
     /// What is left of it once its walk ended off its point, the body `at`: a member that stands back turns there.
     fn short_of_it(self, at: Vec3) -> Option<Self> {
         match self.why {
-            Steps::Finished(middle) if at != self.to.0 => Some(Self {
+            Steps::Back(middle) if at != self.to.0 => Some(Self {
                 to: (at, turned_to(at, middle)),
                 ..self
             }),
@@ -1425,7 +1463,7 @@ impl Engine {
         found.then_some(())
     }
 
-    /// #6499: the steps back of `who`, the members of build `activity`, which has just finished `plan`: each to the
+    /// #6499: the steps back of `who`, members of build `activity` with no more to do on `plan` for now: each to the
     /// nearest point it may walk to that is clear of every part of the assembly and of loose stock
     /// ([`STEP_CLEAR_WORK`]) and [`STAND_APART`] from the others, turned to the middle of what was built. One that
     /// stands clear already stays where it is, as does one with no such point, and only turns.
@@ -1603,6 +1641,11 @@ impl Engine {
         self.joined_clearances.retain(|a, _| active(a));
         self.stations_off.retain(|a, _| active(a));
         self.unfinished.retain(active);
+        let joined = |b: &Id| {
+            let mut all = candidates.iter().flat_map(|(_, _, m)| m);
+            all.any(|m| m.body == *b)
+        };
+        self.turns.retain(|b, _| joined(b));
         self.routes_kept();
         if candidates.is_empty() {
             return;
@@ -1615,6 +1658,19 @@ impl Engine {
             let Some(plan) = self.build_parent(&tree, activity) else {
                 continue;
             };
+            for m in &members {
+                let crew = self.activities.holder(m.body);
+                let crew = crew.filter(|&a| member_parent(&tree, a) == Some(activity));
+                let turn = self.turns.entry(m.body).or_default();
+                turn.part = crew.and_then(|a| named_load(&tree, a)).or(turn.part);
+                turn.stays &= crew.is_none();
+                let part = turn.part.and_then(|p| tree.node(tree.handle(p)?));
+                if part.is_some_and(|n| n.parent() == Some(plan)) {
+                    turn.ended = Some(now);
+                    turn.stays = crew.is_none();
+                    turn.part = turn.part.filter(|_| crew.is_some());
+                }
+            }
             if !self.activities.started(activity) {
                 let first = &members[0];
                 self.activities.next = tree.next();
@@ -1681,6 +1737,10 @@ impl Engine {
                         && !todo.iter().any(|t| t.1 == m.body)
                 })
                 .collect();
+            let stepping = members
+                .iter()
+                .filter(|m| (self.step_clears.get(&m.body)).is_some_and(|s| s.build == activity))
+                .count();
             let child = self.activities.ids().into_iter().find(|&child| {
                 member_parent(&tree, child) == Some(activity)
                     && (goal_of(&tree, child).is_some() || self.carries.contains_key(&child))
@@ -1825,21 +1885,39 @@ impl Engine {
                     .map_err(crate::assembly::Stated::from),
                 None => {
                     let off = self.stations_off.get(&activity);
-                    around_stations(
-                        off.map_or(&[][..], Vec::as_slice),
-                        now,
-                        |avoid| {
-                            self.build_stations(
-                                &tree,
-                                (c, now),
-                                plan,
-                                &kind,
-                                (&members, &free),
-                                avoid,
-                            )
-                        },
-                        |work| self.crossing_station(c, activity, &free, work),
-                    )
+                    let work = |free: &[&Member]| {
+                        around_stations(
+                            off.map_or(&[][..], Vec::as_slice),
+                            now,
+                            |avoid| {
+                                self.build_stations(
+                                    &tree,
+                                    (c, now),
+                                    plan,
+                                    &kind,
+                                    (&members, free),
+                                    avoid,
+                                )
+                            },
+                            |work| self.crossing_station(c, activity, free, work),
+                        )
+                    };
+                    let mut next = work(&free);
+                    // Whole crews take turns. Nobody waits for one: with no such work for those whose turn it is, or no
+                    // ground that leads one of them to its place, the others go.
+                    if let Ok((_, places)) = &next {
+                        let (crew, mut turn) = (places.len(), free.clone());
+                        by_turn(&mut turn, crew, stepping, &self.turns);
+                        if turn.iter().zip(&free).any(|(a, b)| a.body != b.body)
+                            && let Ok(work) = work(&turn)
+                            && work.1.len() == crew
+                            && (turn.iter().zip(&work.1))
+                                .all(|(m, (node, at, _))| comes_to(b, m.body, *node, *at))
+                        {
+                            (next, free) = (Ok(work), turn);
+                        }
+                    }
+                    next
                 }
             };
             let c = &b.runner.controller;
@@ -1866,6 +1944,18 @@ impl Engine {
                     continue;
                 }
             };
+            // Those whose turn is over stand back from the build while others go: nobody is in the way of the next part.
+            if child.is_none() && job.is_some() && free.len() + stepping >= 2 * places.len() {
+                let mut over = free[places.len()..].to_vec();
+                over.retain(|m| {
+                    let turn = self.turns.get_mut(&m.body);
+                    turn.is_some_and(|t| std::mem::take(&mut t.stays))
+                });
+                if !over.is_empty() {
+                    let steps = self.stand_back(&tree, b, (activity, plan), &over, now);
+                    self.step_clears.extend(steps);
+                }
+            }
             // No place left to fill and nobody in a crew of it any more: the build is finished, and its members stand
             // back from it.
             let crewed = |&a: &Id| member_parent(&tree, a) == Some(activity);
@@ -3435,6 +3525,18 @@ impl Engine {
             other.map(|who| (who, false)).or(sent)
         };
         let mut over: BTreeMap<Id, Option<(Id, bool)>> = BTreeMap::new();
+        // The parts that lie loose on the ground and no crew has: each with its kind and how many carry it.
+        let loose: Vec<(Id, &str, u64)> = tree
+            .children(gh)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|h| {
+                let n = tree.node(*h)?;
+                let (k, load) = self.loads.get_key_value(plain(n.kind().as_str()))?;
+                let free = n.slot().is_none() && !claims.contains(&n.id());
+                free.then_some((n.id(), k.as_str(), load.crew))
+            })
+            .collect();
         Self::select_candidate(&ready, |slot| {
             // #8717 part 1b: a place passed over is not served; its reason is the build's when no other place is.
             if let Some(said) = asm.skipped(plan, slot) {
@@ -3517,6 +3619,23 @@ impl Engine {
             }
             let picked = picked.or(stood_on);
             let (_, part, h, load, takes, raise) = picked.ok_or(blocked.unwrap_or(absent))?;
+            // #6499: a part that stands only while held is not begun by too few to go on from there: everybody would end
+            // up holding, with nobody free to build on and no holder able to leave.
+            let lies = |place: u64| {
+                let kinds = &self.rules.kinds.get(parent.kind().as_str())?.slots;
+                let kinds = kinds.get(&place)?;
+                let fits = loose
+                    .iter()
+                    .filter(|(id, k, _)| *id != part && kinds.contains(*k));
+                fits.map(|(.., crew)| *crew).min()
+            };
+            let needs = asm.structure().hands_to_brace(tree, plan, slot, lies);
+            if let Some(needs) = needs.filter(|n| *n > members.len() as u64) {
+                if members.iter().any(|m| private(tree, plan, part, m.soul)) {
+                    return Err(refusal("object.private", ""));
+                }
+                return Err(brace_short(part, needs, members.len()));
+            }
             let Some(hands) = free.get(..takes as usize) else {
                 // Keep the same wait as when nobody was free. A changing count of
                 // busy workers does not mean the build needs another member.
@@ -3554,7 +3673,7 @@ impl Engine {
                     &self.entries,
                     n.kind(),
                     &bodies,
-                    |across, ends| {
+                    |across, ends, own| {
                         let ph = tree.handle(plan)?;
                         let turn = asm
                             .seating_turn(
@@ -3577,21 +3696,27 @@ impl Engine {
                         let preferred =
                             open_side(center, axis, load.half_length, across, ends, &solids);
                         let classes = [bodies[0].1, bodies[1].1];
+                        let kept = preferred.map(|s| [[ends[1], s], [ends[0], s]]);
                         if classes.iter().all(|s| s.reach_more_mm() == 0) {
-                            return preferred;
+                            return kept;
                         }
                         let Some(contacts) = end_contacts(load) else {
-                            return preferred;
+                            return kept;
                         };
                         let Ok(world) = sim::ground::scene::xform_to(tree, ph, gh) else {
-                            return preferred;
+                            return kept;
                         };
                         let to = replica::pose::Frame {
                             node: plan,
                             slot: Some(slot),
                         };
-                        let clear = |i: usize, side: i64| {
-                            let [dx, dz] = Load::stand_at([0, 0], axis, [ends[1 - i], side]);
+                        let Ok(boxes) =
+                            sim::ground::scene::site_boxes(tree, ph, part, to, Vec3::ZERO, turn)
+                        else {
+                            return kept;
+                        };
+                        let clear = |i: usize, place: [i64; 2]| {
+                            let [dx, dz] = Load::stand_at([0, 0], axis, place);
                             let Ok(p) = Vec3::new(center.x, 0, center.z).plus(Vec3::new(dx, 0, dz))
                             else {
                                 return false;
@@ -3600,23 +3725,11 @@ impl Engine {
                                 return false;
                             }
                             let radius = classes[i].radius_mm();
-                            if sim::ground::scene::cut_at(
-                                tree,
-                                plan,
-                                part,
-                                to,
-                                Vec3::ZERO,
-                                turn,
-                                radius,
-                                p,
-                            )
-                            .unwrap_or(true)
-                                || solids.iter().any(|s| {
-                                    s.y1 > sim::ground::BODY_LOW * 1000
-                                        && s.y0 < sim::ground::BODY_HIGH * 1000
-                                        && sim::ground::cut_round(&s.ring, [p.x, p.z], radius)
-                                })
-                            {
+                            if boxes.iter().chain(&solids).any(|s| {
+                                s.y1 > sim::ground::BODY_LOW * 1000
+                                    && s.y0 < sim::ground::BODY_HIGH * 1000
+                                    && sim::ground::cut_round(&s.ring, [p.x, p.z], radius)
+                            }) {
                                 return false;
                             }
                             let Ok(at) = world.point(p) else {
@@ -3635,7 +3748,8 @@ impl Engine {
                                     })
                                 })
                         };
-                        working_side(contacts, ends, classes, across, preferred, clear)
+                        let pair = (contacts, ends, classes);
+                        working_side(pair, (across, own), preferred, clear)
                     },
                 )
             };
@@ -3692,6 +3806,49 @@ impl Engine {
             },
         }
     }
+}
+
+/// #6499: two pairs take turns, each in the order it joined, and all go as they joined after a restart. With one of the
+/// four busy there is no second pair, so nobody takes turns.
+#[test]
+fn i6499_the_crew_that_has_gone_longest_without_work_goes_next() {
+    let id = |n| Id::new(replica::ids::Scope([1; 16]), n).unwrap();
+    let all: Vec<Member> = (1..=4)
+        .map(|n| Member {
+            role: Name::new(replica::activity::ANY).unwrap(),
+            body: id(n),
+            soul: id(10 + n),
+            link: id(20 + n),
+            intent: id(30 + n),
+        })
+        .collect();
+    let next = |busy: Option<u64>, stepping, turns: &BTreeMap<Id, Turn>| {
+        let free = all.iter().filter(|m| busy.is_none_or(|n| m.body != id(n)));
+        let mut free: Vec<&Member> = free.collect();
+        by_turn(&mut free, 2, stepping, turns);
+        [free[0].body, free[1].body]
+    };
+    let ended = |at: Micros| Turn {
+        ended: Some(at),
+        ..Turn::default()
+    };
+    let mut turns = BTreeMap::new();
+    let (first, second) = ([id(1), id(2)], [id(3), id(4)]);
+    for (k, pair) in [first, second, first, second, first]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(next(None, 0, &turns), pair);
+        // The second of the pair lets go first.
+        let at = (k as Micros + 1) * 1_000_000;
+        turns.insert(pair[0], ended(at));
+        turns.insert(pair[1], ended(at - 1));
+    }
+    assert_eq!(next(Some(1), 0, &turns), [id(2), id(3)]);
+    assert_eq!(next(Some(3), 0, &turns), first);
+    // One of the first pair still steps back from its last part: it is the second pair's turn all the same.
+    assert_eq!(next(Some(1), 1, &turns), second);
+    assert_eq!(next(None, 0, &BTreeMap::new()), first);
 }
 
 #[test]
@@ -3800,13 +3957,23 @@ fn step_crew(load: &Load, raise: Option<&Raise>) -> u64 {
 }
 
 fn crew_short(part: Id, takes: u64, members: usize) -> Refusal {
-    let more = takes - members as u64;
+    too_few(format!("{} takes {takes}", show(part)), takes, members)
+}
+
+/// #6499: `part` would stand held by some of the members, with too few left to bring what braces it.
+fn brace_short(part: Id, needs: u64, members: usize) -> Refusal {
+    let what = format!(
+        "{} is held until it is braced, which takes {needs}",
+        show(part)
+    );
+    too_few(what, needs, members)
+}
+
+fn too_few(what: String, needs: u64, members: usize) -> Refusal {
+    let more = needs - members as u64;
     refusal(
         "member.crew-missing",
-        format!(
-            "{} takes {takes} together; this build has {members}; next: {more} more join this build",
-            show(part)
-        ),
+        format!("{what} together; this build has {members}; next: {more} more join this build"),
     )
 }
 
@@ -3940,39 +4107,92 @@ fn end_contacts(load: &Load) -> Option<[i64; 2]> {
     Some(load.grips.map(|g| load.hold_along(g)))
 }
 
-/// Keep the authored pair when both workers fit beside the seated part.
-/// A larger pair can stand together on a free side, leaving the extra room
-/// their classes need up to the limiting grip's reach. This
-/// only chooses the pickup. Every carry and fit still checks the actual poses.
+/// Where a carrier of class `size` may stand beside a lying part, along it and off its line, µm, the first choice
+/// first (#8145). The usual body where the entry says (`said`). A wider one as far off as it needs to be clear of the
+/// part where that goes in ([`CUT_ROOM`] beside its class's radius), and a walk's end more ([`ARRIVED`]) or half of
+/// what its hands' reach leaves it when that is less: at `said` along the part, or nearer to its `hold` by as many
+/// steps as leave it that much both ways. One who walks beside the part is some centimetres ahead of it on the way.
+/// Empty where no such place reaches the hold.
+///
+/// [`CUT_ROOM`]: sim::ground::CUT_ROOM
+/// [`ARRIVED`]: sim::orders::ARRIVED
+fn stand_offs(
+    load: &Load,
+    size: replica::kinds::sizes::Size,
+    said: [i64; 2],
+    hold: i64,
+) -> Vec<[i64; 2]> {
+    let (reach, step) = (sim::activity::carry::GRIP_REACH, sim::orders::ARRIVED);
+    if size.reach_more_mm() == 0 {
+        return vec![said];
+    }
+    if said[0].abs_diff(hold) >= reach as u64 {
+        return Vec::new();
+    }
+    let (way, side) = (hold - said[0], sim::ground::CUT_ROOM + size.radius_mm());
+    let clear = (side * 1000).saturating_add(load.half_width);
+    let mut places: Vec<_> = (0..=way.abs() / step)
+        .filter_map(|k| {
+            let along = said[0] + way.signum() * k * step;
+            let far = (reach.pow(2) - (hold - along).pow(2)).isqrt();
+            let spare = far - clear;
+            let off = said[1].max(clear.saturating_add(step.min(spare / 2)));
+            (spare >= 0 && off <= far).then_some((spare, [along, off]))
+        })
+        .collect();
+    // Those with room enough both ways as they come, then the roomiest.
+    places.sort_by_key(|&(spare, _)| (spare < 2 * step).then_some(-spare));
+    places.into_iter().map(|(_, place)| place).collect()
+}
+
+/// Where the front and the back of a pair stand, along the part and across its line (+ is its left), by whether each
+/// is `clear` beside the seated part there: as the entry says, at their `ends`, `across` on opposite sides, or both on
+/// the `preferred` one. Where a wider body would be in the part's way so, each at a clear place of its `own`
+/// ([`stand_offs`], #8145), the first two with room for both between them: on opposite sides, else together on a free
+/// one. None leaves the entry's. The pair is given by its grips, its ends and its classes. This only chooses the
+/// pickup. Every carry and fit still checks the actual poses.
 fn working_side(
-    grips: [i64; 2],
-    ends: [i64; 2],
-    classes: [replica::kinds::sizes::Size; 2],
-    across: i64,
+    (grips, ends, classes): ([i64; 2], [i64; 2], [replica::kinds::sizes::Size; 2]),
+    (across, own): (i64, [Vec<[i64; 2]>; 2]),
     preferred: Option<i64>,
-    clear: impl Fn(usize, i64) -> bool,
-) -> Option<i64> {
-    let extra = classes.into_iter().map(|s| s.reach_more_mm()).max()? * 1000;
+    clear: impl Fn(usize, [i64; 2]) -> bool,
+) -> Option<[[i64; 2]; 2]> {
+    let entry = |front: i64, back: i64| [[ends[1], front], [ends[0], back]];
+    let kept = preferred.map(|s| entry(s, s));
     let along = ends[0].abs_diff(grips[0]).max(ends[1].abs_diff(grips[1]));
     let reach = sim::activity::carry::GRIP_REACH as u64;
-    if extra == 0
+    let room = classes[0].room_mm(classes[1]) as u64 * 1000;
+    if classes.iter().all(|s| s.reach_more_mm() == 0)
         || along >= reach
         || across.unsigned_abs() > reach
-        || ends[1].abs_diff(ends[0]) < classes[0].room_mm(classes[1]) as u64 * 1000
-        || (clear(0, preferred.unwrap_or(across)) && clear(1, preferred.unwrap_or(-across)))
+        || ends[1].abs_diff(ends[0]) < room
     {
-        return preferred;
+        return kept;
     }
-    let limit = (reach * reach - along * along).isqrt() as i64;
-    let width = limit.min(across.abs().saturating_add(extra));
-    if width < across.abs() {
-        return preferred;
+    let said = kept.unwrap_or(entry(across, -across));
+    if clear(0, said[0]) && clear(1, said[1]) {
+        return Some(said);
     }
-    let side = width * preferred.unwrap_or(across).signum();
-    [side, -side]
-        .into_iter()
-        .find(|&s| clear(0, s) && clear(1, s))
-        .or(preferred)
+    let places = |i: usize, side: i64| -> Vec<[i64; 2]> {
+        let own = own[i].iter().map(|&[along, off]| [along, side * off]);
+        own.filter(|&p| clear(i, p)).collect()
+    };
+    // Nearer to their holds can be nearer to each other.
+    let roomy = |a: [i64; 2], b: [i64; 2]| {
+        let square = |k: usize| u128::from(a[k].abs_diff(b[k])).pow(2);
+        square(0) + square(1) >= u128::from(room).pow(2)
+    };
+    let pair = |front: i64, back: i64| {
+        let (fronts, backs) = (places(0, front), places(1, back));
+        let with = |f: [i64; 2]| backs.iter().find(|&&b| roomy(f, b)).map(|&b| [f, b]);
+        fronts.into_iter().find_map(with)
+    };
+    let first = preferred.unwrap_or(across).signum();
+    let other = if preferred.is_some() { first } else { -first };
+    pair(first, other)
+        .or_else(|| pair(first, first))
+        .or_else(|| pair(-first, -first))
+        .or(kept)
 }
 
 /// What a load's entry says of where its crew stands (its `crew` section, #9006): none when it says nothing, refused
@@ -4000,7 +4220,7 @@ fn stations(
     entries: &Json,
     kind: &Name,
     bodies: &[(Id, replica::kinds::sizes::Size)],
-    same_side: impl FnOnce(i64, [i64; 2]) -> Option<i64>,
+    beside: impl FnOnce(i64, [i64; 2], [Vec<[i64; 2]>; 2]) -> Option<[[i64; 2]; 2]>,
 ) -> R<Vec<Vec3>> {
     if bodies.len() < 2 || bodies.len() > load.most() {
         return Err(refusal("crew.size", "the load needs a grip per carrier"));
@@ -4049,30 +4269,35 @@ fn stations(
             None => (front_x, back_x),
         };
         let across = front_x;
-        let side = if bodies.len() == 2
+        let holds = end_contacts(load);
+        // Its hold: the front's is the one ahead.
+        let own = |i: usize, along: i64| {
+            holds.map_or(vec![], |h| {
+                stand_offs(load, bodies[i].1, [along, across.abs()], h[1 - i])
+            })
+        };
+        let chosen = if bodies.len() == 2
             && across != 0
             && back_x == -across
             && across.unsigned_abs() <= load.half_length as u64
         {
-            same_side(across, [back, front])
+            beside(across, [back, front], [own(0, front), own(1, back)])
         } else {
             None
         };
-        return [
-            [front, side.unwrap_or(front_x)],
-            [back, side.unwrap_or(back_x)],
-        ]
-        .into_iter()
-        .chain(sides.iter().map(|(_, p)| *p))
-        .map(|[along, cross]| {
-            let a = Load::stand_at([0, 0], axis, [along, 0]);
-            let b = Load::stand_at([0, 0], axis, [0, cross]);
-            Vec3::new(a[0], 0, a[1])
-                .plus(Vec3::new(b[0], 0, b[1]))
-                .and_then(|d| d.plus(Vec3::new(center.x, 0, center.z)))
-                .map_err(|_| invalid_station())
-        })
-        .collect();
+        return chosen
+            .unwrap_or([[front, front_x], [back, back_x]])
+            .into_iter()
+            .chain(sides.iter().map(|(_, p)| *p))
+            .map(|[along, cross]| {
+                let a = Load::stand_at([0, 0], axis, [along, 0]);
+                let b = Load::stand_at([0, 0], axis, [0, cross]);
+                Vec3::new(a[0], 0, a[1])
+                    .plus(Vec3::new(b[0], 0, b[1]))
+                    .and_then(|d| d.plus(Vec3::new(center.x, 0, center.z)))
+                    .map_err(|_| invalid_station())
+            })
+            .collect();
     }
     let holds = grips::assign(
         grips,
@@ -4323,7 +4548,9 @@ mod station_tests {
             ),
             (
                 kept(there(true), Until::At(0)),
-                format!("{place}: 07:9 is in the way. {wait} once 07:9 has moved, or a minute on."),
+                format!(
+                    "{place}: 07:9 is in the way. {wait} once 07:9 has moved, or a minute on. Next, both wait."
+                ),
             ),
             (
                 kept(there(false), Until::Ground),
@@ -4549,7 +4776,7 @@ mod station_tests {
                 &entries,
                 &full,
                 &bodies.map(|id| (id, replica::kinds::sizes::Size::Standard)),
-                |_, _| None,
+                |_, _, _| None,
             )
             .unwrap();
             // The client's: its long axis and middle, and its line on the plan, its + end ahead.
@@ -4599,7 +4826,7 @@ mod station_tests {
                 &entries,
                 full,
                 &bodies.map(|id| (id, replica::kinds::sizes::Size::Standard)),
-                |_, _| None,
+                |_, _, _| None,
             )
         };
         // #9070: as far along it as its entry's `crew.carry_mm` says, `crew.put_off_mm` off its line, the front on
@@ -4658,7 +4885,7 @@ mod station_tests {
                 &entries,
                 &full,
                 &bodies.map(|id| (id, replica::kinds::sizes::Size::Standard)),
-                |_, _| None,
+                |_, _, _| None,
             )
         };
         let crew = |e: &mut Json, v: &str| {
@@ -4731,13 +4958,11 @@ mod station_tests {
     fn extreme_stations_do_not_reach_clearance_geometry() {
         use replica::kinds::sizes::Size::Medium;
         let far = i64::MAX / 1000 * 1000;
-        for (ends, across) in [([-far, far], 450_000), ([-850_000, 850_000], far)] {
+        for (ends, off) in [([-far, far], 450_000), ([-850_000, 850_000], far)] {
             assert_eq!(
                 working_side(
-                    [-1_197_000, 1_197_000],
-                    ends,
-                    [Medium; 2],
-                    across,
+                    ([-1_197_000, 1_197_000], ends, [Medium; 2]),
+                    (off, [vec![[ends[1], off]], vec![[ends[0], off]]]),
                     None,
                     |_, _| panic!("unbounded clearance probe")
                 ),
@@ -4752,46 +4977,119 @@ mod station_tests {
         assert_eq!(end_contacts(&load), None);
     }
 
+    /// #8145: a wider body stands as far off a long part as it needs to be clear of it, and near enough to its hold to
+    /// have as much to spare in its reach; the usual body stands where the entry says.
+    #[test]
+    fn a_wider_body_stands_as_far_off_a_part_as_its_own_body_needs() {
+        use replica::kinds::sizes::Size::{Large, Medium, Small, Standard};
+        let load = Load {
+            half_width: 51_000,
+            ..Load::board()
+        };
+        let (reach, hold) = (sim::activity::carry::GRIP_REACH, 1_197_000);
+        let clear = |size: replica::kinds::sizes::Size| {
+            (size.radius_mm() + sim::ground::CUT_ROOM) * 1000 + load.half_width
+        };
+        let at = |size, along| stand_offs(&load, size, [along, 450_000], hold);
+        for along in [hold, 850_000, 760_000] {
+            assert_eq!(at(Standard, along), [[along, 450_000]]);
+            assert_eq!(at(Small, along), [[along, 450_000]]);
+            // Five centimetres each way, and the end of its reach further than that.
+            let [there, off] = at(Medium, along)[0];
+            assert_eq!(off, clear(Medium) + 50_000);
+            assert!((off + 50_000).pow(2) + (hold - there).pow(2) <= reach.pow(2));
+        }
+        // Beside its hold it stays; where the entry has it too little to spare, it goes nearer; from the back too.
+        assert_eq!(at(Medium, hold)[0][0], hold);
+        assert_eq!(at(Medium, 760_000)[0][0], 860_000);
+        let back = stand_offs(&load, Medium, [-760_000, 450_000], -hold);
+        assert_eq!(back[0], [-860_000, clear(Medium) + 50_000]);
+        // Whichever place it is, its hold is in reach from there and the part is clear of it.
+        for size in [Medium, Large] {
+            let places = at(size, 760_000);
+            assert!(!places.is_empty());
+            for [along, off] in places {
+                assert!(off >= clear(size) && off.pow(2) + (hold - along).pow(2) <= reach.pow(2));
+            }
+        }
+        assert!(at(Medium, hold - reach).is_empty());
+        assert!(stand_offs(&load, Medium, [hold, 800_000], hold).is_empty());
+        let wide = Load {
+            half_width: i64::MAX,
+            ..load
+        };
+        assert!(stand_offs(&wide, Medium, [hold, 450_000], hold).is_empty());
+    }
+
     #[test]
     fn side_by_side_places_need_room_for_both_workers() {
-        use replica::kinds::sizes::Size::{Large, Medium, Standard};
+        use replica::kinds::sizes::Size::{self, Large, Medium, Standard};
         let grips = [-1_197_000, 1_197_000];
         let ends = [-850_000, 850_000];
-        let choose = |classes, preferred, clear: fn(usize, i64) -> bool| {
-            working_side(grips, ends, classes, 450_000, preferred, clear)
+        let load = Load {
+            half_width: 25_500,
+            ..Load::board()
         };
+        let said = 450_000;
+        let own = |size, i: usize| stand_offs(&load, size, [ends[1 - i], said], grips[1 - i]);
+        let choose = |classes: [Size; 2], preferred, clear: fn(usize, [i64; 2]) -> bool| {
+            let own = [own(classes[0], 0), own(classes[1], 1)];
+            working_side((grips, ends, classes), (said, own), preferred, clear)
+        };
+        let entry = |front: i64, back: i64| Some([[850_000, front], [-850_000, back]]);
         // A wide pair fits together inside the end posts but not beside
         // the holders on the opposite side. Keep both end grips in reach.
-        let inner = |_: usize, s: i64| s <= -478_000;
-        assert_eq!(choose([Medium; 2], None, inner), Some(-560_000));
-        assert_eq!(choose([Medium; 2], Some(450_000), inner), Some(-560_000));
+        let inner = |_: usize, p: [i64; 2]| p[1] <= -478_000;
+        let [along, wide] = own(Medium, 0)[0];
+        assert_eq!(along, 850_000);
+        assert_eq!(choose([Medium; 2], None, inner), entry(-wide, -wide));
+        assert_eq!(choose([Medium; 2], Some(said), inner), entry(-wide, -wide));
+        let outer = |_: usize, p: [i64; 2]| p[1] >= 478_000;
+        assert_eq!(choose([Medium; 2], None, outer), entry(wide, wide));
+        // #8145: where the entry says when nobody is in the way there, else each as far off as it needs itself, on
+        // opposite sides when both are free.
+        let all = |_: usize, _: [i64; 2]| true;
+        assert_eq!(choose([Medium; 2], None, all), entry(said, -said));
+        assert_eq!(choose([Medium; 2], Some(said), all), entry(said, said));
+        let beside = |_: usize, p: [i64; 2]| p[1].abs() >= 478_000;
+        assert_eq!(choose([Medium; 2], None, beside), entry(wide, -wide));
+        assert_eq!(choose([Medium; 2], Some(said), beside), entry(wide, wide));
+        // The next of its own places where the first is not clear.
+        let past = |_: usize, p: [i64; 2]| p[1].abs() >= 478_000 && p[0].abs() > 850_000;
+        let next = own(Medium, 0)[1];
         assert_eq!(
-            choose([Medium; 2], None, |_, s| s >= 478_000),
-            Some(560_000)
+            choose([Medium; 2], None, past),
+            Some([next, next.map(|v| -v)])
         );
-        assert_eq!(choose([Medium; 2], None, |_, _| true), None);
         assert_eq!(choose([Medium; 2], None, |_, _| false), None);
         // A space clear at just one end is not a working side.
         assert_eq!(choose([Medium; 2], None, |i, _| i == 0), None);
-        assert_eq!(
-            choose([Medium; 2], Some(-450_000), |_, _| false),
-            Some(-450_000)
-        );
+        let none = |_: usize, _: [i64; 2]| false;
+        assert_eq!(choose([Medium; 2], Some(-said), none), entry(-said, -said));
         assert_eq!(choose([Standard; 2], None, inner), None);
-        assert_eq!(choose([Standard; 2], Some(450_000), inner), Some(450_000));
-        let width = choose([Medium, Large], None, |_, s| s > 588_000).unwrap();
-        let reach = sim::activity::carry::GRIP_REACH;
-        assert!(width.pow(2) + (grips[0] - ends[0]).pow(2) <= reach.pow(2));
-        assert_eq!(
-            working_side(
-                [-550_000, 550_000],
-                [-350_000, 350_000],
-                [Medium; 2],
-                450_000,
-                None,
-                inner
-            ),
-            None
+        assert_eq!(choose([Standard; 2], Some(said), inner), entry(said, said));
+        // Each stands as far off as it needs itself.
+        let each = |i: usize, p: [i64; 2]| p[1] > [478_000, 588_000][i];
+        let two = [own(Medium, 0)[0], own(Large, 1)[0]];
+        assert_eq!(choose([Medium, Large], None, each), Some(two));
+        let near = ([-550_000, 550_000], [-350_000, 350_000], [Medium; 2]);
+        let here = [vec![[350_000, said]], vec![[-350_000, said]]];
+        assert_eq!(working_side(near, (said, here), None, inner), None);
+        // Holds inside the ends: nearer to them is nearer to each other, and the two keep their room.
+        let (grips, ends) = ([-300_000, 300_000], [-600_000, 600_000]);
+        let own = |i: usize| stand_offs(&load, Large, [ends[1 - i], said], grips[1 - i]);
+        let choose = |clear: fn(usize, [i64; 2]) -> bool| {
+            let pair = (grips, ends, [Large; 2]);
+            working_side(pair, (said, [own(0), own(1)]), None, clear).expect("a place each")
+        };
+        let first = own(0)[0];
+        assert_eq!(first[0], 400_000);
+        assert_eq!(choose(beside), [first, first.map(|v| -v)]);
+        let [front, back] = choose(outer);
+        assert!(own(0).contains(&front) && own(1).contains(&back));
+        assert!(
+            front[0] - back[0] >= Large.room_mm(Large) * 1000,
+            "{front:?} {back:?}"
         );
     }
 

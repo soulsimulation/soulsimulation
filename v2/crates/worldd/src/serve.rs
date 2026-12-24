@@ -3350,9 +3350,11 @@ fn begins_anew(e: &Refusal) -> bool {
 }
 
 impl Again {
-    /// #9833: whether this world still holds its claim, asked of the store before an archiver begins anew and before a
-    /// refused call is tried again: once another process holds it (`claim-taken`) the archive is that one's to write, and
-    /// this archiver ends for good. A store that does not say is `store-unreachable`, so nothing is written then either.
+    /// #9833: whether this world still holds its claim, asked of the store before an archiver begins anew, before a
+    /// refused call is tried again, and right before each write into the private archive or over a public file that holds
+    /// something else ([`Again::put`]): once another process holds it (`claim-taken`) the archive is that one's to write,
+    /// and this archiver ends for good. A store that does not say is `store-unreachable`, so nothing is written then
+    /// either, and the call is tried again.
     fn still_ours(&self) -> Result<(), Refusal> {
         let Some(ours) = &self.ours else {
             return Ok(());
@@ -3447,6 +3449,10 @@ impl Store for Again {
         let mut unanswered = false;
         let result = self
             .answered(|| {
+                // The private archive's keys do not say which process wrote them, and what is closed there stays.
+                if key.starts_with("archive/") {
+                    self.still_ours()?;
+                }
                 let tried = match self.store.put(key, bytes, when) {
                     Err(e)
                         if e.name == "precondition-failed"
@@ -3455,6 +3461,7 @@ impl Store for Again {
                         match self.store.get(key)? {
                             Some(old) if old.bytes == bytes => Ok(old.etag),
                             Some(old) if when == When::Absent && history_mutable_key(key) => {
+                                self.still_ours()?;
                                 self.store.put(key, bytes, When::Is(&old.etag))
                             }
                             Some(_) if when == When::Absent => Err(Refusal {
@@ -5393,7 +5400,8 @@ fn serve(args: &[String]) -> R<()> {
     let base_record = resumed.as_ref().map_or(0, |(_, r)| *r);
     // The body classes' grounds were cut with the towns (S12), each once, the planner given a copy.
     stamp("body classes");
-    crate::kept_ways::tell(&dir, &mut town);
+    // Made again after each edit, by the edit checker (#9127).
+    let kept_ways = worldd::kept_ways::tell(&dir, &mut town);
     // The world's entry (C3): `world.json`'s `entry`, else the first place it lists for a Soul. The ground that holds
     // it is the main ground: a stand point or a restart is never put in ground no walk from there reaches.
     let int = |v: &Json| match v {
@@ -5819,6 +5827,7 @@ fn serve(args: &[String]) -> R<()> {
     cfg.served_activities = Some((served_path, served_from));
     cfg.no_reach = Arc::new(no_reach);
     cfg.place_classes = Some(place_classes);
+    cfg.kept_ways = Some(kept_ways);
 
     let ground = built.ground;
     cfg.join = Some(Join {
@@ -8038,14 +8047,16 @@ mod tests {
                     Ok(a)
                 });
                 move || {
-                    opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let anew = opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0;
                     BATCH_BYTES.set(4 << 10);
+                    // The count is the process's. A world started a second time is another process; here its archiver
+                    // opens beside the first one, whose open object is rightly counted.
                     match measures::ARCHIVE_OPEN.now() {
-                        (0, 0) => open(),
-                        left => Err(Refusal {
+                        left if anew && left != (0, 0) => Err(Refusal {
                             name: "test-open-object-left",
                             detail: format!("{left:?} counted between two archivers"),
                         }),
+                        _ => open(),
                     }
                 }
             };
@@ -8373,6 +8384,157 @@ mod tests {
             let said = measures::ARCHIVE.said();
             let want = "{\"state\":\"stopped\",\"fault\":\"claim-taken: ";
             assert!(said.starts_with(want), "{refused}: {said}");
+            let _ = std::fs::remove_dir_all(&world.dir);
+        }
+    }
+
+    /// #9833: a world is started a second time while its first process still runs (a move, a restored copy): the second
+    /// holds the claim now. The first ends and would write its last piece; it writes nothing more into the private
+    /// archive, and the second's holds the whole history, whether it opened before the first ended or after.
+    #[test]
+    fn i9833_a_world_started_a_second_time_has_its_archive_to_itself() {
+        use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        for (fork, together) in [(false, true), (true, false)] {
+            let what = format!("fork {fork}, both open at once: {together}");
+            let first = Staged::new("archiver-first", fork);
+            let second = Staged::new("archiver-second", fork);
+            assert!(first.parts == second.parts, "one world");
+            let most = first.parts.len() * 3 / 4;
+            // How far the closed objects reach once the first `most` parts are taken, and what is in the open one.
+            let (closed, open) = {
+                let memory = directoryd::directory::store::Memory::default();
+                let mut a = first.open(&memory).unwrap();
+                for (n, p) in first.parts[..most].iter().enumerate() {
+                    a.push(n as u64, p.clone()).unwrap();
+                }
+                (a.durable_cursor(), a.packer.open_records())
+            };
+            assert!(closed > 0 && closed < most as u64, "{closed} of {most}");
+            assert!(open.0 > 0, "the first has a piece left to write");
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let taken = Arc::new(AtomicBool::new(false));
+            let begins = |world: &Staged, ours: directoryd::backup::May| {
+                let reach = Arc::new(AtomicU64::new(0));
+                let told = Arc::clone(&reach);
+                let mut work = world.at_work_with(&s, "w", ours, move |n| told.store(n, SeqCst));
+                for (n, p) in world.parts[..most].iter().enumerate() {
+                    work.off.take(n as u64, p, false);
+                }
+                until("its closed objects reach as far", || {
+                    reach.load(SeqCst) == closed
+                });
+                // Nothing of the first is on its way any more when the claim is taken from it.
+                until("it has taken every part", || {
+                    measures::ARCHIVE_OPEN.now() == open
+                });
+                work
+            };
+            let asked = Arc::clone(&taken);
+            let ours = move || match asked.load(SeqCst) {
+                false => Ok(()),
+                true => Err(Refusal {
+                    name: worldd::backup_claim::TAKEN,
+                    detail: "staged".into(),
+                }),
+            };
+            let old = begins(&first, Box::new(ours));
+            taken.store(true, SeqCst);
+            let private = || -> Vec<String> {
+                let keys = s.paths().into_iter();
+                keys.filter(|k| k.contains("/archive/")).collect()
+            };
+            let held = private();
+            let new = together.then(|| begins(&second, Box::new(|| Ok(()))));
+            let (_, ended) = old.ends();
+            assert_eq!(ended.expect_err("it ends").name, "claim-taken", "{what}");
+            assert_eq!(private(), held, "{what}: the first writes nothing more");
+            let mut new = new.unwrap_or_else(|| begins(&second, Box::new(|| Ok(()))));
+            for (n, p) in second.parts.iter().enumerate().skip(most) {
+                new.off.take(n as u64, p, false);
+            }
+            let (again, ended) = new.ends();
+            ended.expect("the second goes on");
+            second.is_whole(&again, &what);
+            let _ = std::fs::remove_dir_all(&first.dir);
+            let _ = std::fs::remove_dir_all(&second.dir);
+        }
+    }
+
+    /// #9833: a public file that is there with other bytes is written over only by the process that holds the claim.
+    #[test]
+    fn i9833_a_public_file_is_written_over_only_with_the_claim() {
+        let dir = std::env::temp_dir().join(format!("archiver-over-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+        let again = |name: &str, ours: directoryd::backup::May| {
+            Again::new(Staged::store(&s, "w"), dir.join(name), Vec::new()).claimed(ours)
+        };
+        let key = "history/everyone/counts/year/56";
+        let [one, two, three] = [1, 2, 3].map(|year| {
+            use replica::history::events::{Counts, Span};
+            Counts::new(Span::Year(year)).to_bytes().unwrap()
+        });
+        let holds = again("holds", Box::new(|| Ok(())));
+        holds.put(key, &one, When::Absent).unwrap();
+        holds.put(key, &two, When::Absent).unwrap();
+        let ours = || {
+            Err(Refusal {
+                name: worldd::backup_claim::TAKEN,
+                detail: "staged".into(),
+            })
+        };
+        let lost = again("lost", Box::new(ours));
+        let refused = lost.put(key, &three, When::Absent).unwrap_err();
+        assert_eq!(refused.name, "claim-taken");
+        let there = holds.get(key).unwrap().unwrap().bytes;
+        assert_eq!(there, two, "only the one that holds the claim");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #9833: a store that does not say whose the claim is stops neither the world nor the archiver: nothing is written
+    /// into the private archive meanwhile, the same call is tried again, and once the store says so it holds everything.
+    #[test]
+    fn i9833_an_archiver_that_cannot_ask_for_its_claim_writes_nothing_and_goes_on_later() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        for fork in [false, true] {
+            let world = Staged::new("archiver-unasked", fork);
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let (silent, open) = (
+                Arc::new(AtomicBool::new(false)),
+                Arc::new(AtomicBool::new(false)),
+            );
+            let (asked, opened) = (Arc::clone(&silent), Arc::clone(&open));
+            let ours = move || match asked.load(SeqCst) {
+                false => Ok(()),
+                true => Err(Refusal {
+                    name: "store-error",
+                    detail: "staged: no answer".into(),
+                }),
+            };
+            let told = move |_| opened.store(true, SeqCst);
+            let mut work = world.at_work_with(&s, "w", Box::new(ours), told);
+            until("it is open", || open.load(SeqCst));
+            silent.store(true, SeqCst);
+            let private = || -> Vec<String> {
+                let keys = s.paths().into_iter();
+                keys.filter(|k| k.contains("/archive/")).collect()
+            };
+            let held = private();
+            for (n, p) in world.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            work.behind("staged: no answer");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert_eq!(private(), held, "fork {fork}: nothing is written unasked");
+            silent.store(false, SeqCst);
+            let opens = Arc::clone(&work.opens);
+            let (again, ended) = work.ends();
+            ended.expect("it goes on");
+            assert_eq!(opens.load(SeqCst), 1, "fork {fork}: the call alone waited");
+            world.is_whole(&again, &format!("fork {fork}, unasked for a while"));
             let _ = std::fs::remove_dir_all(&world.dir);
         }
     }

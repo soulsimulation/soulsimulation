@@ -3,9 +3,16 @@
 // The lock is `<file>.lock` (tools/world-launcher/world-machines.mjs `tryLock`, which says whose it is and when it is taken
 // over), the same one the switch of an old world's page takes (tools/world-launcher/v2-switch.mjs). A writer waits 5 s
 // for a living owner, then refuses `world-route-update-busy`; a lock that grows old is named by the watcher (../watch/look.mjs).
+import { existsSync } from 'node:fs';
 import { access, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { readWorldRoutes, tryLock, unlock } from '../../origin/world-routes.mjs';
+import { readWorldRoutes } from '../../origin/world-routes.mjs';
+
+// The lock is this folder's own copy (install.sh `ops`), never the installed origin's: a move back to an older release
+// lays that release's origin first, and its ops only with its placement, which may wait (v2/docs/release.md). An origin
+// up to 0.197 knows no lock, and nothing here would load beside it.
+const { tryLock, unlock } = await import(existsSync(new URL('./world-machines.mjs', import.meta.url))
+  ? './world-machines.mjs' : '../../../../tools/world-launcher/world-machines.mjs');
 
 /** Takes `lock`, waiting until `until` for a living owner; resolves the words it holds. */
 async function take(lock, until) {

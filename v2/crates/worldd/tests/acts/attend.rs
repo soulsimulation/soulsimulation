@@ -30,8 +30,9 @@ const NOTICE: &str = "test:timed_notice";
 const HELD_POST: &str = "test:held_post";
 const QUESTION: &str = "eden:conference_question";
 const CHEST: &str = "eden:chest";
+const LOCKERS: &str = "eden:lockers";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 16] = [
+const KINDS: [&str; 17] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
@@ -48,6 +49,7 @@ const KINDS: [&str; 16] = [
     HELD_POST,
     QUESTION,
     CHEST,
+    LOCKERS,
 ];
 
 /// #6774: the hall's audience floor (40 standing places in rows of eight facing its stage) 12 m west and 6 m south of
@@ -241,6 +243,7 @@ fn pinned(kind: &str) -> String {
         HELD_POST => 0x4e,
         QUESTION => 0x4f,
         CHEST => 0x50,
+        LOCKERS => 0x51,
         _ => 0x42,
     };
     full(kind, n)
@@ -273,6 +276,7 @@ fn entry(kind: &str) -> Json {
             include_str!("../../../../../content/kinds/conference/conference_question.json")
         }
         CHEST => include_str!("../../../../../content/kinds/storage/chest.json"),
+        LOCKERS => include_str!("../../../../../content/kinds/storage/lockers.json"),
         _ => include_str!("../../../../../content/kinds/seating/bench.json"),
     })
     .unwrap()
@@ -446,6 +450,12 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             chest_keeper::chest(),
             CHEST,
             chest_keeper::chest_at(),
+            BTreeMap::new(),
+        ),
+        (
+            chest_keeper::lockers(),
+            LOCKERS,
+            chest_keeper::lockers_at(),
             BTreeMap::new(),
         ),
     ]
@@ -2954,6 +2964,52 @@ fn refused_with(
     (name, String::from_utf8_lossy(words).into_owned())
 }
 
+/// #9990: `play_on` is for the piano's player. Asked by a Soul that is not, it names the act that makes it one, and that
+/// act is done, and then `play_on`. While the first plays, the second is told what stands in the way, and no act that
+/// would be refused in turn; `stop` gives up a part that is the first's, so it names no way to it.
+#[test]
+fn i9990_an_act_for_a_part_names_the_act_that_gives_the_part() {
+    let (world, ..) = hall_world(
+        "piano-part",
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let send = |who, n, verb| intent_bytes(who, n, verb, Some(piano()), BTreeMap::new());
+    let (name, words) = refused_with(&world, (1, 20), send(w1(), 1, "eden:play_on"));
+    println!("#9990 nobody plays: {name}: {words}");
+    assert_eq!(name, "not-permitted");
+    assert_eq!(
+        words,
+        "who may: its player, and it has none now; next: play"
+    );
+    let (done, t, _) = run_to(&world, 600, Some((21, send(w1(), 2, "eden:play"))));
+    assert!(matches!(done, Some(Ok(_))), "playing: {done:?}");
+    let (done, t, _) = run_to(&world, t + 60, Some((t + 1, send(w1(), 3, "eden:play_on"))));
+    assert!(matches!(done, Some(Ok(_))), "played on: {done:?}");
+
+    let (name, words) = refused_with(&world, (t + 1, t + 20), send(w2(), 1, "eden:play_on"));
+    println!("#9990 another plays: {name}: {words}");
+    assert_eq!(name, "not-permitted");
+    assert!(
+        words.contains("; play makes you that, but not now: its music is calm"),
+        "{words}"
+    );
+    assert!(words.ends_with("; next: choose another act"), "{words}");
+    let (name, words) = refused_with(&world, (t + 21, t + 40), send(w2(), 2, "eden:stop"));
+    println!("#9990 another's to stop: {name}: {words}");
+    assert_eq!(name, "not-permitted");
+    assert!(
+        words.starts_with("who may: its player") && words.ends_with("; next: choose another act"),
+        "{words}"
+    );
+    assert!(!words.contains("makes you that"), "{words}");
+    world.stop();
+}
+
 /// #8122: one Soul plays the piano from its bench, so another's `play_primo`, which needs the bench free too, is refused.
 /// The answer says the bench is taken, that no other place will do, and to wait until it is free, and never who is on
 /// it. The first gets up and goes, and the same act is done.
@@ -3241,7 +3297,7 @@ mod entry_end;
 #[path = "about_link.rs"]
 mod about_link;
 
-/// #9526: a locked chest's keeper, and who sees inside.
+/// #9526, #10069: the keeper of a locked chest or lockers, and who sees inside.
 #[path = "chest_keeper.rs"]
 mod chest_keeper;
 

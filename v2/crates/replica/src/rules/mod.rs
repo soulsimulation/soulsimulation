@@ -46,6 +46,7 @@ pub mod json;
 mod select;
 
 use json::Value;
+pub use select::stated_value;
 
 /// The closed list of needs.
 pub const NEEDS: [&str; 14] = [
@@ -66,7 +67,7 @@ pub const NEEDS: [&str; 14] = [
 ];
 
 /// The closed list of reasons a verdict of `no` names (`link_full` comes from working out effects, not a need).
-pub const REASONS: [&str; 19] = [
+pub const REASONS: [&str; 20] = [
     "field_differs",
     "slot_taken",
     "out_of_reach",
@@ -85,6 +86,7 @@ pub const REASONS: [&str; 19] = [
     "motion_unsaid",
     "needs_souls",
     "none_selected",
+    "tied_to_itself",
     "bad_input",
 ];
 
@@ -138,6 +140,48 @@ fn who_link(form: &Value) -> Option<&str> {
         .filter(|w| w.obj().is_some())
         .and_then(|w| w.get("link"))
         .and_then(Value::str)
+}
+
+/// The argument whose thing a `link` effect ties this thing to (`"from": {"arg": <name>}`, #9211); none for any other.
+pub fn ties_to(e: &Value) -> Option<&str> {
+    match e.get("change").and_then(Value::str) {
+        Some("link") => arg_ref(e.get("from")),
+        _ => None,
+    }
+}
+
+/// The ends of link `m.link` on `node` a `linked` or `unlinked` need `m` counts: every one, or with `side` those of the
+/// ties the node made itself (`own`) or of those others made to it (`other`). See [`ends_by`].
+fn counted_ends<'n>(node: Option<&'n Value>, m: &Value) -> Option<Vec<&'n Value>> {
+    ends_by(
+        node,
+        &key_of(m.get("link")),
+        m.get("side").and_then(Value::str),
+    )
+}
+
+/// The ends of link `ty` on `node`, those of `side` alone by its `owned`. `None` when who made them is not in the input.
+/// Two things may each be tied to the other: one end for each tie.
+fn ends_by<'n>(node: Option<&'n Value>, ty: &str, side: Option<&str>) -> Option<Vec<&'n Value>> {
+    let list = |of: &str| {
+        has(node.and_then(|n| n.get(of)), ty)
+            .and_then(Value::arr)
+            .map(|l| l.iter().collect::<Vec<_>>())
+    };
+    let mut all = list("links").unwrap_or_default();
+    if all.is_empty() || side.is_none() {
+        return Some(all);
+    }
+    let own = list("owned")?;
+    if side == Some("own") {
+        return Some(own);
+    }
+    for end in own {
+        if let Some(at) = all.iter().position(|e| strict_eq(e, end)) {
+            all.remove(at);
+        }
+    }
+    Some(all)
 }
 
 /// Whether a later effect of `f` links again the link its effect `k` unlinks (a turn passed on, a floor taken over), so
@@ -1033,6 +1077,12 @@ fn place_of(nodes: Option<&Value>, id: &str) -> Option<String> {
     None
 }
 
+/// Whether an act must give an argument its form `takes`: nothing chooses it (`select`) and it states no value of its
+/// own ([`stated_value`]).
+pub fn must_be_given(take: Option<&Value>) -> bool {
+    has(take, "select").is_none() && take.and_then(stated_value).is_none()
+}
+
 /// Decides `input` (`{kinds, act, state, asker}`, the case shape with the kinds by name). Never panics.
 pub fn decide(input: &Value) -> Value {
     let part = |k| input.get(k);
@@ -1343,6 +1393,9 @@ impl<'a> Rules<'a> {
                 }
             }
         }
+        if let Some(no) = self.tie_refused(form) {
+            return no;
+        }
         let read = Value::Arr(std::mem::take(&mut self.read));
         match first_unknown {
             // An unknown's read set is everything read: the needs after it were met too, or it would be a no.
@@ -1356,6 +1409,32 @@ impl<'a> Rules<'a> {
             }
             None => Value::object([("verdict", Value::s("yes")), ("read", read)]),
         }
+    }
+
+    /// Why the thing an argument names cannot be what form `form` ties this thing to (#9211): it is this thing itself, or it
+    /// is no thing (a body, a place). One the input does not hold, or whose kind it does not, is left to the world.
+    fn tie_refused(&self, form: &Value) -> Option<Value> {
+        for e in effects_of(form) {
+            let Some(arg) = ties_to(e) else { continue };
+            let Some(to) = has(self.args(), arg).filter(|v| v.str().is_some()) else {
+                continue;
+            };
+            if to.str() == Some(self.this_id().as_str()) {
+                let detail = vec![
+                    ("link".into(), e.get("link").cloned().unwrap_or(Value::Null)),
+                    ("arg".into(), Value::s(arg)),
+                ];
+                return Some(self.no("tied_to_itself", -1, detail, Value::Null));
+            }
+            let node = self.node(Some(to));
+            let owner = self.entry_of(node).and_then(|k| k.get("owner"));
+            if node.and_then(|n| n.get("hands")).is_some_and(Value::truthy)
+                || owner.is_some_and(|o| o.str() != Some("thing"))
+            {
+                return Some(self.bad(-1, "not_a_thing", vec![("arg".into(), Value::s(arg))]));
+            }
+        }
+        None
     }
 
     /// Whether the actor is an end of this thing's link `ty`, itself or its one Soul; `None` when this thing's links
@@ -1433,11 +1512,9 @@ impl<'a> Rules<'a> {
                     if !self.sees(def.get("audience")) {
                         return true;
                     }
-                    let ends: &[Value] = this
-                        .and_then(|t| t.get("links"))
-                        .and_then(|l| l.get(ty))
-                        .and_then(Value::arr)
-                        .unwrap_or(&[]);
+                    let Some(ends) = counted_ends(this, m) else {
+                        return true;
+                    };
                     let on = if m.get("end").and_then(Value::str) == Some("actor") {
                         self.state
                             .get("actor")
@@ -1725,11 +1802,13 @@ impl<'a> Rules<'a> {
                 if !self.sees(def.get("audience")) {
                     return false;
                 }
-                let ends: &[Value] = this
-                    .and_then(|t| t.get("links"))
-                    .and_then(|l| l.get(ty))
-                    .and_then(Value::arr)
-                    .unwrap_or(&[]);
+                // Another thing's ties are not this thing's forms' to make or take down.
+                if m.get("side").and_then(Value::str) == Some("other") {
+                    return false;
+                }
+                let Some(ends) = counted_ends(this, m) else {
+                    return false;
+                };
                 let mine = m.get("end").and_then(Value::str) == Some("actor");
                 let now = if mine {
                     usize::from(
@@ -1908,7 +1987,7 @@ impl<'a> Rules<'a> {
             let takes = g.and_then(|g| g.get("takes")).filter(|t| t.obj().is_some());
             let needed: Vec<Value> = sorted(takes)
                 .into_iter()
-                .filter(|k| has(has(takes, k), "select").is_none())
+                .filter(|k| must_be_given(has(takes, k)))
                 .map(Value::s)
                 .collect();
             let clean = stands == Standing::Clean;
@@ -2264,8 +2343,9 @@ impl<'a> Rules<'a> {
                 })
     }
 
-    /// A field of the place this thing stands in, read through its link to the place, never from the tree: a parent
-    /// means lifetime and frame only (T2). A refusal names no fix: nothing this kind does changes the place.
+    /// A field of the place this thing stands in, or of the thing it is tied to, read through its link to it, never from
+    /// the tree: a parent means lifetime and frame only (T2). Of a link from a thing only the tie this thing made itself
+    /// is read, never one another made to it (#9211). A refusal names no fix: nothing this kind does changes the other.
     fn place_state(&mut self, n: &Value, i: i128, this: &Value, entry: &Value) -> Outcome {
         let ty = key_of(n.get("link"));
         let Some(def) = has(entry.get("links"), &ty) else {
@@ -2278,13 +2358,16 @@ impl<'a> Rules<'a> {
         if index_only(Some(this)) {
             return Outcome::Unknown(self.unknown(i, &this_id, "link", &ty, true));
         }
-        let ends = has(this.get("links"), &ty).and_then(Value::arr);
-        let count = ends.map_or(0, |l| i128::try_from(l.len()).unwrap_or(i128::MAX));
+        let own = (def.get("from").and_then(Value::str) == Some("thing")).then_some("own");
+        let Some(ends) = ends_by(Some(this), &ty, own) else {
+            return Outcome::Unknown(self.unknown_side(i, &this_id, &ty, own));
+        };
+        let count = i128::try_from(ends.len()).unwrap_or(i128::MAX);
         self.push(
             format!("{this_id}/link/{}", js_text(def.get("n"))),
             Value::Int(count),
         );
-        let Some(first) = ends.and_then(|l| l.first()) else {
+        let Some(first) = ends.first() else {
             let detail = vec![
                 ("link".into(), Value::Str(ty)),
                 ("count".into(), Value::Int(count)),
@@ -2768,7 +2851,7 @@ impl<'a> Rules<'a> {
                 let takes = f.get("takes").filter(|t| t.obj().is_some());
                 let needed: Vec<Value> = sorted(takes)
                     .into_iter()
-                    .filter(|k| has(has(takes, k), "select").is_none())
+                    .filter(|k| must_be_given(has(takes, k)))
                     .map(Value::s)
                     .collect();
                 if needed.is_empty() {
@@ -3035,6 +3118,16 @@ impl<'a> Rules<'a> {
         ))
     }
 
+    /// Unknown, as the input does not say who made the ties of link `ty` of `node` (#9211).
+    fn unknown_side(&mut self, i: i128, node: &str, ty: &str, side: Option<&str>) -> Value {
+        let mut v = self.unknown(i, node, "link", ty, false);
+        if let (Value::Obj(e), Some(side)) = (&mut v, side) {
+            let at = e.iter().position(|(k, _)| k == "read").unwrap_or(e.len());
+            e.insert(at, ("side".into(), Value::s(side)));
+        }
+        v
+    }
+
     fn link(&mut self, n: &Value, i: i128, this: &Value, entry: &Value, want: bool) -> Outcome {
         let ty = key_of(n.get("link"));
         let Some(def) = has(entry.get("links"), &ty) else {
@@ -3047,10 +3140,12 @@ impl<'a> Rules<'a> {
         if index_only(Some(this)) {
             return Outcome::Unknown(self.unknown(i, &this_id, "link", &ty, true));
         }
-        let list = has(this.get("links"), &ty);
-        let count = list
-            .and_then(Value::arr)
-            .map_or(0, |l| i128::try_from(l.len()).unwrap_or(i128::MAX));
+        let side = n.get("side");
+        let Some(list) = counted_ends(Some(this), n) else {
+            let side = side.and_then(Value::str);
+            return Outcome::Unknown(self.unknown_side(i, &this_id, &ty, side));
+        };
+        let count = i128::try_from(list.len()).unwrap_or(i128::MAX);
         self.push(
             format!("{this_id}/link/{}", js_text(def.get("n"))),
             Value::Int(count),
@@ -3063,7 +3158,7 @@ impl<'a> Rules<'a> {
         let fix = if n.get("end").and_then(Value::str) == Some("actor") {
             // Whether the actor is one of the ends (only its author takes a note down; a Soul signs a line once).
             let actor = self.state.get("actor").cloned().unwrap_or(Value::Null);
-            if includes(list, &actor) == want {
+            if list.iter().any(|e| strict_eq(e, &actor)) == want {
                 return Outcome::Ok;
             }
             // Not on it: linking is a fix only while the link has room; another's place is not this actor's to free.
@@ -3076,6 +3171,8 @@ impl<'a> Rules<'a> {
             if (count > 0) == want {
                 return Outcome::Ok;
             }
+            // A tie another thing made is that thing's to take down, and one it has not made is its own to make.
+            let others = side.and_then(Value::str) == Some("other");
             // An unlink that takes the actor off leaves `count - 1` ends: it meets a need for none only when the actor
             // is an end, that leaves none and the link moves to nobody else (`to`); an unlink from all leaves none; one
             // that a later effect links again leaves no fewer.
@@ -3083,7 +3180,8 @@ impl<'a> Rules<'a> {
             self.form_fix(
                 entry,
                 |e, f, k| {
-                    meets(e)
+                    !others
+                        && meets(e)
                         && (want
                             || !relinks(f, k, None)
                                 && match e.get("from").and_then(Value::str) {
@@ -3095,15 +3193,10 @@ impl<'a> Rules<'a> {
             )
         };
         let reason = if want { "not_linked" } else { "already_linked" };
-        Outcome::No(self.no(
-            reason,
-            i,
-            vec![
-                ("link".into(), Value::Str(ty)),
-                ("count".into(), Value::Int(count)),
-            ],
-            fix,
-        ))
+        let mut detail = vec![("link".to_owned(), Value::Str(ty))];
+        detail.extend(side.map(|s| ("side".to_owned(), s.clone())));
+        detail.push(("count".to_owned(), Value::Int(count)));
+        Outcome::No(self.no(reason, i, detail, fix))
     }
 
     /// One end may be linked to at most `most_per` things of this kind under one parent (one signature per guestbook,
