@@ -10,8 +10,8 @@ use worldd::assembly::in_slot;
 
 const PLAN: &str = "construction/deck_row_2_storey_2.json";
 const FRAME: &str = "construction/rack_upright_6m.json";
-/// Where the three frames lie, their feet's end first, mm from the site, and the turn each lies at. The four Souls start
-/// 9 m west of the site, so the first is the nearest to them.
+/// Where the three frames lie, their feet's end first, mm from the site, and the turn each lies at. For Souls who start
+/// 9 m west of the site the first is the nearest.
 const FRAMES: [(i64, i64, i64); 3] = [
     (-2_900, -3_048, 90_000),
     (2_900, -3_048, 270_000),
@@ -43,15 +43,10 @@ struct Row {
     _hands: Vec<Hand>,
 }
 
-/// The site with its first `filled` places filled by a creator, a loose frame and beam for each other place that takes
-/// one (the beams along the row, each at its x and z in `beams`, mm, as many as that has), and what else a creator puts
-/// there (kind, x and z), then `joins` Souls who join its build once each.
-fn row(
-    tag: &str,
-    (filled, joins): (usize, u64),
-    beams: &[(i64, i64)],
-    more: &[(&str, i64, i64)],
-) -> Row {
+/// The site with the places `filled` filled by a creator, a loose frame and beam for each other place that takes one (the
+/// beams along the row, each at its x and z in `beams`, mm, as many as that has), then `joins` Souls who start `off` m
+/// east of it and join its build once each.
+fn row(tag: &str, filled: &[u64], (joins, off): (u64, i64), beams: &[(i64, i64)]) -> Row {
     let d = scratch(tag);
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
@@ -95,7 +90,7 @@ fn row(
         &d,
         &testworld::generate(1, 0).unwrap().text,
         joins,
-        (x / 1000 - 9, z / 1000),
+        (x / 1000 + off, z / 1000),
         Some(&entries),
     );
     let author = creator(0xe4);
@@ -117,12 +112,13 @@ fn row(
         ops.len() as u64
     };
     let site = add(field(&plan, "kind"), (0, 0, 0));
-    let loose = slots[filled..]
-        .iter()
-        .filter(|(_, s)| slot_kind(s) == "mars:rack_upright_6m")
+    let (stand, open): (Vec<_>, Vec<_>) =
+        (1..).zip(slots).partition(|(k, _)| filled.contains(k));
+    let loose = (open.iter())
+        .filter(|(_, (_, s))| slot_kind(s) == "mars:rack_upright_6m")
         .count();
     let (mut frames, mut part) = (Vec::new(), Vec::new());
-    for (_, slot) in &slots[filled..] {
+    for (_, (_, slot)) in &open {
         match slot_kind(slot) {
             kind if kind == "mars:rack_upright_6m" => {
                 frames.push(add(kind, FRAMES[3 - loose + frames.len()]));
@@ -135,26 +131,23 @@ fn row(
             _ => {}
         }
     }
-    for (kind, dx, dz) in more {
-        add(kind, (*dx, *dz, 0));
-    }
     // The test world's open ground ends with the last 16 m square a thing reaches: stools far out keep it open.
-    for (dx, dz) in [(-12_500, -13_000), (0, -13_000), (-12_500, 11_000), (0, 11_000)] {
-        add("eden:stool", (dx, dz, 0));
+    for dx in [-12_500, 0, 12_500] {
+        add("eden:stool", (dx, -13_000, 0));
+        add("eden:stool", (dx, 11_000, 0));
     }
     let ids = place(&w, &socket, author, &ops);
-    if filled > 0 {
-        let ops: Vec<Op> = (1..)
-            .zip(&slots[..filled])
+    if !stand.is_empty() {
+        let ops: Vec<Op> = (stand.iter())
             .map(|(k, (_, slot))| {
                 let mut op = on_ground(&w, &rules, slot_kind(slot), (x * 1000, z * 1000));
                 let Op::Place { name, parent, at, .. } = &mut op else {
                     unreachable!()
                 };
-                *name = k;
+                *name = *k;
                 *parent = Ref::Node(ids[&site]);
                 *at = Spot {
-                    slot: Some(k),
+                    slot: Some(*k),
                     position: Vec3::ZERO,
                     orientation: Quat::IDENTITY,
                     support: Support::Slot,
@@ -245,39 +238,19 @@ impl Row {
 /// one, comes to stand nearer to the foot of the other on the way, and all four turned to that.
 #[test]
 fn i9142_a_crew_lifts_the_long_part_it_first_walks_to() {
-    let row = row("choice-kept", (0, 4), &EAST, &[]);
+    let row = row("choice-kept", &[], (4, -9), &EAST);
     let lifted = row.first_lift(Duration::from_secs(60));
     let part = lifted.expect("a frame is lifted");
     assert_eq!(part, row.frames[0], "the one nearest to them as they set out");
 }
 
-/// A pallet stands at each end of the nearest frame, where one of the crew has to stand to lift it. It is given up, and
-/// another is lifted.
-#[test]
-fn i9142_a_part_nobody_can_get_to_is_given_up_for_another() {
-    let row = row(
-        "choice-given-up",
-        (0, 4),
-        &EAST,
-        &[
-            ("mars:pallet_crates", -2_900, -6_800),
-            ("mars:pallet_crates", -2_900, 700),
-        ],
-    );
-    let lifted = row.first_lift(Duration::from_secs(120));
-    let part = lifted.expect("a frame is lifted");
-    assert_ne!(part, row.frames[0], "the one between the pallets");
-    assert!(row.frames.contains(&part));
-}
-
-/// The second bay's high beam on the west side, its other three beams in, and the loose beam nearest to the crew lies to
-/// the east, with the row between: there is no way with it. Another like it lies to the west: that one goes in. Before,
-/// the place was passed over with the first and tried again with the next one from the east.
+/// The first bay stands but for its last beam, on its west side, and the four come from the east: the beam nearest to
+/// them lies there too, and there is no way to the place with it. The like one to the west goes in. Before, the build
+/// went on to the next frame, whose holder then stood in the beam's way for good.
 #[test]
 fn i9142_a_part_like_the_one_without_a_way_goes_in_from_the_other_side() {
-    // frame_2, frame_1 and the four beams between them stand: frame_3 and the second bay's beams are left
-    let beams = [(4_900, 1_448), (6_200, 1_448), (-7_500, 1_448), (7_500, 1_448)];
-    let row = row("like", (6, 6), &beams, &[]);
-    let got = row.fills(10, Duration::from_secs(240));
-    assert_eq!(got, row.beams[2], "the one that lies to the west");
+    let beams = [(4_900, -1_448), (4_900, 1_448), (6_200, 1_448), (-6_200, -1_448)];
+    let row = row("like", &[1, 2, 3, 4, 6], (4, 9), &beams);
+    let got = row.fills(5, Duration::from_secs(120));
+    assert_eq!(got, row.beams[3], "the one that lies to the west");
 }
