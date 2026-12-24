@@ -270,7 +270,8 @@ fn rests(tree: &Tree, ground: Id, mut node: Id) -> Option<bool> {
         if node == ground || plain(n.kind().as_str()) == FLOOR {
             return Some(true);
         }
-        if sim::ground::scene::carried(tree, h) {
+        // #4932: one that is driven has its riders in its places all along.
+        if sim::ground::scene::carried(tree, h) && !sim::ground::scene::under_way(n.fields()) {
             return Some(false);
         }
         n.place()?;

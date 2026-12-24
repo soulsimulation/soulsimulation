@@ -236,6 +236,12 @@ fn nearest(met: &mut Met, by: Option<Micros>, who: Option<Id>) {
     }
 }
 
+/// Whether the walkers' ground was read with `thing` on its way, so without it.
+fn away(town: &Town, thing: Id) -> bool {
+    let n = town.tree.handle(thing).and_then(|h| town.tree.node(h));
+    n.is_some_and(|n| sim::ground::scene::under_way(n.fields()))
+}
+
 fn radius(c: &Controller, body: Id) -> i64 {
     let size = c.build(body).map_or(Size::Standard, |b| b.size);
     size.radius_mm() * 1000
@@ -243,8 +249,8 @@ fn radius(c: &Controller, body: Id) -> i64 {
 
 /// What a thing's entry says of being driven over level ground.
 struct Says {
-    /// The drive seat's number, in the entry's order.
-    seat: u64,
+    /// The number of the place it is driven from, in the entry's order.
+    drive: u64,
     speed: i64,
     turn: Option<i64>,
     /// Half its width and half its length, by its bounds, µm.
@@ -262,14 +268,14 @@ fn says(entry: &Json) -> Option<Says> {
     };
     let drive = v.get("drive").and_then(Json::str)?;
     let slots = entry.get("slots").and_then(Json::obj)?;
-    let seat = (1u64..).zip(slots).find(|(_, (s, _))| s == drive)?.0;
+    let drive = (1u64..).zip(slots).find(|(_, (s, _))| s == drive)?.0;
     let bounds = entry.get("geometry").and_then(|g| g.get("bounds_mm"));
     let half = match bounds.and_then(Json::arr) {
         Some([x, _, z]) => um(x).zip(um(z)).map(|(x, z)| [x / 2, z / 2]),
         _ => None,
     };
     Some(Says {
-        seat,
+        drive,
         speed: v.get("speed_mm_s").and_then(um)?,
         turn: v.get("turn_mm").and_then(um),
         half,
@@ -287,9 +293,9 @@ fn about([x, z]: Xz) -> sim::ground::scene::Solid {
     }
 }
 
-/// The steer of thing `thing` whose drive seat is slot `seat`, and what it is to the ground.
+/// A driven thing: the number of the place it is driven from, and what it is to the ground.
 struct Driven {
-    seat: u64,
+    drive: u64,
     make: Make,
     /// Where it was placed, on the open ground.
     at: Pose,
@@ -341,7 +347,7 @@ impl Engine {
         let front = place.orientation.rotate(Vec3::new(1 << 20, 0, 0));
         let front = front.map_err(|e| not(&format!("is turned no way: {e:?}")))?;
         Ok(Driven {
-            seat: says.seat,
+            drive: says.drive,
             make,
             at: Pose {
                 at: [place.position.x, place.position.z],
@@ -355,7 +361,11 @@ impl Engine {
         let (surface, tops) = town
             .open_ground()
             .ok_or_else(|| refusal("not-on-open-ground", "the world has no open ground"))?;
-        let own = crate::places::footprint(&town.tree, thing, town.ground);
+        // Where it stood is cut out of the walkers' ground until that is read again without it.
+        let own = match away(town, thing) {
+            true => Vec::new(),
+            false => crate::places::footprint(&town.tree, thing, town.ground),
+        };
         let near = match own.iter().flatten().fold(None::<[Xz; 2]>, |b, p| {
             let [lo, hi] = b.unwrap_or([*p, *p]);
             let on = |k: usize| (lo[k].min(p[k]), hi[k].max(p[k]));
@@ -422,6 +432,12 @@ impl Engine {
         let (node, version) = (town.ground, town.versions.of(town.ground));
         if (self.road.ground.as_ref()).is_some_and(|g| (g.0, g.1) == (node, version)) {
             return;
+        }
+        for (&id, d) in &mut self.road.on {
+            if away(town, id) {
+                d.ground.own.clear();
+                d.ground.near.clear();
+            }
         }
         self.road.ground = town
             .open_ground()
@@ -871,7 +887,7 @@ impl Engine {
             return Err(refusal(
                 "not-aboard",
                 format!(
-                    "{} is not seated in {}; next: get into its drive seat, then steer it",
+                    "{} is not aboard {}; next: sit down where it is driven from, then steer it",
                     show(a.body),
                     show(id)
                 ),
@@ -888,11 +904,11 @@ impl Engine {
             return Ok(());
         }
         let driven = self.driven(live, id, town.ground)?;
-        if slots.in_place(id, driven.seat) != Some((a.body, true)) {
+        if slots.in_place(id, driven.drive) != Some((a.body, true)) {
             return Err(refusal(
-                "not-in-drive-seat",
+                "not-its-driver",
                 format!(
-                    "{} is a passenger: whoever sits in the drive seat of {} steers it; any rider may carrier:stop it",
+                    "{} is a passenger: whoever sits where {} is driven from steers it; any rider may carrier:stop it",
                     show(a.body),
                     show(id)
                 ),
@@ -1078,6 +1094,13 @@ impl Engine {
             }
             Err(r) => eprintln!("worldd: {} does not go on its way: {r}", show(id)),
         }
+    }
+}
+
+impl Road {
+    /// The steer `intent` waits no longer: nor does the way come back for it.
+    pub(super) fn late(&mut self, intent: Id) {
+        self.found.remove(&intent);
     }
 }
 
