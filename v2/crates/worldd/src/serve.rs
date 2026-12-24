@@ -8369,9 +8369,8 @@ mod tests {
             keys.iter().filter_map(of).collect()
         };
         let folder_names = || -> std::collections::BTreeSet<String> {
-            let read = |p: &PathBuf| {
-                replica::history::DayIndex::read(&std::fs::read(p).unwrap()).unwrap()
-            };
+            let read =
+                |p: &PathBuf| replica::history::DayIndex::read(&std::fs::read(p).unwrap()).unwrap();
             let rows = |p| read(p).bundles.into_iter().map(|(_, k, _)| k);
             indexes().iter().flat_map(rows).collect()
         };
@@ -8401,7 +8400,10 @@ mod tests {
         older_go(&mut a, at(0), &mut kept);
         older_go(&mut a, at(60), &mut kept);
         assert!(there().len() < before.len(), "the others went");
-        assert!(named.is_subset(&there()), "what the folder's index names is there");
+        assert!(
+            named.is_subset(&there()),
+            "what the folder's index names is there"
+        );
         blocks.iter().for_each(|b| std::fs::remove_dir(b).unwrap());
         save(&mut a);
         assert_ne!(folder_names(), named);

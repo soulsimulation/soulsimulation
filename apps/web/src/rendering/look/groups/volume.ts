@@ -70,6 +70,8 @@ const FILL_MS = 2;
 const FADE_IN_S = 1.5;
 let lamps: readonly VolumeLamp[] = [], found = '', lookedAt = -Infinity, filling: { fill: VolumeFill; lamps: VolumeLamp[]; outside: VolumeLamp[] } | null = null, fade = 0, version = 0;
 let walls: ShellMask | null = null, building: ShellMask | null = null, shellFound = '', handed: string | null = null;
+/** The shell the light stays in, for the light its walls send back (groups/bounce.ts), which needs it by day too: `wanted`. */
+export const volumeShell = { wanted: false, get now(): ShellMask | null { return walls; } };
 /** For the features that light the same lamps in another way: what the volume shows (on phones: what is painted for
  *  it). `version` goes up with every change of the lamps. */
 export const volumeLamps = { get all() { return lamps; }, get version() { return version; }, clusters: (size: number): LampCluster[] => lampClusters(lamps, size) };
@@ -152,7 +154,8 @@ registerLookFrame({
     const { volume: v, subjects: { box } } = record, light = uniforms.uVolumeLight.value;
     if (changed) { found = shellFound = ''; handed = handed && ''; lookedAt = -Infinity; filling = building = null; }
     if (!box || !(v.strength > 0)) { if (uniforms.uVolume.value || lamps.length || handed !== null) forget(); return; }
-    if (!(night > 0)) { light.setRGB(0, 0, 0); return; } // by day nothing is walked, filled or looked up
+    const day = !(night > 0); if (day) light.setRGB(0, 0, 0);
+    if (day && !(volumeShell.wanted && v.shell.length && tier === 'full')) return; // by day nothing is walked, filled or looked up, but for the shell
     const now = performance.now(), look = !filling && !building && now - lookedAt >= LOOK_AGAIN_MS;
     if (look) lookedAt = now;
     if (tier !== 'full') {
@@ -165,9 +168,10 @@ registerLookFrame({
     if (look) {
       const shell: THREE.Mesh[] | undefined = v.shell.length ? [] : undefined, all = findLamps(scene, record, shell), key = shell?.length ? shellKey(shell) : '';
       if (key !== shellFound || !shell?.length) { shellFound = key; walls = null; if (shell?.length) building = new ShellMask(box, volumeGrid(box, v.cell), shellParts(shell), v.seal); }
-      if (!building) refill(all, record, box);
+      if (!building && !day) refill(all, record, box);
     }
-    if (building?.step(until - performance.now())) { if (building.closed) walls = building; building = null; found = ''; refill(findLamps(scene, record), record, box); }
+    if (building?.step(until - performance.now())) { if (building.closed) walls = building; building = null; found = ''; if (!day) refill(findLamps(scene, record), record, box); }
+    if (day) return;
     if (filling?.fill.step(until - performance.now())) {
       show(filling.fill, box, v.push); lamps = filling.lamps; version++; hand(lamps, filling.outside, v); filling = null;
     }

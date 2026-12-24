@@ -6,7 +6,8 @@
 export const COURSE_STEP_US = 100_000;
 
 /** The replica's `courseAt`: `[x, y, z, vx, vy, vz]` µm and µm a second in the node's parent's frame at world time `t`
- *  µs; throws by name. */
+ *  µs, and of a course that says its headings (a thing driven over the ground, #4932) the yaw it is turned to there about
+ *  +y, millidegrees; throws by name. */
 export type CourseAt = (field: Uint8Array, t: bigint) => ArrayLike<bigint>;
 
 /** Places by node id, flat `[t µs, x, y, z µm, ...]`, in time order; a seat that moves with its cabin (N14) by
@@ -24,6 +25,17 @@ export const COURSE_MAX_PLACES = 36_000;
 /** N14: the key of slot `slot`'s places of node `id` (a ride's seat that moves with its cabin). */
 export const seatKey = (id: string, slot: number) => `${id}#${slot}`;
 
+/** #4932: the key of the ways node `id` faces on its course, each as `[t µs, sin, cos, 0]` of its yaw in millionths, so
+ *  that a way between two is read as a place between two is ([`facingAt`]). */
+export const facingKey = (id: string) => `${id}#facing`;
+
+/** #4932: a record's course field (80) as a node keeps it: `turns` when it says its headings; nothing for an empty one, of
+ *  a thing whose way has ended and that stands where it was put down. */
+export function courseOf(field: unknown, encode: (v: unknown) => Uint8Array): { course?: Uint8Array; turns?: true } {
+  if (field instanceof Map && !field.size) return {};
+  return { course: encode(field), ...(field instanceof Map && field.has(6) ? { turns: true } : {}) };
+}
+
 export function coursePlaces(courseAt: CourseAt, nodes: Iterable<{ id: string; course?: Uint8Array; seats?: Record<number, Uint8Array> }>, from: number, to: number,
   step = COURSE_STEP_US): CoursePlaces {
   const out: CoursePlaces = {};
@@ -31,18 +43,43 @@ export function coursePlaces(courseAt: CourseAt, nodes: Iterable<{ id: string; c
   const times: number[] = [];
   for (let t = Math.max(Math.floor(from / step), Math.ceil(to / step) - COURSE_MAX_PLACES) * step; t < to; t += step) times.push(t);
   times.push(to);
-  const one = (key: string, course: Uint8Array) => {
-    try {
-      const flat: number[] = [];
-      for (const t of times) { const v = courseAt(course, BigInt(Math.floor(t))); flat.push(t, Number(v[0]), Number(v[1]), Number(v[2])); }
-      out[key] = flat;
-    } catch { /* a course the replica refuses is not moved */ }
+  const one = (key: string, course: Uint8Array, facing?: string) => {
+    const read = (i: number) => { try { return courseAt(course, BigInt(Math.floor(times[i]))); } catch { return null; } };
+    // a course the replica refuses is not moved; one that began within the span has its places from there on
+    let first = times.length - 1;
+    if (!read(first)) return;
+    if (read(0)) first = 0;
+    for (let lo = 0; first - lo > 1;) { const mid = (lo + first) >> 1; if (read(mid)) first = mid; else lo = mid; }
+    const flat: number[] = [], faces: number[] = [];
+    for (let i = first; i < times.length; i++) {
+      const v = read(i);
+      if (!v) return;
+      flat.push(times[i], Number(v[0]), Number(v[1]), Number(v[2]));
+      if (facing && v.length > 6) { const yaw = Number(v[6]) / 180_000 * Math.PI; faces.push(times[i], Math.sin(yaw) * 1e6, Math.cos(yaw) * 1e6, 0); }
+    }
+    out[key] = flat;
+    if (facing && faces.length) out[facing] = faces;
   };
   for (const n of nodes) {
-    if (n.course) one(n.id, n.course);
+    if (n.course) one(n.id, n.course, facingKey(n.id));
     for (const [slot, c] of Object.entries(n.seats ?? {})) one(seatKey(n.id, Number(slot)), c);
   }
   return out;
+}
+
+type OnCourse = { id: string; course?: Uint8Array; seats?: Record<number, Uint8Array> };
+
+/** #4932: the same over a stretch of the past in which things set out and are put down: `nodes` as they were at `from`, then
+ *  each change's; each way is read from the change that wrote it to the next one of its thing. */
+export function coursesOver(courseAt: CourseAt, nodes: Iterable<OnCourse>, changes: Iterable<{ at: number; nodes: Iterable<OnCourse>; removed: Iterable<string> }>,
+  from: number, to: number): CoursePlaces {
+  const out = new Map<string, number[]>(), on = new Map<string, { node: OnCourse; since: number }>();
+  const ends = (id: string, at: number) => { const w = on.get(id); if (w) keepPlaces(out, coursePlaces(courseAt, [w.node], w.since, at)); on.delete(id); };
+  const goes = (node: OnCourse, since: number) => { ends(node.id, since); if (node.course || node.seats) on.set(node.id, { node, since }); };
+  for (const n of nodes) goes(n, from);
+  for (const c of changes) { for (const id of c.removed) ends(id, c.at); for (const n of c.nodes) goes(n, c.at); }
+  for (const id of [...on.keys()]) ends(id, to);
+  return Object.fromEntries(out);
 }
 
 /** First-day round 4: how far ahead `courseLeaves` looks for a still thing to move on, world µs. */
@@ -102,3 +139,13 @@ export function placeAt(flat: readonly number[] | undefined, t: number): [number
   const a = lo * 4, b = hi * 4, f = (t - flat[a]) / (flat[b] - flat[a]);
   return [flat[a + 1] + (flat[b + 1] - flat[a + 1]) * f, flat[a + 2] + (flat[b + 2] - flat[a + 2]) * f, flat[a + 3] + (flat[b + 3] - flat[a + 3]) * f];
 }
+
+/** #4932: the yaw about +y (radians) `flat`, a node's [`facingKey`] places, has it turned to at world time `t`. */
+export function facingAt(flat: readonly number[] | undefined, t: number): number | null {
+  const at = placeAt(flat, t);
+  return at && Math.atan2(at[0], at[1]);
+}
+
+/** #4932: where a thing whose course has ended was until its last posted place, played out before it is drawn where it
+ *  was put down (the page draws a little behind the records); null after that. */
+export const lastWay = (flat: readonly number[] | undefined, t: number) => (flat && t < flat[flat.length - 4] ? placeAt(flat, t) : null);

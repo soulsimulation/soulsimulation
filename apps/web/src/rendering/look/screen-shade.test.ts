@@ -12,7 +12,7 @@ function view(floats: boolean, ratio = 1) {
     renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) }, setRenderTarget: (t: typeof to) => { to = t; }, render: () => { filled.push(to ? `${to.width}x${to.height}` : 'canvas'); } } as unknown as THREE.WebGLRenderer;
   const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer, scene, available: true, worlds: {} });
   const draw = () => {
-    look.frame({ camera: new THREE.PerspectiveCamera(), light: { setLookScale() {} } as unknown as Daylight, daylight: 1, night: 0, hour: 12, dt: 0, seconds: 0, target: new THREE.Vector3(), shot: true });
+    look.frame({ camera: new THREE.PerspectiveCamera(), light: { setLookScale() {} } as unknown as Daylight, daylight: 1, night: 0, hour: 12, dt: 0, seconds: 0, target: new THREE.Vector3(), shot: true, groundHeight: () => null });
     sceneFinish.get(scene)!.finish({ renderer, camera: new THREE.PerspectiveCamera(), target: new THREE.WebGLRenderTarget(160, 80, { depthTexture: new THREE.DepthTexture(160, 80) }), output: null, contact: new THREE.Texture(), strength: 0.6 });
   };
   return { look, scene, draw, filled };

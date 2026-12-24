@@ -2141,7 +2141,9 @@ fn i10267_a_busy_hour_keeps_each_minute_once_and_a_few_copies_of_the_open_one() 
     assert!(gone > 600, "{gone} older copies went");
     // The world stands still: the last ones go too, and each minute is there once, as the index names it.
     let still = began + std::time::Duration::from_secs(3600) + grace;
-    a.shelf.let_go(still, grace, |_| BTreeSet::new(), |_| Ok(())).expect("lets go");
+    a.shelf
+        .let_go(still, grace, |_| BTreeSet::new(), |_| Ok(()))
+        .expect("lets go");
     let (bundles, rows) = bundles_and_rows(&store);
     assert_eq!(bundles, rows.into_iter().map(|(_, k)| k).collect());
     assert_eq!(bundles.len(), 60);
@@ -2326,13 +2328,18 @@ fn i10267_an_older_copy_that_stays_goes_later_or_with_the_next_start() {
             began + std::time::Duration::from_secs(s),
             std::time::Duration::from_secs(60),
         );
-        a.shelf.let_go(at, grace, |_| BTreeSet::new(), |_| match ours {
-            true => Ok(()),
-            false => Err(Refusal {
-                name: "claim-taken",
-                detail: String::new(),
-            }),
-        })
+        a.shelf.let_go(
+            at,
+            grace,
+            |_| BTreeSet::new(),
+            |_| match ours {
+                true => Ok(()),
+                false => Err(Refusal {
+                    name: "claim-taken",
+                    detail: String::new(),
+                }),
+            },
+        )
     };
     let queue = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
     let q = queue.clone();
