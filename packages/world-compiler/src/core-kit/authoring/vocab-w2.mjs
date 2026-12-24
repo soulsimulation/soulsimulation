@@ -201,6 +201,23 @@ const rail = [
         box([0, 1.3, 0], [2.0, 0.2, 7.4], 'stripe'), cbox([0, 3.35, -2.5], [2.3, 0.12, 2.6], 'roof'), sph([0, 2.0, 3.42], 0.16, 'lamp', { seg: 5, glow: 0.8 }), cyl([0.3, 2.75, 1.5], 0.1, 0.3, 'iron', { seg: 6 })])].map((s) => ({ ...s, at: [s.at[0], s.at[1] - 0.42, s.at[2]], ...(s.pivot ? { pivot: [s.pivot[0], s.pivot[1] - 0.42, s.pivot[2]] } : {}) })),
     palette: { frame: '#2a2725', iron: '#3a3c3e', paint: '#2f5a4a', brass: C.brass, roof: '#2a2725', glass: C.glass, lamp: C.lamp, smoke: '#d8d6d2', stripe: C.mustard },
     slots: [seat('driver', [0.5, 0.98, -2.4], 0), seat('fireman', [-0.5, 0.98, -2.4], 0)], components: { carrier: { seats: 2 }, sound: sound('engine', { when: 'on', radius: 40, volume: 0.5 }) } }),
+  // #10182: the engine as one that runs with a crew: its cab is open at both sides and glazed all round, so who drives is
+  // seen from outside and nobody gets in through a wall. Outline, wheels and seats are the first one's.
+  { ...vocabDef({ ...RAILV, name: 'locomotive', synonyms: ['train', 'engine', 'steam engine', 'loco', 'steam train', 'choo choo', 'open cab engine'],
+    description: 'A small steam locomotive (8 m long along z) whose wheels sit on the rails: a round boiler, a tall chimney that smokes while the fire is up, a cowcatcher and a cab open at both sides. Two crew seats; it pulls rail-wagons along a railway.',
+    actuators: [['power', { default: true }]], label: 'the engine', ranges: { sx: [0.9, 1.1], sy: [0.85, 1.2], sz: [0.7, 1.3] },
+    shapes: [box([0, 0.53, 0], [1.9, 0.3, 7.6], 'frame'), ...[-2.6, -0.9, 0.9, 2.6].flatMap((z) => [wheel(-0.72, 0.42, z, 0.42, 0.14, 'iron', 10), wheel(0.72, 0.42, z, 0.42, 0.14, 'iron', 10)]),
+      cyl([0, 1.53, 1.2], 0.85, 4.6, 'paint', { pitch: PI / 2, seg: 12 }), sph([0, 1.53, 3.5], 0.85, 'iron', { scale: [1, 1, 0.2], seg: 10 }), cyl([0, 2.78, 2.7], 0.22, 0.9, 'iron', { r2: 0.3, seg: 8 }), sph([0, 2.43, 0.8], 0.3, 'brass', { seg: 6 }),
+      cbox([0, 0.71, -2.4], [2.1, 0.08, 2.2], 'iron'), cbox([0, 2.93, -2.4], [2.3, 0.12, 2.4], 'roof'),
+      // the cab: the boiler's wall with a window over it, a low back, low sides with a gap where one steps in, four posts
+      box([0, 1.3, -1.33], [2.1, 1.14, 0.06], 'paint'), glassBox([0, 2.37, -1.33], [1.96, 0.98, 0.03]), box([0, 1.1, -3.47], [2.1, 0.74, 0.06], 'paint'),
+      ...[-1.02, 1.02].flatMap((x) => [box([x, 1.1, -3.13], [0.06, 0.74, 0.66], 'paint'), box([x, 1.1, -1.66], [0.06, 0.74, 0.64], 'paint'), box([x, 1.49, -3.13], [0.09, 0.05, 0.66], 'brass'), box([x, 1.49, -1.66], [0.09, 0.05, 0.64], 'brass'),
+        box([x, 1.82, -1.34], [0.07, 2.14, 0.07], 'paint'), box([x, 1.82, -3.46], [0.07, 2.14, 0.07], 'paint'), box([x, 0.4, -2.4], [0.2, 0.05, 0.7], 'iron')]),
+      ...[-0.5, 0.5].flatMap((x) => [cbox([x, 0.935, -2.4], [0.44, 0.09, 0.42], 'seat'), box([x, 0.82, -2.4], [0.12, 0.14, 0.12], 'iron')]),
+      extrude([0, 0.13, 3.85], [[-0.9, 0], [0.9, 0], [0, 0.55]], 0.25, 'iron', { pitch: -PI / 2 }), sph([0, 1.53, 3.72], 0.16, 'lamp', { seg: 5, glow: 0.8 }),
+      ...withRole('light', [0, 3.18, 2.7], [sph([0, 3.48, 2.7], 0.4, 'smoke', { seg: 6, when: '@on' }), sph([0.1, 4.18, 2.3], 0.55, 'smoke', { seg: 6, when: '@on' }), sph([0.2, 4.98, 1.7], 0.7, 'smoke', { seg: 6, when: '@on' })])],
+    palette: { frame: '#2a2725', iron: '#3a3c3e', paint: '#2f5a4a', brass: C.brass, roof: '#2a2725', glass: C.glass, lamp: C.lamp, smoke: '#d8d6d2', seat: '#8a5a3a' },
+    slots: [seat('driver', [0.5, 0.98, -2.4], 0), seat('fireman', [-0.5, 0.98, -2.4], 0)], components: { carrier: { seats: 2 }, sound: sound('engine', { when: 'on', radius: 40, volume: 0.5 }) } }), version: 2 },
   vocabDef({ ...RAILV, name: 'mine-cart', synonyms: ['minecart', 'tub', 'ore cart', 'mine car', 'wagon tub', 'rail cart'],
     description: 'A small iron mine cart (1.6 m long, 1.2 m tall) on four flanged wheels that sit on rail-track; a riveted tub that holds ore or coal.',
     ranges: { sx: [0.8, 1.3], sy: [0.8, 1.3], sz: [0.8, 1.3] }, conventions: ['stretch', 'paint', 'wear'],

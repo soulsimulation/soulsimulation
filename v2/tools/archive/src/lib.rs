@@ -552,8 +552,8 @@ pub struct Packer<S: Store> {
     head_etag: Option<String>,
     base: Option<[u8; 32]>,
     pub writes: Writes,
-    /// For [`Packer::took`]: the based manifests' rows, and the last closed object read (its first record, its
-    /// records), kept while records already taken are sent again.
+    /// For [`Packer::took`]: the manifests' rows, and the last closed object read (its first record, its records), kept
+    /// while records already taken are sent again.
     rows: Option<Vec<Row>>,
     read: Option<(u64, Vec<Vec<u8>>)>,
 }
@@ -706,10 +706,10 @@ impl<S: Store> Packer<S> {
         Ok(())
     }
 
-    /// Whether a based archive took record `n` as `bytes` (M20, #5554): from the open object, or from the closed one
+    /// Whether the archive took record `n` as `bytes` (M20, #5554): from the open object, or from the closed one
     /// that holds it, read back from the store and checked against its manifest. A start sends again the records
-    /// since the log's last cut, in order, so the based manifests' rows are read once and the last object read is
-    /// kept, until a new record comes.
+    /// since the log's last cut, in order, so the manifests' rows from there on are read once and the last object read
+    /// is kept, until the last closed record is sent again or a new one comes.
     fn took(&mut self, n: u64, bytes: &[u8]) -> R<bool> {
         if n >= self.next {
             return Ok(false);
@@ -726,8 +726,9 @@ impl<S: Store> Packer<S> {
             .as_ref()
             .is_some_and(|(first, records)| n >= *first && n - first < records.len() as u64)
         {
-            if self.rows.is_none() {
-                self.rows = Some(self.closed_rows()?);
+            let covers = |rows: &Vec<Row>| rows.last().is_some_and(|r| r.first <= n);
+            if !self.rows.as_ref().is_some_and(covers) {
+                self.rows = Some(self.closed_rows(n)?);
             }
             let Some(r) = self
                 .rows
@@ -737,6 +738,8 @@ impl<S: Store> Packer<S> {
             else {
                 return Ok(false);
             };
+            // The object read before goes first: two are never held at once.
+            self.read = None;
             let object = get(&self.store, &r.key)?;
             if sha256(&object) != r.sha256 {
                 return refuse("archive-hash", r.key.clone());
@@ -744,24 +747,33 @@ impl<S: Store> Packer<S> {
             let s = Segment::read(&object)?;
             self.read = Some((s.first, s.records));
         }
-        Ok(self.read.as_ref().is_some_and(|(first, records)| {
+        let same = self.read.as_ref().is_some_and(|(first, records)| {
             n.checked_sub(*first)
                 .and_then(|i| records.get(i as usize))
                 .map(Vec::as_slice)
                 == Some(bytes)
-        }))
+        });
+        if n + 1 == self.open_first {
+            (self.rows, self.read) = (None, None);
+        }
+        Ok(same)
     }
 
-    /// Every closed object's row, read from the newest manifest back to the first: newest first.
-    fn closed_rows(&self) -> R<Vec<Row>> {
-        let mut rows = Vec::new();
+    /// The row of each closed object of this epoch from the one that holds record `from` on, read from the newest
+    /// manifest back: newest first.
+    fn closed_rows(&self, from: u64) -> R<Vec<Row>> {
+        let mut rows: Vec<Row> = Vec::new();
         let mut manifest = self.day.as_ref().map(|(m, _)| m.clone());
         while let Some(m) = manifest {
+            let own = m.rows.into_iter().rev().filter(|r| r.epoch == self.epoch);
+            rows.extend(own);
+            if rows.last().is_some_and(|r| r.first <= from) {
+                break;
+            }
             manifest = match &m.previous {
                 Some(key) => Some(Manifest::read(&get(&self.store, key)?)?),
                 None => None,
             };
-            rows.extend(m.rows.into_iter().rev());
         }
         Ok(rows)
     }
@@ -2033,9 +2045,7 @@ impl<S: Store> Archiver<S> {
                 ),
             );
         }
-        let epoch = self.packer.epoch;
-        let mut rows = self.packer.closed_rows()?;
-        rows.retain(|r| r.epoch == epoch);
+        let mut rows = self.packer.closed_rows(0)?;
         rows.reverse();
         let mut at = 0;
         for r in rows {
@@ -2149,17 +2159,18 @@ impl<S: Store> Archiver<S> {
         }
         Ok(())
     }
+    /// Takes record `n` of the log. One already archived has to be the one that is archived (#9833): a log that differs is
+    /// refused, `archive-source-mismatch`, never passed over, or the archive would go on from another life of the world.
     pub fn push(&mut self, n: u64, bytes: Vec<u8>) -> R<()> {
+        if n < self.packer.next && !self.packer.took(n, &bytes)? {
+            return refuse(
+                "archive-source-mismatch",
+                format!("record {n} is archived with other bytes"),
+            );
+        }
         if let Some((tree, _)) = &mut self.based {
             if n < self.packer.next {
-                return if self.packer.took(n, &bytes)? {
-                    Ok(())
-                } else {
-                    refuse(
-                        "archive-source-mismatch",
-                        "duplicate physical source differs",
-                    )
-                };
+                return Ok(());
             }
             if n != self.packer.next {
                 return refuse("archive-gap", "physical source does not follow");

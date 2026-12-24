@@ -46,7 +46,7 @@ const MADE_BIN = process.env.MADE_BIN ? resolve(process.env.MADE_BIN) : BIN;
 const MADE_ROOT = process.env.MADE_ROOT ? resolve(process.env.MADE_ROOT) : null;
 const NAME = 'pond-village', SLUG = 'made-before', CREATOR = `${'ab'.repeat(16)}:1`, SCOPE = 'cd'.repeat(16);
 /** What a world's start reads beside its log (world_restore.rs SUPPORT and the header). */
-const SUPPORT = ['world.json', 'facts.json', 'facts.courses', 'header', 'header.kinds', 'world.kinds', 'boot', 'bodies.json', 'births.json', 'entry.json', 'moves.json', 'stock.json', 'library', 'entries', 'entries.held', 'hatches'];
+const SUPPORT = ['world.json', 'facts.json', 'facts.courses', 'header', 'header.kinds', 'world.kinds', 'boot', 'bodies.json', 'births.json', 'entry.json', 'moves.json', 'stock.json', 'library', 'entries', 'entries.held', 'entries.shown', 'hatches'];
 
 const sh = (program, args, opt = {}) => spawnSync(program, args, { encoding: 'utf8', timeout: 600_000, maxBuffer: 1 << 28, ...opt });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

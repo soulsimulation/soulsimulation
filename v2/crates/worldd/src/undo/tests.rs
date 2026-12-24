@@ -230,7 +230,8 @@ impl W {
     /// hands an edit's and an undo's.
     fn install(&mut self, mut maps: PreparedMaps, part: Arc<Part>) {
         let map = maps.checker.take();
-        self.walkers.install(maps.live, &part).expect("installed");
+        let live = maps.live.take().expect("prepared");
+        self.walkers.install(live, &part).expect("installed");
         self.checker.add(Taken {
             seed: None,
             parts: vec![Committed {

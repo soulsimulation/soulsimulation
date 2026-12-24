@@ -1801,8 +1801,9 @@ fn i9990_an_act_that_gives_a_part_is_named_with_what_it_takes() {
 
 /// #9480: `walk to it, then ask again` says where to stand as a fact (field 9), and the world takes it: walked to that
 /// node and point, the same act is no longer out of reach, and says what it sought. The words are the same with the
-/// fact and without it. It is left out when no way on foot leads near the thing, when somebody stands there, and for a
-/// thing a closed container keeps from the asker, which is answered as not there.
+/// fact and without it. Where somebody stands there it is another side of the thing (#10315), which holds as well. It is
+/// left out when no way on foot leads near the thing, and for a thing a closed container keeps from the asker, which is
+/// answered as not there.
 #[test]
 fn i9480_walk_to_it_says_where_and_the_act_is_in_reach_from_there() {
     let kinds = || {
@@ -1875,7 +1876,7 @@ fn i9480_walk_to_it_says_where_and_the_act_is_in_reach_from_there() {
     assert_eq!(name, "thing.none-selected", "in reach from there");
     assert_eq!(stand, None);
     w.run.stop();
-    // Somebody else goes to stand there: no place is named that a walk could not end at.
+    // Somebody else goes to stand there: another side of it is named, and the act is in reach from there too.
     let mut w = world(town, vec![create(tray, TRAY, ground(), far)]);
     let (.., stand) = ask(&mut w, 1);
     assert_eq!(stand, Some(s), "the same place for the same ask");
@@ -1883,7 +1884,16 @@ fn i9480_walk_to_it_says_where_and_the_act_is_in_reach_from_there() {
         .expect("the other walks to the place named");
     let (name, said, taken) = ask(&mut w, 1_300);
     assert_eq!((name.as_str(), said.as_str()), ("out-of-reach", words));
-    assert_eq!(taken, None, "somebody stands there");
+    let side = taken.expect("another side of it, where nobody stands");
+    let apart = |k: usize| (side.at[k] - s.at[k]).pow(2);
+    assert!(
+        apart(0) + apart(2) > 500_000_i64.pow(2),
+        "{side:?}, not {s:?}"
+    );
+    w.one(1_450, 2_400, w1(), "test:walk", side.on, to(side))
+        .expect("the world takes the walk it named");
+    let (name, ..) = ask(&mut w, 2_500);
+    assert_eq!(name, "thing.none-selected", "in reach from that side");
     w.run.stop();
     // A block 5 m wide and deep round it, 8 m off: nowhere in reach of it to stand.
     let walled = || put_reach::walled(-6_000, [2_500, 2_500]);

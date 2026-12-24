@@ -553,7 +553,9 @@ fn a_bicycle_goes_300_m_round_a_wall_and_round_whoever_steps_in_its_way() {
     assert!(gone > 300_000_000, "300 m and the way round the wall");
     let waits: Vec<_> = (ride.said.iter())
         .filter_map(|(at, does)| match does {
-            Some(Does::Waits { on, until, since }) => Some((*at, *on, until - since)),
+            Some(Does::Waits {
+                on, until, since, ..
+            }) => Some((*at, *on, until - since)),
             _ => None,
         })
         .collect();
