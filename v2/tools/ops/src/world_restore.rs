@@ -1286,8 +1286,7 @@ mod tests {
         let ahead = fork_not_ahead(47, 46).expect_err("refused");
         assert_eq!(ahead.name, "restore-archive-ahead");
         assert!(
-            ahead.detail.contains("next record is 47")
-                && ahead.detail.contains("end at record 46"),
+            ahead.detail.contains("next record is 47") && ahead.detail.contains("end at record 46"),
             "{}",
             ahead.detail
         );
