@@ -252,10 +252,10 @@ fn goes(soul: &mut Hand, w: &Seeded, [x, z]: [i64; 2]) -> Got {
     socket_end(&mut soul.s)
 }
 
-/// `soul` picks up the `stool` that stands at `[x, z]` or a metre on, and sets it down at the other of the two: when it
-/// asked for each, and what it was told.
+/// `soul`, whose body is `me`, picks up the `stool` that stands at `[x, z]` or a metre on, and sets it down at the other
+/// of the two: when it asked for each, and what it was told.
 fn carries(
-    soul: &mut Hand,
+    (soul, me): (&mut Hand, Id),
     w: &Seeded,
     stool: Id,
     [x, z]: [i64; 2],
@@ -263,7 +263,6 @@ fn carries(
 ) -> [(&'static str, Instant, Duration, Got); 2] {
     let named = Value::Array(vec![Value::Bytes(b"thing".to_vec()), stool.to_value()]);
     let named = BTreeMap::from([(1, Value::Array(vec![named]))]);
-    let me = body_of(w, soul.soul);
     let at = Instant::now();
     let got = soul.act("eden:pick_up", me, named);
     let up = ("a stool picked up", at, at.elapsed(), got);
@@ -277,7 +276,7 @@ fn carries(
 /// As [`carries`], each asked for until `soul` has the stool, or it lies where it should; and the round of both, with the
 /// walk between them.
 fn carries_until_done(
-    soul: &mut Hand,
+    (soul, me): (&mut Hand, Id),
     w: &Seeded,
     stool: Id,
     [x, z]: [i64; 2],
@@ -285,7 +284,6 @@ fn carries_until_done(
 ) -> Vec<Deed> {
     let named = Value::Array(vec![Value::Bytes(b"thing".to_vec()), stool.to_value()]);
     let named = BTreeMap::from([(1, Value::Array(vec![named]))]);
-    let me = body_of(w, soul.soul);
     let up = Deed::until_done("a stool picked up", || {
         soul.act("eden:pick_up", me, named.clone())
     });
@@ -372,12 +370,13 @@ fn i10418_everybody_has_their_turn() {
                     let mut soul = Hand::new(socket, w, w.souls[k]);
                     let [x, z] = post(k);
                     goes(&mut soul, w, [x, z + z.signum()]);
+                    let me = body_of(w, soul.soul);
                     ready.fetch_add(1, Relaxed);
                     all_there(ready, 10);
                     let stool = nodes[format!("stool{k}").as_str()];
                     let mut deeds = Vec::new();
                     for n in 0..6 {
-                        for deed in carries(&mut soul, w, stool, [x, z], n % 2 == 0) {
+                        for deed in carries((&mut soul, me), w, stool, [x, z], n % 2 == 0) {
                             let (what, at, took, got) = &deed;
                             let at = *at - began;
                             println!(
@@ -530,6 +529,8 @@ fn i10384_how_often_an_edit_is_refused_in_a_busy_world() {
                 };
                 let out = z.signum();
                 goes(&mut soul, w, [x, z + out]);
+                // Once: it reads the whole log, and thirty that do so before each pick-up leave the world no processor.
+                let me = body_of(w, soul.soul);
                 ready.fetch_add(1, Relaxed);
                 for n in 0.. {
                     // About as long as `rest` says, no two alike, so they do not fall into step.
@@ -545,7 +546,7 @@ fn i10384_how_often_an_edit_is_refused_in_a_busy_world() {
                     let at = Instant::now();
                     if k < CARRY {
                         let stool = nodes[format!("stool{k}").as_str()];
-                        let round = carries_until_done(&mut soul, w, stool, [x, z], there);
+                        let round = carries_until_done((&mut soul, me), w, stool, [x, z], there);
                         deeds.lock().unwrap().extend(round);
                     } else if k < CARRY + GATES {
                         let gate = nodes[format!("gate{}", k - CARRY).as_str()];
