@@ -218,11 +218,11 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
   // how far in from the edge of this road, or of one of its look that it meets, whichever is more: no edge runs across a mouth
   const met = wear ? [...new Set(juncs.map((j) => j.other))].filter((o) => o.look === look) : [];
   const inside = (x: number, z: number, e: number) => met.reduce((m, o) => (inBB(o, x, z) ? Math.max(m, o.w / 2 - nearestOn(o.L, x, z).d) : m), e);
-  const rim = (q: number, side: number) => { const [x, z] = at(L, q, (side * w) / 2); return inside(x, z, 0) > 0 ? 0 : Math.min(w / 8, wear * 1.1 * fbm(x, z, 3, 2, 74)); };
+  const rim = (q: number, side: number) => { const [x, z] = at(L, q, (side * w) / 2); return inside(x, z, 0) > 0 ? 0 : Math.min(w / 8, wear * 1.1 * fbm(x, z, 9, 2, 74)); };
   // 1) base ribbon (grout for setts, the surface itself otherwise), in 1 m stations, 3 lanes across; a worn one in 2 m stations,
   // its corners close together at its edges
   const qs = stations(wear ? 2 : kind === 'road' ? 1 : 0.8), across = wear ? [1, 1 - Math.min(0.5, 2 / w), 0.35, -0.35, Math.min(0.5, 2 / w) - 1, -1] : null, cols = across ? across.length - 1 : mat === 'asphalt' || mat === 'gravel' ? 4 : 2;
-  const lane = (q: number, c: number) => (!across ? w / 2 - (w * c) / cols : (across[c] * w) / 2 - (c === 0 ? rim(q, 1) : c === cols ? -rim(q, -1) : 0));
+  const lane = (q: number, c: number) => (!across ? w / 2 - (w * c) / cols : (across[c] * w) / 2 - (c < 2 ? rim(q, 1) : c > cols - 2 ? -rim(q, -1) : 0));   // the sand's inner side wanders with the edge
   const baseCol = mat in GROUT ? rgb(GROUT[mat]) : base, edge = scale(base, 0.95); // `edge`: beside another road, where a flag may be left out
   for (let k = 0; k < qs.length - 1; k++) {
     const q0 = qs[k], q1 = qs[k + 1]; if (inSpan((q0 + q1) / 2)) continue;
