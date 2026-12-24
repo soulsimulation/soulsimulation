@@ -182,7 +182,8 @@ fn i10182_whichever_comes_first_stops_before_who_is_on_the_rails() {
     let on = [0, -100_000];
     goes(&l, &mut bea, [0, -108_000]);
     l.at("near");
-    let holds = |who: Id| move |c: &Calls| c.at.is_none() && c.waits.is_some_and(|(w, _)| w == Some(who));
+    let holds =
+        |who: Id| move |c: &Calls| c.at.is_none() && c.waits.is_some_and(|(w, _)| w == Some(who));
     let mut stands = |to_far: bool| {
         let b = goes(&l, &mut bea, on);
         let stood = l.seat(b);
@@ -284,7 +285,11 @@ fn i10182_none_of_them_is_drawn_onto_its_way_over_somebody() {
     };
     let node = Ref::Node(l.ids["way"]);
     l.edit(1, Op::Move { node, at });
-    let says = |c: &Calls| c.fault.as_ref().is_some_and(|(_, why)| why.contains("in between"));
+    let says = |c: &Calls| {
+        c.fault
+            .as_ref()
+            .is_some_and(|(_, why)| why.contains("in between"))
+    };
     let said = l.until("it says who is in between", says);
     let (_, why) = said.fault.expect("why it stands");
     println!("#10182 {why}");
@@ -299,6 +304,9 @@ fn i10182_none_of_them_is_drawn_onto_its_way_over_somebody() {
     let drawn = stand();
     for (was, is) in stood.iter().zip(&drawn) {
         let by = [is.2.x - was.2.x, is.2.z - was.2.z];
-        assert!(by[0].abs() < 200_000 && (by[1] + M).abs() < 100_000, "all at once: {by:?}");
+        assert!(
+            by[0].abs() < 200_000 && (by[1] + M).abs() < 100_000,
+            "all at once: {by:?}"
+        );
     }
 }

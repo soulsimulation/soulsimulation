@@ -934,7 +934,12 @@ impl Kept {
 
 /// What solid thing stands where `thing`, made so and so high, is drawn over `way` to its line: none of `all`, that are
 /// drawn with it.
-fn between(on: &On<'_>, all: &[Id], (thing, make, top): (Id, &Make, i64), way: &Swept) -> Option<Option<Id>> {
+fn between(
+    on: &On<'_>,
+    all: &[Id],
+    (thing, make, top): (Id, &Make, i64),
+    way: &Swept,
+) -> Option<Option<Id>> {
     let [lo, hi] = way.bounds;
     let boxes = on.town.boxes_near([lo[0], lo[1], hi[0], hi[1]], thing);
     let boxes: Vec<(Id, &Solid)> = boxes.filter(|(id, _)| !all.contains(id)).collect();
@@ -1370,7 +1375,11 @@ impl Kept {
         };
         let laid = found.lay(on, thing).and_then(|(laid, calls)| {
             // With somebody in any of them, it goes on from where it stands and none is moved anywhere.
-            let all = || [thing].into_iter().chain(laid.behind.iter().map(|b| found.things[b.car].id));
+            let all = || {
+                [thing]
+                    .into_iter()
+                    .chain(laid.behind.iter().map(|b| found.things[b.car].id))
+            };
             let aboard = all().any(|id| slots.holder(id).is_some());
             let ready = all().all(|id| settled(slots, id));
             let (_, here) = placed(on.live, thing)?;
@@ -1381,7 +1390,13 @@ impl Kept {
             for (own, b) in laid.follow(&course).into_iter().zip(&laid.behind) {
                 let of = &found.things[b.car];
                 let put = placed(on.live, of.id)?.0.position;
-                behind.push(Behind::new(of, first.make.speed, own, b.stations.clone(), put)?);
+                behind.push(Behind::new(
+                    of,
+                    first.make.speed,
+                    own,
+                    b.stations.clone(),
+                    put,
+                )?);
             }
             let line = Line::new(laid.calls);
             let under = Under::new(course, line, first.make.clone(), first.top, behind)?;
@@ -1405,7 +1420,8 @@ impl Kept {
                         true => "it".to_owned(),
                         false => show(id),
                     };
-                    let words = format!("{who} stands {} mm off its way{turned}, {why}", far / 1000);
+                    let words =
+                        format!("{who} stands {} mm off its way{turned}, {why}", far / 1000);
                     refusal(lines::OFF_WAY, words)
                 };
                 if aboard {
