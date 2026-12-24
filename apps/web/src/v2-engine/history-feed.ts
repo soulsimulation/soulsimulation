@@ -60,7 +60,7 @@ export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | un
   // began. Not with that step itself: a record in another frame is placed at the body's newest step (bridge.ts `moved`).
   let ahead: HistorySample[] = [];
   const feed = (time: number, nodes: Seeked['nodes'], removed: string[], samples: Seeked['samples'], carryChanges: Seeked['carryChanges'], next: HistorySample[] = []) => {
-    const message = { t: 'part' as const, p: { number: 0, from: time, to: time, nodes, removed, samples, carryChanges, ...(s.courses ? { courses: s.courses } : {}) } };
+    const message = { t: 'part' as const, p: { number: 0, from: time, to: time, nodes, removed, samples, carryChanges, ...(s.courses ? { courses: s.courses } : {}), ...(s.moved && nodes.some((n) => n.roam) ? { moved: s.moved } : {}) } };
     bridge.receive(ahead.length ? { ...message, p: { ...message.p, samples: [...ahead, ...samples] } } : message); ahead = next;
     parts?.recorded.wholeTo(time); parts?.receive(message); take();
   };

@@ -8,6 +8,7 @@ import * as replica from 'replica';
 import { decode } from './source/profile.ts';
 import { nodesOf } from './history-nodes.ts';
 import { coursePlaces, type CoursePlaces } from './course-samples.ts';
+import { rowsOver, type MovedRows } from './source/moving.ts';
 import {nativeId as key,bundleCarryChanges,type CarryChange} from './source/carry-fields.ts';
 import type {NodeRec} from './source/source.ts';
 import { DAY_US, dayIndexKey, headerKey, walk, type DayIndex } from './history-keys.ts';
@@ -21,7 +22,9 @@ export type HistorySample = [string, string, number | null, number, number, numb
 /** What one seek gives the page: the moment's state, its bundle's samples, and where the next bundle starts. */
 export type Seeked = { seq: number; at: number; start: number; length: number; next: number | null; nodes: HistoryNode[]; samples: HistorySample[]; carryChanges?:CarryChange[]; timeline?:{from:number;transitions:HistoryTransition[]};
   /** K4 (0.135): where each node on a course is over the bundle, worked out here so the page never loads the replica. */
-  courses?: CoursePlaces };
+  courses?: CoursePlaces;
+  /** #10179: where each thing the world itself moved was over the bundle, and on through a quiet after it, up to `until`. */
+  moved?: MovedRows };
 export type HistoryMsg = { t: 'seeked'; s: Seeked } | { t: 'error'; seq: number; message: string };
 
 const post = (m: HistoryMsg) => (self as unknown as Worker).postMessage(m);
@@ -106,7 +109,7 @@ function readAhead(base: URL, at: number, now: number, floor?: number) {
   }).catch(() => null);
 }
 
-async function seek(base: URL, seq: number, at: number, now: number, floor?: number) {
+async function seek(base: URL, seq: number, at: number, now: number, floor?: number, until = 0) {
   round++;
   if (under && under.from <= at && at < under.to) under.wanted = true;
   else if (under) under.stopped = true;
@@ -130,11 +133,12 @@ async function seek(base: URL, seq: number, at: number, now: number, floor?: num
   const transitions:HistoryTransition[]=(out.get(3) as Map<number,unknown>[]).map(t=>{const at=num(t.get(1)),nodes=(t.get(2) as Map<number,unknown>[]).map(read);return{at,nodes,removed:(t.get(3) as IdValue[]).map(key),samples:motion(nodes,at)};});
   const samples=motion(nodes,from),later=await found.later(),start=num(out.get(4)),length=num(out.get(5));
   const courses=replica.courseAt?coursePlaces(replica.courseAt,nodes,start,start+length):{};
-  post({t:'seeked',s:{seq,at,start,length,next:later,nodes,samples,timeline:{from:num(out.get(1)),transitions},carryChanges:bundleCarryChanges(extent),...(Object.keys(courses).length?{courses}:{})}});
+  const moved=rowsOver(replica.roamAt,nodes,transitions,num(out.get(1)),Math.max(start+length,Math.min(later??until,until)));
+  post({t:'seeked',s:{seq,at,start,length,next:later,nodes,samples,timeline:{from:num(out.get(1)),transitions},carryChanges:bundleCarryChanges(extent),...(Object.keys(courses).length?{courses}:{}),...(moved?{moved}:{})}});
 }
 
-self.onmessage = (e: MessageEvent<{ base: string; seq: number; at: number; now: number; floor?: number; ahead?: true }>) => {
-  const { base, seq, at, now, floor, ahead } = e.data;
+self.onmessage = (e: MessageEvent<{ base: string; seq: number; at: number; now: number; floor?: number; ahead?: true; until?: number }>) => {
+  const { base, seq, at, now, floor, ahead, until } = e.data;
   if (ahead) return readAhead(new URL(base), at, now, floor);
-  seek(new URL(base), seq, at, now, floor).catch((err) => post({ t: 'error', seq, message: String(err?.message ?? err) }));
+  seek(new URL(base), seq, at, now, floor, until).catch((err) => post({ t: 'error', seq, message: String(err?.message ?? err) }));
 };

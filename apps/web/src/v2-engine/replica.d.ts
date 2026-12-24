@@ -23,4 +23,6 @@ declare module 'replica' {
   export function historyAt(header: Uint8Array, bundle: Uint8Array, sha256: Uint8Array, at: bigint, withHash: boolean): Uint8Array;
   /** K4 (0.135): a course's `[x, y, z, vx, vy, vz]` µm and µm a second at world time `t` µs (both workers, course-samples.ts). */
   export function courseAt(field: Uint8Array, t: bigint): BigInt64Array;
+  /** #10179: `count` rows of a thing the world itself moves, `step` µs apart from world time `from` µs (source/moving.ts). */
+  export function roamAt(walk: Uint8Array, change: Uint8Array, from: bigint, step: bigint, count: number): BigInt64Array;
 }
