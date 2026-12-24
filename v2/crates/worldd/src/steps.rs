@@ -2646,14 +2646,13 @@ impl Engine {
         ) else {
             return Ok(vec![]);
         };
-        let c = &b.runner.controller;
-        // One that goes back along its lift comes down under where its crew holds it.
-        let held = || {
-            let ((_, front), (_, back)) = self.ends_now(tree, c, crew)?;
-            k.landing(front, back).ok()
-        };
-        let Some(outline) = k.release_landing(None)?.or_else(held) else {
-            return Ok(vec![]);
+        let outline = match k.release_landing(None)? {
+            Some(outline) => outline,
+            // One whose lift was ended goes back along it.
+            None => match k.back_landing()? {
+                Some(outline) => outline,
+                None => return Ok(vec![]),
+            },
         };
         let place = self.send_from_under(tree, b, (k, plan), (&outline, &there), free)?;
         Ok(place.into_iter().collect())
@@ -7247,6 +7246,10 @@ impl Engine {
             // #8717: nothing is asked of this crew on this pass, so nothing is said of its settling either. A crew
             // whose carry is broken off and kept is not counted either: that break-off sets the part down (part 1b).
             let broken_off = self.kept.contains_key(&crew);
+            // Its leader's walk is over: the build says who stands beneath, not how long that walk has stood still (#9242).
+            if broken_off {
+                self.led_stalls.remove(&crew);
+            }
             if let Some(asm) = self.asm.as_mut() {
                 asm.settled(crew);
                 if broken_off {

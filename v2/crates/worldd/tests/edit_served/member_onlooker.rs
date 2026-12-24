@@ -117,7 +117,7 @@ fn seen_from_beside_it(tag: &str, file: &str, hash: &str, raised: (i64, i64)) {
     walk(&mut hands[7], beside(-12_000, 1_000));
     walk(&mut hands[6], beside(-12_000, 3_000));
     walk(&mut hands[5], beside(-2_000, 12_000));
-    walk(&mut hands[4], beside(0, -12_000));
+    walk(&mut hands[4], beside(0, -7_500));
     let [a, b, c, d] = [7, 6, 5, 4].map(|k| see(&mut hands[k]));
     for p in [a, b, c, d] {
         assert!(from_work(p) >= CLEAR, "{p:?}: {}", from_work(p));

@@ -1456,6 +1456,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             if at != [4, 5].map(|k| feet[k]) {
                 row.faults.push("one who stands inside was moved".into());
             }
+            let who = [4, 5].map(|k| replica::world_model::show(bodies[k]));
+            if !who.iter().any(|w| reason.contains(w)) {
+                row.faults.push(format!("neither inside is named: {reason:?}"));
+            }
             eprintln!(
                 "{name}: tick {} the two inside go, {} places filled, the build says {reason:?}",
                 now - row.from,
