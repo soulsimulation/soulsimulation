@@ -635,18 +635,26 @@ fn stopped_in_a_narrow_alley_with_somebody_in_front_its_rider_gets_off() {
     a.send("carrier:steer", Some(place.bicycle), pen.clone());
     a.send("carrier:stop", Some(place.bicycle), BTreeMap::new());
     a.send("carrier:steer", Some(place.bicycle), pen);
-    a.send(
-        "carrier:steer",
-        Some(place.bicycle),
-        there([0, -40_000]),
-    );
+    a.send("carrier:steer", Some(place.bicycle), there([0, -40_000]));
     let mut said = [(); 4].map(|()| a.answer("steer, stop, steer, steer"));
     said.sort();
-    let names = said.map(|r| r.map_or_else(|e| e.split(':').next().unwrap().to_owned(), |()| "ok".into()));
-    assert_eq!(names, ["ok", "not-moving", "steer-overtaken", "steer-overtaken"]);
+    let names = said.map(|r| {
+        r.map_or_else(
+            |e| e.split(':').next().unwrap().to_owned(),
+            |()| "ok".into(),
+        )
+    });
+    assert_eq!(
+        names,
+        ["ok", "not-moving", "steer-overtaken", "steer-overtaken"]
+    );
     println!("the later steer answered after {:?}", asked.elapsed());
     let ride = place.stands(Duration::from_secs(60));
-    assert!(beside(ride.now().at, [0, -40_000_000], 300), "{:?}", ride.now());
+    assert!(
+        beside(ride.now().at, [0, -40_000_000], 300),
+        "{:?}",
+        ride.now()
+    );
     b.done("eden:walk", place.ground, on_foot([-1_600, -56_500]));
     a.done("carrier:steer", place.bicycle, there([0, -70_000]));
     b.done("eden:walk", place.ground, on_foot([0, -54_000]));
@@ -752,7 +760,11 @@ fn goes_on(name: &str, args: &[&str], under_way: impl Fn(&Place)) {
     b.done("eden:walk", place.ground, east);
     let rows = place.on_foot(other);
     let last = last_at(&rows);
-    assert!(beside(last, [to[0] * 1_000 + 3_000_000, to[1] * 1_000], 300));
+    assert!(beside(
+        last,
+        [to[0] * 1_000 + 3_000_000, to[1] * 1_000],
+        300
+    ));
     // Its own box, narrower than all of it: what a walker keeps clear of.
     let its = Swept::standing(&make(100_000, 850_000), end);
     let near = (rows[first..].iter())
@@ -760,7 +772,10 @@ fn goes_on(name: &str, args: &[&str], under_way: impl Fn(&Place)) {
         .min();
     println!("the other Soul came {near:?} um from it");
     let round = 270_000..1_500_000;
-    assert!(near.is_some_and(|n| round.contains(&n)), "round it, not through it: {near:?}");
+    assert!(
+        near.is_some_and(|n| round.contains(&n)),
+        "round it, not through it: {near:?}"
+    );
     drop(served);
     place.end();
 }

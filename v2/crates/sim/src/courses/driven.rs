@@ -995,8 +995,7 @@ impl Seek {
             gone: come,
             back,
         });
-        self.open
-            .push(Reverse((come + rest, self.tried.len() - 1)));
+        self.open.push(Reverse((come + rest, self.tried.len() - 1)));
         Ok(())
     }
 

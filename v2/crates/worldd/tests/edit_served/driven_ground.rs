@@ -45,8 +45,20 @@ fn seeded(tag: &str) -> Yard {
         [row, thing].map(|t| json::parse(&t).expect("a row"))
     };
     let rows = [
-        more("bicycle", "bicycle", START, "[0,0,100,850,0,0,1000,0,0]", 0x4932_0001),
-        more("box", "plinth", ASIDE, "[0,0,300,300,0,0,1000,0,0]", 0x4932_0002),
+        more(
+            "bicycle",
+            "bicycle",
+            START,
+            "[0,0,100,850,0,0,1000,0,0]",
+            0x4932_0001,
+        ),
+        more(
+            "box",
+            "plinth",
+            ASIDE,
+            "[0,0,300,300,0,0,1000,0,0]",
+            0x4932_0002,
+        ),
     ];
     for (key, value) in top.iter_mut() {
         let k = match key.as_str() {
@@ -208,7 +220,10 @@ fn i4932_nothing_is_put_where_a_driven_thing_stands_or_is_about_to_go() {
     assert_eq!(got.kind, 1, "{got:?}");
     let bea = body_of(&y.w, y.w.souls[1]);
     let named = y.waited_for();
-    assert!(named.contains(&Some(bea)), "it names whom it waits for: {named:?}");
+    assert!(
+        named.contains(&Some(bea)),
+        "it names whom it waits for: {named:?}"
+    );
     let got = ada.act("eden:stand", body_of(&y.w, ada.soul), BTreeMap::new());
     assert_eq!(got.kind, 1, "off it: {got:?}");
     // The walkers' maps cut meanwhile are those a start builds.
@@ -240,5 +255,8 @@ fn i4932_who_is_private_is_waited_for_and_not_named() {
     y.until(Some(1));
     y.until(None);
     let named = y.waited_for();
-    assert!(!named.is_empty() && named.iter().all(Option::is_none), "{named:?}");
+    assert!(
+        !named.is_empty() && named.iter().all(Option::is_none),
+        "{named:?}"
+    );
 }
