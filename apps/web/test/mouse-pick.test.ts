@@ -1,5 +1,6 @@
 // #10189: what the mouse finds (hover, click, wheel) goes by the triangle cells: the same things as three's own search over
 // every triangle, and the cells of a large model are made in slices.
+import {arrivalMark} from '../src/arrival-marks.ts';
 import test from 'node:test';import assert from 'node:assert/strict';import * as THREE from 'three';
 import {WorldVisibilityInstances} from '../src/WorldVisibilityInstances.ts';import {WorldHover} from '../src/WorldHover.ts';
 
@@ -73,4 +74,22 @@ test('ready begins again when the model changes under way',()=>{
  for(let i=0;i<4;i++)assert.equal(rays.ready([mesh],ray,0),false);
  const p=mesh.geometry.attributes.position;for(let i=0;i<p.count;i++)p.setY(i,p.getY(i)*2);p.needsUpdate=true;mesh.geometry.computeBoundingSphere();
  while(!rays.ready([mesh],ray,0));const got=rays.nearest([mesh],ray),want=ray.intersectObject(mesh,true);assert.deepEqual(got.map(h=>h.distance),want.map(h=>h.distance));assert.ok(want[0]!.point.y>10);
+});
+
+test('before the mouse comes, the cells of every large model are made in slices, so the first press reads no triangles',async(t)=>{
+ const media=globalThis.matchMedia;let fine=false;globalThis.matchMedia=(()=>({matches:fine})) as unknown as typeof matchMedia;t.after(()=>{globalThis.matchMedia=media;});
+ const before=(globalThis as {document?:unknown}).document,part=()=>({setAttribute(){},addEventListener(){},removeEventListener(){},append(){},remove(){},style:{},hidden:true,className:''});
+ (globalThis as {document?:unknown}).document={createElement:part};t.after(()=>{(globalThis as {document?:unknown}).document=before;});
+ const root=new THREE.Group(),alone=new THREE.Mesh(dome(9,420,210),mat()),many=new THREE.InstancedMesh(dome(6,420,210),mat(),2);for(let i=0;i<2;i++)many.setMatrixAt(i,new THREE.Matrix4().makeTranslation(30+i*20,0,0));
+ root.add(alone,many);root.updateMatrixWorld(true);let reads=0;for(const m of[alone,many]){const index=m.geometry.index!,array=index.array;Object.defineProperty(index,'array',{get:()=>{reads++;return array;}});}
+ const canvas={...part(),parentElement:part(),getBoundingClientRect:()=>({left:0,top:0,width:1600,height:1000})} as unknown as HTMLCanvasElement,view=new THREE.PerspectiveCamera(50,1.6,.1,500);view.position.set(1,40,2);view.lookAt(1,0,2);view.updateMatrixWorld(true);
+ const make=()=>new WorldHover(canvas,view,{scene:()=>root,roots:()=>[root],places:()=>[],available:()=>true,inspect(){},entity:()=>null});
+ let now=1000;const frames=(h:WorldHover,n:number,go=0)=>{for(let i=0;i<n;i++){view.position.x+=go;h.update(now+=40);}view.position.x-=go*n;};
+ const touch=make();fine=true;const hover=make();
+ frames(hover,20);assert.equal(reads,0,'nothing under the arrival card');arrivalMark('card-done');await new Promise(r=>setImmediate(r));
+ frames(touch,20);assert.equal(reads,0,'nothing on a device without a mouse');
+ hover.update(now+=40);reads=0;frames(hover,20,.5);assert.equal(reads,0,'nothing while the camera goes 12 m a second');
+ frames(hover,400);assert.ok(reads>0,'made before the mouse comes');reads=0;
+ assert.equal(hover.pick(800,500),null);for(const x of[1,31,51]){const ray=new THREE.Raycaster(new THREE.Vector3(x,40,2),new THREE.Vector3(0,-1,0));assert.ok(new WorldVisibilityInstances().nearest([root],ray).length>0);}
+ assert.equal(reads,0,'the press goes by the cells');
 });

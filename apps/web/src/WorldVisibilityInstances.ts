@@ -276,16 +276,16 @@ export class WorldVisibilityInstances {
  nearest(roots:readonly THREE.Object3D[],raycaster:THREE.Raycaster):THREE.Intersection[]{
   const all:THREE.Intersection[]=[];this.under(roots,raycaster,o=>o.visible,h=>{all.push(h);});return all.sort((a,b)=>a.distance-b.distance);}
  /** #10189: whether every large mesh this ray comes to has its cells; if not, they are gone on with for `ms`. So what asks
-  *  again and again (the mouse) begins with no pause, however large a model is. */
- ready(roots:readonly THREE.Object3D[],raycaster:THREE.Raycaster,ms:number):boolean{
+  *  again and again (the mouse) begins with no pause, however large a model is. With no ray: every large mesh. */
+ ready(roots:readonly THREE.Object3D[],raycaster:THREE.Raycaster|null,ms:number):boolean{
   const until=performance.now()+ms,copy=this.copyProxy??(this.copyProxy=new THREE.Mesh());let all=true;
-  const meets=(mesh:THREE.Mesh)=>!this.passes(mesh,raycaster)&&this.cellsBy(mesh,until)===undefined;
+  const meets=(mesh:THREE.Mesh)=>!(raycaster&&this.passes(mesh,raycaster))&&this.cellsBy(mesh,until)===undefined;
   const walk=(o:THREE.Object3D)=>{if(!all||!o.visible)return;const g=(o as THREE.Mesh).geometry,plain=o.raycast===meshRaycast;
-   if((plain||o.raycast===instanceRaycast)&&o.layers.test(raycaster.layers)&&((g.index??g.attributes.position)?.count??0)/3>=SLICE){
+   if((plain||o.raycast===instanceRaycast)&&(!raycaster||o.layers.test(raycaster.layers))&&((g.index??g.attributes.position)?.count??0)/3>=SLICE){
     if(!g.boundingSphere)g.computeBoundingSphere();   // as stock raycast does: without it there are no cells
     if(plain)all=!meets(o as THREE.Mesh);
     else{const many=o as THREE.InstancedMesh;copy.geometry=g;copy.material=many.material;
-     for(let i=0;i<many.count&&all;i++){many.getMatrixAt(i,this.local);copy.matrixWorld.multiplyMatrices(many.matrixWorld,this.local);all=!meets(copy);}}}
+     for(let i=0;i<(raycaster?many.count:Math.min(1,many.count))&&all;i++){many.getMatrixAt(i,this.local);copy.matrixWorld.multiplyMatrices(many.matrixWorld,this.local);all=!meets(copy);}}}
    for(const child of o.children)walk(child);};
   try{for(const root of roots)walk(root);return all;}finally{this.meshCells.clear();}
  }

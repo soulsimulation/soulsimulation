@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {cameraGround} from './WorldCameraGround.ts';
 import {WorldVisibilityInstances} from './WorldVisibilityInstances.ts';
+import {whenMarked} from './arrival-marks.ts';
 export type HoverTarget={kind:'soul'|'object'|'place';id:string;name:string;detail?:string;point:THREE.Vector3;markerPoint?:THREE.Vector3;radius:number};
 export type HoverPlace={id:string;name:string;polygon:readonly(readonly[number,number])[];level?:number;schedule?:readonly{label:string}[]};
 export function containingPlace(point:THREE.Vector3,places:readonly HoverPlace[]):HoverPlace|null{
@@ -11,12 +12,16 @@ export function containingPlace(point:THREE.Vector3,places:readonly HoverPlace[]
  }return best;
 }
 /** #10189: the mouse's rays go by the page's triangle cells: a model of a few million triangles took 200 to 300 ms a pick.
- *  Cells still missing are made this many ms at a time while the mouse rests; a click makes the rest at once. */
-const RAYS=new WorldVisibilityInstances(),MAKE_MS=6;
+ *  Cells still missing are made this many ms at a time, under a resting mouse first and then for every large model in view,
+ *  before anyone presses: a press makes the rest at once, and that was 140 ms for a dome. Only with a mouse, once the arrival
+ *  card has gone, and not while somebody drags or goes faster than FAST m/s. New models are looked for every 2 s. */
+const RAYS=new WorldVisibilityInstances(),MAKE_MS=6,LOOK_AGAIN_MS=2000,FAST=4;
+let arrived=false;void whenMarked('card-done').then(()=>{arrived=true;});
+const mouse=()=>{try{return matchMedia('(any-pointer: fine)').matches;}catch{return false;}};
 /** At most 30 picks/second, one shared marker and a plain-text tooltip. */
 export class WorldHover{
  readonly marker=new THREE.Mesh(new THREE.RingGeometry(.58,.67,48).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:'#fff0ab',transparent:true,opacity:.6,depthTest:false,side:THREE.DoubleSide}));
- private tooltip:HTMLDivElement;private pointer:{x:number;y:number;ndc:THREE.Vector2}|null=null;private last=0;private held=false;private listeners:[EventTarget,string,EventListener][]=[];private timer:ReturnType<typeof setTimeout>|null=null;
+ private tooltip:HTMLDivElement;private pointer:{x:number;y:number;ndc:THREE.Vector2}|null=null;private last=0;private lookAt=0;private readonly mouse=mouse();private was=new THREE.Vector3();private held=false;private listeners:[EventTarget,string,EventListener][]=[];private timer:ReturnType<typeof setTimeout>|null=null;
  private target:HoverTarget|null=null;
  private canvas:HTMLCanvasElement;
  private camera:THREE.PerspectiveCamera;
@@ -59,7 +64,9 @@ export class WorldHover{
   this.tooltip.textContent=hoverTooltipText(t.name,t.detail);this.tooltip.title=t.name+(t.detail?' · '+t.detail:'');const r=this.canvas.getBoundingClientRect();this.tooltip.style.left=Math.max(8,Math.min(r.width-180,x-r.left+12))+'px';this.tooltip.style.top=Math.max(8,y-r.top-40)+'px';this.tooltip.hidden=false;}
  /** The Soul under the pointer, if any (its name tag shows its doing line while hovered). */
  get hoveredSoul():string|null{return this.target?.kind==='soul'?this.target.id:null;}
- update(now:number){if(this.held||!this.pointer||now-this.last<34)return;this.last=now;const t=this.under(this.pointer.x,this.pointer.y,MAKE_MS);if(t)this.show(t,this.pointer.x,this.pointer.y);else this.clear();}
+ update(now:number){if(this.held||now-this.last<34)return;const from=performance.now(),fast=this.was.distanceTo(this.camera.position)>FAST*(now-this.last)/1000;this.last=now;this.was.copy(this.camera.position);
+  if(this.pointer){const t=this.under(this.pointer.x,this.pointer.y,MAKE_MS);if(t)this.show(t,this.pointer.x,this.pointer.y);else this.clear();}
+  if(arrived&&this.mouse&&!fast&&now>=this.lookAt&&this.o.available()&&RAYS.ready(this.o.roots(),null,MAKE_MS-(performance.now()-from)))this.lookAt=now+LOOK_AGAIN_MS;}
  clear(){this.target=null;this.marker.visible=false;this.tooltip.hidden=true;this.canvas.style.cursor='';if(this.timer)clearTimeout(this.timer);this.timer=null;}
  dispose(){this.clear();for(const [t,n,f] of this.listeners)t.removeEventListener(n,f);this.tooltip.remove();this.marker.removeFromParent();this.marker.geometry.dispose();(this.marker.material as THREE.Material).dispose();}
 }
