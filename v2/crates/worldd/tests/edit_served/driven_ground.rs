@@ -21,9 +21,10 @@ const ENDS: [[i64; 2]; 2] = [[60_000, -95_000], [60_000, 45_000]];
 /// Where two hold a load beside its way: clear of it as it goes by, and in the room its rider has to step off where it
 /// waits for whoever steps in by [`BESIDE`].
 const LOAD: [i64; 2] = [21_250, -18_250];
-/// Where a carpet and a mat lie on its straight way: it may go over the one and has to go round the other.
+/// Where a carpet lies on its straight way, which it may go over, and where a mat lies beside that way: clear of the mat
+/// itself, and over the feet of whoever lies there.
 const CARPET: [i64; 2] = [20_000, -20_000];
-const MAT: [i64; 2] = [20_000, -42_000];
+const MAT: [i64; 2] = [19_200, -42_000];
 
 struct Yard {
     w: Seeded,
@@ -114,7 +115,13 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
         ),
     ];
     for (id, at) in ["one-end", "other-end"].into_iter().zip(ENDS) {
-        rows.push(more(id, "plinth", at, "[0,0,300,300,0,0,1000,0,0]", 0x4932_0002));
+        rows.push(more(
+            id,
+            "plinth",
+            at,
+            "[0,0,300,300,0,0,1000,0,0]",
+            0x4932_0002,
+        ));
     }
     if with == With::Load {
         let solid = "[0,0,500,550,0,0,300,5,0]";
@@ -359,15 +366,14 @@ fn i4932_who_is_private_is_waited_for_and_not_named() {
     );
 }
 
-/// Somebody asleep on a mat, higher than what it rolls over, and somebody who lies down before it on a carpet it may go
-/// over: it goes round the one, and stops before the other, says for whom, and goes round them too.
+/// Somebody is asleep on a mat, and somebody lies down before it on a carpet it may go over: it goes round the one, and
+/// stops before the other, says for whom, and goes round them too.
 #[test]
 fn i4932_who_lies_on_a_low_thing_is_not_driven_over() {
     let y = seeded_for("driven-low", 3, With::Low);
     let [carpet, mat] = y.low.expect("both");
     let server = y.serve();
-    let [mut ada, mut bea, mut cal] =
-        [0, 1, 2].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
+    let [mut ada, mut bea, mut cal] = [0, 1, 2].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
     goes(&y, &mut cal, [MAT[0] + 2_000, MAT[1]]);
     let got = cal.act("eden:sleep", mat, BTreeMap::new());
     assert_eq!(got.kind, 1, "asleep on the mat: {got:?}");

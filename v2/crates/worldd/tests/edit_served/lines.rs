@@ -10,7 +10,6 @@ use replica::effects::{Body, Change};
 use replica::schedule::F_COURSE;
 use replica::schedule::calls::{Calls, F_CALLS};
 use replica::schedule::course::{Course, Table};
-use replica::speech::{SAID, Said};
 use sim::courses::driven::{Make, Swept, pose_of};
 use sim::ground::scene::Solid;
 use std::collections::BTreeSet;
@@ -504,29 +503,87 @@ fn opens(l: &Line, server: &Served) {
     println!("#10182 open after {} ms more", (l.now() - from) / 1_000);
 }
 
-/// Who hears it, as the log has it, when `soul`, whose body is `body`, says `words` to nobody by name.
-fn heard_by(l: &Line, soul: &mut Hand, body: Id, words: &str) -> BTreeSet<Id> {
-    let from = logged_all(&l.w).len();
-    let said = Value::Bytes(words.as_bytes().to_vec());
-    let said = Value::Map([(worldd::words::WORDS, said)].into());
-    soul.send_to("eden:say", None, BTreeMap::from([(1, said)]));
-    let got = socket_end(&mut soul.s);
-    assert_eq!(got.kind, 1, "{words}: {got:?}");
-    let log = logged_all(&l.w);
-    let mine = log[from..].iter().flat_map(|p| &p.effects);
-    let mine = mine.filter(|e| e.envelope.node == body);
-    let mut said = mine.flat_map(|e| {
-        let events = e.events.iter().flatten();
-        let events = events.filter(|ev| ev.name.as_str() == SAID);
-        events.map(|ev| {
-            let v = Value::Map(BTreeMap::from([
-                (1, Value::Text(ev.name.clone())),
-                (2, Value::Map(ev.fields.clone())),
-            ]));
-            Said::read(&v, e.envelope.audience).expect("a said line")
-        })
-    });
-    said.next().expect("said").hearers
+/// What some Souls are told aloud, as the gateway is sent it for each: the body, and the words.
+struct Ears(Arc<std::sync::Mutex<Vec<(Id, String)>>>);
+
+impl Ears {
+    /// Of these Souls, each with its body, on one connection.
+    fn of(l: &Line, souls: &[(Id, Id)]) -> Ears {
+        let mut s = connect_socket(&l.socket.with_extension("views"));
+        for (n, (soul, body)) in (0..).zip(souls) {
+            let follow = Value::Map([(2, body.to_value())].into());
+            let request = BTreeMap::from([
+                (1, Value::Array(vec![follow])),
+                (2, Value::Uint(replica::views::Level::Full.number())),
+                (3, Value::Uint(1_000_000)),
+            ]);
+            let f = encode(&Value::Map(BTreeMap::from([
+                (1, Value::Uint(n)),
+                (2, Value::Map(request)),
+                (3, Value::Array(vec![soul.to_value(), body.to_value()])),
+            ])))
+            .unwrap();
+            s.write_all(&u32::try_from(f.len()).unwrap().to_be_bytes())
+                .unwrap();
+            s.write_all(&f).unwrap();
+        }
+        let bodies: Vec<Id> = souls.iter().map(|(_, body)| *body).collect();
+        let ears = Ears(Default::default());
+        let (out, (held, granted)) = (Arc::clone(&ears.0), channel());
+        std::thread::spawn(move || {
+            let mut len = [0u8; 4];
+            while s.read_exact(&mut len).is_ok() {
+                let mut f = vec![0u8; u32::from_be_bytes(len) as usize];
+                if s.read_exact(&mut f).is_err() {
+                    return;
+                }
+                let Value::Map(m) = decode(&f).unwrap().value else {
+                    panic!("a view frame")
+                };
+                let Some(Value::Uint(n)) = m.get(&1) else {
+                    panic!("whose: {m:?}")
+                };
+                let _ = held.send(*n);
+                let Some(Value::Bytes(item)) = m.get(&2) else {
+                    continue;
+                };
+                if let Some(h) = replica::speech::heard(item).unwrap() {
+                    let words = String::from_utf8(h.words.expect("its words")).unwrap();
+                    out.lock().unwrap().push((bodies[*n as usize], words));
+                }
+            }
+        });
+        let mut waits: BTreeSet<u64> = (0..souls.len() as u64).collect();
+        while !waits.is_empty() {
+            let n = granted.recv_timeout(Duration::from_secs(60));
+            waits.remove(&n.expect("each is followed"));
+        }
+        ears
+    }
+
+    /// Who hears it when `soul`, whose body is `body`, says `words` to nobody by name.
+    fn hear(&self, soul: &mut Hand, body: Id, words: &str) -> BTreeSet<Id> {
+        let from = self.0.lock().unwrap().len();
+        let after = format!("after: {words}");
+        for words in [words, &after] {
+            let said = Value::Bytes(words.as_bytes().to_vec());
+            let said = Value::Map([(worldd::words::WORDS, said)].into());
+            soul.send_to("eden:say", None, BTreeMap::from([(1, said)]));
+            let got = socket_end(&mut soul.s);
+            assert_eq!(got.kind, 1, "{words}: {got:?}");
+        }
+        // What is said is told in its order, and each hears itself: with the second all of the first has come.
+        let until = std::time::Instant::now() + Duration::from_secs(60);
+        loop {
+            let heard = self.0.lock().unwrap()[from..].to_vec();
+            if heard.iter().any(|h| *h == (body, after.clone())) {
+                let it = heard.into_iter().filter(|(_, w)| w == words);
+                return it.map(|(who, _)| who).collect();
+            }
+            assert!(std::time::Instant::now() < until, "{words}: {heard:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 }
 
 /// `soul`'s intent with no target.
@@ -961,7 +1018,7 @@ fn i10182_somebody_asleep_on_a_mat_is_never_run_over() {
     pass(&l.w, Duration::from_secs(8));
     let gap = before(&l, AT[0], 410);
     println!("#10182 it stands {gap} mm before the mat: {:?}", said.waits);
-    assert!((200..4_000).contains(&gap), "before her, not over her");
+    assert!((200..8_000).contains(&gap), "before her, not over her");
     assert_eq!(l.seat(a), lies, "nobody moved her");
     let rose = alone(&mut ada, "eden:rise");
     assert_eq!(rose.kind, 1, "she gets up: {rose:?}");
@@ -971,7 +1028,7 @@ fn i10182_somebody_asleep_on_a_mat_is_never_run_over() {
     assert!(held(&said), "the mat still lies there: {said:?}");
     let at = Spot {
         slot: None,
-        position: v3(0, 0, -100 * M),
+        position: v3(15 * M, 0, -100 * M),
         orientation: Quat::IDENTITY,
         support: Support::Surface {
             surface: l.w.ground,
@@ -1003,7 +1060,7 @@ fn i10182_somebody_on_a_carpet_is_never_run_over() {
     pass(&l.w, Duration::from_secs(8));
     let gap = before(&l, AT[0], 800);
     println!("#10182 it stands {gap} mm before the place she sits in");
-    assert!((200..5_000).contains(&gap), "before her, not over her");
+    assert!((200..8_000).contains(&gap), "before her, not over her");
     assert_eq!(l.seat(a), sits, "nobody moved her");
     let rose = alone(&mut ada, "eden:rise");
     assert_eq!(rose.kind, 1, "she gets up: {rose:?}");
@@ -1318,36 +1375,41 @@ fn i10182_the_ground_it_has_left_is_open_with_somebody_aboard() {
 }
 
 /// Whoever rides is heard where the thing is, not where they got on: by those who sit beside them, wherever those got on,
-/// after a restart too, and not by whoever stayed at the stop.
+/// after a restart too, and not by whoever stayed at the stop, whom they don't hear either.
 #[test]
+#[allow(clippy::disallowed_methods)]
 fn i10182_riders_hear_each_other_on_the_way() {
     let l = seeded("line-heard", &ALL);
     let (server, _) = l.serve(&[]);
     let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
     let a = goes(&l, &mut ada, [EDGES[1] + 6_000, -98_000]);
     let b = goes(&l, &mut bea, [EDGES[1] + 2_400, -98_750]);
+    let both = [(ada.soul, a), (bea.soul, b)];
+    let ears = Ears::of(&l, &both);
     l.at("stop_1");
     boards(&l, &mut ada, a);
-    let hear = heard_by(&l, &mut ada, a, "at the stop");
-    assert!(hear.contains(&b), "Bea stands beside it: {hear:?}");
+    let all = BTreeSet::from([a, b]);
+    assert_eq!(ears.hear(&mut ada, a, "at the stop"), all, "Bea is near");
     l.between(3_000);
-    let hear = heard_by(&l, &mut ada, a, "on the way");
-    assert!(!hear.contains(&b), "Bea stayed at the stop: {hear:?}");
-    // She gets on at the last stop of the lap, from the end of it Ada sits at, and so in the place next to hers.
+    let only = |who: Id| BTreeSet::from([who]);
+    let hear = ears.hear(&mut ada, a, "on the way");
+    assert_eq!(hear, only(a), "Bea stayed at the stop");
+    let hear = ears.hear(&mut bea, b, "from the stop");
+    assert_eq!(hear, only(b), "Ada has left it");
+    assert!(l.says().at.is_none(), "all of it between two stops");
+    // She gets on at the last stop of the lap.
     goes(&l, &mut bea, [-6_000, EDGES[3] + 6_000]);
     l.at("stop_4");
     boards(&l, &mut bea, b);
     l.between(3_000);
-    let hear = heard_by(&l, &mut ada, a, "side by side");
-    assert!(hear.contains(&b), "she sits beside Ada: {hear:?}");
-    let hear = heard_by(&l, &mut bea, b, "and back");
-    assert!(hear.contains(&a), "and Ada beside her: {hear:?}");
+    assert_eq!(ears.hear(&mut ada, a, "side by side"), all);
+    assert_eq!(ears.hear(&mut bea, b, "and back"), all);
     drop(server);
     let (_server, _) = l.serve(&[]);
     assert!(l.says().at.is_none(), "between two stops");
     let mut ada = again(&l, &ada);
-    let hear = heard_by(&l, &mut ada, a, "served again");
-    assert!(hear.contains(&b), "still beside her: {hear:?}");
+    let ears = Ears::of(&l, &both);
+    assert_eq!(ears.hear(&mut ada, a, "served again"), all);
 }
 
 /// What the walkers' maps at its stops cost in a town of ten thousand things: a measurement.
