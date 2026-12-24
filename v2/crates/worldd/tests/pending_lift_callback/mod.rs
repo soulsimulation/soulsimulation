@@ -964,10 +964,7 @@ fn entries(scene: Scene) -> Rules {
     let end = r#""end":{"role":"joint","connector":"end","mates":"seat","at_mm":[1000,25,0]},"#;
     let along = r#""end_a":{"role":"grip","at_mm":[-1000,25,0]},"end_b":{"role":"grip","at_mm":[1000,25,0]}"#;
     let up = r#""foot":{"role":"contact","at_mm":[0,0,0]},"low":{"role":"grip","at_mm":[0,300,0]},"high":{"role":"grip","at_mm":[0,1900,0]}"#;
-    let plain = matches!(
-        scene,
-        Scene::Load | Scene::Two | Scene::Souls | Scene::Own
-    );
+    let plain = matches!(scene, Scene::Load | Scene::Two | Scene::Souls | Scene::Own);
     let (facts, end) = match plain {
         true => (String::new(), ""),
         false => (format!("{hold}{joint}{crew}"), end),
@@ -1990,8 +1987,10 @@ fn i3915_a_carrier_whose_follow_ended_waits_while_its_front_stands() {
     c.done(w1(), "carry:lift", p(&[(1, plank().to_value())]));
     c.step(60);
     let crew = std::mem::replace(&mut c.crew, ground());
-    let to = Vec3::new(at1().x + 200_000, 0, at1().z);
-    c.done(w1(), "eden:walk", point(to));
+    // The front's walk names its crew (parameter 4).
+    let mut to = point(Vec3::new(at1().x + 200_000, 0, at1().z));
+    to.insert(4, crew.to_value());
+    c.done(w1(), "eden:walk", to);
     c.crew = crew;
     // The second carrier's orders in the log, and the names in the entries that end them.
     let orders = |c: &Crew| {
@@ -2025,7 +2024,10 @@ fn i3915_a_carrier_whose_follow_ended_waits_while_its_front_stands() {
     println!("#3915 crew: {before} orders ended by {ends:?}, then {after} by {all:?}");
     assert!(before > 0, "its follow was asked");
     assert!(ends.contains(sim::orders::TARGET_GONE), "{ends:?}");
-    assert_eq!(after, before, "it waits: no order in 20 ticks of a standing front");
+    assert_eq!(
+        after, before,
+        "it waits: no order in 20 ticks of a standing front"
+    );
     assert_eq!(c.has(), (true, true), "the crew keeps its load");
     c.live.stop();
 }
