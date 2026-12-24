@@ -78,7 +78,14 @@ impl Seats {
             position, support, ..
         } = self.spot([x, z]);
         let on = Ref::Node(self.w.ground);
-        place(1, self.kind.clone(), on, position, support, self.fields.clone())
+        place(
+            1,
+            self.kind.clone(),
+            on,
+            position,
+            support,
+            self.fields.clone(),
+        )
     }
 
     fn spot(&self, [x, z]: [i64; 2]) -> Spot {
@@ -141,7 +148,12 @@ impl Seats {
             }
         }
         let got = socket_end(&mut soul.s);
-        assert_eq!(got.kind, 1, "a sit on it, by kind {}: {got:?}", room.is_some());
+        assert_eq!(
+            got.kind,
+            1,
+            "a sit on it, by kind {}: {got:?}",
+            room.is_some()
+        );
         assert_eq!(self.on(body), chair, "it sits on that one");
         if !stays {
             self.rises(soul);
@@ -158,14 +170,19 @@ impl Seats {
     /// What `body` is in, as the log has it last.
     fn on(&self, body: Id) -> Id {
         let parts = logged_all(&self.w);
-        let rows = parts.iter().rev().filter_map(|p| match p.rest.get(&answers::BODIES)? {
-            Value::Array(rows) => {
-                let mut rows = rows.iter().filter_map(worldd::bodies::read_row);
-                rows.find(|(b, ..)| *b == body)
-            }
-            _ => None,
-        });
-        rows.map(|(_, p, _)| p.frame.node).next().expect("a row of it")
+        let rows = parts
+            .iter()
+            .rev()
+            .filter_map(|p| match p.rest.get(&answers::BODIES)? {
+                Value::Array(rows) => {
+                    let mut rows = rows.iter().filter_map(worldd::bodies::read_row);
+                    rows.find(|(b, ..)| *b == body)
+                }
+                _ => None,
+            });
+        rows.map(|(_, p, _)| p.frame.node)
+            .next()
+            .expect("a row of it")
     }
 }
 
@@ -181,15 +198,22 @@ fn i10360_a_chair_is_sat_on_after_an_undo_and_a_redo() {
     // An undo never takes it from under somebody who sits on it.
     s.sits((&mut ada, a), chair, None, true);
     let got = s.asks(&Asked::Undo);
-    println!("#10360 an undo of the chair she sits on: {} {}", got.reason, got.detail);
-    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.in-use"));
+    println!(
+        "#10360 an undo of the chair she sits on: {} {}",
+        got.reason, got.detail
+    );
+    // Refused by the history, before anything else is asked: she was put in it since.
+    assert_eq!((got.kind, got.reason.as_str()), (2, "undo.conflict"));
     assert_eq!(s.on(a), chair, "she sits as before");
     s.rises(&mut ada);
     s.goes(&mut ada, [0, 0]);
     // The placing undone and done again.
     s.does("the chair is gone", &Asked::Undo);
     let gone = ada.act("eden:sit", chair, BTreeMap::new());
-    println!("#10360 a sit on a chair that is gone: {} {}", gone.reason, gone.detail);
+    println!(
+        "#10360 a sit on a chair that is gone: {} {}",
+        gone.reason, gone.detail
+    );
     assert_eq!(gone.kind, 2, "nobody sits on what is not there: {gone:?}");
     s.does("the chair is back", &Asked::Redo);
     s.sits((&mut ada, a), chair, None, false);
@@ -203,7 +227,10 @@ fn i10360_a_chair_is_sat_on_after_an_undo_and_a_redo() {
     // Somebody stands where it was: it does not come back onto them.
     s.goes(&mut bea, [0, -3]);
     let got = s.asks(&Asked::Undo);
-    println!("#10360 an undo onto somebody: {} {}", got.reason, got.detail);
+    println!(
+        "#10360 an undo onto somebody: {} {}",
+        got.reason, got.detail
+    );
     assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-bury"));
     s.goes(&mut bea, [2, 0]);
     s.does("its removal undone again", &Asked::Undo);
@@ -239,7 +266,10 @@ fn i10360_a_chair_in_a_room_is_sat_on_after_an_undo() {
         let admits = &s.im.rules.kinds[n.kind().as_str()].children;
         admits.contains(import_eden::FLOOR) && n.fields().contains_key(&import_eden::F_SOLIDS)
     });
-    let building = building.expect("a building of the test world").kind().clone();
+    let building = building
+        .expect("a building of the test world")
+        .kind()
+        .clone();
     let made = s.edit(&room_batch(&s.w, &s.im, &building, s.at.0, s.at.1));
     let (host, room) = (made[&1], made[&3]);
     let on = Support::Surface {

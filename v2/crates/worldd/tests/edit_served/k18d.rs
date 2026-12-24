@@ -84,7 +84,13 @@ fn host_solids() -> Vec<Value> {
     ]
 }
 
-pub(super) fn room_batch(w: &Seeded, im: &import_eden::Import, building: &Name, x: i64, z: i64) -> Vec<Op> {
+pub(super) fn room_batch(
+    w: &Seeded,
+    im: &import_eden::Import,
+    building: &Name,
+    x: i64,
+    z: i64,
+) -> Vec<Op> {
     let pinned = |plain: &str| {
         Name::new(
             im.rules

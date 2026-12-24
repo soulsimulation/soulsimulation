@@ -887,7 +887,14 @@ impl Projection {
             _ => None,
         });
         let edited = edited.collect();
-        Ok(Self::between(copy, &preview, edited, None, &Ref::Node, entries))
+        Ok(Self::between(
+            copy,
+            &preview,
+            edited,
+            None,
+            &Ref::Node,
+            entries,
+        ))
     }
 
     /// The places of the things `edited`, and of what is in them, as `preview` has them, which is `copy` with the batch
