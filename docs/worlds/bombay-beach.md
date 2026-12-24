@@ -34,3 +34,8 @@ bring the licence's share-alike rule with it: read it first.
 
 Every house is invented, and so is where it stands. The power line's place, the camp road, the flats and the bus's round
 are not from map data. The tyre ring, the middle strand of the wash and the shore are those of `mars-two`.
+
+## Known
+
+- Seen from about 3 km up, the pale flats still end in a faint straight edge at the east side of the first size, where the
+  world's own ground meets the drawn land round it. From the ground and from 160 m up it doesn't show.

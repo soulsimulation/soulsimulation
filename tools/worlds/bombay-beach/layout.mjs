@@ -201,7 +201,7 @@ export function houses(count = HOUSES) {
 
 /** What stands on the lots: a fence round every fourth, and at every other house one thing at the roadside in front of it, some of
  *  them wrecks. */
-export const PARKED = ['car', 'estate', 'none', 'wreck', 'none', 'car', 'palm', 'boat', 'none', 'wreck-van', 'none', 'estate', 'palm', 'none', 'wreck'];
+export const PARKED = ['car', 'estate', 'none', 'wreck', 'none', 'car', 'palm', 'boat', 'none', 'wreck-caravan', 'none', 'estate', 'palm', 'none', 'wreck'];
 export const fenced = (h, i) => i % 4 === 1 && h.kind !== 'ruin';
 /** Palms on both sides of the Aisle of Palms, and the lines of poles through the town. */
 export const PALMS = [-1, 1].flatMap((side) => Array.from({ length: 13 }, (_, i) => [X('palms') + side * 9, Z('1st') + 35 + i * 44]));
@@ -209,7 +209,7 @@ export const TOWN_POWER = [...['b', 'd', 'f'].map((id) => [[X(id) - 7, Z('1st') 
 
 /** The beach: lines of old posts that walk out into the water, and what the water left. [what, at, yaw] */
 export const POSTS = [[[-1660, 1628], [-1668, 1690]], [[-1395, 1652], [-1382, 1712]], [[-1290, 1655], [-1284, 1715]]];
-export const LEFT_THERE = [['boat', [-1600, 1636], 0.5], ['boat', [-1352, 1648], 2.2], ['wreck-van', [-1690, 1612], 1.2], ['swings', [-1505, 1645], 0.2], ['log', [-1478, 1634], 0.9], ['log', [-1570, 1641], 2.4], ['debris', [-1640, 1622], 0], ['debris', [-1340, 1630], 1], ['tire', [-1500, 1625], 0.3], ['tire', [-1535, 1643], 1.3], ['tire', [-1380, 1634], 2]];
+export const LEFT_THERE = [['boat', [-1600, 1636], 0.5], ['boat', [-1352, 1648], 2.2], ['wreck-caravan', [-1690, 1612], 1.2], ['swings', [-1505, 1645], 0.2], ['log', [-1478, 1634], 0.9], ['log', [-1570, 1641], 2.4], ['debris', [-1640, 1622], 0], ['debris', [-1340, 1630], 1], ['tire', [-1500, 1625], 0.3], ['tire', [-1535, 1643], 1.3], ['tire', [-1380, 1634], 2]];
 
 /** Clip a path to a box [x0, z0, x1, z1] (its longest run inside), ends cut at the box. */
 export function clip(path, [x0, z0, x1, z1]) {

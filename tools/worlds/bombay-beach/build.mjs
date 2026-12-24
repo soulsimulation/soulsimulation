@@ -131,7 +131,7 @@ const STOP = { camp: ['Camp Bus Stop', 'at the west end of the camp, on the Camp
 const stops = L.STOPS.map(({ id, at, dir }) => ({ op: 'place', def: 'core/tram-stop@1', name: `bus-stop-${id}`, p: at, r: r3(Math.atan2(dir[0], dir[1]) + Math.PI),
   about: { title: STOP[id][0], what: `A small shelter with a bench ${STOP[id][1]}, where the bus stops.`, aliases: [`${id} stop`, `bus stop ${id}`], kind: 'stop', role: 'landmark', salience: 2 } }));
 const THING = { car: ['core/family-car@1', { condition: 'worn' }], estate: ['core/family-car@1', { condition: 'worn', variant: 'estate', paint: '#a8947a' }], boat: ['core/mars-boat-1@2'], palm: ['core/palm@1'], swings: ['core/swings@1'], log: ['core/log@1'], tire: ['core/tire@1'],
-  wreck: ['core/family-car@1', { condition: 'damaged', paint: '#8f6248' }], 'wreck-van': ['core/van@1', { condition: 'damaged', paint: '#9c8468' }], debris: ['core/debris-pile@1'] };
+  wreck: ['core/family-car@1', { condition: 'damaged', paint: '#8f6248' }], 'wreck-caravan': ['core/caravan@1', { condition: 'damaged', paint: '#cdbb9c', stripe: '#8f6248' }], debris: ['core/debris-pile@1'] };
 const thing = (what, p, r = 0) => { const [def, params] = THING[what]; return { op: 'place', def, p: p.map(r3), r: r3(r), ...(params ? { params } : {}) }; };
 /** From a house, `a` metres toward its street and `b` along it. */
 const from = (h, a, b) => { const y = yawOf[h.front], s = Math.sin(y), c = Math.cos(y); return [r3(h.p[0] + s * a + c * b), r3(h.p[1] + c * a - s * b)]; };
