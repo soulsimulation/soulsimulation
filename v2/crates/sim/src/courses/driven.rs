@@ -219,6 +219,9 @@ impl Make {
     }
 }
 
+/// TRIAL ONLY: measures all, as before.
+pub static PLAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The ground a thing is driven over, as the walkers have it now: shared, so it can be read off the clock.
 #[derive(Clone)]
 pub struct Ground {
@@ -295,7 +298,9 @@ impl Ground {
     /// Of what stands about on no map, all that comes within `by` of `p`, and little that does not: told by its place
     /// alone, so what is farther off is never measured. A thing on its way is there with a thousand points and more.
     fn about_near(&self, p: Xz, by: i64) -> impl Iterator<Item = (Xz, i64)> + '_ {
-        let near = move |(q, r): &(Xz, i64)| (0..2).all(|k| (p[k] - q[k]).abs() < r + by);
+        let plain = PLAIN.load(std::sync::atomic::Ordering::Relaxed);
+        let near =
+            move |(q, r): &(Xz, i64)| plain || (0..2).all(|k| (p[k] - q[k]).abs() < r + by);
         self.about.iter().copied().filter(near)
     }
 
