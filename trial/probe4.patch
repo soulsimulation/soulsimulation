@@ -1,0 +1,128 @@
+diff --git a/v2/crates/worldd/src/bodies.rs b/v2/crates/worldd/src/bodies.rs
+index 6d144e8642..ca475afd17 100644
+--- a/v2/crates/worldd/src/bodies.rs
++++ b/v2/crates/worldd/src/bodies.rs
+@@ -4677,6 +4677,10 @@ impl Bodies {
+         (out, walked)
+     }
+ 
++    pub(crate) fn placing_n2(&self, a: Id, b: Id) -> (bool, bool, bool) {
++        (self.place_moves.contains_key(&(a, b)), self.places_off.contains_key(&(a, b)), self.places_again.contains_key(&a))
++    }
++
+     /// Whether two bodies, each with the place it walks to, are in each other's way (#8145): the straight way of each
+     /// comes nearer the other than both have room. Where only one is in the way, its own walk clears it.
+     fn ways_meet(&self, (a, to_a): (Id, Vec3), (b, to_b): (Id, Vec3)) -> bool {
+diff --git a/v2/crates/worldd/src/engine.rs b/v2/crates/worldd/src/engine.rs
+index 4eb97b33a5..b5906d7868 100644
+--- a/v2/crates/worldd/src/engine.rs
++++ b/v2/crates/worldd/src/engine.rs
+@@ -13683,6 +13683,10 @@ impl Engine {
+             .is_some_and(|p| p.iter().any(|x| x.answer.is_none()))
+     }
+ 
++    pub(crate) fn probes_n2(&self, a: Id) -> String {
++        format!("{:?} unjudged {:?}", self.probes.get(&a).map(|p| p.iter().map(|x| (x.rest, x.answer.as_ref().map(|(t, v)| (*t / 1000, v.is_ok())))).collect::<Vec<_>>()), self.unjudged.get(&a))
++    }
++
+     /// The guard's verdict on crew `r.activity`'s judge-only landing (#7353): `Ok`, refused naming the Souls, or
+     /// `None` when it could not be judged in time (its maps stale: asked again). The acts held meanwhile run again.
+     pub(crate) fn probe_answered(
+@@ -13692,6 +13696,7 @@ impl Engine {
+         proof: Option<LandingProof>,
+         now: Micros,
+     ) {
++        eprintln!("N2V {} ms: {} landing answered {:?}", now / 1000, show(r.activity), answer.as_ref().map(|a| a.is_ok()));
+         let Some(probes) = self.probes.get_mut(&r.activity) else {
+             return;
+         };
+diff --git a/v2/crates/worldd/src/steps.rs b/v2/crates/worldd/src/steps.rs
+index 8b2fb705fc..3f65f89d85 100644
+--- a/v2/crates/worldd/src/steps.rs
++++ b/v2/crates/worldd/src/steps.rs
+@@ -2053,6 +2053,7 @@ impl Engine {
+                             return Ok((None, vec![place]));
+                         }
+                         let next = self.member_part(&tree, b, a, now, &busy, walking);
++                        self.n2v(b, a, now, &next);
+                         tree = self.member_tree(live)?;
+                         let next = match next {
+                             Ok(next) => next,
+@@ -4426,6 +4427,10 @@ fn same_join(p: &Member, m: &Member) -> bool {
+     (p.soul, p.body, p.intent) == (m.soul, m.body, m.intent)
+ }
+ 
++fn member_parent_n2(e: &Engine, _a: Id) -> Option<Id> {
++    e.joined_clearances.keys().next().copied()
++}
++
+ pub(crate) fn member_parent(tree: &Tree, child: Id) -> Option<Id> {
+     read_id(
+         tree.node(tree.handle(child)?)?
+@@ -7712,6 +7717,25 @@ impl Engine {
+         Some(met).filter(open).unwrap_or_default()
+     }
+ 
++    fn n2v(&self, b: &crate::bodies::Bodies, a: Id, now: Micros, next: &R<Option<ApproachWalk>>) {
++        if now.rem_euclid(1_000_000) >= 50_000 { return; }
++        let c = &b.runner.controller;
++        let mm = |v: Vec3| (v.x / 1000, v.z / 1000);
++        let hands: Vec<_> = self.activities.members(a).unwrap_or_default().iter().map(|m| (
++            show(m.body), c.body(m.body).map(|p| (mm(p.pose.position), p.linear)), b.asking(m.body), b.moving(m.body).is_some(), b.placing_n2(a, m.body),
++            b.orders.open(m.body).map(|o| format!("{:?}", o.what).chars().take(120).collect::<String>()),
++        )).collect();
++        eprintln!("N2V {} ms: {} next {} carry {} working {} parked {} kept {} led {:?} stalls {:?} hands(asking moving placing order) {hands:?}", now / 1000, show(a),
++            match next { Ok(None) => "none".to_string(), Err(r) => format!("refused {} {}", r.name, r.detail),
++                Ok(Some(ApproachWalk::Lead(_, _, p, _))) => format!("lead {:?}", mm(*p)), Ok(Some(ApproachWalk::Leg(_, _, p, _))) => format!("leg {:?}", mm(*p)),
++                Ok(Some(ApproachWalk::Passage(..))) => "passage".into() },
++            self.carries.contains_key(&a), self.working(c, a, now), self.raise_parked(a), self.kept.contains_key(&a),
++            self.led.get(&a).map(|l| l.goal.map(mm)), self.led_stalls.get(&a).map(|l| (mm(l.0), l.1 / 1000, (now - l.2) / 1000)));
++        if let Some(p) = member_parent_n2(self, a) {
++            eprintln!("N2V {} ms: clearance {:?}", now / 1000, self.joined_clearances.get(&p).map(|r| (r.child == a, r.walk.is_some())));
++        }
++    }
++
+     fn member_part(
+         &mut self,
+         tree: &Tree,
+@@ -8161,7 +8185,16 @@ impl Engine {
+             goal: (plan, slot),
+             lifted: carry.track.first().map_or(0, |s| s.0),
+         };
+-        match self.on_route(tree, &b.runner.controller, crew, errand, (front, back), now) {
++        let n2 = self.on_route(tree, &b.runner.controller, crew, errand, (front, back), now);
++        if now.rem_euclid(1_000_000) < 50_000 {
++            let mm = |v: Vec3| (v.x / 1000, v.z / 1000);
++            eprintln!("N2V {} ms: {} route {}", now / 1000, show(crew), match &n2 {
++                Next::Free => "free".to_string(), Next::Wait => "wait (searching)".into(),
++                Next::Go(p, _) => format!("go {:?}", mm(*p)), Next::Turn(h) => format!("turn {h:?}"),
++                Next::Blocked(w, at) => format!("blocked {} {:?}", w.refusal.name, at.map(mm)),
++            });
++        }
++        match n2 {
+             Next::Free => {}
+             Next::Wait => return Ok(None),
+             Next::Go(point, face) => return Ok(Some(ApproachWalk::Leg(m, ground, point, face))),
+@@ -8215,6 +8248,10 @@ impl Engine {
+             let (at, face) = guide(carry, center, turn)?;
+             let geo = up(spec, actual, front)?;
+             let admitted = self.raise_slot(tree, ground, plan, slot, &geo, stock);
++            if now.rem_euclid(1_000_000) < 50_000 {
++                eprintln!("N2V {} ms: {} actual {actual:?} lay {lay:?} opposite {opposite:?} shut {} at {at:?} front {front:?} admitted {:?} same {}",
++                    now / 1000, show(crew), shut.is_some(), admitted.as_ref().err().map(|r| r.detail.clone()), geo.same_approach(&proposed));
++            }
+             if apart(actual.0, lay.0) <= skills::route::AT_SPOT
+                 && actual.0.y == lay.0.y
+                 && admitted.is_ok()
+@@ -8229,7 +8266,10 @@ impl Engine {
+                         "the opposite approach needs clear ground through the turn",
+                     ));
+                 }
+-                return match act(self, c, Verb::SetDown, BTreeMap::new()) {
++                let n2 = act(self, c, Verb::SetDown, BTreeMap::new());
++                eprintln!("N2V {} ms: {} set-down {:?} lowering {:?} probes {}", now / 1000, show(crew), n2.as_ref().err().map(|r| (r.name, r.detail.clone())),
++                    self.carries.get(&crew).map(|k| k.lowering()), self.probes_n2(crew));
++                return match n2 {
+                     Err(r) if r.name == sim::activity::carry::UNBALANCED => {
+                         let lies = self
+                             .departures
