@@ -34,8 +34,14 @@ fn stand_kinds() -> Json {
           "takes": {{ "item": {{ "type": "thing", "select": {{ "of": "things", "kind": "test:cart", "in": "here",
             "anchor": "me", "order": "nearest", "rank": 1 }} }} }},
           "effects": [{{ "change": "reparent", "what": {{ "arg": "item" }}, "into": "hook_1", "event": "cleared" }},
-            {{ "change": "set", "field": "left", "by": 1, "event": "given_back" }}] }} }} }}"#,
-        left(5)
+            {{ "change": "set", "field": "left", "by": 1, "event": "given_back" }}] }},
+        "take_a_ticket": {{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
+          "effects": [{{ "change": "set", "field": "left", "by": -1, "event": "handed_out" }}] }},
+        "swap_a_ticket": {{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
+          "effects": [{{ "change": "set", "field": "left", "by": -1, "event": "handed_out" }},
+            {{ "change": "create", "kind": "{}", "into": "actor_hand", "event": "haunted" }}] }} }} }}"#,
+        left(5),
+        full("test:ghost", 0xff)
     );
     let till = format!(
         r#"{{ "format": "souls-entry/1", "kind": "test:till", "owner": "thing", {},
@@ -98,13 +104,7 @@ fn i10484_two_who_change_one_count_at_once_both_count() {
         let w = Laid::edited(stand_world(), store, town, stand_kinds(), None);
         let ask = intent_bytes(w1(), 1, "test:clear_the_way", Some(stand()), none());
         let cleared = sent_at(&w, 20, ask);
-        let ask = intent_bytes(
-            w2(),
-            1,
-            "test:take_one_over",
-            Some(till()),
-            about(stand()),
-        );
+        let ask = intent_bytes(w2(), 1, "test:take_one_over", Some(till()), about(stand()));
         let taken = sent_at(&w, at, ask);
         ran_to(&w, 80);
         let said = [last_word(&cleared), last_word(&taken)];
@@ -118,5 +118,33 @@ fn i10484_two_who_change_one_count_at_once_both_count() {
         assert_eq!(said, [Ok(()), Ok(())], "{at}");
         assert_eq!(there, (Some(stand()), Some(1)), "{at}: the cart hangs");
         assert_eq!(has, (5, 1), "{at}: one given, one taken over");
+    }
+}
+
+/// Two take a ticket in the same tick, and the world refuses to write what one of them also makes (a thing of a kind it does
+/// not know): the other's ticket alone is gone, whichever of the two came first.
+#[test]
+fn i10484_an_act_does_not_count_on_one_that_is_refused() {
+    let forms = [(w1(), "test:swap_a_ticket"), (w2(), "test:take_a_ticket")];
+    for order in [[0, 1], [1, 0]] {
+        let w = Laid::edited(
+            stand_world(),
+            Mem::with(Vec::new()),
+            town,
+            stand_kinds(),
+            None,
+        );
+        let asked = order.map(|n| {
+            let (who, form) = forms[n];
+            sent_at(&w, 20, intent_bytes(who, 1, form, Some(stand()), none()))
+        });
+        ran_to(&w, 40);
+        let said = asked.map(|rx| last_word(&rx).map_err(|(name, _)| name));
+        let has = left(&w, stand(), 5);
+        w.run.stop();
+        println!("#10484 {order:?}: {said:?}, {has} left");
+        let told = [Err("kind-not-in-header".to_owned()), Ok(())];
+        assert_eq!(said, order.map(|n| told[n].clone()));
+        assert_eq!(has, 4, "{order:?}: one was handed out");
     }
 }

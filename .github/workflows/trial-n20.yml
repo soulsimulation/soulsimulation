@@ -37,11 +37,24 @@ jobs:
         run: |
           set +e
           brief() { grep -aE '^error|panicked|FAILED|failed|test result' "$1" | cut -c1-400 | tail -60; }
-          [ "$PART" = mine ] || exit 0
-          cargo test --locked --no-fail-fast -p worldd --test acts -- --nocapture --test-threads=2 refilled:: counts:: > ../a.txt 2>&1; a=$?
-          echo "== mine"; grep -aE '^error|#1048|panicked|FAILED|test result|^  left|^  right' ../a.txt | cut -c1-600 | tail -80; echo "NOW mine=$a"
-          sed -i 's/^        let mut next = 0;$/        let mut next = effects.len();/' crates/sim/src/forms/recount.rs; git --no-pager diff --stat
-          cargo test --locked --no-fail-fast -p worldd --test acts -- --nocapture --test-threads=2 counts:: > ../m.txt 2>&1; m=$?
-          echo "== arm (both must fail)"; grep -aE '^error|#1048|panicked|FAILED|test result|^  left|^  right' ../m.txt | cut -c1-600 | tail -60; git checkout -q -- .
-          cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
-          echo "EXITS mine=$a arm=$m"; [ $a = 0 ] && [ $m != 0 ]
+          if [ "$PART" = served ]; then echo "EXITS none here: the served part ran on a9a79acd9a, same sources"; exit 0; fi
+          if [ "$PART" = checks ]; then
+            cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END; git checkout -q -- .
+            cargo clippy --locked -p sim -p skills -p worldd --all-targets -- -D warnings > ../clippy.txt 2>&1; c=$?; grep -E '^(error|warning)' -A14 ../clippy.txt | head -170
+            cargo test --locked --no-fail-fast -p worldd --test acts > ../a.txt 2>&1; a=$?; brief ../a.txt
+            echo "EXITS clippy=$c acts=$a"; [ $c = 0 ] && [ $a = 0 ]; exit $?
+          fi
+          cargo test --locked --no-fail-fast -p skills -p sim -- --nocapture > ../s.txt 2>&1; s=$?
+          echo "== skills and sim"; grep -a '#10484' ../s.txt; grep -aE '^test .*i10484' ../s.txt; brief ../s.txt; grep -a '^error' -A14 ../s.txt | head -120
+          OLD=e038048768da1af8264d646ee581d67a61549bcd
+          F=crates/sim/src/forms/amounts_tests.rs
+          sed -n '/^\/\/\/ #10484: 5 paid out of a hand/,/^\/\/\/ Two body-owned forms can start/p' $F | sed '$d' > ../new.rs
+          git -c gc.auto=0 fetch -q --depth 1 origin $OLD && git checkout -q $OLD -- crates/sim/src
+          # (the count of then changes the effects it is given, and is given them again)
+          sed -e 's/let emitted = std::mem::take/let mut emitted = std::mem::take/' -e 's/let counted = b.p.forms.recount(&b.tree, &emitted).expect("counted");/assert!(b.p.forms.recount(\&b.tree, \&mut emitted).is_none(), "counted"); let counted = emitted.clone();/' ../new.rs >> $F
+          grep -n 'mut emitted' $F
+          cargo test --locked --no-fail-fast -p sim --lib -- --nocapture --test-threads=1 i10484 > ../m.txt 2>&1; m=$?
+          echo "== arm: the sources of e038048768 with the two new tests (both must fail, the count held back must pass)"
+          grep -aE '^error|^ +-->|#10484|panicked|FAILED|failed|test result|  left|  right|range|^test ' ../m.txt | cut -c1-500 | tail -60
+          git checkout -q HEAD -- .
+          echo "EXITS skills_sim=$s arm=$m"; [ $s = 0 ] && [ $m != 0 ]

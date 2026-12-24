@@ -42,6 +42,10 @@ format's whole vocabulary; this page explains them. Examples: [the kettle](../..
    second (`<unit>/s`). The validator reads each number's source, so `1.0` is refused too.
    A number lies from -9007199254740991 to 9007199254740991, what a page and the world both hold exactly; the world
    refuses a new or changed definition with another `kind.invalid`, naming where it stands (#10434).
+   What a number is, its name says, and that has a most of its own (#10440): a length (`_mm`) 100 km, one of the thing
+   itself (in `geometry`, `points`, `slots`, `areas` or `crew`) 1 km, a speed (`_mm_s`) 100 m/s, a time (`us`, `_us`)
+   a year, a wait in a step and a time in `_ms` or `_s` a day. A point in time (`set_us`, `from_us`, `to_us`) has none.
+   How far off somebody may be (`within_mm`) is 1 mm or more.
 2. **Nothing in ticks.** A key or unit that counts ticks is refused (contract T5).
 3. **A relation is a link, never an id in a field.** A field cannot hold a Soul, body or node, and no value may be a
    Soul's id. Who speaks, who owns, whose turn it is: a typed link (contract T2).
@@ -580,7 +584,7 @@ engine binds the take as the make, then the stock's count by -1, [#6369](https:/
 so each take leaves one fewer and nothing is made from nothing. A world's stock file starts each copy at its row's `count`.
 A stock fills again only by a form, never by a key (a `refill` key is refused): its take arms a world form by the `timer`
 change, and that form sets the count; arming it again moves its time, so it comes a fixed time after the last take (the
-market stall's `restock`, 600 s). A take from an empty stock is refused by its need. So a copy may start at 0 only when something other than its own take refills it (a Soul's act, a world form another form arms, or another kind's act that moves some in): a restock only the take arms never starts from empty (`refillFromEmpty`, checked over every kind and world stock file by `tools/entry/stock.test.mjs`, #8421). The check gate's `makes` rule counts the stock as what pays for it. Stock is free to
+market stall's `restock`, 600 s). A take from an empty stock is refused by its need. A stock at 0 whose take arms such a restock is filled by the world itself, as late as if one had just been taken ([#10483](https://github.com/soulsimulation/soulsimulation/issues/10483), under "A form"); one begun low but not at 0 stays as it was set until somebody takes from it. The library's own kinds and world stock files still start a copy at 0 only when something other than its own take refills it (a Soul's act, a world form another form arms, or another kind's act that moves some in), so that nobody finds it empty at first (`refillFromEmpty`, checked by `tools/entry/stock.test.mjs`, #8421). The check gate's `makes` rule counts the stock as what pays for it. Stock is free to
 take; buying, lending and debts are not here. A kind whose contents are
 closed lists `count` in `closed.fields` and shows its stock only once opened (`stockOf` answers `null` until then; a shelf
 or a stall is always open). The cases are `packages/form-rules/cases/stock/stock.json`. On the new engine
@@ -598,7 +602,7 @@ the kind at one end: `from` says what may be at the other end (`soul`, `body`, `
 end may be linked to (a Soul signs up to three slots). With `"per": "parent"`, `most_per` is counted among the things of
 this kind under one parent, not across the world: one signature per Soul per guestbook, one vote per poll. The
 `most_per` need reads it (below); a world-wide `most_per` is not read from one thing. `within_mm` sets a distance limit on a public link
-from a `body` or a `soul`, except the reserved `owner` link. Give a whole number from 1 to 9007199254740991 mm.
+from a `body` or a `soul`, except the reserved `owner` link. Give a whole number from 1 to 100000000 mm (100 km).
 Once the body is farther away, or its client has been away for two minutes, the world takes the link down and
 keeps the words on the stand. A role with a place has its own distance rule.
 
@@ -1101,7 +1105,12 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   a private thing the Soul may not see is `thing-missing`, never `object.private`; a join, a start and an accept of an
   activity or offer in such a container, a crew's put, raise, lower and unseat naming such a part or place, a prepared
   lift or take whose load was shut away before it was written, and a set-down whose check refused it, get that answer
-  too. A sit by kind never binds, names or counts a seat on such a thing, and a queue for one is `order-target-gone`, as
+  too. A crew's step at a private thing gets the same answer as one Soul's: a lift, a take, a put, a raise and a goal
+  that name a thing, a site or a part private to somebody who is not in the crew are refused `object.private` as they
+  are taken in, before anything moves, with what is private and a next step. An owner who is in the crew at that moment
+  has said yes to it, for this crew alone: each crew at a private site needs its owner in it. What a crew itself holds
+  its members may always set down, lower, turn or unseat where they stand, whoever's the place is; a part whose owner
+  has left the crew they set down, and put in nowhere. A sit by kind never binds, names or counts a seat on such a thing, and a queue for one is `order-target-gone`, as
   for an id not in the world. Letting go is never asked of one who has a part in it: a member's leave, set-down or
   turn, a decline by one who was asked, steering by one aboard, a cancel, and a holder's lower or unseat of the part
   its crew holds. Anyone else who asks one of these of such a thing is answered `thing-missing`, as for an id that
@@ -1213,9 +1222,10 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   timer's form still checks its own needs when it fires.
   A stock's refill needs no act to begin ([#10483](https://github.com/soulsimulation/soulsimulation/issues/10483)): where
   an act takes from a whole number and sets the timer of a world form that fills it again (no steps, no need but counts
-  `at_most` so many, `set` to a number or `by` more), the world sets that timer itself whenever the form could be done and
-  would add something, and none is pending: after an edit or an undo as after the act, and in a world that starts so. It
-  is due after the least `after_us` its acts say, one second at least.
+  `at_most` so many, `set` to a number or `by` more), the world sets that timer itself where the count is no more than
+  the form's `at_most` needs say, or, for a form with no need, at its `min`, and none is pending: after an edit or an undo
+  as after the act, and in a world that starts so. It is due after the least `after_us` its acts say, one second at least.
+  A count with no such need that is above its `min` stays as it was set until an act takes from it.
 - **effects**, each a generic change plus a named event (contract T6): `set`, `reparent` (the actor, this thing or a
   `thing` argument, into a slot, the actor's hand or `here`, loose in the actor's place: holding is a change of
   parent), `link` (`from`: `actor`, or `{"next": <role>}`, #6485: the holder of that role who joined next after the

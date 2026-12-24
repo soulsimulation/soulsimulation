@@ -1,6 +1,6 @@
-//! A stock that refills starts refilling whenever it is low (`worldd::refill`), on a served world (lockstep, 50 ms a
-//! tick): not only when an act took from it. The thing is a ticket stand: a roll of tickets, each handed out with the
-//! place beside the stand, whose refill asks that few are left, and paper cups, whose refill asks nothing.
+//! A stock that refills never stays empty (`worldd::refill`), on a served world (lockstep, 50 ms a tick): its refill
+//! begins without an act where no act could begin it. The thing is a ticket stand: a roll of tickets, each handed out
+//! with the place beside the stand, whose refill asks that few are left, and paper cups, whose refill asks nothing.
 //! `cargo test -p worldd --test acts refilled -- --nocapture`.
 use super::*;
 
@@ -159,8 +159,8 @@ fn i10483_a_stock_refills_however_it_came_to_be_low() {
     w.run.stop();
 }
 
-/// A world that already holds a stock nobody can take from, with no refill on its way, fills it from its start; and a
-/// refill that asks nothing fills a stock that is not full.
+/// A world that already holds a stock nobody can take from, with no refill on its way, fills it from its start; one whose
+/// refill asks nothing is left as it is while something is left of it, and filled once nothing is.
 #[test]
 fn i10483_a_world_that_holds_a_low_stock_fills_it() {
     let store = Mem::with(Vec::new());
@@ -168,16 +168,23 @@ fn i10483_a_world_that_holds_a_low_stock_fills_it() {
     assert_eq!(made.tree().timers().len(), 0);
     let w = served(&made, &store);
     ran_to(&w, 5);
-    assert_eq!(pending(&w), 2, "both are set");
+    assert_eq!(pending(&w), 1, "the tickets' is set");
     ran_to(&w, 10 + REFILL);
     let has = (left(&w, LEFT, 5), left(&w, CUPS, 3), pending(&w));
-    assert_eq!(has, (4, 3, 0));
+    assert_eq!(has, (4, 1, 0), "the cup stays");
     // An act that takes sets its own, one, and it is as late as the act says.
     let mut w = w;
     w.one(120, 125, w1(), "test:take_a_cup", pegs(), none())
         .expect("a cup taken");
-    assert_eq!((left(&w, CUPS, 3), pending(&w)), (2, 1));
+    assert_eq!((left(&w, CUPS, 3), pending(&w)), (0, 1));
     ran_to(&w, 125 + REFILL);
+    assert_eq!((left(&w, CUPS, 3), pending(&w)), (3, 0));
+    // Emptied by the creator, with nobody to take one: the world sets it.
+    let emptied = edits(&w, 1, CUPS, 0, 240);
+    ran_to(&w, 245);
+    assert_eq!(last_word(&emptied), Ok(()));
+    assert_eq!((left(&w, CUPS, 3), pending(&w)), (0, 1));
+    ran_to(&w, 250 + REFILL);
     assert_eq!((left(&w, CUPS, 3), pending(&w)), (3, 0));
     w.run.stop();
 }

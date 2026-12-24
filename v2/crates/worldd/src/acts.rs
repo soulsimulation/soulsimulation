@@ -4167,7 +4167,7 @@ fn link_within(entry: &Json, name: &str) -> Option<i64> {
     {
         return None;
     }
-    // Same safe integers as the entry checker. Even the largest fits in µm.
+    // A kind's own check holds it to 100 km (`replica::kinds::defined`). Any here fits in µm.
     match def.get("within_mm")? {
         Json::Int(n) if (1..=9_007_199_254_740_991).contains(n) => {
             i64::try_from(*n).ok()?.checked_mul(1000)
@@ -9133,9 +9133,9 @@ impl Acts {
         tree: &Tree,
         bodies: Option<&mut Bodies>,
         intent: Id,
-        effects: &mut Vec<Effect>,
+        effects: &[Effect],
         now: Micros,
-    ) -> R<()> {
+    ) -> R<Vec<Effect>> {
         self.with(tree, bodies, (0, now), |forms, w| {
             forms.landing(w, intent, effects)
         })

@@ -3,9 +3,10 @@
 //! What an act makes of a count (one more, two taken out of another, all there is room for) is worked out as its
 //! effects are emitted, and they are written later: at the end of the tick, or some ticks on, when they also move
 //! something walkers go round and the walkers' maps are prepared first ([`Forms::map_effects`]). Another act may change
-//! the count in between, and the number worked out before would undo that. So each such effect is remembered with what it read ([`Counted`]), and where the count is no longer
-//! that as the effects are written, the same effect is worked out again on the count as it is then
-//! ([`Forms::recount`]): both changes stand, and one the count has no room for any more is refused.
+//! the count in between, and the number worked out before would undo that. So each such effect is remembered with what
+//! it read ([`Counted`]), and where the count is no longer that as the effects are written, the same effect is worked
+//! out again on the count as it is then ([`Forms::recount`]): both changes stand, and one the count has no room for any
+//! more is refused.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -35,14 +36,8 @@ pub(super) struct Counted {
     reserved: Vec<Id>,
     /// How many entries it wrote.
     entries: usize,
-    /// Each field it wrote, as the world held it then.
+    /// Each field it wrote, as it was read: as the world held it and what was emitted before it had made of it.
     was: Vec<(Id, u64, Option<Value>)>,
-}
-
-/// Field `field` of `node` as `tree` holds it; `None` when the node is gone.
-fn held(tree: &Tree, node: Id, field: u64) -> Option<Option<&Value>> {
-    let n = tree.handle(node).and_then(|h| tree.node(h))?;
-    Some(n.fields().get(&field))
 }
 
 impl Counted {
@@ -62,12 +57,8 @@ impl Counted {
             Body::Changes(changes) => changes.as_slice(),
             _ => &[],
         });
-        let tree = cx.view.tree;
         let was = changes.filter_map(|c| match &c.change {
-            Change::Set { node, field, .. } => {
-                let has = held(tree, *node, *field).flatten().cloned();
-                Some((*node, *field, has))
-            }
+            Change::Set { node, field, .. } => Some((*node, *field, cx.view.field(*node, *field))),
             _ => None,
         });
         Some(Counted {
@@ -82,19 +73,22 @@ impl Counted {
         })
     }
 
-    /// Whether `tree` holds something else now than it read, on things that are all still there.
-    fn changed(&self, tree: &Tree) -> bool {
-        let now = |(node, field, _): &(Id, u64, Option<Value>)| held(tree, *node, *field);
-        self.was.iter().all(|w| now(w).is_some())
-            && (self.was.iter()).any(|w| now(w).is_some_and(|v| v != w.2.as_ref()))
+    /// Whether it would read something else in `view` than it did, on things that are all still there.
+    fn changed(&self, view: &amounts::View<'_>) -> bool {
+        (self.was.iter()).all(|(node, ..)| view.tree.handle(*node).is_some())
+            && (self.was.iter()).any(|(node, field, was)| view.field(*node, *field) != *was)
     }
 }
 
 impl Forms {
-    /// `effects`, about to be written on `tree`, with each count they move worked out again where it is no longer what it
-    /// was read as. The first of them that cannot be done any more is told by its act's intent and why, and `effects`
-    /// are then not to be written with that act's among them.
-    pub fn recount(&self, tree: &Tree, effects: &mut Vec<Effect>) -> Option<(Id, Refusal)> {
+    /// `emitted`, as they are to be written on `tree`: each count they move worked out again where it is no longer what it
+    /// was read as. The first of them that cannot be done any more is told by its act's intent and why: `emitted` are
+    /// then not to be written with that act's among them.
+    ///
+    /// `emitted` are always the effects as they were emitted, never what this gave before: what is remembered of a count
+    /// ([`Counted`]) is what it read and how many entries it was then, and worked out again it may be fewer.
+    pub fn recount(&self, tree: &Tree, emitted: &[Effect]) -> Result<Vec<Effect>, (Id, Refusal)> {
+        let mut effects = emitted.to_vec();
         let mut next = 0;
         while next < effects.len() {
             let at = next;
@@ -102,12 +96,14 @@ impl Forms {
             let Some((key, ..)) = key_of(&effects[at]) else {
                 continue;
             };
-            let Some(counted) = self.counts.get(&key).filter(|c| c.changed(tree)) else {
+            let out = &effects[..at];
+            let view = amounts::View { tree, out };
+            let Some(counted) = self.counts.get(&key).filter(|c| c.changed(&view)) else {
                 continue;
             };
-            let entries = match self.count_again(tree, &effects[..at], counted, &effects[at]) {
+            let entries = match self.count_again(tree, out, counted, &effects[at]) {
                 Ok(entries) => entries,
-                Err(r) => return Some((key.0, r)),
+                Err(r) => return Err((key.0, r)),
             };
             let was = effects[at].clone();
             let again = entries.into_iter().enumerate();
@@ -130,7 +126,7 @@ impl Forms {
             next = at + again.len();
             effects.splice(at..at + counted.entries, again);
         }
-        None
+        Ok(effects)
     }
 
     /// The entries effect `counted` writes now, `out` written before it.
@@ -179,16 +175,13 @@ impl Forms {
         &self,
         w: &World<'_, G, R>,
         intent: Id,
-        effects: &mut Vec<Effect>,
-    ) -> Result<(), Refusal> {
+        effects: &[Effect],
+    ) -> Result<Vec<Effect>, Refusal> {
         let run = self.by_intent.get(&intent);
         if let Some(told) = run.and_then(|run| self.still_needed(w, *run)) {
             return Err(told.refusal);
         }
-        match self.recount(w.tree, effects) {
-            Some((_, r)) => Err(r),
-            None => Ok(()),
-        }
+        self.recount(w.tree, effects).map_err(|(_, r)| r)
     }
 
     /// What was emitted is written or refused: only the counts of acts whose effects are still held back are kept.

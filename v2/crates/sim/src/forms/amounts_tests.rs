@@ -2616,34 +2616,94 @@ fn i10484_a_count_held_back_is_worked_out_as_it_is_written() {
             }
             b.tick();
         }
-        let [(held, mut effects)] = std::mem::take(&mut b.p.forms.map_effects)
+        let [(held, effects)] = std::mem::take(&mut b.p.forms.map_effects)
             .try_into()
             .unwrap();
         assert_eq!(held, it.id);
         b.commit(vec![set(stand, AMOUNT, Value::Uint(meanwhile))]);
         let got = {
             let (w, forms) = b.world();
-            forms.landing(&w, it.id, &mut effects)
+            forms.landing(&w, it.id, &effects)
         };
-        let counts = effects.iter().flat_map(|e| match &e.body {
-            Body::Changes(cs) => cs.as_slice(),
-            _ => &[],
-        });
-        let counts: Vec<_> = counts
-            .filter_map(|c| match &c.change {
-                Change::Set { node, to, .. } if *node == stand => Some(to.clone()),
-                _ => None,
-            })
-            .collect();
-        println!("#10484 meanwhile {meanwhile}: {got:?}, {counts:?}");
+        let counts = |effects: &[Effect]| -> Vec<Value> {
+            (effects.iter().flat_map(Effect::changes))
+                .filter_map(|c| match &c.change {
+                    Change::Set { node, to, .. } if *node == stand => Some(to.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let got = got.map(|effects| counts(&effects));
+        println!("#10484 meanwhile {meanwhile}: {got:?}");
         match lands {
-            Some(n) => {
-                assert_eq!(got, Ok(()));
-                assert_eq!(counts, vec![Value::Uint(n)]);
-            }
+            Some(n) => assert_eq!(got, Ok(vec![Value::Uint(n)])),
             None => assert_eq!(got.expect_err("no room").name, "out-of-range"),
         }
     }
+}
+
+/// #10484: 5 paid out of a hand (`pays` and one more effect beside it) whose vessel another's change of the same tick
+/// empties. A refusal among a tick's acts has the rest counted more than once: each count gives the same, the payment
+/// moves nothing and the other effect stays.
+fn paid_from_an_emptied_hand(pays_last: bool) {
+    let mut b = Bench::new(1, 1, &[0]);
+    let mut does = [
+        r#"{"change":"transfer","field":"amount","from":{"held":"f4:vessel"},"into":"this","amount":5,"event":"paid"}"#,
+        r#"{"change":"set","field":"mood","to":"sad","event":"saddened"}"#,
+    ];
+    if pays_last {
+        does.reverse();
+    }
+    let form = format!(
+        r#""forms":{{"pay":{{"who":"anyone","steps":[{{"step":"wait","us":50000}}],"effects":[{}]}},"#,
+        does.join(",")
+    );
+    let text = b.entry.to_json().replacen(r#""forms":{"#, &form, 1);
+    let entry = parse(&text).expect("JSON");
+    let (body, node) = (id(2), id(100));
+    let start = |b: &mut Bench, form: &str, n: u64| {
+        let asked = b.ask(&entry, body, node, form, None, intent(body, n));
+        assert!(matches!(asked, Ok(Asked::Started(_))), "{form}");
+    };
+    start(&mut b, "make_held", 1);
+    while !b.p.forms.is_empty() {
+        b.tick();
+        b.flush();
+    }
+    let held = b.things().into_keys().find(|t| *t != node).expect("made");
+    b.commit(vec![world_set(held, 5)]);
+
+    start(&mut b, "pay", 2);
+    while b.p.forms.out.is_empty() {
+        b.tick();
+    }
+    let emitted = std::mem::take(&mut b.p.forms.out);
+    assert_eq!(emitted.len(), 3, "out of the vessel, into the thing, mood");
+    b.commit(vec![world_set(held, 0)]);
+    let moods = |effects: &[Effect]| {
+        let changes = effects.iter().flat_map(Effect::changes);
+        let set = |c: &Change| matches!(c, Change::Set { field: 2, .. });
+        let sets: Vec<bool> = changes.map(|c| set(&c.change)).collect();
+        (effects.len(), sets)
+    };
+    for time in 1..=3 {
+        let counted = b.p.forms.recount(&b.tree, &emitted).expect("counted");
+        println!("#10484 count {time}: {:?}", moods(&counted));
+        assert_eq!(moods(&counted), (2, vec![true]), "count {time}");
+    }
+    let counted = b.p.forms.recount(&b.tree, &emitted).expect("counted");
+    b.commit(counted);
+    assert_eq!(b.things(), BTreeMap::from([(node, 0), (held, 0)]));
+}
+
+#[test]
+fn i10484_a_payment_that_shrank_counted_again_keeps_the_effect_after_it() {
+    paid_from_an_emptied_hand(false);
+}
+
+#[test]
+fn i10484_a_payment_that_shrank_counted_again_ends_where_the_effects_end() {
+    paid_from_an_emptied_hand(true);
 }
 
 /// Two body-owned forms can start before either reaches contact. Holding every map callback must not hide the
