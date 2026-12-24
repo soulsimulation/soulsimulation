@@ -109,6 +109,13 @@ and rolling builds (O1, O7) are not here.
     (true of a record written another way, not of new state). Once both kept checkpoints hold the key, the older
     build stops by name and the way out is forward. A node's fields are data and are carried whole whatever their
     numbers; the log's records keep the fields a build does not know (`effects.md`) and are never written again.
+    **Format 2** holds a field of tiles, the ground's terrain, as blocks of 4 by 4 tiles under an index
+    (`v2/crates/replica/src/tree/blocks.rs`), each packed and hashed alone: the largest record is a third of a MiB
+    whatever the ground's size, and an edited tile writes its block and the index. Which form a
+    world is in stands in its own header (`effects.md`, rule 7), written once when it is made, and every copy asks it. A
+    world from before goes on in its form, one record for the field: a build from before format 2 reads its checkpoints,
+    its log and its page's stream as ever, so it can go back to one. A world made since cannot (`rollback.kept-unread`).
+    A log that holds fewer records than the header says the world began with is refused (`log-import-cut-short`).
     A served checkpoint may include field 11 of that carry for a lift that changes tilt (#9359). Version 1
     records the crew, load, accepted order and hands, the pickup and slot poses, the admitted track's interval
     and its first and latest samples. On an interrupted return it also keeps the point where the turn reversed
