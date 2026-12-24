@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { isFilm, isPane, setFilmReflection } from '../glass-film.ts';
 import { InsideMirror } from '../inside-mirror.ts';
 import { insertShaderText } from '../material-hooks.ts';
+import { placedFiles } from '../placed-files.ts';
 import { registerLookFrame, registerLookPatch, type LookFrameContext } from '../registry.ts';
 import type { LookRecord } from '../record.ts';
 import { lookMatches } from './subjects.ts';
@@ -69,12 +70,13 @@ registerLookPatch({
 const LOOK_AGAIN = 2;
 const sphere = new THREE.Sphere(), size = new THREE.Vector3(), toSun = new THREE.Vector3(), plain = THREE.Object3D.prototype.onBeforeRender;
 /** What of the scene is in the picture. `left` is not drawn; `still` is drawn without its own hook; `key` names the large
- *  things, so that another one is noticed. */
+ *  things, so that another one is noticed, but not another level of detail of one. */
 export function chooseSubjects(scene: THREE.Scene, record: LookRecord, at: THREE.Vector3): { left: THREE.Object3D[]; still: THREE.Object3D[]; key: string } {
-  const { reflections: v, subjects } = record, box = subjects.box!, left: THREE.Object3D[] = [], still: THREE.Object3D[] = [], large: string[] = [];
+  const { reflections: v, subjects } = record, box = subjects.box!, left: THREE.Object3D[] = [], still: THREE.Object3D[] = [], large = new Set<string>(), files = placedFiles();
   const pixels = v.size / 2, step = Math.min(box[3] - box[0], box[4] - box[1], box[5] - box[2]) / 4; // how far away a small thing of many mostly stands
-  const visit = (o: THREE.Object3D, sky: boolean) => {
+  const visit = (o: THREE.Object3D, sky: boolean, file: THREE.Object3D | null) => {
     if (!o.visible) return;
+    file ??= files.get(o) ?? null;
     if (o.userData.lookGround) { o.traverse((c) => { left.push(c); }); return; } // small stones and sand the ground lays round the camera: they come and go
     sky ||= o.name.startsWith('atmosphere'); // the sky's light is what shows where nothing stands
     const mesh = o as THREE.InstancedMesh, any = o as THREE.Object3D & { isPoints?: boolean; isLine?: boolean; isSprite?: boolean; isSkinnedMesh?: boolean };
@@ -86,13 +88,13 @@ export function chooseSubjects(scene: THREE.Scene, record: LookRecord, at: THREE
         || (!orb && lookMatches(subjects.glass, material, o))) left.push(o);
       else {
         if (o.onBeforeRender !== plain) still.push(o);
-        if (px > 8 && !orb) large.push(`${o.id}:${mesh.geometry.id}`);
+        if (px > 8 && !orb) large.add(file ? `${file.id}` : `${o.id}:${mesh.geometry.id}`);
       }
     }
-    for (const c of o.children) visit(c, sky);
+    for (const c of o.children) visit(c, sky, file);
   };
-  visit(scene, false);
-  return { left, still, key: large.join(' ') };
+  visit(scene, false, null);
+  return { left, still, key: [...large].join(' ') };
 }
 /** Radius over distance; a thing that stands around the point fills the view, unless it is small: then it only hides it. */
 function across(mesh: THREE.InstancedMesh, at: THREE.Vector3, step: number): number {

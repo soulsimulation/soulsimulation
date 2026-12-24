@@ -433,6 +433,28 @@ test('#7092: a live-placed apple and carry weight in the hand are drawn from the
   } finally { release(); }
 });
 
+test('#10528: every kind that can be taken by its one grip is drawn in its own shape in the hand, whatever state is recorded of it', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs'), at = new URL('../../../../content/kinds/', import.meta.url);
+  const all = readdirSync(at, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(new URL(f, at), 'utf8')));
+  type Field = { n: number; type: string; default?: unknown; min?: number; values?: string[] };
+  const taken = all.filter((e) => e.looks?.shape?.shapes?.length && Object.values(e.points ?? {}).filter((p) => (p as { role: string }).role === 'grip').length === 1
+    && Object.values(e.forms ?? {}).some((f) => ((f as { effects?: { into?: string }[] }).effects ?? []).some((x) => x.into === 'actor_hand')));
+  const kinds = new CreatorKinds(), hash = 'a'.repeat(64);
+  const rows = taken.map((e) => ({ kind: `${e.kind}@1220${hash}`, sourceEntry: { kind: e.kind, sha256: hash }, entry: { format: 'souls-entry/1', kind: e.kind, owner: 'thing', state: e.state ?? {}, points: e.points, geometry: e.geometry ?? {}, looks: { shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } }, entrySHA256: hash }));
+  kinds.appearances(rows);
+  const stored = (f: Field) => f.type === 'timed' ? { value: 1, per_s: 500, set_us: 1_798_000_000_000_000 } : f.type === 'enum' ? f.values![0] : f.type === 'text' ? 'words' : f.min ?? 1;
+  const held = (kind: string, fields?: Record<string, unknown>) => kinds.held({ id: 'w.1', kind, parent: 'b.1', slot: 7, pos: [0, 0, 0], rot: [Q, 0, 0, 0], ...(fields ? { fields } : {}) } as Parameters<typeof kinds.held>[0]);
+  const plain = (e: { state?: Record<string, Field> }) => Object.values(e.state ?? {}).filter((f) => ['int', 'bool', 'enum', 'text', 'timed'].includes(f.type));
+  const lost = taken.filter((e, i) => !held(rows[i].kind) || !held(rows[i].kind, Object.fromEntries(plain(e).map((f) => [f.n, stored(f)])))).map((e) => e.kind);
+  assert.deepEqual(lost, [], 'drawn as the stand-in');
+  assert.ok(taken.length >= 78, `${taken.length} kinds`);
+  assert.ok(taken.some((e) => plain(e).some((f) => f.type === 'timed')), 'one of them has a value that changes with time');
+  // the plain values are read beside it, and one the page cannot read is still refused
+  const kettle = taken.findIndex((e) => plain(e).some((f) => f.type === 'timed')), n = Object.fromEntries(Object.entries(taken[kettle].state as Record<string, Field>).map(([k, f]) => [k, f.n]));
+  assert.equal(held(rows[kettle].kind, { [n.water]: 1700, [n.heat]: { value: 1, per_s: 500, set_us: 1 } })!.state.water, 1700);
+  assert.equal(held(rows[kettle].kind, { [n.water]: { big: '9007199254740993' } }), null);
+});
+
 test('#9130: a face that follows a thing draws that thing\'s words as the stream holds them: a talk\'s slide on a display, both off once cleared', async () => {
   const { readFileSync } = await import('node:fs');
   const { followedText } = await import('./followed-text.ts');

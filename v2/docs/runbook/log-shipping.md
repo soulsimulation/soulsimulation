@@ -74,13 +74,13 @@ No store setting goes in `directory.env`: secrets.env is the one place, and ever
   cannot be undone, each time the checkpoint pointer moves (O3b, #3458), once 8 MiB of records, a piece's worth, have
   landed past it (1 MiB while the disk is low; #10460, #10474), and at a stop once nothing waits any more, always to
   the last record landed. So what a claim landed past the mark goes again whole in the first piece of the next claim,
-  which begins one past the mark: once that piece has landed, a reader no longer finds the older claim's. A move the
-  store refuses is made with the next piece. Such an act is acknowledged only below `recorded`, and the log on the disk
-  is given back only up to it, so the log is shortened by weight too, not only by time. Moving the record at every
-  piece would double the uploads (518,400 a month, $2.33), so it moves only when something waits on it, a checkpoint
-  ships (at most one each ten minutes), that much has landed, or the world stops. Since it follows the pointer, a
-  takeover (`from` = mark + 1) never starts before the pointer, and a reader from record 0 reads the lost writer's
-  pieces up to it.
+  unless a move of the mark was refused or cut off. That claim begins one past the mark: once that piece has landed, a
+  reader no longer finds the older claim's. A move the store refuses is made with the next piece. Such an act is
+  acknowledged only below `recorded`, and the log on the disk is given back only up to it, so the log is shortened by
+  weight too, not only by time. Moving the record at every piece would double the uploads (518,400 a month, $2.33), so
+  it moves only when something waits on it, a checkpoint ships (at most one each ten minutes), that much has landed,
+  or the world stops. Since it follows the pointer, a takeover (`from` = mark + 1) never starts before the pointer,
+  and a reader from record 0 reads the lost writer's pieces up to it.
 - **A takeover that landed nothing** (a restore or a restart that died after its claim and before its first upload)
   cuts nothing: a reader at its `from` finds no piece of it there and reads the claim before it
   (`shipping::piece_at`), so the next takeover keeps the records past the mark.
