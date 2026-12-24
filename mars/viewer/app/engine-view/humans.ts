@@ -2049,6 +2049,7 @@ export class HumanViews {
       if (i >= 0) {
         const arm = v.arms[i], out = side === 'left' ? -1 : 1;
         const t = arm.upper.getWorldPosition(V()).addScaledVector(_fwd, CARRY_HAND[0]).addScaledVector(_right, out * CARRY_HAND[1]).addScaledVector(UP, CARRY_HAND[2]);
+        if (biteK > 0 && side === bite!.hand && v.spine?.head) t.lerp(mouthPalm(i), biteK);
         targets[i] = t;
         armTo(arm, t, carryW * seatOwnerShare, 0.98, h, V().copy(_right).multiplyScalar(out * 0.6).addScaledVector(UP, -0.5).addScaledVector(_fwd, -0.2));
         curlHand(arm, smooth((0.6 * carryW - 0.3) / 0.5) * seatOwnerShare);
