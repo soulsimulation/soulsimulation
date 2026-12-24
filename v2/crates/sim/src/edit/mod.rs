@@ -347,6 +347,7 @@ fn on_ground(copy: &Replica, ground: Id, part: &Part) -> Result<(), Refused> {
     if after.apply(copy.header(), part).is_err() {
         return Ok(());
     }
+    terrain::grown(before, &after, ground, part)?;
     match crate::ground::open::off_ground(before, &after, ground, &changed) {
         Ok(None) => Ok(()),
         Ok(Some(why)) => Err(refused(OFF_GROUND, why)),
