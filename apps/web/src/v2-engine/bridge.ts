@@ -14,7 +14,7 @@ import { keptLook, sameFamily, type KeptLook } from './kept-look.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
 import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
-import { keepPlaces, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
+import { facingAt, facingKey, isDriven, keepPlaces, lastWay, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
 import { needsCar, rideFacts, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
 import type { Heard } from './member-turns.ts';
@@ -52,6 +52,8 @@ type NodeRec = { id: string; kind: string; parent: string | null; slot: number |
   links?: [string, string][];
   /** A moving node's course (field 80, #3603), its canonical bytes, for the replica's `courseAt`. */
   course?: Uint8Array;
+  /** #4932: its course says its headings (a thing driven over the ground): it turns as it goes, its riders stay seated. */
+  turns?: true;
   /** N14: the courses of a ride's seats that move with their cabins (field 88), by slot, for `courseAt`. */
   seats?: Record<number, Uint8Array> };
 export type { CourseAt };
@@ -620,7 +622,7 @@ export class V2Bridge {
     if (!n || depth > 32) return null;
     const up = this.inSlot(this.world(n.parent, depth + 1, t), n.parent, n.slot, t);
     if (!up) return null;
-    const q: Mat['q'] = [n.rot[0] / Q, n.rot[1] / Q, n.rot[2] / Q, n.rot[3] / Q], r = rotate(up.q, (t !== undefined && this.coursePos(n, t)) || n.pos);
+    const q: Mat['q'] = (t !== undefined && this.courseTurn(n, t)) || [n.rot[0] / Q, n.rot[1] / Q, n.rot[2] / Q, n.rot[3] / Q], r = rotate(up.q, (t !== undefined && this.coursePos(n, t)) || n.pos);
     return { p: [up.p[0] + r[0], up.p[1] + r[1], up.p[2] + r[2]], q: mul(up.q, q) };
   }
 
@@ -642,12 +644,21 @@ export class V2Bridge {
 
   /** Where node `n`'s course has it at world time `t` (µm, its parent's frame); null with no course or no reader yet. */
   private coursePos(n: NodeRec, t: number): [number, number, number] | null {
-    if (!n.course) return null;
+    if (!n.course) return lastWay(this.places.get(n.id), t);
     const posted = placeAt(this.places.get(n.id), t);
     if (posted) return posted;
     const read = this.courseAt;
     if (!read) return null;
     try { const v = read(n.course, BigInt(Math.floor(t))); return [Number(v[0]), Number(v[1]), Number(v[2])]; } catch { return null; }
+  }
+
+  /** #4932: how node `n` is turned at world time `t` by a course that says its headings, in its parent's frame; null
+   *  where it is turned as it was placed. */
+  private courseTurn(n: NodeRec, t: number): Mat['q'] | null {
+    const flat = this.places.get(facingKey(n.id));
+    if (!flat || !n.turns && !lastWay(flat, t)) return null;
+    const yaw = facingAt(flat, t);
+    return yaw === null ? null : [Math.cos(yaw / 2), 0, Math.sin(yaw / 2), 0];
   }
 
   /** N14: where slot `slot` of node `id`, a ride's seat that moves with its cabin, is at world time `t` (µm, the node's
@@ -726,10 +737,12 @@ export class V2Bridge {
   private things(): Thing[] {
     const out: Thing[] = [];
     for (const n of this.nodes.values()) {
-      if (!n.course || isBody(n)) continue;
+      if (!n.course && !this.places.has(n.id) || isBody(n)) continue;
       const id = n.id;
       const plain = n.kind.split('@')[0].split(':').pop()!;
-      out.push({ entity: this.pageKey(n), label: n.name ?? plain.replace(/_/g, ' '), def: plain, carrier: true,
+      const entity = this.pageKey(n);
+      if (n.turns || this.places.has(facingKey(id))) isDriven(entity);
+      out.push({ entity, label: n.name ?? plain.replace(/_/g, ' '), def: plain, carrier: true,
         at: (t) => { const w = this.world(id, 0, t); return w ? { p: [w.p[0] / 1000, w.p[1] / 1000, w.p[2] / 1000], yaw: -2 * Math.atan2(w.q[2], w.q[0]) } : null; } });
     }
     // N14: each seat of a ride that moves with its cabin, a cabin the page draws where the seat's course has it (its
@@ -837,7 +850,7 @@ export class V2Bridge {
     // a slot of a thing on a course is a ride's place: the body stands in it and rides (take-bodies.ts postureOf)
     if (thing) {
       const row = this.slotRow(thing, slot);
-      seat = thing.course ? { height: 0, lie: false, ride: true } : seatOf(thing.kind, row, this.declaredSlot(thing, slot));
+      seat = thing.course && !thing.turns ? { height: 0, lie: false, ride: true } : seatOf(thing.kind, row, this.declaredSlot(thing, slot));
       // #6812: a seat carried round by its cabin is as high over the cabin's floor wherever it is
       const carried = seat && slot !== null ? this.movingSeatHeight(thing, slot) : undefined;
       if (seat && carried !== undefined) seat = { ...seat, height: carried };
@@ -851,9 +864,14 @@ export class V2Bridge {
       if (seat && !seat.lie && !seat.ride) {
         const half = (row?.[4] ?? 0) / 1000 * Math.PI / 360, out = rotate(mul(f.q, [Math.cos(half), 0, Math.sin(half), 0]), [0, 0, 1]);
         seat.heading = Math.atan2(out[2], out[0]);
+        // #4932: and turns with it once somebody drives it off, which writes no row of whoever sits in it
+        const out0 = rotate([f.q[0], -f.q[1], -f.q[2], -f.q[3]], out);
+        seat.turns = (t) => { const w = this.places.has(facingKey(frame)) ? this.world(frame, 0, t) : null; if (!w) return null; const o = rotate(w.q, out0); return Math.atan2(o[2], o[0]); };
       }
     }
-    const on = moving ? (t: number) => { const q = placeAt(t); if (q && seat) q[1] -= seat.height; return q; } : undefined;
+    // in a seat of a thing that stands it goes with it from when somebody drives it off, and stays with it after that
+    let goes = moving;
+    const on = moving || seat && !seat.ride ? (t: number) => { goes ||= this.places.has(frame); if (!goes) return null; const q = placeAt(t); if (q && seat) q[1] -= seat.height; return q; } : undefined;
     const t = this.tracks.get(id) ?? this.tracks.set(id, { samples: [], node: this.nodes.get(id) ?? null, gone: null, held: [], said: [], gestures: [] }).get(id)!;
     const last = t.samples[t.samples.length - 1];
     // #7796, #7821: in any slot, a ride's included, the world holds the body at the slot's point, with no hover (takes.ts atSlotAt)
@@ -993,6 +1011,8 @@ export class V2Bridge {
     // samples kept a body: a minute of world time before the oldest chunk kept
     const cut = first * TICK_US - KEEP_CHUNKS_US - 60_000_000;
     keepPlaces(this.places, undefined, cut);
+    // #4932: a way that ended before all that is kept is no longer read
+    for (const [k, flat] of this.places) if (flat[flat.length - 4] <= cut && !this.nodes.get(k.split('#')[0])?.course && !k.includes('#')) { this.places.delete(k); this.places.delete(facingKey(k)); }
     for (const t of this.told.keys()) if (t < cut) this.told.delete(t);
     for (const [id, t] of this.tracks) {
       if (t.gone !== null && t.gone < cut) { this.tracks.delete(id); continue; }
