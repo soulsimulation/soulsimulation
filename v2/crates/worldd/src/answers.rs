@@ -2975,6 +2975,31 @@ fn outside_lowering(
     landing: Option<Id>,
     now: Micros,
 ) -> R<()> {
+    let began = std::time::Instant::now();
+    let done = outside_lowering_(engine, live, effects, landing, now);
+    trial_out(&format!(
+        "all of it {} us, {} effects, {}",
+        began.elapsed().as_micros(),
+        effects.len(),
+        if done.is_ok() { "clear" } else { "refused" }
+    ));
+    done
+}
+
+fn trial_out(line: &str) {
+    use std::io::Write;
+    let Some(p) = std::env::var_os("TRIAL_OUT") else { return };
+    let f = std::fs::OpenOptions::new().create(true).append(true).open(p);
+    let _ = f.and_then(|mut f| writeln!(f, "TRIAL copy: {line}"));
+}
+
+fn outside_lowering_(
+    engine: Option<&engine::Engine>,
+    live: &Replica,
+    effects: &[Effect],
+    landing: Option<Id>,
+    now: Micros,
+) -> R<()> {
     let Some(e) = engine else {
         return Ok(());
     };
@@ -2982,10 +3007,12 @@ fn outside_lowering(
         .lowering_poses()
         .filter(|c| Some(c.activity) != landing)
         .peekable();
-    if active.peek().is_none() && !e.any_booked() {
+    if active.peek().is_none() && !e.any_booked() && std::env::var_os("TRIAL_OUT").is_none() {
         return Ok(());
     }
+    let began = std::time::Instant::now();
     let mut preview = live.frozen();
+    trial_out(&format!("the copy alone {} us", began.elapsed().as_micros()));
     let part = match applied(&mut preview, effects.to_vec()) {
         Ok(part) => part,
         // With nothing lowered its own commit refuses it, by its own name.
