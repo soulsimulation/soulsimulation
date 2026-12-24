@@ -489,7 +489,7 @@ fn strewn(n: u64, make: &Make) -> (Ground, String) {
             let by = [-8, 8].map(|x| gate(&mut d, &mut walls, x * M));
             if n % 4 == 3 {
                 let (run, at) = (d.roll(4, 12), d.roll(-15, 15) * M);
-                hill = Some(Terrain::shaped(&move |x, z| {
+                hill = Some(Terrain::shaped(&move |x: i64, z: i64| {
                     (3 * M - (x + z / 2 - at).abs() / run).max(0)
                 }));
             }
