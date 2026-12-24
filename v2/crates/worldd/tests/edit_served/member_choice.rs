@@ -9,7 +9,6 @@ use replica::world_model::show;
 use worldd::assembly::in_slot;
 
 const PLAN: &str = "construction/deck_row_2_storey_2.json";
-const FRAME: &str = "construction/rack_upright_6m.json";
 /// Where the three frames lie, their feet's end first, mm from the site, and the turn each lies at. For Souls who start
 /// 9 m west of the site the first is the nearest.
 const FRAMES: [(i64, i64, i64); 3] = [
@@ -79,44 +78,8 @@ fn row(tag: &str, filled: &[u64], (joins, off): (u64, i64), beams: &[(i64, i64)]
     ] {
         std::fs::copy(kinds.join(from), entries.join(to)).unwrap();
     }
-    // The library's plan opens no joined build yet, and its end frames are laid with their heads in the row, where no
-    // crew gets the later one up. This world's copy does open one, and lays them the other way, as a frame that is the
-    // same either way round may be.
-    let text = |file: &str| std::fs::read_to_string(kinds.join(file)).unwrap();
-    let mut edited = Vec::new();
-    for (file, from, to) in [
-        (
-            PLAN,
-            "{",
-            r#"{"children": {"build": {"kind": "mars:carry_activity", "most": 1}},"#,
-        ),
-        (
-            PLAN,
-            "\"at_mm\": [0, 0, -2896]",
-            "\"at_mm\": [0, 0, -2896], \"approach_mdeg\": 180000",
-        ),
-        (
-            PLAN,
-            "\"at_mm\": [0, 0, 2896]",
-            "\"at_mm\": [0, 0, 2896], \"approach_mdeg\": 180000",
-        ),
-        (
-            FRAME,
-            "\"default\": \"none\"",
-            "\"default\": \"front_back\"",
-        ),
-    ] {
-        let name = file.rsplit('/').next().unwrap();
-        let was = if edited.contains(&name) {
-            std::fs::read_to_string(entries.join(name)).unwrap()
-        } else {
-            text(file)
-        };
-        assert!(was.contains(from), "{file}: {from}");
-        std::fs::write(entries.join(name), was.replacen(from, to, 1)).unwrap();
-        edited.push(name);
-    }
-    let plan = json::parse(&text(PLAN)).unwrap();
+    let plan = std::fs::read_to_string(kinds.join(PLAN)).unwrap();
+    let plan = json::parse(&plan).unwrap();
     let slots = plan.get("slots").and_then(J::obj).unwrap();
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let w = seed_entries(
@@ -293,4 +256,12 @@ fn i9142_a_part_like_the_one_without_a_way_goes_in_from_the_other_side() {
     let row = row("like", &[], (6, -9), &BOTH_SIDES);
     let got = row.fills(5, Duration::from_secs(360));
     assert_eq!(got, row.beams[2], "the one that lies to the west");
+}
+
+/// A tall frame is longer than two bays. The last frame of the row lies with its head away from it, and its crew raises
+/// it from outside while the bay beside it already stands. Before, its lay had its head in that bay: it was never raised.
+#[test]
+fn i9142_the_last_frame_of_a_row_is_raised_from_outside_it() {
+    let row = row("outside", &[1, 2, 3, 4, 5, 6], (4, -9), &EAST);
+    assert_eq!(row.fills(7, Duration::from_secs(150)), row.frames[0]);
 }

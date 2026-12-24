@@ -24,6 +24,9 @@ pub const BOXES_MOST: usize = 64;
 /// seven, are 19,600.
 pub const PAIRS_MOST: usize = 32_768;
 
+/// The farthest a row's numbers may be from nought, mm ([`solid::now`]): 1,000 km.
+const FAR_MM: i64 = 1_000_000_000;
+
 #[cfg(test)]
 thread_local! {
     /// How many boxes and places were held against another on this thread.
@@ -82,7 +85,8 @@ fn round(all: &[Solid]) -> Option<Solid> {
 }
 
 /// The rows of a thing's box field, or the one row round them when they are more than [`BOXES_MOST`], so that a thing that
-/// is turned and set at many places is read once. None for more than that which can't be read.
+/// is turned and set at many places is read once. None for more than that which can't be read. The one row reaches no
+/// farther than [`FAR_MM`], as far as a row may.
 pub fn few(rows: Value) -> Option<Value> {
     if !matches!(&rows, Value::Array(r) if r.len() > BOXES_MOST) {
         return Some(rows);
@@ -90,7 +94,10 @@ pub fn few(rows: Value) -> Option<Value> {
     let fields = BTreeMap::from([(F_SOLIDS, rows)]);
     let b = round(&solid::now(&fields, Vec3::ZERO, Quat::IDENTITY).ok()?)?;
     // Whole millimetres, outward; an odd span is a millimetre more, as a row has its middle and its halves.
-    let whole = |lo: i64, hi: i64| (lo.div_euclid(1000), -(-hi).div_euclid(1000));
+    let whole = |lo: i64, hi: i64| {
+        let (lo, hi) = (lo.div_euclid(1000), -(-hi).div_euclid(1000));
+        (lo.clamp(-FAR_MM, FAR_MM), hi.clamp(-FAR_MM, FAR_MM))
+    };
     let span = |lo: i64, hi: i64| {
         let (lo, hi) = whole(lo, hi);
         let half = (hi - lo + 1) / 2;

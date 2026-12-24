@@ -17,7 +17,7 @@ import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, t
 import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
 import { facingAt, facingKey, keepPlaces, lastWay, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
 import { isDriven } from './driven-things.ts';
-import { MovedBodies, movedLook, setMovedBodies } from './moved-bodies.ts';
+import { MovedBodies, movedLook, onAFloor, setMovedBodies } from './moved-bodies.ts';
 import type { MovedRows, Roam } from './source/moving.ts';
 import { needsCar, rideFacts, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
@@ -673,7 +673,7 @@ export class V2Bridge {
   private keepMoved(more: MovedRows | undefined): void {
     this.movers.keep(more, (id) => {
       const n = this.nodes.get(id), frame = n && this.world(n.parent);
-      return n && frame ? { frame, look: movedLook(n.kind, this.kindEntryBytes.get(n.kind) ?? kindEntry(n.kind.split('@')[0])) } : null;
+      return n && frame ? { frame, floor: onAFloor(n.parent, (p) => this.nodes.get(p)), look: movedLook(n.kind, this.kindEntryBytes.get(n.kind) ?? kindEntry(n.kind.split('@')[0])) } : null;
     });
   }
 
