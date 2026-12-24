@@ -859,7 +859,8 @@ and `roll` (millidegrees), `scale`, `tint` (a key of `palette`, `{"<key>": "#rrg
 `role`: the part's role in the model, which a `looks.table` row names as its `part` (below: the kettle's cap is
 `"role": "lid"`, and a row moves the `lid`). `round` beside `shapes` rounds every box's edges; `tags` say what the
 thing is to the gallery (a tag it skips draws nothing, and the gate says so). `content/kinds/kitchen/kettle.json` is a short
-example. One exception (#5766): `faces`, a list
+example. A part's lengths are at most 1 km and its `scale` ten times (10000), else the world refuses a new or changed
+definition `kind.invalid`, naming where the number stands (#10471). One exception (#5766): `faces`, a list
 beside `shapes`, each a flat face that shows one text field as a slide (the first line its title, up to five short lines
 below, a line ending at a line break or a `|`, plain text only, capped on the page): `{"shows": "<text field>", "at": [x, y, z], "width", "height"}` in mm, its
 centre and size, with optional `pitch`/`yaw` (millidegrees), `lit` (it glows while it shows words), `bg`/`ink` while it
@@ -1117,6 +1118,11 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   never was; and a leave (a form that hands the actor's body out, or one only for who holds a link, `who: {"link"}`,
   that takes that link down; and that links the actor to nothing) is done also when its thing leaves the world while it
   runs, without what it would change on that thing (#9728); and an offer that ended with its withdrawn kind is `kind-withdrawn` only to a body it asked (#8969).
+  A thing given to an act that its effects move, remove, tie to, or pour from or into is asked whose it is like the act's
+  own thing, both as the act starts and as its effects land: `object.private`. A place to sit or lie on is asked before
+  the body is handed into it, so a refused one leaves the body on its feet. One's own body and what it holds are one's
+  own, whoever's the place is; a thing in the hand marked as another's is put down or passed on, not used up. Letting go
+  is never refused for whose a thing or a place is: a set-down of what is held, getting up from a place, and a leave.
   Anywhere a point, slot or value is expected, `{"arg": <name>}` uses an argument. Two more types are a **choice from
   the form's own closed list**, `of`: `field` (two or more of this kind's state fields, of one type) and `value` (two
   or more values). A `set` or a `state` need may name a field argument as its `field`, and a value argument as its
@@ -1612,7 +1618,8 @@ for shoots that go one by one), raked sand or soil on `furrow.1` to `furrow.4`; 
 `over_us` makes a part take that long to get there. Part names and look ids use letters, digits and `_ - . : / @`
 only, so Engine v2's encoding accepts them. `looks(input)` in `packages/form-rules/src/looks.ts` is the one plain
 function that turns a table, a state and the time since it changed into each part's placement, in whole numbers; its
-cases are `packages/form-rules/cases/looks/`. Collision shapes never follow looks.
+cases are `packages/form-rules/cases/looks/`. Collision shapes never follow looks. How far a row moves or stretches a
+part has no limit in the format: the page draws it, and the page's own grids are cut at the world's extent.
 
 A `sound` row says what is heard (SA-D7). `sound` is one of the page's own synthesised set (`sound-plan.ts`: water, bell, hum,
 chime, kettle and the rest) or `tune`; there are no audio files. `mode` is `loop` (default) or `once`. `reach_mm`, how far it

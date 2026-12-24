@@ -217,8 +217,9 @@ pub fn search(
 }
 
 /// [`turn_way`] to a whole pose (#7793): the way ends with the front within [`STEP`] of `to`'s and the back within
-/// [`STEP`] of its own, so the load is turned at its end as it is to be laid. None when both carriers walk straight
-/// there, the load and their bodies clear of `fixed` all the way.
+/// [`STEP`] of its own, so the load is turned at its end as it is to be laid, and with the rest of the way there free:
+/// a crew sent to a pose it cannot stand in walks up to what is in the way and is held there. None when both carriers
+/// walk straight there, the load and their bodies clear of `fixed` all the way.
 pub fn way_between(
     load: &Load,
     fixed: &Fixed,
@@ -227,8 +228,15 @@ pub fn way_between(
     budget: usize,
 ) -> R<Option<Vec<Ends>>> {
     crate::commit::off_clock();
-    if way(fixed, load, from, to, &[]).is_ok() && bodies_clear(fixed, from, to) {
+    let straight = |a: Ends| way(fixed, load, a, to, &[]).is_ok() && bodies_clear(fixed, a, to);
+    if straight(from) {
         return Ok(None);
+    }
+    if !straight(to) {
+        return refuse(
+            "carry-load-blocked",
+            "where it is to be laid, the load or a carrier meets fixed geometry".to_owned(),
+        );
     }
     search_counted(load, fixed, from, (to.0, Some(to.1)), budget, &mut 0).map(Some)
 }
@@ -275,7 +283,12 @@ fn search_counted(
         let off = |p: Xz, t: Xz| len([p[0] - t[0], p[1] - t[1]]);
         off(e.0, to).max(back_to.map_or(0, |t| off(e.1, t)))
     };
-    let goal = |e: Ends| left(e) <= STEP;
+    let goal = |e: Ends| {
+        let free = |b: Xz| {
+            way(fixed, load, e, (to, b), &[]).is_ok() && bodies_clear(fixed, e, (to, b))
+        };
+        left(e) <= STEP && back_to.is_none_or(free)
+    };
     let guess = |e: Ends| GREED * left(e);
 
     let start: State = (0, 0, 0);
