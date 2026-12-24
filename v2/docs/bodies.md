@@ -405,9 +405,11 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   back from, names its thing in field 3 and in its intent (field 6). Where the thing is such a container, or is in one, the record is
   for the queueing body alone, as an act's words are, and the world's log keeps it whole (#9055). A thing carried into
   such a container while a queue for it is open, where the container's audience leaves out the queueing Soul, is gone
-  for that Soul: its queue ends `souls:order-target-gone`, as for a thing taken away. A queue whose Soul sees in goes
-  on. Either way, every entry an order writes once its target may not be named (its waits, make-ways, take and end)
-  is for its body alone, as the record is, so no public entry ties the thing to the container (#9076).
+  for that Soul: its queue ends `souls:order-target-gone`, as for a thing taken away. A queue whose Soul sees in
+  follows the same rule as sitting there directly (#3915): to sit or lie there it ends `souls:place-out-of-sight`, and
+  one that only stands in line goes on. Either way, every entry an order writes once its target may not be named (its
+  waits, make-ways, take and end) is for its body alone, as the record is, so no public entry ties the thing to the
+  container (#9076).
 - **Who is sent an order's entries (#9143).** An order's record, its place in a line, its offer and its end
   (`sim::orders::TO_ITS_SOUL`) are written on its body, change nothing and name the order, not a body, in field 1.
   The view tier sends these to that body's own Soul and to no other, however near (`worldd::views::subscription`,

@@ -1,0 +1,26 @@
+// The heights of a world's open ground. The stream's first copy gives them; ground-versions.ts (loaded with the first edit)
+// keeps them up to date. One reader for both (`heightsOf`), from the field of tiles that the replica gives whole, however the
+// world stores it. No library and no DOM: the entity layer loads this with the page.
+import { TILE_M, TILE_N, tileKey } from '@souls/ground';
+
+type Tile = [number, number, Uint8Array, Uint8Array];
+/** The ground's tiles as its record has them; `tilesChanged`: those the stream's reader found changed, where it knows. */
+export type GroundField = { tileSize?: number; tiles?: Tile[]; tilesChanged?: string[] };
+/** Heights in metres by tile (`tx,tz`), TILE_N² each. The same array is the same ground. */
+export type Heights = ReadonlyMap<string, Float32Array>;
+
+/** The tiles of a ground this page can draw: those of its own size. */
+export const ownTiles = (g: GroundField | undefined): Tile[] => (g?.tiles && g.tileSize === TILE_M * 1000 ? g.tiles.filter((t) => t[2].byteLength === TILE_N * TILE_N * 4) : []);
+/** One tile's heights (field 25: whole mm, little-endian) in metres. */
+export function heightsOf(bytes: Uint8Array): Float32Array {
+  const mm = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), h = new Float32Array(TILE_N * TILE_N);
+  for (let i = 0; i < h.length; i++) h[i] = mm.getInt32(i * 4, true) / 1000;
+  return h;
+}
+/** The open ground's heights by tile, when its tiles are the page's own size. */
+export function tileHeights(ground: GroundField | undefined): Map<string, Float32Array> {
+  return new Map(ownTiles(ground).map(([tx, tz, bytes]) => [tileKey(tx, tz), heightsOf(bytes)]));
+}
+
+/** The ground of the world this page shows, and the one the stream has named since, not taken yet. */
+export const groundTime: { now: Heights | null; named: GroundField | null } = { now: null, named: null };

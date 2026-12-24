@@ -4651,13 +4651,15 @@ impl Clock {
                 self.places_follow();
             }
             // #9143: an order to wait in line for a role names the role's link and how many it takes; both are checked
-            // against the thing's entry here, where the entries are, before the order is read.
+            // against the thing's entry here, where the entries are, before the order is read. A thing that is not there has
+            // no entry to check against: the order itself answers that (#3915).
+            let there = |t: Id| !hidden && self.replica.tree().handle(t).is_some();
             let role = match (
                 intent.verb.as_str(),
                 &intent.target,
                 intent.parameters.get(&2),
             ) {
-                ("souls:queue", Some(Target::Node(t)), Some(Value::Text(link))) if !hidden => {
+                ("souls:queue", Some(Target::Node(t)), Some(Value::Text(link))) if there(*t) => {
                     let most = self.forms.role_most(self.replica.tree(), *t, link.as_str());
                     match (most, intent.parameters.get(&3)) {
                         (Some(m), Some(Value::Uint(n))) if m == *n => Ok(()),
@@ -9180,9 +9182,9 @@ impl Clock {
             parameters: BTreeMap::new(),
             ..asked.clone()
         });
-        // #8920: hiding before privacy. A seat kept from the Soul in a closed container is not there for it: never
-        // bound, named as the nearest, counted as a seat of the kind there, or told how far it is.
-        let seen = |t: Id| !self.forms.hides_from(tree, t, body);
+        // #8920: hiding before privacy. A seat not everyone may see is sat on by nobody (#8878, #3915), whoever sees it:
+        // never bound, named as the nearest, counted as a seat of the kind there, or told how far it is.
+        let seen = |t: Id| !self.closed.hidden_from_all(tree, t);
         let mine = |t: Id| seen(t) && replica::who_may::private_to(tree, t, soul).is_none();
         let fits = |t: Id| {
             probe.borrow_mut().target = Some(Target::Node(t));

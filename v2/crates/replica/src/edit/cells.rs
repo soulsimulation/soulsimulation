@@ -586,6 +586,69 @@ mod tests {
         )
     }
 
+    /// #10197: what a rows operation changes, worked out of the rows it names, is what making the field anew and
+    /// comparing says; and it says nothing where that adds a row, sets the whole field or refuses.
+    #[test]
+    fn what_rows_change_is_worked_out_without_making_the_field() {
+        use crate::edit::{changed_rows_as, rows_changed_as, rows_merged};
+        let now = field(|_, i, j| rough(i, j));
+        let to = field(|k, i, j| rough(i, j) + if k == 2 { 0 } else { 7 + i as i32 });
+        let rows = |v: &Value| match v {
+            Value::Array(rows) => rows.clone(),
+            _ => unreachable!(),
+        };
+        let (was, is) = (rows(&now), rows(&to));
+        let cells = changed_rows_as(&now, &to, true).unwrap();
+        assert!(cells.iter().all(in_place));
+        let elsewhere = Value::Array(vec![Value::Uint(77), Value::Uint(0), Value::Uint(1)]);
+        let short = Value::Array(vec![Value::Uint(0)]);
+        let said: [(&str, Vec<Value>); 8] = [
+            ("two whole rows", vec![is[0].clone(), is[1].clone()]),
+            ("the later first", vec![is[1].clone(), is[0].clone()]),
+            ("two cells rows", cells.clone()),
+            ("one of each", vec![is[1].clone(), cells[0].clone()]),
+            ("a row as it is", vec![was[2].clone()]),
+            ("one of two as it is", vec![was[2].clone(), is[0].clone()]),
+            (
+                "the last of two stands",
+                vec![is[0].clone(), was[0].clone()],
+            ),
+            ("no row", Vec::new()),
+        ];
+        let unsaid: [(&str, Vec<Value>); 5] = [
+            ("a row added", vec![is[0].clone(), elsewhere]),
+            ("a row too short", vec![short.clone()]),
+            (
+                "a cells row twice",
+                vec![cells[0].clone(), cells[0].clone()],
+            ),
+            ("whole and cells", vec![is[0].clone(), cells[0].clone()]),
+            ("no cells row", vec![Value::Map(BTreeMap::new())]),
+        ];
+        for write in [false, true] {
+            for (what, rows) in &said {
+                let made = rows_merged(Some(&now), rows).unwrap();
+                let want = changed_rows_as(&now, &made, write).unwrap_or_default();
+                assert_eq!(want.is_empty(), made == now, "{what}");
+                assert_eq!(rows_changed_as(&now, rows, write), Some(want), "{what}");
+            }
+            for (what, rows) in &unsaid {
+                assert_eq!(rows_changed_as(&now, rows, write), None, "{what}");
+            }
+            // Cells of a field that has changed since, a field that names a row twice or holds none, and no field.
+            let mut twice = was.clone();
+            twice.push(was[1].clone());
+            for odd in [
+                to.clone(),
+                Value::Array(twice),
+                Value::Array(vec![was[0].clone(), short.clone()]),
+                Value::Uint(3),
+            ] {
+                assert_eq!(rows_changed_as(&odd, &cells[..1], write), None);
+            }
+        }
+    }
+
     #[test]
     fn lists_of_rows_read_cells_rows_and_write_them_only_when_asked() {
         use crate::edit::{ROWS_SHAPE, changed_rows_as, rows_merged, rows_replaced};
