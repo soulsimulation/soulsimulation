@@ -3043,7 +3043,24 @@ impl Bodies {
                     }
                     _ => None,
                 };
-                let why = ground.unwrap_or_else(|| refusal(n, ask.target().unwrap_or(a.body)));
+                // #10315: a rise says what to do next, as the seats word it, also while its own sit walks or waits to start.
+                let why = ground.unwrap_or_else(|| match &ask {
+                    Ask::Rise if n == "not-seated" => {
+                        let sits = |w: &Waiting| w.body == a.body && w.stance.is_some();
+                        let on_way = self.waiting.iter().chain(self.approach.values()).any(sits);
+                        sim::slots::not_seated(on_way.then_some(sim::slots::ON_ITS_WAY))
+                    }
+                    _ => {
+                        let mut r = refusal(n, ask.target().unwrap_or(a.body));
+                        // And a walk asked of a body in a place, that the place holds its legs until it rises.
+                        if n == "resource-held"
+                            && let Some(words) = crate::needs::legs_held(&self.slots, a.body)
+                        {
+                            r.detail = words;
+                        }
+                        r
+                    }
+                });
                 out.push((id, Err(why)));
                 continue;
             }
