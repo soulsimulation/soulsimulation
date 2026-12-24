@@ -67,7 +67,9 @@ world's own health: `bash v2/tools/ops/world-health.sh <world>` on the host
   a store, the log's bytes the store already holds are given back once 1 MiB has passed every reader (normally 64
   MiB). Nothing else is shed: world history, checkpoints and anything not yet in the store stay. **What to do:** read
   `df -h /var/lib/souls` and `du -sh /var/lib/souls/worlds/worlds/*` for what fills the disk; remove what is not
-  Souls' or not needed (old builds, old lane folders, logs), or grow the disk. Never delete a world's `log`,
+  Souls' or not needed (old lane folders, logs, and builds only as
+  [a build is still needed](../v2/docs/release.md#builds-that-must-stay) says: a world whose build is gone does not
+  start), or grow the disk. Never delete a world's `log`,
   `checkpoints` or stream folders by hand. If the disk fills anyway, the world ends once and waits as `disk.full`
   until there is room ([a world restarting](../v2/docs/runbook/world-restarting.md)).
 

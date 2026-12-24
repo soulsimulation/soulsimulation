@@ -1900,6 +1900,15 @@ impl Map {
         [mm(w.x), mm(w.y), mm(w.z)]
     }
 
+    /// The point (µm) of the floor `node`'s frame that lies at `w` in the ground's frame: [`Map::world`] the other way.
+    /// `None` for a node with no floor on the map, the open ground among them.
+    pub fn local(&self, node: Id, w: Vec3) -> Option<Vec3> {
+        let q = *self.by_patch.get(&(node, None))?.first()?;
+        self.frames[self.pieces[q as usize].frame as usize]
+            .back(w)
+            .ok()
+    }
+
     /// The piece's triangles' middles (mm, its frame, with height): places a body may stand.
     pub fn standing(&self, piece: u32) -> Vec<[i64; 3]> {
         let pc = &self.pieces[piece as usize].piece;

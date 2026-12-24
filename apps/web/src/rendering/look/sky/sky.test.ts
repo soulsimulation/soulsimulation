@@ -27,7 +27,7 @@ function page(clock: string, weather: Weather = CLEAR) {
   const look = new LookNext({ worldId: 'w', tier: 'phone', search: '', renderer, scene, available: true, worlds: {} });
   let seconds = 0;
   const frame = (n = 1) => { for (let i = 0; i < n; i++) { seconds += 0.5; light.update(clock); atmosphere.update({ seconds, dt: 0.5, clock, daylight: light.daylight, camera, eden: true, profile: 'world', reducedMotion: false, weather: weather as never });
-    if (look.on) look.frame({ camera, light, daylight: light.daylight, night: 0, hour: 12, dt: 0.5, seconds, target: new THREE.Vector3(), shot: true }); } };
+    if (look.on) look.frame({ camera, light, daylight: light.daylight, night: 0, hour: 12, dt: 0.5, seconds, target: new THREE.Vector3(), shot: true, groundHeight: () => null }); } };
   frame(400);
   const dome = (scene.userData.skyNow as () => SkyDome['uniforms'])();
   const all = () => JSON.stringify([Object.entries(dome).filter(([k]) => k !== 'uNoise' && k !== 'uCloud' && k !== 'uBow').map(([, u]) => u.value), dome.uCloud.value.x, dome.uBow.value.y, light.sun.color, light.hemi.color, light.fill.color, light.sun.intensity, light.sun.shadow.radius, scene.fog && (scene.fog as THREE.Fog).color]);
@@ -46,7 +46,7 @@ void test('off is the page\'s own sky, and switching back leaves nothing behind'
   for (const clock of ['2026-12-23T12:00:00', '2026-12-23T16:40:00', '2026-12-23T22:30:00']) {
     const p = page(clock); p.frame(); const was = p.all();
     p.look.set(true); p.frame(); assert.equal(p.all(), was, 'on, with the page\'s own kind');
-    p.look.values({ sky: { kind: 'mars' } }); p.frame(3); assert.notEqual(p.all(), was);
+    p.look.values({ sky: { kind: 'mars-held' } }); p.frame(3); assert.notEqual(p.all(), was);
     p.look.values({ sky: { kind: 'page' } }); p.frame(2); assert.equal(p.all(), was, 'kind back to page');
     p.look.values({ sky: { kind: 'mars-held' } }); p.frame(3); p.look.set(false); p.frame(); assert.equal(p.all(), was, 'look off');
     p.done();
@@ -56,7 +56,7 @@ void test('off is the page\'s own sky, and switching back leaves nothing behind'
 void test('by day the sky, the far things and the fill are brown, the light on things keeps its strength, and no clouds are heaped', () => {
   const p = page('2026-12-23T12:00:00'), sun = luma(p.light.sun.color), hemi = luma(p.light.hemi.color);
   assert.ok(p.dome.uZenith.value.b > p.dome.uZenith.value.r, 'blue on the page');
-  p.look.set(true); p.look.values({ sky: { kind: 'mars' } }); p.frame(3);
+  p.look.set(true); p.look.values({ sky: { kind: 'mars-held' } }); p.frame(3);
   const fog = (p.scene.fog as THREE.FogExp2).color, { uZenith, uHorizon, uCloud, uMoon } = p.dome;
   assert.ok(brown(uZenith.value) && brown(uHorizon.value) && brown(fog) && brown(p.light.hemi.color));
   assert.ok(luma(uHorizon.value) > 1.8 * luma(uZenith.value), 'paler low down');
@@ -66,11 +66,11 @@ void test('by day the sky, the far things and the fill are brown, the light on t
 });
 
 void test('under a low sun the light this sky gives is raised by what the sky lost, and given back', () => {
-  const p = page('2026-06-21T19:40:00'), hemi = luma(p.light.hemi.color), sky = luma(p.dome.uZenith.value) + luma(p.dome.uHorizon.value);
-  p.look.set(true); p.look.values({ sky: { kind: 'mars', hold: 1 } }); p.frame(3);
+  const p = page('2026-06-21T20:10:00'), hemi = luma(p.light.hemi.color), sky = luma(p.dome.uZenith.value) + luma(p.dome.uHorizon.value);
+  p.look.set(true); p.look.values({ sky: { kind: 'mars-held', hold: 1 } }); p.frame(3);
   const lost = sky / (luma(p.dome.uZenith.value) + luma(p.dome.uHorizon.value)); assert.ok(lost > 1.1);
   assert.ok(Math.abs(luma(p.light.hemi.color) / hemi - lost) < 0.1, `${luma(p.light.hemi.color) / hemi} for ${lost}`);
-  p.look.values({ sky: { kind: 'mars', hold: 0 } }); p.frame(3); assert.ok(Math.abs(luma(p.light.hemi.color) - hemi) < 1e-6);
+  p.look.values({ sky: { kind: 'mars-held', hold: 0 } }); p.frame(3); assert.ok(Math.abs(luma(p.light.hemi.color) - hemi) < 1e-6);
   p.done();
 });
 
@@ -89,7 +89,7 @@ void test('a creator\'s weather is read back from the page and wins', () => {
     const storm = read(clock, { kind: 'storm', clouds: 1, rain: 1 }); assert.ok(storm.cloud > 0.95 && storm.rain > 0.95, clock);
   }
   const p = page('2026-12-23T12:00:00', { ...CLEAR, kind: 'storm', clouds: 1, rain: 1, wind: 0.8, intensity: 1 }), cover = p.dome.uCloud.value.x, grey = p.dome.uZenith.value.clone();
-  p.look.set(true); p.look.values({ sky: { kind: 'mars' } }); p.frame(3);
+  p.look.set(true); p.look.values({ sky: { kind: 'mars-held' } }); p.frame(3);
   assert.equal(p.dome.uCloud.value.x, cover, 'the storm\'s clouds'); assert.ok(Math.abs(luma(p.dome.uZenith.value) - luma(grey)) < 0.06);
   p.done();
 });

@@ -135,3 +135,16 @@ void test('subjects match a material, the object or what it is part of; hours re
   assert.deepEqual(['*kit:glass:2', 'instances:kit:glass:*', 'kit:glass:2'].map((p) => lookMatches([p], null, pool)), [true, true, false]);
   assert.equal(hourOfDay('2026-06-21T16:30:00'), 16.5); assert.equal(hourOfDay(null), null);
 });
+
+void test('a closed view keeps nothing: its scene can be freed, whatever has looked at it', async () => {
+  const names = () => Object.keys(globalThis).filter((k) => k.startsWith('__')), before = names(); let scene: WeakRef<THREE.Scene> | null = null;
+  (() => {
+    const v = view('?look=next'); v.scene.add(mesh(new THREE.MeshStandardMaterial())); v.look.scan(v.scene);
+    v.look.frame({ night: 0, light: { setLookScale() {} } } as unknown as LookFrameContext); assert.ok(names().length > before.length, 'its probes are there while it is on');
+    v.look.set(false); v.look.dispose(); v.scene.clear(); scene = new WeakRef(v.scene);
+  })();
+  assert.deepEqual(names(), before);
+  const { setFlagsFromString } = await import('node:v8'), { runInNewContext } = await import('node:vm'); setFlagsFromString('--expose-gc'); const collect = runInNewContext('gc') as () => void;
+  for (let i = 0; i < 5; i++) { await new Promise((r) => setTimeout(r, 0)); collect(); }
+  assert.equal((scene as unknown as WeakRef<THREE.Scene>).deref()?.type, undefined);
+});

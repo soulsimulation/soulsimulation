@@ -9,11 +9,11 @@ import { MANIPULATOR, resourcesOf, type DefaultFamily } from './source/family-re
 
 /** A body's seat while it is in a slot: the slot's height above its thing's base (mm), and whether it lies there. */
 /** `heading` (radians, atan2(dz, dx)): the way a sitter faces, out of the seat (the slot's yaw turning the thing's +z),
- *  absent for a bed or a ride. */
+ *  and the way the feet of somebody lying point, the head the other way; absent for a ride. */
 /** A body's place in a thing's slot, as the take draws it: its seat's height over the floor (mm), lying or riding, the
  *  heading it faces out of, and (#6812) `in`, the page's id of the thing whose slot it is, so the body is drawn in that
  *  thing's drawn frame (a boat's bob and roll). */
-export type Seat = { height: number; lie: boolean; ride?: true; heading?: number; in?: string; /** #8134: the kind of the thing whose slot it is */ of?: string };
+export type Seat = { height: number; lie: boolean; ride?: true; heading?: number; /** #4932: the way it faces at world time t, while its thing is driven */ turns?: (t: number) => number | null; /** #4932: what it steers its thing by, m from its ground point: how far ahead of it, how high, how far to its right */ holds?: [number, number, number]; in?: string; /** #8134: the kind of the thing whose slot it is */ of?: string };
 /** #6812: the highest seat (mm over the floor) the page's seated pose reaches with its feet on the floor
  *  (mars/viewer/app/engine-view/humans.ts takes a seat height up to 1.2 m). A higher seat (a carousel's horse) is drawn
  *  with the body's feet off the floor, so its seat is still where the world has the slot. */
@@ -22,14 +22,26 @@ export const SEAT_REACH = 1200;
 /** Things a body lies on rather than sits on, by kind name (`<pack>:<name>@<rev>`). */
 const LIE_ON = /(^|[:_-])(bed|bunk|cot|hammock|mattress|sleeping[_-]?(?:bag|mat)|futon)([_-]|@|$)/i;
 
+/** #4932: the place an entry says its thing is driven from, and the grip whoever sits there steers it by (the point its
+ *  `steer` form's move is made at): a handlebar, a wheel, a tiller. */
+function steeredFrom(entry: unknown): { slot: string; holds: number[] } | null {
+  type Form = { steps?: { step?: unknown; at?: unknown }[] };
+  const e = entry as { vehicle?: { drive?: unknown; steer?: unknown }; points?: Record<string, { role?: unknown; at_mm?: unknown }>; forms?: Record<string, Form> };
+  const slot = e.vehicle?.drive, steps = typeof e.vehicle?.steer === 'string' ? e.forms?.[e.vehicle.steer]?.steps : undefined;
+  if (typeof slot !== 'string' || !Array.isArray(steps)) return null;
+  const at = steps.find((s) => s?.step === 'move' && typeof s.at === 'string')?.at as string | undefined, point = at === undefined ? undefined : e.points?.[at];
+  return point?.role === 'grip' && Array.isArray(point.at_mm) && point.at_mm.length === 3 && point.at_mm.every(Number.isSafeInteger) ? { slot, holds: point.at_mm } : null;
+}
+
 /** Body places declared by an entry. Their numbers follow the native entry order, including non-body slots. */
 export function bodySlotsOf(entry: unknown): BodySlot[] {
   const e = entry as { owner?: unknown; slots?: Record<string, { admits?: unknown; at_mm?: unknown; posture?: unknown; yaw_mdeg?: unknown; most?: unknown }> } | null;
   if (!e || e.owner !== 'thing' || !e.slots || typeof e.slots !== 'object') return [];
-  return Object.values(e.slots).flatMap((s, i) => {
+  const steered = steeredFrom(entry);
+  return Object.entries(e.slots).flatMap(([name, s], i) => {
     if (s?.admits !== 'body' || !Array.isArray(s.at_mm) || s.at_mm.length !== 3 || !s.at_mm.every(Number.isSafeInteger)) return [];
     const posture = s.posture === 'sit' || s.posture === 'lie' ? s.posture : 'stand';
-    return [{ row: [i + 1, ...s.at_mm, typeof s.yaw_mdeg === 'number' ? s.yaw_mdeg : 0, typeof s.most === 'number' ? s.most : 1], posture }];
+    return [{ row: [i + 1, ...s.at_mm, typeof s.yaw_mdeg === 'number' ? s.yaw_mdeg : 0, typeof s.most === 'number' ? s.most : 1], posture, ...(steered?.slot === name ? { holds: steered.holds } : {}) }];
   });
 }
 

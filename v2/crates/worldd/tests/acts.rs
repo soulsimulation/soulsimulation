@@ -134,6 +134,11 @@ fn kinds() -> Vec<(&'static str, String)> {
         BODY,
         // #9728: a thing that borrows a shipped entry.
         "test:borrower",
+        // #3915: a cart with a place on it, and a sign to tie to one.
+        "test:cart",
+        "test:sign",
+        // #9134: the ladle a meal's cook takes with the pot.
+        "eden:ladle",
     ]
     .iter()
     .enumerate()
@@ -404,6 +409,8 @@ fn tree_rules() -> TreeRules {
             // Places that take some kinds alone: no tag on the rail, and one in a tray's second place.
             (fullname("test:cup_rail"), only(&[&["test:cup"]])),
             (fullname("test:tray"), only(&[&["test:cup"], &["test:tag"]])),
+            (fullname("test:cart"), k("thing", &[], &[1], None)),
+            (fullname("test:sign"), k("thing", &[], &[], None)),
             (
                 fullname(WHEEL),
                 Kind {
@@ -2153,6 +2160,8 @@ mod put_reach;
 mod reopened;
 #[path = "acts/round_a_holder.rs"]
 mod round_a_holder;
+#[path = "acts/same_moment.rs"]
+mod same_moment;
 #[path = "acts/seat_held.rs"]
 mod seat_held;
 #[path = "acts/seat_out_of_reach.rs"]
@@ -2163,6 +2172,8 @@ mod seated_hearing;
 mod shipped_hatch;
 #[path = "acts/sloped_ground.rs"]
 mod sloped_ground;
+#[path = "acts/spoken_as_one_rises.rs"]
+mod spoken_as_one_rises;
 #[path = "acts/timer_world_form.rs"]
 mod timer_world_form;
 

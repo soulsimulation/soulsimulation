@@ -1,8 +1,11 @@
 // #9942: a square of ground seen from straight above, drawn when the page starts, when the camera has gone on and when
 // something was built or taken away: the ground's own colour and height, and beside it what stands on it, blurred. From
-// that the shader and the stones know where walls, trunks and plants meet the ground, in any world and for any shape.
+// that the shader knows where walls, trunks and plants meet the ground, in any world and for any shape. Nothing is read
+// back from the card: what stones and sand must know of it, the page works out by the same rules (notes.ts).
 import * as THREE from 'three';
 import { aside } from './detail.ts';
+import { GroundNotes } from './notes.ts';
+import type { Square } from './still.ts';
 import { FAR, GROUND_LAYOUT } from './surface.ts';
 
 export type Region = { x: number; z: number; size: number; base: number };
@@ -13,6 +16,7 @@ export type MapScales = { /** Metres: how far a thing's nearness reaches (contac
 const SIDE = 1024, LEE = 256;
 /** No ground here. */
 const NONE = -30000;
+const EVERYWHERE: Square = { x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity };
 
 /** The square to draw for a camera: around what it looks at, or around itself when it looks far. It moves in steps, and only
  *  when the camera has really gone on, so it is not drawn again for every metre. */
@@ -92,10 +96,7 @@ class Sheet {
   readonly land = picture(THREE.UnsignedByteType, SIDE, false, true);
   /** How ripples bend and humps slope. */
   readonly bend = picture(THREE.HalfFloatType, SIDE / 2);
-  heights: Uint16Array | null = null;
-  marks: Uint8Array | null = null;
-  solid: Uint8Array | null = null;
-  dispose() { for (const t of [this.colour, this.field, this.land, this.bend]) t.dispose(); this.heights = this.marks = this.solid = null; this.region = null; }
+  dispose() { for (const t of [this.colour, this.field, this.land, this.bend]) t.dispose(); this.region = null; }
 }
 function picture(type: THREE.TextureDataType, side = SIDE, depth = false, small = false) {
   return new THREE.WebGLRenderTarget(side, side, { type, depthBuffer: depth, generateMipmaps: small, minFilter: small ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter, magFilter: THREE.LinearFilter });
@@ -107,7 +108,7 @@ const CORNERS = 600_000, STRIPS = 4;
 /** Metres the camera's square may go on before the wide land is laid out again round it. */
 const FAR_STEP = FAR / 8;
 
-/** The pictures are made a piece a frame, beside the ones in use, and change places with them when they can be read. All
+/** The pictures are made a piece a frame, beside the ones in use, and change places with them when they are done. All
  *  programs and materials live as long as the map. */
 export class GroundMap {
   /** Goes up with every finished map. */
@@ -115,10 +116,13 @@ export class GroundMap {
   /** Where the wide picture has its middle. */
   readonly farAt = new THREE.Vector2(Infinity, Infinity);
   readonly far = picture(THREE.UnsignedByteType, SIDE, false, true);
+  private farOld = false;
+  /** The next set of pictures brings a new wide one too. Until then the old one is used, where it was laid out. */
+  renewFar() { this.farOld = true; }
   private shown = new Sheet(); private next = new Sheet();
   private readonly spare = picture(THREE.UnsignedByteType); private readonly lee = picture(THREE.HalfFloatType, LEE); private readonly spareLee = picture(THREE.HalfFloatType, LEE);
   private readonly things = new THREE.WebGLRenderTarget(SIDE * 2, SIDE * 2, { type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
-  private work: Generator<void, void> | null = null;
+  private work: Generator<void, void> | null = null; private readonly notes = new GroundNotes();
   private readonly uBase = { value: 0 }; private readonly uRegion = { value: new THREE.Vector3() }; private readonly uGround = { value: null as THREE.Texture | null }; private readonly none = { value: new THREE.Color() };
   private readonly paints = new Map<string, THREE.ShaderMaterial>();
   private readonly bare = this.slab(0); private readonly plant = this.slab(1);
@@ -138,13 +142,13 @@ export class GroundMap {
   get region() { return this.shown.region; }
   /** The square in the making, or the one in use. */
   get aim() { return this.next.region ?? this.shown.region; }
-  get busy() { return !!this.work; }
-  /** Begins a new set of pictures; `step` makes them. */
-  start(renderer: THREE.WebGLRenderer, region: Region, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, detail: THREE.Texture) {
-    this.next.region = region; this.work = this.make(renderer, region, grounds, standing, scales, detail);
+  get busy() { return !!this.work || this.notes.busy; }
+  /** Begins a new set of pictures; `step` makes them. `changed`: where things are other than the last time; `eye`: what is near it comes first. */
+  start(renderer: THREE.WebGLRenderer, region: Region, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, detail: THREE.Texture, changed: readonly Square[] = [EVERYWHERE], eye: { x: number; z: number } = region) {
+    this.next.region = region; this.notes.start(region, SIDE, grounds, standing, scales, changed, eye); this.work = this.make(renderer, region, grounds, standing, scales, detail);
   }
-  /** The next piece. A failed one gives the attempt up, and the pictures in use stay. */
-  step(): void { if (!this.work) return; try { if (this.work.next().done) this.work = null; } catch (e) { this.work = null; this.next.region = null; console.warn('look: ground map not made:', e); } }
+  /** The next piece, and the page's own part of it until `until`. A failed one gives the attempt up, and the pictures in use stay. */
+  step(until = Infinity): void { if (!this.busy) return; try { this.notes.step(until); if (this.work?.next().done) this.work = null; } catch (e) { this.work = null; this.notes.stop(); this.next.region = null; console.warn('look: ground map not made:', e); } }
   private *make(renderer: THREE.WebGLRenderer, region: Region, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, detail: THREE.Texture): Generator<void, void> {
     const { x, z, size, base } = region, half = size / 2, texel = size / SIDE, to = this.next, wind = new THREE.Vector2(Math.cos(scales.wind), Math.sin(scales.wind));
     // looking straight down, with +x to the right and +z up in the picture, so that a place's texel is its share of the square
@@ -184,53 +188,36 @@ export class GroundMap {
     }));
     yield* draw(this.things, 0, [...proxies(grounds.filter((g) => g.tended).map((g) => g.mesh), () => this.rake), ...proxies(standing.map((t) => t.object), (_, i) => standing[i].plant ? this.plant : this.bare)]);
     yield* pass(to.field, this.split);
-    const solid = new Uint8Array(SIDE * SIDE * 4), marks = new Uint8Array(SIDE * SIDE * 4), heights = new Uint16Array(SIDE * SIDE * 4); let fail: unknown = null, wait = 0;
-    const read = (from: THREE.WebGLRenderTarget, into: Uint8Array | Uint16Array) => { wait++; renderer.readRenderTargetPixelsAsync(from, 0, 0, SIDE, SIDE, into).then(() => { wait--; }, (e: unknown) => { wait--; fail = e; }); };
-    read(to.field, solid); yield; // what stands here, before it is blurred
     const b = this.blur.uniforms; b.uWidth.value.set(scales.contact, scales.gather, scales.growth).divideScalar(texel); b.uDone.value = 0; b.uShift.value.set(0, 0); b.uFrom.value = to.field.texture; b.uStep.value.set(1 / SIDE, 0);
     yield* pass(this.spare, this.blur, STRIPS);
     b.uFrom.value = this.spare.texture; b.uDone.value = 1; b.uStep.value.set(0, 1 / SIDE); b.uShift.value.copy(wind).multiplyScalar(-scales.gather * 0.45 / size);
     yield* pass(to.field, this.blur, STRIPS);
-    read(to.field, marks); yield; read(to.colour, heights); yield;
     const d = this.drop.uniforms; d.uFrom.value = to.field.texture; d.uStep.value.set(1 / LEE, 0); d.uShift.value.copy(wind).multiplyScalar(-11 / size); d.uDone.value = 0;
     yield* pass(this.spareLee, this.drop);
     d.uFrom.value = this.spareLee.texture; d.uStep.value.set(0, 1 / LEE); d.uShift.value.set(0, 0); d.uDone.value = 1;
     yield* pass(this.lee, this.drop);
     const l = this.lay.uniforms; l.uGroundDetail.value = detail; l.uWind.value.copy(wind); l.uRegion.value.set(x, z, 1 / size); l.uWhat.value = 0; yield* pass(to.land, this.lay, STRIPS);
     l.uWhat.value = 2; yield* pass(to.bend, this.lay, 2);
-    while (wait) yield; // the card is not waited for
-    if (fail) throw fail;
-    if (Math.max(Math.abs(x - this.farAt.x), Math.abs(z - this.farAt.y)) > FAR_STEP) { l.uWhat.value = 1; l.uRegion.value.set(x, z, 1 / FAR); this.farAt.set(x, z); yield* pass(this.far, this.lay); }
-    to.heights = heights; to.marks = marks; to.solid = solid;
-    this.next = this.shown; this.shown = to; this.next.region = null; this.version++;
+    if (this.farOld || Math.max(Math.abs(x - this.farAt.x), Math.abs(z - this.farAt.y)) > FAR_STEP) { l.uWhat.value = 1; l.uRegion.value.set(x, z, 1 / FAR); this.farAt.set(x, z); this.farOld = false; yield* pass(this.far, this.lay); }
+    this.notes.turn(); this.next = this.shown; this.shown = to; this.next.region = null; this.version++;
   }
-  get ready() { return !!this.shown.heights; }
+  get ready() { return !!this.shown.region; }
   get side() { return SIDE; }
+  /** Is all of this worked out: a square of the world, or so many metres around a place? */
+  known(at: Square) { return this.notes.known(at); }
+  /** For the probe: meshes gone through, those that could not be, the longest piece of work since it was last asked. */
+  get checked() { const n = this.notes, longest = n.longest; n.longest = 0; return { looked: n.looked, missed: n.missed, longest }; }
+  knows(x: number, z: number, reach: number) { return this.notes.knows(x, z, reach); }
   /** Height of the ground, or null where there is none. */
-  height(x: number, z: number): number | null {
-    const { region: r, heights: h } = this.shown; if (!r || !h) return null;
-    const u = ((x - r.x) / r.size + 0.5) * SIDE - 0.5, v = ((z - r.z) / r.size + 0.5) * SIDE - 0.5, i = Math.floor(u), j = Math.floor(v);
-    if (i < 0 || j < 0 || i > SIDE - 2 || j > SIDE - 2) return null;
-    const at = (a: number, b: number) => THREE.DataUtils.fromHalfFloat(h[(b * SIDE + a) * 4 + 3]), a = at(i, j), b = at(i + 1, j), c = at(i, j + 1), d = at(i + 1, j + 1);
-    if (Math.min(a, b, c, d) < -20000) return null;
-    const p = u - i, q = v - j; return r.base + (a * (1 - p) + b * p) * (1 - q) + (c * (1 - p) + d * p) * q;
-  }
-  /** One channel of the field at the nearest texel, 0 to 1. */
-  mark(x: number, z: number, channel: 0 | 1 | 2 | 3): number {
-    const { region: r, marks: m } = this.shown; if (!r || !m) return 0;
-    const i = Math.floor(((x - r.x) / r.size + 0.5) * SIDE), j = Math.floor(((z - r.z) / r.size + 0.5) * SIDE);
-    return i < 0 || j < 0 || i >= SIDE || j >= SIDE ? 0 : m[(j * SIDE + i) * 4 + channel] / 255;
-  }
+  height(x: number, z: number): number | null { return this.notes.height(x, z); }
+  /** Covered, gathered, plants or tended there, 0 to 1. */
+  mark(x: number, z: number, channel: 0 | 1 | 2 | 3): number { return this.notes.mark(x, z, channel); }
   /** Does something stand in this square of the map? */
-  stands(i: number, j: number): boolean { const s = this.shown.solid; return !!s && i >= 0 && j >= 0 && i < SIDE && j < SIDE && s[(j * SIDE + i) * 4 + 1] > 80; }
+  stands(i: number, j: number): boolean { const r = this.shown.region, c = r ? r.size / SIDE : 0; return !!r && this.notes.stands(r.x - r.size / 2 + (i + 0.5) * c, r.z - r.size / 2 + (j + 0.5) * c); }
   /** The ground's own colour there, linear, into `out`. */
-  tint(x: number, z: number, out: THREE.Color): THREE.Color {
-    const { region: r, heights: h } = this.shown; if (!r || !h) return out;
-    const i = Math.max(0, Math.min(SIDE - 1, Math.floor(((x - r.x) / r.size + 0.5) * SIDE))), j = Math.max(0, Math.min(SIDE - 1, Math.floor(((z - r.z) / r.size + 0.5) * SIDE))), k = (j * SIDE + i) * 4, f = THREE.DataUtils.fromHalfFloat;
-    return out.setRGB(f(h[k]), f(h[k + 1]), f(h[k + 2]));
-  }
+  tint(x: number, z: number, out: THREE.Color): THREE.Color { return this.notes.tint(x, z, out); }
   dispose() {
-    this.work = null; this.shown.dispose(); this.next.dispose(); for (const t of [this.far, this.spare, this.lee, this.spareLee, this.things]) t.dispose();
+    this.work = null; this.notes.dispose(); this.shown.dispose(); this.next.dispose(); for (const t of [this.far, this.spare, this.lee, this.spareLee, this.things]) t.dispose();
     for (const m of [...this.paints.values(), this.bare, this.plant, this.rake, this.split, this.blur, this.drop, this.lay]) m.dispose(); this.paints.clear(); this.quad.geometry.dispose();
   }
 }

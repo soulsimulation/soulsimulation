@@ -395,6 +395,15 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
         Some(n.place().map_or(Vec3::ZERO, |p| p.position))
     }
 
+    fn placed(&self, node: Id) -> Option<(Option<Id>, Vec3)> {
+        self.count();
+        if let Some(s) = self.geometry.read(node) {
+            return Some((s.parent, s.position));
+        }
+        let n = self.tree.node(self.tree.handle(node)?)?;
+        Some((n.parent(), n.place().map_or(Vec3::ZERO, |p| p.position)))
+    }
+
     fn ask(&self, q: &Ask) -> Option<Answer> {
         self.count();
         self.geometry.ask(self.body, q)
@@ -1230,7 +1239,8 @@ impl Here<'_> {
                 },
             ),
         }?;
-        if self.walk && self.place_partner.is_none() && !self.carried.is_empty() {
+        let tall = me.extent() > crate::ground::BODY_HIGH * 1000;
+        if self.walk && self.place_partner.is_none() && (tall || !self.carried.is_empty()) {
             return Ok(
                 held_route::corner(self.controller, &self.town, me, self.carried, corner)
                     .unwrap_or(corner),

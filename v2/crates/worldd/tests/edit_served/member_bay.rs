@@ -81,7 +81,91 @@ fn four_bodies_of_the_class_visitors_mostly_wear_fill_every_place() {
     }
 }
 
-pub(super) fn install_presets(w: &Seeded, roster: [&str; 4]) -> Catalogue {
+/// #8145: four who are 2.00 m tall, of the usual width: the high beams, the joists and the sheets hang lower than their
+/// heads, so each works from outside the bay, and nobody is left under them. The bay, and a build that is no rack.
+#[test]
+#[ignore = "nightly: a whole joined build (#8145)"]
+fn four_bodies_two_metres_tall_fill_every_place_of_a_bay() {
+    tall("four-tall", BAY, ["tall"; 4]);
+}
+
+#[test]
+#[ignore = "nightly: a whole joined build (#8145)"]
+fn four_bodies_two_metres_tall_fill_every_place_of_a_shade() {
+    tall("four-tall-shade", ROOF, ["tall"; 4]);
+}
+
+/// #8145: two of them with two of the usual height, who walk and stand under what the others go round: each is judged by
+/// its own head, in whichever order they joined.
+#[test]
+#[ignore = "nightly: three whole joined builds (#8145)"]
+fn two_tall_and_two_usual_bodies_fill_every_place_of_a_bay() {
+    tall("mixed-bay", BAY, ["tall", "usual", "tall", "usual"]);
+    tall(
+        "mixed-bay-tall-last",
+        BAY,
+        ["usual", "usual", "tall", "tall"],
+    );
+    tall(
+        "mixed-bay-tall-first",
+        BAY,
+        ["tall", "tall", "usual", "usual"],
+    );
+}
+
+#[test]
+#[ignore = "nightly: two whole joined builds (#8145)"]
+fn two_tall_and_two_usual_bodies_fill_every_place_of_a_shade() {
+    tall("mixed-shade", ROOF, ["tall", "usual", "tall", "usual"]);
+    tall(
+        "mixed-shade-tall-last",
+        ROOF,
+        ["usual", "usual", "tall", "tall"],
+    );
+}
+
+/// The same, as wide as the bodies visitors mostly wear.
+#[test]
+#[ignore = "gap: #8145"]
+fn four_wide_bodies_two_metres_tall_fill_every_place_of_a_bay() {
+    tall("four-tall-wide", BAY, ["medium"; 4]);
+}
+
+#[test]
+#[ignore = "gap: #8145"]
+fn four_wide_bodies_two_metres_tall_fill_every_place_of_a_shade() {
+    tall("four-tall-wide-shade", ROOF, ["medium"; 4]);
+}
+
+/// The shade by the two tall ones first: it stops before the cloth. The tall ones stand between the end frames, the usual
+/// ones walk to and fro between two pairs of places at the cloth, and nobody takes it up. Why is not known yet.
+#[test]
+#[ignore = "gap: #8145"]
+fn two_tall_bodies_first_and_two_usual_ones_fill_every_place_of_a_shade() {
+    tall(
+        "mixed-shade-tall-first",
+        ROOF,
+        ["tall", "tall", "usual", "usual"],
+    );
+}
+
+type Whole = (&'static str, &'static str, (usize, usize));
+const BAY: Whole = (
+    "construction/deck_single",
+    "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+    (13, 24),
+);
+const ROOF: Whole = (
+    "carpentry/shade_site",
+    "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+    (5, 6),
+);
+
+fn tall(tag: &str, (file, hash, size): Whole, crew: [&'static str; 4]) {
+    run_build_as(tag, file, hash, size, Some(crew), false, Duration::ZERO);
+}
+
+pub(super) fn install_presets<const N: usize>(w: &Seeded, roster: [&str; N]) -> Catalogue {
     let text = format!(
         r#"{{"format":"souls/bodies/1","bodies":[
           {{"preset":"medium","hash":"{}","size":"medium","height":2000,"hover":0}},
@@ -105,7 +189,7 @@ pub(super) fn install_presets(w: &Seeded, roster: [&str; 4]) -> Catalogue {
     let mut rows = world.get("souls").unwrap().arr().unwrap().to_vec();
     assert_eq!(rows.len(), 5);
     assert_eq!(rows[4].arr().unwrap().len(), 3);
-    for (i, (row, preset)) in rows[..4].iter_mut().zip(roster).enumerate() {
+    for (i, (row, preset)) in rows[..N].iter_mut().zip(roster).enumerate() {
         let J::Arr(row) = row else { panic!("Soul row") };
         assert_eq!(row.len(), 3);
         assert_eq!(num(&row[0]) as u64, w.souls[i].counter());
@@ -733,7 +817,10 @@ fn run_build_as(
                             let joining = pending == "member.crew-missing" && joined_ids.len() < 4;
                             let releasing =
                                 temporary && n == 13 && pending == "member.crew-missing";
-                            if !pending.is_empty() && !joining && !releasing {
+                            // #8145: a tall one shut in between low parts and its mates changes places with one of them.
+                            let instead = pending == "member.place-unreachable"
+                                && text(3).contains("too low on its way there for its head");
+                            if !pending.is_empty() && !joining && !releasing && !instead {
                                 panic!(
                                     "{} us before {remaining} {last} {pending} {} goals={children:?} seated={placed:?}",
                                     env.at,

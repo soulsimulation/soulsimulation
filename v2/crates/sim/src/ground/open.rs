@@ -212,6 +212,15 @@ impl Index {
         bb: [i64; 4],
         skip: Id,
     ) -> impl Iterator<Item = &super::scene::Solid> {
+        self.boxes_near(bb, skip).map(|(_, s)| s)
+    }
+
+    /// [`Self::solids_near`], each with the child of the ground whose it is.
+    pub fn boxes_near(
+        &self,
+        bb: [i64; 4],
+        skip: Id,
+    ) -> impl Iterator<Item = (Id, &super::scene::Solid)> {
         self.parts
             .iter()
             .filter(move |(k, p)| {
@@ -220,7 +229,7 @@ impl Index {
                         b[0] <= bb[2] && bb[0] <= b[2] && b[1] <= bb[3] && bb[1] <= b[3]
                     })
             })
-            .flat_map(|(_, p)| p.scene.solids.iter())
+            .flat_map(|(k, p)| p.scene.solids.iter().map(move |s| (*k, s)))
     }
 
     /// The child of the ground whose part of the scene holds the doorway `link` (a step off one of its floors, a

@@ -93,6 +93,7 @@ use sim::walk::town::{Split, View};
 use skills::form_runner::Limits;
 
 use crate::bodies::Bodies;
+use crate::closed::{Closed, Entries, InView};
 
 type R<T> = Result<T, Refusal>;
 
@@ -484,7 +485,7 @@ fn walks_to(f: &Json, key: &str) -> bool {
 /// would tell where it is.
 fn put_needs(
     tree: &Tree,
-    kinds: &Json,
+    closed: &Closed,
     f: &Json,
     key: &str,
     (node, on): (Id, Option<Id>),
@@ -512,7 +513,6 @@ fn put_needs(
     needs.dedup();
     needs.retain(|t| !carried_by_it(*t));
     if !needs.is_empty() {
-        let closed = crate::closed::Closed::of(kinds.obj().unwrap_or(&[]));
         let soul = soul_of(tree, body);
         needs.retain(|t| !closed.keeps_places_from(tree, *t, soul));
     }
@@ -1255,6 +1255,8 @@ struct Sight<'a> {
     kind: Name,
     /// The world's entries by kind, for a thing's points and bounds.
     kinds: &'a Json,
+    /// What the closed kinds of those entries keep from whom.
+    closed: &'a Closed,
     /// The thing argument each body's run moves at or toward ([`AT_ARG`]).
     toward: &'a BTreeMap<Id, Id>,
     /// Each walker that asked its way this call (C21): the node it stands on, where it stands, the corner it aims at
@@ -2470,7 +2472,7 @@ impl Geometry for Sight<'_> {
 
     /// How far a thing in a closed container that keeps it from `body`'s Soul is would tell where it is (#8799).
     fn reach_told(&self, body: Id, node: Id) -> Option<(i64, i64)> {
-        (!hidden_from(self.tree, self.kinds, node, body))
+        (!hidden_from(self.tree, self.closed, node, body))
             .then(|| self.reach_gap(body, node))
             .flatten()
     }
@@ -2490,7 +2492,7 @@ impl Geometry for Sight<'_> {
     ) -> Option<replica::host::HandReach> {
         use replica::host::Held;
         use sim::slots::hand_places as hp;
-        if self.bodies.contains_key(&thing) || hidden_from(self.tree, self.kinds, thing, body) {
+        if self.bodies.contains_key(&thing) || hidden_from(self.tree, self.closed, thing, body) {
             return None;
         }
         let me = self.bodies.get(&body)?;
@@ -3134,6 +3136,10 @@ impl Reach for Sight<'_> {
         ))
     }
 
+    fn out_of_sight(&self, out: &[Effect], body: Id, named: &BTreeSet<Id>) -> Option<Refusal> {
+        not_in_sight((self.tree, self.closed, out), body, named)
+    }
+
     /// #9214: decided by the rules as it was when the act was asked ([`crate::needs::landing`]).
     fn still_needed(
         &self,
@@ -3148,12 +3154,13 @@ impl Reach for Sight<'_> {
         at.and_then(|n| entry_in(self.kinds, self.tree, &n))
             .map_or(Ok(()), |entry| {
                 let asked = (&*entry, form, args);
-                let world = (self.tree, None, self.kinds, out, Some(others));
+                let entries = Entries::of(self.kinds, self.closed);
+                let world = (self.tree, None, entries, out, Some(others));
                 crate::needs::landing(world, body, node, asked, self.now)?;
                 let pose = self.bodies.get(&body).map(|b| &b.pose);
                 let me = body_where(self.tree, self.kinds, body, pose, self.now);
                 let at = (me, node_where(self.tree, self.kinds, node, self.now));
-                let world = (self.tree, self.kinds, out);
+                let world = (self.tree, entries, out);
                 let who = (node, body);
                 named_right(
                     world,
@@ -3300,9 +3307,7 @@ impl Reach for Sight<'_> {
         let mut up = self.tree.node(self.tree.handle(thing)?)?.parent();
         while let Some(p) = up {
             let n = self.tree.node(self.tree.handle(p)?)?;
-            if entry_in(self.kinds, self.tree, &n)
-                .is_some_and(|e| crate::closed::Closed::closes(&e))
-            {
+            if entry_in(self.kinds, self.tree, &n).is_some_and(|e| Closed::closes(&e)) {
                 return None;
             }
             up = n.parent();
@@ -3762,6 +3767,8 @@ pub struct Acts {
     pub forms: Forms,
     /// The world's entries by kind (`souls-entry/1`).
     kinds: Arc<Json>,
+    /// The closed kinds of those entries, read once.
+    closed: Arc<Closed>,
     due: DueList,
     mint: Minter,
     moves: Moves,
@@ -3884,14 +3891,14 @@ impl ToldAct {
         })
     }
 
-    /// Whether its thing and those its arguments name are kept from nobody: neither closed containers nor in one, and not
-    /// marked private. One gone from the tree is kept from nobody: it was there as the act began, when this was asked
-    /// first, and a missing name would tell that the act took it.
-    fn open(&self, tree: &Tree, kinds: &Json) -> bool {
-        let closed = crate::closed::Closed::of(kinds.obj().unwrap_or(&[]));
+    /// Whether its thing and those its arguments name are kept from nobody: neither closed containers nor in one, shown to
+    /// everyone, and not marked private. One gone from the tree is kept from nobody: it was there as the act began, when
+    /// this was asked first, and a missing name would tell that the act took it.
+    fn open(&self, tree: &Tree, closed: &Closed) -> bool {
         std::iter::once(&self.node).chain(&self.with).all(|id| {
             tree.handle(*id).is_none()
                 || !closed.holds(tree, *id)
+                    && crate::closed::shown_to_all(tree, *id)
                     && replica::who_may::ownership(tree, *id).is_none_or(|(_, private, _)| !private)
         })
     }
@@ -4728,6 +4735,7 @@ impl Here {
                 .is_some()
             };
             let steps = n.fields().contains_key(&replica::schedule::F_COURSE)
+                || replica::roam::has_walk(n.fields())
                 || matches!((n.parent(), n.slot()), (Some(p), Some(s)) if runs(p, s));
             let step = match still {
                 Some(at) if steps => node_where(tree, kinds, n.id(), now)
@@ -4830,9 +4838,12 @@ fn world_when(tree: &Tree, node: Id, now: Option<Micros>) -> Option<Vec3> {
 }
 
 /// Where node `n`, placed at `placed` in its parent's frame, is at world time `now` (#9049): where its course has it, if
-/// it has one; else, or with no time, where it was placed.
+/// it has one; else, or with no time, where it was placed. #10179: one the world moves by itself where its walk has it.
 fn placed_at(n: &replica::tree::NodeRef<'_>, placed: Vec3, now: Option<Micros>) -> Vec3 {
     match now {
+        Some(t) if replica::roam::has_walk(n.fields()) => {
+            replica::roam::place_at(n.fields(), placed, t)
+        }
         Some(t) => replica::schedule::course::place_at(n.fields(), placed, t).0,
         None => placed,
     }
@@ -5024,8 +5035,19 @@ fn away_back(
 
 /// #9075: the refusal of an act that would walk a body toward thing `carrier`, under way (#3603): when it next rests at
 /// a stop long enough to board, and the wait until then as its next step (#9480); one that never does is said so, with
-/// another way.
-fn under_way_refusal(slots: Option<&sim::slots::Slots>, carrier: Id, now: Micros) -> Told {
+/// another way. One that goes from stop to stop says the stop nearest to who asks, at `from`, and when it stands there
+/// (#10182).
+fn under_way_refusal(
+    slots: Option<&sim::slots::Slots>,
+    carrier: Id,
+    now: Micros,
+    from: Option<Vec3>,
+) -> Told {
+    if let (Some(s), Some(from)) = (slots.filter(|s| s.has_stops(carrier)), from)
+        && let Err(e) = s.boardable_from(carrier, now, from, crate::bodies::WALK)
+    {
+        return e;
+    }
     let rest = slots.and_then(|s| s.next_rest(carrier, now));
     let back = rest.map_or_else(
         || "; it never rests at a stop long enough to board; next: choose a place or thing not on it".to_owned(),
@@ -5403,7 +5425,8 @@ impl<'a> Pickable<'a> {
         }
     }
 
-    /// Whether what holds `n`, at any depth, is a closed container; the act's own thing aside.
+    /// Whether what holds `n`, at any depth, keeps it from the act's body: it is a closed container, the act's own thing
+    /// aside, or shown to somebody else alone.
     fn shut_in(&self, n: &replica::tree::NodeRef<'_>) -> bool {
         let mut up = self.holds(n);
         for _ in 0..64 {
@@ -5413,6 +5436,13 @@ impl<'a> Pickable<'a> {
             };
             let entry = self.kinds.get(plain(pn.kind()));
             if p != self.node && entry.and_then(|e| e.get("closed")).is_some() {
+                return true;
+            }
+            let shown = pn.audience() == replica::world_model::Audience::Everyone || {
+                let soul = soul_of(self.tree, self.body);
+                crate::closed::given((self.tree, self.out), p, soul)
+            };
+            if !shown {
                 return true;
             }
             up = pn.parent();
@@ -5471,7 +5501,8 @@ impl<'a> Pickable<'a> {
             return Err(NotOne::Elsewhere);
         }
         if here {
-            // The same building or ground as the act's node, when both say; never inside a closed container.
+            // The same building or ground as the act's node, when both say; never inside a closed container, nor in a
+            // place shown to somebody else alone.
             let same = match (self.frame, replica::select::standing(self.tree, id)) {
                 (Some(f), Ok((g, _))) => f == g,
                 _ => true,
@@ -5501,9 +5532,10 @@ pub(crate) enum AskedAt<'a> {
 /// the first is not touched; and again, of those `moved` since, as a walk to a seat ends and as the effects land. The
 /// first that is not is refused by name, with the next step.
 ///
-/// - One the asker names and may not see is `thing-missing`, in the words of a thing that never was: nothing of where it
-///   is. What the world picked by itself is not held to that (a search of a place closed to whoever searches it finds
-///   what is in it); only when it is no longer to be had is that told, without its id: the asker may never have seen it.
+/// - One the asker names and may not see ([`Closed::sight`]) is `thing-missing`, in the words of a thing that never was,
+///   and so is one that is gone: nothing of where it is. What the world picked by itself is not held to that (a search
+///   of a place closed to whoever searches it finds what is in it); only when it is no longer to be had is that told,
+///   without its id: the asker may never have seen it.
 /// - One in another body's hand that has to be in this thing, beside it or in the asker's hand is `held-by-another`.
 /// - `here` is judged where the act takes its asker: near it now, or near the act's thing, which it walks to. A thing the
 ///   form walks to itself is near once it is there (the sink a kettle is filled at), so how far off it is now is not
@@ -5511,11 +5543,10 @@ pub(crate) enum AskedAt<'a> {
 /// - A kind the selector does not list is right too when the form's use of the thing tells what it has to be
 ///   ([`sim::forms::touch::told_by_use`]): one that declares the field an amount is moved in (a creator's basin a
 ///   pitcher is poured into), one put into a place, whose own list says what goes there.
-/// - A thing shown to its asker alone may be named, though the world never picks one. One shown to others only is not
-///   in the world as the asker sees it.
+/// - A thing shown to its asker alone may be named, though the world never picks one.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn named_right(
-    (tree, kinds, out): (&Tree, &Json, &[Effect]),
+    (tree, Entries { kinds, closed }, out): (&Tree, Entries<'_>, &[Effect]),
     entry: &Json,
     form: &str,
     args: &skills::form_runner::Args,
@@ -5531,7 +5562,20 @@ pub(crate) fn named_right(
     let Some(f) = entry.get("forms").and_then(|f| f.get(form)) else {
         return Ok(());
     };
+    let soul = soul_of(tree, body);
     for (key, id, select) in sim::forms::touch::chosen(f, args) {
+        let by_name = matches!(when, AskedAt::Start(named) if named.contains_key(key));
+        let missing = || match by_name {
+            true => refusal("thing-missing", gone_words(id)),
+            false => refusal(
+                "thing-missing",
+                format!("{key}: the thing meant is no longer there; next: ask again"),
+            ),
+        };
+        let seen = || closed.sight((tree, out), id, soul) == InView::Shown;
+        if by_name && !seen() {
+            return Err(missing());
+        }
         if moved.is_some_and(|m| !m.contains(&id)) {
             continue;
         }
@@ -5543,30 +5587,6 @@ pub(crate) fn named_right(
             continue;
         };
         set.told = sim::forms::touch::told_by_use(f, key);
-        let soul = soul_of(tree, body);
-        let by_name = matches!(when, AskedAt::Start(named) if named.contains_key(key));
-        let missing = || match by_name {
-            true => refusal("thing-missing", gone_words(id)),
-            false => refusal(
-                "thing-missing",
-                format!("{key}: the thing meant is no longer there; next: ask again"),
-            ),
-        };
-        if !shown_to(tree, n.audience(), (soul, body)) {
-            return Err(missing());
-        }
-        let into = set
-            .holds(&n)
-            .filter(|p| Some(*p) != n.parent() && *p != body);
-        let unseen = || {
-            hidden_from(tree, kinds, id, body)
-                || into.is_some_and(|p| {
-                    kept_from(tree, kinds, p, soul) || hidden_from(tree, kinds, p, body)
-                })
-        };
-        if by_name && unseen() {
-            return Err(missing());
-        }
         let me = body_measured(tree, body, body_at);
         let from = [me, node_at.or_else(|| world_at(tree, node))];
         let from = match select.get("anchor").and_then(Json::str) {
@@ -5578,7 +5598,7 @@ pub(crate) fn named_right(
         let Err(why) = set.takes(&n, from) else {
             continue;
         };
-        if unseen() {
+        if !seen() {
             return Err(missing());
         }
         let by = set.holds(&n).filter(|p| *p != body);
@@ -5599,20 +5619,18 @@ pub(crate) fn named_right(
     Ok(())
 }
 
-/// Whether what is shown to `audience` is shown to the Soul of a body: to everyone, to itself, or to a group it is a
-/// member of ([`replica::audience::members`]).
-pub(crate) fn shown_to(
-    tree: &Tree,
-    audience: replica::world_model::Audience,
-    (soul, body): (Id, Id),
-) -> bool {
-    let replica::world_model::Audience::Of(of) = audience else {
-        return true;
-    };
-    of == soul
-        || of == body
-        || (tree.links_at(soul).iter())
-            .any(|e| e.other == of && plain(tree.ty(e)) == "souls:member")
+/// #3915: the first of `named`, what the asker of an act named (its own thing among them), that the Soul of `body` may not
+/// see now, as this tick's entries `out` leave the world: gone since, or kept from it. One answer for both, the one it
+/// would have had at the start: no walk and no act on its way tells that a thing it lost sight of is there.
+fn not_in_sight(
+    (tree, closed, out): (&Tree, &Closed, &[Effect]),
+    body: Id,
+    named: &BTreeSet<Id>,
+) -> Option<Refusal> {
+    let soul = soul_of(tree, body);
+    let lost = |id: &&Id| closed.sight((tree, out), **id, soul) != InView::Shown;
+    let id = named.iter().find(lost)?;
+    Some(refusal("thing-missing", gone_words(*id)))
 }
 
 /// Refusal `r` of a thing that was right when the act was asked: it says so.
@@ -5889,7 +5907,7 @@ fn ranked_things_at(
 /// entry declares it nor the world holds it as a seat). `None` when it may be.
 fn other_refused(
     tree: &Tree,
-    kinds: &Json,
+    Entries { kinds, closed }: Entries<'_>,
     b: &Bodies,
     body: Id,
     key: &str,
@@ -5908,7 +5926,7 @@ fn other_refused(
     let soul = body_of(body).unwrap_or(body);
     // #8745: a thing's place in a closed container the Soul may not see in is answered as no place at all, before
     // anything of the thing is said. A place the world holds for a body is that container's own matter, as before.
-    if b.slots.place_in(on, slot).is_none() && kept_from(tree, kinds, on, soul) {
+    if b.slots.place_in(on, slot).is_none() && closed.keeps_places_from(tree, on, soul) {
         return Some(refusal("slot-unknown", format!("{key}: slot {slot}")));
     }
     if let Some(words) = replica::who_may::private_to(tree, on, soul) {
@@ -5923,46 +5941,36 @@ fn other_refused(
     None
 }
 
-/// Whether the places of `thing` are inside a closed container that keeps them from `soul`
-/// ([`crate::closed::Closed::keeps_places_from`]).
-fn kept_from(tree: &Tree, kinds: &Json, thing: Id, soul: Id) -> bool {
-    crate::closed::Closed::of(kinds.obj().unwrap_or(&[])).keeps_places_from(tree, thing, soul)
-}
-
-/// Whether `id` is itself in a closed container that keeps it from the Soul of `body` (#8799): how far it is, and where
-/// one stands at it, is never told to that Soul. A closed container in the open is no such thing, only what it holds.
-/// The one rule a walk asks too ([`crate::closed::Closed::hides_from`], #8812, #8878). What `body` itself holds, at any
-/// depth, is never hidden from it, also while it hides in a closed container: its Soul's copy has it, as the sync
-/// thread keeps a hidden body and what it holds in its own Soul's copy ([`crate::closed::Withhold`]).
-pub(crate) fn hidden_from(tree: &Tree, kinds: &Json, id: Id, body: Id) -> bool {
-    let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
-    !std::iter::successors(Some(id), up).any(|n| n == body)
-        && crate::closed::Closed::of(kinds.obj().unwrap_or(&[])).hides_from(tree, id, body)
+/// Whether `id` is kept from the Soul of `body` ([`Closed::sight`], #8799): how far it is, and where one stands at it, is
+/// never told to that Soul. A closed container in the open is no such thing, only what it holds.
+pub(crate) fn hidden_from(tree: &Tree, closed: &Closed, id: Id, body: Id) -> bool {
+    closed.hidden_from(tree, id, body)
 }
 
 /// #8833: whether the place to stand a refusal names may be told to the Soul of `body`, by the hiding rules every act
-/// asks, called and not copied. Not when what the refusal is about is kept from that Soul in a closed container
-/// ([`hidden_from`]); not when the node to stand on is in one, or is one, or is in one at any depth, that keeps its
-/// places from that Soul ([`kept_from`]: a closed container is not hidden itself, but its floor is inside it); not
+/// asks, called and not copied. Not when what the refusal is about is not one that Soul may see ([`Closed::sight`]); not
+/// when the node to stand on is in a closed container, or is one, or is in one at any depth, that keeps its places from
+/// that Soul ([`Closed::keeps_places_from`]: a closed container is not hidden itself, but its floor is inside it); not
 /// when either is not in the tree. A Soul that sees in is told. Lookups up the tree only.
 pub(crate) fn tells_stand(
     tree: &Tree,
-    kinds: &Json,
+    closed: &Closed,
     p: &replica::effects::Place,
     body: Id,
 ) -> bool {
-    let seen = |id: Id| tree.handle(id).is_some() && !hidden_from(tree, kinds, id, body);
+    let soul = soul_of(tree, body);
+    let seen = |id: Id| closed.sight((tree, &[]), id, soul) == InView::Shown;
     seen(p.stand.on)
-        && !kept_from(tree, kinds, p.stand.on, soul_of(tree, body))
+        && !closed.keeps_places_from(tree, p.stand.on, soul)
         && p.about.is_none_or(seen)
 }
 
-/// The thing inside a closed container, seen by anybody or not ([`crate::closed::Closed::hides`]), that form `form` on
-/// `node` puts the actor's own body in a place of (an effect that reparents `actor`): `node`, or the thing of a place an
-/// argument names (#8878).
+/// The thing not everyone may see, whoever asks ([`Closed::hidden_from_all`]), that form `form` on `node` puts the
+/// actor's own body in a place of (an effect that reparents `actor`): `node`, or the thing of a place an argument names
+/// (#8878).
 fn into_out_of_sight(
     tree: &Tree,
-    kinds: &Json,
+    closed: &Closed,
     entry: &Json,
     form: &str,
     node: Id,
@@ -5976,23 +5984,33 @@ fn into_out_of_sight(
     if !moves_actor {
         return None;
     }
-    let closed = crate::closed::Closed::of(kinds.obj().unwrap_or(&[]));
     let slots = all.values().filter_map(|a| match a {
         skills::form_runner::Arg::Slot(on, _) => Some(*on),
         _ => None,
     });
     std::iter::once(node)
         .chain(slots)
-        .find(|t| closed.hides(tree, *t))
+        .find(|t| closed.hidden_from_all(tree, *t))
 }
 
-/// `place-out-of-sight`'s words: why a body may not sit or lie on `on`, and the way on.
-fn out_of_sight_words(on: Id) -> String {
-    format!(
-        "{} is inside a closed container: a body there would show everybody where it is; next: take it out, then ask \
-         again",
-        replica::world_model::show(on)
-    )
+/// The refusal of a sit or a lie on `on`, asked directly or waited for in its line, where not everyone may see it
+/// ([`Closed::hidden_from_all`]), with the way on.
+pub(crate) fn out_of_sight(tree: &Tree, closed: &Closed, on: Id) -> Option<Refusal> {
+    if !closed.hidden_from_all(tree, on) {
+        return None;
+    }
+    let (why, next) = match closed.hides(tree, on) {
+        true => (
+            "is inside a closed container",
+            "take it out and ask again, or choose another place",
+        ),
+        false => ("is not shown to everyone", "choose another place"),
+    };
+    let on = replica::world_model::show(on);
+    Some(refusal(
+        sim::orders::OUT_OF_SIGHT,
+        format!("{on} {why}: a body there would show everybody where it is; next: {next}"),
+    ))
 }
 
 /// The name of slot `slot` (1, 2, ... in its entry's order) of `thing`, by its entry.
@@ -6101,7 +6119,7 @@ fn nearest_even(open: &[Open], at: usize) -> (&Open, bool) {
 #[allow(clippy::too_many_arguments)]
 fn other_place(
     tree: &Tree,
-    kinds: &Json,
+    Entries { kinds, closed }: Entries<'_>,
     near: &OnceLock<Here>,
     take: &Json,
     node: Id,
@@ -6119,7 +6137,6 @@ fn other_place(
         .map_err(|()| malformed())?;
     let soul = soul_of(tree, body);
     let anchor = slot_anchor(tree, take, node, at);
-    let closed = crate::closed::Closed::of(kinds.obj().unwrap_or(&[]));
     // A carried thing offers no place until it is set down, as for a seat (#8726).
     let carried_by_a_body = |t: Id| {
         let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
@@ -6331,20 +6348,16 @@ impl Acts {
         self.forms.seat_taken(&b.slots, thing, slot, body) || !b.slots.at_own_stop(thing, slot, now)
     }
 
-    /// Whether `id` is kept from the Soul of `body` in a closed container: the one hiding rule every act asks
-    /// ([`hidden_from`], [`crate::closed::Closed::hides_from`]), for the paths that start outside the form runner (#8901):
-    /// a bare act word's list, a set-down, an engine act.
+    /// Whether `id` is kept from the Soul of `body`: the one hiding rule every act asks ([`hidden_from`],
+    /// [`Closed::sight`]), for the paths that start outside the form runner (#8901): a bare act word's list, a set-down,
+    /// an engine act.
     pub(crate) fn hides_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
-        hidden_from(tree, &self.kinds, id, body)
+        hidden_from(tree, &self.closed, id, body)
     }
 
-    /// Whether an answer to `to` may name the body `id` ([`crate::closed::Closed::tells_of`]); else it says "somebody".
+    /// Whether an answer to `to` may name the body `id` ([`Closed::tells_of`]); else it says "somebody".
     fn tells_of(&self, tree: &Tree, id: Id, to: Id) -> bool {
-        self.closed().tells_of(tree, id, Some(to))
-    }
-
-    fn closed(&self) -> crate::closed::Closed {
-        crate::closed::Closed::of(self.kinds.obj().unwrap_or(&[]))
+        self.closed.tells_of(tree, id, Some(to))
     }
 
     /// #9143: how many may hold link `link` (its name on the tree, `<namespace>:<link>`) of the thing `thing`, by its
@@ -6380,7 +6393,7 @@ impl Acts {
 
     /// #8833: whether the place to stand a refusal names may be told to the Soul of `body` ([`tells_stand`]).
     pub(crate) fn tells_stand(&self, tree: &Tree, p: &replica::effects::Place, body: Id) -> bool {
-        tells_stand(tree, &self.kinds, p, body)
+        tells_stand(tree, &self.closed, p, body)
     }
 
     /// The things of `tree` that offer `form` by the entry each goes by and `may` allows (not a body, not another's
@@ -6474,11 +6487,18 @@ impl Acts {
     ) -> Acts {
         // A form's `create` names its kind plainly; the world makes it as the header pins it (#3703).
         let kinds = Arc::new(pin_made(kinds, &header.kinds));
-        Acts::pinned(kinds, library, header, scope)
+        let closed = Arc::new(Closed::of(kinds.obj().unwrap_or(&[])));
+        Acts::pinned((kinds, closed), library, header, scope)
     }
 
-    /// [`Acts::new`] over entries already pinned by `header` ([`pin_made`]), kept shared (M13, #5512).
-    pub fn pinned(kinds: Arc<Json>, library: Vec<Move>, header: Header, scope: Scope) -> Acts {
+    /// [`Acts::new`] over entries already pinned by `header` ([`pin_made`]) and the closed kinds read from them, both
+    /// kept shared (M13, #5512).
+    pub fn pinned(
+        (kinds, closed): (Arc<Json>, Arc<Closed>),
+        library: Vec<Move>,
+        header: Header,
+        scope: Scope,
+    ) -> Acts {
         let mut forms = Forms::new();
         let (known, left_out) = loaded_and_left_out(&kinds);
         for (name, why) in left_out {
@@ -6496,6 +6516,7 @@ impl Acts {
             defer_solids: false,
             forms,
             kinds,
+            closed,
             due: DueList::new(),
             mint: Minter::new(scope),
             moves: Moves::new(),
@@ -7343,6 +7364,7 @@ impl Acts {
             tree,
             kind: Name::new("souls:body").unwrap_or_else(|| unreachable!("a literal name")),
             kinds: &self.kinds,
+            closed: &self.closed,
             toward: &self.toward,
             asked: RefCell::new(BTreeMap::new()),
             context,
@@ -7489,7 +7511,7 @@ impl Acts {
             Some(skills::form_runner::Effect::Add { field, by }) => crate::needs::past_limit(
                 tree,
                 Some(bodies),
-                &self.kinds,
+                Entries::of(&self.kinds, &self.closed),
                 &self.forms.out,
                 body,
                 node,
@@ -7563,10 +7585,14 @@ impl Acts {
                 first.get_or_insert(refusal("thing-missing", gone_words(*node)));
                 continue;
             };
-            // #8878: a thing in a closed container that keeps it from the Soul is answered as one not in the world,
-            // before anything is judged or walked: so near or far, with a way or none, held or not, one answer, and no
-            // walk shows where it is.
-            if by_soul && hidden_from(tree, &self.kinds, *node, body) {
+            // #8878: a thing the Soul may not see, or gone in this tick, is answered as one not in the world, before
+            // anything is judged or walked: so near or far, with a way or none, held or not, one answer, and no walk
+            // shows where it is.
+            let lost = |id: Id| {
+                let world = (tree, &self.forms.out[..]);
+                by_soul && self.closed.sight(world, id, soul_of(tree, body)) != InView::Shown
+            };
+            if lost(*node) {
                 first.get_or_insert(refusal("thing-missing", gone_words(*node)));
                 continue;
             }
@@ -7585,28 +7611,40 @@ impl Acts {
                     continue;
                 }
             };
-            // #8878: so is a thing the caller names that is kept from the Soul so; a place it names on such a thing is
-            // answered as a place of a thing not in the world is (#8745): no such slot.
-            let hidden = |t: &Id| hidden_from(tree, &self.kinds, *t, body);
+            // #8878: so is a thing the caller names; a place it names on such a thing is answered as a place of a thing
+            // not in the world is (#8745): no such slot.
             let named_hidden = all.iter().find_map(|(key, a)| match a {
-                skills::form_runner::Arg::Node(t) if hidden(t) => {
+                skills::form_runner::Arg::Node(t) if lost(*t) => {
                     Some(refusal("thing-missing", gone_words(*t)))
                 }
-                skills::form_runner::Arg::Slot(on, s) if hidden(on) => {
+                skills::form_runner::Arg::Slot(on, s) if lost(*on) => {
                     Some(refusal("slot-unknown", format!("{key}: slot {s}")))
                 }
                 _ => None,
             });
-            if let Some(r) = named_hidden.filter(|_| by_soul) {
+            // What the asker names, its thing among them: asked again as a walk ends and as the effects land.
+            let named: BTreeSet<Id> = match by_soul {
+                true => (all.values())
+                    .filter_map(|a| match a {
+                        skills::form_runner::Arg::Node(t)
+                        | skills::form_runner::Arg::Slot(t, _) => Some(*t),
+                        _ => None,
+                    })
+                    .chain([*node])
+                    .collect(),
+                false => BTreeSet::new(),
+            };
+            if let Some(r) = named_hidden {
                 first.get_or_insert(r);
                 continue;
             }
             // #8878, from #8882: a body that sits or lies in a place of a thing inside a closed container would name
             // that thing to everybody by its pose. Refused before anything starts, also to a Soul that sees in.
             if by_soul
-                && let Some(on) = into_out_of_sight(tree, &self.kinds, entry, form, *node, &all)
+                && let Some(r) = into_out_of_sight(tree, &self.closed, entry, form, *node, &all)
+                    .and_then(|on| out_of_sight(tree, &self.closed, on))
             {
-                first.get_or_insert(refusal("place-out-of-sight", out_of_sight_words(on)));
+                first.get_or_insert(r);
                 continue;
             }
             let mut ambiguous = None;
@@ -7641,7 +7679,15 @@ impl Acts {
                     if let Some(skills::form_runner::Arg::Slot(on, s)) = all.get(key) {
                         // Refused by the names the form runner's commit gives (`Forms::other_slots`, E14), here
                         // before the needs read the slot: a body, a thing private to another, an undeclared slot.
-                        if let Some(e) = other_refused(tree, &self.kinds, b, body, key, *on, *s) {
+                        if let Some(e) = other_refused(
+                            tree,
+                            Entries::of(&self.kinds, &self.closed),
+                            b,
+                            body,
+                            key,
+                            *on,
+                            *s,
+                        ) {
                             other = Some(e);
                         } else if let Some(e) = put_there(f, key, *node, &all).and_then(|t| {
                             named_refused(
@@ -7882,7 +7928,7 @@ impl Acts {
                     let pick = |refuses: &dyn Fn(Id, u64) -> Option<Shut>| {
                         other_place(
                             tree,
-                            &self.kinds,
+                            Entries::of(&self.kinds, &self.closed),
                             &near,
                             take,
                             *node,
@@ -7898,7 +7944,7 @@ impl Acts {
                         refused_there(tree, self.forms.rules(), asks, thing, on, s)
                     };
                     let needs = if walks_to(f, key) {
-                        put_needs(tree, &self.kinds, f, key, (*node, None), body, &all)
+                        put_needs(tree, &self.closed, f, key, (*node, None), body, &all)
                     } else {
                         Vec::new()
                     };
@@ -7959,7 +8005,8 @@ impl Acts {
                     };
                     if let Some(carrier) = away {
                         let slots = bodies.as_deref().map(|b| &b.slots);
-                        let e = under_way_refusal(slots, carrier, now);
+                        let from = body_measured(tree, body, body_at);
+                        let e = under_way_refusal(slots, carrier, now, from);
                         if first.is_none() {
                             next = e.next;
                         }
@@ -8037,9 +8084,7 @@ impl Acts {
                                     Some(Json::Arr(l)) => l.iter().filter_map(Json::str).collect(),
                                     Some(k) => k.str().into_iter().collect(),
                                 };
-                                // Read once at most, and only for a refusal that has a thing to ask it of.
-                                let closed = std::cell::LazyCell::new(|| self.closed());
-                                let told = |id: Id| closed.tells_of(tree, id, Some(body));
+                                let told = |id: Id| self.closed.tells_of(tree, id, Some(body));
                                 let nowhere = near.get().is_some_and(|h| !h.has_out(&ids, &told));
                                 let off = off_this_floor(
                                     (tree, &self.kinds, bodies.as_deref()),
@@ -8130,7 +8175,7 @@ impl Acts {
                         |s: u64| refused_there(tree, self.forms.rules(), asks, thing, *node, s);
                     // The first place the put is sure from (#8799); with none, the first there is: told below.
                     let needs = if walks_to(f, key) {
-                        put_needs(tree, &self.kinds, f, key, (*node, Some(*node)), body, &all)
+                        put_needs(tree, &self.closed, f, key, (*node, Some(*node)), body, &all)
                     } else {
                         Vec::new()
                     };
@@ -8196,7 +8241,7 @@ impl Acts {
             if let Some(f) = entry
                 .get("forms")
                 .and_then(|f| f.get(form))
-                .filter(|_| !hidden_from(tree, &self.kinds, *node, body))
+                .filter(|_| !hidden_from(tree, &self.closed, *node, body))
             {
                 for (key, _) in f.get("takes").and_then(Json::obj).unwrap_or(&[]) {
                     if let Some(skills::form_runner::Arg::Node(t)) = all.get(key)
@@ -8205,8 +8250,16 @@ impl Acts {
                         && matches!(all.get(into), Some(skills::form_runner::Arg::Name(_)))
                         && walks_to(f, into)
                         && !needs_in_hand(f, key)
-                        && put_needs(tree, &self.kinds, f, into, (*node, Some(*node)), body, &all)
-                            .contains(t)
+                        && put_needs(
+                            tree,
+                            &self.closed,
+                            f,
+                            into,
+                            (*node, Some(*node)),
+                            body,
+                            &all,
+                        )
+                        .contains(t)
                     {
                         selected.push((key.clone(), *t));
                     }
@@ -8270,7 +8323,8 @@ impl Acts {
                     .iter()
                     .find_map(|t| under_way(tree, slots, *t, now).filter(|c| !riding(*c)))
             {
-                let e = under_way_refusal(slots, carrier, now);
+                let from = body_measured(tree, body, body_at);
+                let e = under_way_refusal(slots, carrier, now, from);
                 (first, next) = (Some(e.refusal), e.next);
                 continue;
             }
@@ -8337,7 +8391,7 @@ impl Acts {
                 }
                 // Asked of a thing in a closed container that keeps it from the Soul, neither how far its place is from
                 // the thing nor where one stands at it is told (#8799).
-                let hidden = |id: Id| hidden_from(tree, &self.kinds, id, body);
+                let hidden = |id: Id| hidden_from(tree, &self.closed, id, body);
                 let words = match measured {
                     None => key,
                     Some(_) if hidden(*node) || hidden(thing) => key,
@@ -8394,8 +8448,17 @@ impl Acts {
                 first.get_or_insert(e);
                 continue;
             }
-            // A thing on a course away from its stop (a punt out on the water, #3603) is refused before any walk to it.
-            if let Some(Err(e)) = bodies.as_deref().map(|b| b.slots.boardable(*node, now)) {
+            // A thing on a course away from its stop (a punt out on the water, #3603) is refused before any walk to it, and
+            // so is one that goes from stop to stop and would have left before the asker is there (#10182).
+            let from = body_measured(tree, body, body_at);
+            let boards = bodies.as_deref().map(|b| match from {
+                Some(from) => {
+                    let walk = crate::bodies::WALK;
+                    b.slots.boardable_from(*node, now, from, walk)
+                }
+                None => b.slots.boardable(*node, now),
+            });
+            if let Some(Err(e)) = boards {
                 if first.is_none() {
                     next = e.next;
                 }
@@ -8456,7 +8519,7 @@ impl Acts {
                     && let Err(e) = crate::needs::check(
                         tree,
                         bodies.as_deref(),
-                        &self.kinds,
+                        Entries::of(&self.kinds, &self.closed),
                         &self.forms.out,
                         body,
                         *node,
@@ -8479,7 +8542,8 @@ impl Acts {
                     })
                     .and_then(|()| {
                         // A thing the asker names is held to what the world's own pick is, before anything is done.
-                        let world = (tree, &*self.kinds, &self.forms.out[..]);
+                        let entries = Entries::of(&self.kinds, &self.closed);
+                        let world = (tree, entries, &self.forms.out[..]);
                         let at = (body_at, node_at);
                         // (what a Soul may see is asked of what that Soul names)
                         let none = BTreeMap::new();
@@ -8692,11 +8756,12 @@ impl Acts {
                     if let Asked::Started(run) | Asked::Running(run) = a {
                         self.runs.insert(run, intent.id);
                     }
-                    if let Asked::Started(_) = a {
+                    if let Asked::Started(run) = a {
+                        self.forms.named(run, named);
                         let told = everyones(&mut self.everyones, &self.kinds, tree, *node, &entry)
                             .then(|| ToldAct::of(&entry, form, *node, &all))
                             .flatten()
-                            .filter(|t| t.open(tree, &self.kinds));
+                            .filter(|t| t.open(tree, &self.closed));
                         match told {
                             Some(t) => self.told.insert(intent.id, t),
                             None => self.told.remove(&intent.id),
@@ -9013,7 +9078,7 @@ impl Acts {
                     && (0..2).any(|k| (to[k] - here[k]).abs() > skills::route::AT_SPOT)
                 {
                     let by = closers(&b.runner.controller, body, node, here, aim);
-                    if let Some(by) = way_closed(&self.closed(), tree, body, by) {
+                    if let Some(by) = way_closed(&self.closed, tree, body, by) {
                         self.held_short.insert(body, by);
                     }
                 }
@@ -9058,7 +9123,7 @@ impl Acts {
         self.lines = lines;
         // #9248: a Soul that closes the way is what is named, with what to do; else the thing or the edge nearest.
         for (body, by, thing) in blocked {
-            let by = way_closed(&self.closed(), tree, body, by);
+            let by = way_closed(&self.closed, tree, body, by);
             self.blocked.insert(body, by.unwrap_or(thing));
         }
         self.approached = approached;
@@ -9094,10 +9159,11 @@ impl Acts {
                     .and_then(|h| tree.node(h))
                     .and_then(|n| entry_in(&self.kinds, tree, &n))
                     .map_or(Ok(()), |entry| {
+                        let entries = Entries::of(&self.kinds, &self.closed);
                         crate::needs::still(
                             tree,
                             bodies.as_deref(),
-                            &self.kinds,
+                            entries,
                             &self.forms.out,
                             a.body,
                             a.node,
@@ -9113,7 +9179,7 @@ impl Acts {
                             .map(|b| b.pose);
                         let me = body_where(tree, &self.kinds, a.body, pose.as_ref(), now);
                         let at = (me, node_where(tree, &self.kinds, a.node, now));
-                        let world = (tree, &*self.kinds, &self.forms.out[..]);
+                        let world = (tree, entries, &self.forms.out[..]);
                         let who = (a.node, a.body);
                         let since = AskedAt::Since(&a.moved);
                         named_right(world, &entry, &a.form, &a.args, who, at, since, now)
@@ -9279,7 +9345,7 @@ impl Acts {
                 match crate::needs::check(
                     tree,
                     bodies.as_deref(),
-                    &self.kinds,
+                    Entries::of(&self.kinds, &self.closed),
                     &self.forms.out,
                     node,
                     node,
@@ -9374,12 +9440,12 @@ impl Acts {
         // the one hiding rule, no entry is written and the one who waits reads "somebody".
         let mut words = BTreeMap::new();
         for w in std::mem::take(&mut self.forms.in_way) {
-            let closed = self.closed();
+            let closed = &*self.closed;
             let told = closed.tells_both(tree, w.by, w.waiter);
             if w.tell && told {
                 // #8941: the place's point, field 6, is public and logged ([`crate::unstick::place_shown`]).
-                let thing = crate::unstick::thing_shown(&closed, tree, w.thing);
-                let shown = crate::unstick::place_shown(&closed, tree, w.thing, w.to);
+                let thing = crate::unstick::thing_shown(closed, tree, w.thing);
+                let shown = crate::unstick::place_shown(closed, tree, w.thing, w.to);
                 self.forms
                     .out
                     .push(crate::unstick::in_way(&w, thing, shown));
@@ -9503,7 +9569,7 @@ impl Acts {
     /// things kept from nobody as it began and as it is asked now ([`ToldAct::open`]). Asked once, as the act ends.
     pub(crate) fn tellable(&mut self, tree: &Tree, intent: Id) -> Option<(String, Id)> {
         let t = self.told.remove(&intent)?;
-        t.open(tree, &self.kinds).then_some((t.verb, t.node))
+        t.open(tree, &self.closed).then_some((t.verb, t.node))
     }
 
     /// #9767: the seat `intent`'s act was given of several equally near, in words for the entry that ends it: the thing,

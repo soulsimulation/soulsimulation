@@ -5,7 +5,8 @@
 //! `v2/tools/bench/hostile`. A flood of mailbox frames, an agent's or a page's, makes a bounded number of calls to the
 //! directory and is answered busy for the rest (#6585).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -419,6 +420,66 @@ async fn texts(ws: &mut Ws, wait: Duration, count: &mut impl FnMut(&str)) {
     }
 }
 
+/// A directory that restarts: each connection is closed unanswered while `down`, and answered `{"closed":true}` after.
+/// Counts the connections made to it.
+async fn restarting_directory(down: Arc<AtomicBool>) -> (String, Arc<AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let all = calls.clone();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            all.fetch_add(1, Ordering::SeqCst);
+            let mut buf = vec![0u8; 1 << 16];
+            let _ = s.read(&mut buf).await;
+            if !down.load(Ordering::SeqCst) {
+                let answer = "HTTP/1.1 200 OK\r\ncontent-length: 15\r\nconnection: close\r\n\r\n{\"closed\":true}";
+                let _ = s.write_all(answer.as_bytes()).await;
+            }
+        }
+    });
+    (addr, calls)
+}
+
+/// #10254: a close the directory did not take is answered `mailbox.busy` by its message's id, so its client sends it
+/// again; a prayer, which may have been taken, and a status line are not. Once taken, nothing more is said.
+#[tokio::test]
+async fn a10254_a_close_the_directory_did_not_take_is_refused_by_name() {
+    let mut tokens = Tokens::default();
+    let token = issue(&mut tokens, soul(1));
+    let (gw, url) = start("mailbox-restart", tokens).await;
+    let down = Arc::new(AtomicBool::new(true));
+    let (addr, calls) = restarting_directory(down.clone()).await;
+    set_mailbox(&gw, addr);
+    let mut ws = connect(&url, token.reveal()).await;
+    let close = r#"{"close":{"id":"m_7","state":"done","outcome":"replied","reply":"hi"}}"#;
+    let mut said = Vec::new();
+    for (frame, made) in [
+        (r#"{"pray":{"n":1,"text":"rain"}}"#, 1),
+        (r#"{"now":{"n":2,"text":"at the oak"}}"#, 2),
+        (close, 3),
+    ] {
+        ws.send(Message::Text(frame.into())).await.unwrap();
+        texts(&mut ws, Duration::from_millis(500), &mut |t| {
+            said.push(t.to_owned())
+        })
+        .await;
+        assert_eq!(calls.load(Ordering::SeqCst), made, "{frame} was passed on");
+    }
+    assert_eq!(
+        said,
+        [r#"{"mailbox":{"refused":"mailbox.busy","of":"close","id":"m_7"}}"#]
+    );
+    down.store(false, Ordering::SeqCst);
+    ws.send(Message::Text(close.into())).await.unwrap();
+    texts(&mut ws, Duration::from_millis(500), &mut |t| {
+        said.push(t.to_owned())
+    })
+    .await;
+    assert_eq!((calls.load(Ordering::SeqCst), said.len()), (4, 1), "taken");
+    assert_eq!(gw.mailbox_calls.refused(), 0, "none was over a bound");
+}
+
 /// #6585 A1 and A2: one socket's 1,000 mailbox frames, sent over a couple of seconds to a directory that answers each
 /// call after 50 ms, make at most 30 calls and never more than 2 at once; every other frame is answered
 /// `mailbox.busy` at once and starts nothing. Another Soul's close reaches the directory while the first floods.
@@ -431,11 +492,14 @@ async fn a6585_a_sockets_mailbox_flood_makes_a_bounded_number_of_calls() {
     set_mailbox(&gw, addr);
     let mut f = connect(&url, flood.reveal()).await;
     let mut h = connect(&url, honest.reveal()).await;
-    let (mut busy, mut replied) = (0, 0);
-    let mut count = |t: &str| match t {
-        mailbox::BUSY => busy += 1,
-        t if t.starts_with(r#"{"reply""#) => replied += 1,
-        t => panic!("an unexpected frame: {t}"),
+    let (mut refused, mut replied) = (BTreeSet::new(), 0);
+    let mut count = |t: &str| match t
+        .strip_prefix(r#"{"mailbox":{"refused":"mailbox.busy","of":"now","n":"#)
+        .and_then(|t| t.strip_suffix("}}"))
+    {
+        Some(n) => assert!(refused.insert(n.parse::<usize>().unwrap()), "{t} twice"),
+        None if t.starts_with(r#"{"reply""#) => replied += 1,
+        None => panic!("an unexpected frame: {t}"),
     };
     let sent = 1000;
     for n in 0..sent {
@@ -471,7 +535,13 @@ async fn a6585_a_sockets_mailbox_flood_makes_a_bounded_number_of_calls() {
     let most = seen.most(&soul(1).to_text());
     assert!(most <= mailbox::SOCKET_CALLS, "{most} at once");
     assert_eq!(replied, calls, "each call's answer goes back to the socket");
-    assert_eq!(busy, sent - calls, "the rest answered busy");
+    let busy = refused.len();
+    assert_eq!(
+        busy,
+        sent - calls,
+        "the rest answered busy, each by its own n"
+    );
+    assert!(refused.iter().all(|n| *n < sent) && !refused.contains(&0));
     assert_eq!(gw.mailbox_calls.refused(), (sent - calls) as u64);
     let line = gw.mailbox_calls.minute_line().unwrap();
     assert!(
