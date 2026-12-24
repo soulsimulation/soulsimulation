@@ -974,18 +974,17 @@ pub const WAY_WAITS: &str = "place-way-waits";
 /// ([`WAY_OUT_WAIT`]), the one bounded wait of an accepted act.
 pub const WAY_WAIT: Micros = WAY_OUT_WAIT;
 /// How long a body the crowd kept from its place stands before it walks on to it (#10315), µs. It walks on until it has
-/// its place, at most [`WAY_WAIT`] from the first time it was kept from it: this bounds the ways planned in that time.
+/// its place, and is no longer sent on [`WAY_WAIT`] after the first time it was kept from it: this bounds the ways
+/// planned in that time.
 const WALK_ON_AFTER: Micros = 1_000_000;
 
-/// A run the crowd keeps from the place it walks to (#10315).
+/// A run the crowd keeps from the place it walks to (#10315): it is not sent on again after `until`, and its next way
+/// is planned no sooner than `from`.
 struct Crowded {
-    /// When it stops trying: then it is refused by `why`.
     until: Micros,
-    /// Its next walk is planned no sooner than this.
     from: Micros,
-    /// The place's last refusal, and the body in the way it names.
-    why: Refusal,
-    by: Option<Id>,
+    /// Its Soul has heard that it is kept from its place.
+    told: bool,
 }
 
 /// Whether `emits` say that the walk of `body` ended short of its goal, as near as the crowd let it ([`F_SHORT`]).
@@ -1202,7 +1201,7 @@ pub struct Forms {
     still_told: BTreeMap<RunId, BTreeSet<Id>>,
     /// Runs whose last walk the crowd ended short of its goal (#10315), until the step after it is taken or refused.
     ended_short: BTreeSet<RunId>,
-    /// Runs the crowd keeps from the place they walk to (#10315): each walks on until it has it or its time is up.
+    /// Runs the crowd keeps from the place they walk to (#10315, [`Forms::walks_on`]).
     crowded: BTreeMap<RunId, Crowded>,
     /// Each wait on a still body begun since the caller last took them (#8853), for the host to tell that body's Soul.
     pub in_way: Vec<InWay>,
@@ -3883,60 +3882,73 @@ impl Forms {
             .err()
     }
 
-    /// Whether run `run`, refused its place by `why` (out of its reach, with `by` in the way), walks on to it (#10315):
-    /// it walked there and the crowd ended that walk short, which is no reason to be left out. For [`WAY_WAIT`] in all
-    /// from the first time, and its act is due after it. False for a walk that ended where it was going, or that had no
-    /// way: more walking changes nothing there.
-    fn walks_on(&mut self, run: RunId, why: &Refusal, by: Option<Id>, now: Micros) -> bool {
-        if !self.ended_short.remove(&run) {
-            return false;
-        }
-        let Some(fr) = self.runs.get_mut(&run).filter(|fr| fr.runner.walked_in()) else {
+    /// Whether run `run`, kept from the place it walks to by others in its way, walks on to it (#10315): they are no
+    /// reason to be left out. For [`WAY_WAIT`] in all from the first time, and its act is due after it; what keeps it
+    /// from its place then ends it as before. Kept from it a second time, its Soul is told so, once: it may go on
+    /// waiting, or stop and take another place.
+    fn walks_on(&mut self, run: RunId, now: Micros) -> bool {
+        let Some(fr) = self.runs.get_mut(&run) else {
             return false;
         };
-        let begun = self.crowded.get(&run).map(|c| c.until);
-        let until = begun.unwrap_or(now.saturating_add(WAY_WAIT));
-        if now >= until {
+        if fr.runner.place_walk().is_none() {
             return false;
         }
-        if begun.is_none() {
+        let from = now.saturating_add(WALK_ON_AFTER);
+        let Some(c) = self.crowded.get_mut(&run) else {
+            let until = now.saturating_add(WAY_WAIT);
             fr.due = until
                 .saturating_add(span(fr.runner.ahead(), fr.runner.limits()))
                 .min(fr.intent.expiry);
             self.late.push(run);
+            let told = false;
+            self.crowded.insert(run, Crowded { until, from, told });
+            return true;
+        };
+        if now >= c.until {
+            return false;
         }
-        self.crowded.insert(
-            run,
-            Crowded {
-                until,
-                from: now.saturating_add(WALK_ON_AFTER),
-                why: why.clone(),
-                by,
-            },
-        );
+        c.from = from;
+        if !std::mem::replace(&mut c.told, true) {
+            let words = format!(
+                "{}: others stand in the way to your place; you walk on to it by yourself, for at most {} s more",
+                show(fr.node),
+                (c.until - now + 999_999) / 1_000_000
+            );
+            let told = Refusal {
+                name: WAY_WAITS,
+                detail: words,
+            };
+            self.waits.push((run, told));
+        }
         true
     }
 
-    /// Ends each run the crowd still keeps from its place when its time is up ([`Crowded`]), by the place's own refusal.
-    fn crowded_out<G: Geometry, R: Reach>(&mut self, w: &mut World<'_, G, R>, now: Micros) {
-        let over: Vec<RunId> = self
-            .crowded
-            .iter()
-            .filter(|(run, c)| {
-                let walks = |fr: &FormRun| matches!(fr.runner.step(), Some(Step::WalkTo { .. }));
-                now >= c.until && self.runs.get(run).is_some_and(walks)
-            })
-            .map(|(run, _)| *run)
-            .collect();
-        for run in over {
-            let Some(c) = self.crowded.remove(&run) else {
-                continue;
-            };
-            if let Some(by) = c.by {
-                self.way_named.insert(run, by);
-            }
-            self.end_refused(w, run, c.why, now);
+    /// The walk of `body`'s run stalled (C21), with somebody in its way or not (`by`): on its way to a place in a crowd
+    /// it walks on instead of ending (#10315, [`Forms::walks_on`]). Whether it does; if not, [`Forms::stall`] ends it.
+    /// A walk that a thing or an edge stops is not the crowd's, unless the crowd kept the same run before.
+    pub fn stalled_in_crowd<G: Geometry, R: Reach>(
+        &mut self,
+        w: &mut World<'_, G, R>,
+        body: Id,
+        by: bool,
+        now: Micros,
+    ) -> bool {
+        let Some(&run) = self.by_body.get(&body) else {
+            return false;
+        };
+        let walks = |fr: &FormRun| fr.walk.is_some() && !fr.rounding;
+        if !(by || self.crowded.contains_key(&run))
+            || !self.runs.get(&run).is_some_and(walks)
+            || !self.walks_on(run, now)
+        {
+            return false;
         }
+        if let Some(d) = self.runs.get_mut(&run).and_then(|fr| fr.walk.take()) {
+            Self::drop_walk(&mut self.walks, &mut self.marks, body);
+            let _ = w.controller.release(body, d);
+        }
+        self.wake(w, run, Woke::Crowded, now);
+        true
     }
 
     /// The world refused run `run`'s step as it started it (a move out of reach, a seat taken): the run is woken by
@@ -4260,7 +4272,8 @@ impl Forms {
                             .flatten()
                             .map(|(by, _)| by);
                         // #10315: out of reach only because the crowd ended its walk short: it walks on.
-                        if r.name == "out-of-reach" && self.walks_on(run, &r, by, now) {
+                        let short = self.ended_short.remove(&run);
+                        if short && r.name == "out-of-reach" && self.walks_on(run, now) {
                             return self.wake(w, run, Woke::Crowded, now);
                         }
                         if let Some(by) = by {
@@ -4920,7 +4933,6 @@ impl Forms {
     /// controller, and a walk that ended wakes its run. With no walk in progress it does nothing.
     pub fn tick<G: Geometry, R: Reach>(&mut self, w: &mut World<'_, G, R>, now: Micros) {
         self.forget(now);
-        self.crowded_out(w, now);
         for run in std::mem::take(&mut self.planning) {
             let cancelled = self.runs.get(&run).is_some_and(|fr| {
                 fr.walk.is_some_and(|driver| {
