@@ -1911,7 +1911,10 @@ impl Route {
     /// least. So to and fro gains nothing the second time.
     fn gains(&mut self, p: Vec3, to: Vec3) -> bool {
         let d = len([p.x - to.x, p.z - to.z]);
-        let least = self.nearest.filter(|(leg, _)| *leg == self.leg).map(|(_, least)| least);
+        let least = self
+            .nearest
+            .filter(|(leg, _)| *leg == self.leg)
+            .map(|(_, least)| least);
         self.nearest = Some((self.leg, least.map_or(d, |least| d.min(least))));
         least.is_none_or(|least| (least - d) * 4 * 1_000_000 >= self.speed * self.tick)
     }
