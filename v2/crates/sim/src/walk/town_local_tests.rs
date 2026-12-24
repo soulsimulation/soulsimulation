@@ -1491,6 +1491,49 @@ fn a_wall_near_a_square_edge_equals_the_whole_in_each_class() {
     }
 }
 
+/// #10418: the squares a change cuts again are kept with nobody on them too, for who comes there before it is written: one
+/// beside the wall is placed on them as they stand, and one where the wall comes has no place, so nothing is written.
+#[test]
+fn i10418_who_comes_before_the_write_is_placed_on_the_ground_kept_or_has_no_place() {
+    use replica::bodies::{Class, Family, Resource};
+    use replica::kinds::sizes::Build;
+    let w = testworld::generate(1, 0).expect("the test world");
+    let t = town_of(&w.text);
+    let (x, z) = clear_row(&t);
+    let (r, _) = rebuilt(&t, &wall(&t, (x, z)));
+    assert!(!r.whole(), "only its squares are cut again");
+    let (kept, nobody) = r.prepare_rebind_surfaces(&[], t.ground).unwrap();
+    assert!(nobody.is_empty());
+    // The wall's middle is at (x + 2, z + 4) m.
+    let stands = |z_m: i64| {
+        let (who, at) = (new_id(&t, 11), Vec3::new((x + 2) * M, 0, (z + z_m) * M));
+        let frame = on_ground(&t, at).frame;
+        let body = t.surfaces[&t.ground]
+            .place_built(who, frame, at, Quat::IDENTITY, Build::STANDARD)
+            .unwrap();
+        let family = Family {
+            name: Name::new("souls:humanoid").unwrap(),
+            resources: vec![Resource {
+                name: Name::new("souls:legs").unwrap(),
+                class: Class::Locomotion,
+                slot: None,
+            }],
+        };
+        let mut c = crate::controller::Controller::new();
+        c.add_built(family, body, Build::STANDARD).unwrap();
+        let basis = c.build_basis(who).unwrap();
+        assert!(r.affects(&basis, t.ground), "on a square cut again");
+        basis
+    };
+    let beside = stands(6);
+    let placed = kept.place(std::slice::from_ref(&beside)).unwrap();
+    assert!(placed.len() == 1 && placed[0].before == beside);
+    assert!(
+        kept.place(&[stands(4)]).is_err(),
+        "nobody is placed in a wall"
+    );
+}
+
 /// #10490: a ground whose parts lie far apart is cut only near them, and what comes between them brings squares of its
 /// own. A wall 40 km from either part is placed and removed: the squares come and go with it, and the town equals the
 /// whole each time, in every prepared class. A wall on the far part is still rebuilt locally.
