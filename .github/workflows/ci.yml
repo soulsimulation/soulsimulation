@@ -9,7 +9,7 @@ env:
 jobs:
   driven:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,8 +38,11 @@ jobs:
       - name: Does it compile, and say no word it may not
         run: bash .github/trial/run.sh compile
       - name: The rides in a served world
+        if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh ride
       - name: The ways a thing finds
+        if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh way
       - name: What was there before
+        if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh same

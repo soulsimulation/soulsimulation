@@ -5,7 +5,9 @@ case "$1" in
     say clippy cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
     say wasm-check cargo clippy -p replica --target wasm32-unknown-unknown --locked -- -D warnings ;;
   way) say sim-driven cargo test -p sim --lib --locked --no-fail-fast -- courses::driven --nocapture ;;
-  ride) say worldd-driven cargo test -p worldd --test driven --locked --no-fail-fast -- --nocapture --test-threads=5 ;;
+  ride) say worldd-driven cargo test -p worldd --test driven --locked --no-fail-fast -- --nocapture --test-threads=4 ;;
+  new)
+    say edit-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932 --nocapture --test-threads=2 ;;
   same)
     say sim-lib cargo test -p sim --lib --locked --no-fail-fast -- courses::rides courses::punts courses::tests setdown slots links ground
     say worldd-lib cargo test -p worldd --lib --locked --no-fail-fast -- course carrier steer driven
