@@ -99,8 +99,7 @@ fn serve_with(hatches: Vec<Vec<u8>>, entry: Json, tag: &str) -> (Run, Client, Cl
     // client in the other's world.
     static SERVED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = SERVED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let path =
-        std::env::temp_dir().join(format!("c2-hatch-{tag}-{}-{n}.sock", std::process::id()));
+    let path = std::env::temp_dir().join(format!("c2-hatch-{tag}-{}-{n}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).unwrap();
     let door = world.door();
