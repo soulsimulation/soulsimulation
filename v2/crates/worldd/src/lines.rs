@@ -934,7 +934,7 @@ impl Lines {
 /// The things on `ground` that go from stop to stop as the log has it.
 fn under_way(live: &Tree, ground: Id) -> Vec<Id> {
     let ground = live.handle(ground);
-    let all = ground.and_then(|h| live.children(h).ok()).unwrap_or(&[]);
+    let all = ground.and_then(|h| live.children(h)).unwrap_or(&[]);
     let calls = |n: &NodeRef<'_>| n.fields().get(&F_CALLS).and_then(Calls::read);
     all.iter()
         .filter_map(|&h| live.node(h))
@@ -1041,7 +1041,9 @@ impl Kept {
             };
             if drawn && aboard {
                 again = true;
-                return Err(off("with somebody in it: it goes on once they have got off"));
+                return Err(off(
+                    "with somebody in it: it goes on once they have got off",
+                ));
             }
             if drawn {
                 let on_way = Pose {
