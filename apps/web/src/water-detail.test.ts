@@ -44,6 +44,15 @@ void test('W5 fog: the still-water glint cap comes before the fog, so a far lake
   assert.equal(f.slice(f.indexOf('#include <dithering_fragment>')).includes('min(gl_FragColor'),false,'nothing clamps the fogged colour');}
 });
 
+void test('#10314: water that goes on past the view is let go before the camera\'s far end, measured on the camera that draws it; other water is as it was',()=>{
+ const m=waterMaterial({letGo:true}),plain=waterMaterial();assert.notEqual(m,plain);assert.notEqual(m.customProgramCacheKey(),plain.customProgramCacheKey());
+ const s=compile(m,'physical'),f=s.fragmentShader,gone=f.indexOf('diffuseColor.a *= 1.0 - smoothstep(0.45 * uViewEnd, 0.92 * uViewEnd');
+ assert.ok(gone>0&&f.indexOf('#include <opaque_fragment>')>gone,'before the alpha is written');assert.equal(f.split('uniform float uViewEnd;').length,2);
+ const p=compile(plain,'physical');assert.doesNotMatch(p.fragmentShader,/uViewEnd/);assert.ok(!('uViewEnd' in p.uniforms));
+ const mesh=waterMesh(new THREE.PlaneGeometry(2,2),m,'far land: sea');mesh.onBeforeRender(null as never,null as never,new THREE.PerspectiveCamera(45,1,0.1,7000),null as never,null as never,null as never);
+ assert.equal(s.uniforms.uViewEnd.value,7000);
+});
+
 void test('W5 fog: old Eden calm water and fountain sheets take the scene fog chunks and share the host fog uniforms',()=>{
  installAtmosphereChunks();
  const o=shore();o.group.updateMatrixWorld(true);const [r]=findWaterRegions(o.group);const m=r.mesh!.material as THREE.ShaderMaterial;

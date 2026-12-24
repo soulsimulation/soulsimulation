@@ -100,3 +100,9 @@ test('the panorama\'s foot: water by bearing in a world of today\'s size, also w
   const fine = Array.from({ length: 200 }, (_, i) => [-1000 + i * 15, 1600 + (i === 100 ? 90 : i % 2)]), many = openSea(world(3000, { ...land, sea: { ...sea, pts: [...fine, ...pts.slice(2)] } }))!;
   assert.equal(many.length, 48); assert.ok(many.some(([x, z]) => x === 500 && z === 1690), 'the headland stays');
 });
+
+test('far-land/1: a large world\'s sea is let go before the view ends, a world of today\'s size keeps its water (#10314)', () => {
+  const land = { ...(MARS_FAR_LAND as object), sea: { pts: [[-1000, 1600], [2000, 1700], [2000, 30_000], [-30_000, 30_000], [-30_000, 1600]], level: -1.2 } };
+  const key = (extent: number) => { let k = ''; build(world(extent, land), 'far-land/1').obj.traverse((o) => { if (o.name === 'far land: sea') k = ((o as THREE.Mesh).material as THREE.Material).customProgramCacheKey(); }); return k; };
+  assert.equal(key(1200), 'l3-water-still'); assert.equal(key(3000), 'l3-water-still-let-go');
+});

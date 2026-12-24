@@ -5,16 +5,19 @@
 // Owner: L3. The entity layer can use `waterMaterial()` for lakes and the sea (patch 02).
 import * as THREE from 'three';
 
-const shared = { uTime: { value: 0 } };
+const shared = { uTime: { value: 0 }, uViewEnd: { value: 1e9 } };
 let last = -1;
 /** Advance the shared water clock (idempotent within a frame). */
 export function tickWater(nowMs = performance.now()) { if (nowMs !== last) { last = nowMs; shared.uTime.value = nowMs / 1000; } }
 
 const cache = new Map<string, THREE.MeshStandardMaterial>();
-/** `flow` m/s along +u (rivers), 0 for still water. `color` the deep tint. */
-export function waterMaterial(opts: { flow?: number; color?: string; opacity?: number } = {}): THREE.MeshStandardMaterial {
-  const flow = opts.flow ?? 0, color = opts.color ?? '#3a7ca8', opacity = opts.opacity ?? 0.8;
-  const key = `${flow}|${color}|${opacity}`;
+/** Where water that goes on past the view's end is let go, in parts of the camera's far end: whole up to the first, gone at
+ *  the second, short of where the camera cuts it off in a line (#10314). */
+export const LET_GO = [0.45, 0.92] as const;
+/** `flow` m/s along +u (rivers), 0 for still water. `color` the deep tint. `letGo`: see LET_GO (waterMesh sets the end). */
+export function waterMaterial(opts: { flow?: number; color?: string; opacity?: number; letGo?: boolean } = {}): THREE.MeshStandardMaterial {
+  const flow = opts.flow ?? 0, color = opts.color ?? '#3a7ca8', opacity = opts.opacity ?? 0.8, letGo = opts.letGo === true;
+  const key = `${flow}|${color}|${opacity}|${letGo}`;
   const hit = cache.get(key); if (hit) return hit;
   // flowing water: a softer glint (no white glare bands at grazing angles)
   const m = new THREE.MeshStandardMaterial({ color, transparent: true, opacity, roughness: flow > 0 ? 0.34 : 0.18, metalness: flow > 0 ? 0.06 : 0.12, side: THREE.DoubleSide, depthWrite: false });
@@ -54,8 +57,12 @@ export function waterMaterial(opts: { flow?: number; color?: string; opacity?: n
       // W5: the cap comes before the fog, so it caps the glint, not the fog: after it, a far lake in rain or fog was
       // clamped back to blue-grey and drew as a flat unfogged quad while the land around it faded into the fog
       .replace('#include <fog_fragment>', '  gl_FragColor.rgb = min(gl_FragColor.rgb, uFlow > 0.0 ? vec3(0.58, 0.74, 0.84) : mix(vec3(0.7, 0.8, 0.87), vec3(0.42, 0.56, 0.66), smoothstep(45.0, 150.0, length(vWaterWorld - cameraPosition))));\n#include <fog_fragment>');
+    if (!letGo) return;
+    shader.uniforms.uViewEnd = shared.uViewEnd;
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uViewEnd;')
+      .replace('#include <opaque_fragment>', `diffuseColor.a *= 1.0 - smoothstep(${LET_GO[0]} * uViewEnd, ${LET_GO[1]} * uViewEnd, length(vWaterWorld - cameraPosition));\n#include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => `l3-water-${flow > 0 ? 'flow' : 'still'}`;
+  m.customProgramCacheKey = () => `l3-water-${flow > 0 ? 'flow' : 'still'}${letGo ? '-let-go' : ''}`;
   cache.set(key, m);
   return m;
 }
@@ -69,6 +76,6 @@ export function setWaterUv(g: THREE.BufferGeometry, uv?: number[]) {
 export function waterMesh(g: THREE.BufferGeometry, m: THREE.Material, name: string): THREE.Mesh {
   if (!g.attributes.waterUv) setWaterUv(g);
   const mesh = new THREE.Mesh(g, m); mesh.name = name; mesh.userData.cameraTransparent = true; mesh.renderOrder = 2;
-  mesh.onBeforeRender = () => tickWater();
+  mesh.onBeforeRender = (_r, _s, camera) => { tickWater(); shared.uViewEnd.value = (camera as THREE.PerspectiveCamera).far; };
   return mesh;
 }
