@@ -33,6 +33,7 @@ jobs:
           fn trial_how_long_a_first_walk_stands() {
               let yard = Yard(vec![]);
               let mut stood: Vec<i64> = Vec::new();
+              let (mut quick, mut either, mut most) = (0, 0, 0);
               let mut places = std::collections::BTreeMap::new();
               for n in 0..20_000 {
                   let t = 1_798_118_640 * S + some(n, 1, 0, 100_000_000) * 1_000;
@@ -47,10 +48,16 @@ jobs:
                   thing.moved = Moved { roam, change };
                   let off = |k: i64| { let p = thing.moved.at(t + k * 100_000).at; p.x.abs().max(p.z.abs()) >= 300_000 };
                   stood.push((0..6_000).find(|k| off(*k)).map_or(600_000, |k| k * 100));
+                  let step = |k: i64| dist(flat(thing.moved.at(t + k * 100_000).at), flat(thing.moved.at(t + (k + 1) * 100_000).at));
+                  let first = (0..249).map(step).max().unwrap();
+                  most = most.max((0..1_800).map(step).max().unwrap());
+                  quick += usize::from(first > 26_000);
+                  either += usize::from(first > 26_000 || *stood.last().unwrap() >= 25_000);
               }
               stood.sort();
               let over = |ms: i64| stood.iter().filter(|s| **s >= ms).count();
               println!("PROBE places {places:?}");
+              println!("PROBE a step over 26 mm in 0.1 s within 25 s: {quick}; that or 25 s at home: {either}; the longest step in 3 minutes {most} um");
               println!("PROBE of {}: 300 mm off home later than 25 s: {}, 30 s: {}, 40 s: {}, 60 s: {}; longest {} ms, middle {} ms", stood.len(), over(25_000), over(30_000), over(40_000), over(60_000), stood.last().unwrap(), stood[stood.len() / 2]);
           }
           P
@@ -65,7 +72,7 @@ jobs:
               m=json.loads(l)
               if m.get('reason')=='compiler-artifact' and m['target']['name']=='edit_served' and m.get('executable'): print(m['executable'])" | tail -1)
           cd crates/worldd
-          one() { mkdir -p /tmp/t$1; CARGO_MANIFEST_DIR=$PWD TMPDIR=/tmp/t$1 "$exe" --exact roams::a_thing_the_world_moves_is_placed_through_the_gateway_and_read_from_the_stream --nocapture > /tmp/run-$1.txt 2>&1 || true; }
+          one() { sleep $(( $1 % 4 * 3 )); mkdir -p /tmp/t$1; CARGO_MANIFEST_DIR=$PWD TMPDIR=/tmp/t$1 "$exe" --exact roams::a_thing_the_world_moves_is_placed_through_the_gateway_and_read_from_the_stream --nocapture > /tmp/run-$1.txt 2>&1 || true; }
           export -f one; export exe
           seq 1 20 | xargs -P 4 -I{} bash -c 'one {}'
           for i in $(seq 1 20); do

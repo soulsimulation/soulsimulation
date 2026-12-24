@@ -182,8 +182,9 @@ async fn a_thing_the_world_moves_is_placed_through_the_gateway_and_read_from_the
         }
         if let Some(b) = was {
             let step = ((r.at.x - b.at.x) as f64).hypot((r.at.z - b.at.z) as f64);
+            // 250 mm a second, on a way that bows up to three tenths longer than the line its speed is meant for.
             assert!(
-                step <= 26_000.0,
+                step <= 32_510.0,
                 "a tenth of a second is no jump: {step} um at {t}"
             );
         }
