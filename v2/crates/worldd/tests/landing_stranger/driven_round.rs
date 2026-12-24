@@ -3,7 +3,7 @@
 /// The crate two retiring carriers let go lies on a bicycle's way, its map held back the whole time: the bicycle goes
 /// round it and never through it.
 #[test]
-fn i4932_a_load_let_go_and_not_on_the_map_yet_is_gone_round() {
+fn i4932_a_load_just_let_go_is_gone_round() {
     use replica::effects::{Body, Change};
     use replica::schedule::course::{Course, Table};
     use replica::schedule::F_COURSE;
