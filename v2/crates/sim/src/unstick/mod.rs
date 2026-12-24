@@ -1009,6 +1009,9 @@ pub struct Ladder {
     /// Who stood on the line of each walk this ended `goal-unreachable` ([`Ladder::closers`], #9344), by its order, read
     /// before the ending let the line go: the caller takes them as it answers the walk.
     pub closed: BTreeMap<Id, Vec<(Id, i64, bool)>>,
+    /// Who stands for something on its way that goes by, as long as an end of that is known (#4932): no rung for them,
+    /// and their time without progress begins anew after it. The caller says who.
+    pub let_by: BTreeSet<Id>,
     /// A served world's ladder (`worldd`, 0.133 N1): no route search on the clock thread; the reroute rung asks the
     /// world's planner again ([`Ladder::served`]).
     served: bool,
@@ -1805,6 +1808,7 @@ impl Ladder {
             if !runs
                 || self.outs.contains(&who)
                 || runner.staying.contains(&who)
+                || self.let_by.contains(&who)
                 || (carried && !held)
             {
                 self.clocks.remove(&who);

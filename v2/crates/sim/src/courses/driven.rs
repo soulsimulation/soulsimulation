@@ -31,6 +31,10 @@ use crate::mover::Surface;
 
 /// How a driven thing slows and speeds up, µm/s²: gently, as a careful driver does.
 pub const BRAKE: i64 = 1_500_000;
+/// The fastest a driven thing goes, µm/s, and the widest circle one turns on, µm: 30 m/s and 1 km, as an entry may say at
+/// most (`tools/entry/format.mjs`). One kept from before that says more goes by these.
+pub const FASTEST: i64 = 30_000_000;
+pub const WIDEST: i64 = 1_000_000_000;
 /// How hard a bend may press its riders sideways, µm/s²: it goes round one no faster.
 pub const SIDEWAYS: i64 = 1_500_000;
 /// Its speed backwards, at most, µm/s: a walker's.
@@ -111,7 +115,8 @@ pub struct Make {
 
 impl Make {
     /// A thing of these `boxes` (its own frame), whose riders step off to `stands`, that turns on a circle of radius
-    /// `turn` (its own length where its entry says none). `None` for a thing with no boxes or no speed.
+    /// `turn` (its own length where its entry says none), no wider than [`WIDEST`], and goes no faster than [`FASTEST`],
+    /// whatever its entry says. `None` for a thing with no boxes or no speed.
     pub fn new(boxes: &[Solid], stands: Vec<Xz>, turn: Option<i64>, speed: i64) -> Option<Make> {
         let all = || boxes.iter().flat_map(|b| b.ring);
         let [x0, z0] = [all().map(|p| p[0]).min()?, all().map(|p| p[1]).min()?];
@@ -137,8 +142,8 @@ impl Make {
             middle,
             half,
             stands,
-            turn: turn.unwrap_or(2 * half[1]).max(SQUARE),
-            speed,
+            turn: turn.unwrap_or(2 * half[1]).clamp(SQUARE, WIDEST),
+            speed: speed.min(FASTEST),
             spots,
         })
     }
@@ -183,6 +188,14 @@ impl Make {
     /// Where its middle is when it stands at `p`.
     fn mid(&self, p: Pose) -> Xz {
         put(p.at, axes(p.yaw), self.middle)
+    }
+
+    /// How wide a straight way between two walls has to be for it, µm: for all of it, and beside it for each rider to step
+    /// off to.
+    pub fn lane(&self) -> i64 {
+        let across = || self.spots.iter().chain(&self.stands).map(|s| s[0]);
+        let wide = across().max().zip(across().min()).map_or(0, |(a, b)| a - b);
+        wide + 2 * (Size::Standard.radius_mm() + CUT_ROOM) * 1000
     }
 
     /// How far its farthest corner is from its origin, µm.
@@ -388,6 +401,13 @@ impl Moving {
     /// The time the thing takes to brake from its full speed to a stand, or to come up to it, µs.
     pub fn brakes(&self) -> Micros {
         self.make.speed * 1_000_000 / BRAKE
+    }
+
+    /// How much later than by its course's own time it is anywhere at most, from world time `t` on, while it still comes up
+    /// to its full speed, µs.
+    pub fn late(&self, t: Micros) -> Micros {
+        let up = self.table.clock.filter(|k| k.to > 0);
+        up.map_or(0, |k| (k.since.saturating_add(k.over) - t).max(0) / 2)
     }
 
     /// Where it is at world time `t`.
