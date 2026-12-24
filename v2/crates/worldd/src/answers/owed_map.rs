@@ -654,7 +654,12 @@ impl Clock {
                 (&mut o.wait, AGAIN_MOST)
             };
             // #10427: what could not be worked out is not asked again at once.
-            o.at = now + (*wait).max(if no.reason.name == EDIT_FAILED { check_jobs::WAIT } else { 0 });
+            o.at = now
+                + (*wait).max(if no.reason.name == EDIT_FAILED {
+                    check_jobs::WAIT
+                } else {
+                    0
+                });
             *wait = (*wait * 2).min(most);
             let say = o.says && !stale || now - o.since >= STALE_SAID;
             let name = no.reason.name;

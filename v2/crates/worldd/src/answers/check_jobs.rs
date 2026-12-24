@@ -17,8 +17,7 @@ pub(super) const MAKE: &str =
 pub(super) const HELD: &str = "what it does to the ground could not be worked out, and nothing was changed; next: ask \
      again, from another place if it says so twice";
 /// A set-down whose place could not be worked out.
-pub(super) const SET_DOWN: &str =
-    "its place could not be worked out; next: ask for another place";
+pub(super) const SET_DOWN: &str = "its place could not be worked out; next: ask for another place";
 /// A change of body whose room could not be worked out.
 pub(super) const WEAR: &str = "whether the new body has room here could not be worked out, and the body is as it was; \
      next: walk to an open place and ask again, or choose another body";
@@ -29,8 +28,7 @@ pub(super) const PLACED: &str =
 const LANDING: &str = "how the load comes to rest could not be worked out; it is set down where it is as soon as \
      nobody is in its way; next: look at it again before you ask for more";
 /// Any other step of a crew.
-const STEP: &str =
-    "this step could not be worked out, and nothing of it was written; next: ask again, or at another place";
+const STEP: &str = "this step could not be worked out, and nothing of it was written; next: ask again, or at another place";
 
 /// What the asker of a crew's step is told.
 pub(super) fn of_step(step: Step) -> &'static str {

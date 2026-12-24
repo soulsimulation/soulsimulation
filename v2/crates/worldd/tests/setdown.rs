@@ -3717,7 +3717,7 @@ fn i10427_a_failed_change_of_body_is_answered_and_the_next_goes_on() {
     let (run, _a, mut b) = serve_built("i10427-body", store, None, world, true);
     b.act(JOIN, None, BTreeMap::new()).expect("Bo joins");
     let body = run.body_of(bo()).expect("born");
-    let look = Value::Map(p(&[(WORDS, Value::Bytes(b"broad-walker".to_vec()))]));
+    let look = Value::Map(p(&[(worldd::words::WORDS, Value::Bytes(b"broad-walker".to_vec()))]));
     refused_then_done(&run, ("wear", body), || {
         b.act("life:wear", None, p(&[(1, look.clone())]))
     });
