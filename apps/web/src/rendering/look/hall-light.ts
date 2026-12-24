@@ -19,10 +19,13 @@ const HALL = 10, KNEE = 4, FADES = 15;
 /** Null: nothing is inside. The mask is made with a wide ball, and what is too tight for the ball is inside for it: the ground
  *  along the outside of a wall that leans out, too. So this goes on foot, round walls and through doors, from the high hall and
  *  from the open: a place belongs to what is nearer, and at a door one fades into the other. */
-export function hallPlan(mask: Pick<ShellMask, 'at' | 'outside' | 'box' | 'grid'>): HallPlan | null {
+export function hallPlan(mask: MaskToPlan): HallPlan | null { const work = planHall(mask); for (;;) { const r = work.next(); if (r.done) return r.value; } }
+type MaskToPlan = Pick<ShellMask, 'at' | 'outside' | 'box' | 'grid'>;
+/** The same a slice at a time: on a hall of two hundred metres all of it is a few dozen milliseconds. */
+export function* planHall(mask: MaskToPlan): Generator<void, HallPlan | null> {
   const { box, grid: { nx, ny, nz, dx, dy, dz } } = mask, data = new Float32Array(nx * nz * 2), columns: { n: number; x: number; z: number; low: number; top: number }[] = [];
   const wall = new Uint8Array(nx * nz), hall = new Float32Array(nx * nz).fill(Infinity), open = new Float32Array(nx * nz).fill(Infinity);
-  for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
+  for (let k = 0; k < nz; k++, yield) for (let i = 0; i < nx; i++) {
     const n = k * nx + i, x = box[0] + (i + 0.5) * dx, z = box[2] + (k + 0.5) * dz; let low = -1, top = 0;
     for (let j = 0; j < ny; j++) {
       const y = box[1] + (j + 0.5) * dy, inside = mask.at(x, y, z), out = !inside && mask.outside(x, y, z);
@@ -35,7 +38,7 @@ export function hallPlan(mask: Pick<ShellMask, 'at' | 'outside' | 'box' | 'grid'
   }
   if (!columns.length) return null;
   if (columns.some((c) => hall[c.n] === 0)) {   // else a low hall: the mask is all there is to go by
-    onFoot(hall, wall, nx, nz, dx, dz); onFoot(open, wall, nx, nz, dx, dz);
+    yield* onFoot(hall, wall, nx, nz, dx, dz); yield* onFoot(open, wall, nx, nz, dx, dz);
     for (let n = 0; n < hall.length; n++) if (hall[n] < Infinity || open[n] < Infinity) {
       const t = Math.min(1, Math.max(0, open[n] === Infinity ? 1 : 0.5 + (open[n] - hall[n]) / (2 * FADES))); data[n * 2] = t * t * (3 - 2 * t);
     }
@@ -46,11 +49,12 @@ export function hallPlan(mask: Pick<ShellMask, 'at' | 'outside' | 'box' | 'grid'
   return { nx, nz, data, middle: new THREE.Vector3(at.x, box[1] + at.low + 0.3 * (at.top - at.low), at.z), floor: all * dx * dz, high: Math.max(...columns.map((c) => c.top - c.low)) };
 }
 /** Metres from the nearest 0, up to a wall's columns and not through them. */
-function onFoot(d: Float32Array, wall: Uint8Array, nx: number, nz: number, dx: number, dz: number) {
-  let todo: number[] = []; for (let i = 0; i < d.length; i++) if (d[i] === 0) todo.push(i);
+function* onFoot(d: Float32Array, wall: Uint8Array, nx: number, nz: number, dx: number, dz: number): Generator<void, void> {
+  let done = 0, todo: number[] = []; for (let i = 0; i < d.length; i++) if (d[i] === 0) todo.push(i);
   while (todo.length) {
     const next: number[] = [];
     for (const at of todo) {
+      if (++done % 256 === 0) yield;
       if (wall[at] && d[at] > 0) continue;
       const i = at % nx, k = (at - i) / nx;
       for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {

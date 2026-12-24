@@ -19,7 +19,7 @@
 import * as THREE from 'three';
 import { GRADE_A } from '../../atmosphere/grade.ts';
 import type { Daylight } from '../../daylight.ts';
-import { hallGives, hallPlan, LOOKS, SEEN, onDome, sumShell, thickPanes, upFor, withThickPanes, type HallPlan, type ShellSeen } from './hall-light.ts';
+import { hallGives, planHall, LOOKS, SEEN, onDome, sumShell, thickPanes, upFor, withThickPanes, type HallPlan, type ShellSeen } from './hall-light.ts';
 import { UNDO_TONE } from './inside-mirror.ts';
 import type { ShellMask } from './shell-mask.ts';
 
@@ -173,6 +173,8 @@ export type GroundLightNow = { renderer: THREE.WebGLRenderer; scene: THREE.Scene
 export const FADED = 0.35;
 /** Seconds between two looks for things that came or went, and between two drawings because of one. */
 const LOOK_AGAIN = 3, DRAW_AGAIN = 10;
+/** Milliseconds a frame for the plan of a hall that has come: some thirty frames, once. */
+const PLAN_MS = 1.5;
 /** Frames in which a `?shot` page settles. */
 const SETTLE = 30;
 /** How far a layer goes towards its new value each time it is worked out. */
@@ -208,6 +210,8 @@ export class GroundLight {
   private frames = 0;
   private here = 0;
   private hall: { mask: ShellMask; plan: HallPlan; map: THREE.DataTexture; views: THREE.WebGLRenderTarget; next: number; shell: ShellSeen | null; lit: boolean } | null = null;
+  /** The plan of a hall, while it is worked out. */
+  private planning: { mask: ShellMask; work: ReturnType<typeof planHall> } | null = null;
   /** The shell that held no hall: not looked at again. */
   private noHall: ShellMask | null = null;
   private readonly facts = new THREE.WebGLRenderTarget(4, 1, { type: THREE.FloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
@@ -258,7 +262,7 @@ export class GroundLight {
     } finally { renderer.setRenderTarget(was, face, level); }
   }
   /** Draw it all anew: the values changed. */
-  forget() { this.leave(); this.noHall = null; this.ready = this.filled = false; this.work = null; this.frames = this.here = 0; this.lookedAt = this.drawnAt = -Infinity; groundLight.uGroundLightOn.value = 0; }
+  forget() { this.leave(); this.planning = null; this.noHall = null; this.ready = this.filled = false; this.work = null; this.frames = this.here = 0; this.lookedAt = this.drawnAt = -Infinity; groundLight.uGroundLightOn.value = 0; }
 
   private movedOn({ eye, target, tuning }: GroundLightNow) { const at = this.seen.place; return this.ready && groundMiddle(eye, target, tuning.across, at) !== at; }
   private plan(now: GroundLightNow) {
@@ -390,9 +394,12 @@ export class GroundLight {
   }
 
   /** The shell of the hall has come, gone or changed. */
-  private enter({ shell, tuning }: GroundLightNow) {
-    this.leave(); if (!shell || shell.mask === this.noHall || !(tuning.walls > 0)) return;
-    const plan = hallPlan(shell.mask); if (!plan) { this.noHall = shell.mask; return; }
+  private enter({ shell, tuning, shot }: GroundLightNow) {
+    if (!shell || shell.mask === this.noHall || !(tuning.walls > 0)) { this.leave(); this.planning = null; return; }
+    if (this.planning?.mask !== shell.mask) { this.leave(); this.planning = { mask: shell.mask, work: planHall(shell.mask) }; }
+    const until = performance.now() + PLAN_MS; let r = this.planning.work.next(); while (!r.done && (shot || performance.now() < until)) r = this.planning.work.next();
+    if (!r.done) return;
+    const plan = r.value; this.planning = null; if (!plan) { this.noHall = shell.mask; return; }
     const map = new THREE.DataTexture(Uint16Array.from(plan.data, THREE.DataUtils.toHalfFloat), plan.nx, plan.nz, THREE.RGFormat, THREE.HalfFloatType); map.minFilter = map.magFilter = THREE.LinearFilter; map.needsUpdate = true;
     this.eye.position.copy(plan.middle);
     this.hall = { mask: shell.mask, plan, map, views: this.colourTarget(SEEN * 6, SEEN * 2), next: 0, shell: null, lit: false };

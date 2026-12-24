@@ -107,9 +107,13 @@ void test('roughness and metalness of one picture are read as one, and two pictu
 });
 
 void test('a shell without a hall is walked once, not every frame, and once more after the values changed', () => {
-  let asked = 0; const mask = { at: () => { asked++; return 0; }, outside: () => true, box: [0, 0, 0, 4, 4, 4], grid: { nx: 2, ny: 2, nz: 2, dx: 2, dy: 2, dz: 2 } };
-  const light = new GroundLight(), enter = () => (light as unknown as { enter(now: unknown): void }).enter({ shell: { mask }, tuning: { walls: 1 } });
+  let asked = 0, shot = true; const mask = { at: () => { asked++; return 0; }, outside: () => true, box: [0, 0, 0, 4, 4, 4], grid: { nx: 2, ny: 2, nz: 2, dx: 2, dy: 2, dz: 2 } };
+  const light = new GroundLight(), enter = () => (light as unknown as { enter(now: unknown): void }).enter({ shell: { mask }, tuning: { walls: 1 }, shot });
   enter(); assert.equal(asked, 8); enter(); enter(); assert.equal(asked, 8);
   light.forget(); enter(); assert.equal(asked, 16);
+  // a page that runs works on it for a moment a frame and has no hall until it is done; another shell meanwhile starts anew
+  const now = performance.now, wide = { ...mask, at: () => { asked++; return 1; }, grid: { ...mask.grid, nz: 40 } }, plain = light as unknown as { hall: object | null }; let clock = 0; shot = false; asked = 0;
+  performance.now = () => (clock += 3);
+  try { mask.at = wide.at; mask.grid = wide.grid; light.forget(); enter(); assert.ok(asked > 0 && asked < 40); assert.equal(plain.hall, null); for (let i = 0; i < 200 && !plain.hall; i++) enter(); assert.ok(plain.hall); assert.equal(asked, 160, 'each cell once'); } finally { performance.now = now; }
   light.dispose();
 });
