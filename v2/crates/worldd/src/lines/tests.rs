@@ -125,16 +125,26 @@ fn i10182_it_brakes_at_a_stop_before_its_stand_is_over() {
         let end = first.leaves + 20 * M;
         assert!(u.stood().is_some_and(|s| s < end), "{ahead}: it stands");
         let (p, _, still) = u.here(end).unwrap();
-        assert!(still && p.z + 5 * M + 300_000 <= before[1] + 1_000, "{ahead}: before them");
+        assert!(
+            still && p.z + 5 * M + 300_000 <= before[1] + 1_000,
+            "{ahead}: before them"
+        );
         let phase = u.table().phase(end).unwrap().0;
         // At the stop, or before it: or it left before they were in its way at all.
         let left = u.stand(phase).is_none() && p.z > stop.z;
-        assert!(!left || before[1] - stop.z > 10 * M, "{ahead}: rolled off its stop to {}", p.z);
+        assert!(
+            !left || before[1] - stop.z > 10 * M,
+            "{ahead}: rolled off its stop to {}",
+            p.z
+        );
         at_stop += i32::from(p == stop);
         let held = u.held.expect("for them");
         assert_eq!((held.who, held.free), (who, None));
         u.step(end + STEP, &|_| None).unwrap();
-        assert!(u.held.is_some_and(|h| h.free.is_some()), "{ahead}: its way is free");
+        assert!(
+            u.held.is_some_and(|h| h.free.is_some()),
+            "{ahead}: its way is free"
+        );
     }
     assert!(at_stop > 5, "it stood at its stop {at_stop} times");
 }

@@ -6645,9 +6645,15 @@ fn i10182_nobody_new_gets_on_a_line_whose_wait_is_over() {
     calls(&mut w, &course.clocked(5 * S, 0, 0).expect("a clock"));
     w.slots.shuts(w.chair, Some(20 * S));
     assert!(w.slots.boardable(w.chair, 19 * S).is_ok());
-    let shut = w.slots.boardable(w.chair, 20 * S).expect_err("its wait is over");
+    let shut = w
+        .slots
+        .boardable(w.chair, 20 * S)
+        .expect_err("its wait is over");
     assert_eq!(shut.refusal.name, "boarding-frame-away");
-    assert!(shut.refusal.detail.contains("is leaving its stop"), "{shut}");
+    assert!(
+        shut.refusal.detail.contains("is leaving its stop"),
+        "{shut}"
+    );
     assert!(
         w.slots.off_its_stop(w.chair, 90 * S, 0).is_none(),
         "whoever gets off still may"
@@ -6662,8 +6668,14 @@ fn i10182_nobody_new_gets_on_a_line_whose_wait_is_over() {
         r.expect_err("between two stops").refusal.detail
     };
     let goes = away(&w);
-    assert!(goes.contains("is on its way") && !goes.contains("it stands now"), "{goes}");
+    assert!(
+        goes.contains("is on its way") && !goes.contains("it stands now"),
+        "{goes}"
+    );
     calls(&mut w, &course.clocked(15 * S, 0, 0).expect("a clock"));
     let held = away(&w);
-    assert!(held.contains("it stands now for somebody or something"), "{held}");
+    assert!(
+        held.contains("it stands now for somebody or something"),
+        "{held}"
+    );
 }

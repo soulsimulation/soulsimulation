@@ -707,8 +707,9 @@ fn i10182_what_is_on_the_way_is_never_run_over_and_locks_nobody_in() {
     let stood = l.seat(b);
     let holds = |who: Id, down: bool| {
         move |c: &Calls| {
-            c.waits
-                .is_some_and(|(w, until)| w == Some(who) && c.at.is_none() && until.is_none() == down)
+            c.waits.is_some_and(|(w, until)| {
+                w == Some(who) && c.at.is_none() && until.is_none() == down
+            })
         }
     };
     l.until("it waits for her", holds(b, false));
@@ -839,7 +840,10 @@ fn i10182_somebody_before_it_at_its_stop_keeps_it_there_and_no_restart_changes_t
     goes(&l, &mut bea, [EDGES[1] + 9_000, nose - 3_000]);
     let from = l.now();
     l.until("it goes on", |c| c.at.is_none() && c.waits.is_none());
-    println!("#10182 it left {} ms after she had gone", (l.now() - from) / 1_000);
+    println!(
+        "#10182 it left {} ms after she had gone",
+        (l.now() - from) / 1_000
+    );
     let near = l.nearest(b);
     println!("#10182 it came {near} um near her");
     assert!(near >= 280_000, "it touched her");
@@ -859,7 +863,9 @@ fn i10182_somebody_before_it_at_its_stop_keeps_it_there_and_no_restart_changes_t
     assert_eq!((said.at, said.waits), (Some(1), Some((Some(a), None))));
     drop(server);
     let (_server, _) = l.serve(&[]);
-    l.until("it goes on without her", |c| c.at.is_none() && c.waits.is_none());
+    l.until("it goes on without her", |c| {
+        c.at.is_none() && c.waits.is_none()
+    });
     let far = l.off_stop(a, "stop_2");
     println!("#10182 Ada stands {far} mm from the second stop");
     assert!(far < 4_000, "by the stop");
@@ -915,7 +921,10 @@ fn i10182_two_lines_whose_ways_cross_wait_for_each_other() {
         ("other_way", road("other_way", &way(edges))),
         ("other", thing("other", [9_000, edges[3]], 90_000)),
         ("other_1", stop("other_1", [edges[1] + ASIDE, -115_000], 0)),
-        ("other_2", stop("other_2", [edges[0] - ASIDE, -115_000], 180_000)),
+        (
+            "other_2",
+            stop("other_2", [edges[0] - ASIDE, -115_000], 180_000),
+        ),
     ];
     let l = seeded_with("line-cross", &ALL, &more);
     let (_server, _) = l.serve(&[]);
@@ -931,9 +940,15 @@ fn i10182_two_lines_whose_ways_cross_wait_for_each_other() {
         let came: Vec<usize> = said.iter().filter_map(|c| c.at).collect();
         let for_it = |c: &&Calls| c.waits.is_some_and(|(who, _)| who == Some(of));
         let waits = said.iter().filter(for_it).count();
-        println!("#10182 one of two: {} times at its {stops} stops, {waits} waits for the other", came.len());
+        println!(
+            "#10182 one of two: {} times at its {stops} stops, {waits} waits for the other",
+            came.len()
+        );
         for k in 0..stops {
-            assert!(came.iter().filter(|c| **c == k).count() >= 2, "stop {k}: {came:?}");
+            assert!(
+                came.iter().filter(|c| **c == k).count() >= 2,
+                "stop {k}: {came:?}"
+            );
         }
         waited += waits;
     }
