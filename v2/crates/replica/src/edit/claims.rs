@@ -490,11 +490,16 @@ pub fn judge_effects(copy: &Replica, effects: &[crate::effects::Effect]) -> Resu
                     }
                 }
                 // #8380: a rows write is judged as a set of its field: at the node, and at its new shape too.
-                Change::Rows { node, field, rows } if Some(*node) != root => {
+                Change::Rows {
+                    node,
+                    field,
+                    rows,
+                    len,
+                } if Some(*node) != root => {
                     let mut f = fields_of(tree, *node);
                     points.extend(node_points(tree, *node, &f, None));
                     if reshapes(*field)
-                        && let Some(to) = super::replaced_rows(f.get(field), rows)
+                        && let Ok(to) = super::rows_applied(f.get(field), rows, *len)
                     {
                         f.insert(*field, to);
                         points.extend(node_points(tree, *node, &f, None));
