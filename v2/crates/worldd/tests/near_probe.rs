@@ -49,7 +49,7 @@ fn near() {
         let found = sim::log::look(&dir.join("log")).unwrap();
         let mut at: BTreeMap<Id, At> = BTreeMap::new();
         let mut crews: Vec<(Id, Vec<Id>)> = Vec::new();
-        let (mut first, mut last, mut looked) = (None, 0, i64::MIN);
+        let (mut first, mut last, mut looked) = (None, 0, -1000i64);
         let mut rest: BTreeSet<(Id, Id)> = BTreeSet::new();
         let (mut walk, mut walking, mut metres) = ([0u64; 3], 0u64, 0.0);
         let (mut by_load, mut near_load) = ([0u64; 4], 0u64);
