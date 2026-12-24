@@ -664,7 +664,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const standing = !seatHere && carried === null
         ? standingFacingAt(b.standing, t, handoff ?? ordinary, !walking) ?? handoff : null;
       // P5d D2: seated, the drawing still eases into the seat's facing
-      const drawn = standing ?? (seatHere && !seatHere.ride ? handoff ?? ordinary : ordinary);
+      const drawn = standing ?? (seatHere && !seatHere.ride ? seatHere.turns?.(t) ?? handoff ?? ordinary : ordinary);
       // #6491: the partner is the world's: the body its move is aimed at (in pairs, the activity node's partner),
       // never a guess from ids. Dancers on one beat need none to stay in step: each is drawn on the world's beat (`onBeat`).
       const nextPartner = g && !g.hold && other ? other.entity : null;
