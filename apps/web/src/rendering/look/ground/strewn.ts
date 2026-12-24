@@ -122,8 +122,10 @@ export class Strewn {
   readonly group = new THREE.Group();
   private readonly unseen = new THREE.MeshBasicMaterial({ visible: false });
   private made = '';
+  /** Goes up when a thing the page may have merged into a copy was exchanged, or given back. */
+  exchanged = 0;
   constructor() { this.stone.vertexColors = true; this.stone.name = 'look ground strewn'; this.fine.vertexColors = true; this.fine.name = 'look ground strewn near'; this.group.name = 'look ground strewn'; this.group.userData.lookGround = true; this.group.userData.cameraTransparent = true; this.unseen.name = 'look ground left out'; }
-  private wear(mesh: THREE.Mesh, geometry: THREE.BufferGeometry, material: THREE.Material) { this.swapped.push({ mesh, geometry: mesh.geometry, material: mesh.material }); mesh.geometry = geometry; mesh.material = material; }
+  private wear(mesh: THREE.Mesh, geometry: THREE.BufferGeometry, material: THREE.Material) { if (!(mesh as THREE.InstancedMesh).isInstancedMesh) this.exchanged++; this.swapped.push({ mesh, geometry: mesh.geometry, material: mesh.material }); mesh.geometry = geometry; mesh.material = material; }
   /** `key`: another one starts afresh. `rocks`: to be stone; `leave`: drawings of what the ground now makes by itself. */
   /** One new shape is broken at a time; true while some are left. */
   dress(rocks: readonly THREE.Mesh[], leave: readonly THREE.Mesh[], colours: readonly string[], key = ''): boolean {
@@ -155,7 +157,7 @@ export class Strewn {
   /** A pool made meanwhile from a dressed field wears the stone too: `scene` finds those. */
   undress(scene?: THREE.Object3D) {
     const back = new Map(this.swapped.map((s) => [`${s.mesh.geometry.uuid}`, s]));
-    for (const { mesh, geometry, material } of this.swapped) if (mesh.material === this.stone || mesh.material === this.unseen) { mesh.geometry = geometry; mesh.material = material; }
+    for (const { mesh, geometry, material } of this.swapped) if (mesh.material === this.stone || mesh.material === this.unseen) { mesh.geometry = geometry; mesh.material = material; if (!(mesh as THREE.InstancedMesh).isInstancedMesh) this.exchanged++; }
     scene?.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && (m.material === this.stone || m.material === this.unseen)) { const s = back.get(m.geometry.uuid); if (s) { m.geometry = s.geometry; m.material = s.material; } } });
     for (const c of this.close) { c.mesh.removeFromParent(); c.mesh.dispose(); } this.close = [];
     this.swapped = []; for (const g of [...this.shapes.values(), ...this.fines.values()]) g.dispose(); this.shapes.clear(); this.fines.clear();

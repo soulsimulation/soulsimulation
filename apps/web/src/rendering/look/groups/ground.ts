@@ -135,8 +135,12 @@ function dress(meshes: readonly THREE.Mesh[], tended: readonly string[]) {
   }
 }
 function undress() { for (const { mesh, was, now } of worn) if (mesh.material === now) mesh.material = was; for (const made of [copies, above]) { for (const m of made.values()) m.dispose(); made.clear(); } worn = []; }
+const newStrewn = () => { told = 0; return new Strewn(); };
+/** The page's merged copies still show the old shapes: said once, when all that is there has been exchanged. */
+let reshaped = () => {}, told = 0;
+function tellExchanged() { if (strewn && strewn.exchanged !== told) { told = strewn.exchanged; reshaped(); } }
 function forget(scene?: THREE.Scene) {
-  strewn?.dispose(scene); strewn = null;
+  if (strewn) { strewn.dispose(scene); tellExchanged(); strewn = null; }
   skyline?.dispose(); skyline = null; refused = null; plain?.dispose(); plain = null;
   undress(); stones?.dispose(); drift?.dispose(); wear?.dispose(); tail?.dispose(); map?.dispose(); detail?.dispose();
   detail = null; map = null; stones = null; drift = null; wear = tail = null; standing = []; changes = []; still = new Still(); breaking = false; afresh = true; shown = -1; lookedAt = -Infinity;
@@ -147,7 +151,8 @@ const luminance = (c: THREE.Color, k: number) => (0.2126 * c.r + 0.7152 * c.g + 
 registerLookFrame({
   id: 'ground', order: 60,
   start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ maps: map?.version ?? 0, making: !!map?.busy, ms: took, why })); return () => { unask(); forget(scene); }; },
-  frame({ renderer, scene, camera, record, tier, changed, light, target, shot }: LookFrameContext) {
+  frame({ renderer, scene, camera, record, tier, changed, light, target, shot, reshaped: tell }: LookFrameContext) {
+    reshaped = tell ?? (() => {});
     const v = record.ground;
     if (tier !== 'full' || !v.of.length) { if (detail) forget(scene); return; }
     const u = groundUniforms, now = performance.now(), wind = v.wind * Math.PI / 180;
@@ -160,7 +165,7 @@ registerLookFrame({
     sun.copy(light.sun.position).sub(light.sun.target.position).normalize(); u.uGroundSun.value.copy(sun);
     let anew = false;
     if (now - lookedAt >= LOOK_AGAIN_MS || breaking) {
-      breaking = (v.rocks.length || v.instead.length || strewn) ? (strewn ??= new Strewn()).dress(named(scene, v.rocks), named(scene, v.instead), v.stoneColors, `${v.rocks}|${v.instead}`) : false; if (strewn && !strewn.group.parent) scene.add(strewn.group); anew = true;
+      breaking = (v.rocks.length || v.instead.length || strewn) ? (strewn ??= newStrewn()).dress(named(scene, v.rocks), named(scene, v.instead), v.stoneColors, `${v.rocks}|${v.instead}`) : false; if (strewn && !strewn.group.parent) scene.add(strewn.group); if (!breaking) tellExchanged(); anew = true;
       if (now - lookedAt >= LOOK_AGAIN_MS) {
         lookedAt = now; const found = findGround(scene, v.of, v.plants); dress(found.ground, v.tended); paintSkyline(scene, v.skyline > 0, shot);
         still.look([...found.ground, ...found.standing.map((t) => t.object)], found.ground.length, now); standing = found.standing.filter((t) => !still.restless(t.object)); changes = still.changed();
