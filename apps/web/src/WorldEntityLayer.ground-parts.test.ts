@@ -133,3 +133,12 @@ test('a builder that is not a world builder keeps its steps through the look wra
   assert.deepEqual(vertices(s.value!), vertices(b.build(ctx)!));
   assert.deepEqual(vertices(runSteps(b.buildSteps!(ctx))!), vertices(b.build(ctx)!));
 });
+
+test('a road and a lawn drawn again on new ground give back what they were drawn with, in a small world too (#10275)', async () => {
+  const Layer = await layerClass(), { model, road, lawn } = world(), { layer, inner } = layerOn(Layer, model), draw = (inner as unknown as { draw(e: Entity, ease: boolean, force: boolean): void }).draw.bind(inner);
+  const kept = new Set<THREE.BufferGeometry>(), watched = new Set<THREE.BufferGeometry>(), all = () => { for (const e of [road, lawn]) inner.drawn.get(e.id)!.obj.traverse((c) => { const g = (c as THREE.Mesh).geometry; if (g && !watched.has(g)) { watched.add(g); kept.add(g); g.addEventListener('dispose', () => kept.delete(g)); } }); return kept.size; };
+  draw(road, false, false); draw(lawn, false, false); const once = all(); assert.ok(once >= 2, `${once}`);
+  for (let i = 0; i < 20; i++) { draw(road, false, true); draw(lawn, false, true); assert.equal(all(), once); }
+  for (const e of [road, lawn]) inner.drawn.get(e.id)!.obj.traverse((c) => { const g = (c as THREE.Mesh).geometry; if (g) assert.ok(kept.has(g), 'what is drawn now is not given back'); });
+  layer.dispose();
+});
