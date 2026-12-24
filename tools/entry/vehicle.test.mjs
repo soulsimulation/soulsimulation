@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import * as F from './format.mjs';
+import {shapeInMetres} from './look.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const load = p => { const {entry, errors} = F.parseEntry(readFileSync(root + p, 'utf8')); assert.deepEqual(errors, []); return entry; };
@@ -115,4 +116,11 @@ test('the vehicle sections are meaning: they are in the hash; a look beside is n
   assert.notEqual(F.hashKinds([fast]).get(e.kind).hash, base.hash);
   const look = copy(e); look.looks = {model: 'look:bike'};
   assert.equal(F.hashKinds([look]).get(e.kind).hash, base.hash);
+});
+
+test('#4932: the page\'s library bicycle is drawn from the entry\'s own parts', () => {
+  const {looks} = load('content/kinds/vehicles/bicycle.json');
+  const def = JSON.parse(readFileSync(root + 'packages/world-compiler/src/core-kit/transport.json', 'utf8')).find(d => d.name === 'core-bicycle');
+  const {shapes, round} = shapeInMetres(looks.shape), again = 'run node packages/world-compiler/src/core-kit/authoring/build.mjs';
+  assert.deepEqual({shapes: def.make.args.shapes, round: def.make.args.round, palette: def.palette}, {shapes, round, palette: looks.shape.palette}, again);
 });
