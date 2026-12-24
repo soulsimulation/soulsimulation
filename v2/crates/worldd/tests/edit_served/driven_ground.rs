@@ -7,7 +7,8 @@ use super::*;
 use replica::effects::{Body, Change};
 use replica::schedule::course::{Course, Table};
 use replica::schedule::{F_COURSE, F_STEER};
-use sim::courses::driven::pose_of;
+use sim::courses::driven::{Make, Swept, pose_of};
+use sim::ground::scene::Solid;
 
 /// Where the bicycle stands, where it is steered to and where somebody stands beside its way, and where the box lies that
 /// is moved about, mm.
@@ -25,6 +26,8 @@ const LOAD: [i64; 2] = [21_250, -18_250];
 /// itself, and over the feet of whoever lies there.
 const CARPET: [i64; 2] = [20_000, -20_000];
 const MAT: [i64; 2] = [19_200, -42_000];
+/// Where the mat lies beside the bicycle as it stands, along it: nearer than half the length of whoever lies there.
+const NEAR: [i64; 2] = [START[0] + 1_000, START[1]];
 
 struct Yard {
     w: Seeded,
@@ -45,6 +48,14 @@ enum With {
     Load,
     /// The carpet and the mat at [`CARPET`] and [`MAT`].
     Low,
+    /// The same with the mat at [`NEAR`].
+    Near,
+}
+
+impl With {
+    fn low(self) -> bool {
+        matches!(self, With::Low | With::Near)
+    }
 }
 
 /// A flat load for two, one at each end of it.
@@ -71,7 +82,7 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
     let low = ["floors/round_carpet.json", "rest/sleeping_mat.json"];
-    let low = low.into_iter().filter(|_| with == With::Low);
+    let low = low.into_iter().filter(|_| with.low());
     let some = ["body/humanoid.json", "vehicles/bicycle.json"];
     for f in some.into_iter().chain(low) {
         let name = Path::new(f).file_name().unwrap();
@@ -127,11 +138,12 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
         let solid = "[0,0,500,550,0,0,300,5,0]";
         rows.push(more("load", "load", LOAD, solid, 0x4932_0003));
     }
-    if with == With::Low {
+    if with.low() {
+        let mat = if with == With::Near { NEAR } else { MAT };
         let solid = "[0,0,1584,1608,0,0,50,0,0]";
         rows.push(more("carpet", "round_carpet", CARPET, solid, 0x4932_0004));
         let solid = "[0,0,410,1000,0,0,150,0,0]";
-        rows.push(more("mat", "sleeping_mat", MAT, solid, 0x4932_0005));
+        rows.push(more("mat", "sleeping_mat", mat, solid, 0x4932_0005));
     }
     for (key, value) in top.iter_mut() {
         let k = match key.as_str() {
@@ -179,12 +191,38 @@ impl Yard {
         t.node(t.handle(self.bicycle)?)?.fields().get(&f).cloned()
     }
 
+    /// The bicycle's course while it is under way.
+    fn table(&self) -> Table {
+        let course = self.field(F_COURSE).as_ref().and_then(Course::read);
+        course.expect("under way").load().expect("it loads")
+    }
+
     /// Where the bicycle is on its course now, mm.
     fn now(&self) -> [i64; 2] {
-        let course = self.field(F_COURSE).as_ref().and_then(Course::read);
-        let table: Table = course.expect("under way").load().expect("it loads");
-        let (at, _) = table.at(world_tick(&self.w) * TICK_US).expect("a place");
+        let (at, _) = (self.table().at(world_tick(&self.w) * TICK_US)).expect("a place");
         [at.x / 1_000, at.z / 1_000]
+    }
+
+    /// How far the outline of the bicycle is now from the line of somebody who lies along z with their middle at
+    /// (x, z), mm: that line ends a body's radius short of their head and of their feet.
+    fn off_line(&self, [x, z]: [i64; 2]) -> i64 {
+        let [a, b] = [275_000, 900_000];
+        let size = Solid {
+            ring: [[-a, -b], [a, -b], [a, b], [-a, b]],
+            y0: 0,
+            y1: 0,
+            loose: false,
+            lying: false,
+        };
+        let make = Make::new(&[size], Vec::new(), None, 5 * M).expect("its size");
+        let table = self.table();
+        let (phase, _) = table.phase(world_tick(&self.w) * TICK_US).expect("a time");
+        let here = Swept::standing(&make, pose_of(&table, 0, phase));
+        let line = (-600..=600)
+            .step_by(50)
+            .map(|k| [x * 1_000, (z + k) * 1_000]);
+        let off = line.filter_map(|q| here.nearer(q, i64::MAX / 4)).min();
+        off.expect("somewhere") / 1_000
     }
 
     /// What the bicycle's note says it does: 0 it goes, 1 it waits; none: it stands at its way's end.
@@ -268,9 +306,14 @@ fn goes(y: &Yard, soul: &mut Hand, [x, z]: [i64; 2]) {
 
 /// `soul` gets on and steers to [`TO`].
 fn rides(y: &Yard, soul: &mut Hand) {
+    rides_to(y, soul, TO);
+}
+
+/// `soul` gets on and steers to `to`, mm.
+fn rides_to(y: &Yard, soul: &mut Hand, to: [i64; 2]) {
     let got = soul.act("eden:ride", y.bicycle, BTreeMap::new());
     assert_eq!(got.kind, 1, "on it: {got:?}");
-    let to = Value::Array(TO.map(|v| int(v * 1_000)).to_vec());
+    let to = Value::Array(to.map(|v| int(v * 1_000)).to_vec());
     let got = soul.act("carrier:steer", y.bicycle, BTreeMap::from([(1, to)]));
     assert_eq!(got.kind, 1, "off it goes: {got:?}");
 }
@@ -337,6 +380,44 @@ fn i4932_nothing_is_put_where_a_driven_thing_stands_or_is_about_to_go() {
     assert!(!maps.is_empty(), "it is on no map where it stands");
 }
 
+/// Nobody takes it away while somebody rides it. Taken away once it stands, and that taken back, it is where it stood, and
+/// is driven on from there.
+#[test]
+fn i4932_it_is_taken_away_only_when_it_stands_and_comes_back_there() {
+    let y = seeded("driven-undo");
+    let server = y.serve();
+    let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
+    rides(&y, &mut ada);
+    pass(&y.w, Duration::from_secs(4));
+    let away = |seq: u64| {
+        let node = Ref::Node(y.bicycle);
+        let ops = [Op::Remove { node }];
+        member_bay::try_edit_from(&y.w, &y.socket, y.author, seq, &ops, true)
+    };
+    let got = away(1);
+    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.in-use"));
+    let got = ada.act("carrier:stop", y.bicycle, BTreeMap::new());
+    assert_eq!(got.kind, 1, "it stops: {got:?}");
+    // Stopped short of where it was steered it says so, and it is put down there: no course is left on it.
+    y.until(&server, Some(3));
+    let none = Some(Value::Map(BTreeMap::new()));
+    assert_eq!(y.field(F_COURSE), none);
+    let got = ada.act("eden:stand", body_of(&y.w, ada.soul), BTreeMap::new());
+    assert_eq!(got.kind, 1, "off it: {got:?}");
+    pass(&y.w, Duration::from_secs(2));
+    let stood = where_is(&y.w, y.bicycle);
+    let got = away(30);
+    assert_eq!(got.kind, 1, "taken away: {got:?}");
+    pass(&y.w, Duration::from_secs(5));
+    let got = member_bay::undo_from(&y.w, &y.socket, y.author, 60);
+    assert_eq!(got.kind, 1, "taken back: {got:?}");
+    pass(&y.w, Duration::from_secs(2));
+    assert_eq!(where_is(&y.w, y.bicycle), stood, "where it stood");
+    rides(&y, &mut ada);
+    pass(&y.w, Duration::from_secs(2));
+    assert_eq!(y.does(), Some(0), "it goes on");
+}
+
 /// Somebody whose body is marked private stands in its way: it waits for them as for anybody, and its note, which
 /// everybody reads, says that it waits and not for whom.
 #[test]
@@ -387,8 +468,7 @@ fn i4932_who_lies_on_a_low_thing_is_not_driven_over() {
     while y.does().is_some() {
         let since = world_since(&y.w, from);
         assert!(since < Duration::from_secs(120), "never there");
-        let at = y.now();
-        for (k, (body, thing, [x, z])) in [
+        for (k, (body, thing, at)) in [
             (lies[0], carpet, [CARPET[0], CARPET[1] + 300]),
             (lies[1], mat, MAT),
         ]
@@ -396,8 +476,7 @@ fn i4932_who_lies_on_a_low_thing_is_not_driven_over() {
         .enumerate()
         {
             if where_is(&y.w, body).0 == Some(thing) {
-                let d = [at[0] - x, at[1] - z].map(|v| v as f64);
-                nearest[k] = nearest[k].min(d[0].hypot(d[1]) as i64);
+                nearest[k] = nearest[k].min(y.off_line(at));
             }
         }
         pass(&y.w, Duration::from_millis(100));
@@ -407,8 +486,8 @@ fn i4932_who_lies_on_a_low_thing_is_not_driven_over() {
     assert_eq!(got.kind, 1, "SETUP: on the carpet: {got:?}");
     let on = lies.map(|b| where_is(&y.w, b).0);
     assert_eq!(on, [Some(carpet), Some(mat)], "SETUP: both lie there");
-    // Half a body's length, and half the bicycle's width.
-    assert!(nearest.iter().all(|d| *d >= 950), "{nearest:?} mm");
+    // A body's radius from the line of each, from head to feet.
+    assert!(nearest.iter().all(|d| *d >= 280), "{nearest:?} mm");
     let named = y.waited_for();
     assert!(named.contains(&Some(lies[0])), "{named:?}");
     let (_, _, at) = where_is(&y.w, y.bicycle);
@@ -513,4 +592,33 @@ fn i4932_where_a_ride_began_others_walk_while_it_goes_on() {
     let maps: Vec<&String> = said.iter().filter(|l| l.contains("test-map ")).collect();
     assert!(!maps.is_empty(), "the ground was never cut again");
     assert!(maps.iter().all(|l| l.contains("differ=0 ")), "{maps:#?}");
+}
+
+/// Somebody is asleep on a mat close beside the bicycle, along it: that is out of its way, so it sets off, never waits
+/// for them, and as it turns past their head it keeps a body's radius from the whole length of them.
+#[test]
+fn i4932_it_sets_off_beside_somebody_asleep() {
+    let y = seeded_for("driven-near", 2, With::Near);
+    let [_, mat] = y.low.expect("both");
+    let _server = y.serve();
+    let [mut ada, mut cal] = [0, 1].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
+    goes(&y, &mut cal, [NEAR[0] + 2_000, NEAR[1]]);
+    let got = cal.act("eden:sleep", mat, BTreeMap::new());
+    assert_eq!(got.kind, 1, "asleep on the mat: {got:?}");
+    rides_to(&y, &mut ada, [NEAR[0] + 4_000, NEAR[1] - 9_000]);
+    let (from, mut nearest) = (world_tick(&y.w), i64::MAX);
+    while y.does().is_some() {
+        let since = world_since(&y.w, from);
+        assert!(since < Duration::from_secs(60), "never there");
+        nearest = nearest.min(y.off_line(NEAR));
+        pass(&y.w, Duration::from_millis(50));
+    }
+    println!("#4932 it came as near as {nearest} mm to the line of who is asleep");
+    let asleep = body_of(&y.w, y.w.souls[1]);
+    assert_eq!(where_is(&y.w, asleep).0, Some(mat));
+    let half = 895;
+    assert!((280..half).contains(&nearest), "beside them, not over them");
+    // It may wait a moment for its way to be found again, as the ground is cut anew without it.
+    let named = y.waited_for();
+    assert!(!named.contains(&Some(asleep)), "{named:?}");
 }

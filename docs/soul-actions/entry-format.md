@@ -73,6 +73,7 @@ and are covered by its hash; 20 and up sit beside it under their own hash.
 | 9 | `closed` | The fields and children that take the container's audience until it is opened (SA-F8, [#2849](https://github.com/soulsimulation/soulsimulation/issues/2849)) |
 | 10 | (referenced kinds) | Engine v2 T3's table of the kinds this one names, written by the encoder, never in the file |
 | 11 | `children` | Kinds it holds as child nodes, `{kind, most}`: a sign-up sheet's slots, a board's squares (below) |
+| 12 | `roams` | A thing the world itself moves: it wanders round where a creator put it (below) |
 | 13 | `vehicle` | A thing a Soul sits in or on and steers (below) |
 | 14 | `ride` | A set trip between stops that nobody steers (below) |
 | 15 | `stock` | The things a container is known to hold, yielded when taken (below) |
@@ -171,6 +172,18 @@ sequence with `receipt <sequence>`. Declaring a recipe does not make its full te
 The chosen act's authoritative receipt or refusal determines what actually happened.
 
 Not defined yet, and refused with the name of the task that adds it: `reactions` (SA-F15, section 12).
+
+**A thing the world itself moves** (section 12, `roams`, [#10179](https://github.com/soulsimulation/soulsimulation/issues/10179)).
+`{"within_mm", "speed_mm_s", "hurry_mm_s"?, "rest_us": [shortest, longest], "body"?}`: how far from where a creator put
+it it goes, how fast it walks, how fast it gets out of somebody's way (left out: twice as fast), its shortest and its
+longest rest, and the released body it is drawn with (left out: its own look). It is a thing, never a Soul: no mind, no
+owner, in no list and no count of Souls, and nobody can tell it what to do. It walks on ground a grown body may stand on,
+clear of doors, stairs and places where somebody stands to use a thing, and makes way for everybody. The entry says
+`geometry.bounds_mm` (no side over 1.5 m), `motion.how: "fixed"`, no solids, no slots and nothing it holds. The world
+keeps its walk in fields 112 and 113 of the thing, which nobody else writes; its place in the tree stays its home, and
+moving it there moves its home. Placed where neither its place nor the ground right beside it (0.6 m) is such ground, on a
+roof or next to where somebody stands to use a thing, it stays there and has no walk: field 112 is an empty map and field
+113 says why, `{8: "souls:no-open-ground"}`. The world tries again once a minute and whenever the ground there changes.
 
 **How it moves and how long it lasts loose** (sections 18 and 19, SA-F10, [#2882](https://github.com/soulsimulation/soulsimulation/issues/2882)).
 Every kind of thing states both. `motion.how` is one closed list, shared with Engine v2 E5
@@ -528,7 +541,22 @@ when the next with a free place is back, or that no place in them is free). What
 is put down by the world beside the stand point of the next stop riders get off at, clear of it and of every other
 thing, once the seat stands there ([#8926](https://github.com/soulsimulation/soulsimulation/issues/8926)). A trip ends when the seats next come to a stop: the fields its `start` form `set` (a bool or a
 whole number, such as `under_way`) go back to their defaults, so a ride set off once is boarded again. A kind is a
-vehicle or a ride, not both. Eden's own are in `content/kinds/vehicles/` and `content/kinds/rides/`
+vehicle or a ride, not both.
+
+A ride whose stops lie apart in the world has a `line` ([#10182](https://github.com/soulsimulation/soulsimulation/issues/10182))
+in place of `stops` and `start`: the whole thing goes from stop to stop with its riders, by itself, a bus as well as a train or a
+ferry (`sim::courses::lines`). The entry names no place. `line.along` is the kinds of drawn way it goes along,
+`line.calls_at` the kinds of thing it stops at, `line.stands_ms` how long it stands at each stop, `line.waits_ms` how long
+at most it waits there past its time for one who is walking to it. `returns` false needs a way that comes back to where it
+begins; true goes to the way's end and back without turning round. `turn_mm`, optional, is the radius of the tightest circle
+it turns on. The stand points of its seats are all on one side: its stops stand on that side of its way. The world lays
+the line from what stands there, the drawn way under the thing and the stops beside it, and again after a creator's edit;
+where it cannot, the thing stands and says why by name. Its times are read from its course, so every stop's next times are
+known ahead; a wait makes them later and never earlier, and it never leaves a stop before its time or while somebody is
+getting on or off. Nobody new gets on past the longest wait, and while anything is in its way it stays inside its stop, or
+stands between two. An empty one that stands up to 3 m off its way, or turned from it, is drawn onto it only over ground
+where nothing stands and nobody is; until then, and with somebody in it, it stands and says so.
+ Eden's own are in `content/kinds/vehicles/` and `content/kinds/rides/`
 (SA-X33, [#2923](https://github.com/soulsimulation/soulsimulation/issues/2923)). Sections 13 and 14 are meaning, so covered by the hash.
 
 **Stock** (section 15, SA-F12, [#2851](https://github.com/soulsimulation/soulsimulation/issues/2851)). What a bookshelf, a
