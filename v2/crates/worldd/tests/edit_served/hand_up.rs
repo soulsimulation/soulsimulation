@@ -323,21 +323,39 @@ impl Deck {
         }
     }
 
-    /// The two who carry walk `crew`'s part to `to`, each by the same way: what they hold is as long as it is.
-    fn carry(&mut self, crew: Id, to: (i64, i64)) {
+    /// The middle of `crew`'s part, mm from the row's.
+    fn node(&self, crew: Id) -> (i64, i64) {
         let (copy, _) = served_copy(&self.w);
         let t = copy.tree();
         let ground = t.handle(self.w.ground).unwrap();
-        let node = xform_to(t, t.handle(crew).unwrap(), ground).unwrap().pos;
-        let by = [0, 1].map(|k| {
-            let p = self.mm(self.bodies[k]);
-            let (x, z) = (
-                p[0] - (node.x / 1000 - testworld::SITE_X),
-                p[2] - (node.z / 1000 - testworld::YARD_Z),
-            );
-            (k, (to.0 + x, to.1 + z))
-        });
-        self.walk(&by, &format!("carried to {to:?}"));
+        let p = xform_to(t, t.handle(crew).unwrap(), ground).unwrap().pos;
+        (
+            p.x / 1000 - testworld::SITE_X,
+            p.z / 1000 - testworld::YARD_Z,
+        )
+    }
+
+    /// The two who carry walk `crew`'s part to `to`, each by the same way: what they hold is as long as it is. A walk
+    /// ends up to 50 mm short of its spot, so they step out and come again until the part is there to 12 mm.
+    fn carry(&mut self, crew: Id, to: (i64, i64)) {
+        let steps = |k: &mut Deck, to: (i64, i64)| {
+            let node = k.node(crew);
+            let by = [0, 1].map(|n| {
+                let p = k.mm(k.bodies[n]);
+                (n, (to.0 + p[0] - node.0, to.1 + p[2] - node.1))
+            });
+            k.walk(&by, &format!("carried to {to:?}"));
+            k.node(crew)
+        };
+        for n in 0..12 {
+            let at = steps(self, to);
+            println!("CARRY {n} to {to:?}: {at:?}");
+            if (at.0 - to.0).abs() <= 12 && (at.1 - to.1).abs() <= 12 {
+                return;
+            }
+            steps(self, (to.0 + to.0.signum() * (350 + 17 * n), to.1));
+        }
+        panic!("not carried to {to:?}: {:?}", self.node(crew));
     }
 
     /// Souls 0 and 1 take loose part `n` standing at `lies`, and put it into `name` from the first of `from` (its
@@ -673,9 +691,9 @@ fn i9142_a_beam_those_above_let_go_is_not_seated() {
     let mut k = Deck::serve("9142-up-left", &[("mars:deck_beam", -2_600, -1_448)]);
     k.walk(&WAIT[..2], "outside the end frame");
     let name = "beam_1_upper_l";
-    let by = |x: i64| [(0, (x, -1_448 + 760)), (1, (x, -1_448 - 760))];
-    let (crew, beam) = k.lifted(0, name, by(-2_600), &BEAM_WEST);
-    k.walk(&by(-572 - beam_out()), "carried to the row");
+    let lies = [(0, (-2_600, -1_448 + 760)), (1, (-2_600, -1_448 - 760))];
+    let (crew, beam) = k.lifted(0, name, lies, &BEAM_WEST);
+    k.carry(crew, (-572 - beam_out(), -1_448));
     k.join_apart(crew, 2);
     let put = BTreeMap::from([
         (1, k.row.to_value()),
@@ -742,7 +760,36 @@ fn i9142_a_joist_is_handed_up_to_the_second_storey() {
     k.nobody_jumped();
 }
 
-const SHEET_FROM: [i64; 7] = [-2_150, -2_400, -2_143, -2_400, -2_160, -2_400, -2_170];
+/// The bay's 2x4s beside its frames lie where nobody stands on either side of their line: each is raised in the middle
+/// of the bay and slid across to its place, before the others lie in its way, the third at the far edge beside it.
+#[test]
+fn i9142_a_joist_beside_a_frame_is_handed_up() {
+    let lies = [(-4_200, -1_450), (4_200, -1_450)];
+    let loose = lies.map(|(x, z)| ("mars:two_by_four", x, z));
+    let mut k = Deck::serve("9142-up-beside", &loose);
+    k.fill(&["beam_1_upper_l", "beam_1_upper_r"]);
+    k.walk(&WAIT, "outside the end frame");
+    k.hand_up(
+        0,
+        "joist_1_5_upper",
+        ends(1_082, lies[0]),
+        &[(-2_035, -1_460)],
+        &[(4, (440, -790)), (2, (-572, -1_300)), (3, (-572, -1_840))],
+    );
+    k.climb_down();
+    k.hand_up(
+        1,
+        "joist_1_1_upper",
+        ends(1_082, lies[1]),
+        &[(2_035, -1_400)],
+        &[(2, (572, -1_090)), (3, (572, -1_640)), (4, (-572, -2_290))],
+    );
+    k.nobody_jumped();
+}
+
+/// Where a sheet is raised, mm: the inner of its two carriers as near the row as one stands (938 mm), 1,200 mm from its
+/// middle, and those at the deck's edge still reach its end.
+const SHEET_FROM: (i64, i64) = (-2_147, -2_060);
 
 /// A sheet's stands: two at the deck's edge, one before each end of it, the third where it comes over the middle.
 const SHEET_WEST: [(usize, (i64, i64)); 3] = [
@@ -765,7 +812,7 @@ fn i9142_a_sheet_is_handed_up_to_the_second_storey() {
         0,
         "sheet_1_1_upper",
         ends(front[0], lies),
-        &SHEET_FROM.map(|x| (x, -2_060)),
+        &[SHEET_FROM],
         &SHEET_WEST,
     );
     k.nobody_jumped();
@@ -794,34 +841,6 @@ fn i9142_a_beam_a_joist_and_a_sheet_go_up() {
     k.fill(&["joist_1_1_upper", "joist_1_2_upper"]);
     k.climb_down();
     let lies = ends(1_200, (-4_600, -3_600));
-    let from = SHEET_FROM.map(|x| (x, -2_060));
-    k.hand_up(2, "sheet_1_1_upper", lies, &from, &SHEET_WEST);
+    k.hand_up(2, "sheet_1_1_upper", lies, &[SHEET_FROM], &SHEET_WEST);
     k.nobody_jumped();
-}
-
-/// Where a body stands on the first deck when it is sent to each point of it, alone, mm from the row's middle.
-#[test]
-#[ignore = "a scan of where one stands"]
-fn i9142_scan_of_the_deck() {
-    let mut k = Deck::serve("9142-scan", &[]);
-    k.walk(&WAIT[..1], "outside the end frame");
-    for x in [-572, -300, 0, 300, 572] {
-        let mut line = String::new();
-        for z in (-2_600..=-200).step_by(100) {
-            let n = usize::from(z > -1450);
-            let to = Value::Array(vec![
-                int(x * 1000),
-                int(19_000),
-                int((z - DECKS[n].1) * 1000),
-            ]);
-            let got = k.hands[2].act("eden:walk", k.floors[n], BTreeMap::from([(1, to)]));
-            let p = k.mm(k.bodies[2]);
-            let same = (p[0] - x).abs() <= 60 && (p[2] - z).abs() <= 60 && p[1] == 2_010;
-            line += &match (got.kind, same) {
-                (1, true) => format!(" {z}"),
-                (kind, _) => format!(" {z}:{kind}{p:?}"),
-            };
-        }
-        println!("SCAN x {x}:{line}");
-    }
 }
