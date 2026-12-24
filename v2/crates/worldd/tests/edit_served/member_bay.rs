@@ -143,6 +143,18 @@ fn four_wide_bodies_two_metres_tall_fill_every_place_of_a_shade() {
     tall("four-tall-wide-shade", ROOF, ["medium"; 4]);
 }
 
+/// The shade by the two tall ones first: it stops before the cloth. The tall ones stand between the end frames, the usual
+/// ones walk to and fro between two pairs of places at the cloth, and nobody takes it up. Why is not known yet.
+#[test]
+#[ignore = "gap: #8145"]
+fn two_tall_bodies_first_and_two_usual_ones_fill_every_place_of_a_shade() {
+    tall(
+        "mixed-shade-tall-first",
+        ROOF,
+        ["tall", "tall", "usual", "usual"],
+    );
+}
+
 type Whole = (&'static str, &'static str, (usize, usize));
 const BAY: Whole = (
     "construction/deck_single",
