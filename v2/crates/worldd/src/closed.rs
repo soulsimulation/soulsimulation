@@ -406,7 +406,7 @@ impl Closed {
         Closed::with(entries, kept::standing())
     }
 
-    /// [`Closed::of`], with `standing` for the kinds that have no entry.
+    /// [`Closed::of`], with `standing` for the kinds that have no entry; of one that has, for the fields it does not.
     fn with(entries: &[(String, Json)], standing: &[(String, Json)]) -> Closed {
         let mut kinds = BTreeMap::new();
         let mut kept = BTreeMap::new();
@@ -436,6 +436,12 @@ impl Closed {
                 _ => continue,
             };
             kinds.insert(kind.clone(), rule);
+        }
+        for (kind, rule) in standing.iter().filter(|(k, _)| !none(k)) {
+            for (n, to) in kept_fields(kind, rule) {
+                let of = kept.entry(plain(kind).to_owned()).or_default();
+                of.entry(n).or_insert(to);
+            }
         }
         Closed { kinds, kept }
     }

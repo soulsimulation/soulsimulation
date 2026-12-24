@@ -1,0 +1,192 @@
+//! What a receipt says of what an undo left: as words and as facts, the most of each, and nothing of what is hidden.
+
+use super::*;
+use replica::apply::Replica;
+use replica::ids::Scope;
+use replica::rules::json::parse;
+
+const ENTRIES: &str = r#"{"eden:place":{"state":{"wind_up":{"n":31,"type":"int"}}}}"#;
+
+/// A small world and the things on its ground.
+fn world() -> (Replica, Vec<Id>) {
+    let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).expect("it loads");
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let live = Replica::restored(header, im.tree.frozen(), next);
+    let tree = live.tree();
+    let on = tree.children(tree.handle(im.nodes["ground"]).unwrap());
+    let on = on.unwrap().iter().filter_map(|h| tree.node(*h));
+    let on = on.map(|n| n.id()).collect();
+    (live, on)
+}
+
+fn left(live: &Replica, hidden: Hidden<'_>, stays: Vec<Stays>) -> Said {
+    let part = crate::undo::part_on(live, Vec::new()).expect("a part");
+    let r = Reversed {
+        part: part.into(),
+        reverses: 0,
+        weather_stays: false,
+        stays,
+        unshown: BTreeSet::new(),
+    };
+    said(live.tree(), &parse(ENTRIES).unwrap(), hidden, &r, false).expect("it left something")
+}
+
+fn stays(thing: Id, fact: Fact, why: Why) -> Stays {
+    let kind = name("eden:place@1");
+    Stays {
+        thing,
+        kind,
+        fact,
+        why,
+    }
+}
+
+#[test]
+fn i10401_what_was_left_is_said_in_words_and_as_facts() {
+    let (live, on) = world();
+    let [a, b] = [on[0], on[1]];
+    let open = |_: &Tree, _: Id| false;
+    let soul = Actor::Soul(Id::new(Scope([0x77; 16]), 5).unwrap());
+    let all = left(
+        &live,
+        &open,
+        vec![
+            stays(a, Fact::Field(31), Why::Changed(Some(soul))),
+            stays(a, Fact::There, Why::Holds(b)),
+        ],
+    );
+    println!("{}", all.words);
+    let begins = format!(
+        "nothing is taken back; what was changed since stays: the place {}'s wind up (by someone); the place {} (it holds the ",
+        show(a),
+        show(a)
+    );
+    assert!(all.words.starts_with(&begins), "{}", all.words);
+    assert!(all.words.contains(&show(b)));
+    assert!(
+        all.words
+            .ends_with("; next: change by hand what should be otherwise")
+    );
+    assert_eq!(all.left, [name(CHANGED)]);
+    let facts: Vec<_> = (all.stays.iter())
+        .map(|s| (s.thing, s.fact.as_str(), s.field, s.why.as_str(), s.other))
+        .collect();
+    // Nobody may be told of a Soul whose body the world does not show.
+    let want = [
+        (a, "field", Some(31), "changed", None),
+        (a, "there", None, "holds", Some(b)),
+    ];
+    assert_eq!(facts, want);
+}
+
+/// What is in a closed container is not named, nor who was at it.
+#[test]
+fn i10401_nothing_hidden_is_named() {
+    let (live, on) = world();
+    let [a, b] = [on[0], on[1]];
+    let holds = left(
+        &live,
+        &|_, id| id == b,
+        vec![stays(a, Fact::There, Why::Holds(b))],
+    );
+    assert!(
+        holds.words.contains("somebody put something"),
+        "{}",
+        holds.words
+    );
+    assert!(!holds.words.contains(&show(b)) && holds.stays[0].other.is_none());
+    // The thing itself is counted and not named, nor told as a fact; what goes with it keeps silent on it.
+    let changed = |hidden: Hidden<'_>| {
+        let by = Some(Actor::World);
+        let all = vec![
+            stays(a, Fact::Place, Why::Changed(by)),
+            stays(b, Fact::There, Why::With(a)),
+        ];
+        left(&live, hidden, all)
+    };
+    let seen = changed(&|_, _| false);
+    let place = format!("{}'s place (by the world); ", show(a));
+    assert!(seen.words.contains(&place), "{}", seen.words);
+    assert_eq!((seen.stays.len(), seen.stays[1].other), (2, Some(a)));
+    let not = changed(&|_, id| id == a);
+    let want = "(it goes with something that stays); one that is not for everyone; next: ";
+    assert!(not.words.contains(want), "{}", not.words);
+    assert!(!not.words.contains(&show(a)), "{}", not.words);
+    assert_eq!((not.stays.len(), not.stays[0].other), (1, None));
+    let none = changed(&|_, _| true);
+    assert!(
+        none.words.ends_with("stays: 2 that are not for everyone"),
+        "{}",
+        none.words
+    );
+    assert_eq!((none.stays.len(), none.left.len()), (0, 1));
+}
+
+/// One that is gone by now is told of as it was when the edit was made.
+#[test]
+fn i10401_what_is_gone_is_told_of_as_it_was() {
+    let (live, on) = world();
+    let gone = Id::new(Scope([0x66; 16]), 9).unwrap();
+    let part = crate::undo::part_on(&live, Vec::new()).expect("a part");
+    let mut r = Reversed {
+        part: part.into(),
+        reverses: 0,
+        weather_stays: false,
+        stays: vec![
+            stays(gone, Fact::There, Why::Gone),
+            stays(on[0], Fact::There, Why::With(gone)),
+        ],
+        unshown: BTreeSet::new(),
+    };
+    let open = |_: &Tree, _: Id| false;
+    let says = |r: &Reversed| said(live.tree(), &parse(ENTRIES).unwrap(), &open, r, false).unwrap();
+    assert!(says(&r).words.contains(&show(gone)));
+    r.unshown.insert(gone);
+    let not = says(&r);
+    assert!(!not.words.contains(&show(gone)), "{}", not.words);
+    assert_eq!((not.stays.len(), not.stays[0].other), (1, None));
+}
+
+/// What went behind another on its line, which has gone on: whether it stays or is back, and what to do.
+#[test]
+fn i10401_what_went_behind_another_is_said_with_what_to_do() {
+    let (live, on) = world();
+    let [a, first] = [on[0], on[1]];
+    let open = |_: &Tree, _: Id| false;
+    let says = |fact| left(&live, &open, vec![stays(a, fact, Why::GoneOn(first))]);
+    let [stood, back] = [says(Fact::Place), says(Fact::There)];
+    println!("{}\n{}", stood.words, back.words);
+    let begins = format!(
+        "nothing is taken back; the place {} stays where it is: the ",
+        show(a)
+    );
+    assert!(stood.words.starts_with(&begins), "{}", stood.words);
+    let begins = format!("the place {} is back by itself: the ", show(a));
+    assert!(back.words.starts_with(&begins), "{}", back.words);
+    for (said, fact) in [(stood, "place"), (back, "there")] {
+        let ends = format!(
+            "{} it went behind has gone on; next: put it behind the other at a stop",
+            show(first)
+        );
+        assert!(said.words.ends_with(&ends), "{}", said.words);
+        assert_eq!(said.left, [name(GONE_ON)]);
+        let s = &said.stays[0];
+        assert_eq!(
+            (s.fact.as_str(), s.why.as_str(), s.other),
+            (fact, "gone-on", Some(first))
+        );
+    }
+}
+
+/// Many are counted: the words name three and stay within what an answer takes, and the facts are cut too.
+#[test]
+fn i10401_many_that_were_left_are_counted() {
+    let (live, on) = world();
+    let open = |_: &Tree, _: Id| false;
+    let many = (0..100).map(|k| stays(on[0], Fact::Field(200 + k), Why::Changed(None)));
+    let all = left(&live, &open, many.collect());
+    assert!(all.words.contains(" stays (100): "), "{}", all.words);
+    assert!(all.words.len() <= replica::intents::DETAIL_MOST);
+    assert_eq!(all.stays.len(), STAYED_MOST);
+}
