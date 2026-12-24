@@ -30,12 +30,12 @@ const MOVE = /* glsl */`vec3 airMove = vec3( 0.0 );
 if ( uAir.y > 0.0 ) {
 	mat4 airStands = modelMatrix * batchingMatrix; float airSize = length( airStands[ 1 ].xyz ), airTall = airSize / 1.4, airTime = uAir.x; vec2 airAt = airStands[ 3 ].xz, airSide = vec2( - uAirWay.y, uAirWay.x );
 	vec3 airIn = position.xyz * 1.4; float airUp = clamp( airIn.y, 0.0, 1.2 ), airOut = min( dot( airIn.xz, airIn.xz ), 1.0 );
-	float airOwn = fract( sin( dot( floor( airAt * 8.0 ), vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ) * 6.2831853, airTurn = 6.2831853 / ( uAir.w * clamp( sqrt( airTall / 9.0 ), 0.45, 1.7 ) );
+	float airOwn = fract( sin( dot( floor( airAt * 8.0 ), vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ) * 6.2831853, airTurn = 6.2831853 / ( uAir.w * clamp( sqrt( airTall / 9.0 ), 0.45, 1.3 ) );
 	// the air comes in long slow breaths that cross the place
 	float airPuff = 0.5 + 0.5 * sin( airTime * 0.23 - dot( airAt, uAirWay ) * 0.06 + 1.6 * sin( airTime * 0.087 + dot( airAt, airSide ) * 0.05 ) );
 	// one side of a crown is a little behind the other
 	float airA = sin( airTime * airTurn + airOwn + 1.9 * airIn.x + 0.7 * airUp ), airB = sin( airTime * airTurn * 0.73 + airOwn * 1.7 + 2.3 * airIn.z ), airC = sin( airTime * airTurn * 1.31 + airOwn * 0.6 + 2.6 * airIn.x - 1.7 * airIn.z );
-	float airBend = airUp * airUp * smoothstep( 0.04, 0.6, airUp ) * min( 1.0, airTall / 8.0 ), airLift = 0.3 + 0.7 * airPuff;
+	float airBend = airUp * airUp * smoothstep( 0.04, 0.6, airUp ) * min( 1.0, pow( airTall / 8.0, 0.7 ) ), airLift = 0.3 + 0.7 * airPuff;
 	vec2 airLean = uAirWay * ( 0.5 * airPuff + 0.5 * airA * airLift ) + airSide * 0.4 * airB * airLift;
 	airMove = uAir.y * airBend * vec3( airLean.x, 0.9 * airOut * airC * airLift, airLean.y );
 	// a leaf on its stalk; a thick petal hardly at all
