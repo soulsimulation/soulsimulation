@@ -61,7 +61,8 @@ test('edits faster than the work takes are shown all the same, and the last one 
   assert.ok(layer.groundChanges.count > 3, `${layer.groundChanges.count} shown while they came`); await settle(null); await settle(null); assert.equal(self.groundShown, last); assert.equal(drawn('0,0'), 4); layer.dispose();
 });
 
-test('a square drawn for the first time while the ground is made is of the new ground too', async () => {
+test('a square drawn for the first time while the ground is made is of the new ground too', async (t) => {
+  let ms = 0; t.mock.method(performance, 'now', () => ms += 5); // each look at the clock uses up a frame's share, so the ground takes several frames on any computer
   const { layer, self, heights, drawn, settle } = await layerOf(300), more = self as unknown as { dropSector(key: string): void; placeSector(key: string, mesh: THREE.Mesh): void; sectorMesh(x: number, z: number, tiles: number[], fine: boolean): THREE.Mesh; tileRange(): number[] };
   groundTime.now = raised(heights, 1, '0,0'); await settle(null); more.dropSector('-1,0'); groundTime.now = raised(heights, 7, '0,0', '-1,0'); layer.followGround(null); assert.ok(self.groundMaker!.busy);
   more.placeSector('-1,0', more.sectorMesh(-1, 0, more.tileRange(), true)); assert.equal(drawn('-1,0'), 0); await settle(null); assert.deepEqual([drawn('0,0'), drawn('-1,0')], [7, 7]); layer.dispose();
