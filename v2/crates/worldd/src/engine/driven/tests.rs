@@ -6,6 +6,7 @@ use replica::pose::{Frame, Pose as Place, Quat, Support};
 use replica::world_model::Audience;
 use sim::activity::carry::HOIST_TICK;
 use sim::ground::scene::F_SOLIDS;
+use sim::slots::hands::transfer_at;
 
 use super::super::turning::support_tests::{BOARD, board_fixture, mint_id, n, part, town};
 use super::*;
@@ -23,6 +24,12 @@ fn taken(e: &Engine, tree: &mut Tree, mut out: Vec<Effect>) {
 
 /// `change` of `node`, by the world at `at`.
 fn does(node: Id, at: Micros, change: Change) -> Effect {
+    let rest = Rest::new();
+    writes(node, at, Body::Changes(vec![ChangeRec { change, rest }]))
+}
+
+/// `body`, written by `node` for the world at `at`.
+fn writes(node: Id, at: Micros, body: Body) -> Effect {
     Effect {
         envelope: Envelope {
             sequence: 0,
@@ -32,10 +39,7 @@ fn does(node: Id, at: Micros, change: Change) -> Effect {
             audience: Audience::Everyone,
             node,
         },
-        body: Body::Changes(vec![ChangeRec {
-            change,
-            rest: Rest::new(),
-        }]),
+        body,
         events: None,
         rest: Rest::new(),
     }
@@ -197,23 +201,17 @@ fn i4932_the_clock_and_the_write_judge_a_load_alike() {
     let down = held.release(&tree, 6_000_000, ground, None, "souls:partner-left");
     down.unwrap().unwrap();
     // Leaning over by 53 degrees about its length's level cross axis: the post lies out beyond its end.
-    let tilt = Quat::new(894_427_191, 0, 0, -447_213_595).expect("a turn");
+    let tilt = Quat::new(960_383_883, 0, 0, -480_191_942).expect("a turn");
     let turns = [Quat::IDENTITY, Quat::from_yaw_mdeg(37_000).unwrap(), tilt];
     let mut said = [0; 2];
     for turn in turns {
         let at = Vec3::new(0, 0, 0);
         held.hoist.as_mut().unwrap().rest = (ground, at, turn);
         let mut preview = tree.frozen();
-        let from = Frame {
-            node: held.activity,
-            slot: Some(sim::activity::carry::SLOT),
-        };
-        let goes = Change::Reparent {
-            node: load,
-            from,
-            pose: stands_at(ground, at, turn),
-        };
-        taken(&e, &mut preview, vec![does(load, 6_000_000, goes)]);
+        let there = stands_at(ground, at, turn);
+        let goes = transfer_at(&e.header, load, Audience::Everyone, there, mint_id(704));
+        let goes = goes.map(|(node, _, body)| writes(node, 6_000_000, body));
+        taken(&e, &mut preview, goes.into());
         let [handle, on] = [load, ground].map(|id| tree.handle(id).unwrap());
         let there = solids_there(&tree, handle, (on, at, turn), on).unwrap();
         let written = boxes_on(&preview, ground, load);
