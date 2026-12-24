@@ -4849,13 +4849,34 @@ fn a_soul_walks_to_a_bed_lies_in_it_and_gets_up() {
     }
 }
 
-/// Where the commons shore pond's punt is moored, x and z m: at the end of the west shore path, the pond's one bank with
-/// a place for its plank and both its exits.
-const COMMONS_MOORING: [f64; 2] = [-37.0, 0.0];
+/// Where Eden's punts are moored, x and z m: each where its rider steps off onto what lies at the water's height. The
+/// commons shore pond's first.
+const MOORINGS: [(&str, [f64; 2]); 4] = [
+    ("the commons pond", [-37.0, 0.0]),
+    ("the west lake", [-134.5, 36.5]),
+    ("the park pond", [-6.5, 107.0]),
+    ("the koi pond", [-71.0, -154.5]),
+];
 
-/// The commons shore pond's punt as `worldd seed` from `facts` placed it: its number, its home and plank (x, z m), its
-/// loop's period and start. Asked by its place (#10448): with no punt there the nearest one is another water's.
-fn commons_punt(facts: &str, tag: &str) -> (u64, [f64; 4], i64, i64) {
+/// A punt as `worldd seed` placed it: its number, its home and plank (x, z m), its loop's period and start.
+type Punt = (u64, [f64; 4], i64, i64);
+
+/// The commons shore pond's punt. Asked by its place (#10448): with no punt there the nearest one is another water's.
+fn commons_punt(facts: &str, tag: &str) -> Punt {
+    moored(&punts(facts, tag), 0)
+}
+
+/// The punt of `punts` at mooring `k` of [`MOORINGS`].
+fn moored(punts: &[Punt], k: usize) -> Punt {
+    let (water, [x, z]) = MOORINGS[k];
+    let ours = punts
+        .iter()
+        .find(|(_, h, _, _)| (h[0] - x).hypot(h[1] - z) < 1.0);
+    *ours.unwrap_or_else(|| panic!("no punt at {water} ({x}, {z}) m; moored: {punts:?}"))
+}
+
+/// Every punt `worldd seed` places from `facts`, each once (it prints them at each reading of the facts).
+fn punts(facts: &str, tag: &str) -> Vec<Punt> {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let probe = std::env::temp_dir().join(format!("eden-{tag}-probe-{}", std::process::id()));
     let seeded = Command::new(env!("CARGO_BIN_EXE_worldd"))
@@ -4870,7 +4891,7 @@ fn commons_punt(facts: &str, tag: &str) -> (u64, [f64; 4], i64, i64) {
         .output()
         .unwrap();
     let _ = std::fs::remove_dir_all(&probe);
-    let punts: Vec<_> = String::from_utf8_lossy(&seeded.stdout)
+    let mut punts: Vec<Punt> = String::from_utf8_lossy(&seeded.stdout)
         .lines()
         .filter_map(|l| {
             let l = l
@@ -4888,20 +4909,21 @@ fn commons_punt(facts: &str, tag: &str) -> (u64, [f64; 4], i64, i64) {
             Some((k.parse().ok()?, [hx, hz, px, pz], period as i64, t0 as i64))
         })
         .collect();
-    let [x, z] = COMMONS_MOORING;
-    let ours = punts
-        .iter()
-        .find(|(_, h, _, _)| (h[0] - x).hypot(h[1] - z) < 1.0);
-    *ours.unwrap_or_else(|| panic!("no punt at the commons pond ({x}, {z}) m; moored: {punts:?}"))
+    punts.sort_by_key(|p| p.0);
+    punts.dedup_by_key(|p| p.0);
+    punts
 }
 
-/// #10448: the commons shore pond has its punt. `ci.sh walk` runs it when a world's template changes: the search moors
-/// one only where a rider can step off, so a path laid otherwise takes the punt away without a word.
+/// #10448: each of Eden's waters has its punt where its rider steps off on foot. `ci.sh walk` runs it when a world's
+/// template changes: a path laid otherwise takes a punt away without a word, or leaves it under a jetty.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
-fn the_commons_pond_has_its_punt() {
-    let (k, home, ..) = commons_punt(&facts_path(), "moored");
-    println!("the commons punt: rowing-punt-{k}, home and plank {home:?} m");
+fn every_punt_lies_at_its_landing() {
+    let punts = punts(&facts_path(), "moored");
+    for (k, (water, _)) in MOORINGS.iter().enumerate() {
+        println!("{water}: {:?}", moored(&punts, k));
+    }
+    assert_eq!(punts.len(), MOORINGS.len(), "{punts:?}");
 }
 
 /// Each body's last logged place in the world's log in `dir`: its frame's node and slot, and x and z m.

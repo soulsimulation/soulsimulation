@@ -116435,6 +116435,496 @@
           }
         }
       ]
+    },
+    {
+      "note": "#10448: a path and wooden steps down to the West Lake where its shore is gentle, for its punt: it lay below the jetty, two metres under the deck and behind the rail.",
+      "ops": [
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "land-west-lake-landing",
+          "shape": {
+            "path": [
+              [
+                -130.2,
+                51.3
+              ],
+              [
+                -131.39,
+                42.06
+              ]
+            ]
+          },
+          "params": {
+            "width": 2.6,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "name": "land-west-lake-step-1",
+          "shape": {
+            "area": [
+              [
+                -130.19,
+                41.56
+              ],
+              [
+                -130.42,
+                41.01
+              ],
+              [
+                -132.82,
+                42.0
+              ],
+              [
+                -132.59,
+                42.56
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "name": "land-west-lake-step-2",
+          "shape": {
+            "area": [
+              [
+                -130.42,
+                41.01
+              ],
+              [
+                -130.56,
+                40.67
+              ],
+              [
+                -132.96,
+                41.66
+              ],
+              [
+                -132.82,
+                42.0
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "name": "land-west-lake-step-3",
+          "shape": {
+            "area": [
+              [
+                -130.56,
+                40.67
+              ],
+              [
+                -130.69,
+                40.36
+              ],
+              [
+                -133.09,
+                41.36
+              ],
+              [
+                -132.96,
+                41.66
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "name": "land-west-lake-step-4",
+          "shape": {
+            "area": [
+              [
+                -130.69,
+                40.36
+              ],
+              [
+                -130.8,
+                40.09
+              ],
+              [
+                -133.2,
+                41.09
+              ],
+              [
+                -133.09,
+                41.36
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "name": "land-west-lake-step-5",
+          "shape": {
+            "area": [
+              [
+                -130.8,
+                40.09
+              ],
+              [
+                -130.9,
+                39.85
+              ],
+              [
+                -133.3,
+                40.85
+              ],
+              [
+                -133.2,
+                41.09
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "name": "land-west-lake-step-6",
+          "shape": {
+            "area": [
+              [
+                -130.9,
+                39.85
+              ],
+              [
+                -130.99,
+                39.63
+              ],
+              [
+                -133.39,
+                40.63
+              ],
+              [
+                -133.3,
+                40.85
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "name": "land-west-lake-step-7",
+          "shape": {
+            "area": [
+              [
+                -130.99,
+                39.63
+              ],
+              [
+                -131.08,
+                39.41
+              ],
+              [
+                -133.48,
+                40.4
+              ],
+              [
+                -133.39,
+                40.63
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "name": "land-west-lake-step-8",
+          "shape": {
+            "area": [
+              [
+                -131.08,
+                39.41
+              ],
+              [
+                -131.17,
+                39.2
+              ],
+              [
+                -133.57,
+                40.2
+              ],
+              [
+                -133.48,
+                40.4
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "name": "land-west-lake-step-9",
+          "shape": {
+            "area": [
+              [
+                -131.17,
+                39.2
+              ],
+              [
+                -131.25,
+                39.0
+              ],
+              [
+                -133.65,
+                39.99
+              ],
+              [
+                -133.57,
+                40.2
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "name": "land-west-lake-step-10",
+          "shape": {
+            "area": [
+              [
+                -131.25,
+                39.0
+              ],
+              [
+                -131.33,
+                38.81
+              ],
+              [
+                -133.73,
+                39.81
+              ],
+              [
+                -133.65,
+                39.99
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "name": "land-west-lake-step-11",
+          "shape": {
+            "area": [
+              [
+                -131.33,
+                38.81
+              ],
+              [
+                -131.4,
+                38.63
+              ],
+              [
+                -133.81,
+                39.62
+              ],
+              [
+                -133.73,
+                39.81
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "name": "land-west-lake-step-12",
+          "shape": {
+            "area": [
+              [
+                -131.4,
+                38.63
+              ],
+              [
+                -131.53,
+                38.32
+              ],
+              [
+                -133.93,
+                39.32
+              ],
+              [
+                -133.81,
+                39.62
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        }
+      ]
+    },
+    {
+      "note": "#10448: three paths end where the ground falls away; their last metres hung up to 1.5 m over it.",
+      "ops": [
+        {
+          "op": "move",
+          "id": "land-river-west-road",
+          "shape": {
+            "path": [
+              [
+                -253.9,
+                -59.3
+              ],
+              [
+                -271,
+                -44
+              ],
+              [
+                -270,
+                40
+              ],
+              [
+                -258,
+                92
+              ],
+              [
+                -250,
+                131
+              ],
+              [
+                -238.2,
+                140.2
+              ]
+            ]
+          }
+        },
+        {
+          "op": "move",
+          "id": "land-canal-east-quay",
+          "shape": {
+            "path": [
+              [
+                146.5,
+                -33
+              ],
+              [
+                146.5,
+                2
+              ],
+              [
+                146.5,
+                29
+              ],
+              [
+                146.5,
+                49.6
+              ]
+            ]
+          }
+        },
+        {
+          "op": "move",
+          "id": "land-canal-west-quay",
+          "shape": {
+            "path": [
+              [
+                132.3,
+                -37
+              ],
+              [
+                129,
+                -34.3
+              ],
+              [
+                127.5,
+                -33
+              ],
+              [
+                127.5,
+                -31
+              ],
+              [
+                127.5,
+                48.8
+              ]
+            ]
+          }
+        }
+      ]
     }
   ]
 }
