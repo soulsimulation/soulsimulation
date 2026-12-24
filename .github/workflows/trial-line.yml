@@ -48,14 +48,14 @@ jobs:
            cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
            target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm) >/tmp/out/build.txt 2>&1 || { tail -40 /tmp/out/build.txt; exit 1; }
           git clone -q --filter=blob:none https://github.com/soulsimulation/soul client
-          cd client && git checkout -q 0f19dcb8995199001def45e149c0fff5ae861eb1
+          cd client && git checkout -q 630670f326127fcffef7e9a439997b846ecb1298
           npm install --no-audit --no-fund >/dev/null && node tools/kit.mjs fetch
           export GATEWAYD=$PWD/../v2/target/debug/gatewayd TESTWORLD=$PWD/../v2/target/debug/testworld SOULS_REPLICA_PKG=$PWD/../v2/target/wasm-load/pkg
           one() { n=$1; shift; echo "RUN $n: $*"; timeout 400 node --test "$@" >/tmp/out/$n.txt 2>&1; }
           show() { grep -aE "^(ada|bo|cy) told|^. (pass|fail|skipped) |AssertionError|timed out|^ *(expected|actual|error):" /tmp/out/$1.txt | cut -c1-700 | head -40 || true; }
           for k in 1 2 3; do WORLDD=$PWD/../v2/target/debug/worldd one line-$k src/carry/in-loads-way.world.test.mjs || { bad=1; echo "red: line-$k"; tail -60 /tmp/out/line-$k.txt | cut -c1-900; }; show line-$k; done
           one units src/carry/load-waits.test.mjs src/daemon/stream-lines.test.mjs src/daemon/printed-commands.test.mjs || { bad=1; echo "red: units"; tail -60 /tmp/out/units.txt | cut -c1-600; }; show units
-          one kit src/carry/in-loads-way.world.test.mjs || { bad=1; echo "red: with the kit's own world"; }; show kit
+          timeout 400 env -u GATEWAYD -u TESTWORLD -u SOULS_REPLICA_PKG node tools/test.mjs src/carry/in-loads-way.world.test.mjs >/tmp/out/kit.txt 2>&1 && grep -q "^. skipped 1" /tmp/out/kit.txt || { bad=1; echo "red: with the kit's own world"; }; show kit
           # Without the rule in the world nobody is told, and the test must be red.
           cd ../v2; f=crates/worldd/src/views/subscription.rs
           grep -q 'members.extend(self.in_loads_way(e));' $f; sed -i 's/members.extend(self.in_loads_way(e));/let _ = self.in_loads_way(e);/' $f
