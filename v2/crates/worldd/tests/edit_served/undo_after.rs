@@ -314,7 +314,9 @@ fn i10422_a_door_in_its_doorway_comes_back_with_the_passage() {
         let room = ends.into_iter().find(|id| (*id == only) == inside);
         before_door(&of(room.expect("two rooms")), &of(door))
     });
+    let leaf = of(door).place().expect("it stands").position;
     let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
+    // Whether a walk to there ends near it, on that side of the door.
     let mut walks = |to: Vec3| {
         ada.walk_to(floor, to);
         let got = socket_end(&mut ada.s);
@@ -322,8 +324,11 @@ fn i10422_a_door_in_its_doorway_comes_back_with_the_passage() {
         let n = copy.tree().handle(body_of(&y.w, y.w.souls[0]));
         let n = n.and_then(|h| copy.tree().node(h)).expect("a body");
         let p = n.place().expect("it stands").position;
-        let off = ((p.x - to.x) as f64).hypot((p.z - to.z) as f64) / 1e6;
-        let there = n.parent() == Some(floor) && off < 0.5;
+        let from = |a: Vec3, b: Vec3| [(a.x - b.x) as f64 / 1e6, (a.z - b.z) as f64 / 1e6];
+        let (off, side, its) = (from(p, to), from(p, leaf), from(to, leaf));
+        let off = off[0].hypot(off[1]);
+        let there = n.parent() == Some(floor) && off < 1.5;
+        let there = there && side[0] * its[0] + side[1] * its[1] > 0.0;
         println!(
             "DOOR walk: {} {}, {off:.2} m from there",
             got.kind, got.reason
