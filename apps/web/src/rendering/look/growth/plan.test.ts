@@ -101,3 +101,10 @@ void test('each kind has a worker for as long as it needs one; a failure gives t
   const taken: (() => void)[] = []; for (let i = 0; i < 9; i++) seat((leave) => taken.push(leave)); assert.equal(taken.length, at); for (const leave of taken) leave(); for (const leave of taken) leave();
   assert.equal(await new GrowAway(() => { throw Error('none'); }).grow(args, kind, [1]), null);
 });
+void test('what was begun early is handed over once, to who asks for the same', async () => {
+  const made: { onmessage?: (e: unknown) => void; terminate(): void; postMessage(): void }[] = [], away = new GrowAway(() => { const w = { terminate() {}, postMessage() {} }; made.push(w); return w as unknown as Worker; }), plants: Packed[][] = [];
+  away.begin(args, kind, [1]); away.begin(structuredClone(args), kind, [1]); assert.equal(made.length, 1); made[0].onmessage!({ data: { plants } });
+  assert.equal(await away.grow(structuredClone(args), kind, [1]), plants); assert.equal(made.length, 1);
+  void away.grow(args, kind, [1]); assert.equal(made.length, 2); made[1].onmessage!({ data: { plants } });
+  away.begin(args, kind, [2]); void away.grow(args, kind, [1]); assert.equal(made.length, 4); away.forget(); made[2].onmessage!({ data: { plants } }); void away.grow(args, kind, [2]); assert.equal(made.length, 5); away.dispose();
+});

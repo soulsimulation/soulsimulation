@@ -9,7 +9,7 @@
  *  What does not change: where a thing stands, how large it is and what it is; picking, camera and cover rays, which still
  *  meet the published shapes (they stay in the scene, with no copies); and the world's own physical shape.
  *
- *  A kind is grown as `variants` different plants, by a worker as soon as its pool is there, so that it is ready when the
+ *  A kind is grown as `variants` different plants, by a worker as soon as the world is read, so that it is ready when the
  *  arrival card goes; without a worker a few forms a frame. The published plants are drawn until all are ready. A placed plant is one of them by its id, with a lean, a turn of size and a shade of
  *  its own, the same for every viewer. All of a kind is one draw (BatchedMesh); crown and stems pick their level by how far
  *  the flat faces stray from the curve, in pixels, and shadows are cast by a coarse level whatever is drawn. */
@@ -195,25 +195,33 @@ const GROW_MS = 4;
 
 export function grownPlants(): LookFrame {
   let kinds = new Map<string, Kind>(), seen = -1, wanted: readonly GrownKind[] | null = null, material: THREE.MeshStandardMaterial | null = null, seer: THREE.Camera | null = null, away: GrowAway | null = null;
-  const clear = () => { away?.dispose(); away = null; for (const k of kinds.values()) k.dispose(); kinds = new Map(); material?.dispose(); material = null; seen = -1; wanted = null; };
+  const clear = () => { away?.dispose(); away = null; for (const k of kinds.values()) k.dispose(); kinds = new Map(); material?.dispose(); material = null; seen = -1; wanted = null; foreseen = false; };
   const instancerIn = (scene: THREE.Scene) => scene.getObjectByName('entity-instances')?.userData.instancer as EntityInstancer | undefined;
+  const ruleOf = (def: Def | null) => typeof def?.name === 'string' ? wanted!.find((k) => lookMatches([k.of], { name: def.name } as THREE.Material, null)) : undefined;
+  /** The kinds the world is about to place: workers begin on them now. */
+  let foreseen = false;
+  const foresee = (instancer: EntityInstancer) => {
+    if (foreseen || !instancer.coming || !GrowAway.able) return; foreseen = true;
+    for (const def of instancer.coming() as (Def | null)[]) { const rule = ruleOf(def); if (rule && shapesOf(def!.make?.args)) (away ??= new GrowAway()).begin(def!.make!.args, rule, LEVELS); }
+  };
   /** Every pool of a kind that is to be grown, from the moment it holds a plant; and a while of growing. True: there is more to draw. */
   const tend = (instancer: EntityInstancer, shot: boolean, until: number) => {
     material ??= Object.assign(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0 }), { name: 'grown', userData: { [GROWN]: true } });
     if (seen !== instancer.revision) for (const pool of instancer.placed()) {
-      const name = (pool.def as Def | null)?.name; if (kinds.has(pool.key) || typeof name !== 'string' || !pool.slots.size) continue;
-      const rule = wanted!.find((k) => lookMatches([k.of], { name } as THREE.Material, null)); if (rule) kinds.set(pool.key, new Kind(pool, rule, material, shot || !GrowAway.able ? null : (away ??= new GrowAway())));
+      if (kinds.has(pool.key) || !pool.slots.size) continue;
+      const rule = ruleOf(pool.def as Def | null); if (rule) kinds.set(pool.key, new Kind(pool, rule, material, shot || !GrowAway.able ? null : (away ??= new GrowAway())));
     }
     let fresh = false;
-    for (const k of kinds.values()) { if (!k.growing) continue; const had = k.mesh; if (k.step(until)) fresh = true; const { mesh } = k; if (mesh && !had) { instancer.group.add(mesh); if (!shot) { mesh.visible = false; void compileObject(mesh).finally(() => { mesh.visible = true; }); } } if (performance.now() >= until) break; }
+    // the largest first: it is the one a visitor would see change
+    for (const k of [...kinds.values()].filter((k) => k.growing).sort((a, b) => instancer.radius(b.pool.key) - instancer.radius(a.pool.key))) { const had = k.mesh; if (k.step(until)) fresh = true; const { mesh } = k; if (mesh && !had) { instancer.group.add(mesh); if (!shot) { mesh.visible = false; void compileObject(mesh).finally(() => { mesh.visible = true; }); } } if (performance.now() >= until) break; }
     return fresh;
   };
   return {
     id: 'grown-plants', order: -20,
-    start({ scene, record, shot }) {
+    start({ scene, record, shot, tier }) {
       const unask = lookProbe('__grownPlants', () => { const view = new THREE.Frustum(); if (seer) view.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(seer.projectionMatrix, seer.matrixWorldInverse)); return [...kinds.values()].map((k) => k.tally(view)); });
       wanted = record.plants.kinds;
-      const stop = shot || !wanted.length ? () => {} : behindCard('start', (until) => { const instancer = instancerIn(scene); if (instancer && wanted?.length && tend(instancer, false, until)) seen = -1; });
+      const stop = shot || !wanted.length ? () => {} : behindCard('start', (until) => { const instancer = instancerIn(scene); if (!instancer || !wanted?.length) return; if (tier !== 'phone') foresee(instancer); if (tend(instancer, false, until)) seen = -1; });
       return () => { stop(); unask(); clear(); seer = null; const i = instancerIn(scene); if (i) i.revision++; };   // the kept sun shadow is drawn again
     },
     frame(ctx: LookFrameContext) {
@@ -226,6 +234,7 @@ export function grownPlants(): LookFrame {
       const ppu = renderer.domElement.clientHeight / (2 * Math.tan((camera.fov * Math.PI) / 360)) * (camera.zoom || 1);
       for (const k of kinds.values()) { k.cover(); if (moved || fresh) k.place(instancer); k.levels(camera.position, ppu, plants.strayPx); }
       if (fresh) instancer.revision++;
+      if (arrivalOver()) away?.forget();
       seen = instancer.revision;
       const u = surfaceUniforms;
       u.uPlantSun.value.subVectors(light.sun.position, light.sun.target.position).normalize();
