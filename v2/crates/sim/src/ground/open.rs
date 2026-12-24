@@ -388,11 +388,16 @@ fn water_order(tree: &Tree, gh: Handle, parts: &BTreeMap<Id, Part>) -> Vec<(Id, 
 /// How far past the open ground's extent a thing may stand on a ground with no terrain, µm (#3958): 100 m.
 pub const REACH: i64 = 100_000_000;
 
+/// The most that the first things on a ground with no terrain and nothing on it may span together on an axis, µm
+/// (#10471): 4 km. They are the ground's extent from then on.
+pub const FIRST_SPAN: i64 = 4_000_000_000;
+
 /// Why the nodes `changed` leave something off the open ground `ground` (#3958), read from the tree `after` they were
 /// changed into from `before`: a child of the ground whose geometry reaches past the ground's extent. The extent is
 /// the box the terrain's tiles cover, or, with no terrain, the box of the ground's children's origins grown by
 /// [`REACH`], each joined with the changed children's old bounds (a thing already there may stay). The open ground is
 /// cut in squares over its whole extent, so a thing far off it would have the walkers' maps cut squares without end.
+/// The first things on a ground with neither terrain nor children make its extent, up to [`FIRST_SPAN`] (#10471).
 pub fn off_ground(
     before: &Tree,
     after: &Tree,
@@ -439,7 +444,28 @@ pub fn off_ground(
         }
     }
     let Some(extent) = extent else {
-        return Ok(None);
+        let mut first = None;
+        for k in index.children(after, changed) {
+            if let Some(h) = after.handle(k)
+                && let Some(b) = reach(after, ga, h)?
+            {
+                first = Some(join(first, b));
+            }
+        }
+        return Ok(first.and_then(|b| {
+            let [w, d] = [0, 1].map(|k| b[k + 2].saturating_sub(b[k]));
+            // Whole metres, rounded up: what is over the most reads as more than it.
+            let m = |v: i64| v / 1_000_000 + i64::from(v % 1_000_000 > 0);
+            (w > FIRST_SPAN || d > FIRST_SPAN).then(|| {
+                format!(
+                    "the first things on the open ground span {} m by {} m; with no terrain they span at most {} m; \
+                     next: place them nearer to each other",
+                    m(w),
+                    m(d),
+                    m(FIRST_SPAN)
+                )
+            })
+        }));
     };
     for k in index.children(after, changed) {
         let Some(h) = after.handle(k) else { continue };
