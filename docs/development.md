@@ -159,7 +159,8 @@ This runs the kit's engine, not your checkout's: a change of yours in `v2/` is n
 of V2_BIN, not this checkout". For that change, leave the two variables out; `run.sh` then builds. Measured once, kit 2.48
 (28 MB to download, 101 MB with it unpacked) with the checkout of 23 December 2026 (`9b2d6dff92`), on a clean hosted machine
 with 4 processors: 9 seconds to the line `end`, and the walk to the bench took 31. A kit older or newer than 2.48 with this
-checkout is not tried. There are no published programs for a Mac or for Linux on ARM: there, the first copy is a build.
+checkout is not tried. There are no published programs for a Mac or for Linux on ARM: there, the first copy is a build
+(what it costs is under "What it costs", below).
 
 ### What a creator does
 
@@ -233,7 +234,9 @@ or the field, never a value, an id or a path. A copy takes a file of 256 MB and 
   changed, each in the same checkout. A hosted machine with 4 processors needed 7 to 12 minutes for a first copy (8 when last
   measured, and 4.7 after a one-line change in `sim`), and as long again in a second checkout.
   Disk, measured on the hosted machine: about 3 GB, of it 1.5 GB of build in the checkout, 1.3 GB of Rust toolchain and
-  0.3 GB of cargo's downloads. A copy itself is about 50 MB while it runs. Not measured on a Mac.
+  0.3 GB of cargo's downloads. A copy itself is about 50 MB while it runs.
+  On a small Mac (Apple silicon, 3 processors, hosted), measured once: 14 minutes to the first copy, about 2.5 GB. A build
+  after a change is not measured there.
 - **Ports.** It takes four in a row from 7400; a second copy, or a machine where one is taken, needs another first one
   (`--port 7500`).
 - **What it is.** The copy is made from the repository's template (`worlds/templates/<name>/facts.json`; `--copy` with
