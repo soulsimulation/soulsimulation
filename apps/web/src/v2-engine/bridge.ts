@@ -227,8 +227,8 @@ export class V2Bridge {
   private readonly places = new Map<string, number[]>();
   /** First-day round 4: when each thing on a course that stood still as the worker last read it moves on, world µs. */
   private readonly leaves = new Map<string, number>();
-  /** #10179: the things the world itself moves. */
-  private readonly movers = new MovedBodies();
+  /** #10179: the things the world itself moves: a live world's newest minute of them, all of a past window (history.ts). */
+  movers = new MovedBodies();
   /** K4: a `courseAt` to read a course with directly where no places were posted (a test's stand-in); `onCourse` is
    *  called once, when the first node with a course arrives. */
   courseAt: CourseAt | null = null;

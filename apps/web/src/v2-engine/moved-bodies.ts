@@ -35,7 +35,7 @@ export type MovedBody = MovedLook & {
 /** The frame a body's rows are in: its place (µm) and its turn `[w, x, y, z]`. */
 export type Frame = { p: readonly [number, number, number]; q: readonly [number, number, number, number] };
 
-/** The most rows kept of one, a minute. */
+/** The most rows kept of one of a live world's, a minute. */
 const KEEP = 600;
 const MDEG = 180_000 / Math.PI;
 
@@ -56,6 +56,10 @@ function turn(q: Frame['q'], x: number, y: number, z: number): [number, number, 
 
 export class MovedBodies {
   private readonly held = new Map<string, Held>();
+  private readonly most: number;
+
+  /** `most`: the most rows kept of one before the newest that came; `Infinity` for a stretch of the past, read back and forth. */
+  constructor(most = KEEP) { this.most = most; }
 
   /** Adds the rows a word of the world brought, those from the same moments said again in place of what was there. */
   keep(more: MovedRows | undefined, of: (id: string) => { look: MovedLook; frame: Frame } | null): void {
@@ -72,7 +76,7 @@ export class MovedBodies {
       let all = mine, first = from;
       // Joined to what is held when it goes on from it or says some of it again; a gap begins anew.
       if (had && before > 0 && before * ROW <= had.rows.length) {
-        const keep = had.rows.subarray(Math.max(0, before - KEEP) * ROW, before * ROW);
+        const keep = had.rows.subarray(Math.max(0, before - this.most) * ROW, before * ROW);
         all = new Float64Array(keep.length + mine.length);
         all.set(keep); all.set(mine, keep.length);
         first = from - (keep.length / ROW) * STEP_US;
@@ -93,7 +97,7 @@ export class MovedBodies {
   at(t: number): MovedBody[] {
     const out: MovedBody[] = [], us = t * 1000;
     for (const [id, h] of this.held) {
-      if (us >= h.gone + 60_000_000) { this.held.delete(id); continue; }
+      if (us >= h.gone + 60_000_000 && this.most < Infinity) { this.held.delete(id); continue; }
       if (us >= h.gone || us < h.from - STEP_US) continue;
       out.push({ id, seed: h.seed, ...h.look, at: (when) => read(this.held.get(id) ?? h, when * 1000) });
     }
@@ -119,8 +123,11 @@ function read(h: Held, us: number): MovedState {
 let source: MovedBodies | null = null;
 /** The live bridge hands its bodies over (null when it stops). */
 export function setMovedBodies(s: MovedBodies | null): void { source = s; }
-/** The things the world itself moves that are there at world time `t`, ms: what the scene draws (WorldMovedBodies.ts). */
-export const movedBodies = (t: number): MovedBody[] => source?.at(t) ?? [];
+const NONE: readonly MovedBody[] = [];
+/** The things the world itself moves that are there at world time `t`, ms, the moment the page shows: what the scene draws
+ *  (WorldMovedBodies.ts). `past`: read from there instead (history.ts), while the page looks back. */
+export const movedBodies = (t: number, past?: { moved(t: number): MovedBody[] } | null): readonly MovedBody[] =>
+  past ? past.moved(t) : source?.size ? source.at(t) : NONE;
 
 const looksRead = new WeakMap<Uint8Array, MovedLook>();
 /** What a kind's entry says of how such a thing looks and how big it is; an entry is read once. */

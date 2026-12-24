@@ -50,8 +50,8 @@ export class Moving {
       if (!roam) this.held.delete(id);
       else if (!had) this.held.set(id, { roam, read: from - STEP_US });
       else if (!same(had.roam.walk, roam.walk) || !same(had.roam.change, roam.change)) {
-        // What was read of it before its change holds stays as it was read.
-        had.read = Math.min(had.read, roam.since ?? -Infinity);
+        // What was read of it before its change holds, or before a walk that names none came, stays as it was read.
+        had.read = Math.min(had.read, roam.since ?? from);
         had.roam = roam;
       }
     }
@@ -59,14 +59,14 @@ export class Moving {
 
   get size(): number { return this.held.size; }
 
-  /** The rows of each of them that is `drawn`, for world time up to `to` and [`AHEAD_US`] more: those not read yet, and
-   *  those said again since something changed. Undefined with none. */
-  rows(roamAt: RoamAt | undefined, drawn: { has(id: string): boolean }, to: number): MovedRows | undefined {
-    if (!roamAt || !this.held.size || !Number.isFinite(to)) return undefined;
-    const out: MovedRows = {}, end = Math.ceil((to + AHEAD_US) / STEP_US);
+  /** The rows of each of them that is `drawn`, for world time up to `to` and `ahead` more: those not read yet, and those
+   *  said again since something changed; at most the newest `most` of each. Undefined with none. */
+  rows(roamAt: RoamAt | undefined, drawn: { has(id: string): boolean }, to: number, ahead = AHEAD_US, most = MOST): MovedRows | undefined {
+    if (!this.held.size || !roamAt || !Number.isFinite(to)) return undefined;
+    const out: MovedRows = {}, end = Math.ceil((to + ahead) / STEP_US);
     for (const [id, h] of this.held) {
       if (!drawn.has(id)) { h.read = -Infinity; continue; }
-      const first = Math.max(Math.floor(h.read / STEP_US) + 1, end - MOST + 1), count = end - first + 1;
+      const first = Math.max(Math.floor(h.read / STEP_US) + 1, end - most + 1), count = end - first + 1;
       if (count <= 0) continue;
       try {
         const rows = roamAt(h.roam.walk, h.roam.change ?? none, BigInt(first * STEP_US), BigInt(STEP_US), count);
@@ -77,4 +77,22 @@ export class Moving {
     }
     return Object.keys(out).length ? out : undefined;
   }
+}
+
+/** Every row of a stretch of the past, from world time `from` to `to`: of what was there as it began (`nodes`) and of what
+ *  each change in it brought, put and took away. Undefined when the world moved nothing. */
+export function rowsOver(roamAt: RoamAt | undefined, nodes: Iterable<{ id: string; roam?: Roam }>, changes: Iterable<{ at: number; nodes: Iterable<{ id: string; roam?: Roam }>; removed: Iterable<string> }>, from: number, to: number): MovedRows | undefined {
+  const moving = new Moving(), all = { has: () => true }, out: MovedRows = {};
+  const read = () => {
+    for (const [id, more] of Object.entries(moving.rows(roamAt, all, to, 0, Infinity) ?? {})) {
+      const had = out[id], before = had ? Math.round((more.from - had.from) / STEP_US) * ROW : 0;
+      if (!had || before <= 0) { out[id] = more; continue; }
+      const rows = new Float64Array(Math.min(before, had.rows.length) + more.rows.length);
+      rows.set(had.rows.subarray(0, before)); rows.set(more.rows, rows.length - more.rows.length);
+      out[id] = { from: had.from, rows };
+    }
+  };
+  moving.know(nodes, [], from); read();
+  for (const c of changes) { moving.know(c.nodes, c.removed, c.at); read(); }
+  return Object.keys(out).length ? out : undefined;
 }

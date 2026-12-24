@@ -1,0 +1,57 @@
+// #10179: looking back, a thing the world itself moves is drawn where it was at the moment the page shows, not where it is now.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { V2History } from './history.ts';
+import type { HistoryNode, HistoryTransition, Seeked } from './history-worker.ts';
+import { movedBodies, setMovedBodies, MovedBodies } from './moved-bodies.ts';
+import { rowsOver, ROW, STEP_US, type RoamAt } from './source/moving.ts';
+import { TICK_US } from './takes.ts';
+
+const Q = 2 ** 30, S = 1_000_000, T0 = 1_000_000 * S, SPEED = 200; // mm/s
+const node = (id: string, parent: string | null, more: Partial<HistoryNode> = {}): HistoryNode => ({ id, kind: parent === null ? 'souls:place@1' : 'yard:small@1', parent, slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: null, soul: null, ...more });
+/** Along x at SPEED from T0; after a change it stands 2 m to the side. */
+const roamAt: RoamAt = (_walk, change, from, step, count) => Array.from({ length: count }, (_, i) => {
+  const t = Number(from) + i * Number(step), aside = change.length > 0;
+  return [Math.round((t - T0) / S * SPEED * 1000), 0, aside ? 2 * S : 0, 1_000_000, 0, SPEED * 1000, 0, aside ? 5 : 0, 0, 0].map(BigInt);
+}).flat();
+const roam = { walk: Uint8Array.of(1) };
+
+test('a look back has each moment of it as it was: placed in it, changed in it, on through a quiet, and taken away', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/history/' };
+  const at = (s: number) => T0 + s * S;
+  const changes: HistoryTransition[] = [
+    { at: at(3), nodes: [node('b.1', 'w.0', { roam })], removed: [], samples: [] },
+    { at: at(6), nodes: [node('a.1', 'w.0', { roam: { ...roam, change: Uint8Array.of(1), since: at(6.5) } })], removed: [], samples: [] },
+    { at: at(9), nodes: [], removed: ['b.1'], samples: [] },
+  ];
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number; until?: number }) {
+    const nodes = [node('w.0', null), node('a.1', 'w.0', { roam })];
+    // the bundle ends at 10 s and none comes after it: the world was quiet on to the window's end
+    const s: Seeked = { seq: m.seq, at: m.at, start: T0, length: 10 * S, next: null, nodes, samples: [], timeline: { from: T0, transitions: changes }, moved: rowsOver(roamAt, nodes, changes, T0, m.until!) };
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const h = new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' });
+  await h.chunks(T0 / TICK_US, at(20) / TICK_US, 200);
+  // the live world is an hour on, and its thing somewhere else
+  const live = new MovedBodies(), now = at(3600);
+  live.keep({ 'a.1': { from: now, rows: new Float64Array(2 * ROW).fill(9 * S) } }, () => ({ look: { kind: 'yard:small', look: null, size_mm: [400, 250, 400] }, frame: { p: [0, 0, 0], q: [1, 0, 0, 0] } }));
+  setMovedBodies(live);
+  const shown = (s: number) => Object.fromEntries(movedBodies(at(s) / 1000, h).map((b) => { const is = b.at(at(s) / 1000); return [b.id, [Math.round(is.x), Math.round(is.z)]]; }));
+  assert.deepEqual(shown(1), { 'a.1': [200, 0] });
+  assert.deepEqual(shown(5), { 'a.1': [1000, 0], 'b.1': [1000, 0] });
+  assert.deepEqual(shown(6.4), { 'a.1': [1280, 0], 'b.1': [1280, 0] }, 'a change that was said and does not hold yet');
+  assert.deepEqual(shown(8), { 'a.1': [1600, 2000], 'b.1': [1600, 0] });
+  assert.deepEqual(shown(9.5), { 'a.1': [1900, 2000] });
+  assert.deepEqual(shown(18), { 'a.1': [3600, 2000] }, 'past the last bundle it goes on');
+  assert.deepEqual(shown(2), { 'a.1': [400, 0] }, 'and back again');
+  assert.deepEqual(movedBodies(now / 1000).map((b) => b.id), ['a.1'], 'live again');
+  assert.deepEqual(movedBodies(at(1) / 1000), [], 'what is live says nothing of the past');
+  setMovedBodies(null);
+  assert.ok(movedBodies(0) === movedBodies(1), 'with none of them nothing is made for a picture');
+});
+
+test('a live page draws the moment it shows, some seconds behind the newest word', () => {
+  const m = new MovedBodies(), from = T0, rows = rowsOver(roamAt, [node('a.1', 'w.0', { roam })], [], from, from + 20 * S)!;
+  m.keep(rows, () => ({ look: { kind: 'yard:small', look: null, size_mm: [400, 250, 400] }, frame: { p: [0, 0, 0], q: [1, 0, 0, 0] } }));
+  for (const s of [0.05, 2, 11.37, 18]) { const t = (T0 + s * S) / 1000, [b] = m.at(t); assert.ok(Math.abs(b.at(t).x - s * SPEED) < 1e-6 + STEP_US / S, `${s}`); }
+});
