@@ -47,7 +47,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     night: { glow: 0.3, middle: 1, tight: 9 },
 
     // light volume, #9599 and #9600
-    volume: { strength: 10, reach: 60, shell: ['eden-ceramic', 'eden-glass'] },
+    volume: { strength: 10, reach: 60, color: '#ffd4a6', shell: ['eden-ceramic', 'eden-glass'] },
 
     // real lights near the camera, #9601
     glints: { lamps: 6 },
