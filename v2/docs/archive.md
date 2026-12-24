@@ -15,9 +15,9 @@ here: ten-second shipping (O3), serving a restored world (O12), search by Soul (
 A filtered fork starts with a real K5 checkpoint, often at a high effect sequence and with a pinned root other than
 `souls:place`. Its archive does not pretend to start at sequence zero. On first publication, the server captures
 its original sealed record-zero fork checkpoint before pruning can start. It validates CRC, hashes, full header
-identity and definition pins, the exact initial K4 boundary, and canonical replay agreement with the newest engine
-checkpoint and complete log. Missing required original source refuses by name; the engine still restores its newest
-checkpoint. Those exact original bytes are stored privately as `archive/base/<SHA-256>`. The head's optional field
+identity, that every kind in it is one the header pins or the world defines itself (#9805), the exact initial K4
+boundary, and canonical replay agreement with the newest engine checkpoint and complete log. Missing required
+original source refuses by name; the engine still restores its newest checkpoint. Those exact original bytes are stored privately as `archive/base/<SHA-256>`. The head's optional field
 5 binds that object. A legacy constructor explicitly refuses a based head; legacy heads and format-1 bundles
 retain their existing encoding and aligned windows.
 
@@ -133,6 +133,7 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    A leave is told only when the copy has the place it goes to, and a link only when the copy has its ends. A thing
    whose leave was not told is shown where it was until it lands; if the copy has its holder in flight then, that
    flight is put back first; a link such a thing owns, lost meanwhile, is made again when it lands (#8954).
+   A link that a thing in flight carries to a thing gone inside meanwhile ends when the first lands (#3915).
    With a closed kind the bundler keeps the whole world beside the public's copy, to know what comes out.
    A window with no public record writes no bundle, so
    **a still world writes nothing.** A bundle is a view: its format may change, and bundles are made again from the

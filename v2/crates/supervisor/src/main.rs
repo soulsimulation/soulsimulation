@@ -38,8 +38,8 @@ use supervisor::folder::Folder;
 use supervisor::health::{self, Event};
 use supervisor::wake::{Daemon, Program, Systemd, Waker};
 use supervisor::{
-    EXIT_BUILD_MISMATCH, EXIT_BUILD_MISSING, EXIT_HELD, EXIT_PIN_MISSING, World, build_hash,
-    build_path, held_refusal, pin, set_pin,
+    EXIT_ARCHIVE_UNREAD, EXIT_BUILD_MISMATCH, EXIT_BUILD_MISSING, EXIT_HELD, EXIT_PIN_MISSING,
+    World, build_hash, build_path, held_guard, held_refusal, pin, set_pin,
 };
 use supervisor::{alarm, sleep};
 
@@ -101,13 +101,23 @@ fn launch(root: &Path, world: &World) -> i32 {
         return held(root, &name, &why);
     }
     let fences = supervisor::archive_fences();
-    if let Err(e) = with_world_store(root, world, |s| {
-        supervisor::archive_guard(s, &fences, world)
-    })
-    .and_then(|r| r)
+    // The fence first: it says a world is archived whatever the store's settings. The list is the directory's own, so
+    // the guard needs no store generation; one that cannot be read refuses the pin, below.
+    let guarded = supervisor::archive_fence(&fences, world).and_then(|()| {
+        with_store(root, |s| supervisor::archive_guard(s, &fences, world)).and_then(|r| r)
+    });
+    // A world being handed over starts: the guard has seen in its row that it is not archived. The guard still names it,
+    // for `deploy archived`: a release leaves a world whose handover is pending as it is.
+    if let Err(e) = guarded
+        && e != directoryd::worlds::list::archive::HANDOFF_PENDING
     {
         // #7783: an archived world, or one whose fence is bad, is refused at every try: held, not retried.
-        return held(root, &name, &format!("archive: {e}"));
+        if held_guard(&e) {
+            return held(root, &name, &format!("archive: {e}"));
+        }
+        // Not known now. It may be archived, so nothing starts; the trouble may pass, so the unit tries again.
+        eprintln!("launch: archive.unread: {e}");
+        return EXIT_ARCHIVE_UNREAD;
     }
     let pinned = with_world_store(root, world, |s| pin(s, root, world)).and_then(|r| r);
     let (build, from) = match pinned {
@@ -335,7 +345,12 @@ fn run(args: &[String]) -> Result<i32, String> {
                 let record = alarm::Record::load(s, &machine)?;
                 let armed = record.alarms.values().filter(|d| d.is_some()).count();
                 println!("alarms: {armed} armed of {}", record.alarms.len());
-                Daemon::new(record).run(&rx, waker.as_mut(), now_us);
+                for line in &record.unread {
+                    eprintln!("alarms: damaged line {line}");
+                }
+                Daemon::new(record)
+                    .telling(root.clone(), supervisor::archive_fences())
+                    .run(&rx, waker.as_mut(), now_us);
                 Ok::<_, String>(())
             })??;
             Ok(0)
@@ -345,7 +360,14 @@ fn run(args: &[String]) -> Result<i32, String> {
             Ok(0)
         }
         Some("stopped") => {
-            sleep::stopped(&root.join("alarms.sock"), &world_arg(args)?.name())?;
+            let name = world_arg(args)?.name();
+            sleep::stopped(&root.join("alarms.sock"), &name)?;
+            // The daemon has the stop and wrote it: it holds. One missing here is only told later as `no-alarm`.
+            if let Err(e) = health::stopped(&root, &name, now_ms()) {
+                eprintln!(
+                    "supervisor: {name} is stopped, but its restart record was not written and may still say asleep: {e}"
+                );
+            }
             Ok(0)
         }
         Some("hash") => {

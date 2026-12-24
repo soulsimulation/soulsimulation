@@ -3,8 +3,10 @@
 //!
 //! A body on its way holds only its place, and has done nothing at the thing yet. An act by another is refused for it
 //! only when it could make the walk end wrong: it moves, takes or removes the thing, it takes or fills that place or one
-//! the walker's act needs empty, or it writes a field or a link that act needs or writes. Any other goes ahead (a tune
-//! called while listeners walk to their seats, a card played while a guest walks up). It is read from the acts' own
+//! the walker's act needs empty, or it writes a field or a link that act needs or writes. Two acts that both only add
+//! their actor to one link spoil each other only when the link has no room for both: its entry says how many it takes
+//! (`most`), and who is there and who is let in and still on the way count ([`super::Forms::full`]). Any other goes
+//! ahead (a tune called while listeners walk to their seats, a card played while a guest walks up). It is read from the acts' own
 //! entries, so it is one rule for every kind. An act the forms know only by its steps (no entry was given, or a long
 //! form's stages) counts as changing everything.
 //!
@@ -44,6 +46,11 @@ pub(super) struct Touch {
     needs: BTreeSet<Part>,
     /// Its fields and links the act writes.
     writes: BTreeSet<Part>,
+    /// The links it only adds its actor to, each with whether by its Soul and how many the entry lets there be: none it
+    /// also takes down or passes on.
+    adds: BTreeMap<Name, (bool, Option<u64>)>,
+    /// The links its needs read of anybody, not of its actor alone (`"end": "actor"`).
+    anybodys: BTreeSet<Name>,
     /// The places it takes or fills, by thing and slot.
     places: BTreeSet<(Id, u64)>,
     /// The places of its thing, by slot, that its needs read as free and that it does not take itself: one it takes is
@@ -107,11 +114,11 @@ pub fn chosen<'a>(form: &'a Json, args: &Args) -> Vec<(&'a str, Id, &'a Json)> {
 /// does not list it: the list is what the world picks among, and it cannot name a creator's kind. It can when all it
 /// does with the thing is:
 ///
-/// - move an amount into it or out of it: the thing's own entry has to declare that field, and those are returned;
+/// - move an amount into it: the thing's own entry has to declare that field, and those are returned;
 /// - put it into a place, or take it out of the act's own thing into the hand: the place's own list says what goes there.
 ///
-/// `None` when it does anything else with it (burns a log, posts a letter) or nothing (a rubbing is taken of it): then
-/// only the list says what the thing has to be.
+/// `None` when it does anything else with it (draws an amount out of it, burns a log, posts a letter) or nothing (a
+/// rubbing is taken of it): then only the list says what the thing has to be.
 pub fn told_by_use<'a>(form: &'a Json, key: &str) -> Option<Vec<&'a str>> {
     let is = |v: Option<&Json>| v.and_then(|v| v.get("arg")).and_then(Json::str) == Some(key);
     let select = (form.get("takes")).and_then(|t| t.get(key)?.get("select"));
@@ -126,12 +133,10 @@ pub fn told_by_use<'a>(form: &'a Json, key: &str) -> Option<Vec<&'a str>> {
         let field = |k: &str| e.get(k).and_then(Json::str);
         match e.get("change").and_then(Json::str) {
             Some("transfer") => {
-                if is(e.get("from")) {
-                    fields.push(field("field")?);
+                if is(e.get("from")) || !is(e.get("into")) {
+                    return None;
                 }
-                if is(e.get("into")) {
-                    fields.push(field("into_field").or(field("field"))?);
-                }
+                fields.push(field("into_field").or(field("field"))?);
             }
             Some("reparent") if is(e.get("what")) => {
                 if field("into") == Some("actor_hand") && !from_this {
@@ -225,8 +230,15 @@ impl Touch {
                 let fields = named(need, &["field", "fields"], act.args)?;
                 t.needs.extend(fields.into_iter().map(Part::Field));
             }
+            let own = need.get("end").and_then(Json::str) == Some("actor");
             for l in named(need, &["link"], act.args)? {
-                t.needs.insert(link(&l)?);
+                let part = link(&l)?;
+                if let Part::Link(ty) = &part
+                    && !own
+                {
+                    t.anybodys.insert(ty.clone());
+                }
+                t.needs.insert(part);
             }
         }
         for need in &t.needs {
@@ -265,6 +277,26 @@ impl Touch {
         }
         for e in effects {
             t.effect(act.node, e, &field)?;
+        }
+        for e in effects {
+            if let Effect::Link {
+                ty,
+                soul,
+                most,
+                next: None,
+            } = e
+            {
+                t.adds.insert(ty.clone(), (*soul, *most));
+            }
+        }
+        for e in effects {
+            if let Effect::Unlink { ty, .. }
+            | Effect::Link {
+                ty, next: Some(_), ..
+            } = e
+            {
+                t.adds.remove(ty);
+            }
         }
         let needs = form.get("needs").and_then(Json::arr).unwrap_or(&[]);
         t.empty = needs
@@ -325,6 +357,13 @@ impl Touch {
             Effect::Link { ty, .. } | Effect::Unlink { ty, .. } => {
                 self.writes.insert(Part::Link(ty.clone()));
             }
+            // #9211: the tie, and the fields of its own the thing clears with it.
+            Effect::Tie { ty, clears, .. } => {
+                self.writes.insert(Part::Link(ty.clone()));
+                for (n, _) in clears {
+                    self.writes.insert(field(*n)?);
+                }
+            }
             // In the actor's hands, where it stands, or later: nothing of the thing now.
             Effect::Make { .. }
             | Effect::RemoveHeld { .. }
@@ -371,6 +410,11 @@ impl Touch {
         &self.empty
     }
 
+    /// The links the act only adds its actor to: whether by its Soul, and how many its entry lets there be.
+    pub fn adds(&self) -> &BTreeMap<Name, (bool, Option<u64>)> {
+        &self.adds
+    }
+
     /// Whether the act only gives up what the actor has there: a leave.
     pub fn gives_up(&self) -> bool {
         self.gives_up
@@ -396,17 +440,94 @@ impl Touch {
     }
 
     /// Whether this act, done at `node`, could make the end of a walk wrong: that of a body whose act is `walker`, done
-    /// at `at`, on its way to `places`.
-    pub fn spoils(&self, node: Id, walker: &Touch, at: Id, places: &[(Id, u64)]) -> bool {
+    /// at `at`, on its way to `places`. `full`: the links this act adds its actor to that have no room for it beside
+    /// those there and those coming ([`super::Forms::full`]).
+    pub fn spoils(
+        &self,
+        node: Id,
+        walker: &Touch,
+        at: Id,
+        places: &[(Id, u64)],
+        full: &BTreeSet<Name>,
+    ) -> bool {
         let used = |t: Id| t == at || places.iter().any(|(p, _)| *p == t);
+        let both_fit = |part: &Part| match part {
+            Part::Link(ty) => {
+                self.adds.contains_key(ty)
+                    && walker.adds.contains_key(ty)
+                    && !walker.anybodys.contains(ty)
+                    && !full.contains(ty)
+            }
+            Part::Field(_) => false,
+        };
         (self.moves && used(node))
             || self.things.iter().any(|t| used(*t))
             || places.iter().any(|p| self.places.contains(p))
             || walker.empty.iter().any(|s| self.places.contains(&(at, *s)))
             || (at == node
-                && self
-                    .writes
-                    .iter()
-                    .any(|w| walker.needs.contains(w) || walker.writes.contains(w)))
+                && self.writes.iter().any(|w| {
+                    (walker.needs.contains(w) || walker.writes.contains(w)) && !both_fit(w)
+                }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use replica::ids::Scope;
+    use replica::rules::json::parse;
+
+    /// #9214: a body walks to one place of a thing for an act that needs another of its places empty. An act that takes
+    /// either would make the walk end wrong, from wherever it is done; one that takes a third, or the same place of
+    /// another thing, would not, nor would it for a walker whose act needs no other place.
+    #[test]
+    fn an_act_that_takes_a_place_the_walker_needs_empty_spoils_its_walk() {
+        let id = |n| Id::new(Scope([0x92; 16]), n).expect("an id");
+        let (here, there) = (id(1), id(2));
+        let entry = parse(
+            r#"{"kind": "test:bench", "slots": {"left": {"most": 1}, "right": {"most": 1}, "end": {"most": 1}},
+                "forms": {
+                  "alone": {"needs": [{"need": "slot_free", "slot": "left"}, {"need": "slot_free", "slot": "right"}]},
+                  "join": {"needs": [{"need": "slot_free", "slot": "left"}]}}}"#,
+        )
+        .expect("the entry");
+        let args = Args::new();
+        let sits = |form: &str, node: Id, slot: u64, on: Option<Id>| {
+            let act = Act {
+                node,
+                entry: &entry,
+                form,
+                args: &args,
+            };
+            let sit = Step::Sit {
+                slot,
+                lie: false,
+                stand: false,
+                on,
+            };
+            Touch::of(&act, &[sit], &[]).expect("told from the entry")
+        };
+        let (alone, join) = (sits("alone", here, 1, None), sits("join", here, 1, None));
+        let (walk, full) = ([(here, 1)], BTreeSet::new());
+        for (slot, wrong) in [(1, true), (2, true), (3, false)] {
+            let by_it = sits("join", here, slot, None);
+            assert_eq!(
+                by_it.spoils(here, &alone, here, &walk, &full),
+                wrong,
+                "{slot}"
+            );
+            let from_afar = sits("join", there, slot, Some(here));
+            assert_eq!(
+                from_afar.spoils(there, &alone, here, &walk, &full),
+                wrong,
+                "{slot}"
+            );
+            let elsewhere = sits("join", there, slot, None);
+            assert!(
+                !elsewhere.spoils(there, &alone, here, &walk, &full),
+                "{slot}"
+            );
+        }
+        assert!(!sits("join", here, 2, None).spoils(here, &join, here, &walk, &full));
     }
 }

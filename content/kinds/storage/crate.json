@@ -44,6 +44,17 @@
       570,
       570,
       470
+    ],
+    "solids_mm": [
+      [
+        0,
+        0,
+        285,
+        235,
+        0,
+        0,
+        510
+      ]
     ]
   },
   "forms": {
@@ -114,7 +125,7 @@
         {
           "change": "unlink",
           "link": "opener",
-          "from": "actor",
+          "from": "all",
           "event": "stopped_looking"
         }
       ]
@@ -184,7 +195,7 @@
     "opener": {
       "n": 1,
       "from": "soul",
-      "most": 1,
+      "most": 40,
       "audience": {
         "rule": "everyone"
       }

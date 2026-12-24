@@ -10,7 +10,7 @@ use replica::effects::{Header, Part, State, fixture_bytes};
 use replica::ids::{Hash, Id, Minter, Purpose, Scope};
 use replica::views::{Key, ORDER, Output, build, entry_part};
 use replica::world_model::Audience;
-use sim::log::{FileStore, Log, Mem};
+use sim::log::{FileStore, Log, Mem, crc32c};
 use sim::text::{Grade, Store};
 
 const HEADER: &str = include_str!("../../replica/fixtures/audience/header.diag");
@@ -451,13 +451,13 @@ fn a5_an_erasure_cut_short_is_finished_on_opening() {
         Store::open_mem(Mem::with(half), Mem::with(listed), Minter::new(scope)).expect("reopens");
     assert_eq!(name(again.read(gone, &[])), Err("removed"));
     assert_eq!(name(again.read(kept, &[])), Ok(ALOUD.as_bytes().to_vec()));
-    // A record changed with no erasure listed and bytes after it is corruption, refused by name and not trimmed.
+    // A record changed with no erasure listed costs its own words; nothing is trimmed, and what follows is read.
     let one = Mem::default();
     let s = Store::open_mem(one.clone(), Mem::default(), Minter::new(scope)).expect("opens");
-    s.write(BOARD.as_bytes(), Audience::Everyone, id(0xdd, 1))
-        .expect("written");
-    s.write(ALOUD.as_bytes(), Audience::Everyone, id(0xdd, 1))
-        .expect("written");
+    let said = [BOARD, ALOUD].map(|words| {
+        s.write(words.as_bytes(), Audience::Everyone, id(0xdd, 1))
+            .expect("written")
+    });
     drop(s);
     let mut bad = one.0.lock().unwrap().bytes.clone();
     let at = bad
@@ -465,8 +465,160 @@ fn a5_an_erasure_cut_short_is_finished_on_opening() {
         .position(|w| w == BOARD.as_bytes())
         .expect("the words");
     bad[at] ^= 1;
-    assert_eq!(
-        name(Store::open_mem(Mem::with(bad), Mem::default(), Minter::new(scope)).map(|_| ())),
-        Err("text-corrupt")
-    );
+    let (whole, text) = (bad.len(), Mem::with(bad));
+    let s = Store::open_mem(text.clone(), Mem::default(), Minter::new(scope)).expect("opens");
+    assert_eq!(name(s.read(said[0], &[])), Err("text-unknown"));
+    assert_eq!(name(s.read(said[1], &[])), Ok(ALOUD.as_bytes().to_vec()));
+    assert_eq!(text.0.lock().unwrap().bytes.len(), whole);
+}
+
+/// Where each record of a file starts, and the file's end.
+fn starts(b: &[u8]) -> Vec<usize> {
+    let mut at = vec![0];
+    while *at.last().unwrap() < b.len() {
+        let here = *at.last().unwrap();
+        let len = u32::from_le_bytes(b[here..here + 4].try_into().unwrap()) as usize;
+        at.push(here + 8 + len);
+    }
+    at
+}
+
+/// Three sentences, the first two hidden: the bytes of both files, and the references.
+fn three_words(scope: Scope) -> (Vec<u8>, Vec<u8>, [Id; 3]) {
+    let (text, list) = (Mem::default(), Mem::default());
+    let store = Store::open_mem(text.clone(), list.clone(), Minter::new(scope)).expect("opens");
+    let ids = ["one", "two", "three"].map(|words| {
+        store
+            .write(words.as_bytes(), Audience::Everyone, id(0xdd, 1))
+            .expect("written")
+    });
+    for r in &ids[..2] {
+        store
+            .remove(*r, id(0xaa, 1), 7, Grade::Hidden)
+            .expect("hidden");
+    }
+    drop(store);
+    let bytes = |m: &Mem| m.0.lock().unwrap().bytes.clone();
+    (bytes(&text), bytes(&list), ids)
+}
+
+/// A record whose length is damaged so that it seems to run to the file's end, or past it, is damage and no torn end
+/// when a whole record follows: nothing is cut from either file. What a power cut leaves is still cut.
+#[test]
+fn a_damaged_length_is_never_taken_for_a_torn_end() {
+    let scope = Scope([0x5e; 16]);
+    let (text, list, ids) = three_words(scope);
+    let open = |text: &[u8], list: &[u8]| {
+        let (text, list) = (Mem::with(text.to_vec()), Mem::with(list.to_vec()));
+        let opened = Store::open_mem(text.clone(), list.clone(), Minter::new(scope));
+        let left = |m: &Mem| m.0.lock().unwrap().bytes.clone();
+        (name(opened), left(&text), left(&list))
+    };
+    // The length of the record at `at` made `len`.
+    let damaged = |b: &[u8], at: usize, len: usize| {
+        let mut b = b.to_vec();
+        b[at..at + 4].copy_from_slice(&(len as u32).to_le_bytes());
+        b
+    };
+    for past in [0, 1, 1 << 30] {
+        let at = starts(&text)[1];
+        let bad_text = damaged(&text, at, text.len() - at - 8 + past);
+        let bad_list = damaged(&list, 0, list.len() - 8 + past);
+        for (one, other) in [
+            (&bad_text, &list),
+            (&text, &bad_list),
+            (&bad_text, &bad_list),
+        ] {
+            let (opened, left_text, left_list) = open(one, other);
+            assert!(opened.is_ok(), "{past} past");
+            // Only the length was damaged, so all of it is known again.
+            assert_eq!(left_text, text, "{past} past: the words are not cut");
+            assert_eq!(left_list, list, "{past} past: the list is not cut");
+        }
+    }
+    // Words that hold a record, or only the head of one, are not taken: one found after damage is always the store's own.
+    let store = open(&text, &list).0.expect("opens");
+    let say = |words: &[u8]| name(store.write(words, Audience::Everyone, id(0xdd, 1)));
+    let held = [&b"said: "[..], &text[..starts(&text)[1]], &b"."[..]].concat();
+    assert_eq!(say(&held), Err("text-holds-a-record"));
+    let mut unchecked = held.clone();
+    unchecked[6 + 4] ^= 1;
+    assert_eq!(say(&unchecked), Err("text-holds-a-record"));
+    // One that begins a byte before the words, in the last byte of their author's id: its length is 256.
+    let mut before = [&[1, 0, 0][..], &[0; 4], &text[8..starts(&text)[1]]].concat();
+    before.resize(3 + 4 + 256, b'.');
+    assert_eq!(say(&before), Err("text-holds-a-record"));
+    // One whose body would end past the words.
+    before[1] = 1;
+    assert_eq!(say(&before), Err("text-holds-a-record"));
+    let listed = &list[..starts(&list)[1]];
+    for taken in [&[0; 300][..], &held[7..], listed, &[1; 300], &[255; 300]] {
+        assert!(say(taken).is_ok(), "{taken:?}");
+    }
+    // A power cut takes the end: the last record from any byte on.
+    let last = starts(&text)[2];
+    for end in last + 1..text.len() {
+        let (opened, left, _) = open(&text[..end], &list);
+        let store = opened.expect("opens");
+        assert_eq!(left.len(), last, "cut at {end}");
+        assert_eq!(name(store.read(ids[2], &[])), Err("text-unknown"));
+        assert_eq!(name(store.read(ids[1], &[])), Err("removed"));
+    }
+    let last = starts(&list)[1];
+    for end in last + 1..list.len() {
+        let (opened, _, left) = open(&text, &list[..end]);
+        let store = opened.expect("opens");
+        assert_eq!(left.len(), last, "cut at {end}");
+        assert_eq!(name(store.read(ids[0], &[])), Err("removed"));
+        assert_eq!(name(store.read(ids[1], &[])), Ok(b"two".to_vec()));
+    }
+}
+
+/// An erased record is taken whatever its checksum (an erasure cut short), but not when its length is damaged so that it
+/// ends where a later record does: the words between are not wiped.
+#[test]
+fn an_erased_record_with_a_damaged_length_takes_no_other_with_it() {
+    let scope = Scope([0x5f; 16]);
+    let (text, list, ids) = three_words(scope);
+    let (text, list) = (Mem::with(text), Mem::with(list));
+    let store = Store::open_mem(text.clone(), list.clone(), Minter::new(scope)).expect("opens");
+    store
+        .remove(ids[0], id(0xaa, 1), 8, Grade::Erased)
+        .expect("erased");
+    drop(store);
+    let bytes = |m: &Mem| m.0.lock().unwrap().bytes.clone();
+    let (whole, list) = (bytes(&text), bytes(&list));
+    for end in [2, 3] {
+        let mut bad = whole.clone();
+        let len = (starts(&whole)[end] - 8) as u32;
+        bad[..4].copy_from_slice(&len.to_le_bytes());
+        let text = Mem::with(bad.clone());
+        let opened = Store::open_mem(text.clone(), Mem::with(list.clone()), Minter::new(scope));
+        assert!(opened.is_ok(), "to record {end}");
+        assert!(bytes(&text) == whole, "nothing is wiped or cut");
+    }
+}
+
+/// Only words are looked at for the head of a record: an upload's record is the store's own bytes alone, and by chance
+/// its checksum and its size read as one. This upload's do.
+#[test]
+fn an_upload_is_taken_whatever_its_record_reads_as() {
+    let (scope, author, bytes) = (Scope([1; 16]), id(0xdd, 1), [7u8; 300]);
+    let reads_as_a_head = |counter: &u64| {
+        let mut body = vec![2];
+        body.extend_from_slice(&scope.0);
+        body.extend_from_slice(&counter.to_le_bytes());
+        body.extend_from_slice(&[0; 25]);
+        body.extend_from_slice(&author.scope().0);
+        body.extend_from_slice(&author.counter().to_le_bytes());
+        body.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        let len = (body.len() as u32).to_le_bytes();
+        let crc = crc32c(crc32c(0, &len), &body);
+        (74..1 << 20).contains(&crc)
+    };
+    let counter = (0..1 << 20).find(reads_as_a_head).expect("one in 4,096");
+    let minter = Minter::at(scope, counter);
+    let store = Store::open_dir(&dir("upload-head"), minter).expect("opens");
+    let taken = store.upload(&bytes, Audience::Everyone, author);
+    assert_eq!(name(taken), Ok(Id::new(scope, counter).expect("an id")));
 }

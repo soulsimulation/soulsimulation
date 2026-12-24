@@ -14,7 +14,7 @@ What stays here:
 - **`pin.mjs`, the pick-up.** `node v2/client/pin.mjs check` fetches each named release by hash (`gh`, signed in or
   `GH_TOKEN`, while that repository is internal), checks its kit's protocol against this repository's worlds and
   every file of it; `served --out <dir>` writes the served set a Souls release bundles (`release.sh bundle`);
-  `pin <x.y.z>` writes the pin for a release. `SOUL_RELEASE_FROM=<file or address>` takes the pinned file from a
+  `pin <x.y.z>` writes the pin for a release and keeps `minVersion`. `SOUL_RELEASE_FROM=<file or address>` takes the pinned file from a
   local build of soul's release workflow; its hash must still be the pin's.
 - **`served/serve.mjs` and `served/switch.mjs`**: how a world answers the served set, and how a machine switches to
   a release by version and hash with no Souls release (K43).

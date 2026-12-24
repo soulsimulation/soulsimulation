@@ -5,7 +5,7 @@
 # (`tools/ops/proxy/soul-game.caddy`, its addresses replaced), all on loopback. No model runs: the engine has no mind.
 #
 #   v2/tools/dev/run.sh [--port <n>] [--dir <folder>] [--host <name>] [--facts <file>] [--stock <file>] [--client <folder>]
-#   v2/tools/dev/run.sh --copy <template or export file> [--at <x,z>] [--port <n>] [--client <folder>]
+#   v2/tools/dev/run.sh --copy <template or export file> [--page] [--at <x,z>] [--port <n>] [--client <folder>]
 #
 # It prints `ready <url>` and runs until it is stopped (Ctrl-C or SIGTERM), which stops everything it started.
 # SIGUSR1, once it is ready, restarts the world server alone on the same folder and socket (the gateway reconnects; a
@@ -37,10 +37,15 @@
 #           by this checkout's entry for its kind; what this engine cannot read ends the run, saying what. What a public
 #           viewer of that world could not read stays out, and so do its Souls, its owners' names and its own name: the
 #           copy is `world-copy-<build>` (export-file.mjs).
+#   --page  with --copy: its address draws the world as soul.game does. The page (`apps/web`) is built from this checkout,
+#           in seconds and 30 MB, again only when something in the checkout changed; it needs `pnpm install` (600 MB)
+#           and `pnpm assets:pull` (270 MB, no account) first. So a kind whose own shape you changed is drawn changed;
+#           one the page has an older drawing of is not (docs/development.md, "Try an engine change"). One more program,
+#           the page's launcher, on port + 4, ends with the copy (copy-page.mjs, #9856).
 #   --at    with an export file, where Souls arrive (`<x>,<z>` in metres), in place of where the file has it.
 #
 # The world is at <url>/w/dev/: its agents' paths, its pairing and its stream, as soul.game's front door routes them.
-# The world page (apps/web, what soul.game draws) is not here: on soul.game the launcher serves it, and locally
+# The world page (apps/web, what soul.game draws) is here only for a copy (--page): on soul.game the launcher serves it, and locally
 # `tools/playtest/arena/new-engine/old-page.mjs` runs this command with the launcher and the front door in front of it
 # (#7508; docs/development.md, "A local world on the new engine"). Its creator is the test person Ada (any other
 # name is a test person who owns nothing). V2_SEED_SOULS=<n> seeds n test Souls on its open ground (a viewer bench's
@@ -59,12 +64,13 @@
 # Local only: loopback ports, its own folder, never a production world or its data.
 set -euo pipefail
 V2=$(cd "$(dirname "$0")/../.." && pwd)
-PORT=7400 HOST=127.0.0.1 DIR=$V2/../.local/v2-dev FACTS= BODIES= STOCK= CLIENT= COPY= EXPORT= AT= GIVEN= WORLD=dev
+PORT=7400 HOST=127.0.0.1 DIR=$V2/../.local/v2-dev FACTS= BODIES= STOCK= CLIENT= COPY= PAGE= EXPORT= AT= GIVEN= WORLD=dev
 CREATOR_NAME=${V2_CREATOR:-Ada}
 while [ $# -gt 0 ]; do
   case "$1" in
     --port) PORT=$2; shift 2 ;;
     --copy) [ "$#" -gt 1 ] || { echo "run.sh: --copy needs a template's name or a world's export file" >&2; exit 2; }; COPY=$2; shift 2 ;;
+    --page) PAGE=1; shift ;;
     --at) [[ "${2:-}" =~ ^-?[0-9]+(\.[0-9]+)?,-?[0-9]+(\.[0-9]+)?$ ]] || { echo "run.sh: --at needs <x>,<z> in metres" >&2; exit 2; }; AT=$2; shift 2 ;;
     --dir) GIVEN+=" $1" DIR=$2; shift 2 ;;
     --host) GIVEN+=" $1" HOST=$2; shift 2 ;;
@@ -72,11 +78,13 @@ while [ $# -gt 0 ]; do
     --facts) GIVEN+=" $1" FACTS=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --bodies) GIVEN+=" $1" BODIES=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --stock) GIVEN+=" $1" STOCK=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
-    *) sed -n '2,47p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,52p' "$0" >&2; exit 2 ;;
   esac
 done
 die() { echo "run.sh: $*" >&2; exit 1; }
 [[ "$PORT" =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65532 ] || die "--port is a number from 1024 to 65532"
+[ -z "$PAGE" ] || [ -n "$COPY" ] || die "--page goes with --copy"
+[ -z "$PAGE" ] || [ "$PORT" -le 65500 ] || die "--port is at most 65500 with --page"
 CADDY=${CADDY:-caddy}
 command -v "$CADDY" > /dev/null || die "caddy is not on PATH (CADDY names another)"
 command -v node > /dev/null || die "node is not on PATH"
@@ -104,6 +112,8 @@ if [ -n "$COPY" ]; then
   trap 'exit 0' INT TERM HUP
   node "$V2/tools/dev/copy.mjs" guard "$DIR" $$
   mkdir -p "$DIR/home" "$DIR/tmp"
+  # The drawn page first: what it lacks is said before the engine is built.
+  [ -z "$PAGE" ] || node "$V2/tools/dev/copy-page.mjs" build "$DIR" || exit 1
   if [ -n "$EXPORT" ]; then
     node "$V2/tools/dev/copy.mjs" read "$DIR" "$EXPORT" || die "that file is not copied (above)"
     FACTS=$DIR/facts.json AT=${AT:-$(cat "$DIR/at")}
@@ -314,6 +324,18 @@ start origin env -u AUTH_PROVIDER SOULS_WEB="$WEB" SOULS_DATA="$DIR" SOULS_CLIEN
   node "$V2/tools/origin/origin.mjs" "$DIR/public" "${ORIGIN#*:}" 127.0.0.1
 until_ready origin grep -q '^origin' logs/origin.log
 
+# The front door's other port is the page's launcher on soul.game. Here the origin takes it, or with --page a launcher:
+# loopback, the local test sign-in, its folder the copy's own, no world of its own and none to be made.
+FRONT=$ORIGIN
+if [ -n "$PAGE" ]; then
+  FRONT=127.0.0.1:$((PORT + 4))
+  node "$V2/tools/dev/copy-page.mjs" bind "$DIR" "$CLIENT" || die "the drawn page has no way to the copy (above)"
+  start page env BRAIN_MODE=fake SIM_PLACE_SHOTS_DRAW=0 SOULS_CUTOVER_BINDING="$DIR/page/binding.json" SOULS_V2_DIRECTORY="http://$DIRECTORY" \
+    node "$V2/../tools/world-launcher/launcher.mjs" --port "${FRONT#*:}" --public-origin "$BASE" --data "$DIR/page/launcher" --dev-auth \
+    --no-create-on-new-engine --new-engine-templates "$DIR/page/templates" --range "$((PORT + 5))-$((PORT + 6))" --web "$DIR/page/web" --mars-web "$V2/../mars/viewer/public"
+  until_ready page grep -q '^\[launcher\] http' logs/page.log
+fi
+
 # A copy says so in every answer: one header more in the front door's site block.
 SAYS=
 [ -z "$COPY" ] || SAYS="s|^	header {\$|	header X-Souls-Copy \"$COPY; build=$BUILD\"\\"$'\n'"&|"
@@ -323,7 +345,7 @@ SAYS=
   sed -e "s|https://soul.game|$BASE|" -e "s|/usr/local/lib/souls/web|$WEB|g" \
     -e "s|/var/lib/souls-routes/slugs|$DIR/slugs|g" -e "s|/var/lib/souls-routes|$DIR/routes|g" \
     -e "s|/var/lib/souls/models|$DIR/models|g" -e "s|localhost:7310|$DIRECTORY|g" -e "s|localhost:7320|$ORIGIN|g" -e "s|localhost:7330|$ORIGIN|g" \
-    -e "$SAYS" -e "s|localhost:@@PRODUCTION_PORT@@|$ORIGIN|g" -e "s|/srv/sim-worlds/production/apps/web|$V2/../apps/web|g" "$V2/tools/ops/proxy/soul-game.caddy"
+    -e "$SAYS" -e "s|localhost:@@PRODUCTION_PORT@@|$FRONT|g" -e "s|/srv/sim-worlds/production/apps/web|$V2/../apps/web|g" "$V2/tools/ops/proxy/soul-game.caddy"
 } > Caddyfile
 start caddy env XDG_CONFIG_HOME="$DIR/caddy" XDG_DATA_HOME="$DIR/caddy" "$CADDY" run --adapter caddyfile --config "$DIR/Caddyfile"
 until_ready caddy node -e 'fetch(process.argv[1]).then(async (r) => process.exit(r.ok && (await r.json()).world === process.argv[2] ? 0 : 1), () => process.exit(1))' \
@@ -359,6 +381,7 @@ if [ -n "$COPY" ]; then
   else
     echo "soul  none: the test Soul could not be paired (above); the world is served all the same"
   fi
+  [ -z "$PAGE" ] || echo "page  $BASE/w/$WORLD/   (open it in a browser: the world drawn by this checkout's page, live)"
   [ -z "$EXPORT" ] || echo "from  your file, its kinds as this checkout has them: $(cat left)"
   echo "end   Ctrl-C ends the copy: its programs, its Soul and its folder go"
 fi

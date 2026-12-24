@@ -6,7 +6,7 @@
 //! An act already let in is held to the same: what it needs of the thing is asked again as its effects land, when
 //! another has changed it since, so a slow one writes nothing on needs that no longer hold.
 //! `cargo test -p worldd --test acts act_while_walked -- --nocapture`.
-use super::table_leave::{Game, band, band_at, held_by, member, seated, start_of, table_at};
+use super::table_leave::{Game, One, band, band_at, held_by, member, seated, start_of, table_at};
 use super::*;
 
 /// Named arguments as an intent carries them.
@@ -228,11 +228,11 @@ fn lands(g: &Game, ty: &str, k: usize, sent: i64) -> i64 {
     g.when(|r| link_of(r, wheel(), ty, member(k)).is_some()) / 50_000 - sent
 }
 
-/// The table's `phase` (29) as last written.
-fn phase(r: &Replica) -> Option<Value> {
-    field(r, wheel(), PHASE)
+/// The table's `pile` (30) as last written.
+fn pile(r: &Replica) -> Option<Value> {
+    field(r, wheel(), PILE)
 }
-const PHASE: u64 = 29;
+const PILE: u64 = 30;
 
 /// An act that takes 15 s and needs nobody's card on top is let in while a Soul walks up, as it writes nothing that one
 /// needs. That Soul sits and puts itself on top before the act is done, so the act ends with the need's reason, that it
@@ -242,26 +242,26 @@ fn i9214_a_slow_act_writes_nothing_once_a_walker_has_changed_what_it_needs() {
     let t = table_at();
     let far = Vec3::new(t.x, 0, t.z - 12_000_000);
     let mut g = Game::from(vec![start_of(1), far]);
-    let was = phase(&g.now());
+    let was = pile(&g.now());
     let walker = g.sent(1, "test:sit_on_top", 2);
     let slow = g.sent(0, "test:tidy_up", 500);
     assert_eq!(walker(), vec![Ok(())], "the walker sits");
     let r = g.now();
     assert_eq!(linked(&r, wheel(), ":top", 2), 1, "and is on top");
     let slow = slow();
-    println!("#9214 the slow act: {slow:?}, phase {:?}", phase(&r));
+    println!("#9214 the slow act: {slow:?}, pile {:?}", pile(&r));
     let why = slow[0].clone().expect_err("refused as it lands");
     assert!(why.starts_with("already_linked: "), "{why}");
     assert!(
         why.contains("it changed before you were done") && why.contains("; next: "),
         "{why}"
     );
-    assert_eq!(phase(&r), was, "nothing written");
+    assert_eq!(pile(&r), was, "nothing written");
     // With nobody on top by its end, the same act is done.
     let mut g = Game::from(vec![start_of(1), far]);
     let slow = g.sent(0, "test:tidy_up", 500);
     assert_eq!(slow(), vec![Ok(())], "nothing changed");
-    assert_ne!(phase(&g.now()), was, "written");
+    assert_ne!(pile(&g.now()), was, "written");
     g.world.stop();
 }
 
@@ -451,5 +451,216 @@ fn i9214_four_walkers_over_a_restart_all_sit_and_play() {
     assert_eq!(a.len(), 12, "each answered once: {a:?}");
     assert!(a.iter().all(|(_, r)| r.is_ok()), "none refused: {a:?}");
     own_hands(&g, 4);
+    g.world.stop();
+}
+
+/// Content's band as written, but that a member 3 m off is not there yet (12 m): so one who sits at the card table, 6 m
+/// off, stands up and walks to join it, as a drummer at drums across the town does.
+const FAR_BAND: One = One {
+    entry: include_str!("../../../../../content/kinds/music/band.json"),
+    kind: "eden:band",
+    swaps: &[("\"within_mm\": 12000", "\"within_mm\": 3000")],
+    places: &[
+        (1, [-150, 0, 750], [-150, 750]),
+        (2, [-600, 0, -1_500], [-600, -1_500]),
+        (3, [0, 0, -500], [0, -500]),
+    ],
+};
+
+/// [`FAR_BAND`] with room for two seated players, and for one.
+const ROOM_FOR_TWO: One = One {
+    swaps: &[
+        ("\"within_mm\": 12000", "\"within_mm\": 3000"),
+        ("\"most\": 10,", "\"most\": 2,"),
+    ],
+    ..FAR_BAND
+};
+const ROOM_FOR_ONE: One = One {
+    swaps: &[
+        ("\"within_mm\": 12000", "\"within_mm\": 3000"),
+        ("\"most\": 10,", "\"most\": 1,"),
+    ],
+    ..FAR_BAND
+};
+
+/// [`ROOM_FOR_TWO`], its seated players joining only while somebody leads.
+const ROOM_FOR_TWO_LED: One = One {
+    swaps: &[
+        ("\"within_mm\": 12000", "\"within_mm\": 3000"),
+        ("\"most\": 10,", "\"most\": 2,"),
+        (
+            r#""join_seated_player": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [],"#,
+            r#""join_seated_player": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "linked", "link": "leader" }],"#,
+        ),
+    ],
+    ..FAR_BAND
+};
+
+/// Pip (0) 40 m off, Wren (1) by the card table, which it sits down at, and two within the band's reach (2, 3).
+fn far_and_near(one: One) -> Game {
+    let (b, t) = (band_at(), table_at());
+    let near = |x: i64| Vec3::new(b.x + x, 0, b.z + 1_500_000);
+    let starts = vec![
+        Vec3::new(t.x, 0, t.z - 40_000_000),
+        start_of(1),
+        near(0),
+        near(1_000_000),
+    ];
+    let mut g = Game::with_one(one, starts);
+    g.ok(1, "test:sit_in", 200);
+    g
+}
+
+fn plays(r: &Replica, k: usize) -> bool {
+    link_of(r, band(), ":seated_player", member(k)).is_some()
+}
+
+type Act = (usize, &'static str, Option<Id>, BTreeMap<u64, Value>);
+const JOIN: &str = "test:join_seated_player";
+
+fn asks(k: usize, verb: &'static str) -> Act {
+    (k, verb, Some(band()), BTreeMap::new())
+}
+
+/// `k` is refused the band's last place while member `by` walks to it: by name, told who comes and for about how long.
+fn no_room(g: &mut Game, k: usize, by: usize) {
+    let why = g.all_said(vec![asks(k, JOIN)], 20).remove(0);
+    let why = why.expect_err("no room for it");
+    println!("#9214 the last place, {k}: {why}");
+    assert!(why.starts_with("thing-reserved: "), "{why}");
+    let walker = replica::world_model::show(member(by));
+    let who = format!("is kept for {walker}, on its way to it, about ");
+    assert!(why.contains(&who), "names {walker}: {why}");
+    assert!(
+        why.ends_with("; next: ask again only if it turns back, or choose something else"),
+        "{why}"
+    );
+}
+
+/// The band takes ten seated players. While Pip walks 40 m to be one, Wren, seated elsewhere, asks seven times and gets
+/// in each time (its first makes it one, the rest keep it so), and nobody else is kept waiting while Wren itself walks.
+#[test]
+fn i9214_a_place_for_ten_lets_a_second_in_while_the_first_walks() {
+    let mut g = far_and_near(FAR_BAND);
+    let mut acts = vec![(0, asks(0, JOIN))];
+    // (its first walk is over by the second)
+    acts.push((20, asks(1, JOIN)));
+    acts.extend((0..6).map(|n| (200 + 40 * n, asks(1, JOIN))));
+    acts.push((25, asks(2, "test:join_leader")));
+    acts.push((30, asks(3, JOIN)));
+    let a = g.each_at(acts, 1_000);
+    println!("#9214 a place for ten: {a:?}");
+    assert_eq!(a.len(), 10, "each answered once: {a:?}");
+    assert!(a.iter().all(|(_, r)| r.is_ok()), "none refused: {a:?}");
+    let seen = g.after_each_part(|r| [0, 1, 3].map(|k| plays(r, k)));
+    assert!(
+        seen.contains(&[false, false, true]),
+        "the third joins while both walk: {seen:?}"
+    );
+    assert!(
+        seen.contains(&[false, true, true]),
+        "Wren joins while Pip walks: {seen:?}"
+    );
+    let r = g.now();
+    assert_eq!(linked(&r, band(), ":seated_player", 4), 3, "all three play");
+    assert_eq!(linked(&r, band(), ":leader", 4), 1, "and one leads");
+    g.world.stop();
+}
+
+/// Room for two, one there and Pip on its way to the last place: Wren, who would walk, and one near, who would not, are
+/// both refused in time. One refused holds nothing. When Pip turns back the place is free at once, and Wren has it.
+#[test]
+fn i9214_the_last_place_is_the_walkers_until_it_gives_up() {
+    let mut g = far_and_near(ROOM_FOR_TWO);
+    let a = g.all(vec![asks(2, JOIN)], 20);
+    assert!(a[0].is_ok(), "one is there: {a:?}");
+    let a = g.each_at(vec![(0, asks(0, JOIN))], 20);
+    assert!(a.is_empty(), "Pip walks: {a:?}");
+    no_room(&mut g, 1, 0);
+    no_room(&mut g, 3, 0);
+    // One who is a member already takes no more room.
+    let a = g.all_said(vec![asks(2, JOIN)], 20);
+    assert!(a[0].is_ok(), "a member stays one: {a:?}");
+    let t = table_at();
+    let back = point(Vec3::new(t.x, 0, t.z - 40_000_000));
+    let a = g.each_at(
+        vec![
+            (0, (0, "eden:walk", Some(ground()), back)),
+            (5, asks(1, JOIN)),
+        ],
+        400,
+    );
+    println!("#9214 Pip turns back: {a:?}");
+    assert!(
+        a.iter().any(|(k, r)| *k == 1 && r.is_ok()),
+        "Wren gets in: {a:?}"
+    );
+    let r = g.now();
+    let who: Vec<_> = (0..4).filter(|k| plays(&r, *k)).collect();
+    assert_eq!(who, vec![1, 2], "two play, as many as there is room for");
+    g.world.stop();
+}
+
+/// Pip's walk to the last place ends refused: the leader its join needs leaves while it walks (a leave waits on nobody).
+/// The place is reserved for nobody then: with a leader again, Wren has it.
+#[test]
+fn i9214_the_last_place_is_free_once_the_walkers_own_act_is_refused() {
+    let mut g = far_and_near(ROOM_FOR_TWO_LED);
+    let a = g.all(vec![asks(2, "test:join_leader")], 100);
+    assert!(a[0].is_ok(), "one leads: {a:?}");
+    let a = g.all(vec![asks(3, JOIN)], 20);
+    assert!(a[0].is_ok(), "one is there: {a:?}");
+    let pip = g.sent_to(0, JOIN, Some(band()), BTreeMap::new(), 20);
+    no_room(&mut g, 1, 0);
+    let a = g.all(vec![asks(2, "test:leave_leader")], 1_000);
+    assert!(a[0].is_ok(), "the leader leaves: {a:?}");
+    let why = pip().remove(0).expect_err("refused on arrival");
+    println!("#9214 the walker to the last place: {why}");
+    assert!(why.starts_with("not_linked: it changed "), "{why}");
+    assert!(!plays(&g.now(), 0), "and is no player");
+    let a = g.all(vec![asks(2, "test:join_leader")], 100);
+    assert!(a[0].is_ok(), "a leader again: {a:?}");
+    let a = g.all(vec![asks(1, JOIN)], 400);
+    assert!(a[0].is_ok(), "the place is free: {a:?}");
+    let r = g.now();
+    let who: Vec<_> = (0..4).filter(|k| plays(&r, *k)).collect();
+    assert_eq!(who, vec![1, 3], "two play");
+    g.world.stop();
+}
+
+/// The world stops while Pip walks to the last place and starts again: its walk holds nothing, and Wren has the place.
+#[test]
+fn i9214_the_last_place_is_free_after_a_restart() {
+    let mut g = far_and_near(ROOM_FOR_TWO);
+    let a = g.all(vec![asks(2, JOIN)], 20);
+    assert!(a[0].is_ok(), "one is there: {a:?}");
+    assert!(g.each_at(vec![(0, asks(0, JOIN))], 20).is_empty());
+    no_room(&mut g, 1, 0);
+    let mut g = g.reopen();
+    let a = g.all(vec![asks(1, JOIN)], 400);
+    assert!(a[0].is_ok(), "after a restart: {a:?}");
+    let r = g.now();
+    assert!(plays(&r, 1) && plays(&r, 2) && !plays(&r, 0), "those two");
+    g.world.stop();
+}
+
+/// A place with room for one is as it was: the second is refused while the first walks to it, and once it is there.
+#[test]
+fn i9214_a_place_for_one_refuses_a_second_while_the_first_walks() {
+    let mut g = far_and_near(ROOM_FOR_ONE);
+    assert!(g.each_at(vec![(0, asks(0, JOIN))], 20).is_empty());
+    no_room(&mut g, 1, 0);
+    let _ = g.all(Vec::new(), 1_000);
+    assert!(plays(&g.now(), 0), "the first has it");
+    let a = g.all(vec![asks(1, JOIN)], 400);
+    println!("#9214 a place for one: {a:?}");
+    assert!(a[0].is_err(), "no room: {a:?}");
+    assert_eq!(linked(&g.now(), band(), ":seated_player", 4), 1);
     g.world.stop();
 }

@@ -71,8 +71,7 @@ const JUG: &str = r#"{ "format": "souls-entry/1", "kind": "test:jug", "owner": "
   "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
     "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } } }"#;
 
-/// A kind the world's creator defines: a pot that holds water (a timed field: the only sort of a creator's kind an amount
-/// lands in). No form lists it.
+/// A kind the world's creator defines: a pot that holds water, in a timed field. No form lists it.
 const POT: &str = r#"{ "format": "souls-entry/1", "kind": "garden:pot", "owner": "thing",
   "motion": { "how": "one_hand" }, "loose": { "ever": true },
   "state": { "water": { "n": 28, "type": "timed", "unit": "count", "default": { "value": 5, "per_s": 0, "set_us": 0 },
@@ -102,7 +101,9 @@ pub(super) enum At {
 
 /// A served world with two Souls at (-30, 30) and (-28, 30) and `things`, each placed by the world's creator.
 async fn room(tag: &str, things: &[(&'static str, &str, At)]) -> Room {
-    room_of(tag, &[("stand", STAND), ("jug", JUG)], things).await
+    let bowl = JUG.replace("test:jug", "test:bowl");
+    let kinds = [("stand", STAND), ("jug", JUG), ("bowl", bowl.as_str())];
+    room_of(tag, &kinds, things).await
 }
 
 /// [`room`], with `kinds` of its own (each a name for its file, and its entry) beside the shipped ones.
@@ -117,10 +118,12 @@ pub(super) async fn room_of(
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     for file in [
         "storage/chest.json",
+        "storage/lockers.json",
         "containers/swap_shelf.json",
         "storage/barrel.json",
         "containers/hollow_stump.json",
         "containers/wall_niche.json",
+        "furniture/display_case.json",
     ] {
         let to = shipped.join(Path::new(file).file_name().unwrap());
         std::fs::copy(root.join(file), to).unwrap();
@@ -325,6 +328,15 @@ impl Room {
                 )
             })
             .collect()
+    }
+
+    /// Where Soul `who` stands: what its body is in, and its place there.
+    pub(super) fn stands(&self, who: usize) -> (Option<Id>, Vec3) {
+        let me = body_of(&self.w, self.w.souls[who]);
+        let copy = served_copy(&self.w).0;
+        let tree = copy.tree();
+        let n = tree.node(tree.handle(me).expect("there")).unwrap();
+        (n.parent(), n.place().expect("a place").position)
     }
 
     /// Refused as `name`, its words holding `says`, with nothing moved and nothing poured.
@@ -552,6 +564,44 @@ async fn a_creators_kind_is_right_by_name_where_the_act_tells_what_it_needs() {
     r.done(0, "test:smash", "stand", &[("jug", "pot")]);
 }
 
+/// An amount is drawn only from a thing of a kind the act lists: a bowl holds the same water and is on no list, so the
+/// stand draws none from it, in its holder's hand or on the ground. Into the bowl it pours: there the field it declares
+/// is enough.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_amount_is_drawn_only_from_a_kind_the_act_lists() {
+    let mut r = room(
+        "named-drawn",
+        &[
+            ("stand", "test:stand", At::Ground(-30, 27)),
+            ("jug", "test:jug", At::Ground(-31, 31)),
+            ("bowl", "test:bowl", At::Ground(-28, 31)),
+        ],
+    )
+    .await;
+    let none = "thing.none-selected";
+    r.done(1, "test:take", "bowl", &[]);
+    r.refused(
+        "test:draw",
+        "stand",
+        &[("jug", "bowl")],
+        none,
+        "is no test:jug",
+    );
+    r.done(0, "test:fill", "stand", &[("jug", "bowl")]);
+    assert_eq!(r.places()["bowl"].2, Some(int(6)), "poured into the bowl");
+    r.holds(1, "bowl");
+    r.done(1, "hands:set-down", "bowl", &[]);
+    r.refused(
+        "test:draw",
+        "stand",
+        &[("jug", "bowl")],
+        none,
+        "is no test:jug",
+    );
+    r.done(0, "test:draw", "stand", &[("jug", "jug")]);
+    assert_eq!(r.places()["jug"].2, Some(int(4)), "drawn from the jug");
+}
+
 /// The thing named was there as the act was asked, and is taken away before it lands: refused then, and it stays where
 /// it was put.
 #[tokio::test(flavor = "multi_thread")]
@@ -607,4 +657,54 @@ async fn what_is_only_pushed_goes_into_no_hand() {
     }
     r.done(0, "eden:push", "me", &[("thing", "barrel")]);
     r.holds(0, "barrel");
+}
+
+/// #10069: the lockers as they ship. What a Soul puts in at the open door is there behind the locked one, whose keeper
+/// alone unlocks it; at the open door again another Soul looks in and takes it out. The last place, at the far end, is
+/// put into and taken from as the first is.
+#[tokio::test(flavor = "multi_thread")]
+async fn lockers_hold_what_is_put_in_and_open_for_their_keeper() {
+    const FULL: [&str; 11] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"];
+    let mug = "eden:coffee_mug";
+    let mut things = vec![
+        ("lockers", "eden:lockers", At::Ground(-30, 27)),
+        ("mine", mug, At::Ground(-30, 31)),
+    ];
+    things.extend(FULL.map(|t| (t, mug, At::In("lockers", 0))));
+    let mut r = room("lockers", &things).await;
+    let inside = Some(r.made["lockers"]);
+    r.done(0, "eden:take", "mine", &[]);
+    let shut = "Its door is shut: open it first.";
+    r.refused("eden:put_in", "lockers", &[], "field_differs", shut);
+    r.done(0, "eden:open", "lockers", &[]);
+    r.done(0, "eden:put_in", "lockers", &[]);
+    assert_eq!(r.places()["mine"].0, inside, "put in");
+    r.done(0, "eden:close", "lockers", &[]);
+    r.done(0, "eden:lock", "lockers", &[]);
+    // Shut and locked: the other Soul neither unlocks it, opens it, looks in nor takes a thing out.
+    for (verb, why) in [
+        ("eden:unlock", "not_linked"),
+        ("eden:unlock_unkept", "already_linked"),
+        ("eden:open", "field_differs"),
+        ("eden:look_in", "field_differs"),
+        ("eden:take_out", "not-permitted"),
+    ] {
+        let got = r.act(1, verb, "lockers", &[]);
+        assert_eq!((got.kind, got.reason.as_str()), (2, why), "{verb}: {got:?}");
+    }
+    assert_eq!(r.places()["mine"].0, inside, "still there");
+    r.done(0, "eden:unlock", "lockers", &[]);
+    r.done(0, "eden:open", "lockers", &[]);
+    // At the open door the other Soul takes out what it sees once it has looked in, the last and the first.
+    let got = r.act(1, "eden:take_out", "lockers", &[]);
+    assert_eq!(
+        (got.kind, got.reason.as_str()),
+        (2, "not-permitted"),
+        "{got:?}"
+    );
+    r.done(1, "eden:look_in", "lockers", &[]);
+    for thing in ["mine", "a"] {
+        r.done(1, "eden:take_out", "lockers", &[("thing", thing)]);
+        r.holds(1, thing);
+    }
 }

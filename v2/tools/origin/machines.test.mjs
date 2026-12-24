@@ -3,7 +3,7 @@
 // machine to that machine's own origin. The launcher's fence uses the same check (tools/world-launcher/cutover.test.mjs).
 // The stand-in with real worlds: v2/tools/ops/tests/two-machines.sh.
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createServer, request } from 'node:http';
 import { networkInterfaces } from 'node:os';
@@ -337,4 +337,25 @@ test('with no machines list the origin passes nothing: a path is this machine\'s
   assert.equal((await ask(port, '/w/near/views/g1/pointer')).body, 'pointer of near');
   assert.equal((await ask(port, '/w/far/views/g1/pointer')).status, 404);
   assert.equal(alone.stats.passed, 0);
+});
+
+test('the connector starts with the list it had while the worlds\' table cannot be read, says so, and never with an empty one', () => {
+  const table = join(dir, 'mcp-table.json'), out = join(dir, 'mcp-kept.json'), script = fileURLToPath(new URL('../ops/proxy/mcp-worlds.mjs', import.meta.url));
+  const run = () => spawnSync(process.execPath, [script, table, out], { encoding: 'utf8', env: { ...process.env, SOULS_MACHINES: join(dir, 'none.json') } });
+  const good = (...names) => JSON.stringify({ schema: 'souls/world-routes/1', worlds: Object.fromEntries(names.map((n) => [n, route('http://127.0.0.1:7501')])) });
+  const damages = [() => writeFileSync(table, good('eden', 'garden').slice(0, 60)), () => writeFileSync(table, ''), () => writeFileSync(table, '{"schema":"other"}'), () => rmSync(table, { force: true })];
+  for (const damage of damages) {
+    damage(); const cold = run();
+    assert.notEqual(cold.status, 0, `no list to keep: ${damage}`); assert.match(cold.stderr, /no list to keep/); assert.equal(existsSync(out), false);
+  }
+  writeFileSync(table, good('eden', 'garden')); assert.equal(run().status, 0);
+  const list = readFileSync(out, 'utf8'); assert.deepEqual(Object.keys(JSON.parse(list)), ['eden', 'garden']);
+  for (const damage of damages) {
+    damage(); const again = run();
+    assert.equal(again.status, 0, `${damage}: ${again.stderr}`); assert.match(again.stderr, /cannot be read .*the last list stays, 2 worlds/); assert.equal(readFileSync(out, 'utf8'), list);
+  }
+  // a table that reads rules: a world that is gone from it, or whose row is bad, is not filled in from the kept list
+  writeFileSync(table, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: route('http://127.0.0.1:7502'), garden: { gateway: 7 } } }));
+  const mended = run(); assert.equal(mended.status, 0); assert.equal(mended.stderr, ''); assert.deepEqual(JSON.parse(readFileSync(out, 'utf8')), { eden: 'ws://127.0.0.1:7502/v2/ws' });
+  for (const was of ['{}', '[]', '{"eden":7}', '{"ed']) { writeFileSync(out, was); writeFileSync(table, ''); assert.notEqual(run().status, 0, `${was} is no list to start with`); }
 });

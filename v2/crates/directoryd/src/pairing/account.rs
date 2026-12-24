@@ -527,7 +527,11 @@ pub(super) fn route(
                     json!({"request":r.dto(),"approvalURL":format!("{}/pair?request={}",p.public_url,r.id),"delivery":"link","intervalSeconds":3}),
                 )
             }
-            "/v1/agent/account/requests/poll" => p.poll_login(&b),
+            // #9892: a fault of the directory's own ends no wait: the client asks again, as it does while pending.
+            "/v1/agent/account/requests/poll" => p.poll_login(&b).or_else(|e| {
+                crate::accounts::session::fault(e).ok_or(e)?;
+                Ok(json!({"request":{"id":b["requestId"],"status":"pending"},"fault":e}))
+            }),
             "/v1/agent/account/requests/cancel" => {
                 let r = p.login_request(text(&b, "requestId")?)?;
                 let s = text(&b, "pollSecret")?;
@@ -609,14 +613,21 @@ pub(super) fn route(
     let (status, body, note) = match result {
         Ok(value) => (200, value, "account-connection"),
         Err((e, device)) => (
-            if e == "method" {
+            if let Some(status) = crate::accounts::session::fault(e) {
+                status
+            } else if e == "method" {
                 405
             } else if e.starts_with("account.") || matches!(e, "signed-out" | "poll-secret") {
                 401
             } else {
                 409
             },
-            json!({"refused":e,"device":device}),
+            match crate::accounts::session::fault(e) {
+                Some(_) => {
+                    json!({"refused":e,"device":device,"detail":crate::accounts::session::FAULT_SAID})
+                }
+                None => json!({"refused":e,"device":device}),
+            },
             e,
         ),
     };

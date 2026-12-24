@@ -54,7 +54,8 @@ Approve the pairing code in the pairing card if the page is built. For a standal
 Soul repository with `node served/build.mjs --out .local/branch-client --version 99.0.1` and pass that folder to
 `run.sh --client <folder>`.
 
-To see a local world in the page, as soul.game draws it, start it with the launcher in front:
+To look at one change, a throwaway copy with its page is the shorter way: `v2/tools/dev/run.sh --copy pond-village --page`
+([below](#try-an-engine-change)). To see a local world that stays in the page, as soul.game draws it, start it with the launcher in front:
 
 ```sh
 pnpm --filter @souls/web build && pnpm assets:pull && pnpm build:viewer   # the page, its media and the people's character set
@@ -114,7 +115,8 @@ the new entry has is `form-unknown`. What it had before goes on working.
 
 ## Try an engine change
 
-To walk a Soul about in a world that runs your change, before anybody reviews it:
+To walk a Soul about in a world that runs your change, to the engine or to a kind of thing (its entry in
+`content/kinds`: how it looks, what it does), before anybody reviews it:
 
 ```sh
 v2/tools/dev/run.sh --copy pond-village
@@ -122,7 +124,9 @@ v2/tools/dev/run.sh --copy pond-village
 
 **Install first:** Node and `caddy` 2.10 ([Requirements](#requirements); some systems' own `caddy` package is too old), `rustup`
 (the build takes the toolchain `v2/rust-toolchain.toml` names) and a C compiler, and `gh`. `pnpm install` and the
-media are not needed. On Linux, `RUNNER_TEMP=<a folder> bash .github/scripts/install-caddy.sh` downloads the right
+media are needed only to see the copy drawn (`--page`, below). With engine programs already built for your kind of machine,
+neither `rustup` nor a compiler is needed: name their folder in `V2_BIN` and the replica package's in `V2_REPLICA_PKG`.
+On Linux, `RUNNER_TEMP=<a folder> bash .github/scripts/install-caddy.sh` downloads the right
 `caddy` there and prints the folder to put on your `PATH`. `run.sh` itself downloads the pinned Soul client with `gh`,
 so with your own GitHub sign-in when you have one; that sign-in is not handed to the copy. `--client <folder>` serves a client you built and downloads none.
 
@@ -152,6 +156,22 @@ on this machine alone, and their sign-in is gone with it. They use the copy's ow
 `--home`, an address of another world, `import` of a folder, and `cast up` without `--world <the copy's address>`.
 Give a file by its full path: the commands run in the copy's folder, not in yours. Their answers name `<folder>/soul`;
 where one still says `soul.mjs`, type `<folder>/soul` all the same, for `~/.souls/soul.mjs` is your own Soul's client.
+
+**To see the copy drawn,** add `--page`:
+
+```sh
+pnpm install --frozen-lockfile && pnpm assets:pull     # once: about 600 MB of packages, 270 MB of models, no account
+v2/tools/dev/run.sh --copy pond-village --page
+```
+
+The copy's address, on the line `page`, then shows the world as soul.game draws it, live, with the test Soul in it.
+The page is built from this checkout, in some seconds and 30 MB, and again only when something in the checkout has
+changed (the engine's source aside). It asks nothing of any address but the copy's, and ends with it.
+For a picture before and one after, put `?shot&eye=<x>,<y>,<z>&at=<x>,<y>,<z>` (metres) behind the address: the camera stays there.
+
+A kind whose shape you changed in its entry (`looks.shape` in `content/kinds`) is drawn with that shape, in a copy started
+after the change. The page has an older drawing of its own for about half of the kinds, a chair, a house or a balloon among them
+(`packages/world-compiler/src/core-kit`), and uses that one whatever the entry's shape says.
 
 To catch the Soul on its way, send `<folder>/soul act walk:<x>,<z>` without `--wait`, then the creator's command.
 
@@ -207,7 +227,7 @@ or the field, never a value, an id or a path. A copy takes a file of 256 MB and 
   over, the last lines of that program's log are printed first. A build under way when `run.sh` alone is killed goes on
   to its end. Only when `run.sh` and its watcher are killed together, or the power goes, does a `souls-copy.*` folder
   stay in the temporary folder, and possibly its programs.
-- The drawn world page is not served (see above): the address answers a Soul, not a browser.
+- Without `--page` the address answers a Soul, not a browser.
 
 ## Layout
 

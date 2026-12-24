@@ -108,6 +108,8 @@ pub mod trail;
 pub mod turn;
 mod whole;
 
+pub use whole::Reading;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -311,6 +313,36 @@ pub const HOIST_PACE: i64 = 1_000_000;
 pub const HOIST_LEAST: i64 = 12;
 pub const HOIST_MOST: i64 = 24;
 
+/// How far apart the rings are on which a place beside is looked for, µm ([`Carry::clear_aside`]).
+const RING: i64 = 100_000;
+/// How far apart the places are that all the looks between those rings take together, µm, and how many looks that is
+/// ([`shift_of`]).
+const FINE: i64 = 25_000;
+pub const SHIFTS: u32 = ((RING / FINE) * (RING / FINE)) as u32;
+
+/// #9719: how far the places of the `n`th look between the rings lie from whole rings along each axis, µm. Always in
+/// this one order, so that which place is found first follows from what stands there alone.
+pub fn shift_of(n: u32) -> Xz {
+    let side = RING / FINE;
+    let n = i64::from(n % SHIFTS);
+    [n % side * FINE, n / side * FINE]
+}
+
+/// The places out to `far` that lie whole rings from `shift` along both axes, nearest first, each as its distance and
+/// its direction (ppm of a unit step).
+fn places_between(shift: Xz, far: i64) -> Vec<(i64, [i64; 2])> {
+    let n = far / RING + 1;
+    let mut all: Vec<(i64, [i64; 2])> = (-n..=n)
+        .flat_map(|i| (-n..=n).map(move |j| [i * RING + shift[0], j * RING + shift[1]]))
+        .filter_map(|d| {
+            let r = len(d);
+            (r > 0 && r <= far).then(|| (r, d.map(|v| v * 1_000_000 / r)))
+        })
+        .collect();
+    all.sort_unstable();
+    all
+}
+
 type Corner<'a> = dyn FnMut(Xz, Id, &Quad, [i64; 2]) -> Option<Xz> + 'a;
 struct Detour<'a> {
     reaches: &'a dyn Fn(Xz) -> bool,
@@ -382,6 +414,10 @@ pub struct LiftClock {
     // Preserve the admitted height only while its support stays put.
     tilted_top: Option<i64>,
     missing_origin: bool,
+    /// Its landing was refused for somebody in its way, and is asked again (#9665).
+    pub held_off: bool,
+    /// A lift undone: it goes back along its own track to where the load lay (#9665).
+    pub undoes_lift: bool,
 }
 
 /// A lift's or a set-down's track (#5067): the carry's node goes from `from` at `t0` to `to` at `t1` (the open ground's
@@ -424,6 +460,7 @@ impl Hoist {
         let paused = now.checked_sub(last)?.saturating_sub(HOIST_TICK).max(0);
         self.t1 = self.t1.checked_add(paused)?;
         self.clock = LiftClock {
+            undoes_lift: true,
             ground: Some(ground),
             last: Some(last.checked_add(paused)?),
             paused,
@@ -2143,6 +2180,15 @@ impl Fixed {
             })
     }
 
+    /// The outlines that may meet the box `b` (`[x0, z0, x1, z1]`, µm: each one's own box does), with their heights, in
+    /// their order.
+    pub fn boxes_in(&self, b: [i64; 4]) -> Vec<(Quad, [i64; 2])> {
+        (self.near(b).into_iter())
+            .map(|k| (self.quads[k], self.heights[k]))
+            .filter(|(q, _)| crate::ground::scene::meets(bounds(q), b))
+            .collect()
+    }
+
     /// The indices of the outlines indexed in the cells that meet the box `b`, each once.
     fn near(&self, b: [i64; 4]) -> BTreeSet<usize> {
         let mut seen = BTreeSet::new();
@@ -2158,6 +2204,30 @@ impl Fixed {
             }
         }
         seen
+    }
+
+    /// Whether this is the very reading `other` is, with nothing read anew between them.
+    pub fn same_reading(&self, other: &Fixed) -> bool {
+        Arc::ptr_eq(&self.boxes, &other.boxes)
+    }
+
+    /// The outlines within about `far` of `q` with their heights, in an order of their own: two readings that give the
+    /// same have the same standing there (#10083).
+    pub fn about(&self, q: &Quad, far: i64) -> Vec<(Quad, [i64; 2])> {
+        let [x0, z0, x1, z1] = bounds(q);
+        let [x0, z0, x1, z1] = [x0 - far, z0 - far, x1 + far, z1 + far];
+        let near = self.near([x0, z0, x1, z1]);
+        // Those under its floor too: a crew that stands lower meets them ([`Fixed::seen_from`]).
+        let under = self.under.iter().copied().filter(|(q, _)| {
+            let [a0, c0, a1, c1] = bounds(q);
+            a0 <= x1 && a1 >= x0 && c0 <= z1 && c1 >= z0
+        });
+        let mut all: Vec<_> = (near.into_iter())
+            .map(|k| (self.quads[k], self.heights[k]))
+            .chain(under)
+            .collect();
+        all.sort_unstable();
+        all
     }
 
     /// The fixed outlines a walking body meets that meet the box `b` (`[x0, z0, x1, z1]`, µm), each once: for
@@ -3286,6 +3356,7 @@ impl Carry {
                 let t1 = at + hoist_time(h.at.0.y - to.0.y);
                 self.hoist = Some(Hoist {
                     clock: LiftClock {
+                        undoes_lift: true,
                         ground: Some(h.to.0.y - self.load.carried),
                         ..LiftClock::default()
                     },
@@ -3802,6 +3873,11 @@ impl Carry {
             .is_some_and(|h| h.phase != Phase::Lift && h.clock.waiting)
     }
 
+    /// Whether somebody keeps the load from coming down: on its way, or where only its landing's check saw them (#9665).
+    pub fn descent_stopped(&self) -> bool {
+        self.descent_waiting() || self.hoist.is_some_and(|h| h.clock.held_off)
+    }
+
     /// Continue the same vertical descent from its last written pose
     /// when a support was added or removed. Time already spent waiting
     /// cannot become motion. Preserve the original request and transfer.
@@ -3825,6 +3901,7 @@ impl Carry {
             self.bend = None;
             h.from = if h.at.1 == h.to.1 { h.at } else { h.to };
             h.clock.changed_rest = true;
+            h.clock.held_off = false;
             h.to.0.y += shift;
             h.rest.1.y += shift;
             h.floor += shift;
@@ -4717,6 +4794,22 @@ impl Carry {
         self.accepted_asides(here, fixed, bodies, |_, q, band| rests(q, band), most)
     }
 
+    /// The places between those of [`Carry::clear_asides`] (#9719), by its rules, each a whole number of rings from
+    /// `shift` along both axes ([`shift_of`]).
+    pub fn asides_between(
+        &self,
+        here: Option<((Vec3, Quat), Option<i64>)>,
+        fixed: &Fixed,
+        bodies: impl Fn(&Quad) -> BTreeSet<Id>,
+        rests: impl Fn(&Quad, [i64; 2]) -> bool,
+        most: usize,
+        shift: Xz,
+    ) -> R<Vec<Xz>> {
+        let far = 2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y);
+        let rests = |_, q: &Quad, band| rests(q, band);
+        self.search_asides(here, fixed, bodies, rests, most, (far, Some(shift)), None)
+    }
+
     /// As [`Carry::clear_asides`], allowing a caller to check a
     /// candidate's actual transfer before looking for the next one.
     pub fn accepted_asides(
@@ -4765,11 +4858,12 @@ impl Carry {
         most: usize,
         far: i64,
     ) -> R<Vec<Xz>> {
-        self.search_asides(here, fixed, bodies, rests, most, far, None)
+        self.search_asides(here, fixed, bodies, rests, most, (far, None), None)
     }
 
     /// Same plan, with an active holder. Reject impossible offsets before testing
     /// their geometry, and allow a single corner when a person bars the direct slide.
+    /// With `shift`, the places between those instead ([`Carry::asides_between`]).
     #[allow(clippy::too_many_arguments)]
     pub fn around_body<'a>(
         &self,
@@ -4780,6 +4874,7 @@ impl Carry {
         most: usize,
         reaches: &'a dyn Fn(Xz) -> bool,
         corner: &'a mut Corner<'a>,
+        shift: Option<Xz>,
     ) -> R<Vec<Xz>> {
         let far = 2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y);
         self.search_asides(
@@ -4788,7 +4883,7 @@ impl Carry {
             bodies,
             rests,
             most,
-            far,
+            (far, shift),
             Some(Detour { reaches, corner }),
         )
     }
@@ -4801,7 +4896,7 @@ impl Carry {
         bodies: impl Fn(&Quad) -> BTreeSet<Id>,
         mut rests: impl FnMut(Xz, &Quad, [i64; 2]) -> bool,
         most: usize,
-        far: i64,
+        (far, shift): (i64, Option<Xz>),
         mut detour: Option<Detour<'_>>,
     ) -> R<Vec<Xz>> {
         let (Some(landing), Some((under, turn))) = (
@@ -4842,7 +4937,6 @@ impl Carry {
             [707_107, -707_107],
             [923_880, -382_683],
         ];
-        const RING: i64 = 100_000;
         let mut found = Vec::new();
         let shifted = |d: [i64; 2]| landing.map(|p| [p[0] + d[0], p[1] + d[1]]);
         let (_, band) = load.as_held()?;
@@ -4857,138 +4951,146 @@ impl Carry {
         } else {
             far
         };
-        let mut rings = far / RING;
         let mut secondary = Vec::new();
-        for directions in [
-            ROUND,
-            [
-                [980785, 195090],
-                [831470, 555570],
-                [555570, 831470],
-                [195090, 980785],
-                [-195090, 980785],
-                [-555570, 831470],
-                [-831470, 555570],
-                [-980785, 195090],
-                [-980785, -195090],
-                [-831470, -555570],
-                [-555570, -831470],
-                [-195090, -980785],
-                [195090, -980785],
-                [555570, -831470],
-                [831470, -555570],
-                [980785, -195090],
+        let guided = detour.is_some();
+        let way = |r: i64, [cx, sz]: [i64; 2]| {
+            guided
+                || (1..=(r + RING - 1) / RING).all(|k| {
+                    let s = r.min(RING * k);
+                    free(&shifted([s * cx / 1_000_000, s * sz / 1_000_000]))
+                })
+        };
+        const HALF: [[i64; 2]; 16] = [
+            [980785, 195090],
+            [831470, 555570],
+            [555570, 831470],
+            [195090, 980785],
+            [-195090, 980785],
+            [-555570, 831470],
+            [-831470, 555570],
+            [-980785, 195090],
+            [-980785, -195090],
+            [-831470, -555570],
+            [-555570, -831470],
+            [-195090, -980785],
+            [195090, -980785],
+            [555570, -831470],
+            [831470, -555570],
+            [980785, -195090],
+        ];
+        // Each place as its distance and the direction it lies in, ppm of a unit step.
+        let rings = |n: i64, round: [[i64; 2]; 16]| -> Vec<(i64, [i64; 2])> {
+            let ring = |k: i64| round.map(|way| (RING * k, way));
+            (1..=n.min(primary / RING)).flat_map(ring).collect()
+        };
+        let looks = match shift {
+            None => [
+                rings(far / RING, ROUND),
+                rings(far / RING - primary / RING, HALF),
             ],
-        ] {
-            let mut r = RING;
-            while r <= primary && rings > 0 {
-                rings -= 1;
-                for [cx, sz] in directions {
-                    let d = [r * cx / 1_000_000, r * sz / 1_000_000];
-                    if let Some(extra) = detour.as_ref()
-                        && !(extra.reaches)(d)
-                    {
+            Some(by) => [places_between(by, primary), Vec::new()],
+        };
+        for look in looks {
+            for (r, toward) in look {
+                let d = toward.map(|v| r * v / 1_000_000);
+                if let Some(extra) = detour.as_ref()
+                    && !(extra.reaches)(d)
+                {
+                    continue;
+                }
+                // Between the rings the place itself is asked first: most fall there, and it costs less.
+                if shift.is_none() && !way(r, toward) {
+                    continue;
+                }
+                let target = shifted(d);
+                let below = resting(d)?;
+                let top = below[0] - under.y;
+                let contact = material.map(|p| [p[0] + d[0], p[1] + d[1]]);
+                if !borne_at_top(fixed, top, contact)
+                    || !self.box_borne(
+                        fixed,
+                        top,
+                        (Vec3::new(under.x + d[0], under.y, under.z + d[1]), turn),
+                    )
+                    || fixed.hit_but(&target, [top, band[1]], &[]).is_some()
+                    || (shift.is_some() && !way(r, toward))
+                {
+                    continue;
+                }
+                if let Some(extra) = detour.as_mut() {
+                    if !rests(d, &target, below) {
                         continue;
                     }
-                    let way = detour.is_some()
-                        || (1..=r / RING).all(|k| {
-                            let s = RING * k;
-                            free(&shifted([s * cx / 1_000_000, s * sz / 1_000_000]))
-                        });
-                    if !way {
-                        continue;
-                    }
-                    let target = shifted(d);
-                    let below = resting(d)?;
-                    let top = below[0] - under.y;
-                    let contact = material.map(|p| [p[0] + d[0], p[1] + d[1]]);
-                    if !borne_at_top(fixed, top, contact)
-                        || !self.box_borne(
-                            fixed,
-                            top,
-                            (Vec3::new(under.x + d[0], under.y, under.z + d[1]), turn),
-                        )
-                        || fixed.hit_but(&target, [top, band[1]], &[]).is_some()
-                    {
-                        continue;
-                    }
-                    if let Some(extra) = detour.as_mut() {
-                        if !rests(d, &target, below) {
-                            continue;
+                    let sweep = |a: Xz, b: Xz| -> Result<(), Option<Id>> {
+                        let q = shifted(a);
+                        let end = shifted(b);
+                        let dir = [b[0] - a[0], b[1] - a[1]];
+                        // A person already below can stay beneath a high leg.
+                        // After separation no later leg can cross that person.
+                        let allowed = bodies(&q);
+                        if !allowed.is_subset(&first) {
+                            return Err(None);
                         }
-                        let sweep = |a: Xz, b: Xz| -> Result<(), Option<Id>> {
-                            let q = shifted(a);
-                            let end = shifted(b);
-                            let dir = [b[0] - a[0], b[1] - a[1]];
-                            // A person already below can stay beneath a high leg.
-                            // After separation no later leg can cross that person.
-                            let allowed = bodies(&q);
-                            if !allowed.is_subset(&first) {
+                        let hit = |o: &Quad| {
+                            if !clear(o) {
                                 return Err(None);
                             }
-                            let hit = |o: &Quad| {
-                                if !clear(o) {
-                                    return Err(None);
-                                }
-                                if let Some(id) = bodies(o).difference(&allowed).next() {
-                                    return Err(Some(*id));
-                                }
-                                Ok(())
-                            };
-                            let n = (leg_distance(dir[0], dir[1]) + RING - 1) / RING;
-                            if n == 0 || n > (far + RING - 1) / RING {
-                                return Err(None);
-                            }
-                            for k in 1..=n {
-                                let p = shifted([a[0] + k * dir[0] / n, a[1] + k * dir[1] / n]);
-                                hit(&p)?;
-                            }
-                            for i in 0..4 {
-                                let j = (i + 1) % 4;
-                                if i128::from(q[j][0] - q[i][0]) * i128::from(dir[1])
-                                    != i128::from(q[j][1] - q[i][1]) * i128::from(dir[0])
-                                {
-                                    hit(&[q[i], q[j], end[j], end[i]])?;
-                                }
+                            if let Some(id) = bodies(o).difference(&allowed).next() {
+                                return Err(Some(*id));
                             }
                             Ok(())
                         };
-                        match sweep([0, 0], d) {
-                            Ok(()) => found.push(d),
-                            Err(None) => continue,
-                            Err(Some(id)) => {
-                                if secondary.len() < most
-                                    && let Some(m) = (extra.corner)(d, id, &landing, below)
-                                    && sweep([0, 0], m).is_ok()
-                                    && sweep(m, d).is_ok()
-                                {
-                                    secondary.push(d);
-                                }
+                        let n = (leg_distance(dir[0], dir[1]) + RING - 1) / RING;
+                        if n == 0 || n > (far + RING - 1) / RING {
+                            return Err(None);
+                        }
+                        for k in 1..=n {
+                            let p = shifted([a[0] + k * dir[0] / n, a[1] + k * dir[1] / n]);
+                            hit(&p)?;
+                        }
+                        for i in 0..4 {
+                            let j = (i + 1) % 4;
+                            if i128::from(q[j][0] - q[i][0]) * i128::from(dir[1])
+                                != i128::from(q[j][1] - q[i][1]) * i128::from(dir[0])
+                            {
+                                hit(&[q[i], q[j], end[j], end[i]])?;
                             }
                         }
-                    } else {
-                        // The track goes across at the held height before lowering.
-                        // The four strips swept by the edges close gaps between probes.
-                        let clear = (0..4).all(|i| {
-                            let j = (i + 1) % 4;
-                            let strip = [landing[i], landing[j], target[j], target[i]];
-                            let edge =
-                                [landing[j][0] - landing[i][0], landing[j][1] - landing[i][1]];
-                            i128::from(edge[0]) * i128::from(d[1])
-                                == i128::from(edge[1]) * i128::from(d[0])
-                                || free(&strip)
-                        });
-                        if clear && rests(d, &target, below) {
-                            found.push(d);
+                        Ok(())
+                    };
+                    match sweep([0, 0], d) {
+                        Ok(()) => found.push(d),
+                        Err(None) => continue,
+                        Err(Some(id)) => {
+                            if secondary.len() < most
+                                && let Some(m) = (extra.corner)(d, id, &landing, below)
+                                && sweep([0, 0], m).is_ok()
+                                && sweep(m, d).is_ok()
+                            {
+                                secondary.push(d);
+                            }
                         }
                     }
-                    if found.len() >= most {
-                        return Ok(found);
+                } else {
+                    // The track goes across at the held height before lowering.
+                    // The four strips swept by the edges close gaps between probes.
+                    let clear = (0..4).all(|i| {
+                        let j = (i + 1) % 4;
+                        let strip = [landing[i], landing[j], target[j], target[i]];
+                        let edge = [landing[j][0] - landing[i][0], landing[j][1] - landing[i][1]];
+                        i128::from(edge[0]) * i128::from(d[1])
+                            == i128::from(edge[1]) * i128::from(d[0])
+                            || free(&strip)
+                    });
+                    if clear && rests(d, &target, below) {
+                        found.push(d);
                     }
                 }
-                r += RING;
+                if found.len() >= most {
+                    return Ok(found);
+                }
             }
-            if !found.is_empty() || !secondary.is_empty() || rings == 0 {
+            if !found.is_empty() || !secondary.is_empty() {
                 break;
             }
         }

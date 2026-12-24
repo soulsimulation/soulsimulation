@@ -1,5 +1,6 @@
 //! #9563: two leaves of one crew wait at once while who is in the way of its part changes: each says who, and is told
 //! that its wait is over by its own step alone.
+use super::super::member_wait::leave_wire;
 use super::*;
 use replica::world_model::show;
 use std::collections::BTreeSet;
@@ -59,7 +60,8 @@ fn once(w: &Seeded, crew: Id, what: &str, done: impl Fn(&[Word]) -> bool) -> Vec
 
 /// Two crews of two hold the deck bay's frames in their slots, a beam between the frames. A frame needs both (this
 /// world's entry says two). Both holders of frame 2 ask to leave: each leave's own step is to take the frame out, which
-/// the beam hangs by. The beam goes, the one's step goes through, and it alone is told that its wait is over. Then the
+/// the beam hangs by. One is cancelled and asked again: what the other waits for is said again, though it is the same.
+/// The beam goes, the one's step goes through, and it alone is told that its wait is over. Then the
 /// other crew lowers frame 1 toward Souls 1 and 6, who stand one behind the other where it comes down, and both holders
 /// ask to leave as it turns: it stops at Soul 1, then, once that one is gone, at Soul 6, who stays until it is stopped
 /// held.
@@ -94,6 +96,24 @@ fn i9563_two_leaves_of_a_crew_wait_at_once_and_each_is_told_who_is_in_the_way_un
     let waits = once(&y.w, crews[1], "both wait for the beam", |said| {
         said.iter().flat_map(|s| &s.2).collect::<BTreeSet<_>>() == BTreeSet::from([&c, &d])
     });
+    assert!(
+        waits.iter().all(|s| (&*s.0, s.1) == ("support.none", None)),
+        "a beam in the way is no body: {waits:?}"
+    );
+    // One is cancelled: its wait is over, and a client that drops the crew's one wait at that hears the other's again.
+    let until = (world_tick(&y.w) + 400) * TICK_US;
+    leave_wire(&mut y.hands[4], crews[1], until, true);
+    let told = [word("", None, &[d]), word("support.none", None, &[c])];
+    let kept = once(&y.w, crews[1], "one cancelled, the other told", |said| {
+        said[waits.len()..] == told
+    });
+    let mut ends = [(); 2].map(|()| socket_end(&mut y.hands[4].s).kind);
+    ends.sort_unstable();
+    assert_eq!(ends, [1, 2], "the cancel taken, the leave stopped");
+    y.hands[4].send("activity:leave", crews[1], BTreeMap::new());
+    let waits = once(&y.w, crews[1], "both wait again", |said| {
+        said[kept.len()..].iter().any(|s| s.2.contains(&d))
+    });
     let beam = Yard::part(y.id("deck-beam-low-l"));
     y.ok(0, "part:unseat", beams, beam, "the beam unseated");
     let aside = [(0, (-3_072, -1_547)), (5, (-3_072, 1_547))];
@@ -105,10 +125,6 @@ fn i9563_two_leaves_of_a_crew_wait_at_once_and_each_is_told_who_is_in_the_way_un
     y.left([3, 4], "frame 2");
     let ended = words(&y.w, crews[1]).split_off(waits.len());
     println!("K9563 the beam is gone: {ended:?}");
-    assert!(
-        waits.iter().all(|s| (&*s.0, s.1) == ("support.none", None)),
-        "a beam in the way is no body: {waits:?}"
-    );
     let [over] = ended.as_slice() else {
         panic!("the wait of the one whose step went through is over: {ended:?}")
     };

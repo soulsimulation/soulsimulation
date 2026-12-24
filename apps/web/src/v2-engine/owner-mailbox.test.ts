@@ -65,7 +65,7 @@ test('a put the mailbox never answers fails visibly, and a late answer does not 
   const sock = fakeSocket(() => null);
   const box = new OwnerBox();
   const mb = new V2OwnerMailbox(async (self) => self.attach(box, sock, GRANT));
-  await assert.rejects(mb.send('hello', 20), /did not answer/);
+  await assert.rejects(mb.send('hello', 20), /it may have arrived\. Check before you send it again\./);
   assert.equal((await mb.read()).latest, null);
   sock.onText!(JSON.stringify({ sent: { id: 'late' } }));
   assert.equal((await mb.read()).latest, null);
@@ -180,6 +180,163 @@ test('#1330: the box socket down for OUTAGE_MS → unavailable, nothing of the a
   const sent = await mb.send('meet me by the well');
   assert.equal(sent.latest?.text, 'meet me by the well');
   assert.equal(sent.latest?.state, 'sent');
+});
+
+/** #9885: a box on a socket the test drops and brings back, as a phone does that puts the page away. */
+async function dropping(answer: (frame: string) => object | null = (f) => (f.startsWith('put ') ? { sent: { id: 'm1' } } : null)) {
+  const sock = Object.assign(fakeSocket(answer), { onOpen: null as ((o: boolean) => void) | null });
+  const mb = new V2OwnerMailbox(async (self) => self.attach(new OwnerBox(), sock, GRANT));
+  await mb.ready;
+  const say = (f: object) => sock.onText!(JSON.stringify(f));
+  const back = () => { sock.onOpen!(true); say({ agent: { grant: GRANT, connected: true, listening: true } }); };
+  back();
+  return { mb, say, back, drop: () => sock.onOpen!(false) };
+}
+
+test('#9885: a message open while the connection broke is marked: what the agent did with it meanwhile was told to nobody', async () => {
+  const { mb, say, back, drop } = await dropping();
+  await mb.send('walk to the library');
+  assert.equal((await mb.read()).latest?.missed, undefined, 'no break: nothing missed');
+  drop(); back();
+  let inbox = await mb.read();
+  assert.equal(inbox.latest?.missed, true);
+  assert.equal(inbox.latest?.state, 'sent');
+  assert.equal(inbox.queued, 0, 'not counted as waiting: that is not known');
+  // the agent says it reads it now: the break hid nothing of it
+  say({ mail: { id: 'm1', state: 'read' } });
+  inbox = await mb.read();
+  assert.equal(inbox.latest?.missed, undefined);
+  assert.deepEqual(inbox.doing, { phase: 'thinking' });
+  assert.equal(inbox.queued, 1);
+});
+
+test('#9885: a break after the agent read it: its act and its thinking are from before, and a note or the answer clears it', async () => {
+  const { mb, say, back, drop } = await dropping();
+  await mb.send('walk to the library');
+  say({ mail: { id: 'm1', state: 'read' } });
+  say({ doing: { seq: 1, verb: 'walk', phase: 'accepted' } });
+  assert.deepEqual((await mb.read()).doing, { phase: 'running', text: 'walk' });
+  drop(); back();
+  let inbox = await mb.read();
+  assert.equal(inbox.latest?.missed, true); assert.equal(inbox.latest?.state, 'delivered');
+  assert.equal(inbox.doing, undefined, 'neither walking nor thinking is claimed');
+  say({ note: { id: 'm1', reply: 'on my way' } });   // the gateway passes a note only while the message is open
+  inbox = await mb.read();
+  assert.equal(inbox.latest?.missed, undefined); assert.equal(inbox.latest?.progress, 'on my way');
+  drop(); back();
+  say({ close: { id: 'm1', state: 'done', outcome: 'arrived', reply: 'I am here.' } });
+  inbox = await mb.read();
+  assert.equal(inbox.latest?.missed, undefined); assert.equal(inbox.latest?.reply, 'I am here.');
+  drop(); back();
+  assert.equal((await mb.read()).latest?.missed, undefined, 'an answered message lost nothing');
+});
+
+test('#9885: a note after a break shows that the agent read a message this page still had as unread', async () => {
+  const { mb, say, back, drop } = await dropping();
+  await mb.send('walk to the library');
+  drop(); back();
+  say({ note: { id: 'm1', reply: 'on my way' } });
+  const inbox = await mb.read();
+  assert.equal(inbox.latest?.state, 'delivered'); assert.equal(inbox.latest?.progress, 'on my way'); assert.equal(inbox.latest?.missed, undefined);
+});
+
+test('#9885: a break while a message is being sent: it may have arrived, so the send never says only to try again', async () => {
+  const { mb, drop } = await dropping(() => null);
+  const sent = mb.send('walk to the library');
+  await mb.ready; drop();
+  await assert.rejects(sent, (e: Error) => /may have arrived/.test(e.message) && !/Try again/.test(e.message));
+});
+
+// a newer node has a sessionStorage of its own, which would hand one test's messages to the next
+test.beforeEach(() => void tab());
+
+/** #9885: what a gateway that keeps the messages' last state tells a page that signs in (gatewayd kept_mail.rs). */
+const READ = { mail: { id: 'm1', state: 'read', ago: 240 } }, NOTE = { note: { id: 'm1', reply: 'on my way' } };
+const CLOSE = { close: { id: 'm1', state: 'done', outcome: 'arrived', reply: 'I am at the library.' } }, KEPT = { kept: ['m1'] };
+
+test('#9885: what the agent did while the page was away shows when it is back: the read with its time, the note, the answer', async () => {
+  const { mb, say, back, drop } = await dropping();
+  await mb.send('walk to the library');
+  drop(); back(); say(KEPT);
+  let inbox = await mb.read();
+  assert.equal(inbox.latest?.missed, undefined, 'the gateway knows all of it: not read, and the card may say so');
+  assert.equal(inbox.latest?.state, 'sent'); assert.equal(inbox.queued, 1);
+  drop(); back(); say(READ); say(NOTE); say(KEPT);
+  inbox = await mb.read();
+  assert.equal(inbox.latest?.state, 'delivered'); assert.equal(inbox.latest?.progress, 'on my way'); assert.equal(inbox.latest?.missed, undefined);
+  const readAgo = Date.now() - inbox.latest!.readAt!;
+  assert.ok(readAgo >= 240_000 && readAgo < 245_000, `read when it was read, not when the page came back (${readAgo} ms ago)`);
+  drop(); back(); say(READ); say(CLOSE); say(KEPT);
+  inbox = await mb.read();
+  assert.equal(inbox.latest?.state, 'acknowledged'); assert.equal(inbox.latest?.reply, 'I am at the library.'); assert.equal(inbox.latest?.missed, undefined);
+});
+
+/** A tab's session storage: a page made anew over it is that tab reloaded. */
+function tab() {
+  const kept = new Map<string, string>();
+  Object.assign(globalThis, { sessionStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) } });
+  return kept;
+}
+
+test('#9885: after a reload the message is still on the card, with the read, the note and the answer it missed', async () => {
+  tab();
+  try {
+    const first = await dropping();
+    await first.mb.send('walk to the library');
+    const again = await dropping();
+    let inbox = await again.mb.read();
+    assert.equal(inbox.latest?.text, 'walk to the library'); assert.equal(typeof inbox.latest?.sentAt, 'number');
+    assert.equal(inbox.latest?.missed, true, 'an older gateway, or one that started since, says nothing: the card can\'t tell');
+    again.say(READ); again.say(NOTE); again.say(KEPT);
+    inbox = await again.mb.read();
+    assert.equal(inbox.latest?.state, 'delivered'); assert.equal(inbox.latest?.progress, 'on my way'); assert.equal(inbox.latest?.missed, undefined);
+    const third = await dropping();
+    third.say(READ); third.say(CLOSE); third.say(KEPT);
+    assert.equal((await third.mb.read()).latest?.reply, 'I am at the library.');
+    // an answered message whose answer nobody tells any more is not shown as one the page can't tell about
+    const fourth = await dropping();
+    assert.equal((await fourth.mb.read()).latest, null);
+    fourth.say(CLOSE);
+    assert.equal((await fourth.mb.read()).latest?.reply, 'I am at the library.');
+  } finally { tab(); }
+});
+
+test('#9885: a reload does not forget that the agent had read it, and a read told again leaves an answered one alone', async () => {
+  tab();
+  const first = await dropping();
+  await first.mb.send('walk to the library'); first.say({ mail: { id: 'm1', state: 'read' } });
+  const readAt = (await first.mb.read()).latest?.readAt;
+  const again = await dropping();
+  let inbox = await again.mb.read();
+  assert.equal(inbox.latest?.state, 'delivered'); assert.equal(inbox.latest?.readAt, readAt); assert.equal(inbox.latest?.missed, true, 'whether it answered since is not known');
+  again.say(CLOSE);
+  const third = await dropping();
+  third.say(READ);
+  assert.equal((await third.mb.read()).latest, null, 'answered, and the answer not told yet');
+  third.say(CLOSE);
+  inbox = await third.mb.read();
+  assert.equal(inbox.latest?.state, 'acknowledged'); assert.equal(inbox.latest?.reply, 'I am at the library.');
+});
+
+test('#9885: what a tab keeps of the messages goes with its time, and is no other Soul\'s', async () => {
+  const kept = tab();
+  try {
+    const first = await dropping();
+    await first.mb.send('walk to the library');
+    const [key] = [...kept.keys()];
+    assert.ok(key.includes(GRANT)); assert.equal(kept.size, 1);
+    const other = new V2OwnerMailbox(async (self) => self.attach(new OwnerBox(), fakeSocket(() => null), `soul-${'9'.repeat(32)}-0`));
+    assert.equal((await other.read()).latest, null);
+    const value = JSON.parse(kept.get(key)!);
+    kept.set(key, JSON.stringify({ ...value, who: 'somebody else' }));
+    assert.equal((await (await dropping()).mb.read()).latest, null, 'another account in this tab');
+    assert.equal(kept.size, 0, 'and its words leave the tab');
+    value.sent[0].at -= 31 * 60_000;
+    kept.set(key, JSON.stringify(value));
+    assert.equal((await (await dropping()).mb.read()).latest, null, 'too long ago');
+    kept.set(key, '{"broken');
+    assert.equal((await (await dropping()).mb.read()).latest, null);
+  } finally { tab(); }
 });
 
 test('#1330: a first connection that fails counts as down (a page opened during an outage)', async () => {

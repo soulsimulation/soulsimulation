@@ -461,6 +461,12 @@ fn send(
 
 /// The next answer's kind: 1 a receipt, 2 a refusal (with its reason).
 fn answer(s: &mut UnixStream) -> (u64, String) {
+    let (kind, reason, _) = answer_at(s);
+    (kind, reason)
+}
+
+/// [`answer`], and the world's version it was given at.
+fn answer_at(s: &mut UnixStream) -> (u64, String, u64) {
     // A progress answer (C20, sent as a walk's route is planned) is read past.
     let frame = loop {
         let mut len = [0u8; 4];
@@ -477,9 +483,16 @@ fn answer(s: &mut UnixStream) -> (u64, String) {
     let Some(Value::Map(a)) = m.get(&2) else {
         panic!("an answer")
     };
+    let at = match m.get(&1) {
+        Some(Value::Array(v)) => match v.get(3) {
+            Some(Value::Uint(sequence)) => *sequence,
+            _ => 0,
+        },
+        _ => 0,
+    };
     match (a.get(&3), a.get(&4)) {
-        (Some(Value::Uint(k)), Some(Value::Text(t))) => (*k, t.as_str().to_owned()),
-        (Some(Value::Uint(k)), _) => (*k, String::new()),
+        (Some(Value::Uint(k)), Some(Value::Text(t))) => (*k, t.as_str().to_owned(), at),
+        (Some(Value::Uint(k)), _) => (*k, String::new(), at),
         other => panic!("an answer: {other:?}"),
     }
 }
@@ -2053,6 +2066,72 @@ fn a_panic_on_the_clock_ends_the_process_at_once_and_the_next_start_ticks_on() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// #9833: a world whose store answers its history's writes with 403, at its start and later as it runs, goes on, and so
+/// does its archive once the store takes them, with no restart: `health.json` says `behind` with the fault meanwhile, then `current`, and
+/// keeps the count of its faults and the last one.
+// A real process on the real clock: the archiver's publishes, its waits and the health file's writes are real time.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn i9833_a_running_worlds_archive_outlives_a_store_that_refuses() {
+    use directoryd::directory::stand_in::{KEY_ID, StandIn};
+    use std::ffi::OsStr;
+    let d = scratch("i9833");
+    let (dir, body, root, ground) = seeded(&d);
+    let socket = d.join("s");
+    let env = [
+        ("AWS_ACCESS_KEY_ID", KEY_ID),
+        ("AWS_SECRET_ACCESS_KEY", "stand-in-secret"),
+    ];
+    let s = StandIn::start(1000).expect("a stand-in");
+    let spec = format!("{}/i9833", s.url("souls"));
+    let args = [
+        OsStr::new("--store"),
+        OsStr::new(&spec),
+        OsStr::new("--machine"),
+        OsStr::new("test-machine"),
+    ];
+    // Reads `health.json` until its archive says `state`; the deadline only stops a hung test.
+    let archive_until = |state: &str| -> String {
+        let want = format!("\"archive\":{{\"state\":\"{state}\"");
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let h = std::fs::read_to_string(dir.join("health.json")).unwrap_or_default();
+            if let Some(at) = h.find(&want) {
+                let rest = &h[at..];
+                return rest[..rest.find('}').expect("its end")].to_owned();
+            }
+            assert!(Instant::now() < end, "no archive {state}: {h}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    // Its history's first write is refused at the start: it serves meanwhile, and says so.
+    s.refuse_writes(usize::MAX, 403, "/header");
+    let mut w = serve_env(&dir, &socket, &args, &env);
+    w.line("listening");
+    let away = archive_until("behind");
+    assert!(away.contains("/header"), "{away}");
+    let mut c = connect(&socket);
+    walk(&mut c, body, root.scope(), ground, 1, -34, 30);
+    assert_eq!(answer(&mut c).0, 1, "the walk ends in a receipt");
+    s.refuse_writes(0, 403, "");
+    archive_until("current");
+    // Refused as it runs.
+    s.refuse_writes(usize::MAX, 403, "/bundles/");
+    walk(&mut c, body, root.scope(), ground, 2, -36, 30);
+    assert_eq!(answer(&mut c).0, 1, "the walk ends in a receipt");
+    let behind = archive_until("behind");
+    assert!(behind.contains("\"fault\":\"store-error: "), "{behind}");
+    assert!(behind.contains("/bundles/"), "{behind}");
+    walk(&mut c, body, root.scope(), ground, 3, -34, 30);
+    assert_eq!(answer(&mut c).0, 1, "the world goes on meanwhile");
+    s.refuse_writes(0, 403, "");
+    let again = archive_until("current");
+    assert!(again.contains("\"last_fault\":\"store-error: "), "{again}");
+    assert!(w.child.try_wait().expect("its state").is_none(), "still up");
+    w.kill();
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// R12 (0.133): a world whose public stream cannot recover from its store (as production's did on 23 Nov, a read past
 /// the client's cap) never ends for it, which systemd would only repeat: it listens degraded, with no public pointer
 /// (no viewers) and `health.json` naming the fault, and tries again with back-off. Once the store answers, the stream
@@ -2717,6 +2796,10 @@ fn r15_a_store_stall_delays_only_the_backup_never_a_viewer_and_it_catches_up() {
     std::thread::sleep(STALL.saturating_sub(began.elapsed()));
     advances("at the stall's end");
     let h = health_says("\"stream_backup\":{\"state\":\"degraded\"");
+    // #9769: how long it has been so, counted by the health file's writer.
+    let stream_backup = h.split("\"stream_backup\":").nth(1).unwrap_or_default();
+    let stream_backup = stream_backup.split('}').next().unwrap_or_default();
+    assert!(stream_backup.contains("\"behind_s\":"), "{h}");
     let behind: u64 = h
         .split("\"behind\":")
         .nth(1)
@@ -3874,7 +3957,7 @@ fn o20b_a1_served_words_outlive_sigkill_and_erased_stay_refused() {
 /// O20b (#3523) A2, A3: `worldd serve` runs O20's shipper for the world's own stores. With no bucket set it serves as
 /// before and says so once (A3). With a folder standing in for the offsite bucket it ships its words under the world's
 /// lineage, and O12's restore step (`backup::restore`, the world's lines) brings a sentence said while it ran back into
-/// a fresh folder, where it reads (A2).
+/// a fresh folder, where it reads (A2); also when its record was damaged on the disk since, with one said after that.
 // A real process on the real clock: the wait for its copy is real time.
 #[allow(clippy::disallowed_methods)]
 #[test]
@@ -3930,6 +4013,53 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
     walk_with_words(&mut s, body, root.scope(), ground, 1, line);
     assert_eq!(answer(&mut s), (1, String::new()), "a receipt");
     wait("the copy with the sentence", &|| etag(&text_key) != first);
+    // The first record's length, damaged under the running world; what is saved from now on is mended from that copy.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(dir.join("log.text/text"))
+        .unwrap();
+    let mut byte = [0];
+    std::os::unix::fs::FileExt::read_exact_at(&file, &mut byte, 2).unwrap();
+    std::os::unix::fs::FileExt::write_all_at(&file, &[byte[0] ^ 1], 2).unwrap();
+    let after = "and the rope is short";
+    walk_with_words(&mut s, body, root.scope(), ground, 2, after);
+    assert_eq!(answer(&mut s), (1, String::new()), "a receipt");
+    println!("{}", w.line("worldd: backup: text: 1 damaged place"));
+    let key = backup::Key::from_passphrase(b"a recovery passphrase for the test").unwrap();
+    wait("the copy with the sentence after it", &|| {
+        use directoryd::directory::store::Store as _;
+        let copy = folder.get(&text_key).unwrap().expect("a copy");
+        let plain = key.open(&text_key, &copy.bytes).unwrap();
+        plain.windows(after.len()).any(|w| w == after.as_bytes())
+    });
+    w.kill();
+    // #9986: a word of the first sentence damaged, and that record's number lost with it: the world starts, says it,
+    // and has the sentence back from the bucket. The file is what it was.
+    let path = dir.join("log.text/text");
+    let whole = std::fs::read(&path).unwrap();
+    let mut bad = whole.clone();
+    let words = bad.windows(line.len()).position(|w| w == line.as_bytes());
+    let words = words.expect("the running world's file was mended");
+    bad[words..words + 3].fill(0xee);
+    std::fs::write(&path, &bad).unwrap();
+    let w = serve_env(
+        &dir,
+        &socket,
+        &[],
+        &[
+            ("SOULS_BACKUP_URL", &url),
+            ("SOULS_BACKUP_KEY_FILE", pass.to_str().unwrap()),
+            ("SOULS_BACKUP_SHIP_S", "1"),
+        ],
+    );
+    println!("{}", w.line("worldd: kept words: 1 lost"));
+    println!("{}", w.line("worldd: kept words: 0 lost"));
+    let health = || std::fs::read_to_string(dir.join("health.json")).unwrap_or_default();
+    let told = "\"kept_words\":{\"lost\":0,\"held_back\":0,\"damaged\":0}";
+    wait("its health", &|| health().contains(told));
+    let now = std::fs::read(&path).unwrap();
+    assert!(now[..whole.len()] == whole, "the sentence is in its place");
     w.kill();
 
     // Machine-b: a fresh folder, the bucket and the passphrase alone.
@@ -3942,7 +4072,6 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
         .into_iter()
         .filter(|e| e.path.starts_with(&prefix))
         .collect();
-    let key = backup::Key::from_passphrase(b"a recovery passphrase for the test").unwrap();
     let restored = backup::restore(&folder, Some(&key), &stores, &b, &prefix).expect("restores");
     println!(
         "A2: restored {:?}; keys {:?}",
@@ -3964,8 +4093,8 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
     t.close();
     assert_eq!(
         back,
-        vec![line.as_bytes().to_vec()],
-        "the sentence reads on machine-b"
+        vec![line.as_bytes().to_vec(), after.as_bytes().to_vec()],
+        "both sentences read on machine-b"
     );
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -4085,6 +4214,33 @@ fn i9580_only_the_folder_that_holds_the_claim_writes_the_backup() {
         !said(&b, "backup: not shipped", ""),
         "a start is no failure"
     );
+
+    // #9769: its thread hangs in a read (a pipe nobody writes to). The state stays its last word, and the age of its last
+    // pass goes on, until a pass ends again.
+    let last_pass = || {
+        let text = std::fs::read_to_string(copy.join("health.json")).unwrap_or_default();
+        let after = text.split("\"last_pass_s\":").nth(1)?;
+        after.split([',', '}']).next()?.parse::<u64>().ok()
+    };
+    wait("a pass each second", &|| {
+        last_pass().is_some_and(|s| s <= 2)
+    });
+    let (at, pipe) = (copy.join("facts.json"), d.join("pipe"));
+    let text = std::fs::read_to_string(&at).unwrap();
+    std::fs::remove_file(&at).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(&at)
+            .status()
+            .is_ok_and(|s| s.success())
+    );
+    wait("no pass for 8 s", &|| last_pass().is_some_and(|s| s >= 8));
+    assert!(state(&copy, "current"), "the thread's last word");
+    std::fs::rename(&at, &pipe).unwrap();
+    std::fs::write(&at, &text).unwrap();
+    std::fs::write(&pipe, &text).unwrap();
+    wait("a pass again", &|| last_pass().is_some_and(|s| s <= 2));
+    assert!(state(&copy, "current"));
     b.kill();
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -4364,22 +4520,25 @@ fn rehearsed(dir: &Path, scratch: &Path, window: usize) -> supervisor::deploy::R
     )
 }
 
-/// A world made from a published template in `d`, as New world makes one (seed, publish-template, `worldd fork
-/// --template`); not yet served. Its folder.
-fn made_from_template(d: &Path) -> PathBuf {
-    let facts = d.join("facts.json");
-    // A rack bay and an upright on the ground: v2/tools/templates/publish.test.mjs's world.
-    std::fs::write(
-        &facts,
-        r#"{"format":"souls/import-eden/1","kinds":[{"ref":"t-bay@1","hash":"aa","name":"mars:rack_bay","form":"point"},
+/// A rack bay and an upright on one tile of ground: the facts of v2/tools/templates/publish.test.mjs's world.
+const YARD: &str = r#"{"format":"souls/import-eden/1","kinds":[{"ref":"t-bay@1","hash":"aa","name":"mars:rack_bay","form":"point"},
 {"ref":"t-upright@1","hash":"bb","name":"mars:rack_upright","form":"point"},
 {"ref":"t-beam@1","hash":"cc","name":"mars:rack_beam","form":"point"}],"things":[{"id":"e_bay","def":"t-bay@1",
 "ref":"t-bay@1","parent":null,"pose":[0,0,0,0],"world":[0,0,0,0],"scale_ppm":1000000},{"id":"e_upright","def":"t-upright@1",
 "ref":"t-upright@1","parent":null,"pose":[3000,0,0,0],"world":[3000,0,0,0],"scale_ppm":1000000}],"doors":[],"places":[],
 "ground":{"tileM":2,"tiles":[{"tx":0,"tz":0,"heights":"AAAAAOgDAADQBwAAAAAAAOgDAADQBwAADP7///QBAADcBQAA","classes":"AAECAw=="}]},
-"bake":{"things":2},"byRef":{"t-bay@1":1,"t-upright@1":1}}"#,
-    )
-    .expect("facts");
+"bake":{"things":2},"byRef":{"t-bay@1":1,"t-upright@1":1}}"#;
+
+/// A world made from a published template in `d`, as New world makes one (seed, publish-template, `worldd fork
+/// --template`); not yet served. Its folder.
+fn made_from_template(d: &Path) -> PathBuf {
+    made_from(d, YARD)
+}
+
+/// [`made_from_template`], of the template with the facts `text`. Its creator is `ab…:1`, its lineage `cd…`.
+fn made_from(d: &Path, text: &str) -> PathBuf {
+    let facts = d.join("facts.json");
+    std::fs::write(&facts, text).expect("facts");
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).expect("entries");
@@ -4469,6 +4628,26 @@ fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// #9726: `worldd schemas` names the format of each thing a world's folder keeps beside its records, for a rollback's
+/// check. 0.197 names none and reads the first of each, so a world may still go back to it. A build that raises one of
+/// them fails here: from then on no world it wrote goes back to a build before it.
+#[test]
+fn i9726_a_build_names_the_formats_it_keeps_a_world_in() {
+    use supervisor::deploy::{FIRST_KEPT, rollback_check, schemas_said};
+    let said = worldd().arg("schemas").output().expect("worldd").stdout;
+    let said = String::from_utf8(said).unwrap();
+    let kept = |l: &&str| l.starts_with("kept-");
+    assert_eq!(said.lines().filter(kept).count(), 2 * FIRST_KEPT.len());
+    let this = schemas_said(&said);
+    assert!(this.kept_writes.is_subset(&this.kept_reads), "{this:?}");
+    let first: Vec<&str> = this.kept_writes.iter().map(String::as_str).collect();
+    assert_eq!(first, FIRST_KEPT);
+    // 0.197's answer: this build's without the lines it did not have.
+    let before: Vec<&str> = said.lines().filter(|l| !kept(l)).collect();
+    let old = schemas_said(&before.join("\n"));
+    assert_eq!(rollback_check(&old, &this, true), Ok(()));
+}
+
 /// #9726: a world whose log was compacted is rehearsed as any other: its log is read from its cut, as its start reads
 /// it. It was refused (`rehearsal.log-unread: log-corrupt`), which left the world on its old build. The rehearsal
 /// changes nothing in the served folder, and the deploy's restart after it serves the world.
@@ -4509,6 +4688,216 @@ fn i9726_a_world_whose_log_was_compacted_is_rehearsed_and_served_again() {
     let deployed = serve(&dir, &socket);
     deployed.line("listening");
     drop(deployed);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The kinds of the things in the world at `dir` that its creator defined, sorted: from its newest checkpoint and every
+/// record after it; and how many definitions that checkpoint itself holds.
+fn of_its_creator(dir: &Path) -> (Vec<String>, usize) {
+    let header = std::fs::read(dir.join("header")).expect("the header");
+    let header = replica::effects::Header::read(&header).expect("reads");
+    let r = sim::checkpoint::restore(&dir.join("checkpoints"))
+        .expect("the checkpoints read")
+        .expect("a checkpoint");
+    let kinds = |t: &replica::tree::Tree| -> Vec<String> {
+        let nodes = t.to_state().nodes;
+        nodes.values().map(|n| n.kind.as_str().to_owned()).collect()
+    };
+    let definition = &replica::kinds::defined::kind().0;
+    let kept = kinds(&r.tree).iter().filter(|k| *k == definition).count();
+    let record = r.root.record;
+    let mut now = replica::apply::Replica::restored(header, r.tree, r.root.version.sequence);
+    for bytes in sim::log::look(&dir.join("log"))
+        .expect("the log")
+        .after(record)
+    {
+        if !sim::recorder::is_input(bytes) {
+            now.apply(&Part::read(bytes).expect("a part"))
+                .expect("the log applies");
+        }
+    }
+    let mut own = kinds(now.tree());
+    own.retain(|k| k.starts_with("maker:"));
+    own.sort();
+    (own, kept)
+}
+
+/// A creator's own kinds and a release: a world made from a template, whose creator defined two kinds and placed a thing
+/// of one, is rehearsed as a deploy rehearses it, and asked on its copy as a rollback asks (the build it goes back to
+/// says what it leaves out; one from before `worldd entries unread` is started on the copy). Both copy the folder, so
+/// the start's check of a fork's support (`served-fork-support-mismatch`) finds in the copy what it finds in the world:
+/// a definition is in the log and the checkpoint, never in the header or `boot`. The world then starts again with its
+/// thing, and takes one of the second kind.
+// A real process on the real clock: the wait for its checkpoint is real time.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn a_fork_with_kinds_its_creator_defined_is_rehearsed_and_goes_back() {
+    use replica::edit::wire::{VERB, parameters};
+    use replica::edit::{Op, Ref, Spot};
+    use replica::kinds::defined;
+    use replica::pose::{Quat, Support, Vec3};
+    use std::os::unix::fs::PermissionsExt as _;
+    let d = scratch("ownkinds");
+    // The yard on a tile of 40 m, all level and of one class, so that there is room beside the rack.
+    let text = [
+        ("\"tileM\":2", "\"tileM\":40".to_owned()),
+        (
+            "AAAAAOgDAADQBwAAAAAAAOgDAADQBwAADP7///QBAADcBQAA",
+            "A".repeat(48),
+        ),
+        ("AAECAw==", "AAAAAA==".to_owned()),
+    ]
+    .iter()
+    .fold(YARD.to_owned(), |t, (was, is)| {
+        assert!(t.contains(was), "{was}");
+        t.replace(was, is)
+    });
+    let ground = import_eden::load(&text).expect("loads").nodes["ground"];
+    let dir = made_from(&d, &text);
+    let made = sim::checkpoint::restore(&dir.join("checkpoints"))
+        .expect("the fork's checkpoint reads")
+        .expect("a checkpoint")
+        .tree;
+    let root = made.node(made.root()).expect("the root").id();
+    let record = |name: &str| {
+        format!(
+            r#"{{"format":"souls-entry/1","kind":"maker:{name}","owner":"thing","geometry":{{"bounds_mm":[600,450,600]}},"text":{{"name":"{name}"}}}}"#
+        )
+    };
+    let [lantern, stool] = ["lantern", "stool"].map(record);
+    let full = |r: &str| {
+        defined::read(r.as_bytes(), &|_| false)
+            .expect("a record")
+            .full
+    };
+    let define = |name: u64, record: &str| Op::Place {
+        name,
+        kind: Name::new(&defined::kind().0).unwrap(),
+        parent: Ref::Node(root),
+        at: Spot {
+            slot: None,
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::None,
+        },
+        audience: replica::world_model::Audience::Everyone,
+        fields: BTreeMap::from([(defined::ENTRY, Value::Bytes(record.as_bytes().to_vec()))]),
+    };
+    let place = |record: &str, x: i64| Op::Place {
+        name: 1,
+        kind: Name::new(&full(record)).unwrap(),
+        parent: Ref::Node(ground),
+        at: Spot {
+            slot: None,
+            position: Vec3::new(x * 1_000_000, 0, 10_000_000),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: ground,
+                height: 0,
+            },
+        },
+        audience: replica::world_model::Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    // The creator's edit, planned against the newest version an answer gave.
+    let (mut sequence, mut planned) = (0u64, 0u64);
+    let mut edit = |s: &mut UnixStream, ops: &[Op]| {
+        loop {
+            sequence += 1;
+            let lineage = Scope([0xcd; 16]);
+            let intent = Intent {
+                actor: Actor::Creator(Id::new(Scope([0xab; 16]), 1).unwrap()),
+                verb: Name::new(VERB).unwrap(),
+                target: None,
+                parameters: parameters(ops),
+                sequence,
+                basis: Version {
+                    lineage,
+                    zone: Id::new(lineage, 0).unwrap(),
+                    epoch: 1,
+                    sequence: planned,
+                }
+                .to_value(),
+                expiry: i64::MAX,
+                resources: Vec::new(),
+                fallbacks: Vec::new(),
+                replaces: None,
+                body: None,
+                reflex: false,
+            };
+            let bytes = encode(&intent.to_value()).unwrap();
+            s.write_all(&(bytes.len() as u32).to_be_bytes()).unwrap();
+            s.write_all(&bytes).unwrap();
+            let (kind, reason, at) = answer_at(s);
+            planned = planned.max(at);
+            if reason != "edit.stale" {
+                assert_eq!((kind, reason.as_str()), (1, ""), "the creator's edit");
+                return;
+            }
+        }
+    };
+    let socket = d.join("s");
+    let live = serve(&dir, &socket);
+    live.line("listening");
+    let mut s = connect(&socket);
+    edit(&mut s, &[define(1, &lantern), define(2, &stool)]);
+    edit(&mut s, &[place(&lantern, 10)]);
+    let one = vec![full(&lantern)];
+    // A world writes a checkpoint every so many bytes of log: the next one holds both definitions, as in a world that
+    // has run for a while.
+    let end = Instant::now() + Duration::from_secs(30);
+    while of_its_creator(&dir).1 < 2 {
+        assert!(Instant::now() < end, "a checkpoint with both definitions");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    drop(s);
+    live.kill();
+    assert_eq!(of_its_creator(&dir), (one.clone(), 2));
+    let before = files(&dir);
+    // Both of its edits are fed, or none.
+    for (window, edits) in [(200, 2), (0, 0)] {
+        let copy = d.join("r");
+        let r = rehearsed(&dir, &copy, window);
+        println!("the last {window} records: {r:?}");
+        assert!(r.served_kept && r.ended == r.fed, "{r:?}");
+        assert!(r.fed >= edits, "{r:?}");
+        assert_eq!(of_its_creator(&copy).0, one, "the copy's");
+    }
+    // The way back, by this build and by one that has no `entries unread` and is started on the copy.
+    let build = Path::new(env!("CARGO_BIN_EXE_worldd"));
+    let old = d.join("old");
+    let script = format!(
+        "#!/bin/sh\n[ \"$1\" = entries ] && exit 2\nexec '{}' \"$@\"\n",
+        build.display()
+    );
+    std::fs::write(&old, script).unwrap();
+    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for to in [build, &old] {
+        let within = Duration::from_secs(60);
+        let left = supervisor::deploy::left_out(to, &dir, &d.join("b"), None, within);
+        assert_eq!(left, Ok(BTreeMap::new()), "{}", to.display());
+    }
+    assert!(files(&dir) == before, "the world's folder is only read");
+    // The control: the same folder with one of the creator's kinds pinned in its header is no support of its world, and
+    // a start says so by name.
+    let bad = d.join("bad");
+    let copied = Command::new("cp").arg("-R").arg(&dir).arg(&bad).status();
+    assert!(copied.expect("cp runs").success());
+    let was = std::fs::read(bad.join("header")).unwrap();
+    let mut header = replica::effects::Header::read(&was).expect("the header");
+    header.kinds.push(Name::new(&full(&lantern)).unwrap());
+    header.kinds.sort();
+    // Encoded anew: `stored` is the bytes it was read from.
+    let now = encode(&header.to_value()).unwrap();
+    assert_ne!(now, was, "the header pins one kind more");
+    std::fs::write(bad.join("header"), now).unwrap();
+    let refused = "worldd serve: served-fork-support-mismatch: ";
+    println!("{}", serve(&bad, &d.join("bs")).line(refused));
+    let again = serve(&dir, &socket);
+    again.line("listening");
+    edit(&mut connect(&socket), &[place(&stool, 14)]);
+    again.kill();
+    assert_eq!(of_its_creator(&dir).0, [full(&lantern), full(&stool)]);
     let _ = std::fs::remove_dir_all(&d);
 }
 

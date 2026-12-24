@@ -319,6 +319,9 @@ struct LinkRec {
     kind: Kind,
     door: Option<Id>,
     blocked: Option<&'static str>,
+    /// How far a body reaches into what stands on it, µm, where it is open all the same ([`crate::links::Link::kept`]);
+    /// 0 where there is room.
+    kept: i64,
     /// The doorway's or the flight's width, µm (0 when not known).
     width: i64,
     /// The portals at each end.
@@ -336,6 +339,9 @@ struct Owned {
     links: Vec<u32>,
     elsewhere: usize,
 }
+
+/// Why the edit guard counts a last way as shut that is as it was, a better one gone ([`Map::shut_newly_kept`]).
+pub(crate) const LAST_NOW: &str = "link-no-room-last-now";
 
 /// A link of the map as a reader sees it.
 #[derive(Clone, Copy, Debug)]
@@ -1366,6 +1372,7 @@ impl Map {
                 kind: l.kind,
                 door: l.door,
                 blocked,
+                kept: l.kept.unwrap_or(0),
                 width: l.width,
                 ends,
                 cost: run as u32,
@@ -1499,6 +1506,7 @@ impl Map {
                     kind,
                     door: None,
                     blocked: None,
+                    kept: 0,
                     ends: [vec![p0], vec![p1]],
                     cost: dy.unsigned_abs() as u32,
                     // A shore is as wide as its stretch of edge: never too narrow (B12).
@@ -1698,6 +1706,14 @@ impl Map {
     /// Each piece's part of the map for a body with `has`: pieces joined by a shared portal or by a link the body may
     /// use (a door counted as needing hands, as it may be shut), each part named by its smallest piece.
     pub fn parts(&self, has: Mask) -> Vec<u32> {
+        self.parts_by(&|l| {
+            let door = if l.door.is_some() { HANDS } else { 0 };
+            l.blocked.is_none() && (needs(l.kind) | door) & !has == 0
+        })
+    }
+
+    /// Each piece's part of the map, pieces joined by a shared portal or by a link `by` takes.
+    fn parts_by(&self, by: &dyn Fn(&LinkRec) -> bool) -> Vec<u32> {
         let mut up: Vec<u32> = (0..self.pieces.len() as u32).collect();
         fn top(up: &mut [u32], mut k: u32) -> u32 {
             while up[k as usize] != k {
@@ -1716,8 +1732,7 @@ impl Map {
             }
         }
         for l in &self.links {
-            let door = if l.door.is_some() { HANDS } else { 0 };
-            if l.blocked.is_none() && (needs(l.kind) | door) & !has == 0 {
+            if by(l) {
                 for &a in &l.ends[0] {
                     for &b in &l.ends[1] {
                         join(
@@ -1741,6 +1756,67 @@ impl Map {
     pub fn may_reach(&self, a: u32, b: u32) -> bool {
         let parts = self.hands_parts.get_or_init(|| self.parts(HANDS | CLIMB));
         parts.get(a as usize) == parts.get(b as usize)
+    }
+
+    /// Refuses (`link-no-room`) each link this map offers with no room for a whole body where `before` joined what it
+    /// joins by ways with less in the way of each (#9127). Such a one is open only as its floor's last way
+    /// ([`crate::links::last_way`]), and a change that leaves it so has shut it. It is the way itself, made worse, or
+    /// it takes over from a better one. One that takes over from a way with as much in it or more, or leads where none
+    /// led, stays. So does one with no more in it than before where ways with less in them still lead: a building
+    /// keeps its own flight though a neighbour's floor leads there too, as it does not see that, and a change that
+    /// touches neither has shut nothing. One shut with no more in it than before, as a better way went, is
+    /// [`LAST_NOW`] instead: nothing was put where a body on it is. For the edit guard's own map of the ground after a
+    /// change (`crate::edit::safety`); no body walks by it.
+    pub(crate) fn shut_newly_kept(&mut self, before: &Map) {
+        let offered = |l: &LinkRec| !l.gone && l.blocked.is_none();
+        let was: HashMap<Id, i64> = (before.links.iter().filter(|l| offered(l)))
+            .map(|l| (l.id, l.kept))
+            .collect();
+        // The least in the way first: what is still joined counts no way shut here.
+        let mut kept: Vec<(i64, usize)> = (self.links.iter().enumerate())
+            .filter(|(_, l)| offered(l) && l.kept > 0)
+            .map(|(k, l)| (l.kept, k))
+            .collect();
+        kept.sort_unstable();
+        // What the ways with less in them than `most` joined before, and what they join now.
+        let mut less: Option<(i64, Vec<u32>, Vec<u32>)> = None;
+        for (most, k) in kept {
+            if less.as_ref().is_none_or(|(m, ..)| *m != most) {
+                let by = |l: &LinkRec| offered(l) && l.kept < most;
+                less = Some((most, before.parts_by(&by), self.parts_by(&by)));
+            }
+            let (_, then, now) = less.as_ref().expect("made above");
+            let l = &self.links[k];
+            // Each end's piece. None: an end that meets nothing.
+            let piece = |end: &[u32]| Some(self.portals[*end.first()? as usize].pieces[0]);
+            let (Some(p), Some(q)) = (piece(&l.ends[0]), piece(&l.ends[1])) else {
+                continue;
+            };
+            let no_worse = was.get(&l.id).is_some_and(|&k| k >= most);
+            if no_worse && now[p as usize] == now[q as usize] {
+                continue;
+            }
+            // The part each end lay in. None: on a floor the change made.
+            let lay = |end: &[u32]| -> Option<Option<u32>> {
+                let p = &self.portals[end[0] as usize];
+                let on = &self.pieces[p.pieces[0] as usize];
+                if on.at.square.is_none() && !before.is_floor(on.at.node) {
+                    return None;
+                }
+                let y = on.piece.vertices.first().map_or(0, |v| i64::from(v[1]));
+                let [x, z] = p.mid();
+                let at = Vec3::new(x * 1000, y * 1000, z * 1000);
+                let spot = before.spot_near(on.at.node, at, MEET_OFF);
+                Some(spot.map(|s| then[s.piece as usize]))
+            };
+            if let (Some(a), Some(b)) = (lay(&l.ends[0]), lay(&l.ends[1]))
+                // Where nobody could stand before, nothing says how the way was: counted as shut.
+                && (a.is_none() || b.is_none() || a == b)
+            {
+                self.links[k].blocked = Some(if no_worse { LAST_NOW } else { "link-no-room" });
+                self.hands_parts = std::sync::OnceLock::new();
+            }
+        }
     }
 
     /// Each link: its id, kind, whether a door stands in it, why it cannot be crossed if it cannot, and how many

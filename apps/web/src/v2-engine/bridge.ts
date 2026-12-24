@@ -5,7 +5,8 @@
 import type { PlayDelay } from '../play-delay.ts';
 import type { FurtherBack } from '../further-back.ts';
 import { GO_ON_US, STILL_US } from './still-time.ts';
-import { ownLiveChunk } from '../owned-live-chunks.ts';
+import { caughtUp, lateStep, type Late } from './late-step.ts';
+import { ownMadeChunk } from '../owned-live-chunks.ts';
 import { inTime, quickTransfers } from './hand-line.ts';
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, arrivals, TICK_US, type BeatGesture, heldToBeat, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
 import { bodySlotsOf, propOf, seatOf, seededLooksReady, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
@@ -14,7 +15,7 @@ import type { DefaultFamily } from './source/family-record.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
 import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
 import { keepPlaces, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
-import { ringTurn, setSeatTurns, type SeatTurn } from './seat-turns.ts';
+import { needsCar, rideFacts, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
 import type { Heard } from './member-turns.ts';
 import type { MoveRec } from './source/source.ts';
@@ -22,11 +23,13 @@ import type { CarryChange } from './source/carry-fields.ts';
 import { reloadForFormat } from './stream-format.ts';
 import { holdClimbFrom, isLadderClimb, recordHoldClimb, type HoldClimb } from './take-holds.ts';
 import { kindEntry } from './kind-entries.ts';
-import { KIND_SLOTS, type BodySlot } from './source/kind-bounds.ts';
+import { KIND_BOUNDS, KIND_SLOTS, type BodySlot } from './source/kind-bounds.ts';
+import { rowOnOutline } from '../gen-mesh/on-outline.ts';
 import { localIsoAt } from './source/sky-record.ts';
 import type { Fields } from './source/kinds-state.ts';
+import { NodeTree } from './node-tree.ts';
 import { isBody, mul, rotate, thingState } from './world-state.ts'; // (#8874: one copy of each, out of this chunk)
-import { doingOf, nameOf, WOUND, type Doing, type Wound } from './doing.ts';
+import { doingOf, nameOf, WOUND, type Doing, type Load, type Wound } from './doing.ts';
 import { heldValue, type HeldEntry, type HeldSet, type ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 
 /** What the reader's worker posts (v2/web/src/source/source.ts: NodeRec, PartRec, Pointer; only the fields read here). */
@@ -34,6 +37,8 @@ type NodeRec = { id: string; kind: string; parent: string | null; slot: number |
   at: number | null; origin?: string; soul?: string | null; name?: string | null; description?: string | null; sky?: Record<number, unknown>;
   /** Slots `[n, x, y, z, yaw mdeg, capacity]`, mm in its own frame. */
   slots?: number[][];
+  /** The outline it is placed on (`[x, z]`, mm in its own frame): a court's, a floor's laid by its size. */
+  outline?: number[][];
   /** Creator-defined canonical entry, already supplied by the stream reader. */
   defines?: string; entry?: Uint8Array;
   fields?: Fields; tint?: [string, number][]; def?: string; params?: Record<string, unknown>;
@@ -77,6 +82,8 @@ type Msg = { t: 'pointer'; p: Pointer } | { t: 'part'; p: PartRec } | { t: 'snap
 
 /** N14: the def of a cabin a seat that moves with its cabin is drawn in (WorldRideCars, by LiveWorld). */
 export const CABIN = 'ride-cabin';
+/** #10093: the def of such a seat where the thing itself has its rider in or on it: a ride to the camera, no car drawn. */
+const OWN_SEAT = 'ride-seat';
 
 /** The page's view of the world, updated as parts arrive (read by the hook's 200 ms re-render). */
 export type V2View = {
@@ -158,17 +165,20 @@ const samePlace = (a: NodeRec, b: NodeRec) => a.parent === b.parent && a.slot ==
 /** World time the page keeps in chunks: 12 s, as useSouls keeps the socket's twelve one-second ones. */
 const KEEP_CHUNKS_US = 12_000_000;
 
-/** A chunk as the page keeps it: checked once and frozen, so the page's next look at the list knows it. (#8116: every look
- *  checked each chunk again into a new copy, and all the page had worked out from the old copies was worked out again,
- *  twice a second for each of 24 chunks.) One the check refuses stays as it is: the page drops it, as before. */
-const kept = (chunk: RecordedChunk): RecordedChunk => (ownLiveChunk(chunk) as RecordedChunk | null) ?? chunk;
+/** A chunk as the page keeps it: frozen, and known as its own, so the page's next look at the list takes it as it is. (#8116:
+ *  every look checked each chunk again into a new copy, and all the page had worked out from the old copies was worked out again,
+ *  twice a second for each of 24 chunks.) One with a number that is none stays as it is: the page drops it, as before. */
+const kept = (chunk: RecordedChunk): RecordedChunk => (ownMadeChunk(chunk) as RecordedChunk | null) ?? chunk;
 export class V2Bridge {
   readonly view: V2View = { unplaced: 0, unplacedFrames: [], takes: { serverTick: 0, chunks: [], receivedAt: 0, playDelay: PLAY_DELAY }, souls: new Map(), newestTo: null, error: null, parts: 0, lateParts: 0, lateSamples: 0, directAsks: 0, earlyAsks: 0, askFallbacks: 0, originLooks: 0, lateTurns: 0, speech: [], conversations: [], ticker: [], world: null };
-  private readonly nodes = new Map<string, NodeRec>();
+  private readonly nodes = new NodeTree();
   private readonly kindSlots = new Map<string, BodySlot[]>(Object.entries(KIND_SLOTS));
+  private readonly kindBounds = new Map<string, number[]>(Object.entries(KIND_BOUNDS));
   /** #8301: a creator's kind definitions in the stream, by kind, and each kind's contact points, mm in its frame, once read. */
   private readonly kindEntryBytes = new Map<string, Uint8Array>();
   private readonly kindContacts = new Map<string, Map<string, { role: string; at: [number, number, number] }>>();
+  /** #10093: what each kind's entry says of its ride, once read (null: it has none). */
+  private readonly kindRides = new Map<string, RideFacts | null>();
   /** Each body's samples, its last record and, while the public copy cannot draw it (a frame that is not public, or it
    *  left), since when: it is not drawn from then until it is back. */
   private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[]; /** Its look, until what it is read from changes (#9681). */ drawn?: KeptLook }>();
@@ -194,6 +204,10 @@ export class V2Bridge {
    *  moment something moves the two draw the same, so only what the playhead has already passed is not seen moving. */
   private whole = 0;
   private readonly assumed = new Set<number>();
+  /** #9792: the bodies whose first step came when the picture was past it, and how late they are drawn; by node. */
+  private readonly late = new Map<string, Late>();
+  /** Up to when the page had the world as it last made its chunks, world µs. */
+  private known = 0;
   /** Public sentences still on (the last minute), and each body's newest wind-down record (B3-3). */
   private said: Said[] = [];
   private readonly wound = new Map<string, { at: number; word: Wound | 'awake' }>();
@@ -219,6 +233,8 @@ export class V2Bridge {
    *  own ids); undefined while the page cannot say. Unset: the origin. */
   thingKey: ((origin: string | undefined, at: [number, number, number]) => string | undefined) | null = null;
   private readonly thingKeys = new Map<string, string>();
+  /** #10147: the load a body has its hands on at a time, as the page's carry records have it (carry-page.ts `loadOf`). Unset: none. */
+  loadOf: ((body: string, at: number) => Load | null) | null = null;
 
   /** The world time a pointer says the world is still up to: its quiet time, or, while it sleeps (S4p, #4264), the
    *  world's time now (one second a second from the pointer's anchors, as the v2 page's main.ts) up to its next due
@@ -230,6 +246,10 @@ export class V2Bridge {
     return p.quietUntil === null ? t : Math.max(p.quietUntil, t);
   }
   private readonly frame: Omit<Frame, 'datetime'>;
+  /** #9799: how far it had drawn when a chunk first asked about a hold, by the hold's moment, world µs: to the end of the chunks made
+   *  of what the world had said, or to the playhead where that was further (the chunks past them are made again). By the ask, not by
+   *  what the world has told: a window of the past, or the state read anew, may know of a hold before its own time gets there. */
+  private readonly told = new Map<number, number>();
   private readonly hour: string | undefined;
 
   /** `hour` (HH:MM) shows the picture at that hour of the world's day; the world's clock is not changed. */
@@ -237,7 +257,8 @@ export class V2Bridge {
   private readonly chunk: number;
   private readonly keep: number;
   constructor(frame: Omit<Frame, 'datetime'>, hour?: string, chunk = CHUNK) {
-    this.frame = frame; this.hour = hour; this.chunk = chunk; this.keep = Math.round(KEEP_CHUNKS_US / (chunk * TICK_US));
+    const drawnTo = (t: number) => { let d = this.told.get(t); if (d === undefined) this.told.set(t, d = Math.max(this.whole, Math.ceil(this.head(performance.now()))) * TICK_US); return d; };
+    this.frame = { ...frame, drawnTo }; this.hour = hour; this.chunk = chunk; this.keep = Math.round(KEEP_CHUNKS_US / (chunk * TICK_US));
   }
 
   start(stream: string, make: () => Worker): void {
@@ -375,8 +396,12 @@ export class V2Bridge {
     for (const n of nodes) {
       this.nodes.set(n.id, n);
       if (n.defines && n.entry) {
-        try { this.kindSlots.set(n.defines, bodySlotsOf(JSON.parse(new TextDecoder().decode(n.entry)))); } catch { /* malformed entry supplies no metadata */ }
-        this.kindEntryBytes.set(n.defines, n.entry); this.kindContacts.delete(n.defines);
+        try {
+          const entry = JSON.parse(new TextDecoder().decode(n.entry)), bounds = entry?.geometry?.bounds_mm;
+          this.kindSlots.set(n.defines, bodySlotsOf(entry));
+          if (Array.isArray(bounds)) this.kindBounds.set(n.defines, bounds);
+        } catch { /* malformed entry supplies no metadata */ }
+        this.kindEntryBytes.set(n.defines, n.entry); this.kindContacts.delete(n.defines); this.kindRides.delete(n.defines);
       }
     }
     if (this.onCourse && nodes.some((n) => n.course || n.seats)) { const f = this.onCourse; this.onCourse = null; f(); }
@@ -424,25 +449,18 @@ export class V2Bridge {
 
   /** `hands`: #8364, the part's takes and puts, each by the world's time of it. */
   private observeHeld(observedAt: number, hands: readonly HandChange[] = []): void {
-    const sets = new Map<string, HeldEntry[]>();
-    for (const n of this.nodes.values()) {
-      if (isBody(n)) continue;
-      // Same body-ancestor rule as world-state.inHand; keep each entry's raw immediate parent and local pose.
-      let parent = n.parent ? this.nodes.get(n.parent) : undefined, depth = 0;
-      while (parent && !isBody(parent) && depth++ < 32) parent = parent.parent ? this.nodes.get(parent.parent) : undefined;
-      if (!parent || !isBody(parent) || !this.tracks.has(parent.id)) continue;
+    // Same body-ancestor rule as world-state.inHand; keep each entry's raw immediate parent and local pose.
+    const entryOf = (n: NodeRec): HeldEntry => {
       const translated = thingState(n);
       // thingState's display projection uses numbers. Omit unsafe display integers; raw fields remain lossless.
       const state = translated && Object.fromEntries(Object.entries(translated).filter(([, v]) => typeof v !== 'number' || Number.isSafeInteger(v)));
-      const entry = heldValue({ id: n.id, kind: n.kind, parent: n.parent, slot: n.slot, pos: n.pos, rot: n.rot,
+      return heldValue({ id: n.id, kind: n.kind, parent: n.parent, slot: n.slot, pos: n.pos, rot: n.rot,
         ...(n.fields ? { fields: n.fields } : {}), ...(state && Object.keys(state).length ? { state } : {}),
         ...(n.tint ? { tint: n.tint } : {}), ...(n.origin !== undefined ? { origin: n.origin } : {}),
         ...(n.def !== undefined ? { def: n.def } : {}), ...(n.params !== undefined ? { params: n.params } : {}) }) as unknown as HeldEntry;
-      const entries = sets.get(parent.id) ?? [];
-      entries.push(entry); sets.set(parent.id, entries);
-    }
+    };
     for (const [id, t] of this.tracks) {
-      const now = sets.get(id) ?? [], was = t.heldEntries?.at(-1)?.entries ?? [], own = hands.filter((h) => h.body === id), last = Math.max(...own.map((h) => h.at));
+      const now = this.nodes.carriedBy(id).map(entryOf), was = t.heldEntries?.at(-1)?.entries ?? [], own = hands.filter((h) => h.body === id), last = Math.max(...own.map((h) => h.at));
       const push = (at: number, set: HeldEntry[]) => {
         const entries = set.sort((a, b) => a.id.localeCompare(b.id)), before = t.heldEntries?.at(-1);
         if (before && JSON.stringify(before.entries) === JSON.stringify(entries)) return;
@@ -511,6 +529,16 @@ export class V2Bridge {
       if (bytes) this.kindContacts.set(kind, points); // (#8653: the content kinds can come after the first take: asked again till then)
     }
     return points;
+  }
+
+  /** #10093: what a kind's entry says of its ride (as `pointsOf`: asked again till the page has the entry). */
+  private rideOf(kind: string): RideFacts | null {
+    const known = this.kindRides.get(kind), bytes = known === undefined ? this.kindEntryBytes.get(kind) ?? kindEntry(kind.split('@')[0]) : undefined;
+    if (known !== undefined || !bytes) return known ?? null;
+    let ride: RideFacts | null = null;
+    try { ride = rideFacts(JSON.parse(new TextDecoder().decode(bytes))); } catch { /* a malformed entry has no ride */ }
+    this.kindRides.set(kind, ride);
+    return ride;
   }
 
   /** #8364: where a hand holds thing `id` so that the thing does not move as it goes into or out of the hand, world mm
@@ -706,11 +734,12 @@ export class V2Bridge {
     // rider sits in it, `sample`); keyed by the ride's entity id and the slot.
     for (const n of this.nodes.values()) {
       if (!n.seats || isBody(n)) continue;
-      const id = n.id, plain = n.kind.split('@')[0].split(':').pop()!;
-      for (const slot of Object.keys(n.seats).map(Number)) {
+      const id = n.id, plain = n.kind.split('@')[0].split(':').pop()!, slots = Object.keys(n.seats).map(Number);
+      const def = needsCar(this.rideOf(n.kind), slots.flatMap((slot) => this.slotRow(n, slot)?.[2] ?? [])) ? CABIN : OWN_SEAT;
+      for (const slot of slots) {
         // its floor under the seat, where its rider's feet are (`sample`)
         const under = this.movingSeatHeight(n, slot) ?? seatOf(n.kind, n.slots?.find((x) => x[0] === slot)).height;
-        out.push({ entity: `${n.origin ?? entityOf(id)}#cabin-${slot}`, label: `${n.name ?? plain.replace(/_/g, ' ')} cabin`, def: CABIN, carrier: true,
+        out.push({ entity: `${n.origin ?? entityOf(id)}#cabin-${slot}`, label: `${n.name ?? plain.replace(/_/g, ' ')} cabin`, def, carrier: true,
           at: (t) => { const w = this.inSlot(this.world(id, 0, t), id, slot, t); return w ? { p: [w.p[0] / 1000, w.p[1] / 1000 - under, w.p[2] / 1000], yaw: -2 * Math.atan2(w.q[2], w.q[0]) } : null; } });
       }
     }
@@ -721,8 +750,12 @@ export class V2Bridge {
     return n && slot !== null ? (this.kindSlots.get(n.kind) ?? this.kindSlots.get(n.kind.split('@')[0]))?.find((s) => s.row[0] === slot) : undefined;
   }
 
+  /** The world's own row of a place, else its entry's, laid on the outline a thing is placed on (as the world lays it). */
   private slotRow(n: NodeRec | undefined, slot: number | null): number[] | undefined {
-    return n?.slots?.find((s) => s[0] === slot) ?? this.declaredSlot(n, slot)?.row;
+    const own = n?.slots?.find((s) => s[0] === slot);
+    if (own) return own;
+    const row = this.declaredSlot(n, slot)?.row;
+    return row && n?.outline ? rowOnOutline(row, n.outline, this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0])) : row;
   }
 
   /** A frame moved to its declared/recorded slot; slot yaw does not turn the child frame. */
@@ -897,7 +930,7 @@ export class V2Bridge {
     // First day (25 Nov): a body-kind node with no Soul link (an imported resident figure) is drawn but is not a Soul:
     // the Souls panel, the navbar and the card list only bodies a Soul drives.
     const souls = new Map(bodies.filter((b) => !!this.nodes.get(b.node)?.soul).map((b) => {
-      const doing = doingOf(this.nodes.get(b.node) ?? null, b.samples, shown, this.said.some((x) => x.speaker === b.node && x.at <= shown && shown < x.at + x.length), this.wound.get(b.node), activityAt(b, shown), this.takesOffIn(b.node, shown));
+      const doing = doingOf(this.nodes.get(b.node) ?? null, b.samples, shown, this.said.some((x) => x.speaker === b.node && x.at <= shown && shown < x.at + x.length), this.wound.get(b.node), activityAt(b, shown), this.takesOffIn(b.node, shown), this.loadOf?.(b.node, shown));
       const state = doing === 'idle' || doing === 'zombie' || doing === 'asleep' ? doing : 'awake';
       return [b.soul, { id: b.soul, entityId: b.entity, name: b.name, description: b.description, doing, state } satisfies V2Soul];
     }));
@@ -916,9 +949,22 @@ export class V2Bridge {
     // the playhead past what the world has said: the clock never steps back, so the chunk it is in stays
     const head = this.head(now);
     if (head > end) { line = Math.max(line, Math.floor(head / this.chunk) * this.chunk); end = line + this.chunk; }
-    const ladders = whole !== this.whole || end !== t.chunks.at(-1)?.toTick || this.stale.size || this.assumed.size ? laddersOf(this.nodes.values(), (id) => this.world(id)) : []; // E205: the floors' ladder rows, world mm
     let made = false;
-    const make = (from: number, datetime: string | null) => { this.built.set(from, kept(chunkOf(bodies, from, { ...this.frame, datetime }, this.chunk, things, ladders))); made = true; };
+    // #9792: what the picture is already past in a chunk drawn ahead, a body does from where it is drawn. How late it is
+    // changes for the chunk that plays too, so that it goes on from the same place
+    let anew = false;
+    for (const b of bodies) {
+      const was = this.late.get(b.node), l = lateStep(b, this.known, head * TICK_US, was);
+      if (l === was) continue;
+      if (l) this.late.set(b.node, l); else this.late.delete(b.node);
+      anew = true;
+    }
+    if (anew) for (const from of [...this.built.keys()]) if (from + this.chunk > head) this.built.delete(from);
+    for (const [id, l] of this.late) if (l.until <= first * TICK_US) this.late.delete(id);
+    this.known = to;
+    const drawn = this.late.size ? bodies.map((b) => { const l = this.late.get(b.node); return l ? caughtUp(b, l) : b; }) : bodies;
+    const ladders = whole !== this.whole || end !== t.chunks.at(-1)?.toTick || this.stale.size || this.assumed.size || anew ? laddersOf(this.nodes.values(), (id) => this.world(id)) : []; // E205: the floors' ladder rows, world mm
+    const make = (from: number, datetime: string | null) => { this.built.set(from, kept(chunkOf(drawn, from, { ...this.frame, datetime }, this.chunk, things, ladders))); made = true; };
     // #5566: a chunk a late sample fell in is made again while the page has not reached it (LiveWorld's live target, with
     // a tick to spare); one playing or played is kept, so nothing jumps mid-chunk. The page's clock is left as it was.
     // #8093: by the shortest delay, also where the page follows a longer one: just after a raise its clock is still ahead.
@@ -945,6 +991,7 @@ export class V2Bridge {
     // samples kept a body: a minute of world time before the oldest chunk kept
     const cut = first * TICK_US - KEEP_CHUNKS_US - 60_000_000;
     keepPlaces(this.places, undefined, cut);
+    for (const t of this.told.keys()) if (t < cut) this.told.delete(t);
     for (const [id, t] of this.tracks) {
       if (t.gone !== null && t.gone < cut) { this.tracks.delete(id); continue; }
       let k = 0;
