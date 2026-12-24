@@ -97,13 +97,13 @@ fn four_bodies_two_metres_tall_fill_every_place_of_a_shade() {
 
 /// The same, as wide as the bodies visitors mostly wear.
 #[test]
-#[ignore = "nightly: a whole joined build (#8145)"]
+#[ignore = "gap: #8145"]
 fn four_wide_bodies_two_metres_tall_fill_every_place_of_a_bay() {
     tall("four-tall-wide", BAY, ["medium"; 4]);
 }
 
 #[test]
-#[ignore = "nightly: a whole joined build (#8145)"]
+#[ignore = "gap: #8145"]
 fn four_wide_bodies_two_metres_tall_fill_every_place_of_a_shade() {
     tall("four-tall-wide-shade", ROOF, ["medium"; 4]);
 }
