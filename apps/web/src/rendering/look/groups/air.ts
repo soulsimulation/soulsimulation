@@ -39,6 +39,9 @@ export const air = {
    *  they add up to one glow. So many times `beams` in place of `aside`; 0: no such light, and nothing below counts. It stays
    *  off the ground, where it would be mist: none up to 2 metres above the foot of `subjects.box`, all from 4.5. */
   side: 0,
+  /** Only where the shell has thick panes (`glass.thickness`, panes that carry their own): such a shell lets the sun in by wide
+   *  openings, and each makes a beam. Through one of many small holes, with a mere film for glass, thin beams add up to mist. */
+  sidePanes: false,
   /** The sun's height in degrees up to which there is none of it; whole from half as high again. */
   sideFrom: 0,
   /** In place of `clear` and `through`: beams also stand close by. */

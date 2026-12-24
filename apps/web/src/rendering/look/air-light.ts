@@ -8,6 +8,7 @@
  *  where it leaves it or meets a surface. The light fades out towards the sides of that box, so its edge draws no line. */
 import * as THREE from 'three';
 import type { Daylight } from '../../daylight.ts';
+import { panesNow } from './pane-glass.ts';
 import type { LookRecord } from './record.ts';
 import { lookPatches } from './registry.ts';
 
@@ -68,7 +69,8 @@ export function readAirLight(light: Daylight, k: LookRecord['air'], box: LookRec
   u.uAirShape.value.set(k.forward, k.aside, k.height);
   if (box) { u.uAirMin.value.set(box[0], box[1], box[2]); u.uAirMax.value.set(box[3], box[4], box[5]); } else { u.uAirMin.value.setScalar(-1e5); u.uAirMax.value.setScalar(1e5); }
   u.uAirToSun.value.copy(sun.position).sub(sun.target.position).normalize();
-  u.uAirSide.value.set(k.side, k.side > 0 ? sideAt(u.uAirToSun.value.y, k.sideFrom) : 0, k.sideShaft, k.sideMost > 0 ? 1 / k.sideMost : 0);
+  const side = k.sidePanes && !panesNow.meshes.length ? 0 : k.side;
+  u.uAirSide.value.set(side, side > 0 ? sideAt(u.uAirToSun.value.y, k.sideFrom) : 0, k.sideShaft, k.sideMost > 0 ? 1 / k.sideMost : 0);
   u.uAirSun.value.copy(sun.color).multiplyScalar(sun.intensity / Math.PI);
   // the page keeps still things in a map of their own (SunShadowCache.ts); without it the one map holds everything
   u.tAirSunMoving.value = map; u.tAirSunStill.value = still ?? map;

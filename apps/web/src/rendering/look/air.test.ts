@@ -5,6 +5,7 @@ import type { Daylight } from '../../daylight.ts';
 import { installAtmosphereChunks } from '../../atmosphere/chunks.ts';
 import { airLight, readAirLight, sideAt } from './air-light.ts';
 import { AirDust } from './air-dust.ts';
+import { panesNow } from './pane-glass.ts';
 import { dustTime, insideShell, sunHigh } from './groups/air.ts';
 import { LOOK_DEFAULTS, resolveLook } from './record.ts';
 import { lookPasses, lookPatches, type LookShader } from './registry.ts';
@@ -42,6 +43,8 @@ void test('light from the side comes with the sun\'s height and only where a wor
   assert.deepEqual([at(-3), at(11.8), at(18.6), at(60), at(2, 0)], [0, 0, 1, 1, 1]); assert.ok(at(15) > 0.3 && at(15) < 0.7);
   readAirLight(day(sun), k); assert.equal(airLight.uAirSide.value.y, 0, 'none by itself');
   readAirLight(day(sun), { ...k, side: 3, sideFrom: 12, sideMost: 2 }); assert.deepEqual(airLight.uAirSide.value.toArray(), [3, 1, 4, 0.5]);
+  const thick = { ...k, side: 3, sidePanes: true }; readAirLight(day(sun), thick); assert.equal(airLight.uAirSide.value.x, 0, 'a shell without thick panes'); assert.equal(airLight.uAirSide.value.y, 0);
+  const were = panesNow.meshes; try { panesNow.meshes = [new THREE.Mesh()]; readAirLight(day(sun), thick); assert.equal(airLight.uAirSide.value.x, 3, 'and with them'); } finally { panesNow.meshes = were; }
 });
 
 void test('an eye goes into a shell without a step, and is outside where there is none', () => {
