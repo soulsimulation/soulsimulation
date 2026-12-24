@@ -29,6 +29,19 @@
         { "change": "set", "field": "stock", "by": -1, "event": "wood_used" },
         { "change": "create", "kind": "eden:kindling_bundle", "into": "out", "event": "prepared" }
       ]
+    },
+    "set_up_log": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "stock", "at_most": 0, "says": "still_enough" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "stand" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [{ "change": "set", "field": "stock", "to": 1, "event": "log_set_up" }]
     }
   },
   "motion": { "how": "pushed_by_one" },
@@ -45,7 +58,8 @@
     "camp": "camp",
     "split": "split",
     "kindling": "kindling",
-    "howto_kindling": "With a hand free, prepare the log for twenty seconds; the bundle is left on the block to take."
+    "howto_kindling": "With a hand free, prepare the log for twenty seconds; the bundle is left on the block to take.",
+    "still_enough": "A log stands on the block already: prepare it."
   },
   "card": { "text": "card", "category": "camp", "synonyms": ["split", "kindling"] },
   "howtos": {
