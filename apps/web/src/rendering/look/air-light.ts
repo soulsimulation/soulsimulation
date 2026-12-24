@@ -93,18 +93,12 @@ float airLampsAt( vec3 at ) { float w = textureLod( uVolume, at, 0.0 ).w; return
 export const MARCH_FRAG = /* glsl */`
 ${AIR_LIGHT_GLSL}
 ${VOLUME_GLSL}
-uniform float uAirBeams, uAirGlow, uAirThrough, uAirShelter, uAirClear; uniform vec3 uAirSwell; uniform vec2 uAirNear; uniform float uAirStripes;
+uniform float uAirBeams, uAirGlow, uAirThrough, uAirShelter, uAirClear; uniform vec3 uAirSwell; uniform vec2 uAirNear;
 // how much dust the air holds at a point, 1 on the whole: slow swells about uAirSwell.y metres wide that drift, uAirSwell.z metres so far
 float airDust( vec3 at ) {
 	vec3 p = ( at + uAirSwell.z * vec3( 1.0, -0.2, 0.6 ) ) * ( 6.2832 / uAirSwell.y );
 	float wide = dot( sin( p ), cos( p.zxy ) );
 	return 1.0 + uAirSwell.x * clamp( 0.8 * wide + 0.15 * dot( sin( p * 2.3 + wide ), cos( p.yzx * 2.3 ) ), -1.0, 1.0 );
-}
-// a pane is never quite even: behind it the sun's light goes on in long stripes, brighter and darker, half a metre to two metres wide
-float airStripes( vec3 at ) {
-	vec3 flat3 = normalize( vec3( - uAirToSun.z, 0.0, uAirToSun.x ) + vec3( 1e-5, 0.0, 0.0 ) ); float over = dot( at, cross( flat3, uAirToSun ) ), along = dot( at, flat3 );
-	float bend = 1.7 * sin( along * 0.31 ) + 0.9 * sin( along * 0.83 + over * 0.7 );
-	return 1.0 + uAirStripes * ( 0.45 * sin( over * 6.3 + bend ) + 0.35 * sin( over * 11.7 - 1.6 * bend + 1.3 ) + 0.2 * sin( over * 2.9 + 2.1 * bend ) );
 }
 // where a ray is between 0 and 1 on all three axes
 vec2 airSpan( vec3 from, vec3 along, float far ) {
@@ -129,7 +123,7 @@ void main() {
 		if ( part > 0.0 ) for ( int i = 0; i < STEPS; i ++ ) {
 			float way = - through * log( max( 1.0 - all * ( float( i ) + shift ) / float( STEPS ), 1e-4 ) ), known; vec3 at = eye + dir * ( span.x + way );
 			float lit = airSunAt( at, known ), much = known * part * exp( - max( at.y, 0.0 ) / uAirShape.z ) * mix( smoothstep( 0.4 * clear, 1.6 * clear, span.x + way ), 1.0, into );
-			if ( side > 0.0 ) much *= mix( 1.0, ( lit > 0.0 ? airDust( at ) * airStripes( at ) : 1.0 ) * smoothstep( 2.0, 4.5, at.y - uAirMin.y ), side );
+			if ( side > 0.0 ) much *= mix( 1.0, ( lit > 0.0 ? airDust( at ) : 1.0 ) * smoothstep( 2.0, 4.5, at.y - uAirMin.y ), side );
 			sum.ra += much * vec2( lit, 1.0 );
 			// one look aside a step, each step in another direction and at another distance; the same for all 16 rays of a
 			// block, or their steps would no longer lie evenly between one another and leave streaks

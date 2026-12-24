@@ -56,8 +56,7 @@ export const air = {
   /** How unevenly dust hangs in it, 0 to 1, in slow swells about that many metres wide; 0: evenly. */
   swell: 0,
   swellSize: 14,
-  /** Long stripes along the beams, as a pane that isn't quite even makes them, 0 to 1; 0: none. */
-  stripes: 0,
+
   /** Metres before the eye that stay clear there: what is near keeps its darks. */
   clear: 15,
   /** Metres into the air by which a third of it is left: with all of a long view added up, beams melt into a veil. */
@@ -107,7 +106,7 @@ registerLookPass({
     still ??= globalThis.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
     const none = { uVolume: { value: null }, uVolumeMin: { value: new THREE.Vector3() }, uVolumeSize: { value: new THREE.Vector3(1, 1, 1) }, uVolumeLight: { value: new THREE.Color(0, 0, 0) } };
     const lamps = volumeUniforms(), strength = { uAirBeams: { value: 0 }, uAirGlow: { value: 0 } };
-    march = passMaterial(MARCH_FRAG, { ...uniforms, ...airLight, ...none, ...lamps, uAirClose: { value: 0 }, ...strength, uAirThrough: { value: 50 }, uAirShelter: { value: 0 }, uAirClear: { value: 0 }, uAirSwell: { value: new THREE.Vector3(0, 14, 0) }, uAirNear: { value: new THREE.Vector2(4, 50) }, uAirStripes: { value: 0 } });
+    march = passMaterial(MARCH_FRAG, { ...uniforms, ...airLight, ...none, ...lamps, uAirClose: { value: 0 }, ...strength, uAirThrough: { value: 50 }, uAirShelter: { value: 0 }, uAirClear: { value: 0 }, uAirSwell: { value: new THREE.Vector3(0, 14, 0) }, uAirNear: { value: new THREE.Vector2(4, 50) } });
     across = passMaterial(ACROSS_FRAG, { ...uniforms, tAir: { value: null }, uAirSize: { value: new THREE.Vector2() } });
     blur = passMaterial(BLUR_FRAG, { ...uniforms, ...airLight, ...strength, uVolumeLight: lamps?.uVolumeLight ?? none.uVolumeLight, tAir: { value: null }, uAirSize: { value: new THREE.Vector2() }, uAirOpen: { value: 0 }, uAirCrisp: { value: 1 }, uAirShaft: { value: 1 }, uAirBare: { value: 1 }, uAirTint: { value: new THREE.Color() }, uAirSideTint: { value: new THREE.Color() } });
     return () => { march?.dispose(); across?.dispose(); blur?.dispose(); march = across = blur = null; };
@@ -117,7 +116,7 @@ registerLookPass({
     const lamps = march.uniforms.uVolumeLight.value as THREE.Color, sun = readAirLight(light, k, box) && k.beams > 0, glow = k.glow > 0 && lamps.r > 0 && !!march.uniforms.uVolume.value;
     if (!sun && !glow) return null;
     if (march.defines.STEPS !== k.steps) { march.defines.STEPS = k.steps; march.needsUpdate = true; }
-    march.uniforms.uAirBeams.value = sun ? k.beams * (1 + (k.beamsHigh - 1) * sunHigh(light.sun)) / 100 : 0; march.uniforms.uAirGlow.value = glow ? k.glow / 100 : 0; march.uniforms.uAirClose.value = k.glowFrom; march.uniforms.uAirShelter.value = k.shelter; march.uniforms.uAirThrough.value = k.through; march.uniforms.uAirClear.value = k.clear; (march.uniforms.uAirNear.value as THREE.Vector2).set(k.sideClear, k.sideThrough); march.uniforms.uAirStripes.value = k.stripes; blur.uniforms.uAirShaft.value = k.shaft; (blur.uniforms.uAirTint.value as THREE.Color).set(k.tint); (blur.uniforms.uAirSideTint.value as THREE.Color).set(k.sideTint || k.tint); blur.uniforms.uAirOpen.value = k.open; blur.uniforms.uAirCrisp.value = k.crisp; blur.uniforms.uAirBare.value = THREE.MathUtils.lerp(k.sky, k.skyInside, k.skyInside === k.sky ? 0 : insideShell(volumeShell.now, camera.getWorldPosition(eyeAt)));
+    march.uniforms.uAirBeams.value = sun ? k.beams * (1 + (k.beamsHigh - 1) * sunHigh(light.sun)) / 100 : 0; march.uniforms.uAirGlow.value = glow ? k.glow / 100 : 0; march.uniforms.uAirClose.value = k.glowFrom; march.uniforms.uAirShelter.value = k.shelter; march.uniforms.uAirThrough.value = k.through; march.uniforms.uAirClear.value = k.clear; (march.uniforms.uAirNear.value as THREE.Vector2).set(k.sideClear, k.sideThrough); blur.uniforms.uAirShaft.value = k.shaft; (blur.uniforms.uAirTint.value as THREE.Color).set(k.tint); (blur.uniforms.uAirSideTint.value as THREE.Color).set(k.sideTint || k.tint); blur.uniforms.uAirOpen.value = k.open; blur.uniforms.uAirCrisp.value = k.crisp; blur.uniforms.uAirBare.value = THREE.MathUtils.lerp(k.sky, k.skyInside, k.skyInside === k.sky ? 0 : insideShell(volumeShell.now, camera.getWorldPosition(eyeAt)));
     (march.uniforms.uAirSwell.value as THREE.Vector3).set(k.swell, Math.max(k.swellSize, 0.1), 0.2 * dustTime(seconds, shot, still?.matches ?? false));
     const scale = Math.min(0.5, k.rows / height), rough = map('air-rough', scale), half = map('air-half', scale), to = map('air', scale);
     fill(march, rough);
