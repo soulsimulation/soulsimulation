@@ -1340,11 +1340,14 @@ fn a_walkers_whole_way_ahead_is_known() {
     // What was said of the time to come: for when, by all corners, and by the next one and the end.
     let mut said: Vec<(i64, [i64; 2], [i64; 2])> = Vec::new();
     let (mut asked, mut off) = (0, [0; 2]);
-    for trip in 0..40 {
+    // How many ticks were walked with so many points left.
+    let mut points: BTreeMap<usize, u32> = BTreeMap::new();
+    // From one side of the houses to the other, so that the way has corners.
+    for trip in 0..160 {
         let to = Vec3::new(
-            some(trip, 15, -40 * M, 40 * M),
+            some(trip, 15, -90 * M, 110 * M),
             0,
-            some(trip, 19, -30 * M, 40 * M),
+            some(trip, 19, -40 * M, 100 * M),
         );
         let id = acts.mint().expect("an id");
         let ask = Ask::Walk {
@@ -1377,6 +1380,7 @@ fn a_walkers_whole_way_ahead_is_known() {
             let Some((node, corners)) = w.bodies.town.corners_left(one) else {
                 continue;
             };
+            *points.entry(corners.len()).or_default() += 1;
             // While it still speeds up it is not told apart from one who goes slowly.
             if node != w.ground || corners.len() < 3 || speed < 1_200_000 {
                 continue;
@@ -1395,7 +1399,8 @@ fn a_walkers_whole_way_ahead_is_known() {
         }
     }
     println!(
-        "{asked} times foreseen: {} more than 0.3 m off by all corners, {} by the next and the end",
+        "{asked} times foreseen: {} more than 0.3 m off by all corners, {} by the next and the end; ticks with so many \
+         points left: {points:?}",
         off[0], off[1]
     );
     assert!(asked > 500, "{asked}");
