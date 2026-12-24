@@ -41,7 +41,11 @@ case "$1" in
     say landing cargo test -p worldd --test landing_stranger --locked --no-fail-fast -- i9369 i9568 i4932 --nocapture --test-threads=4
     say edit-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932 --nocapture --test-threads=2 ;;
   way) say sim-lib cargo test -p sim --lib --locked --no-fail-fast ;;
-  ride) say worldd-driven cargo test -p worldd --test driven --locked --no-fail-fast -- --nocapture --test-threads=5 ;;
+  ride) nproc
+    say worldd-driven-1 cargo test -p worldd --test driven --locked --no-fail-fast -- --nocapture --test-threads=4
+    say worldd-driven-2 cargo test -p worldd --test driven --locked --no-fail-fast -- --nocapture --test-threads=4
+    say worldd-driven-3 cargo test -p worldd --test driven --locked --no-fail-fast -- --nocapture --test-threads=4
+    for k in 1 2 3; do say two-cars-alone-$k cargo test -p worldd --test driven --locked --no-fail-fast -- two_cars_steered --nocapture; done ;;
   sits)
     gunzip -c ../.github/trial/town.facts.json.gz > "${RUNNER_TEMP:-target}/town.facts.json"
     TOWN_FACTS="$(cd "${RUNNER_TEMP:-target}" && pwd)/town.facts.json" say sits cargo test --release -p worldd --lib --locked -- what_those_who_sit --ignored --nocapture ;;
