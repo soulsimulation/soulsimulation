@@ -820,8 +820,12 @@ fn on_named_point<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> bool {
 /// walk, a seat taken or left, a wait, or, once the body is handed into a standing place, a move made where it stands
 /// (no point, no thing: a dancer's turn on its spot, #5873), and every effect a link or unlink of the actor's own or a field of the thing
 /// set to a value (a ride's `under_way`: riders who set it off together all set it so; a balloon's `ride` holds its
-/// rider's place in the basket, never the basket). Any other step or effect (a move or a hand at the thing, a field
-/// moved by an amount, an amount, a take or put, a make or removal, a timer, an unlink of everyone's links) or a long
+/// rider's place in the basket, never the basket), or (#10388) one taken from a count of the thing's and made into the actor's
+/// own hand (a ticket with a place in a queue), with the timer that fills the count again unless one is pending, where the
+/// form's own need keeps the count high enough ([`touch::Touch::keeps`]; without one nobody could be told). The count
+/// is asked as the act is asked, as its walk ends and in the tick the effects land ([`Forms::still_needed`]), and moved in
+/// that one entry: of two at the last one, one gets it and the other is told. Any other step or effect (a move or a hand at
+/// the thing, a field added to, an amount, a take or put, a make elsewhere or removal, a timer that starts anew, an unlink of everyone's links) or a long
 /// form's stages reserves the whole thing, as does a form that takes no seat: a carry takes it into a hand. Empty for
 /// those.
 fn slots_taken(
@@ -829,6 +833,7 @@ fn slots_taken(
     steps: &[Step],
     effects: &[form_runner::Effect],
     long: bool,
+    touch: Option<&touch::Touch>,
 ) -> Vec<(Id, u64)> {
     use form_runner::Effect as E;
     // #5873: moves made where the body stands (no point, no thing), once it is handed into a standing place of the
@@ -844,11 +849,24 @@ fn slots_taken(
             ) || matches!(s, Step::Move { at, on: None, .. } if form_runner::where_it_stands(at.as_ref()))
                 && placed.is_some_and(|p| k > p)
         })
-        && effects.iter().all(|e| {
-            matches!(
+        && effects.iter().all(|e| match e {
+            E::Add { field, by } => *by < 0 && touch.is_some_and(|t| t.keeps(*field)),
+            _ => matches!(
                 e,
-                E::Link { next: None, .. } | E::Unlink { all: false, to: None, .. } | E::Set { .. } | E::End { .. }
-            )
+                E::Link { next: None, .. }
+                    | E::Unlink {
+                        all: false,
+                        to: None,
+                        ..
+                    }
+                    | E::Set { .. }
+                    | E::End { .. }
+                    | E::Make {
+                        into: form_runner::Place::Hand,
+                        ..
+                    }
+                    | E::Timer { keep: true, .. }
+            ),
         });
     let mut taken: Vec<(Id, u64)> = steps
         .iter()
@@ -2427,8 +2445,9 @@ impl Forms {
             )
         });
         // It holds that seat alone, as its sit would have, when the sit was all it took of the thing.
-        let seat_only =
-            at_own.is_some_and(|_| !slots_taken(node, &steps, &effects, long.is_some()).is_empty());
+        let touch = noted.touch.as_ref();
+        let seat_only = at_own.is_some()
+            && !slots_taken(node, &steps, &effects, long.is_some(), touch).is_empty();
         let mut effects = effects;
         if let Some(held) = at_own {
             steps.retain(
@@ -2782,7 +2801,7 @@ impl Forms {
         // at once, while a form that moves, carries or changes the thing holds all of it.
         let taken = match (reserves, own_slot) {
             (true, Some(Some(slot))) => vec![slot],
-            (true, _) => slots_taken(node, &steps, &effects, long.is_some()),
+            (true, _) => slots_taken(node, &steps, &effects, long.is_some(), touch),
             (false, _) => Vec::new(),
         };
         let links_only = own_links_only(&steps, &effects, long.is_some());

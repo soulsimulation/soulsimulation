@@ -3922,7 +3922,7 @@ fn i4575_a_form_that_only_takes_a_seat_reserves_the_seat() {
         let args = Args::from([(arg, Arg::Name(place.to_owned()))]);
         let steps = bind_with(&e, form, &args).expect("binds");
         let effects = bind_effects_args(&e, form, &args).expect("binds");
-        let taken = super::slots_taken(node, &steps, &effects, false);
+        let taken = super::slots_taken(node, &steps, &effects, false, None);
         println!("#4575 {file} {form}: slots reserved {taken:?} (empty: the whole thing)");
         assert_eq!(taken.is_empty(), whole, "{file} {form}: {effects:?}");
     }
@@ -4625,7 +4625,7 @@ fn i5873_the_dance_floors_joins_hold_their_own_places() {
         let (e, _) = crate::reach::targets(&e, form, &args).expect("targets");
         let steps = bind_with(&e, form, &args).expect("binds");
         let effects = bind_effects_args(&e, form, &args).expect("binds");
-        let taken = super::slots_taken(node, &steps, &effects, false);
+        let taken = super::slots_taken(node, &steps, &effects, false, None);
         println!("#5873 {form}: {steps:?} holds {taken:?}");
         assert_eq!(taken.len(), 1, "{form}: its one place, not the whole floor");
     }

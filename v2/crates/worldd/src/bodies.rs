@@ -559,6 +559,9 @@ fn file(rooms: &mut Rooms, tree: &Tree, thing: Id, floor: Id) {
 /// Takes `things` out of every room of `rooms` they are filed in ([`Bodies::refile_seats`]); a room and kind left
 /// with no thing is dropped.
 fn unfile(rooms: &mut Rooms, things: &BTreeSet<Id>) {
+    if things.is_empty() {
+        return;
+    }
     rooms.retain(|_, filed| {
         filed.retain(|t| !things.contains(t));
         !filed.is_empty()
