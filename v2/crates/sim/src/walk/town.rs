@@ -332,6 +332,8 @@ struct SurfaceLayout {
 }
 #[derive(Clone)]
 struct OpenCut {
+    /// Whether it is cut only near its parts ([`OpenGround::apart`]).
+    apart: bool,
     headroom: Arc<crate::ground::Headroom>,
     squares: BTreeMap<(i32, i32), Arc<Vec<Piece>>>,
     meets: Vec<SquareMeet>,
@@ -2193,7 +2195,23 @@ impl Town {
                 reached[k] |= v == edge[k];
             }
         }
-        if reached.contains(&true) {
+        let now = || {
+            let scene = edge_scene
+                .get_or_init(|| crate::ground::Scene::of(after, basis.index.ground()).ok())
+                .as_ref()
+                .ok_or("the open ground's edge")?;
+            OpenGround::of_scene(scene, basis.size.radius_mm())
+                .map_err(|_| "the open ground's edge")
+        };
+        if open.apart {
+            // One cut only near its parts has the squares a whole build cuts, or is built whole: what came between them
+            // brought squares of its own, and takes them with it, wherever in the box they lie (#10490).
+            let near = now()?.squares();
+            let has = |sq: &(i32, i32)| open.squares.contains_key(sq);
+            if near.len() != open.squares.len() || !near.iter().all(has) {
+                return Err("a change that moves the squares of a ground whose parts lie apart");
+            }
+        } else if reached.contains(&true) {
             let inner = inner(r.index.scenes());
             let sq = crate::ground::SQUARE * 1000;
             let holds = |k: usize| {
@@ -2206,21 +2224,8 @@ impl Town {
                     }
                 })
             };
-            if !(0..4).all(|k| !reached[k] || holds(k)) {
-                let scene = edge_scene
-                    .get_or_init(|| crate::ground::Scene::of(after, basis.index.ground()).ok())
-                    .as_ref()
-                    .ok_or("the open ground's edge")?;
-                let now = OpenGround::prepare(scene, basis.size.radius_mm())
-                    .map_err(|_| "the open ground's edge")?
-                    .squares();
-                let span = now
-                    .first()
-                    .zip(now.last())
-                    .map(|(a, b)| [a.0, a.1, b.0, b.1]);
-                if span != Some(edge) {
-                    return Err("a change that moves the open ground's edge");
-                }
+            if !(0..4).all(|k| !reached[k] || holds(k)) && now()?.edge() != Some(edge) {
+                return Err("a change that moves the open ground's edge");
             }
         }
         let mut cut_open = (**open).clone();
@@ -3310,6 +3315,7 @@ impl Town {
             classes: BTreeMap::new(),
             index,
             open: Arc::new(OpenCut {
+                apart: open.apart(),
                 headroom,
                 squares,
                 meets,
