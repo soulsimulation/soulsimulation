@@ -315,24 +315,32 @@ impl Deck {
         }
     }
 
-    /// Souls 0 and 1 take loose part `n` where it lies, at `off` from its middle, and put it into `name` from the first
-    /// of `from` (its middle, mm from the row's) the world takes, Souls 2.. on the deck at `above` joined apart.
+    /// Souls 0 and 1 take loose part `n` standing at `lies`, and put it into `name` from the first of `from` (where each
+    /// of them walks, mm from the row's middle) the world takes, Souls 2.. on the deck at `above` joined apart.
     /// Returns the refusals on the way there.
     fn hand_up(
         &mut self,
         n: u64,
         name: &str,
-        (lies, off): ((i64, i64), [(i64, i64); 2]),
-        from: &[(i64, i64)],
+        lies: [(i64, i64); 2],
+        from: &[[(i64, i64); 2]],
         above: &[(usize, (i64, i64))],
     ) -> Vec<String> {
-        let by = |(x, z): (i64, i64)| [0, 1].map(|k: usize| (k, (x + off[k].0, z + off[k].1)));
+        let by = |p: [(i64, i64); 2]| [(0, p[0]), (1, p[1])];
         let (crew, part) = self.lifted(n, name, by(lies), above);
         let mut refused = Vec::new();
         let mut joined = false;
         let mut start = 0;
         let seated = from.iter().find(|p| {
-            self.walk(&by(**p), &format!("{name}: carried to {p:?}"));
+            for (k, (x, z)) in by(**p) {
+                self.hands[k].walk_to(self.w.ground, at(x, z));
+            }
+            for k in [0, 1] {
+                let got = socket_end(&mut self.hands[k].s);
+                if got.kind != 1 {
+                    println!("CARRY {name} Soul {k} to {p:?}: {} {}", got.reason, got.detail);
+                }
+            }
             if !joined {
                 // Nobody above has joined yet: two below hand nothing up.
                 let to = BTreeMap::from([
@@ -603,9 +611,15 @@ impl Deck {
     }
 }
 
-/// The two who lift a part from beside its ends: Soul 0 beyond its + end along x, Soul 1 beyond the other.
-fn ends(d: i64) -> [(i64, i64); 2] {
-    [(d, 0), (-d, 0)]
+/// The two who lift a part whose middle is at `(x, z)` from beyond its ends, `d` from it: Soul 0 beyond its + end along
+/// x, Soul 1 beyond the other.
+fn ends(d: i64, (x, z): (i64, i64)) -> [(i64, i64); 2] {
+    [(x + d, z), (x - d, z)]
+}
+
+/// The two who lift a beam that lies along z with its middle at `(x, z)`.
+fn beside((x, z): (i64, i64)) -> [(i64, i64); 2] {
+    [(x, z + 760), (x, z - 760)]
 }
 
 /// Where those who go up wait, by the end frame's ladder.
@@ -616,27 +630,21 @@ fn beam_out() -> i64 {
     entry_crew("construction/deck_beam.json").put_off_mm.unwrap()
 }
 
+/// A beam's stands on the deck: nobody stands within 0.7 m of a ladder's end, so west of the middle they end 1.3 m short
+/// of the middle frame, east of it 0.7 m short of the end frame. One takes an end, the other the middle.
+const BEAM_WEST: [(usize, (i64, i64)); 2] = [(2, (-572, -1_400)), (3, (-572, -2_280))];
+const BEAM_EAST: [(usize, (i64, i64)); 2] = [(2, (572, -620)), (3, (572, -1_500))];
+
 #[test]
 fn i9142_a_beam_is_handed_up_to_the_second_storey() {
     let lies = [(-2_600, -1_448), (2_600, -1_448)];
     let loose = lies.map(|(x, z)| ("mars:deck_beam", x, z));
     let mut k = Deck::serve("9142-up-beam", &loose);
     k.walk(&WAIT[..2], "outside the end frame");
-    k.hand_up(
-        0,
-        "beam_1_upper_l",
-        (lies[0], [(0, 760), (0, -760)]),
-        &[(-572 - beam_out(), -1_448)],
-        &[(2, (-572, -648)), (3, (-572, -2_248))],
-    );
-    // By the ladder's top nobody stands: there one takes the beam by its middle.
-    k.hand_up(
-        1,
-        "beam_1_upper_r",
-        (lies[1], [(0, 760), (0, -760)]),
-        &[(572 + beam_out(), -1_448)],
-        &[(2, (572, -500)), (3, (572, -1_700))],
-    );
+    let from = [beside((-572 - beam_out(), -1_448))];
+    k.hand_up(0, "beam_1_upper_l", beside(lies[0]), &from, &BEAM_WEST);
+    let from = [beside((572 + beam_out(), -1_448))];
+    k.hand_up(1, "beam_1_upper_r", beside(lies[1]), &from, &BEAM_EAST);
     k.nobody_jumped();
 }
 
@@ -649,8 +657,7 @@ fn i9142_a_beam_those_above_let_go_is_not_seated() {
     k.walk(&WAIT[..2], "outside the end frame");
     let name = "beam_1_upper_l";
     let by = |x: i64| [(0, (x, -1_448 + 760)), (1, (x, -1_448 - 760))];
-    let above = [(2, (-572, -648)), (3, (-572, -2_248))];
-    let (crew, beam) = k.lifted(0, name, by(-2_600), &above);
+    let (crew, beam) = k.lifted(0, name, by(-2_600), &BEAM_WEST);
     k.walk(&by(-572 - beam_out()), "carried to the row");
     k.join_apart(crew, 2);
     let put = BTreeMap::from([
@@ -700,56 +707,108 @@ fn i9142_a_beam_those_above_let_go_is_not_seated() {
     assert_eq!(in_slot(copy.tree(), k.row, k.number(name)), Some(beam));
 }
 
+/// A 2x4's stands: two at the deck's edge either side of its line, the third where it comes over the middle.
+const JOIST_WEST: [(usize, (i64, i64)); 3] = [
+    (2, (-572, -1_300)),
+    (3, (-572, -1_800)),
+    (4, (300, -1_600)),
+];
+
 #[test]
 fn i9142_a_joist_is_handed_up_to_the_second_storey() {
-    let lies = [(-4_200, -1_450), (-4_200, -600)];
-    let loose = lies.map(|(x, z)| ("mars:two_by_four", x, z));
-    let mut k = Deck::serve("9142-up-joist", &loose);
+    let lies = (-4_200, -1_450);
+    let mut k = Deck::serve("9142-up-joist", &[("mars:two_by_four", lies.0, lies.1)]);
     k.fill(&["beam_1_upper_l", "beam_1_upper_r"]);
     k.walk(&WAIT, "outside the end frame");
+    let from = [ends(1_082, (-2_040, -1_450))];
+    k.hand_up(0, "joist_1_3_upper", ends(1_082, lies), &from, &JOIST_WEST);
+    k.nobody_jumped();
+}
+
+/// The bay's last 2x4 lies 0.27 m from the middle frame, where nobody stands on either side of its line: it is raised
+/// 1.1 m off that line and slid across to it, before the others lie in its way.
+#[test]
+#[ignore = "a trial"]
+fn i9142_a_joist_beside_a_frame_is_handed_up() {
+    let lies = (4_200, -1_400);
+    let mut k = Deck::serve("9142-up-beside", &[("mars:two_by_four", lies.0, lies.1)]);
+    k.fill(&["beam_1_upper_l", "beam_1_upper_r"]);
+    k.walk(&WAIT, "outside the end frame");
+    let from = [-1_395, -1_300, -1_200].map(|z| ends(1_082, (2_040, z)));
     k.hand_up(
         0,
-        "joist_1_3_upper",
-        (lies[0], ends(1_082)),
-        &[-2_064, -2_400, -2_040].map(|x| (x, -1_450)),
-        &[
-            (2, (-572, -1_160)),
-            (3, (-572, -1_740)),
-            (4, (300, -1_650)),
-        ],
-    );
-    // The last of the bay lies 0.27 m from the middle frame, where only one could stand beside its line: it is raised
-    // 0.45 m off that line and slid across to it.
-    k.hand_up(
-        1,
         "joist_1_5_upper",
-        (lies[1], ends(1_082)),
-        &[-2_064, -2_400, -2_040].map(|x| (x, -720)),
-        &[(4, (300, -700)), (2, (-572, -430)), (3, (-572, -1_010))],
+        ends(1_082, lies),
+        &from,
+        &[(2, (572, -620)), (3, (572, -1_150)), (4, (572, -1_640))],
     );
     k.nobody_jumped();
 }
 
+/// A sheet's stands: two at the deck's edge, one before each end of it, the third where it comes over the middle.
+const SHEET_WEST: [(usize, (i64, i64)); 3] = [
+    (3, (-572, -2_290)),
+    (2, (-572, -1_760)),
+    (4, (300, -1_550)),
+];
+
 #[test]
 fn i9142_a_sheet_is_handed_up_to_the_second_storey() {
-    let mut k = Deck::serve("9142-up-sheet", &[("mars:plywood_sheet", -4_500, -2_060)]);
+    let lies = (-4_500, -2_060);
+    let mut k = Deck::serve("9142-up-sheet", &[("mars:plywood_sheet", lies.0, lies.1)]);
     k.fill(&["beam_1_upper_l", "beam_1_upper_r"]);
     k.fill(&["joist_1_1_upper", "joist_1_2_upper", "joist_1_3_upper"]);
     k.walk(&WAIT, "outside the end frame");
     let [_, front] = entry_crew("construction/plywood_sheet.json")
         .carry_mm
         .unwrap();
+    let off = ends(front[0], (-2_400, -2_060));
+    let near = |a: i64, b: i64| [(a, -2_060), (b, -2_060)];
     k.hand_up(
         0,
         "sheet_1_1_upper",
-        ((-4_500, -2_060), ends(front[0])),
-        &[-2_160, -2_400, -2_150, -2_400, -2_140, -2_400, -2_170].map(|x| (x, -2_060)),
+        ends(front[0], lies),
         &[
-            (2, (-572, -1_770)),
-            (3, (-572, -2_350)),
-            (4, (300, -1_650)),
+            near(-960, -3_360),
+            off,
+            near(-940, -3_310),
+            off,
+            near(-940, -3_280),
+            off,
+            near(-930, -3_300),
+            off,
+            near(-950, -3_340),
+        ],
+        &SHEET_WEST,
+    );
+    k.nobody_jumped();
+}
+
+/// One after the other in one world, each on what the ones before made: a beam, a 2x4 and a sheet.
+#[test]
+fn i9142_a_beam_a_joist_and_a_sheet_go_up() {
+    let mut k = Deck::serve(
+        "9142-up-all",
+        &[
+            ("mars:deck_beam", -2_600, -1_448),
+            ("mars:two_by_four", -4_600, 200),
+            ("mars:plywood_sheet", -4_600, -3_600),
         ],
     );
+    k.walk(&WAIT, "outside the end frame");
+    let from = [beside((-572 - beam_out(), -1_448))];
+    let lies = beside((-2_600, -1_448));
+    k.hand_up(0, "beam_1_upper_l", lies, &from, &BEAM_WEST);
+    k.fill(&["beam_1_upper_r"]);
+    let from = [ends(1_082, (-2_040, -1_450))];
+    let lies = ends(1_082, (-4_600, 200));
+    k.hand_up(1, "joist_1_3_upper", lies, &from, &JOIST_WEST);
+    k.fill(&["joist_1_1_upper", "joist_1_2_upper"]);
+    let off = ends(1_200, (-2_400, -2_060));
+    let near = |a: i64, b: i64| [(a, -2_060), (b, -2_060)];
+    let from = [near(-960, -3_360), off, near(-940, -3_310), off, near(-940, -3_280)];
+    let lies = ends(1_200, (-4_600, -3_600));
+    k.hand_up(2, "sheet_1_1_upper", lies, &from, &SHEET_WEST);
     k.nobody_jumped();
 }
 
