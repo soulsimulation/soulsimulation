@@ -1443,6 +1443,8 @@ pub struct TownCopy {
     /// The body classes the seed had prepared (the catalogue's, S12): a town built whole again prepares them too, so
     /// an edit judges each on its kept basis (#6285), never a whole build per class per edit.
     classes: BTreeSet<Size>,
+    /// Whether the town is another than when [`TownCopy::if_changed`] was last asked.
+    changed: bool,
 }
 
 /// `part` with its entries numbered from `next`.
@@ -1461,7 +1463,15 @@ impl TownCopy {
             built: None,
             pending: Vec::new(),
             classes: BTreeSet::new(),
+            changed: false,
         }
+    }
+
+    /// The town, where a seed, an edit or a whole build changed it since this was last asked: for what is told of it
+    /// after an edit ([`crate::kept_ways`]).
+    pub fn if_changed(&mut self) -> Option<&mut Town> {
+        let town = self.built.as_mut().and_then(|(_, _, t)| t.as_mut())?;
+        std::mem::take(&mut self.changed).then_some(town)
     }
 
     /// The same copy with no town (after a check that panicked), keeping its kinds and classes: the next
@@ -1486,6 +1496,7 @@ impl TownCopy {
                 .filter(|&s| town.surfaces_for(s).is_some())
                 .collect();
             self.built = Some((version, Some(town.ground), Some(town)));
+            self.changed = true;
             self.pending.retain(|c| !c.late);
         }
         self.pending.extend(taken.parts);
@@ -1507,6 +1518,7 @@ impl TownCopy {
                 if version <= *read_at && !late {
                     continue;
                 }
+                self.changed = true;
                 // The ground prepared for the edit, as the walkers' town installs it (#3743).
                 if let Some(r) = map
                     && town.install(r, &p).is_ok()
@@ -1552,6 +1564,7 @@ impl TownCopy {
             let town =
                 ground.and_then(|g| crate::measures::EDIT_CHECKS.town_built(&why, || build(g)));
             self.built = Some((copy.version(), ground, town));
+            self.changed = true;
         }
         crate::measures::EDIT_CHECKS.cuts(sim::edit::safety::cuts());
         self.built.as_mut().and_then(|(_, _, t)| t.as_mut())
@@ -1615,6 +1628,33 @@ pub fn moving(bodies: &Bodies) -> Vec<Who> {
         let Some(b) = runner.controller.body(id) else {
             continue;
         };
+        // #4932: one aboard a driven thing under way is where that thing is now, not where it was put last: held by it, on
+        // the ground there, as somebody who stands there is judged.
+        let aboard = b.pose.frame.slot.is_some().then_some(b.pose.frame.node);
+        let there = aboard.and_then(|t| Some((t, bodies.slots.driven_at(t, runner.now)?)));
+        if let Some((thing, position)) = there {
+            out.push(Who {
+                soul: b.id,
+                body: b.id,
+                pose: Pose {
+                    frame: Frame {
+                        node: town.ground,
+                        slot: None,
+                    },
+                    position,
+                    orientation: b.pose.orientation,
+                    support: Support::Surface {
+                        surface: thing,
+                        height: 0,
+                    },
+                },
+                has: sim::walk::water::WALKER,
+                crossing: None,
+                rise: None,
+                held_at: None,
+            });
+            continue;
+        }
         let who = Who {
             soul: b.id,
             body: b.id,
@@ -1957,13 +1997,21 @@ mod checker_town_tests {
 
     /// A 1 m crate's box set as `node`'s only box, numbered `sequence`.
     fn crate_box(header: &replica::effects::Header, node: Id, sequence: u64, h: u64) -> Part {
-        let row = [0u64, 0, 500, 500, 0, 0, h];
+        let row = [0u64, 0, 500, 500, 0, 0, h].map(Value::Uint).to_vec();
+        set_solids(header, node, sequence, vec![Value::Array(row)])
+    }
+
+    /// `node`'s boxes set to `rows`, numbered `sequence`.
+    fn set_solids(
+        header: &replica::effects::Header,
+        node: Id,
+        sequence: u64,
+        rows: Vec<Value>,
+    ) -> Part {
         let change = Change::Set {
             node,
             field: import_eden::F_SOLIDS,
-            to: Value::Array(vec![Value::Array(
-                row.iter().map(|&v| Value::Uint(v)).collect(),
-            )]),
+            to: Value::Array(rows),
             by: None,
         };
         let id = |c| Id::new(replica::ids::Scope([0x37; 16]), c).unwrap();
@@ -1989,6 +2037,99 @@ mod checker_town_tests {
         ])))
         .unwrap();
         Part::read(&bytes).unwrap()
+    }
+
+    /// #9127: the list of the crossings kept open with no room for a whole body follows the edits: a box across the
+    /// building's one stair is on it once the checker's town holds the edit, as a start on the same tree lists it, and
+    /// off it when the box is gone. What did not change is not told, and a list not written is written the next time.
+    #[test]
+    fn i9127_the_list_of_kept_crossings_follows_an_edit() {
+        let facts = testworld::generate(1, 0).unwrap();
+        let imported = import_eden::load(&facts.text).unwrap();
+        let (root, ground) = (imported.nodes["world"], imported.nodes["ground"]);
+        let building = imported.nodes["building"];
+        let header = import_eden::header(root, &imported.rules).unwrap();
+        let next = imported.tree.to_state().next;
+        let copy = Replica::restored(header.clone(), imported.tree.frozen(), next);
+        let read = |tree| {
+            let doors = Doors::new(header.clone(), imported.rules.clone(), next);
+            Town::new_reading(tree, ground, doors, true).unwrap()
+        };
+        let mut town = read(imported.tree.frozen());
+        let dir = |name: &str| {
+            let d = std::env::temp_dir().join(format!("i9127-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            d
+        };
+        let (here, anew) = (dir("list"), dir("anew"));
+        let file = |d: &std::path::Path| std::fs::read_to_string(d.join("crossings.kept")).ok();
+        let mut list = crate::kept_ways::tell(&here, &mut town);
+        assert_eq!(file(&here), None, "every crossing has room");
+
+        let mut checker = TownCopy::new(imported.rules.kinds.clone());
+        let moving = Moving::default();
+        moving.1.lock().unwrap().seed = Some((next, town.duplicate()));
+        checker.add(moving.take());
+        let seeded = checker.if_changed().expect("the seed");
+        assert_eq!(list.renew(seeded), None, "the same as at the start");
+        assert!(checker.if_changed().is_none(), "nothing since");
+
+        // The building's own boxes, and one more across the middle of its stair.
+        let t = &imported.tree;
+        let node = t.node(t.handle(building).unwrap()).unwrap();
+        let Some(Value::Array(rows)) = node.fields().get(&import_eden::F_SOLIDS) else {
+            panic!("the building's walls");
+        };
+        let stair = (town.buildings.iter().filter(|b| b.thing == building))
+            .flat_map(|b| &b.links)
+            .find(|l| l.kind == sim::links::Kind::Stairs)
+            .unwrap();
+        let (foot, top) = (stair.line[0], stair.line[stair.line.len() - 1]);
+        let int = |v: i64| match u64::try_from(v) {
+            Ok(v) => Value::Uint(v),
+            Err(_) => Value::Nint((-1 - v) as u64),
+        };
+        let mid = [(foot.x + top.x) / 2_000, (foot.z + top.z) / 2_000];
+        let across = [mid[0], mid[1], 100, 500, 0, 0, 2_500, 5, 0].map(int);
+        let mut more = rows.clone();
+        more.push(Value::Array(across.to_vec()));
+
+        let mut sequence = next;
+        let mut edit = |rows: &Vec<Value>, checker: &mut TownCopy| {
+            let part = set_solids(&header, building, sequence, rows.clone());
+            sequence += 1;
+            moving.committed(Arc::new(part), sequence, None);
+            checker.add(moving.take());
+            checker.on(&copy, Some(ground), true).expect("the town");
+        };
+        edit(&more, &mut checker);
+        let town = checker.if_changed().expect("an edit");
+        let said = list.renew(town).expect("one is new");
+        assert!(said.contains("1 crossings are open"), "{said}");
+        assert!(said.contains("1 of them new, and 0 are gone"), "{said}");
+        let now = file(&here).expect("the list");
+        assert!(now.starts_with("standard body: link-no-room-kept: Stairs"));
+        assert_eq!(now.lines().count(), 1, "{now}");
+        crate::kept_ways::tell(&anew, &mut read(town.tree.frozen()));
+        assert_eq!(file(&anew), Some(now), "as a start on this tree lists it");
+
+        // The box gone, while the folder cannot be written: said, and made up for the next time.
+        std::fs::remove_dir_all(&here).unwrap();
+        std::fs::write(&here, "no folder").unwrap();
+        edit(rows, &mut checker);
+        let town = checker.if_changed().expect("an edit");
+        let said = list.renew(town).expect("one is gone");
+        assert!(said.contains("0 of them new, and 1 are gone"), "{said}");
+        assert!(said.contains("not written"), "{said}");
+        std::fs::remove_file(&here).unwrap();
+        std::fs::create_dir_all(&here).unwrap();
+        std::fs::write(here.join("crossings.kept"), "of before").unwrap();
+        assert_eq!(list.renew(town), None, "nothing new to say");
+        assert_eq!(file(&here), None, "written after all");
+        for d in [here, anew] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
     }
 
     /// #6285: the checker's town built whole again (after a check that panicked, or an edit it could not install)

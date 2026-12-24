@@ -23,7 +23,7 @@ async function template(name: 'woman' | 'casual') {
 }
 type View = { legs: { upper: THREE.Object3D; foot: THREE.Object3D }[]; cur: { pose: { kneel: number; bend: number } } };
 /** One body of each rig, and what is measured on it: hips' height, feet, a knee on the floor, how far each palm is from its point. */
-async function eachRig(run: (model: string, draw: (person: Partial<SampledHuman>, time: number) => { hips: number; feet: P[]; kneel: number; bend: number; gap: number; gaps: number[] }) => void) {
+async function eachRig(run: (model: string, draw: (person: Partial<SampledHuman>, time: number) => { hips: number; feet: P[]; kneel: number; bend: number; gap: number; gaps: number[]; palms: P[] }) => void) {
   setHumanGround(() => 0);
   try {
     for (const model of ['woman', 'casual'] as const) {
@@ -34,7 +34,7 @@ async function eachRig(run: (model: string, draw: (person: Partial<SampledHuman>
         v.render(1);
         const view = (v as unknown as { views: Map<string, View> }).views.get('body')!, at = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3());
         const gaps = (['left', 'right'] as const).map((side) => { const q = person.hands?.[side], p = new THREE.Vector3(); return q && v.palmOf('body', side, p) ? p.distanceTo(new THREE.Vector3(...q)) : 0; });
-        return { hips: at(view.legs[0].upper).y, feet: view.legs.map((l) => at(l.foot).toArray() as P), kneel: view.cur.pose.kneel, bend: view.cur.pose.bend, gap: Math.max(...gaps), gaps };
+        return { hips: at(view.legs[0].upper).y, feet: view.legs.map((l) => at(l.foot).toArray() as P), kneel: view.cur.pose.kneel, bend: view.cur.pose.bend, gap: Math.max(...gaps), gaps, palms: (['left', 'right'] as const).map((side) => { const p = new THREE.Vector3(); v.palmOf('body', side, p); return p.toArray() as P; }) };
       });
       v.clear();
     }
@@ -87,11 +87,13 @@ test('a body goes down to a load and up from it no faster than it would fall, it
     };
     const stood = at(T - 1e6);
     for (const [way, from, to] of [['down', T - 8e5, T], ['up', END, END + 8e5]] as const) {
-      let fastest = 0, last = at(from), feet = 0;
-      for (let us = from + 1e6 / 60; us <= to + 1; us += 1e6 / 60) { const f = at(Math.round(us)); fastest = Math.max(fastest, Math.abs(f.hips - last.hips) * 60); feet = Math.max(feet, apart(f.feet, stood.feet)); last = f; }
-      ctx.diagnostic(JSON.stringify({ model, way, fastest, feet }));
+      let fastest = 0, last = at(from), feet = 0, hand = 0;
+      for (let us = from + 1e6 / 60; us <= to + 1; us += 1e6 / 60) { const f = at(Math.round(us)); fastest = Math.max(fastest, Math.abs(f.hips - last.hips) * 60); feet = Math.max(feet, apart(f.feet, stood.feet)); hand = Math.max(hand, apart(f.palms, last.palms)); last = f; }
+      ctx.diagnostic(JSON.stringify({ model, way, fastest, feet, hand }));
       assert(fastest <= 1.6, `${model}, ${way}: the hips move at ${fastest.toFixed(1)} m/s`);
       assert(feet <= 0.01, `${model}, ${way}: a foot moved ${feet.toFixed(3)} m`);
+      // #9684: 0.29 m once, as the hands took hold: the arms set out from where they hang on an upright body
+      assert(hand <= 0.12, `${model}, ${way}: a hand goes ${hand.toFixed(2)} m in one picture`);
     }
     for (const us of [T, T + 5e5, END - 1]) assert(at(us).gap <= 0.01, `${model}: a palm off the load it holds`);
     assert(at(T).hips < stood.hips - 0.3, `${model}: down at the load when the hold begins`);

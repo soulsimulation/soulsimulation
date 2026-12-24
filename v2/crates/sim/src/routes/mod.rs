@@ -340,6 +340,9 @@ struct Owned {
     elsewhere: usize,
 }
 
+/// Why the edit guard counts a last way as shut that is as it was, a better one gone ([`Map::shut_newly_kept`]).
+pub(crate) const LAST_NOW: &str = "link-no-room-last-now";
+
 /// A link of the map as a reader sees it.
 #[derive(Clone, Copy, Debug)]
 pub struct LinkInfo {
@@ -1759,22 +1762,43 @@ impl Map {
     /// joins by ways with less in the way of each (#9127). Such a one is open only as its floor's last way
     /// ([`crate::links::last_way`]), and a change that leaves it so has shut it. It is the way itself, made worse, or
     /// it takes over from a better one. One that takes over from a way with as much in it or more, or leads where none
-    /// led, stays. For the edit guard's own map of the ground after a change (`crate::edit::safety`); no body walks by
-    /// it.
+    /// led, stays. So does one with no more in it than before where ways with less in them still lead: a building
+    /// keeps its own flight though a neighbour's floor leads there too, as it does not see that, and a change that
+    /// touches neither has shut nothing. One shut with no more in it than before, as a better way went, is
+    /// [`LAST_NOW`] instead: nothing was put where a body on it is. For the edit guard's own map of the ground after a
+    /// change (`crate::edit::safety`); no body walks by it.
     pub(crate) fn shut_newly_kept(&mut self, before: &Map) {
         let offered = |l: &LinkRec| !l.gone && l.blocked.is_none();
-        let mut less: BTreeMap<i64, Vec<u32>> = BTreeMap::new();
-        let mut shut = Vec::new();
-        for (k, l) in self.links.iter().enumerate() {
-            if !offered(l) || l.kept == 0 {
+        let was: HashMap<Id, i64> = (before.links.iter().filter(|l| offered(l)))
+            .map(|l| (l.id, l.kept))
+            .collect();
+        // The least in the way first: what is still joined counts no way shut here.
+        let mut kept: Vec<(i64, usize)> = (self.links.iter().enumerate())
+            .filter(|(_, l)| offered(l) && l.kept > 0)
+            .map(|(k, l)| (l.kept, k))
+            .collect();
+        kept.sort_unstable();
+        // What the ways with less in them than `most` joined before, and what they join now.
+        let mut less: Option<(i64, Vec<u32>, Vec<u32>)> = None;
+        for (most, k) in kept {
+            if less.as_ref().is_none_or(|(m, ..)| *m != most) {
+                let by = |l: &LinkRec| offered(l) && l.kept < most;
+                less = Some((most, before.parts_by(&by), self.parts_by(&by)));
+            }
+            let (_, then, now) = less.as_ref().expect("made above");
+            let l = &self.links[k];
+            // Each end's piece. None: an end that meets nothing.
+            let piece = |end: &[u32]| Some(self.portals[*end.first()? as usize].pieces[0]);
+            let (Some(p), Some(q)) = (piece(&l.ends[0]), piece(&l.ends[1])) else {
+                continue;
+            };
+            let no_worse = was.get(&l.id).is_some_and(|&k| k >= most);
+            if no_worse && now[p as usize] == now[q as usize] {
                 continue;
             }
-            // What the ways with less in them than this one joined before.
-            let parts = (less.entry(l.kept))
-                .or_insert_with(|| before.parts_by(&|b| offered(b) && b.kept < l.kept));
-            // The part each end lay in. None: an end that meets nothing, or on a floor the change made.
-            let was = |end: &[u32]| -> Option<Option<u32>> {
-                let p = &self.portals[*end.first()? as usize];
+            // The part each end lay in. None: on a floor the change made.
+            let lay = |end: &[u32]| -> Option<Option<u32>> {
+                let p = &self.portals[end[0] as usize];
                 let on = &self.pieces[p.pieces[0] as usize];
                 if on.at.square.is_none() && !before.is_floor(on.at.node) {
                     return None;
@@ -1783,18 +1807,15 @@ impl Map {
                 let [x, z] = p.mid();
                 let at = Vec3::new(x * 1000, y * 1000, z * 1000);
                 let spot = before.spot_near(on.at.node, at, MEET_OFF);
-                Some(spot.map(|s| parts[s.piece as usize]))
+                Some(spot.map(|s| then[s.piece as usize]))
             };
-            if let (Some(a), Some(b)) = (was(&l.ends[0]), was(&l.ends[1]))
+            if let (Some(a), Some(b)) = (lay(&l.ends[0]), lay(&l.ends[1]))
                 // Where nobody could stand before, nothing says how the way was: counted as shut.
                 && (a.is_none() || b.is_none() || a == b)
             {
-                shut.push(k);
+                self.links[k].blocked = Some(if no_worse { LAST_NOW } else { "link-no-room" });
+                self.hands_parts = std::sync::OnceLock::new();
             }
-        }
-        for k in shut {
-            self.links[k].blocked = Some("link-no-room");
-            self.hands_parts = std::sync::OnceLock::new();
         }
     }
 
@@ -1877,6 +1898,15 @@ impl Map {
             .point(Vec3::new(p[0] * 1000, p[1] * 1000, p[2] * 1000))
             .unwrap_or(Vec3::ZERO);
         [mm(w.x), mm(w.y), mm(w.z)]
+    }
+
+    /// The point (µm) of the floor `node`'s frame that lies at `w` in the ground's frame: [`Map::world`] the other way.
+    /// `None` for a node with no floor on the map, the open ground among them.
+    pub fn local(&self, node: Id, w: Vec3) -> Option<Vec3> {
+        let q = *self.by_patch.get(&(node, None))?.first()?;
+        self.frames[self.pieces[q as usize].frame as usize]
+            .back(w)
+            .ok()
     }
 
     /// The piece's triangles' middles (mm, its frame, with height): places a body may stand.

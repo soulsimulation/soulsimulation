@@ -94,12 +94,16 @@ socket is group-writable and a world or a gateway running as souls can reach it.
   journal which it could not read. A line that still names its world means due now: the world is started, and sleeps
   again by itself. A record of which no line can be read still ends the daemon, and the watcher tells its service as
   down. A line that names no world is left out; a world lost that way stays asleep until
-  `world-start.sh <world>`.
+  `world-start.sh <world>`, and the watcher tells it as `no-alarm`.
 - **A record of which no line can be read** is put aside by hand, and the daemon, which its unit starts again and again,
-  then begins an empty one. With a folder store: `mv $WORLDS_ROOT/directory/alarms/local{,.damaged}`; with a bucket, move
+  then begins an empty one. With a folder store: `mv $WORLDS_ROOT/directory/alarms/${SOULS_MACHINE:-local}{,.damaged}`; with a bucket, move
   the object `alarms/$SOULS_MACHINE` with the bucket's own tool. The daemon then knows of no sleeping world, so start each
-  one that `supervisor health` calls `asleep` with `world-start.sh <world>`, a few at a time, but for those you stopped on
-  purpose. Each sleeps again by itself.
+  one that `supervisor health` calls `asleep` with `world-start.sh <world>`, a few at a time. Each sleeps again by itself;
+  the watcher tells `no-alarm` for those still to do. Not one you stopped on purpose: a world stopped in its sleep by an
+  install from before #10010 still says `asleep`, and for such a one run `world-stop.sh <world>` once more instead.
+- **A stop of a world asleep is written down** in its restart record by `supervisor stopped` itself, since it has no
+  process whose end could: it reads `stopped`, no longer `asleep`. So a world that says `asleep` and has no line has lost
+  it. The daemon looks for such worlds once a minute and lists them in `no-alarm.json` under the worlds root.
 - **`awake` is answered** `alarm <due>` when the daemon's alarm made this start (the due time it was woken for), else
   `asked` (an intent's start, a unit's, or one a restarted daemon does not know): only `alarm <due>` shortens the
   world's quiet spell, and only once that due change has committed.

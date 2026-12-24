@@ -168,6 +168,19 @@
           "event": "coals_out"
         }
       ]
+    },
+    "lay_charcoal": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "heat", "at_most": 0, "says": "still_enough" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "stand" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [{ "change": "set", "field": "heat", "to": 1, "event": "charcoal_laid" }]
     }
   },
   "motion": { "how": "fixed" },
@@ -201,7 +214,8 @@
     "camp": "camp",
     "grill": "grill",
     "barbecue": "barbecue",
-    "howto_fish": "Light the grill, put a raw fish on its grate, then cook it for ten seconds; the coals go out."
+    "howto_fish": "Light the grill, put a raw fish on its grate, then cook it for ten seconds; the coals go out.",
+    "still_enough": "There is charcoal on the grill: light it and cook."
   },
   "card": {
     "text": "card",

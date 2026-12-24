@@ -1,7 +1,7 @@
 // K4 (0.135): the places a worker posts for a node on a course, and the page's reading of them (course-samples.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { COURSE_MAX_PLACES, courseLeaves, coursePlaces, keepPlaces, placeAt, type CourseAt } from './course-samples.ts';
+import { COURSE_MAX_PLACES, courseLeaves, coursePlaces, coursesOver, keepPlaces, placeAt, type CourseAt } from './course-samples.ts';
 
 test('first day, round 4: a still thing on a course says when it moves on (a balloon at its stop takes off); a moving one says nothing', () => {
   // at its stop for the first 60 s of each 180 s lap, then away
@@ -50,4 +50,18 @@ test('places are kept in time order across parts and dropped before the cut, the
   assert.deepEqual(placeAt(held.get('a'), 100), [2, 2, 2]);
   keepPlaces(held, undefined, 150);
   assert.deepEqual(held.get('a')!.filter((_, i) => i % 4 === 0), [100, 200]);
+});
+
+test('#4932: over a stretch of the past a thing that sets out twice has both its ways, each from when it was written to when it was put down', () => {
+  // two ways: at 10 m from 1 s on, at 20 m from 3 s on; before its own start a way has no place
+  const ways: CourseAt = (f, t) => { if (Number(t) < f[0] * 1e6) throw new Error('before-track-start'); return [BigInt(f[1]) * 1_000_000n, t, 0n, 0n, 0n, 0n]; };
+  const thing = (course?: Uint8Array) => ({ id: 'a', ...(course ? { course } : {}) }), change = (at: number, n: ReturnType<typeof thing> | null) => ({ at, nodes: n ? [n] : [], removed: n ? [] : ['a'] });
+  const first = new Uint8Array([1, 10]), second = new Uint8Array([3, 20]);
+  const flat = coursesOver(ways, [thing()], [change(1e6, thing(first)), change(2e6, thing()), change(3e6, thing(second))], 0, 4e6).a;
+  const times = flat.filter((_, i) => i % 4 === 0);
+  assert.deepEqual([times[0], times.at(-1)], [1e6, 4e6]);
+  assert.ok(times.every((t, i) => !i || t > times[i - 1]) && !times.some((t) => t > 2e6 && t < 3e6), 'in time order, nothing between the two');
+  assert.deepEqual([1.5, 2.5, 3.5].map((t) => placeAt(flat, t * 1e6)![0] / 1e6), [10, 15, 20]);
+  assert.equal(coursesOver(ways, [thing(first)], [change(2e6, null)], 1e6, 4e6).a.at(-4), 2e6, 'none after it was taken out');
+  assert.deepEqual(coursesOver(ways, [thing(first)], [], 1e6, 4e6), coursePlaces(ways, [thing(first)], 1e6, 4e6), 'with no change as before');
 });

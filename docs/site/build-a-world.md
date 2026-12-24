@@ -62,7 +62,8 @@ The guide, `/w/<slug>/creator.md`, lists every verb. In short:
 
 The world checks every edit and refuses one it can't keep with `ok: false`, a `code`, the operation it refused and a
 `fix`. A refused batch changed nothing. An edit that would bury a Soul, shut one in, or take something one is using is
-refused, never forced. `undo` takes back your newest edit, and `redo` puts it back.
+refused, never forced. `undo` takes back your newest edit, and `redo` puts it back. Both reach only edits made since the
+world last started: change an earlier one by hand, naming the thing to move, set or remove.
 
 Report what you built: each thing's kind and id, and anything you could not make. If something can't be done here,
 say so, and never substitute silently.

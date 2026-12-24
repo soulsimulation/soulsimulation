@@ -40,12 +40,15 @@
 //! - **One pass.** The other things are read in one walk down from the open ground carrying each node's place; a node
 //!   whose rows cannot reach the new boxes' bounds (a tilted row's height counted as plan reach) has its own boxes
 //!   left unread, though what it holds is still walked. A box whose plan bounds miss the new boxes' is not tested.
-//!   Carried things (in a slot with no point) are left out with what they hold.
+//!   Carried things (in a slot with no point) are left out with what they hold, and so are things that are driven
+//!   ([`under_way`]): where one was put last is not where it is.
 //! - **A set-down** is judged by the same rule: it is refused only where the thing would rest inside another's box.
 //!
 //! Not here: a body (the safety rule's bury), the ground itself, or overlaps that stood before the change.
 
-use crate::ground::scene::{F_SOLIDS, F_TILES, Xform, carried, slot_point, under_top, xform_to};
+use crate::ground::scene::{
+    F_SOLIDS, F_TILES, Xform, carried, slot_point, under_top, under_way, xform_to,
+};
 use replica::effects::{Body, Change, Header, Part, TransferRec};
 use replica::encode::Value;
 use replica::ids::Id;
@@ -497,6 +500,7 @@ fn near(
                     Some(v) => v,
                     None => continue,
                 },
+                None if under_way(cn.fields()) => continue,
                 None => Vec3::ZERO,
             };
             let Some(cpos) = point.plus(p.position).ok().and_then(|l| x.point(l).ok()) else {
@@ -794,7 +798,7 @@ fn plan_bounds(ring: &[[i64; 2]; 4]) -> [i64; 4] {
 
 /// Where boxes `a` and `b` overlap by more than [`TOUCH`] in height and in plan (the separating axes of their two
 /// rings), the middle of the overlap's bounds; None when they only touch or are apart.
-fn through(a: &Solid, b: &Solid) -> Option<[i64; 3]> {
+pub(crate) fn through(a: &Solid, b: &Solid) -> Option<[i64; 3]> {
     let (y0, y1) = (a.y0.max(b.y0), a.y1.min(b.y1));
     if y1 - y0 <= TOUCH {
         return None;

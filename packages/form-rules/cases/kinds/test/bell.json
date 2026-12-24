@@ -1,0 +1,70 @@
+{
+  "format": "souls-entry/1",
+  "kind": "test:bell",
+  "owner": "thing",
+  "state": {
+    "ringing": {
+      "n": 1,
+      "type": "bool",
+      "default": false,
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "geometry": {
+    "bounds_mm": [
+      200,
+      300,
+      200
+    ]
+  },
+  "forms": {
+    "ring": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "ringing",
+          "is": false
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "ringing",
+          "to": true,
+          "event": "rang"
+        }
+      ]
+    },
+    "still": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "ringing",
+          "is": true
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "ringing",
+          "to": false,
+          "event": "stilled"
+        }
+      ]
+    }
+  },
+  "text": {
+    "card": "A test bell: ring it, still it."
+  },
+  "card": {
+    "text": "card"
+  }
+}

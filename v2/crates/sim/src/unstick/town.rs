@@ -113,14 +113,9 @@ impl Unstick for Town {
             .collect()
     }
 
-    /// A point in a triangle of the ground (found through its cells) is its own nearest point, as `exits::nearest`
-    /// finds it after reading every triangle of the surface; only a point that is not asks that way. A crowd's step
-    /// asides ask this for each spot they try.
+    /// Whether the point is its own nearest legal point ([`crate::mover::Surface::keeps`]). A crowd's step asides ask
+    /// this for each spot they try, on the ground or off it.
     fn legal(&self, node: Id, at: Vec3) -> bool {
-        let Some(s) = self.surfaces.get(&node) else {
-            return false;
-        };
-        s.holds([at.x, at.z])
-            || exits::nearest(s.pieces(), at).is_some_and(|(_, q)| super::len(q, at) == 0)
+        self.surfaces.get(&node).is_some_and(|s| s.keeps(at))
     }
 }

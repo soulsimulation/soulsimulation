@@ -326,6 +326,23 @@ fn seed_entries(
     at: (i64, i64),
     entries: Option<&Path>,
 ) -> Seeded {
+    seed_by(this_build(), d, text, souls, at, entries)
+}
+
+/// The build under test.
+fn this_build() -> &'static Path {
+    Path::new(env!("CARGO_BIN_EXE_worldd"))
+}
+
+/// [`seed_entries`], by the build `worldd`.
+fn seed_by(
+    worldd: &Path,
+    d: &Path,
+    text: &str,
+    souls: u64,
+    at: (i64, i64),
+    entries: Option<&Path>,
+) -> Seeded {
     let facts = d.join("facts.json");
     std::fs::write(&facts, text).expect("facts");
     let im = import_eden::load(text).expect("loads");
@@ -342,7 +359,7 @@ fn seed_entries(
         .map(|n| n.kind().clone())
         .expect("a thing with solids on the open ground");
     let dir = d.join("w");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_worldd"));
+    let mut command = Command::new(worldd);
     command
         .args(["seed", "--facts"])
         .arg(&facts)
@@ -477,20 +494,19 @@ fn serve_args(
     args: &[&str],
     envs: &[(&str, &str)],
 ) -> Served {
-    let program = Path::new(env!("CARGO_BIN_EXE_worldd"));
-    serve_by(program, w, socket, store, args, envs)
+    serve_by(this_build(), w, socket, store, args, envs)
 }
 
-/// [`serve_args`], by the `worldd` at `program`.
+/// [`serve_args`], by the build `worldd`.
 fn serve_by(
-    program: &Path,
+    worldd: &Path,
     w: &Seeded,
     socket: &Path,
     store: Option<&str>,
     args: &[&str],
     envs: &[(&str, &str)],
 ) -> Served {
-    let mut command = Command::new(program);
+    let mut command = Command::new(worldd);
     command.envs(envs.iter().copied());
     command
         .args(["serve", "--dir"])
@@ -4272,6 +4288,8 @@ mod arrival_point;
 mod asked_places;
 #[path = "edit_served/body_family.rs"]
 mod body_family;
+#[path = "edit_served/clear_place.rs"]
+mod clear_place;
 #[path = "edit_served/closed_followed.rs"]
 mod closed_followed;
 #[path = "edit_served/closed_links.rs"]
@@ -4294,6 +4312,8 @@ mod held_words;
 mod named_things;
 #[path = "edit_served/room_in_a_place.rs"]
 mod room_in_a_place;
+#[path = "edit_served/tied_to_hidden.rs"]
+mod tied_to_hidden;
 
 #[path = "edit_served/deck_kinds.rs"]
 mod deck_kinds;
@@ -4301,6 +4321,8 @@ mod deck_kinds;
 #[path = "edit_served/k18d.rs"]
 mod k18d;
 
+#[path = "edit_served/second_cup.rs"]
+mod second_cup;
 #[path = "edit_served/shade.rs"]
 mod shade;
 
@@ -4331,12 +4353,16 @@ mod rest;
 #[path = "edit_served/put_holders.rs"]
 mod put_holders;
 
+#[path = "edit_served/build_kept.rs"]
+mod build_kept;
 #[path = "edit_served/carry_blocked.rs"]
 mod carry_blocked;
 #[path = "edit_served/carry_round.rs"]
 mod carry_round;
 #[path = "edit_served/defined_assembly.rs"]
 mod defined_assembly;
+#[path = "edit_served/driven_ground.rs"]
+mod driven_ground;
 #[path = "edit_served/edge_walk.rs"]
 mod edge_walk;
 #[path = "edit_served/edit_order.rs"]
@@ -4347,6 +4373,8 @@ mod entries_back;
 mod field_audience;
 #[path = "edit_served/kinds_shown.rs"]
 mod kinds_shown;
+#[path = "edit_served/lines.rs"]
+mod lines;
 #[path = "edit_served/live_cut_off.rs"]
 mod live_cut_off;
 #[path = "edit_served/live_ground.rs"]
@@ -4359,6 +4387,8 @@ mod member_crew;
 mod member_frame;
 #[path = "edit_served/member_join.rs"]
 mod member_join;
+#[path = "edit_served/member_onlooker.rs"]
+mod member_onlooker;
 #[path = "edit_served/member_shade.rs"]
 mod member_shade;
 #[path = "edit_served/member_steps.rs"]
@@ -4377,6 +4407,8 @@ mod put_off_surface;
 mod reopened;
 #[path = "edit_served/restart_overlap.rs"]
 mod restart_overlap;
+#[path = "edit_served/roams.rs"]
+mod roams;
 #[path = "edit_served/state_values.rs"]
 mod state_values;
 #[path = "edit_served/step_out.rs"]
@@ -6148,10 +6180,11 @@ async fn b20_a_running_world_refuses_a_part_left_hanging() {
     assert_eq!((got.kind, got.reason.as_str()), (2, "support.none"));
 }
 
-/// #3956: a batch whose fields would outgrow what one log record holds is refused by name (`edit.too-large`) before
-/// it reaches the world, and the world keeps answering: the edit after it commits. The field is set to 7 MB (under
-/// the bulk limit, sent on the world's socket as the gateway hands on a bulk edit); each rows operation writes the
-/// whole field again, so three of them in one batch come to 21 MB, over `replica::edit::WRITTEN_MOST`.
+/// #3956, #10197: a batch counts what it writes against `replica::edit::WRITTEN_MOST`. Three small rows into a field of
+/// 7 MB (set under the bulk limit, sent on the world's socket as the gateway hands on a bulk edit) count the first's row
+/// and the field for each of the next two, so they are taken, and the log gains the rows alone. Into a field that holds
+/// one row twice, each writes the whole field: three of them come to 18 MB and are refused by name (`edit.too-large`)
+/// before they reach the world, which keeps answering: the edit after it commits.
 #[test]
 fn an_oversize_rows_edit_is_refused_by_name_and_the_world_keeps_answering() {
     let d = scratch("rows-big");
@@ -6198,12 +6231,12 @@ fn an_oversize_rows_edit_is_refused_by_name_and_the_world_keeps_answering() {
     assert_eq!(got.kind, 1, "a 7 MB field of rows: {got:?}");
     let got = edit(vec![rows(Vec::new())]);
     assert_eq!((got.kind, got.reason.as_str()), (2, "edit.rows"), "no rows");
+    let log = std::fs::metadata(w.dir.join("log")).unwrap().len();
     let got = edit((1..4).map(|k| rows(vec![row(k, 64)])).collect());
-    assert_eq!(
-        (got.kind, got.reason.as_str()),
-        (2, "edit.too-large"),
-        "three writes of a 7 MB field in one batch"
-    );
+    assert_eq!(got.kind, 1, "three rows into a 7 MB field: {got:?}");
+    std::thread::sleep(Duration::from_secs(2));
+    let grew = std::fs::metadata(w.dir.join("log")).unwrap().len() - log;
+    assert!(grew < 1 << 20, "three rows of 64 bytes: log +{grew} bytes");
     // #8380: a row the field already holds changes nothing: done, with no entry. The log still gains the intent as
     // it was sent; what it gains is printed.
     std::thread::sleep(Duration::from_secs(2));
@@ -6216,12 +6249,234 @@ fn an_oversize_rows_edit_is_refused_by_name_and_the_world_keeps_answering() {
     println!(
         "i8380 served: rows that change nothing of a 7 MB field: answer {got:?}, log +{grew} bytes"
     );
+    let got = edit(vec![Op::Set {
+        node: Ref::Node(w.ground),
+        field: FIELD,
+        to: Value::Array(vec![row(0, 3 << 20), row(0, 3 << 20)]),
+    }]);
+    assert_eq!(got.kind, 1, "a 6 MB field with a row twice: {got:?}");
+    let got = edit((1..4).map(|k| rows(vec![row(k, 64)])).collect());
+    assert_eq!(
+        (got.kind, got.reason.as_str()),
+        (2, "edit.too-large"),
+        "three writes of a 6 MB field in one batch"
+    );
     let got = edit(vec![wall(&w, -30 * M, 30 * M)]);
     assert_eq!(got.kind, 1, "the world still answers and edits: {got:?}");
 }
 
+/// #10197: a world an older build made, with a field of tiles over 64 KiB, runs here through two checkpoints and through
+/// a row added, taken off and put back after them, and begins generations of its public stream here. The rollback's check
+/// lets it go back, and the older build itself reads the checkpoint, the log and the stream this one wrote: it starts in
+/// the state this build starts a copy in, takes an edit and its undo, and its page stream goes on to them. A world made
+/// here, the same way, is refused by name; what the older build does with it is printed.
+///
+/// `OLDER_WORLDD=$(v2/tools/older-worldd.sh <folder>) cargo test -p worldd --test edit_served i10197 -- --ignored
+/// --nocapture`, nightly on the worldd-nightly leg (`v2/tools/ci.sh`).
+#[test]
+#[ignore = "needs OLDER_WORLDD, a released build from before checkpoint format 2"]
+fn i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it() {
+    use supervisor::deploy::{as_kept, rollback_check, schemas};
+    const FIELD: u64 = 90;
+    let older = PathBuf::from(std::env::var_os("OLDER_WORLDD").expect("OLDER_WORLDD"));
+    let row = |k: u64, b: u8| {
+        let bytes = Value::Bytes(vec![b; 4096]);
+        Value::Array(vec![Value::Uint(k), Value::Uint(0), bytes])
+    };
+    for (name, by) in [("back-old", older.as_path()), ("back-new", this_build())] {
+        let made_before = by == older;
+        let d = scratch(name);
+        let text = testworld::generate(1, 0).unwrap().text;
+        let w = seed_by(by, &d, &text, 1, (-40, 30), None);
+        let (id, actor) = creator(0xc3);
+        static_creator(&w, id);
+        let socket = d.join("s");
+        let (mut sequence, mut planned) = (0, 0);
+        let mut ask = |world: &mut UnixStream, asked: Asked| loop {
+            sequence += 1;
+            let bytes = asked_intent(&w, actor, sequence, planned, &asked);
+            world
+                .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+                .unwrap();
+            world.write_all(&bytes).unwrap();
+            let got = socket_answer(world);
+            planned = planned.max(got.version);
+            if got.reason != "edit.stale" {
+                return got;
+            }
+        };
+        let done = |got: Got| {
+            assert_eq!(got.kind, 1, "{name}: {got:?}");
+            got.version
+        };
+        // The page's stream reaches the version an answer names.
+        let shown = |version: u64| {
+            let end = Instant::now() + Duration::from_secs(60);
+            while public_version(&w).is_none_or(|v| v < version) {
+                assert!(
+                    Instant::now() < end,
+                    "{name}: the public stream stands at {:?}, not {version}",
+                    public_version(&w)
+                );
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            public_generation(&w)
+        };
+        let set = |n: u64| {
+            let to = Value::Array((0..n).map(|k| row(k, 1)).collect());
+            let node = Ref::Node(w.ground);
+            Asked::Batch(
+                vec![Op::Set {
+                    node,
+                    field: FIELD,
+                    to,
+                }],
+                None,
+            )
+        };
+        let rows = |rows: Vec<Value>| {
+            let node = Ref::Node(w.ground);
+            Asked::Batch(
+                vec![Op::Rows {
+                    node,
+                    field: FIELD,
+                    rows,
+                }],
+                None,
+            )
+        };
+        let up = |by: &Path, args: &[&str]| {
+            // This build begins a generation of the stream every second part, the older build goes on in it.
+            let few = [("SOULS_STREAM_GENERATION_PARTS", "2")];
+            let envs: &[(&str, &str)] = if by == older { &[] } else { &few };
+            let s = serve_by(by, &w, &socket, None, args, envs);
+            s.line("listening ", 60);
+            let world = connect_socket(&socket);
+            world
+                .set_read_timeout(Some(Duration::from_secs(60)))
+                .unwrap();
+            (s, world)
+        };
+        let newest = || {
+            let kept = std::fs::read_dir(w.dir.join("checkpoints"))
+                .into_iter()
+                .flatten();
+            let names = kept
+                .flatten()
+                .filter_map(|e| e.file_name().into_string().ok());
+            names
+                .filter(|n| n.starts_with("ckpt-") && n.len() == 25)
+                .max()
+        };
+        // The build that made it lays the tiles, 256 KiB.
+        let (s, mut world) = up(by, &["--checkpoint-every", "4096"]);
+        let laid = done(ask(&mut world, set(64)));
+        let first = shown(laid);
+        drop((s, world));
+        // This build: rows changed until two checkpoints of its own are kept.
+        let (s, mut world) = up(this_build(), &["--checkpoint-every", "4096"]);
+        // An undo reaches only what was edited since the start: no build ever compares what another kept for its own.
+        let got = ask(&mut world, Asked::Undo);
+        assert_eq!((got.kind, got.reason.as_str()), (2, "undo.before-start"));
+        for b in 2..4 {
+            let was = newest();
+            done(ask(&mut world, rows(vec![row(5, b)])));
+            let end = Instant::now() + Duration::from_secs(60);
+            while newest() == was {
+                assert!(Instant::now() < end, "{name}: a checkpoint after {was:?}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        drop((s, world));
+        // And none after a row added, taken off and put back: the older build replays those from the log.
+        let (s, mut world) = up(this_build(), &["--checkpoint-every", "67108864"]);
+        let last = newest();
+        done(ask(&mut world, rows(vec![row(64, 9)])));
+        done(ask(&mut world, Asked::Undo));
+        let redone = done(ask(&mut world, Asked::Redo));
+        let begun = shown(redone);
+        println!("{name}: the public stream's generation {first} then, {begun} now");
+        assert_ne!(begun, first, "{name}: a generation begun here");
+        drop((s, world));
+        assert_eq!(newest(), last, "{name}");
+
+        let (this, old) = (schemas(this_build()).unwrap(), schemas(&older).unwrap());
+        let said = rollback_check(&old, &as_kept(this, &old, &w.dir), true);
+        println!("{name}: going back: {said:?}");
+        let started = |s: &Served| s.line("worldd: started at tick", 60);
+        if made_before {
+            assert_eq!(said, Ok(()));
+            // A copy of it started by each.
+            let twin = |by: &Path, name: &str| {
+                let dir = d.join(name);
+                let copied = Command::new("cp").arg("-R").arg(&w.dir).arg(&dir).status();
+                assert!(copied.expect("cp").success());
+                let (souls, wall) = (w.souls.clone(), w.wall.clone());
+                let twin = Seeded {
+                    dir,
+                    souls,
+                    wall,
+                    ..w
+                };
+                started(&serve_by(
+                    by,
+                    &twin,
+                    &d.join(format!("{name}.s")),
+                    None,
+                    &[],
+                    &[],
+                ))
+            };
+            let (here, there) = (twin(this_build(), "a"), twin(&older, "b"));
+            println!("{name}: this build: {here}\n{name}: the older: {there}");
+            assert_eq!(here, there, "the same world on both");
+            // And the world itself goes on there, on its page too.
+            let (_s, mut world) = up(&older, &[]);
+            done(ask(&mut world, rows(vec![row(64, 4)])));
+            let undone = done(ask(&mut world, Asked::Undo));
+            let on = shown(undone);
+            println!("{name}: the older build's page reaches {undone} in generation {on}");
+            assert_eq!(on, begun, "{name}: in the generation begun here");
+        } else {
+            let why = said.unwrap_err();
+            assert!(why.starts_with("rollback.kept-unread"), "{why}");
+            assert!(why.contains("checkpoint 2"), "{why}");
+            let mut s = serve_by(&older, &w, &socket, None, &[], &[]);
+            let end = Instant::now() + Duration::from_secs(20);
+            while Instant::now() < end && s.child.try_wait().unwrap().is_none() {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            println!("{name}: the older build ended {:?}", s.child.try_wait());
+            for l in s.lines.try_iter().filter(|l| !l.starts_with("start-up")) {
+                println!(
+                    "{name}: it said {}",
+                    l.chars().take(400).collect::<String>()
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// The generation the public stream's pointer names: its baseline's hash.
+fn public_generation(w: &Seeded) -> String {
+    let text = std::fs::read_to_string(w.dir.join("views/world.json")).unwrap();
+    let stream = json::parse(&text).unwrap();
+    let stream = w
+        .dir
+        .join(stream.get("stream").and_then(|v| v.str()).unwrap());
+    let pointer = decode(&std::fs::read(stream.join("pointer")).unwrap()).unwrap();
+    match pointer.value {
+        Value::Map(m) => match &m[&8] {
+            Value::Bytes(h) => replica::encode::to_hex(h),
+            _ => panic!("a public stream's pointer names its baseline"),
+        },
+        _ => panic!("the pointer is a map"),
+    }
+}
+
 /// The newest state of the public stream the world writes under `views/`, read by the normal public reader from its
-/// newest baseline through every part after it: the version it stands at. None while no part is published.
+/// newest baseline through every part after it: the version it stands at. None while no generation is published.
 fn public_version(w: &Seeded) -> Option<u64> {
     use replica::stream::{Pointer, public::PublicPlayer};
     let text = std::fs::read_to_string(w.dir.join("views/world.json")).ok()?;
@@ -6240,7 +6495,7 @@ fn public_version(w: &Seeded) -> Option<u64> {
     let parts = stream.join("g").join(replica::encode::to_hex(generation));
     let baseline = std::fs::read(parts.join("baseline")).unwrap();
     let mut player = PublicPlayer::start(&header, &baseline).expect("the public reader");
-    for n in 0..=pointer.newest? {
+    for n in 0..pointer.newest.map_or(0, |n| n + 1) {
         let bytes = std::fs::read(parts.join(n.to_string())).expect("a published part");
         player
             .play(&bytes)

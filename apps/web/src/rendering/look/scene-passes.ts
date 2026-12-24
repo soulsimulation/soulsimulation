@@ -10,7 +10,8 @@
 // 1 minus that share, into alpha, which nothing else reads there; whatever knows nothing of it writes 1, "nothing to
 // darken", a see-through thing drawn over it covers the share as it covers the colour, and glow by as much as it is bright. That spares the scene a second
 // time through its triangles for a depth drawn first, and the materials a texture lookup each, and it is as exact: the
-// map belongs to this same frame, and direct sun is left alone.
+// map belongs to this same frame, and direct sun is left alone. Alpha above 1 says that the pixel shows a light itself, or its
+// mirror image, and by how much more than white can say (groups/bloom.ts writes and reads that); for shade it is 1.
 import * as THREE from 'three';
 import type { SceneDrawn, SceneFinish } from '../WorldLook.ts';
 import { UNDO_TONE } from './inside-mirror.ts';
@@ -97,11 +98,17 @@ vec4 lookEnlarge( sampler2D map, vec2 size ) {
 void main() {
 	vec4 drawn = lookShown( vUv ); vec3 shown = drawn.rgb;
 	${contact ? 'shown *= mix( 1.0, texture2D( tContact, vUv ).r, uContact );' : ''}
-	${maps.length ? `lookAway = -lookView( vUv ).z;
-	vec3 light = lookToLight( shown ), was = lookToScreen( light ), left = vec3( 1.0 ); vec4 over;
-${of('shade', (v) => `left = min( left, ${v}.rgb );`)}	light *= 1.0 - ( 1.0 - drawn.a ) * ( 1.0 - clamp( left, 0.0, 1.0 ) );
-${of('light', (v) => `over = ${v}; light = light * over.a + over.rgb;`)}	shown += lookToScreen( light ) - was;` : ''}
-	gl_FragColor = vec4( shown, 1.0 );
+	${maps.some((m) => m.depth) ? 'lookAway = -lookView( vUv ).z;' : ''}
+	${maps.length ? `vec3 left = vec3( 1.0 ), add = vec3( 0.0 ); float through = 1.0; vec4 over;
+${of('shade', (v) => `left = min( left, ${v}.rgb );`)}	left = 1.0 - ( 1.0 - drawn.a ) * ( 1.0 - clamp( left, 0.0, 1.0 ) );
+${of('light', (v) => `over = ${v}; add = add * over.a + over.rgb; through *= over.a;`)}	left *= through;
+	if ( min( left.r, min( left.g, left.b ) ) < 0.9995 || max( add.r, max( add.g, add.b ) ) * uLookExposure > 2e-5 ) { // most pixels are left alone, and the curve costs
+		vec3 light = lookToLight( shown ), was = lookToScreen( light );
+		shown += lookToScreen( light * left + add ) - was;
+	}` : ''}
+	// the canvas has 8 bits: less than one step of fixed, even grain, another in each colour, so that no gradient shows its steps
+	vec3 grain = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + vec3( 0.0, 0.333, 0.667 ) );
+	gl_FragColor = vec4( shown + ( grain - 0.5 ) / 255.0, 1.0 );
 }`;
 }
 
@@ -131,7 +138,7 @@ const MAIN = /void\s+main\s*\(\s*(?:void)?\s*\)/;
 /** Only a shader that names three's own output can be ended this way; another is left as it is. */
 const canEnd = (text: string) => MAIN.test(text) && /gl_FragColor|<opaque_fragment>/.test(text);
 /** Put `text` behind everything the shader does, wherever it returns. */
-const endWith = (shader: LookShader, name: string, text: string) => { shader.fragmentShader = `${shader.fragmentShader.replace(MAIN, `void ${name}()`)}\nvoid main() { ${name}(); ${text} }\n`; };
+export const endWith = (shader: LookShader, name: string, text: string) => { shader.fragmentShader = `${shader.fragmentShader.replace(MAIN, `void ${name}()`)}\nvoid main() { ${name}(); ${text} }\n`; };
 registerLookPatch({
   id: 'canvas-range', order: 990,
   applies: (_material, _object, record, tier) => anyWanted(record, tier),
@@ -148,7 +155,7 @@ function glowOf(m: THREE.Material): 'byAlpha' | 'plain' | null {
 }
 for (const kind of ['byAlpha', 'plain'] as const) registerLookPatch({
   id: `glow-share-${kind}`, order: 991, uniforms: { uLookShare: share },
-  applies: (m, _object, record, tier) => shadeWanted(record, tier) && glowOf(m) === kind,
+  applies: (m, _object, record, tier) => anyWanted(record, tier) && glowOf(m) === kind,
   patch: (shader) => {
     endWith(shader, 'lookGlow', `${kind === 'byAlpha' ? 'gl_FragColor.rgb *= gl_FragColor.a; ' : ''}gl_FragColor.a = uLookShare * max( gl_FragColor.r, max( gl_FragColor.g, gl_FragColor.b ) );`);
     shader.fragmentShader = `uniform float uLookShare;\n${shader.fragmentShader}`;
@@ -173,8 +180,8 @@ export class ScenePasses implements SceneFinish {
   private readonly quad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)).setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 2, 0, 0, 2], 2)));
   private readonly flat = new THREE.Scene();
   private readonly eye = new THREE.Camera();
-  private last: THREE.ShaderMaterial | null = null;
-  private lastKey = '';
+  /** The end of the frame, one for each set of maps there has been: a pass may have nothing to give for a while, and a program takes some 50 ms to build. */
+  private readonly ends = new Map<string, THREE.ShaderMaterial>();
   private now: LookFrameContext | null = null;
   private readonly size = new THREE.Vector2();
   readonly uniforms = {
@@ -229,13 +236,13 @@ export class ScenePasses implements SceneFinish {
   dispose() { this.stopAll(); this.quad.geometry.dispose(); }
 
   private stop(id: string, r: Running) { this.running.delete(id); try { r.undo?.(); } catch (e) { lookWarn(id, e); } }
-  private free() { for (const t of this.targets.values()) t.dispose(); this.targets.clear(); this.last?.dispose(); this.last = null; this.lastKey = ''; }
+  private free() { for (const t of this.targets.values()) t.dispose(); this.targets.clear(); for (const m of this.ends.values()) m.dispose(); this.ends.clear(); }
   private material(maps: readonly { gives: LookPass['gives']; depth: boolean }[], contact: boolean): THREE.ShaderMaterial {
     const key = `${contact}|${maps.map((m) => m.gives + m.depth).join()}`;
-    if (this.last && key === this.lastKey) return this.last;
-    this.last?.dispose(); this.lastKey = key;
-    return this.last = passMaterial(finishText(maps, contact), { ...this.uniforms, tContact: { value: null }, uContact: { value: 0 },
-      ...Object.fromEntries(maps.flatMap((_, i) => [[`tMap${i}`, { value: null }], [`uMap${i}`, { value: new THREE.Vector2() }]])) });
+    let end = this.ends.get(key);
+    if (!end) this.ends.set(key, end = passMaterial(finishText(maps, contact), { ...this.uniforms, tContact: { value: null }, uContact: { value: 0 },
+      ...Object.fromEntries(maps.flatMap((_, i) => [[`tMap${i}`, { value: null }], [`uMap${i}`, { value: new THREE.Vector2() }]])) }));
+    return end;
   }
   private map(name: string, scale: number, options: THREE.RenderTargetOptions = {}) {
     const width = Math.max(1, Math.round(this.size.x * scale)), height = Math.max(1, Math.round(this.size.y * scale));

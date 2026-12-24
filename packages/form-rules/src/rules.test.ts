@@ -36,8 +36,8 @@ test('a within_reach of another thing is unknown, not no, when its pose is not i
   assert.deepEqual([v.verdict, (v as { node?: string }).node, (v as { field?: string }).field], ['unknown', 't1', 'at_mm']);
 });
 
-test('A4: unknown only for a field outside the audience; the same state seen by all is definite', () => {
-  for (const [, c] of cases.filter(([, c]) => c.expect.verdict === 'unknown')) {
+test('A4: unknown only for a field outside the audience, or for ties whose maker the input does not say; the same state seen by all is definite', () => {
+  for (const [, c] of cases.filter(([, c]) => c.expect.verdict === 'unknown' && !c.expect.side)) {
     const all = decide({ kinds, ...c, asker: { sees: 'all' } });
     assert.notEqual(all.verdict, 'unknown', c.name);
   }
@@ -45,6 +45,7 @@ test('A4: unknown only for a field outside the audience; the same state seen by 
     const v = decide({ kinds, ...input });
     if (v.verdict !== 'unknown') continue;
     assert.ok(v.field || v.link, 'an unknown names its field or link');
+    if (v.side) continue;
     assert.notEqual(decide({ kinds, ...input, asker: { sees: 'all' } }).verdict, 'unknown');
   }
 });

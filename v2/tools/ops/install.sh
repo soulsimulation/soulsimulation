@@ -586,7 +586,8 @@ ops_files() {
   mkdir -p "$out/host-agent"
   cp "$HERE/host-agent/host.mjs" "$out/host-agent/"
   cp "$HERE/machine-facts.sh" "$out/"
-  cp "$HERE/proxy/route-config.mjs" "$HERE/proxy/routes.mjs" "$out/proxy/"
+  # The route writers' lock goes with them, whatever release's origin lies beside (route-config.mjs).
+  cp "$HERE/proxy/route-config.mjs" "$HERE/proxy/routes.mjs" "$HERE/../../../tools/world-launcher/world-machines.mjs" "$out/proxy/"
   # The cost meter (#6588), which souls-cost.service runs as $LIB/ops/cost/cost.mjs; it imports ../is-main.mjs.
   mkdir -p "$out/cost"
   cp "$HERE/cost/cost.mjs" "$HERE/cost/prices.json" "$out/cost/"

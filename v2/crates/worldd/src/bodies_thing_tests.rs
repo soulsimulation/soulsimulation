@@ -94,6 +94,23 @@ fn bench() -> (Bodies, import_eden::Import, crate::closed::Closed) {
 
 /// [`bench`] with the things `more` in both worlds.
 fn bench_with(more: &[String]) -> (Bodies, import_eden::Import, crate::closed::Closed) {
+    bench_at(more, [(0, 26_000), (10_000, 20_000)])
+}
+
+/// [`bench_with`], the walker and the holder standing at `at` on the open ground, mm.
+fn bench_at(
+    more: &[String],
+    at: [(i64, i64); 2],
+) -> (Bodies, import_eden::Import, crate::closed::Closed) {
+    bench_on(more, "ground", at)
+}
+
+/// [`bench_with`], the walker and the holder standing at `at` on `floor`, mm in its frame.
+fn bench_on(
+    more: &[String],
+    floor: &str,
+    at: [(i64, i64); 2],
+) -> (Bodies, import_eden::Import, crate::closed::Closed) {
     let im = import_eden::load(&facts_with(false, more)).expect("the map's world");
     let ground = im.nodes["ground"];
     let root = im.nodes["world"];
@@ -122,17 +139,19 @@ fn bench_with(more: &[String]) -> (Bodies, import_eden::Import, crate::closed::C
     .expect("the map");
     let live = import_eden::load(&facts_with(true, more)).expect("the world");
     assert_eq!(live.nodes, names, "each thing has one id in both");
-    let placed: Vec<Moved> = [("walker", (0, 26)), ("holder", (10, 20))]
+    let floor = live.nodes[floor];
+    let placed: Vec<Moved> = ["walker", "holder"]
         .into_iter()
+        .zip(at)
         .map(|(name, (x, z))| {
-            town.surfaces[&ground]
+            town.surfaces[&floor]
                 .place(
                     live.nodes[name],
                     Frame {
-                        node: ground,
+                        node: floor,
                         slot: None,
                     },
-                    Vec3::new(x * M, 0, z * M),
+                    Vec3::new(x * 1_000, 0, z * 1_000),
                     Quat::IDENTITY,
                 )
                 .expect("placed")
@@ -324,6 +343,211 @@ fn a_thing_in_a_closed_container_is_never_placed_told_or_named_by_a_walk() {
     );
 }
 
+/// #3915: a thing shown to one Soul alone is walked to by that Soul; to any other it is not there, as one that never was
+/// is not, and in the same words. What goes to everyone names only what everyone may see: a walk, a move, and where a
+/// body sits or lies.
+#[test]
+fn a_walk_names_what_its_soul_may_see_and_what_goes_to_everyone_what_everyone_may() {
+    use crate::unstick::{place_shown, thing_shown};
+    use replica::effects::{Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
+    use replica::world_model::Audience;
+    let (mut b, mut live, closed) = bench();
+    let names = ["walker", "holder", "ground", "table", "world"].map(|n| live.nodes[n]);
+    let [walker, holder, ground, table, root] = names;
+    let header = import_eden::header(root, &live.rules).unwrap();
+    let kind = {
+        let n = live.tree.node(live.tree.handle(table).unwrap()).unwrap();
+        n.kind().clone()
+    };
+    let (its, never) = (
+        Id::new(walker.scope(), 4_000_000_001).unwrap(),
+        Id::new(walker.scope(), 4_000_000_000).unwrap(),
+    );
+    let audience = Audience::Of(walker);
+    let made = Effect {
+        envelope: Envelope {
+            sequence: live.tree.to_state().next,
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience,
+            node: ground,
+        },
+        body: replica::effects::Body::Changes(vec![ChangeRec {
+            change: Change::Create {
+                node: its,
+                kind,
+                pose: replica::pose::Pose {
+                    frame: Frame {
+                        node: ground,
+                        slot: None,
+                    },
+                    position: Vec3::ZERO,
+                    orientation: Quat::IDENTITY,
+                    support: replica::pose::Support::Surface {
+                        surface: ground,
+                        height: 0,
+                    },
+                },
+                audience,
+                fields: BTreeMap::new(),
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    let part = Value::Map(BTreeMap::from([
+        (1, Value::Bytes(header.hash().to_bytes())),
+        (2, Value::Array(vec![made.to_value()])),
+    ]));
+    let part = Part::read(&replica::encode::encode(&part).unwrap()).unwrap();
+    live.tree.apply(&header, &part).expect("the thing made");
+    let world = World {
+        tree: &live.tree,
+        closed: &closed,
+    };
+    for (thing, who, there) in [
+        (its, walker, true),
+        (its, holder, false),
+        (never, holder, false),
+        (table, holder, true),
+    ] {
+        let walk = Ask::Walk {
+            node: thing,
+            point: None,
+            gait: None,
+        };
+        let rests = there && thing != its;
+        let asks = [
+            (walk, there),
+            (Ask::Sit { thing }, rests),
+            (Ask::Lie { thing }, rests),
+        ];
+        for (ask, may) in asks {
+            let has = b.seen(Some(&world), who, &ask).has;
+            assert_eq!(has, may, "{ask:?} by {}", replica::world_model::show(who));
+        }
+    }
+    // Sitting and lying there directly follow the same rule.
+    let god = Actor::Creator(root);
+    for (thing, who, actor, name) in [
+        (its, holder, Actor::Soul(holder), "thing-missing"),
+        (never, holder, Actor::Soul(holder), "thing-missing"),
+        (never, holder, god, "thing-missing"),
+        (its, holder, god, "place-out-of-sight"),
+        (its, walker, Actor::Soul(walker), "place-out-of-sight"),
+    ] {
+        for ask in [Ask::Sit { thing }, Ask::Lie { thing }] {
+            let asked = Asked {
+                body: who,
+                actor,
+                ask,
+                fallbacks: Vec::new(),
+            };
+            let mut started = b.start_with(Some(&world), vec![(never, asked)], true);
+            let r = started.remove(0).1.expect_err("nobody sits there");
+            assert_eq!(r.name, name, "{}", r.detail);
+            if name == "thing-missing" {
+                assert_eq!(r.detail, crate::acts::gone_words(thing));
+            }
+        }
+    }
+    // So does a ranked list of them.
+    b.add_place(place_at(its, ground, (0, 600)))
+        .expect("a place");
+    b.add_place(place_at(table, ground, (4_000, 18_600)))
+        .expect("a place");
+    let listed = |b: &mut Bodies, [first, then]: [Id; 2]| {
+        let asked = Asked {
+            body: holder,
+            actor: Actor::Soul(holder),
+            ask: Ask::Sit { thing: first },
+            fallbacks: vec![Ask::Sit { thing: then }],
+        };
+        b.bind(Some(&world), &asked)
+    };
+    assert_eq!(
+        listed(&mut b, [its, table]).expect("the second"),
+        (1, Ask::Sit { thing: table })
+    );
+    assert!(b.slots.set_ground(its, 1, false));
+    let other = Id::new(walker.scope(), 4_000_000_002).unwrap();
+    let [one, two] = [its, other].map(|then| {
+        let r = listed(&mut b, [never, then]).expect_err("nobody sits there");
+        (r.name, r.detail)
+    });
+    assert_eq!(one, two);
+    for (thing, named) in [(its, false), (table, true)] {
+        b.took.insert(never, (0, Some(thing)));
+        b.away_of.insert(never, (thing, 700));
+        let took = b.took_public(&live.tree, never);
+        assert_eq!(took, Some((0, named.then_some(thing))));
+        let away = b.away_public(&live.tree, never);
+        assert_eq!(away, named.then_some(700));
+        // An order's entries, and those that ask somebody to make way.
+        assert_eq!(thing_shown(&closed, &live.tree, thing), named);
+        for (floor, open) in [(ground, true), (its, false)] {
+            let place = place_shown(&closed, &live.tree, thing, Some((floor, Vec3::ZERO)));
+            assert_eq!(place, named && open);
+        }
+    }
+    let [kept, unknown] = [its, never].map(|n| b.goal(Some(&world), holder, n, None).unwrap_err());
+    assert_eq!(kept.name, unknown.name);
+    assert_eq!(kept.detail, replica::world_model::show(its));
+    assert_eq!(unknown.detail, replica::world_model::show(never));
+    assert_eq!(b.thing_spot(Some(&world), holder, its), None);
+    assert_eq!(b.gap_of(Some(&world), its, holder), None);
+    assert!(b.gap_of(Some(&world), its, walker).is_some());
+}
+
+/// #3915: a body that hides in a closed container still knows what it holds itself; to anybody else both are not there.
+#[test]
+fn a_body_in_a_closed_container_walks_to_what_it_holds_and_nobody_else_does() {
+    use replica::effects::{Body, TransferRec};
+    let (_, live, closed) = bench();
+    let n = |name: &str| live.nodes[name];
+    let (walker, holder, mine, boxed) = (n("walker"), n("holder"), n("mine"), n("box"));
+    let transfer = Id::new(Scope([0x88; 16]), 14).unwrap();
+    let now = after(live, |header| {
+        let leave = TransferRec::Leave {
+            transfer,
+            node: walker,
+            lineage: header.lineage,
+            zone: header.zone,
+            pose: Pose {
+                frame: Frame {
+                    node: boxed,
+                    slot: None,
+                },
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: boxed,
+                    height: 0,
+                },
+            },
+        };
+        let arrive = TransferRec::Arrive {
+            transfer,
+            carried: Vec::new(),
+        };
+        vec![
+            (walker, Body::Transfer(leave)),
+            (boxed, Body::Transfer(arrive)),
+        ]
+    });
+    let world = World {
+        tree: now.tree(),
+        closed: &closed,
+    };
+    for (who, there) in [(walker, true), (holder, false)] {
+        for thing in [walker, mine] {
+            assert_eq!(!world.hides(thing, who), there);
+        }
+    }
+}
+
 /// A thing in a hand is walked to as the body that holds it is, and is as far as that body; in the walker's own
 /// hand it is where the walker stands.
 #[test]
@@ -414,6 +638,42 @@ fn after(
     now
 }
 
+/// The entries that put `thing` into `into`, as one move.
+fn put_into(
+    header: &replica::effects::Header,
+    thing: Id,
+    into: Id,
+) -> Vec<(Id, replica::effects::Body)> {
+    use replica::effects::{Body, TransferRec};
+    let transfer = Id::new(Scope([0x88; 16]), 13).unwrap();
+    let leave = TransferRec::Leave {
+        transfer,
+        node: thing,
+        lineage: header.lineage,
+        zone: header.zone,
+        pose: Pose {
+            frame: Frame {
+                node: into,
+                slot: None,
+            },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: into,
+                height: 0,
+            },
+        },
+    };
+    let arrive = TransferRec::Arrive {
+        transfer,
+        carried: Vec::new(),
+    };
+    vec![
+        (thing, Body::Transfer(leave)),
+        (into, Body::Transfer(arrive)),
+    ]
+}
+
 /// Steps `b` beside `world` until a move ends: each ended move and how. `None` after `ticks`.
 fn until_ended(b: &mut Bodies, world: &Tree, ticks: i64) -> Option<(Id, Result<(), String>)> {
     for _ in 0..ticks {
@@ -431,7 +691,6 @@ fn until_ended(b: &mut Bodies, world: &Tree, ticks: i64) -> Option<(Id, Result<(
 /// container; the same walk with the thing left where it was ends done, with a distance.
 #[test]
 fn a_thing_put_into_a_closed_container_in_the_middle_of_a_walk_ends_it_without_a_word_of_where() {
-    use replica::effects::{Body, TransferRec};
     let facing = |b: &Bodies, who: Id| b.runner.controller.body(who).unwrap().pose.orientation;
     for hidden in [false, true] {
         let (mut b, live, closed) = bench();
@@ -439,35 +698,7 @@ fn a_thing_put_into_a_closed_container_in_the_middle_of_a_walk_ends_it_without_a
         let n = |name: &str| live.nodes[name];
         let (walker, moved, boxed) = (n("walker"), n("moved"), n("box"));
         let before = import_eden::load(&facts(true)).unwrap().tree;
-        let transfer = Id::new(Scope([0x88; 16]), 13).unwrap();
-        let now = after(live, |header| {
-            let leave = TransferRec::Leave {
-                transfer,
-                node: moved,
-                lineage: header.lineage,
-                zone: header.zone,
-                pose: Pose {
-                    frame: Frame {
-                        node: boxed,
-                        slot: None,
-                    },
-                    position: Vec3::ZERO,
-                    orientation: Quat::IDENTITY,
-                    support: Support::Surface {
-                        surface: boxed,
-                        height: 0,
-                    },
-                },
-            };
-            let arrive = TransferRec::Arrive {
-                transfer,
-                carried: Vec::new(),
-            };
-            vec![
-                (moved, Body::Transfer(leave)),
-                (boxed, Body::Transfer(arrive)),
-            ]
-        });
+        let now = after(live, |header| put_into(header, moved, boxed));
         let id = Id::new(Scope([0x88; 16]), 12).unwrap();
         let asked = Asked {
             body: walker,
@@ -511,6 +742,213 @@ fn a_thing_put_into_a_closed_container_in_the_middle_of_a_walk_ends_it_without_a
         }
         assert_eq!(facing(&b, walker), stood, "no turn after its end");
     }
+}
+
+/// A place of `thing` on `floor`, `at` in mm: a chair's, stood at 300 mm before it.
+fn place_at(thing: Id, floor: Id, at: (i64, i64)) -> PlaceAt {
+    PlaceAt {
+        thing,
+        place: replica::moves::Place {
+            slot: 1,
+            height: 450_000,
+            stand: [0, 300_000],
+        },
+        point: Vec3::new(at.0 * 1_000, 450_000, at.1 * 1_000),
+        facing: Quat::IDENTITY,
+        floor,
+        more: Vec::new(),
+        turns: Vec::new(),
+        yaw: 0,
+    }
+}
+
+/// `body`'s queue to sit on `thing`.
+fn queue_for(body: Id, thing: Id) -> Intent {
+    Intent {
+        actor: Actor::Soul(body),
+        verb: Name::new("souls:queue").unwrap(),
+        target: Some(replica::intents::Target::Node(thing)),
+        parameters: BTreeMap::from([(1, Value::Text(Name::new("eden:sit").unwrap()))]),
+        sequence: 1,
+        basis: Value::Array(vec![
+            Value::Bytes(vec![0; 16]),
+            body.to_value(),
+            Value::Uint(0),
+            Value::Uint(0),
+        ]),
+        expiry: 180_000_000,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: None,
+        body: Some(body),
+        reflex: false,
+    }
+}
+
+/// #3915: a queue for a place ends by the same rule as sitting there directly.
+#[test]
+fn a_queue_ends_by_the_same_rule_as_sitting_there_directly() {
+    for put_away in [true, false] {
+        let (mut b, live, closed) = bench();
+        b.closed = Arc::new(closed);
+        let n = |name: &str| live.nodes[name];
+        let (walker, moved, boxed, ground) = (n("walker"), n("moved"), n("box"), n("ground"));
+        let at = (NOW.0, NOW.1 + 600);
+        b.add_place(place_at(moved, ground, at)).expect("its place");
+        let before = import_eden::load(&facts(true)).unwrap().tree;
+        let after = after(live, |header| put_into(header, moved, boxed));
+        let queue = queue_for(walker, moved);
+        let id = Id::new(Scope([0x88; 16]), 14).unwrap();
+        let now = b.runner.now;
+        crate::orders::accept_in(&mut b, &before, &queue, walker, id, now, false).expect("queued");
+        assert_eq!(until_ended(&mut b, &before, 20), None, "on its way");
+        assert!(b.orders.open(walker).is_some(), "it waits");
+        let from = b.orders.log.len();
+        assert!(b.slots.set_ground(moved, 1, false));
+        let world = if put_away { after.tree() } else { &before };
+        assert_eq!(until_ended(&mut b, world, 1), None);
+        let ends: Vec<(&str, Audience)> = b.orders.log[from..]
+            .iter()
+            .flat_map(|e| {
+                let told = e.events.iter().flatten();
+                told.filter_map(sim::orders::end_reason)
+                    .map(|r| (r, e.envelope.audience))
+            })
+            .collect();
+        println!("put away {put_away}: {ends:?}");
+        let end = match put_away {
+            true => (sim::orders::TARGET_GONE, Audience::Of(walker)),
+            false => ("souls:place-no-ground", Audience::Everyone),
+        };
+        assert_eq!(ends, vec![end]);
+        let public = |e: &&Effect| e.envelope.audience == Audience::Everyone;
+        let told = b.orders.log[from..].iter().filter(public).count();
+        assert!(!put_away || told == 0, "{told} entries for everyone");
+    }
+}
+
+/// #3915: a sit that first walks or waits, and a queue's take, end by the rule they start by.
+#[test]
+fn a_sit_ends_by_the_rule_it_starts_by() {
+    // One tick as the world runs it: the bodies' step, then the commit, and what that answered.
+    let tick = |b: &mut Bodies, world: &Tree| {
+        let now = b.runner.now + 50_000;
+        let ended = b.step_jointly_in(world, now, &mut sim::controller::Alone);
+        assert!(ended.iter().all(|(_, how)| how.is_ok()), "{ended:?}");
+        b.start_committed_in(world, Vec::new())
+    };
+    let scenes = ["walks", "waits", "takes"];
+    for (scene, put_away) in scenes.iter().flat_map(|s| [(*s, false), (*s, true)]) {
+        let (mut b, live, closed) = bench();
+        b.closed = Arc::new(closed);
+        let n = |name: &str| live.nodes[name];
+        let (walker, moved, boxed, ground) = (n("walker"), n("moved"), n("box"), n("ground"));
+        let mut place = place_at(moved, ground, (NOW.0, NOW.1 + 600));
+        if scene == "waits" {
+            // Where the other body stands.
+            place = place_at(moved, ground, (10_000, 20_000));
+            place.place.stand = [0, 900_000];
+        }
+        b.add_place(place).expect("its place");
+        let before = import_eden::load(&facts(true)).unwrap().tree;
+        let after = after(live, |header| put_into(header, moved, boxed));
+        let id = Id::new(Scope([0x88; 16]), 15).unwrap();
+        if scene == "takes" {
+            let (queue, now) = (queue_for(walker, moved), b.runner.now);
+            crate::orders::accept_in(&mut b, &before, &queue, walker, id, now, false)
+                .expect("queued");
+        } else {
+            let asked = Asked {
+                body: walker,
+                actor: Actor::Soul(walker),
+                ask: Ask::Sit { thing: moved },
+                fallbacks: Vec::new(),
+            };
+            let started = b.start_committed_in(&before, vec![(id, asked)]);
+            assert!(started.is_empty(), "{started:?}");
+        }
+        let begun = |b: &Bodies| match scene {
+            "walks" => b.approach.contains_key(&id),
+            "waits" => b.still_sit.contains_key(&id),
+            _ => !b.waiting.is_empty(),
+        };
+        let mut ticks = 0;
+        while !begun(&b) {
+            ticks += 1;
+            assert!(ticks < 2_000, "it {scene}");
+            let said = tick(&mut b, &before);
+            assert!(said.iter().all(|(_, r)| r.is_ok()), "{scene}: {said:?}");
+        }
+        let world = if put_away { after.tree() } else { &before };
+        let mut refused = Vec::new();
+        for _ in 0..2_000 {
+            let said = tick(&mut b, world).into_iter();
+            refused.extend(said.filter_map(|(i, r)| r.err().map(|r| (i, r.name, r.detail))));
+            if b.slots.held_by(walker).is_some() || !refused.is_empty() {
+                break;
+            }
+        }
+        let held = b.slots.held_by(walker);
+        println!("{scene}, put away {put_away}: after {ticks} ticks, {held:?}, {refused:?}");
+        if put_away {
+            let gone = crate::acts::gone_words(moved);
+            assert_eq!(refused, [(id, "thing-missing", gone)], "{scene}");
+            assert!(b.waiting.is_empty() && b.approach.is_empty());
+            assert!(b.still_sit.is_empty() && b.sit_told.is_empty());
+        } else if scene == "waits" {
+            let names: Vec<_> = refused.iter().map(|r| (r.0, r.1)).collect();
+            assert_eq!(names, [(id, "place-way-taken")]);
+        } else {
+            assert!(refused.is_empty(), "{scene}: {refused:?}");
+        }
+        let sits = !put_away && scene != "waits";
+        assert_eq!(held, sits.then_some(moved), "{scene}");
+    }
+}
+
+/// #3915: a move the world sends inside a tick commits nothing but itself: a sit that waits is left to the tick's own
+/// commit, and answered there.
+#[test]
+fn a_move_of_the_worlds_own_leaves_a_waiting_sit_to_the_ticks_commit() {
+    let (mut b, live, closed) = bench();
+    b.closed = Arc::new(closed);
+    let n = |name: &str| live.nodes[name];
+    let (walker, holder, moved) = (n("walker"), n("holder"), n("moved"));
+    let (boxed, ground) = (n("box"), n("ground"));
+    let at = (0, 25_000);
+    b.add_place(place_at(moved, ground, at)).expect("its place");
+    let before = import_eden::load(&facts(true)).unwrap().tree;
+    let after = after(live, |header| put_into(header, moved, boxed));
+    let [sit, walk] = [16, 17].map(|k| Id::new(Scope([0x88; 16]), k).unwrap());
+    let asked = |body: Id, ask: Ask| Asked {
+        body,
+        actor: Actor::Soul(body),
+        ask,
+        fallbacks: Vec::new(),
+    };
+    let sits = asked(walker, Ask::Sit { thing: moved });
+    assert!(b.start_committed_in(&before, vec![(sit, sits)]).is_empty());
+    let mut ticks = 0;
+    while !b.reached.keys().any(|k| k.0 == walker) {
+        ticks += 1;
+        assert!(ticks < 2_000, "its reach is found");
+        assert_eq!(until_ended(&mut b, &before, 1), None);
+    }
+    let goes = Ask::Walk {
+        node: ground,
+        point: Some(Vec3::new(12 * M, 0, 20 * M)),
+        gait: None,
+    };
+    let own = b.start_own(vec![(walk, asked(holder, goes))]);
+    assert_eq!(own.len(), 1, "{own:?}");
+    assert!(own[0].0 == walk && own[0].1.is_ok(), "{own:?}");
+    assert!(b.asking(walker) && b.slots.held_by(walker).is_none());
+    let said = b.start_committed_in(after.tree(), Vec::new());
+    let names: Vec<_> = said
+        .iter()
+        .map(|(i, r)| (*i, r.as_ref().err().map(|r| r.name)))
+        .collect();
+    assert_eq!(names, [(sit, Some("thing-missing"))]);
 }
 
 /// #8812: the owner of a closed container that its owner sees into walks to a thing in it and is told how far it is;
@@ -690,7 +1128,8 @@ fn a_place_to_stand_in_a_closed_container_is_told_only_to_a_soul_that_sees_in() 
         about,
         bare: String::new(),
     };
-    let tells = |p: &Place, body: Id| crate::acts::tells_stand(now.tree(), &kinds, p, body);
+    let closed = crate::closed::Closed::of(kinds.obj().unwrap());
+    let tells = |p: &Place, body: Id| crate::acts::tells_stand(now.tree(), &closed, p, body);
     let gone = Id::new(Scope([0x99; 16]), 77).unwrap();
     // (the node to stand on, what the refusal is about, told to the one kept out, told to the owner)
     for (what, on, about, out, owner) in [
@@ -1000,7 +1439,7 @@ fn i8812_the_places_round_the_projector_table() {
 /// place. A worker on the outside has none until the opposite wall is removed.
 #[test]
 fn i9380_an_occupied_point_across_a_wall_is_of_no_use_without_a_way_in() {
-    use crate::engine::steps::station_points;
+    use crate::engine::steps::{comes_to, station_points};
     let mut walls = vec![
         solid("north", (10_000, 20_900), (1_000, 50), 2_000),
         solid("east", (10_900, 20_000), (50, 1_000), 2_000),
@@ -1026,6 +1465,106 @@ fn i9380_an_occupied_point_across_a_wall_is_of_no_use_without_a_way_in() {
         } else {
             assert_eq!(from_outside, Some(dry));
         }
+        // #6499: whose turn it is comes to such a place too.
+        assert!(comes_to(&b, inside, node, at));
+        assert_eq!(comes_to(&b, worker, node, at), !shut);
         walls.pop();
+    }
+}
+
+/// #10188: a walk to a desk 4.2 m away with another body at rest right beside where it starts, on the desk's side. It
+/// goes round that body and ends `done` at the desk, as it does with the other far off (before, it ended `done` beside
+/// its start, 3.6 m from the desk). On the open ground, and in the east room of the building, whose floor has a frame of
+/// its own, moved 60 m and turned 33 degrees.
+#[test]
+fn a_walk_to_a_desk_ends_at_the_desk_past_the_body_beside_its_start() {
+    let outside = solid("desk", (-30_000, 27_000), (700, 350), 750);
+    // In the room's own frame: its middle is at (5.5, 0) m of the building's.
+    let inside = outside
+        .replace(
+            r#""parent": null"#,
+            r#""parent": "building", "slot": {"room": "r0d"}"#,
+        )
+        .replace(
+            r#""pose": [-30000, 0, 27000, 0], "world": [-30000, 0, 27000, 0]"#,
+            r#""pose": [-700, 0, -1200, 0]"#,
+        );
+    let places = [
+        (&outside, "ground", (-30_000, 27_000), 1),
+        (&inside, "building/floor-0", (4_800, -1_200), -1),
+    ];
+    for (desk, floor, (x, z), side) in places {
+        // Beside the start, and out of the way at the desk's other side.
+        for (dx, dz) in [(1_300, -3_000), (2_000, 3_000)] {
+            let start = (x + 2_259, z + side * 3_572);
+            let other = (x + dx, z + side * dz);
+            let (mut b, live, closed) = bench_on(std::slice::from_ref(desk), floor, [start, other]);
+            b.closed = Arc::new(closed);
+            let walker = live.nodes["walker"];
+            let id = Id::new(Scope([0x88; 16]), 31).unwrap();
+            let asked = Asked {
+                body: walker,
+                actor: Actor::Soul(walker),
+                ask: Ask::Walk {
+                    node: live.nodes["desk"],
+                    point: None,
+                    gait: None,
+                },
+                fallbacks: Vec::new(),
+            };
+            let started = b.start_committed_in(&live.tree, vec![(id, asked)]);
+            assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+            let ended = until_ended(&mut b, &live.tree, 1_000);
+            let (on, at) = b.pose(walker).expect("standing");
+            let off = level(at, Vec3::new(x * 1_000, 0, z * 1_000)) / 1_000;
+            let told = b.away_of.get(&id).map(|a| a.1);
+            let what = format!("on {floor}, the other at {other:?} mm");
+            println!("{what}: {ended:?} at {at:?}, {off} mm from its middle, told {told:?}");
+            assert_eq!(ended, Some((id, Ok(()))), "{what}");
+            assert_eq!(on, live.nodes[floor], "{what}");
+            assert!(off < 1_100, "{what}: {off} mm from the desk's middle");
+            assert!(told.is_some_and(|mm| mm < 500), "{what}: {told:?}");
+        }
+    }
+}
+
+/// #8145: a place under something too low for one's head alone. A usual body is told to wait for it by the clock, as is a
+/// tall one, though no walk leads that one there; a place walled off waits for the ground, whoever asks.
+#[test]
+fn a_place_too_low_for_a_head_is_tried_again_by_the_clock() {
+    use replica::kinds::sizes::Build;
+    let hung = r#"{"id": "low", "def": "core-small@1", "ref": "core-small@1", "parent": null,
+        "pose": [0, 0, 22000, 0], "world": [0, 0, 22000, 0], "scale_ppm": 1000000, "name": "low",
+        "solids": [[0, 0, 600, 600, 0, 1850, 1950, 0, 0]]}"#;
+    let more = [
+        hung.to_owned(),
+        solid("north", (10_000, 20_900), (1_000, 50), 2_000),
+        solid("east", (10_900, 20_000), (50, 1_000), 2_000),
+        solid("west", (9_100, 20_000), (50, 1_000), 2_000),
+        solid("south", (10_000, 19_100), (1_000, 50), 2_000),
+    ];
+    let (mut b, live, _) = bench_with(&more);
+    let (ground, walker) = (b.town.ground, live.nodes["walker"]);
+    let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
+    let header = replica::effects::Header::read(&fixture).unwrap();
+    let e = crate::engine::Engine::new(header, live.rules.clone(), Vec::new(), Scope([0x81; 16]));
+    let (build, under, shut) = (
+        Id::new(Scope([0x81; 16]), 1).unwrap(),
+        Vec3::new(0, 0, 22 * M),
+        Vec3::new(10 * M, 0, 20 * M),
+    );
+    for height_mm in [1_750, 2_000] {
+        let size = Build {
+            height_mm,
+            ..Build::STANDARD
+        };
+        b.runner.controller.admit_height(walker, size).unwrap();
+        let m = b.runner.controller.body(walker).unwrap();
+        assert_eq!(b.town.may_walk_to(m, under), height_mm == 1_750);
+        assert_eq!(b.town.low_at(m, ground, under), height_mm == 2_000);
+        let kept = |at| e.kept_off(&live.tree, &b, (build, walker), (ground, at), 0, true);
+        let (low, wall) = (kept(under), kept(shut));
+        assert!(!low.due(59_999_999) && low.due(60 * M), "{height_mm} mm");
+        assert!(!wall.due(i64::MAX), "{height_mm} mm");
     }
 }

@@ -131,7 +131,7 @@ use sim::activity::carry::{
 };
 use sim::activity::seating::{Seating, Target};
 use sim::activity::{Activities, Tested};
-use sim::ground::scene::{slot_points, xform_to};
+use sim::ground::scene::{Room, slot_points, xform_to};
 use sim::structure::Structure;
 
 type R<T> = Result<T, Refusal>;
@@ -269,6 +269,8 @@ pub struct Setting {
     pub by: (Id, Id),
     pub ground: Id,
     reach: i64,
+    /// How high its crew's feet are on `ground` ([`feet_of`]): its seating is judged from there at the track's end.
+    feet: i64,
     /// Where the set-in track started (the crew's node between its carriers) and when, and where it ends: the node's
     /// pose that has the part, in its slot as it is held, exactly where it is seated (#5067). Its samples go from one to
     /// the other a tick at a time, the position in a straight line and the turn blended (`carry::between`).
@@ -499,6 +501,18 @@ fn within_reach(above: i64, reach: i64) -> R<()> {
         ));
     }
     Ok(())
+}
+
+/// How high a crew stands on its ground, µm (#9963): the middle of its two `ends`' feet among `carriers`, as a take
+/// counts it. The height of a place is counted from there, on a floor upstairs, a hill or between two levels alike;
+/// that each carrier reaches its own hold from its own feet is [`out_of_reach`]'s.
+fn feet_of(carriers: &[Carrier], ends: [Id; 2]) -> i64 {
+    let of = |b: Id| carriers.iter().find(|c| c.body == b).map(|c| c.feet.y);
+    match ends.map(of) {
+        [Some(front), Some(back)] => (front + back) / 2,
+        [Some(one), None] | [None, Some(one)] => one,
+        [None, None] => 0,
+    }
 }
 
 /// A carrier holding a crew's part, for the reach of its grip (#5067 item 3): its body, where its feet are on the crew's
@@ -1134,6 +1148,11 @@ fn radius_of(around: &Around, body: Id) -> i64 {
         .radius_mm()
 }
 
+/// The room `body` takes where it stands ([`radius_of`], and to its own head: #8145).
+fn room_of(around: &Around, body: Id) -> Room {
+    (around.body)(body).map_or(sim::ground::HUMAN_RADIUS.into(), |(_, b)| Room::of(&b))
+}
+
 /// How far apart the points of a walk to a new point are asked of the ground, µm (#5612): what the ground leaves out
 /// between two of them would be a sliver this wide.
 const GROUND_STEP: i64 = 5_000;
@@ -1257,7 +1276,7 @@ impl Stall {
             Some(Tested::AtRest { loose: false, .. }) => (Stall::AtRest, STALLED_AT_REST),
             Some(Tested::AtRest { loose: true, .. }) => (Stall::Loose, STALLED_CLEARABLE),
             Some(Tested::Body(body)) => (Stall::PutBody(body), STALLED_CLEARABLE),
-            None => (Stall::Unstated, STALLED_CLEARABLE),
+            Some(Tested::Members { .. }) | None => (Stall::Unstated, STALLED_CLEARABLE),
         }
     }
 }
@@ -1473,7 +1492,7 @@ impl About {
 const TRIED_AFTER_A_MOVE: Micros = 3_000_000;
 
 /// How many of `plan`'s places hold a part.
-fn filled(tree: &Tree, plan: Id) -> usize {
+pub(crate) fn filled(tree: &Tree, plan: Id) -> usize {
     let held = tree.handle(plan).and_then(|h| tree.children(h));
     let placed = |c: &&replica::tree::Handle| tree.node(**c).is_some_and(|n| n.slot().is_some());
     held.into_iter().flatten().filter(placed).count()
@@ -1988,7 +2007,7 @@ pub fn admitted_from_with_way(
     walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
     incoming: &dyn Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
-    admitted_clear_from(carriers, ends, from, to, walkable, &|_| true, incoming)
+    admitted_clear_from(carriers, ends, from, to, walkable, &|_, _| true, incoming)
 }
 
 /// The same search when the final part also cuts the ground beneath its own carriers. In one go: a put carries it over
@@ -1999,7 +2018,7 @@ pub(crate) fn admitted_clear_from(
     from: (Vec3, Quat),
     to: (Vec3, Quat),
     walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
-    clear: &dyn Fn(Vec3) -> bool,
+    clear: &dyn Fn(Id, Vec3) -> bool,
     incoming: &dyn Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
     let refused = std::cell::Cell::new(0);
@@ -2078,7 +2097,7 @@ fn admitted_at(
     from: (Vec3, Quat),
     (to, end_turn): (Vec3, Quat),
     walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
-    clear: &dyn Fn(Vec3) -> bool,
+    clear: &dyn Fn(Id, Vec3) -> bool,
     (start, way): Coming,
     [x, z]: [i64; 2],
     refused: &std::cell::Cell<usize>,
@@ -2111,7 +2130,7 @@ fn admitted_at(
         let walk = |c: &Carrier| walks.iter().find(|w| w.body == c.body);
         if moved
             .iter()
-            .any(|c| !clear(walk(c).map_or(c.feet, |w| w.to)))
+            .any(|c| !clear(c.body, walk(c).map_or(c.feet, |w| w.to)))
         {
             return false;
         }
@@ -2521,6 +2540,7 @@ impl Setting {
             by,
             ground,
             reach,
+            feet: 0,
             start,
             t0,
             end,
@@ -2968,7 +2988,7 @@ pub fn fed<T>(
     to: (Vec3, Quat),
     feed: &Feed<T>,
 ) -> R<Fed> {
-    fed_stating(t, carriers, from, to, feed, &mut None)
+    fed_stating(t, carriers, from, to, feed, NOBODY_UNDER, &mut None)
 }
 
 /// What at rest a feed was refused for (#8717). The thing met there is the caller's to name.
@@ -2980,13 +3000,22 @@ enum Unfed {
     Load([(Vec3, Quat); 2]),
 }
 
-/// [`fed`], and in `unfed` what at rest it was refused for, where that is what refused it (#8717).
+/// Whether a body with its feet at a point would have the part, seated, too low over its head there, though it is over a
+/// usual one (#8145).
+type Under<'a> = &'a dyn Fn(Id, Vec3) -> bool;
+const NOBODY_UNDER: Under<'static> = &|_, _| false;
+/// How much sooner each end is that is tried for a carrier who would end `under` the part, µm.
+const SHORT_STEP: i64 = 50_000;
+
+/// [`fed`], and in `unfed` what at rest it was refused for, where that is what refused it (#8717). A carrier who would be
+/// `under` the part once it is in walks beside it as far as it has its head clear and its hold in reach (#8145).
 fn fed_stating<T>(
     t: &T,
     carriers: &[Carrier],
     from: (Vec3, Quat),
     to: (Vec3, Quat),
     feed: &Feed<T>,
+    under: Under,
     unfed: &mut Option<Unfed>,
 ) -> R<Fed> {
     let walkable = |body, a, b| (feed.walk)(t, body, a, b);
@@ -3095,6 +3124,36 @@ fn fed_stating<T>(
     let mut walks = Vec::new();
     let mut walked: Vec<(Id, Vec<Vec3>)> = Vec::new();
     let mut stuck = None;
+    // #8145: the walk of `c` toward `beside` to the furthest point it is not under the part at, its hold in reach at
+    // every tick.
+    let out_from_under = |c: &Carrier, beside: Vec3| {
+        let far = i64::try_from(on_plan(c.feet, beside)).unwrap_or(0);
+        let short = |left: i64| {
+            let k = |a: i64, b: i64| {
+                a + (i128::from(b - a) * i128::from(left) / i128::from(far)) as i64
+            };
+            Vec3::new(k(c.feet.x, beside.x), c.feet.y, k(c.feet.z, beside.z))
+        };
+        let ends = (1..=far).rev().step_by(SHORT_STEP as usize).map(short);
+        ends.filter(|p| !under(c.body, *p) && walkable(c.body, c.feet, *p))
+            .find_map(|to| {
+                let walk = Walk {
+                    body: c.body,
+                    from: c.feet,
+                    to,
+                    speed: pace(c.feet, to, slide),
+                };
+                let feet = steps_of(&walk, n).ok()?;
+                (0..=n)
+                    .zip(&feet)
+                    .all(|(j, feet)| {
+                        at(j).is_ok_and(|p| {
+                            out_of_reach(&[Carrier { feet: *feet, ..*c }], p).is_ok()
+                        })
+                    })
+                    .then_some((walk, feet))
+            })
+    };
     for c in carriers {
         let mut out = false;
         for k in 0..=up + 1 + n {
@@ -3103,10 +3162,17 @@ fn fed_stating<T>(
                 break;
             }
         }
+        let beside = Vec3::new(c.feet.x + dx, c.feet.y, c.feet.z + dz);
+        if under(c.body, if out { beside } else { c.feet })
+            && let Some((walk, feet)) = out_from_under(c, beside)
+        {
+            walks.push(walk);
+            walked.push((c.body, feet));
+            continue;
+        }
         if !out {
             continue;
         }
-        let beside = Vec3::new(c.feet.x + dx, c.feet.y, c.feet.z + dz);
         if !walkable(c.body, c.feet, beside) {
             stuck.get_or_insert((c.body, c.feet, beside));
             continue;
@@ -3184,6 +3250,17 @@ fn fed_stating<T>(
     // One who lets go on the first leg stands where it is: nobody is walked in beside a part that has not slid yet.
     let sliding: Vec<(Id, Micros)> = lets.iter().copied().filter(|l| l.1 >= 0).collect();
     let asides = step_asides(t, carriers, (dx, dz), slide, &walks, &sliding, feed)?;
+    let ends = |c: &&Carrier| {
+        let mut all = asides.iter().map(|(w, _)| w).chain(&walks);
+        all.find(|w| w.body == c.body).map_or(c.feet, |w| w.to)
+    };
+    if let Some(c) = carriers.iter().find(|c| under(c.body, ends(c))) {
+        let why = format!(
+            "{} would stand under it, its head too high for that",
+            show(c.body)
+        );
+        return Err(refusal(OCCUPIED, why));
+    }
     Ok(Fed {
         via,
         rise,
@@ -3590,6 +3667,7 @@ fn opposite_feed<T>(
     from: (Vec3, Quat),
     end: (Vec3, Quat),
     feed: &Feed<T>,
+    under: Under,
 ) -> Option<Vec3> {
     let (_, side, distance) = starts_along(from.0, end, feed).next()?;
     let q = fed_at(t, end, from.0.y, feed, -side, distance)?;
@@ -3598,7 +3676,7 @@ fn opposite_feed<T>(
     if !crew.iter().all(|c| (feed.walk)(t, c.body, c.feet, c.feet)) {
         return None;
     }
-    fed_stating(t, &crew, at, end, feed, &mut None).ok()?;
+    fed_stating(t, &crew, at, end, feed, under, &mut None).ok()?;
     Some(q)
 }
 
@@ -4651,8 +4729,8 @@ impl Assembly {
     /// The end of a raise or a lowering (#5067): crew `activity`'s `part` out of its slot onto `ground` at `at` (its
     /// position and turn there), its crew holding it on (`hold`: a part stood up, their node under it) or their node at
     /// rest (one laid down). No track: the part is there already. Checked as a seating is (`site.occupied` when a body
-    /// stands where it would be, each body judged by its own `radius`, mm, its size class's: #7584), then written on
-    /// `tree` and waiting in [`Assembly::ready`] as a seating.
+    /// stands where it would be, each body judged by its own `radius`, mm, its size class's: #7584), its crew's feet at
+    /// height `feet` on `ground`, then written on `tree` and waiting in [`Assembly::ready`] as a seating.
     #[allow(clippy::too_many_arguments)]
     pub fn settle(
         &mut self,
@@ -4666,8 +4744,8 @@ impl Assembly {
         ground: Id,
         at: (Vec3, Quat),
         hold: bool,
-        reach: i64,
-        radius: &dyn Fn(Id) -> i64,
+        (feet, reach): (i64, i64),
+        room: &dyn Fn(Id) -> Room,
     ) -> R<()> {
         let target = Target {
             to: Frame {
@@ -4690,9 +4768,9 @@ impl Assembly {
                 activity,
                 part,
                 &target,
-                reach,
+                (feet, reach),
                 &[],
-                radius,
+                room,
             )
             .and_then(|()| {
                 self.seating
@@ -4710,8 +4788,8 @@ impl Assembly {
     /// the crew's ground, the part slid there), seated in slot `k` of `holder` with its crew holding it, their node
     /// under it. Checked as a seating is (`slot.occupied`, `site.occupied`, the holder's rules), then written on `tree`
     /// and waiting in [`Assembly::ready`] as a seating. A standing part in a holder is joined to nothing by default, as
-    /// a put's is. Each body where the part goes is judged by its own `radius` (mm, its size class's: #7584), as
-    /// [`Assembly::settle`] judges it.
+    /// a put's is. Each body where the part goes is judged by its own `radius` (mm, its size class's: #7584), and its
+    /// height from its crew's `feet`, as [`Assembly::settle`] judges them.
     #[allow(clippy::too_many_arguments)]
     pub fn settle_into(
         &mut self,
@@ -4724,8 +4802,8 @@ impl Assembly {
         part: Id,
         (holder, k, at, turned): (Id, u64, Vec3, Quat),
         ground: Id,
-        reach: i64,
-        radius: &dyn Fn(Id) -> i64,
+        (feet, reach): (i64, i64),
+        room: &dyn Fn(Id) -> Room,
     ) -> R<()> {
         self.aim(tree, activity, ground)?;
         // Turned as the slot, or a half turn from it for a part the same either way (`turned`: its pose on the ground).
@@ -4759,9 +4837,9 @@ impl Assembly {
                 activity,
                 part,
                 &target,
-                reach,
+                (feet, reach),
                 &[],
-                radius,
+                room,
             )
             .and_then(|()| {
                 self.seating
@@ -4964,7 +5042,7 @@ impl Assembly {
             let w = from.1.rotate(e).map_err(pose_err)?;
             Ok(Vec3::new(from.0.x + w.x, p.y, from.0.z + w.z))
         };
-        let cut_by = |radius: i64, at: Vec3| {
+        let cut_by = |room: Room, at: Vec3| {
             sim::ground::scene::cut_at(
                 tree,
                 ground,
@@ -4972,22 +5050,41 @@ impl Assembly {
                 Frame { node: to, slot },
                 place,
                 seat_turn,
-                radius,
+                room,
                 at,
             )
             .map_err(|e| refusal("seating.unread", e))
         };
+        // #8145: whether the part would be too low over `body` at `at`, though over a usual head.
+        let under = |body: Id, at: Vec3| {
+            let room = room_of(around, body);
+            let usual = Room {
+                high: sim::ground::BODY_HIGH,
+                ..room
+            };
+            if room == usual {
+                return false;
+            }
+            if let Some(w) = world {
+                w.record.site_boxes();
+            }
+            cut_by(room, at).unwrap_or(true) && !cut_by(usual, at).unwrap_or(false)
+        };
         type Way = Result<Vec3, Option<replica::kinds::sizes::Size>>;
         let retake = |c: &Carrier, base: Vec3| -> R<Way> {
-            let own = radius_of(around, c.body);
+            let own = room_of(around, c.body);
             let reaches = |p: Vec3| out_of_reach(&[moved(c, p)], end).is_ok();
             let walk_now = |p: Vec3| now_of(p).is_ok_and(|w| walkable(c.body, c.feet, w));
-            let find = |r: i64| retake_point(end.0, base, &|p| cut_by(r, p), &reaches, &walk_now);
+            let find = |r: Room| retake_point(end.0, base, &|p| cut_by(r, p), &reaches, &walk_now);
             if let Some(p) = find(own)? {
                 return Ok(Ok(now_of(p)?));
             }
             for class in replica::kinds::sizes::Size::ALL.iter().rev() {
-                if class.radius_mm() < own && find(class.radius_mm())?.is_some() {
+                let narrower = Room {
+                    radius: class.radius_mm(),
+                    ..own
+                };
+                if narrower.radius < own.radius && find(narrower)?.is_some() {
                     return Ok(Err(Some(*class)));
                 }
             }
@@ -5015,10 +5112,15 @@ impl Assembly {
             .filter(|c| !off.iter().any(|o| o.body == c.body))
             .copied()
             .collect();
-        let clear = |at| {
+        let clear = |body: Id, at: Vec3| {
             if let Some(w) = world {
                 w.record.site_boxes();
             }
+            // As wide as a standard body, and to its own head (#8145).
+            let room = Room {
+                radius: sim::ground::HUMAN_RADIUS,
+                ..room_of(around, body)
+            };
             sim::ground::scene::cut_at(
                 tree,
                 ground,
@@ -5026,7 +5128,7 @@ impl Assembly {
                 Frame { node: to, slot },
                 place,
                 seat_turn,
-                sim::ground::HUMAN_RADIUS,
+                room,
                 at,
             )
             .is_ok_and(|inside| !inside)
@@ -5211,7 +5313,7 @@ impl Assembly {
         let mut walks = match (straight, feed.filter(|_| rests)) {
             (Ok(w), _) => w,
             (Err(mut r), Some(feed)) => {
-                match fed_stating(&*tree, carriers, from, end, feed, &mut unfed) {
+                match fed_stating(&*tree, carriers, from, end, feed, &under, &mut unfed) {
                     Ok(f) => {
                         let f = match end.0.y < from.0.y {
                             true => lowered_last(&*tree, carriers, from, end, feed).unwrap_or(f),
@@ -5277,7 +5379,8 @@ impl Assembly {
                                 let mut stops = None;
                                 let mut goes = || {
                                     tried.more.set(FEED_JUDGED);
-                                    fed_stating(&*tree, &crew, at, end, feed, &mut stops).is_ok()
+                                    fed_stating(&*tree, &crew, at, end, feed, &under, &mut stops)
+                                        .is_ok()
                                 };
                                 let will = match along.contains(&[x, z]) {
                                     true => {
@@ -5296,7 +5399,7 @@ impl Assembly {
                                                 if arrived && along.first() == Some(&[x, z]) {
                                                     return Some(tried.opposite(p, || {
                                                         opposite_feed(
-                                                            tree, &judged, from, end, feed,
+                                                            tree, &judged, from, end, feed, &under,
                                                         )
                                                     }));
                                                 }
@@ -5531,6 +5634,7 @@ impl Assembly {
         // nor counted as standing where it goes (#5528): left out here, each judged just below; everyone is counted
         // again when its track ends ([`Assembly::due`]).
         let walking: Vec<Id> = carriers.iter().map(|c| c.body).collect();
+        let feet = feet_of(carriers, ends);
         self.seating
             .check_by(
                 tree,
@@ -5539,14 +5643,14 @@ impl Assembly {
                 activity,
                 part,
                 &target,
-                reach,
+                (feet, reach),
                 &walking,
-                &|b| radius_of(around, b),
+                &|b| room_of(around, b),
             )
             .map_err(|r| {
-                let radius = |b| radius_of(around, b);
+                let room = |b| room_of(around, b);
                 let stated =
-                    self.place_refused(tree, (activity, part), &target, &radius, &walking, r);
+                    self.place_refused(tree, (activity, part), &target, &room, &walking, r);
                 Self::state(&mut self.stated, activity, stated)
             })?;
         if let Some(r) = swept {
@@ -5564,7 +5668,8 @@ impl Assembly {
         // #5547: judged by the ground's own cut (`cut_round`), not a circle of the radius and margin: the strangers'
         // back stood 341 mm from a post, clear of that circle and off the cut ground, and the put was refused
         // `off-surface` at its commit.
-        // #7230: each carrier by its own size class's radius, as the walkers' map cuts round that class.
+        // #7230: each carrier by its own size class's radius, as the walkers' map cuts round that class; #8145: and to
+        // its own head, as the walkers' ground lets it stand there.
         let inside = |body: Id, at: Vec3| {
             sim::ground::scene::cut_at(
                 tree,
@@ -5573,7 +5678,7 @@ impl Assembly {
                 target.to,
                 place,
                 seat_turn,
-                radius_of(around, body),
+                room_of(around, body),
                 at,
             )
             .map_err(|e| refusal("seating.unread", e))
@@ -5864,6 +5969,7 @@ impl Assembly {
                 taken,
                 walked,
                 asides,
+                feet,
                 ..Setting::new(
                     part,
                     target,
@@ -5888,7 +5994,7 @@ impl Assembly {
         tree: &Tree,
         (activity, part): (Id, Id),
         target: &Target,
-        radius: &dyn Fn(Id) -> i64,
+        room: &dyn Fn(Id) -> Room,
         walking: &[Id],
         r: Refusal,
     ) -> Stated {
@@ -5898,7 +6004,7 @@ impl Assembly {
         let who = || {
             let ground = self.seating.ground;
             sim::ground::scene::stands_in_but(
-                tree, ground, part, to, place, turn, radius, &body, walking,
+                tree, ground, part, to, place, turn, room, &body, walking,
             )
             .ok()
             .flatten()
@@ -6274,6 +6380,37 @@ impl Assembly {
         Some((s.start.0, s.ground, s.target.to.node))
     }
 
+    /// The ground crew `activity`'s part is set in on, on its way in or back or waiting for its commit: the one its
+    /// carriers stand on, in whose frame its track runs (#9963).
+    pub fn set_in_ground(&self, activity: Id) -> Option<Id> {
+        let on = |m: &BTreeMap<Id, Setting>| m.get(&activity).map(|s| s.ground);
+        let back = || self.returning.get(&activity).map(|r| r.0.ground);
+        on(&self.setting)
+            .or_else(|| on(&self.committing))
+            .or_else(back)
+    }
+
+    /// Crew `activity` sets `part` in on `ground`, for a test of what is read on the way.
+    #[cfg(test)]
+    pub(crate) fn sets_in_on(&mut self, activity: Id, part: Id, ground: Id) {
+        let here = (Vec3::ZERO, Quat::IDENTITY);
+        let target = Target {
+            to: Frame {
+                node: ground,
+                slot: None,
+            },
+            place: Vec3::ZERO,
+            turn: Quat::IDENTITY,
+            at: Vec3::ZERO,
+            joins: Vec::new(),
+            hold: false,
+        };
+        let by = (activity, activity);
+        let way = ((here, 0), (here, 1));
+        let s = Setting::new(part, target, by, ground, 0, way.0, way.1, 0, Vec::new());
+        self.setting.insert(activity, s);
+    }
+
     /// Where each crew's node is on its set-in track or its way back at `now` (#5067 item 3).
     pub fn tracks(&self, now: Micros) -> Vec<OnTrack<'_>> {
         let on = |from, to, times| between(from, to, times, now).unwrap_or(to);
@@ -6426,14 +6563,14 @@ impl Assembly {
 
     /// The seatings whose track has ended by `now`, written on `tree`: each waits in [`Assembly::ready`], or is refused
     /// into [`Assembly::refused`], the part left in its crew's slot. A body where the part goes is judged by its
-    /// `radius` (mm, its size class's: #7566), as the put judged it.
+    /// `room` (its size class's: #7566; to its own head: #8145), as the put judged it.
     pub fn due(
         &mut self,
         tree: &mut Tree,
         acts: &Activities,
         mint: &mut Minter,
         now: Micros,
-        radius: &dyn Fn(Id) -> i64,
+        room: &dyn Fn(Id) -> Room,
     ) {
         let ended: Vec<Id> = self
             .setting
@@ -6469,13 +6606,13 @@ impl Assembly {
                         activity,
                         s.part,
                         &s.target,
-                        s.reach,
+                        (s.feet, s.reach),
                         &[],
-                        radius,
+                        room,
                     )
                     .map_err(|r| {
                         let at = (activity, s.part);
-                        let stated = self.place_refused(tree, at, &s.target, radius, &[], r);
+                        let stated = self.place_refused(tree, at, &s.target, room, &[], r);
                         Self::state(&mut self.stated, activity, stated)
                     })?;
                 self.seating
@@ -7340,8 +7477,10 @@ impl Assembly {
         let (thing, stood) = match reason.tested {
             Some(Tested::AtRest { thing, .. }) => (thing.map(|t| (t, rested(tree, t))), None),
             Some(Tested::Body(body)) => (None, stood.map(|at| (body, at))),
-            None => (None, None),
+            Some(Tested::Members { .. }) | None => (None, None),
         };
+        // A place that waits for more members (`Tested::Members`, #10180) is refused as it is chosen and is not passed
+        // over, so it is not met here; if one were, a join would have it tried again.
         let again = reason
             .tested
             .is_none()
@@ -8631,6 +8770,17 @@ mod tests {
             "{} mm apart at the end",
             apart / 1000
         );
+        // #8145: for bodies whose heads are higher than the part goes in, the walker stops at the first of its steps
+        // clear of it, its hold in reach all the way. Where it could not hold on from there, the feed is refused by name.
+        let under =
+            |room: i64| move |_: Id, p: Vec3| p.x.abs() < 914_000 + room && p.z.abs() < 300_000;
+        let short = fed_stating(&(), &crew, from, to, &feed, &under(290_000), &mut None);
+        let short = short.expect("fed to a taller crew");
+        assert_eq!(short.walks.len(), 1);
+        assert_eq!(short.walks[0].to, Vec3::new(1_232_000, 0, 0));
+        assert_eq!((short.lets.len(), short.asides.len()), (1, 1));
+        let r = fed_stating(&(), &crew, from, to, &feed, &under(900_000), &mut None);
+        assert_eq!(r.expect_err("under it, or out of reach").name, OCCUPIED);
         // With no ground either side of the line where it lets go, it is refused by name before anyone moves.
         let pinned = Feed {
             walk: &|_, _, _, b| b.x > 900_000 && b.z == 0,
@@ -8903,7 +9053,7 @@ mod tests {
         let mut proposal = world.tree.frozen();
         asm.ready.clear();
         asm.due(&mut proposal, &world.acts, &mut world.mint, end, &|_| {
-            sim::ground::HUMAN_RADIUS
+            sim::ground::HUMAN_RADIUS.into()
         });
         assert!(asm.committing.contains_key(&key));
         assert_eq!(asm.ready.len(), 1);
@@ -10322,6 +10472,7 @@ mod tests {
             out_of_reach(&carriers, from).expect("retained contacts remain reachable");
             let open = |_, _, _| true;
             admitted_from(&carriers, w.bodies, from, to, &open).expect("open approach");
+            let clear = |_, at| clear(at);
             admitted_clear_from(&carriers, w.bodies, from, to, &open, &clear, &|_| true)
                 .unwrap_or_else(|| {
                     panic!("no approach around the actual seated cut from {from:?}")
@@ -10518,6 +10669,7 @@ mod tests {
                         speed: 1_000_000,
                         t0: 0,
                         within: 1_000_000_000,
+                        going: Default::default(),
                     };
                     BTreeMap::from([(replica::schedule::F_COURSE, course.to_value())])
                 }
@@ -11570,6 +11722,114 @@ mod tests {
         }
     }
 
+    /// #9963: how high a place is, is counted from where the crew stands, as a take counts it. At the crew's feet the
+    /// frame is put in wherever that is: on level ground, on a deck 2 m up, on a floor 3 m up, on a hill, in a hollow, and
+    /// between two carriers whose ground is not level. A place higher over their feet than they reach is refused in all
+    /// of them, as it is on level ground.
+    #[test]
+    fn i9963_a_place_is_as_high_as_it_is_over_the_crews_feet() {
+        let put = |rise: [i64; 2], over: i64| {
+            let mut w = PutWorld::new();
+            w.rise = rise;
+            let before = w.tree.to_state();
+            let level = (rise[0] + rise[1]) / 2;
+            let got = w.put_at(
+                1_870_000,
+                [906_000, 906_000],
+                Vec3::new(5_000_000, level + over, 0),
+            );
+            if got.is_err() {
+                assert_eq!(w.tree.to_state(), before, "nothing written");
+            }
+            got.map(|_| ()).map_err(|r| (r.name, r.detail))
+        };
+        let grounds = [
+            ("level ground", [0, 0]),
+            ("a deck", [2_010_000, 2_010_000]),
+            ("a floor", [3_000_000, 3_000_000]),
+            ("a hill", [40_000_000, 40_000_000]),
+            ("a hollow", [-3_000_000, -3_000_000]),
+            ("a slope", [4_800_000, 5_200_000]),
+        ];
+        let high = put([0, 0], 2_100_000).expect_err("beyond their reach").0;
+        for (on, rise) in grounds {
+            let (feet, over) = (put(rise, 0), put(rise, 2_100_000));
+            println!("K9963 {on}: at their feet {feet:?}; 2.1 m over them {over:?}");
+            assert_eq!(feet, Ok(()), "{on}: at their feet");
+            assert_eq!(over.map_err(|r| r.0), Err(high), "{on}: beyond their reach");
+        }
+    }
+
+    /// #9963: the end of a raise stands its part up at the part's own foot, however high its ground is.
+    #[test]
+    fn i9963_a_raises_end_stands_the_part_up_on_any_ground() {
+        for up in [0, 3_000_000, 40_000_000, -3_000_000] {
+            let mut w = PutWorld::new();
+            let part = w.asm.held[&w.crew];
+            let by = (w.mint.mint().expect("an id"), w.mint.mint().expect("an id"));
+            let at = (Vec3::new(5_000_000, up, 0), w.turn);
+            let got = w.asm.settle(
+                &mut w.tree,
+                &w.acts,
+                &mut w.mint,
+                w.now,
+                by,
+                w.crew,
+                part,
+                w.ground,
+                at,
+                true,
+                (up, 2_060_000),
+                &|_| 280.into(),
+            );
+            got.unwrap_or_else(|r| panic!("its ground at {up}: {r:?}"));
+        }
+    }
+
+    /// #9963: a part laid down leaves its crew's node at rest under it, said in the node that node is in: the open
+    /// ground, whether the crew works there, on a building's ground floor or on the floor above (`frame-mismatch` on
+    /// both floors, as it was: the node was said to be on the floor).
+    #[test]
+    fn i9963_a_part_laid_on_any_floor_leaves_its_crews_node_on_the_open_ground() {
+        let open = sim::ground::scene::GROUND;
+        let at = Vec3::new(5_000_000, 0, -1_000_000);
+        // A floor's middle is 20.3 m east and 20 m south of the open ground's, and as high as is said.
+        for up in [None, Some(0), Some(3_000_000)] {
+            let stranger = Vec3::new(20_000_000, up.unwrap_or(0) + 500_000, 20_000_000);
+            let mut w = PutWorld::resting(open, stranger, [1_000_000, 0], Rests::Floor);
+            let (floor, under) = match up {
+                None => (w.ground, at),
+                Some(y) => (w.holders[0], Vec3::new(25_300_000, y, 19_000_000)),
+            };
+            let part = w.asm.held[&w.crew];
+            let by = (w.mint.mint().expect("an id"), w.mint.mint().expect("an id"));
+            let got = w.asm.settle(
+                &mut w.tree,
+                &w.acts,
+                &mut w.mint,
+                w.now,
+                by,
+                w.crew,
+                part,
+                floor,
+                (at, Quat::IDENTITY),
+                false,
+                (0, 2_060_000),
+                &|_| 280.into(),
+            );
+            got.unwrap_or_else(|r| panic!("a floor at {up:?}: {r:?}"));
+            let is = |id: Id| {
+                let node = w
+                    .tree
+                    .node(w.tree.handle(id).expect("there"))
+                    .expect("there");
+                (node.parent(), node.place().expect("placed").position)
+            };
+            assert_eq!(is(part), (Some(floor), at), "a floor at {up:?}");
+            assert_eq!(is(w.crew), (Some(w.ground), under), "a floor at {up:?}");
+        }
+    }
+
     /// Both carriers cut off, 906 mm out, their places 935 mm out: either steps to 955 mm when nothing is in its way.
     const BOTH: (i64, [i64; 2]) = (1_870_000, [906_000, 906_000]);
 
@@ -11857,11 +12117,11 @@ mod tests {
             let by = (w.mint.mint().expect("an id"), w.mint.mint().expect("an id"));
             let before = w.tree.to_state();
             let s = w.stranger;
-            let radius = |b: Id| {
+            let radius = |b: Id| -> Room {
                 if b == s {
-                    size.radius_mm()
+                    size.radius_mm().into()
                 } else {
-                    Size::Standard.radius_mm()
+                    Size::Standard.radius_mm().into()
                 }
             };
             let got = w.asm.settle(
@@ -11875,7 +12135,7 @@ mod tests {
                 w.ground,
                 (at, turn),
                 true,
-                2_060_000,
+                (0, 2_060_000),
                 &radius,
             );
             match size {
@@ -12333,9 +12593,10 @@ mod tests {
         /// The search in one go, with how many places it tries.
         fn whole(&self) -> (Option<Vec3>, usize) {
             let walkable = |b, p, q| self.walkable(b, p, q);
-            let yes = |_| true;
             let (ends, from, to) = (self.ends(), self.from, self.end);
-            let found = admitted_clear_from(&self.carriers, ends, from, to, &walkable, &yes, &yes);
+            let yes = (&|_, _| true, &|_| true);
+            let found =
+                admitted_clear_from(&self.carriers, ends, from, to, &walkable, yes.0, yes.1);
             let spots = admission_spots(&self.carriers, from, to.0);
             let tried = found.map_or(spots.len(), |f| {
                 1 + spots.iter().position(|p| *p == [f.x, f.z]).unwrap()
@@ -12353,7 +12614,7 @@ mod tests {
             tried: &std::cell::Cell<usize>,
         ) -> Option<Option<Vec3>> {
             let walkable = |b, p, q| self.walkable(b, p, q);
-            let yes = |_| true;
+            let yes = |_, _| true;
             let (ends, from, end) = (self.ends(), self.from, self.end);
             if asm.waits_turn(crew, (crew, Some(1)), from.0, &self.carriers, now) {
                 return None;

@@ -114,3 +114,16 @@ test('a doorway in a wall drawn whole is clear up to its lintel, and only betwee
   // without the doorway the wall is whole
   assert.equal(mapOf(wall).map.sight(5, 1.5, 3, 5, 1.5, 7), BLOCKED);
 });
+
+test('a record named again with nothing other in it redraws nothing, nor what stands on it; a changed one does (#10075)', () => {
+  const house = (x: number) => node('house', 'eden:house', [x, 0, 0], { fields: { 9: 2500 } }), inIt = { ...wall, id: 'in', parent: 'house' };
+  const { st, map } = mapOf(house(0), inIt), part = (...nodes: MapNode[]) => st.receive({ t: 'part', p: { nodes, removed: [] } })!;
+  assert.equal(map.sight(5, 1.5, 0, 5, 1.5, 10), BLOCKED);
+  assert.deepEqual(part(house(0), structuredClone(inIt)), { tiles: [], gone: [] });
+  map.apply(part(house(0), house(20)));
+  assert.equal(map.sight(5, 1.5, 0, 5, 1.5, 10), CLEAR, 'the house moved, and its wall with it');
+  assert.equal(map.sight(25, 1.5, 0, 25, 1.5, 10), BLOCKED);
+  st.receive({ t: 'part', p: { nodes: [], removed: ['in'] } });
+  map.apply(part(inIt));
+  assert.equal(map.sight(25, 1.5, 0, 25, 1.5, 10), BLOCKED, 'gone and come back the same: drawn again');
+});

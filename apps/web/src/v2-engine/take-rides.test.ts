@@ -1,12 +1,17 @@
 // K4 (0.135): a thing on a course (a balloon) is in the takes, where its course has it, so the camera can follow it and
 // the page can frame a ride with it; a Soul in its slot rides with it, standing (bridge.ts, takes.ts).
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { steeringHands } from '../../../../mars/viewer/app/engine-view/recorded-games.ts';
 import { recordedTakeChunkSchema } from '@souls/protocol';
 import { V2Bridge, type CourseAt } from './bridge.ts';
-import { DT, TICK_US } from './takes.ts';
+import { drivenThings } from './driven-things.ts';
+import { setKindEntries } from './kind-entries.ts';
+import { DT, TICK_US, TICKS } from './takes.ts';
+import type { HistoryTransition, Seeked } from './history-worker.ts';
 import { defaultLookOf, entityWithLook } from './take-bodies.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000;
@@ -123,6 +128,45 @@ test('N14: a Soul in a seat that moves with its cabin is carried by the seat, an
   }
 });
 
+test('#10093: a car is drawn only for a ride that does not have its riders in or on itself', () => {
+  // the published entries (vite.test.ts holds that the build hands their `ride` to the page); the seats stand on courses, as a world
+  // writes them
+  const published = (kind: string) => JSON.parse(readFileSync(new URL(`../../../../content/kinds/rides/${kind}.json`, import.meta.url), 'utf8')) as object;
+  // two seats that go there and back on level ground between `stops`: in an engine's cab, from its one step to its other (Eden's
+  // steam engine until #10108), and a creator's tram, whose box is as long as its line
+  const cab = (bounds: number[], ...stops: number[][]) => ({ geometry: { bounds_mm: bounds }, points: Object.fromEntries(stops.map((at, i) => [`stop_${i}`, { role: 'stand', at_mm: at }])),
+    slots: { one: { admits: 'body', posture: 'sit', at_mm: [500, 980, stops[0][2]], stand: 'stop_0' }, two: { admits: 'body', posture: 'sit', at_mm: [-500, 980, stops[1][2]], stand: 'stop_1' } },
+    ride: { seats: ['one', 'two'], stops: ['stop_0', 'stop_1'], returns: true, start: 'ride', speed_mm_s: 2000, ground: 'level' } });
+  const rides: Record<string, object> = { cable_car: published('cable_car'), big_wheel: published('big_wheel'), carousel: published('carousel'),
+    engine: cab([2240, 5700, 8050], [1900, 0, -2400], [-1900, 0, -2400]), tram: cab([3000, 3200, 41000], [1900, 0, -20000], [1900, 0, 20000]) };
+  const b = new V2Bridge({ rulesVersion: 'test/1' }); b.courseAt = seatAt;
+  const nodes = Object.entries(rides).map(([kind, e], i) => {
+    const slots = Object.values((e as { slots: Record<string, { at_mm: [number, number, number] }> }).slots).map((x, k) => [k + 1, ...x.at_mm, 0, 1]);
+    return { ...cableCar, id: `w.${20 + i}`, kind: `test:${kind}@1`, origin: kind, slots, seats: Object.fromEntries(slots.map(([k]) => [k, new Uint8Array([2])])) };
+  });
+  b.receive({ t: 'snapshot', s: { nodes: [world, ...nodes], removed: [] } });
+  let n = 0;
+  const drawn = () => {
+    for (const to = n + 4; n < to; n++) b.receive(part(n));
+    const defs = new Map<string, Set<string>>();
+    for (const [id, e] of Object.entries((b.view.takes.chunks.at(-1)!.take as { finalState: { entities: Record<string, { def: string; carrier?: unknown }> } }).finalState.entities)) {
+      const [ride, seat] = id.split('#cabin-'); if (!seat) continue;
+      assert.ok(e.carrier, `${id}: the page frames its rider with it, car or none`);
+      defs.set(ride, (defs.get(ride) ?? new Set()).add(e.def));
+    }
+    return Object.fromEntries([...defs].map(([ride, d]) => [ride, [...d].join()]));
+  };
+  const car = 'ride-cabin', own = 'ride-seat';
+  assert.deepEqual(drawn(), { cable_car: car, big_wheel: car, carousel: car, engine: car, tram: car }, 'before the page has the entries, a car');
+  setKindEntries(new Map(Object.entries(rides).map(([kind, e]) => [`test:${kind}`, new TextEncoder().encode(JSON.stringify(e))])));
+  try {
+    // the cable car's cabins and the tram's seats leave the thing, which stays; a wheel would tip its riders out (one with hanging cars
+    // of its own has none drawn all the same: ride-carriers.ts hasOwnCars); the carousel's horses and the engine's cab have theirs.
+    // On the same page: that it had no entry a part ago is not remembered as "no ride"
+    assert.deepEqual(drawn(), { cable_car: car, big_wheel: car, carousel: own, engine: own, tram: car });
+  } finally { setKindEntries(new Map()); }
+});
+
 test('N14: in a still world (no part, only its pointer) the cabin and its rider go on along the course the pointer carries', async () => {
   const { coursePlaces } = await import('./course-samples.ts');
   const b = new V2Bridge({ rulesVersion: 'test/1' });
@@ -185,4 +229,94 @@ test('a body in a thing\'s slot names the thing; a high seat is sat on at its po
     // the drawn seat top (ground point + seat height) is the world's slot point
     assert.ok(Math.abs(f.p[1] - feet) < 1e-6 && Math.abs(f.p[1] + seatTop - (slot === 1 ? 0.45 : 1.5)) < 1e-6, `slot ${slot}: ground point ${f.p[1]}`);
   }
+});
+
+// #4932: a thing driven over the ground (a bicycle) at (0, 0, 0) m with a Soul in its saddle, 0.8 m up. From T0 + 1 s its
+// course (a stand-in for the replica's, a seventh number its yaw) goes +z 2 m a second and turns from ahead (+z) to its
+// left hand's side (+x) in 2 s; at T0 + 4 s it is put down at (0, 0, 6) m, turned so.
+test('#4932: a Soul in the saddle of a thing that is driven off stays seated, goes and turns with it, and both stay where it is put down', async () => {
+  const { coursePlaces, coursesOver } = await import('./course-samples.ts'), { feedBundle } = await import('./history-feed.ts');
+  const start = T0 + 1_000_000, end = T0 + 4_000_000;
+  const goes: CourseAt = (_f, t) => {
+    if (Number(t) < start) throw new Error('before-track-start');
+    const s = Math.min(3, (Number(t) - start) / 1e6);
+    return [0n, 0n, BigInt(Math.round(s * 2e6)), 0n, 0n, 2_000_000n, BigInt(Math.round(Math.min(1, s / 2) * 90_000))];
+  };
+  const bicycle = { id: 'w.5', kind: 'eden:bicycle@1', parent: 'w.0', slot: null, pos: [0, 0, 0] as [number, number, number], rot, at: null,
+    origin: 'e_bicycle', slots: [[1, 0, 800, 0, 0, 1]] };
+  const h = Math.round(Math.SQRT1_2 * Q), driven = { ...bicycle, course: new Uint8Array([3]), turns: true as const };
+  const put = { ...bicycle, pos: [0, 0, 6_000_000] as [number, number, number], rot: [h, 0, h, 0] as [number, number, number, number], at: end };
+  const nodes = [world, bicycle, { ...body, parent: 'w.5', slot: 1 }];
+  const b = new V2Bridge({ rulesVersion: 'test/1' });
+  b.receive({ t: 'snapshot', s: { nodes, removed: [] } });
+  for (let n = 0; n < 16; n++) {
+    const p = part(n).p, on = p.to > start && p.from < end;
+    b.receive({ t: 'part', p: { ...p, nodes: n === 2 ? [driven] : n === 7 ? [put, nodes[2]] : [], removed: n === 7 ? ['w.5', nodes[2].id] : [], ...(on ? { courses: coursePlaces(goes, [driven], p.from, p.to) } : {}) } });
+  }
+  // the same looked back at: one bundle of the history, in which it sets out and is put down: the history has it gone and there
+  // again in that moment, its rider with it, here a moment after a change of something else
+  const past = new V2Bridge({ rulesVersion: 'test/1' }, undefined, TICKS), got = new Map<number, (typeof b.view.takes.chunks)[number]>();
+  const rider = nodes[2], change = (at: number, nodes: object[], removed: string[] = []) => ({ at, nodes, removed, samples: [] });
+  const transitions = [change(start, [driven]), change(end - 900_000, [world]), change(end, [], [rider.id, 'w.5']), change(end, [put, rider])] as unknown as HistoryTransition[];
+  const s = { seq: 1, at: T0, start: T0, length: 8_000_000, next: null, nodes, samples: [], timeline: { from: T0, transitions }, courses: coursesOver(goes, nodes, transitions, T0, T0 + 8_000_000) };
+  const take = () => { for (const c of past.view.takes.chunks) got.set(c.fromTick, c); };
+  feedBundle(s as unknown as Seeked, past, undefined, take, true, 6 * TICKS * TICK_US);
+  for (let t = end; t <= T0 + 8_000_000; t += 500_000) { past.receive({ t: 'pointer', p: { newest: null, newestTo: null, period: 0, anchorWorld: 0, anchorWallMs: 0, quietUntil: t } }); take(); }
+  for (const chunks of [b.view.takes.chunks, [...got.values()]]) {
+    const at = (s: number) => {
+      const tick = T0 / TICK_US + Math.round(s / DT), c = chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!;
+      return sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT).entities;
+    };
+    for (const [s, z, turned] of [[0.5, 0, 0], [2, 2, 45], [3, 4, 90], [3.9, 5.8, 90], [5, 6, 90]] as const) {
+      const e = at(s), who = e[E], thing = e.e_bicycle;
+      assert.deepEqual([who.p[0], who.p[2]].map((x) => +x.toFixed(2)), [0, z], `the rider at ${s} s`);
+      assert.equal((who.state as { seatHeight?: number }).seatHeight?.toFixed(2), '0.80', `seated at ${s} s`);
+      // a body's heading is that of its front from +x toward +z: ahead (+z) is a quarter turn, +x none
+      const off = Math.atan2(Math.sin(who.yaw - (90 - turned) * Math.PI / 180), Math.cos(who.yaw - (90 - turned) * Math.PI / 180));
+      assert.ok(Math.abs(off) < 0.05, `faces ${turned} degrees round at ${s} s: ${who.yaw}`);
+      if (s >= 1 && s < 4) {
+        assert.deepEqual([thing.p[0], thing.p[2]].map((x) => +x.toFixed(2)), [0, z], `the thing at ${s} s`);
+        assert.ok(Math.abs(thing.yaw + turned * Math.PI / 180) < 0.05, `the thing turned at ${s} s: ${thing.yaw}`);
+      }
+    }
+  }
+  assert.deepEqual([...drivenThings()], ['e_bicycle'], 'the layer draws it where the takes have it; a balloon it draws as before');
+});
+
+// #4932: the entries of the content, as the world sends them.
+const said = (kind: string, file: string) => ({ id: `w.k.${kind}`, kind: 'souls:kind', parent: null, slot: null, pos: [0, 0, 0] as [number, number, number], rot, at: null,
+  defines: kind, entry: new Uint8Array(readFileSync(new URL(`../../../../content/kinds/${file}`, import.meta.url))) });
+
+test('#4932: the hands of whoever sits where a thing is driven from are on what its entry says it is steered by, standing and under way; nobody else\'s are', async () => {
+  const { coursePlaces } = await import('./course-samples.ts');
+  const start = T0 + 1_000_000;
+  // from T0 + 1 s on, along +z 2 m a second, turning a quarter to +x in the first second
+  const goes: CourseAt = (_f, t) => {
+    if (Number(t) < start) throw new Error('before-track-start');
+    return [0n, 0n, BigInt(2 * (Number(t) - start)), 0n, 0n, 2_000_000n, BigInt(Math.round(Math.min(1, (Number(t) - start) / 1e6) * 90_000))];
+  };
+  const drawn = (kind: string, file: string, slot: number) => {
+    const thing = { id: 'w.5', kind, parent: 'w.0', slot: null, pos: [0, 0, 0] as [number, number, number], rot, at: null, origin: 'e_thing' };
+    const driven = { ...thing, course: new Uint8Array([3]), turns: true as const };
+    const b = new V2Bridge({ rulesVersion: 'test/1' });
+    b.receive({ t: 'snapshot', s: { nodes: [world, said(kind, file), thing, { ...body, parent: 'w.5', slot }], removed: [] } } as never);
+    for (let n = 0; n < 12; n++) {
+      const p = part(n).p;
+      b.receive({ t: 'part', p: { ...p, nodes: n === 2 ? [driven] : [], ...(p.to > start ? { courses: coursePlaces(goes, [driven], p.from, p.to) } : {}) } });
+    }
+    return (s: number) => {
+      const tick = T0 / TICK_US + Math.round(s / DT), c = b.view.takes.chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!;
+      const e = sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT).entities[E];
+      return steeringHands(e.state, tick * TICK_US, e.p, e.yaw);
+    };
+  };
+  const near = (a: readonly number[], b: readonly number[]) => a.forEach((x, k) => assert.ok(Math.abs(x - b[k]) < 0.02, `${a} is not ${b}`));
+  const bicycle = drawn('eden:bicycle@1', 'vehicles/bicycle.json', 1);
+  // its bar is 0.42 m ahead of its middle and 0.95 m up; whoever faces +z has the right hand toward -x
+  const still = bicycle(0.8)!;
+  near(still.hands.left, [0.2, 0.95, 0.42]); near(still.hands.right, [-0.2, 0.95, 0.42]);
+  const goesOn = bicycle(3)!;
+  near(goesOn.hands.left, [0.42, 0.95, 4 - 0.2]); near(goesOn.hands.right, [0.42, 0.95, 4 + 0.2]);
+  assert.equal(goesOn.carryWeight, 1);
+  assert.equal(drawn('eden:piano_bench@1', 'music/piano_bench.json', 1)(0.8), null, 'a bench is driven by nobody');
 });

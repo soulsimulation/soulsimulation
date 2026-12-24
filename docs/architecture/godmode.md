@@ -74,7 +74,9 @@ ordinary edit.
   to 8 MiB, and is answered on the creator's socket like any other (`v2/crates/gatewayd/src/bulk.rs`).
 - **Undo and redo.** `undo` takes back the newest edit, `redo` the newest undo; a new edit clears the redo. An edit
   sent with `--build <name> --step <name>` (or inside a `build start` session) is kept under that build, and
-  `undo --build <name>` takes it back step by step. An undo is refused like any edit when a Soul is in the way.
+  `undo --build <name>` takes it back step by step. An undo is refused like any edit when a Soul is in the way. Both
+  reach only the edits made since the world last started: for those before it they are refused `undo.before-start`, the
+  edits stand, and a thing is moved, set or removed by its id.
 - **In flight.** The world checks at most eight of a creator's edits at once; a ninth is refused
   `edit.checker-busy` until answers come back.
 

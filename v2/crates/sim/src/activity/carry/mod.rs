@@ -1922,7 +1922,20 @@ impl Fixed {
     /// The open ground's is kept between readings and only what has changed is read again (#9440, [`whole`]): the
     /// same boxes in the same order as [`Fixed::afresh`].
     pub fn of(tree: &Tree, ground: Id) -> Result<Fixed, String> {
-        whole::of(tree, ground).unwrap_or_else(|| Fixed::afresh(tree, ground))
+        if let Some(fixed) = whole::read_already(tree, ground) {
+            return Ok(fixed);
+        }
+        let fixed = whole::of(tree, ground).unwrap_or_else(|| Fixed::afresh(tree, ground))?;
+        whole::keep_for_now(tree, ground, &fixed);
+        Ok(fixed)
+    }
+
+    /// Runs `look`, in which [`Fixed::of`] reads each ground of `tree` once: a look at many places beside a load asks
+    /// for the same ground at each, and to see that nothing of it changed is to go over every node on it (#10083).
+    /// `tree` is borrowed all the while, so nothing can write to it. Another tree in it, a copy that is planned on, is
+    /// read as ever.
+    pub fn at_one_time<T>(tree: &Tree, look: impl FnOnce() -> T) -> T {
+        whole::at_one_time(tree, look)
     }
 
     /// [`Fixed::of`] read whole from `tree`, nothing kept.
@@ -2204,6 +2217,30 @@ impl Fixed {
             }
         }
         seen
+    }
+
+    /// Whether this is the very reading `other` is, with nothing read anew between them.
+    pub fn same_reading(&self, other: &Fixed) -> bool {
+        Arc::ptr_eq(&self.boxes, &other.boxes)
+    }
+
+    /// The outlines within about `far` of `q` with their heights, in an order of their own: two readings that give the
+    /// same have the same standing there (#10083).
+    pub fn about(&self, q: &Quad, far: i64) -> Vec<(Quad, [i64; 2])> {
+        let [x0, z0, x1, z1] = bounds(q);
+        let [x0, z0, x1, z1] = [x0 - far, z0 - far, x1 + far, z1 + far];
+        let near = self.near([x0, z0, x1, z1]);
+        // Those under its floor too: a crew that stands lower meets them ([`Fixed::seen_from`]).
+        let under = self.under.iter().copied().filter(|(q, _)| {
+            let [a0, c0, a1, c1] = bounds(q);
+            a0 <= x1 && a1 >= x0 && c0 <= z1 && c1 >= z0
+        });
+        let mut all: Vec<_> = (near.into_iter())
+            .map(|k| (self.quads[k], self.heights[k]))
+            .chain(under)
+            .collect();
+        all.sort_unstable();
+        all
     }
 
     /// The fixed outlines a walking body meets that meet the box `b` (`[x0, z0, x1, z1]`, µm), each once: for

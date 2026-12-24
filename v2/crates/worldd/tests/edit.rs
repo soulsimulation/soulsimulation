@@ -83,7 +83,10 @@ fn names(list: &[&str]) -> BTreeSet<String> {
 impl W {
     fn new() -> W {
         let bytes = fixture_bytes(FIXTURE_HEADER).expect("bytes");
-        let header = Header::read(&bytes).expect("a header");
+        W::under(Header::read(&bytes).expect("a header"))
+    }
+
+    fn under(header: Header) -> W {
         let thing = |children: &[&str], slots: Vec<(u64, &[&str])>| Kind {
             owner: "thing".to_owned(),
             children: names(children),
@@ -134,8 +137,8 @@ impl W {
         };
         let sub = tier.subscribe(vec![key], 100_000);
         W {
-            live: Replica::start(&bytes).expect("a replica"),
-            client: Replica::start(&bytes).expect("a replica"),
+            live: Replica::start(header.stored()).expect("a replica"),
+            client: Replica::start(header.stored()).expect("a replica"),
             header,
             world,
             root,
@@ -631,6 +634,60 @@ fn a_batch_writing_more_than_a_record_holds_and_empty_rows_are_refused_by_name()
     assert_eq!((r.op, r.name), (Some(1), "edit.too-large"), "{r:?}");
     assert_eq!(w.log_hash(), log, "nothing refused reached the log");
     w.close();
+}
+
+/// #10197: a rows operation counts the rows it writes where the world keeps the field in blocks, and only a batch's
+/// first into the field: each next one counts the field whole, as what it was is held until the batch is in. In a world
+/// from before blocks every one counts whole, since the field goes on as one record and one message to who joins.
+#[test]
+fn i10197_rows_count_the_field_whole_where_it_is_kept_whole_and_from_a_batchs_second_on() {
+    let bytes = fixture_bytes(FIXTURE_HEADER).expect("bytes");
+    let before = Header::read(&bytes).expect("a header");
+    let since = before.beginning(1).expect("a header that says blocks");
+    let row = |k: u64, len: usize| {
+        Value::Array(vec![
+            Value::Uint(k),
+            Value::Uint(0),
+            Value::Bytes(vec![k as u8; len]),
+        ])
+    };
+    for (header, blocks) in [(before, false), (since, true)] {
+        let mut w = W::under(header);
+        let (_, cr, _) = w.furnish();
+        let rows = |k: u64, len: usize| Op::Rows {
+            node: Ref::Node(cr),
+            field: FIELD,
+            rows: vec![row(k, len)],
+        };
+        let v = w.live.version();
+        w.edit(
+            w.creator(),
+            v,
+            vec![Op::Set {
+                node: Ref::Node(cr),
+                field: FIELD,
+                to: Value::Array(vec![row(0, 8 << 20), row(1, 7 << 20)]),
+            }],
+        )
+        .expect("a field of 15 MiB");
+        let v = w.live.version();
+        let grown = w.edit(w.creator(), v, vec![rows(2, 2 << 20)]);
+        if !blocks {
+            let r = grown.expect_err("17 MiB in one record");
+            assert_eq!((r.op, r.name), (Some(0), "edit.too-large"), "{r:?}");
+            w.close();
+            continue;
+        }
+        grown.expect("2 MiB more in blocks");
+        let v = w.live.version();
+        w.edit(w.creator(), v, vec![rows(3, 64)]).expect("one more");
+        let v = w.live.version();
+        let r = w
+            .edit(w.creator(), v, vec![rows(4, 64), rows(5, 64)])
+            .expect_err("the second counts 17 MiB");
+        assert_eq!((r.op, r.name), (Some(1), "edit.too-large"), "{r:?}");
+        w.close();
+    }
 }
 
 /// Defence in depth: a tick's writes that together would outgrow its one log record are refused `part.too-large` on

@@ -137,7 +137,8 @@ Check: `node --test tools/ops/support-ship.test.mjs`, from `v2/` after the build
 ## The programs ship their own stores (O20b, #3523)
 
 `worldd serve` keeps its words in `<world folder>/log.text/` and ships them, keyed by the world's lineage as O12's
-restore reads them. directoryd ships the stores it was started with (`--store`, `--pairing`, `--gateway-tokens`, at
+restore reads them. How the directory's copies stand is in `backup.json` beside its account store, for the watcher
+([alerts.md](alerts.md), #9853). directoryd ships the stores it was started with (`--store`, `--pairing`, `--gateway-tokens`, at
 whatever paths they are given) and hands over the account store's copy itself. Each runs the shipper on a thread of
 its own, once a second, never on the tick. The list, the seal and the shipper live in `directoryd::backup`; the
 restore stays in `v2/tools/ops/backup/`.
@@ -254,5 +255,13 @@ This also recovers an interrupted placement with the same request identity. Each
 `creating/<request>.try-<n>`, and only a whole fork is renamed to `creating/<request>`; a cut one is kept and the next
 try forks again: eight tries at once, then one a minute. `placement-fork-incomplete` means such a pause, or a cut
 `creating/<request>` that a placed world may stand on (a ready receipt, a folder under `worlds/`, an authority row, or
-one of them unreadable), which an operator inspects. The `.try-<n>` folders can go once the world is placed. A route refresh failure leaves the protected request pending and can be retried without
-replacing its world or touching another route, including preview Eden.
+one of them unreadable), which an operator inspects. The `.try-<n>` folders can go once the world is placed. A route
+refresh failure leaves the protected request pending and can be retried without replacing its world or touching another
+route, including preview Eden.
+
+`authority.json.before`, beside `authority.json`, is the map's last whole state, renewed by each placement. When the map
+is cut, gone or emptied, the next placement takes that copy and keeps the damaged file as `authority.json.damaged`. Two
+refusals leave everything as it is, for an operator: `placement-authority-damaged`, when there is no whole copy or it
+lacks a world of this machine (a ready receipt, or a folder under `worlds/`, that it doesn't name), and
+`placement-authority-missing`, when there is neither map nor copy and other worlds are here. Write the map anew from the
+receipts in `status/`, the mirror in `directory/placement-backup/` and the imported worlds' own registration.

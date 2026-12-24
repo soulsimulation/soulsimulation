@@ -168,3 +168,37 @@ test('a kit thing\'s floor lying on the ground blocks the cover under it; a rais
   assert.equal(test(...at(4, 0)), false, 'under a shape in the air');
   assert.equal(test(...at(-4, 0)), false, 'a shape too small to cover ground');
 });
+
+// #10100: the shapes of a kit that lie flat on the ground were worked out from its whole program for every thing, each time
+// the list was made: the world's first change after an arrival made it again for some 1,500 things
+test('a kit\'s program is read once for its params, however many things stand of it and however often the list is made', async () => {
+  const { plainKitArgs } = await import(new URL('./kit.ts', import.meta.resolve('@souls/generators')).href);
+  const { blockCellsOf, BLOCK_CELL } = await import('./ecology.mesh.ts');
+  const { blockTest } = await import('./block-test.ts');
+  const { queryOf, scatter2Points } = await import('@souls/generators');
+  const empty = () => { const w = new WorldModel({ constants: { extent: 1000, ground: 'land' }, seed: 'block' }); define(w); return w; };
+  const define = (w: WorldModel) => w.defineDef({ schema: 'def/1', name: 'rug', form: 'point', size: { box: [8, 1, 8] }, params: { w: { type: 'number', default: 2, min: 1, max: 8 } }, make: { kind: 'gen', gen: 'kit/2', args: { shapes: [
+    { kind: 'box', at: [0, 0.015, 0], size: ['$w', 0.03, 2] } ] } } } as never, 'god', 0);
+  const w = empty();
+  const add = (ops: unknown[]) => { const r = applyBatch(w, { ops } as never, 'god', 0) as { result: { accepted: boolean } }; assert.equal(r.result.accepted, true, JSON.stringify(r.result)); };
+  add(Array.from({ length: 40 }, (_, i) => ({ op: 'place', def: 'rug@1', name: `rug-${i}`, p: [i * 20 - 400, 0], params: { w: i % 2 ? 2 : 6 } })));
+  let reads = 0; const schema = plainKitArgs as { safeParse: (x: unknown) => unknown }, own = schema.safeParse;
+  schema.safeParse = (x) => { reads++; return own.call(schema, x); };
+  try {
+    const at = (x: number, z: number) => blockTest(blockCellsOf(w), BLOCK_CELL, '\u0000cover')(x, z);
+    assert.equal(at(-400 + 3.4, 0), true, 'under the wide rug\'s edge'); assert.equal(at(-380 + 3.4, 0), false, 'beside the narrow one');
+    assert.equal(reads, 2, 'forty rugs in two widths');
+    for (const e of [...w.entities.values()].slice(0, 5)) w.entities.set(e.id, { ...e, v: e.v + 1 });   // a change that moves nothing
+    assert.equal(at(-400 + 3.4, 0), true);
+    assert.equal(reads, 2, 'made again after a change, without reading a program');
+    const e = w.get('rug-0')!; w.entities.set(e.id, { ...e, params: { w: 4 } });
+    w.footprint(w.get('rug-0')!); reads = 0;   // its bake reads the program too
+    assert.equal(at(-400 + 3.4, 0), false, 'its new width is seen'); assert.equal(at(-400 + 2.4, 0), true);
+    assert.equal(reads, 1);
+  } finally { schema.safeParse = own; }
+  // the same ground, and the same plants on it, as a page that opens on the world as it is now
+  const opened = empty(); for (const e of w.entities.values()) opened.insert(e);
+  assert.deepEqual(blockCellsOf(w), blockCellsOf(opened));
+  const plants = (m: WorldModel) => scatter2Points([[-420, -30], [420, -30], [420, 30], [-420, 30]], { density: 0.05, palette: [{ kind: 'grass', w: 1 }] } as never, 7, queryOf(m), blockTest(blockCellsOf(m), BLOCK_CELL, 'wood'));
+  assert.ok(plants(w).length > 100); assert.deepEqual(plants(w), plants(opened));
+});

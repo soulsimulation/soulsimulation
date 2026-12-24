@@ -5,6 +5,7 @@
 //! and is closed. Loopback is unchanged. An address that is not up yet at start is bound once it is, while loopback
 //! serves (#7520, [`serve_when_up`]); refused sources are counted and logged at most once a minute.
 
+use axum::serve::{Listener, ListenerExt};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -14,6 +15,18 @@ use tokio::task::JoinHandle;
 
 /// The answer to a source the machines list does not name: written without reading anything, then closed.
 pub const NOT_LISTED: &[u8] = b"HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 21\r\nConnection: close\r\n\r\nnot-a-listed-machine\n";
+
+/// Each answer written to `stream` goes at once (#10045). As a connection comes, a small one written right after another
+/// is held until the first is acknowledged: a client heard its second answer a round trip late, or 40 ms late over
+/// loopback.
+fn at_once(stream: &TcpStream) {
+    let _ = stream.set_nodelay(true);
+}
+
+/// The gateway's own `listener`, whose connections send each answer at once, as those of [`Listed`] do.
+pub fn prompt(listener: TcpListener) -> impl Listener<Io = TcpStream, Addr = SocketAddr> {
+    listener.tap_io(|s| at_once(s))
+}
 
 /// A listener that hands on only the connections from a listed machine.
 pub struct Listed {
@@ -38,7 +51,7 @@ impl Listed {
     }
 }
 
-impl axum::serve::Listener for Listed {
+impl Listener for Listed {
     type Io = TcpStream;
     type Addr = SocketAddr;
 
@@ -53,6 +66,7 @@ impl axum::serve::Listener for Listed {
                 }
             };
             if machines::listed_as(&self.machines, peer.ip(), self.owner) {
+                at_once(&stream);
                 return (stream, peer);
             }
             let _ = stream.try_write(NOT_LISTED);
@@ -185,6 +199,33 @@ mod tests {
             answer.starts_with("HTTP/1.1 200") && answer.ends_with("the gateway"),
             "{answer}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #10045: a connection of either listener sends each answer at once, not once the one before it is acknowledged.
+    #[tokio::test]
+    async fn a_connection_sends_each_answer_at_once() {
+        async fn sends_at_once(
+            mut listener: impl Listener<Io = TcpStream, Addr = SocketAddr>,
+        ) -> bool {
+            let at = listener.local_addr().unwrap();
+            let (_client, (served, _)) = tokio::join!(TcpStream::connect(at), listener.accept());
+            served.nodelay().unwrap()
+        }
+        let dir = std::env::temp_dir().join(format!("gatewayd-at-once-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let me = std::fs::metadata(&dir).unwrap().uid();
+        let list = dir.join("me.json");
+        std::fs::write(
+            &list,
+            r#"{"schema": "souls/machines/1", "machines": {"m1": {"address": "127.0.0.1"}}}"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&list, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let bound = || TcpListener::bind("127.0.0.1:0");
+        assert!(sends_at_once(prompt(bound().await.unwrap())).await);
+        let listed = Listed::owned_by(bound().await.unwrap(), list, me);
+        assert!(sends_at_once(listed).await);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

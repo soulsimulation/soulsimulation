@@ -99,7 +99,8 @@ const SHORT_MM: i64 = 700;
 /// The carried crate is 600 mm high, held at its middle 1,050 mm above
 /// the floor. Only the third walker is shorter than the 750 mm underside.
 /// A set-down would still bury this body. Use the ordinary body catalogue.
-fn short_walker(w: &Seeded) {
+/// `which` are the Souls so built, the first is 0.
+fn short_walkers(w: &Seeded, which: &[usize]) {
     let bodies = format!(
         r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"short","hash":"{}","size":"standard","height":{SHORT_MM},"hover":0}}]}}"#,
         "31".repeat(32)
@@ -113,11 +114,13 @@ fn short_walker(w: &Seeded) {
     let (_, json::Value::Arr(rows)) = top.iter_mut().find(|(k, _)| k == "souls").unwrap() else {
         panic!("souls")
     };
-    let json::Value::Arr(third) = &mut rows[2] else {
-        panic!("third walker")
-    };
-    assert_eq!(third.len(), 3);
-    third.push(json::Value::s("short"));
+    for k in which {
+        let json::Value::Arr(row) = &mut rows[*k] else {
+            panic!("walker {k}")
+        };
+        assert_eq!(row.len(), 3);
+        row.push(json::Value::s("short"));
+    }
     std::fs::write(file, meta.to_json()).unwrap();
 }
 
@@ -155,6 +158,18 @@ impl Case {
         short: bool,
         options: &[&str],
     ) -> Self {
+        let which: &[usize] = if short { &[2] } else { &[] };
+        Self::setup_souls(tag, more, 3, which, options)
+    }
+
+    /// [`Case::setup_options`] with `souls` Souls, those in `short` built low ([`short_walkers`]).
+    fn setup_souls(
+        tag: &str,
+        more: impl FnOnce(&Path, String) -> String,
+        souls: usize,
+        short: &[usize],
+        options: &[&str],
+    ) -> Self {
         let d = scratch(tag);
         let text = more(&d, facts(&d));
         let nodes = import_eden::load(&text)
@@ -162,9 +177,10 @@ impl Case {
             .nodes
             .into_iter()
             .collect();
-        let w = seed_entries(&d, &text, 3, (-42, 35), Some(&d.join("entries")));
-        if short {
-            short_walker(&w);
+        let entries = d.join("entries");
+        let w = seed_entries(&d, &text, souls as u64, (-42, 35), Some(&entries));
+        if !short.is_empty() {
+            short_walkers(&w, short);
         }
         // #7515: its sockets in a short folder, never under the checkout (`world_child::socket_dir`).
         let socket = world_child::socket_dir(&d.file_name().unwrap().to_string_lossy()).join("s");
@@ -178,7 +194,7 @@ impl Case {
             hands,
             nodes,
         };
-        for i in 0..3 {
+        for i in 0..souls {
             c.walk(i, p(-6 * M + i as i64 * 2 * M, 5 * M));
         }
         c
@@ -296,11 +312,14 @@ include!("landing_stranger/sitter.rs");
 include!("landing_stranger/early_answer.rs");
 include!("landing_stranger/positions.rs");
 include!("landing_stranger/released_map.rs");
+include!("landing_stranger/driven_round.rs");
 include!("landing_stranger/owed_landing.rs");
 include!("landing_stranger/left_in_air.rs");
 include!("landing_stranger/waiting_leave.rs");
+include!("landing_stranger/busy_square.rs");
 include!("landing_stranger/walk_while_held.rs");
 include!("landing_stranger/elsewhere.rs");
+include!("landing_stranger/told_in_the_way.rs");
 
 fn distance(a: Vec3, b: Vec3) -> i64 {
     (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
@@ -1022,6 +1041,26 @@ fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() 
     eprintln!("the stranger's walk out: {got:?}");
 }
 
+/// #10083: a load that hung for longer than the longest time between two looks is still down as soon as the one in its
+/// way has gone: the same pen, one carrier's leave taken, and the stranger walks out after 40 s.
+#[test]
+fn i10083_a_load_that_hung_long_comes_down_as_soon_as_its_place_is_free() {
+    let (mut c, _, stood) = held_over_a_stranger("hung-long", &[]);
+    c.hands[1].send_to("life:leave", None, BTreeMap::new());
+    let got = socket_end(&mut c.hands[1].s);
+    assert_eq!(got.kind, 1, "Soul 1 leaves the world: {got:?}");
+    c.process
+        .as_ref()
+        .unwrap()
+        .line("worldd: carry.no-clear-ground", 20);
+    std::thread::sleep(Duration::from_secs(40));
+    let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+    assert_ne!(parent, Some(c.w.ground), "it hangs all the while");
+    assert_eq!(c.at(2), stood, "the stranger was not moved");
+    c.walk(2, Vec3::new(stood.x - 2 * M, 0, stood.z));
+    comes_down(&c, "crate", 4);
+}
+
 /// #7353's pen: walls north, south and east of a place 4 m east of where the crew lifts its crate, open only to the
 /// west, where the crate held across its mouth would close it. The stranger stands inside; the crew carries the crate
 /// to the mouth. µm.
@@ -1044,6 +1083,15 @@ fn pen_with(tag: &str, east: i64, more: &[(&str, Vec3, [i64; 2], i64)]) -> (Case
 
 /// The pen with Soul 2 inside, before the crew takes its crate up at the first point.
 fn pen_walls(tag: &str, more: &[(&str, Vec3, [i64; 2], i64)]) -> (Case, Vec3, Vec3) {
+    pen_walls_with(tag, more, |_| ())
+}
+
+/// [`pen_walls`], its folder made ready by `first` before the world is seeded.
+fn pen_walls_with(
+    tag: &str,
+    more: &[(&str, Vec3, [i64; 2], i64)],
+    first: impl FnOnce(&Path),
+) -> (Case, Vec3, Vec3) {
     let at = p(0, 8 * M);
     let x = at.x + 4 * M;
     let walls = [
@@ -1065,6 +1113,7 @@ fn pen_walls(tag: &str, more: &[(&str, Vec3, [i64; 2], i64)]) -> (Case, Vec3, Ve
             .map(|(n, at, half)| (*n, *at, *half, 2000))
             .collect();
         boxes.extend_from_slice(more);
+        first(d);
         with_boxes(d, text, &boxes)
     });
     let inside = Vec3::new(x + 1_500_000, 0, at.z);

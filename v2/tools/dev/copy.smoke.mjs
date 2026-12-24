@@ -20,7 +20,7 @@ const started = [];
 process.on('exit', () => { for (const p of started) if (p.exitCode === null && p.signalCode === null) p.kill('SIGTERM'); });
 
 async function copy(...of) {
-  const port = await freePorts(), t0 = Date.now();
+  const port = await freePorts(undefined, undefined, 5), t0 = Date.now();
   const p = spawn('bash', [join(import.meta.dirname, 'run.sh'), '--copy', ...(of.length ? of : ['pond-village']), '--port', String(port)],
     { env: { ...process.env, WORLDD_STORE: PLANTED, SOULS_BACKUP_URL: PLANTED }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   started.push(p);
@@ -84,6 +84,10 @@ for (const path of ['v1/config', 'v1/bootstrap', 'soul.mjs', 'v2/entries', 'no-s
 }
 const drawn = await (await fetch(c.world, { headers: { accept: 'text/html' } })).text();
 assert.equal(JSON.parse(/"v2World":("[^"]*")/.exec(drawn)?.[1] ?? 'null'), slug, `its address is the drawn page of it: ${drawn.slice(0, 300)}`);
+// The page is the copy's own: another build of the same checkout meanwhile (a second copy, after a change) is not shown by this one.
+const built = join(import.meta.dirname, '../../../apps/web/dist/index.html'), bytes = readFileSync(built);
+writeFileSync(built, 'another build');
+try { assert.doesNotMatch(await (await fetch(c.world, { headers: { accept: 'text/html' } })).text(), /another build/, 'a copy that runs keeps its page'); } finally { writeFileSync(built, bytes); }
 const [model] = Object.entries(JSON.parse(readFileSync(join(import.meta.dirname, '../../../worlds/core-assets/index.json'), 'utf8')).assets).find(([, a]) => a.name === 'oak-tree-1-pack');
 for (const path of [`asset-view/${model}.glb`, '/modular/humanoid/kit.json']) assert.equal((await fetch(new URL(path, c.world))).status, 200, `the page is given ${path}`);
 for (const id of c.ids) {

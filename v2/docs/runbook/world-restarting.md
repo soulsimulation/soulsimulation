@@ -222,18 +222,22 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   it could not read (`log-read`, `log-io`) or a write whose condition failed (`precondition-failed`), it lets go of
   what it held and opens again after 1, 5 and 15 s, 1 and 5 minutes, then every 15 minutes, until it has passed the
   place where it ended. An open the store refuses is tried again after 1, 2, 4 … s, then every 60 s. It goes on from
-  its closed objects and the log, as after a restart. Before each of these, and before a refused call is tried again,
-  it asks whether the world still holds its claim. It makes the public history again from its first part, and
-  publishes nothing of the day it is in until it has caught up, so the days' lists of minutes never get shorter for
-  viewers. Some things do for that time, as after a restart: the year's count of events, and a fork's list of events
-  since its last closed object and the minute that object ends in. The journal says `worldd: the archiver ended, the
-  world goes on: <fault>; …, it begins anew in <ms> ms`, then `the archive caught up`; `health.json` says `behind`
-  meanwhile. Every other refusal says that the history does not fit together (`archive-gap`, `archive-missing`,
-  `archive-hash`, `archive-crc`, a record this build does not read, …) or that another process holds the claim
-  (`claim-taken`). It ends the archiver for good with `"state":"stopped"` and its fault, nothing is written past it,
-  and the log on the disk is no longer cut. A restart meets the same bytes, and a world that is no fork may end at its
-  start on them: look at the named object first ([alerts.md](alerts.md), `archive`). `"faults"` and `"last_fault"` in
-  `"archive"` count what held the archiver up since the world's start, and stay once it is `current`.
+  its closed objects and the log, as after a restart. Before each of these, before a refused call is tried again, and
+  right before each write into the private archive (`archive/`), it asks whether the world still holds its claim; a
+  store that does not say is one that refuses the write. So a first process that still runs once a second one has the
+  claim (a move, a restored copy) begins no more writes there. One that was under way when the claim was taken can
+  still land, until its time is up (5 s plus 1 s per MiB, about 69 s for the largest object): the gap is much smaller
+  than before, not closed. It makes the public history again from its first part, and publishes nothing of the day it
+  is in until it has caught up, so the days' lists of minutes never get shorter for viewers. Some things do for that
+  time, as after a restart: the year's count of events, and a fork's list of events since its last closed object and
+  the minute that object ends in. The journal says `worldd: the archiver ended, the world goes on: <fault>; …, it
+  begins anew in <ms> ms`, then `the archive caught up`; `health.json` says `behind` meanwhile. Every other refusal
+  says that the history does not fit together (`archive-gap`, `archive-missing`, `archive-hash`, `archive-crc`, a
+  record this build does not read, …) or that another process holds the claim (`claim-taken`). It ends the archiver
+  for good with `"state":"stopped"` and its fault, nothing is written past it, and the log on the disk is no longer
+  cut. A restart meets the same bytes, and a world that is no fork may end at its start on them: look at the named
+  object first ([alerts.md](alerts.md), `archive`). `"faults"` and `"last_fault"` in `"archive"` count what held the
+  archiver up since the world's start, and stay once it is `current`.
 - **A world's writes wait for their answer by their size.** A write's body is sent once the connection's buffer holds
   it, so a large object's tail may still be on the wire while the answer is awaited: a world's store waits 5 s for a
   write's answer, plus 1 s per MiB sent. A small write that is not answered is still found within 5 s.
@@ -376,6 +380,49 @@ processor time from every other world for as long as it looped, so its next laun
 
 `v2/tools/ops/o1-hold.sh` runs all of this under a real systemd, as an unprivileged user on Linux.
 
+## Words that do not read (`text-corrupt`)
+
+A world keeps its words in `log.text/text`, and the list of the hidden and the erased ones in `log.text/removed`. Up to
+and including 0.197, a start that finds one of the two damaged ends, exit 1. The unit tries again for ever
+(`restart-loop`), and no try can succeed: the file stays as it is. The last line of each try in
+`journalctl -u worldd@<world>` names the file and the byte: `worldd serve: the text store: text-corrupt: text: the
+record at byte 8421 does not check`; `removed:` in the place of `text:` for the list. A later release starts such a
+world and mends its files by itself ([restore-stores.md](restore-stores.md), #9986). Where a record's length is
+damaged so that it points past the end of the file, 0.197 says nothing: it starts without the words from there on
+(#9956), and this section does not help.
+
+As root on its machine, from a checkout of `main` in which `cargo build --release -p ops` has run:
+
+```sh
+bash v2/tools/ops/world-words.sh <world>
+```
+
+Both files only grow and each record keeps its place, so the backup's copy is an earlier beginning of the same file. The
+command stops the world, reads that copy from the bucket, puts after it what the world's own file has beyond the copy's
+end, and starts the world. It writes nothing to the bucket, and says what is lost and where the damaged file is kept. It
+reads the world's whole log on the way, so an old world takes minutes and, meanwhile, the room of its log.
+
+- **What is lost:** nothing, when the damaged byte lies within the copy. Past its end, the words from the damaged one
+  on: they were said after the last copy, which is at most 270 s old while `backup` in `health.json` says `current`.
+  What was erased or hidden stays so. The next words said take the places of the lost ones: an old event in the history
+  can show a newer sentence. Where the lost one was hidden or erased, the new one in its place is not read either, and
+  an erased one's words are deleted at the next start.
+- **A second damaged place** is named by the next start: run it again.
+- **When it says that the world could not be read from the bucket,** nothing has changed and the world stays stopped. The
+  line above names the reason: mend that and run it again. At `backup-sealed`, check first that the file
+  `SOULS_BACKUP_KEY_FILE` names is the key the backups were made with: a wrong key gives the same line, `--no-copy` then
+  gives up words that the backup has, and the world's next save replaces that copy. With the right key it is a copy that
+  does not read:
+- **When it says that the copy does not read either,** nothing has changed and the world stays stopped. For `text:` run
+  it again with `--no-copy`: the world comes back without the words from the damaged one on, and the kept file still has
+  them. For `removed:` it refuses that, and also a damaged place past the copy's end, because words that were erased or
+  hidden would be read again: keep the world stopped and file an issue with the line.
+- **When the command is cut off** (a lost connection), the world may stand stopped, and a `words-mend.…` folder with
+  people's words is left in `/var/lib/souls`. Run it again: that is safe, for the file is replaced in one step. The
+  folder that was left may hold the only file with the lost words, so it goes when the other does:
+- **Afterwards** remove the folder it names (`words-mend.…`, root's alone: people's words are in it), once the world has
+  run for a day and `backup` in its `health.json` says `current`.
+
 ## The health record
 
 A world that cannot start writes nothing, so the supervisor keeps its own, in `$WORLDS_ROOT/health/`:
@@ -416,6 +463,7 @@ make until it is reseeded, and those with no definition here. A start that refus
 | `header-missing` | no `header` file, and the log names another header than this build's: restore the folder's `header` and `header.kinds` from its backup, or reseed the world |
 | `header-mismatch` | the `header` file is not the header the log names: restore it from the backup (never hand-edit it), or reseed |
 | `world-identity-mismatch` | the `header` (or the folder) is another world's: the folder holds files of two worlds; restore it from this world's backup |
+| `text-corrupt` | 0.197 and before: the file of its words is damaged; [one command](#words-that-do-not-read-text-corrupt) brings the world back |
 
 ## The runs (O1's proof)
 

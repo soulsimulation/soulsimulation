@@ -65,6 +65,19 @@
         {"change": "set", "field": "thread", "by": -1, "event": "thread_used"},
         {"change": "create", "kind": "eden:checked_cloth", "into": "out", "event": "woven_checks"}
       ]
+    },
+    "lay_out_thread": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "thread", "at_most": 0, "says": "still_enough" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "stand" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [{ "change": "set", "field": "thread", "to": 2, "event": "thread_laid_out" }]
     }
   },
   "motion": { "how": "fixed" },
@@ -98,7 +111,8 @@
     "loom": "loom",
     "weave": "weave",
     "cloth": "cloth",
-    "howto_weave": "With empty hands, weave stripes or checks for ten seconds; take the cloth off the tray before weaving again."
+    "howto_weave": "With empty hands, weave stripes or checks for ten seconds; take the cloth off the tray before weaving again.",
+    "still_enough": "There is thread left: weave it first."
   },
   "card": {
     "text": "card",
