@@ -299,6 +299,8 @@ pub struct Setting {
     asides: Vec<Aside>,
     /// A blocked return preserves the slide time and both interrupted walks.
     paused: Option<(Micros, Vec<Walk>)>,
+    /// #7794: who stands in its carriers' way while it is paused, if a body does, and since when that one has.
+    paused_by: Option<(Option<Id>, Micros)>,
     /// Its carriers where its track started, every one within reach of its hold there (#5067): they stay within reach.
     /// Not those walked to their places (#5528): the world carries each there, into reach, along its walk.
     pub holding: Vec<Id>,
@@ -634,6 +636,15 @@ pub struct Walk {
     pub from: Vec3,
     pub to: Vec3,
     pub speed: i64,
+}
+
+/// #7794: a part on its way with its crew walking beside it, held where it is ([`Assembly::paused_pass`]).
+pub(crate) struct PausedPass {
+    pub part: Id,
+    pub ground: Id,
+    pub by: Option<Id>,
+    pub since: Micros,
+    pub walks: [Walk; 2],
 }
 
 impl Walk {
@@ -2556,6 +2567,7 @@ impl Setting {
             walked: true,
             asides: Vec::new(),
             paused: None,
+            paused_by: None,
             holding,
             walks: Vec::new(),
         }
@@ -6188,10 +6200,39 @@ impl Assembly {
         }
     }
 
+    /// #7794: crew `activity`'s pause goes on for `by`, who stands in the way, or for its ground.
+    pub(crate) fn paused_for(&mut self, activity: Id, by: Option<Id>, now: Micros) {
+        if let Some((s, ..)) = self.returning.get_mut(&activity)
+            && s.paused_by.is_none_or(|(was, _)| was != by)
+        {
+            s.paused_by = Some((by, now));
+        }
+    }
+
+    /// #7794: crew `crew`'s part while its way is paused: its ground, who stands in the way and since when, and the two
+    /// walks beside it.
+    pub(crate) fn paused_pass(&self, crew: Id) -> Option<PausedPass> {
+        let (s, ..) = self.returning.get(&crew)?;
+        s.paused.as_ref()?;
+        let (by, since) = s.paused_by?;
+        let mut passes = self.wide_passes(true).into_iter();
+        let (_, ground, walks) = passes.find(|p| p.0 == crew)?;
+        Some(PausedPass {
+            part: s.part,
+            ground,
+            by,
+            since,
+            walks,
+        })
+    }
+
     pub(crate) fn resume_return(&mut self, activity: Id) -> Vec<Walk> {
         self.returning
             .get_mut(&activity)
-            .and_then(|(s, ..)| s.paused.take())
+            .and_then(|(s, ..)| {
+                s.paused_by = None;
+                s.paused.take()
+            })
             .map(|(_, v)| v)
             .unwrap_or_default()
     }
@@ -9561,6 +9602,9 @@ mod tests {
         assert!(c.carried(front));
         guard_wide_passes(&mut world.asm, &mut c, &world.tree, &town, true, t0);
         assert!(!c.carried(front) && !c.carried(back));
+        // #7794: who stands there, and since when, for as long as the same one does.
+        let paused = |asm: &super::Assembly| asm.paused_pass(crew).map(|p| (p.by, p.since));
+        assert_eq!(paused(&world.asm), Some((Some(visitor), t0)));
         let before = world.asm.tracks(t0)[0].node;
         for t in [t0 + 50_000, t0 + 100_000] {
             world.asm.keep_returns(t);
@@ -9568,6 +9612,7 @@ mod tests {
             assert!(world.asm.asides(t).is_empty());
             guard_wide_passes(&mut world.asm, &mut c, &world.tree, &town, true, t);
             assert!(!c.carried(front) && !c.carried(back));
+            assert_eq!(paused(&world.asm), Some((Some(visitor), t0)));
         }
         // A retired carrier cannot keep extending a paused return. Retain
         // the other path and let normal return/leave recovery finish it.
@@ -9598,6 +9643,7 @@ mod tests {
         assert!(c.carried(front));
         assert_eq!(c.track_line(front).unwrap(), [along.from]);
         assert!(!c.carried(back));
+        assert_eq!(paused(&world.asm), None);
         world.asm.keep_returns(t0 + 150_000);
         assert_eq!(world.asm.asides(t0 + 150_000).len(), 1);
     }
