@@ -5432,10 +5432,11 @@ impl Clock {
                     (a.planned, a.at, a.clock) = (self.replica.version(), now, clock);
                     self.plan_set_down(a, again + 1, (actor, sequence));
                 } else {
-                    // Its answer ends with the next step this name has: ask again (#8744).
                     let r = Refusal {
-                        name: "edit.body-stale",
-                        detail: "others keep putting things down where it would go".into(),
+                        name: "setdown.place-taken",
+                        detail:
+                            "others keep putting things down where it would go; next: ask again"
+                                .into(),
                     };
                     self.end(id, |c| c.refused(actor, sequence, &r));
                 }

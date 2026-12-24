@@ -627,7 +627,7 @@ fn into_frame(tree: &Tree, id: Id, p: Vec3, now: Micros) -> Option<Vec3> {
 /// the start binds and aims it ([`sim::slots::hand_places::aim_walk`]: a rack's place is put into from the stand point
 /// that reaches it, not always the one it names). `None` for a form that does not bind, or with no such walk.
 fn walked_to(
-    tree: &Tree,
+    (tree, rules): (&Tree, &replica::tree::Rules),
     kinds: &Json,
     (node, entry): (Id, &Json),
     form: &str,
@@ -638,7 +638,8 @@ fn walked_to(
     let effects = skills::form_runner::bind_effects_args(entry, form, all).ok()?;
     let held = held_grips(kinds, tree, &effects);
     let grips = |t: Id| held.get(&t).cloned().unwrap_or_default();
-    sim::slots::hand_places::aim_walk(tree, node, entry, &effects, &grips, build, &mut steps)
+    let world = (tree, rules);
+    sim::slots::hand_places::aim_walk(world, node, entry, &effects, &grips, build, &mut steps)
         .ok()?;
     own_walk(&mut steps).map(|(point, at)| (point.clone(), *at))
 }
@@ -8234,7 +8235,8 @@ impl Acts {
                                 skills::form_runner::Arg::Name(name.to_owned()),
                             );
                             let own = (*node, entry);
-                            let from = walked_to(tree, &self.kinds, own, form, &with, build)
+                            let world = (tree, self.forms.rules());
+                            let from = walked_to(world, &self.kinds, own, form, &with, build)
                                 .and_then(|(_, at)| carried_when(tree, Some(*node), at, Some(now)))
                                 .unwrap_or(stand);
                             Some((stand, from))
@@ -8407,8 +8409,9 @@ impl Acts {
                     if !put_into(f, key).is_some_and(|into| walks_to(f, into)) {
                         return None;
                     }
+                    let world = (tree, self.forms.rules());
                     let (point, walked) =
-                        walked_to(tree, &self.kinds, (*node, entry), form, &all, build)?;
+                        walked_to(world, &self.kinds, (*node, entry), form, &all, build)?;
                     let walked = carried_when(tree, Some(*node), walked, Some(now))?;
                     match put_reach(&e, walked, at, here, more) {
                         PutReach::Usual => None,
@@ -8607,7 +8610,7 @@ impl Acts {
                             Ok(effects) => {
                                 let held = held_grips(&self.kinds, tree, &effects);
                                 sim::slots::hand_places::check_hand_places(
-                                    tree,
+                                    (tree, self.forms.rules()),
                                     *node,
                                     &entry,
                                     &effects,
@@ -8761,7 +8764,13 @@ impl Acts {
                     .unwrap_or(sim::slots::STANDARD_BUILD);
                 let grips = |t: Id| held.get(&t).cloned().unwrap_or_default();
                 sim::slots::hand_places::aim_walk(
-                    w.tree, *node, &entry, &effects, &grips, build, &mut steps,
+                    (w.tree, forms.rules()),
+                    *node,
+                    &entry,
+                    &effects,
+                    &grips,
+                    build,
+                    &mut steps,
                 )?;
                 if let Some(end) = own_end.and_then(|p| into_frame(w.tree, *node, p, now))
                     && let Some((_, at)) = own_walk(&mut steps)
