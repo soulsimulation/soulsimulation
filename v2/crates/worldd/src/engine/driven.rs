@@ -28,6 +28,9 @@
 //!   hold all it decides by, so it writes what the world would have written. The ticks the world owes are stepped one by
 //!   one, each with its booking.
 
+#[cfg(test)]
+mod cost;
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
