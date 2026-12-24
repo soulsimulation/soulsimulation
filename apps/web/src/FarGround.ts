@@ -3,32 +3,19 @@
 // picture on; the real ground (2 m, WorldEntityLayer's sectors) is made for the squares near the camera, and for those
 // farther off whose miss the eye would still see. In the frame in which a square's real ground appears, its simple one
 // goes, and the other way round: never both, never neither.
-// Pure geometry and numbers: no model, no DOM (FarGround.test.ts).
+// Pure geometry and numbers: no model, no DOM (FarGround.test.ts). A file of its own that only a large world's page loads;
+// what every page asks (is this ground large?) is in ground-size.ts.
 import * as THREE from 'three';
+import { BLOCK_M, blocksOf, type Blocks, type Extent } from './ground-size.ts';
 
-/** Side of a square, one of WorldEntityLayer's terrain sectors; the simple form's step; its cells along a side. */
-export const BLOCK_M = 256, FAR_STEP_M = 32, FAR_CELLS = BLOCK_M / FAR_STEP_M;
-/** The largest ground that is drawn whole, in squares. Up to here every square is real ground at once, as it always was:
- *  7 by 7 of them are the 1.5 km that a page holds and draws without a second thought (today's largest world, 1.2 km, has 36);
- *  memory and time to open grow with the area, and beyond this they are no longer those of a small world. */
-export const WHOLE_GROUND_BLOCKS = 49;
+/** The simple form's step; its cells along a square's side. */
+export const FAR_STEP_M = 32, FAR_CELLS = BLOCK_M / FAR_STEP_M;
 /** Real ground at least this near, however well the simple form fits: what stands, walks and drapes there needs it. */
 export const REAL_WITHIN_M = 400;
 /** The simple form is drawn while its miss is under so many points of the screen. */
 export const MISS_PX = 1;
 /** Real ground goes again beyond this many times the distance at which it came. */
 export const KEEP_RATIO = 1.3;
-
-export type Extent = readonly [number, number, number, number];
-export type Blocks = { x: number; z: number; nx: number; nz: number };
-/** The squares a ground of 64 m tiles covers: number of the first, and how many each way. */
-export function blocksOf([x0, z0, x1, z1]: Extent, tileM = 64): Blocks {
-  const per = BLOCK_M / tileM, at = (v: number) => Math.floor(Math.floor(v / tileM) / per), to = (v: number) => Math.floor((Math.ceil(v / tileM) - 1) / per);
-  const x = at(x0), z = at(z0); return { x, z, nx: to(x1) - x + 1, nz: to(z1) - z + 1 };
-}
-/** How far past a large ground's farthest corner the land beyond it is drawn (far-land/1), m. */
-export const LAND_BEYOND_M = 300;
-export const largeGround = (extent: Extent): boolean => { const b = blocksOf(extent); return b.nx * b.nz > WHOLE_GROUND_BLOCKS; };
 
 /** The ground as this file reads it: a 64 m tile's heights, 65 by 65, a metre apart, edges shared. */
 export type TileSource = { extent: Extent; tile: (tx: number, tz: number) => ArrayLike<number> };
