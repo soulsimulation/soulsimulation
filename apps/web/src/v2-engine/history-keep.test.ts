@@ -1,7 +1,7 @@
 // #6357: the history reader keeps answers, never failures (history-keep.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dayKeeper, once } from './history-keep.ts';
+import { dayKeeper, named, once } from './history-keep.ts';
 import { lateWords } from './history-nodes.ts';
 
 test('once: a load that fails is not kept, so the next call loads again and that answer is kept', async () => {
@@ -49,6 +49,23 @@ test('dayKeeper: today\'s index is kept five seconds, then read again', async ()
   assert.equal(await day(10, 10), 1, 'within five seconds: kept');
   clock = 5000;
   assert.equal(await day(10, 10), 2, 'after: read again');
+});
+
+test('#10267: an index that names a copy the world has let go is read again, once, and what it names now is read', async () => {
+  let served = { day: 9, key: 'old' }, reads: string[] = [], indexes = 0;
+  const kept = new Set(['old']);
+  const day = dayKeeper(async () => { indexes++; return served; }, () => 0);
+  const seek = () => named(() => day(9, 10), async (key) => { reads.push(key); if (!kept.has(key)) throw new Error('404'); return `read ${key}`; }, day.forget);
+  assert.deepEqual(await seek(), { found: served, read: 'read old' });
+  // the past day's index is kept for good; its last minute has been written anew since
+  served = { day: 9, key: 'new' }; kept.delete('old'); kept.add('new'); reads = [];
+  assert.deepEqual(await seek(), { found: served, read: 'read new' });
+  assert.deepEqual([reads, indexes], [['old', 'new'], 2]);
+  // nothing there at all: told, after one more look, and asked for again by the next seek
+  kept.clear(); reads = [];
+  await assert.rejects(seek(), /404/);
+  assert.deepEqual([reads, indexes], [['new', 'new'], 3]);
+  assert.equal(await named(async () => null, async () => 1, day.forget), null);
 });
 
 test('#10251: a bundle with records older than the one before them says so once, with the first one\'s number', () => {

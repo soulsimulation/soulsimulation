@@ -15,6 +15,10 @@ type R<T> = Result<T, Refusal>;
 /// digests ([`digest`], #8923). A page whose bundle does not read it reloads at the baseline
 /// (`apps/web/src/v2-engine/stream-format.ts`, #4535), so it never meets a digest it cannot work out.
 pub const FORMAT: u64 = 3;
+/// The baseline format of a generation that gives a large ground as sheets ([`super::far`], #10197): all else as
+/// [`FORMAT`], and written for no other world. Its state's tiles are `{1: 1, 2: [[sx, sz, hash, bytes], ...]}`, its
+/// entries leave them out.
+pub const FAR_FORMAT: u64 = 4;
 /// The baseline format of packed contexts and whole-projection digests ([`whole_digest`]), before #8923: a generation
 /// begun with it keeps them to its end (a world restarted onto this build goes on in its generation), and the next
 /// one is [`FORMAT`]'s, with no hand-off.
@@ -152,9 +156,15 @@ pub fn whole_digest(v: &Value) -> R<Vec<u8>> {
     Ok(sha256(&encoded(v)?).to_vec())
 }
 
-/// The digest a generation whose baseline names `format` uses: [`digest`] for [`FORMAT`], else [`whole_digest`].
+/// Whether a generation whose baseline names `format` has the bucketed digest ([`digest`]).
+fn bucketed(format: Option<u64>) -> bool {
+    matches!(format, Some(FORMAT | FAR_FORMAT))
+}
+
+/// The digest a generation whose baseline names `format` uses: [`digest`] for [`FORMAT`] and [`FAR_FORMAT`], else
+/// [`whole_digest`].
 pub fn digest_in(format: Option<u64>, v: &Value) -> R<Vec<u8>> {
-    if format == Some(FORMAT) {
+    if bucketed(format) {
         digest(v)
     } else {
         whole_digest(v)
@@ -771,11 +781,15 @@ pub fn baseline(header: &Header, state: &State, record: u64) -> R<Vec<u8>> {
 /// The baseline `{1: format, 2: header hash, 3: state, 4: record}` of `state`, which is read in place, never copied;
 /// refused unless a reader takes it.
 pub fn baseline_from_projection(header: &Header, state: &Value, record: u64) -> R<Vec<u8>> {
+    baseline_in(FORMAT, header, state, record)
+}
+/// [`baseline_from_projection`] in a format of its own: [`FAR_FORMAT`] for a state that holds sheets.
+pub fn baseline_in(format: u64, header: &Header, state: &Value, record: u64) -> R<Vec<u8>> {
     use crate::encode::{encode_into, head};
     validate(header, state)?;
     let mut out = head(5, 4);
     for (k, v) in [
-        (1, &Value::Uint(FORMAT)),
+        (1, &Value::Uint(format)),
         (2, &Value::Bytes(header.hash().to_bytes())),
         (3, state),
         (4, &Value::Uint(record)),
@@ -1661,8 +1675,8 @@ pub fn context_of(
         duplicates,
         changed,
     )?;
-    // Packed only where the baseline names PACKED_FORMAT or FORMAT; any other keeps the form every reader reads.
-    if format != Some(FORMAT) && format != Some(PACKED_FORMAT) {
+    // Packed from PACKED_FORMAT on; any other keeps the form every reader reads.
+    if !bucketed(format) && format != Some(PACKED_FORMAT) {
         return Ok(plain);
     }
     encoded(&Value::Map(BTreeMap::from([
@@ -2367,7 +2381,7 @@ fn streamed_digest_in(
     enc: &[Vec<u8>],
     plan: Option<&Plan>,
 ) -> R<Vec<u8>> {
-    if format == Some(FORMAT) {
+    if bucketed(format) {
         streamed_bucketed(state, enc, plan)
     } else {
         streamed_whole(state, enc, plan)
@@ -2707,10 +2721,12 @@ impl PublicPlayer {
         let format = uint(field(&m, 1)?)?;
         // #9486: a format this build does not read is said by its number, before anything else of the baseline is
         // looked at: a later format may hold other fields.
-        if ![PLAIN_FORMAT, PACKED_FORMAT, FORMAT].contains(&format) {
+        if ![PLAIN_FORMAT, PACKED_FORMAT, FORMAT, FAR_FORMAT].contains(&format) {
             return refuse(
                 UNREAD_FORMAT,
-                format!("baseline format {format}: this build reads {PLAIN_FORMAT} to {FORMAT}"),
+                format!(
+                    "baseline format {format}: this build reads {PLAIN_FORMAT} to {FAR_FORMAT}"
+                ),
             );
         }
         if m.len() != 4 || bytes(field(&m, 2)?)? != header.hash().to_bytes() {
@@ -3578,7 +3594,7 @@ mod w16_snapshot_tests {
         let state = State::start(header.zone, header.kinds[0].clone());
         let good = baseline(&header, &state, 0).unwrap();
         let mut later = read_map(&good, "public baseline").unwrap();
-        later.insert(1, Value::Uint(FORMAT + 1));
+        later.insert(1, Value::Uint(FAR_FORMAT + 1));
         later.insert(9, Value::Uint(0)); // a field this build has never heard of
         let e = PublicPlayer::start(header.stored(), &encoded(&Value::Map(later)).unwrap())
             .err()
@@ -3587,8 +3603,8 @@ mod w16_snapshot_tests {
         assert_eq!(
             e.detail,
             format!(
-                "baseline format {}: this build reads 1 to {FORMAT}",
-                FORMAT + 1
+                "baseline format {}: this build reads 1 to {FAR_FORMAT}",
+                FAR_FORMAT + 1
             )
         );
         // A baseline of a format it reads, with another header's hash, is still the old refusal.
