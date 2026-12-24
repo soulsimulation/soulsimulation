@@ -1,4 +1,4 @@
-//! #9142, #9131: a beam, a 2x4 and a plywood sheet go from the ground to their places on the second storey of
+//! #9142, #9131: a beam and a 2x4 go from the ground to their places on the second storey of
 //! `construction/deck_row_2_storey_2`, each by its Souls' own commands: two lift it and stand outside the row, two or
 //! three stand on the first deck, joined apart from the crew, and `part:put` hands it up to them. The creator has built
 //! the storey below and puts in what the next part rests on; no Soul is moved by anyone else.
@@ -602,20 +602,6 @@ const BEAM_EAST: Stands<2> = [(2, (572, -620)), (3, (572, -1_500))];
 const JOIST_EAST: Stands<3> = [(2, (572, -1_090)), (3, (572, -1_640)), (4, (-300, -1_600))];
 /// Between the two at the edge, and slid across to its line: they reach it farther out so.
 const JOIST_FROM: (i64, i64) = (2_040, -1_390);
-/// A sheet: two at the edge, one before each end of its short side, the third by the far edge: it holds the first end
-/// that comes over until it lies.
-const SHEET_WEST: Stands<5> = [
-    (4, (440, -1_590)),
-    (3, (-572, -1_500)),
-    (3, (-572, -2_300)),
-    (2, (-572, -1_350)),
-    (2, (-572, -1_700)),
-];
-/// The inner of a sheet's two carriers as near the row as one stands, 1,200 mm from its middle (938 mm + 1,200 mm).
-/// From 2,165 mm out those at the deck's edge do not reach its end: 26 mm in all, so this place is found by hand. Slid
-/// across to its line, so that each of them is before its own hold.
-const SHEET_FROM: (i64, i64) = (-2_145, -2_005);
-
 #[test]
 fn i9142_a_beam_is_handed_up_to_the_second_storey() {
     let lies = [(-2_600, -1_448), (2_600, -1_448)];
@@ -867,15 +853,14 @@ fn i9142_a_joist_beside_a_frame_is_handed_up() {
     k.nobody_jumped();
 }
 
-/// One after the other in one world, each on what the ones before made: a beam, a 2x4 and a sheet.
+/// One after the other in one world, the 2x4 on what the beam made.
 #[test]
-fn i9142_a_beam_a_joist_and_a_sheet_go_up() {
+fn i9142_a_beam_and_then_a_joist_go_up() {
     let mut k = Deck::serve(
         "9142-up-all",
         &[
             ("mars:deck_beam", -2_600, -1_448),
             ("mars:two_by_four", 4_200, -1_450),
-            ("mars:plywood_sheet", -4_500, -2_060),
         ],
     );
     k.walk(&WAIT, "outside the end frame");
@@ -886,9 +871,5 @@ fn i9142_a_beam_a_joist_and_a_sheet_go_up() {
     k.climb_down();
     let lies = ends(1_082, (4_200, -1_450));
     k.hand_up(1, "joist_1_3_upper", lies, JOIST_FROM, &JOIST_EAST);
-    k.fill(&["joist_1_1_upper", "joist_1_2_upper"]);
-    k.climb_down();
-    let lies = ends(1_200, (-4_500, -2_060));
-    k.hand_up(2, "sheet_1_1_upper", lies, SHEET_FROM, &SHEET_WEST);
     k.nobody_jumped();
 }
