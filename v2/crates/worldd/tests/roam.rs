@@ -303,7 +303,6 @@ impl W {
 
     /// The `n`th person, somewhere on the open ground.
     fn person(&mut self, n: u64) -> Id {
-        let id = Id::new(Scope([0x5e; 16]), n + 1).expect("an id");
         let at = (0..)
             .find_map(|k| {
                 let k = 10_000 * (n as i64 + 1) + k;
@@ -311,6 +310,12 @@ impl W {
                 self.stands(p).map(|_| Vec3::new(p[0], 0, p[1]))
             })
             .expect("a place");
+        self.person_at(n, at)
+    }
+
+    /// The `n`th person, at `at`.
+    fn person_at(&mut self, n: u64, at: Vec3) -> Id {
+        let id = Id::new(Scope([0x5e; 16]), n + 1).expect("an id");
         let frame = Frame {
             node: self.ground,
             slot: None,
@@ -892,6 +897,89 @@ fn they_keep_off_where_somebody_stands_to_use_a_thing() {
         .collect();
     let (_, effects) = w.build(ops);
     keeps_off(&mut w, &effects);
+}
+
+/// Somebody lies down in a place on the open ground near each, a place nothing solid is under: from then on they go round
+/// the head, the middle and the feet, and still walk.
+#[test]
+fn i10179_they_go_round_who_lies_in_a_place() {
+    const ENDS: i64 = 570_000;
+    let mut w = W::new(8, 2);
+    w.settle();
+    let ids: Vec<Id> = w.things.keys().copied().collect();
+    let mut beds: Vec<(Id, [[i64; 2]; 3])> = Vec::new();
+    for id in &ids {
+        let home = w.home(*id);
+        let clear = (0..64).find_map(|j| {
+            let d = [some(j, 60, -2 * M, 2 * M), some(j, 61, -2 * M, 2 * M)];
+            let [x, z] = [home.x + d[0], home.z + d[1]];
+            let along = [[0, 1], [1, 0]][usize::from(j % 2 == 1)];
+            let points = [0, ENDS, -ENDS].map(|s| [x + s * along[0], z + s * along[1]]);
+            let free = points.iter().all(|p| w.stands(*p).is_some());
+            (dist([0, 0], d) >= 1_400_000 && free).then_some((points, j % 2))
+        });
+        let Some((points, quarter)) = clear else {
+            continue;
+        };
+        let k = beds.len() as u64;
+        let y = w.stands(points[0]).expect("ground");
+        let middle = Vec3::new(points[0][0], y, points[0][1]);
+        let body = w.person_at(k, middle);
+        let mat = Id::new(Scope([0x3a; 16]), k + 1).expect("an id");
+        let place = sim::slots::PlaceAt {
+            thing: mat,
+            place: replica::moves::Place {
+                slot: 1,
+                height: 80_000,
+                stand: [0, 0],
+            },
+            point: Vec3::new(middle.x, y + 80_000, middle.z),
+            facing: Quat::IDENTITY,
+            floor: w.ground,
+            more: Vec::new(),
+            turns: Vec::new(),
+            yaw: quarter * 90_000,
+        };
+        w.bodies.add_place(place).expect("a place");
+        let asked = Asked {
+            body,
+            actor: Actor::Soul(body),
+            ask: Ask::Lie { thing: mat },
+            fallbacks: Vec::new(),
+        };
+        let intent = Id::new(Scope([0x3b; 16]), k + 1).expect("an id");
+        w.bodies.agent_acted(body, w.now);
+        let started = w.bodies.start(vec![(intent, asked)]);
+        assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+        beds.push((body, points));
+    }
+    assert!(beds.len() >= 8, "{} lie", beds.len());
+    let mut down = 0;
+    for _ in 0..15 * M / TICK {
+        let (_, ended) = w.tick(&[]);
+        down += ended.iter().filter(|(_, r)| r.is_ok()).count();
+    }
+    assert_eq!(down, beds.len(), "they lie");
+    let (mut least, mut ways) = (i64::MAX, BTreeSet::new());
+    for _ in 0..240 * M / TICK {
+        w.tick(&[]);
+        for (id, half) in &w.things {
+            let at = flat(w.at(*id));
+            if w.walk(*id).is_some_and(|m| m.at(w.now).speed > 0) {
+                ways.insert(*id);
+            }
+            for (body, points) in &beds {
+                let gap = points.iter().map(|p| dist(*p, at)).min().expect("three");
+                assert!(
+                    gap >= half + ROOM - 60_000,
+                    "{id:?} is {gap} um from {body:?}, who lies"
+                );
+                least = least.min(gap - half);
+            }
+        }
+    }
+    println!("{least} um from who lies at the nearest, {} walk", ways.len());
+    assert!(ways.len() >= 7);
 }
 
 /// Placed on a roof, or right where somebody stands to use a thing, it has no walk: from that tick on everybody reads it where

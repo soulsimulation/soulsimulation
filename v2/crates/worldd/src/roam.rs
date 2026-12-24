@@ -713,16 +713,16 @@ impl Roaming {
         }
     }
 
-    /// Everybody on the open ground, and of them those who stand.
+    /// Everybody on the open ground, whoever sits or lies in a place there too, and of them those who stay where they are.
     fn about(&mut self, b: &Bodies, loads: &[Carried], now: Micros) -> About {
         let ground = b.town.ground;
         let (mut movers, mut stills) = (Vec::new(), Vec::new());
         let mut seen = BTreeMap::new();
         for m in b.runner.controller.bodies() {
-            if m.pose.frame.node != ground || m.pose.frame.slot.is_some() {
+            let met = sim::host::met_at(&b.runner.controller, m, ground);
+            let Some(at) = met.first().map(|p| flat(*p)) else {
                 continue;
-            }
-            let at = flat(m.pose.position);
+            };
             let speed = dist([0, 0], flat(m.linear));
             let ahead = match b.town.corners_left(m.id) {
                 _ if speed == 0 => Vec::new(),
@@ -735,8 +735,18 @@ impl Roaming {
             };
             seen.insert(m.id, (at, since));
             if speed == 0 && now - since >= STANDS {
-                stills.push(Still { at, room: ROOM });
+                stills.extend(met.iter().map(|p| Still {
+                    at: flat(*p),
+                    room: ROOM,
+                }));
             }
+            // The head and the feet of one who lies.
+            movers.extend(met[1..].iter().map(|p| Mover {
+                at: flat(*p),
+                ahead: Vec::new(),
+                speed: 0,
+                room: ROOM,
+            }));
             movers.push(Mover {
                 at,
                 ahead,
