@@ -408,6 +408,19 @@ fn another_life(history: &impl Store) {
         .unwrap();
 }
 
+/// The archive in `history` said to hold a million records more than it does.
+fn longer(history: &impl Store) {
+    let head = history.get("archive/head").unwrap().expect("a head");
+    let head = archive::Head::read(&head.bytes).unwrap();
+    let list = history.get(&head.newest).unwrap().expect("a list");
+    let mut manifest = archive::Manifest::read(&list.bytes).unwrap();
+    manifest.rows.last_mut().unwrap().count += 1_000_000;
+    let manifest = manifest.to_bytes().unwrap();
+    history
+        .put(&head.newest, &manifest, When::Is(&list.etag))
+        .unwrap();
+}
+
 /// The lost world's store generation (#4954) and an upload's name, its hash, as the gateway keeps it (#6752).
 const LABEL: &str = "20261209T120000Z";
 const UPLOAD: &str = "1220bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -763,5 +776,37 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
     w.stop();
     let (same, said) = archive(&ops, "archive-compare", &instance, &c, &spec);
     assert!(same, "it archives on: {said}");
+
+    // A6: an archive that is ahead of the shipped log refuses the restore, of a world and of a fork (the same store,
+    // with a support that says so), leaves no folder and writes nothing.
+    longer(&history);
+    let forks = d.join("forks");
+    copy_tree(&support, &forks);
+    let world_json = format!("{{\"name\":\"{instance}\",\"fork\":true}}");
+    std::fs::write(forks.join("world.json"), world_json).unwrap();
+    let before = files(&bucket_dir);
+    for (support, counts) in [(&support, "next part is "), (&forks, "next record is ")] {
+        let to = d.join("g");
+        let out = Command::new(&ops)
+            .args(["world-restore", &instance, "--to"])
+            .arg(&to)
+            .arg("--from")
+            .arg(support)
+            .args(["--store", &spec])
+            .env_remove("SOULS_BACKUP_URL")
+            .env_remove("SOULS_BACKUP_KEY_FILE")
+            .envs(backup.iter().map(|(k, v)| (*k, v.as_str())))
+            .output()
+            .expect("ops runs");
+        let said = String::from_utf8_lossy(&out.stderr);
+        println!("A6: {said}");
+        assert!(!out.status.success(), "refused");
+        assert!(
+            said.contains("ops: restore-archive-ahead: ") && said.contains(counts),
+            "{said}"
+        );
+        assert!(!to.exists(), "the refused restore's folder is taken away");
+    }
+    assert_eq!(files(&bucket_dir), before);
     let _ = std::fs::remove_dir_all(&d);
 }

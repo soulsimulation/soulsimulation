@@ -328,7 +328,7 @@ parts are the log's` (a fork's: records), or with 1 and why:
 |---|---|
 | `archive-source-mismatch` | the first record that differs, and its object: make the archive again, below |
 | `archive-hash`, `archive-crc`, `archive-missing`, `archive-gap` | an object is damaged or gone: the same |
-| `archive-ahead` | the archive holds records that were never shipped. A running world: look again a minute later. A stopped one: nothing else holds them, so keep both as they are and file an issue |
+| `archive-ahead` | the archive holds records the shipped log lacks. A running world: compare again a minute later. A stopped one: its last records may not have been shipped, and nothing else holds them, so keep both as they are and file an issue |
 | `archive-remake-unfinished` | a remake was cut off: run it again |
 
 **Before a release** whose worlds look at their archive more strictly than the last one's, run it once for each world: one

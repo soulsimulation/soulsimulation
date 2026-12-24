@@ -281,8 +281,8 @@ fn same(found: Compared) -> R<u64> {
             "archive-ahead",
             format!(
                 "the archive's next number is {reach}, but the shipped pieces end at {end}; as far as they go it is the \
-                 log's. A world that runs ships its last records within seconds: compare again. One that is stopped lost \
-                 records which only its archive holds: keep both as they are"
+                 log's. If the world runs, compare again a minute later. If it is stopped, its last records may not have \
+                 been shipped, and only its archive holds them: keep both as they are"
             ),
         ),
         Compared::Differs {
