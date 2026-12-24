@@ -52,6 +52,8 @@ export const ceramic = {
   stain: '#8a5a36',
   /** Hairlines in the glaze: a wide net where it is thin, a fine one where it is thick. */
   crackle: 0.6,
+  /** How much more they show than they cover, from some 5 m on, where a pixel is wider than a line; 1: as much as they cover. */
+  crackleFar: 2.5,
   /** Iron specks, and their colour. */
   speckle: 0.7,
   iron: '#3a2417',
@@ -155,7 +157,7 @@ registerLookFrame({
     const { strength, bounce } = record.environment, day = daylight ?? 1, seen = c.mirror * day, sky = 1 + (1 / Math.max(0.1, strength) - 1) * seen;
     uniforms.uCeramicInside.value = insidePicture();
     uniforms.uCeramicMirror.value.set(sky, sky * (1 + (1 / Math.max(0.1, bounce) - 1) * seen), uniforms.uCeramicInside.value ? Math.min(c.mirror, 1 + (c.mirror - 1) * day) : 0, c.mirrorRim);
-    if (changed) { uniforms.uCeramicScan.value.set(c.scans.share, c.scans.rough, ...c.scans.matt); uniforms.uCeramicOwn.value.set(c.tones, c.waves, c.mirrorBlur, 0); }
+    if (changed) { uniforms.uCeramicScan.value.set(c.scans.share, c.scans.rough, ...c.scans.matt); uniforms.uCeramicOwn.value.set(c.tones, c.waves, c.mirrorBlur, c.crackleFar); }
     if (!own) return;
     if (changed) {
       if (!maps || px !== c.px) { maps?.dispose(); maps = drawCeramicMaps(renderer, px = c.px); uniforms.uCeramicFine.value = maps.fine; uniforms.uCeramicBroad.value = maps.broad; }

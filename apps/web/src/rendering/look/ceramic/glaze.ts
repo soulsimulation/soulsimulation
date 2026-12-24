@@ -23,7 +23,7 @@ uniform vec4 uCeramicFar;
 uniform vec4 uCeramicNight;
 /** what the glaze mirrors, times the light the body gets from it: the sky, the ground, the picture of the inside (0: there is none); how much it mirrors at the rim */
 uniform vec4 uCeramicMirror;
-/** how much of the shape's large tones is laid on a shape that brings vertex colours, how strong the slow waves are, the least blur of what is mirrored (roughness) */
+/** how much of the shape's large tones is laid on a shape that brings vertex colours, how strong the slow waves are, the least blur of what is mirrored (roughness), how much more the crackle counts where a pixel is wider than its lines */
 uniform vec4 uCeramicOwn;
 /** metres a vertex looks for what holds the panes; metres of thick glaze against it; how unevenly it lies */
 uniform vec4 uCeramicReach;
@@ -59,7 +59,7 @@ const SURFACE = /* glsl */`{${PLACE}
 	ceramicBroad( cP, cDx, cDy, cShare, cBroad, cSlow );
 	float cNear = 1.0 - smoothstep( 0.5, 2.5, cPixel / uCeramicMore.z );
 	if ( cNear > 0.0 || cPixel < 8.0 * uCeramicMore.z ) { ceramicFine( cP, cDx, cDy, cSharp, cFine, cMarks ); cFine = ( cFine - 0.5 * ( 1.0 - cSharp ) ) * ${(2 * FINE_SLOPE).toFixed(3)}; }
-	float cSpeck = saturate( cMarks.y * 2.0 - 1.0 ) * cNear, cPit = saturate( 1.0 - cMarks.y * 2.0 ) * cNear * uCeramicMore.x;
+	float cSpeck = saturate( cMarks.y * 2.0 - 1.0 ) * ( 1.0 - smoothstep( 1.5, 6.0, cPixel / uCeramicMore.z ) ), cPit = saturate( 1.0 - cMarks.y * 2.0 ) * cNear * uCeramicMore.x;
 #if NUM_DIR_LIGHTS > 0
 	// in the sun's mirror image the glaze is all light: no speck is seen through it, and a pinhole's steep wall is no hole in it
 	{ vec3 cAway = reflect( - normalize( vViewPosition ), nonPerturbedNormal ); float cGlare = 0.0;
@@ -93,8 +93,9 @@ const SURFACE = /* glsl */`{${PLACE}
 	cColour = mix( cColour, cColour * uCeramicStain * 2.0, 0.45 * cThin );
 	// crackle: a wide net where the glaze is thin, finer cracks between where it is thick
 	float cNet = mix( 0.62, 0.0, smoothstep( 0.24, 0.62, cThick + 0.30 * cRun + 0.25 * ( cSlow.y - 0.5 ) ) ), cHair = 1.0 - smoothstep( 0.6, 1.5, cPixel / uCeramicMore.z );
-	// too fine to follow, the net is still there: as much darker as its lines cover, line by line where a pixel holds one, until it is even
-	float cFaint = ( 1.0 - cHair ) * ( 1.0 - smoothstep( 3.0, 8.0, cPixel / uCeramicMore.z ) ) * cMarks.x * ( 1.0 - 0.8 * cNet );
+	// too fine to follow, the net is still there: as much darker as its lines cover, line by line where a pixel holds one, until it is even. An old glaze's cracks are stained
+	// wider than they are open, and a net this fine would be lost on a wall across a room: so it counts more than it covers
+	float cFaint = ( 1.0 - cHair ) * ( 1.0 - smoothstep( 3.0, 8.0, cPixel / uCeramicMore.z ) ) * min( 1.0, uCeramicOwn.w * cMarks.x ) * ( 1.0 - 0.8 * cNet );
 	float cLine = ( saturate( ( cMarks.x - cNet ) / ( 1.0 - cNet ) ) * cHair + cFaint ) * uCeramicWear.z;
 	cColour *= mix( vec3( 1.0 ), uCeramicStain * 1.1, 0.8 * cLine );
 	cColour = mix( cColour, uCeramicIron, 0.85 * cSpeck * uCeramicWear.w );
