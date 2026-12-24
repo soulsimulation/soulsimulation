@@ -427,6 +427,13 @@ impl Engine {
         })
     }
 
+    /// Each thing that stands on the ground only between two of its ways, and whether somebody is about it: what is
+    /// driven now, and every one that goes from stop to stop.
+    pub(crate) fn comes_and_goes(&self) -> impl Iterator<Item = (Id, bool)> + '_ {
+        let driven = self.road.on.keys().map(|&id| (id, true));
+        driven.chain(self.lines.comes_and_goes())
+    }
+
     /// What the walkers' ground is now, for the things on it ([`Engine::drive_on`]).
     pub(crate) fn road_ground(&mut self, town: &Town) {
         if self.road.on.is_empty() && self.road.parked.is_empty() && self.lines.is_empty() {
@@ -538,7 +545,10 @@ impl Engine {
                 || self.road.on.values().any(|d| {
                     let m = &d.going.make;
                     let [_, stops] = d.going.wants(0);
-                    close(d.going.at(at).at, m.reach() + m.speed / 1_000 * (stops / 1_000))
+                    close(
+                        d.going.at(at).at,
+                        m.reach() + m.speed / 1_000 * (stops / 1_000),
+                    )
                 })
                 || self.road.parked.values().any(|s| close(s.bounds[0], 0) || close(s.bounds[1], 0));
             nears.insert(id, near);
@@ -682,7 +692,10 @@ impl Engine {
         let parked = self.road.parked.iter().map(|(&id, s)| (id, s.clone()));
         Booked {
             ground: self.road.ground.as_ref().map(|g| g.0),
-            by: on.chain(parked).chain(self.lines.booked(at, None)).collect(),
+            by: on
+                .chain(parked)
+                .chain(self.lines.booked(at, None))
+                .collect(),
         }
     }
 

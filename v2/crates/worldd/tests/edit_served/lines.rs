@@ -147,7 +147,8 @@ fn seeded(tag: &str, stops: &[&str]) -> Line {
 impl Line {
     /// Serves the world on the test clock, `args` more; what it said of its start.
     fn serve(&self, args: &[&str]) -> (Served, String) {
-        let envs = [("WORLDD_TEST_CLOCK", "1")];
+        // Each map the walkers get of it is held against the one a start builds from the world as it is then.
+        let envs = [("WORLDD_TEST_CLOCK", "1"), ("WORLDD_TEST_MAP", "1")];
         let s = serve_args(&self.w, &self.socket, None, args, &envs);
         CLOCKED.lock().unwrap().insert(self.socket.clone());
         let clock = TestClock {
@@ -247,8 +248,10 @@ impl Line {
         *self.rows(body).last().expect("a body row")
     }
 
-    /// How far `body` stands on the ground from the stop `name`, mm.
+    /// How far `body` stands on the ground from the stop `name`, mm, once it has stepped down from its seat.
     fn off_stop(&self, body: Id, name: &str) -> i64 {
+        // Its first row on the ground is where its step off begins, in the seat.
+        pass(&self.w, Duration::from_secs(3));
         let (on, slot, p) = self.seat(body);
         assert_eq!((on, slot), (self.w.ground, None), "on the ground by {name}");
         let [x, z] = STOPS.iter().find(|s| s.0 == name).expect("a stop").1;
@@ -305,12 +308,16 @@ impl Line {
             };
             let t = *tick as i64 * TICK_US;
             // As both were until this tick, and as they are at it.
-            let mut look = |table: &Option<Table>, on: Option<[i64; 2]>, times: std::ops::RangeInclusive<i64>| {
+            let mut look = |table: &Option<Table>,
+                            on: Option<[i64; 2]>,
+                            times: std::ops::RangeInclusive<i64>| {
                 let (Some(table), Some(q)) = (table, on) else {
                     return;
                 };
                 for t in times.step_by(TICK_US as usize) {
-                    let Ok((phase, _)) = table.phase(t) else { continue };
+                    let Ok((phase, _)) = table.phase(t) else {
+                        continue;
+                    };
                     let here = Swept::standing(&make, pose_of(table, 0, phase));
                     near = near.min(here.nearer(q, near).unwrap_or(near));
                 }
@@ -348,6 +355,15 @@ impl Line {
     }
 }
 
+/// What was said of the walkers' maps cut since it was asked last: none of them other than a start's.
+fn maps(server: &Served) -> usize {
+    let said = server.lines.try_iter();
+    let maps: Vec<String> = said.filter(|l| l.contains("test-map ")).collect();
+    let same = |l: &&String| l.contains("differ=0 ");
+    assert!(maps.iter().all(|l| same(&l)), "a start's map: {maps:#?}");
+    maps.len()
+}
+
 /// `soul`'s intent with no target.
 fn alone(soul: &mut Hand, verb: &str) -> Got {
     soul.send_to(verb, None, BTreeMap::new());
@@ -358,8 +374,13 @@ fn alone(soul: &mut Hand, verb: &str) -> Got {
 fn goes(l: &Line, soul: &mut Hand, [x, z]: [i64; 2]) -> Id {
     soul.walk_to(l.w.ground, v3(x * 1000, 0, z * 1000));
     let got = socket_end(&mut soul.s);
-    assert_eq!(got.kind, 1, "the walk to ({x}, {z}): {got:?}");
-    body_of(&l.w, soul.soul)
+    let body = body_of(&l.w, soul.soul);
+    let (at, says) = (l.seat(body), l.says());
+    assert_eq!(
+        got.kind, 1,
+        "the walk to ({x}, {z}) ended at {at:?}, the line saying {says:?}: {got:?}"
+    );
+    body
 }
 
 /// `soul` gets on, and its seat.
@@ -384,6 +405,7 @@ fn i10182_two_strangers_ride_and_get_off_at_different_stops() {
     println!("#10182 a lap takes {} s", l.table().period / M);
 
     let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
+    // Bea's way leads over the ground it comes to stand on at the first stop: she goes round it.
     let b = goes(&l, &mut bea, [6_000, EDGES[2] - 6_000]);
     let a = goes(&l, &mut ada, [EDGES[1] + 6_000, -98_000]);
 
@@ -400,6 +422,11 @@ fn i10182_two_strangers_ride_and_get_off_at_different_stops() {
         (rose.kind, rose.reason.as_str()),
         (2, "boarding-frame-away")
     );
+
+    // The walkers' ground had it while it stood there, and has the ground it left again.
+    let cut = maps(&server);
+    println!("#10182 {cut} maps of where it began, stood and left");
+    assert!(cut >= 3, "{cut} maps");
 
     // Bea, some seconds' walk away, asks at the second stop with three seconds left, and is let in: it leaves later
     // than its time.
@@ -593,7 +620,10 @@ fn i10182_what_is_on_the_way_is_never_run_over_and_locks_nobody_in() {
     let b = goes(&l, &mut bea, [20_000, EDGES[2]]);
     let stood = l.seat(b);
     let holds = |who: Id, down: bool| {
-        move |c: &Calls| c.waits.is_some_and(|(w, until)| w == who && c.at.is_none() && until.is_none() == down)
+        move |c: &Calls| {
+            c.waits
+                .is_some_and(|(w, until)| w == who && c.at.is_none() && until.is_none() == down)
+        }
     };
     l.until("it waits for her", holds(b, false));
     let clock = l.course().and_then(|c| c.going.clock).expect("it brakes");
@@ -601,13 +631,22 @@ fn i10182_what_is_on_the_way_is_never_run_over_and_locks_nobody_in() {
     let stands = clock.since + clock.over;
     println!("#10182 it brakes for {} ms", clock.over / 1_000);
     let rose = alone(&mut ada, "eden:rise");
-    assert_eq!(rose.reason, "boarding-frame-away", "not before it is put down: {rose:?}");
+    assert_eq!(
+        rose.reason, "boarding-frame-away",
+        "not before it is put down: {rose:?}"
+    );
     let said = l.until("it is put down there", holds(b, true));
-    println!("#10182 put down {} ms after it stood", (l.now() - stands) / 1_000);
+    println!(
+        "#10182 put down {} ms after it stood",
+        (l.now() - stands) / 1_000
+    );
     assert!(l.now() - stands < 22 * M, "as long as a stop lasts");
     // Nobody gets on there, and somebody gets off; after a restart too.
     let got = bea.act("eden:board", l.bus, BTreeMap::new());
-    assert_eq!(got.reason, "boarding-frame-away", "nobody gets on there: {got:?}");
+    assert_eq!(
+        got.reason, "boarding-frame-away",
+        "nobody gets on there: {got:?}"
+    );
     println!("#10182 {}", got.detail);
     drop(server);
     let (_server, _) = l.serve(&[]);
@@ -623,7 +662,10 @@ fn i10182_what_is_on_the_way_is_never_run_over_and_locks_nobody_in() {
     assert_eq!(l.seat(b), stood, "nobody moved her");
     let near = l.nearest(b);
     println!("#10182 it stands {near} um from her");
-    assert!((280_000..3 * M).contains(&near), "before her, not against her");
+    assert!(
+        (280_000..3 * M).contains(&near),
+        "before her, not against her"
+    );
 
     // She goes; it goes on.
     goes(&l, &mut bea, [20_000, EDGES[2] - 8_000]);

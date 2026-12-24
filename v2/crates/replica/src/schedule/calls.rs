@@ -60,7 +60,10 @@ impl Calls {
         let n = |k: usize| Value::Uint(k as u64);
         let mut m = BTreeMap::new();
         if !self.calls.is_empty() {
-            let rows = self.calls.iter().map(|c| Value::Array(vec![n(c.station), c.stop.to_value()]));
+            let rows = self
+                .calls
+                .iter()
+                .map(|c| Value::Array(vec![n(c.station), c.stop.to_value()]));
             m.insert(1, Value::Array(rows.collect()));
         }
         m.extend(self.at.map(|k| (2, n(k))));

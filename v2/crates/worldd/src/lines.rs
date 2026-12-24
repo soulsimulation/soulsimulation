@@ -502,7 +502,9 @@ fn drawn(live: &Tree, h: Handle, ground: Handle, n: &NodeRef<'_>) -> Option<Draw
         .iter()
         .map(|r| {
             let Value::Array(r) = r else { return None };
-            let p = x.point(Vec3::new(um(r.first()?)?, 0, um(r.get(1)?)?)).ok()?;
+            let p = x
+                .point(Vec3::new(um(r.first()?)?, 0, um(r.get(1)?)?))
+                .ok()?;
             Some([p.x, p.z])
         })
         .collect::<Option<Vec<Xz>>>()?;
@@ -777,7 +779,10 @@ impl Kept {
                 calls: calls.collect(),
                 at: said.at,
                 waiting: said.waits.filter(|_| said.at.is_some()).map(|(who, _)| who),
-                until: said.waits.filter(|_| said.at.is_some()).and_then(|(_, until)| until),
+                until: said
+                    .waits
+                    .filter(|_| said.at.is_some())
+                    .and_then(|(_, until)| until),
                 wake: Micros::MIN,
             };
             // One whose entry says no line any more brakes as what it was.
@@ -803,10 +808,13 @@ impl Kept {
                 && under.offers(on, slots, thing, &said, (put, waits)).is_ok()
             {
                 // It stood between two stops for this one, put down there or not yet.
-                under.held = said.waits.filter(|_| said.at.is_none()).map(|(who, until)| Held {
-                    down: until.is_none(),
-                    ..Held::by(who, on.now)
-                });
+                under.held = said
+                    .waits
+                    .filter(|_| said.at.is_none())
+                    .map(|(who, until)| Held {
+                        down: until.is_none(),
+                        ..Held::by(who, on.now)
+                    });
                 kept.under = Some(under);
                 // One that was braking to be laid again when the world closed is.
                 kept.lay = !as_laid || (stands && said.waits.is_none());
@@ -853,7 +861,11 @@ impl Found {
         };
         let own = placed(on.live, thing)?.0.position.y;
         let tops = on.town.open_ground().and_then(|(_, tops)| tops);
-        let height = |p: Xz| tops.as_ref().and_then(|t| t.height_at(p[0], p[1])).unwrap_or(own);
+        let height = |p: Xz| {
+            tops.as_ref()
+                .and_then(|t| t.height_at(p[0], p[1]))
+                .unwrap_or(own)
+        };
         let at: Vec<Xz> = self.stops.iter().map(|(_, p)| *p).collect();
         let car = |t: &Thing| -> R<Car> {
             Ok(Car {
@@ -945,7 +957,18 @@ impl Lines {
     }
 
     fn under_way(&self) -> impl Iterator<Item = (Id, &Under)> {
-        self.kept.iter().filter_map(|(&id, k)| Some((id, k.under.as_ref()?)))
+        self.kept
+            .iter()
+            .filter_map(|(&id, k)| Some((id, k.under.as_ref()?)))
+    }
+
+    /// Each one, and all it hauls, and whether somebody is about where it is: always, for one that runs no line and stands.
+    pub(crate) fn comes_and_goes(&self) -> impl Iterator<Item = (Id, bool)> + '_ {
+        self.kept.iter().flat_map(|(&id, k)| {
+            let near = k.under.as_ref().is_none_or(|u| u.near);
+            let behind = k.under.iter().flat_map(|u| &u.behind).map(|b| b.thing);
+            [id].into_iter().chain(behind).map(move |id| (id, near))
+        })
     }
 
     /// Where each one under way is at `at`, and how far about there anything has to be for it to matter now, µm; as often as
@@ -978,7 +1001,11 @@ impl Lines {
         };
         self.under_way()
             .filter(|(_, u)| asked(u))
-            .flat_map(|(id, u)| u.over(u.going.span(at)).into_iter().map(move |(_, s)| (id, s)))
+            .flat_map(|(id, u)| {
+                u.over(u.going.span(at))
+                    .into_iter()
+                    .map(move |(_, s)| (id, s))
+            })
             .collect()
     }
 
@@ -1392,3 +1419,6 @@ impl Kept {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+mod tests;

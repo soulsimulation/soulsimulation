@@ -99,7 +99,12 @@ impl Section {
             _ => None,
         };
         let names = |v: Option<&Json>| -> Option<Vec<String>> {
-            let v: Vec<String> = v?.arr()?.iter().filter_map(Json::str).map(str::to_owned).collect();
+            let v: Vec<String> = v?
+                .arr()?
+                .iter()
+                .filter_map(Json::str)
+                .map(str::to_owned)
+                .collect();
             (!v.is_empty()).then_some(v)
         };
         let s = Section {
@@ -274,13 +279,18 @@ fn rounded(drawn: &[Xz], round: bool, radius: i64, room: i64) -> R<Vec<Pose>> {
     for k in 0..n {
         let Some((a, b)) = corner(k) else { continue };
         let Some(s) = half(yaw[a], yaw[b]) else {
-            return refuse(TOO_TIGHT, format!("the way turns back on itself at {}", metres(points[k])));
+            return refuse(
+                TOO_TIGHT,
+                format!("the way turns back on itself at {}", metres(points[k])),
+            );
         };
         slope[k] = s;
         need[k] = (i128::from(radius) * s / PPM) as i64;
     }
     let next = |k: usize| (k + 1) % n;
-    let spare: Vec<i64> = (0..pieces).map(|k| far[k] - need[k] - need[next(k)]).collect();
+    let spare: Vec<i64> = (0..pieces)
+        .map(|k| far[k] - need[k] - need[next(k)])
+        .collect();
     if let Some(k) = spare.iter().position(|s| *s < 0) {
         let at = if need[k] >= need[next(k)] { k } else { next(k) };
         return refuse(
@@ -313,7 +323,11 @@ fn rounded(drawn: &[Xz], round: bool, radius: i64, room: i64) -> R<Vec<Pose>> {
         let most = need[k] + spare[a].min(spare[b]) / 2;
         let widest = i128::from(most) * PPM / s;
         let over = (PPM * PPM + s * s).isqrt() - PPM;
-        let cut = if over == 0 { widest } else { i128::from(room.max(0)) * PPM / over };
+        let cut = if over == 0 {
+            widest
+        } else {
+            i128::from(room.max(0)) * PPM / over
+        };
         let r = widest.min(cut).max(i128::from(radius)) as i64;
         let before = (i128::from(r) * s / PPM) as i64;
         let (from, [x, _]) = (put(p, axes(yaw[a]), [0, -before]), axes(yaw[a]));
@@ -337,7 +351,10 @@ fn rounded(drawn: &[Xz], round: bool, radius: i64, room: i64) -> R<Vec<Pose>> {
                 yaw: y,
             });
         }
-        out.push(Pose { at: to, yaw: yaw[b] });
+        out.push(Pose {
+            at: to,
+            yaw: yaw[b],
+        });
     }
     if round {
         let first = out[0];
@@ -377,12 +394,22 @@ impl Along {
     /// The pose `far` along it.
     fn pose(&self, far: i64) -> Pose {
         let far = far.clamp(0, self.whole());
-        let k = self.at.partition_point(|a| *a <= far).clamp(1, self.at.len() - 1) - 1;
+        let k = self
+            .at
+            .partition_point(|a| *a <= far)
+            .clamp(1, self.at.len() - 1)
+            - 1;
         let (a, b) = (self.poses[k], self.poses[k + 1]);
-        let (into, dur) = (i128::from(far - self.at[k]), i128::from((self.at[k + 1] - self.at[k]).max(1)));
+        let (into, dur) = (
+            i128::from(far - self.at[k]),
+            i128::from((self.at[k + 1] - self.at[k]).max(1)),
+        );
         let part = |a: i64, d: i64| a + (i128::from(d) * into / dur) as i64;
         Pose {
-            at: [part(a.at[0], b.at[0] - a.at[0]), part(a.at[1], b.at[1] - a.at[1])],
+            at: [
+                part(a.at[0], b.at[0] - a.at[0]),
+                part(a.at[1], b.at[1] - a.at[1]),
+            ],
             yaw: part(a.yaw, turn(a.yaw, b.yaw)).rem_euclid(360_000),
         }
     }
@@ -412,7 +439,11 @@ impl Along {
     fn cut(&self, from: i64, to: i64) -> Vec<Pose> {
         let mut out = vec![self.pose(from)];
         let inner = self.at.iter().zip(&self.poses);
-        out.extend(inner.filter(|(a, _)| **a > from && **a < to).map(|(_, p)| *p));
+        out.extend(
+            inner
+                .filter(|(a, _)| **a > from && **a < to)
+                .map(|(_, p)| *p),
+        );
         out.push(self.pose(to));
         out
     }
@@ -421,15 +452,25 @@ impl Along {
     fn beside(&self, p: Xz) -> Vec<Beside> {
         let near: Vec<Beside> = (0..self.poses.len() - 1)
             .map(|k| {
-                let (a, d) = (self.poses[k].at, minus(self.poses[k + 1].at, self.poses[k].at));
+                let (a, d) = (
+                    self.poses[k].at,
+                    minus(self.poses[k + 1].at, self.poses[k].at),
+                );
                 let q = minus(p, a);
                 let l = sq(d[0]) + sq(d[1]);
                 let dot = i128::from(q[0]) * i128::from(d[0]) + i128::from(q[1]) * i128::from(d[1]);
                 let into = if l == 0 { 0 } else { dot.clamp(0, l) };
-                let on = |i: usize| if l == 0 { 0 } else { (i128::from(d[i]) * into / l) as i64 };
+                let on = |i: usize| {
+                    if l == 0 {
+                        0
+                    } else {
+                        (i128::from(d[i]) * into / l) as i64
+                    }
+                };
                 let off = minus(q, [on(0), on(1)]);
                 let [x, _] = axes(self.poses[k].yaw);
-                let side = i128::from(off[0]) * i128::from(x[0]) + i128::from(off[1]) * i128::from(x[1]);
+                let side =
+                    i128::from(off[0]) * i128::from(x[0]) + i128::from(off[1]) * i128::from(x[1]);
                 Beside {
                     along: self.at[k] + len([on(0), on(1)]),
                     off: len(off),
@@ -440,7 +481,8 @@ impl Along {
         // One nearer than the pieces beside it.
         (0..near.len())
             .filter(|&k| {
-                (k == 0 || near[k].off < near[k - 1].off) && (k + 1 == near.len() || near[k].off <= near[k + 1].off)
+                (k == 0 || near[k].off < near[k - 1].off)
+                    && (k + 1 == near.len() || near[k].off <= near[k + 1].off)
             })
             .map(|k| near[k])
             .collect()
@@ -778,12 +820,11 @@ pub fn begun(laid: &Laid, make: &Make, p: Pose, at_stop: i64, now: Micros) -> R<
     let table = laid.course.load()?;
     let (phase, off) = joins(&table, p, at_stop);
     if off > OFF {
-        return refuse(
-            OFF_WAY,
-            format!("it stands {} mm off its way", off / 1000),
-        );
+        return refuse(OFF_WAY, format!("it stands {} mm off its way", off / 1000));
     }
-    let still = table.legs[table.legs.partition_point(|l| l.start <= phase) - 1].stop.is_some();
+    let still = table.legs[table.legs.partition_point(|l| l.start <= phase) - 1]
+        .stop
+        .is_some();
     let mut c = laid.course.clone();
     c.t0 = now;
     c.going.clock = Some(replica::schedule::course::Clock {
@@ -813,9 +854,16 @@ pub fn blocked(
     let mut last = None;
     for (t, p) in way.poses() {
         let ([x, z], [a, b], axes) = (make.middle, make.half, axes(p.yaw));
-        let ring = [[x - a, z - b], [x + a, z - b], [x + a, z + b], [x - a, z + b]].map(|q| put(p.at, axes, q));
+        let ring = [
+            [x - a, z - b],
+            [x + a, z - b],
+            [x + a, z + b],
+            [x - a, z + b],
+        ]
+        .map(|q| put(p.at, axes, q));
         let y = height(p.at);
-        let meets = |s: &Solid| s.y1 > y + BODY_LOW * 1000 && s.y0 < y + top && overlap(&ring, &s.ring);
+        let meets =
+            |s: &Solid| s.y1 > y + BODY_LOW * 1000 && s.y0 < y + top && overlap(&ring, &s.ring);
         if let Some((whose, _)) = boxes.iter().find(|(_, s)| meets(s)) {
             return Some((last.unwrap_or(t), *whose));
         }
@@ -950,7 +998,10 @@ impl Line {
 /// The place of the thing at call `k` of `course`: where it is put down there.
 pub fn at_call(course: &Course, call: &Call) -> (Vec3, Option<i64>) {
     let k = call.station;
-    (course.stations[k].at, course.going.ways.get(k).map(|w| w.yaw))
+    (
+        course.stations[k].at,
+        course.going.ways.get(k).map(|w| w.yaw),
+    )
 }
 
 #[cfg(test)]

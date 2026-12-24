@@ -3,6 +3,7 @@ import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { WorldCameraMode } from './WorldBroadcast.ts';
 import { editableEvent,manualCameraKeys,manualCameraStep,stickStep,MANUAL_FAR_LIMIT } from './WorldNavigation.ts';
 import { cameraGround, CAMERA_GROUND_MARGIN } from './WorldCameraGround.ts';
+import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
 
 /** One manual camera: default drag orbits, RMB looks in place, WASD moves horizontally (faster the higher the eye),
  * arrows rotate the head, Q/E (or F/R) lower/raise, Shift boosts and Alt gives precision. C1: the wheel zooms
@@ -128,6 +129,8 @@ export function farLimit(extent: readonly [number, number, number, number] | nul
   return Math.min(MANUAL_FAR_LIMIT, Math.max(320, Number.isFinite(r) ? r * FAR_PER_RADIUS : 0));
 }
 
+/** #10189: clicks, double clicks and the wheel find what is under them by the page's triangle cells. */
+const RAYS = new WorldVisibilityInstances();
 export class WorldRtsCamera {
   readonly marker = new THREE.Group();
   private keys = new Set<string>();
@@ -304,7 +307,7 @@ export class WorldRtsCamera {
   private pickPoint(x:number,y:number):THREE.Vector3|null{
     this.camera.updateMatrixWorld();const ray=this.pointerRay(x,y),far=Math.max(600,this.farLimit()*1.5);
     const shown = (o: THREE.Object3D) => { for (let p: THREE.Object3D | null = o; p; p = p.parent) if (!p.visible) return false; return true; };
-    for (const hit of ray.intersectObjects(this.o.pickRoots() as THREE.Object3D[], true)) if ((hit.object as THREE.Mesh).isMesh && shown(hit.object) && hit.distance > .5) return hit.point.clone();
+    for (const hit of RAYS.nearest(this.o.pickRoots(), ray)) if ((hit.object as THREE.Mesh).isMesh && shown(hit.object) && hit.distance > .5) return hit.point.clone();
     const scene=this.o.scene(),ground=scene?cameraGround.along(scene,ray.ray.origin,ray.ray.direction,far):null;if(ground)return ground;
     const g = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
     return g && ray.ray.origin.distanceTo(g) < far ? g : null;

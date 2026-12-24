@@ -82,7 +82,8 @@ impl Case {
         let to = |w: &[Xz]| {
             let (d, q) = (minus(w[1], w[0]), minus(p, w[0]));
             let l = sq(d[0]) + sq(d[1]);
-            let t = (i128::from(q[0]) * i128::from(d[0]) + i128::from(q[1]) * i128::from(d[1])).clamp(0, l);
+            let t = (i128::from(q[0]) * i128::from(d[0]) + i128::from(q[1]) * i128::from(d[1]))
+                .clamp(0, l);
             let on = |i: usize| (i128::from(d[i]) * t / l) as i64;
             len(minus(q, [on(0), on(1)]))
         };
@@ -140,19 +141,30 @@ fn each_goes_along_its_way_and_stops_with_its_door_at_every_stop() {
     for (name, c) in cases() {
         let laid = c.lay().unwrap_or_else(|e| panic!("{name}: {e:?}"));
         let t = laid.course.load().unwrap();
-        assert_eq!(Course::read(&laid.course.to_value()), Some(laid.course.clone()));
+        assert_eq!(
+            Course::read(&laid.course.to_value()),
+            Some(laid.course.clone())
+        );
         // Every stop, there and back twice but for the ends.
         let n = c.stops.len();
         let want = if c.section.returns { 2 * (n - 1) } else { n };
         assert_eq!(laid.calls.len(), want, "{name}");
         for stop in t.next(0, None, want) {
-            let call = laid.calls.iter().find(|k| k.station == stop.station).expect("a call");
+            let call = laid
+                .calls
+                .iter()
+                .find(|k| k.station == stop.station)
+                .expect("a call");
             let door = {
                 let p = pose(&t, stop.arrives);
                 put(p.at, axes(p.yaw), c.door)
             };
             let far = len(minus(c.stops[call.stop], door));
-            assert!(far <= 2_500_000, "{name}: its door is {far} um from stop {}", call.stop);
+            assert!(
+                far <= 2_500_000,
+                "{name}: its door is {far} um from stop {}",
+                call.stop
+            );
             assert_eq!(stop.leaves - stop.arrives, c.section.stands, "{name}");
         }
         // A whole lap: on its way, never faster than it goes, facing the way it goes or straight back, turning evenly.
@@ -162,21 +174,37 @@ fn each_goes_along_its_way_and_stops_with_its_door_at_every_stop() {
         for k in 1..=t.period / TICK {
             let p = pose(&t, k * TICK);
             let far = len(minus(p.at, last.at));
-            assert!(far <= c.make.speed * TICK / S + 2, "{name}: {far} um in a tick");
+            assert!(
+                far <= c.make.speed * TICK / S + 2,
+                "{name}: {far} um in a tick"
+            );
             let by = turn(last.yaw, p.yaw).abs();
-            assert!(by <= 4_000, "{name}: it turns {by} in a tick at {}", metres(p.at));
+            assert!(
+                by <= 4_000,
+                "{name}: it turns {by} in a tick at {}",
+                metres(p.at)
+            );
             if far > 50_000 {
                 let d = minus(p.at, last.at);
                 let goes = yaw_toward(d[0], d[1], 0).unwrap();
                 let off = turn(goes, p.yaw).abs();
-                assert!(off.min(180_000 - off) <= 8_000, "{name}: it slides, {off} off its heading");
-                assert!(c.section.returns || off <= 8_000, "{name}: it goes backward");
+                assert!(
+                    off.min(180_000 - off) <= 8_000,
+                    "{name}: it slides, {off} off its heading"
+                );
+                assert!(
+                    c.section.returns || off <= 8_000,
+                    "{name}: it goes backward"
+                );
             }
             corner = corner.max(c.off(p.at));
             last = p;
         }
         // Off the drawn line only in its corners, as far as its own circle makes it: 0.42 of a radius at a square one.
-        assert!(corner <= room.max(c.make.turn * 42 / 100), "{name}: {corner} um off its way");
+        assert!(
+            corner <= room.max(c.make.turn * 42 / 100),
+            "{name}: {corner} um off its way"
+        );
         // What a change of its clock writes and sends, for the record.
         println!(
             "{name}: {} stations, lap {} s, {} bytes",
@@ -194,7 +222,10 @@ fn there_and_back_it_does_not_turn_round_and_goes_as_fast() {
     let t = laid.course.load().unwrap();
     let first = |k: usize| t.next(0, Some(laid.calls[k].station), 1)[0];
     // Between its first two stops, out and back.
-    let (out, back) = (first(1).arrives - first(0).leaves, t.period - first(3).leaves);
+    let (out, back) = (
+        first(1).arrives - first(0).leaves,
+        t.period - first(3).leaves,
+    );
     assert!((out - back).abs() < S, "out in {out} us, back in {back}");
     for z in [60 * M, 120 * M] {
         let seen: Vec<i64> = (0..t.period / TICK)
@@ -202,7 +233,10 @@ fn there_and_back_it_does_not_turn_round_and_goes_as_fast() {
             .filter(|p| p.at[0].abs() < 1_000 && (p.at[1] - z).abs() < 300_000)
             .map(|p| p.yaw)
             .collect();
-        assert!(seen.len() >= 2 && seen.iter().all(|y| *y == 0), "at {z}: {seen:?}");
+        assert!(
+            seen.len() >= 2 && seen.iter().all(|y| *y == 0),
+            "at {z}: {seen:?}"
+        );
     }
 }
 
@@ -298,7 +332,11 @@ fn with_nobody_it_keeps_its_times_and_is_asked_next_to_nothing() {
     assert_eq!(arrivals.len(), 8);
     for ((at, k), stop) in arrivals.iter().zip(&stops) {
         assert_eq!(laid.calls[*k].station, stop.station);
-        assert!((0..TICK).contains(&(at - stop.arrives)), "{at} for {}", stop.arrives);
+        assert!(
+            (0..TICK).contains(&(at - stop.arrives)),
+            "{at} for {}",
+            stop.arrives
+        );
     }
     // As it leaves each it says which is next.
     let next: Vec<usize> = did
@@ -309,10 +347,16 @@ fn with_nobody_it_keeps_its_times_and_is_asked_next_to_nothing() {
         })
         .collect();
     assert_eq!(next[..7], [1, 2, 3, 0, 1, 2, 3]);
-    assert!(!did.iter().any(|(_, d)| matches!(d, Do::Waits(_) | Do::Goes)));
+    assert!(
+        !did.iter()
+            .any(|(_, d)| matches!(d, Do::Waits(_) | Do::Goes))
+    );
     // Only in the last two seconds of each stop, once a tick.
     let most = 8 * (CROSSING / TICK + 2);
-    assert!(i64::from(asked) <= most, "asked {asked} times in two laps, at most {most}");
+    assert!(
+        i64::from(asked) <= most,
+        "asked {asked} times in two laps, at most {most}"
+    );
 }
 
 #[test]
@@ -322,18 +366,33 @@ fn it_waits_for_one_who_comes_and_only_its_times_move() {
     let leaves = t.next(0, None, 1)[0].leaves;
     // Somebody walks to it until 30 s after it was to leave.
     let there = leaves + 30 * S;
-    let coming = |now: Micros| if now < there { Boarding::Coming(who(1)) } else { Boarding::None };
+    let coming = |now: Micros| {
+        if now < there {
+            Boarding::Coming(who(1))
+        } else {
+            Boarding::None
+        }
+    };
     let (did, course, _) = run(&laid, 60 * S, t.period, coming);
-    let waits: Vec<_> = did.iter().filter(|(_, d)| matches!(d, Do::Waits(_) | Do::Goes)).collect();
+    let waits: Vec<_> = did
+        .iter()
+        .filter(|(_, d)| matches!(d, Do::Waits(_) | Do::Goes))
+        .collect();
     assert_eq!(waits.len(), 2, "{waits:?}");
     assert!(waits[0].0 < leaves && leaves - waits[0].0 <= CROSSING + 2 * TICK);
     assert!((0..=TICK).contains(&(waits[1].0 - there)));
     let by = waits[1].0 - waits[0].0;
     // Everything after it is later by the wait, and where it goes is the same to the micrometre.
     let after = course.load().unwrap();
-    let (was, is) = (t.next(leaves + S, None, 8), after.next(leaves + by + S, None, 8));
+    let (was, is) = (
+        t.next(leaves + S, None, 8),
+        after.next(leaves + by + S, None, 8),
+    );
     for (a, b) in was.iter().zip(&is) {
-        assert_eq!((a.station, a.arrives + by, a.leaves + by), (b.station, b.arrives, b.leaves));
+        assert_eq!(
+            (a.station, a.arrives + by, a.leaves + by),
+            (b.station, b.arrives, b.leaves)
+        );
     }
     for k in 0..200 {
         let at = leaves + k * S / 3;
@@ -348,10 +407,17 @@ fn it_waits_for_one_who_never_comes_no_longer_than_it_says() {
     let t = laid.course.load().unwrap();
     let leaves = t.next(0, None, 1)[0].leaves;
     let (did, ..) = run(&laid, 60 * S, t.period, |now| {
-        if now < leaves + 200 * S { Boarding::Coming(who(1)) } else { Boarding::None }
+        if now < leaves + 200 * S {
+            Boarding::Coming(who(1))
+        } else {
+            Boarding::None
+        }
     });
     let late = left(&did) - leaves;
-    assert!((60 * S..=60 * S + 4 * TICK).contains(&late), "it left {late} us late");
+    assert!(
+        (60 * S..=60 * S + 4 * TICK).contains(&late),
+        "it left {late} us late"
+    );
 }
 
 #[test]
@@ -371,9 +437,17 @@ fn it_never_leaves_while_somebody_is_getting_on_or_off() {
         }
     });
     let left = left(&did);
-    assert!(left >= sits.end, "it left {} us before they sat", sits.end - left);
+    assert!(
+        left >= sits.end,
+        "it left {} us before they sat",
+        sits.end - left
+    );
     // The next one who walks to it does not hold it a second time.
-    assert!(left <= sits.end + CROSSING + 4 * TICK, "it left {} us after", left - sits.end);
+    assert!(
+        left <= sits.end + CROSSING + 4 * TICK,
+        "it left {} us after",
+        left - sits.end
+    );
 }
 
 #[test]
@@ -391,7 +465,12 @@ fn what_stands_on_its_way_is_named_and_what_it_passes_is_not() {
     let [_, [_, far]] = way.bounds;
     let ahead = far - c.make.reach();
     let boxed = |x: i64, y: [i64; 2]| Solid {
-        ring: [[x - M, ahead], [x + M, ahead], [x + M, ahead + M], [x - M, ahead + M]],
+        ring: [
+            [x - M, ahead],
+            [x + M, ahead],
+            [x + M, ahead + M],
+            [x - M, ahead + M],
+        ],
         y0: y[0],
         y1: y[1],
         loose: false,
@@ -402,7 +481,10 @@ fn what_stands_on_its_way_is_named_and_what_it_passes_is_not() {
     assert_eq!(whose, who(3));
     // By then it has come to it as near as one pose, and has not touched it.
     let front = pose(&t, by).at[1] + c.make.middle[1] + c.make.half[1];
-    assert!(front <= ahead && front > ahead - M, "its front at {front}, the box at {ahead}");
+    assert!(
+        front <= ahead && front > ahead - M,
+        "its front at {front}, the box at {ahead}"
+    );
     // Beside it, underfoot, and over its top.
     assert_eq!(at(c.make.half[0] + 3 * M, [0, M]), None);
     assert_eq!(at(0, [0, 200_000]), None);
@@ -567,16 +649,25 @@ fn it_begins_where_it_stands() {
     let now = 1_700_000_000 * S;
     let there = begun(&laid, &c.make, p, MEET, now).unwrap().load().unwrap();
     let first = there.next(now, None, 1)[0];
-    assert_eq!((first.station, first.leaves), (stop.station, now + c.section.stands));
+    assert_eq!(
+        (first.station, first.leaves),
+        (stop.station, now + c.section.stands)
+    );
     // On its way between two: from a stand, there.
     let between = pose(&t, stop.leaves + 10 * S);
-    let there = begun(&laid, &c.make, between, MEET, now).unwrap().load().unwrap();
+    let there = begun(&laid, &c.make, between, MEET, now)
+        .unwrap()
+        .load()
+        .unwrap();
     assert!(len(minus(pose(&there, now).at, between.at)) < 1_000);
     assert_eq!(there.at(now).unwrap().1, Vec3::ZERO);
     assert!(there.stopped(now).unwrap().is_none());
     // Beside its way: not.
     p.at = [p.at[0] + 40 * M, p.at[1] + 40 * M];
-    assert_eq!(begun(&laid, &c.make, p, MEET, now).unwrap_err().name, OFF_WAY);
+    assert_eq!(
+        begun(&laid, &c.make, p, MEET, now).unwrap_err().name,
+        OFF_WAY
+    );
 }
 
 #[test]
@@ -585,8 +676,14 @@ fn an_entry_says_it_and_one_that_says_half_of_it_has_no_line() {
     let whole = r#"{"ride":{"line":{"along":["w"],"calls_at":["s"],"stands_ms":20000,"waits_ms":60000},
         "returns":false,"speed_mm_s":8000,"turn_mm":10000,"ground":"level"}}"#;
     let s = read(whole).unwrap();
-    assert_eq!((s.stands, s.waits, s.speed, s.turn), (20 * S, 60 * S, 8 * M, Some(10 * M)));
-    assert_eq!((s.along, s.calls_at, s.returns), (vec!["w".to_owned()], vec!["s".to_owned()], false));
+    assert_eq!(
+        (s.stands, s.waits, s.speed, s.turn),
+        (20 * S, 60 * S, 8 * M, Some(10 * M))
+    );
+    assert_eq!(
+        (s.along, s.calls_at, s.returns),
+        (vec!["w".to_owned()], vec!["s".to_owned()], false)
+    );
     assert_eq!(read(&whole.replace(r#""along":["w"],"#, "")), None);
     assert_eq!(read(&whole.replace("20000", "1000")), None);
     let aloft = r#"{"ride":{"stops":["x","x"],"returns":false,"speed_mm_s":6000,"ground":"air"}}"#;
