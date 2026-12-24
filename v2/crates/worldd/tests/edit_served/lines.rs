@@ -638,15 +638,21 @@ fn asks_all_the_while(
 ) {
     let bodies: Vec<Id> = riders.iter().map(|r| r.1).collect();
     let (from, stood) = (l.now(), l.seat(waits).2);
-    let (mut rounds, mut boards) = (0, true);
     let clock = clock_of(&l.w.dir).expect("on the test clock");
+    let answered = |who: Id, seq: u64| {
+        let key = (encode(&who.to_value()).unwrap(), seq);
+        clock.lock().unwrap().answered.contains(&key)
+    };
     let (mut maker, author) = (connect_socket(&l.socket), l.author);
-    let (mut seq, mut basis, mut sent, mut edited) = (0, 0, false, false);
+    // What each asks for is sent again as soon as it is answered, but for what was taken.
+    let (mut seq, mut basis, mut edits, mut boards) = (0, 0, true, true);
+    let (mut edit_sent, mut board_sent) = (false, false);
+    let mut asked = vec![false; riders.len()];
+    let mut rises = 0;
     while !riders.is_empty() {
         assert!(l.now() - from < 90 * M, "each of them gets off");
-        rounds += 1;
-        if !edited && !sent {
-            (seq, sent) = (seq + 1, true);
+        if edits && !std::mem::replace(&mut edit_sent, true) {
+            seq += 1;
             let node = Ref::Node(gone);
             let bytes = edit_batch_intent(&l.w, author.1, seq, basis, vec![Op::Remove { node }]);
             let len = u32::try_from(bytes.len()).unwrap().to_be_bytes();
@@ -654,32 +660,44 @@ fn asks_all_the_while(
             maker.write_all(&bytes).unwrap();
             clock_sent(&maker, Some(&clock), author.0, seq);
         }
-        for (soul, _) in &mut riders {
-            soul.send_to("eden:rise", None, BTreeMap::new());
+        for ((soul, _), asked) in riders.iter_mut().zip(&mut asked) {
+            if !std::mem::replace(asked, true) {
+                rises += 1;
+                soul.send_to("eden:rise", None, BTreeMap::new());
+            }
         }
-        if boards {
+        if boards && !std::mem::replace(&mut board_sent, true) {
             other.send("eden:board", thing, BTreeMap::new());
         }
-        riders.retain_mut(|(soul, _)| {
+        pass(&l.w, Duration::from_millis(50));
+        for k in (0..riders.len()).rev() {
+            let soul = &mut riders[k].0;
+            if !answered(soul.soul, soul.sequence) {
+                continue;
+            }
             let got = socket_end(&mut soul.s);
-            let taken = got.kind == 1;
-            assert!(taken || got.reason == "boarding-frame-away", "{got:?}");
-            !taken
-        });
-        boards = boards && socket_end(&mut other.s).kind != 1;
-        // The edit's answer, once it has one: it is made while the world goes on, and made again when that was in its way.
-        let key = (encode(&author.0.to_value()).unwrap(), seq);
-        if sent && clock.lock().unwrap().answered.contains(&key) {
+            asked[k] = false;
+            if got.kind == 1 {
+                riders.remove(k);
+                asked.remove(k);
+            } else {
+                assert_eq!(got.reason, "boarding-frame-away", "{got:?}");
+            }
+        }
+        if board_sent && boards && answered(other.soul, other.sequence) {
+            boards = socket_end(&mut other.s).kind != 1;
+            board_sent = false;
+        }
+        // Made while the world goes on, it is made again when that was in its way.
+        if edit_sent && edits && answered(author.0, seq) {
             let got = socket_end(&mut maker);
             let stale = ["edit.stale", "edit.body-stale"].contains(&got.reason.as_str());
             assert!(got.kind == 1 || stale, "{got:?}");
-            (sent, edited, basis) = (false, got.kind == 1, got.version);
+            (edits, edit_sent, basis) = (got.kind != 1, false, got.version);
         }
     }
-    println!(
-        "they asked {rounds} times in {} ticks",
-        (l.now() - from) / TICK_US
-    );
+    let ticks = (l.now() - from) / TICK_US;
+    println!("they asked to get off {rises} times in {ticks} ticks");
     pass(&l.w, Duration::from_secs(3));
     let at = where_is(&l.w, thing).2;
     let far = |p: Vec3| {
