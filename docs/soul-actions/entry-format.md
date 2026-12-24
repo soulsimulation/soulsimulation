@@ -181,15 +181,18 @@ it it goes, how fast it walks, how fast it gets out of somebody's way (left out:
 longest rest, and the released body it is drawn with (left out: its own look). It is a thing, never a Soul: no mind, no
 owner, in no list and no count of Souls, and nobody can tell it what to do. It walks on ground a grown body may stand on,
 clear of doors, stairs and places where somebody stands to use a thing. It keeps to the floor it was put on, the open
-ground, a storey of a building, a flat roof or a deck, and makes way for everybody there. Its walk is kept in its
+ground, a storey of a building, a flat roof or a deck, and makes way for everybody there. It is its middle that keeps as
+far from a wall or an edge as a grown body's (0.34 m): one longer than 0.68 m may reach over it. Its walk is kept in its
 parent's frame: where a creator moves the building, it goes along. The entry says
 `geometry.bounds_mm` (no side over 1.5 m), `motion.how: "fixed"`, no solids, no slots and nothing it holds. The world
 keeps its walk in fields 112 and 113 of the thing, which nobody else writes; its place in the tree stays its home, and
 moving it there moves its home. Placed or moved, it takes its first step within 5 s; many placed at once are given their
 walks one after another, and do not set out together. Placed where neither its place nor the ground right beside it
 (0.6 m) is such ground, on a shelf, at a roof's edge or next to where somebody stands to use a thing, it stays there and
-has no walk, as on anything that is under way itself: field 112 is an empty map and field 113 says why, `{8: "souls:no-open-ground"}`. The world tries again once a minute and
-whenever the ground there changes.
+has no walk, as on anything that is under way itself: field 112 is an empty map and field 113 says why,
+`{8: "souls:no-open-ground"}`. The world tries again once a minute and whenever the ground there changes. One that walks
+when its floor goes, is turned against what it stands on, or sets out stops where it is and stands there until it has a
+floor again: field 112 is a walk of that one place, and field 113 has the same `8` beside the change.
 
 **How it moves and how long it lasts loose** (sections 18 and 19, SA-F10, [#2882](https://github.com/soulsimulation/soulsimulation/issues/2882)).
 Every kind of thing states both. `motion.how` is one closed list, shared with Engine v2 E5
