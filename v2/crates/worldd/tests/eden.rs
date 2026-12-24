@@ -5403,7 +5403,7 @@ fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
         stand_on_something(on);
     }
     let [up, down] = climbed.map(|c| c.2[0].0);
-    assert!(up > down + 1.0, "up the steps: {up:.2} m, {down:.2} m below");
+    assert!(up > down + 1.0, "up the steps: {up:.2} m from {down:.2} m");
     let shapes: Vec<u64> = logged.iter().map(|c| c.1).collect();
     assert_eq!(
         shapes,
