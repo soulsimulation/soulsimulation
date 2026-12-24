@@ -3,7 +3,7 @@
 // was: only its shape and its material are others.
 import * as THREE from 'three';
 import { cellsFor, finish, rockWork } from './rock.ts';
-import { AROUND, RockFeet, type Foot, type Placed } from './rock-foot.ts';
+import { AROUND, CUTS, RockFeet, type Foot, type Placed } from './rock-foot.ts';
 import type { GroundMap } from './map.ts';
 import { hash, quiet, stoneMaterial } from './stones.ts';
 
@@ -81,6 +81,23 @@ export function cleft(parts: Part[]): void {
     p.reach = far.map((v, i) => { const t = i / WAYS * Math.PI * 2, c = Math.cos(t), s = Math.sin(t); return (c * e[0] + s * e[1] > 0.999 ? mine : v) - mx * c - mz * s; });
   }
 }
+/** How far a body's own face stands out `AROUND` ways from (x, z), where it is cut level at `y`: its dents too, or the sand would keep
+ *  away from them. Null: there is nothing to lay sand against. */
+export function faceOf(pos: ArrayLike<number>, index: ArrayLike<number>, first: number, x: number, y: number, z: number): number[] | null {
+  const out: number[] = Array(AROUND).fill(0);
+  for (let t = 0; t < index.length; t += 3) {
+    let ax = 0, az = 0, met = 0;
+    for (let k = 0; k < 3; k++) {
+      const a = (first + index[t + k]) * 3, b = (first + index[t + (k + 1) % 3]) * 3, p = pos[a + 1] - y, q = pos[b + 1] - y; if (p < 0 === q < 0) continue;
+      const s = p / (p - q), bx = pos[a] + (pos[b] - pos[a]) * s - x, bz = pos[a + 2] + (pos[b + 2] - pos[a + 2]) * s - z; if (!met++) { ax = bx; az = bz; continue; }
+      const turn = AROUND / (Math.PI * 2), from = Math.atan2(az, ax) * turn; let to = Math.atan2(bz, bx) * turn; if (to - from > AROUND / 2) to -= AROUND; else if (from - to > AROUND / 2) to += AROUND;
+      for (let w = Math.ceil(Math.min(from, to)); w <= Math.max(from, to); w++) { const c = Math.cos(w / turn), e = Math.sin(w / turn), way = (w + 2 * AROUND) % AROUND, all = (bx - ax) * e - (bz - az) * c, far = Math.abs(all) < 1e-9 ? Math.hypot(ax, az) : (az * bx - ax * bz) / all; out[way] = Math.max(out[way], far); }
+    }
+  }
+  if (out.filter((v) => v > 0.05).length < AROUND / 2) return null;
+  for (let k = 0; k < AROUND; k++) if (out[k] <= 0.05) { let a = 1, b = 1; while (out[(k + AROUND - a) % AROUND] <= 0.05) a++; while (out[(k + b) % AROUND] <= 0.05) b++; const p = out[(k + AROUND - a) % AROUND]; out[k] = p + (out[(k + b) % AROUND] - p) * a / (a + b); }
+  return out.map((r, k) => Math.min(r, 1.3 * Math.max(out[(k + 1) % AROUND], out[(k + AROUND - 1) % AROUND]))); // no single splinter
+}
 /** The same a row at a time, for a frame that has little time. */
 function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Color[], most: number, alone: number | undefined, inset: number): Generator<void, THREE.BufferGeometry> {
   // as wide at the ground as anywhere, and deeper than it was, so that it lies in the sand and not on it. The thin plates that lie on
@@ -94,12 +111,12 @@ function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Co
   const share = parts.map((p) => { p.box.getSize(size); return Math.max(size.x, size.y, size.z) ** 1.6; }), all = share.reduce((a, b) => a + b, 0), cells = share.map((v) => Math.min(64, cellsFor(most * v / all, inset ? 4 : 6)));
   const pos: number[] = [], normal: number[] = [], own: number[] = [], kind: number[] = [], colour: number[] = [], index: number[] = [], feet: Foot[] = [], mid = new THREE.Vector3(), scale = new THREE.Vector3(), n = new THREE.Vector3(), c = new THREE.Color(), from = new THREE.Vector3(), step = new THREE.Vector3(), tip = new THREE.Quaternion(), hinge = new THREE.Vector3();
   for (const [k, part] of parts.entries()) {
-    part.box.getSize(size); part.box.getCenter(mid); const flat = size.y < 0.5 * Math.min(size.x, size.z), g = yield* rockWork(100 + (part.split ? 0 : k * 7) + parts.length + (alone ?? 0) * 17, size, cells[k], flat, 0.3, part.split), before = pos.length / 3; for (const i of g.index!.array) index.push(before + i);
+    part.box.getSize(size); part.box.getCenter(mid); const flat = size.y < 0.5 * Math.min(size.x, size.z), g = yield* rockWork(100 + (part.split ? 0 : k * 7) + parts.length + (alone ?? 0) * 17, size, cells[k], flat, alone === undefined ? 2.5 : 0.3, part.split, alone === undefined), before = pos.length / 3; for (const i of g.index!.array) index.push(before + i);
     g.boundingBox!.getCenter(from); g.boundingBox!.getSize(scale); scale.set(size.x / scale.x, size.y / scale.y, size.z / scale.z);
     const co = Math.cos(part.turn), si = Math.sin(part.turn), p = g.attributes.position, q = g.attributes.normal, back = g.attributes.hollow, rock = (part.rock === undefined ? k + 50 : 9 + parts.length) + (alone ?? 0) * 5, // one outcrop, one stone
       r = hash(rock, 3, 5), t = 0.8 * hash(rock, 3, 6) + 0.2 * hash(k, 3, 7), even = Math.min(0.16, Math.cbrt(size.x * size.y * size.z)); // its skin is as fine on a boulder as on a stone
     if (palette.length) c.copy(palette[Math.min(palette.length - 1, Math.floor(r ** 1.4 * palette.length))]).multiplyScalar(0.85 + 0.45 * t); else c.setRGB(0.2, 0.16, 0.13);
-    if (alone !== undefined) c.multiplyScalar((0.14 + 0.03 * t) / Math.max(0.02, 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b)); // one that people stand before is never coal: darker than sand, no darker than a bed's soil
+    if (alone !== undefined) c.multiplyScalar((0.17 + 0.03 * t) / Math.max(0.02, 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b)); // one that people stand before is never coal: darker than sand, no darker than a bed's soil
     tip.setFromAxisAngle(hinge.set(Math.sin(part.over ?? 0), 0, -Math.cos(part.over ?? 0)), part.lean ?? 0);
     // its outline from above laid on the one it had, by what stands out of the sand
     const now = alone === undefined || !part.reach ? null : reachOf(p.count, (i) => (p.getY(i) - from.y) * scale.y < -0.19 * size.y ? [0, 0] : [(p.getX(i) - from.x) * scale.x, (p.getZ(i) - from.z) * scale.z]);
@@ -114,8 +131,8 @@ function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Co
     }
     // where sand lies against it: what stands on the ground and is no plate
     if (Math.max(size.x, size.z) > 0.45 && size.y > 0.3 && !part.lean) {
-      const x = part.middle.x + mid.x * co - mid.z * si, z = part.middle.y + mid.x * si + mid.z * co, wide = reachOf(p.count, (i) => { const o = (before + i) * 3, h = pos[o + 1] - floor; return h < -0.05 || h > 0.25 ? [0, 0] : [pos[o] - x, pos[o + 2] - z]; });
-      if (wide.every((v) => v > 0.05)) feet.push({ x, z, reach: Array.from({ length: AROUND }, (_, i) => outline(wide, i / AROUND * Math.PI * 2)) });
+      const x = part.middle.x + mid.x * co - mid.z * si, z = part.middle.y + mid.x * si + mid.z * co, rings = CUTS.flatMap((y) => { const reach = faceOf(pos, g.index!.array, before, x, y, z); return reach ? [{ y, reach }] : []; });
+      if (rings.length) feet.push({ x, z, reach: rings.reduce((a, b) => Math.abs(b.y) < Math.abs(a.y) ? b : a).reach, rings, open: alone === undefined });
     }
     g.dispose(); yield;
   }
@@ -124,10 +141,16 @@ function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Co
   out.userData.feet = feet; out.computeBoundingBox(); out.computeBoundingSphere(); return out;
 }
 
-/** A number for a rock that is a thing of its own in the world, from where it stands; none for a field of them. */
-const single = (mesh: THREE.Mesh) => (mesh as THREE.InstancedMesh).isInstancedMesh || mesh.userData.scatter ? undefined : 1 + Math.floor(997 * hash(Math.round(mesh.matrixWorld.elements[12] * 4), Math.round(mesh.matrixWorld.elements[14] * 4), 77));
+/** A number for a rock that is a thing of its own in the world, from where it stands; none for a field of them. Its place is worked out
+ *  here: a mesh that has not been drawn yet does not have it, and would be another shape on another visit. */
+const single = (mesh: THREE.Mesh) => { if ((mesh as THREE.InstancedMesh).isInstancedMesh || mesh.userData.scatter) return undefined; mesh.updateWorldMatrix(true, false); const { elements: e } = mesh.matrixWorld; return 1 + Math.floor(997 * hash(Math.round(e[12] * 4), Math.round(e[14] * 4), 77)); };
 const one = new THREE.Matrix4(), where = new THREE.Vector3();
-type Swapped = { mesh: THREE.Mesh; geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[] };
+type Swapped = { mesh: THREE.Mesh; geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[]; /** Where it lay when that was last looked at. */ lay?: number[] };
+/** Has the world moved it, or one of its copies, since the last time this was asked? */
+function moved(s: Swapped): boolean {
+  const { elements: e } = s.mesh.matrixWorld, pool = s.mesh as THREE.InstancedMesh, lay = pool.isInstancedMesh ? [pool.instanceMatrix.version, pool.count, e[12], e[13], e[14]] : [e[0], e[5], e[12], e[13], e[14]], was = s.lay;
+  s.lay = lay; return !!was && lay.some((v, i) => v !== was[i]);
+}
 /** Copies nearer than this are drawn in a finer shape; triangles for one. */
 const NEAR = 26, FINE = 9000, INSET = 0.025;
 /** Triangles for a rock that the world has placed singly; and metres within which sand is laid against rocks. */
@@ -179,14 +202,15 @@ export class Strewn {
     const large = Math.max(...bodiesOf(g).map(({ box }) => Math.max(box.max.x - box.min.x, box.max.z - box.min.z))); // what is large is seen from far
     return [yield* restoneWork(g, palette, farTriangles(count, large), undefined, INSET), yield* restoneWork(g, palette, Math.max(was, FINE), undefined, 0)];
   }
-  /** The copies near `eye`, each in its finer shape. Which they are is asked again after a few metres, or when `again`. */
+  /** The copies near `eye`, each in its finer shape. Which they are is asked again after a few metres, when `again`, and in the same
+   *  frame in which the world moves one: else a stone that is carried off would still lie there. */
   nearest(eye: THREE.Vector3, again: boolean) {
-    const at = this.eye.value; if (!again && at.w > 0 && Math.hypot(eye.x - at.x, eye.y - at.y, eye.z - at.z) < 3) return;
+    const at = this.eye.value; for (const s of this.swapped) if (moved(s)) again = true; if (!again && at.w > 0 && Math.hypot(eye.x - at.x, eye.y - at.y, eye.z - at.z) < 3) return;
     at.set(eye.x, eye.y, eye.z, NEAR); this.placed = []; this.close = this.close.filter((c) => { if (c.pool.parent && c.pool.material === this.stone) return true; c.mesh.removeFromParent(); c.mesh.dispose(); return false; });
     for (const { mesh } of this.swapped) {
       if (!(mesh as THREE.InstancedMesh).isInstancedMesh) { const own = mesh.geometry.userData.feet as Foot[] | undefined; if (own?.length && mesh.material === this.stone && where.setFromMatrixPosition(mesh.matrixWorld).distanceTo(eye) < SANDY) this.placed.push({ feet: own, matrix: mesh.matrixWorld.clone() }); continue; }
       const pool = mesh as THREE.InstancedMesh, shape = this.fines.get(pool.geometry); if (!shape || !pool.isInstancedMesh || pool.material !== this.stone) continue;
-      const found: number[] = []; for (let i = 0; i < pool.count; i++) { pool.getMatrixAt(i, one); where.setFromMatrixPosition(one).applyMatrix4(pool.matrixWorld); if (where.distanceTo(eye) >= NEAR) continue; found.push(i); this.placed.push({ feet: shape.userData.feet, matrix: new THREE.Matrix4().multiplyMatrices(pool.matrixWorld, one) }); }
+      const found: number[] = [], lie = pool.instanceMatrix.array; for (let i = 0; i < pool.count; i++) { if (where.fromArray(lie, i * 16 + 12).applyMatrix4(pool.matrixWorld).distanceTo(eye) >= NEAR) continue; pool.getMatrixAt(i, one); found.push(i); this.placed.push({ feet: shape.userData.feet, matrix: new THREE.Matrix4().multiplyMatrices(pool.matrixWorld, one) }); }
       let c = this.close.find((x) => x.pool === pool); if (!c && !found.length) continue;
       if (!c || c.mesh.instanceMatrix.count < found.length) { if (c) { c.mesh.removeFromParent(); c.mesh.dispose(); this.close.splice(this.close.indexOf(c), 1); } const m = new THREE.InstancedMesh(shape, this.fine, Math.max(8, found.length * 2)); quiet(m, 'look ground strewn near'); m.matrixAutoUpdate = false; this.group.add(m); this.close.push(c = { pool, mesh: m }); }
       c.mesh.matrix.copy(pool.matrixWorld); c.mesh.count = found.length; c.mesh.visible = found.length > 0; found.forEach((i, k) => { pool.getMatrixAt(i, one); c.mesh.setMatrixAt(k, one); }); c.mesh.instanceMatrix.needsUpdate = true;

@@ -1652,6 +1652,7 @@ export class WorldEntityLayer {
     this.recordedItems.clear();this.missingItemAt.clear();this.lightMoves.clear();this.keptIn.clear();this.movingBoxes.clear();
     for (const m of this.materials.values()) m.dispose();
     this.materials.clear();
+    for (const o of this.waterGroup.children) (o as THREE.Mesh).geometry.dispose(); this.watersShown = null;
     this.waterGroup.clear(); this.terrainGroup.clear(); this.thingsGroup.clear();
     if (this.horizon) { this.horizon.geometry.dispose(); (this.horizon.material as THREE.Material).dispose(); this.horizon = null; }
     this.active = false; this.model = null;
@@ -1703,7 +1704,7 @@ export class WorldEntityLayer {
     // re-baked tile; a hill raised in one corner no longer rebuilds every forest and road in the world
     if (onlyTiles) this.settle(onlyTiles);
   }
-  private settle(tiles: Set<string>) { for (const e of this.model!.entities.values()) if (e.in.parent === 'world') { const world = !!this.drawn.get(e.id)?.world; this.draw(e, false, world && reachesTiles(e, tiles)); } }
+  private settle(tiles: Set<string>) { for (const e of this.model!.entities.values()) if (e.in.parent === 'world') { const world = !!this.drawn.get(e.id)?.world; this.draw(e, false, world && this.reaches(e, tiles)); } }
   /** The simple ground's colours: the real ground's own rule. */
   private farColours(): Colourer { const m = this.model!, palette = (m.state as { ground?: { palette?: string } }).ground?.palette, base = m.constants.base; return (at, done) => groundColours(palette, base, at, done); }
   /** #10191: makes or mends the simple ground and says which squares need their real one; null where the ground is drawn whole. */
@@ -1783,7 +1784,12 @@ export class WorldEntityLayer {
   }
   /** For ground-maker.ts: a square on another terrain, beside the one drawn; whether a thing's picture lies on tiles; gives a square back. */
   private squareSteps(key: string, terrain: Terrain, coloured: () => void) { const [sx, sz] = key.split(',').map(Number); return this.sectorMeshSteps(sx, sz, this.tileRange(), true, TERRAIN_STEP, false, coloured, terrain); }
-  private reaches(e: Entity, tiles: Set<string>) { return reachesTiles(e, tiles); }
+  private reaches(e: Entity, tiles: Set<string>): boolean {
+    const m = this.model!, def = m.resolvedDef(e.def), reads = def && !shapeBounds(e) ? meshFor(def)?.ground : undefined;
+    // #10191: the horizon, 28 ms of work: only for the ground it reads, while the land is the one it was built for
+    if (!reads || this.drawn.get(e.id)?.obj.userData.builtOn !== landOf(m.ground())) return reachesTiles(e, tiles);
+    const [x0, z0, x1, z1] = this.tileRange(); return reads === 'edge' && [...tiles].some((k) => { const [x, z] = k.split(',').map(Number); return x <= x0 || x >= x1 || z <= z0 || z >= z1; });
+  }
   private giveBack(mesh: THREE.Mesh) { disposeSector(mesh); }
   /** One sector, some rows of it a step (#10191: made while the camera moves, no frame may hold all of it); `coloured`: called
    *  when its colours are final. */
@@ -1847,32 +1853,35 @@ export class WorldEntityLayer {
   }
   /** Draws the ground as it was at a moment of the past (µs), or as it is (null); called in each frame. */
   followGround(us: number | null) {
-    if (!this.groundShown || !this.model || !this.active || this.building) return;
+    if (!this.model || !this.active || this.building) return;
+    this.followWaters();
+    if (!this.groundShown) return;
     if (this.groundMaker) this.groundMaker.step(us);
     else if ((us !== null || groundTime.named) && !this.groundAsked) { this.groundAsked = true; import('./ground-maker.ts').then((m) => { this.groundMaker = new m.GroundMaker(this as unknown as GroundHost); }, () => setTimeout(() => { this.groundAsked = false; }, 5000)); }
   }
-  private rebuildWater() {
-    this.waterGroup.clear();
-    const g = this.model!.ground();
+  private watersShown: Ground['waters'] | null = null;
+  /** The waters of the present (v2-engine/waters.ts), as the stream has them: each that is another than drawn is drawn again. */
+  private followWaters() {
+    const { waters } = groundTime; if (!waters || waters === this.watersShown || !this.fromStream) return;
+    this.watersShown = waters; this.model!.ground().waters = waters; if (this.rebuildWater()) this.cover.dealAgain();
+  }
+  private rebuildWater(): boolean {
+    const g = this.model!.ground(), had = new Map(this.waterGroup.children.map((o) => [o.userData.water as string, o as THREE.Mesh])), want = new Map<string, () => THREE.Mesh>();
     for (const w of g.waters) {
-      // path water (rivers) is drawn by the river's own mesh half (per-point levels, flow, trimmed at lakes)
-      if (w.path) continue;
-      if (!w.area) continue;
-      const shape = new THREE.Shape(w.area.map(([x, z]) => new THREE.Vector2(x, z)));
-      const geo = new THREE.ShapeGeometry(shape);
-      geo.rotateX(Math.PI / 2); // Shape (x, y) → world (x, z); +y up handled by rotation
+      // a river that is a thing of its own draws its water itself (per-point levels, flow, trimmed at lakes)
+      if (w.path && this.model!.entities.has(w.id)) continue;
       // a hair below the level: where the ground around a pond is exactly at its level (a carve's rim) the water plane
       // was coplanar with the terrain and z-fought into a jagged edge near the camera; now the ground wins there
-      geo.translate(0, w.level - WATER_SINK_M, 0);
-      const mesh = waterMesh(geo, waterMaterial(), 'entity-water');
-      this.waterGroup.add(mesh);
+      want.set(JSON.stringify(w), () => waterMesh((w.area ? flatWater(w.area) : ribbon(w.path!, w.w!)).translate(0, w.level - WATER_SINK_M, 0), waterMaterial(), 'entity-water'));
     }
     if (g.seaLevel !== undefined) {
-      const [bx0, bz0, bx1, bz1] = g.extent, half = Math.max(bx1 - bx0, bz1 - bz0) / 2;
-      const seaGeo = new THREE.PlaneGeometry(half * 8, half * 8); seaGeo.rotateX(-Math.PI / 2); seaGeo.translate((bx0 + bx1) / 2, g.seaLevel - WATER_SINK_M, (bz0 + bz1) / 2);
-      const sea = waterMesh(seaGeo, waterMaterial(), 'entity-sea');
-      this.waterGroup.add(sea);
+      const [bx0, bz0, bx1, bz1] = g.extent, half = Math.max(bx1 - bx0, bz1 - bz0) / 2, level = g.seaLevel;
+      want.set(JSON.stringify(['sea', g.extent, level]), () => waterMesh(new THREE.PlaneGeometry(half * 8, half * 8).rotateX(-Math.PI / 2).translate((bx0 + bx1) / 2, level - WATER_SINK_M, (bz0 + bz1) / 2), waterMaterial(), 'entity-sea'));
     }
+    let changed = false;
+    for (const [key, mesh] of had) if (!want.has(key)) { mesh.removeFromParent(); mesh.geometry.dispose(); changed = true; }
+    for (const [key, make] of want) if (!had.has(key)) { const mesh = make(); mesh.userData.water = key; this.waterGroup.add(mesh); changed = true; }
+    return changed;
   }
   /** A ring of low hills beyond the extent so the edge of the world is a horizon, not a cliff. */
   private buildHorizon() {
@@ -1985,6 +1994,7 @@ export class WorldEntityLayer {
     // Shared builders can hand back the very geometry the old object owns. Register the new owner first, so replacing
     // the sole drawn copy cannot dispose a buffer the replacement or its pool is about to use.
     this.retainGeometry(built, isWorld);   // #10275: also in a small world for what is laid on the ground, which each edit of the ground draws again
+    if (builder?.ground) built.userData.builtOn = landOf(m.ground());
     // a field whose plants come from a worker is empty until they are here: the one that stood there stays until then (#10191)
     const fills = built.userData.fills as Promise<void> | undefined;
     if (existing) { if (existing.inst) this.instancer.remove(existing.inst, e.id); else if (fills && !existing.obj.userData.fills) this.stays.set(e.id, existing); else this.takeDown(existing); this.drawn.delete(e.id); }
@@ -2300,14 +2310,26 @@ function shapeBounds(e: Entity): [number, number, number, number] | null {
   return [x0 - pad, z0 - pad, x1 + pad, z1 + pad];
 }
 function sameBase(a: Ground, b: Ground): boolean {
-  const rest = (g: Ground) => JSON.stringify({ ...g, landforms: undefined, waters: undefined, extent: undefined, _ordered: undefined });
+  const rest = (g: Ground) => landOf({ ...g, extent: undefined } as unknown as Ground);
   return rest(a) === rest(b);
 }
+/** A ground without what lies on its tiles: its base, its noise and its extent. */
+function landOf(g: Ground): string { return JSON.stringify({ ...g, landforms: undefined, waters: undefined, _ordered: undefined }); }
 function applyTilt(obj: THREE.Object3D, e: Entity) { if (Array.isArray(e.r)) { obj.rotation.x = e.r[1]; obj.rotation.z = e.r[2]; } }
 function disposeObject(o: THREE.Object3D) { o.traverse((c) => { const m = c as THREE.Mesh; if ((m as unknown as THREE.InstancedMesh).isInstancedMesh) (m as unknown as THREE.InstancedMesh).dispose(); }); }
 const num = (v: unknown, d: number) => (typeof v === 'number' ? v : d);
 const frac = (n: number) => { const x = Math.sin(n) * 43758.5453; return x - Math.floor(x); };
 function hashSeed(s: string) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return (h >>> 0) % 100000; }
+/** Still water in an outline, and along a line `w` wide (m), at level 0. */
+function flatWater(area: readonly [number, number][]): THREE.BufferGeometry { return new THREE.ShapeGeometry(new THREE.Shape(area.map(([x, z]) => new THREE.Vector2(x, z)))).rotateX(Math.PI / 2); }
+function ribbon(line: readonly [number, number][], w: number): THREE.BufferGeometry {
+  const pos: number[] = [], idx: number[] = [];
+  line.forEach(([x, z], i) => {
+    const [ax, az] = line[Math.max(0, i - 1)], [bx, bz] = line[Math.min(line.length - 1, i + 1)], l = Math.hypot(bx - ax, bz - az) || 1, nx = (az - bz) / l * w / 2, nz = (bx - ax) / l * w / 2, k = i * 2;
+    pos.push(x + nx, 0, z + nz, x - nx, 0, z - nz); if (i) idx.push(k - 2, k, k - 1, k - 1, k, k + 1);
+  });
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
+}
 function waterLevel(g: Ground, x: number, z: number): number | null {
   let level: number | null = null;
   let globalLevel: number | null = null, globalRead = false;

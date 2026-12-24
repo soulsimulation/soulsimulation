@@ -270,7 +270,7 @@ fn prepared_geometry_installs_when_canonical_node_is_new_to_town() {
     let next = town.doors.next;
     sim::commit::mark_clock_thread();
     let refusal = town
-        .install_then(refused_map, &part, || {
+        .install_then(&mut Some(refused_map), &part, || {
             Err::<(), _>(replica::effects::Refusal {
                 name: "edit.stale",
                 detail: "injected canonical refusal".into(),
@@ -285,7 +285,7 @@ fn prepared_geometry_installs_when_canonical_node_is_new_to_town() {
     assert_eq!(town.versions, versions);
     assert_eq!(town.doors.next, next);
     let called = std::cell::Cell::new(false);
-    town.install_then(accepted_map, &part, || {
+    town.install_then(&mut Some(accepted_map), &part, || {
         called.set(true);
         Ok(())
     })
@@ -532,7 +532,7 @@ fn existing_frame_conflict_refuses_without_repair_or_paired_write() {
     let called = std::cell::Cell::new(false);
     sim::commit::mark_clock_thread();
     let refusal = town
-        .install_then(rebuilt, &part, || {
+        .install_then(&mut Some(rebuilt), &part, || {
             called.set(true);
             Ok(())
         })

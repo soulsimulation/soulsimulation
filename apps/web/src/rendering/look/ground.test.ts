@@ -6,10 +6,10 @@ import { GroundMap } from './ground/map.ts';
 import { AT_WALL, driftGeometry, driftTile, UNDERFOOT } from './ground/drift.ts';
 import { patience, Still } from './ground/still.ts';
 import { CLASSES, hash, STEP, stoneGeometry, tailGeometry, thickness } from './ground/stones.ts';
-import { bodiesOf, cleft, farTriangles, restone, Strewn } from './ground/strewn.ts';
+import { bodiesOf, cleft, faceOf, farTriangles, restone, Strewn } from './ground/strewn.ts';
 import { massif, sunlit } from './ground/massif.ts';
-import { FOOT, lumpGeometry, rockGeometry, rockTriangles } from './ground/rock.ts';
-import { AROUND, RockFeet, rockFeet } from './ground/rock-foot.ts';
+import { finish, FOOT, lumpGeometry, rockGeometry, rockTriangles, rockWork } from './ground/rock.ts';
+import { AROUND, CUTS, RockFeet, rockFeet } from './ground/rock-foot.ts';
 import { FarDesk, farBy } from './ground/far-desk.ts';
 import { SEATS, seat } from './worker-seats.ts';
 import { farBuffers, farShape, plainShape, risesAt, shadowOver, walkedOf, type FarAsk, type PlainAsk } from './ground/far-shapes.ts';
@@ -17,7 +17,7 @@ import { airBefore, plainGeometry, rangesOf, Skyline, worn } from './ground/skyl
 const whole = <T>(work: Generator<unknown, T, void>): T => { let r = work.next(); while (!r.done) r = work.next(); return r.value; };
 const plainOf = (ask: Partial<PlainAsk>) => plainGeometry(whole(plainShape({ cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0], ...ask })));
 import { GROUND_MAIN, groundUniforms } from './ground/surface.ts';
-import { findGround, ground, laidOn, overPicture } from './groups/ground.ts';
+import { findGround, ground, laidOn, overPicture, stoneShade } from './groups/ground.ts';
 import { chooseSubjects } from './groups/reflections.ts';
 import { lookFrames, lookPatches, type LookPatchContext, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -153,6 +153,31 @@ void test('sand lies at the feet of rocks: on the ground wherever that is, never
   for (let i = 0; i < p.count; i++) { const over = p.getY(i) - slope(p.getX(i), p.getZ(i)); most = Math.max(most, over); assert.ok(over > -0.0121 && over < 0.22); if (i % 7 === 6) assert.ok(over < 0); assert.ok(n.getY(i) > 0.3, 'its upper side is the outside'); } assert.ok(most > 0.04);
   assert.equal(rockFeet([{ feet, matrix: new THREE.Matrix4() }], { height: () => null }, 0), null);
   const shade = sand.attributes.shade; let deep = 0; for (let i = 0; i < p.count; i++) { const out = i % 7; deep = Math.max(deep, shade.getW(i)); if (out > 3) assert.equal(shade.getW(i), 0, 'dark only in the crevice'); } assert.ok(deep > 0.3 && deep < 0.8, `${deep}`);
+  const bare = rockFeet([{ feet: feet.map((f: object) => ({ ...f, open: true })), matrix: new THREE.Matrix4() }], { height: () => 0 }, 0.4)!.attributes.shade; for (let i = 0; i < bare.count; i++) assert.equal(bare.getW(i), 0, 'none at a rock that lies in the open');
+});
+void test('sand meets a leaning side at the height it lies there, and leaves no trench', () => {
+  const cone = new THREE.CylinderGeometry(0.4, 1.2, 1.6, 48, 8).translate(0, 0.4, 0), at = (y: number) => faceOf(cone.attributes.position.array, cone.index!.array, 0, 0, y, 0)!; // 5 cm nearer for every 10 cm up
+  for (const y of CUTS) for (const r of at(y)) assert.ok(Math.abs(r - (1 - y / 2)) < 0.02, `${y}: ${r}`);
+  assert.equal(faceOf(cone.attributes.position.array, cone.index!.array, 0, 0, 3, 0), null); const feet = [{ x: 0, z: 0, reach: at(0), rings: CUTS.map((y) => ({ y, reach: at(y) })) }];
+  for (const sunk of [0, 0.15]) { const p = rockFeet([{ feet, matrix: new THREE.Matrix4().makeTranslation(3, -sunk, 2) }], { height: () => 0 }, 0.4)!.attributes.position; for (let i = 2; i < p.count; i += 7) { const off = Math.hypot(p.getX(i) - 3, p.getZ(i) - 2) - (1 - (p.getY(i) + sunk) / 2); assert.ok(off > 0 && off < 0.05, `${off}`); } }
+});
+void test('a rock is the same on every visit, whether it was drawn before it got its shape or not', () => {
+  const shape = (drawn: boolean) => { const g = new THREE.IcosahedronGeometry(1, 1).translate(0, 0.7, 0), mesh = new THREE.Mesh(g), at = new THREE.Group(), strewn = new Strewn(); at.position.set(31, 0, -7); at.add(mesh); if (drawn) at.updateMatrixWorld(true); strewn.dress([mesh], [], ['#6b5c55']); const p = Array.from(mesh.geometry.attributes.position.array); assert.notEqual(mesh.geometry, g); strewn.undress(); return p; };
+  assert.deepEqual(shape(false), shape(true));
+});
+void test('a rock in the open is tipped to one side; one that people stand before is not', () => {
+  const box = new THREE.Vector3(1.6, 1.2, 1.4), over = (hard: boolean) => { let most = 0; for (let seed = 1; seed < 9; seed++) { const g = finish(rockWork(seed, box, 40, false, 0.3, undefined, hard)), p = g.attributes.position, out = (low: number, high: number) => { const far = Array(12).fill(0); for (let i = 0; i < p.count; i++) if (p.getY(i) > low && p.getY(i) < high) { const k = Math.floor((Math.atan2(p.getZ(i), p.getX(i)) / (Math.PI * 2) + 1) * 12) % 12; far[k] = Math.max(far[k], Math.hypot(p.getX(i), p.getZ(i))); } return far; }, foot = out(-0.1, 0), up = out(0.2, 0.3); most += Math.max(...up.map((r, k) => r - foot[k])); } return most / 8; };
+  assert.ok(over(true) > over(false) + 0.02, `${over(true)} ${over(false)}`);
+});
+void test('a stone that the world moves takes its finer copy along in the same frame, and its sand', () => {
+  const pool = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1).translate(0, 0.7, 0), new THREE.MeshStandardMaterial(), 3), eye = new THREE.Vector3(0, 1.6, 0), m = new THREE.Matrix4(), strewn = new Strewn(); [2, 5, 200].forEach((x, i) => pool.setMatrixAt(i, m.makeTranslation(x, 0, 0)));
+  new THREE.Group().add(pool); while (strewn.dress([pool], [], ['#6b5c55'])); strewn.nearest(eye, true); const near = strewn.group.children[0] as THREE.InstancedMesh, at = (i: number) => { near.getMatrixAt(i, m); return m.elements[12]; }; assert.equal(near.count, 2); assert.equal(at(0), 2);
+  strewn.nearest(eye, false); const kept = near.instanceMatrix.version; strewn.nearest(eye, false); assert.equal(near.instanceMatrix.version, kept, 'nothing moved: no work');
+  pool.setMatrixAt(0, m.makeTranslation(3, 1, 0)); pool.instanceMatrix.needsUpdate = true; strewn.nearest(eye, false); assert.equal(at(0), 3);
+  pool.setMatrixAt(0, m.makeTranslation(300, 0, 0)); pool.instanceMatrix.needsUpdate = true; strewn.nearest(eye, false); assert.equal(near.count, 1); assert.equal(at(0), 5); strewn.dispose();
+});
+void test('the shade behind a small stone is as light as other shade: the sky still shines there', () => {
+  const noon = stoneShade(3, 1.2); assert.ok(noon > 0.5 && noon < 0.75, `${noon}`); assert.ok(stoneShade(0.6, 1) < noon); assert.equal(stoneShade(0, 1), 0); assert.ok(stoneShade(100, 0) <= 0.9);
 });
 void test('sand at rocks is laid a few a frame, the nearest first, and what lies there stays while the ground is made anew', () => {
   const feet = [{ x: 0, z: 0, reach: Array(AROUND).fill(0.6) }], at = (x: number) => ({ feet, matrix: new THREE.Matrix4().makeTranslation(x, 0, 0) }), laid = new RockFeet(), group = new THREE.Group(), sand = new THREE.MeshStandardMaterial(); let high = 0;
