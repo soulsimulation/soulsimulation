@@ -36,6 +36,16 @@ export function roamOf(f: ReadonlyMap<number, unknown>, encode: (v: unknown) => 
   const now = change instanceof Map && change.size ? { change: encode(change), since: Number(change.get(1)) } : {};
   return { roam: { walk: encode(walk), ...now } };
 }
+/** `rec` as it is, when the replica `roamAt` is of can say where the thing is; else no longer as one the world moves. The
+ *  replica is the world's own copy: an older one has no such reading, or none of this walk, and then the thing stands where it
+ *  was placed, like any other. */
+export function ifRead<T extends { roam?: Roam }>(rec: T, roamAt: RoamAt | undefined): T {
+  const r = rec.roam;
+  if (!r) return rec;
+  try { if (roamAt?.(r.walk, r.change ?? none, BigInt(r.since ?? 0), BigInt(STEP_US), 1).length === ROW) return rec; } catch { /* it refuses the walk */ }
+  delete rec.roam;
+  return rec;
+}
 
 const none = new Uint8Array(), nowhere = () => new Float64Array(ROW).fill(NaN);
 /** `count` rows from step `first` on. */

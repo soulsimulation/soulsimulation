@@ -1,7 +1,7 @@
 // #10179: which rows the reader's worker reads of a thing the world itself moves, and when it reads them again.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AHEAD_US, CHANGE, MOST, Moving, ROW, roamOf, rowsOver, STEP_US, WALK, type RoamAt } from './moving.ts';
+import { AHEAD_US, CHANGE, ifRead, MOST, Moving, ROW, roamOf, rowsOver, STEP_US, WALK, type RoamAt } from './moving.ts';
 
 const bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v instanceof Map ? [...v].map(String) : v));
 /** A walk whose rows say when they are for, and whether a change was given. */
@@ -17,7 +17,15 @@ const all = { has: () => true };
 test('a record with no walk, or an emptied one, is no such thing', () => {
   assert.deepEqual(roamOf(new Map(), bytes), {});
   assert.deepEqual(roamOf(new Map([[WALK, new Map()]]), bytes), {});
-  assert.equal(roamOf(new Map<number, unknown>([[WALK, new Map([[5, 1]])], [CHANGE, new Map([[1, 7_000_000n]])]]), bytes).roam?.since, 7_000_000);
+  const walks = new Map<number, unknown>([[WALK, new Map([[5, 1]])], [CHANGE, new Map([[1, 7_000_000n]])]]);
+  assert.equal(roamOf(walks, bytes).roam?.since, 7_000_000);
+  // it is one only when the world's replica can say where it is
+  const one = () => ({ id: 'a', ...roamOf(walks, bytes) });
+  assert.deepEqual(ifRead(one(), roamAt), one());
+  assert.deepEqual(ifRead({ id: 'b' }, undefined), { id: 'b' });
+  assert.deepEqual(ifRead(one(), undefined), { id: 'a' }, 'an older one has no such reading');
+  assert.deepEqual(ifRead(one(), () => { throw Error('roam-malformed'); }), { id: 'a' }, 'it refuses the walk');
+  assert.deepEqual(ifRead(one(), () => []), { id: 'a' }, 'it answers nothing');
 });
 
 test('rows go on from where they were read, a little ahead of the world; a new thing has none from before it was there', () => {

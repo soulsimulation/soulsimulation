@@ -11,7 +11,7 @@ import {shapeFields} from './source/shape-fields.ts';
 import {publicSoul,type NodeRec} from './source/source.ts';
 import {gestureEvent,type Gestures} from './source/move-record.ts';
 import {courseOf} from './course-samples.ts';
-import {roamOf} from './source/moving.ts';
+import {ifRead,roamOf,type RoamAt} from './source/moving.ts';
 
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -75,10 +75,11 @@ function bundleSouls(bundle: unknown): Map<string, string> {
   return out;
 }
 
-/** Reads the timeline nodes of a decoded bundle: each by `nodeRec`, a Soul's body with its Soul, as the live page has it. */
-export function nodesOf(bundle: unknown): (n: Map<number, unknown>) => ReturnType<typeof nodeRec> {
+/** Reads the timeline nodes of a decoded bundle: each by `nodeRec`, a Soul's body with its Soul, as the live page has it.
+ *  `roamAt`: the replica's, which says where a thing the world itself moves is. */
+export function nodesOf(bundle: unknown, roamAt?: RoamAt): (n: Map<number, unknown>) => ReturnType<typeof nodeRec> {
   const souls = bundleSouls(bundle);
-  return (n) => { const rec = nodeRec(n), soul = souls.get(rec.id); return soul ? { ...rec, soul } : rec; };
+  return (n) => { const rec = ifRead(nodeRec(n), roamAt), soul = souls.get(rec.id); return soul ? { ...rec, soul } : rec; };
 }
 
 /** #10286: what the bodies did with themselves over a decoded bundle (a nod, a wave, a sit; a run cut short), at each time a record
