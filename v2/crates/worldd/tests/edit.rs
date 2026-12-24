@@ -2091,12 +2091,7 @@ fn i10541_a_fence_a_road_and_a_pier_two_kilometres_out_are_written() {
     let boards = put(5, &floor, Ref::New(4), vec![(F_SURFACES, boards)]);
     // Refused, with nothing written: longer ones there, and the same ones on a thing that is not drawn so.
     let version = w.live.version();
-    let undrawn = put(
-        1,
-        &thing,
-        on,
-        vec![(F_SOLIDS, boxed(-1_990_000, 10_000))],
-    );
+    let undrawn = put(1, &thing, on, vec![(F_SOLIDS, boxed(-1_990_000, 10_000))]);
     for (ops, at) in [
         (vec![fence(1_100_000)], 0),
         (vec![road.clone(), deck(-399_999)], 1),
