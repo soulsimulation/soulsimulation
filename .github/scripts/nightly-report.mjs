@@ -104,9 +104,11 @@ const expected = {
     [BAY]: ['join order', 'fourth a minute late', 'join from 15 m', 'stock from the plan', 'stock 0.3 m off',
       'one leaves, a fifth joins', 'bystander', 'a stranger by the way', 'stock 0.2 m off',
       'stock 0.2 m off, a quarter round', 'stock 0.2 m off, half round', 'stock 0.2 m off, three quarters round',
-      'stock 0.3 m off, half round', 'bay turned by 37 degrees', 'somebody walks into the way', 'somebody just beyond the place'],
+      'stock 0.3 m off, half round', 'bay turned by 37 degrees', 'somebody walks into the way', 'somebody just beyond the place',
+      'onlookers'],
     [SHADE]: ['the shade', 'the shade, its cloth behind it', 'the shade, stock from the plan',
-      'shade turned by 37 degrees', 'the shade, one leaves, a fifth joins', 'the shade, somebody in the way'],
+      'shade turned by 37 degrees', 'the shade, one leaves, a fifth joins', 'the shade, somebody in the way',
+      'onlookers, the shade'],
   },
   [CLIENT]: { [BAY]: ['1', '2', '3', '4', '5'], [SHADE]: ['1'] },
 };
