@@ -1,0 +1,70 @@
+name: trial-n23-inbox2
+on:
+  push:
+    branches: [trial/n23-inbox2]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo fmt --all; echo "FMT-PATCH-BEGIN"; git diff; echo "FMT-PATCH-END"; test -z "$(git diff --name-only)"; f=$?
+          bin() { cargo test --locked -p gatewayd --lib --no-run --message-format=json 2>/tmp/err | jq -r 'select(.executable!=null and .profile.test==true)|.executable' | tail -1; }
+          b=$(bin); [ -n "$b" ] || { tail -60 /tmp/err; exit 1; }; cp "$b" /tmp/after
+          cargo clippy --locked -p gatewayd --all-targets -- -D warnings 2>&1 | grep -v 'Checking\|Compiling' | tail -60; c=${PIPESTATUS[0]}
+          git checkout -q HEAD -- crates/gatewayd
+          held() { python3 - <<'PY'
+          p='crates/gatewayd/src/inbox_tests.rs'; t=open(p).read()
+          a='        away.runtime.left(grant(), ms);\n'; assert t.count(a)==1
+          open(p,'w').write(t.replace(a,'        tokio::time::sleep(std::time::Duration::from_millis(200)).await;\n'+a))
+          PY
+          }
+          held; cp "$(bin)" /tmp/after-held; git checkout -q HEAD -- crates/gatewayd
+          git checkout -q origin/main -- crates/gatewayd; cp "$(bin)" /tmp/before
+          held; cp "$(bin)" /tmp/before-held; git checkout -q origin/main -- crates/gatewayd
+          cmp /tmp/before /tmp/after && echo SAME
+          echo "nproc $(nproc)"
+          mkdir -p ../.local
+          # One copy: its own scratch folder (the tests name it by the source's), so copies do not share files.
+          one() { mkdir -p /tmp/disk/$(basename $2); sudo unshare -m bash -c "mount --bind /tmp/disk/$(basename $2) $PWD/../.local && cd $PWD/crates/gatewayd && exec setpriv --reuid=$(id -u) --regid=$(id -g) --clear-groups env RUST_BACKTRACE=0 $1 ${ONLY:-i10063}" > "$2" 2>&1; echo $? >> "$2.exit"; }
+          many() { # <name> <binary> <copies> <spinning programs>
+            rm -rf /tmp/out /tmp/disk; mkdir /tmp/out; pids=; for i in $(seq 1 $4); do (while :; do :; done) & pids="$pids $!"; done; for i in $(seq 1 ${5:-0}); do (while :; do dd if=/dev/zero of=/tmp/dd$i bs=1M count=8 conv=fsync 2>/dev/null; done) & pids="$pids $!"; done
+            t=$(date +%s); own=; for i in $(seq 1 $3); do one $2 /tmp/out/$i & own="$own $!"; done; wait $own
+            [ -n "$pids" ] && kill $pids 2>/dev/null; wait 2>/dev/null
+            echo "LOAD $1: $3 copies, $4 spinning, $(($(date +%s)-t)) s: $(grep -Lx 0 /tmp/out/*.exit | wc -l) copies red; $(cat /tmp/out/* | grep -c '^test .*i10063.*ok$') tests ok, $(cat /tmp/out/* | grep -c '^test .*i10063.*FAILED$') failed"
+            cat /tmp/out/* | grep -A1 'panicked at' | grep -v '^--' | sed 's/^thread .* panicked at/panicked at/' | paste - - | sort | uniq -c | sort -rn | head -12
+          }
+          many before-held /tmp/before-held 1 0
+          many after-held /tmp/after-held 1 0
+          export ONLY=i10063_the_question_rests_for_a_soul_that_went_without_a_body
+          for r in 1 2 3 4 5 6; do many before /tmp/before 100 100 8; done
+          for r in 1 2 3 4 5 6; do many after /tmp/after 100 100 8; done
+          unset ONLY
+          many after-all /tmp/after 60 64 8
+          git checkout -q HEAD -- crates/gatewayd
+          cargo test --locked -p gatewayd --lib 2>&1 | grep 'test result\|FAILED\|panicked' | tail; a=${PIPESTATUS[0]}
+          echo "EXITS fmt=$f gatewayd=$a clippy=$c"
+          test "$f$a$c" = 000
