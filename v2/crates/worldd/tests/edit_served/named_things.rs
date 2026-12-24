@@ -225,13 +225,17 @@ pub(super) async fn room_of(
 }
 
 impl Room {
-    /// The world stopped, its folder given to `change`, and served again with the same Souls. Its creator is gone.
+    /// The world stopped, its folder given to `change`, and served again with the same Souls, from its folder alone: no
+    /// store, and its creator gone.
     pub(super) fn again(&mut self, change: impl FnOnce(&Path)) {
         self._s.child.kill().unwrap();
         self._s.child.wait().unwrap();
         change(&self.w.dir);
-        let socket = self.w.dir.with_file_name(format!("r{}", self.hands[0].sequence));
-        self._s = serve(&self.w, &socket, &self.w.dir.with_file_name("bucket"));
+        let socket = self
+            .w
+            .dir
+            .with_file_name(format!("r{}", self.hands[0].sequence));
+        self._s = serve_with(&self.w, &socket, None);
         self._s.line("listening ", 120);
         for h in &mut self.hands {
             let mut again = Hand::new(&socket, &self.w, h.soul);

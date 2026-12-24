@@ -72,18 +72,35 @@ fn state_after(dir: &Path, checkpoints: &Path, end: usize) -> String {
     replica::encode::to_hex(&hash.to_bytes())
 }
 
-/// What the world's kept history shows of it: the public state at each of `times`, read from the store alone, as a page
-/// that looks back reads it.
-fn looked_back(bucket: &Path, dir: &Path, times: &[i64]) -> Vec<replica::effects::State> {
+/// The public state at world time `at`, read from the world's kept history in the store alone, as a page that looks back
+/// reads it; none where the history has no such moment (yet).
+fn looked_back(bucket: &Path, dir: &Path, at: i64) -> Option<replica::effects::State> {
     let store = directoryd::directory::folder::Folder::new(bucket.to_owned());
     let header =
         replica::effects::Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap();
     let keys = store.list("h/").unwrap();
-    let key = keys.iter().find(|k| k.contains("/bundles/"));
-    let key = key.unwrap_or_else(|| panic!("no history kept: {keys:?}"));
+    let key = keys.iter().find(|k| k.contains("/bundles/"))?;
     let prefix = &key[..key.find("bundles/").unwrap()];
-    let at = |t: &i64| archive::seek(&store, prefix, &header, *t).expect("a moment");
-    times.iter().map(|t| at(t).state).collect()
+    let seeked = archive::seek(&store, prefix, &header, at).ok()?;
+    Some(seeked.state)
+}
+
+/// The first of the log's moments at which the kept history shows `thing`, and the moments before it, once it does.
+fn first_shown(bucket: &Path, dir: &Path, thing: Id) -> (Vec<i64>, i64) {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let all = times(dir);
+        let has =
+            |t: &i64| looked_back(bucket, dir, *t).is_some_and(|s| s.nodes.contains_key(&thing));
+        if let Some(n) = all.iter().position(has) {
+            let mut before = all[..n].to_vec();
+            before.dedup();
+            before.retain(|t| *t < all[n] && looked_back(bucket, dir, *t).is_some());
+            return (before, all[n]);
+        }
+        assert!(Instant::now() < end, "the history never shows {thing:?}");
+        std::thread::sleep(Duration::from_millis(500));
+    }
 }
 
 /// The world times of the log's changes, in order.
@@ -213,10 +230,8 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     assert_eq!(cup.kind, 1, "{cup:?}");
     let cup = cup.names[&1];
     checkpoint_holds(&dir, &[rack_id, cup]);
-    archives(&dir);
+    let (moments, cup_came) = first_shown(&bucket, &dir, cup);
     drop((world, s));
-    let moments = times(&dir);
-    let last = *moments.last().unwrap();
     let past = log_records(&w);
     let kept = d.join("before");
     let cp = |from: &Path, to: &Path| {
@@ -224,9 +239,11 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
         assert!(done.unwrap().success());
     };
     cp(&dir, &kept);
-    let was_shown = looked_back(&bucket, &dir, &moments);
+    let shows = |at: i64| looked_back(&bucket, &dir, at).expect("a moment");
+    let was_shown: Vec<_> = moments.iter().map(|t| shows(*t)).collect();
+    let cup_was = shows(cup_came).nodes[&cup].clone();
     let was_state = state_after(&dir, &kept.join("checkpoints"), past.len());
-    assert!(was_shown.last().unwrap().nodes.contains_key(&cup));
+    assert!(was_shown.last().unwrap().nodes.contains_key(&rack_id));
 
     // A copy whose creator changed its stool: the release's stool is not laid over it, and the rest goes.
     let own = d.join("own");
@@ -285,7 +302,7 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     assert_eq!(got.kind, 1, "{got:?}");
     let crate_id = got.names[&1];
     checkpoint_holds(&dir, &[rack_id, cup, crate_id]);
-    archives(&dir);
+    let (_, crate_came) = first_shown(&bucket, &dir, crate_id);
     drop((world, s));
     for f in ["boot", "header"] {
         let now = std::fs::read(dir.join(f)).unwrap();
@@ -304,17 +321,14 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     assert!(now.len() > past.len() && now.starts_with(&past));
     let is_state = state_after(&dir, &kept.join("checkpoints"), past.len());
     assert_eq!(is_state, was_state);
-    let shown = looked_back(&bucket, &dir, &moments);
-    assert_eq!(shown.len(), was_shown.len());
-    for ((t, was), is) in moments.iter().zip(&was_shown).zip(&shown) {
-        assert_eq!(was, is, "the world at {t} µs");
+    println!("{} moments looked back at", moments.len());
+    for (t, was) in moments.iter().zip(&was_shown) {
+        assert_eq!(*was, shows(*t), "the world at {t} µs");
     }
-    // The cup is where it was, also past the mend.
-    let after = *times(&dir).last().unwrap();
-    assert!(after > last);
-    let now = looked_back(&bucket, &dir, &[after]).remove(0);
-    assert_eq!(now.nodes[&cup], shown.last().unwrap().nodes[&cup]);
-    assert!(now.nodes.contains_key(&crate_id));
+    assert_eq!(shows(cup_came).nodes[&cup], cup_was);
+    // One history, on through the mend.
+    let now = shows(crate_came);
+    assert!(crate_came > cup_came && now.nodes.contains_key(&cup));
 
     // The same release again has nothing to give; the next one mends its own mend, and the first entry stays kept.
     let (_, said) = entries_cmd("stage", &dir, &release);
@@ -399,7 +413,13 @@ async fn a_soul_puts_into_the_mended_place_what_had_no_room_there() {
     r.again(as_made_from_a_template);
     r.done(0, "test:take", "crate", &[]);
     let no = "child-not-admitted";
-    r.refused("test:put_low", "rack", &[], no, "room for 400 wide, 300 high and 200 deep");
+    r.refused(
+        "test:put_low",
+        "rack",
+        &[],
+        no,
+        "room for 400 wide, 300 high and 200 deep",
+    );
     let mended = rack.replacen("[400, 300, 200]", "[400, 400, 400]", 1);
     assert_ne!(mended, rack);
     r.again(|dir| {

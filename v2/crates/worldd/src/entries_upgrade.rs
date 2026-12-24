@@ -1939,7 +1939,10 @@ mod tests {
         for (i, (step, at)) in swapped.iter().enumerate() {
             worldd::boot::fork_fits(at).unwrap_or_else(|e| panic!("{step}: {e}"));
             let has = files(&at.join("entries"));
-            assert!(has == if i < 2 { was.clone() } else { next.clone() }, "{step}");
+            assert!(
+                has == if i < 2 { was.clone() } else { next.clone() },
+                "{step}"
+            );
         }
         for (step, at) in left {
             worldd::boot::fork_fits(&at).unwrap_or_else(|e| panic!("{step}: {e}"));
