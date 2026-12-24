@@ -4461,12 +4461,14 @@ fn archive_parts(
             feed.cut
         );
     }
-    // How far its closed objects reach, for the log's compactor (#3837), and what the open one holds (#9795).
-    let publish = |a: &Archiver<Again>| {
+    // How far its closed objects reach, for the log's compactor (#3837), and no farther than the parts taken since it
+    // began: each of those was found to be the one that is archived ([`Archiver::push`]). And what the open one holds
+    // (#9795).
+    let publish = |a: &Archiver<Again>, place: &Place| {
         measures::ARCHIVE_OPEN.set(a.packer.open_records());
-        closed(a.durable_cursor())
+        closed(a.durable_cursor().min(place.at))
     };
-    publish(&a);
+    publish(&a, &feed.place);
     let mut indexed = a.shelf.writes.bundles;
     // One that began anew publishes nothing of the day it is in until it has taken every part it had taken before, so what
     // viewers have stays as long as it was; then at once, also when no part comes, and has caught up
@@ -4496,7 +4498,7 @@ fn archive_parts(
             }
             a.publish_open()?;
             a.shelf.flush()?;
-            publish(&a);
+            publish(&a, &feed.place);
             last.done.store(true, std::sync::atomic::Ordering::Release);
             loop {
                 std::thread::park();
@@ -4539,7 +4541,7 @@ fn archive_parts(
             a.shelf.flush()?;
             indexed = a.shelf.writes.bundles;
         }
-        publish(&a);
+        publish(&a, &feed.place);
         let due = match feed.place.ended {
             0 => viewed.elapsed() >= VIEWS_EVERY,
             _ => feed.place.at >= feed.place.furthest,
@@ -5875,7 +5877,8 @@ fn serve(args: &[String]) -> R<()> {
     .map_err(|e| format!("the text store: {}", refusal(e)))?;
     let text = Arc::new(text);
     worldd::words::tell(&text, 0);
-    let mend = worldd::words::mend(&text);
+    let first = resumed.is_none() && !answers::ticked(&found.records);
+    let mend = worldd::words::mend(&text, first);
     // A removal of a person's words asked while the world runs, taken on a thread of its own (W7, `worldd::removal`).
     worldd::removal::watch(dir.clone(), Arc::clone(&text)).map_err(|e| e.to_string())?;
     let (mut off, with) = match &bucket {
@@ -8158,6 +8161,11 @@ mod tests {
 
         /// [`Staged::new`], only its first `most` parts in its log yet.
         fn logging(name: &str, fork: bool, most: usize) -> Staged {
+            Self::living(name, fork, most, u64::MAX)
+        }
+
+        /// [`Staged::logging`], a life of the same world that goes another way from tick `alike` on.
+        fn living(name: &str, fork: bool, most: usize, alike: u64) -> Staged {
             use archive::script;
             use sim::checkpoint::{Blobs, Checkpoints};
             let dir = std::env::temp_dir().join(format!("{name}-{fork}-{}", std::process::id()));
@@ -8183,7 +8191,7 @@ mod tests {
                 ArchiveBase::read(w.header.stored(), &bytes).unwrap()
             });
             for t in 0..180u64 {
-                script::tick(&mut w, t * 60, 2, 30 * 20);
+                script::tick(&mut w, t * 60, if t < alike { 2 } else { 3 }, 30 * 20);
             }
             let parts = made.borrow().clone();
             let most = most.min(parts.len());
@@ -8887,6 +8895,54 @@ mod tests {
             second.is_whole(&again, &what);
             let _ = std::fs::remove_dir_all(&first.dir);
             let _ = std::fs::remove_dir_all(&second.dir);
+        }
+    }
+
+    /// #9833: the archive holds what another life of the world wrote after a start they share. The archiver finds it at
+    /// the first part that differs: it ends for good and `health.json` says so, nothing is added, and the compactor is
+    /// never told that those parts are archived, so the log keeps its own.
+    #[test]
+    fn i9833_an_archive_of_another_life_is_told_and_the_log_keeps_its_own() {
+        use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        for fork in [false, true] {
+            let other = Staged::new("archiver-other", fork);
+            let own = Staged::living("archiver-own", fork, usize::MAX, 90);
+            let both = other.parts.iter().zip(&own.parts);
+            let shared = both.take_while(|(a, b)| a == b).count();
+            assert!(shared > 0 && shared < own.parts.len(), "{shared}");
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let mut work = other.at_work(&s, "w");
+            for (n, p) in other.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            work.ends().1.expect("the other life is archived");
+            let private = || -> Vec<String> {
+                let keys = s.paths().into_iter();
+                keys.filter(|k| k.contains("/archive/")).collect()
+            };
+            let held = private();
+            let reach = Arc::new(AtomicU64::new(0));
+            let told = Arc::clone(&reach);
+            let closed = move |n| {
+                told.fetch_max(n, SeqCst);
+            };
+            let mut work = own.at_work_with(&s, "w", Box::new(|| Ok(())), closed);
+            for (n, p) in own.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            until("it ends", || work.thread.is_finished());
+            let e = work.ends().1.expect_err("it ends");
+            let want = format!("record {shared} is archived with other bytes");
+            assert_eq!((e.name, e.detail), ("archive-source-mismatch", want));
+            let said = measures::ARCHIVE.said();
+            let want = "{\"state\":\"stopped\",\"fault\":\"archive-source-mismatch: ";
+            assert!(said.starts_with(want), "fork {fork}: {said}");
+            assert_eq!(private(), held, "fork {fork}: nothing is added");
+            let reach = reach.load(SeqCst);
+            assert!(reach <= shared as u64, "fork {fork}: {reach} of {shared}");
+            let _ = std::fs::remove_dir_all(&other.dir);
+            let _ = std::fs::remove_dir_all(&own.dir);
         }
     }
 
