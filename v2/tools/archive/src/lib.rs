@@ -1369,6 +1369,10 @@ struct Shelved {
     hash: [u8; 32],
 }
 
+/// The most older copies one call of [`Shelf::let_go`] removes. A store that refused for a day leaves thousands due at
+/// once; what is to be saved, and a stop's last window, wait for one call and not for all of them.
+pub const LET_GO_MOST: usize = 16;
+
 /// How far an older copy of an open minute is on its way out ([`Shelf::let_go`]).
 enum Older {
     /// The stored index may name it still.
@@ -1457,7 +1461,8 @@ impl<S: Store> Shelf<S> {
     }
 
     /// #10267: removes the older copies of open minutes that the stored index has not named for `grace` at `now` (the
-    /// caller's clock, counted from the first call after that index), once `may` allows it; how many. A running world
+    /// caller's clock, counted from the first call after that index), once `may` allows it, at most [`LET_GO_MOST`] of them,
+    /// and none that `named` says another index than the stored one names still; how many. A running world
     /// publishes its open minute every few seconds, each time whole and under a new hash, and only a start removed what
     /// it left. Never what the index names, nor a finished minute under its start alone. At the first refusal it ends:
     /// that copy and the others due are due again after `grace` once more. What a stop leaves, the next start removes
@@ -1466,6 +1471,7 @@ impl<S: Store> Shelf<S> {
         &mut self,
         now: std::time::Instant,
         grace: std::time::Duration,
+        named: impl FnOnce(&S) -> BTreeSet<String>,
         may: impl FnOnce(&S) -> R<()>,
     ) -> R<usize> {
         let mut due = Vec::new();
@@ -1478,12 +1484,16 @@ impl<S: Store> Shelf<S> {
                 Older::Named | Older::Since(_) => {}
             }
         }
+        if !due.is_empty() {
+            let named = named(&self.store);
+            due.retain(|key| !named.contains(key));
+        }
         if due.is_empty() {
             return Ok(0);
         }
         let mut gone = 0;
         let done = may(&self.store).and_then(|()| {
-            for key in &due {
+            for key in due.iter().take(LET_GO_MOST) {
                 match self.store.delete(key) {
                     Err(e) if e.name != "store-cannot-delete" => return Err(e),
                     _ => gone += 1,
@@ -1494,8 +1504,10 @@ impl<S: Store> Shelf<S> {
         for key in &due[..gone] {
             self.older.remove(key);
         }
-        for key in &due[gone..] {
-            self.older.insert(key.clone(), Older::Since(now));
+        if done.is_err() {
+            for key in &due[gone..] {
+                self.older.insert(key.clone(), Older::Since(now));
+            }
         }
         done
     }
