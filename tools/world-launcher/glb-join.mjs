@@ -41,7 +41,7 @@ const textured = (v, to) => (Array.isArray(v) ? v.map((x) => textured(x, to)) : 
   ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k.endsWith('Texture') && Number.isInteger(x?.index) ? { ...textured(x, to), index: to(x.index) } : textured(x, to)])) : v);
 
 /**
- * `models`: `{bytes, name, kind?, licence?, at: [[position, turn], ...]}` (metres; a glTF turn `[x, y, z, w]`). The file's
+ * `models`: `{bytes, name, kind?, credit?, at: [[position, turn], ...]}` (metres; a glTF turn `[x, y, z, w]`). The file's
  * origin is `origin` (`[x, z]`) on the ground; `without` is what the caller already left out. Answers `{bytes, left}`.
  */
 export function joinGlbs({ name, models, origin = [0, 0], extras = {}, without = [] }) {
@@ -77,7 +77,7 @@ export function joinGlbs({ name, models, origin = [0, 0], extras = {}, without =
       ...(p.extensions?.KHR_draco_mesh_compression ? { extensions: { ...p.extensions, KHR_draco_mesh_compression: view(p.extensions.KHR_draco_mesh_compression) } } : {}) })) })));
     for (const x of j.extensionsUsed ?? []) used.add(x);
     for (const x of j.extensionsRequired ?? []) needed.add(x);
-    for (const c of [m.licence, j.asset?.copyright]) if (c) credits.add(`${m.name}: ${c}`);
+    for (const c of [m.credit, j.asset?.copyright]) if (c) credits.add(`${m.name}: ${c}`);
     const copy = (i, depth = 0) => {
       if (depth > 64) throw new Error('nodes-too-deep');
       const { children, mesh, camera: _c, skin: _s, ...n } = j.nodes[i], at = nodes.push(null) - 1;
@@ -93,7 +93,7 @@ export function joinGlbs({ name, models, origin = [0, 0], extras = {}, without =
     }
   }
   out.buffers[0].byteLength = size;
-  // the file says what it lacks and what it allows, wherever it is passed on
+  // the file says what it lacks, wherever it is passed on
   const lacks = [...without, ...left];
   if (lacks.length) nodes[0].extras.leftOut = lacks;
   if (!size) out.buffers.shift();
