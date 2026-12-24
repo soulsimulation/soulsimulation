@@ -1738,6 +1738,12 @@ impl Forms {
             .collect()
     }
 
+    /// Whether `body`'s run has a place still to take, or is taking it now (#10315).
+    pub fn to_a_place(&self, body: Id) -> bool {
+        let run = self.by_body.get(&body).and_then(|r| self.runs.get(r));
+        run.is_some_and(|fr| (fr.runner.ahead().iter()).any(|s| matches!(s, Step::Sit { .. })))
+    }
+
     /// Whether `body` has a run open, or an act waiting for one (#4187).
     pub fn running(&self, body: Id) -> bool {
         self.by_body.contains_key(&body) || self.waiting.contains_key(&body)
