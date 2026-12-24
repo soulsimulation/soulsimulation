@@ -5476,13 +5476,16 @@ impl Assembly {
                             && feeds
                                 .get(&activity)
                                 .is_some_and(|s| s.tried.deferred.get() && s.sought == sought());
+                        let place = std::cell::OnceCell::new();
                         // #9142: a clear place it is not held from the whole way, with those apart where they stand.
                         let unheld = std::cell::Cell::new(None);
                         let mut whence = || {
                             let reads = || Some((feed.reads)(tree));
                             if !brought {
                                 if feed.apart.is_empty() {
-                                    return Some(fed_from(&*tree, end, from.0, feed));
+                                    return Some(
+                                        *place.get_or_init(|| fed_from(&*tree, end, from.0, feed)),
+                                    );
                                 }
                                 // #9142: with members apart to take it over, a place it is held from the whole way.
                                 let spots = |s: &Sought| over::places(s.from.0, s.end, feed);
