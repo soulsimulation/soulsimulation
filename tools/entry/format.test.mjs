@@ -507,14 +507,3 @@ test('#10175: a kind states 1 to 16 tops, each within its bounds but for 50 mm',
   assert.deepEqual([table([]), table(row), table(Array(17).fill(row))], [['geometry.tops'], ['geometry.tops'], ['geometry.tops']]);
   for (const past of [{top_mm: 800}, {size_mm: [1400, 770]}, {at_mm: [0, 100]}]) assert.deepEqual(table([row, {...row, ...past}]), ['geometry.tops.1']);
 });
-
-test('#10434: every number of a kind lies within the range the world takes', () => {
-  const rust = read('v2/crates/replica/src/kinds/defined.rs');
-  const most = /pub const NUMBER_MOST: i128 = ([\d_]+);/.exec(rust)?.[1].replaceAll('_', '');
-  assert.equal(most, String(Number.MAX_SAFE_INTEGER));
-  const cabinet = load('content/kinds/play/arcade_cabinet.json');
-  const form = Object.keys(cabinet.forms)[0], at = (cabinet.forms[form].needs ?? []).length;
-  const asks = n => { const e = copy(cabinet); e.forms[form].needs = [...(e.forms[form].needs ?? []), {need: 'state', field: Object.keys(e.state)[0], at_least: n}]; return F.validateEntry(e).map(f => f.path).filter(p => p.endsWith('at_least')); };
-  for (const n of [Number.MAX_SAFE_INTEGER, -Number.MAX_SAFE_INTEGER]) assert.deepEqual(asks(n), []);
-  for (const n of [2 ** 53, -(2 ** 53)]) assert.ok(asks(n).includes(`forms.${form}.needs.${at}.at_least`));
-});

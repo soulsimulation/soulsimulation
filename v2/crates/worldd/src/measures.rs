@@ -559,7 +559,6 @@ impl Measures {
         );
         HISTORY_EXPORT.json(&mut o);
         HISTORY_COPIES.json(&mut o);
-        HISTORY_KEPT.json("history_kept", &mut o);
         KEPT_WORDS.json("kept_words", &mut o);
         CREATOR.json("creator", &mut o);
         EDIT_CHECKS.json(&mut o);
@@ -1496,12 +1495,6 @@ pub struct Copies(Mutex<Option<(u64, u64, u64)>>);
 
 /// This process's public history copies.
 pub static HISTORY_COPIES: Copies = Copies(Mutex::new(None));
-
-/// What this world's saved history weighs (`history_kept` in `health.json`, #10378): its minutes and the files of large
-/// grounds, `bytes` as its limit counts them, the limit (`most_bytes`) or null, and the world time before which only the
-/// first minute of each hour is kept (`thinned_to_us`) or null. `over`: it weighs more than it may though every hour that
-/// may be thinned is, so nothing more goes. No field until it is weighed first.
-pub static HISTORY_KEPT: Stream = Stream(Mutex::new(String::new()));
 
 impl Copies {
     /// `keys` copies wait now, with `bytes` in memory; `in_store` of them wait without theirs.

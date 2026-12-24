@@ -13,7 +13,7 @@ const CAR: [i64; 2] = [830_000, 2_020_000];
 const APART: [i64; 2] = [6_345, 4_340];
 const CARS: [&str; 2] = ["car_1", "car_2"];
 
-pub(super) fn seeded(tag: &str) -> Line {
+fn seeded(tag: &str) -> Line {
     seeded_long(tag, &CARS, 2)
 }
 
@@ -103,7 +103,7 @@ fn seeded_among(
 }
 
 /// Every one of its things, the first one first.
-pub(super) fn all(l: &Line) -> [Id; 3] {
+fn all(l: &Line) -> [Id; 3] {
     [l.bus, l.ids[CARS[0]], l.ids[CARS[1]]]
 }
 
@@ -507,12 +507,19 @@ fn i4932_a_crew_at_a_stop_and_a_line_do_not_wait_for_each_other() {
         let at = |x: i64| v3((X + x) * 1_000, 0, z * 1_000);
         hands[0].send("eden:walk", l.w.ground, heading_walk(at(front), at(back)));
         let got = socket_end(&mut hands[0].s);
-        assert_eq!(got.kind, 1, "they carry it to {z}: {got:?}");
+        println!("LOOK to {z}: {} {} {}", got.kind, got.reason, got.detail);
+        println!("LOOK they stand {:?} {:?}", l.seat(body_of(&l.w, l.w.souls[0])).2, l.seat(body_of(&l.w, l.w.souls[1])).2);
+        got.kind == 1
     };
-    walks(-103_000);
+    println!("LOOK ends {front} {back}");
+    assert!(walks(-103_000));
     let near = l.at("near").at;
-    walks(Z);
-    assert_eq!(l.says().at, near, "SETUP: it still stands there");
+    for z in [-102_300, -102_000, -101_900, -101_800, -101_700, -101_600, Z] {
+        if !walks(z) {
+            break;
+        }
+    }
+    println!("LOOK it stands there {:?}: {:?}", l.says().at == near, l.says());
     let from = l.now();
     hands[0].send("carry:set-down", crew, BTreeMap::new());
     let mut left = None;

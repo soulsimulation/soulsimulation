@@ -1398,30 +1398,9 @@ struct Got {
     detail: String,
     /// Where a refusal says to stand (its field 9).
     stand: Option<replica::intents::Stand>,
-    /// What an undo left as it is (its field 12).
-    left: Vec<LeftAsIs>,
     version: u64,
     names: BTreeMap<u64, Id>,
     entries: Vec<u64>,
-}
-
-/// A thing, its fact, the fact's field, why it was left, and who or what.
-type LeftAsIs = (Id, String, Option<u64>, String, Option<Id>);
-
-fn read_left(v: &Value) -> LeftAsIs {
-    let Value::Map(m) = v else {
-        panic!("a fact left")
-    };
-    let id = |k| m.get(&k).map(|v| replica::effects::read_id(v).unwrap());
-    let text = |k| match m.get(&k) {
-        Some(Value::Text(t)) => t.as_str().to_owned(),
-        _ => panic!("a text"),
-    };
-    let field = m.get(&3).map(|v| match v {
-        Value::Uint(n) => *n,
-        _ => panic!("a field"),
-    });
-    (id(1).expect("a thing"), text(2), field, text(4), id(5))
 }
 
 fn read_answer(v: &Value) -> Got {
@@ -1454,10 +1433,6 @@ fn read_answer(v: &Value) -> Got {
             _ => String::new(),
         },
         stand: a.get(&9).and_then(replica::intents::Stand::from_value),
-        left: match a.get(&12) {
-            Some(Value::Array(all)) => all.iter().map(read_left).collect(),
-            _ => Vec::new(),
-        },
         version,
         names: match a.get(&6) {
             Some(Value::Map(names)) => names
@@ -4442,8 +4417,6 @@ mod step_out;
 mod take_entry;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
-#[path = "edit_served/undo_after.rs"]
-mod undo_after;
 #[path = "edit_served/undo_first.rs"]
 mod undo_first;
 #[path = "edit_served/undo_places.rs"]

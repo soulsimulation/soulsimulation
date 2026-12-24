@@ -40,8 +40,6 @@ format's whole vocabulary; this page explains them. Examples: [the kettle](../..
 1. **No floating-point number.** Every number is a whole number in a stated unit: lengths in millimetres (`_mm`),
    angles in millidegrees (`_mdeg`), durations in microseconds (`_us` or a field of type `duration`), rates per
    second (`<unit>/s`). The validator reads each number's source, so `1.0` is refused too.
-   A number lies from -9007199254740991 to 9007199254740991, what a page and the world both hold exactly; the world
-   refuses a new or changed definition with another `kind.invalid`, naming where it stands (#10434).
 2. **Nothing in ticks.** A key or unit that counts ticks is refused (contract T5).
 3. **A relation is a link, never an id in a field.** A field cannot hold a Soul, body or node, and no value may be a
    Soul's id. Who speaks, who owns, whose turn it is: a typed link (contract T2).

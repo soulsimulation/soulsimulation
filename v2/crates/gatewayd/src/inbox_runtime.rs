@@ -165,39 +165,6 @@ struct Writing {
     unproven: AtomicU64,
 }
 
-/// Tests: the capture's beats, given one by one by the test and not by the clock, so that what is asked in a beat is
-/// counted in beats, however busy the machine is.
-#[cfg(test)]
-pub(super) struct Beats {
-    given: Semaphore,
-    taken: AtomicU64,
-    /// How many of them the capture is done with.
-    done: watch::Sender<u64>,
-}
-#[cfg(test)]
-impl Beats {
-    pub(super) fn new() -> Self {
-        Self {
-            given: Semaphore::new(0),
-            taken: AtomicU64::new(0),
-            done: watch::channel(0).0,
-        }
-    }
-    /// The capture waits for its next one: it is done with those before.
-    async fn next(&self) {
-        self.done.send_replace(self.taken.load(Ordering::SeqCst));
-        self.given.acquire().await.unwrap().forget();
-        self.taken.fetch_add(1, Ordering::SeqCst);
-    }
-    /// Gives one, and waits until the capture is done with it.
-    pub(super) async fn give(&self) {
-        let nth = self.taken.load(Ordering::SeqCst) + 1;
-        self.given.add_permits(1);
-        let mut done = self.done.subscribe();
-        done.wait_for(|n| *n >= nth).await.unwrap();
-    }
-}
-
 pub struct Runtime {
     store: Mutex<Store>,
     /// #7045: the kept words' writer, a thread of its own. The store syncs each file it writes to disk; a capture that
@@ -216,8 +183,6 @@ pub struct Runtime {
     grace_ms: AtomicU64,
     /// #9515: when it was last handed over to be written how far each Soul's words were heard, Unix ms.
     reached_at: AtomicI64,
-    #[cfg(test)]
-    pub(super) beats: std::sync::OnceLock<Beats>,
     /// #7147: the folder's lock, held for this runtime's life. The writer holds the runtime through each burst it
     /// writes, so the lock is let go only after the last file this runtime writes is on disk.
     _held: File,
@@ -243,8 +208,6 @@ impl Runtime {
             loopback: AtomicBool::new(false),
             grace_ms: AtomicU64::new(30_000),
             reached_at: AtomicI64::new(0),
-            #[cfg(test)]
-            beats: std::sync::OnceLock::new(),
             _held: held,
         });
         let weak = Arc::downgrade(&runtime);
@@ -788,14 +751,6 @@ impl Runtime {
         let hash = self.store().entries()[&grant.to_text()].hash;
         let _ = self.store().register(&grant.to_text(), hash, now() - ms);
     }
-    /// The capture's next beat.
-    async fn beat(&self, every: &mut tokio::time::Interval) {
-        #[cfg(test)]
-        if let Some(beats) = self.beats.get() {
-            return beats.next().await;
-        }
-        every.tick().await;
-    }
     async fn capture(self: &Arc<Self>, gw: &Arc<Gateway>, grant: Grant) {
         let mut subscription: Option<(u64, tokio::sync::mpsc::Receiver<Vec<u8>>)> = None;
         let mut recipient: Option<Recipient> = None;
@@ -861,7 +816,7 @@ impl Runtime {
             }
             tokio::select! {
                 _ = closing.changed() => break,
-                _ = self.beat(&mut retry) => {
+                _ = retry.tick() => {
                     let profile = self.profile(grant);
                     let unchanged = match (&profile, &recipient) {
                         (Profile::Available(name), Some(r)) => r.name == name.trim() && subscription.is_some(),

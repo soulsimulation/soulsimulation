@@ -10,9 +10,6 @@ use replica::schedule::{F_COURSE, F_STEER};
 use sim::courses::driven::{self as way, Make, Swept, pose_of};
 use sim::ground::scene::Solid;
 
-#[path = "driven_undo.rs"]
-mod undone;
-
 /// Where the bicycle stands, where it is steered to and where somebody stands beside its way, and where the box lies that
 /// is moved about, mm.
 const START: [i64; 2] = [20_000, 22_000];

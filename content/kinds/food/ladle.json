@@ -2,9 +2,7 @@
   "format": "souls-entry/1",
   "kind": "eden:ladle",
   "owner": "thing",
-  "state": {
-    "ladles": { "n": 28, "type": "int", "unit": "count", "default": 1, "min": 0, "max": 1, "audience": { "rule": "everyone" } }
-  },
+  "state": {},
   "points": {
     "grip": { "role": "grip", "at_mm": [-110, 40, 0] },
     "bowl": { "role": "contact", "at_mm": [115, 10, 0] }
