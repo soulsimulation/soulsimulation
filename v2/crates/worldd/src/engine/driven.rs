@@ -191,7 +191,7 @@ impl DriveAsk {
     pub fn go_on(&mut self) -> Option<Found> {
         let found = match &mut self.seek {
             Some(seek) if !self.over.load(Ordering::Relaxed) => seek.go(SLICE)?,
-            _ => Found::None(None),
+            _ => Found::Unsure(None),
         };
         self.seek = None;
         Some(found)
@@ -297,7 +297,7 @@ fn nearest(met: &mut Met, by: Option<Micros>, who: Option<Id>) {
 pub fn late() -> Refusal {
     refusal(
         "no-way-in-time",
-        "no way there was found within the act's time, and none is searched for any more; next: steer to a place on the way first",
+        "no way there was found in time, and none is searched for any more; there may be one all the same; next: steer to a nearer place on the way first",
     )
 }
 
@@ -1214,6 +1214,28 @@ impl Engine {
                     Ok(()) => return Ok(()),
                     Err(r) => r,
                 }
+            }
+            Found::Unsure(near) => {
+                let next = near.filter(|p| *p != asked.at).map_or_else(
+                    || "steer to a nearer place on the way first".to_owned(),
+                    |p| {
+                        format!(
+                            "steer to a nearer place on the way first; it can come to ({:.1}, {:.1}) m",
+                            m(p[0]),
+                            m(p[1])
+                        )
+                    },
+                );
+                refusal(
+                    "no-way-in-time",
+                    format!(
+                        "no way from ({:.1}, {:.1}) m to ({:.1}, {:.1}) m was found in time; there may be one all the same; next: {next}",
+                        m(asked.at[0]),
+                        m(asked.at[1]),
+                        m(to[0]),
+                        m(to[1]),
+                    ),
+                )
             }
             Found::None(near) => {
                 let size = [0, 1].map(|k| driven.make.half[k] * 2);

@@ -218,18 +218,17 @@ fn i4932_nothing_is_put_where_a_driven_thing_stands_or_is_about_to_go() {
     y.until(Some(1));
     pass(&y.w, Duration::from_secs(2));
     let stood = y.now();
-    for (seq, what, off) in [(90, "on it as it waits", 0), (120, "beside it", 700)] {
-        for off in [off, -off] {
-            let got = y.put(seq, what, [stood[0] + off, stood[1]]);
-            assert!(refused.contains(&got.reason.as_str()), "{got:?}");
-            if off == 0 {
-                break;
-            }
-        }
+    for (seq, what, off) in [
+        (90, "on it as it waits", 0),
+        (120, "beside it", 700),
+        (150, "on its other side", -700),
+    ] {
+        let got = y.put(seq, what, [stood[0] + off, stood[1]]);
+        assert!(refused.contains(&got.reason.as_str()), "{got:?}");
     }
     y.until(Some(0));
     y.until(None);
-    let got = y.put(150, "where it waited, once it has gone on", stood);
+    let got = y.put(180, "where it waited, once it has gone on", stood);
     assert_eq!(got.kind, 1, "{got:?}");
     let bea = body_of(&y.w, y.w.souls[1]);
     let named = y.waited_for();

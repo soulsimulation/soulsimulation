@@ -319,6 +319,24 @@ fn a_slice_reads_its_share_of_the_ground_and_changes_nothing() {
     }
 }
 
+/// A search that ends because it may read or try no more never says that there is no way.
+#[test]
+fn a_search_cut_short_does_not_say_that_there_is_no_way() {
+    let ground = yard(30, &[solid(10 * M, -2 * M, 200_000, 18 * M)]);
+    let whole = Seek::new(ground.clone(), car(), at(0, 0, 0), [20 * M, 0]);
+    let cut = [(5, usize::MAX), (usize::MAX, 50)].map(|(tries, left)| {
+        let mut s = Seek::new(ground.clone(), car(), at(0, 0, 0), [20 * M, 0]);
+        s.tries = s.tries.min(tries);
+        s.may.left = s.may.left.min(left);
+        s
+    });
+    let ends = |mut s: Seek| (0..10_000).find_map(|_| s.go(16)).expect("it ends");
+    assert!(matches!(ends(whole), Found::Way(_)));
+    for found in cut.map(ends) {
+        assert!(matches!(found, Found::Unsure(Some(_))), "{found:?}");
+    }
+}
+
 #[test]
 fn a_body_in_the_way_is_gone_round_and_its_own_place_is_no_wall() {
     let make = bicycle();

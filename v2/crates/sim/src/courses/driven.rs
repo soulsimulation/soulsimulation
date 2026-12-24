@@ -778,6 +778,9 @@ pub enum Found {
     /// None; and about the nearest place to it that the thing can come to: one it was found a way to, within its own
     /// length of the nearest square of ground that is joined to where it stands. That may be where it stands.
     None(Option<Xz>),
+    /// None within what one search may read and try, so there may be one all the same; and a place on the ground read
+    /// that the thing can come to, the nearest it was found a way to.
+    Unsure(Option<Xz>),
 }
 
 /// The search for a way, in slices ([`Seek::go`]).
@@ -796,6 +799,8 @@ pub struct Seek {
     tries: usize,
     /// Set once no way to the point asked for was found: the search is for the nearest place, and this says so.
     short: bool,
+    /// Set once it was not for want of room that nothing was found, but because one search may read and try no more.
+    cut: bool,
     nearest: Option<(i64, Xz)>,
     /// The ground read from where the thing stands, once nothing is left to try, and what may be read of it.
     out: Option<(Guide, May)>,
@@ -822,6 +827,7 @@ impl Seek {
             been: BTreeMap::new(),
             tries: TRIES_MOST,
             short: false,
+            cut: false,
             nearest: None,
             out: None,
         };
@@ -871,7 +877,7 @@ impl Seek {
             self.tries -= 1;
             if let Some(way) = way {
                 return Some(if self.short {
-                    Found::None(way.last().map(|p| p.at))
+                    self.none(way.last().map(|p| p.at))
                 } else {
                     Found::Way(way)
                 });
@@ -886,8 +892,9 @@ impl Seek {
     /// squares at most before it goes on in the next slice.
     fn ended(&mut self, now: usize) -> Option<Found> {
         let tried = self.nearest.map(|(_, at)| at);
+        self.cut |= self.tries == 0 || self.may.left == 0;
         if self.short {
-            return Some(Found::None(tried));
+            return Some(self.none(tried));
         }
         // From where it stands, square by square toward the point, as far as it goes.
         let (out, may) = self.out.get_or_insert_with(|| {
@@ -899,6 +906,7 @@ impl Seek {
         if let Read::Later = out.far(&self.ground, &self.make, aim, may) {
             return None;
         }
+        self.cut |= may.left == 0;
         let near = out
             .done
             .keys()
@@ -906,12 +914,21 @@ impl Seek {
             .copied();
         let near = near.filter(|s| *s != (0, 0)).map(|s| out.middle(s));
         let Some(near) = near.or(tried) else {
-            return Some(Found::None(None));
+            return Some(self.none(None));
         };
+        let cut = self.cut;
         *self = Seek::new(self.ground.clone(), self.make.clone(), self.from, near);
-        self.short = true;
+        (self.short, self.cut) = (true, cut);
         self.tries = TRIES_MOST / 4;
         None
+    }
+
+    fn none(&self, near: Option<Xz>) -> Found {
+        if self.cut {
+            Found::Unsure(near)
+        } else {
+            Found::None(near)
+        }
     }
 
     /// Whether the thing standing at `p` has come to the point asked for. The nearest place is only named: it lies
