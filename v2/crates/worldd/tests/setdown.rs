@@ -3717,9 +3717,24 @@ fn i10427_a_failed_change_of_body_is_answered_and_the_next_goes_on() {
     let (run, _a, mut b) = serve_built("i10427-body", store, None, world, true);
     b.act(JOIN, None, BTreeMap::new()).expect("Bo joins");
     let body = run.body_of(bo()).expect("born");
-    let look = Value::Map(p(&[(worldd::words::WORDS, Value::Bytes(b"broad-walker".to_vec()))]));
+    // Born between the crate, the vessel and the rack, where a wide body has no room: to open ground first.
+    let s = first_spot();
+    walk_to(&mut b, s.x + 4_000_000, s.z);
+    let look = Value::Map(p(&[(
+        worldd::words::WORDS,
+        Value::Bytes(b"broad-walker".to_vec()),
+    )]));
     refused_then_done(&run, ("wear", body), || {
         b.act("life:wear", None, p(&[(1, look.clone())]))
     });
+    let r = run.replay();
+    let n = r.tree().node(r.tree().handle(body).unwrap()).unwrap();
+    assert_eq!(
+        n.fields().get(&skills::wear::BODY),
+        Some(&Value::Bytes(
+            skills::wear::hash_of(MEDIUM_BODY).expect("a hash").to_vec()
+        )),
+        "in the other body"
+    );
     run.stop();
 }

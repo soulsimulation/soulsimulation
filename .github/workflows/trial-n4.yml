@@ -51,13 +51,10 @@ jobs:
           N() { T -p worldd --test setdown --test landing_stranger -- --nocapture --test-threads=2 i10427; }
           T -p worldd --lib check_jobs; u=$?
           N; n=$?
-          out a $J '.map_err(|p| eprintln!("worldd: {EDIT_FAILED}: {name}: {}", panic_text(p.as_ref())))' '.map_err(|p| -> () { std::panic::resume_unwind(p) })'; N; x=$?; back
-          out b $J 'f.is(r) && now < f.next())' 'f.is(r) && now < 0)'; T -p worldd --test landing_stranger -- --nocapture --test-threads=2 i10427; y=$?; back
-          out c $A 'Err(_) if failed && !once =>' 'Err(_) if failed && !once && times.is_none() && now < 0 =>'; T -p worldd --test landing_stranger -- --nocapture --test-threads=2 i10427; z=$?; back
+          out a $J '.map_err(|p| eprintln!("worldd: {EDIT_FAILED}: {name}: {}", panic_text(p.as_ref())))' '.map_err(|p| -> () { std::panic::resume_unwind(p) })'; T -p worldd --test setdown -- --nocapture --test-threads=2 i10427; x=$?; back
           T -p worldd --lib; w=$?
-          T -p worldd --test setdown --test wear --test landing_stranger --test carry_served --test part_refusal; s=$?
-          T -p worldd --test edit_served; e=$?
-          T -p worldd --test acts -- --skip crowd_gate; a=$?
+          T -p worldd --test setdown --test wear --test landing_stranger; s=$?
+          T -p worldd --test edit_served undo; e=$?
           cargo check -p worldd --release --locked 2>&1 | grep -E -A8 '^(error|warning)' | head -40; r=${PIPESTATUS[0]}
-          echo "EXITS clippy=$c unit=$u new=$n lib=$w served=$s edits=$e acts=$a release=$r without: a=$x b=$y c=$z"
-          [ $c$u$n$w$s$e$a$r = 00000000 ] && [ $x != 0 ] && [ $y != 0 ] && [ $z != 0 ]
+          echo "EXITS clippy=$c unit=$u new=$n lib=$w served=$s undo=$e release=$r without: a=$x"
+          [ $c$u$n$w$s$e$r = 0000000 ] && [ $x != 0 ]

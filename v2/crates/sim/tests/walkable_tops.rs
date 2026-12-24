@@ -1658,6 +1658,321 @@ fn headroom_is_gone_round_past_somebody_who_stands_at_its_end() {
     assert!(!w.arrived && w.ended.is_some(), "{:?} {}", w.ended, w.skill);
 }
 
+/// Two rails 1.90 m up, 1.6 m apart, each 3.1 m long: a body of 2.00 m has a strip between them, open at both ends.
+const RAILS: &str = "[-850,0,50,1550,0,1900,2000],[850,0,50,1550,0,1900,2000]";
+
+/// Whether a body at `p` is under one of them.
+fn under_a_rail(p: Vec3) -> bool {
+    let off = [
+        ((p.x.abs() - 850_000).abs() - 50_000).max(0),
+        (p.z.abs() - 1_550_000).max(0),
+    ];
+    off[0].pow(2) + off[1].pow(2) < 280_000_i64.pow(2)
+}
+
+fn of_height(height_mm: i64) -> replica::kinds::sizes::Build {
+    replica::kinds::sizes::Build {
+        height_mm,
+        ..replica::kinds::sizes::Build::STANDARD
+    }
+}
+
+/// #8145: a body's step beside something too low is the very step it was wherever that is allowed, over many at random,
+/// with nothing there, a wall, and a wall and rails. Where it is refused, the body goes along the edge, half of what it
+/// asked at least and no farther, never back and never under it, or stands as before. A usual body never meets the
+/// difference.
+#[test]
+fn headroom_beside_a_step_changes_no_step_that_is_allowed() {
+    use replica::pose::{ControllerInput, Mode};
+    let wall = || {
+        let solids = "[0,0,1500,50,0,0,2400]";
+        boxes("wall", [0, 2600], [1500, 50], 2400, solids)
+    };
+    let rails = || boxes("rails", [0, 0], [900, 1550], 2000, RAILS);
+    // A generator of whole numbers (xorshift), seeded: the same cases every run.
+    let mut seed = 0x8145_u64;
+    let mut n = |most: i64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        i64::try_from(seed >> 1).unwrap() % (2 * most + 1) - most
+    };
+    for things in [vec![], vec![wall()], vec![wall(), rails()]] {
+        let (t, g, _) = yard(&things, [-7000, -7000, 7000, 7000]);
+        let frame = Frame {
+            node: g,
+            slot: None,
+        };
+        for height in [1750, 2000] {
+            let build = of_height(height);
+            let s = &t.surfaces_for(build.size).unwrap()[&g];
+            let (mut same, mut along, mut stood) = (0, 0, 0);
+            for _ in 0..60_000 {
+                let from = Vec3::new(n(2_500_000), 0, n(3_500_000));
+                let v = Vec3::new(n(3_000_000), 0, n(3_000_000));
+                let Ok(body) = s.place_built(id(2), frame, from, Quat::IDENTITY, build) else {
+                    continue;
+                };
+                let input = ControllerInput {
+                    velocity: v,
+                    mode: Mode::Surface,
+                };
+                let (mut a, mut b) = (body, body);
+                let was = s.step(&mut a, input, TICK, 0);
+                let is = s.step_beside(&mut b, input, TICK, 0, &|_, _| true);
+                if was.is_ok() {
+                    assert_eq!((a, was), (b, is), "{from:?} {v:?}");
+                    same += 1;
+                    continue;
+                }
+                if is.is_err() {
+                    assert_eq!((b, was), (body, is), "{from:?} {v:?}");
+                    stood += 1;
+                    continue;
+                }
+                along += 1;
+                let (p, q) = (body.pose.position, b.pose.position);
+                let d = [q.x - p.x, q.z - p.z];
+                assert!(
+                    s.head_clear(&body, p, q) && !under_a_rail(q),
+                    "{p:?} {v:?} {q:?}"
+                );
+                assert!(d[0] * v.x + d[1] * v.z > 0, "back: {p:?} {v:?} {q:?}");
+                let asked = (v.x.pow(2) + v.z.pow(2)).isqrt() / 20;
+                let went = (d[0].pow(2) + d[1].pow(2)).isqrt();
+                assert!(
+                    (asked / 2 - 3..=asked + 3).contains(&went),
+                    "{went} of {asked}: {p:?} {v:?} {q:?}"
+                );
+            }
+            println!(
+                "{height} mm, {} things: {same} the same, {along} along, {stood} stood",
+                things.len()
+            );
+            assert!(same > 30_000);
+            let low = things.len() == 2 && height == 2000;
+            assert_eq!((along > 200, stood > 0), (low, low));
+            assert!(low || along + stood == 0);
+        }
+    }
+}
+
+/// #8145: who pushes at a rail that is too low for them never gets under it, however long and at whatever slant. Straight
+/// at it, more at it than along it, and in the corner of it and a wall, they stand quite still. One of usual height walks under.
+#[test]
+fn headroom_is_never_pushed_under_little_by_little() {
+    use replica::pose::{ControllerInput, Mode};
+    let solids = "[0,0,2500,50,0,0,2400]";
+    let things = [
+        boxes("rails", [0, 0], [900, 1550], 2000, RAILS),
+        boxes("wall", [0, 1200], [2500, 50], 2400, solids),
+    ];
+    let (t, g, _) = yard(&things, [-7000, -7000, 7000, 7000]);
+    let frame = Frame {
+        node: g,
+        slot: None,
+    };
+    let pushes = |height: i64, from: [i64; 2], v: [i64; 2]| -> Vec<Vec3> {
+        let build = of_height(height);
+        let s = &t.surfaces_for(build.size).unwrap()[&g];
+        let at = Vec3::new(from[0] * 1000, 0, from[1] * 1000);
+        let mut body = s
+            .place_built(id(2), frame, at, Quat::IDENTITY, build)
+            .unwrap();
+        let input = ControllerInput {
+            velocity: Vec3::new(v[0], 0, v[1]),
+            mode: Mode::Surface,
+        };
+        (0..1200)
+            .map(|_| {
+                let _ = s.step_beside(&mut body, input, TICK, 0, &|_, _| true);
+                body.pose.position
+            })
+            .collect()
+    };
+    let still = |places: &[Vec3]| places[600..].iter().all(|p| *p == places[599]);
+    let usual = pushes(1750, [0, 0], [SPEED, 0]);
+    assert!(usual.iter().any(|p| under_a_rail(*p)));
+    for x in [-440, -300, 0, 170, 455] {
+        for side in [1, -1] {
+            let places = pushes(2000, [x, 0], [side * SPEED, 0]);
+            assert!(places.iter().all(|p| !under_a_rail(*p) && p.z == 0));
+            assert!(still(&places), "straight at it, from {x}");
+            // Into the corner of the rail and the wall.
+            for slant in [20, 200, 700, 1_400, 5_000] {
+                let places = pushes(2000, [x, 0], [side * SPEED, slant * 1_000]);
+                let under = places.iter().find(|p| under_a_rail(**p));
+                assert_eq!(under, None, "from {x}, slant {slant}");
+                assert!(places.iter().all(|p| p.z < 1_150_000), "through the wall");
+                let last = places[1199];
+                assert!(still(&places), "from {x}, slant {slant}: {last:?}");
+            }
+            // Out by the open end: past it, the rail is behind them.
+            let places = pushes(2000, [x, 0], [side * 200_000, -SPEED]);
+            let out = places.iter().position(|p| p.z < -1_900_000);
+            let out = out.expect("out by the open end");
+            assert!(places[..out].iter().all(|p| !under_a_rail(*p)));
+        }
+    }
+}
+
+/// #8145: two who go along something too low in the same tick, or one who does while the other goes as it asked, end no
+/// nearer to each other than 315 mm, or than they were: over many at random about two rails that draw together, each
+/// asking for no more than a walk's guard lets it. Some would, were nobody looked at. Who stands a metre higher, on a
+/// deck above, holds nobody off.
+#[test]
+fn headroom_beside_a_step_keeps_two_apart_who_both_go_along_an_edge() {
+    use replica::bodies::{Class, SkillShape, Want};
+    use replica::pose::{ControllerInput, Mode};
+    use sim::controller::{Controller, LANDING_ROOM};
+    let legs = SkillShape {
+        name: replica::encode::Name::new("test:legs").unwrap(),
+        claims: vec![Want::All(Class::Locomotion)],
+        blocks: Vec::new(),
+        cancelled_by: Vec::new(),
+    };
+    let rails = "[-850,0,50,1550,10000,1900,2000],[850,0,50,1550,-10000,1900,2000]";
+    let things = [boxes("rails", [0, 0], [1200, 1600], 2000, rails)];
+    let (t, g, _) = yard(&things, [-7000, -7000, 7000, 7000]);
+    let frame = Frame {
+        node: g,
+        slot: None,
+    };
+    let build = of_height(2000);
+    let surfaces = t.surfaces_for(build.size).unwrap();
+    let s = &surfaces[&g];
+    let asks = |velocity: Vec3| ControllerInput {
+        velocity,
+        mode: Mode::Surface,
+    };
+    // Where the two are after one tick of the controller.
+    let tick = |two: [(Body, Vec3); 2]| {
+        let mut c = Controller::new();
+        for (body, _) in two {
+            c.add_built(common::humanoid(), body, build).unwrap();
+        }
+        let asked = two.map(|(b, v)| (b.id, c.claim(b.id, &legs).unwrap(), asks(v)));
+        assert!(c.set_velocities(&asked).is_empty());
+        c.step(surfaces, TICK, TICK);
+        two.map(|(b, _)| c.body(b.id).unwrap().pose.position)
+    };
+    let mut seed = 0x4215_u64;
+    let mut n = |most: i64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        i64::try_from(seed >> 1).unwrap() % (2 * most + 1) - most
+    };
+    let far = |a: Vec3, b: Vec3| ((a.x - b.x).pow(2) + (a.z - b.z).pow(2)).isqrt();
+    // What the guard lets a walker ask for: toward the other, half of what is beyond the room, or nothing.
+    let guarded = |from: Vec3, v: Vec3, other: Vec3| {
+        let gap = far(from, other).max(1);
+        let toward = (v.x / 20 * (other.x - from.x) + v.z / 20 * (other.z - from.z)) / gap;
+        gap > 100_000 && toward <= (gap - LANDING_ROOM).max(0) / 2 - 10
+    };
+    let (mut some, mut both, mut kept_off, mut nearer) = (0, 0, 0, 0);
+    for _ in 0..1_200_000 {
+        let me = Vec3::new(n(900_000), 0, n(1_500_000));
+        let them = Vec3::new(me.x + n(600_000), 0, me.z + n(600_000));
+        let [v, w] = [(); 2].map(|()| Vec3::new(n(3_000_000), 0, n(3_000_000)));
+        if !guarded(me, v, them) || !guarded(them, w, me) {
+            continue;
+        }
+        let [Ok(a), Ok(b)] = [(2, me), (3, them)]
+            .map(|(k, at)| s.place_built(id(k), frame, at, Quat::IDENTITY, build))
+        else {
+            continue;
+        };
+        let two = [(a, v), (b, w)];
+        let low = two.map(|(mut body, v)| s.step(&mut body, asks(v), TICK, 0).is_err());
+        if low == [false; 2] {
+            continue;
+        }
+        let alone = two.map(|(mut body, v)| {
+            let _ = s.step_beside(&mut body, asks(v), TICK, 0, &|_, _| true);
+            body.pose.position
+        });
+        let [p, q] = tick(two);
+        let least = far(me, them).min(LANDING_ROOM) - 3;
+        assert!(
+            far(p, q) >= least,
+            "{} apart: {me:?} {v:?} to {p:?}, {them:?} {w:?} to {q:?}",
+            far(p, q)
+        );
+        some += 1;
+        both += u32::from(low == [true; 2] && p != me && q != them);
+        nearer += u32::from(far(alone[0], alone[1]) < least);
+        if p == me && alone[0] != me {
+            kept_off += 1;
+            let mut above = b;
+            above.pose.position.y = skills::route::LEVEL;
+            assert_eq!(tick([(a, v), (above, Vec3::ZERO)])[0], alone[0]);
+            above.pose.position.y -= 1;
+            assert_eq!(tick([(a, v), (above, Vec3::ZERO)])[0], me);
+        }
+    }
+    println!(
+        "{some} pairs with a step under a rail: {both} both along it, {kept_off} held off, {nearer} would end too near"
+    );
+    assert!(both > 200 && kept_off > 50 && nearer > 50);
+}
+
+/// #8145: two of 2.00 m set out through the strip between the rails from its two ends and meet there. Each steps aside for
+/// the other and both come to the far end, never under a rail nor nearer to each other than 300 mm. Before, each stopped
+/// at a rail's edge: its step went a little sideways too, and was refused whole.
+#[test]
+fn headroom_beside_the_way_holds_nobody_who_steps_aside_there() {
+    let mut late = Vec::new();
+    for x in [-280, 0, 280] {
+        for z in [-280, 0, 280] {
+            let things = [boxes("rails", [0, 0], [900, 1550], 2000, RAILS)];
+            let (mut t, g, _) = yard(&things, [-7000, -7000, 7000, 7000]);
+            let build = of_height(2000);
+            let frame = Frame {
+                node: g,
+                slot: None,
+            };
+            let at = |p: [i64; 2]| Vec3::new(p[0] * 1000, 0, p[1] * 1000);
+            let (mut r, mut l) = (Runner::new(TICK), Ladder::new());
+            let two = [
+                (id(2), [x, -1833], [0, 1740]),
+                (id(3), [z, 1833], [0, -1740]),
+            ];
+            let bodies = two.map(|(who, from, _)| {
+                let s = &t.surfaces_for(build.size).unwrap()[&g];
+                s.place_built(who, frame, at(from), Quat::IDENTITY, build)
+                    .unwrap()
+            });
+            for body in bodies {
+                r.controller
+                    .add_built(common::humanoid(), body, build)
+                    .unwrap();
+            }
+            for (k, (body, (who, _, to))) in (10_001..).zip(bodies.into_iter().zip(two)) {
+                let legs = walk(&mut r, &mut t, body, SPEED, g, at(to)).expect("a plan");
+                l.add(who, id(k), SPEED, g, at(to), legs);
+            }
+            let mut ticks = 0;
+            while !r.runs.is_empty() && ticks < 600 {
+                l.step(&mut r, &mut t).unwrap();
+                ticks += 1;
+                let [p, q] = two.map(|(who, ..)| r.controller.body(who).unwrap().pose.position);
+                for p in [p, q] {
+                    assert!(!under_a_rail(p), "from {x} and {z}: under it at {p:?}");
+                }
+                let apart = ((p.x - q.x).pow(2) + (p.z - q.z).pow(2)).isqrt();
+                assert!(apart >= 300_000, "from {x} and {z}: {apart} µm apart");
+            }
+            let there = two.map(|(who, ..)| arrived(&r, who).is_some());
+            println!("from {x} and {z}: {there:?} after {ticks} ticks");
+            if there != [true; 2] {
+                late.push((x, z));
+            }
+        }
+    }
+    assert!(late.is_empty(), "never there, from {late:?}");
+}
+
 #[test]
 fn headroom_preflights_track_and_glide_landings_before_departure() {
     use replica::kinds::sizes::Build;
