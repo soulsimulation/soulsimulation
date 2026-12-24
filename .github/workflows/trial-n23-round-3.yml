@@ -1,0 +1,91 @@
+name: trial-n23-round-3
+on:
+  push:
+    branches: [trial/n23-round-3]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  BASE: ee2b0695b1eb4050c29c10fb1ea907ac5b419551
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 80 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo fmt --all; echo "FMT-PATCH-BEGIN"; git diff; echo "FMT-PATCH-END"; test -z "$(git diff --name-only)"; f=$?
+          cargo test --locked -p skills 2>&1 | grep -v 'Compiling\| ok$\|^$' | tail -60; k=${PIPESTATUS[0]}
+          cargo test --locked -p sim --test walk_host --test walk --test crossers -- --nocapture 2>&1 | grep -v 'Compiling\|^$' | tail -160; s=${PIPESTATUS[0]}
+          cargo test --locked -p worldd --test acts -- --nocapture 9252 i10258 round_a_holder blocked_by_whom 2>&1 | grep -v 'Compiling\|^$' | tail -260; w=${PIPESTATUS[0]}
+          cargo clippy --locked -p skills -p sim -p worldd --all-targets -- -D warnings 2>&1 | grep -v 'Checking\|Compiling' | tail -60; c=${PIPESTATUS[0]}
+          echo "ARM: the changed files of the walk round a body as #10258's branch has them"
+          git checkout -q "$BASE" -- crates/skills/src/route.rs
+          cargo test --locked -p worldd --test acts -- --nocapture 9252 i10258 round_a_holder 2>&1 | grep -v 'Compiling\|^$' | tail -260
+          echo "EXITS fmt=$f skills=$k sim=$s worldd=$w clippy=$c"
+          test "$f$k$s$w$c" = 00000
+  slope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 80 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Slope
+        run: |
+          set +e
+          python3 .trial/slope.py; cd v2
+          for arm in change base; do
+            test $arm = base && git show "$BASE:v2/crates/skills/src/route.rs" > crates/skills/src/route.rs
+            echo "ARM $arm"
+            cargo test --locked -p sim --lib -- --exact edit::terrain::tests::n23_a_body_at_a_corner_on_a_slope --nocapture 2>&1 | grep -E 'N23|^error|-->|panicked|test result|refused' | head -120
+          done
+          true
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 80 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Sweep
+        working-directory: v2
+        run: bash ../.trial/sweep.sh
