@@ -35,7 +35,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // panes, #9594
     glass: { centre: 0.10, rim: 0.75, power: 3, bothSidesFrom: tiered(20, 0),
       // thick coloured panes, #9597
-      thickness: 0.2, edge: 1, covered: 0.05, tilt: 0.4, waves: 0.25, lip: 0.6, dust: 0.12, dustWidth: 0.12, body: 0.8, insideSoft: 1.6, lamps: 4, middle: 0.75, rimDepth: 1.3, rimWidth: 0.7, sunlight: 1, sunMiddle: 0.33, lowSunMiddle: 0.7, sunRimWidth: 1.2, sunBright: 1.05, sunHue: 1, sunPale: 0.8 },
+      thickness: 0.2, edge: 1, covered: 0.05, tilt: 0.4, waves: 0.25, lip: 0.6, dust: 0.12, dustWidth: 0.12, body: 0.8, insideSoft: 1.6, lamps: 4, middle: 0.75, rimDepth: 1.3, rimWidth: 0.7, sunlight: 1, sunMiddle: 1.04, lowSunMiddle: 2.2, sunRimWidth: 1.2, sunBright: 0.75, sunHue: 1, sunPale: 1 },
 
     // round glass, #9595
     orbs: { centre: 0.08, rim: 1.32, power: 3, shine: 1.4, mirrorCentre: 0.1, glowByDay: 0, sortEvery: 0.25, roundNearest: tiered(24, 0), finestNearest: tiered(3, 0) },
@@ -89,7 +89,8 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // air, #9944
     air: { tint: '#ffe2c4', beams: 4, open: 0.03, sky: 0.12, glow: 0.015, specks: 800, haze: 5000 },
 
-    // bounce, #9945
+    // light from the ground, #9945
+    bounce: { strength: 1, lamps: 0.5, across: 256 },
 
     // motion, #9946
 

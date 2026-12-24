@@ -5,6 +5,7 @@ import type { PastThings } from './v2-engine/history-feed.ts';
 import {handActuatorFrame,knockContacts,opPoint,HAND_REACH_SECONDS,LOCK_TURN_SECONDS,type HandActuatorMotion} from '../../../mars/viewer/engine/social/hand-motion.ts';
 import {lockPose, paletteTint, applyLook} from './gen-mesh/vocab-look.ts';
 import { drawnMove, still } from './v2-engine/drawn-frame.ts';
+import { drivenThings } from './v2-engine/driven-things.ts';
 import { handStep } from './v2-engine/hand-step.ts';
 import type { LayerLike } from './v2-engine/world-state.ts';
 import {frozenMatrixWorld} from './rendering/FrozenMatrixWorld.ts';
@@ -888,11 +889,13 @@ export class WorldEntityLayer {
     }
   }
   /** Names of world-level god things with a native ride twin: the god's balloons (def carrier + tag balloon). One with no
-   *  name (a new-engine world's balloon, recorded under its thing's id) goes by its id. */
+   *  name (a new-engine world's balloon, recorded under its thing's id) goes by its id. #4932: and the things driven over
+   *  the ground, by their ids: a name may be another thing's too. */
   rideNames(): string[] {
     if (!this.model) return [];
     const out: string[] = [];
     for (const e of this.model.entities.values()) { if (e.in.parent !== 'world') continue; const def = this.model.resolvedDef(e.def) as (StoredDef & { components: Record<string, unknown> }) | undefined; if (def && isRideBalloonDef(def)) out.push(e.name || e.id); }
+    for (const id of drivenThings()) if (this.model.entities.get(id)?.in.parent === 'world') out.push(id);   // #4932
     return out;
   }
   /** D1: native carrier ids of world-level god rides that are not balloons (a ferris wheel, a carousel): the thing stays
@@ -968,8 +971,8 @@ export class WorldEntityLayer {
       for (const e of m.entities.values()) if (e.name && e.in.parent === 'world' && !map.has(e.name)) map.set(e.name, e);
       this.names = { key, size: m.entities.size, map };
     }
-    const top = m.entities.get(name);   // a ride with no name goes by its id (rideNames)
-    return this.names.map.get(name) ?? (top && !top.name && top.in.parent === 'world' ? top : undefined);
+    const top = m.entities.get(name);   // a ride with no name goes by its id, and a driven thing (rideNames)
+    return this.names.map.get(name) ?? (top?.in.parent === 'world' ? top : undefined);
   }
   /** K4 (0.135): the id of the top-level thing named `name` (a new-engine world records a ride under its thing's id). */
   idNamed(name: string): string | undefined { return this.entityNamed(name)?.id; }
