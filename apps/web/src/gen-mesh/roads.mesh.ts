@@ -260,10 +260,11 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
     if (j.kind === 't-theirs' || (j.kind === 'x' && !(e.id < j.other.id))) continue;
     const col = mat in GROUT ? scale(base, 0.95) : base;
     if (j.kind === 't-mine') { if (!j.join) fillets(soup, j, L, others, G, col, kerb); continue; }
-    const segs = 24;
+    // where both roads look the same its rim lies on them: raised, the gap under it shows as a dark arc from close by. Setts keep theirs
+    const segs = 24, rim = j.other.look === look && !(mat in GROUT) ? 0.052 : 0.075;
     for (let k = 0; k < segs; k++) {
       const a0 = (k / segs) * Math.PI * 2, a1 = ((k + 1) / segs) * Math.PI * 2;
-      soup.topQuad(G(j.x, j.z, 0.075), G(j.x + Math.cos(a0) * j.r, j.z + Math.sin(a0) * j.r, 0.075), G(j.x + Math.cos(a1) * j.r, j.z + Math.sin(a1) * j.r, 0.075), G(j.x, j.z, 0.075), col);
+      soup.topQuad(G(j.x, j.z, 0.075), G(j.x + Math.cos(a0) * j.r, j.z + Math.sin(a0) * j.r, rim), G(j.x + Math.cos(a1) * j.r, j.z + Math.sin(a1) * j.r, rim), G(j.x, j.z, 0.075), col);
     }
     if (mat === 'cobble' || mat === 'stone') for (let ring = 1; ring * 0.5 < j.r; ring++) { // radial setts in a crossing
       const r0 = ring * 0.5 - 0.5, r1 = ring * 0.5 - 0.05, nn = Math.max(6, Math.round((2 * Math.PI * r1) / 0.42));
