@@ -18,7 +18,7 @@ jobs:
       - name: Format
         run: |
           rustup component add rustfmt clippy
-          cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff | base64 -w 0; echo; echo PATCH-END
+          cargo fmt --all --check || cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff | base64 -w 0; echo; echo PATCH-END
       - name: Compile
         run: cargo clippy -p sim -p worldd --all-targets --locked --keep-going 2>&1 | grep -v "Compiling\|Checking" | head -n 500
       - name: The line's
@@ -37,7 +37,7 @@ jobs:
               s=open(p).read(); assert s.count(a)==1,a; open(p,'w').write(s.replace(a,b))
           n=sys.argv[1]
           if n=='1': r("CheckJob::Edit(..) | CheckJob::Reprepare(_) | CheckJob::Undo(_)","CheckJob::Edit(..) | CheckJob::Reprepare(_)")
-          elif n=='2': r("Taken::Edit(_) | Taken::Undo(_)\n                if self","Taken::Edit(_)\n                if self")
+          elif n=='2': r("Taken::Edit(_) | Taken::Undo(_) if self","Taken::Edit(_) if self")
           elif n=='3': r("Event::Undone(k) => {\n                        c.edit_job_back();\n                        if let Some(q) = &c.edits {\n                            q.back();\n                        }","Event::Undone(k) => {\n                        c.edit_job_back();")
           else: r("            let Some(o) = self.open.get(&id) else {\n                spent.push(Box::new(checked));\n                continue;\n            };\n            let (actor, sequence, check)","            let Some(o) = self.open.get(&id) else {\n                continue;\n            };\n            let (actor, sequence, check)")
           P
