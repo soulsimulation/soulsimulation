@@ -165,12 +165,16 @@ const MIRROR = /* glsl */`
 #if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM )
 {
 	vec3 cRay = transformDirectionByInverseViewMatrix( reflect( - geometryViewDir, geometryClearcoatNormal ), viewMatrix );
-	vec3 cSeen = clearcoatRadiance * mix( uCeramicMirror.x, uCeramicMirror.y, smoothstep( - 0.1, 0.35, - cRay.y ) );
+	// the ground's own light comes on top, looked up straight below: the soft picture has the sky's in it down to well under the horizon, and undimmed with the ground's it would be a bright line
+	vec3 cGround = textureLod( envMap, envMapRotation * vec3( 0.0, - 1.0, 0.0 ), roughnessToMip( 0.5 ) ).rgb * envMapIntensity;
+	vec3 cSeen = clearcoatRadiance * uCeramicMirror.x + cGround * ( uCeramicMirror.y - uCeramicMirror.x ) * smoothstep( - 0.1, 0.6, - cRay.y );
 	if ( uCeramicMirror.z * uMirrorMiddle.w > 0.0 ) {
-		vec3 cFrom = ( vEdenNightWorld - uMirrorMiddle.xyz ) / uMirrorSpan;
-		float cIn = max( smoothstep( - 0.1, 0.35, - dot( cRay, normalize( cFrom / uMirrorSpan + 1e-6 ) ) ), 1.0 - smoothstep( 0.5, 0.85, length( cFrom ) ) );
+		vec3 cFrom = ( vEdenNightWorld - uMirrorMiddle.xyz ) / uMirrorSpan, cOutward = normalize( cFrom / uMirrorSpan + 1e-6 );
+		float cIn = max( smoothstep( - 0.1, 0.35, - dot( cRay, cOutward ) ), 1.0 - smoothstep( 0.5, 0.85, length( cFrom ) ) );
 		vec2 cLands = cFrom.xz + cRay.xz / uMirrorSpan.xz * ( max( vEdenNightWorld.y - uMirrorMiddle.y, 0.0 ) / max( - cRay.y, 0.02 ) );
-		cIn = max( cIn, smoothstep( 0.02, 0.3, - cRay.y ) * ( 1.0 - smoothstep( 0.8, 1.1, length( cLands ) ) ) );
+		// the floor is seen from inside: what faces away from the middle has the ground before it, even where the space, as an ellipse, reaches past its wall
+		float cFaces = 1.0 - smoothstep( 0.1, 0.5, dot( transformNormalByInverseViewMatrix( geometryClearcoatNormal, viewMatrix ), cOutward ) );
+		cIn = max( cIn, cFaces * smoothstep( 0.02, 0.3, - cRay.y ) * ( 1.0 - smoothstep( 0.8, 1.1, length( cLands ) ) ) );
 		if ( cIn > 0.0 ) cSeen = mix( cSeen, textureLod( uCeramicInside, mirrorMeet( cRay ), roughnessToMip( material.clearcoatRoughness ) ).rgb * uCeramicMirror.z, cIn );
 	}
 	clearcoatRadiance = cSeen; material.clearcoatRoughness = cKeptRough;
