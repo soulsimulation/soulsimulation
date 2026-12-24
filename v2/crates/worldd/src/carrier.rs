@@ -542,8 +542,7 @@ mod tests {
         for to in [at(0, 20), at(15, 25), at(-10, 5), at(-10, -30), at(30, -30)] {
             let here = course.load().unwrap().at(now).unwrap().0;
             let (ask, by) = (Ask::Steer, id(2));
-            let (next, s) =
-                plan(ask, id(1), &course, steer, by, here, Some(to), now).unwrap();
+            let (next, s) = plan(ask, id(1), &course, steer, by, here, Some(to), now).unwrap();
             assert_eq!(next.t0, now, "on at once");
             let table = next.load().unwrap();
             assert_eq!(table.at(now).unwrap().0, here, "from where it is");
@@ -556,7 +555,9 @@ mod tests {
         // With nobody steering it on it comes to the last place, and holds there.
         let table = course.load().unwrap();
         let comes = (now..).step_by(50_000).take(10_000);
-        let end = comes.map(|t| table.at(t).unwrap().0).find(|p| *p == at(30, -30));
+        let end = comes
+            .map(|t| table.at(t).unwrap().0)
+            .find(|p| *p == at(30, -30));
         assert!(end.is_some(), "it comes to where it was steered last");
     }
 }

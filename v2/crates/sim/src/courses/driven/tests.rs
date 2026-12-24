@@ -477,7 +477,10 @@ fn round(from: Pose, turn: i64, by: i64, on: i64) -> Vec<Pose> {
         way.push(Pose { at, yaw });
     }
     let p = way[way.len() - 1];
-    way.push(Pose { at: put(p.at, axes(p.yaw), [0, on]), ..p });
+    way.push(Pose {
+        at: put(p.at, axes(p.yaw), [0, on]),
+        ..p
+    });
     way
 }
 
@@ -508,12 +511,18 @@ fn a_way_laid_on_before_it_brakes_is_gone_without_a_stand() {
             }
             let slow = slowest(&to, brakes, joined.within - brakes);
             println!("{left} us before its end: {slow} um/s at least");
-            assert!(slow >= make.speed * least / 100, "{left} us before its end: {slow} um/s");
+            assert!(
+                slow >= make.speed * least / 100,
+                "{left} us before its end: {slow} um/s"
+            );
             is_gentle(&joined);
             assert_eq!(pose_of(&to, 0, joined.within).at, on[1].at);
             if left > brakes {
                 let late = joined.within - whole.within;
-                assert!(late.abs() < 100_000, "as one from the start: {late} us later");
+                assert!(
+                    late.abs() < 100_000,
+                    "as one from the start: {late} us later"
+                );
             }
         }
         // Its last piece has begun: it stands at its end, as it was to.
@@ -547,7 +556,9 @@ fn a_way_is_laid_on_while_it_waits() {
     assert_eq!(since(&joined, &to, t), joined);
     let goes = joined.clocked(t, FULL_RATE, m.brakes()).unwrap();
     let to = goes.load().unwrap();
-    let end = (t..).step_by(1_000_000).find(|t| to.phase(*t).unwrap().0 >= goes.within);
+    let end = (t..)
+        .step_by(1_000_000)
+        .find(|t| to.phase(*t).unwrap().0 >= goes.within);
     let end = end.unwrap();
     let slow = slowest(&to, t + m.brakes(), end - m.brakes() - 1_000_000);
     assert!(slow >= make.speed * 9 / 10, "{slow} um/s");
@@ -566,7 +577,12 @@ fn what_it_has_gone_falls_away() {
         // Eight seconds before it would stand it is told where to go on to: round a corner each time.
         let now = c.t0 + c.within - 8_000_000;
         let from = pose_of(&table, 0, c.within);
-        let way = round(from, make.turn, if k % 2 == 0 { 40_000 } else { -40_000 }, 90 * M);
+        let way = round(
+            from,
+            make.turn,
+            if k % 2 == 0 { 40_000 } else { -40_000 },
+            90 * M,
+        );
         let by = table.phase(now).unwrap().0 + AHEAD;
         let joined = join(&c, &table, by, &way, &make, flat).unwrap();
         let long = joined.load().unwrap();
@@ -592,7 +608,14 @@ fn what_it_has_gone_falls_away() {
 #[test]
 fn what_is_onward_of_it() {
     let p = at(10, 10, 90_000);
-    for (to, is) in [([50, 10], true), ([10, 50], true), ([10, -30], true), ([0, 30], true), ([-30, 10], false), ([-10, 20], false)] {
+    for (to, is) in [
+        ([50, 10], true),
+        ([10, 50], true),
+        ([10, -30], true),
+        ([0, 30], true),
+        ([-30, 10], false),
+        ([-10, 20], false),
+    ] {
         assert_eq!(onward(p, to.map(|v| v * M)), is, "{to:?}");
     }
 }

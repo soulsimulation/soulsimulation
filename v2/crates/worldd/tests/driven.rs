@@ -1232,7 +1232,10 @@ fn goes_through(name: &str, thing: Thing, goals: &[[i64; 2]]) {
     let why = not.expect_err("there is no way into the post");
     println!("while it goes on: {goes}; {why}");
     assert!(why.starts_with("no-way"), "{why}");
-    assert!(!goes || why.contains("it goes on to where it was steered"), "{why}");
+    assert!(
+        !goes || why.contains("it goes on to where it was steered"),
+        "{why}"
+    );
     let ride = place.stands(Duration::from_secs(60));
     let (gone, _) = ride.check(&[]);
     let end = ride.now();
@@ -1276,7 +1279,12 @@ fn a_car_on_its_way_still_turns_back_and_still_waits() {
     let (mut a, _) = place.join(1);
     let (mut b, other) = place.join(2);
     a.form("ride", place.thing);
-    let to = [[20_000, -60_000], [20_000, 0], [70_000, 10_000], [130_000, 0]];
+    let to = [
+        [20_000, -60_000],
+        [20_000, 0],
+        [70_000, 10_000],
+        [130_000, 0],
+    ];
     a.done("carrier:steer", place.thing, there(to[0]));
     until(&place, Duration::from_secs(60), |r| {
         left(r).is_some_and(|l| l < 5_000_000)
@@ -1331,7 +1339,10 @@ fn a_way_laid_on_is_gone_after_a_restart() {
     let ride = place.stands(Duration::from_secs(90));
     let end = ride.now();
     ride.check(&[]);
-    println!("after the restart it stands at {end:?}, stood {:?}", stood(&ride));
+    println!(
+        "after the restart it stands at {end:?}, stood {:?}",
+        stood(&ride)
+    );
     assert!(beside(end.at, to[1].map(|v| v * 1_000), 300), "{end:?}");
     let rows = place.on_foot(driver);
     assert_eq!(rows.last().and_then(|r| r.seat), Some(place.thing));
@@ -1418,14 +1429,21 @@ fn two_cars_that_cannot_pass_wait_for_each_other_and_all_get_out() {
     for (k, ride) in rides.iter().enumerate() {
         ride.check(&[]);
         for (at, does) in &ride.said {
-            if let Some(Does::Waits { since, until, on, .. }) = does {
+            if let Some(Does::Waits {
+                since, until, on, ..
+            }) = does
+            {
                 println!("car {k} at {at}: it waits for {on:?}");
                 waited += usize::from(*on == Some(ids[1 - k]));
                 assert!(until - since <= 4_000_000, "car {k} at {at}: {does:?}");
             }
         }
         let last = ride.said.iter().rev().find_map(|(_, does)| *does);
-        println!("car {k} stands at {:?}, steered to {:?}: {last:?}", ride.now(), to[k]);
+        println!(
+            "car {k} stands at {:?}, steered to {:?}: {last:?}",
+            ride.now(),
+            to[k]
+        );
     }
     assert!(waited > 0, "one says that it waits for the other");
     let near = nearest(&rides);
