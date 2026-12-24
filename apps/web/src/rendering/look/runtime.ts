@@ -34,8 +34,6 @@ export class LookNext {
   /** The undo of what was done before the first link, by feature. */
   private readonly early = new Map<string, () => void>();
   private recordChanged = false;
-  /** What `dresses` has said. By the thing, for two that share a material may have different names. */
-  private readonly asked = new WeakMap<THREE.Object3D, { material: THREE.Material; generation: number; yes: boolean }>();
   private readonly passes = new ScenePasses();
   private halfFloat: boolean | null = null;
 
@@ -117,6 +115,8 @@ export class LookNext {
     if (!this.on || tier === 'phone') { if (dressedByName.delete(scene)) dressing.count++; return; }
     dressedByName.set(scene, this.dresses); dressing.count++;
   }
+  /** What `dresses` has said. By the thing, for two that share a material may have different names. */
+  private readonly asked = new WeakMap<THREE.Object3D, { material: THREE.Material; generation: number; yes: boolean }>();
   private readonly dresses = (material: THREE.Material, object: THREE.Object3D): boolean => {
     const { record, generation } = this, known = this.asked.get(object); if (known && known.material === material && known.generation === generation) return known.yes;
     const yes = this.patches.some((p) => { try { return p.named === true && p.applies(material, object, record, this.options.tier); } catch { return false; } });
