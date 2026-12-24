@@ -626,6 +626,7 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
             let mut s = Seek::new(ground.clone(), make.clone(), from, to);
             let new = (0..100_000).find_map(|_| s.go(8)).expect("it ends");
             let took = begun.elapsed().as_micros();
+            println!("YARD {n} {name} {took} us");
             let s = judge::Seek::new(ground.clone(), make.clone(), from, to);
             let mut s = s.at_most(1_000);
             let old = (0..100_000).find_map(|_| s.go(8)).expect("it ends");
