@@ -13141,6 +13141,11 @@ impl Engine {
         )
     }
 
+    /// Whether no part of crew `activity` waits to be written after a try that went stale ([`Engine::retry`]).
+    pub(crate) fn first_try(&self, activity: Id) -> bool {
+        !self.retried.contains_key(&activity) && !self.seat_since.contains_key(&activity)
+    }
+
     /// A part `r` (not a take) whose walkers' maps went stale before its commit (0.135 A2: a retiring holder's body
     /// left meanwhile; #5067: a raise's or a seating's end while bodies walk): prepared again from the world as it is
     /// then, once a tick, at most [`RETRIES`] times; `false` when it has been, and it is refused. A seating at the end

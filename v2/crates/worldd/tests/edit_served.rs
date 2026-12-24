@@ -9856,20 +9856,20 @@ fn a_frame_is_raised_into_its_bays_upright_slot_and_held_from_outside_the_bay() 
 
 /// FOR-FABLE 15 (#5067, `edit.body-stale`): a raise into a slot waits out another crew's, and neither is turned back.
 /// Crew A raises a rack frame into the bay's `upright_a`; 4 s into it (the world's word), crew B, in the same square of
-/// the ground 7 m west, asks to raise a 12 ft frame on the open ground. B's take and A's seating each make the walkers a
-/// new map, one after the other (#10418): B's raise begins, A is seated in its slot on its way, held, and no word of crew A
-/// says it was turned back (`souls:raise-refused`).
+/// the ground 7 m west, asks to raise a 12 ft frame on the open ground. B's take is written through the walkers' maps,
+/// so it waits while A's part moves and is written once A's part is at rest: A is seated in its slot, held, then B's
+/// raise begins, and no word of crew A says it was turned back (`souls:raise-refused`).
 #[test]
 fn a_raise_into_a_slot_waits_out_another_crews_walk_and_is_never_turned_back() {
     raise_beside_a_walking_crew(false);
 }
 
-/// FOR-FABLE 15 with the world's seat wait shortened to 3 s (`WORLDD_SEAT_WAIT_S`): with B's raise under way beside it A
-/// is seated on its way, never stopped held (`souls:raise-held`). The seat wait's
+/// FOR-FABLE 15 with the world's seat wait shortened to 3 s (`WORLDD_SEAT_WAIT_S`): B's raise waits for A's, so no
+/// body walks through A's seating and A is seated on its way, never stopped held (`souls:raise-held`). The seat wait's
 /// own end (`souls:map-busy`) is not reached this way (#7436); a crew turning its load through A's seating reaches it
 /// ([`a_raise_stopped_held_past_the_seat_wait_is_refused_by_name_and_seated_when_asked_again`]).
 #[test]
-fn a_raise_with_a_short_seat_wait_is_seated_beside_another_crews_raise() {
+fn a_raise_with_a_short_seat_wait_is_seated_before_another_crews_raise_begins() {
     raise_beside_a_walking_crew(true);
 }
 
@@ -10380,9 +10380,10 @@ fn raise_beside_a_walking_crew(short_wait: bool) {
         pass(&w, step);
         ran += step;
     }
-    // B's take is written through the walkers' maps, prepared again when A's crew walked on meanwhile (`Engine::retry`).
-    // `act` runs the world on until B's raise is answered; an answer that never comes fails by name after ten minutes of
-    // world time (`TestClock::until_answered`), and a refusal fails here.
+    // B's raise waits out A's crew: its take is committed through the walkers' maps, prepared again while A's part
+    // moves (`Engine::retry`), and written once A's part is at rest in its slot. `act` runs the world on until B's
+    // raise is answered; an answer that never comes fails by name after ten minutes of world time
+    // (`TestClock::until_answered`), and a refusal fails here.
     let got = hands[2].act(
         "part:raise",
         crew_b,
@@ -10399,28 +10400,21 @@ fn raise_beside_a_walking_crew(short_wait: bool) {
             .filter_map(|ev| Holds::read(&Value::Map(ev.fields.clone())))
             .next_back()
     };
-    // The facts: A seated in its slot (its track's end, `souls:raised`), with B's raise begun beside it.
-    let seated_at = |said: &[String]| {
-        said.iter()
-            .find(|s| s.starts_with("souls:carry-track") && s.contains("\"souls:raised\""))
-            .and_then(|s| s.rsplit_once(" @"))
-            .map(|(_, at)| at.parse::<i64>().unwrap())
-    };
-    let mut ran = Duration::ZERO;
-    while seated_at(&words(crew)).is_none() && ran < Duration::from_secs(60) {
-        pass(&w, step);
-        ran += step;
-    }
+    // The facts, in the world's order: A seated in its slot (its track's end, `souls:raised`), then B's raise begun.
     let (said, said_b) = (words(crew), words(crew_b));
+    let seated_at = said
+        .iter()
+        .find(|s| s.starts_with("souls:carry-track") && s.contains("\"souls:raised\""))
+        .and_then(|s| s.rsplit_once(" @"))
+        .map(|(_, at)| at.parse::<i64>().unwrap());
     let (parent, slot, pos) = where_is(&w, frame);
     println!(
         "frame A seated: {parent:?} slot {slot:?} at {pos:?}; crew A's words {said:?}; crew B's {said_b:?}"
     );
-    let (seated, began) = (seated_at(&said), raise_began(&said_b));
-    println!("A seated at {seated:?}, B's raise begun at {began:?}");
     assert!(
-        seated.is_some() && began.is_some(),
-        "A seated, B's raise begun"
+        seated_at.is_some_and(|a| raise_began(&said_b).is_some_and(|b| a <= b)),
+        "A seated before B's raise began: {seated_at:?} {:?}",
+        raise_began(&said_b)
     );
     // Seated on its way, the seat wait never reached (3 s in the short case): no body walked through its seating.
     assert!(

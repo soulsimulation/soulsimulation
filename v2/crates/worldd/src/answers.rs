@@ -2467,9 +2467,14 @@ struct EditQueue {
 /// it was sent. So they wait here, and one goes to the checker's thread at a time: the next once the clock has written or
 /// refused what the last one came back with, on the bodies and the ground as that tick leaves them
 /// ([`Clock::map_turn`]). What makes no map (a cup set on a table) does not wait here.
+///
+/// What ends something goes before what begins something: a Soul stands with a thing in its hands until it is set down, a
+/// crew holds its part up until that is seated, and each of them began before. So there are never more of these than went
+/// before them, and the others' turn comes too.
 #[derive(Default)]
 struct Turns {
-    line: std::collections::VecDeque<CheckJob>,
+    /// Each job, and whether it ends something.
+    line: std::collections::VecDeque<(CheckJob, bool)>,
     /// The one with the checker's thread, by what it comes back as, and when it went there.
     out: Option<Turn>,
     since: Micros,
@@ -2507,14 +2512,18 @@ impl Turn {
 
 /// How many others go before an edit that waits, at most (#10418): so a creator's turn comes within a second or two in
 /// any crowd, and a crowd's within that of an edit.
-const PASS_MOST: usize = 20;
+const PASS_MOST: usize = 10;
 
 impl Turns {
-    /// The next in the line: the first, or the first edit once [`PASS_MOST`] others went before it.
+    /// The next in the line: the first edit once [`PASS_MOST`] others went before it, else the first that ends something,
+    /// else the first.
     fn pick(&mut self) -> Option<CheckJob> {
-        let edit = self.line.iter().position(CheckJob::edits);
-        let at = edit.filter(|_| self.passed >= PASS_MOST).unwrap_or(0);
-        let job = self.line.remove(at)?;
+        let edit = self.line.iter().position(|(job, _)| job.edits());
+        let at = edit
+            .filter(|_| self.passed >= PASS_MOST)
+            .or_else(|| self.line.iter().position(|(_, ends)| *ends))
+            .unwrap_or(0);
+        let (job, _) = self.line.remove(at)?;
         self.passed = match edit {
             Some(k) if k != at => self.passed + 1,
             _ => 0,
@@ -2527,7 +2536,7 @@ impl Turns {
         if self.out.is_some_and(|t| t.act() == id) {
             return Some(Some(self.since));
         }
-        let its = |job: &CheckJob| job.turn().is_some_and(|t| t.act() == id);
+        let its = |(job, _): &(CheckJob, bool)| job.turn().is_some_and(|t| t.act() == id);
         self.line.iter().any(its).then_some(None)
     }
 }
@@ -2624,20 +2633,21 @@ impl EditQueue {
     }
 
     /// `job`, which makes the walkers a new map, to the line of those that do (#10418): behind them, or before them when
-    /// it had its turn already and is asked `again`.
+    /// it had its turn already and is asked `again`. Whether it `ends` something says who goes first ([`Turns`]).
     #[allow(clippy::result_large_err)]
     fn in_turn(
         &self,
         job: CheckJob,
         again: bool,
+        ends: bool,
     ) -> Result<(), std::sync::mpsc::SendError<CheckJob>> {
         if self.gone.get() {
             return Err(std::sync::mpsc::SendError(job));
         }
         let mut turns = self.turns.borrow_mut();
         match again {
-            true => turns.line.push_front(job),
-            false => turns.line.push_back(job),
+            true => turns.line.push_front((job, ends)),
+            false => turns.line.push_back((job, ends)),
         }
         Ok(())
     }
@@ -3480,10 +3490,11 @@ pub const TIMED_OUT: &str = "act.timed-out";
 pub const TIMED_OUT_NEXT: &str = "its walk had not arrived by the act's deadline; next: walk again, ask those in the way to make way, or walk by \
      another way";
 /// What an act that ran out of time says when nothing better is known of it (#10418): never a name alone.
-const LATE_ACT: &str = "it had not ended by the act's deadline; next: look again (describe), then ask again";
-/// The same of one whose map of the ground, made for its thing by the world, did not come (#10418).
-const LATE_MAP: &str = "the world had not worked out in time where all can walk once its thing is moved; nothing is moved; next: \
-     ask again";
+const LATE_ACT: &str =
+    "it had not ended by the act's deadline; next: look again (describe), then ask again";
+/// The same of one whose thing was still looked at off the clock, with the ground it leaves or comes to (#10418).
+const LATE_MAP: &str =
+    "the world had not finished looking at what this moves; nothing is moved; next: ask again";
 /// The same of a creator's edit, undo or redo (#10418).
 const LATE_EDIT: &str = "the world had not looked at all of it while an edit is waited for; nothing of it is done; next: ask again, \
      a large one in parts";
@@ -5519,8 +5530,9 @@ impl Clock {
             return false;
         };
         let (walkers, edits) = (self.bodies.is_some(), job.edits());
+        let ends = matches!(job, CheckJob::SetDown(_));
         let taken = match walkers {
-            true => q.in_turn(job, again),
+            true => q.in_turn(job, again, ends),
             false => q.sent(job),
         }
         .is_ok();
@@ -6000,6 +6012,9 @@ impl Clock {
     fn part_job(&mut self, r: crate::assembly::Ready) {
         // A landing judged only makes no map: it waits for nobody's.
         let probe = r.step == crate::assembly::Step::Probe;
+        // One prepared again goes behind the others: what it waits for (a body that walks near it) may take a while.
+        let first = |e: &Engine| e.first_try(r.activity);
+        let ends = r.step.ends() && self.engine.as_ref().is_some_and(first);
         let job = CheckJob::Part(Box::new((
             r,
             self.replica.version(),
@@ -6007,7 +6022,7 @@ impl Clock {
         )));
         let unsent = match &self.edits {
             Some(q) if probe || self.bodies.is_none() => q.send(job).err().map(|e| e.0),
-            Some(q) => q.in_turn(job, false).err().map(|e| e.0),
+            Some(q) => q.in_turn(job, false, ends).err().map(|e| e.0),
             None => Some(job),
         };
         match unsent {
@@ -10559,9 +10574,10 @@ impl Clock {
                 });
             }
         }
-        self.parts_out(assembled, now);
-        // The run's start/reservation must be published before its transfer is prepared.
+        // The run's start/reservation must be published before its transfer is prepared. In the line of the walkers' maps
+        // (#10418) a form's entries go before a crew's part of the same tick, as they are written.
         self.hold_solids(held, now);
+        self.parts_out(assembled, now);
         for (id, mut how, mut why) in self.forms.ended(self.replica.tree()) {
             self.role_parts.2.ended(id, how == "done", now);
             if self.next_listed(id, &mut why, &mut how) {
@@ -20096,9 +20112,9 @@ mod tests {
             CheckJob::Undo(Box::new((id(k), by, false, Vec::new())))
         };
         let mut turns = Turns::default();
-        turns.line.extend((1..=50).map(other));
-        turns.line.extend([edit(101), edit(102)]);
-        turns.line.push_back(other(51));
+        turns.line.extend((1..=50).map(|k| (other(k), false)));
+        turns.line.extend([(edit(101), false), (edit(102), false)]);
+        turns.line.push_back((other(51), false));
         let mut went = Vec::new();
         while let Some(job) = turns.pick() {
             went.push(match job.turn() {
@@ -20113,6 +20129,25 @@ mod tests {
             went, want,
             "an edit after {PASS_MOST} others, and the next after as many"
         );
+    }
+
+    /// #10418: what ends something (a set-down, a part seated) goes before what begins something, in the order asked, and
+    /// an edit waits for no more of them than of others.
+    #[test]
+    fn what_ends_something_goes_first_in_the_line() {
+        let id = |k| Id::new(Scope([0x18; 16]), k).unwrap();
+        let job = |k| CheckJob::Held(Box::new((id(k), Vec::new(), 0)));
+        let by = Actor::Creator(id(0));
+        let edit = CheckJob::Undo(Box::new((id(200), by, false, Vec::new())));
+        let mut turns = Turns::default();
+        turns.line.extend((1..=3).map(|k| (job(k), false)));
+        turns.line.push_back((edit, false));
+        turns.line.extend((101..=112).map(|k| (job(k), true)));
+        let went = std::iter::from_fn(|| turns.pick());
+        let went: Vec<u64> = went.map(|j| j.turn().unwrap().act().counter()).collect();
+        let mut want: Vec<u64> = (101..=112).chain(1..=3).collect();
+        want.insert(PASS_MOST, 200);
+        assert_eq!(went, want);
     }
 
     /// #10197: who asks is looked at before the line: a Soul's edits and undos are refused by name, the creator's edit

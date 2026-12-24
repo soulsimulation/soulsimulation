@@ -307,7 +307,9 @@ fn i10418_everybody_has_their_turn() {
                         for deed in carries(&mut soul, w, stool, [x, z], n % 2 == 0) {
                             let (what, at, took, got) = &deed;
                             let at = *at - began;
-                            println!("#10418 {k}: {what}, asked at {at:?}, after {took:?}: {got:?}");
+                            println!(
+                                "#10418 {k}: {what}, asked at {at:?}, after {took:?}: {got:?}"
+                            );
                             deeds.push(deed);
                         }
                     }
@@ -356,7 +358,11 @@ struct Tells<'a>(&'a Seeded, &'a Served, Instant);
 impl Drop for Tells<'_> {
     fn drop(&mut self) {
         if std::thread::panicking() {
-            println!("#10418 failed after {:?}: {}", self.2.elapsed(), ticks(self.0));
+            println!(
+                "#10418 failed after {:?}: {}",
+                self.2.elapsed(),
+                ticks(self.0)
+            );
             for line in self.1.lines.try_iter() {
                 println!("  {line}");
             }
