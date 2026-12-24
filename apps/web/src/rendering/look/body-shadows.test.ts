@@ -61,7 +61,8 @@ test('a named body asks the still map for shade, with no texture more', () => {
   const fresh = () => ({ ...shader, fragmentShader: THREE.ShaderLib.physical.fragmentShader }), wide = fresh(), odd = fresh(), branch = 'directLight.color *= ( directLight.visible && receiveShadow ) ? LOOK_SUN_SHADE : 1.0;';
   if (!lights.includes('LOOK_SUN_SHADE')) assert.equal(askStillMap(wide as never, `#ifdef LOOK_SUN_SHADE\n${branch}\n#else\n${lights}\n#endif`), true); else assert.equal(askStillMap(wide as never, lights), true);
   assert.match(wide.fragmentShader, /receiveShadow \) \? LOOK_SUN_SHADE : LOOK_SUN_STILL;/); assert.match(wide.fragmentShader, /: getShadow\( directionalShadowMap\[ 1 \]/); assert.doesNotMatch(wide.fragmentShader, /LOOK_SUN_SHADE : 1\.0/);
-  assert.equal(askStillMap(odd as never, `${lights}\nfloat x = LOOK_SUN_SHADE * 2.0;`), false, 'a branch it does not know: left alone, with a warning');
+  const strange = lights.replace('? LOOK_SUN_SHADE : 1.0;', '? 2.0 * LOOK_SUN_SHADE : 1.0;');
+  assert.equal(askStillMap(odd as never, strange === lights ? `${lights}\nfloat x = LOOK_SUN_SHADE * 2.0;` : strange), false, 'a branch it does not know: left alone, with a warning');
 });
 
 test('only named bodies, and none on phones', () => {
