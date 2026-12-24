@@ -5481,9 +5481,9 @@ pub(crate) fn thing_to_use(
 ) -> Result<Option<Id>, ()> {
     let soul = soul_of(tree, body);
     let moves = sim::forms::touch::moves(f, key);
-    let held = |id: Id| tree.handle(id).and_then(|h| tree.node(h)?.parent()) == Some(body);
-    let theirs =
-        |id: Id| moves && !held(id) && replica::who_may::private_to(tree, id, soul).is_some();
+    let theirs = |id: Id| {
+        moves && replica::who_may::kept_from(tree, id, (soul, body)).is_some()
+    };
     let pick = |left_out: &dyn Fn(Id) -> bool| {
         select_thing_at(tree, kinds, near, select, node, body, at, now, left_out)
     };
@@ -6129,7 +6129,7 @@ fn other_refused(
     if b.slots.place_in(on, slot).is_none() && closed.keeps_places_from(tree, on, soul) {
         return Some(refusal("slot-unknown", format!("{key}: slot {slot}")));
     }
-    if let Some(words) = replica::who_may::private_to(tree, on, soul) {
+    if let Some(words) = replica::who_may::kept_from(tree, on, (soul, body)) {
         return Some(refusal(
             "object.private",
             format!("{key}: who may: {words}"),

@@ -15,7 +15,9 @@ use replica::world_model::{
     Audience, Draft, End, FIXTURE_SCOPE_SOULS, Link, Node, parse_kinds, plain, show,
 };
 
-use super::may;
+use skills::form_runner::{Arg, Args, bind_effects_args};
+
+use super::{may, used};
 
 const KINDS: &str = include_str!("../../../replica/fixtures/world-model/kinds.diag");
 const NAMES: [&str; 8] = ["Ana", "Bo", "Cy", "Di", "Ed", "Flo", "Gus", "Hal"];
@@ -899,4 +901,63 @@ fn i9480_giving_up_a_part_nobody_has_names_the_next_step() {
         said("eden:card_table", "play_card"),
         "who may: its turn, and it has none now"
     );
+}
+
+/// Whether `v` holds argument `key`, at any depth.
+fn reads(v: &Value, key: &str) -> bool {
+    match v {
+        Value::Obj(o) => o
+            .iter()
+            .any(|(k, v)| (k == "arg" && v.str() == Some(key)) || reads(v, key)),
+        Value::Arr(l) => l.iter().any(|v| reads(v, key)),
+        _ => false,
+    }
+}
+
+/// Every form of every shipped kind: each thing given to it that one of its effects names is among those asked whose
+/// they are, so a new kind's effect cannot use a thing without the question.
+#[test]
+fn each_thing_given_to_a_shipped_form_is_asked_whose_it_is() {
+    let (kinds, _) = soul_actions();
+    let id = |n: usize| Id::new(FIXTURE_SCOPE_A, n as u64 + 1).expect("an id");
+    let is_thing = |take: &Value| take.get("type").and_then(Value::str) == Some("thing");
+    let mut asked = 0;
+    for (kind, entry) in kinds.obj().expect("kinds") {
+        for (form, f) in entry.get("forms").and_then(Value::obj).unwrap_or(&[]) {
+            let takes = f.get("takes").and_then(Value::obj).unwrap_or(&[]);
+            let Some(effects) = f.get("effects") else {
+                continue;
+            };
+            let given: Vec<(usize, &str)> = (takes.iter().enumerate())
+                .filter(|(_, (key, take))| is_thing(take) && reads(effects, key))
+                .map(|(n, (key, _))| (n + 1, key.as_str()))
+                .collect();
+            if given.is_empty() {
+                continue;
+            }
+            let args: Args = (takes.iter().enumerate())
+                .map(|(n, (key, take))| {
+                    let first = (take.get("of").and_then(Value::arr))
+                        .and_then(|of| of.first()?.str())
+                        .map(|name| Arg::Name(name.to_owned()));
+                    let arg = match take.get("type").and_then(Value::str) {
+                        Some("thing") => Arg::Node(id(n + 1)),
+                        Some("count") => Arg::Int(1),
+                        Some("text") => Arg::Text(id(n + 1)),
+                        _ => first.unwrap_or(Arg::Slot(id(n + 1), 1)),
+                    };
+                    (key.clone(), arg)
+                })
+                .collect();
+            let bound = bind_effects_args(entry, form, &args)
+                .unwrap_or_else(|r| panic!("{kind} {form}: {r:?}"));
+            let used: BTreeSet<Id> = used(&bound, id(0)).collect();
+            for (n, key) in given {
+                assert!(used.contains(&id(n)), "{kind} {form}: {key}");
+                asked += 1;
+            }
+        }
+    }
+    println!("whose: {asked} things given to shipped forms are asked");
+    assert!(asked >= 100, "the shipped kinds were read: {asked}");
 }
