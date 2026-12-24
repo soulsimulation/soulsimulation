@@ -23,7 +23,18 @@ fn seeded_long(tag: &str, cars: &[&str], souls: u64) -> Line {
 }
 
 /// The same with their middles so far `apart`, and those behind put into the world before the `first` one where that is last.
-fn seeded_as(tag: &str, cars: &[&str], souls: u64, (apart, last): ([i64; 2], bool)) -> Line {
+fn seeded_as(tag: &str, cars: &[&str], souls: u64, how: ([i64; 2], bool)) -> Line {
+    seeded_among(tag, cars, souls, how, None)
+}
+
+/// The same with a flat load for two at `load`, along the rails.
+fn seeded_among(
+    tag: &str,
+    cars: &[&str],
+    souls: u64,
+    (apart, last): ([i64; 2], bool),
+    load: Option<[i64; 2]>,
+) -> Line {
     let rails: Vec<String> = RAILS
         .iter()
         .map(|[x, z]| format!("[{x}000,{z}000]"))
@@ -55,17 +66,31 @@ fn seeded_as(tag: &str, cars: &[&str], souls: u64, (apart, last): ([i64; 2], boo
     let shelter = "[880,0,20,1400,0,0,2500,0,0]";
     add("near", "tram-stop", NEAR, 90_000, shelter.into());
     add("far", "tram-stop", FAR, 0, shelter.into());
-    let kinds = [
+    if let Some(at) = load {
+        add("load", "load", at, 90_000, "[0,0,500,550,0,0,300,5,0]".into());
+    }
+    let mut kinds = vec![
         ("railway", "path"),
         ("locomotive", "point"),
         ("rail-wagon", "point"),
         ("tram-stop", "point"),
     ];
     let entries = ["locomotive", "rail_wagon", "tram_stop"].map(|k| format!("vehicles/{k}.json"));
-    let entries: Vec<&str> = entries.iter().map(String::as_str).collect();
-    let ids: Vec<&str> = (["way", "engine", "near", "far"].iter().chain(cars))
+    let mut entries = entries.to_vec();
+    let mut ids: Vec<&str> = (["way", "engine", "near", "far"].iter().chain(cars))
         .copied()
         .collect();
+    if load.is_some() {
+        kinds.push(("load", "point"));
+        ids.push("load");
+        entries.push("construction/carry.json".into());
+        // An entry of this test's own, by its whole path.
+        let own = scratch(&format!("{tag}-load")).join("load.json");
+        let text = super::super::driven_ground::load_entry().to_json();
+        std::fs::write(&own, text.replace("test:load", "eden:load")).unwrap();
+        entries.push(own.to_str().expect("a path").to_owned());
+    }
+    let entries: Vec<&str> = entries.iter().map(String::as_str).collect();
     made(
         tag,
         &entries,
@@ -390,8 +415,8 @@ fn i4932_whoever_asks_all_the_while_as_it_loses_its_first_gets_off_where_it_stan
     asks_all_the_while(&l, l.bus, (car, CAR), riders, (&mut cid, c));
 }
 
-/// While they stand at a stop, a creator puts a crate onto the first one and onto one it hauls. They go on with both, and
-/// then none is put before them on the rails.
+/// While they stand at a stop, and somebody at that stop with them, a creator puts a crate onto the first one and onto one
+/// it hauls. They go on with both, and then none is put before them on the rails.
 #[test]
 fn i4932_what_a_line_hauls_is_loaded_at_a_stop_as_its_first_is() {
     let l = seeded("line-loads");
@@ -426,6 +451,8 @@ fn i4932_what_a_line_hauls_is_loaded_at_a_stop_as_its_first_is() {
         got
     };
     let car = l.ids[CARS[0]];
+    let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+    goes(&l, &mut ada, [-45_000, -103_000]);
     l.at("near");
     for (k, on) in [l.bus, car].into_iter().enumerate() {
         let got = put(1 + 30 * k as u64, on, [0, 600_000, 0]);
@@ -438,6 +465,88 @@ fn i4932_what_a_line_hauls_is_loaded_at_a_stop_as_its_first_is() {
     l.at("far");
     let faults: Vec<Calls> = l.said().into_iter().filter(|c| c.fault.is_some()).collect();
     assert_eq!(faults, Vec::<Calls>::new());
+}
+
+/// Two at a stop set their load down close beside the last one it hauls, where its riders step off. What a crew sets down
+/// lies on the floor its carriers stand on, never on what stands beside them. So they keep holding it and are told why;
+/// they do not stand in each other's way for ever: the line goes on past the load, and then it lies there.
+#[test]
+fn i4932_a_crew_at_a_stop_and_a_line_do_not_wait_for_each_other() {
+    // Beside where the last one stands at the near stop, clear of the stop's own wall.
+    const X: i64 = -51_685;
+    // Two thirds of a metre from its side to the load's middle there, nearer than the load would reach if it turned.
+    const Z: i64 = -101_500;
+    let how = (APART, false);
+    let l = seeded_among("line-crew", &CARS, 2, how, Some([X, -106_500]));
+    let (_server, _) = l.serve(&[]);
+    l.until("it is laid", |c| !c.calls.is_empty());
+    let load = l.ids["load"];
+    let mut hands = [0, 1].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
+    let ends = sim::activity::carry::Load::of(&super::super::driven_ground::load_entry()).unwrap();
+    let [back, front] = ends.places().map(|z| z / 1_000);
+    for (hand, x) in hands.iter_mut().zip([front, back]) {
+        goes(&l, hand, [X + x, -109_000]);
+        goes(&l, hand, [X + x, -106_500]);
+    }
+    let other = body_of(&l.w, l.w.souls[1]).to_value();
+    let offer = BTreeMap::from([
+        (1, pinned_activity(&l.w, "mars:carry_activity")),
+        (2, Value::Text(Name::new("mars:front").unwrap())),
+        (3, Value::Array(vec![other])),
+    ]);
+    let got = hands[0].act("activity:offer", l.w.ground, offer);
+    assert_eq!(got.kind, 1, "offered: {got:?}");
+    let crew = created_by(&l.w, &got.entries, "mars:carry_activity@");
+    let got = hands[1].act("activity:accept", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "accepted: {got:?}");
+    let what = BTreeMap::from([(1, load.to_value())]);
+    let got = hands[0].act("carry:lift", crew, what);
+    assert_eq!(got.kind, 1, "lifted: {got:?}");
+    pass(&l.w, Duration::from_secs(3));
+    let mut walks = |z: i64| {
+        let at = |x: i64| v3((X + x) * 1_000, 0, z * 1_000);
+        hands[0].send("eden:walk", l.w.ground, heading_walk(at(front), at(back)));
+        let got = socket_end(&mut hands[0].s);
+        assert_eq!(got.kind, 1, "they carry it to {z}: {got:?}");
+    };
+    walks(-103_000);
+    let near = l.at("near").at;
+    walks(Z);
+    assert_eq!(l.says().at, near, "SETUP: it still stands there");
+    let from = l.now();
+    hands[0].send("carry:set-down", crew, BTreeMap::new());
+    let mut left = None;
+    while where_is(&l.w, load).0 == Some(crew) {
+        let said = l.says();
+        if left.is_none() && said.at.is_none() {
+            left = Some((l.now() - from) / 1_000);
+        }
+        assert!(
+            l.now() - from < 90 * M,
+            "both wait: {said:?} {:?}",
+            where_is(&l.w, load)
+        );
+        pass(&l.w, Duration::from_millis(250));
+    }
+    let lay = (l.now() - from) / 1_000;
+    println!("#4932 the line left {left:?} ms after they asked, the load lay there after {lay} ms");
+    assert!(left.is_some(), "not while its riders could step off there");
+    let why = Value::Bytes(b"ground-in-use".to_vec());
+    let told = logged(&l.w)
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|e| e.name.as_str() == "souls:set-down-waiting")
+        .filter(|e| e.fields.get(&1) == Some(&crew.to_value()) && e.fields.get(&3) == Some(&why))
+        .count();
+    assert_eq!(told, 1, "why it is still held, once");
+    let got = socket_end(&mut hands[0].s);
+    assert_eq!(got.kind, 1, "{got:?}");
+    let (on, slot, at) = where_is(&l.w, load);
+    assert_eq!((on, slot), (Some(l.w.ground), None));
+    let off = [at.x / 1_000 - X, at.z / 1_000 - Z];
+    assert!(off.iter().all(|v| v.abs() < 100), "{off:?} mm from it");
+    l.at("far");
 }
 
 /// One of those behind it is a Soul's own, which not everybody may be told of: the others go without it, it stands where
