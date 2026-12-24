@@ -269,10 +269,13 @@ fn off_given_up(kept: &KeptOff, public: impl Fn(Id) -> bool) -> (Refusal, Option
     (refusal("member.place-unreachable", detail), named)
 }
 
+/// An order to ask a build's free members in, by index, and the two who changed places in it, if it is only those two.
+type StandIn = (Option<(usize, usize)>, Vec<usize>);
+
 /// The orders to ask a build's free members in, by index, where some were kept off a place for their head alone (`kept`,
 /// #8145): each of those changed with each of the others, by whom (the pair), and with several of them at last all of them
 /// behind the others, for one change leaves another of them in front.
-fn stand_ins(kept: &[bool]) -> Vec<(Option<(usize, usize)>, Vec<usize>)> {
+fn stand_ins(kept: &[bool]) -> Vec<StandIn> {
     let of = |is: bool| (0..kept.len()).filter(move |&k| kept[k] == is);
     let mut orders: Vec<_> = of(true)
         .flat_map(|i| of(false).map(move |j| (i, j)))
@@ -5028,10 +5031,7 @@ mod station_tests {
         let one = orders(&[true, false, false]);
         assert_eq!(
             one,
-            [
-                (Some((0, 1)), vec![1, 0, 2]),
-                (Some((0, 2)), vec![2, 1, 0])
-            ]
+            [(Some((0, 1)), vec![1, 0, 2]), (Some((0, 2)), vec![2, 1, 0])]
         );
         let two = orders(&[true, true, false, false]);
         assert_eq!(two.len(), 5);
