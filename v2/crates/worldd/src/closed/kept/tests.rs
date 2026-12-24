@@ -81,12 +81,23 @@ impl World {
 
     /// A start with every entry but those of `gone`.
     fn start(&self, gone: &[&str], lost: Lost) -> Vec<(String, Json)> {
+        self.start_with(gone, lost, &[])
+    }
+
+    /// [`World::start`], the entries of the kinds of `stood` put back.
+    fn start_with(
+        &self,
+        gone: &[&str],
+        lost: Lost,
+        stood: &[(String, Json)],
+    ) -> Vec<(String, Json)> {
         let there = |(k, _): &&(String, Json)| !gone.contains(&k.as_str());
         let entries: Vec<_> = self.entries.iter().filter(there).cloned().collect();
         let read = Read {
             entries: &entries,
             kinds: &self.kinds,
             lost: &lost,
+            stood,
             places: &self.places,
         };
         take(&self.dir, &read)
@@ -221,6 +232,60 @@ fn without_a_kept_rule_the_careful_one_stands_for_what_was_lost() {
             assert_eq!(hides(&stand, k), Some((!holds, all)), "{k}");
         }
     }
+}
+
+/// #10234: an entry put back with an earlier text goes by the rule that stood for its kind as well, start after start: by
+/// that for what both have and for a field only the later text had, by its own for what only it keeps.
+#[test]
+fn an_entry_put_back_goes_by_the_rule_that_stood() {
+    let read = |text: &str| json::parse(text).unwrap();
+    let later = read(
+        r#"{"kind": "eden:chest", "closed": {"audience": {"rule": "owner"}, "fields": ["count"]}, "state": {
+            "count": {"n": 28, "type": "int"}, "note": {"n": 29, "type": "text", "audience": {"rule": "creator"}},
+            "turn": {"n": 30, "type": "int", "audience": {"rule": "owner"}},
+            "worn": {"n": 31, "type": "int", "audience": {"rule": "everyone"}}}}"#,
+    );
+    let earlier = read(
+        r#"{"kind": "eden:chest", "state": {"count": {"n": 28, "type": "int"}, "note": {"n": 29, "type": "text"},
+            "worn": {"n": 31, "type": "int", "audience": {"rule": "creator"}}}}"#,
+    );
+    let mut w = World::new("back");
+    let set = |w: &mut World, entry: &Json| {
+        let chest = w.entries.iter_mut().find(|(k, _)| k == "eden:chest");
+        chest.unwrap().1 = entry.clone();
+    };
+    set(&mut w, &later);
+    w.start(&[], Lost::Nothing);
+    let hides = |w: &World, stand: &[(String, Json)]| Closed::with(&w.entries, stand);
+    let was = hides(&w, &[]);
+    let rule = rules(&w.dir)["eden:chest"].clone();
+    let stood = [("eden:chest".to_owned(), rule)];
+    let mut entry = earlier.clone();
+    under(&mut entry, &stood[0].1);
+    set(&mut w, &entry);
+    for _ in 0..2 {
+        let stand = w.start_with(&[], Lost::Nothing, &stood);
+        assert_eq!(names(&stand), ["eden:chest"]);
+        let now = hides(&w, &stand);
+        assert_eq!(now.names(), was.names());
+        let fields = |c: &Closed| c.kept_of("eden:chest").cloned().unwrap();
+        let (mut now, was) = (fields(&now), fields(&was));
+        assert!(now.remove(&31).is_some(), "what only the entry keeps");
+        assert_eq!(format!("{now:?}"), format!("{was:?}"));
+        assert_eq!(was.len(), 3, "{was:?}");
+        // The rule kept for the next start, if the entry is lost then.
+        let alone = Closed::with(
+            &[],
+            &[("eden:chest".into(), w.kept()["eden:chest"].clone())],
+        );
+        assert_eq!(fields(&alone).len(), 4);
+        assert!(!alone.is_empty());
+    }
+    // Under no rule that stood, the entry alone says it.
+    set(&mut w, &earlier);
+    w.start(&[], Lost::Nothing);
+    let kept = replica::unnamed::kept_fields(&w.kept()["eden:chest"]);
+    assert_eq!(kept, BTreeSet::from([31]));
 }
 
 /// A file of kept rules that does not read is as none, and is written anew.

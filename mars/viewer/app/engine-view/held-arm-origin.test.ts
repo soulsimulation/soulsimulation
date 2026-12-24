@@ -28,9 +28,9 @@ test('adjacent exact history carries a predecessor across cuts; real/foreign gap
  const still=take([held(0),held(1900000,2)],40),unknown=reader(still,[foreign,still]);try{assert.equal(unknown.at(.1).heldArmKnown,false);}finally{unknown.dispose();}
 });
 
-test('partner-only contact boundaries invalidate free-arm origins without changing the activity',()=>{
+test('#10451: a body a move is aimed at owns no arm: the thing taken before stays known through it',()=>{
  const t=take([held(0),held(100000,2)]);t.changes.push([4,'person','partner','other'],[6,'person','partner',null]);t.changes.sort((a,b)=>a[0]-b[0]);
- const r=reader(t);try{assert.equal(r.at(.15).heldArmKnown,true);assert.equal(r.at(.25).partner,'other');assert.equal(r.at(.25).heldArmKnown,false);assert.equal(r.at(.325).heldArmKnown,false,'ending an owner is not a fabricated free-arm predecessor');assert.equal(r.at(.325).heldArmOrigin,undefined);}finally{r.dispose();}
+ const r=reader(t);try{assert.equal(r.at(.15).heldArmKnown,true);assert.equal(r.at(.25).partner,'other');assert.equal(r.at(.25).heldArmKnown,true);assert.equal(r.at(.325).heldArmKnown,true,'before, with and after the other body');}finally{r.dispose();}
 });
 
 test('sleep-pose owners invalidate history and known-empty observations suppress stale held props',()=>{
