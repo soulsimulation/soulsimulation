@@ -656,7 +656,7 @@ pub struct Stayed {
     /// `in-use`: things are of the kind it defines. `gone`: it is gone itself. `nowhere`: what it was in, or was joined
     /// to, is gone. `with`: it only makes sense with `other`, which stays, `thing` itself where that is another fact of
     /// it. `gone-on`: it went behind `other` on a line, which is elsewhere by now: of a `place`, it stays where it is; of
-    /// `there`, it is back, by itself.
+    /// `there`, it is back, by itself. `behind`, of a `place`: it goes behind `other` on a line again.
     pub why: Name,
     pub other: Option<Id>,
 }
