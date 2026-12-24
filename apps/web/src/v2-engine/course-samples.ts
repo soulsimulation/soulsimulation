@@ -67,13 +67,15 @@ export function coursePlaces(courseAt: CourseAt, nodes: Iterable<{ id: string; c
   return out;
 }
 
+type OnCourse = { id: string; course?: Uint8Array; seats?: Record<number, Uint8Array> };
+
 /** #4932: the same over a stretch of the past in which things set out and are put down: `nodes` as they were at `from`, then
  *  each change's; each way is read from the change that wrote it to the next one of its thing. */
-export function coursesOver<N extends { id: string; course?: Uint8Array; seats?: Record<number, Uint8Array> }>(courseAt: CourseAt, nodes: Iterable<N>,
-  changes: Iterable<{ at: number; nodes: Iterable<N>; removed: Iterable<string> }>, from: number, to: number): CoursePlaces {
-  const out = new Map<string, number[]>(), on = new Map<string, { node: N; since: number }>();
+export function coursesOver(courseAt: CourseAt, nodes: Iterable<OnCourse>, changes: Iterable<{ at: number; nodes: Iterable<OnCourse>; removed: Iterable<string> }>,
+  from: number, to: number): CoursePlaces {
+  const out = new Map<string, number[]>(), on = new Map<string, { node: OnCourse; since: number }>();
   const ends = (id: string, at: number) => { const w = on.get(id); if (w) keepPlaces(out, coursePlaces(courseAt, [w.node], w.since, at)); on.delete(id); };
-  const goes = (node: N, since: number) => { ends(node.id, since); if (node.course || node.seats) on.set(node.id, { node, since }); };
+  const goes = (node: OnCourse, since: number) => { ends(node.id, since); if (node.course || node.seats) on.set(node.id, { node, since }); };
   for (const n of nodes) goes(n, from);
   for (const c of changes) { for (const id of c.removed) ends(id, c.at); for (const n of c.nodes) goes(n, c.at); }
   for (const id of [...on.keys()]) ends(id, to);
