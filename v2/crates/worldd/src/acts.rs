@@ -82,6 +82,7 @@ use replica::rules::json::Value as Json;
 use replica::time::Micros;
 use replica::tree::Tree;
 use sim::controller::{Controller, Driver};
+use sim::forms::amounts::Around;
 use sim::forms::{Asked, Forms, Intent, Places, RunId, Settle, World};
 use sim::ground::scene::xform_to;
 use sim::host::{Geometry, Staged};
@@ -795,6 +796,7 @@ fn free_place_of(
         for slot in thing_slots(entry, take) {
             match refuses(slot) {
                 Some(Shut::Unfit) => no.unfit = true,
+                Some(Shut::Full) => no.taken = true,
                 why => {
                     no.taken = true;
                     // A full place is full whatever lies on it too: taking that away would open nothing.
@@ -808,11 +810,12 @@ fn free_place_of(
     })
 }
 
-/// Why the put would refuse a place, free or not: it does not take the thing, or something loose lies where it goes,
-/// which can be taken away as what is in a taken place can.
+/// Why the put would refuse a place: it does not take the thing; it names places, and none of them is free; or, free or
+/// not, something loose lies where it goes, which can be taken away as what is in a taken place can.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Shut {
     Unfit,
+    Full,
     Blocked,
 }
 
@@ -856,24 +859,24 @@ fn put_there(f: &Json, key: &str, node: Id, all: &skills::form_runner::Args) -> 
     }
 }
 
-/// Whether slot `slot` of `on` would refuse `thing` at the put ([`sim::forms::amounts::place_takes`], over the rules the
+/// Whether slot `slot` of `on` would refuse the thing `around` is of at the put ([`Around::refused`], over the rules the
 /// put itself asks, [`sim::forms::Forms::rules`]; #8809): by kind, or a thing with solids into fixed ground; else whether
-/// something loose lies where it goes ([`sim::forms::amounts::place_blocked`]). So a place the world chooses is never one
-/// the put refuses. Never for no thing.
+/// none of its places is free ([`Around::full`]), or something loose lies where it goes ([`Around::blocked`]). So a place
+/// the world chooses is never one the put refuses. Never for no thing.
 fn refused_there(
-    tree: &Tree,
-    rules: &replica::tree::Rules,
+    around: Option<&Around>,
     by: sim::forms::amounts::Asks,
-    thing: Option<Id>,
     on: Id,
     slot: u64,
 ) -> Option<Shut> {
-    use sim::forms::amounts::{place_blocked, place_takes};
-    let t = thing?;
-    if place_takes(tree, rules, t, on, slot).is_some() {
+    let around = around?;
+    if around.refused(on, slot).is_some() {
         return Some(Shut::Unfit);
     }
-    place_blocked(tree, rules, by, t, on, slot).map(|_| Shut::Blocked)
+    if around.full(on, slot) {
+        return Some(Shut::Full);
+    }
+    around.blocked(by, on, slot).map(|_| Shut::Blocked)
 }
 
 /// #8809: a place the caller names for argument `key` that would refuse `thing` at the put, refused before any walk by
@@ -8189,9 +8192,8 @@ impl Acts {
                             now,
                         )
                     };
-                    let refuses = |on: Id, s: u64| {
-                        refused_there(tree, self.forms.rules(), asks, thing, on, s)
-                    };
+                    let around = thing.and_then(|t| Around::thing(tree, self.forms.rules(), t));
+                    let refuses = |on: Id, s: u64| refused_there(around.as_ref(), asks, on, s);
                     let needs = if walks_to(f, key) {
                         put_needs(tree, &self.closed, f, key, (*node, None), body, &all)
                     } else {
@@ -8420,8 +8422,8 @@ impl Acts {
                     }
                     let anchor = slot_anchor(tree, take, *node, (body_at, node_at));
                     let thing = put_there(f, key, *node, &all);
-                    let refuses =
-                        |s: u64| refused_there(tree, self.forms.rules(), asks, thing, *node, s);
+                    let around = thing.and_then(|t| Around::thing(tree, self.forms.rules(), t));
+                    let refuses = |s: u64| refused_there(around.as_ref(), asks, *node, s);
                     // The first place the put is sure from (#8799); with none, the first there is: told below.
                     let needs = if walks_to(f, key) {
                         put_needs(tree, &self.closed, f, key, (*node, Some(*node)), body, &all)

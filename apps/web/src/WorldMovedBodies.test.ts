@@ -104,4 +104,20 @@ test('#10179: the ground is read only under what is in the picture', () => {
   assert.equal(read, 1);
 });
 
+test('#10179: on a floor of its own a body and its feet stand at the floor\'s height, on the open ground at the drawn one', async () => {
+  const { asked, load } = page(), drawn = new WorldMovedBodies(load), see = { camera: camera(), scenery: scenery() };
+  const on = (y: number, floor?: boolean) => [null, 'look:made-up'].map((look, i) => body({ id: 'ab'[i], look, floor, at: (t) => ({ ...at(t), y }) }));
+  let t = 1000;
+  const heights = (y: number, floor?: boolean) => {
+    drawn.update(on(y, floor), t += 16, see, t);
+    return [drawn.group.children[0].children[0].position.y, asked.steps.at(-1)?.y, asked.steps.at(-1)?.fresh];
+  };
+  heights(3000, true); await soon();
+  assert.deepEqual(heights(3000, true), [3, 3, true], 'upstairs, over the terrain');
+  assert.deepEqual(heights(3000, true), [3, 3, false]);
+  assert.deepEqual(heights(-2260, true), [-2.26, -2.26, false], 'in a hall sunk into the ground');
+  assert.deepEqual(heights(1480), [1.55, 1.55, true], 'put out of doors while it is drawn: what is laid on the terrain, and its feet anew');
+  assert.deepEqual(heights(500, true), [0.5, 0.5, true], 'and in again, on a deck');
+});
+
 test('#10179: a body mirrors the scene where no space has a picture of its own', () => assert.equal(mirrorAt(0, 0, 0), null));
