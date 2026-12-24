@@ -159,6 +159,10 @@ async function measure({ size, layout, arm, repeat }, o) {
         await go(`hill ${where}`, 'land', 'hill', '--at', `${x + k * 70},${z}`, '--radius', '30', '--height', '8');
         await go(`undo hill ${where}`, 'undo');
       }
+      // A wide edit, then a small one again: what the wide one leaves must not cost the small one more.
+      if (size > 2000) for (const [what, x, z, ...how] of [['wide mountain', size / 4, -size / 4, 'mountain', '--radius', '400', '--height', '60'], ['hill after it', 170, 60, 'hill', '--radius', '30', '--height', '8']]) {
+        const [verb, ...rest] = how; await go(what, 'land', verb, '--at', `${x},${z}`, ...rest); await go(`undo ${what}`, 'undo');
+      }
       await go('pond beside the camp', 'land', 'pond', '--circle', '170,60,8');
       await go('undo pond', 'undo');
       return got;
