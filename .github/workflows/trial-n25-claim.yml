@@ -1,0 +1,44 @@
+# Trial, never merged (#10475): a refused start takes no claim: whole, and the old order as an arm.
+name: trial-n25-claim
+on: { push: { branches: ['trial/n25-claim-unit*'] } }
+permissions: { contents: read }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+env: { CARGO_PROFILE_DEV_DEBUG: line-tables-only, BRAIN_MODE: fake }
+jobs:
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e; q() { grep -v 'Compiling\|Checking\|^$'; }
+          cargo fmt --all; echo FMT-PATCH-BEGIN; git --no-pager diff | base64 -w 0; echo; echo FMT-PATCH-END; test -z "$(git diff --name-only)"; f=$?; git checkout -q -- .
+          node tools/arch/check.mjs 2>&1 | tail -3; k=${PIPESTATUS[0]}
+          cargo test --locked -p worldd --lib --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/w.log" | q | grep -v ' ok$' | tail -80; w=${PIPESTATUS[0]}
+          cargo test --locked -p worldd --test serve --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/s.log" | q | grep -v ' ok$' | tail -80; s=${PIPESTATUS[0]}
+          cargo test --locked -p directoryd -p ops --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/o.log" | q | grep -v ' ok$' | tail -120; o=${PIPESTATUS[0]}
+          grep -hE 'shipping::tests|r17_|rh_|test result|finished in' "$RUNNER_TEMP/w.log" "$RUNNER_TEMP/s.log" "$RUNNER_TEMP/o.log"
+          test "$(grep -hc 'i10475.* ok$' "$RUNNER_TEMP/w.log")" = 2 && grep -q 'r17_a_start_behind_its_directory_mark_ends_restart_gap ... ok' "$RUNNER_TEMP/s.log"; t=$?
+          cargo clippy --locked -p directoryd -p worldd -p ops --all-targets -- -D warnings 2>&1 | q | tail -80; c=${PIPESTATUS[0]}
+          bad=; echo "ARM claims first"; python3 ../.trial/arm-claim.py || bad=" edit"
+          cargo test --locked -p worldd --lib i10475 > "$RUNNER_TEMP/arm.log" 2>&1; cargo test --locked -p worldd --test serve r17_a_start_behind >> "$RUNNER_TEMP/arm.log" 2>&1
+          grep -E '^error|FAILED|test result' "$RUNNER_TEMP/arm.log" | cut -c1-300 | head -20; grep -A3 panicked "$RUNNER_TEMP/arm.log" | cut -c1-300 | head -20
+          for x in i10475_a_refused_start i10475_a_mark_that_moves r17_a_start_behind; do grep -q "$x.* FAILED" "$RUNNER_TEMP/arm.log" || bad="$bad $x"; done
+          echo "EXITS fmt=$f arch=$k worldd=$w served=$s others=$o mine=$t clippy=$c not-red='$bad'"
+          test "$f$k$w$s$o$t$c$bad" = 0000000
