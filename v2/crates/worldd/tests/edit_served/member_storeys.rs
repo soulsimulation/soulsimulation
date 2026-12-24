@@ -100,7 +100,10 @@ fn i9142_six_joins_build_two_bays_of_two_storeys() {
             }
         }
     }
-    for (from, to) in [("body/humanoid.json", "humanoid.json"), ("seating/stool.json", "stool.json")] {
+    for (from, to) in [
+        ("body/humanoid.json", "humanoid.json"),
+        ("seating/stool.json", "stool.json"),
+    ] {
         std::fs::copy(kinds.join(from), entries.join(to)).unwrap();
     }
     // The library's plan opens no joined build yet: this world's copy does.
@@ -129,9 +132,8 @@ fn i9142_six_joins_build_two_bays_of_two_storeys() {
     let server = serve_clocked(&w, &socket);
     server.line("listening ", 120);
     let (_, rules) = served_copy(&w);
-    let ground = |k: &str, dx: i64, dz: i64| {
-        on_ground(&w, &rules, k, ((x + dx) * 1000, (z + dz) * 1000))
-    };
+    let ground =
+        |k: &str, dx: i64, dz: i64| on_ground(&w, &rules, k, ((x + dx) * 1000, (z + dz) * 1000));
     let mut ops = vec![ground(field(&plan, "kind"), 0, 0)];
     let mut labels = BTreeMap::new();
     for (label, slot) in &slots[pre..] {
@@ -146,7 +148,13 @@ fn i9142_six_joins_build_two_bays_of_two_storeys() {
         ops.push(op);
     }
     // The test world's open ground ends with the last 16 m square a thing reaches: stools far out keep it open.
-    for (dx, dz) in [(-12_500, -13_000), (0, -13_000), (12_500, -13_000), (-12_500, 11_000), (12_500, 11_000)] {
+    for (dx, dz) in [
+        (-12_500, -13_000),
+        (0, -13_000),
+        (12_500, -13_000),
+        (-12_500, 11_000),
+        (12_500, 11_000),
+    ] {
         let mut op = ground("eden:stool", dx, dz);
         let Op::Place { name, .. } = &mut op else {
             unreachable!()
@@ -163,7 +171,10 @@ fn i9142_six_joins_build_two_bays_of_two_storeys() {
             .enumerate()
             .map(|(k, (_, slot))| {
                 let mut op = ground(slot_kind(slot), 0, 0);
-                let Op::Place { name, parent, at, .. } = &mut op else {
+                let Op::Place {
+                    name, parent, at, ..
+                } = &mut op
+                else {
                     unreachable!()
                 };
                 *name = k as u64 + 1;
@@ -344,7 +355,13 @@ fn i9142_six_joins_build_two_bays_of_two_storeys() {
         stopped,
         stands(&feet),
     );
-    let near = bodies.iter().filter(|b| feet.get(b).is_some_and(|p| flat(*p, v3(x * 1000, 0, z * 1000)) < 15 * M)).count();
+    let near = bodies
+        .iter()
+        .filter(|b| {
+            feet.get(b)
+                .is_some_and(|p| flat(*p, v3(x * 1000, 0, z * 1000)) < 15 * M)
+        })
+        .count();
     eprintln!("{near} of 6 within 15 m of the site");
     assert!(stopped.is_none(), "{} of {n} places filled", placed.len());
 }

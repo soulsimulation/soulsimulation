@@ -4752,7 +4752,11 @@ impl Bodies {
         let started = by.or_else(|| self.mint.mint().ok()).and_then(|id| {
             let m = self.runner.controller.body(body)?;
             let there = sim::index::place_of(m).0 == node;
-            let began = if there { place_gap(m.pose.position, to) } else { i128::MAX };
+            let began = if there {
+                place_gap(m.pose.position, to)
+            } else {
+                i128::MAX
+            };
             self.walk_own(body, node, to, id, activity).ok()?;
             Some((id, began))
         });

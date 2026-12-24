@@ -208,7 +208,8 @@ fn leads_to(b: &crate::bodies::Bodies, body: Id, node: Id, at: Vec3) -> bool {
         .is_none_or(|m| match m.pose.frame.node == node {
             true => b.town.may_walk_to(m, at),
             // #9142: up a ladder onto a floor of the build, and down again.
-            false => (b.town.walk_spot(m, node, at)).is_some_and(|p| apart(p, at) <= crate::bodies::ON_PLACE),
+            false => (b.town.walk_spot(m, node, at))
+                .is_some_and(|p| apart(p, at) <= crate::bodies::ON_PLACE),
         })
 }
 
@@ -2437,7 +2438,9 @@ impl Engine {
                         let order: Vec<_> = hands.iter().chain(&off).chain(rest).copied().collect();
                         if !off.is_empty()
                             && let Ok(work) = work(&order)
-                            && next.as_ref().is_ok_and(|n| n.0 == work.0 && n.1.len() == work.1.len())
+                            && next
+                                .as_ref()
+                                .is_ok_and(|n| n.0 == work.0 && n.1.len() == work.1.len())
                         {
                             (next, free) = (Ok(work), order);
                         }
@@ -3566,7 +3569,10 @@ impl Engine {
             .ok_or_else(|| refusal("activity-kind-unknown", kind.as_str()))?;
         let revision = entry.revision;
         // #9142: those who take the part over on a floor above are in the crew, apart from those who carry it (#5434).
-        let apart = entry.roles.iter().find(|r| self.activities.is_apart(&r.name));
+        let apart = entry
+            .roles
+            .iter()
+            .find(|r| self.activities.is_apart(&r.name));
         let apart = apart.map(|r| r.name.clone());
         if apart.is_none() && !above.is_empty() {
             return Err(refusal("activity-role-unknown", kind.as_str()));
@@ -7887,7 +7893,12 @@ impl Engine {
                 continue;
             }
             // Those apart from the crew joined it last and go first (#9142).
-            let Some(m) = self.activities.everyone(a).and_then(|ms| ms.last()).cloned() else {
+            let Some(m) = self
+                .activities
+                .everyone(a)
+                .and_then(|ms| ms.last())
+                .cloned()
+            else {
                 continue;
             };
             let holds = holds_on(tree, a);

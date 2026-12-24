@@ -96,7 +96,10 @@ struct Stand {
 
 /// The square of how far apart two points lie on the plan, µm².
 fn off(a: Vec3, b: Vec3) -> i128 {
-    let (x, z) = (i128::from(a.x) - i128::from(b.x), i128::from(a.z) - i128::from(b.z));
+    let (x, z) = (
+        i128::from(a.x) - i128::from(b.x),
+        i128::from(a.z) - i128::from(b.z),
+    );
     x * x + z * z
 }
 
@@ -183,12 +186,7 @@ impl Engine {
 
     /// The floors of the build from which the part is taken into its place, when nobody who carries it reaches it there
     /// from the ground: none where somebody does. `reaches`: how high the members reach above their feet, µm.
-    fn decks(
-        &self,
-        tree: &Tree,
-        goes: &Goes,
-        reaches: impl Iterator<Item = i64>,
-    ) -> Vec<Deck> {
+    fn decks(&self, tree: &Tree, goes: &Goes, reaches: impl Iterator<Item = i64>) -> Vec<Deck> {
         let reaches: Vec<i64> = reaches.collect();
         let (Some(&least), Some(&most)) = (reaches.iter().min(), reaches.iter().max()) else {
             return Vec::new();
@@ -200,7 +198,9 @@ impl Engine {
         let holds = self.grips_there(goes, true);
         // From there each reaches it seated, and takes it while those below still hold it.
         let serves = |y: i64| {
-            holds.iter().all(|h| h.y - y <= least && h.y - y > -HOLD_BELOW)
+            holds
+                .iter()
+                .all(|h| h.y - y <= least && h.y - y > -HOLD_BELOW)
                 && y - HOLD_BELOW + SPARE < goes.level.saturating_add(least)
         };
         let (Some(ph), Some(gh)) = (tree.handle(goes.plan), tree.handle(goes.ground)) else {
@@ -241,7 +241,12 @@ impl Engine {
         (axis, hands): ([i64; 2], &[Id]),
         beside: Vec3,
     ) -> bool {
-        let Ok(middle) = goes.at.1.rotate(goes.load.middle).and_then(|m| goes.at.0.plus(m)) else {
+        let Ok(middle) = goes
+            .at
+            .1
+            .rotate(goes.load.middle)
+            .and_then(|m| goes.at.0.plus(m))
+        else {
             return false;
         };
         let at = [middle.x + beside.x, middle.z + beside.z];
@@ -253,18 +258,22 @@ impl Engine {
         let stands = hands.iter().zip([front, back]).all(|(body, along)| {
             let p = under(along);
             let c = &b.runner.controller;
-            let spot = c.body(*body).and_then(|m| b.town.walk_spot(m, goes.ground, p));
+            let spot = c
+                .body(*body)
+                .and_then(|m| b.town.walk_spot(m, goes.ground, p));
             spot.is_some_and(|q| off(p, q) <= i128::from(skills::route::AT_SPOT).pow(2))
         });
         let half = goes.load.half_length;
         stands
-            && [-half, -half / 2, 0, half / 2, half].into_iter().all(|along| {
-                let p = under(along);
-                !goes.decks.iter().flat_map(|d| &d.tops).any(|s| {
-                    let room = goes.load.half_width + BESIDE_STEP;
-                    stood_on(std::slice::from_ref(s), Vec3::new(p.x, s.y, p.z), room)
+            && [-half, -half / 2, 0, half / 2, half]
+                .into_iter()
+                .all(|along| {
+                    let p = under(along);
+                    !goes.decks.iter().flat_map(|d| &d.tops).any(|s| {
+                        let room = goes.load.half_width + BESIDE_STEP;
+                        stood_on(std::slice::from_ref(s), Vec3::new(p.x, s.y, p.z), room)
+                    })
                 })
-            })
     }
 
     /// Where each of `above` stands on a floor of the build to take the part over from `hands`, who raise it beside its
@@ -376,9 +385,10 @@ fn stand(
             return None;
         }
         decks.iter().find_map(|d| {
-            let top = d.tops.iter().find(|s| {
-                stood_on(std::slice::from_ref(*s), Vec3::new(p.x, s.y, p.z), 0)
-            })?;
+            let top = d
+                .tops
+                .iter()
+                .find(|s| stood_on(std::slice::from_ref(*s), Vec3::new(p.x, s.y, p.z), 0))?;
             let on_ground = Vec3::new(p.x, top.y, p.z);
             let at = d.to.back(on_ground).ok()?;
             let spot = b.town.walk_spot(m, d.node, at)?;
