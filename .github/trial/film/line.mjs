@@ -131,13 +131,16 @@ try {
   say('it stands at the next stop', { afterItLeft: (Date.now() - left) / 1000, asTold: told_s, afterItSaid: (Date.now() - asked) / 1000 });
   must('it comes when it said, to 3 s', Math.abs((Date.now() - asked) / 1000 - told_s) < 3);
   await sleep(700);
-  must('at the stop it says that she can get off', (await told(ada, 'at the next stop')).some((w) => /rise to get off|it leaves in/.test(w)));
+  await told(ada, 'at the next stop');
+  must('at the stop it says that she can get off', (await ada.cli('can', 'rise'))?.verdict === 'yes');
   const off = await ada.cli('act', 'rise', '--wait'); words('ada gets off at the stop', off); say('ada gets off', { answer: code(off), at: now() }); bad ||= off?.ok !== true ? 1 : 0;
   await sleep(3000);
-  must('bo is still aboard', (await told(bo, 'after ada got off')).length > 0);
   const to = Date.now(), fromUs = from * 1000, toUs = to * 1000;
   say('the ride is over', { seconds: (to - from) / 1000 });
   await until('it leaves that stop', () => !now().still, 60_000);
+  await sleep(1500);
+  must('bo is still aboard as it goes on', (await told(bo, 'under way again')).some((w) => /^aboard .*under way/.test(w)));
+  must('ada is not', (await told(ada, 'under way again, off it')).length === 0);
   await sleep(4000);
   const again = await ada.cli('act', `board:${ride}`, '--wait');
   say('ada asks for a place in it while it is away', { answer: code(again), next: JSON.stringify(again?.next ?? again?.try ?? again?.hint ?? null).slice(0, 300) });
