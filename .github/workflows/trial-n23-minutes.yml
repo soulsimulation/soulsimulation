@@ -1,0 +1,53 @@
+name: trial-n23-minutes
+on:
+  push:
+    branches: [trial/n23-minutes]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo fmt --all; echo "FMT-PATCH-BEGIN"; git diff; echo "FMT-PATCH-END"; test -z "$(git diff --name-only)"; f=$?
+          node tools/arch/check.mjs 2>&1 | tail -3; k=${PIPESTATUS[0]}
+          cargo check --locked -p archive -p directoryd -p supervisor -p sim -p worldd --all-targets 2>&1 | grep -A14 '^error' | head -120; h=${PIPESTATUS[0]}
+          test $h = 0 || { echo "EXITS check=$h"; exit 1; }
+          cargo test --locked -p archive --no-fail-fast 2>&1 | grep -v 'Compiling\|^$' | tail -260; a=${PIPESTATUS[0]}
+          cargo test --locked -p directoryd -p supervisor --lib --no-fail-fast 2>&1 | grep -v 'Compiling\| ok$\|^$' | tail -120; d=${PIPESTATUS[0]}
+          cargo test --locked -p sim --lib --test text_damage -- text i9986 missing comes_back stands_over number held_back 2>&1 | grep -v 'Compiling\|^$' | tail -120; s=${PIPESTATUS[0]}
+          cargo test --locked -p worldd --lib --bins --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/w.log" | grep -v 'Compiling\| ok$\|^$' | tail -160; w=${PIPESTATUS[0]}
+          grep -E 'i9833_|9986|i10267|damage_tests|i10008' "$RUNNER_TEMP/w.log" | head -60
+          cargo test --locked -p worldd --test serve 2>&1 | grep -v 'Compiling\|^$' | tail -120; v=${PIPESTATUS[0]}
+          cargo clippy --locked -p archive -p directoryd -p supervisor -p sim -p worldd --all-targets -- -D warnings 2>&1 | grep -v 'Checking\|Compiling' | tail -120; c=${PIPESTATUS[0]}
+          echo "ARM: the line that forgets a removed copy taken out; its test has to fail"
+          test "$(grep -c '^            self.stale.remove(key);$' tools/archive/src/lib.rs)" = 2
+          n=$(grep -n 'made again, it is written again (#10008)' tools/archive/src/lib.rs | cut -d: -f1); sed -i "$((n+1))d" tools/archive/src/lib.rs; git diff -- tools/archive/src/lib.rs
+          cargo test --locked -p archive --test archive -- --exact a_copy_let_go_since_the_start_is_sent_again_when_it_is_made_again 2>&1 | grep -v Compiling | tail -20; r=${PIPESTATUS[0]}
+          test $r != 0; r=$?
+          echo "EXITS fmt=$f arch=$k archive=$a stores=$d words=$s worldd=$w serve=$v clippy=$c arm=$r"
+          test "$f$k$a$d$s$w$v$c$r" = 000000000
