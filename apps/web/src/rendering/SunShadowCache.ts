@@ -130,8 +130,10 @@ export class SunShadowCache {
     const statics = kept ?? this.source.statics(), hidden: THREE.Object3D[] = [];
     if (this.due) this.bake(statics, camera, this.due);
     for (const o of statics) if (o.visible) { o.visible = false; hidden.push(o); }
+    // a stand-in for the shadow pass alone is shown by its hook in the pass itself (gen-mesh/shadow-proxy.ts)
+    const quiet = kept?.filter((o) => o.castShadow) ?? []; for (const o of quiet) o.castShadow = false;
     this.stats.statics = statics.length; this.stats.hidden = hidden.length;
-    try { return this.original.call(map, lights, scene, camera); } finally { for (const o of hidden) o.visible = true; }
+    try { return this.original.call(map, lights, scene, camera); } finally { for (const o of hidden) o.visible = true; for (const o of quiet) o.castShadow = true; }
   }
 
   /** Still things (whose ancestors are all shown) into the cached map; the proxy hook first, as in the scene. */

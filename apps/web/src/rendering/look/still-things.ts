@@ -1,0 +1,73 @@
+/** Which things stand still, for whoever keeps a shadow of them (still-sun.ts). The page has a list of its own; two kinds of
+ *  things that stand still are missing in it (#10211):
+ *   - copies of one model that the page draws together: held here until they turn out to move all the time;
+ *   - a thing whose part is being exchanged, a far model for a near one: the page takes it out for some frames.
+ *  Without them a tree would stand in full sun until one is near, and turn dark in one frame. */
+import * as THREE from 'three';
+
+/** How long a thing that left the page's list is still held while it stays where it was, ms. */
+const GRACE = 500;
+/** Copies that change in more than so many frames of a second move; they are still again after a second without change. */
+const LIVELY = 10, SECOND = 1000;
+/** How often the scene is searched for new ones, ms. */
+const SEARCH = 500;
+
+/** Copies the page draws in one go, of one model (InstancedMesh) or of several (BatchedMesh). */
+type Many = THREE.InstancedMesh | THREE.BatchedMesh;
+const isMany = (o: THREE.Object3D): o is Many => (o as THREE.InstancedMesh).isInstancedMesh === true || (o as THREE.BatchedMesh).isBatchedMesh === true;
+/** Counts up when any of them is moved. */
+const movesOf = (m: Many) => (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).instanceMatrix.version : (m as unknown as { _matricesTexture: THREE.Texture | null })._matricesTexture?.version ?? 0;
+const countOf = (m: Many) => (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).count : (m as THREE.BatchedMesh).instanceCount;
+
+type Copies = { print: number; since: number; changes: number; last: number; moves: boolean };
+/** One number for where a thing stands and how it is turned. */
+const printOf = ({ elements: e }: THREE.Matrix4) => e[0] * 3.1 + e[2] * 5.3 + e[5] * 7.7 + e[12] * 11.9 + e[13] * 13.3 + e[14] * 17.1;
+const rootOf = (o: THREE.Object3D) => { let p = o; while (p.parent) p = p.parent; return p; };
+export function shownIn(o: THREE.Object3D): boolean { for (let p = o.parent; p; p = p.parent) if (!p.visible) return false; return true; }
+
+export class StillThings {
+  private readonly copies = new Map<Many, Copies>();
+  private listed = new Map<THREE.Object3D, number>();
+  private readonly kept = new Map<THREE.Object3D, { print: number; until: number }>();
+  private roots: ReadonlySet<THREE.Object3D> = new Set();
+  private searched = -Infinity;
+
+  /** Every frame: true when what is held here is no longer as it was at the last `gather`. */
+  changed(top: THREE.Object3D, now: number): boolean {
+    let anew = false;
+    for (const [o, k] of this.kept) if (now > k.until || printOf(o.matrixWorld) !== k.print || rootOf(o) !== top) { this.kept.delete(o); anew = true; }
+    for (const [m, c] of this.copies) {
+      const print = this.print(m, top); if (print === c.print) { if (c.moves && now - c.last > SECOND) { c.moves = false; c.changes = 0; anew = true; } continue; }
+      if (now - c.since > SECOND) { c.since = now; c.changes = 0; }
+      c.print = print; c.last = now; if (++c.changes > LIVELY && !c.moves) { c.moves = true; anew = true; }
+      if (!c.moves) anew = true;
+    }
+    if (now - this.searched > SEARCH) { this.searched = now; if (this.search(top)) anew = true; }
+    return anew;
+  }
+  /** Of copies: how many, where, and whether they are shown. (A stand-in that only the shadow pass sees is hidden by itself,
+   *  so its own switch says nothing.) */
+  private print(m: Many, top: THREE.Object3D) { return rootOf(m) !== top || !shownIn(m) ? NaN_PRINT : printOf(m.matrixWorld) + movesOf(m) * 0.37 + countOf(m) * 1009; }
+  private search(top: THREE.Object3D): boolean {
+    const seen = new Set<Many>(); let anew = false;
+    const walk = (o: THREE.Object3D) => {
+      if (this.roots.has(o) || this.kept.has(o)) return;
+      if (isMany(o) && o.castShadow) { seen.add(o); if (!this.copies.has(o)) { this.copies.set(o, { print: this.print(o, top), since: this.searched, changes: 0, last: this.searched, moves: false }); anew = true; } }
+      for (const c of o.children) walk(c);
+    };
+    walk(top);
+    for (const m of [...this.copies.keys()]) if (!seen.has(m)) { this.copies.delete(m); anew = true; }
+    return anew;
+  }
+  /** All that stands still now: the page's list and what is held beside it. */
+  gather(top: THREE.Object3D, roots: readonly THREE.Object3D[], now: number): THREE.Object3D[] {
+    this.roots = new Set(roots);
+    for (const [o, print] of this.listed) if (!this.roots.has(o) && !this.kept.has(o) && printOf(o.matrixWorld) === print && rootOf(o) === top) this.kept.set(o, { print, until: now + GRACE });
+    for (const o of this.kept.keys()) if (this.roots.has(o)) this.kept.delete(o);
+    this.listed = new Map(roots.map((o) => [o, printOf(o.matrixWorld)])); this.search(top);
+    const copies = [...this.copies].filter(([m, c]) => !c.moves && c.print !== NaN_PRINT && !this.under(m)).map(([m]) => m);
+    return [...roots, ...this.kept.keys(), ...copies].filter((o) => shownIn(o));
+  }
+  private under(o: THREE.Object3D) { for (let p: THREE.Object3D | null = o; p; p = p.parent) if (this.roots.has(p) || this.kept.has(p)) return true; return false; }
+}
+const NaN_PRINT = -1;
