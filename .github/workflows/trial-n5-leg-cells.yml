@@ -1,0 +1,36 @@
+name: trial-n5-leg-cells
+on:
+  push:
+    branches: [trial/n5-leg-cells]
+permissions:
+  contents: read
+concurrency:
+  group: trial-n5-leg-cells
+  cancel-in-progress: true
+jobs:
+  sim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Format, as a patch
+        run: cd v2 && cargo fmt -p sim && git diff -- . && git diff --quiet -- . || echo "format differs"
+      - name: The comparison
+        run: cd v2 && cargo test --locked -p sim --lib legs -- --nocapture
+      - name: Without the touching cell, then without the touching tile, it must fail
+        run: |
+          cd v2; f=crates/sim/src/ground/scene.rs; cp $f /tmp/scene.rs; bad=0
+          sed -i 's/of(lo - 1) as usize/of(lo) as usize/' $f; ! cmp -s $f /tmp/scene.rs || bad=1
+          if cargo test --locked -p sim --lib legs > /tmp/a 2>&1; then echo "cell: NOT caught"; bad=1; else grep -m2 "assertion\|panicked" -A1 /tmp/a || { tail -20 /tmp/a; bad=1; }; fi
+          cp /tmp/scene.rs $f; sed -i 's/let first = (lo - 1).div_euclid(side);/let first = lo.div_euclid(side);/' $f; ! cmp -s $f /tmp/scene.rs || bad=1
+          if cargo test --locked -p sim --lib legs > /tmp/b 2>&1; then echo "tile: NOT caught"; bad=1; else grep -m2 "assertion\|panicked" -A1 /tmp/b || { tail -20 /tmp/b; bad=1; }; fi
+          cp /tmp/scene.rs $f; exit $bad
+      - name: Everything of sim
+        run: cd v2 && cargo test --locked -p sim
+      - name: Clippy
+        if: always()
+        run: cd v2 && cargo clippy --locked -p sim --all-targets -- -D warnings
