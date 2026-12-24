@@ -93,8 +93,8 @@ test('perch slots: a robin perches on a tree branch and a lamp; a dog is refused
 
 // #10182: a bus with an open side is still nothing to walk into: its floor stands higher than a step, and what is solid
 // covers it whole, or somebody would stand in it when it drives off.
-test('a ride that goes round by itself is solid over its whole floor, however open its sides', () => {
-  for (const [name, version] of [['core-open-bus', 1], ['core-locomotive', 2], ['core-rail-wagon', 2]] as const) {
+test('a ride is solid over its whole floor, however open its sides', () => {
+  for (const [name, version] of [['core-open-bus', 1], ['core-open-car', 1], ['core-locomotive', 2], ['core-rail-wagon', 2]] as const) {
     const def = kit.find((d) => d.name === name && d.version === version)!;
     const { colliders, box } = kitPhysics(kitArgs.parse((def.make as { args: unknown }).args));
     const solid = colliders.filter((c) => c.y1 > 0.3 && c.y0 < 1.7);   // what is in the way of somebody on foot
