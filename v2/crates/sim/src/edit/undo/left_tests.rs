@@ -65,7 +65,10 @@ fn a_fact_somebody_changed_since_stays_and_the_others_of_the_edit_are_taken_back
     };
     w.foreign_by(soul(), cr, change);
     let r = undo(&mut w);
-    assert_eq!((x(&w, cr), field(&w, cr, FIELD)), (Some(2), Some(Value::Uint(3))));
+    assert_eq!(
+        (x(&w, cr), field(&w, cr, FIELD)),
+        (Some(2), Some(Value::Uint(3)))
+    );
     let why: Vec<Why> = r.stays.iter().map(|s| s.why).collect();
     assert_eq!(facts(&r), [(cr, Fact::Field(FIELD))]);
     assert_eq!(why, [Why::Changed(Some(soul()))]);
@@ -75,7 +78,10 @@ fn a_fact_somebody_changed_since_stays_and_the_others_of_the_edit_are_taken_back
     for _ in 0..2 {
         assert_eq!(facts(&w.redo().expect("redone")), []);
     }
-    assert_eq!((x(&w, cr), field(&w, cr, FIELD)), (Some(5), Some(Value::Uint(3))));
+    assert_eq!(
+        (x(&w, cr), field(&w, cr, FIELD)),
+        (Some(5), Some(Value::Uint(3)))
+    );
 }
 
 /// Two edits of one thing, with a Soul's change between them: the newer is taken back to what the Soul left, and the
@@ -125,14 +131,20 @@ fn a_placed_thing_goes_while_it_stands_where_it_was_put() {
     let (mut w, _, new) = start();
     let key = w.puts(new, "souls:key", spot(0, Some(1)));
     let r = undo(&mut w);
-    assert_eq!((facts(&r), r.stays[0].why), (vec![(new, Fact::There)], Why::Holds(key)));
+    assert_eq!(
+        (facts(&r), r.stays[0].why),
+        (vec![(new, Fact::There)], Why::Holds(key))
+    );
     assert!(x(&w, new).is_some() && x(&w, key).is_some());
     // Gone altogether by now: there is nothing to take away, and what was changed of it is told.
     let (mut w, room, new) = start();
     w.edit(vec![moved(new, -5)], None);
     w.foreign_by(soul(), room, Change::Remove { node: new });
     let r = undo(&mut w);
-    assert_eq!((facts(&r), r.stays[0].why), (vec![(new, Fact::There)], Why::Gone));
+    assert_eq!(
+        (facts(&r), r.stays[0].why),
+        (vec![(new, Fact::There)], Why::Gone)
+    );
     assert_eq!(facts(&undo(&mut w)), []);
 }
 
@@ -252,6 +264,24 @@ fn the_entry_a_thing_borrows_goes_with_its_states() {
     }
 }
 
+/// The places a thing has by the entry it borrows go with that entry: with something of somebody else's in one of them,
+/// it keeps the entry.
+#[test]
+fn the_entry_a_thing_borrows_stays_while_something_put_there_since_is_in_it() {
+    use replica::tree::F_BORROWS;
+    let mut w = W::new(KEPT_MOST);
+    let (room, cr, key, _) = w.furnish(None);
+    w.edit(vec![set(cr, F_BORROWS, text("souls:key"))], None);
+    w.edit(vec![set(cr, F_BORROWS, text("souls:crate"))], None);
+    let from = spot(0, Some(1)).pose(cr).frame;
+    w.crosses(soul(), key, from, spot(3, None).pose(room));
+    let load = w.puts(cr, "souls:key", spot(0, Some(1)));
+    let r = undo(&mut w);
+    let why = (r.stays[0].fact, r.stays[0].why);
+    assert_eq!(why, (Fact::Field(F_BORROWS), Why::Holds(load)));
+    assert_eq!(field(&w, cr, F_BORROWS), Some(text("souls:crate")));
+}
+
 /// Who may use a thing goes with whose it is: given to somebody else since, it is not opened to everybody.
 #[test]
 fn who_may_use_a_thing_goes_with_whose_it_is() {
@@ -259,10 +289,7 @@ fn who_may_use_a_thing_goes_with_whose_it_is() {
     let (_, cr, _, _) = w.furnish(None);
     let one = |n| Id::new(Scope([0x50; 16]), n).expect("an id").to_value();
     w.edit(
-        vec![
-            set(cr, F_OWNER, one(1)),
-            set(cr, F_ACCESS, Value::Uint(1)),
-        ],
+        vec![set(cr, F_OWNER, one(1)), set(cr, F_ACCESS, Value::Uint(1))],
         None,
     );
     w.edit(vec![set(cr, F_ACCESS, Value::Uint(2))], None);
@@ -291,7 +318,10 @@ fn things_that_take_turns_in_one_slot_go_together() {
             w.foreign(cr, Change::Reparent { node, from, pose });
         }
         let r = undo(&mut w);
-        assert_eq!((x(&w, new).is_some(), x(&w, key).is_some()), (changed, !changed));
+        assert_eq!(
+            (x(&w, new).is_some(), x(&w, key).is_some()),
+            (changed, !changed)
+        );
         match changed {
             false => assert_eq!(facts(&r), []),
             true => {

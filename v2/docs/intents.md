@@ -111,8 +111,13 @@ prove interrupted pending operations or crash replay.
    sequence, ...], 6: {name: id}}`, naming the entries that carried it out (one act may be several, since each entry
    writes one node); 6 is an edit's (rule 15), left out when empty. An undo's or redo's that left something its edit
    had set as it is now adds `8: words` and `11: [name, ...]` (#9771: `souls:weather`, a creator's weather that has
-   ended by itself since; the rest of the edit is undone), and so does an edit's whose state values were brought to
-   ones their fields take (rule 15: `souls:state-value`, #9928). A refusal is `{.., 3: 2, 4: reason, 5: version
+   ended by itself since; #10401: `souls:changed-since`, what somebody has changed since; the rest of the edit is
+   undone), and so does an edit's whose state values were brought to ones their fields take (rule 15:
+   `souls:state-value`, #9928). With `souls:changed-since`, `12: [{1: thing, 2: fact, 3: field, 4: why, 5: other}, ...]`
+   says each as a fact, at most 32 (the words count the rest): fact `place`, `field` (the one numbered 3), `there` or
+   `join`; why `changed` (by the body 5, when everyone may see it), `holds` (5 was put in it since), `in-use` (things
+   are of the kind it defines), `gone`, `nowhere` (what it was in or joined to is gone) or `with` (it only makes sense
+   with 5, which stays). A refusal is `{.., 3: 2, 4: reason, 5: version
    now, 6: [node, ...], 7: operation, 8: detail}`, naming what changed since its basis (6 left out when empty), for an
    edit, the operation that failed by its place in the batch (7 left out when none), and the refusal's own words
    (8: UTF-8 bytes, at most 240, left out when it has none; words over 240 are cut at a word and end in `…`, and a
@@ -382,7 +387,9 @@ where it stepped off.
     public event index keeps silent on a closed container. Who that is the world reads each 30 s, so a hand-over counts
     within that time; before its first read it refuses `edit.creator-not-read-yet`, which means ask again. An undo's or
     redo's receipt lists its own entries (rule 8), and the edit it turned is the one whose `first` is among them.
-    Nothing is written: no part, no log row, no kept answer, and the creator's own mailbox calls it a question, not an
+    An undo takes back what its edit wrote and still reads as the edit left it; what has changed since stays and is
+    named (rule 8, #10401). It is in the log as the changes it wrote, so a replay never works it out again. For the
+    question, nothing is written: no part, no log row, no kept answer, and the creator's own mailbox calls it a question, not an
     edit (#8881). The history is in memory, so a start has none: a creator who edited before it and has no edit since is
     refused an undo or a redo `undo.before-start` (#10099), whose detail says that those edits stand and are changed by
     hand; `undo.nothing` and `undo.nothing-to-redo` are for one with none at all. A world

@@ -878,7 +878,10 @@ impl Answer {
                 m.push((8, Value::Bytes(words.as_bytes().to_vec())));
                 m.push((11, Value::Array(left.collect())));
                 if !stays.is_empty() {
-                    m.push((12, Value::Array(stays.iter().map(Stayed::to_value).collect())));
+                    m.push((
+                        12,
+                        Value::Array(stays.iter().map(Stayed::to_value).collect()),
+                    ));
                 }
                 map(m)
             }

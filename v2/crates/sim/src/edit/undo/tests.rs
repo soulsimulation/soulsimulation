@@ -178,7 +178,10 @@ impl W {
     /// The same by `actor`.
     pub(super) fn foreign_by(&mut self, actor: Actor, node: Id, change: Change) -> Arc<Part> {
         let rest = Rest::new();
-        self.writes(actor, vec![(node, Body::Changes(vec![ChangeRec { change, rest }]))])
+        self.writes(
+            actor,
+            vec![(node, Body::Changes(vec![ChangeRec { change, rest }]))],
+        )
     }
 
     /// `actor` takes `node` from the slot `from` of one parent to `pose` in another.
@@ -536,7 +539,6 @@ fn a4_a_refused_undo_changes_nothing() {
     println!("G2 stand-in refusal: refused, nothing changed");
 }
 
-
 #[test]
 fn a4_a_batch_that_added_a_claim_list_is_undone_to_the_empty_list() {
     use replica::edit::claims::F_CLAIMS;
@@ -819,7 +821,10 @@ fn i9876_a_state_another_writer_changed_since_stays() {
     assert_eq!(facts(&r), []);
     assert_eq!(field(&w, cr, 33), Some(Value::Uint(1)));
     let r = w.redo().expect("and redone");
-    assert_eq!((facts(&r), field(&w, cr, 28)), (vec![], Some(Value::Uint(0))));
+    assert_eq!(
+        (facts(&r), field(&w, cr, 28)),
+        (vec![], Some(Value::Uint(0)))
+    );
 }
 
 /// #9876: of every state in `content/kinds`, only a schedule has no value an undo can give back.
@@ -1236,7 +1241,7 @@ fn i9771_a_creators_weather_that_comes_back_comes_back_whole() {
     assert!(w.holds(clear.clone()), "the weather it held");
     w.fires(rain.clone());
     let r = w.undo(&mut ok()).expect("undone");
-    assert!(!facts(&r).is_empty(), "the weather, while it is held");
+    assert!(!r.stays.is_empty(), "the weather, while it is held");
     assert!(w.holds(rain.clone()), "stays as somebody else set it");
 }
 
@@ -1399,12 +1404,7 @@ fn a5_rewinding_to_a_step_undoes_later_batches_newest_first_and_stops_at_the_fir
     w.set(cr, 2, Some("walls"));
     w.sets(cr, FIELD, Value::Uint(7));
     let h = w.header.clone();
-    let crate_ = place(
-        0,
-        &kind(&h, "souls:crate"),
-        Ref::Node(room),
-        spot(-4, None),
-    );
+    let crate_ = place(0, &kind(&h, "souls:crate"), Ref::Node(room), spot(-4, None));
     let roof = w.edit(vec![crate_], Some("roof"));
     let paint = w.set(key, 9, Some("paint"));
     let actor = w.creator();
@@ -1420,7 +1420,7 @@ fn a5_rewinding_to_a_step_undoes_later_batches_newest_first_and_stops_at_the_fir
             }),
         }
     };
-    let mut rewind = |w: &mut W, rule: Rule<'_>| {
+    let rewind = |w: &mut W, rule: Rule<'_>| {
         w.history
             .rewind(&mut w.live, &w.world, actor, &step, 60_000, rule)
             .expect("rewound")
@@ -1435,7 +1435,9 @@ fn a5_rewinding_to_a_step_undoes_later_batches_newest_first_and_stops_at_the_fir
     let r = rewind(&mut w, &mut ok());
     assert_eq!((r.parts.len(), r.stopped), (1, None));
     assert_eq!(facts(&r.parts[0]), [(cr, Fact::Field(FIELD))]);
-    println!("rewind to frame: 3 undone newest first; stopped by a refusal; past what was changed since");
+    println!(
+        "rewind to frame: 3 undone newest first; stopped by a refusal; past what was changed since"
+    );
 }
 
 /// #10099: when the creator's edits are all from before the start, an undo and a redo say so; the edits since the start
@@ -1991,19 +1993,21 @@ fn an_undo_reads_a_field_in_blocks_as_it_is_now_and_not_as_it_was_saved() {
                 let tree = w.live.tree_for_seal();
                 tree.state_hashes().expect("the state's hashes");
             };
-            let whole = Value::Array((0..64).map(|k| tile(k, 1, 4096)).collect());
-            let (node, field) = (Ref::Node(cr), ROWS);
-            let to = whole.clone();
-            w.edit(vec![Op::Set { node, field, to }], None);
+            let to = Value::Array((0..64).map(|k| tile(k, 1, 4096)).collect());
+            w.edit(first_set(cr, ROWS, to), None);
             save(&mut w);
-            let rows = vec![tile(5, 2, 4096)];
-            w.edit(vec![Op::Rows { node, field, rows }], None);
+            let one = Op::Rows {
+                node: Ref::Node(cr),
+                field: ROWS,
+                rows: vec![tile(5, 2, 4096)],
+            };
+            w.edit(vec![one], None);
             if saved_after_edit {
                 save(&mut w);
             }
             let put = |w: &mut W, b: u8| {
                 let rows = vec![tile(other, b, 4096)];
-                let (node, len) = (cr, None);
+                let (node, field, len) = (cr, ROWS, None);
                 w.foreign(
                     cr,
                     Change::Rows {
@@ -2022,7 +2026,7 @@ fn an_undo_reads_a_field_in_blocks_as_it_is_now_and_not_as_it_was_saved() {
             let r = w.undo(&mut ok()).expect("undone");
             let stays = (other == 5).then_some((cr, Fact::Field(ROWS)));
             assert_eq!(facts(&r), Vec::from_iter(stays), "{what}");
-            let theirs = |k| if k == other { 7 } else { 1 };
+            let theirs = |k: u64| if k == other { 7 } else { 1 };
             let now = Value::Array((0..64).map(|k| tile(k, theirs(k), 4096)).collect());
             assert_eq!(field(&w, cr, ROWS), Some(now), "{what}");
         }
@@ -2135,7 +2139,9 @@ fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
             }
         }
     }
-    println!("{taken} undos and redos taken whole, {left} left a field, {crossed} times across 64 KiB");
+    println!(
+        "{taken} undos and redos taken whole, {left} left a field, {crossed} times across 64 KiB"
+    );
     assert!(
         taken > 100 && left > 20 && crossed > 100,
         "every answer was met often: {taken} whole, {left} left one, {crossed} across"

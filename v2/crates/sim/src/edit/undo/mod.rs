@@ -48,15 +48,15 @@
 //! - **Bound.** The history keeps at most [`KEPT_MOST`] bytes of inverse effects (64 MiB, an eighth of today's 512 MB
 //!   journal cap), measured as their encoded size; the oldest batches leave first and can no longer be undone.
 
-#[cfg(test)]
-mod tests;
 mod left;
 #[cfg(test)]
 mod left_tests;
+#[cfg(test)]
+mod tests;
 mod unset;
 
-use self::left::{Left, Since};
 pub use self::left::{Fact, Stays, Why};
+use self::left::{Left, Since};
 use crate::commit::write;
 use crate::edit::safety::Who;
 use crate::edit::{Committed, Planned, commit};
@@ -743,7 +743,9 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Result<Vec<Write>
 /// course it was given since is its own.
 fn brought_back(fields: &BTreeMap<u64, Value>) -> BTreeMap<u64, Value> {
     let mut out = fields.clone();
-    let has_line = fields.get(&F_CALLS).is_some_and(|v| Calls::read(v).is_some());
+    let has_line = fields
+        .get(&F_CALLS)
+        .is_some_and(|v| Calls::read(v).is_some());
     if has_line || crate::ground::scene::under_way(fields) {
         out.retain(|k, _| ![F_COURSE, F_STEER, F_CALLS].contains(k));
     }
@@ -1164,7 +1166,10 @@ impl History {
         let part = write(live, &list).map_err(|r| Refused {
             op: None,
             name: "undo.conflict",
-            detail: format!("{}: {}", r.name, r.detail),
+            detail: format!(
+                "it can't go back as it was: {} ({}); next: change it by hand",
+                r.detail, r.name
+            ),
         })?;
         let told = b.told.turned(event == EV_REDONE, at, actor);
         let next = self.batch(&before, live, &part, b.step.clone(), told, b.first);
@@ -1214,7 +1219,8 @@ impl History {
         } in &b.sky
         {
             // A creator's weather may be held by its end alone.
-            let of = |k| SKY[*which].contains(&k) || (*which == WEATHER && k == sky::F_WEATHER_UNTIL);
+            let of =
+                |k| SKY[*which].contains(&k) || (*which == WEATHER && k == sky::F_WEATHER_UNTIL);
             let writes_it = |w: &Write| sets_on_root(tree, w, &of).is_some();
             // Its end was changed since, by somebody else: the weather stays with it, and is named.
             if sky_on(tree, *which) == *after || !writes.iter().any(writes_it) {

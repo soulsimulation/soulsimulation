@@ -98,7 +98,8 @@ pub(super) struct Left {
     reads: Reads,
     /// The thing's kind then; none for a link.
     kind: Option<Name>,
-    /// The thing and all that was in it, of one that is taken away, or moved though it goes by itself.
+    /// The thing and all that was in it, of one that is taken away, moved though it goes by itself, or given another
+    /// entry to borrow.
     within: BTreeSet<Id>,
     /// The writes of one number are taken back together or not at all.
     with: usize,
@@ -235,6 +236,9 @@ pub(super) fn left(unset: &Unset<'_>, writes: &[Write], part: &Part) -> Vec<Left
         within: match &w.change {
             Change::Remove { node } => subtree(tree, *node).into_iter().collect(),
             Change::Reparent { node, .. } if by_itself(tree, *node) => {
+                subtree(tree, *node).into_iter().collect()
+            }
+            Change::Set { node, field, .. } if *field == F_BORROWS => {
                 subtree(tree, *node).into_iter().collect()
             }
             _ => BTreeSet::new(),
@@ -494,12 +498,7 @@ enum Then {
 }
 
 /// What becomes of `change`, whose fact the edit left as `left`.
-fn then(
-    unset: &Unset<'_>,
-    change: &Change,
-    left: &Left,
-    since: &Since,
-) -> Result<Then, Refused> {
+fn then(unset: &Unset<'_>, change: &Change, left: &Left, since: &Since) -> Result<Then, Refused> {
     let tree = unset.tree;
     let Some(node) = node_of(change) else {
         return Ok(Then::Taken);
@@ -563,7 +562,13 @@ fn then(
         Change::Set { field: k, to, .. } => {
             let k = *k;
             if as_left {
-                return Ok(Then::Taken);
+                // The places it has by the entry it borrows go with it, so nothing may be in them since.
+                let since = (k == F_BORROWS).then(|| others(tree, node, &left.within));
+                return match since {
+                    Some((Some(who), _)) => somebody_in(tree, who, node),
+                    Some((None, Some(what))) => Ok(Then::Stays(Fact::Field(k), Why::Holds(what))),
+                    _ => Ok(Then::Taken),
+                };
             }
             let none = unset.of(&n)(k);
             let now = n.fields().get(&k).filter(|v| none.as_ref() != Some(*v));

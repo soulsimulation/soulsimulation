@@ -9,7 +9,8 @@ type Said = [Got; 2];
 /// What an undo left: the fact, its field, and why.
 fn left(got: &Got) -> Vec<(&str, Option<u64>, &str)> {
     let left = got.left.iter();
-    left.map(|(_, f, n, w, _)| (f.as_str(), *n, w.as_str())).collect()
+    left.map(|(_, f, n, w, _)| (f.as_str(), *n, w.as_str()))
+        .collect()
 }
 
 /// A served world with a few of the library's things, one Soul beside where they are placed.
@@ -120,12 +121,7 @@ enum Edit {
 
 /// The creator places another thing, changes a thing of the kind `plain` as `edit` says, and a Soul does with it as
 /// `does` says. Then the creator takes back twice: the older edit is taken back whole, whatever became of the newer.
-fn used_since(
-    tag: &str,
-    plain: &str,
-    edit: Edit,
-    does: impl Fn(&Yard, &mut Hand, Id),
-) -> Said {
+fn used_since(tag: &str, plain: &str, edit: Edit, does: impl Fn(&Yard, &mut Hand, Id)) -> Said {
     let y = Yard::new(tag);
     let thing = match edit {
         Edit::Moved => Some(y.place(plain, FIRST)),
@@ -156,7 +152,10 @@ fn used_since(
     let said = [y.undo(), y.undo()];
     let free = !y.stands(other);
     for got in &said {
-        println!("USED {edit:?} {plain} ({tag}): {} {} {}", got.kind, got.reason, got.detail);
+        println!(
+            "USED {edit:?} {plain} ({tag}): {} {} {}",
+            got.kind, got.reason, got.detail
+        );
         let of_it = got.left.iter().all(|(node, ..)| *node == thing);
         assert!(got.kind == 1 && of_it, "{got:?}");
     }

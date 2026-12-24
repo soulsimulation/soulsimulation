@@ -129,8 +129,15 @@ fn i10401_a_move_of_it_is_not_undone_under_a_rider() {
     boards(&l, &mut ada, a);
     for (seq, when) in [(30, "as it stands"), (60, "on its way")] {
         let got = asks(&l, seq, &Asked::Undo);
-        println!("LINE its move under a rider, {when}: {} {} {}", got.kind, got.reason, got.detail);
-        assert_eq!((got.kind, got.reason.as_str()), (2, "edit.in-use"), "{got:?}");
+        println!(
+            "LINE its move under a rider, {when}: {} {} {}",
+            got.kind, got.reason, got.detail
+        );
+        assert_eq!(
+            (got.kind, got.reason.as_str()),
+            (2, "edit.in-use"),
+            "{got:?}"
+        );
         assert!(got.detail.contains("; next: "), "{got:?}");
         l.between(1_000);
     }
@@ -139,50 +146,51 @@ fn i10401_a_move_of_it_is_not_undone_under_a_rider() {
     assert_eq!(got.kind, 1, "off it: {got:?}");
     pass(&l.w, Duration::from_secs(3));
     let got = asks(&l, 90, &Asked::Undo);
-    println!("LINE its move, nobody in it: {} {} {}", got.kind, got.reason, got.detail);
+    println!(
+        "LINE its move, nobody in it: {} {} {}",
+        got.kind, got.reason, got.detail
+    );
     assert_eq!((got.kind, got.left.len()), (1, 0), "{got:?}");
     l.until("it goes on", |c| c.at.is_none() && c.next.is_some());
 }
 
-/// A line of three, one behind the other: moved on a little in one edit and off on its way, each is put back where it
-/// stood, and they go on together.
+/// The last of three that go one behind the other is moved off the rails, and the others drive on. It is put back where
+/// it stood; they fetch it as they come by; and on its way behind them it is moved off again by the redo.
 #[test]
-fn i10401_a_move_of_a_whole_line_is_undone_after_it_drove_on() {
+fn i10401_a_move_of_what_is_hauled_is_undone_and_done_again() {
     let l = hauled::seeded("i10401-hauls");
     let (_server, _) = l.serve(&[]);
-    let paints = |node: Id| {
-        let part = Value::Text(Name::new(replica::tint::WHOLE).unwrap());
-        let to = Value::Array(vec![Value::Array(vec![part, Value::Uint(0xff_0000)])]);
-        let (node, field) = (Ref::Node(node), replica::tint::F_TINT);
-        Op::Set { node, field, to }
-    };
-    l.edit(1, paints(l.ids["far"]));
+    let part = Value::Text(Name::new(replica::tint::WHOLE).unwrap());
+    let to = Value::Array(vec![Value::Array(vec![part, Value::Uint(0xff_0000)])]);
+    let (node, field) = (Ref::Node(l.ids["far"]), replica::tint::F_TINT);
+    l.edit(1, Op::Set { node, field, to });
     l.at("near");
-    let all = hauled::all(&l);
-    let stood = all.map(|id| at(&l, id));
-    let on = |id: Id| {
-        let (parent, slot, p) = where_is(&l.w, id);
-        assert_eq!((parent, slot), (Some(l.w.ground), None));
-        let at = spot(&l, [p.x / 1000 + 1_500, p.z / 1000], 90_000);
-        Op::Move { node: Ref::Node(id), at }
+    let last = hauled::all(&l)[2];
+    let behind = || {
+        let own = l.field_of(last, F_CALLS);
+        own.as_ref().and_then(Calls::read).and_then(|c| c.behind)
     };
-    let ops = all.map(on);
-    member_bay::edit_from(&l.w, &l.socket, l.author, 30, &ops, true);
-    l.between(3_000);
-    let got = asks(&l, 60, &Asked::Undo);
-    println!("LINE the move of all three undone: {} {} {}", got.kind, got.reason, got.detail);
-    assert_eq!((got.kind, got.left.len()), (1, 0), "{got:?}");
-    println!("LINE they stand at {:?}, stood at {stood:?}", all.map(|id| at(&l, id)));
-    l.between(3_000);
-    let behind = |id: &Id| {
-        let own = l.field_of(*id, F_CALLS);
-        own.as_ref().and_then(Calls::read).expect("its line's calls").behind
+    assert_eq!(behind(), Some(l.bus), "it is hauled");
+    let stood = at(&l, last);
+    let [x, z] = [stood.x, stood.z].map(|p| p / 1000);
+    let (node, aside) = (Ref::Node(last), spot(&l, [x, z + 6_000], 90_000));
+    let off = aside.position;
+    l.edit(30, Op::Move { node, at: aside });
+    l.between(8_000);
+    assert_eq!((behind(), at(&l, last)), (None, off), "they left without it");
+    let ask = |seq: u64, what: &str, asked: &Asked| {
+        let got = asks(&l, seq, asked);
+        println!("LINE {what}: {} {} {}", got.kind, got.reason, got.detail);
+        assert_eq!((got.kind, got.left.len()), (1, 0), "{what}: {got:?}");
     };
-    assert_eq!([behind(&all[1]), behind(&all[2])], [Some(l.bus); 2]);
-    let got = asks(&l, 90, &Asked::Undo);
-    assert_eq!((got.kind, got.left.len()), (1, 0), "and the colour before it: {got:?}");
-    for (seq, what) in [(120, "the colour"), (150, "the move")] {
-        let got = asks(&l, seq, &Asked::Redo);
-        assert_eq!((got.kind, got.left.len()), (1, 0), "{what} done again: {got:?}");
-    }
+    ask(60, "its move undone", &Asked::Undo);
+    assert_eq!(at(&l, last), stood);
+    ask(90, "the stop's colour undone", &Asked::Undo);
+    l.until("it is fetched", |_| behind() == Some(l.bus));
+    l.between(3_000);
+    ask(120, "the stop's colour done again", &Asked::Redo);
+    ask(150, "its move done again", &Asked::Redo);
+    assert_eq!(at(&l, last), off);
+    l.between(3_000);
+    assert_eq!(behind(), None);
 }

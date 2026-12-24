@@ -170,7 +170,8 @@ fn field_words(tree: &Tree, entries: &Json, s: &Stays, field: u64) -> String {
         .or_else(|| defined::entry_named(tree, s.kind.as_str()));
     let state = entry.as_ref().and_then(|e| e.get("state")?.obj());
     let state = state.unwrap_or(&[]).iter();
-    let numbered = |f: &Json| matches!(f.get("n"), Some(Json::Int(n)) if u64::try_from(*n) == Ok(field));
+    let numbered =
+        |f: &Json| matches!(f.get("n"), Some(Json::Int(n)) if u64::try_from(*n) == Ok(field));
     if let Some((named, _)) = state.into_iter().find(|(_, f)| numbered(f)) {
         return named.replace('_', " ");
     }

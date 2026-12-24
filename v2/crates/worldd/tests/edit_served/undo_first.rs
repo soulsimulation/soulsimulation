@@ -220,8 +220,8 @@ fn i9876_the_first_state_stock_and_hours_of_a_thing_are_undone_to_the_start_and_
         assert_eq!(field(&w, *node, *n).as_ref(), Some(to), "{name} is redone");
     }
 
-    // What somebody else changed since stays, and is named: a Soul locks the other postbox, and its unlocking, the
-    // oldest of the settings, is undone to nothing.
+    // A Soul locks the other postbox, as it was before its unlocking, the oldest of the settings: that is undone too,
+    // with nothing left to write and nothing to name.
     let got = hand.act("eden:lock", other, BTreeMap::new());
     assert_eq!(got.kind, 1, "the Soul locks the other postbox: {got:?}");
     for (name, ..) in first.iter().skip(1).rev() {
@@ -229,11 +229,7 @@ fn i9876_the_first_state_stock_and_hours_of_a_thing_are_undone_to_the_start_and_
         assert_eq!(got.kind, 1, "the first {name} is undone again: {got:?}");
     }
     let got = c.ask(&Asked::Undo);
-    println!("undo of what a Soul changed since: {got:?}");
-    let (_, node, n, ..) = &first[0];
-    let field_left = (*node, "field".to_owned(), Some(*n), "changed".to_owned());
-    let left: Vec<_> = got.left.iter().map(|(t, f, n, w, _)| (*t, f.clone(), *n, w.clone())).collect();
-    assert_eq!((got.kind, left), (1, vec![field_left]), "{got:?}");
+    assert_eq!((got.kind, got.left.len()), (1, 0), "{got:?}");
 
     // The saved world opens again and reads the same.
     drop(hand);
