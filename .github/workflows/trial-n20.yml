@@ -36,6 +36,23 @@ jobs:
         working-directory: v2
         run: |
           set +e
-          [ "$PART" = mine ] || exit 0
-          cargo test --locked --no-fail-fast -p worldd --test acts -- --nocapture --test-threads=2 i10487_an_act > ../a.txt 2>&1; a=$?
-          echo "== mine"; grep -aE '^error|#10487|panicked|FAILED|test result|  left|  right' ../a.txt | cut -c1-500 | tail -60; echo "EXITS mine=$a"; exit $a
+          brief() { grep -aE '^error|panicked|FAILED|failed|test result' "$1" | cut -c1-400 | tail -60; }
+          fails() { for t in $(grep -aoE '^test [^ ]+ \.\.\. FAILED' "$1" | cut -d' ' -f2 | sort -u | head -14); do echo "-- $t"; grep -aA25 "^---- $t stdout" "$1" | cut -c1-600; done; }
+          if [ "$PART" = served ]; then
+            cargo test --locked --no-fail-fast -p worldd --test edit_served --test join --test together > ../e.txt 2>&1; e=$?
+            brief ../e.txt; fails ../e.txt; echo "EXITS served=$e"; exit $e
+          fi
+          if [ "$PART" = checks ]; then
+            cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END; git checkout -q -- .
+            cargo clippy --locked -p sim -p skills -p worldd --all-targets -- -D warnings > ../clippy.txt 2>&1; c=$?; grep -E '^(error|warning)' -A14 ../clippy.txt | head -170
+            cargo test --locked --no-fail-fast -p sim > ../s.txt 2>&1; s=$?; brief ../s.txt | grep -v "result: ok"; fails ../s.txt
+            echo "EXITS clippy=$c sim=$s"; [ $c = 0 ] && [ $s = 0 ]; exit $?
+          fi
+          cargo test --locked --no-fail-fast -p worldd --test acts -- --nocapture --test-threads=2 i10487 > ../a.txt 2>&1; a=$?
+          echo "== mine"; grep -aE '^error|#10487|panicked|FAILED|test result|  left|  right' ../a.txt | cut -c1-700 | tail -80; echo "NOW mine=$a"
+          sed -i 's/^        hidden.fold(words, .*$/        let _ = hidden; words/' crates/worldd/src/acts.rs; git --no-pager diff --stat
+          cargo test --locked --no-fail-fast -p worldd --test acts -- --test-threads=2 i10487 > ../m.txt 2>&1; m=$?
+          echo "== arm (both must fail)"; brief ../m.txt; git checkout -q -- .
+          cargo test --locked --no-fail-fast -p worldd --lib --test acts --test moves --test class_seats --test seat_tracks --test queue_served > ../w.txt 2>&1; w=$?
+          echo "== worldd"; brief ../w.txt; fails ../w.txt
+          echo "EXITS mine=$a worldd=$w arm=$m"; [ $a = 0 ] && [ $w = 0 ] && [ $m != 0 ]
