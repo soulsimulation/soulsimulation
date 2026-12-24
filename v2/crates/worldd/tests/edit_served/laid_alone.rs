@@ -206,9 +206,10 @@ fn i9776_it_and_a_helper_take_the_same_part_up_again() {
 /// waits until it lies, and goes beside it or stays in the hand, with what to do next.
 fn set_down_where_it_will_lie(tag: &str, after: bool) {
     let mut k = Kept::with(tag, true, stool);
-    let (crew, bent, stool, me) = (k.crew, k.parts[0], k.y.id("stool"), k.body(2));
+    let (crew, bent, stool) = (k.crew, k.parts[0], k.y.id("stool"));
     let beside = (CUP.0 + 700, CUP.1);
     k.y.walk(&[(2, beside)], "Soul 3 by the stool");
+    let me = k.body(2);
     let thing = vec![Value::Bytes(b"thing".to_vec()), stool.to_value()];
     let named = Value::Array(vec![Value::Array(thing)]);
     let got = k.y.hands[2].act("eden:pick_up", me, BTreeMap::from([(1, named)]));
