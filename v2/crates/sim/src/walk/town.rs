@@ -5274,7 +5274,10 @@ impl<'a> View<'a> {
         let start = Vec3::new(from[0], y, from[1]);
         let end = Vec3::new(to[0], y, to[1]);
         surface.land(body, start).is_ok_and(|placed| {
-            placed.pose.position == start && surface.check_level_chord(&placed, end).is_ok()
+            placed.pose.position == start && {
+                crate::spent::add(crate::spent::LEGS, 1);
+                crate::spent::time(crate::spent::LEG_NEW, || surface.check_level_chord(&placed, end).is_ok())
+            }
         })
     }
 
