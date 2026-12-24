@@ -554,9 +554,10 @@ fn io(e: std::io::Error) -> Refusal {
     fault("stream-write", e.to_string())
 }
 
-/// #9486: the record of a public stream begun anew, `<world>/stream-anew` beside the spool: four lines, `n` (how many
-/// times), `state`, `at` (the machine's clock, ms) and `why` (the refusal of the stream set aside). Text an earlier
-/// build never reads; nothing in the stream or its recovery chain says a stream was begun anew.
+/// #9486: the record of a public stream begun anew, `<world>/stream-anew` beside the spool: five lines, `n` (how many
+/// times), `state`, `at` (the machine's clock, ms), `hides` ([`crate::closed::Closed::digest`] of the start that began
+/// it) and `why` (the refusal of the stream set aside). Text an earlier build never reads, or reads without `hides`;
+/// nothing in the stream or its recovery chain says a stream was begun anew.
 pub const ANEW: &str = "stream-anew";
 /// [`ANEW`]'s states: set aside and no generation yet; its first generation begun; recovered by a later start.
 pub const ANEW_PENDING: &str = "pending";
@@ -578,6 +579,8 @@ pub struct Anew {
     pub n: u64,
     pub state: String,
     pub at_ms: i64,
+    /// None in a record written before this line was.
+    pub hides: Option<String>,
     pub why: String,
 }
 
@@ -597,14 +600,19 @@ impl Anew {
             n: of("n")?.parse().ok()?,
             state: of("state")?,
             at_ms: of("at")?.parse().ok()?,
+            hides: of("hides"),
             why: of("why")?,
         })
     }
     fn write(&self, spool: &Path) -> R<()> {
         let why = self.why.replace(['\n', '\r'], " ");
+        let hides = self.hides.as_ref().map(|h| format!("hides {h}\n"));
         let text = format!(
-            "n {}\nstate {}\nat {}\nwhy {why}\n",
-            self.n, self.state, self.at_ms
+            "n {}\nstate {}\nat {}\n{}why {why}\n",
+            self.n,
+            self.state,
+            self.at_ms,
+            hides.unwrap_or_default()
         );
         write_whole(&Self::path(spool), text.as_bytes())
     }
@@ -681,14 +689,16 @@ pub fn cannot_continue(e: &Refusal) -> bool {
 /// and no chain, and refuses as it refused before.
 ///
 /// Refused (`stream-anew-again`) for a stream that was itself begun anew less than [`ANEW_AGAIN_MS`] ago and that no
-/// start has recovered since: it is left as it is, with what was set aside before it. Safe to repeat: a kill after any
-/// step leaves a record that says `pending`, which the next call takes up.
+/// start has recovered since: it is left as it is, with what was set aside before it. Not so when it was begun by a start
+/// that hid other things than this one does (`hides`): it is refused for that, and the next one need not be. Safe to
+/// repeat: a kill after any step leaves a record that says `pending`, which the next call takes up.
 pub fn set_aside<S: ObjectStore>(
     spool: &Path,
     pointer: &Path,
     header: &Header,
     store: &S,
     why: &str,
+    hides: &str,
     now_ms: i64,
 ) -> R<Anew> {
     let head = format!("stream-recovery/{}/head", id_of(header));
@@ -700,9 +710,14 @@ pub fn set_aside<S: ObjectStore>(
             if a.state == ANEW_PENDING
                 && !(a.aside(spool).exists() && spool.join(&head).is_file()) =>
         {
-            a
+            let hides = Some(hides.to_owned());
+            Anew { hides, ..a }
         }
-        Some(a) if a.state == ANEW_BEGUN && now_ms.saturating_sub(a.at_ms) < ANEW_AGAIN_MS => {
+        Some(a)
+            if a.state == ANEW_BEGUN
+                && now_ms.saturating_sub(a.at_ms) < ANEW_AGAIN_MS
+                && a.hides.as_ref().is_none_or(|h| h == hides) =>
+        {
             return Err(fault(
                 "stream-anew-again",
                 format!(
@@ -721,6 +736,7 @@ pub fn set_aside<S: ObjectStore>(
                 .saturating_add(1),
             state: ANEW_PENDING.to_owned(),
             at_ms: now_ms,
+            hides: Some(hides.to_owned()),
             why: why.to_owned(),
         },
     };
