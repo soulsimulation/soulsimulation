@@ -173,8 +173,78 @@ fn i10401_a_move_of_it_is_not_undone_under_a_rider() {
     l.between(1_000);
 }
 
+/// Whether an undo or a redo says of `thing` that what it went behind has gone on, and what to do.
+fn gone_on(got: &Got, thing: Id) -> bool {
+    let mut said = got.left.iter();
+    said.any(|(id, _, _, why, _)| *id == thing && why == "gone-on") && got.detail.contains("; next: ")
+}
+
+/// It goes on, one whole lap from here.
+fn runs_a_lap(l: &Line) {
+    for stop in ["near", "far", "near"] {
+        l.at(stop);
+    }
+}
+
+/// The last of three that go one behind the other is moved off the rails, and they drive on without it: put back while
+/// they are away it would stand on the rails by itself, where they come round to it and wait for ever. It stays, and
+/// the undo says so; they go on. Asked for at once, while they stand there, it goes with them again or is named.
+#[test]
+fn i10401_what_is_hauled_is_not_put_back_in_the_way_of_the_others() {
+    for away in [true, false] {
+        let l = hauled::seeded(&format!("i10401-hauls-{away}"));
+        let (_server, _) = l.serve(&[]);
+        l.at("near");
+        let [_, _, last] = hauled::all(&l);
+        let behind = || {
+            let own = l.field_of(last, F_CALLS);
+            own.as_ref().and_then(Calls::read).and_then(|c| c.behind)
+        };
+        assert_eq!(behind(), Some(l.bus), "it is hauled");
+        let stood = at(&l, last);
+        let [x, z] = [stood.x, stood.z].map(|p| p / 1000);
+        let (node, to) = (Ref::Node(last), spot(&l, [x, z + 6_000], 90_000));
+        let off = to.position;
+        l.edit(1, Op::Move { node, at: to });
+        if away {
+            l.between(3_000);
+        }
+        let got = asks(&l, 30, &Asked::Undo);
+        let (named, now) = (gone_on(&got, last), at(&l, last));
+        println!(
+            "LINE away {away}: {} {} {}, named {named}",
+            got.kind, got.reason, got.detail
+        );
+        assert_eq!(got.kind, 1, "{got:?}");
+        assert!(named || !away, "away it is named: {got:?}");
+        assert_eq!(now, if named { off } else { stood }, "{got:?}");
+        runs_a_lap(&l);
+        assert_eq!(behind() == Some(l.bus), !named, "with them, or named");
+    }
+}
+
+/// Taken away, and that undone while they are away: it is back where it stood, and the undo says that it goes with them
+/// no more, and what to do.
+#[test]
+fn i10401_what_was_hauled_is_back_and_named_when_its_removal_is_undone() {
+    let l = hauled::seeded("i10401-hauls-gone");
+    let (_server, _) = l.serve(&[]);
+    l.at("near");
+    let [_, _, last] = hauled::all(&l);
+    let stood = at(&l, last);
+    let node = Ref::Node(last);
+    l.edit(1, Op::Remove { node });
+    l.between(3_000);
+    let got = asks(&l, 30, &Asked::Undo);
+    println!("LINE its removal undone: {} {} {}", got.kind, got.reason, got.detail);
+    assert_eq!(got.kind, 1, "{got:?}");
+    assert!(gone_on(&got, last), "{got:?}");
+    assert_eq!(at(&l, last), stood);
+}
+
 /// The last of three that go one behind the other is moved off the rails and put back behind them, and drives on with
-/// them. Both moves are undone, wherever it has come to, and done again.
+/// them. Both moves are undone, wherever it has come to, and done again: after each it goes with them, stands beside the
+/// rails, or is named as one that they have gone on without. Then they go on.
 #[test]
 fn i10401_a_move_of_what_is_hauled_is_undone_after_it_drove_on() {
     let l = hauled::seeded("i10401-hauls");
@@ -213,13 +283,19 @@ fn i10401_a_move_of_what_is_hauled_is_undone_after_it_drove_on() {
         (120, "moved off, done again", Asked::Redo, off),
         (150, "put back, done again", Asked::Redo, on),
     ];
+    let mut alone = false;
     for (seq, what, asked, to) in asked {
         let got = asks(&l, seq, &asked);
         println!("LINE {what}: {} {} {}", got.kind, got.reason, got.detail);
-        assert_eq!((got.kind, got.left.len()), (1, 0), "{what}: {got:?}");
+        let named = gone_on(&got, last);
+        assert_eq!((got.kind, got.left.len()), (1, usize::from(named)), "{what}: {got:?}");
         // On the rails a train that stands before it takes it along again at once.
         let (now, hauled) = (at(&l, last), behind() == Some(l.bus));
-        println!("LINE {what}: at {now:?}, put to {to:?}, hauled {hauled}");
-        assert!(now == to || to != off && hauled, "{what}: {now:?}");
+        println!("LINE {what}: at {now:?}, put to {to:?}, hauled {hauled}, named {named}");
+        let there = now == to || to != off && hauled;
+        assert!(if named { now == off } else { there }, "{what}: {now:?}");
+        alone = named || to == off;
     }
+    runs_a_lap(&l);
+    assert_eq!(behind() == Some(l.bus), !alone, "it is hauled at the end, or named");
 }

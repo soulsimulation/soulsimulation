@@ -1,7 +1,7 @@
 //! What an undo or a redo left as it is, as its receipt says it (`replica::intents::Answer::ReceiptLeft`): which thing,
 //! which fact of it, and who or what changed that since, in words for a person and beside them as facts for an agent. A
 //! client that knows neither still reads that the rest is taken back. What is in a closed container, or is not for
-//! everyone, is not named, nor is who was at it: a creator hears of it no more than anybody else.
+//! everyone, is counted and not named, nor is who was at it: a creator hears of it no more than anybody else.
 
 use replica::edit::claims::{F_CLAIMS, F_DISTRICTS};
 use replica::effects::Actor;
@@ -27,6 +27,8 @@ pub const WEATHER: &str = "souls:weather";
 pub const WEATHER_WORDS: &str =
     "the weather this edit set has ended since, so the weather of now stays";
 pub const CHANGED: &str = "souls:changed-since";
+/// What went behind another on its line, and does no more: that has gone on.
+pub const GONE_ON: &str = "souls:gone-on";
 
 /// How many of the facts left the words name; the rest are counted.
 const NAMED_MOST: usize = 3;
@@ -66,50 +68,89 @@ pub fn said(
     if r.stays.is_empty() {
         return r.weather_stays.then_some(out);
     }
-    out.left.push(name(CHANGED));
-    let first = r.stays.iter().take(NAMED_MOST);
-    let first: Vec<String> = first.map(|s| words(tree, entries, hidden, s)).collect();
-    // The count comes before the names, which are cut first where they are long.
-    let many = match r.stays.len() {
-        n if n > NAMED_MOST => format!(" ({n})"),
-        _ => String::new(),
-    };
+    // One that is gone is told of as it was when the edit was made.
+    let hidden: Hidden<'_> = &|tree, id| r.unshown.contains(&id) || hidden(tree, id);
+    let (kept, shown): (Vec<&Stays>, Vec<&Stays>) =
+        r.stays.iter().partition(|s| hidden(tree, s.thing));
+    let went = |s: &&Stays| matches!(s.why, Why::GoneOn(_));
+    let (went, changed): (Vec<&Stays>, Vec<&Stays>) = shown.iter().copied().partition(went);
     let rest = match (r.part.effects.is_empty(), redo) {
         (true, false) => "nothing is taken back",
         (false, false) => "the rest is taken back",
         (true, true) => "nothing is done again",
         (false, true) => "the rest is done again",
     };
-    let by_hand = |s: &Stays| !matches!(s.why, Why::Gone | Why::Nowhere);
-    let next = match r.stays.iter().any(by_hand) {
-        true => "; next: change by hand what should be otherwise",
-        false => "",
+    // What is only back by itself is taken back like the rest.
+    let mut says: Vec<String> = Vec::from_iter((!out.words.is_empty()).then(|| out.words.clone()));
+    if r.stays.iter().any(|s| !back_alone(s)) {
+        says.push(rest.to_owned());
+    }
+    // What to do comes before the names, which are cut first where they are long.
+    if !went.is_empty() {
+        out.left.push(name(GONE_ON));
+        let first = went.iter().take(NAMED_MOST);
+        says.extend(first.map(|s| gone_on(tree, hidden, s)));
+        says.extend((went.len() > NAMED_MOST).then(|| format!("{} so in all", went.len())));
+    }
+    if !(changed.is_empty() && kept.is_empty()) {
+        out.left.push(name(CHANGED));
+        let first = changed.iter().take(NAMED_MOST);
+        let mut first: Vec<String> = first.map(|s| words(tree, entries, hidden, s)).collect();
+        first.extend(match kept.len() {
+            0 => None,
+            1 => Some("one that is not for everyone".to_owned()),
+            n => Some(format!("{n} that are not for everyone")),
+        });
+        let many = match changed.len() + kept.len() {
+            n if n > NAMED_MOST => format!(" ({n})"),
+            _ => String::new(),
+        };
+        let first = first.join("; ");
+        says.push(format!("what was changed since stays{many}: {first}"));
+    }
+    let by_hand = |s: &&Stays| !matches!(s.why, Why::Gone | Why::Nowhere);
+    let next = match (went.is_empty(), changed.iter().any(by_hand)) {
+        (false, _) => "; next: put it behind the other at a stop",
+        (true, true) => "; next: change by hand what should be otherwise",
+        (true, false) => "",
     };
-    let sep = if out.words.is_empty() { "" } else { "; " };
-    let all = format!(
-        "{}{sep}{rest}; what was changed since stays{many}: {}{next}",
-        out.words,
-        first.join("; ")
-    );
+    let all = format!("{}{next}", says.join("; "));
     out.words = answer_detail(&all).unwrap_or(all);
-    let facts = r.stays.iter().take(STAYED_MOST);
+    let facts = shown.iter().take(STAYED_MOST);
     out.stays = facts.map(|s| fact(tree, hidden, s)).collect();
     Some(out)
 }
 
+/// Whether `s` is a thing that is back, but by itself.
+fn back_alone(s: &Stays) -> bool {
+    s.fact == Fact::There && matches!(s.why, Why::GoneOn(_))
+}
+
+/// What is said of a thing that went behind another on its line, which has gone on.
+fn gone_on(tree: &Tree, hidden: Hidden<'_>, s: &Stays) -> String {
+    let thing = the(tree, s.thing, Some(&s.kind));
+    let is = match back_alone(s) {
+        true => "is back by itself",
+        false => "stays where it is",
+    };
+    let first = match s.why {
+        Why::GoneOn(first) if !hidden(tree, first) => the(tree, first, None),
+        _ => "what".to_owned(),
+    };
+    format!("{thing} {is}: {first} it went behind has gone on")
+}
+
 /// The body everyone may see of the Soul that is `actor`.
-fn seen(tree: &Tree, actor: Actor) -> Result<Id, Option<Id>> {
+fn seen(tree: &Tree, actor: Actor) -> Option<Id> {
     let Actor::Soul(soul) = actor else {
-        return Err(None);
+        return None;
     };
     let mut links = tree.links_at(soul).iter();
     let body = links.find(|e| plain(tree.ty(e).as_str()) == "souls:body-of");
     let body = body.map_or(soul, |e| e.other);
     let node = tree.handle(body).and_then(|h| tree.node(h));
-    match node.is_some_and(|n| n.audience() == Audience::Everyone) {
-        true => Ok(body),
-        false => Err(Some(body)),
-    }
+    node.filter(|n| n.audience() == Audience::Everyone)
+        .map(|_| body)
 }
 
 fn fact(tree: &Tree, hidden: Hidden<'_>, s: &Stays) -> Stayed {
@@ -121,14 +162,15 @@ fn fact(tree: &Tree, hidden: Hidden<'_>, s: &Stays) -> Stayed {
     };
     let (why, other) = match s.why {
         Why::Changed(by) => {
-            let by = by.filter(|_| !hidden(tree, s.thing));
-            ("changed", by.and_then(|a| seen(tree, a).ok()))
+            let by = by.and_then(|a| seen(tree, a));
+            ("changed", by.filter(|body| !hidden(tree, *body)))
         }
         Why::Holds(what) => ("holds", Some(what).filter(|what| !hidden(tree, *what))),
         Why::InUse => ("in-use", None),
         Why::Gone => ("gone", None),
         Why::Nowhere => ("nowhere", None),
-        Why::With(what) => ("with", Some(what)),
+        Why::With(what) => ("with", Some(what).filter(|what| !hidden(tree, *what))),
+        Why::GoneOn(first) => ("gone-on", Some(first).filter(|id| !hidden(tree, *id))),
     };
     Stayed {
         thing: s.thing,
@@ -162,21 +204,24 @@ fn words(tree: &Tree, entries: &Json, hidden: Hidden<'_>, s: &Stays) -> String {
         Fact::Join => format!("{thing}'s join"),
     };
     let why = match s.why {
-        Why::Changed(Some(by)) if !hidden(tree, s.thing) => match by {
-            Actor::Soul(soul) => {
-                let body = seen(tree, by).unwrap_or_else(|id| id.unwrap_or(soul));
+        Why::Changed(Some(by @ Actor::Soul(_))) => match seen(tree, by) {
+            Some(body) if !hidden(tree, body) => {
                 format!("by {}", named(tree, &BTreeSet::from([body])))
             }
-            _ => "by the world".to_owned(),
+            _ => "by someone".to_owned(),
         },
-        Why::Changed(_) => return what,
+        Why::Changed(Some(_)) => "by the world".to_owned(),
+        Why::Changed(None) => return what,
         Why::Holds(other) if hidden(tree, other) => "somebody put something in it".to_owned(),
         Why::Holds(other) => format!("it holds {}", the(tree, other, None)),
         Why::InUse => "things are still of it".to_owned(),
         Why::Gone => "it is gone".to_owned(),
         Why::Nowhere if s.fact == Fact::Join => "its other end is gone".to_owned(),
         Why::Nowhere => "what it was in is gone".to_owned(),
+        Why::With(other) if other == s.thing => "it goes with what stays of it".to_owned(),
+        Why::With(other) if hidden(tree, other) => "it goes with something that stays".to_owned(),
         Why::With(other) => format!("it goes with {}", the(tree, other, None)),
+        Why::GoneOn(_) => return gone_on(tree, hidden, s),
     };
     format!("{what} ({why})")
 }

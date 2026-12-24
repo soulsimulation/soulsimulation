@@ -654,7 +654,9 @@ pub struct Stayed {
     pub field: Option<u64>,
     /// `changed`: somebody has changed it since, `other` when everyone may see who. `holds`: `other` was put in it since.
     /// `in-use`: things are of the kind it defines. `gone`: it is gone itself. `nowhere`: what it was in, or was joined
-    /// to, is gone. `with`: it only makes sense with `other`, which stays.
+    /// to, is gone. `with`: it only makes sense with `other`, which stays, `thing` itself where that is another fact of
+    /// it. `gone-on`: it went behind `other` on a line, which is elsewhere by now: of a `place`, it stays where it is; of
+    /// `there`, it is back, by itself.
     pub why: Name,
     pub other: Option<Id>,
 }
@@ -773,8 +775,9 @@ pub enum Answer {
     /// receipt's own fields. 11 names what, 8 says it in words, UTF-8 bytes. An undo or a redo left something the edit
     /// had set as it is now, since the world has changed it by itself (`souls:weather`, #9771); an edit's state values
     /// were brought to ones that their fields take (`souls:state-value`, #9928); an undo or a redo left what somebody has
-    /// changed since as it is now (`souls:changed-since`), and `12: [...]` says each as a fact ([`Stayed`]), left out when
-    /// there is none. A reader that knows none of these reads a receipt.
+    /// changed since as it is now (`souls:changed-since`), or what went behind another on a line goes with it no more
+    /// (`souls:gone-on`), and `12: [...]` says each as a fact ([`Stayed`]), left out when there is none. A reader that knows
+    /// none of these reads a receipt.
     ReceiptLeft {
         actor: Actor,
         sequence: u64,
