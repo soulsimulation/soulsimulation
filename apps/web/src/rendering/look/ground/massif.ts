@@ -7,19 +7,22 @@
 
 /** One range: its height (metres) at even steps along it, seen from the front, left to right. */
 export type Crest = { heights: Float32Array; /** Metres between two of them. */ step: number; /** Picture rows. */ rows: number; seed: number };
-/** Seen from the front. Row 0 is the foot, the last row the crest; a row is a share of the crest's height in that column. */
-export type Side = {
+/** What the shadows need of it. */
+export type Relief = {
   width: number; rows: number;
-  /** Slope of the ground there (rise a metre): along the range, and into it. */
-  along: Float32Array; into: Float32Array;
-  /** Metres from the foot into the range; the height there. */
-  deep: Float32Array; high: Float32Array;
-  /** 0 to 1: rubble; how open to the sky; which bed (hard ones high). */
-  rubble: Float32Array; open: Float32Array; bed: Float32Array;
+  /** Metres from the foot into the range. */
+  deep: Float32Array;
   /** The relief itself, for shadows: `long` steps along by `into` steps deep. */
   field: Float32Array; fieldDeep: number; step: number; stepIn: number;
   /** Height of the crest as the relief has it, metres. */
   crest: Float32Array;
+};
+/** Seen from the front. Row 0 is the foot, the last row the crest; a row is a share of the crest's height in that column. */
+export type Side = Relief & {
+  /** Slope of the ground there (rise a metre): along the range, and into it. */
+  along: Float32Array; into: Float32Array;
+  /** 0 to 1: rubble; how open to the sky; which bed (hard ones high). */
+  rubble: Float32Array; open: Float32Array; bed: Float32Array;
 };
 
 const clamp = (x: number, a = 0, b = 1) => (x < a ? a : x > b ? b : x);
@@ -147,7 +150,7 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
     yield;
   }
   // from the front: going into the range, a column shows whatever is higher than all before it
-  const n = W * rows, out: Side = { width: W, rows, along: new Float32Array(n), into: new Float32Array(n), deep: new Float32Array(n), high: new Float32Array(n), rubble: new Float32Array(n), open: new Float32Array(n), bed: new Float32Array(n), field, fieldDeep: D, step, stepIn, crest: new Float32Array(W) };
+  const n = W * rows, out: Side = { width: W, rows, along: new Float32Array(n), into: new Float32Array(n), deep: new Float32Array(n), rubble: new Float32Array(n), open: new Float32Array(n), bed: new Float32Array(n), field, fieldDeep: D, step, stepIn, crest: new Float32Array(W) };
   for (let x = 0; x < W; x++) {
     let most = 0; for (let z = 0; z < D; z++) most = Math.max(most, field[z * W + x]);
     out.crest[x] = most = Math.max(most, 0.5);
@@ -158,7 +161,7 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
       const slope = (f: Float32Array, at: number) => (f[at + r] - f[at + l]) / wide;
       out.along[o] = slope(field, p) * (1 - t) + slope(field, z * W) * t;
       out.into[o] = (field[i] - before) / stepIn;
-      out.deep[o] = (z - 1 + t) * stepIn; out.high[o] = y;
+      out.deep[o] = (z - 1 + t) * stepIn;
       out.open[o] = z ? open[i - W] * (1 - t) + open[i] * t : open[i];
       const steep = Math.hypot(out.along[o], out.into[o]); // no loose stone stays on what is steeper than it lies
       out.rubble[o] = Math.max(ease(0.008 * tall, 0.03 * tall, loose[i]) * (1 - ease(0.68, 1.0, steep)), 1 - ease(0.02, 0.10, y / tall));
@@ -171,12 +174,12 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
 
 /** How much of the sun reaches each place of the side, 0 to 1. `sun`: towards it, along the range (to the right), up, and into
  *  the range (negative: it stands on the viewer's side); one direction for a stretch of columns, for a range goes round the eye. */
-export function* sunlit(s: Side, sun: (x: number) => readonly [number, number, number], out: Uint8Array): Generator<void, void, void> {
+export function* sunlit(s: Relief, sun: (x: number) => readonly [number, number, number], out: Uint8Array): Generator<void, void, void> {
   const { width: W, rows, field, fieldDeep: D, step, stepIn } = s;
   for (let x = 0; x < W; x++) {
     const [ax, up, az] = sun(x), flat = Math.hypot(ax, az) || 1e-6, rise = up / flat, dx = ax / flat / step, dz = az / flat / stepIn, soft = Math.tan(1.1 * Math.PI / 180);
     for (let row = 0; row < rows; row++) {
-      const o = row * W + x, y = s.high[o], z0 = s.deep[o] / stepIn; let lit = 1, go = Math.max(step, stepIn) * 1.5;
+      const o = row * W + x, y = (row + 0.5) / rows * s.crest[x], z0 = s.deep[o] / stepIn; let lit = 1, go = Math.max(step, stepIn) * 1.5;
       if (up <= 0) lit = 0;
       else for (let k = 0; k < 40 && lit > 0; k++) {
         const px = x + dx * go, pz = z0 + dz * go; if (px < 0 || px >= W - 1 || pz < 0 || pz >= D - 1) break;

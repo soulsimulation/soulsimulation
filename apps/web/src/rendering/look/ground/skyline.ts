@@ -11,7 +11,7 @@ import { insertShaderText } from '../material-hooks.ts';
 import type { LookShader } from '../registry.ts';
 import { airOf } from '../sky/air.ts';
 import { AIR_BEHIND, AIR_UNIFORMS, domeUniforms } from '../sky/dome.ts';
-import { massif, noise, sunlit, type Side } from './massif.ts';
+import { massif, noise, sunlit, type Relief } from './massif.ts';
 
 const DEG = Math.PI / 180, ease = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 /** Metres: where the slice begins (as the page has it), and how the earth falls away (gen-mesh/scenery.mesh.ts, `uK`). */
@@ -142,7 +142,7 @@ float rockLit = 1.0, rockOpen = 1.0;
 export const ROCK_LIT = /* glsl */`reflectedLight.directDiffuse *= rockLit; reflectedLight.directSpecular *= rockLit; reflectedLight.indirectDiffuse *= 0.35 + 0.65 * rockOpen; reflectedLight.indirectSpecular *= rockOpen;`;
 export const rockPatch = (shader: LookShader) => insertShaderText(shader, 'fragmentShader', '#include <common>', ROCK_PARS) && insertShaderText(shader, 'fragmentShader', '#include <normal_fragment_maps>', ROCK_MAIN) && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', ROCK_LIT);
 
-type Shown = { range: Range; side: Side; lit: Uint8Array; light: THREE.DataTexture; picture: THREE.DataTexture; mesh: THREE.Mesh };
+type Shown = { range: Range; side: Relief; lit: Uint8Array; light: THREE.DataTexture; picture: THREE.DataTexture; mesh: THREE.Mesh };
 const texture = (data: Uint8Array, w: number, h: number) => { const t = new THREE.DataTexture(data as Uint8Array<ArrayBuffer>, w, h, THREE.RGBAFormat); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 2; t.needsUpdate = true; return t; };
 const crestAt = (r: Range, degrees: number) => { const at = ((degrees - r.from) % 360 + 360) % 360 / BIN, i = Math.floor(at); return i >= r.crest.length - 1 ? 0 : r.crest[i] + (r.crest[i + 1] - r.crest[i]) * (at - i); };
 
@@ -206,7 +206,8 @@ export class Skyline {
       const own = (mesh.material as THREE.Material).userData.rock; own.uRockSide.value = picture; own.uRockLit.value = light;
       mesh.geometry.dispose(); mesh.geometry = geometry; was!.picture.dispose(); was!.light.dispose();
     }
-    this.shown.set(range, { range, side, lit: new Uint8Array(n), light, picture, mesh });
+    const { crest, deep, field, fieldDeep, step: along, stepIn } = side; // the rest of it is in the pictures now
+    this.shown.set(range, { range, side: { width, rows, crest, deep, field, fieldDeep, step: along, stepIn }, lit: new Uint8Array(n), light, picture, mesh });
   }
   private *shade(sun: THREE.Vector3, { range, side, lit, light }: Shown): Generator<void, void, void> {
     const span = range.to - range.from, one: [number, number, number] = [0, 0, 0];
@@ -228,7 +229,7 @@ export function farGround(material: THREE.MeshStandardMaterial) {
   material.onBeforeCompile = (shader) => { if (!farVertex(shader)) throw Error('far land: the shader text it edits is not there'); }; material.customProgramCacheKey = () => 'look far ground';
 }
 /** Upright, where the range stands, its upper edge along the crest that the relief has. */
-function sideGeometry(range: Range, side: Side, level: number): THREE.BufferGeometry {
+function sideGeometry(range: Range, side: Relief, level: number): THREE.BufferGeometry {
   const span = range.to - range.from, n = Math.max(2, Math.round(span * 12)), position = new Float32Array((n + 1) * 6), rock = new Float32Array((n + 1) * 8), way = new Float32Array((n + 1) * 6), index: number[] = [];
   for (let i = 0; i <= n; i++) {
     const u = i / n, b = (range.from + u * span) * DEG, x = Math.sin(b), z = -Math.cos(b), at = Math.min(side.width - 1, Math.max(0, Math.round(u * side.width - 0.5))), top = side.crest[at];
