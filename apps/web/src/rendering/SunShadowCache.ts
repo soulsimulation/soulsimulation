@@ -49,6 +49,10 @@ export function bakeReason(last: BakeState | null, now: BakeKey, at: number): 'f
 }
 
 type ShadowRender = THREE.WebGLRenderer['shadowMap']['render'];
+/** Someone who keeps the cached map himself (`userData.stillShadow` of the cached light; rendering/look/still-sun.ts): asked
+ *  in every shadow pass of the scene, he draws what he needs with the page's own pass and says which still things his map
+ *  holds. The rest is drawn into the sun's own map, with what moves. */
+export type StillShadow = { draw(render: ShadowRender, camera: THREE.Camera): readonly THREE.Object3D[] };
 export type SunShadowSource = {
   /** False: the cached map is cleared (casts nothing) and the sun's map draws everything, as without the cache. */
   enabled: () => boolean;
@@ -77,6 +81,7 @@ export class SunShadowCache {
 
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, sun: THREE.DirectionalLight, baked: THREE.DirectionalLight, source: SunShadowSource) {
     this.renderer = renderer; this.scene = scene; this.sun = sun; this.baked = baked; this.source = source;
+    baked.userData.shadowSource = source;
     const map = renderer.shadowMap, owner = this;
     this.original = map.render;
     this.wrapped = function (lights, s, camera) { return owner.render(lights, s, camera); } as ShadowRender;
@@ -89,7 +94,8 @@ export class SunShadowCache {
   /** Before each draw (before culling), with whether this frame redraws shadows: aims the cached map when it is due. */
   prepare(shadowFrame: boolean, now = performance.now()) {
     this.now = now; this.armed = false; this.due = null;
-    if (!this.source.enabled()) { if (!this.cleared) this.clear(); return; }
+    if (!this.source.enabled()) { if (!this.cleared && !this.keeper) this.clear(); return; }   // a keeper's map and the sun's then hold the same
+    if (this.keeper) { this.armed = true; this.cleared = false; this.last = null; return; }
     if (!shadowFrame) return;
     this.cleared = false; this.armed = true;
     const key = this.key(), reason = key && bakeReason(this.last, key, now);
@@ -97,6 +103,7 @@ export class SunShadowCache {
     this.due = key; this.stats.reason = reason; this.aim(key);
   }
 
+  private get keeper(): StillShadow | undefined { return this.baked.userData.stillShadow as StillShadow | undefined; }
   private key(): BakeKey | null {
     const cam = this.sun.shadow.camera, t = this.sun.target.position, p = this.sun.position;
     const dx = p.x - t.x, dy = p.y - t.y, dz = p.z - t.z, l = Math.hypot(dx, dy, dz);
@@ -117,10 +124,10 @@ export class SunShadowCache {
   }
 
   private render(lights: THREE.Light[], scene: THREE.Scene, camera: THREE.Camera) {
-    const map = this.renderer.shadowMap;
+    const map = this.renderer.shadowMap, kept = this.armed && scene === this.scene ? this.keeper?.draw(this.original, camera) : undefined;
     if (!this.armed || scene !== this.scene || (!map.autoUpdate && !map.needsUpdate)) return this.original.call(map, lights, scene, camera);
     this.armed = false;
-    const statics = this.source.statics(), hidden: THREE.Object3D[] = [];
+    const statics = kept ?? this.source.statics(), hidden: THREE.Object3D[] = [];
     if (this.due) this.bake(statics, camera, this.due);
     for (const o of statics) if (o.visible) { o.visible = false; hidden.push(o); }
     this.stats.statics = statics.length; this.stats.hidden = hidden.length;

@@ -2,6 +2,7 @@
 import { arrivalGate } from '../../../gen-mesh/lazy-assets.ts';
 import { BodyShadows } from '../body-shadows.ts';
 import { registerLookFrame } from '../registry.ts';
+import { stillSun } from '../still-sun.ts';
 export const light = {
   /** The sun. */
   sun: 1,
@@ -9,7 +10,11 @@ export const light = {
   hemi: 1,
   /** The soft observer fill. */
   fill: 1,
+  /** Every still thing in `subjects.box` throws its shadow, however far from the camera (../still-sun.ts); false: the page's
+   *  own shadows, in a square that follows the camera. Computers only. */
+  wholeShadows: false,
 };
+registerLookFrame(stillSun());
 registerLookFrame({
   id: 'light', order: -100,
   start: ({ light: daylight }) => () => daylight.setLookScale(1, 1, 1),
