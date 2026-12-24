@@ -2988,7 +2988,7 @@ impl Runner {
                 });
                 if !approach && !self.past {
                     let next = self.steps.get(self.at + 1);
-                    self.goal = (node.parent)
+                    self.goal = stands_in
                         .filter(|_| matches!(next, Some(Step::Move { .. })))
                         .map(|p| (p, to));
                 }
