@@ -134,7 +134,7 @@ try {
   must('it comes when it said, to 3 s', Math.abs((Date.now() - asked) / 1000 - told_s) < 3);
   await sleep(700);
   await told(ada, 'at the next stop');
-  must('at the stop it says that she can get off', (await ada.cli('can', 'rise'))?.verdict === 'yes');
+  must('at the stop it says that she can get off', (await ada.cli('can', 'rise'))?.can === 'yes');
   const off = await ada.cli('act', 'rise', '--wait'); words('ada gets off at the stop', off); say('ada gets off', { answer: code(off), at: now() }); bad ||= off?.ok !== true ? 1 : 0;
   must('off it, she is told where she stands and that it goes on', /on the ground at \S+; it (goes on|waits)/.test(off?.off ?? ''));
   await sleep(3000);
