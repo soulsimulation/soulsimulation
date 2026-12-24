@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { lookMatches } from '../groups/subjects.ts';
 import { BUD, bud, CROWN, crown as leaves, leaf, ROSETTE, rosette, STEM, stem, stemStrays, type BudLook, type CrownLook, type RosetteLook, type StemLook, type Stalk, type StemShape, type V3 } from './forms.ts';
-import { blend, dice, Growth, rgb, type Dice, type Rgb } from './sheet.ts';
+import { blend, dice, Growth, rgb, type Dice, type Rgb, type Sheet } from './sheet.ts';
 
 /** Which published shapes a rule is for: the first rule that fits one takes it. */
 type From = { /** 'sphere', 'sweep', 'capsule' ... */ kind: string; /** repeated round an axis */ radial?: boolean; /** least and most radius, in the kind's own metres */ r?: readonly [number, number] };
@@ -209,8 +209,26 @@ export const unitOf = (shapes: readonly Shape[]) => 1.4 * Math.max(0.5, ...shape
 export function* measure(group: Group, fine: number): Generator<void, { points: number; corners: number }> { const g = new Growth(); for (const job of group.jobs) { yield* job(g, fine) ?? []; yield; } return { points: g.points, corners: g.corners }; }
 /** All of a growth at once. */
 export function whole<T>(steps: Generator<void, T>): T { let n = steps.next(); while (!n.done) n = steps.next(); return n.value; }
-/** A group's geometry, a form a step. */
-export function* grow(group: Group, fine: number, unit: number, room = whole(measure(group, fine))): Generator<void, THREE.BufferGeometry> {
+/** A group grown, a form a step. */
+export function* grow(group: Group, fine: number, unit: number, room = whole(measure(group, fine))): Generator<void, Sheet> {
   const g = new Growth(unit, room); for (const job of group.jobs) { yield* job(g, fine) ?? []; yield; }
-  return g.geometry();
+  return g.data()!;
+}
+/** What a worker hands over: a group's error, and its levels. */
+export type Packed = { error: number; levels: Sheet[] };
+/** Every plant of a kind, group by group, at every level; null when its shapes cannot be read or nothing grows. */
+export function packed(args: unknown, rule: GrownKind, levels: readonly number[]): Packed[][] | null {
+  const shapes = shapesOf(args); if (!shapes) return null; const unit = unitOf(shapes), out: Packed[][] = [];
+  // only what is used goes over, not the room it was grown in
+  const own = <T extends Int16Array | Int8Array | Uint8Array | Uint32Array>(a: T) => (a.byteLength === a.buffer.byteLength ? a : a.slice()) as T;
+  for (let v = 0; v < rule.variants; v++) {
+    const groups = plan(shapes, rule, v); if (!groups.length) return null;
+    out.push(groups.map((group) => ({ error: group.error, levels: levels.map((fine) => { const g = whole(grow(group, fine, unit)); return { ...g, index: own(g.index), parts: Object.fromEntries(Object.entries(g.parts).map(([name, a]) => [name, { ...a, array: own(a.array) }])) }; }) })));
+  }
+  return out;
+}
+/** Its bounds come with it: nobody need read the points again. */
+export function unpacked({ parts, index, low, high, radius }: Sheet): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry(); for (const [name, { array, size, share }] of Object.entries(parts)) g.setAttribute(name, new THREE.BufferAttribute(array, size, share));
+  g.setIndex(new THREE.BufferAttribute(index, 1)); g.boundingBox = new THREE.Box3(new THREE.Vector3(...low), new THREE.Vector3(...high)); g.boundingSphere = new THREE.Sphere(g.boundingBox.getCenter(new THREE.Vector3()), radius); return g;
 }

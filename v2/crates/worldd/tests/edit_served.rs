@@ -4356,6 +4356,8 @@ mod carry_blocked;
 mod carry_round;
 #[path = "edit_served/defined_assembly.rs"]
 mod defined_assembly;
+#[path = "edit_served/driven_ground.rs"]
+mod driven_ground;
 #[path = "edit_served/edge_walk.rs"]
 mod edge_walk;
 #[path = "edit_served/edit_order.rs"]
