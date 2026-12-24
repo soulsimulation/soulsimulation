@@ -5878,9 +5878,8 @@ impl Clock {
             if failed
                 && times.is_none()
                 && let Some(e) = self.engine.as_mut()
-                && e.lands_back(&r)
+                && e.goes_back_later(&r)
             {
-                e.resume_landing(&r);
                 continue;
             }
             // #9351: a successful check or a retry can name a rest which
