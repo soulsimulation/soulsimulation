@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "mars-two",
-  "totals": {"things": 172, "roots": 123, "seats": 72, "unreachable": 12, "oneWay": 0, "noRoom": 32, "goalless": 4, "float": 50, "unusable": 8},
+  "totals": {"things": 174, "roots": 123, "seats": 72, "unreachable": 8, "oneWay": 0, "noRoom": 26, "goalless": 4, "float": 50, "unusable": 6},
   "places": {
     "boat-2": {"float": 1},
     "chiba": {"noRoom": 4},
@@ -17,7 +17,7 @@
     "folding-chair-6": {"float": 1, "goalless": 1, "noRoom": 3, "unusable": 1},
     "forklift-2": {"float": 1},
     "fridge-top-electric-kettle": {"float": 1},
-    "kitchen": {"noRoom": 8},
+    "kitchen": {"noRoom": 4},
     "marzipan-desk-laptop": {"float": 1},
     "mimos": {"noRoom": 7, "unreachable": 4, "unusable": 1},
     "navy-sofa": {"float": 1, "unreachable": 1},
@@ -51,11 +51,11 @@
     "tool-camp": {"unreachable": 1},
     "tool-ground-bench-lower": {"float": 1},
     "tool-library-bookshelf-timber": {"float": 1},
-    "tool-library-floor-cushion": {"float": 1, "noRoom": 1, "unreachable": 1, "unusable": 1},
-    "tool-library-floor-cushion-2": {"float": 1, "noRoom": 1, "unreachable": 1, "unusable": 1},
+    "tool-library-floor-cushion": {"float": 1, "noRoom": 1, "unusable": 1},
+    "tool-library-floor-cushion-2": {"float": 1},
     "tool-library-floor-cushion-3": {"float": 1, "noRoom": 1, "unreachable": 1, "unusable": 1},
-    "tool-library-floor-cushion-4": {"float": 1, "noRoom": 1, "unreachable": 1, "unusable": 1},
-    "tool-library-low-table": {"float": 1, "unreachable": 2},
+    "tool-library-floor-cushion-4": {"float": 1},
+    "tool-library-low-table": {"float": 1, "unreachable": 1},
     "tool-workshop-folding-table": {"float": 1}
   },
   "unreachable": [
@@ -65,12 +65,8 @@
     ["study-chair-6 e_d6506d17 push_in:back", "mimos"],
     ["study-chair-7 e_f8e62e33 (sealed off)", "mimos"],
     ["tool-camp e_d03c4645 (sealed off)", "tool-camp"],
-    ["tool-library-floor-cushion e_a0741c1e (sealed off)", "tool-library-floor-cushion"],
-    ["tool-library-floor-cushion-2 e_948bae23 (sealed off)", "tool-library-floor-cushion-2"],
     ["tool-library-floor-cushion-3 e_4e45f2af (sealed off)", "tool-library-floor-cushion-3"],
-    ["tool-library-floor-cushion-4 e_26f30b38 (sealed off)", "tool-library-floor-cushion-4"],
-    ["tool-library-low-table e_702a28eb (sealed off)", "tool-library-low-table"],
-    ["tool-library-low-table e_702a28eb wipe:side", "tool-library-low-table"]
+    ["tool-library-low-table e_702a28eb (sealed off)", "tool-library-low-table"]
   ],
   "oneWay": [],
   "noRoom": [
@@ -89,23 +85,17 @@
     ["gallery-monitors e_5cb8f822 switch_on:front", "chiba"],
     ["hall-projection e_de1aa734 switch_off:front", "chiba"],
     ["hall-projection e_de1aa734 switch_on:front", "chiba"],
-    ["north-perimeter-counter-return e_bc3c620d take:side", "kitchen"],
-    ["north-perimeter-counter-return e_bc3c620d wipe:side", "kitchen"],
     ["perimeter-counter e_29a17685 take:side", "kitchen"],
     ["perimeter-counter e_29a17685 wipe:side", "kitchen"],
     ["prep-table-15 e_f0796fd4 take:side", "kitchen"],
     ["prep-table-15 e_f0796fd4 wipe:side", "kitchen"],
-    ["sink-counter-lip-2 e_8e213036 take:side", "kitchen"],
-    ["sink-counter-lip-2 e_8e213036 wipe:side", "kitchen"],
     ["study-chair-6 e_d6506d17 sit:seat", "mimos"],
     ["tea-room-mat e_ec5a506d nudge:end", "mimos"],
     ["tea-room-mat e_ec5a506d roll_up:end", "mimos"],
     ["tea-room-mat e_ec5a506d straighten:end", "mimos"],
     ["tea-room-mat e_ec5a506d unroll:end", "mimos"],
     ["tool-library-floor-cushion e_a0741c1e sit:seat", "tool-library-floor-cushion"],
-    ["tool-library-floor-cushion-2 e_948bae23 sit:seat", "tool-library-floor-cushion-2"],
-    ["tool-library-floor-cushion-3 e_4e45f2af sit:seat", "tool-library-floor-cushion-3"],
-    ["tool-library-floor-cushion-4 e_26f30b38 sit:seat", "tool-library-floor-cushion-4"]
+    ["tool-library-floor-cushion-3 e_4e45f2af sit:seat", "tool-library-floor-cushion-3"]
   ],
   "goalless": [
     ["folding-chair-6 e_1826e248", "folding-chair-6"],
@@ -171,8 +161,6 @@
     ["folding-chair-6 e_1826e248 slot 1 (sit, no class takes it)", "folding-chair-6"],
     ["study-chair-6 e_d6506d17 slot 1 (sit, no class takes it)", "mimos"],
     ["tool-library-floor-cushion e_a0741c1e slot 1 (sit, no class takes it)", "tool-library-floor-cushion"],
-    ["tool-library-floor-cushion-2 e_948bae23 slot 1 (sit, no class takes it)", "tool-library-floor-cushion-2"],
-    ["tool-library-floor-cushion-3 e_4e45f2af slot 1 (sit, no class takes it)", "tool-library-floor-cushion-3"],
-    ["tool-library-floor-cushion-4 e_26f30b38 slot 1 (sit, no class takes it)", "tool-library-floor-cushion-4"]
+    ["tool-library-floor-cushion-3 e_4e45f2af slot 1 (sit, no class takes it)", "tool-library-floor-cushion-3"]
   ]
 }
