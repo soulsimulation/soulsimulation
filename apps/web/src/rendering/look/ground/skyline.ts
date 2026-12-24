@@ -66,6 +66,8 @@ const ROCK_CAP = 900;
 /** Metres of air at most before the plain and the feet of ranges: the dust in it comes from that ground and has its colour, so more of it
  *  would only draw a pale seam where they meet. */
 const HAZE = 18000;
+/** The same before the plain where it is seen past near land: with more of it the plain is a pale strip, lighter at noon than that land and than the feet of the ranges behind. */
+const HAZE_PLAIN = 11000;
 /** Where near land hides a range's foot, its flank would begin at that edge as clear as at the crest. So at most `VEIL` of a flank comes through
  *  low down, and all of it from `VEIL_TOP` times `FOOT` up. What far air has made paler already stays as it is: the least counts. */
 const VEIL = 0.5, VEIL_FROM = 0.1, VEIL_TOP = 2.8;
@@ -78,7 +80,7 @@ if ( uFarAir.x > 0.0 && ! isOrthographic ) {
 ${rock ? /* glsl */`float farLeft = min( 1.0, 1.3 * exp( - vRock.w * uFarAir.x * 0.33 ) );
   farLeft = mix( min( farLeft, max( 0.30, 0.72 * farDust * exp( - min( vRock.w, ${HAZE.toFixed(1)} ) * uFarAir.x ) ) ), farLeft, smoothstep( 0.0, 1.0, farUp ) );
   farLeft = min( farLeft, mix( ${VEIL.toFixed(2)}, 1.0, smoothstep( ${VEIL_FROM.toFixed(2)}, ${VEIL_TOP.toFixed(2)}, farUp ) ) );` // more of a flank comes through than of the ground at its foot, and there still enough that dark rock over a dark plain has no white seam between
-    : `float farLeft = farDust * exp( - clamp( farAway - ${NEAR_CAP.toFixed(1)}, 0.0, ${HAZE.toFixed(1)} ) * uFarAir.x );`}
+    : `float farLeft = farDust * exp( - clamp( farAway - ${NEAR_CAP.toFixed(1)}, 0.0, ${HAZE_PLAIN.toFixed(1)} ) * uFarAir.x );`}
   vec3 farDir = farTo / farAway; farDir = normalize( vec3( farDir.x, max( farDir.y, 0.0 ) * 0.35, farDir.z ) ); // the air is that of low down
   vec3 farSky = mix( uHorizon, uZenith, pow( max( farDir.y, 0.0 ), 0.55 ) );
   if ( uFarAir.y > 0.5 ) { float off = length( farDir - uSun.xyz ); farSky = airGlow( airEven( farSky, farDir, off ), farDir, off ); }

@@ -74,8 +74,10 @@ vec4 groundLand( vec2 gp, vec2 wind, vec2 lee ) {
   vec2 bent = vec2( inWind.x + ( soft.x - 0.5 ) * 9.0, inWind.y + ( softer.w - 0.5 ) * 26.0 + ( soft.w - 0.5 ) * 3.0 ); vec2 dx = toWind * ox, dy = toWind * oy;
   groundDx = dx * vec2( 0.11, 1.0 ); groundDy = dy * vec2( 0.11, 1.0 ); float broad = groundRaw( bent * vec2( 0.11, 1.0 ), 1.0 / 190.0, vec2( 1.0, 0.0 ) ).y;
   groundDx = dx * vec2( 0.17, 1.0 ); groundDy = dy * vec2( 0.17, 1.0 ); float narrow = groundRaw( bent * vec2( 0.17, 1.0 ), 1.0 / 47.0, vec2( 1.0, 0.0 ) ).x;
+  // what makes them thick here and thin there is drawn out as well: as round as it is stored it would cut them into dark spots that look like the shadow of nothing
+  groundDx = dx * vec2( 0.3, 1.0 ); groundDy = dy * vec2( 0.3, 1.0 ); vec2 long_ = bent * vec2( 0.3, 1.0 ); float thick = groundRaw( long_, 1.0 / 430.0, vec2( 0.6157, -0.7880 ) ).z - 0.5; vec4 frayed = groundRaw( long_, 1.0 / 81.0, vec2( 0.8829, 0.4695 ) ) - 0.5;
   groundDx = ox; groundDy = oy;
-  float tail = max( smoothstep( 0.50, 0.86, broad + ( softer.z - 0.5 ) * 0.6 + ( soft.y - 0.5 ) * 0.22 ), 0.8 * smoothstep( 0.54, 0.88, narrow + ( softer.z - 0.5 ) * 0.5 + ( soft.w - 0.5 ) * 0.3 ) );
+  float tail = max( smoothstep( 0.50, 0.86, broad + thick * 0.6 + frayed.y * 0.22 ), 0.8 * smoothstep( 0.54, 0.88, narrow + thick * 0.5 + frayed.w * 0.3 ) );
   return vec4( dune, bare, tail, soft.z * 0.55 + softer.z * 0.45 );
 }
 /** How ripples bend here (metres along and across the wind), and how the humps of some nine metres slope. */
