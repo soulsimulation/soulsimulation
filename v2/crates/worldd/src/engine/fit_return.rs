@@ -1500,6 +1500,51 @@ mod tests {
         assert_eq!(e.return_blocker(&tree, a, &named), hidden);
     }
 
+    /// #9142: a way back that stays blocked holds for a minute and then ends, also where the crew does not reach its
+    /// part: handed between levels and stopped 3 m up, it comes down. One its crew reaches, and one nobody apart took
+    /// hold of on its way, are the crew's to rest: they do not end so.
+    #[test]
+    fn i9142_a_way_back_that_stays_blocked_out_of_its_crews_reach_comes_down() {
+        use super::super::turning::support_tests::town;
+        use replica::pose::Quat;
+        const SINCE: Micros = 6_000_000;
+        for (handed, high, ends) in [
+            (true, 3_000_000, true),
+            (true, 1_050_000, false),
+            (false, 3_000_000, false),
+        ] {
+            let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+            let a = act.target.unwrap();
+            let third = c.ids().find(|b| !e.member(a, *b));
+            let ask = Ask {
+                soul: act.soul,
+                intent: act.id,
+                at: 5_000_000,
+            };
+            e.activities.next = tree.next();
+            e.activities.start(&mut tree, &mut c, ask, a).unwrap();
+            let town = town(&e, &tree, &act);
+            let carry = e.carries.remove(&a).unwrap();
+            let mut asm = Assembly::new(e.header.clone(), e.rules.clone(), Default::default());
+            asm.stopped_on_its_way_back(
+                (a, carry.board, carry.ground),
+                third.filter(|_| handed),
+                (Vec3::new(0, high, 0), Quat::IDENTITY),
+                (SINCE, wait("somebody is there").into()),
+            );
+            e.asm = Some(asm);
+            e.fed_holds.insert(a, holds_on(&tree, a).unwrap());
+            let slots = Slots::new();
+            for (s, stands) in [(59, true), (60, !ends)] {
+                e.blocked_returns(&mut tree, &mut c, &slots, &town, SINCE + s * 1_000_000);
+                let still = e.asm.as_ref().unwrap().paused_fit(a).is_some();
+                assert_eq!(still, stands, "{s} s, {high} µm up, handed {handed}");
+                let down = e.carries.get(&a).is_some_and(Carry::lowering);
+                assert_eq!(down, !stands, "kept: {:?}", e.kept.get(&a));
+            }
+        }
+    }
+
     /// #9552: whose leave waits, who leaves a load held and who is walked clear after its leave are named by the one
     /// judge of names: "somebody" for one that not everyone told may see, its id nowhere in the word.
     #[test]

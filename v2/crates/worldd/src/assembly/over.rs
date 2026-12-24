@@ -9,9 +9,9 @@
 //! 3. up to its place's height, where members apart take it over;
 //! 4. in, level, to its place, as every feed ends.
 //!
-//! Who holds it is judged at every tick by the rule of any feed ([`crate::held_way`]). [`held_from`] looks for a place to
-//! set it off from by that same judgment, and prefers one from where it holds also when the crew ends its walk as far off
-//! as a walk may end.
+//! Who holds it is judged at every tick by the rule of any feed ([`crate::held_way`]). A place to set it off from is
+//! judged by that same rule ([`judged_from`]); one from where it is held also when the crew ends its walk as far off as a
+//! walk may end comes before one with no such room. The places are looked through over ticks, as a straight set-in's are.
 //!
 //! What decides is the part's size, the reach of those who hold it and the opening: a crate handed onto a stage and a
 //! sheet handed onto a floor go by it alike. Nothing here names a kind or a role.
@@ -27,8 +27,6 @@ const SPARE: i64 = 10_000;
 const FINE: i64 = 5_000;
 /// The least step in worth taking, µm: less gives those above nothing.
 const LEAST: i64 = 50_000;
-/// How many places [`held_from`] finds held before it takes the first of them, none having room for a walk's end.
-const HELD: usize = 6;
 
 /// The node's pose at `at` on a track from `from` (its pose and when it sets off) along `turns`.
 pub(super) fn on_legs(from: Leg, turns: &[Leg], at: Micros) -> R<Pose> {
@@ -139,49 +137,46 @@ pub(crate) fn holds_from<T>(
     })
 }
 
-/// Where the crew's node is to be, and whether its front is toward the place there, for its part to be held the whole way
-/// ([`holds_from`]): the places [`fed_from`] tries, then those all round the place, nearest the crew first. One from
-/// where it holds also with the crew a walk's end off to any side comes before one that is nearer. None when it is held
-/// from none.
-pub(super) fn held_from<T>(
+/// The places a crew is sent to with a part to hand up: those [`fed_from`] tries, then those all round the place,
+/// nearest the crew first.
+pub(super) fn places<T>(from: Vec3, to: Pose, feed: &Feed<T>) -> Vec<[i64; 2]> {
+    let along = starts_along(from, to, feed).map(|(p, ..)| [p.x, p.z]);
+    along.chain(spots_about(from, to.0, feed.most)).collect()
+}
+
+/// Whether the part is held the whole way from a node at `at` ([`holds_from`]): none where it is not, else whether it is
+/// also with the crew a walk's end off to any side. One held with no such room is told of only for `any`. Who would hold
+/// it is asked first, as if nothing were in its way: a sweep reads the ground and costs far more, and `swept` counts the
+/// ways it was asked of.
+pub(super) fn judged_from<T>(
     t: &T,
     carriers: &[Carrier],
-    from: Pose,
-    to: Pose,
+    (from, at, to): (Pose, Vec3, Pose),
     feed: &Feed<T>,
     under: Under,
-) -> Option<(Vec3, bool)> {
+    any: bool,
+    swept: &mut usize,
+) -> Option<bool> {
     const OFF: i64 = skills::route::AT_SPOT;
-    // Who would hold it is asked first, as if nothing were in its way: a sweep reads the ground, and costs far more.
     let unswept = Feed {
         clear: &|_, _, _| Ok(()),
         ..*feed
     };
-    let holds = |p: Vec3| {
-        let ask = |feed: &Feed<T>| holds_from(t, carriers, (from, p, to), feed, under);
-        ask(&unswept) && ask(feed)
-    };
-    let along = starts_along(from.0, to, feed).map(|(p, ..)| [p.x, p.z]);
-    let about = spots_about(from.0, to.0, feed.most);
-    let mut held = Vec::new();
-    for [x, z] in along.chain(about) {
-        let p = Vec3::new(x, from.0.y, z);
-        if !holds(p) {
-            continue;
-        }
-        let off = [(OFF, 0), (-OFF, 0), (0, OFF), (0, -OFF)];
-        held.push(p);
-        if off
-            .iter()
-            .all(|(x, z)| holds(Vec3::new(p.x + x, p.y, p.z + z)))
-        {
-            return Some((p, front_toward(p, to)));
-        }
-        if held.len() == HELD {
-            break;
-        }
+    let asked = |p: Vec3, feed: &Feed<T>| holds_from(t, carriers, (from, p, to), feed, under);
+    let off = [(OFF, 0), (-OFF, 0), (0, OFF), (0, -OFF)]
+        .map(|(x, z)| Vec3::new(at.x + x, at.y, at.z + z));
+    if !asked(at, &unswept) {
+        return None;
     }
-    held.first().map(|p| (*p, front_toward(*p, to)))
+    let room = off.iter().all(|p| asked(*p, &unswept));
+    if !room && !any {
+        return None;
+    }
+    let mut held = |p: Vec3| {
+        *swept += 1;
+        asked(p, feed)
+    };
+    held(at).then(|| room && off.iter().all(|p| held(*p)))
 }
 
 #[cfg(test)]
@@ -318,7 +313,14 @@ mod tests {
         let from = hands(-1_900 * MM);
         let crew = below(-1_900 * MM);
         put(true, i64::MAX, |f, to| {
-            let (p, _) = held_from(&(), &crew, from, to, f, NOBODY_UNDER).expect("a place");
+            let judged = |at: [i64; 2]| {
+                let p = Vec3::new(at[0], from.0.y, at[1]);
+                let ask = (from, p, to);
+                let room = judged_from(&(), &crew, ask, f, NOBODY_UNDER, false, &mut 0);
+                (room == Some(true)).then_some(p)
+            };
+            let p = places(from.0, to, f).into_iter().find_map(judged);
+            let p = p.expect("a place");
             println!("{p:?}");
             for (x, z) in [(0, 0), (OFF, 0), (-OFF, 0), (0, OFF), (0, -OFF)] {
                 let at = Vec3::new(p.x + x, p.y, p.z + z);

@@ -528,7 +528,7 @@ pub(super) fn body_on(w: &Seeded, body: Id) -> (Id, Vec3) {
 /// The last tick the served world has logged.
 /// Every row of body `body` in the log, in order, from every part (those with no effect too): the tick, the node it
 /// was on and its place there.
-pub(super) fn body_ticks(w: &Seeded, body: Id) -> Vec<(u64, Id, Vec3)> {
+fn body_ticks(w: &Seeded, body: Id) -> Vec<(u64, Id, Vec3)> {
     let mut out = Vec::new();
     for r in sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
         .unwrap()
@@ -1660,9 +1660,19 @@ fn a_part_that_comes_back_is_held_by_its_carriers_alone() {
     let mut crew = [a, b];
     crew.sort();
     assert_eq!(last, crew, "its carriers hold it again, and nobody else");
+    // #9142: it holds nothing, so the two carry on without it. Soul 1 makes room for them to let the 2x4 down.
     k.leave(1, c);
-    k.walk(&[(1, Bay::at(2_600, dz + 1_500))], "Soul 2 walks off");
+    assert_eq!(where_is(&k.w, j).0, Some(c), "it still rides its crew");
+    k.walk(
+        &[
+            (0, Bay::at(1_700, dz + 1_500)),
+            (1, Bay::at(2_600, dz + 1_500)),
+        ],
+        "Souls 1 and 2 walk off",
+    );
+    // The first of the two to leave stands where the 2x4 would lie: it goes down once that one has stepped aside.
     k.leave(3, c);
+    k.walk(&[(3, Bay::at(1_100, dz + 1_500))], "Soul 4 steps aside");
     k.leave(2, c);
 }
 

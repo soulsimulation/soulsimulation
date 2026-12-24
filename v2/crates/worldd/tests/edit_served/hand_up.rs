@@ -208,15 +208,6 @@ impl Deck {
         let got = self.hands[k].act("eden:walk", self.floors[n], BTreeMap::from([(1, to)]));
         let p = self.mm(self.bodies[k]);
         let off = (p[0] - x).abs().max((p[2] - z).abs());
-        if off > 100 {
-            pass(&self.w, Duration::from_secs(3));
-            let went = super::deck::body_ticks(&self.w, self.bodies[k]);
-            println!(
-                "SHORT: Soul {k}, 3 s on at {:?}, went {:?}",
-                self.mm(self.bodies[k]),
-                &went[went.len().saturating_sub(120)..]
-            );
-        }
         assert!(
             got.kind == 1 && off <= 100 && p[1] == 2_010,
             "Soul {k} to {x}, {z} on the deck: at {p:?}, {got:?}"
@@ -747,22 +738,13 @@ fn i9142_a_beam_is_handed_up_to_the_second_storey() {
 /// A beam's crew below at its place to put it up from, west of the row, and Souls 2 and 3 above, not joined yet: the
 /// world, the crew, the beam and what the put asks.
 fn beam_below(tag: &str) -> (Deck, Id, Id, BTreeMap<u64, Value>) {
-    beam_below_by(tag, (UPPER, -1), &BEAM_WEST)
-}
-
-/// [`beam_below`] for the place `name` on that `side` of the row, those of `above` on the deck in the order they climb.
-fn beam_below_by(
-    tag: &str,
-    (name, side): (&str, i64),
-    above: &[(usize, (i64, i64))],
-) -> (Deck, Id, Id, BTreeMap<u64, Value>) {
-    let lies = (side * 2_600, -1_448);
+    let lies = (-2_600, -1_448);
     let mut k = Deck::serve(tag, &[("mars:deck_beam", lies.0, lies.1)]);
-    k.walk(&WAIT[..above.len()], "outside the end frame");
+    k.walk(&WAIT[..2], "outside the end frame");
     let by = beside(lies);
-    let (crew, beam) = k.lifted(0, name, [(0, by[0]), (1, by[1])], above);
-    k.carry(crew, (side * (572 + beam_out()), -1_448));
-    let put = BTreeMap::from([(1, k.row.to_value()), (2, Value::Uint(k.number(name)))]);
+    let (crew, beam) = k.lifted(0, UPPER, [(0, by[0]), (1, by[1])], &BEAM_WEST);
+    k.carry(crew, (-572 - beam_out(), -1_448));
+    let put = BTreeMap::from([(1, k.row.to_value()), (2, Value::Uint(k.number(UPPER)))]);
     (k, crew, beam, put)
 }
 
@@ -1116,39 +1098,6 @@ fn i9142_a_restart_with_a_beam_going_in_above_three_metres() {
     restarted_up_there("9142-up-restart-slide", |_, at| {
         at[1] >= 3_800 && at[0] >= -900
     });
-}
-
-/// A way back that stays blocked ends, also where those below do not reach the part: it comes down beside, and everybody
-/// is free.
-#[test]
-fn i9142_a_way_back_that_stays_blocked_ends() {
-    let [north, south] = BEAM_WEST;
-    let above = [(4, (-440, -790)), north, south];
-    let (mut k, crew, beam, put) = beam_below_by("9142-up-blocked", (UPPER, -1), &above);
-    k.join_apart(crew, 2);
-    let before = super::deck::node_samples(&k.w, crew).len();
-    k.hands[0].send("part:put", crew, put);
-    k.until_node(crew, before, |_, at| at[1] >= 3_800 && at[0] >= -640);
-    let tall = Value::Bytes(br#"{"hair":"bob","height":1.95}"#.to_vec());
-    k.hands[4].send_to("life:look", None, BTreeMap::from([(1, tall)]));
-    let got = socket_end(&mut k.hands[4].s);
-    println!("GREW: {} {} {}", got.kind, got.reason, got.detail);
-    assert_eq!(got.kind, 1, "{got:?}");
-    for soul in [2, 3] {
-        k.hands[soul].send("activity:leave", crew, BTreeMap::new());
-    }
-    let from = super::deck::node_samples(&k.w, crew).len();
-    let got = socket_end(&mut k.hands[0].s);
-    assert_eq!(got.kind, 2, "the put: {got:?}");
-    pass(&k.w, Duration::from_secs(100));
-    k.came_down(crew, from, 1_400);
-    let (parent, at) = k.lies(beam);
-    println!("BLOCKED: the beam lies at {at:?} under {parent:?}, crew {crew:?}");
-    assert_ne!(parent, Some(crew), "it lies");
-    for soul in [2, 3] {
-        let gone = socket_end(&mut k.hands[soul].s);
-        assert_eq!(gone.kind, 1, "Soul {soul} is out of the crew: {gone:?}");
-    }
 }
 
 /// The bay's 2x4s beside its frames lie where nobody stands on either side of their line: each is raised in the middle

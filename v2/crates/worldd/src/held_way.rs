@@ -27,7 +27,7 @@ use replica::pose::{Quat, Vec3};
 use replica::time::Micros;
 use replica::world_model::show;
 
-use crate::assembly::{Carrier, out_of_reach};
+use crate::assembly::{Carrier, out_of_reach, reaches};
 
 type R<T> = Result<T, Refusal>;
 
@@ -149,14 +149,17 @@ fn unreached(
     hold: (Vec3, Option<[Vec3; 2]>),
     node: (Vec3, Quat),
 ) -> Option<Refusal> {
-    let c = Carrier {
+    out_of_reach(&[at_hold(m, feet, hold)], node).err()
+}
+
+fn at_hold(m: &Member, feet: Vec3, (grip, hands): (Vec3, Option<[Vec3; 2]>)) -> Carrier {
+    Carrier {
         body: m.body,
         feet,
         reach: m.reach,
-        grip: hold.0,
-        hands: hold.1,
-    };
-    out_of_reach(&[c], node).err()
+        grip,
+        hands,
+    }
 }
 
 /// Who holds the load at every tick of `way` (the module's rule): each hold in the order it begins, or `part.unheld`
@@ -208,8 +211,9 @@ pub fn held(members: &[Member], way: &Way) -> R<Vec<Hold>> {
                     let mut best: Option<(i128, &Grip)> = None;
                     for g in way.grips {
                         let theirs = |h: &Hold| h.grip == g.at || g.by.contains(&h.body);
+                        // Asked of every grip at every tick of a way: why not is not written down.
                         if holds.iter().any(|h| h.at(k) && theirs(h))
-                            || unreached(m, feet, (g.at, g.hands), node).is_some()
+                            || !reaches(&at_hold(m, feet, (g.at, g.hands)), node)
                         {
                             continue;
                         }
