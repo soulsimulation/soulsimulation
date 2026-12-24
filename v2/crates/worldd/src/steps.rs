@@ -4496,6 +4496,11 @@ impl Engine {
                     n.kind(),
                     &bodies,
                     |across, ends, own| {
+                        // #9142: a part handed up is raised beside its place. Both stand on its line: off it, on either
+                        // side, one of them would have to stand under the build.
+                        if goes.is_some() {
+                            return Some([[ends[1], 0], [ends[0], 0]]);
+                        }
                         let ph = tree.handle(plan)?;
                         let turn = asm
                             .seating_turn(
@@ -4607,7 +4612,13 @@ impl Engine {
                 })
                 .collect::<R<Stations>>()?;
             // With no place above that serves, the crew goes on alone and the put says what is missing.
-            let up = goes.and_then(|g| self.hand_up(b, &g, (&who(hands), &who(above))));
+            let far = |p: &(Id, Vec3, Quat)| {
+                let square = |a: i64, b: i64| i128::from(a.abs_diff(b)).pow(2);
+                (square(p.1.x, center.x) + square(p.1.z, center.z)).isqrt() as i64
+            };
+            let up = goes.zip(places.first().zip(places.get(1))).and_then(|(g, (f, k))| {
+                self.hand_up(b, &g, (&who(hands), [far(f), -far(k)]), &who(above))
+            });
             places.extend(up.into_iter().flatten());
             Ok((Some((part, slot)), places))
         };
