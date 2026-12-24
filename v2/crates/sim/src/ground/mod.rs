@@ -1059,6 +1059,17 @@ pub fn cut_floor(s: &Scene, radius: i64, t: Turn) -> Result<Patch, String> {
     Ok(patch)
 }
 
+/// The most squares an open ground is cut in all over the box round it: one of 16 km a side, the largest an edit may
+/// make ([`crate::edit::terrain::GROUND_MOST`]), wherever it starts, and the square past each edge that a body's size
+/// may add.
+const SQUARES_MOST: i64 = 1_003 * 1_003;
+
+/// How many squares the box of squares `b` holds.
+fn squares_in(b: [i32; 4]) -> i64 {
+    let side = |k: usize| i64::from(b[k + 2]) - i64::from(b[k]) + 1;
+    side(0) * side(1)
+}
+
 /// The open ground, prepared once for one radius: every square is cut from it, on its terrain when it has one.
 pub struct OpenGround(Grown, Option<Terrain>);
 
@@ -1074,6 +1085,11 @@ impl OpenGround {
         let mut o = OpenGround::prepare(&s, radius)?;
         o.1 = s.terrain;
         Ok(o)
+    }
+
+    /// [`OpenGround::of`] of the open ground's scene `s`, read already.
+    pub(crate) fn of_scene(s: &Scene, radius: i64) -> Result<OpenGround, String> {
+        prepare(s, radius, Turn::NONE).map(|g| OpenGround(g, s.terrain.clone()))
     }
 
     /// The terrain it is cut on, if any.
@@ -1106,36 +1122,68 @@ impl OpenGround {
         &self.0.headroom
     }
 
-    /// The squares that hold anything, as (i, j) with the square from (i·[`SQUARE`], j·[`SQUARE`]).
-    pub fn squares(&self) -> Vec<(i32, i32)> {
-        let mut b = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+    /// The box of squares round all that is on it and its terrain, `[least i, least j, most i, most j]`.
+    pub fn edge(&self) -> Option<[i32; 4]> {
+        let b = self
+            .bounds()
+            .chain(self.0.areas.iter().copied())
+            .reduce(|a, b| {
+                [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[2].max(b[2]),
+                    a[3].max(b[3]),
+                ]
+            })?;
+        Some(b.map(|v| v.div_euclid(SQUARE as i32)))
+    }
+
+    /// The bounds of all that stands or lies on it, its named places left out.
+    fn bounds(&self) -> impl Iterator<Item = [i32; 4]> + '_ {
         let g = &self.0;
-        for bb in g
-            .boxes
-            .iter()
-            .map(|x| &x.3)
-            .chain(g.never.iter().map(|x| &x.2))
-            .chain(g.waters.iter().chain(&g.covers).map(|x| &x.1))
-            .chain(&g.areas)
-        {
-            b = [
-                b[0].min(bb[0]),
-                b[1].min(bb[1]),
-                b[2].max(bb[2]),
-                b[3].max(bb[3]),
-            ];
-        }
-        if b[0] > b[2] {
+        let boxes = g.boxes.iter().map(|x| x.3);
+        let never = g.never.iter().map(|x| x.2);
+        let rings = g.waters.iter().chain(&g.covers).map(|x| x.1);
+        boxes.chain(never).chain(rings)
+    }
+
+    /// Whether its parts lie so far apart that it is cut only near them ([`OpenGround::near_squares`]): the box round
+    /// them holds more than [`SQUARES_MOST`] squares.
+    pub(crate) fn apart(&self) -> bool {
+        self.edge().is_some_and(|b| squares_in(b) > SQUARES_MOST)
+    }
+
+    /// The squares that hold anything, as (i, j) with the square from (i·[`SQUARE`], j·[`SQUARE`]): all those of its
+    /// [`OpenGround::edge`], or, where its parts lie [`OpenGround::apart`], those near what is there
+    /// ([`OpenGround::near_squares`]).
+    pub fn squares(&self) -> Vec<(i32, i32)> {
+        let Some(b) = self.edge() else {
             return Vec::new();
+        };
+        if self.apart() {
+            return self.near_squares();
         }
-        let sq = SQUARE as i32;
-        let mut out = Vec::new();
-        for j in b[1].div_euclid(sq)..=b[3].div_euclid(sq) {
-            for i in b[0].div_euclid(sq)..=b[2].div_euclid(sq) {
-                out.push((i, j));
+        let row = |j| (b[0]..=b[2]).map(move |i| (i, j));
+        (b[1]..=b[3]).flat_map(row).collect()
+    }
+
+    /// The squares that a tile of its terrain, a thing, a water, ground cover or a named place meets, in
+    /// [`OpenGround::squares`]' order (#10490): an open ground whose parts lie far apart is cut where they are, not
+    /// over all that lies between. One part that alone meets more than [`SQUARES_MOST`] adds none of its own.
+    pub(crate) fn near_squares(&self) -> Vec<(i32, i32)> {
+        let tiles = self.1.iter().flat_map(Terrain::tile_boxes);
+        let mut rows = BTreeSet::new();
+        for bb in self
+            .bounds()
+            .chain(self.0.areas.iter().copied())
+            .chain(tiles)
+        {
+            let b = bb.map(|v| v.div_euclid(SQUARE as i32));
+            if squares_in(b) <= SQUARES_MOST {
+                rows.extend((b[1]..=b[3]).flat_map(|j| (b[0]..=b[2]).map(move |i| (j, i))));
             }
         }
-        out
+        rows.into_iter().map(|(j, i)| (i, j)).collect()
     }
 
     /// Every square's patch, in [`OpenGround::squares`]' order (S5, 0.133): the squares are cut on at most `threads`
