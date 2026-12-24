@@ -1485,7 +1485,7 @@ impl About {
 const TRIED_AFTER_A_MOVE: Micros = 3_000_000;
 
 /// How many of `plan`'s places hold a part.
-fn filled(tree: &Tree, plan: Id) -> usize {
+pub(crate) fn filled(tree: &Tree, plan: Id) -> usize {
     let held = tree.handle(plan).and_then(|h| tree.children(h));
     let placed = |c: &&replica::tree::Handle| tree.node(**c).is_some_and(|n| n.slot().is_some());
     held.into_iter().flatten().filter(placed).count()

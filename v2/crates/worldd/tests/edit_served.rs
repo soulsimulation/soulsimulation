@@ -4376,6 +4376,8 @@ mod member_crew;
 mod member_frame;
 #[path = "edit_served/member_join.rs"]
 mod member_join;
+#[path = "edit_served/member_onlooker.rs"]
+mod member_onlooker;
 #[path = "edit_served/member_shade.rs"]
 mod member_shade;
 #[path = "edit_served/member_steps.rs"]
