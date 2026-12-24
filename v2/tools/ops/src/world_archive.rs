@@ -229,7 +229,10 @@ pub fn compare(args: &[String]) -> R<()> {
 
 pub fn remake(args: &[String]) -> R<()> {
     // Before the world's record is read: nothing the world wrote until it stopped is missing from that.
-    let _log = match (args.iter().any(|a| a == "--without-lock"), arg(args, "--dir")) {
+    let _log = match (
+        args.iter().any(|a| a == "--without-lock"),
+        arg(args, "--dir"),
+    ) {
         (true, _) => None,
         (false, Some(dir)) => Some(held_log(Path::new(&dir))?),
         (false, None) => return Err(err("usage", REMAKE)),

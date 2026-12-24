@@ -163,6 +163,11 @@ impl Life {
 
     /// Archived as its world does, in small objects.
     fn archived(&self, store: &Kept) {
+        self.archived_in(store, 8 << 10);
+    }
+
+    /// Archived in objects of about `target` bytes.
+    fn archived_in(&self, store: &Kept, target: usize) {
         let history = history(store);
         let mut p = match &self.base {
             Some(base) => Packer::open_based(&history, "", base).unwrap(),
@@ -171,7 +176,7 @@ impl Life {
                 Packer::open(&history, "", header, self.root, self.kind.clone()).unwrap()
             }
         };
-        p.set_target(8 << 10);
+        p.set_target(target);
         for (n, r) in self.numbered().into_iter().enumerate() {
             p.push(n as u64, r.clone()).unwrap();
         }
@@ -615,7 +620,8 @@ fn a_second_remake_at_any_removal_of_the_first_leaves_nothing_lost() {
         loop {
             let at = format!("fork {fork}, removal {nth}");
             let store = Kept::default();
-            other.archived(&store);
+            // In objects as large as the remake's, so that the first day's is the same in both.
+            other.archived_in(&store, 1 << 20);
             let before = store.under(PREFIX);
             let second = || {
                 again(&store, 2, log.pieces(all)).unwrap();
@@ -648,7 +654,10 @@ fn a_second_remake_at_any_removal_of_the_first_leaves_nothing_lost() {
             assert_eq!(log.compared(&store, all).as_ref(), Ok(&whole), "{at}");
             nth += 1;
         }
-        assert!(heads > 0 && objects > 0, "{heads} heads, {objects} objects");
+        assert!(
+            heads > 0 && objects > 0,
+            "fork {fork}: {heads} heads, {objects} objects"
+        );
     }
 }
 
