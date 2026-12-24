@@ -3852,6 +3852,9 @@ pub fn places_there(
     tree: &Tree,
 ) -> Result<(), replica::edit::Refused> {
     use replica::edit::{Op, Ref};
+    use replica::world_model::plain;
+    // Each holder's kind, and the entry it goes by, is read once: an edit may fill many places of many things.
+    let mut read: BTreeMap<(String, String), Option<replica::tree::Sizes>> = BTreeMap::new();
     for (i, op) in edit.ops.iter().enumerate() {
         let (into, slot) = match op {
             Op::Place {
@@ -3877,15 +3880,18 @@ pub fn places_there(
         };
         let (kind, fields) = (holder.kind().as_str(), holder.fields());
         let name = import_eden::entry_name(kind, fields);
-        let Some(entry) = entries.get(name) else {
-            continue;
-        };
-        let why = sim::forms::amounts::no_point(
-            &replica::tree::Sizes::of(entry),
-            fields.get(&sim::ground::scene::F_SLOTS),
-            name != replica::world_model::plain(kind),
-            slot,
-        );
+        let borrows = name != plain(kind);
+        let key = (kind.to_owned(), name.to_owned());
+        let sizes = read.entry(key).or_insert_with(|| {
+            // One of a creator's kind goes by the definition it was made with, whatever the kind's newest says.
+            let own = (!borrows).then(|| replica::kinds::defined::entry_named(tree, kind));
+            let own = own.flatten().map(|e| replica::tree::Sizes::of(&e));
+            own.or_else(|| entries.get(name).map(replica::tree::Sizes::of))
+        });
+        let listed = fields.get(&sim::ground::scene::F_SLOTS);
+        let why = sizes
+            .as_ref()
+            .and_then(|s| sim::forms::amounts::no_point(s, listed, borrows, slot));
         if let Some(why) = why {
             return Err(replica::edit::Refused {
                 op: Some(i),

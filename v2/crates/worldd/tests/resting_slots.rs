@@ -513,13 +513,22 @@ fn a_place_without_a_point_is_told_from_a_hand_by_its_entry() {
     use sim::forms::amounts::no_point;
     let of = |entry: &str| replica::tree::Sizes::of(&json::parse(entry).unwrap());
     let shelf = replica::tree::Sizes::of(&shelf_of_three());
-    let hand = of(r#"{"kind":"test:porter","slots":{"over":{"admits":"thing"},"seat":{"admits":"body","at_mm":[0,450,0]}}}"#);
+    let hand = of(
+        r#"{"kind":"test:porter","slots":{"over":{"admits":"thing"},"seat":{"admits":"body","at_mm":[0,450,0]}}}"#,
+    );
     let one = listed(&[&[1, 0, 1200, 0, 0, 1]]);
     assert_eq!(no_point(&shelf, Some(&one), false, 1), None, "listed");
     let why = no_point(&shelf, Some(&one), false, 3).expect("no point for it");
-    assert!(why.ends_with("next: name a place it has (1), or put it somewhere else"), "{why}");
+    assert!(
+        why.ends_with("next: name a place it has (1), or put it somewhere else"),
+        "{why}"
+    );
     for slot in [1, 2, 3] {
-        assert_eq!(no_point(&hand, Some(&one), true, slot), None, "a hand, a seat, none");
+        assert_eq!(
+            no_point(&hand, Some(&one), true, slot),
+            None,
+            "a hand, a seat, none"
+        );
     }
     assert_eq!(no_point(&shelf, None, false, 3), None, "not given any yet");
     let why = no_point(&shelf, None, true, 3).expect("by another's entry: never given any");
@@ -614,8 +623,9 @@ fn eden_s_next_start_counts_the_places_its_things_get() {
         .map(|(k, t)| (k.clone(), json::parse(t).unwrap()))
         .collect();
     let entries = std::sync::Arc::new(Json::Obj(entries));
-    let engine =
-        Engine::new(header.clone(), im.rules.clone(), vec![], Scope([98; 16])).with_loads(&entries);
+    let engine = Engine::new(header.clone(), im.rules.clone(), vec![], Scope([98; 16]))
+        .with_loads(&entries)
+        .with_laid(&std::sync::Arc::new(im.laid.clone()));
     let began = std::time::Instant::now();
     let effects = engine.starting_geometry(&im.tree, 0).unwrap();
     println!(

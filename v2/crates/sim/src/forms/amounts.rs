@@ -1772,7 +1772,10 @@ fn point_there(view: &View, rules: &replica::tree::Rules, into: Id, slot: u64) -
         Some(Value::Text(t)) if plain(t.as_str()) != plain(of.as_str()));
     let listed = view.field(into, crate::ground::scene::F_SLOTS);
     match no_point(&holder, listed.as_ref(), borrows, slot) {
-        Some(why) => refuse("slot-unknown", format!("slot {slot} of {}: {why}", show(into))),
+        Some(why) => refuse(
+            "slot-unknown",
+            format!("slot {slot} of {}: {why}", show(into)),
+        ),
         None => Ok(()),
     }
 }
@@ -2097,7 +2100,6 @@ pub(crate) static NO_RULES: replica::tree::Rules = replica::tree::Rules {
     plain: BTreeMap::new(),
     lends: BTreeMap::new(),
     sizes: BTreeMap::new(),
-    laid: BTreeMap::new(),
 };
 
 /// [`takes_there`] on `tree` as it stands, for an act before anybody walks (`worldd`'s acts): `None` when the place

@@ -134,7 +134,13 @@ pub struct Import {
     pub log: (Vec<u8>, Vec<u8>),
     /// Every entry the import committed, in order: what a stream of the world starts from (V5, #2714).
     pub effects: Vec<Effect>,
+    pub laid: Laid,
 }
+
+/// The places the facts a world was seeded from give things of each kind, by its plain name: every number one of them
+/// lists a point for. A seeded thing that lists fewer is a smaller one of its kind. No row for a kind of which none lists
+/// a point.
+pub type Laid = BTreeMap<String, BTreeSet<u64>>;
 
 type R<T> = Result<T, String>;
 
@@ -2175,6 +2181,7 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
     let part = Part::read(&part_bytes).map_err(|e| format!("{}: {}", e.name, e.detail))?;
     tree.commit(&header, &part, &rules)
         .map_err(|e| format!("commit refused: {}: {}", e.name, e.detail))?;
+    let mut laid = Laid::new();
     let mut stack = vec![tree.root()];
     while let Some(h) = stack.pop() {
         stack.extend(tree.children(h).unwrap_or(&[]));
@@ -2190,7 +2197,7 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
             _ => None,
         });
         let kind = plain(node.kind().as_str()).to_owned();
-        rules.laid.entry(kind).or_default().extend(listed);
+        laid.entry(kind).or_default().extend(listed);
     }
 
     let mut bake = BTreeMap::new();
@@ -2242,6 +2249,7 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
             part_bytes,
         ),
         effects,
+        laid,
     })
 }
 

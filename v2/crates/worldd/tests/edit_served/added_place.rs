@@ -52,8 +52,9 @@ fn entry(kind: &str, admits: &str, places: usize) -> String {
     let forms: Vec<String> = of
         .iter()
         .flat_map(|(name, _)| {
-            all.iter()
-                .map(move |(verb, form)| format!(r#""{verb}_{name}": {}"#, form.replace("PLACE", name)))
+            all.iter().map(move |(verb, form)| {
+                format!(r#""{verb}_{name}": {}"#, form.replace("PLACE", name))
+            })
         })
         .collect();
     format!(
@@ -343,7 +344,10 @@ async fn a_place_a_release_adds_is_a_place_of_what_stands_and_of_what_comes() {
     let got = r.act(0, "test:to_left", "small shelf");
     assert_eq!(got.kind, 1, "the place it has: {got:?}");
     assert_eq!(r.points("small shelf", 1), [PLACES[0].1]);
-    assert_eq!(r.points("small shelf", 2).len() + r.points("small shelf", 3).len(), 0);
+    assert_eq!(
+        r.points("small shelf", 2).len() + r.points("small shelf", 3).len(),
+        0
+    );
 
     // A body's place is read from the entry: the old bench has it as the new one does.
     for (who, on) in [(1, "old bench"), (0, "new bench")] {

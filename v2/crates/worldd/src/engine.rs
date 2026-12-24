@@ -1091,6 +1091,8 @@ pub struct Engine {
     found: BTreeMap<Id, (WayAsk, Way)>,
     /// What [`Engine::resting`] keeps between calls.
     resting: Resting,
+    /// The places the world's facts gave things of each kind ([`Engine::with_laid`]).
+    laid: Arc<import_eden::Laid>,
     /// The world's entries by kind ([`Engine::with_loads`]): a seat's slots, which a touch reaches a seated body at.
     /// The world's one shared library (M13, #5512).
     entries: Arc<Json>,
@@ -3886,6 +3888,13 @@ impl Engine {
         self
     }
 
+    /// The engine knowing which places the world's facts gave things of each kind, which a start asks
+    /// ([`Engine::starting_geometry`]).
+    pub fn with_laid(mut self, laid: &Arc<import_eden::Laid>) -> Engine {
+        self.laid = Arc::clone(laid);
+        self
+    }
+
     /// #8844: a slot's point as the world's entries give it whenever it is asked ([`crate::edit_places::point_of`]),
     /// for a body seated in a place its thing lists no point for: what a give, and the walkers' follower guard, read it
     /// by. It reads the engine's entries as they are then (`seat_entries`), never a copy of them as they were.
@@ -4061,8 +4070,13 @@ impl Engine {
             if start
                 && has_slots
                 && let Some(rows) = &rest.slots
-                && let Some(rows) =
-                    added_slot_rows(kind, &rest.entry, fields, rows, self.rules.laid.get(plain(kind)))
+                && let Some(rows) = added_slot_rows(
+                    kind,
+                    &rest.entry,
+                    fields,
+                    rows,
+                    self.laid.get(plain(kind)),
+                )
             {
                 given.insert(id, rows.clone());
                 sets.push((F_SLOTS, rows));
@@ -4292,6 +4306,7 @@ impl Engine {
             waiting: BTreeMap::new(),
             found: BTreeMap::new(),
             resting: Resting::default(),
+            laid: Arc::default(),
             entries: Arc::new(Json::Null),
             seat_entries: Arc::new(std::sync::RwLock::new(Arc::new(Json::Null))),
             led: BTreeMap::new(),

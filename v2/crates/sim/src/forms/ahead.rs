@@ -4,7 +4,7 @@
 //! and keeps nothing of it.
 //!
 //! Only a refusal the walk does not change is told at the start ([`KNOWN`]): a role already full, a count past its limit,
-//! no room for an amount, too few free hands, a place that never takes the thing. Of any other (a thing out of reach
+//! no room for an amount, too few free hands, a place that never takes the thing or that this one has not. Of any other (a thing out of reach
 //! from here, in use or held by another now, a place taken) nothing is told, nor of what comes after it, which it may
 //! change: the landing asks everything again, on the world as it is then.
 //!
@@ -15,7 +15,7 @@ use super::*;
 use form_runner::Effect as Bound;
 
 /// The refusals of an effect that are told as the act starts.
-const KNOWN: [&str; 7] = [
+const KNOWN: [&str; 8] = [
     "link-full",
     "out-of-range",
     "no-room",
@@ -23,6 +23,7 @@ const KNOWN: [&str; 7] = [
     "take-needs-hands",
     "child-not-admitted",
     "solid-into-slot",
+    "slot-unknown",
 ];
 
 /// An act about to start, bound: what [`Forms::refused_ahead`] is asked of.

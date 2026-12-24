@@ -37,10 +37,6 @@ pub struct Rules {
     /// How large each entry's things are, and what its places have room for, by its plain name ([`Sizes::of`]): what the
     /// kinds do not carry, filled from the entries they were made from. Empty, no size is asked of a put.
     pub sizes: BTreeMap<String, Sizes>,
-    /// The places the facts a world was seeded from give things of each kind, by its plain name: every number one of
-    /// them lists a point for. A seeded thing that lists fewer is a smaller one of its kind, and is given none its
-    /// entry adds. Empty for a kind no seeded thing lists a point of.
-    pub laid: BTreeMap<String, BTreeSet<u64>>,
 }
 
 /// An entry's sizes, mm: width, height and depth.

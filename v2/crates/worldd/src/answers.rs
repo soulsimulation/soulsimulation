@@ -1357,6 +1357,9 @@ pub struct Config {
     /// The world's rules and its activity kinds, for the engine's own acts (C2: activities, offers, carrying);
     /// without them those acts are refused `engine-acts-off`.
     pub engine: Option<(replica::tree::Rules, Vec<replica::activity::ActivityKind>)>,
+    /// The places the world's facts gave things of each kind: a smaller one of its kind is given none a release adds
+    /// ([`crate::engine::added_slot_rows`]). Empty, no thing is known to be one.
+    pub laid: Arc<import_eden::Laid>,
     /// Joins and leaves (C3, #3367): a Soul's first intent births its body here; none, the Souls' bodies are the
     /// ones [`Config::bodies`] makes.
     pub join: Option<Join>,
@@ -1698,6 +1701,7 @@ impl Config {
             follow: None,
             rate: None,
             engine: None,
+            laid: Arc::default(),
             join: None,
             main_entry: None,
             wear: None,
@@ -14038,7 +14042,8 @@ pub fn start<S: Storage + 'static>(
                 engine_kinds.clone(),
                 engine_scope,
             )
-            .with_loads(&engine_entries);
+            .with_loads(&engine_entries)
+            .with_laid(&cfg.laid);
             let mut effects = engine.starting_geometry(world.tree(), body_start)?;
             for (k, effect) in effects.iter_mut().enumerate() {
                 effect.envelope.sequence = world.version() + k as u64;
