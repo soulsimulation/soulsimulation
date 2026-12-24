@@ -8,34 +8,56 @@ const CUP: (i64, i64) = (-4_000, -4_000);
 
 /// A coffee mug on the ground at [`CUP`], by the entry the live kinds have for it.
 fn cup(facts: &mut json::Value, entries: &Path) {
+    small((facts, entries), ("food", "coffee_mug"), "cup", None);
+}
+
+/// A stool there.
+fn stool(facts: &mut json::Value, entries: &Path) {
+    let solid = [0, 0, 180, 180, 0, 0, 675];
+    small(
+        (facts, entries),
+        ("seating", "stool"),
+        "stool",
+        Some(&solid),
+    );
+}
+
+/// A thing on the ground at [`CUP`], of the kind that `family` has under `name`, with a box that walkers go round.
+fn small(
+    (facts, entries): (&mut json::Value, &Path),
+    (family, name): (&str, &str),
+    id: &str,
+    solid: Option<&[i64]>,
+) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
-    let file = "coffee_mug.json";
-    std::fs::copy(root.join("food").join(file), entries.join(file)).unwrap();
-    let r = "testworld-coffee-mug@1";
+    let file = format!("{name}.json");
+    std::fs::copy(root.join(family).join(&file), entries.join(&file)).unwrap();
+    let r = format!("testworld-{}@1", name.replace('_', "-"));
     let hash = replica::ids::sha256(format!("souls/testworld/{r}").as_bytes());
     let int = |v: i64| json::Value::Int(i128::from(v));
+    let ints = |v: &[i64]| json::Value::Arr(v.iter().map(|v| int(*v)).collect());
     let at = [testworld::SITE_X + CUP.0, 0, testworld::YARD_Z + CUP.1, 0];
     let kind = vec![
-        ("ref".into(), json::Value::s(r)),
+        ("ref".into(), json::Value::s(&r)),
         (
             "hash".into(),
             json::Value::s(&replica::encode::to_hex(&hash)),
         ),
-        ("name".into(), json::Value::s("eden:coffee_mug")),
+        ("name".into(), json::Value::s(&format!("eden:{name}"))),
         ("form".into(), json::Value::s("point")),
     ];
-    let thing = vec![
-        ("id".into(), json::Value::s("cup")),
-        ("def".into(), json::Value::s(r)),
-        ("ref".into(), json::Value::s(r)),
+    let mut thing = vec![
+        ("id".into(), json::Value::s(id)),
+        ("def".into(), json::Value::s(&r)),
+        ("ref".into(), json::Value::s(&r)),
         ("parent".into(), json::Value::Null),
-        (
-            "pose".into(),
-            json::Value::Arr(at.into_iter().map(int).collect()),
-        ),
+        ("pose".into(), ints(&at)),
         ("scale_ppm".into(), int(1_000_000)),
-        ("name".into(), json::Value::s("cup")),
+        ("name".into(), json::Value::s(id)),
     ];
+    if let Some(solid) = solid {
+        thing.push(("solids".into(), json::Value::Arr(vec![ints(solid)])));
+    }
     let json::Value::Obj(top) = facts else {
         panic!("facts")
     };
@@ -177,4 +199,72 @@ fn i9776_it_and_a_helper_take_the_same_part_up_again() {
     }
     k.joins(2);
     k.takes(0, "part:take");
+}
+
+/// Soul 2 lays its bent down, and Soul 3 sets a stool down where that will lie: before it in the same tick, or a tick
+/// `after` it. The place was chosen before the stool stood there, and the bent waits for its turn (#10418). So the stool
+/// waits until it lies, and goes beside it or stays in the hand, with what to do next.
+fn set_down_where_it_will_lie(tag: &str, after: bool) {
+    let mut k = Kept::with(tag, true, stool);
+    let (crew, bent, stool) = (k.crew, k.parts[0], k.y.id("stool"));
+    let beside = (CUP.0 + 700, CUP.1);
+    k.y.walk(&[(2, beside)], "Soul 3 by the stool");
+    let me = k.body(2);
+    let thing = vec![Value::Bytes(b"thing".to_vec()), stool.to_value()];
+    let named = Value::Array(vec![Value::Array(thing)]);
+    let got = k.y.hands[2].act("eden:pick_up", me, BTreeMap::from([(1, named)]));
+    assert_eq!(got.kind, 1, "SETUP: the stool in its hand: {got:?}");
+    // The bent's middle will lie 2.2 m out from where it stands, a post 850 mm to either side of that; what is set down
+    // here goes about 550 mm north of who does.
+    let z = k.along[0] - 2_200 - 850 - 575;
+    k.y.walk(&[(2, (0, z))], "Soul 3 south of where it will lie");
+    let here = Value::Text(Name::new("place:here").unwrap());
+    let here = BTreeMap::from([(1, here)]);
+    let [lays, sets] = [1, 2];
+    if after {
+        k.y.hands[lays].send("part:unseat", crew, Yard::part(bent));
+        pass(&k.y.w, Duration::from_millis(50));
+        k.y.hands[sets].send("hands:set-down", stool, here);
+    } else {
+        k.y.hands[sets].send("hands:set-down", stool, here);
+        k.y.hands[lays].send("part:unseat", crew, Yard::part(bent));
+    }
+    let [laid, set] = [lays, sets].map(|n| socket_end(&mut k.y.hands[n].s));
+    let (copy, _) = served_copy(&k.y.w);
+    let (tree, ground) = (copy.tree(), k.y.w.ground);
+    let on = tree.handle(ground).unwrap();
+    let lies = sim::ground::scene::xform_to(tree, tree.handle(bent).unwrap(), on).unwrap();
+    let (holds, _, at) = where_is(&k.y.w, stool);
+    println!("LIES {laid:?}, at {lies:?}; the stool {set:?}, at {at:?}");
+    assert_eq!(laid.kind, 1, "the bent is laid down");
+    assert_eq!(where_is(&k.y.w, bent).0, Some(ground), "it lies");
+    if set.kind != 1 {
+        assert_eq!(holds, Some(me), "the stool is in its hand");
+        assert!(set.detail.contains("; next: "), "{set:?}");
+        return;
+    }
+    // Between the middle of the stool, 360 mm wide, and that of each post, 100 mm wide.
+    for x in [-850, 850] {
+        let end = |up: i64| {
+            let d = lies.rot.rotate(v3(x * 1000, up * 1000, 0)).unwrap();
+            let p = [lies.pos.x + d.x - at.x, lies.pos.z + d.z - at.z];
+            p.map(|v| v as f64 / 1e3)
+        };
+        let ([ax, az], [bx, bz]) = (end(0), end(1_800));
+        let (dx, dz) = (bx - ax, bz - az);
+        let t = (-(ax * dx + az * dz) / (dx * dx + dz * dz)).clamp(0.0, 1.0);
+        let off = (ax + t * dx).hypot(az + t * dz);
+        println!("LIES the stool is {off:.0} mm from the post at {x}");
+        assert!(off >= 225.0, "the bent lies through the stool: {off:.0} mm");
+    }
+}
+
+#[test]
+fn i10418_a_stool_set_down_where_a_bent_will_lie_in_the_same_tick_goes_beside_it() {
+    set_down_where_it_will_lie("k10418-same", false);
+}
+
+#[test]
+fn i10418_a_stool_set_down_where_a_bent_will_lie_while_it_waits_goes_beside_it() {
+    set_down_where_it_will_lie("k10418-waits", true);
 }

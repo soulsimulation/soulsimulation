@@ -8,6 +8,7 @@ import * as replica from 'replica';
 import { decode } from './source/profile.ts';
 import { gesturesOf, lateWords, nodesOf, type GesturesAt } from './history-nodes.ts';
 import { coursesOver, type CoursePlaces } from './course-samples.ts';
+import { rowsKept, type MovedRows } from './source/moving.ts';
 import {nativeId as key,bundleCarryChanges,type CarryChange} from './source/carry-fields.ts';
 import type {NodeRec} from './source/source.ts';
 import { DAY_US, dayIndexKey, dayIndexOf, headerKey, walk, type DayIndex } from './history-keys.ts';
@@ -25,6 +26,8 @@ export type Seeked = { seq: number; at: number; start: number; length: number; n
   gestures?: GesturesAt[];
   /** K4 (0.135): where each node on a course is over the bundle, worked out here so the page never loads the replica. */
   courses?: CoursePlaces;
+  /** #10179: where each thing the world itself moved was over the bundle, and on through a quiet after it, up to `until`. */
+  moved?: MovedRows;
   /** The open ground over the bundle, as what changed in it since the last one sent (ground-time.ts). */
   ground?: GroundNews;
   /** #10378: the world no longer keeps what happened between this bundle and the next (history-keys.ts `thinned`). */
@@ -109,7 +112,7 @@ function readAhead(base: URL, at: number, now: number, floor?: number) {
 }
 
 const saidLate = new Set<string>();
-async function seek(base: URL, seq: number, at: number, now: number, floor?: number) {
+async function seek(base: URL, seq: number, at: number, now: number, floor?: number, until = 0) {
   round++;
   if (under && under.from <= at && at < under.to) under.wanted = true;
   else if (under) under.stopped = true;
@@ -132,18 +135,20 @@ async function seek(base: URL, seq: number, at: number, now: number, floor?: num
   if(typeof historyTimeline!=='function')throw Error('history: served replica lacks validated node timeline');
   const out=decode(historyTimeline(await head,inflated,found.sha,BigInt(from),BigInt(to))) as Map<number,unknown>;
   const late=lateWords(saidLate,found.key,out.get(8));if(late)console.warn(late);
-  const read=nodesOf(extent),nodes=(out.get(2) as Map<number,unknown>[]).map(read);
+  const read=nodesOf(extent,replica.roamAt),nodes=(out.get(2) as Map<number,unknown>[]).map(read);
   const motion=(nodes:HistoryNode[],at:number):HistorySample[]=>nodes.flatMap(n=>n.parent&&n.at===at?[[n.id,n.parent,n.slot,at,...n.pos,n.rot] as HistorySample]:[]);
   const transitions:HistoryTransition[]=(out.get(3) as Map<number,unknown>[]).map(t=>{const at=num(t.get(1)),nodes=(t.get(2) as Map<number,unknown>[]).map(read);return{at,nodes,removed:(t.get(3) as IdValue[]).map(key),samples:motion(nodes,at)};});
   const samples=motion(nodes,from),later=await found.later(),start=num(out.get(4)),length=num(out.get(5));
   const courses=replica.courseAt?coursesOver(replica.courseAt,nodes,transitions,start,start+length):{};
+  const since=Math.max(num(out.get(1)),at),last=Math.max(start+length,Math.min(later??until,until));
+  const moved=rowsKept(replica.roamAt,nodes,transitions,since,last,found.thinned?start+length:last);
   const steps=(out.get(3) as Map<number,unknown>[]).flatMap(t=>groundIn(t.get(2) as Map<number,unknown>[],num(t.get(1)))),ground=sender.news([...groundIn(out.get(2) as Map<number,unknown>[],num(out.get(1))),...steps]);
-  post({t:'seeked',s:{...(ground?{ground}:{}),seq,at,start,length,next:later,nodes,samples,timeline:{from:num(out.get(1)),transitions},carryChanges:bundleCarryChanges(extent),gestures:gesturesOf(extent),...(found.thinned?{thinned:true as const}:{}),...(Object.keys(courses).length?{courses}:{})}},buffersOf(ground));
+  post({t:'seeked',s:{...(ground?{ground}:{}),seq,at,start,length,next:later,nodes,samples,timeline:{from:num(out.get(1)),transitions},carryChanges:bundleCarryChanges(extent),gestures:gesturesOf(extent),...(found.thinned?{thinned:true as const}:{}),...(Object.keys(courses).length?{courses}:{}),...(moved?{moved}:{})}},buffersOf(ground));
 }
 const sender = new GroundSender();
 
-self.onmessage = (e: MessageEvent<{ base: string; seq: number; at: number; now: number; floor?: number; ahead?: true }>) => {
-  const { base, seq, at, now, floor, ahead } = e.data;
+self.onmessage = (e: MessageEvent<{ base: string; seq: number; at: number; now: number; floor?: number; ahead?: true; until?: number }>) => {
+  const { base, seq, at, now, floor, ahead, until } = e.data;
   if (ahead) return readAhead(new URL(base), at, now, floor);
-  seek(new URL(base), seq, at, now, floor).catch((err) => post({ t: 'error', seq, message: String(err?.message ?? err) }));
+  seek(new URL(base), seq, at, now, floor, until).catch((err) => post({ t: 'error', seq, message: String(err?.message ?? err) }));
 };

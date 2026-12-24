@@ -435,6 +435,9 @@ pub fn blocker_but(tree: &Tree, ground: Id, here: [i64; 2], but: &[Id]) -> Strin
     }
 }
 
+/// Bodies on a walk's line, the nearest first: each with how far it is (µm) and whether it stands still.
+pub type OnLine = Vec<(Id, i64, bool)>;
+
 /// The bodies that close walker `who`'s way (#9248): those on its feet's node within [`NEAR`] of `here`, on or beside
 /// the line to the corner `aim` nearer than both bodies' room, never one behind it nor one held in a place of a thing
 /// ([`placed_closers`]). Somebody lying is on the line by the head and the feet too, nearer than a walk keeps off them
@@ -446,7 +449,7 @@ pub fn closers(
     ground: Id,
     here: [i64; 2],
     aim: [i64; 2],
-) -> Vec<(Id, i64, bool)> {
+) -> OnLine {
     on_line(c, who, ground, here, aim, false)
 }
 
@@ -458,7 +461,7 @@ pub fn placed_closers(
     ground: Id,
     here: [i64; 2],
     aim: [i64; 2],
-) -> Vec<(Id, i64, bool)> {
+) -> OnLine {
     on_line(c, who, ground, here, aim, true)
 }
 
@@ -469,7 +472,7 @@ fn on_line(
     here: [i64; 2],
     aim: [i64; 2],
     placed: bool,
-) -> Vec<(Id, i64, bool)> {
+) -> OnLine {
     let size = |b: Id| {
         c.build(b)
             .map_or(replica::kinds::sizes::Size::Standard, |b| b.size)
@@ -480,7 +483,7 @@ fn on_line(
         i128::from(aim[1]) - i128::from(here[1]),
     );
     let l2 = dx * dx + dz * dz;
-    let mut out: Vec<(Id, i64, bool)> = c
+    let mut out: OnLine = c
         .near()
         .bodies_within(ground, here, NEAR)
         .into_iter()
