@@ -73,6 +73,34 @@ for (const [early, reentry] of [[false, false], [true, false], [true, true]])
         assert.equal(requests, 1);
         assert.ok(maxChunks <= 14);
     });
+test('a world the new engine runs never waits for its past, and nobody jumps for it (#10441)', async () => {
+    for (const [early, reentry, opens] of [[false, false, 100], [false, false, 120], [false, false, 140], [true, false, 100], [true, true, 120]] as const) {
+        const r = recording(early, reentry), ctl = new AbortController(), full = new TakePeople(r.take);
+        full.setTemplates([await template]);
+        // the page opens in the middle of the wave, the stream one chunk old: the picture comes with that chunk
+        const live = (tick: number) => r.chunks.filter(c => c.fromTick >= opens && c.toTick <= tick + 40), h = new WorldMotionHistory(null, ctl.signal);
+        assert.equal(h.loading, true, 'no chunk yet');
+        void h.start(live(opens - 20), opens + 20, 30, 'same', () => 'same');
+        assert.equal(h.loading, false, 'the first chunk is drawn at once');
+        let people: TakePeople | null = null, own: (typeof r.chunks)[number] | null = null, was: number[][] | null = null, wasFull: number[][] | null = null, step = 0, stepFull = 0, apart = 0;
+        for (let t = opens + 2; t < opens + 160; t += 1 / 3) {
+            const c = r.chunks.find(x => x.fromTick <= t && t < x.toTick)!;
+            if (!people) { people = new TakePeople(c.take); people.setTemplates([await template]); } else if (c !== own) people.setTake(c.take);
+            own = c;
+            people.setWaterHistory(h.history(live(t), c, t).map(x => x.take));
+            people.show((t - c.fromTick) * DT, t * DT); full.show(t * DT, t * DT);
+            const now = people.bones(ID)[ID].arms.map(a => [...a.palm]), nowFull = full.bones(ID)[ID].arms.map(a => [...a.palm]);
+            now.forEach((p, i) => { if (was && wasFull) { step = Math.max(step, distance(p, was[i])); stepFull = Math.max(stepFull, distance(nowFull[i], wasFull[i])); } if (t > opens + 20) apart = Math.max(apart, distance(p, nowFull[i])); });
+            was = now; wasFull = nowFull;
+        }
+        console.log(JSON.stringify({ early, reentry, opens, largestStepM: step, largestStepWithTheWholePastM: stepFull, apartAfterTheFirstChunkM: apart }));
+        assert.ok(step < stepFull + .001, 'no hand moves further in a frame than with the whole past');
+    }
+    // a stream that holds the window is used as before
+    const r = recording(), h = new WorldMotionHistory(null, new AbortController().signal);
+    void h.start(r.chunks.slice(4, 10), 200, 30, 'same', () => 'same');
+    assert.equal(h.enabled, true);
+});
 test('initial history settles owner/error/short/foreign/gap/conflict fallbacks without refetching', async () => {
     const r = recording(), live = r.chunks.filter(c => c.toTick <= 200 && c.toTick > 160), selected = r.chunks.find(c => c.fromTick === 160)!, ctl = new AbortController();
     let owner = 'old', finish!: (v: typeof live) => void;
