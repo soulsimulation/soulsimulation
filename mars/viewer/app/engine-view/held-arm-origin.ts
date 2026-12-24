@@ -18,3 +18,10 @@ export function heldArmBinding(sample:Pick<SampledHuman,'heldEntries'|'nativeHan
 export function heldArmHands(...samples:Pick<SampledHuman,'heldEntries'|'nativeHands'>[]):('left'|'right')[]{
   return [...new Set(samples.flatMap(s=>heldProjections(s.heldEntries,s.nativeHands).map(p=>p.hand)))];
 }
+/** #10436: how far (0–1) both hands are free for a gesture made with both arms: 0 while one holds something, and eased
+ *  over HELD_ARM_EASE as a thing comes into a hand or leaves it. */
+export function bothHandsFree(s:Pick<SampledHuman,'heldEntries'|'nativeHands'|'heldArmOrigin'>):number{
+  const free=(x:Pick<SampledHuman,'heldEntries'|'nativeHands'>)=>heldArmHands(x).length?0:1,now=free(s),o=s.heldArmOrigin;
+  if(!o||o.age>=HELD_ARM_EASE)return now;
+  const x=Math.max(0,o.age/HELD_ARM_EASE),was=free(o.sample);return was+(now-was)*x*x*(3-2*x);
+}
