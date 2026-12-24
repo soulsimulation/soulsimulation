@@ -299,6 +299,16 @@ pub(super) struct Turn {
     stays: bool,
 }
 
+fn probe(s: String, now: Micros) {
+    static LAST: std::sync::Mutex<[String; 2]> = std::sync::Mutex::new([String::new(), String::new()]);
+    let mut l = LAST.lock().unwrap();
+    let i = usize::from(s.starts_with("next"));
+    if l[i] != s {
+        eprintln!("L28 {}.{:02} {s}", now / 1_000_000, now / 10_000 % 100);
+        l[i] = s;
+    }
+}
+
 /// Puts first, of a build's `free` members in the order they joined, the `crew` whose turn it is: whose last turns
 /// ended longest ago, one who has had none before all of them, equals as they joined. Turns are taken only while enough
 /// have nothing in hand for two whole crews, those of the build who are `stepping` back from it among them, and a crew
@@ -1913,8 +1923,10 @@ impl Engine {
                         // One whom something keeps off its working place holds up no turn: its crew would get it anew
                         // each minute, and the other crew never.
                         let mut off = off.into_iter().flatten();
-                        let kept_off =
-                            off.any(|s| turn.iter().take(crew).any(|m| m.body == s.body));
+                        let kept_off = std::env::var_os("L28_NO_D").is_none()
+                            && off.any(|s| turn.iter().take(crew).any(|m| m.body == s.body));
+                        let names = |v: &[&Member]| v.iter().map(|m| show(m.body)).collect::<Vec<_>>().join(" ");
+                        probe(format!("free [{}] turn [{}] kept_off {kept_off}", names(&free), names(&turn)), now);
                         if !kept_off
                             && turn.iter().zip(&free).any(|(a, b)| a.body != b.body)
                             && let Ok(work) = work(&turn)
@@ -1925,6 +1937,10 @@ impl Engine {
                             (next, free) = (Ok(work), turn);
                         }
                     }
+                    probe(match &next {
+                        Ok((job, places)) => format!("next ok {} places {}: {}", job.is_some(), places.len(), free.iter().map(|m| show(m.body)).collect::<Vec<_>>().join(" ")),
+                        Err(r) => format!("next err {} {}", r.refusal.name, r.refusal.detail),
+                    }, now);
                     next
                 }
             };
