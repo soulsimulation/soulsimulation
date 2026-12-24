@@ -1208,7 +1208,7 @@ impl Orders {
     /// How the queue of `body` ends this tick by the rule of sitting there directly (#3915), if it does: [`TARGET_GONE`]
     /// for a thing kept from its Soul (#9076), as for one taken away, else [`OUT_OF_SIGHT`] where it waits to sit or lie
     /// on what not everyone may see. A follow along a trail ends by the rule it is accepted by; one that keeps a place
-    /// beside its leader or at an offset is a hold's or a carry crew's, which ends it. [`Orders::stage`] ends it so.
+    /// beside its leader or at an offset is not asked here.
     pub fn unseen(&self, w: &dyn Where, body: Id) -> Option<&'static str> {
         let gone = |to: Id| !w.thing_named(to) && w.kept_from(to, body);
         match &self.open.get(&body)?.order.what {

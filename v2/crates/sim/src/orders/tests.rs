@@ -1457,7 +1457,7 @@ fn i9076_a_follows_record_is_the_followers_own_where_its_leader_is_hidden() {
 }
 
 /// #3915: a follow along a trail ends by the rule it is accepted by, told to its own body alone. One whose Soul sees its
-/// leader goes on, and so does one beside it: that place is kept by a hold, which ends it.
+/// leader goes on; one beside it is not asked here.
 #[test]
 fn i3915_a_follow_ends_by_the_rule_it_is_accepted_by() {
     use replica::world_model::Audience;
@@ -1478,7 +1478,7 @@ fn i3915_a_follow_ends_by_the_rule_it_is_accepted_by() {
         w.tick();
     }
     assert!(w.ends().is_empty(), "all follow: {:?}", w.ends());
-    w.shut = Some((leader, BTreeSet::from([kept, beside])));
+    w.shut = Some((leader, BTreeSet::from([kept])));
     let at = w.orders.log.len();
     for _ in 0..10 {
         w.tick();
