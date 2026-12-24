@@ -74,6 +74,8 @@ pub enum Why {
     GoneOn(Id),
     /// It goes behind this on its line again, wherever that is.
     Behind(Id),
+    /// The world has no way back from it: a field's first value, where no value reads as none.
+    Never,
 }
 
 /// A fact that an undo or a redo left as it is.

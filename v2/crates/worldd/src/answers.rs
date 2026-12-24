@@ -2975,8 +2975,26 @@ impl PartMaps {
 /// What [`Clock::private_to`] found (#8920): a thing private to another that the asker sees, or only such things
 /// kept from the asker in a closed container (the first of them), which are answered as things not in the world.
 enum Private {
-    Seen,
+    /// With the refusal's words, for a crew's step.
+    Seen(String),
     Hidden(Id),
+}
+
+/// The refusal's words of a crew's step at a thing whose mark `marked` carries (the thing itself, or what it is in) and
+/// says `words`: what is private and what to do instead, for one that is a Soul's (`souls`) and for a crew that `holds` a
+/// load now.
+fn crew_words(marked: Id, words: &str, souls: bool, holds: bool) -> String {
+    let down = holds.then_some("set your part down here (`carry:set-down`)");
+    let joins = souls.then_some("its owner joins this crew");
+    let next: Vec<&str> = [joins, down].into_iter().flatten().collect();
+    let next = match next[..] {
+        [] => String::new(),
+        _ => format!("; next: {}", next.join(", or ")),
+    };
+    format!(
+        "who may: {}: {words}{next}",
+        replica::world_model::show(marked)
+    )
 }
 
 /// Why an act prepared while the world changed under it is refused, when nothing more is known (#8744).
@@ -3940,6 +3958,38 @@ impl Clock {
         crate::closed::unsaid(tree, &self.containers, words, &[], &|id| {
             self.closed.hidden_from_all(tree, id)
         })
+    }
+
+    /// #10487: `effects`, about to be written, with the words of the world's own notes among them (a timer it refused, a
+    /// member it did not let out) as those each is for may read them: everyone, or one Soul. A refusal's maker says who
+    /// is in the way whoever reads it, and an answer is worded for its asker as it is sent ([`Clock::unsaid`]).
+    fn notes_worded(&self, effects: &mut [Effect]) {
+        for e in effects {
+            let audience = e.envelope.audience;
+            for ev in e.events.iter_mut().flatten() {
+                let words = match ev.name.as_str() {
+                    acts::TIMER_REFUSED => 4,
+                    crate::entry_ends::NOT_RELEASED => 3,
+                    _ => continue,
+                };
+                let Some(Value::Bytes(words)) = ev.fields.get_mut(&words) else {
+                    continue;
+                };
+                let said = String::from_utf8_lossy(words);
+                let worded = match audience {
+                    Audience::Everyone => self.unsaid_to_all(&said),
+                    Audience::Of(one) => {
+                        let tree = self.replica.tree();
+                        crate::closed::unsaid(tree, &self.containers, &said, &[], &|id| {
+                            self.closed.hidden_from_soul(tree, id, one)
+                        })
+                    }
+                };
+                if let Some(worded) = worded {
+                    *words = worded.into_bytes();
+                }
+            }
+        }
     }
 
     /// The ids the asker of request `sequence` under `key` gave in it (#9226): those of `intent`, the request as it is
@@ -5094,7 +5144,10 @@ impl Clock {
         // thing not in the world; an engine act that reaches here lets go, which is never refused); any other path
         // answers here as for a thing not in the world.
         let mut private_leave = None;
-        match self.private_to(&intent, actor, body).filter(|_| uses) {
+        match self
+            .private_to(&intent, &taken, actor, body)
+            .filter(|_| uses)
+        {
             None => {}
             Some(Private::Hidden(gone)) => {
                 let own_rule = match &taken {
@@ -5119,7 +5172,7 @@ impl Clock {
                     );
                 }
             }
-            Some(Private::Seen) => {
+            Some(Private::Seen(words)) => {
                 // Access to a plan can change after joining. A Soul still owns its
                 // departure. A generic reopened request has no proof of which join
                 // was meant. Parked departures resume from their own rows instead.
@@ -5128,7 +5181,11 @@ impl Clock {
                 {
                     private_leave = Some(Box::new(join));
                 } else {
-                    let a = self.refusal(actor, sequence, "object.private");
+                    let r = Refusal {
+                        name: "object.private",
+                        detail: words,
+                    };
+                    let a = self.refused(actor, sequence, &r);
                     return self.answered_as(
                         check,
                         key,
@@ -6541,7 +6598,8 @@ impl Clock {
                     // #7688: what the undo or redo put back or took away, and the ground near it, judged again.
                     self.places_again(touched);
                     // An undo's entries name the edit it reverses as their cause, so the index by intent has none of
-                    // them: its receipt lists its own (#8862), at most one each of the 4096 nodes an edit may change.
+                    // them: its receipt lists its own (#8862). Of a large removal they are more than the 4096 nodes an
+                    // edit may change, since each link that comes back is one too.
                     let entries = c.part.effects.iter().map(|e| e.envelope.sequence).collect();
                     // The timers of a thing it brought back fire again.
                     self.forms.effect_timers(&c.part.effects);
@@ -7144,36 +7202,103 @@ impl Clock {
         }
     }
 
-    /// Whether a thing `intent` uses (its target, a lift's thing) is private to someone other than its Soul (#3700),
+    /// Whether a thing `intent` uses (its target, and what a crew's step names: [`Clock::crew_step`]) is private to
+    /// someone other than its Soul (#3700),
     /// and (#8920) whether the Soul sees it: [`Private::Hidden`] when every such thing is kept from a Soul's body in a
     /// closed container, by the one rule every act asks ([`acts::Acts::hides_from`]).
-    fn private_to(&self, intent: &Intent, actor: Actor, body: Id) -> Option<Private> {
+    fn private_to(
+        &self,
+        intent: &Intent,
+        taken: &Taken,
+        actor: Actor,
+        body: Id,
+    ) -> Option<Private> {
         let tree = self.replica.tree();
-        let soul = self.soul_of(actor, body);
-        let target = match &intent.target {
-            Some(Target::Node(n)) => Some(*n),
+        let step = match taken {
+            Taken::Engine(a) => self.crew_step(tree, a),
             _ => None,
         };
-        let thing = (intent.verb.as_str() == "carry:lift")
-            .then(|| {
-                intent
-                    .parameters
-                    .get(&1)
-                    .and_then(|v| replica::effects::read_id(v).ok())
-            })
-            .flatten();
+        let target = match &intent.target {
+            Some(Target::Node(n)) => vec![*n],
+            _ => Vec::new(),
+        };
+        let (names, crew, holds) = step.unwrap_or((target, Vec::new(), None));
+        // A crew that the owner is in now has the owner's yes.
+        let souls = std::iter::once(self.soul_of(actor, body)).chain(crew);
+        let souls: Vec<Id> = souls.collect();
         let by_soul = matches!(actor, Actor::Soul(_));
         let mut hidden = None;
-        for n in [target, thing].into_iter().flatten() {
-            if replica::who_may::private_to(tree, n, soul).is_none() {
+        for n in names {
+            let whose = |s: &Id| replica::who_may::private_to(tree, n, *s);
+            if souls.iter().any(|s| whose(s).is_none()) {
                 continue;
             }
             if !(by_soul && self.forms.hides_from(tree, n, body)) {
-                return Some(Private::Seen);
+                let marks = replica::who_may::ownership(tree, n);
+                let words = match (holds, whose(&souls[0]), marks) {
+                    (Some(holds), Some(words), Some((owner, _, marked))) => {
+                        let of_a_soul = matches!(owner, Some(replica::who_may::Owner::Soul(_)));
+                        crew_words(marked, &words, of_a_soul, holds)
+                    }
+                    _ => String::new(),
+                };
+                return Some(Private::Seen(words));
             }
             hidden.get_or_insert(n);
         }
         hidden.map(Private::Hidden)
+    }
+
+    /// What engine act `a` uses, for whose a thing is: what its parameters name, then the crew (the load of a lift or a
+    /// take; a put's place and the parts it joins; the part raised and the bay it is raised into; a goal's site and
+    /// load), by the one list [`engine::Act::named`] keeps for the hiding rule. What a crew itself holds is not asked of
+    /// its members, but to put it in for good: one whose owner has left the crew is set down, not built in. One that
+    /// only lets go ([`engine::Verb::lets_go`]) of what its asker has a part in names nothing: that is always allowed,
+    /// whoever's the place. With it the Souls who are in the crew now, when the asker is, and for a crew's step whether
+    /// the crew holds a load. `None` for any other act, a leave among them ([`engine::Engine::leave_join`]).
+    fn crew_step(
+        &self,
+        tree: &replica::tree::Tree,
+        a: &engine::Act,
+    ) -> Option<(Vec<Id>, Vec<Id>, Option<bool>)> {
+        use engine::Verb;
+        let uses = matches!(
+            a.verb,
+            Verb::Lift | Verb::Take | Verb::Put | Verb::Raise | Verb::Goal
+        );
+        if !(uses || a.verb.lets_go()) {
+            return None;
+        }
+        let e = self.engine.as_ref()?;
+        let held = a
+            .target
+            .and_then(|crew| e.held_by_crew_of(tree, crew, a.body));
+        let crew = a.target.filter(|_| held.is_some());
+        let load =
+            crew.and_then(|crew| crate::assembly::in_slot(tree, crew, sim::activity::carry::SLOT));
+        let (mut names, aimed) = a.named(held.as_deref(), self.has_part(tree, a));
+        names.extend(load.filter(|_| a.verb == Verb::Put));
+        names.extend(aimed);
+        let souls = crew.map_or(Vec::new(), |crew| e.souls_in(crew));
+        let alone = matches!(a.verb, Verb::Decline | Verb::Land | Verb::Stop);
+        Some((names, souls, (!alone).then_some(load.is_some())))
+    }
+
+    /// Whether the asker of engine act `a` has a part in what it is aimed at ([`engine::Engine::has_part_in`]), or is
+    /// aboard the carrier it steers, lands or stops.
+    fn has_part(&self, tree: &replica::tree::Tree, a: &engine::Act) -> bool {
+        let part = self.engine.as_ref().is_none_or(|e| e.has_part_in(tree, a));
+        let steers = matches!(
+            a.verb,
+            engine::Verb::Steer | engine::Verb::Land | engine::Verb::Stop
+        );
+        part || steers
+            && self.bodies.as_ref().is_some_and(|b| {
+                b.slots
+                    .seated()
+                    .iter()
+                    .any(|&(body, thing, _)| body == a.body && Some(thing) == a.target)
+            })
     }
 
     /// #8901: the first thing `taken` names that is not in the world its body's Soul sees: one a closed container
@@ -7219,17 +7344,8 @@ impl Clock {
                 .as_ref()
                 .and_then(|e| e.held_by_crew_of(tree, crew, a.body))
         });
-        let part = self.engine.as_ref().is_none_or(|e| e.has_part_in(tree, a));
-        let aboard = matches!(
-            a.verb,
-            engine::Verb::Steer | engine::Verb::Land | engine::Verb::Stop
-        ) && self.bodies.as_ref().is_some_and(|b| {
-            b.slots
-                .seated()
-                .iter()
-                .any(|&(body, thing, _)| body == a.body && Some(thing) == a.target)
-        });
-        let (given, aimed) = a.named(held.as_deref(), !intake || part || aboard);
+        let part = self.has_part(tree, a);
+        let (given, aimed) = a.named(held.as_deref(), !intake || part);
         // The engine's own answer comes first for an activity or an offer it knows that has no node: an open offer
         // without one, or one ended with its withdrawn kind (`kind-withdrawn`, a fact its Soul needs). One with a node
         // is asked the hiding rule first, and an id nothing knows is a thing not in the world.
@@ -8426,6 +8542,7 @@ impl Clock {
     /// step it began in, a tick before what the tick's acts already wrote (#10251): [`Clock::never_back`].
     fn try_own(&mut self, mut effects: Vec<Effect>) -> R<()> {
         self.never_back(&mut effects);
+        self.notes_worded(&mut effects);
         let first = self.replica.version();
         let effects: Vec<Value> = effects
             .into_iter()
@@ -10538,6 +10655,7 @@ impl Clock {
             })
         })?;
         self.never_back(&mut effects);
+        self.notes_worded(&mut effects);
         for (k, e) in effects.iter_mut().enumerate() {
             e.envelope.sequence = self.replica.version() + k as u64;
         }

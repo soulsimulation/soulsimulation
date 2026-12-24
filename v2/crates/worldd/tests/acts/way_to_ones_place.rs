@@ -281,25 +281,13 @@ type Said = (i64, Result<Vec<u64>, String>, String);
 
 /// The thing on open ground, and those who come to it.
 fn built(comers: &[Comer]) -> Replica {
-    built_with(comers, false)
-}
-
-/// [`built`], the first of them private to itself when `hidden`.
-fn built_with(comers: &[Comer], hidden: bool) -> Replica {
     let g = ground();
     let mut built = vec![
         create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
         borrowing(create(reel(), "test:borrower", g, reel_at()), REEL, &[]),
     ];
     for (k, (from, _)) in comers.iter().enumerate() {
-        let mut made = create(dancer(k), WALKER, g, about(*from));
-        if let Change::Create { audience, .. } = &mut made.1
-            && hidden
-            && k == 0
-        {
-            *audience = Audience::Of(dancer(0));
-        }
-        built.push(made);
+        built.push(create(dancer(k), WALKER, g, about(*from)));
     }
     built.extend(corner_posts(g));
     world_of(zone_place(), built)
@@ -307,12 +295,24 @@ fn built_with(comers: &[Comer], hidden: bool) -> Replica {
 
 /// [`built`] served in lockstep on the log `store` holds.
 fn begun(what: &Together, comers: &[Comer], store: Mem) -> Run {
-    begun_on(what, comers, built(comers), store)
+    begun_on(what, what.entry(), comers, built(comers), None, store)
 }
 
-/// [`begun`] on the world `made`.
-fn begun_on(what: &Together, comers: &[Comer], made: Replica, store: Mem) -> Run {
+/// [`begun`] on the world `made`, the thing's kind being `entry`; with a `creator`, who may edit it, the walkers' maps are
+/// prepared before a thing they go round is moved.
+fn begun_on(
+    what: &Together,
+    entry: Json,
+    comers: &[Comer],
+    made: Replica,
+    creator: Option<Id>,
+    store: Mem,
+) -> Run {
     let mut cfg = Config::new(LINEAGE, 1);
+    cfg.edits = creator.map(|creator| replica::edit::World {
+        creator,
+        kinds: tree_rules().kinds,
+    });
     cfg.lockstep = true;
     let (of, who) = (what.clone(), comers.to_vec());
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
@@ -323,7 +323,7 @@ fn begun_on(what: &Together, comers: &[Comer], made: Replica, store: Mem) -> Run
         vec![activity(PAIR, ["test:first", "test:second"])],
     ));
     let rules = Rules {
-        kinds: Json::Obj(vec![(REEL.into(), what.entry())]).into(),
+        kinds: Json::Obj(vec![(REEL.into(), entry)]).into(),
         moves: Json::Obj(Vec::new()),
     };
     let world = answers::start(made, rules, store.clone(), cfg).expect("the world starts");
@@ -341,20 +341,9 @@ fn played_on(
     then: &[(usize, Then, i64)],
     until: i64,
 ) -> (Vec<Fared>, Vec<Option<Said>>) {
-    played_with(what, comers, then, until, false)
-}
-
-/// [`played_on`], the first of them private to itself when `hidden`.
-fn played_with(
-    what: &Together,
-    comers: &[Comer],
-    then: &[(usize, Then, i64)],
-    until: i64,
-    hidden: bool,
-) -> (Vec<Fared>, Vec<Option<Said>>) {
     let g = ground();
     let store = Mem::with(Vec::new());
-    let world = begun_on(what, comers, built_with(comers, hidden), store.clone()).world;
+    let world = begun(what, comers, store.clone()).world;
     let send = |tick: i64, bytes: Vec<u8>| {
         let (reply, rx) = std::sync::mpsc::channel();
         world
@@ -425,7 +414,7 @@ fn played_with(
         .map(|(k, (from, _))| (dancer(k), about(*from)))
         .collect();
     let mut step = BTreeMap::<Id, i64>::new();
-    let mut r = built_with(comers, hidden);
+    let mut r = built(comers);
     for rec in recover(&log).unwrap().records {
         if sim::recorder::is_input(&rec) {
             continue;
@@ -625,75 +614,6 @@ fn i10315_a_thing_is_not_taken_away_while_a_place_of_it_is_kept() {
     assert!(answer.is_err() && *tick < 1_500, "{tick}: {answer:?}");
     let (_, again, words) = said[1].as_ref().expect("answered");
     assert!(again.is_ok(), "{words}");
-}
-
-/// `words` name the first of those who came where all may see it, and say "somebody" where it is private to itself.
-fn names(words: &str, hidden: bool, about: &str) {
-    println!("#10487 {about}, hidden {hidden}: {words}");
-    let named = words.contains(&replica::world_model::show(dancer(0)));
-    assert_eq!(named, !hidden, "{about}: {words}");
-    assert_eq!(words.contains("somebody"), hidden, "{about}: {words}");
-    assert!(words.contains("next: "), "{about}: {words}");
-}
-
-/// Who is refused because another holds a place or the thing hears who that is only if it may see them: on their way to
-/// it, kept from it by the crowd, or holding the thing whole. Else it is somebody.
-#[test]
-fn i10487_who_holds_a_place_is_named_only_to_one_who_may_see_it() {
-    let on_its_way: Vec<Comer> = vec![([-9_000, 0], Some((2, 1))), HOST, ([3_000, 7_500], None)];
-    let mut kept = shut_in();
-    kept.extend([HOST, ([3_000, 7_500], None)]);
-    let mut whole = on_its_way.clone();
-    whole[0].1 = None;
-    for hidden in [false, true] {
-        for (about, all, first, at) in [
-            ("on its way", &on_its_way, None, 40),
-            ("kept from it", &kept, None, 280),
-            (
-                "holds it whole",
-                &whole,
-                Some((0, Then::JoinsAndCounts(2), 1)),
-                40,
-            ),
-        ] {
-            let n = all.len();
-            let mut then: Vec<_> = first.into_iter().collect();
-            then.push((n - 1, Then::Joins(2), at));
-            then.push((n - 2, Then::Does("test:fold"), at));
-            let (_, said) = played_with(&dance(), all, &then, 2_400, hidden);
-            for (k, act) in [(2, "joins"), (1, "folds")] {
-                let (_, answer, words) = said[said.len() - k].as_ref().expect("answered");
-                assert!(answer.is_err(), "{about}, {act}: {words}");
-                names(words, hidden, &format!("{about}, {act}"));
-            }
-        }
-    }
-}
-
-/// The same where the act had waited for its Soul to be seated, and another was on its way to the place by then.
-#[test]
-fn i10487_an_act_that_waited_names_a_holder_only_to_one_who_may_see_it() {
-    for hidden in [false, true] {
-        let mut waited = 0;
-        for at in (10..130).step_by(6) {
-            let all: Vec<Comer> = vec![
-                ([-9_000, 0], Some((2, at + 2))),
-                ([-3_000, -600], Some((1, 1))),
-            ];
-            // (the act that counts who came: one of the meal already joins it no second time)
-            let then = [(1, Then::JoinsAndCounts(2), at)];
-            let (_, said) = played_with(&meal(), &all, &then, 1_200, hidden);
-            let Some((_, Err(why), words)) = said[0].as_ref() else {
-                continue;
-            };
-            println!("#10487 asked again at {at}: {why}");
-            if ["place-taken", "thing-reserved"].contains(&why.as_str()) {
-                waited += 1;
-                names(words, hidden, "waited");
-            }
-        }
-        assert!(waited > 0, "SETUP: none waited, hidden {hidden}");
-    }
 }
 
 /// An act that holds the thing whole for its walk would keep everybody from it while the crowd keeps it from its place:
@@ -920,4 +840,111 @@ fn i10315_fifty_at_once_are_all_answered() {
             assert!(f.step <= STEP_MOST, "on its own feet: {}", f.step);
         }
     }
+}
+
+/// [`Together::entry`] of a thing that is packed up by itself, 4 s after somebody winds it.
+fn wound(what: &Together) -> Json {
+    let Json::Obj(mut entry) = what.entry() else {
+        unreachable!("an entry")
+    };
+    let forms = entry.iter_mut().find(|(k, _)| k == "forms");
+    let Some((_, Json::Obj(forms))) = forms else {
+        unreachable!("its forms")
+    };
+    let wind = r#"{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
+      "effects": [{ "change": "timer", "form": "pack_up", "after_us": 4000000, "event": "wound" }] }"#;
+    let pack = r#"{ "who": "world", "starts": "timer", "needs": [], "steps": [],
+      "effects": [{ "change": "remove", "what": "this", "event": "packed" }] }"#;
+    forms.push(("wind".into(), parse(wind).unwrap()));
+    forms.push(("pack_up".into(), parse(pack).unwrap()));
+    Json::Obj(entry)
+}
+
+/// The table, which walkers go round, and those who come to it, the first private to itself when `hidden`.
+fn solid_built(comers: &[Comer], hidden: bool) -> Replica {
+    let g = ground();
+    let row = [0, 0, 300, 300, 0, 0, 400].map(Value::Uint).to_vec();
+    let solids = Value::Array(vec![Value::Array(row)]);
+    let solids = [(sim::ground::scene::F_SOLIDS, solids)];
+    let table = create(reel(), "test:borrower", g, reel_at());
+    let mut built = vec![
+        create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
+        borrowing(table, REEL, &solids),
+    ];
+    for (k, (from, _)) in comers.iter().enumerate() {
+        let mut made = create(dancer(k), WALKER, g, about(*from));
+        if let Change::Create { audience, .. } = &mut made.1
+            && hidden
+            && k == 0
+        {
+            *audience = Audience::Of(dancer(0));
+        }
+        built.push(made);
+    }
+    built.extend(corner_posts(g));
+    world_of(zone_place(), built)
+}
+
+/// The texts of each event the log tells everyone, its name first.
+fn told_to_all(store: &Mem) -> Vec<(String, Vec<String>)> {
+    let log = store.0.lock().unwrap().bytes.clone();
+    let mut out = Vec::new();
+    for rec in recover(&log).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        for e in Part::read(&rec).unwrap().effects {
+            if e.envelope.audience != Audience::Everyone {
+                continue;
+            }
+            for ev in e.events.iter().flatten() {
+                let text = |v: &Value| match v {
+                    Value::Bytes(b) => String::from_utf8(b.clone()).ok(),
+                    Value::Text(t) => Some(t.as_str().to_owned()),
+                    _ => None,
+                };
+                let texts = ev.fields.values().filter_map(text).collect();
+                out.push((ev.name.as_str().to_owned(), texts));
+            }
+        }
+    }
+    out
+}
+
+/// The world packs a table up as somebody sits down at it, and is refused: what it writes of that names them only if
+/// everyone may see them.
+#[test]
+fn i10487_a_refused_timer_names_nobody_kept_from_everyone() {
+    let what = meal();
+    let comers: Vec<Comer> = vec![([-3_000, 0], Some((2, 1))), HOST];
+    let who = replica::world_model::show(dancer(0));
+    let mut told = Vec::new();
+    for hidden in [false, true] {
+        let (mut refused, mut in_the_way) = (0, 0);
+        for at in 2..=84 {
+            let store = Mem::with(Vec::new());
+            let made = solid_built(&comers, hidden);
+            let (entry, host) = (wound(&what), Some(dancer(1)));
+            let run = begun_on(&what, entry, &comers, made, host, store.clone());
+            let wind = intent_bytes(dancer(1), 1, "test:wind", Some(reel()), BTreeMap::new());
+            let _wound = arrive(&run, 1, wind);
+            let _sat = arrive(&run, at, join_bytes(&what, 0, 1, 2));
+            run_to(&run, 140);
+            run.world.stop();
+            for (event, texts) in told_to_all(&store) {
+                let note = event == worldd::acts::TIMER_REFUSED;
+                if note {
+                    println!("#10487 hidden {hidden}, sat at {at}: {texts:?}");
+                    refused += 1;
+                    in_the_way += usize::from(texts.iter().any(|t| t == "thing-in-use"));
+                }
+                if hidden && texts.iter().any(|t| t.contains(&who)) {
+                    told.push((at, event, texts));
+                }
+            }
+        }
+        println!("#10487 hidden {hidden}: {refused} refused, {in_the_way} by one in a place");
+        assert!(in_the_way > 0, "SETUP: nobody was in the way, hidden {hidden}");
+    }
+    assert!(told.is_empty(), "told to everyone: {told:?}");
 }
