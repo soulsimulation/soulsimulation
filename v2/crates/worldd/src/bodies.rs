@@ -4694,7 +4694,12 @@ impl Bodies {
             let build = todo.iter().skip(builds).any(|t| t.0 == activity);
             let most = build.then_some(crate::engine::steps::LED_GIVEN_UP);
             let last = self.places_again.get(&activity).copied();
-            let (idle, first) = match walk_again(last, off.len(), now, most) {
+            // One held back in the middle of its walk is still off its place.
+            let held = (self.stood_by.iter())
+                .filter(|&k| k.0 == activity && !sent(k) && !off.contains(k))
+                .count();
+            let count = off.len() + held;
+            let (idle, first) = match walk_again(last, count, now, most) {
                 Again::Wait => continue,
                 Again::Walk(idle, first) => (idle, first),
                 Again::Leave => {
@@ -4709,7 +4714,7 @@ impl Bodies {
                 }
             };
             self.places_again
-                .insert(activity, (off.len(), idle, now, first));
+                .insert(activity, (count, idle, now, first));
             if build {
                 // In the order the build gives them, which a restart keeps, each time another one first.
                 off.sort_by_key(|k| todo.iter().position(|t| (t.0, t.1) == *k));
@@ -6910,6 +6915,53 @@ mod taken_tests {
             }
             assert_eq!((off.len(), (b.runner.now - from) / S), (2, 45), "{held:?}");
         }
+    }
+
+    /// #7794: so too for one held back in the middle of its walk: the two are left off their places once its own walk
+    /// after that has ended, and their time does not begin anew.
+    #[test]
+    fn i7794_one_held_back_in_the_middle_of_its_walk_is_still_off_its_place() {
+        const S: Micros = 1_000_000;
+        let (one, two) = (id(1), id(2));
+        let at = |x: i64| Vec3::new(x * M, 0, 30 * M);
+        let left_off = |held: Option<Micros>| {
+            let (mut b, ground) = world(&[(one, at(0)), (two, at(2))]);
+            let of = |who| (who, BTreeSet::from([id(100)]));
+            b.runner
+                .activity_memberships([one, two].map(of).into_iter().collect());
+            let both = [(one, at(3)), (two, at(-2))]
+                .map(|(who, to)| (id(100), who, who, ground, to, Quat::IDENTITY));
+            let from = b.runner.now;
+            // Since when each walks: a walk that gets nowhere ends after 15 s.
+            let mut since: BTreeMap<Id, Micros> = BTreeMap::new();
+            for _ in 0..30 {
+                let t = b.runner.now - from;
+                let mut todo = both.to_vec();
+                if held == Some(t) {
+                    assert!(since.contains_key(&two), "it walks: {since:?}");
+                    todo.truncate(1);
+                    b.stand_by.insert((id(100), two));
+                }
+                let (taken, _) = b.take_places_facing(&todo, &BTreeMap::new(), 0, |_, _, _| false);
+                if !taken.off.is_empty() {
+                    return (taken.off.len(), t / S);
+                }
+                let walks: Vec<Id> = b.place_moves.keys().map(|k| k.1).collect();
+                since.retain(|who, _| walks.contains(who));
+                b.runner.now += 5 * S;
+                for who in walks {
+                    let begun = *since.entry(who).or_insert(t);
+                    if t + 5 * S - begun >= 15 * S {
+                        b.runner.end_order(who);
+                        b.live.remove(&who);
+                        since.remove(&who);
+                    }
+                }
+            }
+            (0, 0)
+        };
+        assert_eq!(left_off(None), (2, 45));
+        assert_eq!(left_off(Some(35 * S)), (2, 55));
     }
 
     fn flat(p: Vec3, q: Vec3) -> i128 {
