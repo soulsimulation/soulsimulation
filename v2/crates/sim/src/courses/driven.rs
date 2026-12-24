@@ -202,6 +202,42 @@ pub struct Ground {
     pub from: Option<(Xz, i64)>,
 }
 
+/// What a search has read of the walkers' ground, by squares of an eighth of a metre: a body can stand all over one, or
+/// nowhere on it, or it is asked for each point. It says what the surface says, sooner: a search asks for the same few
+/// metres again and again.
+#[derive(Default)]
+struct Seen {
+    /// The squares by blocks of 32 by 32: 0 for one not read yet, else 1 for all, 2 for none, 3 for ask.
+    blocks: Vec<Box<[u8; 1024]>>,
+    of: BTreeMap<Square, usize>,
+    /// The block asked for last.
+    last: Option<(Square, usize)>,
+}
+
+impl Seen {
+    const SIDE: i64 = 125_000;
+
+    fn holds(&mut self, surface: &Surface, p: Xz) -> bool {
+        let [x, z] = p.map(|v| v.div_euclid(Self::SIDE));
+        let block = (x >> 5, z >> 5);
+        let n = match self.last {
+            Some((b, n)) if b == block => n,
+            _ => *self.of.entry(block).or_insert_with(|| {
+                self.blocks.push(Box::new([0; 1024]));
+                self.blocks.len() - 1
+            }),
+        };
+        self.last = Some((block, n));
+        let known = &mut self.blocks[n][((x & 31) * 32 + (z & 31)) as usize];
+        if *known == 0 {
+            let [x, z] = [x, z].map(|v| v * Self::SIDE);
+            let all = surface.holds_all([x, z, x + Self::SIDE - 1, z + Self::SIDE - 1]);
+            *known = all.map_or(3, |all| if all { 1 } else { 2 });
+        }
+        *known == 1 || (*known == 3 && surface.holds(p))
+    }
+}
+
 /// How far `p` is from the four-sided outline `ring`, µm: 0 in it.
 fn off_ring(ring: &[Xz; 4], p: Xz) -> i64 {
     let cross = |a: Xz, b: Xz| {
@@ -234,13 +270,14 @@ fn off_ring(ring: &[Xz; 4], p: Xz) -> i64 {
 impl Ground {
     /// Whether a body could stand at `p`, the thing itself out of the way.
     fn open(&self, p: Xz) -> bool {
+        self.surface.holds(p) || self.was_on(p)
+    }
+
+    /// Whether only the thing itself, where the walkers' map last had it, keeps a body from standing at `p`.
+    fn was_on(&self, p: Xz) -> bool {
         let body = Size::Standard.radius_mm();
-        self.surface.holds(p)
-            || (self.own.iter().any(|r| cut_round(r, p, body))
-                && self
-                    .near
-                    .iter()
-                    .all(|s| off_ring(&s.ring, p) >= body * 1000))
+        let clear = |s: &Solid| off_ring(&s.ring, p) >= body * 1000;
+        self.own.iter().any(|r| cut_round(r, p, body)) && self.near.iter().all(clear)
     }
 
     /// The ground's height at `p`, µm.
@@ -252,6 +289,10 @@ impl Ground {
     /// Whether the thing can stand at `p`: there is room for all of it and beside it for each rider that steps off, and
     /// the ground under it is level enough.
     pub fn clear(&self, make: &Make, p: Pose) -> bool {
+        self.clear_by(make, p, |q| self.open(q))
+    }
+
+    fn clear_by(&self, make: &Make, p: Pose, mut open: impl FnMut(Xz) -> bool) -> bool {
         let axes = axes(p.yaw);
         let near = |(q, r): (Xz, i64)| len([p.at[0] - q[0], p.at[1] - q[1]]) <= r;
         let stands: &[Xz] = if self.from.is_some_and(near) {
@@ -260,7 +301,7 @@ impl Ground {
             &make.stands
         };
         self.about.iter().all(|(q, r)| make.off(p, *q) >= *r)
-            && (make.spots.iter().chain(stands)).all(|&s| self.open(put(p.at, axes, s)))
+            && (make.spots.iter().chain(stands)).all(|&s| open(put(p.at, axes, s)))
             && self.level(make, p, axes)
     }
 
@@ -579,6 +620,7 @@ struct Guide {
     done: BTreeMap<Square, i64>,
     /// Whether a square is free, asked once.
     free: BTreeMap<Square, bool>,
+    seen: Seen,
 }
 
 /// The least way between two squares, all of them free: straight and across.
@@ -612,6 +654,7 @@ impl Guide {
             best: BTreeMap::from([((0, 0), 0)]),
             done: BTreeMap::new(),
             free: BTreeMap::new(),
+            seen: Seen::default(),
         };
         g.toward = g.square(toward);
         g.open.push(Reverse((least((0, 0), g.toward), 0, (0, 0))));
@@ -646,7 +689,9 @@ impl Guide {
             [-1, -1],
         ];
         let least = make.half[0];
-        let free = ground.open(m)
+        let seen = &mut self.seen;
+        let mut open = |p: Xz| seen.holds(&ground.surface, p) || ground.was_on(p);
+        let free = open(m)
             && (ground.about.iter()).all(|(q, r)| len([m[0] - q[0], m[1] - q[1]]) >= r + least)
             && (round <= 0
                 || ring.iter().all(|d| {
@@ -655,7 +700,7 @@ impl Guide {
                     } else {
                         round
                     };
-                    ground.open([m[0] + d[0] * r, m[1] + d[1] * r])
+                    open([m[0] + d[0] * r, m[1] + d[1] * r])
                 }));
         self.free.insert(s, free);
         free
@@ -794,6 +839,8 @@ pub struct Seek {
     open: BinaryHeap<Reverse<(i64, usize)>>,
     been: BTreeMap<(i64, i64, i64), i64>,
     tries: usize,
+    /// How many points the lines tried from the last pose asked for.
+    points: usize,
     /// Set once no way to the point asked for was found: the search is for the nearest place, and this says so.
     short: bool,
     nearest: Option<(i64, Xz)>,
@@ -821,6 +868,7 @@ impl Seek {
             open: BinaryHeap::new(),
             been: BTreeMap::new(),
             tries: TRIES_MOST,
+            points: 0,
             short: false,
             nearest: None,
             out: None,
@@ -835,11 +883,14 @@ impl Seek {
         s
     }
 
-    /// Goes on by `slice` poses at most, and by [`SQUARES_A_POSE`] squares of the ground for each: what it came to, once
-    /// that is known. Where a slice ends changes nothing of what is found.
+    /// Goes on by `slice` poses at most, and by [`SQUARES_A_POSE`] squares of the ground for each, or as many points of
+    /// it as those have: what it came to, once that is known. Where a slice ends changes nothing of what is found.
     pub fn go(&mut self, slice: usize) -> Option<Found> {
         let mut now = slice * SQUARES_A_POSE;
         for _ in 0..slice {
+            if now == 0 {
+                return None;
+            }
             if self.out.is_some() {
                 return self.ended(now);
             }
@@ -876,7 +927,7 @@ impl Seek {
                     Found::Way(way)
                 });
             }
-            now = self.may.now;
+            now = (self.may.now).saturating_sub(std::mem::take(&mut self.points) / 9);
         }
         None
     }
@@ -959,12 +1010,19 @@ impl Seek {
 
     /// Whether the thing has room all along `line` from pose `from`. Every pose is read, those far apart first: a long
     /// line that is walled is so found out with few of them.
-    fn goes(&self, from: Pose, line: &[Pose]) -> bool {
+    fn goes(&mut self, from: Pose, line: &[Pose]) -> bool {
+        let (ground, seen) = (&self.ground, &mut self.guide.seen);
+        let mut open = |p: Xz| {
+            self.points += 1;
+            seen.holds(&ground.surface, p) || ground.was_on(p)
+        };
         let ends = std::iter::once(&from).chain(line).zip(line);
         let poses: Vec<Pose> = ends.flat_map(|(a, b)| self.make.between(*a, *b)).collect();
         [(16, 16), (4, 16), (1, 4)].into_iter().all(|(by, read)| {
             let mut some = (0..poses.len()).step_by(by);
-            some.all(|k| (by < read && k % read == 0) || self.ground.clear(&self.make, poses[k]))
+            some.all(|k| {
+                (by < read && k % read == 0) || ground.clear_by(&self.make, poses[k], &mut open)
+            })
         })
     }
 

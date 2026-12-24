@@ -625,6 +625,27 @@ impl Surface {
         })
     }
 
+    /// Whether [`Surface::holds`] says yes of every point of the box `b` (its least x and z and its most, µm, within one
+    /// 16 m square) or of none; `None` where that is to be asked point by point: an edge with no triangle across comes
+    /// into the box.
+    pub fn holds_all(&self, [x, z, u, v]: [i64; 4]) -> Option<bool> {
+        let [x, z, u, v] = [x, z, u, v].map(i128::from);
+        let (lo, hi) = ([x, z], [u, v]);
+        let Some(qs) = self.cut.cells.get(&(cell(x), cell(z))) else {
+            return Some(false);
+        };
+        let comes_in = |a: [i128; 2], b: [i128; 2]| {
+            let beside = |k: usize| a[k].max(b[k]) < lo[k] || a[k].min(b[k]) > hi[k];
+            let sides = [[x, z], [x, v], [u, z], [u, v]].map(|p| orient(a, b, p).signum());
+            !(beside(0) || beside(1) || sides == [1; 4] || sides == [-1; 4])
+        };
+        let mut tris = (qs.iter()).flat_map(|&q| &self.cut.pieces[q as usize].tris);
+        let edge = tris.any(|(v, _, across)| {
+            (0..3).any(|k| across[k] >= SEAM && comes_in(v[k], v[(k + 1) % 3]))
+        });
+        (!edge).then(|| self.holds([x as i64, z as i64]))
+    }
+
     /// The piece and triangle holding `p`, other than piece `not`.
     fn locate(&self, p: [i128; 2], not: u32) -> Option<(u32, u32)> {
         let qs = self.cut.cells.get(&(cell(p[0]), cell(p[1])))?;
