@@ -251,7 +251,7 @@ fn file<'a>(files: &'a Files, name: &str) -> Option<&'a [u8]> {
 }
 
 /// The store's two files in a copy: the words, none in a copy of the list alone, and the list.
-fn both(files: &Files) -> (&[u8], &[u8]) {
+pub(super) fn both(files: &Files) -> (&[u8], &[u8]) {
     let list = file(files, REMOVED).or_else(|| file(files, ""));
     let text = file(files, TEXT);
     (text.unwrap_or_default(), list.unwrap_or_default())
