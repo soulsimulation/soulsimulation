@@ -301,9 +301,9 @@ test('#4932: whoever sits in a thing that is driven faces as it stands, under wa
     const b = new V2Bridge({ rulesVersion: 'test/1' }), got = new Map<number, (typeof b.view.takes.chunks)[number]>();
     b.receive({ t: 'snapshot', s: { nodes: [world, thing, by ? stands(0, 0) : sits(0)], removed: [] } });
     // what the world says in the half second up to `s`
-    const says: Record<number, { nodes: object[]; moves?: object[] }> = {
-      ...(by ? { 1: { nodes: [sits(1)], moves: [move('souls:sit', 1)] } } : {}), 2.5: { nodes: [driven] }, 5: { nodes: [put, ...(up === 5 ? [stands(5, 6_000_000)] : [])] },
-      ...(up > 5 ? { [up]: { nodes: [stands(up, 6_000_000)], moves: by ? [move('souls:rise', up)] : [] } } : {}), ...(by ? { [up + 2]: { nodes: [sits(up + 2)], moves: [move('souls:sit', up + 2)] } } : {}) };
+    const says: Record<number, { nodes: object[]; moves?: object[] }> = { 2.5: { nodes: [driven] }, 5: { nodes: [put, ...(up === 5 ? [stands(5, 6_000_000)] : [])] } };
+    if (up > 5) says[up] = { nodes: [stands(up, 6_000_000)], moves: by ? [move('souls:rise', up)] : [] };
+    if (by) for (const s of [1, up + 2]) says[s] = { nodes: [sits(s)], moves: [move('souls:sit', s)] };
     for (let n = 0; n < 2 * up + 12; n++) {
       const p = part(n).p, said = says[(n + 1) / 2] as { nodes: []; moves?: [] } | undefined;
       b.receive({ t: 'part', p: { ...p, ...said, ...(p.to > start && p.from < end ? { courses: coursePlaces(goes, [driven], p.from, p.to) } : {}) } });
