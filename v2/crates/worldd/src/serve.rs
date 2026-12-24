@@ -2590,6 +2590,24 @@ const VIEWS_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 /// index it has 5 s (`history-keep.ts`), then gives one read of a bundle 30 s at most (`history-worker.ts`).
 const OLDER_KEPT: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// How often a world's saved history is weighed, and a step taken where it weighs more than it may ([`thinned`]).
+const WEIGHED_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// #10378: the most the world's saved minutes and the files of large grounds may weigh before the oldest hours keep only
+/// their first minute, `$WORLDD_HISTORY_MOST_BYTES`. No limit unless one is set: then nothing goes. A value that is not a
+/// number of bytes above 0 sets none, and is said once.
+fn history_most() -> Option<u64> {
+    let said = std::env::var("WORLDD_HISTORY_MOST_BYTES").ok()?;
+    let most = said.trim().parse::<u64>().ok().filter(|n| *n > 0);
+    if most.is_none() {
+        let _ = writeln!(
+            std::io::stderr(),
+            "worldd: WORLDD_HISTORY_MOST_BYTES is no number of bytes above 0: the public history has no limit"
+        );
+    }
+    most
+}
+
 /// Exact public keys only: private archive/source/checkpoint objects never enter the export tree.
 fn history_public_key(key: &str) -> bool {
     let number = |s: &str| {
@@ -3104,6 +3122,21 @@ impl Again {
             }),
         }
     }
+    /// #10378: the key of each copy of a large ground's file in the export directory, as [`Again::exported_bundles`].
+    fn exported_grounds(&self) -> Vec<String> {
+        let real_dir = |p: &std::path::Path| {
+            std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+        };
+        let under = self.public.join(archive::GROUNDS);
+        if !real_dir(&self.public) || !real_dir(&self.public.join("history")) || !real_dir(&under) {
+            return Vec::new();
+        }
+        let names = std::fs::read_dir(&under).into_iter().flatten().flatten();
+        names
+            .filter_map(|e| e.file_name().into_string().ok())
+            .map(|name| format!("{}{name}", archive::GROUNDS))
+            .collect()
+    }
     /// #8939: the key of each bundle copy in the export directory (`bundles/<day>/<name>`, not the day indexes),
     /// following no symlink; none when it cannot be read.
     fn exported_bundles(&self) -> Vec<String> {
@@ -3208,9 +3241,11 @@ impl Again {
                 self.settled(key, self.pending.newest(key), removed);
             }
         }
-        // With no complete list, any bundle's copy whose key the store no longer holds.
+        // With no complete list, the copy of any bundle, and of any file of a large ground (#10378), whose key the store no
+        // longer holds.
         if before.is_none() {
-            for key in self.exported_bundles() {
+            let copies = self.exported_bundles().into_iter();
+            for key in copies.chain(self.exported_grounds()) {
                 if history_public_key(&key) && listed.binary_search(&key).is_err() {
                     let removed = self.unplace(&key);
                     self.settled(&key, self.pending.newest(&key), removed);
@@ -4478,6 +4513,8 @@ fn archive_parts(
     let mut reading = feed.place.ended > 0;
     // Whether older copies stayed when they were due ([`older_go`]).
     let mut kept = false;
+    // The history's limit, when it was last weighed, and whether the last step was refused ([`thinned`]).
+    let (most, mut weighed, mut refused) = (history_most(), None, false);
     loop {
         // A stop (#5731): what waits in the channel and the log is taken, the open window published as it stands
         // (not closed: a start after the stop goes on in it), and no part is taken after; the process ends by the
@@ -4553,6 +4590,40 @@ fn archive_parts(
             (fresh, viewed) = (false, std::time::Instant::now());
         }
         older_go(&mut a, std::time::Instant::now(), &mut kept);
+        if weighed.is_none_or(|at: std::time::Instant| at.elapsed() >= WEIGHED_EVERY) {
+            thinned(&mut a, most, &mut refused);
+            weighed = Some(std::time::Instant::now());
+        }
+    }
+}
+
+/// The world's saved history weighed, for `health.json`, and one step of its thinning where it weighs more than `most`
+/// ([`archive::Shelf::thin`], #10378). Each call is tried once: a refusal is said once, the step is taken again the next
+/// time, and the saving goes on.
+fn thinned(a: &mut Archiver<Again>, most: Option<u64>, refused: &mut bool) {
+    match persistently(&[], || a.shelf.thin(most, Again::still_ours)) {
+        Ok(is) => {
+            *refused = false;
+            let or_null = |n: Option<String>| n.unwrap_or_else(|| "null".into());
+            measures::HISTORY_KEPT.set_json(format!(
+                "{{\"minutes\":{},\"files\":{},\"bytes\":{},\"most_bytes\":{},\"thinned_to_us\":{},\"over\":{}}}",
+                is.minutes,
+                is.files,
+                is.bytes,
+                or_null(most.map(|n| n.to_string())),
+                or_null(is.thinned.map(|at| at.to_string())),
+                is.over
+            ));
+        }
+        Err(e) => {
+            if !std::mem::replace(refused, true) {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "worldd: the public history is not thinned for now, the saving goes on: {}",
+                    refusal(e)
+                );
+            }
+        }
     }
 }
 

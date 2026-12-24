@@ -8,6 +8,7 @@
 //!    T6's state layout, the public nodes and links only, each reference passed through the redaction list.
 //! 2. **A day index** names a day's bundles: `{1: format, 2: day, 3: [[start µs, key, SHA-256], ...]}`. The store
 //!    holds each bundle deflated (`v2/tools/archive`, #3284); the SHA-256 is of its bytes here, before deflate.
+//!    Once a world let minutes of the day go (#10378), `4: µs` too: before it only the first of each hour is there.
 //! 3. **No words.** A bundle carries text references (`{21: id}`), never the words (T8): words reach a viewer only
 //!    beside a reference, at delivery.
 //!
@@ -289,6 +290,9 @@ pub struct DayIndex {
     pub day: i64,
     /// Each bundle: its start, its key in the store and its SHA-256, in order of start.
     pub bundles: Vec<(i64, String, [u8; 32])>,
+    /// Before this world time only the first minute of each hour is kept (#10378): the day has more than these rows say.
+    /// None: a minute without a row is one in which nothing happened.
+    pub thinned: Option<i64>,
 }
 
 impl DayIndex {
@@ -304,16 +308,18 @@ impl DayIndex {
                 ])
             })
             .collect();
-        enc(&Value::Map(BTreeMap::from([
+        let mut index = BTreeMap::from([
             (1, Value::Uint(FORMAT)),
             (2, int(self.day)),
             (3, Value::Array(rows)),
-        ])))
+        ]);
+        index.extend(self.thinned.map(|at| (4, int(at))));
+        enc(&Value::Map(index))
     }
 
     pub fn read(bytes: &[u8]) -> R<DayIndex> {
         fn bad<T>() -> R<T> {
-            refuse("history-bad", "a day index is {1: format, 2: day, 3: rows}")
+            refuse("history-bad", "a day index is {1: format, 2: day, 3: rows, 4: thinned}")
         }
         let Value::Map(m) = dec(bytes)? else {
             return bad();
@@ -326,6 +332,7 @@ impl DayIndex {
         let mut out = DayIndex {
             day: read_int(day, "a day")?,
             bundles: Vec::new(),
+            thinned: m.get(&4).map(|at| read_int(at, "a time")).transpose()?,
         };
         for r in rows {
             let Value::Array(r) = r else { return bad() };

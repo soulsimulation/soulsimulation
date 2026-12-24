@@ -1,0 +1,37 @@
+# Trial, never merged (#10378): the oldest hours of a saved history are thinned: first round, the archive alone.
+name: trial-n25-thin
+on: { push: { branches: ['trial/n25-thin*'] } }
+permissions: { contents: read }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+env: { CARGO_PROFILE_DEV_DEBUG: line-tables-only, BRAIN_MODE: fake }
+jobs:
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e; q() { grep -v 'Compiling\|Checking\|^$'; }
+          cargo fmt --all; echo FMT-PATCH-BEGIN; git --no-pager diff | base64 -w 0; echo; echo FMT-PATCH-END; test -z "$(git diff --name-only)"; f=$?
+          node tools/arch/check.mjs 2>&1 | tail -3; k=${PIPESTATUS[0]}
+          cargo test --locked -p archive --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/a.log" | q | grep -v ' ok$' | tail -150; a=${PIPESTATUS[0]}
+          grep -E 'i10378|large_ground|has been running|test result|finished in' "$RUNNER_TEMP/a.log"; test "$(grep -c 'i10378.* ok$' "$RUNNER_TEMP/a.log")" = 5; t=$?
+          cargo clippy --locked -p archive -p replica -p worldd --all-targets -- -D warnings 2>&1 | q | tail -120; c=${PIPESTATUS[0]}
+          echo "EXITS fmt=$f arch=$k archive=$a mine=$t clippy=$c"
+          test "$f$k$a$t$c" = 00000
