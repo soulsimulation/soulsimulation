@@ -1,0 +1,41 @@
+name: trial-10258-lying
+on:
+  push:
+    branches: [trial/10258-lying-26]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo test -p worldd --test acts --no-fail-fast -- lying_room way_to_ones_place listed blocked_by_whom aside round beside --nocapture 2>&1 | grep '^error\|^test \|panicked\|result:\|one who ' | cut -c1-300; l=${PIPESTATUS[0]}
+          cargo test -p worldd --no-fail-fast --test seat_tracks 2>&1 | grep '^error\|FAILED\|panicked\|result:' | tail -30; s=${PIPESTATUS[0]}
+          cargo test -p worldd --lib -- acts:: 2>&1 | grep '^error\|FAILED\|panicked\|result:' | tail -30; w=${PIPESTATUS[0]}
+          echo "EXITS acts=$l seats=$s lib=$w"
+          test "$l$s$w" = 000
