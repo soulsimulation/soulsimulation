@@ -61,7 +61,7 @@ async function measure({ size, layout, arm, repeat }, o) {
     const a = await health(), seen = [], end = Date.now() + s * 1000;
     while (Date.now() < end) { await sleep(1000); const h = await health(); if (h) seen.push(Object.values(h.last_tick_us).reduce((x, y) => x + y, 0) / 1000); }
     const b = await health(), n = b.ticks.count - a.ticks.count; seen.sort((x, y) => x - y);
-    return { ticks: n, perS: Math.round(n / s * 10) / 10, over: b.over_budget - a.over_budget, meanMs: Math.round((b.ticks.mean_us * b.ticks.count - a.ticks.mean_us * a.ticks.count) / Math.max(1, n)) / 1000, sampledP50: seen[seen.length >> 1], sampledMax: seen.at(-1), maxSinceStartMs: [a, b].map((h) => h.ticks.max_us / 1000), lastPhasesUs: b.last_tick_us, streamBehindMs: b.stream_behind_ms };
+    return { ticks: n, perS: Math.round(n / s * 10) / 10, over: b.over_budget - a.over_budget, meanMs: Math.round((b.ticks.mean_us * b.ticks.count - a.ticks.mean_us * a.ticks.count) / Math.max(1, n)) / 1000, sampledP50: seen[seen.length >> 1], sampledMax: seen.at(-1), maxSinceStartMs: [a, b].map((h) => h.ticks.max_us / 1000), phasesMaxMs: Object.fromEntries(Object.entries(b.phases).map(([k, v]) => [k, [a.phases[k].max_us / 1000, v.max_us / 1000]])), lastPhasesUs: b.last_tick_us, streamBehindMs: b.stream_behind_ms };
   };
   const souls = []; let world = null, god = null;
   try {
