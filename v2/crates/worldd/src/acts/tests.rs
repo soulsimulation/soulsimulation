@@ -4429,7 +4429,7 @@ fn i10067_what_to_look_for_first_is_told_beside_the_words_that_name_a_kind() {
             "pick",
             "basket",
             true,
-            format!("no eden:basket {other}"),
+            format!("no eden:basket or eden:harvest_basket {other}"),
             None,
         ),
         (
@@ -4687,6 +4687,57 @@ fn table_of(pack: u64, cloak_ticket: bool) -> TableHeld {
             ("guest51", a(305)),
         ]),
     }
+}
+
+/// #9990: a creator's kind with two parts, where each of ten acts for one gives the other, and the other way round: every
+/// act leads to ten more. However many there are, one refusal asks about a fixed number of them and says to choose
+/// another act. (Without that number it asks about 10 + 100 + 1,000 + 10,000.)
+#[test]
+fn i9990_one_refusal_asks_about_a_fixed_number_of_acts() {
+    let w = table_held(false);
+    let forms: Vec<String> = (0..10)
+        .flat_map(|n| [("a", n, "right", "left"), ("b", n, "left", "right")])
+        .map(|(name, n, has, gives)| {
+            format!(
+                r#""{name}{n}": {{"who": {{"link": "{has}"}}, "starts": "act", "steps": [], "needs": [],
+                    "effects": [{{"change": "link", "link": "{gives}", "from": "actor", "event": "e"}}]}}"#
+            )
+        })
+        .collect();
+    let entry = replica::rules::json::parse(&format!(
+        r#"{{"kind": "test:relay", "forms": {{{}}}}}"#,
+        forms.join(", ")
+    ))
+    .expect("JSON");
+    let asked = std::cell::Cell::new(0);
+    let on = ways::On {
+        tree: &w.tree,
+        bodies: None,
+        near: &Default::default(),
+        now: 0,
+        out: &Default::default(),
+        asked: &asked,
+        deep: 0,
+    };
+    let act = ways::Act {
+        body: w.bodies[0],
+        node: w.table,
+        entry: &entry,
+        form: "a0",
+        args: &Default::default(),
+    };
+    let who = "who may: its right, and it has none now";
+    let told = w
+        .acts
+        .with_a_way(on, act, Told::from(refusal("not-permitted", who)));
+    let words = told.refusal.detail;
+    println!("#9990 {} acts asked about: {words}", asked.get());
+    assert_eq!(asked.get(), ways::ASKS);
+    assert!(
+        words.starts_with(who) && words.ends_with("; next: choose another act"),
+        "{words}"
+    );
+    assert_eq!(told.next, None);
 }
 
 /// Every change `out` writes.
@@ -5781,27 +5832,6 @@ fn a_thing_shown_to_one_soul_is_named_by_it_alone() {
         assert_eq!(under_way(who, never), Some(gone), "one that never was");
         assert_eq!(under_way(who, this), None);
     }
-    // What goes to everyone names only what everyone may see: an act, and where a body sits or lies.
-    let sits = replica::rules::json::parse(
-        r#"{"forms": {"sit": {"effects": [{"change": "reparent", "what": "actor"}]}}}"#,
-    )
-    .unwrap();
-    for (at, open) in [(this, true), (thing, false), (letter, false)] {
-        let told = |node: Id, with: Vec<Id>| ToldAct {
-            verb: "test:use".to_owned(),
-            node,
-            with,
-        };
-        assert_eq!(told(at, Vec::new()).open(&tree, closed), open);
-        assert_eq!(told(this, vec![at]).open(&tree, closed), open);
-        let none = skills::form_runner::Args::new();
-        let hidden = into_out_of_sight(&tree, closed, &sits, "sit", at, &none);
-        assert_eq!(hidden, (!open).then_some(at));
-    }
-    let why = out_of_sight(&tree, closed, thing).expect("refused");
-    assert_eq!(why.name, "place-out-of-sight");
-    assert!(why.detail.contains("not shown to everyone"), "{why:?}");
-    assert_eq!(out_of_sight(&tree, closed, this), None);
     for who in [its, other] {
         let near = OnceLock::new();
         let (ranked, _) =

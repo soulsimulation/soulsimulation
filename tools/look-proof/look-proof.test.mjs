@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import vm from 'node:vm';
 import { median, p95, pagesOf, parseArgs, parseValues, SETS, shotUrl, summary, timed, usual, VIEWS } from './plan.mjs';
 import { buildFile, servedHead, splicePage, typeOf } from './serve.mjs';
 import { STALE_MS, tryLock } from './lock.mjs';
@@ -73,4 +74,17 @@ test('two frames: how many pixels differ, and whether the picture moved', () => 
   assert.deepEqual(difference(a, img(f)), { size: true, any: 0, clear: 0, max: 0, share: 0, shift: [0, 0] });
   assert.deepEqual(difference(a, img((x, y) => f(x - 1, y))).shift, [1, 0]);
   assert.equal(difference(a, { width: 1, height: 1, data: [] }).size, false);
+});
+
+test('an aimed camera has the proof\'s lens for the whole frame, also while the page chooses its levels of detail', () => {
+  const camera = { fov: 33, zoom: 2, view: { enabled: true }, position: { fromArray() {} }, up: { set() {} }, lookAt() {}, updateProjectionMatrix() { this.drawnWith = this.fov; }, updateMatrixWorld() {} };
+  const window = { requestAnimationFrame() {}, __soulsEntity: { camera } }, page = vm.createContext({ window, performance: { now: () => 0 }, Date: { now: () => 0 }, EventTarget, setTimeout });
+  vm.runInContext(readFileSync(new URL('./inpage.js', import.meta.url), 'utf8'), page);
+  const P = window.__lookProof, scene = { isScene: true, traverse() {} }, renderer = { shadowMap: {}, domElement: { isConnected: true }, render() {} };
+  for (const detail of [scene, renderer]) window.__THREE_DEVTOOLS__.dispatchEvent(Object.assign(new Event('observe'), { detail }));
+  P.scene(); P.aim({ eye: [0, 0, 0], at: [0, 0, 1], fov: 45 });
+  camera.fov = 33;   // the page sets its own lens at the start of each frame, then reads it to choose
+  assert.equal(camera.fov, 45);
+  renderer.render(scene, camera); assert.equal(camera.drawnWith, 45); assert.equal(camera.zoom, 1); assert.equal(camera.view.enabled, false);
+  P.aim({ eye: [0, 0, 0], at: [0, 0, 1], fov: 60 }); assert.equal(camera.fov, 60);
 });

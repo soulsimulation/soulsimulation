@@ -604,7 +604,14 @@ fn i8745_a_made_up_tables_place_is_filled_by_its_select_alone() {
     for (form, full, then) in [
         ("test:sort", 0, Ok(1)),
         ("test:sort", 1, Ok(2)),
-        ("test:sort_unsaid", 0, Err(("arg-missing", "hook"))),
+        (
+            "test:sort_unsaid",
+            0,
+            Err((
+                "arg-missing",
+                "it needs hook (a place, as a thing's id, / and the place's name); next: look for one, then ask again with it",
+            )),
+        ),
         (
             "test:sort",
             2,
@@ -1587,6 +1594,211 @@ fn i9480_a_step_never_names_a_hidden_thing_the_world_chose() {
     assert_eq!(step, None, "{words}");
 }
 
+/// #9990: a tag's `wave` is for whoever holds it, and a walker's `pick_up` takes a thing. Asked with the tag in the open,
+/// `wave` names the pick up, as words and as a step, and that is done, and then `wave`; with the tag in another's hand it
+/// names whom to ask. `pick_up` with nothing named says what it takes, and the kind of a thing near that it takes: no id,
+/// as a refusal that says something is missing names none its asker did not give (#9226). `look_over`, which takes an
+/// unmarked tray, names the tray near; with the only tray in a locker that is another's, it names none.
+#[test]
+fn i9990_a_hold_and_a_thing_left_out_are_said_with_what_can_be_sent() {
+    let tag = id(153);
+    let form = |text: &str| parse(text).unwrap();
+    let wave = form(
+        r#"{ "who": "holder", "starts": "act", "needs": [], "effects": [],
+          "steps": [{ "step": "wait", "us": 50000 }] }"#,
+    );
+    let pick_up = form(
+        r#"{ "who": "anyone", "starts": "act", "takes": { "thing": { "type": "thing" } },
+          "needs": [{ "need": "hand", "free": true }],
+          "steps": [{ "step": "walk_to", "point": { "arg": "thing" } }, { "step": "take" }],
+          "effects": [{ "change": "reparent", "what": { "arg": "thing" }, "into": "actor_hand", "event": "up" }] }"#,
+    );
+    let look_over = form(
+        r#"{ "who": "anyone", "starts": "act", "takes": { "thing": { "type": "thing" } }, "steps": [], "effects": [],
+          "needs": [{ "need": "state", "of": { "arg": "thing" }, "field": "marked", "is": false }] }"#,
+    );
+    let kinds = || {
+        let Json::Obj(mut all) = with_these() else {
+            unreachable!("the entries")
+        };
+        for (kind, entry) in &mut all {
+            let (name, f) = match kind.as_str() {
+                TAG => ("wave", &wave),
+                WALKER => ("pick_up", &pick_up),
+                _ => continue,
+            };
+            let Json::Obj(fields) = entry else { continue };
+            // The tag has no act of its own that takes it up here.
+            let only = (name.to_owned(), f.clone());
+            match fields.iter_mut().find(|(k, _)| k == "forms") {
+                Some((_, Json::Obj(forms))) if name == "pick_up" => {
+                    forms.push(only);
+                    forms.push(("look_over".to_owned(), look_over.clone()));
+                }
+                Some((_, forms)) => *forms = Json::Obj(vec![only]),
+                _ => fields.push(("forms".into(), Json::Obj(vec![only]))),
+            }
+        }
+        Json::Obj(all)
+    };
+    let world = |more: Vec<(Id, Change)>| {
+        Laid::of_kinds(
+            laid_out(false, &[], more),
+            Mem::with(Vec::new()),
+            town,
+            kinds(),
+        )
+    };
+    let shown = replica::world_model::show(tag);
+    let mut w = world(vec![create(
+        tag,
+        TAG,
+        ground(),
+        spot(-1_000_000, 2_200_000),
+    )]);
+    let (name, words) = w
+        .one(1, 40, w1(), "test:wave", tag, none())
+        .expect_err("not in its hand");
+    println!("#9990 wave on the ground: {name}: {words}");
+    assert_eq!(name, "not-permitted");
+    assert_eq!(
+        words,
+        format!("who may: whoever holds it; next: pick_up {shown}")
+    );
+    let (name, words) = w
+        .one(41, 80, w1(), "test:pick_up", w1(), none())
+        .expect_err("nothing named");
+    println!("#9990 pick_up of nothing: {name}: {words}");
+    assert_eq!(name, "arg-missing");
+    let example =
+        "it needs thing (the id of a thing); next: ask again with, for example, thing=<id of the ";
+    assert!(
+        words.starts_with(example) && words.ends_with(" near you>"),
+        "{words}"
+    );
+    let named = BTreeMap::from([(
+        1,
+        Value::Array(vec![Value::Array(vec![
+            Value::Bytes(b"thing".to_vec()),
+            tag.to_value(),
+        ])]),
+    )]);
+    w.one(81, 600, w1(), "test:pick_up", w1(), named)
+        .expect("picked up");
+    w.one(601, 700, w1(), "test:wave", tag, none())
+        .expect("it holds it now");
+    let (name, words) = w
+        .one(701, 740, w2(), "test:wave", tag, none())
+        .expect_err("another holds it");
+    println!("#9990 wave in another's hand: {name}: {words}");
+    assert_eq!(name, "not-permitted");
+    assert_eq!(
+        words,
+        "who may: whoever holds it; next: ask whoever has it in hand to put it down, or wait until they do"
+    );
+    w.run.stop();
+
+    // The only tray in the open, and in a locker that is not the asker's: there it is never the example.
+    let (locker, tray) = (id(150), id(160));
+    let at = spot(-600_000, 2_200_000);
+    let mut w = world(vec![create(tray, TRAY, ground(), at)]);
+    let (_, words) = w
+        .one(1, 40, w1(), "test:look_over", w1(), none())
+        .expect_err("nothing named");
+    println!("#9990 look_over by a tray: {words}");
+    assert_eq!(words, format!("{example}{TRAY} near you>"));
+    w.run.stop();
+    let mut w = world(vec![
+        create(locker, LOCKER, ground(), at),
+        inside(tray, TRAY, locker, 1),
+    ]);
+    let (_, words) = w
+        .one(1, 40, w1(), "test:look_over", w1(), none())
+        .expect_err("nothing named");
+    println!("#9990 look_over by a locker with a tray: {words}");
+    assert!(words.starts_with("it needs thing ("), "{words}");
+    assert!(!words.contains(TRAY), "{words}");
+    w.run.stop();
+}
+
+/// #9990: what is driven from a place of its own is for whoever is in that place: with nobody there the asker is told to
+/// sit there, with another there to ask them or wait, and the one there drives.
+#[test]
+fn i9990_what_is_driven_from_a_place_names_that_place() {
+    let Json::Obj(mut all) = with_these() else {
+        unreachable!("the entries")
+    };
+    let (_, hooks) = all.iter_mut().find(|(k, _)| k == PEGS).expect("the hooks");
+    let Json::Obj(fields) = hooks else {
+        unreachable!("an entry")
+    };
+    let vehicle = r#"{ "drive": "nook", "steer": "steer", "speed_mm_s": 1000, "ground": "level" }"#;
+    fields.push(("vehicle".to_owned(), parse(vehicle).unwrap()));
+    let steer = r#"{ "who": "holder", "starts": "act", "needs": [], "effects": [],
+      "steps": [{ "step": "wait", "us": 50000 }] }"#;
+    match fields.iter_mut().find(|(k, _)| k == "forms") {
+        Some((_, Json::Obj(forms))) => {
+            forms.push(("steer".to_owned(), parse(steer).unwrap()));
+        }
+        _ => unreachable!("its forms"),
+    }
+    let made = laid_out(false, &[], Vec::new());
+    let mut w = Laid::of_kinds(made, Mem::with(Vec::new()), town, Json::Obj(all));
+    let refused = |w: &mut Laid, from, to| {
+        let (name, words) = w
+            .one(from, to, w1(), "test:steer", pegs(), none())
+            .expect_err("not in its place");
+        println!("#9990 steer: {name}: {words}");
+        assert_eq!(name, "not-permitted");
+        let (who, next) = words.split_once("; next: ").expect(&words);
+        assert!(who.contains("whoever sits in its nook"), "{words}");
+        next.to_owned()
+    };
+    assert_eq!(refused(&mut w, 1, 40), "sit in its nook");
+    w.one(41, 440, w2(), "test:lean", pegs(), none())
+        .expect("the second Soul has the place");
+    assert_eq!(
+        refused(&mut w, 441, 480),
+        "ask whoever sits in its nook, or wait until it is free"
+    );
+    w.one(481, 600, w2(), "test:steer", pegs(), none())
+        .expect("it drives");
+    w.run.stop();
+}
+
+/// #9990: a part that only an act with something to be given gives. The act is named with what it takes and an example,
+/// not said to be impossible.
+#[test]
+fn i9990_an_act_that_gives_a_part_is_named_with_what_it_takes() {
+    let talk = r#"{ "kind": "test:rack",
+      "links": { "speaker": { "n": 1, "from": "body", "most": 1, "audience": { "rule": "everyone" } } },
+      "state": { "running": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } },
+        "topic": { "n": 29, "type": "text", "default": null, "audience": { "rule": "everyone" } } },
+      "forms": {
+        "begin": { "who": "anyone", "starts": "act", "takes": { "topic": { "type": "text" } }, "steps": [],
+          "needs": [{ "need": "state", "field": "running", "is": false }],
+          "effects": [{ "change": "link", "link": "speaker", "from": "actor", "event": "took_the_floor" },
+            { "change": "set", "field": "topic", "to": { "arg": "topic" }, "event": "topic_named" },
+            { "change": "set", "field": "running", "to": true, "event": "began" }] },
+        "point": { "who": { "link": "speaker" }, "starts": "act", "needs": [], "effects": [],
+          "steps": [{ "step": "wait", "us": 50000 }] } } }"#;
+    let Json::Obj(mut all) = with_these() else {
+        unreachable!("the entries")
+    };
+    all.retain(|(k, _)| k != RACK);
+    all.push((RACK.into(), parse(talk).unwrap()));
+    let rack = id(160);
+    let more = vec![create(rack, RACK, ground(), spot(0, -3_000_000))];
+    let made = laid_out(false, &[], more);
+    let mut w = Laid::of_kinds(made, Mem::with(Vec::new()), town, Json::Obj(all));
+    let (name, words) = (w.one(1, 40, w1(), "test:point", rack, none())).expect_err("no part yet");
+    println!("#9990 nobody speaks: {name}: {words}");
+    assert_eq!(name, "not-permitted");
+    let way = "; begin makes you that; it needs topic (words of your own); next: begin with, for example, topic=hello";
+    assert!(words.ends_with(way), "{words}");
+    w.run.stop();
+}
+
 /// #9480: `walk to it, then ask again` says where to stand as a fact (field 9), and the world takes it: walked to that
 /// node and point, the same act is no longer out of reach, and says what it sought. The words are the same with the
 /// fact and without it. It is left out when no way on foot leads near the thing, when somebody stands there, and for a
@@ -2002,6 +2214,101 @@ fn i8901_a_hidden_thing_and_one_that_never_was_are_answered_alike() {
                 "{}",
                 replica::world_model::show(t)
             );
+        }
+    }
+}
+
+/// #3915: a put is aimed only at what its Soul may see. A body's own `put` (its entry from `content/kinds`) asked of a
+/// body in a closed locker, whole or with an argument left out, is answered as one asked of an id that never was: the
+/// whole answer is the same but for the id its words name, and the tag stays in the hand. Asked of a body in the open,
+/// or by the locker's owner, the whole one is done and the other is told what the act needs.
+#[test]
+fn i3915_a_put_is_aimed_only_at_what_its_soul_may_see() {
+    let (locker, kept, never, tag) = (id(150), id(181), id(999), tags()[0]);
+    let body = parse(include_str!(
+        "../../../../../content/kinds/body/humanoid.json"
+    ))
+    .unwrap();
+    let put = (body.get("forms").and_then(|f| f.get("put"))).expect("a body's put");
+    let kinds = || {
+        let Json::Obj(mut all) = with_these() else {
+            unreachable!("the entries")
+        };
+        for (kind, entry) in &mut all {
+            if let (WALKER, Json::Obj(fields)) = (kind.as_str(), entry)
+                && let Some((_, Json::Obj(forms))) = fields.iter_mut().find(|(k, _)| k == "forms")
+            {
+                forms.push(("put".to_owned(), put.clone()));
+            }
+        }
+        Json::Obj(all)
+    };
+    let pair = |key: &str, v: Value| Value::Array(vec![Value::Bytes(key.into()), v]);
+    let ask = |owned: bool, on: Id, whole: bool| {
+        let mut more = vec![
+            create(locker, LOCKER, ground(), spot(-2_000_000, 2_200_000)),
+            inside(kept, WALKER, locker, 1),
+        ];
+        if owned {
+            more.push((
+                locker,
+                Change::Link {
+                    link: id(151),
+                    ty: Name::new(replica::audience::OWNS).unwrap(),
+                    ends: [w1(), locker],
+                    owner: replica::world_model::End::Second,
+                    audience: Audience::Everyone,
+                },
+            ));
+        }
+        let made = laid_out(false, &[], more);
+        let mut w = Laid::of_kinds(made, Mem::with(Vec::new()), town, kinds());
+        w.one(1, 200, w1(), "test:take", tag, none())
+            .expect("taken in the hand");
+        let mut args = vec![pair("thing", tag.to_value())];
+        if whole {
+            args.push(pair("at", Value::Bytes(b"here".to_vec())));
+        }
+        let args = BTreeMap::from([(1, Value::Array(args))]);
+        let end = w.final_frame((201, 800), w1(), "test:put", Some(on), args);
+        let held = parent(&w.now(), tag).0;
+        w.run.stop();
+        let got = answer_in(&end).1.map(|_| ());
+        let got = got.map_err(|e| (e, detail_in(&end)));
+        println!("#3915 put, owned {owned}, on {on:?}, whole {whole}: {got:?}; held by {held:?}");
+        (got, held, end)
+    };
+    // The answer as it was sent, the id its words name put as "it".
+    let sent = |frame: &[u8], on: Id| {
+        let Value::Map(mut m) = decode(frame).unwrap().value else {
+            panic!("a frame")
+        };
+        let words = detail_in(frame).replace(&replica::world_model::show(on), "it");
+        let Some(Value::Map(a)) = m.get_mut(&2) else {
+            panic!("an answer")
+        };
+        a.insert(8, Value::Bytes(words.into_bytes()));
+        m
+    };
+    for whole in [false, true] {
+        let [a, b] = [kept, never].map(|on| {
+            let (got, held, end) = ask(false, on, whole);
+            assert_eq!(got.err(), Some(gone(on)), "whole {whole}");
+            assert_eq!(held, Some(w1()), "whole {whole}: still in the hand");
+            sent(&end, on)
+        });
+        assert_eq!(a, b, "whole {whole}: one answer");
+        for (owned, on) in [(false, w2()), (true, kept)] {
+            let (got, held, _) = ask(owned, on, whole);
+            if whole {
+                assert_eq!(got, Ok(()), "owned {owned}");
+                assert_eq!(held, Some(ground()), "owned {owned}: put down");
+            } else {
+                let (name, words) = got.expect_err("an argument is left out");
+                assert_eq!(name, "arg-missing", "owned {owned}: {words}");
+                assert!(words.starts_with("it needs at ("), "{words}");
+                assert_eq!(held, Some(w1()), "owned {owned}: still in the hand");
+            }
         }
     }
 }
@@ -3596,9 +3903,8 @@ fn none_public_after(effects: &[Effect], order: Id, from: u64) -> usize {
 
 /// #9076: a queue for a thing in the open, its record for everyone and naming it, and the thing then shut away in a
 /// closed container. Where the queueing Soul does not see into it, the queue ends `souls:order-target-gone` at once,
-/// as for a thing taken away, with no take. Where it does (it owns the locker too), the queue went on and took the
-/// place; the rule of #8878, that nobody sits in there, is newer, and a queue for a place follows the same rule as
-/// sitting there directly (#3915): it ends `souls:place-out-of-sight`, with no take.
+/// as for a thing taken away, with no take; on main it ran on, the head walking to the hidden tray's place and its take
+/// written under the public record. Where it does (it owns the locker too), the queue goes on and takes the place.
 /// Either way every entry the order writes after the shut is the queueing body's own: none is in the public stream to
 /// tie the tray to the container.
 #[test]
@@ -3661,8 +3967,8 @@ fn i9076_a_queued_thing_shut_away_ends_the_queue_and_nothing_public_ties_it_afte
         "between the shut and the end, its walk's inputs alone: {between:?}"
     );
     none_public_after(&effects, order, shut);
-    // An owner of the locker sees the tray in it, and is told that nobody sits there: that end is all its queue writes
-    // after its walk's inputs, and nothing it writes after the shut is public.
+    // An owner of the locker sees the tray in it: its queue goes on, takes the place and is done, and nothing it writes
+    // after the shut is public.
     let (effects, order) = queued_then_shut_away(true);
     let shut = shut_at(&effects);
     let ends: Vec<&str> = effects
@@ -3672,13 +3978,14 @@ fn i9076_a_queued_thing_shut_away_ends_the_queue_and_nothing_public_ties_it_afte
         .filter_map(sim::orders::end_reason)
         .collect();
     println!("#9076 an owner's queue ends {ends:?}");
-    assert_eq!(ends, vec!["souls:place-out-of-sight"], "an owner's queue");
+    assert_eq!(ends, vec![sim::orders::DONE], "an owner's queue is done");
     assert!(
         effects
             .iter()
-            .filter(|e| e.envelope.cause == Cause::Intent(order))
-            .all(|e| !events_of(e).contains(&sim::orders::TAKE)),
-        "no take"
+            .any(|e| e.envelope.cause == Cause::Intent(order)
+                && e.envelope.sequence > shut
+                && events_of(e).contains(&sim::orders::TAKE)),
+        "it took the place after the shut"
     );
     let n = none_public_after(&effects, order, shut);
     println!("#9076 an owner's {n} entries after the shut, each its own");

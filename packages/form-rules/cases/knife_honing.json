@@ -101,7 +101,66 @@
      "has": 0,
      "amount": 1
     },
-    "fix": null
+    "fix": null,
+    "says": "stone_dry"
+   }
+  },
+  {
+   "name": "hone_knife_stone_spent_in_the_hand",
+   "act": {
+    "this": "t1",
+    "form": "hone_knife",
+    "args": {
+     "knife": "k1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:honing_stone",
+      "fields": {
+       "honings": 0
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "t1",
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       900,
+       400
+      ]
+     },
+     "k1": {
+      "kind": "eden:camp_knife"
+     },
+     "room": {
+      "loose": [
+       "b1",
+       "t1",
+       "k1"
+      ]
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "not_enough",
+    "need": 0,
+    "detail": {
+     "node": "t1",
+     "field": "honings",
+     "has": 0,
+     "amount": 1
+    },
+    "fix": null,
+    "says": "stone_dry"
    }
   },
   {

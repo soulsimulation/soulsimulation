@@ -3858,14 +3858,14 @@ impl Clock {
         Some(out)
     }
 
-    /// `words` as everyone may read them, for an entry of the log: they name only what everyone may see (#9226, #3915).
+    /// `words` as everyone may read them, for an entry of the log: a thing in a closed container is not named (#9226).
     fn unsaid_to_all(&self, words: &str) -> Option<String> {
-        if self.containers.is_empty() {
+        if self.closed.is_empty() {
             return None;
         }
         let tree = self.replica.tree();
         crate::closed::unsaid(tree, &self.containers, words, &[], &|id| {
-            self.closed.hidden_from_all(tree, id)
+            self.closed.hides(tree, id)
         })
     }
 
@@ -4892,20 +4892,32 @@ impl Clock {
             acts::Args::default()
         };
         // #7246: a form's put that names a place, not a slot (a body's `put thing=.. at=..`), is the set-down E4
-        // checks, taken here as `hands:set-down` is: the same check, the same commit, one receipt.
+        // checks, taken here as `hands:set-down` is: the same check, the same commit, one receipt. A put is aimed only
+        // at what its Soul may see: aimed at anything else it goes to its start, which answers for a thing not there.
         let set_down = match &taken {
             Taken::Form(a) if self.bodies.is_some() && a.spot.is_none() => {
-                a.candidates.first().and_then(|c| {
-                    self.forms
-                        .set_down_of(self.replica.tree(), c.this, &c.form, &form_args)
-                })
+                let tree = self.replica.tree();
+                let by_soul = matches!(intent.actor, Actor::Soul(_));
+                (a.candidates.first())
+                    .filter(|c| !(by_soul && self.forms.hides_from(tree, c.this, a.body)))
+                    .and_then(|c| (self.forms).set_down_of(tree, c.this, &c.form, &form_args))
             }
             _ => None,
         };
         let taken = match (set_down, taken) {
             (None, taken) => taken,
-            (Some(Err(reason)), _) => {
-                let a = self.refusal(actor, sequence, reason);
+            (Some(Err(reason)), taken) => {
+                // #9990: an argument left out is said with what it takes.
+                let left_out = match &taken {
+                    Taken::Form(f) if reason == "arg-missing" => f.candidates.first().map(|c| {
+                        let (tree, bodies) = (self.replica.tree(), self.bodies.as_ref());
+                        let act = (f.body, c.this, c.form.as_str());
+                        let told = self.forms.put_left_out(tree, bodies, act, &form_args, now);
+                        self.told(actor, sequence, f.body, &told)
+                    }),
+                    _ => None,
+                };
+                let a = left_out.unwrap_or_else(|| self.refusal(actor, sequence, reason));
                 return self.answered_as(
                     check,
                     key,

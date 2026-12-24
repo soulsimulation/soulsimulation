@@ -60,8 +60,23 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     },
 
     // plants, #9941
+    plants: { kinds: tiered([
+      { of: 'eden-succulents', part: 'kit:ceramic:0*', round: 'kit:paint:4*', variants: 5, lean: 3, stray: 0.09, size: 0.2, rules: [
+        { from: { kind: 'sphere', radial: true }, as: 'rosette' }, { from: { kind: 'sweep' }, as: 'stem', ribs: 4, foot: 2.2, lowHigh: 0.35 }, { from: { kind: 'capsule' }, as: 'bud' }, { from: { kind: 'sphere' }, as: 'none' } ] },
+      { of: 'eden-canopy-plant', part: 'kit:ceramic:0*', variants: 3, lean: 2.5, stray: 0.07, size: 0.16, rules: [
+        { from: { kind: 'sphere', r: [0.5, 9] }, as: 'crown', extra: 2 }, { from: { kind: 'sphere' }, as: 'bud', swell: 1.25 }, { from: { kind: 'sweep' }, as: 'stem', twigs: 2, lowHigh: 1.6 }, { from: { kind: 'capsule' }, as: 'stem', taper: 0.6 }, { from: { kind: 'cyl' }, as: 'tangle', strands: 9, lowHigh: 1.2, dye: '#c2c4a4', dyed: 0.8 } ] },
+      { of: 'eden-ceramic-tree', part: 'kit:ceramic:0*', variants: 1, lean: 0, stray: 0.12, size: 0.14, rules: [
+        { from: { kind: 'sphere', r: [1, 9] }, as: 'crown', extra: 6, leaves: [11, 14], fine: 0.7 }, { from: { kind: 'sphere' }, as: 'bud' }, { from: { kind: 'lathe' }, as: 'trunk', ribs: 13, rib: 0.1, strands: 26, dye: '#bfc1a2', dyed: 0.72 }, { from: { kind: 'sweep', r: [0.32, 0.5] }, as: 'stem', dye: '#bfc1a2', dyed: 0.8, lowHigh: 1 }, { from: { kind: 'sweep' }, as: 'stem', twigs: 2, lowHigh: 3, taper: 0.42 } ] },
+    ], []) },
 
     // ground, #9942
+    ground: {
+      of: ['entity-terrain *', 'lawn *', 'far land: ground'], tended: ['lawn garden-soil'], plants: ['kit plant foliage', 'grown forms'], // leaves the world draws, and the plants of #9941: what they are, not which
+      rocks: ['scatter*mars-rock-litter*', 'scatter*mars-boulder*', 'scatter*slab-outcrop*', 'scatter*basalt-blocks*'], instead: ['scatter*sand-ripples*'],
+      ripples: 1, crust: 0.9, lumps: 1, grains: 1, sparkle: 0.7, bedrock: 1, stones: 1, stoneColors: ['#6b5c55', '#786459', '#856a5c', '#8c6e5e', '#977766'],
+      dustColor: '#a17f69', sandColor: '#574a43', rockColor: '#a48c79', sand: 0.85, own: 0.12, ownTended: 0.62, tendedLight: 0.68,
+      border: 1, dust: 0.9, drift: 0.42, skyline: 0, wind: 25,
+    },
 
     // bloom, #9616
     bloom: { strength: 0.06 },
@@ -70,10 +85,14 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     occlusion: { strength: 3, wideReach: 10, wide: 1.2, thickness: 2 },
 
     // air, #9944
+    air: { tint: '#ffe2c4', beams: 4, open: 0.03, glow: 0.015, specks: 800, haze: 5000 },
 
     // bounce, #9945
 
     // motion, #9946
+
+    // sky, #9997: Mars, with less brown in it than there
+    sky: { kind: 'mars-held' },
 
     // levels of detail, #9606
     detail: {},

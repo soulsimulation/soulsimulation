@@ -3891,14 +3891,13 @@ impl ToldAct {
         })
     }
 
-    /// Whether its thing and those its arguments name are kept from nobody: neither closed containers nor in one, shown to
-    /// everyone, and not marked private. One gone from the tree is kept from nobody: it was there as the act began, when
-    /// this was asked first, and a missing name would tell that the act took it.
+    /// Whether its thing and those its arguments name are kept from nobody: neither closed containers nor in one, and not
+    /// marked private. One gone from the tree is kept from nobody: it was there as the act began, when this was asked
+    /// first, and a missing name would tell that the act took it.
     fn open(&self, tree: &Tree, closed: &Closed) -> bool {
         std::iter::once(&self.node).chain(&self.with).all(|id| {
             tree.handle(*id).is_none()
                 || !closed.holds(tree, *id)
-                    && crate::closed::shown_to_all(tree, *id)
                     && replica::who_may::ownership(tree, *id).is_none_or(|(_, private, _)| !private)
         })
     }
@@ -3973,6 +3972,7 @@ struct Tie {
 }
 
 mod membership;
+mod ways;
 
 /// #9221: a link a body holds only while it is about the thing: its type says how far it may be (`within_mm`, a
 /// question's asker at its stand). The world ends it once the body is farther or its Soul is away.
@@ -5928,7 +5928,7 @@ fn other_refused(
 /// Whether `id` is kept from the Soul of `body` ([`Closed::sight`], #8799): how far it is, and where one stands at it, is
 /// never told to that Soul. A closed container in the open is no such thing, only what it holds.
 pub(crate) fn hidden_from(tree: &Tree, closed: &Closed, id: Id, body: Id) -> bool {
-    closed.hidden_from(tree, id, body)
+    closed.hidden_from_soul(tree, id, soul_of(tree, body))
 }
 
 /// #8833: whether the place to stand a refusal names may be told to the Soul of `body`, by the hiding rules every act
@@ -5949,9 +5949,9 @@ pub(crate) fn tells_stand(
         && p.about.is_none_or(seen)
 }
 
-/// The thing not everyone may see, whoever asks ([`Closed::hidden_from_all`]), that form `form` on `node` puts the
-/// actor's own body in a place of (an effect that reparents `actor`): `node`, or the thing of a place an argument names
-/// (#8878).
+/// The thing inside a closed container, seen by anybody or not ([`Closed::hides`]), that form `form` on
+/// `node` puts the actor's own body in a place of (an effect that reparents `actor`): `node`, or the thing of a place an
+/// argument names (#8878).
 fn into_out_of_sight(
     tree: &Tree,
     closed: &Closed,
@@ -5974,27 +5974,16 @@ fn into_out_of_sight(
     });
     std::iter::once(node)
         .chain(slots)
-        .find(|t| closed.hidden_from_all(tree, *t))
+        .find(|t| closed.hides(tree, *t))
 }
 
-/// The refusal of a sit or a lie on `on`, asked directly or waited for in its line, where not everyone may see it
-/// ([`Closed::hidden_from_all`]), with the way on.
-pub(crate) fn out_of_sight(tree: &Tree, closed: &Closed, on: Id) -> Option<Refusal> {
-    if !closed.hidden_from_all(tree, on) {
-        return None;
-    }
-    let (why, next) = match closed.hides(tree, on) {
-        true => (
-            "is inside a closed container",
-            "take it out and ask again, or choose another place",
-        ),
-        false => ("is not shown to everyone", "choose another place"),
-    };
-    let on = replica::world_model::show(on);
-    Some(refusal(
-        sim::orders::OUT_OF_SIGHT,
-        format!("{on} {why}: a body there would show everybody where it is; next: {next}"),
-    ))
+/// `place-out-of-sight`'s words: why a body may not sit or lie on `on`, and the way on.
+fn out_of_sight_words(on: Id) -> String {
+    format!(
+        "{} is inside a closed container: a body there would show everybody where it is; next: take it out, then ask \
+         again",
+        replica::world_model::show(on)
+    )
 }
 
 /// The name of slot `slot` (1, 2, ... in its entry's order) of `thing`, by its entry.
@@ -7537,6 +7526,9 @@ impl Acts {
         // says to walk to.
         let mut next = None;
         let mut place = None;
+        // #9990: the candidate refused first, and the arguments it had by then.
+        let mut asked = None;
+        let mut bound = skills::form_runner::Args::new();
         // #7417: the Soul a tie's links from the Soul end at (the body itself without joins), as the forms link it.
         let soul = match intent.actor {
             Actor::Soul(s) => s,
@@ -7553,6 +7545,9 @@ impl Acts {
         // Outside a held batch, the places are read afresh for this start, at its first `here` selector.
         let near = self.here.clone().unwrap_or_default();
         for (node, form) in candidates {
+            if first.is_none() {
+                asked = Some((node, form));
+            }
             let found = tree
                 .handle(*node)
                 .and_then(|h| tree.node(h))
@@ -7619,10 +7614,9 @@ impl Acts {
             // #8878, from #8882: a body that sits or lies in a place of a thing inside a closed container would name
             // that thing to everybody by its pose. Refused before anything starts, also to a Soul that sees in.
             if by_soul
-                && let Some(r) = into_out_of_sight(tree, &self.closed, entry, form, *node, &all)
-                    .and_then(|on| out_of_sight(tree, &self.closed, on))
+                && let Some(on) = into_out_of_sight(tree, &self.closed, entry, form, *node, &all)
             {
-                first.get_or_insert(r);
+                first.get_or_insert(refusal("place-out-of-sight", out_of_sight_words(on)));
                 continue;
             }
             let mut ambiguous = None;
@@ -8392,6 +8386,9 @@ impl Acts {
                 });
                 continue;
             }
+            if first.is_none() {
+                bound.clone_from(&all);
+            }
             let incompatible = entry
                 .get("forms")
                 .and_then(|f| f.get(form))
@@ -8778,11 +8775,76 @@ impl Acts {
                 }
             }
         }
-        Err(Told {
+        let told = Told {
             refusal: first.unwrap_or_else(|| refusal("no_candidate", "")),
             place,
             next,
-        })
+        };
+        let entry = asked.filter(|_| by_soul).and_then(|(node, form)| {
+            let n = tree.node(tree.handle(*node)?)?;
+            Some((*node, form, entry_in(&self.kinds, tree, &n)?))
+        });
+        let Some((node, form, entry)) = entry else {
+            return Err(told);
+        };
+        let act = ways::Act {
+            body,
+            node,
+            entry: &entry,
+            form,
+            args: &bound,
+        };
+        let on = ways::On {
+            tree,
+            bodies: bodies.as_deref(),
+            near: &near,
+            now,
+            out: &Default::default(),
+            asked: &Default::default(),
+            deep: 0,
+        };
+        Err(self.with_a_way(on, act, told))
+    }
+
+    /// #9990: what the act form `form` of `node` left out, for a put that names a place, refused before a start: what
+    /// each takes and an example, and what stands in the way, if anything does.
+    pub(crate) fn put_left_out(
+        &self,
+        tree: &Tree,
+        bodies: Option<&Bodies>,
+        (body, node, form): (Id, Id, &str),
+        args: &Args,
+        now: Micros,
+    ) -> Told {
+        let missing = |detail: String| Told::from(refusal("arg-missing", detail));
+        let entry = (tree.handle(node))
+            .and_then(|h| tree.node(h))
+            .and_then(|n| entry_in(&self.kinds, tree, &n));
+        let Some(entry) = entry else {
+            return missing(String::new());
+        };
+        let mut given = args.values.clone();
+        let things = args.things.iter();
+        given.extend(things.map(|(k, id)| (k.clone(), skills::form_runner::Arg::Node(*id))));
+        let act = ways::Act {
+            body,
+            node,
+            entry: &entry,
+            form,
+            args: &given,
+        };
+        // What is near is read once for a batch, as a start reads it.
+        let near = self.here.clone().unwrap_or_default();
+        let on = ways::On {
+            tree,
+            bodies,
+            near: &near,
+            now,
+            out: &Default::default(),
+            asked: &Default::default(),
+            deep: 0,
+        };
+        self.with_a_way(on, act, missing(String::new()))
     }
 
     /// The Soul's leave: the run on `body` ends `left` at its next stable moment; or, when `intent` names the act
