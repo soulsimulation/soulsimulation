@@ -10,8 +10,8 @@ use std::cell::Cell;
 
 use replica::pose::Vec3;
 use replica::roam::{
-    self, APART_MOST, Change, GLIDE, Moved, ONE, Reading, Rest, Roam, Run, TURN, Walk, between, mix,
-    unit,
+    self, APART_MOST, Change, GLIDE, Moved, ONE, Reading, Rest, Roam, Run, TURN, Walk, between,
+    mix, unit,
 };
 use replica::time::Micros;
 
@@ -47,7 +47,7 @@ const BACK_MOST: i64 = 100_000_000;
 /// The longest a thing that stands waits before it turns to go when it is given a walk, µs: each its own time, so many
 /// placed in one moment do not set out as one.
 const PAUSE: Micros = 2_000_000;
-/// How many clocks (seeds) are looked at for a walk that takes it away from where it stands at once.
+/// How many clocks (seeds) are looked at for a walk that takes it away from where it stands at once, to a rest like any.
 const CLOCKS: i64 = 32;
 /// A rest nearer than this is where the thing stands already, µm: no two places of a walk are so near.
 const AWAY: i64 = 300_000;
@@ -301,7 +301,9 @@ pub fn look(
         i128::from(sees[1]) - i128::from(to.z),
     ]));
     match rejoin(c, [moved.roam.clone()], wants, movers, ground) {
-        Some(Moved { change: Some(c), .. }) => Look::Change(c),
+        Some(Moved {
+            change: Some(c), ..
+        }) => Look::Change(c),
         _ => Look::Lost,
     }
 }
@@ -372,7 +374,8 @@ fn past(movers: &[Mover], a: Vec3, c: Vec3, half: i64) -> bool {
 
 /// `change` with its way back to a walk: to the first rest it can be at while the thing rests there, straight from where
 /// its runs end or by where it began, through nobody of `movers` who stands. The walk is the first of `roams`, all of the
-/// same places, on which that rest is elsewhere than where its runs end, or the first with any.
+/// same places, on which that is elsewhere than where its runs end and it stands there no longer than it ever rests; or the
+/// one nearest to that.
 fn rejoin(
     change: Change,
     roams: impl IntoIterator<Item = Roam>,
@@ -424,30 +427,32 @@ fn rejoin(
             c.runs.extend(runs);
             c.last = rest.facing;
             if c.until() <= rest.until - TURN {
+                let stays = dist(flat(rest.at), flat(from)) < AWAY;
+                let stands = rest.until - (c.until() - TURN);
                 let early = rest.from - c.until();
                 if let Some(last) = c.runs.last_mut() {
                     last.stay = early.max(0);
                 }
-                return Some((c.load().ok()?, dist(flat(rest.at), flat(from)) >= AWAY));
+                return Some((c.load().ok()?, (stays, stands)));
             }
         }
         None
     };
-    let mut stays = None;
+    // The best so far, by whether it stays where it stands and how long it then stands at one place.
+    let mut best: Option<((bool, Micros), Moved)> = None;
     for roam in roams {
-        let Some((change, goes)) = back(&roam) else {
+        let Some((change, does)) = back(&roam) else {
             continue;
         };
-        let moved = Moved {
-            roam,
-            change: Some(change),
-        };
-        if goes {
-            return Some(moved);
+        if best.as_ref().is_none_or(|(b, _)| does < *b) {
+            let change = Some(change);
+            best = Some((does, Moved { roam, change }));
         }
-        stays.get_or_insert(moved);
+        if !does.0 && does.1 <= wants.rest[1] {
+            break;
+        }
     }
-    stays
+    best.map(|(_, moved)| moved)
 }
 
 /// The thing that is as `now` at `t` taken onto the walk `roam`, just chosen for it: by `first`, when it does not stand on
