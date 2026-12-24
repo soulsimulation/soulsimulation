@@ -31,7 +31,7 @@ use sim::controller::Controller;
 
 use crate::assembly::Stated;
 
-use super::{Engine, body_class, class_radius, holds_on};
+use super::{Engine, body_class, body_room, class_radius, holds_on};
 use skills::route::AT_SPOT;
 
 /// How often a crew's way is searched in one lift.
@@ -196,7 +196,7 @@ impl Engine {
         match stop {
             Stop::Carrier(k, q) => {
                 let who = show(members.get(k)?.body);
-                let high = [sim::ground::BODY_LOW, sim::ground::BODY_HIGH].map(|h| h * 1000);
+                let high = [sim::ground::BODY_LOW * 1000, *ask.ask.highs.get(k)?];
                 let (into, thing, loose) = of(&q, high);
                 let tested = Tested::AtRest { thing, loose };
                 Some((format!("{who} would walk into {into}"), tested))
@@ -289,6 +289,11 @@ impl Engine {
                 .iter()
                 .map(|m| class_radius(c, m.body) * 1000)
                 .max()?,
+            // Its ends, then its sides, as [`Ask::highs`] has them.
+            highs: (members.iter().take(2).map(|m| m.body))
+                .chain(carry.sides.iter().map(|s| s.0))
+                .map(|b| body_room(c, b).high * 1000)
+                .collect(),
             from: ([from.0.x, from.0.z], [from.1.x, from.1.z]),
             to,
             began: carry.began_in.clone(),
