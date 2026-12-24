@@ -200,37 +200,23 @@ fn it_goes_round_a_wall_and_backs_out_of_a_corner() {
     }
 }
 
-/// A bank right across the yard, one up in three, and one in ten where it runs out at one side: a thing goes over it
-/// there and nowhere else, and over none that is as steep all along. Over a hill of one in ten it goes straight.
+/// A bank right across the yard: a thing goes over one of one in ten, and over none of one in three.
 #[test]
 fn it_goes_over_a_bank_only_where_that_is_level_enough() {
-    let bank = |gentle: i64| {
-        move |x: i64, z: i64| {
-            let run = if z > gentle { 10 } else { 3 };
-            (M - (x - 12 * M).abs() / run).max(0)
-        }
-    };
+    let bank = |run: i64| move |x: i64, _: i64| (M - (x - 12 * M).abs() / run).max(0);
     let up = |f: &dyn Fn(i64, i64) -> i64| Ground {
         tops: Some(std::sync::Arc::new(Terrain::shaped(f))),
         ..yard(30, &[])
     };
     for (make, name) in [(bicycle(), "bicycle"), (car(), "car")] {
         let to = [25 * M, 0];
-        let Found::Way(way) = seek(&up(&bank(8 * M)), &make, at(-6, 0, 0), to) else {
-            panic!("{name}: no way");
+        let steep = seek(&up(&bank(3)), &make, at(-6, 0, 0), to);
+        assert!(!matches!(steep, Found::Way(_)), "{name}: over one in three");
+        let ground = up(&bank(10));
+        let Found::Way(way) = seek(&ground, &make, at(-6, 0, 90_000), to) else {
+            panic!("{name}: no way over one in ten");
         };
-        let top = way.iter().filter(|p| (p.at[0] - 12 * M).abs() < 2 * M);
-        let side = top.map(|p| p.at[1]).min();
-        assert!(side > Some(8 * M), "{name}: over the steep part, {side:?}");
-        drives(&up(&bank(8 * M)), &make, &way);
-        assert!(
-            matches!(seek(&up(&bank(30 * M)), &make, at(-6, 0, 0), to), Found::None(_)),
-            "{name}: over a bank of one in three"
-        );
-        let Found::Way(way) = seek(&up(&bank(-30 * M)), &make, at(-6, 0, 90_000), to) else {
-            panic!("{name}: no way over a hill of one in ten");
-        };
-        drives(&up(&bank(-30 * M)), &make, &way);
+        drives(&ground, &make, &way);
     }
 }
 

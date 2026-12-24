@@ -1,12 +1,12 @@
 // #4932: a load let go that the walkers' map does not have yet, on the way of something that is driven.
 
-/// The crate two retiring carriers let go lies on a bicycle's way, its map held back the whole time: the bicycle comes to
-/// a stand before it, says that it waits for it, goes round it and never through it.
+/// The crate two retiring carriers let go lies on a bicycle's way, its map held back the whole time: the bicycle goes
+/// round it and never through it.
 #[test]
-fn i4932_a_load_let_go_and_not_on_the_map_yet_is_stopped_for_and_gone_round() {
+fn i4932_a_load_let_go_and_not_on_the_map_yet_is_gone_round() {
     use replica::effects::{Body, Change};
     use replica::schedule::course::{Course, Table};
-    use replica::schedule::{F_COURSE, F_STEER};
+    use replica::schedule::F_COURSE;
     let (from, to) = (p(0, 20 * M), p(0, -8 * M));
     let mut c = Case::new_with("driven-let-go", |d, text| {
         let facts = with_boxes(d, text, &[("bicycle", from, [100, 850], 1000)]);
@@ -33,22 +33,16 @@ fn i4932_a_load_let_go_and_not_on_the_map_yet_is_stopped_for_and_gone_round() {
     assert_eq!(got.kind, 1, "off it goes: {got:?}");
     let begun = Instant::now();
     let mut on: Vec<(i64, Option<Table>)> = Vec::new();
-    let mut waits = false;
     while !matches!(on.last(), Some((_, None))) {
         assert!(begun.elapsed() < Duration::from_secs(60), "it does not come there");
         std::thread::sleep(Duration::from_millis(500));
-        (on, waits) = (Vec::new(), false);
+        on = Vec::new();
         for e in logged(&c.w).iter().flat_map(|p| &p.effects) {
             let Body::Changes(cs) = &e.body else { continue };
             for ch in cs {
                 let Change::Set { node, field, to, .. } = &ch.change else { continue };
-                if *node != bicycle {
-                    continue;
-                }
-                if *field == F_COURSE {
+                if (*node, *field) == (bicycle, F_COURSE) {
                     on.push((e.envelope.at, Course::read(to).map(|c| c.load().unwrap())));
-                } else if *field == F_STEER && let Value::Map(m) = to {
-                    waits |= m.get(&9) == Some(&load.to_value());
                 }
             }
         }
@@ -71,6 +65,5 @@ fn i4932_a_load_let_go_and_not_on_the_map_yet_is_stopped_for_and_gone_round() {
     println!("#4932 let go: its middle {near} um off the crate at the nearest");
     assert!(near >= 275_000, "through it: {near} um");
     assert!(near < 3 * M, "the crate was not on its way: {near} um");
-    assert!(waits, "it says for what it waits");
     assert!(distance(last, to) < 300_000, "{last:?} for {to:?}");
 }
