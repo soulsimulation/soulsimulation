@@ -1,5 +1,5 @@
 /** Soft darkening where things meet (#9943), from what is on the screen: how much of the sky each point sees past the things
- *  around it. Six small passes; no texture of its own, no randomness, nothing kept from the frame before.
+ *  around it. Four small passes; no texture of its own, no randomness, nothing kept from the frame before.
  *
  *  How: from each point walk outwards on the screen, both ways along a few lines, in steps that grow. Half a circle over
  *  the point is cut in 32 parts, each worth the same to a matt surface: a slice is narrow in the line of sight and wide
@@ -44,13 +44,13 @@ export const screenShade = {
 const PIXEL = /* glsl */`
 uniform ivec2 uCells;
 vec2 shadePixel( ivec2 cell ) { return ( floor( ( vec2( cell ) + 0.5 ) * uLookSize / vec2( uCells ) + 0.01 ) + 0.5 ) / uLookSize; }`;
-const AWAY = /* glsl */`${PIXEL}
-void main() { vec2 uv = shadePixel( ivec2( gl_FragCoord.xy ) ); float d = lookDepth( uv ); gl_FragColor = vec4( lookIsSky( d ) ? 1e6 : -lookView( uv, d ).z ); }`;
-const COARSE = /* glsl */`
-uniform highp sampler2D tAway; uniform ivec2 uCells;
-void main() { gl_FragColor = vec4( texelFetch( tAway, min( ivec2( gl_FragCoord.xy ) * 4 + 2, uCells - 1 ), 0 ).x ); }`;
-const SIDE = /* glsl */`${PIXEL}
-void main() { vec2 uv = shadePixel( ivec2( gl_FragCoord.xy ) ); float d = lookDepth( uv ); gl_FragColor = vec4( lookIsSky( d ) ? vec3( 0.0 ) : lookNormal( uv, lookView( uv, d ) ), 1.0 ); }`;
+// how far away each point is, and the drawn triangle's own side there: one pass, for a pass costs something by being one
+const NEAR = /* glsl */`${PIXEL}
+layout( location = 1 ) out highp vec4 shadeSide;
+void main() {
+	vec2 uv = shadePixel( ivec2( gl_FragCoord.xy ) ); float d = lookDepth( uv ); bool sky = lookIsSky( d ); vec3 at = lookView( uv, d );
+	gl_FragColor = vec4( sky ? 1e6 : -at.z ); shadeSide = vec4( sky ? vec3( 0.0 ) : lookNormal( uv, at ), 1.0 );
+}`;
 
 const CELLS = /* glsl */`${PIXEL}
 uniform highp sampler2D tAway;
@@ -72,7 +72,7 @@ float shadeOn( ivec2 cell, vec3 at, vec3 side ) {
 }`;
 
 const WALK = /* glsl */`${CELLS}
-uniform highp sampler2D tCoarse; uniform sampler2D tSide;
+uniform sampler2D tSide;
 uniform float uThick; uniform int uLines, uSteps;
 const float PI = 3.14159265;
 // how much of the light on a matt surface comes from between the line of sight and an angle \`a\` to the surface's own side, in one
@@ -117,8 +117,8 @@ void main() {
 			float t = ( float( s ) + fract( float( k * 4 + l * 2 + ( way + 1 ) / 2 ) * 0.618034 + block * 0.25 + 0.31 ) ) / float( uSteps ), stride = 1.0 + ( reach - 1.0 ) * t * t;
 			ivec2 to = cell + ivec2( round( line.xy * stride ) ) * way;
 			if ( to == cell || any( lessThan( to, ivec2( 0 ) ) ) || any( greaterThanEqual( to, uCells ) ) ) continue;
-			float d;
-			if ( stride > 24.0 ) { ivec2 c = min( to / 4, textureSize( tCoarse, 0 ) - 1 ); to = min( c * 4 + 2, uCells - 1 ); d = texelFetch( tCoarse, c, 0 ).x; } else d = texelFetch( tAway, to, 0 ).x;
+			if ( stride > 24.0 ) to = min( to / 4 * 4 + 2, uCells - 1 ); // far out one texel stands for 4 by 4, so points beside each other read the same ones
+			float d = texelFetch( tAway, to, 0 ).x;
 			if ( d > 1e5 ) continue;
 			vec3 v = shadeAt( to, d ) - at; float gone = length( v );
 			float contact = 1.0 - smoothstep( 0.2, 1.0, gone / uReach.x ), wide = max( 0.0, 1.0 - gone * gone / ( uReach.z * uReach.z ) );
@@ -166,29 +166,27 @@ export const shadeLean = (quality: typeof screenShade.quality, pixelRatio: numbe
 /** The materials, and one frame's work. */
 export class ScreenShade {
   private readonly cells = { value: new THREE.Vector2() };
-  private readonly own = { tAway: { value: null as THREE.Texture | null }, tCoarse: { value: null as THREE.Texture | null }, tSide: { value: null as THREE.Texture | null }, tShade: { value: null as THREE.Texture | null },
+  private readonly own = { tAway: { value: null as THREE.Texture | null }, tSide: { value: null as THREE.Texture | null }, tShade: { value: null as THREE.Texture | null },
     uCells: this.cells, uReach: { value: new THREE.Vector4() }, uThick: { value: 0 }, uStrength: { value: 1 }, uLeast: { value: 0 }, uLines: { value: 2 }, uSteps: { value: 10 } };
-  private readonly away: THREE.ShaderMaterial; private readonly coarse: THREE.ShaderMaterial; private readonly side: THREE.ShaderMaterial;
+  private readonly near: THREE.ShaderMaterial;
   private readonly walk: THREE.ShaderMaterial; private readonly even: THREE.ShaderMaterial; private readonly last: THREE.ShaderMaterial;
   constructor({ renderer, uniforms }: LookPassContext) {
     if (!renderer.extensions.has('EXT_color_buffer_float')) throw Error('no exact distances on this device; the page\'s own contact shading stays');
     const make = (text: string) => passMaterial(text, { ...uniforms, ...this.own });
-    this.away = make(AWAY); this.coarse = make(COARSE); this.side = make(SIDE); this.walk = make(WALK); this.even = make(EVEN(false)); this.last = make(EVEN(true));
+    this.near = make(NEAR); this.walk = make(WALK); this.even = make(EVEN(false)); this.last = make(EVEN(true));
   }
   draw({ record: { occlusion: v }, renderer, map, fill, shot }: LookPassContext): THREE.Texture {
     const u = this.own, ratio = renderer.getPixelRatio(), scale = shadeScale(ratio, v.fine), lean = shadeLean(v.quality, ratio, shot);
     u.uReach.value.set(v.contactReach, v.contact, v.wideReach, v.wide); u.uThick.value = v.thickness; u.uStrength.value = v.strength; u.uLeast.value = v.least;
     u.uLines.value = lean ? 1 : 2; u.uSteps.value = lean ? Math.min(7, v.steps) : v.steps;
-    const away = map('shade-away', scale, EXACT), coarse = map('shade-coarse', scale / 4, EXACT), side = map('shade-side', scale, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+    const near = map('shade-near', scale, { ...EXACT, count: 2 }), [away, side] = near.textures; side.format = THREE.RGBAFormat; side.type = THREE.HalfFloatType;
     const a = map('shade-a', scale, ONE), b = map('shade-b', scale, ONE), last = map('shade', scale);
-    this.cells.value.set(away.width, away.height);
-    fill(this.away, away); u.tAway.value = away.texture;
-    fill(this.coarse, coarse); u.tCoarse.value = coarse.texture;
-    fill(this.side, side); u.tSide.value = side.texture;
+    this.cells.value.set(near.width, near.height);
+    fill(this.near, near); u.tAway.value = away; u.tSide.value = side;
     fill(this.walk, a); u.tShade.value = a.texture;
     fill(this.even, b); u.tShade.value = b.texture;
     fill(this.last, last);
     return last.texture;
   }
-  dispose() { for (const m of [this.away, this.coarse, this.side, this.walk, this.even, this.last]) m.dispose(); }
+  dispose() { for (const m of [this.near, this.walk, this.even, this.last]) m.dispose(); }
 }

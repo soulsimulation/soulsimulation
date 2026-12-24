@@ -22,7 +22,7 @@ void test('a world that says nothing keeps the page\'s own contact shading; one 
   const { look, scene, draw, filled } = view(true);
   assert.equal(screenShade.strength, 0); assert.equal(sceneFinish.has(scene), false);
   look.values({ occlusion: { strength: 1 } }); assert.equal(sceneFinish.get(scene)?.ownContact, true);
-  draw(); assert.deepEqual(filled, ['80x40', '20x10', '80x40', '80x40', '80x40', '80x40', 'canvas']);
+  draw(); assert.deepEqual(filled, ['80x40', '80x40', '80x40', '80x40', 'canvas']);
   look.dispose();
 });
 
