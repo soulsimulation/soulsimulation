@@ -1,8 +1,8 @@
 # Trial, never merged: #10448's mend, its check for a template change, and the west lake's punt on an older commit.
-name: trial-n6-punt
-on: { push: { branches: [trial/n6-punt] } }
+name: trial-n6-mend
+on: { push: { branches: [trial/n6-mend] } }
 permissions: { contents: read }
-concurrency: { group: trial-n6-punt, cancel-in-progress: true }
+concurrency: { group: trial-n6-mend, cancel-in-progress: true }
 env:
   BRAIN_MODE: fake
   CARGO_INCREMENTAL: '0'
