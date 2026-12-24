@@ -5372,7 +5372,7 @@ impl Engine {
                     self.activities.stream.truncate(said);
                     // The fifth order: a holder whose part would stand held by too few (B18) is not refused. Its leave
                     // is kept and the part is laid down first, under the leave, as its holder would lay it.
-                    // #9983: while its build brings what braces the part, it holds on and nothing is laid down.
+                    // #9983: where that is refused and its build brings what braces the part, it holds on instead.
                     if matches!(r.name, "support.none" | "support.holders") {
                         if self.leaves_once_braced(live, activity, a, now)? {
                             return Ok(());

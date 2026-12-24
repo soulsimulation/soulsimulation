@@ -273,36 +273,67 @@ fn i9983_a_holder_with_no_room_to_lay_its_frame_down_leaves_once_enough_have_joi
     assert_eq!(got.kind, 1, "{got:?}");
 }
 
+/// Leaves only the frames and `beams` of the beams, these far off, so that there is room to lay a frame down.
+fn frames_and(beams: i64, w: &Seeded, stock: &BTreeMap<String, Id>) -> Vec<Op> {
+    let mut far = 0;
+    let ops = stock.iter().filter(|(s, _)| !s.starts_with("frame"));
+    ops.map(|(s, id)| {
+        let node = Ref::Node(*id);
+        if !s.starts_with("beam") || far == beams {
+            return Op::Remove { node };
+        }
+        far += 1;
+        let (x, z) = (testworld::SITE_X - 5_500 - 500 * far, testworld::YARD_Z);
+        Op::Move {
+            node,
+            at: Spot {
+                slot: None,
+                position: Vec3::new(x * 1000, 0, z * 1000),
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: w.ground,
+                    height: 0,
+                },
+            },
+        }
+    })
+    .collect()
+}
+
+/// `one` asks to leave where there is room to lay its frame down: that happens as it always did, nobody takes up what
+/// lies there meanwhile, and it is told of no wait for the others.
+fn laid_down_first(mut up: Up) {
+    let one = up.held[0];
+    let since = logged_all(&up.b.w).len();
+    up.asks_to_leave(one.body);
+    up.gone(one, 60, |t| {
+        for (crew, h) in holds(t) {
+            let frames = up.held.map(|x| x.part);
+            assert!(frames.contains(&h.load), "{} took {h:?}", show(crew));
+        }
+    });
+    let told = up.told(one.crew, since);
+    assert!(!told.iter().any(|n| n == BRACING), "{told:?}");
+    assert_eq!(up.stock_of(one.place), None);
+    let got = socket_end(&mut up.hand(one.body).s);
+    assert_eq!(got.kind, 1, "{got:?}");
+}
+
+/// One beam lies ready for the four places that brace the frames, all of which take its kind: with it in, the frame
+/// would neither stand by itself nor could it be laid down any more.
+#[test]
+fn i9983_with_one_beam_for_four_places_a_holder_lays_its_frame_down_and_leaves() {
+    laid_down_first(Up::build("leave-braces-one", DECK, |w, stock| {
+        frames_and(1, w, stock)
+    }));
+}
+
 /// Only the frames and the beams lie there, the beams far off, so there is room to lay a frame down. The two who hold
 /// nothing leave, a holder asks, and as its frame turns down the two join again: enough to brace it, and too late. It
 /// comes all the way down, nobody picks up a beam meanwhile, and the holder goes.
 #[test]
 fn i9983_a_frame_on_its_way_down_comes_down_although_enough_have_joined() {
-    let mut up = Up::build("leave-braces-down", DECK, |w, stock| {
-        let mut far = 0;
-        let ops = stock.iter().filter(|(s, _)| !s.starts_with("frame"));
-        ops.map(|(s, id)| {
-            let node = Ref::Node(*id);
-            if !s.starts_with("beam") {
-                return Op::Remove { node };
-            }
-            far += 1;
-            let (x, z) = (testworld::SITE_X - 5_500 - 500 * far, testworld::YARD_Z);
-            Op::Move {
-                node,
-                at: Spot {
-                    slot: None,
-                    position: Vec3::new(x * 1000, 0, z * 1000),
-                    orientation: Quat::IDENTITY,
-                    support: Support::Surface {
-                        surface: w.ground,
-                        height: 0,
-                    },
-                },
-            }
-        })
-        .collect()
-    });
+    let mut up = Up::build("leave-braces-down", DECK, |w, stock| frames_and(4, w, stock));
     let (one, free) = (up.held[0], up.free());
     up.free_ones("activity:leave", &free);
     up.asks_to_leave(one.body);
@@ -331,20 +362,7 @@ fn i9983_a_frame_on_its_way_down_comes_down_although_enough_have_joined() {
 /// frame laid down first, within a minute.
 #[test]
 fn i9983_with_nothing_to_brace_it_a_holder_lays_its_frame_down_and_leaves() {
-    let mut up = Up::build("leave-braces-none", DECK, |_, stock| {
-        let ops = stock.iter().filter(|(s, _)| !s.starts_with("frame"));
-        ops.map(|(_, id)| Op::Remove {
-            node: Ref::Node(*id),
-        })
-        .collect()
-    });
-    let one = up.held[0];
-    let since = logged_all(&up.b.w).len();
-    up.asks_to_leave(one.body);
-    up.gone(one, 60, |_| ());
-    let told = up.told(one.crew, since);
-    assert!(!told.iter().any(|n| n == BRACING), "{told:?}");
-    assert_eq!(up.stock_of(one.place), None);
-    let got = socket_end(&mut up.hand(one.body).s);
-    assert_eq!(got.kind, 1, "{got:?}");
+    laid_down_first(Up::build("leave-braces-none", DECK, |w, stock| {
+        frames_and(0, w, stock)
+    }));
 }
