@@ -19,6 +19,11 @@ fn seeded(tag: &str) -> Line {
 
 /// The same with `cars` behind the first one, and `souls` Souls.
 fn seeded_long(tag: &str, cars: &[&str], souls: u64) -> Line {
+    seeded_cost(tag, cars, souls, 0, &[])
+}
+
+/// TRIAL: among `small` things in the town and a hundred beside the rails, with these carpets.
+fn seeded_cost(tag: &str, cars: &[&str], souls: u64, small: usize, carpets: &[(String, [i64; 2])]) -> Line {
     let rails: Vec<String> = RAILS
         .iter()
         .map(|[x, z]| format!("[{x}000,{z}000]"))
@@ -34,6 +39,14 @@ fn seeded_long(tag: &str, cars: &[&str], souls: u64) -> Line {
     };
     let solid = |[x, z]: [i64; 2], y: i64| format!("[0,0,{},{},0,0,{y},0,0]", x / 1000, z / 1000);
     // A hand's breadth from where it stands at the near stop, with the doors of them all abreast of it.
+    let beside = (0..50).map(|k| [-79_000 + 2_000 * k, -96_000]);
+    let beside = beside.chain((0..43).map(|k| [56_000, -145_000 - 2_000 * k]));
+    for (k, at) in beside.enumerate().filter(|_| small > 0) {
+        add(&format!("b{k}"), "plinth", at, 0, "[0,0,600,600,0,0,1000,0,0]".into());
+    }
+    for (id, at) in carpets {
+        add(id, "round-carpet", *at, 0, "[0,0,1580,1600,0,0,50,0,0]".into());
+    }
     let mut x = if cars.len() > 2 { -35_000 } else { -41_000 };
     add(
         "engine",
@@ -56,12 +69,16 @@ fn seeded_long(tag: &str, cars: &[&str], souls: u64) -> Line {
         ("locomotive", "point"),
         ("rail-wagon", "point"),
         ("tram-stop", "point"),
+        ("plinth", "point"),
+        ("round-carpet", "point"),
     ];
     let entries = ["locomotive", "rail_wagon", "tram_stop"].map(|k| format!("vehicles/{k}.json"));
     let entries: Vec<&str> = entries.iter().map(String::as_str).collect();
+    let entries: Vec<&str> = entries.into_iter().chain(["floors/round_carpet.json"]).collect();
     let ids: Vec<&str> = (["way", "engine", "near", "far"].iter().chain(cars))
         .copied()
         .collect();
+    let ids: Vec<&str> = ids.into_iter().chain(carpets.iter().map(|c| c.0.as_str())).collect();
     made(
         tag,
         &entries,
@@ -69,7 +86,7 @@ fn seeded_long(tag: &str, cars: &[&str], souls: u64) -> Line {
         &things,
         &ids,
         "engine",
-        ((-48, -108), souls, 0),
+        ((-48, -108), souls, small),
     )
 }
 
@@ -655,4 +672,58 @@ fn i10182_two_on_one_ring_never_take_each_others() {
     let rose = alone(&mut ada, "eden:rise");
     assert_eq!(rose.kind, 1, "she gets off there: {rose:?}");
     assert!(off(&l, a, THERE) < 8_000, "by the stop");
+}
+
+/// TRIAL, never merged: what a whole train costs with two Souls, and with fifty of whom twenty sit on things.
+#[test]
+#[ignore = "a measurement"]
+fn i10182_measures_a_whole_train() {
+    const FOUR: [&str; 4] = ["car_1", "car_2", "car_3", "car_4"];
+    let carpets: Vec<(String, [i64; 2])> = (0..20)
+        .map(|k| (format!("carpet_{k}"), [-48_000 + 4_000 * (k % 10), -114_000 - 6_000 * (k / 10)]))
+        .collect();
+    for souls in [2u64, 50] {
+        let l = seeded_cost(&format!("line-cost-{souls}"), &FOUR, souls, 10_000, &carpets);
+        let path = l.w.dir.join("mark");
+        let said = path.to_str().unwrap();
+        let (server, _) = l.serve_in(&[], &[("WORLDD_TEST_CLOCK", "1"), ("WORLDD_TRIAL_MARK", said)]);
+        let mark = |what: &str| {
+            let new = path.with_extension("new");
+            std::fs::write(&new, format!("{souls} Souls, {what}")).unwrap();
+            std::fs::rename(&new, &path).unwrap();
+            while path.exists() {
+                pass(&l.w, Duration::from_millis(50));
+            }
+            pass(&l.w, Duration::from_millis(200));
+            for line in server.lines.try_iter().filter(|l| l.contains("TRIAL cost")) {
+                println!("{line}");
+            }
+        };
+        let lap = |what: &str| {
+            l.at("near");
+            mark("before");
+            l.at("far");
+            l.at("near");
+            pass(&l.w, Duration::from_secs(5));
+            mark(what);
+        };
+        let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+        let a = goes(&l, &mut ada, [-45_000, -103_000]);
+        l.at("near");
+        boards_on(&l, l.ids["car_1"], &mut ada, a);
+        lap("a lap, nobody on a thing but the rider");
+        if souls > 2 {
+            let mut hands = Vec::new();
+            for (k, (name, [x, z])) in carpets.iter().enumerate() {
+                let mut one = Hand::new(&l.socket, &l.w, l.w.souls[k + 2]);
+                goes(&l, &mut one, [x + 2_500, z + 2_500]);
+                let got = one.act("eden:sit", l.ids[name.as_str()], BTreeMap::new());
+                assert_eq!(got.kind, 1, "{k} sits down: {got:?}");
+                hands.push(one);
+            }
+            lap("a lap, twenty more sit on things");
+        }
+        println!("#10182 there and back takes {} s", l.table().period / M);
+        drop(server);
+    }
 }
