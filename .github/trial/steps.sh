@@ -4,6 +4,9 @@ case "$1" in
     say worldd-check cargo check -p worldd --all-targets --locked
     say clippy cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
     say wasm-check cargo clippy -p replica --target wasm32-unknown-unknown --locked -- -D warnings ;;
+  new)
+    say landing cargo test -p worldd --test landing_stranger --locked --no-fail-fast -- i9369 i9568 --nocapture --test-threads=4
+    say edit-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932 --nocapture --test-threads=2 ;;
   way) say sim-driven cargo test -p sim --lib --locked --no-fail-fast -- courses::driven --nocapture ;;
   ride) say worldd-driven cargo test -p worldd --test driven --locked --no-fail-fast -- --nocapture --test-threads=5 ;;
   cost) say sim-release cargo test --release -p sim --lib --locked -- courses::driven --nocapture --test-threads=1 ;;

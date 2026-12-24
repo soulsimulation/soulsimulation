@@ -37,11 +37,11 @@ jobs:
           restore-keys: v2-cargo-deps-${{ runner.os }}-
       - name: Does it compile, and say no word it may not
         run: bash .github/trial/run.sh compile
+      - name: What is put down and let go
+        run: bash .github/trial/run.sh new
       - name: The rides in a served world
         run: bash .github/trial/run.sh ride
       - name: The ways a thing finds
         run: bash .github/trial/run.sh way
       - name: What was there before
         run: bash .github/trial/run.sh same
-      - name: How long a search takes, built for release
-        run: bash .github/trial/run.sh cost
