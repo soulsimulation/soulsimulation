@@ -91,6 +91,11 @@ fn seeded(tag: &str, stops: &[&str]) -> Line {
 
 /// [`seeded`], with `more` things, each with its id.
 fn seeded_with(tag: &str, stops: &[&str], more: &[(&str, String)]) -> Line {
+    seeded_among(tag, stops, more, 0)
+}
+
+/// [`seeded_with`], among `small` small things in the town.
+fn seeded_among(tag: &str, stops: &[&str], more: &[(&str, String)], small: usize) -> Line {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
@@ -103,7 +108,8 @@ fn seeded_with(tag: &str, stops: &[&str], more: &[(&str, String)]) -> Line {
         let name = Path::new(f).file_name().unwrap();
         std::fs::copy(root.join(f), entries.join(name)).expect("a shipped entry");
     }
-    let mut f = json::parse(&testworld::generate(1, 0).expect("the test world").text).unwrap();
+    let town = testworld::generate(1, small).expect("the test world");
+    let mut f = json::parse(&town.text).unwrap();
     let json::Value::Obj(top) = &mut f else {
         panic!("facts")
     };
@@ -167,8 +173,12 @@ impl Line {
     /// Serves the world on the test clock, `args` more; what it said of its start.
     fn serve(&self, args: &[&str]) -> (Served, String) {
         // Each map the walkers get of it is held against the one a start builds from the world as it is then.
-        let envs = [("WORLDD_TEST_CLOCK", "1"), ("WORLDD_TEST_MAP", "1")];
-        let s = serve_args(&self.w, &self.socket, None, args, &envs);
+        self.serve_in(args, &[("WORLDD_TEST_CLOCK", "1"), ("WORLDD_TEST_MAP", "1")])
+    }
+
+    /// [`Line::serve`] in the environment `envs`, the test clock's among it.
+    fn serve_in(&self, args: &[&str], envs: &[(&str, &str)]) -> (Served, String) {
+        let s = serve_args(&self.w, &self.socket, None, args, envs);
         CLOCKED.lock().unwrap().insert(self.socket.clone());
         let clock = TestClock {
             path: self.socket.with_extension("clock"),
@@ -503,6 +513,31 @@ fn i10182_two_strangers_ride_and_get_off_at_different_stops() {
         (rose.kind, rose.reason.as_str()),
         (2, "boarding-frame-away")
     );
+    // Who asks for a place in it now hears of the stop nearest to them, and in how many seconds it stands there.
+    let (asks, at) = (l.now(), l.seat(b).2);
+    let near = |s: &&(&str, [i64; 2], i64)| {
+        let [x, z] = s.1.map(|mm| mm * 1_000);
+        (at.x - x).pow(2) + (at.z - z).pow(2)
+    };
+    let near = STOPS.iter().min_by_key(near).expect("a stop").0;
+    let away = bea.act("eden:board", l.bus, BTreeMap::new());
+    println!("#10182 one asks for it as it is away: {}", away.detail);
+    assert_eq!(
+        (away.kind, away.reason.as_str()),
+        (2, "boarding-frame-away")
+    );
+    let stop = replica::world_model::show(l.ids[near]);
+    assert!(away.detail.contains(&stop), "{near} is {stop}: {away:?}");
+    for said in [&rose.detail, &away.detail] {
+        assert!(!said.contains(" us"), "seconds, for a Soul: {said}");
+    }
+    let said = away.detail.split_once("stands there in ").expect("a time").1;
+    let s: i64 = said.split(' ').next().unwrap().parse().expect("seconds");
+    let comes = l.table().next(asks, None, 8);
+    let k = l.says().calls.iter().position(|c| c.stop == l.ids[near]);
+    let station = l.says().calls[k.expect("its stop")].station;
+    let there = comes.iter().find(|c| c.station == station).expect("comes");
+    assert!((asks + s * M - there.arrives).abs() <= M, "in {s} s: {there:?}");
 
     // The walkers' ground had it while it stood there, and has the ground it left again.
     let cut = maps(&server);
@@ -1027,8 +1062,13 @@ fn i10182_one_whose_entry_lost_its_line_comes_to_a_stand() {
 #[test]
 fn i10182_nothing_is_put_where_it_is_or_is_about_to_go() {
     let l = seeded("line-put", &ALL);
-    plant(&l.w, &[l.ids["stop_3"]], replica::who_may::F_ACCESS, Value::Uint(2));
-    plant(&l.w, &[l.ids["stop_3"]], replica::who_may::F_OWNER, l.w.souls[1].to_value());
+    // Served once: its log has its first part.
+    let (first, _) = l.serve(&[]);
+    pass(&l.w, Duration::from_secs(1));
+    drop(first);
+    let (stop, soul) = (l.ids["stop_3"], l.w.souls[1].to_value());
+    plant(&l.w, &[stop], replica::who_may::F_ACCESS, Value::Uint(2));
+    plant(&l.w, &[stop], replica::who_may::F_OWNER, soul);
     let (_server, _) = l.serve(&[]);
     let said = l.until("it is laid", |c| !c.calls.is_empty());
     let named: Vec<Id> = said.calls.iter().map(|c| c.stop).collect();
@@ -1065,4 +1105,29 @@ fn i10182_nothing_is_put_where_it_is_or_is_about_to_go() {
     let got = put(90, "where it stood", [stood.x, stood.z]);
     assert_eq!(got.kind, 1, "{got:?}");
     l.at("stop_2");
+}
+
+/// What the walkers' maps at its stops cost in a town of ten thousand things: a measurement.
+#[test]
+#[ignore = "a measurement, by hand and in a release build: cargo test --release … -- --ignored i10182_measures"]
+fn i10182_measures_the_maps_at_its_stops_in_a_large_town() {
+    for small in [0, 10_000] {
+        let l = seeded_among(&format!("line-large-{small}"), &ALL, &[], small);
+        let (server, _) = l.serve_in(&[], &[("WORLDD_TEST_CLOCK", "1")]);
+        let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+        let a = goes(&l, &mut ada, [EDGES[1] + 6_000, -98_000]);
+        l.at("stop_1");
+        boards(&l, &mut ada, a);
+        for name in ["stop_2", "stop_3", "stop_4", "stop_1"] {
+            l.at(name);
+        }
+        pass(&l.w, Duration::from_secs(2));
+        let health = std::fs::read_to_string(l.w.dir.join("health.json")).unwrap_or_default();
+        let maps = health.split_once("\"owed_maps\":").map_or("", |(_, o)| o);
+        println!(
+            "#10182 among {small} small things: {:?}",
+            maps.split_once('}').map(|(m, _)| m)
+        );
+        drop(server);
+    }
 }
