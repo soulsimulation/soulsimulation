@@ -10,7 +10,8 @@ const Q = 2 ** 30, bytes = (v: unknown) => new TextEncoder().encode(JSON.stringi
 const node = (id: string, kind: string, pos: number[] = [0, 0, 0], extra = {}) => ({ id, kind, parent: 'root', pos: pos.map((v) => v * 1e6), rot: [Q, 0, 0, 0], slot: null, ...extra }) as unknown as NodeRec;
 const root = node('root', 'souls:world', [0, 0, 0], { parent: null });
 const world = (...nodes: NodeRec[]) => new Map([root, ...nodes].map((n) => [n.id, n]));
-const said = (then: Map<string, NodeRec>, now: Map<string, NodeRec>) => Object.fromEntries([...thingsThen(then, now)].map(([id, t]) => [id, [t.pose?.p.map((v) => +v.toFixed(3)) ?? null, t.same]]));
+const all = <T>(g: Generator<void, T>): T => { for (;;) { const r = g.next(); if (r.done) return r.value; } };
+const said = (then: Map<string, NodeRec>, now: Map<string, NodeRec>) => Object.fromEntries([...all(thingsThen(then, now))].map(([id, t]) => [id, [t.pose?.p.map((v) => +v.toFixed(3)) ?? null, t.same]]));
 
 test('what was placed, taken away or moved since differs; what stands where it stood does not', () => {
   const then = world(node('a.1', 'x:bench', [1, 0, 1]), node('a.2', 'x:tree', [2, 0, 2]), node('a.3', 'x:bench', [3, 0, 3]), node('a.4', 'x:bench', [4, 0, 4], { origin: 'e_abcd1234' }));
@@ -56,6 +57,19 @@ test('today\'s house goes in the frame the old bath comes, not before its pictur
   assert.deepEqual([past.at(6e6, host, from, {}, {}, () => 0)[BATH].pose!.p, past.at(2e6, host, from, {}, {}, () => 0)[BATH].pose!.p, made.length], [[7, 0, 0], [1, 0, 0], 1]);
   assert.equal(past.at(3e6, host, null)[BATH].made !== undefined, true, 'while the next window is read, what is drawn stays');
   assert.deepEqual([past.at(null, host, null), made[0].gone], [{}, 1]);
+});
+
+test('a large world is worked out over frames, once; a jump to another window begins again', () => {
+  const { host } = page(), many = world(...Array.from({ length: 9000 }, (_, i) => node(`m.${i}`, 'x:bench', [i, 0, 0]))), now = new Map([...many, ['m.x', node('m.x', 'x:house', [1, 0, 1])]]);
+  let ms = 0, frames = 0, read = 0;
+  const from = { changes: [], parts: { recorded: { *nodesAt() { for (const n of many.values()) { read++; yield n; } }, hasSamples: () => false } } } as unknown as PastWindow, past = new ThingsPast(() => now), clock = () => (ms += 1);
+  while (!past.at(1, host, from, {}, {}, clock)[entityId('m.x')] && frames < 200) frames++;
+  assert.ok(frames > 5 && frames < 60, `${frames} frames`);
+  assert.equal(read, 9001, 'read once');
+  // half way through one, the slider goes to another window: that one is shown, of the first no more is read
+  const again = new ThingsPast(() => now), other = page().from; read = 0;
+  again.at(1, host, from, {}, {}, clock); const had = read; for (let i = 0; i < 200; i++) again.at(1e6, host, other, {}, {}, clock);
+  assert.deepEqual([read, had < 9001, again.at(1e6, host, other, {}, {}, clock)[entityId('m.5')]?.pose], [had, true, null], 'none of the benches stood at the moment asked for last');
 });
 
 test('what a hand\'s record says of a thing stands over this; a load is where its hands have it; far things are not made', () => {

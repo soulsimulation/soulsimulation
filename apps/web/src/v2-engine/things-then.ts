@@ -33,7 +33,7 @@ export type ThenHost = {
 };
 
 const plain = (kind: string) => kind.split('@')[0];
-const NEAR_M = 0.01, NEAR_RAD = 0.01, MAKE_MS = 6, AGAIN_MS = 500, KEPT = 300;
+const NEAR_M = 0.01, NEAR_RAD = 0.01, MAKE_MS = 6, AGAIN_MS = 500, KEPT = 300, STEP = 200;
 const list = (a: readonly number[] | undefined, b: readonly number[] | undefined) => a === b || (!!a && !!b && a.length === b.length && a.every((v, i) => v === b[i]));
 /** What says where a record stands in its frame, and what says its shape. */
 const stands = (a: NodeRec, b: NodeRec) => a.parent === b.parent && (a.slot ?? null) === (b.slot ?? null) && list(a.pos, b.pos) && list(a.rot, b.rot);
@@ -51,8 +51,9 @@ const quat = (yaw: number, tilt?: readonly number[]): Pose['q'] => {
  *  it, moved there, is what it looked like. */
 export type Differs = { node: string; pose: Pose | null; same: boolean };
 
-/** The things of the world that are not `now` as they were `then`, by the layer's id. Both whole worlds, by node id. */
-export function thingsThen(then: Nodes, now: Nodes): Map<string, Differs> {
+/** The things of the world that are not `now` as they were `then`, by the layer's id. Both whole worlds, by node id. In
+ *  steps: a world of 10,000 records takes some 10 ms, most of a frame. */
+export function* thingsThen(then: Nodes, now: Nodes): Generator<void, Map<string, Differs>> {
   // a thing stands elsewhere when its own record, or any frame it is in, does
   const moved = new Map<string, boolean>();
   const elsewhere = (id: string, depth = 0): boolean => {
@@ -78,8 +79,9 @@ export function thingsThen(then: Nodes, now: Nodes): Map<string, Differs> {
     if (out.has(eid) && !p) return;
     out.set(eid, { node: id, pose: p && { p: p.p, q: quat(p.yaw, p.tilt) }, same: like });
   };
-  for (const [id, n] of then) if (there(n)) look(id);
-  for (const [id, n] of now) if (there(n) && !there(then.get(id))) look(id);
+  let k = 0;
+  for (const [id, n] of then) { if (there(n)) look(id); if (++k % STEP === 0) yield; }
+  for (const [id, n] of now) { if (there(n) && !there(then.get(id))) look(id); if (++k % STEP === 0) yield; }
   return out;
 }
 
@@ -138,6 +140,8 @@ export class ThingsPast {
   /** What is drawn, and what is drawn next, once its pictures are made. */
   private shown: Shown | null = null;
   private next: Shown | null = null;
+  /** What differs at the moment asked for, being worked out. */
+  private work: { steps: Generator<void, Shown> } | null = null;
   private seen: { from: PastWindow; change: number; size: number; at: number } | null = null;
   /** The pictures made, by what they show: kept while one looks back, to go to and fro. */
   private readonly kept = new Map<string, Kept>();
@@ -148,9 +152,10 @@ export class ThingsPast {
    *  holds the moment; without one (it is being read) what is drawn stays. */
   at(us: number | null, host: ThenHost, from: PastWindow | null | undefined, held: PastThings = {}, loads: Readonly<Record<string, Pose>> = {}, clock = () => performance.now()): PastThings {
     const now = us === null ? null : this.now();
-    if (us === null || !now || !host.worldNow()) { if (this.shown || this.next) this.clear(); return held; }
+    if (us === null || !now || !host.worldNow()) { if (this.shown || this.next || this.work) this.clear(); return held; }
     const until = clock() + MAKE_MS;
     if (from) this.look(us, from, now, clock());
+    while (this.work && !this.next && clock() < until) { const r = this.work.steps.next(); if (r.done) { this.next = r.value; this.work = null; } }
     if (this.next && this.make(this.next, host, now, until, clock)) { this.shown = this.next; this.next = null; this.forget(); }
     const s = this.shown;
     if (!s?.things.size) return held;
@@ -167,14 +172,19 @@ export class ThingsPast {
     return { ...out, ...held };
   }
 
-  /** What differs is worked out again when the moment shown passes a change, and twice a second for what today's stream says. */
+  /** What differs is worked out again when the moment shown passes a change, and twice a second for what today's stream says.
+   *  What is under way is finished first, so a quick run of changes always shows one of them; a jump to another window is not. */
   private look(us: number, from: PastWindow, now: Nodes, ms: number) {
     const change = from.changes.reduce((k, at) => k + (at <= us ? 1 : 0), 0), was = this.seen;
-    if (was && was.from === from && was.change === change && was.size === now.size && ms - was.at < AGAIN_MS) return;
+    if (was && was.from === from && ((was.change === change && was.size === now.size && ms - was.at < AGAIN_MS) || this.work || this.next)) return;
     this.seen = { from, change, size: now.size, at: ms };
-    const then = new Map<string, NodeRec>();
-    for (const n of from.parts.recorded.nodesAt(us)) then.set(n.id, n);
-    this.next = { things: then.size ? thingsThen(then, now) : new Map(), then, from, pictures: new Map(), made: new Map() };
+    this.next = null;
+    this.work = { steps: (function* () {
+      const then = new Map<string, NodeRec>();
+      let k = 0;
+      for (const n of from.parts.recorded.nodesAt(us)) { then.set(n.id, n); if (++k % (STEP * 5) === 0) yield; }
+      return { things: then.size ? yield* thingsThen(then, now) : new Map(), then, from, pictures: new Map(), made: new Map() };
+    })() };
   }
 
   /** Makes the pictures `s` needs near the camera, until `until`; whether it has them all. */
@@ -208,6 +218,6 @@ export class ThingsPast {
   private clear() {
     for (const k of this.kept.values()) k.made?.dispose();
     this.kept.clear();
-    this.shown = this.next = this.seen = null;
+    this.shown = this.next = this.seen = this.work = null;
   }
 }
