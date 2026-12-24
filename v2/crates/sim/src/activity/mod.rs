@@ -461,7 +461,7 @@ pub const CLAIMS_NOT_RESTORED: &str = "souls:claims-not-restored";
 /// A started parent whose live memberships authorize child work. It owns no body drivers; each working child
 /// takes its own claims. This persistent boolean (1 true, absent false) is restored with F_STATE, never used as a progress cursor.
 pub const F_MEMBER_SCOPE: u64 = 159;
-/// Why a started membership scope's work waits now (#8717). The world writes the record [`wait_record`]
+/// Why a membership scope's work waits now (#8717), or how many more it needs to start (#10180). The world writes the record [`wait_record`]
 /// makes in the same effect as `souls:member-waiting`, omitting identities on the node for interrupted
 /// deliveries. A member reads this field with `look`. The world reads it back only to empty it when a
 /// wait ends, including after a restart or the departure of the last member.
@@ -2189,7 +2189,7 @@ impl Activities {
         )
     }
 
-    /// A started activity's current reason it cannot advance; public evidence, never a script cursor. An empty reason
+    /// An activity's current reason it cannot advance, or start; public evidence, never a script cursor. An empty reason
     /// says it waits no more. `tested` (#8717): what the refusal was tested against, where it states that, in the
     /// record's own fields ([`wait_record`]). `said.kept`: the same record is written on the activity's node
     /// ([`F_MEMBER_WAIT`]) in this effect, for a membership scope's own work. A point-in-time observation can name a
@@ -2209,8 +2209,10 @@ impl Activities {
             name: "activity-missing",
             detail: show(activity),
         })?;
-        // An empty reason takes the wait back, whatever the activity's state: a field never outlives its wait.
-        if live.node.state != State::Started && !reason.name.is_empty() {
+        // An empty reason takes the wait back, whatever the activity's state: a field never outlives its wait. Before it
+        // starts there is one thing to wait for: more members (#10180).
+        let to_start = matches!(tested, Some(Tested::Members { .. }));
+        if live.node.state != State::Started && !reason.name.is_empty() && !to_start {
             return refuse("activity-not-started", show(activity));
         }
         let mut record = wait_record(reason, tested);
