@@ -292,9 +292,8 @@ fn search_counted(
         off(e.0, to).max(back_to.map_or(0, |t| off(e.1, t)))
     };
     let goal = |e: Ends| {
-        let free = |b: Xz| {
-            way(fixed, load, e, (to, b), &[]).is_ok() && bodies_clear(fixed, e, (to, b))
-        };
+        let free =
+            |b: Xz| way(fixed, load, e, (to, b), &[]).is_ok() && bodies_clear(fixed, e, (to, b));
         left(e) <= STEP && back_to.is_none_or(free)
     };
     let guess = |e: Ends| GREED * left(e);
