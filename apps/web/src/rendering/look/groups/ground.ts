@@ -10,7 +10,7 @@ import { GroundDetail } from '../ground/detail.ts';
 import { GroundMap, regionFor, type MapThing } from '../ground/map.ts';
 import { Drift } from '../ground/drift.ts';
 import { meets, Still, type Square } from '../ground/still.ts';
-import { GroundStones } from '../ground/stones.ts';
+import { GroundStones, landBase } from '../ground/stones.ts';
 import { arrivalOver } from '../../../arrival-marks.ts';
 import { BEHIND_MS, behindCard } from '../behind-card.ts';
 import { farBy } from '../ground/far-desk.ts';
@@ -32,12 +32,16 @@ export const ground = {
   rocks: [] as string[], instead: [] as string[],
   /** Relief of the wind's ripples, of the broken crust, of trodden lumps and of single grains; 1: as in nature. */
   ripples: 0, crust: 0, lumps: 0, grains: 0,
+  /** How much of it is left while the sun stands at 10 degrees or lower; all of it from 30 degrees on. */
+  lowSun: 1,
   /** Grains that flash against the sun. */
   sparkle: 0,
   /** Flat slabs of rock that the sand leaves bare here and there. */
   bedrock: 0,
   /** Stones up to 30 cm, none higher than a foot steps over; 1: a stony plain. */
   stones: 0,
+  /** How many more of them lie beside buildings and other things, 0 to 1. At 0 the bare gaps between their fields go on up to a wall. */
+  stonesNear: 0.5,
   /** Their colours, the commonest first; none: like the ground, darker. */
   stoneColors: [] as string[],
   /** Metres: how far two grounds run into one another. */
@@ -202,7 +206,7 @@ registerLookFrame({
     if (!detail) { detail = new GroundDetail(1024, Math.min(4, renderer.capabilities.getMaxAnisotropy())); detail.draw(renderer); u.uGroundDetail.value = detail.texture; }
     map ??= new GroundMap();
     if (changed) {
-      u.uGroundRelief.value.set(v.ripples, v.crust, v.lumps, v.grains); u.uGroundMix.value.set(v.border, v.dust, 0, v.sand); u.uGroundMore.value.set(v.sparkle, Math.cos(wind), Math.sin(wind), v.bedrock);
+      u.uGroundRelief.value.set(v.ripples, v.crust, v.lumps, v.grains); u.uGroundMix.value.set(v.border, v.dust, v.lowSun, v.sand); u.uGroundMore.value.set(v.sparkle, Math.cos(wind), Math.sin(wind), v.bedrock);
       u.uGroundCoarse.value = v.coarse; u.uGroundDust.value.set(v.dustColor); u.uGroundSand.value.set(v.sandColor); u.uGroundRock.value.set(v.rockColor); u.uGroundOwn.value.set(v.own, v.ownTended, 1, v.tendedLight); lookedAt = -Infinity; afresh = true;
     }
     sun.copy(light.sun.position).sub(light.sun.target.position).normalize(); u.uGroundSun.value.copy(sun);
@@ -229,7 +233,7 @@ registerLookFrame({
     map.step(shot ? Infinity : now + (map.version ? NOTES_MS : FIRST_MS));
     if (map.version !== shown) {
       shown = map.version; const r = map.region;
-      if (r) { u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundLand.value = map.land.texture; u.uGroundBend.value = map.bend.texture; u.uGroundRegion.value.set(r.x, r.z, 1 / r.size, u.uGroundRegion.value.w); laidAt ||= now; }
+      if (r) { u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundLand.value = map.land.texture; u.uGroundBend.value = map.bend.texture; u.uGroundRegion.value.set(r.x, r.z, 1 / r.size, u.uGroundRegion.value.w); landBase.value = r.base; laidAt ||= now; }
     }
     if (laidAt && u.uGroundRegion.value.w < 1) u.uGroundRegion.value.w = laidOn(now - laidAt, shot);
     if (map.region) { u.uGroundFar.value = map.far.texture; u.uGroundFarAt.value.copy(map.farAt); }
@@ -250,7 +254,7 @@ registerLookFrame({
     if (v.stones > 0) {
       if (!stones) { tail = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); tail.name = 'look ground tail'; tail.defines = { ...tail.defines, GROUND_TAIL: '' }; grounds.add(tail); stones = new GroundStones(tail); scene.add(stones.group); }
       stones.light(sun, direct > 0 ? Math.min(0.9, direct / (direct + rest + 0.25)) : 0, u.uGroundDust.value);
-      stones.update(map, camera.position, v.stones / Math.max(1, v.coarse), v.stoneColors.map((c) => new THREE.Color(c)), wind, until);
+      stones.update(map, camera.position, v.stones / Math.max(1, v.coarse), v.stoneColors.map((c) => new THREE.Color(c)), wind, until, v.stonesNear);
     } else if (stones) { stones.dispose(); tail?.dispose(); stones = null; }
     took = performance.now() - now;
   },

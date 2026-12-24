@@ -99,6 +99,7 @@ function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Co
     const co = Math.cos(part.turn), si = Math.sin(part.turn), p = g.attributes.position, q = g.attributes.normal, back = g.attributes.hollow, rock = (part.rock === undefined ? k + 50 : 9 + parts.length) + (alone ?? 0) * 5, // one outcrop, one stone
       r = hash(rock, 3, 5), t = 0.8 * hash(rock, 3, 6) + 0.2 * hash(k, 3, 7), even = Math.min(0.16, Math.cbrt(size.x * size.y * size.z)); // its skin is as fine on a boulder as on a stone
     if (palette.length) c.copy(palette[Math.min(palette.length - 1, Math.floor(r ** 1.4 * palette.length))]).multiplyScalar(0.85 + 0.45 * t); else c.setRGB(0.2, 0.16, 0.13);
+    if (alone !== undefined) c.multiplyScalar((0.14 + 0.03 * t) / Math.max(0.02, 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b)); // one that people stand before is never coal: darker than sand, no darker than a bed's soil
     tip.setFromAxisAngle(hinge.set(Math.sin(part.over ?? 0), 0, -Math.cos(part.over ?? 0)), part.lean ?? 0);
     // its outline from above laid on the one it had, by what stands out of the sand
     const now = alone === undefined || !part.reach ? null : reachOf(p.count, (i) => (p.getY(i) - from.y) * scale.y < -0.19 * size.y ? [0, 0] : [(p.getX(i) - from.x) * scale.x, (p.getZ(i) - from.z) * scale.z]);
@@ -131,6 +132,8 @@ type Swapped = { mesh: THREE.Mesh; geometry: THREE.BufferGeometry; material: THR
 const NEAR = 26, FINE = 9000, INSET = 0.025;
 /** Triangles for a rock that the world has placed singly; and metres within which sand is laid against rocks. */
 const SINGLE = 4000, SANDY = 30;
+/** Triangles for a copy that is not near, of `count` whose largest body is `large` metres long. The sun's map draws each once more. */
+export const farTriangles = (count: number, large: number) => Math.min(2000, Math.max(40000 / Math.max(1, count), 130 * large ** 1.5));
 type Close = { pool: THREE.InstancedMesh; mesh: THREE.InstancedMesh };
 /** Gives strewn rocks their stone, and takes it back. Works on what a mesh wears, so pools and single fields are alike. */
 export class Strewn {
@@ -174,7 +177,7 @@ export class Strewn {
   private *broken(g: THREE.BufferGeometry, palette: readonly THREE.Color[], count: number, alone: number | undefined): Generator<void, [THREE.BufferGeometry, THREE.BufferGeometry | null]> {
     const was = (g.index ? g.index.count : g.attributes.position.count) / 3; if (!count) return [yield* restoneWork(g, palette, Math.max(was, SINGLE), alone, 0), null];
     const large = Math.max(...bodiesOf(g).map(({ box }) => Math.max(box.max.x - box.min.x, box.max.z - box.min.z))); // what is large is seen from far
-    return [yield* restoneWork(g, palette, Math.min(2000, Math.max(40000 / count, 130 * large ** 1.5)), undefined, INSET), yield* restoneWork(g, palette, Math.max(was, FINE), undefined, 0)];
+    return [yield* restoneWork(g, palette, farTriangles(count, large), undefined, INSET), yield* restoneWork(g, palette, Math.max(was, FINE), undefined, 0)];
   }
   /** The copies near `eye`, each in its finer shape. Which they are is asked again after a few metres, or when `again`. */
   nearest(eye: THREE.Vector3, again: boolean) {

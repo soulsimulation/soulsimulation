@@ -32,9 +32,9 @@ export function hash(i: number, j: number, s: number): number {
 export const smooth = (a: number, b: number, v: number) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 export function noise(x: number, z: number, s: number) { const i = Math.floor(x), j = Math.floor(z), u = smooth(0, 1, x - i), v = smooth(0, 1, z - j); return (hash(i, j, s) * (1 - u) + hash(i + 1, j, s) * u) * (1 - v) + (hash(i, j + 1, s) * (1 - u) + hash(i + 1, j + 1, s) * u) * v; }
 /** How thick stones lie here, 0 to 1: in loose fields with bare places between, and thicker near what stands there. */
-export function thickness(x: number, z: number, near: number): number {
+export function thickness(x: number, z: number, near: number, gather = 0.5): number {
   const wide = noise(x / 23, z / 23, 5) * 0.55 + noise(x / 5.1, z / 5.1, 6) * 0.45;
-  return Math.min(1, 0.05 + smooth(0.46, 0.74, wide) ** 1.4 + smooth(0.12, 0.6, near) * 0.5);
+  return Math.min(1, 0.05 + smooth(0.46, 0.74, wide) ** 1.4 + smooth(0.12, 0.6, near) * gather);
 }
 
 /** A stone: a block broken along flat planes, its edges a little worn. About one unit in half length. Its faces are few and
@@ -81,6 +81,8 @@ export function tailGeometry(): THREE.BufferGeometry {
 }
 
 export const quiet = (mesh: THREE.Mesh, name: string) => { mesh.name = name; mesh.frustumCulled = false; mesh.castShadow = false; mesh.receiveShadow = true; mesh.raycast = () => {}; mesh.userData.cameraTransparent = true; mesh.userData.lookGround = true; };
+/** The heights in uGroundColour are over this. */
+export const landBase = { value: 0 };
 const shared = { uStoneSun: { value: new THREE.Vector4(1, 0, 1, 1) }, uStoneDust: { value: new THREE.Color(1, 1, 1) } };
 
 /** Rock: a skin, dust on what faces up. `reach`: gone at this many metres; 0: a shape that brings its own `stoneOwn` and `stoneKind`.
@@ -88,7 +90,7 @@ const shared = { uStoneSun: { value: new THREE.Vector4(1, 0, 1, 1) }, uStoneDust
 export function stoneMaterial(reach: number, near?: { eye: { value: THREE.Vector4 }; fine: boolean }): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0 }); m.name = 'look ground stone';
   m.onBeforeCompile = (shader) => {
-    const { uGroundColour, uGroundField, uGroundRegion, uGroundOwn } = groundUniforms; Object.assign(shader.uniforms, shared, { uGroundColour, uGroundField, uGroundRegion, uGroundOwn }, near ? { uStoneNear: near.eye } : {});
+    const { uGroundColour, uGroundField, uGroundRegion, uGroundOwn } = groundUniforms; Object.assign(shader.uniforms, shared, { uGroundColour, uGroundField, uGroundRegion, uGroundOwn, uGroundBase: landBase }, near ? { uStoneNear: near.eye } : {});
     shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${near ? 'uniform vec4 uStoneNear;' : ''}varying vec3 vStoneOwn; varying vec2 vStoneKind, vStoneAt;${reach ? '' : ' varying vec2 vStoneHigh; attribute vec3 stoneOwn; attribute vec4 stoneKind;'}`);
     if (!reach) shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
 vStoneOwn = stoneOwn; vStoneKind = stoneKind.xy; vStoneHigh = stoneKind.zw;
@@ -103,13 +105,13 @@ vStoneAt = ( modelMatrix * vec4( position, 1.0 ) ).xz;
     else shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n{ vec3 o = ( modelMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz; float s = 1.0 - smoothstep( ${(reach * 0.72).toFixed(2)}, ${reach.toFixed(2)}, distance( cameraPosition, o ) ); transformed *= s; vStoneAt = o.xz; vStoneOwn = position; vStoneKind = fract( o.xz * 7.31 ); }`);
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
 varying vec3 vStoneOwn; varying vec2 vStoneKind, vStoneAt;${reach ? '' : ' varying vec2 vStoneHigh;'} uniform vec3 uStoneDust;
-uniform sampler2D uGroundColour, uGroundField; uniform vec4 uGroundRegion, uGroundOwn;
+uniform sampler2D uGroundColour, uGroundField; uniform vec4 uGroundRegion, uGroundOwn; uniform float uGroundBase;
 ${GROUND_TINT}
 /** The dust here is that of the ground here: red on what lies in red soil, tan out in the open; and how high the ground lies. */
 float stoneLand = -30000.0;
 vec3 stoneDust() {
   vec2 at = ( vStoneAt - uGroundRegion.xy ) * uGroundRegion.z + 0.5; vec4 own = texture2D( uGroundColour, at ); float tended = texture2D( uGroundField, at ).a;
-  if ( uGroundRegion.w <= 0.0 || max( abs( at.x - 0.5 ), abs( at.y - 0.5 ) ) > 0.5 || own.a < -20000.0 ) return uStoneDust; stoneLand = own.a;
+  if ( uGroundRegion.w <= 0.0 || max( abs( at.x - 0.5 ), abs( at.y - 0.5 ) ) > 0.5 || own.a < -20000.0 ) return uStoneDust; stoneLand = own.a + uGroundBase;
   return groundTint( uStoneDust, own.rgb, mix( uGroundOwn.x, uGroundOwn.y, tended ) );
 }
 // noise on a turned lattice: its squares lie with no edge of the stone and no line of the screen
@@ -129,16 +131,16 @@ vec4 stoneSkin( vec3 p, float px ) {${reach ? `
   // the skin of a break: lumps some 8 cm apart, coarse grain, two cracks, then grit; each ends where the
   // picture could no longer show it
   vec4 skin = vec4( 0.30, 0.0, 0.0, 0.0 ); float torn = 0.35 + 0.65 * smoothstep( 0.35, 0.65, stoneNoise( STONE_TURN * p * 0.45 + 17.0 ).x );
-  float show = smoothstep( 0.45, 0.20, px * 2.1 ); vec3 bent = p; if ( show > 0.0 ) { vec4 n = stoneAt( p, vec3( 2.1 ), 0.0 ); bent += 0.02 * n.yzw; skin += 0.62 * show * torn * ( n - vec4( 0.5, 0.0, 0.0, 0.0 ) ); }
-  show = smoothstep( 0.45, 0.20, px * 5.3 ); if ( show > 0.0 ) skin += 0.50 * show * torn * ( stoneAt( bent, vec3( 5.3 ), 11.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );
+  float show = smoothstep( 0.45, 0.20, px * 2.1 ); vec3 bent = p; if ( show > 0.0 ) { vec4 n = stoneAt( p, vec3( 2.1 ), 0.0 ); bent += 0.02 * n.yzw; skin += 0.46 * show * torn * ( n - vec4( 0.5, 0.0, 0.0, 0.0 ) ); }
+  show = smoothstep( 0.45, 0.20, px * 5.3 ); float rough = smoothstep( 0.40, 0.62, stoneNoise( STONE_TURN * p * 0.7 + 61.0 ).x ); if ( show > 0.0 ) skin += 0.34 * show * rough * ( stoneAt( bent, vec3( 5.3 ), 11.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ); // coarse in patches, fine between them
   // two cracks, each on a bent sheet through the stone, open here and closed there
   show = smoothstep( 0.16, 0.05, px ); if ( show > 0.0 ) for ( float k = 0.0; k < 2.0; k += 1.0 ) {
     float turn = 6.283 * vStoneKind.x + 1.9 * k; vec3 way = normalize( vec3( cos( turn ), 0.7 * k - 0.25, sin( turn ) ) ); vec4 n = stoneAt( p, vec3( 0.55 ), 41.0 + 9.0 * k ), f = stoneAt( p, vec3( 2.6 ), 45.0 );
     float off = dot( vStoneOwn, way ) + 1.7 * ( n.x - 0.5 ) + 0.22 * ( f.x - 0.5 ) - ( 1.2 * vStoneKind.y - 0.6 ), wide = 0.05 + 0.8 * px, c = max( 0.0, 1.0 - abs( off ) / wide ) * show * smoothstep( 0.42, 0.60, stoneNoise( p * 0.37 + 53.0 + 7.0 * k ).x );
     skin.x -= 0.55 * c; skin.yzw += 0.45 * step( 0.001, c ) * sign( off ) * c / wide * 0.12 * ( way + 1.7 * n.yzw + 0.22 * f.yzw );
   }
-  show = smoothstep( 0.45, 0.20, px * 11.0 ); if ( show > 0.0 ) skin += 0.30 * show * ( stoneAt( p, vec3( 11.0 ), 3.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );
-  show = smoothstep( 0.45, 0.20, px * 24.0 ); if ( show > 0.0 ) skin += 0.15 * show * ( stoneAt( p, vec3( 24.0 ), 7.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );`}
+  show = smoothstep( 0.45, 0.20, px * 11.0 ); if ( show > 0.0 ) skin += ( 0.17 - 0.09 * rough ) * show * ( stoneAt( p, vec3( 11.0 ), 3.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );
+  show = smoothstep( 0.45, 0.20, px * 24.0 ); if ( show > 0.0 ) skin += 0.09 * show * ( stoneAt( p, vec3( 24.0 ), 7.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );`}
   return skin; }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 {
@@ -153,12 +155,12 @@ vec4 stoneSkin( vec3 p, float px ) {${reach ? `
   vec3 dust = stoneDust(); float high = stoneLand < -20000.0 ? vStoneHigh.x : cameraPosition.y - ( vec4( vViewPosition, 0.0 ) * viewMatrix ).y - stoneLand; // over the ground that lies here
   // dust: in soft passages on what faces up, thick in the hollows and where the sand is near, none on edges
   float broad = stoneAt( p, vec3( 0.40 ), 21.0 ).x - 0.5, less = stoneAt( p, vec3( 1.3 ), 23.0 ).x - 0.5, low = 0.30 - skin;
-  float dusty = smoothstep( 0.25, 0.95, up + 0.55 * broad + 0.25 * less + 0.30 * low + 0.55 * vStoneHigh.y ) * ( 0.62 + 0.38 * vStoneKind.y );
+  float dusty = smoothstep( 0.18, 0.90, 0.9 * up + 0.85 * broad + 0.80 * less + 0.50 * low + 0.80 * vStoneHigh.y ) * ( 0.62 + 0.38 * vStoneKind.y );
   float foot = 0.95 * ( 1.0 - smoothstep( 0.04, 0.40, high + 0.46 * broad + 0.26 * less - 0.16 * low ) ); // sand blown against it, thinning upwards, in tongues
   diffuseColor.rgb *= ( 1.0 + 0.45 * broad ) * mix( vec3( 1.0 ), vec3( 1.10, 0.97, 0.86 ), smoothstep( -0.1, 0.2, less + 0.6 * broad ) ); // no stone has one colour
-  diffuseColor.rgb *= clamp( 1.0 - 0.55 * max( 0.0, vStoneHigh.y ), 0.4, 1.0 );`}
-  diffuseColor.rgb *= mix( 1.0, ${reach ? '0.78 + 0.55 * clamp( skin + 0.1, 0.0, 1.0 )' : 'clamp( 0.92 + 0.85 * ( skin - 0.30 ), 0.35, 1.25 )'}, near ); ${reach ? 'diffuseColor.rgb = mix( diffuseColor.rgb, stoneDust(), dusty * 0.8 );' : 'diffuseColor.rgb = mix( diffuseColor.rgb, dust, max( dusty * 0.8, foot ) );'}${reach ? '' : `
-  diffuseColor.rgb *= 1.0 - 0.40 * ( 1.0 - smoothstep( 0.05, 0.24, high + 0.16 * broad + 0.08 * less ) ); // where it stands little of the sky reaches it, as the ground before it`}
+  diffuseColor.rgb *= clamp( 1.0 - 0.25 * max( 0.0, vStoneHigh.y ) - 0.40 * smoothstep( 0.55, 1.0, - vStoneHigh.y ) * ( 0.8 + 1.2 * less ), 0.5, 1.0 ); // worn edges are bare and dark`}
+  diffuseColor.rgb *= mix( 1.0, ${reach ? '0.78 + 0.55 * clamp( skin + 0.1, 0.0, 1.0 )' : 'clamp( 0.92 + 1.25 * ( skin - 0.30 ), 0.35, 1.35 )'}, near ); ${reach ? 'diffuseColor.rgb = mix( diffuseColor.rgb, stoneDust(), dusty * 0.8 );' : 'diffuseColor.rgb = mix( diffuseColor.rgb, dust, max( dusty * 0.8, foot ) );'}${reach ? '' : `
+  diffuseColor.rgb *= 1.0 - 0.28 * ( 1.0 - smoothstep( 0.05, 0.24, high + 0.16 * broad + 0.08 * less ) ); // where it stands little of the sky reaches it, as the ground before it`}
 }`);
   };
   m.customProgramCacheKey = () => `look-ground-stone:${reach}:${near ? near.fine : ''}`; return m;
@@ -191,7 +193,7 @@ type Laid = { spec: StoneClass; meshes: THREE.InstancedMesh[]; shade: THREE.Inst
 export class GroundStones {
   readonly group = new THREE.Group();
   private readonly laid: Laid[] = [];
-  private work: Generator<void, void> | null = null;
+  private work: Generator<void, void> | null = null; private near = 0.5;
   /** `sand`: what the ground wears, for the tails. */
   constructor(sand: THREE.Material) {
     this.group.name = 'look ground stones'; this.group.userData.cameraTransparent = true;
@@ -207,10 +209,10 @@ export class GroundStones {
   light(sun: THREE.Vector3, share: number, dust: THREE.Color) { shared.uStoneDust.value.copy(dust); const flat = Math.hypot(sun.x, sun.z) || 1; shared.uStoneSun.value.set(sun.x / flat, sun.z / flat, Math.min(9, flat / Math.max(0.05, sun.y)), share); }
   /** Lay them again when the camera has gone on by a part of a class's reach, or the map or the amount is another one: one
    *  class at a time, and no longer in a frame than `until`. */
-  update(map: GroundMap, eye: THREE.Vector3, amount: number, palette: readonly THREE.Color[], wind: number, until = Infinity) {
-    if (!map.ready) return;
+  update(map: GroundMap, eye: THREE.Vector3, amount: number, palette: readonly THREE.Color[], wind: number, until = Infinity, near = 0.5) {
+    if (!map.ready) return; this.near = near;
     if (!this.work) {
-      const key = `${map.version}|${amount}|${wind}`, k = this.laid.findIndex((l) => (l.made !== key || Math.hypot(eye.x - l.at.x, eye.z - l.at.y) > l.spec.reach * AGAIN) && map.knows(eye.x, eye.z, l.spec.reach)); if (k < 0) return;
+      const key = `${map.version}|${amount}|${wind}|${near}`, k = this.laid.findIndex((l) => (l.made !== key || Math.hypot(eye.x - l.at.x, eye.z - l.at.y) > l.spec.reach * AGAIN) && map.knows(eye.x, eye.z, l.spec.reach)); if (k < 0) return;
       const due = this.laid[k]; due.made = key; due.at.set(eye.x, eye.z); this.work = this.lay(due, k, map, eye.clone(), amount, palette, wind);
     }
     do { if (this.work.next().done) { this.work = null; return; } } while (performance.now() < until);
@@ -224,7 +226,7 @@ export class GroundStones {
       if (amount > 0 && flat > 0) for (let j = j0; j <= j1; j++, yield) for (let i = i0; i <= i1; i++) for (let e = 0; e < each; e++) {
         const seed = k * 1000 + e * 11, x = (i + hash(i, j, seed)) * spec.cell, z = (j + hash(i, j, seed + 1)) * spec.cell; if (Math.hypot(x - eye.x, z - eye.z) > flat) continue;
         const contact = map.mark(x, z, 0); if (contact > 0.45) continue;
-        if (hash(i, j, seed + 2) > thickness(x, z, map.mark(x, z, 1)) * (1 - 0.5 * map.mark(x, z, 2)) * (1 - 0.8 * map.mark(x, z, 3))) continue;
+        if (hash(i, j, seed + 2) > thickness(x, z, map.mark(x, z, 1), this.near) * (1 - 0.5 * map.mark(x, z, 2)) * (1 - 0.8 * map.mark(x, z, 3))) continue;
         lie.push(x, z, i, j, e);
       }
       const room = 0.8 * CAP * 5 / Math.max(1, lie.length); // too many: fewer everywhere, not none on one side
