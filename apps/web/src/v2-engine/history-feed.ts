@@ -12,6 +12,7 @@ import type { NativePose } from './recorded-carry.ts';
 import { entityId } from './entity-id.ts';
 import { layerDraws } from './layer-draws.ts';
 import { TICK_US } from './tick.ts';
+import { ROW, STEP_US, type MovedRows } from './source/moving.ts';
 import { TICKS, type RecordedChunk } from './takes.ts';
 import { isBody, weatherOf, type OldWeather } from './world-state.ts';
 
@@ -53,26 +54,49 @@ function nextSteps(s: Seeked, later: Seeked | null): Map<number, HistorySample[]
   return out;
 }
 
+/** Who was there at the end of bundle `s` and is not among `nodes`, the world as a later one begins. */
+function leftSince(s: Seeked, nodes: Seeked['nodes']): string[] {
+  const there = new Set(s.nodes.map((n) => n.id));
+  for (const t of s.timeline?.transitions ?? []) { for (const id of t.removed) there.delete(id); for (const n of t.nodes) there.add(n.id); }
+  for (const n of nodes) there.delete(n.id);
+  return [...there];
+}
+
 /** Feeds bundle `s` to `bridge` (and `parts`), calling `take` after each change and each `step` µs of quiet between a
  *  timeline's transitions. A validated timeline starts with an as-at baseline, then exact source-ordered replacements
  *  and removals: future births, frames or membership are not applied to the baseline; bridge chunks are collected as
  *  each change lands. `first`: the window's first bundle, which plays from the moment asked for. `later`: the bundle after it,
- *  once that is read. */
-export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | undefined, take: () => void, first: boolean, step: number, later: Seeked | null = null): void {
+ *  once that is read. `before`: the one played before it: where the world kept nothing between the two (#10378), nothing says who left
+ *  in that time, so who is not in this one goes as it begins. */
+export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | undefined, take: () => void, first: boolean, step: number, later: Seeked | null = null, before: Seeked | null = null): void {
+  const left = before?.thinned ? leftSince(before, s.nodes) : [];
   // #10161: a second of the past is made a moment after its end, but a walker's next step may be stored up to a second later. So the
   // next step is handed on with whatever comes after the one before it: without it the body stood still, and jumped as the next second
   // began. Not with that step itself: a record in another frame is placed at the body's newest step (bridge.ts `moved`).
   let ahead: HistorySample[] = [];
-  // #10179: a thing the world itself moves is handed its rows over the bundle once, with the record it comes with
-  const given = new Set<string>();
-  const movedOf = (nodes: Seeked['nodes'], removed: string[]) => {
-    for (const id of removed) given.delete(id);
-    const come = s.moved ? nodes.filter((n) => n.roam && s.moved![n.id] && !given.has(n.id)) : [];
-    for (const n of come) given.add(n.id);
-    return come.length ? { moved: Object.fromEntries(come.map((n) => [n.id, s.moved![n.id]])) } : {};
+  // #10179: a thing the world itself moves is handed its rows over the bundle once, with the record it comes with, and those from
+  // then on again when what it stands on is another or was moved itself (a yard put elsewhere): the bridge places them as it is then
+  const given = new Set<string>(), stood = new Map<string, { parent: string | null; at: string }>();
+  const movedOf = (time: number, nodes: Seeked['nodes'], removed: string[]) => {
+    if (!s.moved) return {};
+    for (const id of removed) { given.delete(id); stood.delete(id); }
+    const went = new Set<string>(), over: MovedRows = {};
+    for (const n of nodes) {
+      const had = stood.get(n.id), at = String([n.parent, n.slot, n.pos, n.rot]);
+      if (had && had.at !== at && (!given.has(n.id) || had.parent !== n.parent)) went.add(n.id);
+      stood.set(n.id, { parent: n.parent, at });
+    }
+    if (went.size) for (const id of given) {
+      let on: string | null | undefined = id, up = 0;
+      while (on && !went.has(on) && up++ < 32) on = stood.get(on)?.parent;
+      const { from, rows } = s.moved[id], k = Math.max(0, Math.ceil((time - from) / STEP_US));
+      if (on && went.has(on) && k * ROW < rows.length) over[id] = { from: from + k * STEP_US, rows: rows.subarray(k * ROW) };
+    }
+    for (const n of nodes) if (n.roam && s.moved[n.id] && !given.has(n.id)) { given.add(n.id); over[n.id] = s.moved[n.id]; }
+    return Object.keys(over).length ? { moved: over } : {};
   };
   const feed = (time: number, nodes: Seeked['nodes'], removed: string[], samples: Seeked['samples'], carryChanges: Seeked['carryChanges'], next: HistorySample[] = [], did: GesturesAt[] = []) => {
-    const message = { t: 'part' as const, p: { number: 0, from: time, to: time, nodes, removed, samples, carryChanges, ...(s.courses ? { courses: s.courses } : {}), ...movedOf(nodes, removed), ...(did.length ? { moves: did.flatMap((g) => g.moves), runEnds: did.flatMap((g) => g.runEnds) } : {}) } };
+    const message = { t: 'part' as const, p: { number: 0, from: time, to: time, nodes, removed, samples, carryChanges, ...(s.courses ? { courses: s.courses } : {}), ...movedOf(time, nodes, removed), ...(did.length ? { moves: did.flatMap((g) => g.moves), runEnds: did.flatMap((g) => g.runEnds) } : {}) } };
     bridge.receive(ahead.length ? { ...message, p: { ...message.p, samples: [...ahead, ...samples] } } : message); ahead = next;
     parts?.recorded.wholeTo(time); parts?.receive(message); take();
   };
@@ -88,7 +112,7 @@ export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | un
     const walking = first ? [] : s.nodes.filter((n) => n.at !== null && n.at < origin && isBody(n) && bridge.hasIn(n)), since = Math.min(...walking.map((n) => n.at!));
     if (walking.length) bridge.receive({ t: 'part', p: { number: 0, from: since, to: since, nodes: walking, removed: [], samples: [] } });
     // Initial nodes already include every effect <= origin. Earlier carry events retain assignment provenance only.
-    feed(origin, s.nodes, [], s.samples, changes.filter((c) => c.at <= origin && !c.pose), next.get(-1), gestures.filter((g) => g.at <= origin));
+    feed(origin, s.nodes, left, s.samples, changes.filter((c) => c.at <= origin && !c.pose), next.get(-1), gestures.filter((g) => g.at <= origin));
     let last = origin;
     // #10286: a nod changes no node, so it is no change of the timeline: the bridge is told of it at its own time, before the seconds
     // it is drawn in are made
@@ -107,7 +131,7 @@ export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | un
     if (ahead.length) quiet(last);
   } else {
     if (parts) throw Error('history: validated node timeline required for native carry playback');
-    feed(first ? s.at : s.start, s.nodes, [], s.samples, s.carryChanges);
+    feed(first ? s.at : s.start, s.nodes, left, s.samples, s.carryChanges);
   }
 }
 
