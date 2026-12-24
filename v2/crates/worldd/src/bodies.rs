@@ -4355,14 +4355,11 @@ impl Bodies {
     /// place, or could not start (a move holds its legs), waits where it stands until its activity's other place
     /// walks have ended, then walks again, together with every other member still off its place: a co-member that
     /// stood on its place has by then walked to its own, and those walking together keep no place from each other.
-    /// Of two in each other's way ([`Bodies::ways_meet`]) one goes and the other stands, the other one next time
-    /// (#8145): together they would only meet again.
     /// They walk again at once while each time brings another member onto its place; when it brings none, after
     /// [`WALK_AGAIN_AFTER`] (a co-member whose legs a move holds is free soon) and then twice as long each time, and
-    /// at most [`PLACES_AGAIN`] such times in a row, a build's members no longer than a crew's walk with its part may
-    /// last (`crate::engine::steps::LED_GIVEN_UP`, #8145). Then what keeps them off stays (a body of no activity at
-    /// rest, a thing): each keeps where it stands, reported `off`, and the activity goes on without waiting for it. A
-    /// place is a target, never a constraint.
+    /// at most [`PLACES_AGAIN`] such times in a row. Then what keeps them off stays (a body of no activity at rest, a
+    /// thing): each keeps where it stands, reported `off`, and the activity goes on without waiting for it. A place is
+    /// a target, never a constraint.
     ///
     /// Returns the members whose taking has ended, by (activity, body): placed, or left off their places.
     pub fn take_places(&mut self, todo: &[(Id, Id, Id, Id, Vec3, Quat)]) -> Taken {
@@ -4377,15 +4374,21 @@ impl Bodies {
         todo: &[(Id, Id, Id, Id, Vec3, Quat)],
         joins: &BTreeMap<(Id, Id), Id>,
     ) -> (Taken, Vec<(Id, Id)>) {
-        self.take_places_facing(todo, joins, |_, _, _| false)
+        self.take_places_facing(todo, joins, todo.len(), |_, _, _| false)
     }
 
     /// #9319: for a joined lead the given direction is the load's heading.
     /// Its leader already faces its grip, even on the tick the walk arrives.
+    ///
+    /// #8145: the places from `builds` on are those a build gives its members. Of two such members off their places and
+    /// in each other's way ([`Bodies::ways_meet`]) one walks again and the other stands, the other one next time:
+    /// together they would only meet again. With nobody brought onto its place they walk again no longer than a crew's
+    /// walk with its part may last (`crate::engine::steps::LED_GIVEN_UP`): the build then says who is in the way.
     pub(crate) fn take_places_facing(
         &mut self,
         todo: &[(Id, Id, Id, Id, Vec3, Quat)],
         joins: &BTreeMap<(Id, Id), Id>,
+        builds: usize,
         holds: impl Fn(Id, Id, Id) -> bool,
     ) -> (Taken, Vec<(Id, Id)>) {
         self.retain_place_walks(|a, b, _| todo.iter().any(|t| (t.0, t.1) == (a, b)));
@@ -4511,14 +4514,14 @@ impl Bodies {
             {
                 continue;
             }
-            // In the order they are given in, which a restart keeps.
-            let mut off: Vec<(Id, Id)> = todo
-                .iter()
-                .map(|t| (t.0, t.1))
-                .filter(|k| k.0 == activity && self.places_off.contains_key(k))
+            let mut off: Vec<(Id, Id)> = self
+                .places_off
+                .keys()
+                .filter(|(a, _)| *a == activity)
+                .copied()
                 .collect();
             let now = self.runner.now;
-            let build = off.iter().any(|k| joins.contains_key(k));
+            let build = todo.iter().skip(builds).any(|t| t.0 == activity);
             let most = build.then_some(crate::engine::steps::LED_GIVEN_UP);
             let last = self.places_again.get(&activity).copied();
             let (idle, first) = match walk_again(last, off.len(), now, most) {
@@ -4535,13 +4538,16 @@ impl Bodies {
             };
             self.places_again
                 .insert(activity, (off.len(), idle, now, first));
-            if idle % 2 == 1 {
-                off.reverse();
+            if build {
+                // In the order the build gives them, which a restart keeps, each time another one first.
+                off.sort_by_key(|k| todo.iter().position(|t| (t.0, t.1) == *k));
+                let turn = usize::from(idle) % off.len().max(1);
+                off.rotate_left(turn);
             }
             let mut going: Vec<(Id, Vec3)> = Vec::new();
             for key in off {
                 if let Some(&(_, _, _, node, to, _)) = todo.iter().find(|t| (t.0, t.1) == key) {
-                    if going.iter().any(|&g| self.ways_meet(g, (key.1, to))) {
+                    if build && going.iter().any(|&g| self.ways_meet(g, (key.1, to))) {
                         continue;
                     }
                     self.places_off.remove(&key);
@@ -6545,9 +6551,9 @@ mod taken_tests {
         }
     }
 
-    /// #8145: of two members whose ways to their places meet, both kept from walking at first, the one named first goes
-    /// and the other stands until it is there; so too round a third who stands between them, and after a restart
-    /// before the turn of either. Two whose ways do not meet set out together.
+    /// #8145: of a build's two members whose ways to their places meet, both kept from walking at first, the one named
+    /// first goes and the other stands until it is there; so too round a third who stands between them, and after a
+    /// restart before the turn of either. Two whose ways do not meet set out together.
     #[test]
     fn i8145_two_in_each_others_way_go_one_after_the_other_and_others_together() {
         let (one, two, third) = (id(1), id(2), id(3));
@@ -6604,7 +6610,8 @@ mod taken_tests {
                             b.runner.controller.release(who, d).expect("let go");
                         }
                     }
-                    let taken = b.take_places(&left);
+                    let (taken, _) =
+                        b.take_places_facing(&left, &BTreeMap::new(), 0, |_, _, _| false);
                     assert_eq!(taken.off, Vec::new(), "nobody is left off its place");
                     left.retain(|t| !taken.placed.contains(&(t.0, t.1)));
                     let walks: BTreeSet<Id> = b.place_moves.keys().map(|k| k.1).collect();
