@@ -9873,10 +9873,16 @@ mod tests {
             .into(),
         )));
         // How many copies the thread places after a file is written, after its bundle is and after the index is.
-        for (case, (after_file, after_bundle, after_index)) in
-            [(0, 0, 0), (0, 0, 1), (0, 1, 0), (1, 0, 0), (1, 1, 0), (0, 1, 2)]
-                .into_iter()
-                .enumerate()
+        for (case, (after_file, after_bundle, after_index)) in [
+            (0, 0, 0),
+            (0, 0, 1),
+            (0, 1, 0),
+            (1, 0, 0),
+            (1, 1, 0),
+            (0, 1, 2),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let under = || Under {
                 store: bucket.clone(),
@@ -9944,13 +9950,17 @@ mod tests {
             steps(&again, &copier, &file_of, usize::MAX);
             assert_eq!(again.pending.before(), Some(Default::default()));
             drop(again);
-            // A start with an empty folder copies every bundle the store has, each after its ground.
+            // A start with an empty folder copies the bundles that the index names, each after its ground.
             std::fs::remove_dir_all(&public).unwrap();
             let copier = Arc::new(Copier::new(1 << 20));
             let start = opened(&copier);
             start.restore_public().unwrap();
             steps(&start, &copier, &file_of, usize::MAX);
-            assert_eq!(start.exported_bundles().len(), file_of.len());
+            let named: Vec<String> = index.bundles.into_iter().map(|(_, key, _)| key).collect();
+            assert_eq!(named.len(), 4);
+            let mut there = start.exported_bundles();
+            there.sort();
+            assert_eq!(there, named);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

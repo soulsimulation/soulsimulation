@@ -2469,7 +2469,11 @@ fn i10197_a_small_grounds_history_is_the_bytes_it_was() {
         m20_store_sum(&store)
     });
     println!("a small ground's history: {sums:?}");
-    assert_eq!(sums, ["@OLD0@", "@OLD1@"]);
+    let was = [
+        "b7258babdbaf6944500a0590c256148aeda7e88a6f834b44cdbf83260fa934de",
+        "77957202107da60389d7fe48d9160b2aa9a66eb30d4cedc07dfadd665732b5d2",
+    ];
+    assert_eq!(sums, was);
 }
 
 /// Every object the archive wrote, its keys and bytes, as one SHA-256: what M20 (#5554) pins, so the based bundler
