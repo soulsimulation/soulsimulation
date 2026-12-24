@@ -2,6 +2,7 @@
 // from the camp. `node tools/worlds/bombay-beach/plan.mjs <out.svg>`
 import { writeFileSync } from 'node:fs';
 import * as L from './layout.mjs';
+import * as T from './town.mjs';
 
 const [X0, Z0, X1, Z1] = [-2250, -2050, 2250, 2150], K = 0.36, w = (X1 - X0) * K, h = (Z1 - Z0) * K;
 const X = (x) => +((x - X0) * K).toFixed(1), Y = (z) => +((z - Z0) * K).toFixed(1), P = (p) => p.map(([x, z]) => `${X(x)},${Y(z)}`).join(' ');
@@ -23,14 +24,14 @@ const [[wx, nz], [ex, sz]] = L.TOWN_BOX;
 o.push(`<rect x="${X(wx)}" y="${Y(nz)}" width="${(ex - wx) * K}" height="${(sz - nz) * K}" fill="#e9dfcd"/>`);
 for (const [, e] of L.AVENUES) o.push(line([[L.TOWN[0] + e, nz], [L.TOWN[0] + e, sz]], '#6d6b68', 2.6));
 for (const [, s] of L.STREETS) o.push(line([[wx, L.TOWN[1] + s], [ex, L.TOWN[1] + s]], '#6d6b68', 2.6));
-for (const hh of L.houses()) o.push(`<rect x="${X(hh.p[0] - 5)}" y="${Y(hh.p[1] - 5)}" width="${10 * K}" height="${10 * K}" fill="${{ trailer: '#5f8f8a', shack: '#a5793f', ruin: '#9b9486', caravan: '#c46a43', cabin: '#8a5a3a', cottage: '#a83c2e' }[hh.kind]}"/>`);
+for (const hh of T.houses()) o.push(`<rect x="${X(hh.p[0] - 5)}" y="${Y(hh.p[1] - 5)}" width="${10 * K}" height="${10 * K}" fill="${{ trailer: '#5f8f8a', shack: '#a5793f', ruin: '#9b9486', caravan: '#c46a43', cabin: '#8a5a3a', cottage: '#a83c2e' }[hh.kind]}"/>`);
 o.push(line(L.BEACH_ROAD, '#a3835a', 4), line(L.BUS_ROUND, '#d9822b', 1.6), ...L.STOPS.map((s) => `<rect x="${X(s.at[0]) - 3}" y="${Y(s.at[1]) - 3}" width="6" height="6" fill="#d9822b" stroke="#fff"/>`));
 const dot = (p, s, dx, dz, a = 'start', c = '#c0392b') => o.push(`<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="5" fill="${c}" stroke="#fff" stroke-width="1.5"/>`, text(p[0] + dx, p[1] + dz, s, { a, b: 1, size: 14 }));
 o.push(`<g transform="rotate(${(-L.RING.yaw * 180) / Math.PI} ${X(L.RING.at[0])} ${Y(L.RING.at[1])})"><ellipse cx="${X(L.RING.at[0])}" cy="${Y(L.RING.at[1])}" rx="${L.RING.rx * K}" ry="${L.RING.rz * K}" fill="none" stroke="#2b2a27" stroke-width="3" stroke-dasharray="3 2"/></g>`);
 o.push(line([L.PIER.from, L.PIER.to], '#7a4b2b', 4));
 dot([0, 0], 'The camp (Mars)', 25, 15, 'start', '#8e2bb0');
 o.push(text(-250, -110, 'Tyre ring', { a: 'end', b: 1 }));
-dot(L.INN.at, `The inn, ${dist(L.INN.at)} m`, -45, 10, 'end'); dot(L.CAFE.at, `The café, ${dist(L.CAFE.at)} m`, 20, 0); dot(L.BEACH, `The beach, ${dist(L.BEACH)} m`, -30, 30, 'end');
+dot(T.INN.at, `The inn, ${dist(T.INN.at)} m`, -45, 10, 'end'); dot(T.CAFE.at, `The café, ${dist(T.CAFE.at)} m`, 20, 0); dot(L.BEACH, `The beach, ${dist(L.BEACH)} m`, -30, 30, 'end');
 o.push(text(L.PIER.to[0] + 20, L.PIER.to[1] + 15, `The pier, ${dist(L.PIER.to)} m`, { b: 1, size: 14 }));
 o.push(text(L.TOWN[0], nz - 25, 'Bombay Beach', { size: 21, b: 1, a: 'middle' }), text(L.TOWN[0], sz + 50, `Avenues A to H, 1st to 5th Street: ${ex - wx} x ${sz - nz} m`, { size: 12, a: 'middle' }));
 o.push(text(-760, -430, 'Highway 111', { size: 15, b: 1, turn: -39, c: '#30363f' }), text(-900, -480, 'Railway and power line', { size: 14, turn: -39, c: '#5a3a22' }));
@@ -42,4 +43,4 @@ o.push(`<g transform="translate(${X(-1600)} ${Y(-1690)})" font-size="13"><path d
 o.push(text(X0 + 20, Z1 - 15, 'Contains information from OpenStreetMap (openstreetmap.org/copyright), made available under the Open Database License (ODbL). Houses are invented.', { size: 11 }));
 const out = process.argv[2]; if (!out) throw new Error('usage: plan.mjs <out.svg>');
 writeFileSync(out, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" font-family="Helvetica, Arial, sans-serif">${o.join('\n')}</svg>\n`);
-console.log(`${out}: camp to town centre ${dist(L.TOWN)} m, ${L.houses().length} houses`);
+console.log(`${out}: camp to town centre ${dist(L.TOWN)} m, ${T.houses().length} houses`);

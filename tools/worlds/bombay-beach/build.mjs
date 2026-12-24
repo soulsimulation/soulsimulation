@@ -9,6 +9,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import * as L from './layout.mjs';
+import * as T from './town.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const ROOT = resolve(import.meta.dirname, '../../..');
@@ -116,7 +117,7 @@ const roads = [
       : { title: 'Halt Track', what: 'The straight track from the tyre ring over the flats and the highway to the train’s halt.', aliases: ['way to the train', 'way to the camp halt'], kind: 'path', role: 'minor', salience: 1 })),
   ...path('core/power-line@1', 'power-line', L.POWER, { spacing: 60, height: 11, wires: 3 },
     { title: 'Power Line', what: 'A line of wooden poles with wires, beside the railway.', aliases: ['power poles', 'electric line'], kind: 'line', role: 'minor', salience: 1 }),
-  ...L.TOWN_POWER.flatMap((line, i) => path('core/power-line@1', `town-poles-${i + 1}`, line, { spacing: 48, height: 9, wires: 2 })),
+  ...T.TOWN_POWER.flatMap((line, i) => path('core/power-line@1', `town-poles-${i + 1}`, line, { spacing: 48, height: 9, wires: 2 })),
 ];
 /** The train at its halt by the town, as it stands there: the engine and two wagons, their doors abreast of the shelter. */
 const HALT = { town: ['Bombay Beach Halt', 'by the railway, across the highway from the top of Avenue A'], camp: ['Camp Halt', 'by the railway, where it comes nearest to the camp'] };
@@ -146,7 +147,7 @@ const KIND = {
   shack: (wall) => ({ def: 'core/shed@1', params: { wall, w: 5, d: 5.5, roofColor: '#8b7a68' } }),
   ruin: (wall) => ({ def: `${RUIN.name}@1`, params: { wall } }),
 };
-const town = L.houses().map((h, i) => { const tones = TONES[h.kind]; return { op: 'place', name: `house-${i + 1}`, p: h.p, r: r3(yawOf[h.front]), ...KIND[h.kind](tones[Math.floor(h.tone * tones.length)]) }; });
+const town = T.houses().map((h, i) => { const tones = TONES[h.kind]; return { op: 'place', name: `house-${i + 1}`, p: h.p, r: r3(yawOf[h.front]), ...KIND[h.kind](tones[Math.floor(h.tone * tones.length)]) }; });
 /** The bus stops: the open side (−x) toward the road. */
 const STOP_SAYS = { camp: ['Camp Bus Stop', 'at the west end of the camp, on the Camp Road'], inn: ['Inn Bus Stop', 'across Avenue A from the inn'], cafe: ['Café Bus Stop', 'in front of the café on 2nd Street'], beach: ['Beach Bus Stop', 'on Beach Road, above the beach'] };
 const stops = L.STOPS.map(({ id, at, dir }) => ({ op: 'place', def: 'core/tram-stop@1', name: `bus-stop-${id}`, p: at, r: r3(Math.atan2(dir[0], dir[1]) + Math.PI),
@@ -160,21 +161,21 @@ const THING = { car: ['core/family-car@1', { condition: 'worn' }], estate: ['cor
 const thing = (what, p, r = 0) => { const [def, params] = THING[what]; return { op: 'place', def, p: p.map(r3), r: r3(r), ...(params ? { params } : {}) }; };
 /** From a house, `a` metres toward its street and `b` along it. */
 const from = (h, a, b) => { const y = yawOf[h.front], s = Math.sin(y), c = Math.cos(y); return [r3(h.p[0] + s * a + c * b), r3(h.p[1] + c * a - s * b)]; };
-const polesAt = (x) => L.TOWN_POWER.some(([[a], [b]]) => a === b && Math.abs(a - x) < 1.6);
-const yards = L.houses().flatMap((h, i) => {
-  const parked = L.PARKED[i % L.PARKED.length], what = h.busy && parked === 'none' ? 'estate' : parked, out = [], along = yawOf[h.front] + Math.PI / 2;
+const polesAt = (x) => T.TOWN_POWER.some(([[a], [b]]) => a === b && Math.abs(a - x) < 1.6);
+const yards = T.houses().flatMap((h, i) => {
+  const parked = T.PARKED[i % T.PARKED.length], what = h.busy && parked === 'none' ? 'estate' : parked, out = [], along = yawOf[h.front] + Math.PI / 2;
   // a car stands at the roadside, beside its lane, wherever no pole stands and no bus stops
   const p = from(h, what === 'palm' || what === 'boat' ? 1 : 9.2, what === 'palm' || what === 'boat' ? 11.5 : 6);
-  if (THING[what] && !(what === 'boat' && L.fenced(h, i)) && !(what !== 'palm' && polesAt(p[0])) && !L.STOPS.some((s) => Math.hypot(s.at[0] - p[0], s.at[1] - p[1]) < 14)) out.push(thing(what, p, along + (what.startsWith('wreck') ? 0.25 : 0)));
+  if (THING[what] && !(what === 'boat' && T.fenced(h, i)) && !(what !== 'palm' && polesAt(p[0])) && !L.STOPS.some((s) => Math.hypot(s.at[0] - p[0], s.at[1] - p[1]) < 14)) out.push(thing(what, p, along + (what.startsWith('wreck') ? 0.25 : 0)));
   if (h.kind === 'ruin') out.push(thing('debris', from(h, 5.2, 3), h.tone * 6));
-  if (L.fenced(h, i)) out.push(place('core/fence@1', undefined, { path: [from(h, -9, -9.5), from(h, 6.5, -9.5), from(h, 6.5, 9.5), from(h, -9, 9.5)] }, { style: 'wire', height: 1.2, postSpacing: 3, color: '#8d8478', gates: [{ at: 25, width: 3 }] }));
+  if (T.fenced(h, i)) out.push(place('core/fence@1', undefined, { path: [from(h, -9, -9.5), from(h, 6.5, -9.5), from(h, 6.5, 9.5), from(h, -9, 9.5)] }, { style: 'wire', height: 1.2, postSpacing: 3, color: '#8d8478', gates: [{ at: 25, width: 3 }] }));
   return out;
 });
-const shore = [...L.POSTS.map((line, i) => place('core/fence@1', undefined, { path: line }, { style: 'wire', height: 1.6 - i * 0.2, postSpacing: 3, color: '#6b5a48' })), ...L.LEFT_THERE.map(([what, p, r]) => thing(what, p, r))];
-const palms = L.PALMS.map((p) => ({ op: 'place', def: 'core/palm@1', p }));
+const shore = [...T.POSTS.map((line, i) => place('core/fence@1', undefined, { path: line }, { style: 'wire', height: 1.6 - i * 0.2, postSpacing: 3, color: '#6b5a48' })), ...T.LEFT_THERE.map(([what, p, r]) => thing(what, p, r))];
+const palms = T.PALMS.map((p) => ({ op: 'place', def: 'core/palm@1', p }));
 /** Round the inn: its lot toward the avenue with cars, an old sign and a power pole at the road, letterboxes, a tree, palms, a
  *  mast to the south and a wooden terrace with chairs of every colour. [a, b] metres from the inn: south, and west to the road. */
-const byInn = (b, a) => [r3(L.INN.at[0] - a), r3(L.INN.at[1] + b)];
+const byInn = (b, a) => [r3(T.INN.at[0] - a), r3(T.INN.at[1] + b)];
 const BRIGHT = ['#c8432f', '#e2b13a', '#2f8f8b', '#3f6fb0', '#d9772e', '#6f9a3e'];
 const PAINTS = ['#8f6248', '#a8947a', '#6f8a92', '#b9b2a2', '#7d8a6a', '#9c7a56', '#7a5140', '#c9bfa8'];
 const wreck = (p, r, k) => ({ op: 'place', def: 'core/family-car@1', p, r: r3(r), params: { condition: k % 3 ? 'damaged' : 'worn', paint: PAINTS[k % PAINTS.length], ...(k % 4 === 1 ? { variant: 'estate' } : {}) } });
@@ -190,18 +191,18 @@ const inn = [
   ...[[11, 2], [16.5, 2], [13.5, -1.5]].flatMap(([b, a], t) => [{ op: 'place', def: 'core/round-table@1', p: byInn(b, a) }, ...[0, 1, 2].map((k) => { const w = (k * 2 * Math.PI) / 3 + t, c = BRIGHT[(t * 3 + k) % BRIGHT.length]; return { op: 'place', def: 'core/chair@1', p: byInn(b + 0.85 * Math.cos(w), a - 0.85 * Math.sin(w)), r: r3(-Math.PI / 2 - w), params: { wood: c, cushion: c } }; })]),
 ];
 const driveIn = [
-  { op: 'place', def: sign('drive-in-sign', ['Drive-In'], '#f4f2ec'), name: 'the-drive-in', p: L.DRIVE_IN.sign, r: r3(Math.PI / 2), s: 1.6,
+  { op: 'place', def: sign('drive-in-sign', ['Drive-In'], '#f4f2ec'), name: 'the-drive-in', p: T.DRIVE_IN.sign, r: r3(Math.PI / 2), s: 1.6,
     about: { title: 'The Drive-In', what: 'An open sandy lot on Avenue E where rows of old wrecked cars stand before a white wall.', aliases: ['drive-in', 'drive in', 'drive-in cinema', 'the old cars'], kind: 'cinema', role: 'landmark', salience: 3 } },
-  { op: 'place', def: 'core/wall@1', name: 'drive-in-screen', p: L.DRIVE_IN.wall, r: r3(Math.PI / 2), params: { w: 18, h: 8, d: 0.4, color: '#ffffff' } },
-  { op: 'place', def: 'core/cottage@1', name: 'drive-in-house', p: L.DRIVE_IN.house, r: 0, params: { w: 18, d: 6, porch: 2.2, roofPitch: 12, floorHeight: 2.6, wall: '#b3ccd8', trim: '#e9e4d8', roofColor: '#8d8a82' } },
-  ...L.DRIVE_IN.rows.map((p, k) => (k % 8 === 5 ? { op: 'place', def: 'core/caravan@1', p: p.map(r3), r: r3(Math.PI / 2), params: { condition: 'damaged', paint: '#cdbb9c', stripe: '#8f6248' } }
+  { op: 'place', def: 'core/wall@1', name: 'drive-in-screen', p: T.DRIVE_IN.wall, r: r3(Math.PI / 2), params: { w: 18, h: 8, d: 0.4, color: '#ffffff' } },
+  { op: 'place', def: 'core/cottage@1', name: 'drive-in-house', p: T.DRIVE_IN.house, r: 0, params: { w: 18, d: 6, porch: 2.2, roofPitch: 12, floorHeight: 2.6, wall: '#b3ccd8', trim: '#e9e4d8', roofColor: '#8d8a82' } },
+  ...T.DRIVE_IN.rows.map((p, k) => (k % 8 === 5 ? { op: 'place', def: 'core/caravan@1', p: p.map(r3), r: r3(Math.PI / 2), params: { condition: 'damaged', paint: '#cdbb9c', stripe: '#8f6248' } }
     : k === 0 ? { op: 'place', def: 'core/family-car@1', p: p.map(r3), r: r3(Math.PI / 2 + 0.7), params: { condition: 'damaged', paint: '#2d2927', trim: '#3a2f28', glass: '#1c1b1a', lamp: '#2a2624', rear: '#2a2624' } }   // burnt out
       : wreck(p.map(r3), Math.PI / 2 + ((k * 5) % 7 - 3) * 0.05, k))),
 ];
 const places = [
-  { op: 'place', def: 'core/bar@1', name: 'the-inn', p: L.INN.at, r: r3(yawOf[L.INN.front]), params: { roofPitch: 14, wall: '#b4674c', trim: '#7a4634', roofColor: '#7d6a5c', material: 'plaster' },
+  { op: 'place', def: 'core/bar@1', name: 'the-inn', p: T.INN.at, r: r3(yawOf[T.INN.front]), params: { roofPitch: 14, wall: '#b4674c', trim: '#7a4634', roofColor: '#7d6a5c', material: 'plaster' },
     about: { title: 'The Inn', what: 'The town’s low roadside bar and kitchen, on Avenue A at 1st Street, where people sit at the counter.', aliases: ['inn', 'the bar'], kind: 'inn', role: 'landmark', salience: 3 } },
-  { op: 'place', def: 'core/cafe@1', name: 'the-cafe', p: L.CAFE.at, r: r3(yawOf[L.CAFE.front]), params: { roofPitch: 16 },
+  { op: 'place', def: 'core/cafe@1', name: 'the-cafe', p: T.CAFE.at, r: r3(yawOf[T.CAFE.front]), params: { roofPitch: 16 },
     about: { title: 'The Café', what: 'The town’s small café on 2nd Street, with tables inside and a porch.', aliases: ['cafe', 'the cafe', 'coffee'], kind: 'cafe', role: 'landmark', salience: 3 } },
   place('core/pier@1', 'the-pier', { path: [L.PIER.from, L.PIER.to] }, { width: 3, height: 0.9, rails: false, platform: 6 },
     { title: 'The Pier', what: 'A wooden pier out over the Salton Sea, south of the town.', aliases: ['pier', 'jetty'], kind: 'pier', role: 'landmark', salience: 3 }),
