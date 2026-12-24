@@ -1496,9 +1496,13 @@ impl Engine {
         };
         let crew = |a: Id| self.activities.members(a).unwrap_or_default().iter();
         let takes = &self.rules.kinds.get(node(thing)?.kind().as_str())?.slots;
-        let brings = (tree.handle(body).and_then(|h| tree.children(h)).into_iter().flatten())
-            .filter_map(|h| tree.node(*h))
-            .any(|n| (takes.values()).any(|kinds| kinds.contains(plain(n.kind().as_str()))));
+        let brings = (tree
+            .handle(body)
+            .and_then(|h| tree.children(h))
+            .into_iter()
+            .flatten())
+        .filter_map(|h| tree.node(*h))
+        .any(|n| (takes.values()).any(|kinds| kinds.contains(plain(n.kind().as_str()))));
         if brings
             || (self.activities.ids().into_iter().filter(works))
                 .any(|a| crew(a).any(|m| m.body == body))
@@ -1511,12 +1515,7 @@ impl Engine {
     }
 
     /// Assembly `thing` as a place of work, while one of its places is open (#9242).
-    fn unfinished(
-        &self,
-        tree: &Tree,
-        town: &sim::walk::town::Town,
-        thing: Id,
-    ) -> Option<WorkSite> {
+    fn unfinished(&self, tree: &Tree, town: &sim::walk::town::Town, thing: Id) -> Option<WorkSite> {
         WorkSite::at(tree, self.asm.as_ref(), town, thing)
             .filter(|site| crate::assembly::filled(tree, thing) < site.places.len())
     }

@@ -3119,7 +3119,12 @@ impl WorkSite {
         town: &sim::walk::town::Town,
         activity: Id,
     ) -> Option<WorkSite> {
-        WorkSite::at(tree, asm, town, tree.node(tree.handle(activity)?)?.parent()?)
+        WorkSite::at(
+            tree,
+            asm,
+            town,
+            tree.node(tree.handle(activity)?)?.parent()?,
+        )
     }
 
     /// Assembly `id`'s own (#9242).
@@ -3186,7 +3191,16 @@ impl WorkSite {
             None => (0, *self.places.first()?),
         };
         let look = |ways: &[steps::Way]| {
-            let look = Look::new(self, town, c, body, here, ([near.x, near.z], gap), ways, &[])?;
+            let look = Look::new(
+                self,
+                town,
+                c,
+                body,
+                here,
+                ([near.x, near.z], gap),
+                ways,
+                &[],
+            )?;
             EIGHTHS.iter().find_map(|k| look.at(most / 8 * k, &ROUND))
         };
         // #9242: clear of the work first, for whoever joins last or stays apart waits there; else as near as it must be.
@@ -3201,11 +3215,7 @@ impl WorkSite {
 
     /// What one who doesn't work on it stands clear of (#9242): its places, filled or open, and the loose parts they take
     /// ([`steps::loose_ways`]).
-    fn ways(
-        &self,
-        of: (&Rules, &BTreeMap<String, Load>),
-        tree: &Tree,
-    ) -> Option<Vec<steps::Way>> {
+    fn ways(&self, of: (&Rules, &BTreeMap<String, Load>), tree: &Tree) -> Option<Vec<steps::Way>> {
         let mut ways = (self.places.iter())
             .map(|p| ([*p, *p], steps::STEP_CLEAR_WORK))
             .collect();
@@ -5080,7 +5090,9 @@ impl Engine {
                             show(opener),
                         );
                         let bare = "walk nearer to it, then join again";
-                        let ways = site.ways((&self.rules, &self.loads), &tree).unwrap_or_default();
+                        let ways = site
+                            .ways((&self.rules, &self.loads), &tree)
+                            .unwrap_or_default();
                         let Some(stand) = site.stand(town, c, a.body, from, most, &ways) else {
                             return Err(refusal("together.too-far", format!("{words}{bare}")));
                         };
@@ -5110,7 +5122,8 @@ impl Engine {
                 // crews work.
                 if let Err(r) = &joined
                     && r.name == "activity-full"
-                    && let Some((site, on, at)) = self.out_of_work(&tree, (&*c, town), a.body, activity)
+                    && let Some((site, on, at)) =
+                        self.out_of_work(&tree, (&*c, town), a.body, activity)
                 {
                     let stand = Stand {
                         on,

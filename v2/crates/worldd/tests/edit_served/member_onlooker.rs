@@ -99,17 +99,16 @@ fn seen_from_beside_it(tag: &str, file: &str, hash: &str) {
     }
     let got = hands[7].act("activity:join", build, BTreeMap::new());
     assert_eq!((got.kind, got.reason.as_str()), (2, "activity-full"));
-    let stand = got.stand.unwrap_or_else(|| panic!("a place: {}", got.detail));
+    let stand = got
+        .stand
+        .unwrap_or_else(|| panic!("a place: {}", got.detail));
     assert_eq!(
         (stand.on, stand.again, stand.carried),
         (w.ground, false, false)
     );
     let words = format!("next: {}, clear of it", stand.clause(true));
     assert!(got.detail.ends_with(&words), "{words}: {}", got.detail);
-    walk(
-        &mut hands[7],
-        v3(stand.at[0], stand.at[1], stand.at[2]),
-    );
+    walk(&mut hands[7], v3(stand.at[0], stand.at[1], stand.at[2]));
     let got = hands[7].act("activity:join", build, BTreeMap::new());
     assert_eq!((got.kind, got.reason.as_str()), (2, "activity-full"));
     assert!(got.stand.is_none(), "{got:?}");

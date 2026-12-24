@@ -870,7 +870,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         assert_eq!(got.kind, 1, "{name}: a walk to the plan: {got:?}");
         let at = body_at(&w, body_of(&w, hand.soul));
         let off = flat(at, v3(x * 1000, 0, z * 1000));
-        eprintln!("{name}: an onlooker ends {} mm from the plan's point", off / 1000);
+        eprintln!(
+            "{name}: an onlooker ends {} mm from the plan's point",
+            off / 1000
+        );
         off
     };
     let beside = v.onlookers.then(|| [4, 5].map(|k| see(&mut hands[k]))[1]);
