@@ -71,7 +71,7 @@ export function* rockWork(seed: number, size: THREE.Vector3, n: number, flat = f
     const o = (j * m + i) * 3, sharp = Math.hypot(p[0] / hx, p[1] / (hy * up), p[2] / hz) || 1; body[o] = p[0] / hx / sharp; body[o + 1] = p[1] / (hy * up) / sharp; body[o + 2] = p[2] / hz / sharp;
     let nx = x * hx, ny = y * hy * up, nz = z * hz; // always straight out from the middle of its foot: so no part can fold over another
     const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l; const under = ring > RIM ? (ring - RIM) / (1 - RIM) : 0; const sunk = under * hy * (1 + FOOT); q[1] += FOOT * hy; // the skirt goes straight down from the foot, and there the breaks run out: a notch would be a slit in the sand
-    const low = 0.2 + 0.8 * smooth(0, 0.35 * S, q[1] - FOOT * hy);
+    const low = (0.2 + 0.8 * smooth(0, 0.35 * S, q[1] - FOOT * hy)) * (split ? 1 - 0.75 * smooth(0.15, 0.7, body[o] * split[0] + body[o + 2] * split[1]) : 1); // where a rock came apart it is smoother than outside
     const gx = q[0] - (split ? split[0] * hx : 0), gy = q[1], gz = q[2] - (split ? split[1] * hz : 0); // where that is in the whole rock
     let d = S * (0.07 * (noise3(gx / S * 1.7, gy / S * 1.7, gz / S * 1.7, seed + 23) - 0.5) + 0.03 * (noise3(gx / S * 4.7, gy / S * 4.7, gz / S * 4.7, seed + 29) - 0.5));
     // some of its faces are smooth, some broken all over
