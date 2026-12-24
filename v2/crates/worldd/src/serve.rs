@@ -2564,6 +2564,8 @@ fn history_public_key(key: &str) -> bool {
             number(day) && hour.parse::<u8>().is_ok_and(|h| h < 24)
         }
         ["history", "everyone", "counts", "day" | "year", value] => number(value),
+        // A file of a large ground that a bundle names (#10197).
+        ["history", "f", name] => name.strip_prefix("1220").is_some_and(hash),
         _ => false,
     }
 }
@@ -2576,6 +2578,7 @@ fn history_mutable_key(key: &str) -> bool {
                 .rsplit('/')
                 .next()
                 .is_some_and(|n| n.parse::<i64>().is_ok()))
+        && !key.starts_with("history/f/")
 }
 /// The first word of [`Pending`]'s first line while the file lists every key whose public copy may differ from the
 /// store's; the line goes on with the starts since the last whole copy and that copy's time (Unix seconds). A file
@@ -2934,6 +2937,12 @@ impl Again {
             }
             ["history", "everyone", "counts", ..] => {
                 replica::history::events::Counts::read(bytes)?;
+            }
+            ["history", "f", name] => {
+                let named = replica::encode::from_hex(name).unwrap_or_default();
+                if !replica::stream::far::is_named(&named, bytes) {
+                    return Err(fail("ground file hash differs"));
+                }
             }
             _ => return Err(fail("public key refused")),
         }

@@ -17,6 +17,7 @@
 //!    writes nothing** more, and a day after a still day has no index until its first bundle ([`seek`] walks back
 //!    over it).
 //!    A bundle is stored deflated ([`bundle_stored`], #3284); its day index names the SHA-256 of its bytes before.
+//!    A large ground is not in it: it names the ground's files, stored once each ([`Shelf::put_files`], #10197).
 //! 4. **No words** (T8): records hold text by reference, and so do objects and bundles; [`words`] scans for them.
 //! 5. **Restore** ([`fetch`], [`restore`]) reads the head, the manifests and the objects, checks each against its
 //!    hash and checksum, and replays the records from the root with K5's [`replay`]: no local file is read.
@@ -39,6 +40,8 @@ use replica::history::shown::Shown;
 use replica::history::{Bundle, DAY, DayIndex, WINDOW_LEAST, day_of, public_snapshot};
 use replica::ids::{Id, sha256};
 use replica::kinds::defined::defines;
+use replica::stream::far::File;
+use replica::stream::named::Named;
 use replica::stream::public::{Projection, project, touched};
 use replica::tree::Tree;
 use replica::views::{Key, Level, Redactions, View};
@@ -921,6 +924,8 @@ pub struct Bundler {
     /// `before`'s public projection, by rows (#5577); stale after an effect whose rows could not be told one by one.
     public: Option<Projection>,
     stale: bool,
+    /// The large grounds, which the public's copy names in place of their tiles (#10197); none before the first entry.
+    grounds: Option<Named>,
 }
 
 impl Bundler {
@@ -937,6 +942,7 @@ impl Bundler {
             based: None,
             public: None,
             stale: false,
+            grounds: None,
         }
     }
 
@@ -966,6 +972,7 @@ impl Bundler {
             }),
             public: None,
             stale: false,
+            grounds: None,
         })
     }
     /// A bundler not yet fed, to tell nothing of what is inside a thing of a `closed` kind (#8861).
@@ -991,10 +998,26 @@ impl Bundler {
 
     /// What the public is told instead of `e`; none for `e` as it is.
     fn told(&mut self, header: &Header, e: &Effect) -> R<Option<Vec<Effect>>> {
-        match &mut self.shown {
-            Some(shown) => shown.follow(header, e, &self.after),
-            None => Ok(None),
+        if self.grounds.is_none() && header.tiles_in_blocks() {
+            let mut grounds = Named::default();
+            grounds.begin(&mut self.after)?;
+            self.before = self.after.clone();
+            self.grounds = Some(grounds);
         }
+        let told = match &mut self.shown {
+            Some(shown) => shown.follow(header, e, &self.after)?,
+            None => None,
+        };
+        let Some(grounds) = &mut self.grounds else {
+            return Ok(told);
+        };
+        let list = told.as_deref().unwrap_or(std::slice::from_ref(e));
+        Ok(grounds.told(list, &self.after)?.or(told))
+    }
+
+    /// The files of large grounds named by the bundles since this was last asked, to be stored before them (#10197).
+    pub fn files(&mut self) -> Vec<File> {
+        self.grounds.as_mut().map(Named::take).unwrap_or_default()
     }
 
     /// Both of the public's states at `sequence`: an entry not told leaves a gap, and what is told instead of one may be
@@ -1345,7 +1368,12 @@ pub struct Shelf<S: Store> {
     /// Once the run has passed a window it did not write, its object is gone from its day's index and the store
     /// ([`Shelf::drop_stale`]).
     stale: BTreeMap<String, i64>,
+    /// The files of large grounds in the store, by key, once it was asked for them.
+    grounds: Option<BTreeSet<String>>,
 }
+
+/// Where the files of large grounds lie, each by its hash (#10197): beside the bundles, whose readers may read them.
+const GROUNDS: &str = "history/f/";
 
 impl<S: Store> Shelf<S> {
     pub fn new(store: S, prefix: &str) -> Shelf<S> {
@@ -1358,7 +1386,29 @@ impl<S: Store> Shelf<S> {
             writes: Writes::default(),
             based: false,
             stale: BTreeMap::new(),
+            grounds: None,
         }
+    }
+
+    /// Stores the files of large grounds that are not there yet, before a bundle that names them. A start names all of
+    /// a ground's again, so the store is asked once which it has.
+    pub fn put_files(&mut self, files: Vec<File>) -> R<()> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let under = format!("{}{GROUNDS}", self.prefix);
+        let there = match &mut self.grounds {
+            Some(there) => there,
+            none => none.insert(self.store.list(&under)?.into_iter().collect()),
+        };
+        for (hash, file) in files {
+            let key = format!("{under}{}", replica::encode::to_hex(&hash.to_bytes()));
+            if !there.contains(&key) {
+                immutable_store(&self.store, &key, &file)?;
+                there.insert(key);
+            }
+        }
+        Ok(())
     }
 
     /// #8939: every bundle object in the store, by key, with its window's start (`<start>` or `<start>-<hash>`).
@@ -1792,7 +1842,8 @@ impl<S: Store> Archiver<S> {
         // 1,150 minutes of history passed its 2 GB limit before the open finished, at every restart.
         let mut rows = Vec::new();
         let mut unhashed = Vec::new();
-        let mut keep = |shelf: &Shelf<S>, made: Vec<Bundle>| -> R<()> {
+        let mut keep = |shelf: &mut Shelf<S>, files: Vec<File>, made: Vec<Bundle>| -> R<()> {
+            shelf.put_files(files)?;
             for b in made {
                 if b.observation.is_some() {
                     rows.push(shelf.put_unindexed(&b)?);
@@ -1814,14 +1865,15 @@ impl<S: Store> Archiver<S> {
                 let part = Part::read(raw)?;
                 reached = reached.max(part.effects.iter().map(|e| e.envelope.at).max());
                 let unseen = indexer.unseen(&part.effects, bundler.world());
-                keep(
-                    &self.shelf,
-                    bundler.feed_based(&self.header, first + offset as u64, raw)?,
-                )?;
+                let made = bundler.feed_based(&self.header, first + offset as u64, raw)?;
+                if !made.is_empty() {
+                    keep(&mut self.shelf, bundler.files(), made)?;
+                }
                 views.extend(indexer.feed(&part.effects, &unseen, bundler.world())?);
             }
         }
-        keep(&self.shelf, bundler.finish()?.into_iter().collect())?;
+        let made = bundler.finish()?.into_iter().collect();
+        keep(&mut self.shelf, bundler.files(), made)?;
         views.extend(indexer.clone().finish()?);
         // A removed event may leave an old mutable index with no surviving rows. Publish its canonical empty form.
         for key in self
@@ -1923,6 +1975,7 @@ impl<S: Store> Archiver<S> {
     /// Publish the existing open public window/index without inventing effects or forcing a private packing cut.
     pub fn publish_open(&mut self) -> R<()> {
         if let Some(bundle) = self.bundler.open_bundle()? {
+            self.shelf.put_files(self.bundler.files())?;
             self.shelf.put_open(&bundle)?;
         }
         for (k, v) in self.indexer.clone().finish()? {
@@ -1984,6 +2037,9 @@ impl<S: Store> Archiver<S> {
         } else {
             self.bundler.feed(&self.header, bytes)?
         };
+        if !bundles.is_empty() {
+            self.shelf.put_files(self.bundler.files())?;
+        }
         for bundle in bundles {
             self.shelf.put(&bundle)?;
         }
@@ -2024,6 +2080,7 @@ impl<S: Store> Archiver<S> {
     pub fn flush(&mut self) -> R<()> {
         self.packer.flush()?;
         if let Some(b) = self.bundler.finish()? {
+            self.shelf.put_files(self.bundler.files())?;
             self.shelf.put(&b)?;
         }
         let views = if self.based.is_some() {
