@@ -170,7 +170,7 @@ export function thingsJson(things, { name, url, readAt }) {
 }
 
 /** A name from a world as one plain line in a text agents read: no line breaks, no link, code or tag marks, at most 80 characters. */
-const plainName = (s) => [...String(s).replace(/[\p{C}\p{Z}\s]+/gu, ' ').replace(/[[\]()<>`]/g, '')].slice(0, 80).join('').trim();
+export const plainName = (s) => [...String(s).replace(/[\p{C}\p{Z}\s]+/gu, ' ').replace(/[[\]()<>`]/g, '')].slice(0, 80).join('').trim();
 const MOST_PLACES = 100, MOST_OTHERS = 3;
 
 /** The lines a world's llms.txt says about taking its things, with `things` (thingsOf) its named places by their

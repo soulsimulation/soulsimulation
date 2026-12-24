@@ -46,7 +46,7 @@ Soul or a world's creator.
 - **A world and everything in it** is kept by that world, not in a repository. Its public address is the place to
   look: `things.json` lists what stands there now.
 - **Models a world's creator made** are files of that world, and usually in no repository and no asset manifest (a
-  few imported worlds' are in both). `things.json` gives each one's address.
+  few imported worlds' are in the manifest). `things.json` gives each one's address.
 - **The built-in library's models** are files on Souls' asset server. The
   [asset manifest](https://github.com/soulsimulation/soulsimulation/blob/main/tools/assets/manifest.json) has one row
   for each, and the row's `url` is a direct download. Downloading is not a

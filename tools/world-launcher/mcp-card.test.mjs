@@ -9,7 +9,7 @@ test('root llms.txt: the docs index plus one reader line per listed world; nothi
   const out = siteLlmsTxt(idx, { origin: 'https://soul.game', worlds: [{ slug: 'eden-2026', name: 'Eden 2026', description: 'Homes around a pond' }, { slug: 'odd', name: 'A [weird]\nname' }] });
   assert.ok(out.includes('https://soul.game/w/<slug>/things.json`. No sign-in.\n\n- [Eden 2026](https://soul.game/w/eden-2026/llms.txt): Began as: Homes around a pond. Live at https://soul.game/w/eden-2026/\n'), out);
   assert.ok(out.includes('(https://soul.game/w/odd/llms.txt): A world in Souls. Live at'), 'no description: the plain line');
-  assert.ok(out.includes('- [A  weird  name](https://soul.game/w/odd/llms.txt)'), 'a name cannot break the link');
+  assert.ok(out.includes('- [A weird name](https://soul.game/w/odd/llms.txt)'), 'a name cannot break the link');
 });
 
 test('a world llms.txt: the world from its facts, how to watch, the pairing script and the creator guide as links', () => {

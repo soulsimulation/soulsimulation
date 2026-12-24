@@ -348,10 +348,12 @@ test('#10497: a page that lists worlds waits for the directory to say which are 
   const { createServer } = await import('node:http');
   const all = mkdtempSync(new URL('told-', scratch)), route = (s) => ({ canonical: true, gateway: 'http://127.0.0.1:1', stream: `/s/${s}/`, history: `/s/h-${s}/` });
   let n = 0;
-  for (const says of ['late', 'nothing']) for (const first of ['/llms.txt', '/sitemap.xml', '/', '/__sim/worlds.json', '/w/fresh/llms.txt', '/w/quiet/llms.txt']) {
+  // with `old`, the registry has a listed world of its own: then a short list is shown, never an empty one that looks right
+  for (const says of ['late', 'nothing']) for (const [first, old] of [['/llms.txt'], ['/sitemap.xml'], ['/'], ['/__sim/worlds.json'], ['/__sim/worlds.json', true], ['/w/fresh/llms.txt'], ['/w/quiet/llms.txt']]) {
     const dir = join(all, String(n++)), data = join(dir, 'data'), web = join(dir, 'web'), routes = join(dir, 'routes.json'), file = join(dir, 'binding.json');
     for (const d of [data, web]) mkdirSync(d, { recursive: true });
     writeFileSync(join(web, 'index.html'), '<!doctype html><html><head><title>Souls</title></head><body></body></html>'); writeFileSync(join(web, 'llms.txt'), '# Souls\n');
+    if (old) writeFileSync(join(data, 'worlds.json'), JSON.stringify({ schema: 'world-launcher-registry/1', legacyBases: [], worlds: [{ slug: 'meadow', name: 'Meadow', template: 'empty', createdAt: 1, owner: 'synthetic-owner' }] }));
     writeFileSync(routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: route('eden'), fresh: route('fresh'), quiet: route('quiet') } }));
     writeFileSync(file, JSON.stringify({ oldWorldId: 'eden-1', canonicalSlug: 'eden', routesFile: routes, clientDir: web }));
     // quiet is unlisted, so the directory's public list leaves it out
@@ -361,6 +363,8 @@ test('#10497: a page that lists worlds waits for the directory to say which are 
     const P = await testPort(3), launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, eager: 0, base: '/', log: () => {}, cutoverBindingFile: file, webDir: web, v2DirectoryUrl: `http://127.0.0.1:${D}`, thingsAboutMs: 50 });
     try {
       const r = await fetch(`http://127.0.0.1:${P}${first}`, { headers: { accept: first === '/' ? 'text/markdown' : '*/*' } }), text = await r.text(), at = `${first}, the directory says ${says}: ${r.status} ${text}`;
+      if (first === '/__sim/worlds.json' && says === 'nothing' && !old) { assert.equal(r.status, 503, at); assert.equal(JSON.parse(text).code, 'cutover.activation-unavailable'); continue; }
+      if (old) assert.match(text, /"slug":"meadow"/, at);
       // a world's own address goes on answering while the directory is silent
       if (first.startsWith('/w/')) assert.equal(r.status, says === 'late' && first.includes('quiet') ? 404 : 200, at);
       else { assert.equal(r.status, 200, at); assert.doesNotMatch(text, /quiet/, at); assert.equal(/w\/fresh\//.test(text), says === 'late', at); }

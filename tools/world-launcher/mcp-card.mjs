@@ -1,6 +1,8 @@
 // The site's docs index. (Its retired MCP card's 410 went with #6198: the chat-app connector, soul's src/mcp, answers
 // /.well-known/mcp/server.json and /w/<slug>/mcp behind the front door.)
 
+import { plainName } from './things.mjs';
+
 const oneLine = (s) => String(s ?? '').replace(/[\r\n]+/g, ' ').trim();
 const sentence = (s) => { const t = oneLine(s); return !t ? '' : /[.!?]$/.test(t) ? t : `${t}.`; };
 
@@ -8,7 +10,7 @@ const sentence = (s) => { const t = oneLine(s); return !t ? '' : /[.!?]$/.test(t
  *  description (#8156: what its template made, which is what it began as and not what it has become). */
 export function siteLlmsTxt(docsIndex, { origin, base = '', worlds = [] }) {
   if (!worlds.length) return docsIndex;
-  const lines = worlds.map((w) => `- [${String(w.name).replace(/[[\]\n]/g, ' ').trim() || w.slug}](${origin}${base}/w/${w.slug}/llms.txt): ${w.description ? `Began as: ${sentence(w.description)}` : 'A world in Souls.'} Live at ${origin}${base}/w/${w.slug}/`);
+  const lines = worlds.map((w) => `- [${plainName(w.name ?? '') || w.slug}](${origin}${base}/w/${w.slug}/llms.txt): ${w.description ? `Began as: ${sentence(w.description)}` : 'A world in Souls.'} Live at ${origin}${base}/w/${w.slug}/`);
   return `${docsIndex.trimEnd()}\n\n## Worlds\n\nWhat stands in a world, with a 3D model to download (GLB) where its creator added one: \`${origin}${base}/w/<slug>/things.json\`. No sign-in.\n\n${lines.join('\n')}\n`;
 }
 

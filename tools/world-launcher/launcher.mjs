@@ -600,12 +600,13 @@ export async function openLauncher(cfg = {}) {
   const UNREAD = [{ ok: false, code: 'cutover.activation-unavailable', message: 'The list of worlds cannot be read just now. Try again in a minute.' }, { 'retry-after': '30', 'cache-control': 'no-store' }];
   async function worldsJson() {
     // D2: the directory names the worlds with no old twin, and counts the Souls in every world the new engine runs; the
-    // list waits for it only until it has answered once
+    // list waits for it only until it has answered once; null while nothing can be listed for want of that answer
     const asked = cutover?.routeOnly().length || registry.worlds.some(moved) ? directoryWorlds() : null;
-    await Promise.all([...registry.worlds.map(refreshStats), directory.at ? null : asked]);
+    await Promise.all([...registry.worlds.map(refreshStats), directory.answered ? null : asked]);
     // each world's count once (the sort compares many times, and a moved world's is a read of the routes file)
     const all = [...registry.worlds, ...routeOnlyWorlds()], souls = new Map(all.map((w) => [w, soulsOf(w)]));
     const shown = publicWorlds(all, (w) => souls.get(w));
+    if (!shown.length && all.some((w) => w.listingUnknown)) return null;
     await lookGateways(shown);
     return { contract: 'local-worlds/1', launcher: 'world-launcher/1', worlds: shown.map((w) => (w.routeOnly ? describeRouteOnly(w) : describe(w))), templates: offeredTemplates(), ...(v2CreateOn() ? { createAsk: true } : {}), limits: { maxWorlds: MAX_WORLDS, maxRunning: prod.maxRunning, childPorts: range }, auth: auth ? auth.public : { provider: 'dev' } };
   }
@@ -1013,8 +1014,9 @@ export async function openLauncher(cfg = {}) {
       template: typeof row?.template === 'string' ? row.template : null, createdAt: Number.isFinite(made) && made > 0 ? (made < 1e12 ? made * 1000 : made) : 0,
       ...(typeof row?.unlisted === 'boolean' ? { unlisted: row.unlisted } : row ? {} : directory.answered ? { unlisted: true } : { listingUnknown: true }), god: typeof row?.creator === 'string' };   // unsaid: listing.mjs's rule
   }
-  /** Waits for the directory's first answer, as the world list does: until then it is not known which worlds are listed. */
-  async function listingKnown() { let any = false; try { any = !!cutover?.routeOnly().length; } catch { /* no routes read yet */ } if (any && !directory.at) await directoryWorlds(); }
+  /** Waits for the directory's first answer, as the world list does: until then it is not known which worlds are listed.
+   *  At most 2 s, and one ask in 10 s. */
+  async function listingKnown() { let any = false; try { any = !!cutover?.routeOnly().length; } catch { /* no routes read yet */ } if (any && !directory.answered) await directoryWorlds(); }
   /** The world at `slug`, once its listing is known. */
   const worldAt = async (slug) => { if (!registry.get(slug)) await listingKnown(); return registry.get(slug) ?? routeOnlyWorld(slug); };
   const routeOnlyWorlds = () => (cutover?.routeOnly() ?? []).map(routeOnlyWorld).filter(Boolean);
@@ -2061,7 +2063,7 @@ export async function openLauncher(cfg = {}) {
         const d = await dash.json(); json(res, 200, d, { 'server-timing': `dash;dur=${(performance.now() - t0).toFixed(1)}` }); return;
       }
       // #2515 (E3): the public world list is the same for everyone; without a token the CDN may keep it briefly
-      if (path === '/__sim/worlds.json' && req.method === 'GET') { if (cutover?.unread()) json(res, 503, ...UNREAD); else json(res, 200, await worldsJson(), req.headers.authorization ? {} : EDGE_BRIEF); return; }
+      if (path === '/__sim/worlds.json' && req.method === 'GET') { const list = cutover?.unread() ? null : await worldsJson(); if (!list) json(res, 503, ...UNREAD); else json(res, 200, list, req.headers.authorization ? {} : EDGE_BRIEF); return; }
       // #4986: the web build's own files, for the mirror to the asset CDN: names and hashes of public, immutable files
       if (path === '/__sim/app-files.json' && req.method === 'GET') { const list = webFiles(); json(res, list ? 200 : 404, list ?? { ok: false, code: 'app-files.none', message: `This web build has no set of files that can be copied whole: ${webFiles.problem()}.` }); return; }
       if (path === '/__sim/my-souls.json' && req.method === 'GET') {
