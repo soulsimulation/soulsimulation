@@ -1730,7 +1730,13 @@ fn beside_one_held(tag: &str, then: impl FnOnce(&Line, &mut Hand, [i64; 2]) -> G
         ("wall_2", wall("wall_2", IN_IT + 3_900)),
         (
             "bicycle",
-            turned("bicycle", "bicycle", [by[0], by[1] + 600], 270_000, [100, 850, 1_000]),
+            turned(
+                "bicycle",
+                "bicycle",
+                [by[0], by[1] + 600],
+                270_000,
+                [100, 850, 1_000],
+            ),
         ),
     ];
     let l = seeded_with(tag, &ALL, &more);
@@ -1783,7 +1789,10 @@ fn i4932_a_walk_that_waits_for_one_held_for_long_ends_by_name() {
         let got = socket_end(&mut ada.s);
         // By its own watch, or by its act's deadline, whichever comes first.
         let ends = ["goal-unreachable", "act.timed-out"];
-        assert!(got.kind == 2 && ends.contains(&got.reason.as_str()), "{got:?}");
+        assert!(
+            got.kind == 2 && ends.contains(&got.reason.as_str()),
+            "{got:?}"
+        );
         got
     });
 }

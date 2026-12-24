@@ -541,7 +541,12 @@ impl Ride {
                         for c in cs {
                             match c.change {
                                 Change::Create { node, pose, .. } if node == thing => {
-                                    ride.legs.push((at, pose.position, turned(pose.orientation), None));
+                                    ride.legs.push((
+                                        at,
+                                        pose.position,
+                                        turned(pose.orientation),
+                                        None,
+                                    ));
                                 }
                                 Change::Set {
                                     node, field, to, ..
@@ -561,7 +566,8 @@ impl Ride {
                         }
                     }
                     Body::Transfer(TransferRec::Leave { node, pose, .. }) if node == thing => {
-                        ride.legs.push((at, pose.position, turned(pose.orientation), None));
+                        ride.legs
+                            .push((at, pose.position, turned(pose.orientation), None));
                     }
                     _ => {}
                 }
@@ -1189,8 +1195,12 @@ fn two_cars_that_wait_for_each_other_both_come_to_a_stand() {
     b.form("ride", ids[1]);
     // Clear of where the other stood, so that each has a place there.
     let to = [[20_000, -76_000], [20_000, 14_000]];
-    a.done("carrier:steer", ids[0], there(to[0]));
-    b.done("carrier:steer", ids[1], there(to[1]));
+    // Both asked while both still stand, so each finds its way through the lane.
+    a.send("carrier:steer", Some(ids[0]), there(to[0]));
+    b.send("carrier:steer", Some(ids[1]), there(to[1]));
+    for who in [&mut a, &mut b] {
+        who.answer("carrier:steer").expect("a way through the lane");
+    }
     let rides = [0, 1].map(|k| place.stands_of(k, Duration::from_secs(240)));
     let rides = [place.ride_of(0), rides.into_iter().nth(1).unwrap()];
     let waited = |ride: &Ride| {
