@@ -179,6 +179,12 @@ const BOXES: [(&str, [i64; 2], [i64; 2]); 8] = [
     ("alley-east", [2_100, -50_000], [1_000, 5_000]),
 ];
 
+/// Boxes far out, so that the ground of a world with one car alone has room for a kilometre.
+const FAR_OUT: [(&str, [i64; 2], [i64; 2]); 2] = [
+    ("far-south", [340_000, -340_000], [100, 100]),
+    ("far-north", [340_000, 215_000], [100, 100]),
+];
+
 /// Where the first driven thing stands at the start, mm.
 const START: [i64; 2] = [20_000, 22_000];
 
@@ -293,7 +299,9 @@ fn world(driven: &[Thing]) -> String {
                     a.push(on_ground(d.name, d.kind, d.at, d.solid));
                 }
                 a.push(on_ground(LOAD.0, "testworld-rack-upright", LOAD.1, ""));
-                for (id, at, half) in BOXES {
+                let alone = driven.iter().map(|d| d.name).eq([CAR.name]);
+                let far = FAR_OUT.into_iter().filter(|_| alone);
+                for (id, at, half) in BOXES.into_iter().chain(far) {
                     let solid = format!("[0, 0, {}, {}, 0, 0, 2000, 5, 0]", half[0], half[1]);
                     a.push(on_ground(id, "testworld-box", at, &solid));
                 }
@@ -940,7 +948,7 @@ fn a_car_drives_a_kilometre_and_each_of_its_three_riders_gets_out_where_they_lik
             jumps(off).0
         );
     };
-    let to = [[20_000, -330_000], [330_000, -330_000], [330_000, 50_000]];
+    let to = [[20_000, -330_000], [330_000, -330_000], [330_000, 200_000]];
     // The passenger is no driver, whatever they ask.
     let not = b.act("carrier:steer", Some(place.thing), there(to[0]));
     assert!(not.is_err_and(|e| e.starts_with("not-its-driver")));
@@ -998,7 +1006,7 @@ fn two_cars_that_wait_for_each_other_both_come_to_a_stand() {
     a.form("ride", ids[0]);
     b.form("ride", ids[1]);
     // Clear of where the other stood, so that each has a place there.
-    let to = [[20_000, -76_000], [20_000, 20_000]];
+    let to = [[20_000, -76_000], [20_000, 14_000]];
     a.done("carrier:steer", ids[0], there(to[0]));
     b.done("carrier:steer", ids[1], there(to[1]));
     let rides = [0, 1].map(|k| place.stands_of(k, Duration::from_secs(240)));
@@ -1166,7 +1174,8 @@ fn whoever_lets_a_car_by_says_for_what_and_for_how_long_at_most() {
     let to = [20_000, -76_000];
     a.done("carrier:steer", place.thing, there(to));
     let from = Instant::now();
-    while place.ride().now().at[1] > -5_000_000 {
+    // From there it needs the ground at -40 m before a walker is on it.
+    while place.ride().now().at[1] > -12_000_000 {
         assert!(from.elapsed() < Duration::from_secs(60), "the car comes");
         std::thread::sleep(Duration::from_millis(200));
     }

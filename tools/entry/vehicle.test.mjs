@@ -81,6 +81,12 @@ test('#10182: a ride whose stops lie apart says its line: what it goes along, wh
   x = copy(e); delete x.ride.returns; refused(x, 'ride.returns');
   x = copy(e); x.points.step_2.at_mm[0] = 1900; refused(x, 'ride.seats', 'one side');
   x = copy(e); x.ride.seats.pop(); refused(x, 'ride.seats', 'seat_4');
+  x = copy(e); x.ride.line.hauls = []; refused(x, 'ride.line.hauls', 'coupled behind it');
+  // One that hauls others along a way of its own: its riders may step off to both sides, never over an end.
+  const train = copy(load('content/kinds/vehicles/locomotive.json'));
+  assert.deepEqual(train.ride.line.hauls, ['eden:rail_wagon']);
+  x = copy(train); delete x.ride.line.hauls; refused(x, 'ride.seats', 'one side');
+  x = copy(train); x.points.cab_left.at_mm[0] = 0; refused(x, 'ride.seats', 'one side');
   // A ride with stops of its own keeps its keys: a line's are refused there.
   x = copy(load('content/kinds/rides/cable_car.json')); x.ride.turn_mm = 9000; refused(x, 'ride.turn_mm', 'unknown key');
 });

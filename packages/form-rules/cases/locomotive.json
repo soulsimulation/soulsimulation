@@ -1,6 +1,6 @@
 {
  "format": "souls-form-cases/1",
- "about": "eden:locomotive (core/locomotive@1, 1 placed): a steam engine that stands on its rails. Its fire is lit and put out at the regulator; a seat in its cab is free to board, and to drive once the fire is lit.",
+ "about": "eden:locomotive (core/locomotive@1, 1 placed): a steam engine that goes along its railway from stop to stop. Its fire is lit and put out at the regulator; a seat in its cab is free to board, and to drive once the fire is lit.",
  "cases": [
   {
    "name": "locomotive_light_fire",

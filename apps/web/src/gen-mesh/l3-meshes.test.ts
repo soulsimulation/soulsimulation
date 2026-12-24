@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { centreLine, prepareFor, queryOf } from '@souls/generators';
+import { centreLine, prepareFor, queryOf, railLine } from '@souls/generators';
 import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-compiler';
 import terrainKit from '../../../../packages/world-compiler/src/core-kit/terrain.json' with { type: 'json' };
 import { meshFor, type MeshCtx } from './registry.ts';
@@ -49,6 +49,7 @@ test('every L3 def draws within budget on a small world', () => {
   placeP(w, 'core/road@1', 'road', { path: [[-10, -90], [0, -40], [5, 30]] });
   placeP(w, 'core/street@1', 'street', { path: [[0, 0], [60, 4]] });
   placeP(w, 'core/footpath@1', 'path', { path: [[20, 10], [30, 30]] });
+  placeP(w, 'core/railway@1', 'railway', { path: [[0, 60], [60, 60], [100, 80]] });
   placeP(w, 'core/river@1', 'river', { path: [[-55, -5], [-20, 10], [40, 20]] }, { width: 5 });
   placeP(w, 'core/shore@1', 'shore', { area: [[-80, -20], [-50, -20], [-50, 10], [-80, 10]] });
   placeP(w, 'core/bridge@1', 'bridge', { path: [[60, 30], [70, 30]] });
@@ -67,7 +68,7 @@ test('every L3 def draws within budget on a small world', () => {
   placeP(w, 'core/orchard@1', 'orchard', { area: [[250, 30], [270, 30], [270, 50], [250, 50]] });
   placeP(w, 'core/woodland@1', 'wood', { area: [[-100, -100], [-40, -100], [-40, -30], [-100, -30]] });
   placeP(w, 'core/reedbed@1', 'reeds', { area: [[-86, -26], [-44, -26], [-44, 16], [-86, 16]] });
-  const budget: Record<string, number> = { road: 40000, street: 12000, path: 4000, river: 20000, shore: 12000, bridge: 8000, pier: 8000, deck: 6000, wall: 6000, fence: 6000, hedge: 8000, power: 6000, plaza: 14000, lawn: 1500, pitch: 12000, parking: 2000, bed: 4000, orchard: 20000, wood: 120000, reeds: 60000 };
+  const budget: Record<string, number> = { road: 40000, street: 12000, path: 4000, railway: 6000, river: 20000, shore: 12000, bridge: 8000, pier: 8000, deck: 6000, wall: 6000, fence: 6000, hedge: 8000, power: 6000, plaza: 14000, lawn: 1500, pitch: 12000, parking: 2000, bed: 4000, orchard: 20000, wood: 120000, reeds: 60000 };
   const counts: Record<string, number> = {};
   for (const name of Object.keys(budget)) { const o = draw(w, name); assert.ok(o, `${name} draws`); counts[name] = tris(o); assert.ok(counts[name] > 0 && counts[name] <= budget[name], `${name}: ${counts[name]} tris (budget ${budget[name]})`); }
   for (const sport of ['tennis', 'basketball', 'petanque', 'volleyball']) assert.ok(tris(draw(w, `court-${sport}`)) > 50, sport);
@@ -95,6 +96,29 @@ test('#10101: a football goal is drawn at its solid posts, on a long pitch, a sh
     assert.equal(feet.size, 4, 'each solid post is drawn');
     assert.ok(Math.abs(top - solid[0].y1) < 0.1, `drawn ${top.toFixed(2)} m high, solid ${solid[0].y1}`);
   }
+});
+
+test('#10182: a railway keeps its gauge and its height over the graded ground, through a bend and over a hill', () => {
+  const w = world(), steel = new THREE.Color('#6e6a66');
+  applyBatch(w, { ops: [{ op: 'place', def: 'core/hill@1', name: 'hill', p: [0, 0], params: { height: 5, radius: 60 } }] }, 'god', 0);
+  const path: [number, number][] = [[-80, 0], [70, 0], [70, 90]];
+  placeP(w, 'core/railway@1', 'railway', { path });
+  const c = railLine(path), g = (draw(w, 'railway') as THREE.Mesh).geometry, p = g.attributes.position, col = g.attributes.color;
+  const off = (x: number, z: number) => Math.min(...c.slice(1).map((b, i) => { const a = c[i], vx = b[0] - a[0], vz = b[1] - a[1], k = Math.max(0, Math.min(1, ((x - a[0]) * vx + (z - a[1]) * vz) / (vx * vx + vz * vz))); return Math.hypot(x - a[0] - vx * k, z - a[1] - vz * k); }));
+  // As near the corner as a train goes by it that turns on a circle of 24 m (`sim/src/courses/lines/tests.rs`, `one_that_hauls_keeps_to_the_middle_of_its_way`).
+  assert.ok(Math.abs(Math.min(...c.map(([x, z]) => Math.hypot(x - 70, z))) - 9.941) < 0.08); // its points are 2 m apart
+  const high = Math.max(...Array.from({ length: p.count }, (_, v) => p.getY(v)));
+  assert.ok(high > 1, 'it climbs the hill');
+  let rails = 0;
+  for (let v = 0; v < p.count; v++) {
+    const tone = col.getX(v) / steel.r; // its sides are a shade darker
+    if (tone < 0.8 || tone > 1.05 || Math.abs(col.getZ(v) / steel.b - tone) > 0.01) continue;
+    const x = p.getX(v), z = p.getZ(v), over = p.getY(v) - w.terrain.sample(x, z);
+    assert.ok(Math.abs(off(x, z) - 0.72) < 0.06, `a rail ${off(x, z).toFixed(2)} m from the middle at ${x.toFixed(2)}, ${z.toFixed(2)}`);
+    assert.ok(over > -0.02 && over < 0.2, `a rail ${over.toFixed(2)} m over the ground at ${x.toFixed(1)}, ${z.toFixed(1)}`);
+    rails++;
+  }
+  assert.ok(rails > 1000, `${rails} corners of rail`);
 });
 
 test('the road picture sits on the graded ground; river water at its frozen levels', () => {
