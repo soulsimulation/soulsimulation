@@ -173,6 +173,8 @@ impl Seats {
         assert_eq!(got.kind, 1, "a boat {what} is boarded: {got:?}");
         assert_eq!(self.on(body), boat, "a boat {what}: it sits in that one");
         self.rises(soul);
+        // Its step to the shore is three metres long.
+        pass(&self.w, Duration::from_secs(4));
         let off = body_at(&self.w, body);
         let shore = 6 * M..=8 * M;
         assert!(shore.contains(&off.x), "a boat {what}: off it at {off:?}");
