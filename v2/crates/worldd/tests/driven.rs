@@ -751,8 +751,25 @@ fn stopped_in_a_narrow_alley_with_somebody_in_front_its_rider_gets_off() {
     let (mut a, me) = place.join(1);
     let (mut b, other) = place.join(2);
     a.form("ride", place.thing);
-    a.done("carrier:steer", place.thing, there([0, -40_000]));
-    place.stands(Duration::from_secs(60));
+    // While it stands, too, a stop holds against the steer before it, and of two steers the later: the first is for the
+    // pen, whose search is long, and is answered as soon as it is overtaken.
+    let pen = there([-20_000, -64_000]);
+    let asked = Instant::now();
+    a.send("carrier:steer", Some(place.thing), pen.clone());
+    a.send("carrier:stop", Some(place.thing), BTreeMap::new());
+    a.send("carrier:steer", Some(place.thing), pen);
+    a.send(
+        "carrier:steer",
+        Some(place.thing),
+        there([0, -40_000]),
+    );
+    let mut said = [(); 4].map(|()| a.answer("steer, stop, steer, steer"));
+    said.sort();
+    let names = said.map(|r| r.map_or_else(|e| e.split(':').next().unwrap().to_owned(), |()| "ok".into()));
+    assert_eq!(names, ["ok", "not-moving", "steer-overtaken", "steer-overtaken"]);
+    println!("the later steer answered after {:?}", asked.elapsed());
+    let ride = place.stands(Duration::from_secs(60));
+    assert!(beside(ride.now().at, [0, -40_000_000], 300), "{:?}", ride.now());
     b.done("eden:walk", place.ground, on_foot([-1_600, -56_500]));
     a.done("carrier:steer", place.thing, there([0, -70_000]));
     b.done("eden:walk", place.ground, on_foot([0, -54_000]));
@@ -1061,8 +1078,14 @@ fn a_car_and_a_crew_with_a_load_pass_each_other() {
     let over = 12_000;
     let mut end = Ok(());
     for _ in 0..3 {
-        a.send("eden:walk", Some(place.ground), by(over, front));
-        b.send("eden:walk", Some(place.ground), by(over, back));
+        // Walk parameter 4: the crew that walks with its load.
+        let with = |along| {
+            let mut p = by(over, along);
+            p.insert(4, carry.to_value());
+            p
+        };
+        a.send("eden:walk", Some(place.ground), with(front));
+        b.send("eden:walk", Some(place.ground), with(back));
         end = a.answer("eden:walk").and(b.answer("eden:walk"));
         if end.is_ok() {
             break;

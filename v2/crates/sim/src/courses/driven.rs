@@ -867,12 +867,14 @@ impl Seek {
         None
     }
 
+    /// Whether the thing has room all along `line` from pose `from`. Every pose is read, those far apart first: a long
+    /// line that is walled is so found out with few of them.
     fn goes(&self, from: Pose, line: &[Pose]) -> bool {
-        let mut last = from;
-        line.iter().all(|&p| {
-            let ok = self.ground.passes(&self.make, last, p);
-            last = p;
-            ok
+        let ends = std::iter::once(&from).chain(line).zip(line);
+        let poses: Vec<Pose> = ends.flat_map(|(a, b)| self.make.between(*a, *b)).collect();
+        [(16, 16), (4, 16), (1, 4)].into_iter().all(|(by, read)| {
+            let mut some = (0..poses.len()).step_by(by);
+            some.all(|k| (by < read && k % read == 0) || self.ground.clear(&self.make, poses[k]))
         })
     }
 
