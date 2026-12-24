@@ -2,7 +2,7 @@
 name: trial-n6-ground-blocks-b
 on: { push: { branches: [trial/n6-ground-blocks-b] } }
 permissions: { contents: read }
-concurrency: { group: trial-n6-ground-blocks, cancel-in-progress: true }
+concurrency: { group: trial-n6-ground-blocks-b, cancel-in-progress: true }
 env:
   BRAIN_MODE: fake
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
