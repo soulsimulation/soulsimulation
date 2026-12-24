@@ -2961,7 +2961,7 @@ fn i8746_a_forms_sit_out_of_reach_gives_the_body_in_its_way_to_the_host() {
         let e = b.forms.ended.pop().expect("ended");
         println!("#8746 a form's sit, somebody there {there}: {:?}", e.why);
         assert_eq!(e.how.as_str(), "out-of-reach");
-        assert_eq!(b.forms.way_named.values().flatten().next().copied(), by);
+        assert_eq!(b.forms.way_named.values().next().copied(), by);
         assert_eq!(b.forms.way_named.contains_key(&e.run), there);
         if let Some(by) = by {
             assert!(
@@ -6508,7 +6508,7 @@ fn i10423_a_sit_somebody_crosses_all_its_time_says_who() {
     assert!(words.contains("next: ask again"), "{words}");
     assert_eq!(
         b.forms.way_named.get(&e.run),
-        Some(&vec![by]),
+        Some(&by),
         "for the hiding rule"
     );
 }

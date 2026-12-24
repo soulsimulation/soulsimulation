@@ -6537,17 +6537,6 @@ impl Acts {
         self.closed.tells_of(tree, id, Some(to))
     }
 
-    /// `words` for `to`, none for a note that all may read, each of the bodies `by` they name said as "somebody" where
-    /// the one hiding rule keeps it from who reads, or the reader from it ([`Closed::tells_both`]).
-    fn unnamed(&self, tree: &Tree, words: String, by: &[Id], to: Option<Id>) -> String {
-        let told = |b: Id| match to {
-            Some(to) => self.closed.tells_both(tree, b, to),
-            None => self.closed.tells_of(tree, b, None),
-        };
-        let hidden = by.iter().filter(|b| !told(**b));
-        hidden.fold(words, |w, b| crate::unstick::unnamed(&w, *b))
-    }
-
     /// #9143: how many may hold link `link` (its name on the tree, `<namespace>:<link>`) of the thing `thing`, by its
     /// kind's entry (`links.<link>.most`): what an order to wait in line for that role is checked against. None: the
     /// thing's entry has no such link.
@@ -9010,9 +8999,7 @@ impl Acts {
                     }
                     return Ok(a);
                 }
-                Err(mut e) => {
-                    let by = std::mem::take(&mut self.forms.held_by);
-                    e.detail = self.unnamed(tree, e.detail, &by, Some(body));
+                Err(e) => {
                     // A refused act leaves the body's run as it was.
                     match was {
                         Some(t) => self.toward.insert(body, t),
@@ -9591,11 +9578,6 @@ impl Acts {
                 }
             }
         };
-        let by = std::mem::take(&mut self.forms.held_by);
-        let asked = asked.map_err(|e| Refusal {
-            detail: self.unnamed(tree, e.detail, &by, None),
-            ..e
-        });
         match &asked {
             Ok(Asked::Started(run) | Asked::Running(run)) => {
                 self.runs.insert(*run, t.id);
@@ -9769,8 +9751,12 @@ impl Acts {
                 let approach = self.approached.remove(&e.body);
                 let why = why.filter(|_| e.how.as_str() == BLOCKED).or(e.why);
                 let why = match named.get(&e.run) {
-                    Some(by) => why.map(|w| self.unnamed(tree, w, by, Some(e.body))),
-                    None => why,
+                    Some(&by)
+                        if !self.tells_of(tree, by, e.body) || !self.tells_of(tree, e.body, by) =>
+                    {
+                        why.map(|w| crate::unstick::unnamed(&w, by))
+                    }
+                    _ => why,
                 };
                 // #9344: how far it is, then who stopped the walk, and no point to stand at past them.
                 let held = held.filter(|_| e.how.as_str() == "out-of-reach");

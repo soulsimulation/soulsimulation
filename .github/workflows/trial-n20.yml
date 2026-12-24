@@ -49,8 +49,8 @@ jobs:
             echo "EXITS clippy=$c sim=$s"; [ $c = 0 ] && [ $s = 0 ]; exit $?
           fi
           cargo test --locked --no-fail-fast -p worldd --test acts -- --nocapture --test-threads=2 i10487 > ../a.txt 2>&1; a=$?
-          echo "== mine"; grep -aE '^error|#10487|panicked|FAILED|test result|  left|  right' ../a.txt | cut -c1-700 | tail -80; echo "NOW mine=$a"
-          sed -i 's/^        hidden.fold(words, .*$/        let _ = hidden; words/' crates/worldd/src/acts.rs; git --no-pager diff --stat
+          echo "== mine"; grep -aE '^error|#10487|SETUP|told to|panicked|FAILED|test result|  left|  right' ../a.txt | cut -c1-700 | tail -80; echo "NOW mine=$a"
+          sed -i '/self.notes_worded(&mut effects);/d' crates/worldd/src/answers.rs; git --no-pager diff --stat
           cargo test --locked --no-fail-fast -p worldd --test acts -- --test-threads=2 i10487 > ../m.txt 2>&1; m=$?
           echo "== arm (both must fail)"; brief ../m.txt; git checkout -q -- .
           cargo test --locked --no-fail-fast -p worldd --lib --test acts --test moves --test class_seats --test seat_tracks --test queue_served > ../w.txt 2>&1; w=$?

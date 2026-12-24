@@ -4,7 +4,8 @@
 //!
 //! 1. **A shipper off the clock thread** ([`Shipper::spawn`]) is handed each record once it is on the disk (K4's
 //!    durable mark), with the number of acts it holds and whether one of them waits for the off-machine mark. The
-//!    clock thread never waits on it: it hands records over and reads [`Mark`].
+//!    clock thread never waits on it: it hands records over and reads [`Mark`]. The shipper takes no more from where
+//!    they wait ([`Records`]) than its next piece needs, so what a store out of reach leaves waiting is bounded there.
 //! 2. **A piece is sealed** when its oldest record has waited [`LOSS_BAR_US`] less the upload's measured time (the
 //!    slowest of the last [`MEASURED`] uploads) and [`SEAL_MARGIN_US`], at [`SEAL_BYTES`], or at once when a record
 //!    holds an act that cannot be undone. So no acknowledged act is older than 10 s when its piece lands, a world that never rests uploads a
@@ -14,14 +15,20 @@
 //!    (`replica::durability::part_key`), its sequence the log record it starts at: `{1: format, 2: T6 header bytes,
 //!    3: first record, 4: [record, ...]}` in T0's CBOR, then the CRC-32C of those bytes, little-endian. A create
 //!    refused because the name exists is this claim's own earlier ship when the bytes are the same, else `part-exists`.
+//!    A piece holds at most [`SEAL_BYTES`] of records, and at least one record, however much waits (#10474): after the
+//!    store was away what waited goes in pieces of the usual size. A piece once sent stays the same until it has
+//!    landed, so one the store kept while its answer was lost is found there as sent.
 //! 4. **Two marks.** On the provider's success the shipper moves `landed` (records off the machine) and the log's
 //!    off-machine gauge. The directory record's mark (`Directory::ship`, one more write) is moved only when a landed
 //!    record holds an act that cannot be undone, whenever the checkpoint pointer moves (O3b, #3458), and once
 //!    [`MARK_BYTES`] have landed past it ([`MARK_BYTES_LOW`] on a low disk; #10460), as the log on the disk is given
-//!    back only up to it. It always moves to the last record landed; a move the store refuses stays owed, and the next
-//!    piece tries again. [`Mark::recorded`] is what such an act waits for (T11 rule 2). A piece past the record's mark
-//!    is still history for a restore of the claim in force; a takeover's `from` cuts it. A takeover that landed nothing
-//!    at its own `from` cuts nothing ([`piece_at`]): a restore that died before its first upload loses no records.
+//!    back only up to it. Those are a piece's worth (#10474), so what a claim landed past the mark goes again whole in
+//!    the first piece of the claim after it, which begins there: a reader leaves the older claim's pieces once that one
+//!    has landed ([`piece_at`]). A stop moves it too, once nothing waits any more. It always moves to the last record
+//!    landed; a move the store refuses stays owed, and the next piece tries again. [`Mark::recorded`] is what such an
+//!    act waits for (T11 rule 2). A piece past the record's mark is still history for a restore of the claim in force;
+//!    a takeover's `from` cuts it. A takeover that landed nothing at its own `from` cuts nothing ([`piece_at`]): a
+//!    restore that died before its first upload loses no records.
 //! 5. **Checkpoints** (K5's files, one file each, so one object each) are shipped from the world's checkpoint folder:
 //!    the newest whose records are all landed, at most one each [`CHECKPOINT_GAP_US`], at
 //!    `ckpt/<lineage>/<zone>/<epoch>/<token>/<record>`, then a pointer `ckpt/<lineage>/<zone>/newest`, `{1: format,
@@ -66,7 +73,7 @@ fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
 pub const FORMAT: u64 = 1;
 /// No acknowledged act is older than this when its piece lands (the loss bar, µs).
 pub const LOSS_BAR_US: u64 = 10_000_000;
-/// A piece seals at this many bytes of records, whatever its age.
+/// A piece seals at this many bytes of records, whatever its age, and holds no more (one longer record goes alone).
 pub const SEAL_BYTES: usize = 8 << 20;
 /// The upload time assumed before any upload is measured (µs).
 pub const FIRST_UPLOAD_US: u64 = 1_000_000;
@@ -80,8 +87,9 @@ pub const MEASURED: usize = 16;
 /// A checkpoint is shipped at most this often (µs): ten minutes.
 pub const CHECKPOINT_GAP_US: u64 = 600_000_000;
 /// The directory's mark moves once this many bytes of records have landed past it (#10460), so the log it holds on the
-/// disk is bounded by weight, not only by the time between two checkpoints.
-pub const MARK_BYTES: u64 = 64 << 20;
+/// disk is bounded by weight, not only by the time between two checkpoints. No more than a piece holds (#10474): the
+/// next claim's first piece then has every record landed past the mark.
+pub const MARK_BYTES: u64 = SEAL_BYTES as u64;
 /// [`MARK_BYTES`] while the disk is low.
 pub const MARK_BYTES_LOW: u64 = 1 << 20;
 /// How often the shipper's thread looks at its records and the checkpoint folder.
@@ -270,7 +278,8 @@ pub fn fenced<'a>(p: &Pointer, takeovers: &'a [Takeover]) -> Option<&'a Takeover
 
 // --- The marks and the gauges ------------------------------------------------------------------------------------
 
-/// The two gauges: how long the oldest record not yet off the machine has waited, and how many acts wait.
+/// The two gauges, of the records the shipper has taken: how long the oldest not yet off the machine has waited since,
+/// and how many acts wait. What still waits where it takes them from is not in them; [`Waits`] counts every record.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Gauges {
     pub unshipped_us: u64,
@@ -413,6 +422,40 @@ pub struct Item {
     pub stakes: bool,
 }
 
+/// A record that waits to land.
+struct Waiting {
+    bytes: Vec<u8>,
+    acts: u64,
+    stakes: bool,
+    /// When the shipper took it (µs).
+    at: u64,
+}
+
+/// What a running shipper is given next ([`Records::next`]).
+pub enum Next {
+    Record(Item),
+    /// None for now.
+    Nothing,
+    /// No more will come, and every one was given.
+    Ended,
+}
+
+/// Where a running shipper takes the log's records from, in order, each once on the disk.
+pub trait Records: Send + 'static {
+    /// The next one, waited for at most about `wait`.
+    fn next(&mut self, wait: Duration) -> Next;
+}
+
+impl Records for Receiver<Item> {
+    fn next(&mut self, wait: Duration) -> Next {
+        match self.recv_timeout(wait) {
+            Ok(item) => Next::Record(item),
+            Err(RecvTimeoutError::Timeout) => Next::Nothing,
+            Err(RecvTimeoutError::Disconnected) => Next::Ended,
+        }
+    }
+}
+
 /// Ships one world's log, as one claim (rule 8: its pieces are named by the claim's epoch and token).
 pub struct Shipper<S: Store, C: Clock> {
     dir: Directory<S>,
@@ -421,11 +464,13 @@ pub struct Shipper<S: Store, C: Clock> {
     zone: Id,
     header: Vec<u8>,
     clock: C,
-    pending: Vec<Vec<u8>>,
+    pending: VecDeque<Waiting>,
     pending_bytes: usize,
     pending_acts: u64,
-    oldest: Option<u64>,
+    /// The records of `pending` in the piece being shipped, from the oldest; 0 before one is sealed.
+    sealed: usize,
     first: u64,
+    /// One of `pending` holds an act that cannot be undone.
     stakes: bool,
     /// Bytes of records landed past the directory's mark (#10460).
     past: u64,
@@ -488,10 +533,10 @@ impl<S: Store, C: Clock> Shipper<S, C> {
             zone,
             header: header.to_vec(),
             clock,
-            pending: Vec::new(),
+            pending: VecDeque::new(),
             pending_bytes: 0,
             pending_acts: 0,
-            oldest: None,
+            sealed: 0,
             first,
             stakes: false,
             past: 0,
@@ -548,11 +593,15 @@ impl<S: Store, C: Clock> Shipper<S, C> {
         if item.record > next {
             return refuse("ship-gap", format!("record {} after {next}", item.record));
         }
-        self.oldest.get_or_insert(self.clock.now_us());
         self.pending_bytes += item.bytes.len();
         self.pending_acts += item.acts;
         self.stakes |= item.stakes;
-        self.pending.push(item.bytes);
+        self.pending.push_back(Waiting {
+            bytes: item.bytes,
+            acts: item.acts,
+            stakes: item.stakes,
+            at: self.clock.now_us(),
+        });
         Ok(())
     }
 
@@ -560,32 +609,41 @@ impl<S: Store, C: Clock> Shipper<S, C> {
     pub fn poll(&mut self) -> R<()> {
         let now = self.clock.now_us();
         let asked = self.mark.lock().asked;
-        let due = match self.oldest {
-            Some(t) => {
+        let due = match self.pending.front() {
+            Some(oldest) => {
                 asked
                     || self.stakes
                     || self.pending_bytes >= SEAL_BYTES
-                    || now.saturating_sub(t) >= self.seal_age()
+                    || now.saturating_sub(oldest.at) >= self.seal_age()
             }
             None => false,
         };
-        let out = if due { self.ship_piece() } else { Ok(()) };
+        let mut out = if due { self.ship_piece() } else { Ok(()) };
+        // A stop: with nothing left to ship the mark names all that landed, before a checkpoint may take its time.
+        if asked && self.pending.is_empty() {
+            out = out.and_then(|_| self.mark_landed());
+        }
         let out = out.and_then(|_| self.ship_checkpoint());
         let now = self.clock.now_us();
         let mut m = self.mark.lock();
         m.gauges = Gauges {
-            unshipped_us: self.oldest.map_or(0, |t| now.saturating_sub(t)),
+            unshipped_us: self
+                .pending
+                .front()
+                .map_or(0, |oldest| now.saturating_sub(oldest.at)),
             unshipped_acts: self.pending_acts,
         };
         m.error = out.as_ref().err().cloned();
         out
     }
 
-    /// Seals and uploads whatever is waiting, and ships the newest checkpoint if one is due (at a graceful stop).
+    /// Seals and uploads whatever is waiting, moves the mark to it, and ships the newest checkpoint if one is due (at a
+    /// graceful stop).
     pub fn flush(&mut self) -> R<()> {
-        if !self.pending.is_empty() {
+        while !self.pending.is_empty() {
             self.ship_piece()?;
         }
+        self.mark_landed()?;
         self.ship_checkpoint()
     }
 
@@ -601,26 +659,38 @@ impl<S: Store, C: Clock> Shipper<S, C> {
         }
     }
 
+    /// Ships the next piece: the oldest records that wait, [`SEAL_BYTES`] of them at most and one at least, and the
+    /// same ones until they have landed, whatever comes meanwhile (rule 3).
     fn ship_piece(&mut self) -> R<()> {
+        if self.sealed == 0 {
+            let mut bytes = 0;
+            let fit = self.pending.iter().take_while(|w| {
+                bytes += w.bytes.len();
+                bytes <= SEAL_BYTES
+            });
+            self.sealed = fit.count().max(1);
+        }
+        let sealed = self.pending.iter().take(self.sealed);
         let piece = Piece {
             header: self.header.clone(),
             first: self.first,
-            records: self.pending.clone(),
+            records: sealed.map(|w| w.bytes.clone()).collect(),
         };
         let bytes = piece.to_bytes()?;
         let key = part_key(&self.lineage, self.zone, &self.claim.takeover, self.first);
         let t0 = self.clock.now_us();
         self.create(&key, &bytes)?;
         let took = self.clock.now_us().saturating_sub(t0);
-        let count = self.pending.len() as u64;
-        self.starts.insert(self.first, count);
-        self.first += count;
-        self.waits |= std::mem::take(&mut self.stakes);
-        self.past += self.pending_bytes as u64;
-        self.pending.clear();
-        self.pending_bytes = 0;
-        self.pending_acts = 0;
-        self.oldest = None;
+        let count = std::mem::take(&mut self.sealed);
+        self.starts.insert(self.first, count as u64);
+        self.first += count as u64;
+        for landed in self.pending.drain(..count) {
+            self.waits |= landed.stakes;
+            self.past += landed.bytes.len() as u64;
+            self.pending_bytes -= landed.bytes.len();
+            self.pending_acts -= landed.acts;
+        }
+        self.stakes = self.pending.iter().any(|w| w.stakes);
         self.recent.push_back(took);
         if self.recent.len() > MEASURED {
             self.recent.pop_front();
@@ -645,6 +715,14 @@ impl<S: Store, C: Clock> Shipper<S, C> {
         m.recorded = self.first;
         m.uploads.marks += 1;
         Ok(())
+    }
+
+    /// Moves the directory's mark when anything has landed past it (at a stop).
+    fn mark_landed(&mut self) -> R<()> {
+        if self.past == 0 {
+            return Ok(());
+        }
+        self.move_mark()
     }
 
     /// The newest checkpoint file in the folder: `ckpt-<record>`, its record as 20 digits (K5 rule 3).
@@ -737,37 +815,57 @@ impl<S: Store, C: Clock> Shipper<S, C> {
     }
 }
 
+impl<S: Store, C: Clock> Shipper<S, C> {
+    /// Takes the records `from` has now, waiting at most a [`POLL`] for the first, until `most` bytes wait here;
+    /// whether more may come.
+    fn take(&mut self, from: &mut impl Records, most: usize) -> R<bool> {
+        let mut wait = POLL;
+        while self.pending_bytes < most {
+            match from.next(wait) {
+                Next::Record(item) => self.push(item)?,
+                Next::Nothing => break,
+                Next::Ended => return Ok(false),
+            }
+            wait = Duration::ZERO;
+        }
+        Ok(true)
+    }
+}
+
 impl<S: Store + Send + 'static, C: Clock + 'static> Shipper<S, C> {
     /// Runs the shipper on its own thread: it is sent each record once on the disk, looks every [`POLL`], and ships
-    /// what is left when the sender is dropped. A failed upload is kept and tried again at the next poll; the last
-    /// failure is on [`Mark::error`]. The handle gives back what it wrote, or the refusal that stopped it.
-    pub fn spawn(mut self) -> (Sender<Item>, Mark, JoinHandle<R<Uploads>>) {
+    /// what is left when the sender is dropped. Whatever is sent and has not landed is in memory ([`Shipper::run`]
+    /// bounds it).
+    pub fn spawn(self) -> (Sender<Item>, Mark, JoinHandle<R<Uploads>>) {
         let (tx, rx): (Sender<Item>, Receiver<Item>) = channel();
         let mark = self.mark();
-        let h = std::thread::spawn(move || {
+        (tx, mark, self.on_a_thread(rx, usize::MAX))
+    }
+
+    /// Runs the shipper on its own thread on the records `from` gives. It holds no more of them than the next piece
+    /// needs ([`SEAL_BYTES`] and one record), so what waits beyond that is bounded by `from` (#10474).
+    pub fn run(self, from: impl Records) -> JoinHandle<R<Uploads>> {
+        self.on_a_thread(from, SEAL_BYTES)
+    }
+
+    /// A failed upload is kept and tried again at the next poll; the last failure is on [`Mark::error`]. The handle
+    /// gives back what it wrote, or the refusal that stopped it.
+    fn on_a_thread(mut self, mut from: impl Records, most: usize) -> JoinHandle<R<Uploads>> {
+        std::thread::spawn(move || {
             // R18: a test's forced panic on this thread, after the claim (`tests/serve.rs`); a debug build's only.
             #[cfg(debug_assertions)]
             if std::env::var_os("WORLDD_TEST_PANIC_SHIPPER").is_some() {
                 panic!("WORLDD_TEST_PANIC_SHIPPER");
             }
-            loop {
-                match rx.recv_timeout(POLL) {
-                    Ok(item) => {
-                        self.push(item)?;
-                        while let Ok(item) = rx.try_recv() {
-                            self.push(item)?;
-                        }
-                    }
-                    Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => break,
-                }
+            while self.take(&mut from, most)? {
                 // An upload that failed is tried again at the next poll (O10 owns an unreachable bucket).
-                let _ = self.poll();
+                if self.poll().is_err() {
+                    std::thread::sleep(POLL);
+                }
             }
             self.flush()?;
             Ok(self.mark.uploads())
-        });
-        (tx, mark, h)
+        })
     }
 }
 
@@ -878,23 +976,24 @@ pub fn piece_at<S: Store>(
 
 /// A restart's claim (O3b, #3458, as the ops tool's restart, `ops world --restart`): a new epoch from the
 /// directory's mark plus one, which is where its shipping resumes, the records before it being off the machine under
-/// the mark. Refused `restart-gap` when the records this machine holds (`held`) do not reach it.
+/// the mark. Refused `restart-gap` when the records this machine holds (`held`) do not reach it, and then no claim is
+/// taken (#10475): such a folder never puts the world that is running out of force.
 pub fn take_over<S: Store>(
     dir: &mut Directory<S>,
     lineage: &[u8; 16],
     zone: Id,
     held: std::ops::Range<u64>,
 ) -> R<Claim> {
-    let claim = dir.claim(lineage, zone)?;
-    let from = claim.takeover.from;
-    if from < held.start || from > held.end {
-        return refuse(
-            "restart-gap",
-            format!(
-                "the claim starts at {from}; this machine holds {} to {}",
-                held.start, held.end
-            ),
-        );
-    }
-    Ok(claim)
+    dir.claim_where(lineage, zone, |from| {
+        if from < held.start || from > held.end {
+            return refuse(
+                "restart-gap",
+                format!(
+                    "the claim starts at {from}; this machine holds {} to {}",
+                    held.start, held.end
+                ),
+            );
+        }
+        Ok(())
+    })
 }
