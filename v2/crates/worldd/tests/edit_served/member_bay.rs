@@ -81,6 +81,49 @@ fn four_bodies_of_the_class_visitors_mostly_wear_fill_every_place() {
     }
 }
 
+/// #8145: four who are 2.00 m tall, of the usual width: the high beams, the joists and the sheets hang lower than their
+/// heads, so each works from outside the bay, and nobody is left under them. The bay, and a build that is no rack.
+#[test]
+#[ignore = "nightly: a whole joined build (#8145)"]
+fn four_bodies_two_metres_tall_fill_every_place_of_a_bay() {
+    tall("four-tall", BAY, ["tall"; 4]);
+}
+
+#[test]
+#[ignore = "nightly: a whole joined build (#8145)"]
+fn four_bodies_two_metres_tall_fill_every_place_of_a_shade() {
+    tall("four-tall-shade", ROOF, ["tall"; 4]);
+}
+
+/// The same, as wide as the bodies visitors mostly wear.
+#[test]
+#[ignore = "nightly: a whole joined build (#8145)"]
+fn four_wide_bodies_two_metres_tall_fill_every_place_of_a_bay() {
+    tall("four-tall-wide", BAY, ["medium"; 4]);
+}
+
+#[test]
+#[ignore = "nightly: a whole joined build (#8145)"]
+fn four_wide_bodies_two_metres_tall_fill_every_place_of_a_shade() {
+    tall("four-tall-wide-shade", ROOF, ["medium"; 4]);
+}
+
+type Whole = (&'static str, &'static str, (usize, usize));
+const BAY: Whole = (
+    "construction/deck_single",
+    "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+    (13, 24),
+);
+const ROOF: Whole = (
+    "carpentry/shade_site",
+    "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+    (5, 6),
+);
+
+fn tall(tag: &str, (file, hash, size): Whole, crew: [&'static str; 4]) {
+    run_build_as(tag, file, hash, size, Some(crew), false, Duration::ZERO);
+}
+
 pub(super) fn install_presets(w: &Seeded, roster: [&str; 4]) -> Catalogue {
     let text = format!(
         r#"{{"format":"souls/bodies/1","bodies":[
