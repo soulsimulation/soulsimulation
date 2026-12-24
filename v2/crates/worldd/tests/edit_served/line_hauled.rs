@@ -14,6 +14,11 @@ const APART: [i64; 2] = [6_345, 4_340];
 const CARS: [&str; 2] = ["car_1", "car_2"];
 
 fn seeded(tag: &str) -> Line {
+    seeded_long(tag, &CARS, 0)
+}
+
+/// TRIAL: with these wagons, among `small` things in the town, and a hundred beside the rails where there are any.
+fn seeded_long(tag: &str, cars: &[&str], small: usize) -> Line {
     let rails: Vec<String> = RAILS
         .iter()
         .map(|[x, z]| format!("[{x}000,{z}000]"))
@@ -37,7 +42,12 @@ fn seeded(tag: &str) -> Line {
         90_000,
         solid(FIRST, 3_200),
     );
-    for (id, apart) in CARS.iter().zip(APART) {
+    let beside = (0..50).map(|k| [-79_000 + 2_000 * k, -96_000]);
+    let beside = beside.chain((0..43).map(|k| [56_000, -145_000 - 2_000 * k]));
+    for (k, at) in beside.enumerate().filter(|_| small > 0) {
+        add(&format!("b{k}"), "plinth", at, 0, "[0,0,600,600,0,0,1000,0,0]".into());
+    }
+    for (id, apart) in cars.iter().zip([APART[0], APART[1], APART[1], APART[1]]) {
         x -= apart;
         add(id, "rail-wagon", [x, -100_000], 90_000, solid(CAR, 1_450));
     }
@@ -49,10 +59,12 @@ fn seeded(tag: &str) -> Line {
         ("locomotive", "point"),
         ("rail-wagon", "point"),
         ("tram-stop", "point"),
+        ("plinth", "point"),
     ];
     let entries = ["locomotive", "rail_wagon", "tram_stop"].map(|k| format!("vehicles/{k}.json"));
     let entries: Vec<&str> = entries.iter().map(String::as_str).collect();
-    let ids = ["way", "engine", "car_1", "car_2", "near", "far"];
+    let mut ids = vec!["way", "engine", "near", "far"];
+    ids.extend(cars);
     made(
         tag,
         &entries,
@@ -60,7 +72,7 @@ fn seeded(tag: &str) -> Line {
         &things,
         &ids,
         "engine",
-        ((-48, -108), 0),
+        ((-48, -108), small),
     )
 }
 
@@ -372,5 +384,45 @@ fn i10182_none_of_them_is_drawn_onto_its_way_over_somebody() {
             by[0].abs() < 200_000 && (by[1] + M).abs() < 100_000,
             "all at once: {by:?}"
         );
+    }
+}
+
+/// TRIAL: what a whole train costs, engine and wagons, with somebody aboard.
+#[test]
+#[ignore = "a measurement"]
+fn i10182_measures_a_whole_train() {
+    for cars in [&["car_1"][..], &["car_1", "car_2", "car_3", "car_4"][..]] {
+        let l = seeded_long(&format!("line-cost-{}", cars.len()), cars, 10_000);
+        let path = l.w.dir.join("mark");
+        let said = path.to_str().unwrap();
+        let (server, _) = l.serve_in(&[], &[("WORLDD_TEST_CLOCK", "1"), ("WORLDD_TRIAL_MARK", said)]);
+        let mark = |what: &str| {
+            let new = path.with_extension("new");
+            std::fs::write(&new, format!("{} behind, {what}", cars.len())).unwrap();
+            std::fs::rename(&new, &path).unwrap();
+            while path.exists() {
+                pass(&l.w, Duration::from_millis(50));
+            }
+            pass(&l.w, Duration::from_millis(200));
+            for line in server.lines.try_iter().filter(|l| l.contains("TRIAL cost")) {
+                println!("{line}");
+            }
+        };
+        let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+        let a = goes(&l, &mut ada, [-45_000, -103_000]);
+        l.at("near");
+        boards_on(&l, l.ids["car_1"], &mut ada, a);
+        mark("before");
+        l.between(0);
+        l.at("far");
+        l.between(0);
+        l.at("near");
+        pass(&l.w, Duration::from_secs(5));
+        mark("a lap with one aboard and one by the near stop");
+        for id in cars.iter().map(|c| l.ids[*c]) {
+            assert!(l.field_of(id, F_COURSE).is_some(), "it is hauled");
+        }
+        println!("#10182 there and back takes {} s", l.table().period / M);
+        drop(server);
     }
 }

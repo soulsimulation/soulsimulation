@@ -552,7 +552,12 @@ impl Engine {
                 self.road.on.insert(id, d);
             }
         }
+        let began = std::time::Instant::now();
         self.lines_on(c, at);
+        if !self.lines.is_empty() {
+            let near = if self.lines.any_near() { "a step, somebody near" } else { "a step, nobody near" };
+            crate::trial_cost::took(near, began);
+        }
     }
 
     /// The same step for each thing that goes from stop to stop (#10182): what is in its way is asked only of one with

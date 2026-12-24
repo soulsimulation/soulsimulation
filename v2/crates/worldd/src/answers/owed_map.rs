@@ -406,6 +406,7 @@ pub(super) fn ask(
             {
                 thread::sleep(Duration::from_millis(ms));
             }
+            crate::trial_cost::took("a map, off the clock", began);
             OWED_MAPS.took(u64::try_from(began.elapsed().as_micros()).unwrap_or(u64::MAX));
             let _ = to.send(back(map.unwrap_or_else(failed)));
         });
@@ -648,6 +649,18 @@ impl Clock {
     }
 
     fn owed_map(&mut self, load: Id, checked: &mut Result<PartMaps, NoMap>) -> Result<Done, NoMap> {
+        let began = std::time::Instant::now();
+        let done = self.owed_map_(load, checked);
+        let what = match &done {
+            Ok(Done::Installed) => "a map installed, on the clock",
+            Ok(Done::Walked(_)) => "a map whose bodies walked on, on the clock",
+            Err(_) => "a map refused, on the clock",
+        };
+        crate::trial_cost::took(what, began);
+        done
+    }
+
+    fn owed_map_(&mut self, load: Id, checked: &mut Result<PartMaps, NoMap>) -> Result<Done, NoMap> {
         let pm = match checked {
             Ok(pm) => pm,
             Err(e) => return Err(std::mem::replace(e, NoMap::stale(""))),

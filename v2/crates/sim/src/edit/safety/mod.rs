@@ -949,7 +949,12 @@ impl Guard {
                 place_unknown: false,
             })
         };
-        let along = frame.slot.is_some() && self.along.contains(&frame.node);
+        let on = match w.pose.support {
+            Support::Surface { surface, .. } => Some(surface),
+            _ => None,
+        };
+        let along = (frame.slot.is_some() && self.along.contains(&frame.node))
+            || on.is_some_and(|s| self.along.contains(&s));
         if frame.slot.is_some() && !along && self.touched.contains(&frame.node) {
             return fail(IN_USE, Some((frame.node, Use::In)));
         }
