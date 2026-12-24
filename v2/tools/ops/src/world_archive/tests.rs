@@ -161,6 +161,11 @@ impl Life {
 
     /// Archived as its world does, in small objects.
     fn archived(&self, store: &Kept) {
+        self.archived_in(store, 8 << 10);
+    }
+
+    /// Archived in objects of about `target` bytes.
+    fn archived_in(&self, store: &Kept, target: usize) {
         let history = history(store);
         let mut p = match &self.base {
             Some(base) => Packer::open_based(&history, "", base).unwrap(),
@@ -169,7 +174,7 @@ impl Life {
                 Packer::open(&history, "", header, self.root, self.kind.clone()).unwrap()
             }
         };
-        p.set_target(8 << 10);
+        p.set_target(target);
         for (n, r) in self.numbered().into_iter().enumerate() {
             p.push(n as u64, r.clone()).unwrap();
         }
@@ -206,6 +211,7 @@ fn run(at: u64) -> Run {
         copies: "archive-none-".into(),
         at,
         token: format!("run-{at}"),
+        from_copy: None,
     }
 }
 
@@ -384,7 +390,7 @@ fn a_log_that_ends_before_its_mark_is_refused() {
     }
 }
 
-/// A store that gives no answer to every other request, half of them done all the same.
+/// A store that gives no answer to every third request, half of them done all the same.
 struct Lossy {
     store: Kept,
     asked: Cell<u32>,
@@ -394,8 +400,8 @@ impl Lossy {
     fn lossy<T>(&self, f: impl Fn() -> R<T>) -> R<T> {
         let n = self.asked.get();
         self.asked.set(n + 1);
-        if n.is_multiple_of(2) {
-            if n.is_multiple_of(4) {
+        if n.is_multiple_of(3) {
+            if n.is_multiple_of(6) {
                 let _ = f();
             }
             return refuse("store-unreachable", "staged");
@@ -431,13 +437,13 @@ fn a_remake_goes_on_over_requests_that_get_no_answer() {
         let store = Kept::default();
         other.archived(&store);
         let before = store.under(PREFIX);
-        let lossy = Tried(Lossy {
+        let lossy = Lossy {
             store,
             asked: Cell::new(0),
-        });
+        };
         let said = again(&lossy, 1, log.pieces(all)).unwrap();
         assert!(said.starts_with("made again"), "{said}");
-        let store = &lossy.0.store;
+        let store = &lossy.store;
         let whole = Compared::Same(log.numbered().len() as u64);
         assert_eq!(log.compared(store, all), Ok(whole), "fork {fork}");
         assert_eq!(
@@ -445,7 +451,7 @@ fn a_remake_goes_on_over_requests_that_get_no_answer() {
             before
         );
         // Another's bytes under the key are no write of this one.
-        let taken = lossy.put(&format!("{PREFIX}archive/head"), b"x", When::Absent);
+        let taken = Tried(&lossy).put(&format!("{PREFIX}archive/head"), b"x", When::Absent);
         assert_eq!(taken.unwrap_err().name, "precondition-failed");
     }
 }
@@ -656,4 +662,171 @@ fn the_logs_pieces_are_read_ahead() {
     };
     assert!(ahead.get("part/00002").unwrap().is_some());
     assert_eq!(ahead.get("part/00003"), Ok(None));
+}
+
+/// A store that runs `then` before the first run's `nth` delete is done, after the run has looked at its mark.
+struct Barged<'a> {
+    store: &'a Kept,
+    left: Cell<u32>,
+    then: &'a dyn Fn(),
+}
+
+impl Store for Barged<'_> {
+    fn get(&self, key: &str) -> R<Option<Object>> {
+        self.store.get(key)
+    }
+
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> R<String> {
+        self.store.put(key, bytes, when)
+    }
+
+    fn list(&self, prefix: &str) -> R<Vec<String>> {
+        self.store.list(prefix)
+    }
+
+    fn delete(&self, key: &str) -> R<()> {
+        let left = self.left.get();
+        self.left.set(left.saturating_sub(1));
+        if left == 1 {
+            (self.then)();
+        }
+        self.store.delete(key)
+    }
+}
+
+/// A whole second run falls between the first's look at its mark and the removal after it, at each of its removals: the
+/// first stops there. What its one removal took of the new archive is told by name and made again, by the copy put aside
+/// when it was the head or the base, and that copy is whole.
+#[test]
+fn a_second_remake_at_any_removal_of_the_first_leaves_nothing_lost() {
+    for fork in [false, true] {
+        let (log, other) = (life(fork, 50), life(fork, 80));
+        let all = log.records.len();
+        let whole = Compared::Same(log.numbered().len() as u64);
+        let (mut nth, mut heads, mut objects) = (1, 0, 0);
+        loop {
+            let at = format!("fork {fork}, removal {nth}");
+            let store = Kept::default();
+            // In objects as large as the remake's, so that the first day's is the same in both.
+            other.archived_in(&store, 1 << 20);
+            let before = store.under(PREFIX);
+            let second = || {
+                again(&store, 2, log.pieces(all)).unwrap();
+            };
+            let barged = Barged {
+                store: &store,
+                left: Cell::new(nth),
+                then: &second,
+            };
+            let first = again(&barged, 1, log.pieces(all));
+            if barged.left.get() > 0 {
+                assert!(first.is_ok(), "{at}: no such removal");
+                break;
+            }
+            let kept = store.under(&format!("aside/archive-none-1/{PREFIX}"));
+            assert_eq!(kept, before, "{at}");
+            assert!(!store.under(PREFIX).contains_key(MARK), "{at}");
+            match again(&store, 3, log.pieces(all)) {
+                Ok(said) if said.starts_with("made again") => objects += 1,
+                Ok(_) => {}
+                Err(e) => {
+                    assert_eq!(e.name, "archive-head-missing", "{at}");
+                    assert!(e.detail.contains("archive-none-1"), "{at}: {}", e.detail);
+                    heads += 1;
+                    let mut by_copy = run(4);
+                    by_copy.from_copy = Some("archive-none-1".into());
+                    remade(&store, PREFIX, &by_copy, || Ok(()), log.pieces(all)).unwrap();
+                }
+            }
+            assert_eq!(log.compared(&store, all).as_ref(), Ok(&whole), "{at}");
+            nth += 1;
+        }
+        assert!(
+            heads > 0 && objects > 0,
+            "fork {fork}: {heads} heads, {objects} objects"
+        );
+    }
+}
+
+/// By a copy put aside, an archive without its head is made again; what is left of it is copied too. With its head, or
+/// by a copy that is not there or not this generation's, nothing is done.
+#[test]
+fn an_archive_without_its_head_is_made_again_by_a_copy() {
+    for fork in [false, true] {
+        let (log, other) = (life(fork, 50), life(fork, 80));
+        let all = log.records.len();
+        let store = Kept::default();
+        other.archived(&store);
+        again(&store, 1, log.pieces(all)).unwrap();
+        let by = |label: &str| {
+            let mut run = run(5);
+            run.from_copy = Some(label.into());
+            remade(&store, PREFIX, &run, || Ok(()), log.pieces(all)).map_err(|e| e.name)
+        };
+        assert_eq!(by("archive-none-1"), Err("usage"), "it has a head");
+        store.delete(&format!("{PREFIX}archive/head")).unwrap();
+        let left = store.under(PREFIX);
+        let before = store.under("");
+        assert_eq!(by("archive-none-7"), Err("archive-missing"));
+        assert_eq!(by("archive-g-1"), Err("usage"));
+        assert_eq!(store.under(""), before);
+        assert!(by("archive-none-1").unwrap().starts_with("made again"));
+        let whole = Compared::Same(log.numbered().len() as u64);
+        assert_eq!(log.compared(&store, all), Ok(whole), "fork {fork}");
+        let kept = store.under(&format!("aside/archive-none-5/{PREFIX}"));
+        assert_eq!(kept, left, "fork {fork}");
+        assert!(!store.under(PREFIX).contains_key(MARK));
+    }
+}
+
+/// A remake was cut off before its first removal, and then the world ran and archived more than was shipped: the next
+/// run takes nothing of that away.
+#[test]
+fn a_mark_is_not_taken_over_when_the_archive_is_ahead_by_then() {
+    for fork in [false, true] {
+        let (log, other) = (life(fork, 80), life(fork, 50));
+        let all = log.records.len();
+        let mut cut = 0;
+        let store = loop {
+            let store = Kept::default();
+            other.archived(&store);
+            store.left.set(Some(cut));
+            let done = again(&store, 1, log.pieces(all));
+            assert_eq!(done.unwrap_err().name, "killed");
+            store.left.set(None);
+            if store.under(PREFIX).contains_key(MARK) {
+                break store;
+            }
+            cut += 1;
+        };
+        for key in store.list(&format!("{PREFIX}archive/")).unwrap() {
+            store.delete(&key).unwrap();
+        }
+        log.archived(&store);
+        let before = store.under("");
+        let refused = again(&store, 2, log.pieces(all - 3)).unwrap_err();
+        assert_eq!(refused.name, "archive-ahead", "fork {fork}");
+        assert_eq!(store.under(""), before);
+        // Once the rest is shipped, it is finished.
+        again(&store, 2, log.pieces(all)).unwrap();
+        let whole = Compared::Same(log.numbered().len() as u64);
+        assert_eq!(log.compared(&store, all), Ok(whole), "fork {fork}");
+        assert!(!store.under(PREFIX).contains_key(MARK));
+    }
+}
+
+/// The log's lock tells a running world; a folder without a log is told of, never passed over.
+#[test]
+fn a_remake_holds_the_logs_lock() {
+    let dir = std::env::temp_dir().join(format!("ops-archive-lock-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let name = |r: R<File>| r.map(|_| ()).map_err(|e| e.name);
+    assert_eq!(name(held_log(&dir)), Err("log-missing"));
+    std::fs::write(dir.join("log"), b"x").unwrap();
+    let held = held_log(&dir).unwrap();
+    assert_eq!(name(held_log(&dir)), Err("log-locked"));
+    held.unlock().unwrap();
+    assert_eq!(name(held_log(&dir)), Ok(()));
+    let _ = std::fs::remove_dir_all(&dir);
 }
