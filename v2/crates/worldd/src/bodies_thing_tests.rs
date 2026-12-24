@@ -324,13 +324,13 @@ fn a_thing_in_a_closed_container_is_never_placed_told_or_named_by_a_walk() {
     );
 }
 
-/// #3915: a thing shown to one Soul alone is sat and lain on by that Soul; to any other it is not there, as one that
-/// never was is not.
+/// #3915: a thing shown to one Soul alone is walked to, sat and lain on by that Soul; to any other it is not there, as
+/// one that never was is not, and in the same words.
 #[test]
-fn a_thing_shown_to_one_soul_is_sat_on_by_no_other() {
+fn a_thing_shown_to_one_soul_is_walked_to_and_sat_on_by_no_other() {
     use replica::effects::{Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
     use replica::world_model::Audience;
-    let (b, mut live, closed) = bench();
+    let (mut b, mut live, closed) = bench();
     let names = ["walker", "holder", "ground", "table", "world"].map(|n| live.nodes[n]);
     let [walker, holder, ground, table, root] = names;
     let header = import_eden::header(root, &live.rules).unwrap();
@@ -392,9 +392,68 @@ fn a_thing_shown_to_one_soul_is_sat_on_by_no_other() {
         (never, holder, false),
         (table, holder, true),
     ] {
-        for ask in [Ask::Sit { thing }, Ask::Lie { thing }] {
+        let walk = Ask::Walk {
+            node: thing,
+            point: None,
+            gait: None,
+        };
+        for ask in [Ask::Sit { thing }, Ask::Lie { thing }, walk] {
             let has = b.seen(Some(&world), who, &ask).has;
             assert_eq!(has, there, "{ask:?} by {}", replica::world_model::show(who));
+        }
+    }
+    let [kept, unknown] = [its, never].map(|n| b.goal(Some(&world), holder, n, None).unwrap_err());
+    assert_eq!(kept.name, unknown.name);
+    assert_eq!(kept.detail, replica::world_model::show(its));
+    assert_eq!(unknown.detail, replica::world_model::show(never));
+    assert_eq!(b.thing_spot(Some(&world), holder, its), None);
+    assert_eq!(b.gap_of(Some(&world), its, holder), None);
+    assert!(b.gap_of(Some(&world), its, walker).is_some());
+}
+
+/// #3915: a body that hides in a closed container still knows what it holds itself; to anybody else both are not there.
+#[test]
+fn a_body_in_a_closed_container_walks_to_what_it_holds_and_nobody_else_does() {
+    use replica::effects::{Body, TransferRec};
+    let (_, live, closed) = bench();
+    let n = |name: &str| live.nodes[name];
+    let (walker, holder, mine, boxed) = (n("walker"), n("holder"), n("mine"), n("box"));
+    let transfer = Id::new(Scope([0x88; 16]), 14).unwrap();
+    let now = after(live, |header| {
+        let leave = TransferRec::Leave {
+            transfer,
+            node: walker,
+            lineage: header.lineage,
+            zone: header.zone,
+            pose: Pose {
+                frame: Frame {
+                    node: boxed,
+                    slot: None,
+                },
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: boxed,
+                    height: 0,
+                },
+            },
+        };
+        let arrive = TransferRec::Arrive {
+            transfer,
+            carried: Vec::new(),
+        };
+        vec![
+            (walker, Body::Transfer(leave)),
+            (boxed, Body::Transfer(arrive)),
+        ]
+    });
+    let world = World {
+        tree: now.tree(),
+        closed: &closed,
+    };
+    for (who, there) in [(walker, true), (holder, false)] {
+        for thing in [walker, mine] {
+            assert_eq!(!world.hides(thing, who), there);
         }
     }
 }
