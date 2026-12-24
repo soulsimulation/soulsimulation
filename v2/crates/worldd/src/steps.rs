@@ -18,7 +18,7 @@ const HELD_CLEAR: i64 = 300_000;
 /// How long before the world gives that walk up, sets the part down and passes its place over (#9201): two of a
 /// walk's own limits without progress (15 s each), so a crowd that passes, or one body that steps aside when told,
 /// has had a whole second try; the place walker's own retries would hold the part up for 90 s.
-pub(super) const LED_GIVEN_UP: Micros = 30_000_000;
+pub(crate) const LED_GIVEN_UP: Micros = 30_000_000;
 /// How far beyond the room a carried part's way takes a body may stand to be the one whose move has the place tried
 /// again, µm.
 const LED_NEAR: i64 = 1_000_000;
@@ -269,7 +269,7 @@ fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
                 Until::At(_) | Until::Near(_, _) => "a minute on",
             };
             let next = match w.member {
-                true => String::new(),
+                true => " Next, both wait, or one of the two leaves the build.".to_owned(),
                 false => format!(" Next, {by} moves away."),
             };
             format!("{place}: {by} is in the way. {WAIT} once {by} has moved, or {or}.{next}")
@@ -4548,7 +4548,9 @@ mod station_tests {
             ),
             (
                 kept(there(true), Until::At(0)),
-                format!("{place}: 07:9 is in the way. {wait} once 07:9 has moved, or a minute on."),
+                format!(
+                    "{place}: 07:9 is in the way. {wait} once 07:9 has moved, or a minute on. Next, both wait, or one of the two leaves the build."
+                ),
             ),
             (
                 kept(there(false), Until::Ground),
