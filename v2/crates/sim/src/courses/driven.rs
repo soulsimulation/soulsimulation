@@ -25,8 +25,8 @@ use replica::pose::{Quat, Vec3};
 use replica::schedule::course::{Course, FULL_RATE, Going, Shape, Station, Table, Way, turn};
 use replica::time::Micros;
 
-use crate::ground::{CUT_ROOM, cut_round};
 use crate::ground::scene::{Solid, Terrain, Xz};
+use crate::ground::{CUT_ROOM, cut_round};
 use crate::mover::Surface;
 
 /// How a driven thing slows and speeds up, µm/s²: gently, as a careful driver does.

@@ -380,7 +380,11 @@ fn in_use() -> Refusal {
 
 /// Whether nobody passes under or over `b` on the open ground, whose heights are `tops` (none: flat at 0).
 fn in_the_way(b: &Solid, tops: Option<&Terrain>) -> bool {
-    in_the_way_at(b, [0, 1].map(|k| b.ring.iter().map(|p| p[k] / 4).sum()), tops)
+    in_the_way_at(
+        b,
+        [0, 1].map(|k| b.ring.iter().map(|p| p[k] / 4).sum()),
+        tops,
+    )
 }
 
 /// The same by how high the ground lies at `p`.

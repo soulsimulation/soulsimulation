@@ -756,7 +756,10 @@ fn the_middle_one_of_a_row_drives_off() {
                 let next = 2 * make.half[0] + gap * 1_000;
                 let row = [-next, next].map(|x| beside(p, [x, 0], half, 0));
                 let ground = cut_round_it(24 * M, &row, None, &make, p);
-                assert!(ground.clear(&make, p), "{gap} mm apart it has no room at all");
+                assert!(
+                    ground.clear(&make, p),
+                    "{gap} mm apart it has no room at all"
+                );
                 for to in [10 * M, -10 * M] {
                     let to = [place[0], place[1] + to];
                     match seek(&ground, &make, p, to) {
@@ -788,6 +791,8 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
     let of = |name: &str, n: u64| std::env::var(name).map_or(n, |n| n.parse().expect("a number"));
     let mut count: std::collections::BTreeMap<(&str, &str), usize> = Default::default();
     let (mut quick, mut slow, mut longest) = (0, 0, 0);
+    // Of the ways that both find: how long they are in all, mm, and the most one is longer now, in hundredths.
+    let (mut long, mut more) = ([0, 0], 0);
     // `PARKED`: only the yards it stands in with its own boxes cut out of the ground and others beside them, or none.
     let (from, to, only) = (of("FROM", 0), of("YARDS", 12), of("PARKED", 2));
     let yards = (0..2).filter(|p| only == 2 || *p == only);
@@ -839,6 +844,10 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
             let (a, b) = (says(&old), says(&new));
             *count.entry((a, b)).or_default() += 1;
             let far = [goes(&old), goes(&new)].map(|v| v / 1_000);
+            if (a, b) == ("a way", "a way") {
+                long = [long[0] + far[0], long[1] + far[1]];
+                more = more.max((far[1] - far[0]) * 100 / far[0].max(1_000));
+            }
             if a != b || far[1] > far[0] * 12 / 10 + 2_000 {
                 println!(
                     "driven: DIFFERS yard {n}, {name}, {what}: {a} ({} mm, {took_old} us), now {b} ({} mm, {took} us); {from:?} to {to:?}",
@@ -852,6 +861,7 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
         }
     }
     println!(
-        "driven: before and now {count:?}; {slow} us before, {quick} us now, the longest {longest} us"
+        "driven: before and now {count:?}; {slow} us before, {quick} us now, the longest {longest} us; the ways both find are {} mm in all before and {} now, one at most {more} per cent longer",
+        long[0], long[1]
     );
 }

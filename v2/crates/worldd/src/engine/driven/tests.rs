@@ -124,8 +124,7 @@ fn i4932_a_roof_over_it_is_not_beside_it() {
     }
     let town = town(&e, &tree, &act);
     let from = Pose { at, yaw: 0 };
-    let ground = e.ground_for(&town, thing, &make(), from);
-    let ground = ground.ok().expect("a ground");
+    let ground = e.ground_for(&town, thing, &make(), from).unwrap();
     assert_eq!(ground.own.len(), 1);
     assert!(ground.near.iter().any(|b| b.y0 == 0), "the post");
     assert!(ground.near.iter().all(|b| b.y0 < 2 * M), "not the roof");
