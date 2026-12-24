@@ -553,7 +553,7 @@ at most it waits there past its time for one who is walking to it. `returns` fal
 begins; true goes to the way's end and back without turning round, or round and round where the way closes. `line.hauls`,
 optional, is the kinds of thing it takes with it: those that stand coupled behind it, one behind the other, each keeps to the
 middle of the way and stops with it; their riders board and get off like its own, and it stops where the whole of it
-stands by the stop. What not everybody may see is no stop of it and is not hauled. Only one that hauls may have the stand points of its seats on both sides: a stop then stands on either. `turn_mm`, optional, is the radius of the tightest circle
+stands by the stop. A kind it hauls runs no line of its own (`haulErrors`). What not everybody may see is no stop of it and is not hauled. Only one that hauls may have the stand points of its seats on both sides: a stop then stands on either. `turn_mm`, optional, is the radius of the tightest circle
 it turns on. The stand points of its seats are all on one side: its stops stand on that side of its way. The world lays
 the line from what stands there, the drawn way under the thing and the stops beside it, and again after a creator's edit;
 where it cannot, the thing stands and says why by name. Its times are read from its course, so every stop's next times are

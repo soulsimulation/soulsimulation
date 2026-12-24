@@ -6697,12 +6697,12 @@ fn i10182_a_rider_is_met_where_the_thing_is_not_where_they_got_on() {
         let (rider, walker) = (w.bodies[0], w.bodies[1]);
         assert!(w.sit(&[0], &mv("souls:sit"))[0].1.is_ok(), "seated");
         run_near(&mut w, i64::MAX);
-        let (floor, seat) = {
+        let (floor, place_at) = {
             let place = w.slots.place(w.chair).expect("the chair");
             (place.floor, place.point)
         };
         // The thing's own point lies 400 mm beside its place, and it goes 30 m that way at a metre a second.
-        let put = Vec3::new(seat.x - 400_000, 0, seat.z);
+        let put = Vec3::new(place_at.x - 400_000, 0, place_at.z);
         let far = Vec3::new(put.x, 0, put.z + 30 * S);
         let station = |at| Station { at, dwell: 10 * S };
         let course = Course {
@@ -6721,12 +6721,12 @@ fn i10182_a_rider_is_met_where_the_thing_is_not_where_they_got_on() {
         }
         // Whom a walker at `z` beyond the place finds within a metre and a half, and where.
         let met = |w: &World, z: i64| -> Vec<[i64; 2]> {
-            let at = [seat.x, seat.z + z];
+            let at = [place_at.x, place_at.z + z];
             let near = crate::host::near_bodies(&w.c, walker, floor, at, 3 * S / 2);
             let near = near.iter().filter(|n| n.id == rider);
             near.map(|n| [n.position.x, n.position.z]).collect()
         };
-        assert_eq!(met(&w, 0), [[seat.x, seat.z]], "where they sat down");
+        assert_eq!(met(&w, 0), [[place_at.x, place_at.z]], "where they sat down");
         let home = |_: Id| Some(put);
         let on = |w: &mut World, now: i64| w.slots.near_on_the_way(&mut w.c, &home, now);
         on(&mut w, 25 * S);
@@ -6734,12 +6734,12 @@ fn i10182_a_rider_is_met_where_the_thing_is_not_where_they_got_on() {
         let is = w.slots.moving[&w.chair].0.at(25 * S).expect("a time").0;
         let gone = is.z - put.z;
         assert!((10 * S..20 * S).contains(&gone), "on its way: {gone} um");
-        assert_eq!(met(&w, gone), [[seat.x, seat.z + gone]], "{calls}: in it");
+        assert_eq!(met(&w, gone), [[place_at.x, place_at.z + gone]], "{calls}: in it");
         if calls {
             // Put down, its places still where it stood before: nobody is marked by the two of them mixed.
             w.slots.puts(w.chair, far);
             on(&mut w, 30 * S);
-            assert_eq!(met(&w, gone), [[seat.x, seat.z + gone]], "as it was");
+            assert_eq!(met(&w, gone), [[place_at.x, place_at.z + gone]], "as it was");
         }
     }
 }

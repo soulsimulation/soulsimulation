@@ -1314,6 +1314,22 @@ fn i10182_two_lines_whose_ways_cross_wait_for_each_other() {
     assert!(near > 0, "they met");
 }
 
+/// The entry of `kind` says no line any more, as a release brings it to a world that runs.
+fn loses_its_line(l: &Line, kind: &str) {
+    let release = l.w.dir.parent().unwrap().join("release");
+    std::fs::create_dir_all(&release).unwrap();
+    let entry = l.w.dir.join(format!("entries/eden.{kind}.json"));
+    let mut with = json::parse(&std::fs::read_to_string(&entry).expect("its entry")).unwrap();
+    let json::Value::Obj(all) = &mut with else {
+        panic!("an entry")
+    };
+    all.retain(|(k, _)| k != "ride");
+    std::fs::write(release.join(format!("{kind}.json")), with.to_json()).expect("written");
+    let (status, out) = entries_cmd("stage", &l.w.dir, &release);
+    assert!(status == 0 && out.contains("1 changed"), "{out}");
+    supervisor::deploy::swap_entries(&l.w.dir, true).unwrap();
+}
+
 /// The entry of a thing on its way says no line any more when the world is served again: it comes to a stand, is put down
 /// there as an ordinary thing, and its rider gets off.
 #[test]
@@ -1326,19 +1342,7 @@ fn i10182_one_whose_entry_lost_its_line_comes_to_a_stand() {
     boards(&l, &mut ada, a);
     l.between(3_000);
     drop(server);
-    // As a release brings it to a world that runs.
-    let release = l.w.dir.parent().unwrap().join("release");
-    std::fs::create_dir_all(&release).unwrap();
-    let entry = l.w.dir.join("entries/eden.open_bus.json");
-    let mut with = json::parse(&std::fs::read_to_string(&entry).expect("its entry")).unwrap();
-    let json::Value::Obj(all) = &mut with else {
-        panic!("an entry")
-    };
-    all.retain(|(k, _)| k != "ride");
-    std::fs::write(release.join("open_bus.json"), with.to_json()).expect("written");
-    let (status, out) = entries_cmd("stage", &l.w.dir, &release);
-    assert!(status == 0 && out.contains("1 changed"), "{out}");
-    supervisor::deploy::swap_entries(&l.w.dir, true).unwrap();
+    loses_its_line(&l, "open_bus");
     let (_server, _) = l.serve(&[]);
     l.until("it runs no line", |c| *c == Calls::default());
     assert!(l.course().is_none(), "on no course");
