@@ -137,8 +137,8 @@ impl W {
         };
         let sub = tier.subscribe(vec![key], 100_000);
         W {
-            live: Replica::start(&bytes).expect("a replica"),
-            client: Replica::start(&bytes).expect("a replica"),
+            live: Replica::start(header.stored()).expect("a replica"),
+            client: Replica::start(header.stored()).expect("a replica"),
             header,
             world,
             root,
