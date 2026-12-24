@@ -1,4 +1,5 @@
 case "$1" in
+  red) say landing cargo test -p worldd --test landing_stranger --locked --no-fail-fast -- i4932 --nocapture --test-threads=2 ;;
   compile) say arch node tools/arch/check.mjs ;;
   check) say worldd-check cargo check -p worldd --all-targets --locked ;;
   clippy) say clippy cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings ;;

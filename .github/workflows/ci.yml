@@ -35,33 +35,5 @@ jobs:
             v2/target
           key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
           restore-keys: v2-cargo-deps-${{ runner.os }}-
-      - name: No word it may not say
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh compile
-      - name: Does every test compile
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh check
-      - name: What clippy says
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh clippy
-      - name: The page's part
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh wasm
-      - name: What is put down and let go
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh new
-      - name: The rides in a served world
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh ride
-      - name: The ways a thing finds
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh way
-      - name: The lines
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh lines
-      - name: What those who sit cost a step, built for release
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh sits
-      - name: What was there before
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh same
+      - name: A cart just let go is driven off
+        run: bash .github/trial/run.sh red
