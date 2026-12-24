@@ -1,0 +1,121 @@
+diff --git a/v2/crates/worldd/src/assembly.rs b/v2/crates/worldd/src/assembly.rs
+index 73be2ac891..dab0aeabee 100644
+--- a/v2/crates/worldd/src/assembly.rs
++++ b/v2/crates/worldd/src/assembly.rs
+@@ -7441,6 +7441,7 @@ impl Assembly {
+             tested: reason.tested,
+         };
+         let refusal = said.refusal.clone();
++        eprintln!("DBG {} skip {slot}: {} {}", now / 50_000, refusal.name, refusal.detail);
+         self.skipped.insert(
+             (plan, slot),
+             Skipped {
+diff --git a/v2/crates/worldd/src/engine.rs b/v2/crates/worldd/src/engine.rs
+index 7e7d4eb70a..7b2ff37569 100644
+--- a/v2/crates/worldd/src/engine.rs
++++ b/v2/crates/worldd/src/engine.rs
+@@ -7406,6 +7406,12 @@ impl Engine {
+         why: &'static str,
+         by: (Micros, Actor, Cause),
+     ) -> Option<Carry> {
++        if !self.kept.contains_key(&carry.activity) {
++            let feet: Vec<_> = self.activities.members(carry.activity).unwrap_or_default().iter()
++                .map(|m| (show(m.body), c.body(m.body).map(|b| b.pose.position))).collect();
++            eprintln!("DBG {} breaks off {} why {why} last {:?} feet {feet:?} led {:?}", by.0 / 50_000, show(carry.board),
++                carry.track.last().map(|t| (t.1, t.2)), self.led.get(&carry.activity).and_then(|l| l.goal));
++        }
+         let in_way = if why == LIFT_RETURN {
+             match self.reverse_lift(tree, c, &carry, by.0) {
+                 Ok(v) => v,
+@@ -9616,6 +9622,9 @@ impl Engine {
+                 (apart, "souls:carriers-apart", true),
+             ] {
+                 for a in list {
++                    if let Some((o, t)) = offs.get(&a) {
++                        eprintln!("DBG {} apart: {}", now / 50_000, off_words(o, *t));
++                    }
+                     let Some(mut carry) = self.carries.remove(&a) else {
+                         continue;
+                     };
+diff --git a/v2/crates/worldd/src/steps.rs b/v2/crates/worldd/src/steps.rs
+index cb8d34fd8d..1cf933d662 100644
+--- a/v2/crates/worldd/src/steps.rs
++++ b/v2/crates/worldd/src/steps.rs
+@@ -3484,6 +3484,16 @@ impl Engine {
+             let Some(&(_, _, _, node, at, _)) = owns(key) else {
+                 return true;
+             };
++            if let Some(m) = b.runner.controller.body(key.1) {
++                eprintln!("DBG {} off its place: {} at {:?} for {at:?}; x to the right, z down, 100 mm", now / 50_000, show(key.1), m.pose.position);
++                for dz in -9..=9 {
++                    let row: String = (-9..=9).map(|dx| {
++                        let p = Vec3::new(at.x + dx * 100_000, at.y, at.z + dz * 100_000);
++                        match b.town.may_walk_to(m, p) { true if dx == 0 && dz == 0 => 'O', true => '.', false if dx == 0 && dz == 0 => 'X', false => '#' }
++                    }).collect();
++                    eprintln!("DBG map {row} {dz}");
++                }
++            }
+             if let Ok(mut tree) = self.member_tree(live) {
+                 let parent = member_parent(&tree, key.0);
+                 let build = parent.unwrap_or(key.0);
+@@ -8555,6 +8565,9 @@ impl Engine {
+             return r;
+         };
+         let cause = crate::assembly::Stall::of(tested);
++        if now % 5_000_000 < 50_000 {
++            eprintln!("DBG {} refused there {place:?} {tested:?} {} {}", now / 50_000, r.name, r.detail);
++        }
+         if !asm.stalls(crew, now, cause, i64::MAX, 0) {
+             return r;
+         }
+diff --git a/v2/crates/worldd/tests/edit_served/member_variants.rs b/v2/crates/worldd/tests/edit_served/member_variants.rs
+index 63f5eb3a7a..f074d69005 100644
+--- a/v2/crates/worldd/tests/edit_served/member_variants.rs
++++ b/v2/crates/worldd/tests/edit_served/member_variants.rs
+@@ -1088,6 +1088,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
+     let mut cloth = None;
+     let mut crews: BTreeMap<Id, String> = BTreeMap::new();
+     let mut busy = true;
++    let mut lay_dbg: BTreeMap<Id, Vec3> = BTreeMap::new();
+     let began = Instant::now();
+     let mut unbalanced_from: Option<i64> = None;
+     let mut lifted_at: Option<(Id, Vec3, usize)> = None;
+@@ -1227,11 +1228,37 @@ fn run(name: &'static str, tag: &str, v: Variant) {
+                 _ => String::new(),
+             };
+             if now != reason {
+-                eprintln!("{name}: tick {} waits {now:?}", tick - row.from);
++                let f: Vec<_> = feet.iter().map(|f| ((f.x - point(0, 0).x) / 1000, (f.z - point(0, 0).z) / 1000)).collect();
++                eprintln!("{name}: tick {} waits {now:?} feet {f:?}", tick - row.from);
+                 got_on = tick;
+                 said_since = (!now.is_empty()).then_some(tick);
+                 reason = now;
+             }
++            let since = tick - row.from;
++            if (60..215).contains(&since) && since % 6 == 0 {
++                let f: Vec<_> = feet.iter().map(|f| ((f.x - point(0, 0).x) / 1000, (f.z - point(0, 0).z) / 1000)).collect();
++                eprintln!("{name}: tick {since} feet {f:?}");
++            }
++            for (id, l) in staged.iter().filter(|(_, l)| l.starts_with("frame")) {
++                let n = t.node(t.handle(*id).unwrap()).unwrap();
++                let p = n.place().unwrap();
++                let on = n.parent() == Some(w.ground);
++                if on && lay_dbg.insert(*id, p.position) != Some(p.position) {
++                    let q = p.orientation.rotate(v3(0, M, 0)).unwrap();
++                    let o = point(0, 0);
++                    eprintln!(
++                        "{name}: tick {} {l} lies at {} {} mm, along {} {}",
++                        tick - row.from,
++                        (p.position.x - o.x) / 1000,
++                        (p.position.z - o.z) / 1000,
++                        q.x / 1000,
++                        q.z / 1000
++                    );
++                }
++                if !on {
++                    lay_dbg.remove(id);
++                }
++            }
+             for (k, _) in slots.iter().enumerate() {
+                 let k = k as u64 + 1;
+                 match (in_slot(t, site, k), placed.get(&k)) {
