@@ -434,6 +434,39 @@ fn i10384_no_ground_in_reach_is_told_without_looking_for_it() {
     assert!(seen.iter().all(|n| *n > 50), "both are met: {seen:?}");
 }
 
+/// #10418: an edit that was answered while its places are looked at is looked at no further: the next place is not begun.
+/// Twenty boats far out, each with places whose ground is searched for.
+#[test]
+fn i10418_a_look_ends_at_the_next_place_once_its_asker_was_answered() {
+    use std::cell::Cell;
+    let kinds = with_places();
+    let pond = Field::of(&flat(&kinds, &[]), kinds);
+    let ground = pond.w.town.ground;
+    let boats = (0..20)
+        .map(|n: i64| {
+            let id = Id::new(Scope([0x7e; 16]), n as u64 + 1).unwrap();
+            let at = [18_000 - n % 4 * 1_500, (n / 4 - 2) * 5_000];
+            pond.create(id, "eden:canoe", ground, at)
+        })
+        .collect();
+    let (part, cut) = pond.part(boats);
+    let entry = pond.w.town.entry();
+    let look = |until: usize| {
+        let asked = Cell::new(0);
+        let awaited = || {
+            asked.set(asked.get() + 1);
+            asked.get() <= until
+        };
+        let mut read = Projection::of_undo(&pond.copy, &part, &pond.w.entries).unwrap();
+        let said = read.stands_after(&pond.w.town, &part, Some(&cut), entry, None, &awaited);
+        (said.map_err(|r| r.name), asked.get())
+    };
+    let (whole, places) = look(usize::MAX);
+    assert_eq!(whole, Ok(()));
+    assert!(places >= 20, "each boat has a place: {places}");
+    assert_eq!(look(3), (Err(crate::answers::TIMED_OUT), 4));
+}
+
 /// What filing the places of an edit costs on the clock's thread, what follows a move with it (`follow`), their stand
 /// points found there (as before) or off the clock, and what finding them off it takes: a building's floor given 200
 /// chairs, close together so that nobody can stand by most of them, and with room between them; the same chairs all
