@@ -1523,6 +1523,7 @@ mod tests {
             };
             e.activities.next = tree.next();
             e.activities.start(&mut tree, &mut c, ask, a).unwrap();
+            let town = town(&e, &tree, &act);
             let carry = e.carries.remove(&a).unwrap();
             let mut asm = Assembly::new(e.header.clone(), e.rules.clone(), Default::default());
             asm.stopped_on_its_way_back(
@@ -1533,13 +1534,13 @@ mod tests {
             );
             e.asm = Some(asm);
             e.fed_holds.insert(a, holds_on(&tree, a).unwrap());
-            let town = town(&e, &tree, &act);
             let slots = Slots::new();
             for (s, stands) in [(59, true), (60, !ends)] {
                 e.blocked_returns(&mut tree, &mut c, &slots, &town, SINCE + s * 1_000_000);
                 let still = e.asm.as_ref().unwrap().paused_fit(a).is_some();
                 assert_eq!(still, stands, "{s} s, {high} µm up, handed {handed}");
-                assert_eq!(e.carries.get(&a).is_some_and(Carry::lowering), !stands);
+                let down = e.carries.get(&a).is_some_and(Carry::lowering);
+                assert_eq!(down, !stands, "kept: {:?}", e.kept.get(&a));
             }
         }
     }
