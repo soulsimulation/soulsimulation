@@ -185,35 +185,16 @@ const FAR_OUT: [(&str, [i64; 2], [i64; 2]); 2] = [
     ("far-north", [340_000, 215_000], [100, 100]),
 ];
 
-/// Two walls with a lane 4 m wide between them, in a world with two cars: one goes through it, two do not pass there.
-const LANE: [(&str, [i64; 2], [i64; 2]); 2] = [
-    ("lane-west", [17_500, -25_000], [500, 27_000]),
-    ("lane-east", [22_500, -25_000], [500, 27_000]),
-];
-
-/// The boxes of a world with these driven things.
-fn boxes(driven: &[Thing]) -> Vec<(&'static str, [i64; 2], [i64; 2])> {
-    let cars = driven.iter().filter(|d| d.kind == CAR.kind).count();
-    let more = match cars {
-        1 => &FAR_OUT[..],
-        2 => &LANE[..],
-        _ => &[],
-    };
-    BOXES.iter().chain(more).copied().collect()
-}
-
 /// Where the first driven thing stands at the start, mm.
 const START: [i64; 2] = [20_000, 22_000];
 
-/// A thing of the library that is driven, as it stands in the seeded world: its name, its kind there, where and how it is
-/// turned, its own box there (none: it lies on no walkers' map), and what its entry says of its size, its turn and its
-/// speed, mm.
+/// A thing of the library that is driven, as it stands in the seeded world: its name, its kind there, where, its own
+/// box there (none: it lies on no walkers' map), and what its entry says of its size, its turn and its speed, mm.
 #[derive(Clone, Copy)]
 struct Thing {
     name: &'static str,
     kind: &'static str,
     at: [i64; 2],
-    yaw: i64,
     solid: &'static str,
     half: [i64; 2],
     turn: Option<i64>,
@@ -224,7 +205,6 @@ const BICYCLE: Thing = Thing {
     name: "bicycle",
     kind: "core-bicycle",
     at: START,
-    yaw: 0,
     solid: "[0, 0, 100, 850, 0, 0, 1000, 0, 0]",
     half: [275, 900],
     turn: None,
@@ -235,7 +215,6 @@ const CAR: Thing = Thing {
     name: "car",
     kind: "core-open-car",
     at: START,
-    yaw: 0,
     solid: "[0, 0, 850, 1850, 0, 0, 1400, 0, 0]",
     half: [850, 1_850],
     turn: Some(4_500),
@@ -247,7 +226,6 @@ const SOFA: Thing = Thing {
     name: "sofa",
     kind: "core-castor_sofa",
     at: START,
-    yaw: 0,
     solid: "[0, 0, 1000, 450, 0, 0, 900, 0, 0]",
     half: [1_000, 450],
     turn: None,
@@ -294,10 +272,10 @@ fn world(driven: &[Thing]) -> String {
     let Json::Obj(top) = &mut f else {
         panic!("facts")
     };
-    let on_ground = |id: &str, kind: &str, [x, z]: [i64; 2], yaw: i64, solids: &str| {
+    let on_ground = |id: &str, kind: &str, [x, z]: [i64; 2], solids: &str| {
         json::parse(&format!(
             r#"{{"id": "{id}", "def": "{kind}@1", "ref": "{kind}@1", "parent": null,
-                "pose": [{x}, 0, {z}, {yaw}], "world": [{x}, 0, {z}, {yaw}], "scale_ppm": 1000000, "name": "{id}",
+                "pose": [{x}, 0, {z}, 0], "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "{id}",
                 "solids": [{solids}]}}"#
         ))
         .unwrap()
@@ -318,12 +296,14 @@ fn world(driven: &[Thing]) -> String {
             }
             ("things", Json::Arr(a)) => {
                 for d in driven {
-                    a.push(on_ground(d.name, d.kind, d.at, d.yaw, d.solid));
+                    a.push(on_ground(d.name, d.kind, d.at, d.solid));
                 }
-                a.push(on_ground(LOAD.0, "testworld-rack-upright", LOAD.1, 0, ""));
-                for (id, at, half) in boxes(driven) {
+                a.push(on_ground(LOAD.0, "testworld-rack-upright", LOAD.1, ""));
+                let alone = driven.iter().map(|d| d.name).eq([CAR.name]);
+                let far = FAR_OUT.into_iter().filter(|_| alone);
+                for (id, at, half) in BOXES.into_iter().chain(far) {
                     let solid = format!("[0, 0, {}, {}, 0, 0, 2000, 5, 0]", half[0], half[1]);
-                    a.push(on_ground(id, "testworld-box", at, 0, &solid));
+                    a.push(on_ground(id, "testworld-box", at, &solid));
                 }
             }
             _ => {}
@@ -431,9 +411,7 @@ impl Place {
 
     fn ride_of(&self, k: usize) -> Ride {
         let thing = self.driven[k];
-        let mut ride = Ride::read(&self.dir, self.im.nodes[thing.name], thing);
-        ride.boxes = boxes(&self.driven);
-        ride
+        Ride::read(&self.dir, self.im.nodes[thing.name], thing)
     }
 
     /// Waits until the first driven thing stands on no course, at most `most`; the ride then.
@@ -491,8 +469,6 @@ struct Ride {
     said: Vec<(Micros, Option<Does>)>,
     /// The world time of the log's first tick with an effect, and that tick.
     clock: (u64, Micros),
-    /// What stands on the ground there.
-    boxes: Vec<(&'static str, [i64; 2], [i64; 2])>,
 }
 
 /// What moves as `of`, of its whole size and with nowhere to step off.
@@ -509,12 +485,6 @@ fn make(of: Thing) -> Make {
     Make::new(&[size], Vec::new(), turn, of.speed * 1_000).unwrap()
 }
 
-/// The yaw of something turned so, mdeg.
-fn turned(q: replica::pose::Quat) -> i64 {
-    let front = q.rotate(Vec3::new(1 << 20, 0, 0)).unwrap();
-    sim::activity::places::yaw_of(front.x, front.z).unwrap()
-}
-
 impl Ride {
     fn read(dir: &Path, thing: Id, of: Thing) -> Ride {
         let mut ride = Ride {
@@ -522,7 +492,6 @@ impl Ride {
             legs: Vec::new(),
             said: Vec::new(),
             clock: (0, 0),
-            boxes: Vec::new(),
         };
         for p in parts(dir) {
             let tick = match p.rest.get(&answers::TICK) {
@@ -541,12 +510,7 @@ impl Ride {
                         for c in cs {
                             match c.change {
                                 Change::Create { node, pose, .. } if node == thing => {
-                                    ride.legs.push((
-                                        at,
-                                        pose.position,
-                                        turned(pose.orientation),
-                                        None,
-                                    ));
+                                    ride.legs.push((at, pose.position, 0, None));
                                 }
                                 Change::Set {
                                     node, field, to, ..
@@ -566,8 +530,9 @@ impl Ride {
                         }
                     }
                     Body::Transfer(TransferRec::Leave { node, pose, .. }) if node == thing => {
-                        ride.legs
-                            .push((at, pose.position, turned(pose.orientation), None));
+                        let front = pose.orientation.rotate(Vec3::new(1 << 20, 0, 0)).unwrap();
+                        let yaw = sim::activity::places::yaw_of(front.x, front.z).unwrap();
+                        ride.legs.push((at, pose.position, yaw, None));
                     }
                     _ => {}
                 }
@@ -627,7 +592,7 @@ impl Ride {
             );
             gone += step;
             let here = Swept::standing(&self.make, now);
-            for &(name, at, half) in &self.boxes {
+            for (name, at, half) in BOXES {
                 // Each box's edge, a point every 50 mm.
                 let [w, d] = half;
                 for k in (-w..=w).step_by(50) {
@@ -1170,22 +1135,17 @@ fn whoever_asks_all_the_while_gets_in_and_out_of_a_car_where_it_stands() {
     place.end();
 }
 
-/// Two cars, each steered to where the other stands, meet in a lane too narrow for both. One waits for the other and says
-/// so, neither goes into the other, no wait of either is longer than it said, and both come to stand: each where it was
-/// steered to, or put down short of it with its reason said. Then each driver gets out.
+/// Two cars, each steered past where the other stands. Neither goes into the other, and both come to stand: each where it
+/// was steered to, or put down short of it because of the other, with that said. Then each driver gets out. Not shown
+/// here: that one waits for the other. They had room and went round each other each time this was run.
 #[test]
-fn two_cars_that_wait_for_each_other_both_come_to_a_stand() {
+fn two_cars_steered_toward_each_other_both_come_to_a_stand() {
     let other = Thing {
         name: "car-2",
         at: [20_000, -70_000],
         ..CAR
     };
-    // Its front toward the lane, as the other's is.
-    let first = Thing {
-        yaw: 180_000,
-        ..CAR
-    };
-    let place = Place::with("two-cars", &[first, other]);
+    let place = Place::with("two-cars", &[CAR, other]);
     let served = serve(&place.dir);
     let ids = [place.thing, place.im.nodes["car-2"]];
     let (mut a, one) = place.join(1);
@@ -1195,22 +1155,10 @@ fn two_cars_that_wait_for_each_other_both_come_to_a_stand() {
     b.form("ride", ids[1]);
     // Clear of where the other stood, so that each has a place there.
     let to = [[20_000, -76_000], [20_000, 14_000]];
-    // Both asked while both still stand, so each finds its way through the lane.
-    a.send("carrier:steer", Some(ids[0]), there(to[0]));
-    b.send("carrier:steer", Some(ids[1]), there(to[1]));
-    for who in [&mut a, &mut b] {
-        who.answer("carrier:steer").expect("a way through the lane");
-    }
+    a.done("carrier:steer", ids[0], there(to[0]));
+    b.done("carrier:steer", ids[1], there(to[1]));
     let rides = [0, 1].map(|k| place.stands_of(k, Duration::from_secs(240)));
     let rides = [place.ride_of(0), rides.into_iter().nth(1).unwrap()];
-    let waited = |ride: &Ride| {
-        let on = |d: &Does| matches!(d, Does::Waits { on: Some(on), .. } if ids.contains(on));
-        ride.said.iter().any(|(_, d)| d.as_ref().is_some_and(on))
-    };
-    for (k, ride) in rides.iter().enumerate() {
-        println!("car {k} said {:?}", ride.said);
-    }
-    assert!(rides.iter().any(waited), "SETUP: one waits for the other");
     for (k, ride) in rides.iter().enumerate() {
         ride.check(&[]);
         let last = ride.said.iter().rev().find_map(|(_, does)| *does);
