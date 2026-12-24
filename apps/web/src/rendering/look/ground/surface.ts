@@ -81,11 +81,13 @@ vec4 groundLand( vec2 gp, vec2 wind, vec2 lee ) {
 /** How ripples bend here (metres along and across the wind), and how the humps of some nine metres slope. */
 vec4 groundBend( vec2 gp ) { return vec4( ( groundSoft( gp, 19.0, vec2( 0.37, 0.61 ) ) - 0.5 ) * 2.8, ( groundSoft( gp, 61.0, vec2( 0.0 ) ) - 0.5 ) * 9.0, groundRise( gp / 9.0 + 71.0 ).yz * 0.05 ); }
 `;
+/** A share of the page's own hue at a colour's own brightness. */
+export const GROUND_TINT = /* glsl */`vec3 groundTint( vec3 what, vec3 own, float share ) { const vec3 k = vec3( 0.2126, 0.7152, 0.0722 ); return mix( what, own * dot( what, k ) / max( dot( own, k ), 0.02 ), share ); }`;
 export const GROUND_PARS = GROUND_READ + /* glsl */`
 uniform sampler2D uGroundColour, uGroundField, uGroundLand, uGroundFar, uGroundBend;
 uniform vec4 uGroundRegion, uGroundRelief, uGroundMix, uGroundMore; uniform vec3 uGroundSun, uGroundDust, uGroundSand, uGroundRock; uniform vec4 uGroundOwn; uniform vec2 uGroundFarAt; uniform float uGroundCoarse;
 /** A material tinted by the ground's own colour, as bright as it was. */
-vec3 groundTint( vec3 what, vec3 own, float share ) { const vec3 k = vec3( 0.2126, 0.7152, 0.0722 ); return mix( what, own * dot( what, k ) / max( dot( own, k ), 0.02 ), share ); }
+${GROUND_TINT}
 `;
 /** The mesh's own colour, before the page's surface detail speckles it. */
 export const GROUND_OWN = 'vec3 groundOwn = diffuseColor.rgb;';

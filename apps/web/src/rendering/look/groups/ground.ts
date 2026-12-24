@@ -207,7 +207,7 @@ registerLookFrame({
       if (r) { u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundLand.value = map.land.texture; u.uGroundBend.value = map.bend.texture; u.uGroundRegion.value.set(r.x, r.z, 1 / r.size, 1); }
     }
     if (map.region) { u.uGroundFar.value = map.far.texture; u.uGroundFarAt.value.copy(map.farAt); }
-    const until = performance.now() + WORK_MS; drift?.update(map, v.drift, camera.position, until);
+    strewn?.sandAt(map, wind, wear); const until = performance.now() + WORK_MS; drift?.update(map, v.drift, camera.position, until);
     const direct = luminance(light.sun.color, light.sun.intensity) * Math.max(0, sun.y), rest = luminance(light.hemi.color, light.hemi.intensity);
     if (skyline) {
       since ||= now; skyline.step(sun, shot ? Infinity : now + FAR_MS); skyline.group.visible = true; // the plain is there first, before the picture; what is new is not seen yet
