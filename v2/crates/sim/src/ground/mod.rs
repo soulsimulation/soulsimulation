@@ -1087,6 +1087,11 @@ impl OpenGround {
         Ok(o)
     }
 
+    /// [`OpenGround::of`] of the open ground's scene `s`, read already.
+    pub(crate) fn of_scene(s: &Scene, radius: i64) -> Result<OpenGround, String> {
+        prepare(s, radius, Turn::NONE).map(|g| OpenGround(g, s.terrain.clone()))
+    }
+
     /// The terrain it is cut on, if any.
     pub fn terrain(&self) -> Option<&Terrain> {
         self.1.as_ref()
@@ -1142,14 +1147,20 @@ impl OpenGround {
         boxes.chain(never).chain(rings)
     }
 
+    /// Whether its parts lie so far apart that it is cut only near them ([`OpenGround::near_squares`]): the box round
+    /// them holds more than [`SQUARES_MOST`] squares.
+    pub(crate) fn apart(&self) -> bool {
+        self.edge().is_some_and(|b| squares_in(b) > SQUARES_MOST)
+    }
+
     /// The squares that hold anything, as (i, j) with the square from (i·[`SQUARE`], j·[`SQUARE`]): all those of its
-    /// [`OpenGround::edge`], or, where they are more than [`SQUARES_MOST`], those near what is there
+    /// [`OpenGround::edge`], or, where its parts lie [`OpenGround::apart`], those near what is there
     /// ([`OpenGround::near_squares`]).
     pub fn squares(&self) -> Vec<(i32, i32)> {
         let Some(b) = self.edge() else {
             return Vec::new();
         };
-        if squares_in(b) > SQUARES_MOST {
+        if self.apart() {
             return self.near_squares();
         }
         let row = |j| (b[0]..=b[2]).map(move |i| (i, j));

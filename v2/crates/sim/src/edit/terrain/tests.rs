@@ -1014,6 +1014,9 @@ fn i10490_the_ground_grows_edge_to_edge_and_to_16_km_at_most() {
         let now = [&two[..], &[far]].concat();
         assert_eq!(said(&two, &now), Err(APART), "{what}");
     }
+    // Every tile replaced: by neighbours of those that were there, or by others.
+    assert_eq!(said(&two, &row(2..4)), Ok(()), "beside what was there");
+    assert_eq!(said(&two, &row(3..5)), Err(APART), "apart from it");
     assert_eq!(said(&[], &[(0, 0), (9, 9)]), Ok(()), "the first ground");
     assert_eq!(
         said(&[], &[(0, 0), (900, 0)]),

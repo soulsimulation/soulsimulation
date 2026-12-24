@@ -332,6 +332,10 @@ fn grows(side: i64, was: &[(i64, i64)], now: &[(i64, i64)]) -> Result<(), Refuse
     let mut new: BTreeSet<(i64, i64)> = now.iter().copied().filter(|k| !old.contains(k)).collect();
     // From the ground that was there and stays, over each new tile that shares an edge with one reached.
     let mut reached: Vec<(i64, i64)> = now.iter().copied().filter(|k| old.contains(k)).collect();
+    // Where none of it stays, from the ground that was there.
+    if reached.is_empty() {
+        reached = was.to_vec();
+    }
     while let Some((x, z)) = reached.pop() {
         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             let next = (x.saturating_add(dx), z.saturating_add(dz));
