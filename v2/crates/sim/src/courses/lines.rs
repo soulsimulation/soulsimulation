@@ -576,7 +576,11 @@ pub fn lay(
     if against(&line, first.at) {
         line.reverse();
     }
-    let room = way.width / 2 - across(first);
+    // What hauls others keeps to the middle of its way, as they do behind it: it rounds a corner on its own circle alone.
+    let room = match section.hauls.is_empty() {
+        true => way.width / 2 - across(first),
+        false => 0,
+    };
     let along = Along::new(rounded(&line, round, first.make.turn, room)?);
     let whole = along.whole();
     let lap = round.then_some(whole);
