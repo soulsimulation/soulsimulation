@@ -131,6 +131,8 @@ type Swapped = { mesh: THREE.Mesh; geometry: THREE.BufferGeometry; material: THR
 const NEAR = 26, FINE = 9000, INSET = 0.025;
 /** Triangles for a rock that the world has placed singly; and metres within which sand is laid against rocks. */
 const SINGLE = 4000, SANDY = 30;
+/** Triangles for a copy that is not near, of `count` whose largest body is `large` metres long. The sun's map draws each once more. */
+export const farTriangles = (count: number, large: number) => Math.min(2000, Math.max(40000 / Math.max(1, count), 130 * large ** 1.5));
 type Close = { pool: THREE.InstancedMesh; mesh: THREE.InstancedMesh };
 /** Gives strewn rocks their stone, and takes it back. Works on what a mesh wears, so pools and single fields are alike. */
 export class Strewn {
@@ -174,7 +176,7 @@ export class Strewn {
   private *broken(g: THREE.BufferGeometry, palette: readonly THREE.Color[], count: number, alone: number | undefined): Generator<void, [THREE.BufferGeometry, THREE.BufferGeometry | null]> {
     const was = (g.index ? g.index.count : g.attributes.position.count) / 3; if (!count) return [yield* restoneWork(g, palette, Math.max(was, SINGLE), alone, 0), null];
     const large = Math.max(...bodiesOf(g).map(({ box }) => Math.max(box.max.x - box.min.x, box.max.z - box.min.z))); // what is large is seen from far
-    return [yield* restoneWork(g, palette, Math.min(2000, Math.max(40000 / count, 130 * large ** 1.5)), undefined, INSET), yield* restoneWork(g, palette, Math.max(was, FINE), undefined, 0)];
+    return [yield* restoneWork(g, palette, farTriangles(count, large), undefined, INSET), yield* restoneWork(g, palette, Math.max(was, FINE), undefined, 0)];
   }
   /** The copies near `eye`, each in its finer shape. Which they are is asked again after a few metres, or when `again`. */
   nearest(eye: THREE.Vector3, again: boolean) {
