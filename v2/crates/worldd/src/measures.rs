@@ -479,8 +479,8 @@ impl Measures {
                 quoted(act)
             );
         }
-        if let Some((held, pinned)) = ENTRIES_HELD.get() {
-            let _ = write!(o, ",\"entries_held\":{held},\"entries_pinned\":{pinned}");
+        if let Some(held) = ENTRIES_HELD.get() {
+            let _ = write!(o, ",\"entries_held\":{held}");
         }
         o.push_str(",\"sync\":");
         SYNCS.json(&mut o);
@@ -593,9 +593,9 @@ pub static ENTRIES_MISSING: std::sync::OnceLock<(usize, String)> = std::sync::On
 /// `health.json`, as [`ENTRIES_MISSING`]'s).
 pub static ENTRIES_UNREAD: std::sync::OnceLock<(usize, &str)> = std::sync::OnceLock::new();
 
-/// #7412: the kinds this world runs on its own entry of though the release has another, a JSON list of `{kind, why}`, and
-/// how many a fork's start pins (`entries_held` and `entries_pinned` in `health.json`); none, neither field.
-pub static ENTRIES_HELD: std::sync::OnceLock<(String, usize)> = std::sync::OnceLock::new();
+/// #7412: the kinds this world runs on its own entry of though the release has another, a JSON list of `{kind, why}`
+/// (`entries_held` in `health.json`); none, no field.
+pub static ENTRIES_HELD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// How far the world's clock runs ahead of the machine's, ms (O10, #2806): set by a restart that found the machine's
 /// clock behind its last logged tick, and by the watchdog, which compares the two every half second. Under a second either
@@ -1380,7 +1380,11 @@ fn log_waits() -> Option<String> {
     let mut held = LOG_WAITS.lock().unwrap_or_else(|e| e.into_inner());
     let (mark, waits) = held.as_mut()?;
     let (n, age) = waits.look(mark.landed(), mark.handed(), Instant::now());
-    Some(format!("\"waiting\":{n},\"behind_s\":{}", age.as_secs()))
+    Some(format!(
+        "\"waiting\":{n},\"behind_s\":{},{}",
+        age.as_secs(),
+        SHIP_QUEUE.fields()
+    ))
 }
 
 /// #9769: since when the health writer has seen a helper behind its store.
@@ -1549,6 +1553,11 @@ impl Faults {
         }
     }
 }
+
+/// The log's shipper's backlog (#10474; `queued`, `queued_bytes` and `in_log` of `shipping` in `health.json`): the
+/// records waiting in its channel and their bytes (at most its window), and the records past them left in the log for
+/// it to read.
+pub static SHIP_QUEUE: Backlog = Backlog(Mutex::new((0, 0, 0)));
 
 /// This process's archiver's backlog.
 pub static ARCHIVE_QUEUE: Backlog = Backlog(Mutex::new((0, 0, 0)));

@@ -2,11 +2,13 @@
 // TICK_US µs a tick since the Unix epoch, so the moment's clock is the real time it happened: Back 1 min moves it back
 // exactly one minute. The time panel and the "● Recorded · <clock>" pill both read it from here.
 
-/** The moment's time of day, to the second ("4:31:07 PM"), in `zone` (a real-time world's own time zone) or the viewer's. */
-export function momentClock(ms: number, zone?: string | null, locale?: string): string {
+/** The moment's time of day, to the second ("4:31:07 PM") or, without `seconds`, the minute, in `zone` (a real-time
+ *  world's own time zone) or the viewer's. */
+export function momentClock(ms: number, zone?: string | null, locale?: string, seconds = true): string {
   if (!Number.isFinite(ms)) return '';
-  try { return new Date(ms).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit', second: '2-digit', ...(zone ? { timeZone: zone } : {}) }); }
-  catch { return new Date(ms).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit', second: '2-digit' }); }
+  const parts: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-digit', ...(seconds ? { second: '2-digit' } : {}) };
+  try { return new Date(ms).toLocaleTimeString(locale, { ...parts, ...(zone ? { timeZone: zone } : {}) }); }
+  catch { return new Date(ms).toLocaleTimeString(locale, parts); }
 }
 
 /** The moment's day ("Tue, Nov 24"), in the same zone as its clock. */
@@ -14,6 +16,14 @@ export function momentDay(ms: number, zone?: string | null, locale?: string): st
   if (!Number.isFinite(ms)) return '';
   try { return new Date(ms).toLocaleDateString(locale, { weekday: 'short', month: 'short', day: 'numeric', ...(zone ? { timeZone: zone } : {}) }); }
   catch { return new Date(ms).toLocaleDateString(locale, { weekday: 'short', month: 'short', day: 'numeric' }); }
+}
+
+/** #10378: the words for a moment shown as the world was at an earlier minute, `was` (the world no longer keeps what
+ *  happened between them): "as it was at 3:00 PM", with the day when that is not the moment's own. */
+export function asItWasAt(was: number, ms: number, zone?: string | null, locale?: string): string {
+  if (!Number.isFinite(was)) return '';
+  const day = momentDay(was, zone, locale);
+  return `as it was at ${momentClock(was, zone, locale, false)}${day === momentDay(ms, zone, locale) ? '' : ` on ${day}`}`;
 }
 
 /** How long before `now` the moment is, in words ("3 min ago", "2 h 5 min ago"); '' within ten seconds of now. */

@@ -200,7 +200,8 @@ pub struct Spent {
     /// `corner` calls, and their time.
     pub corners: u64,
     pub corner_ns: u64,
-    /// Straight-walk checks (`clear`), and their time.
+    /// Straight-walk checks (`clear`), and their time. What a step aside and a leg round a held load ask of the ground
+    /// beside them ([`Surface::leads_to`]) is not counted here.
     pub clears: u64,
     pub clear_ns: u64,
     /// Route searches (`Map::route`), and their time.
@@ -331,6 +332,8 @@ struct SurfaceLayout {
 }
 #[derive(Clone)]
 struct OpenCut {
+    /// Whether it is cut only near its parts ([`OpenGround::apart`]).
+    apart: bool,
     headroom: Arc<crate::ground::Headroom>,
     squares: BTreeMap<(i32, i32), Arc<Vec<Piece>>>,
     meets: Vec<SquareMeet>,
@@ -2192,7 +2195,23 @@ impl Town {
                 reached[k] |= v == edge[k];
             }
         }
-        if reached.contains(&true) {
+        let now = || {
+            let scene = edge_scene
+                .get_or_init(|| crate::ground::Scene::of(after, basis.index.ground()).ok())
+                .as_ref()
+                .ok_or("the open ground's edge")?;
+            OpenGround::of_scene(scene, basis.size.radius_mm())
+                .map_err(|_| "the open ground's edge")
+        };
+        if open.apart {
+            // One cut only near its parts has the squares a whole build cuts, or is built whole: what came between them
+            // brought squares of its own, and takes them with it, wherever in the box they lie (#10490).
+            let near = now()?.squares();
+            let has = |sq: &(i32, i32)| open.squares.contains_key(sq);
+            if near.len() != open.squares.len() || !near.iter().all(has) {
+                return Err("a change that moves the squares of a ground whose parts lie apart");
+            }
+        } else if reached.contains(&true) {
             let inner = inner(r.index.scenes());
             let sq = crate::ground::SQUARE * 1000;
             let holds = |k: usize| {
@@ -2205,21 +2224,8 @@ impl Town {
                     }
                 })
             };
-            if !(0..4).all(|k| !reached[k] || holds(k)) {
-                let scene = edge_scene
-                    .get_or_init(|| crate::ground::Scene::of(after, basis.index.ground()).ok())
-                    .as_ref()
-                    .ok_or("the open ground's edge")?;
-                let now = OpenGround::prepare(scene, basis.size.radius_mm())
-                    .map_err(|_| "the open ground's edge")?
-                    .squares();
-                let span = now
-                    .first()
-                    .zip(now.last())
-                    .map(|(a, b)| [a.0, a.1, b.0, b.1]);
-                if span != Some(edge) {
-                    return Err("a change that moves the open ground's edge");
-                }
+            if !(0..4).all(|k| !reached[k] || holds(k)) && now()?.edge() != Some(edge) {
+                return Err("a change that moves the open ground's edge");
             }
         }
         let mut cut_open = (**open).clone();
@@ -3309,6 +3315,7 @@ impl Town {
             classes: BTreeMap::new(),
             index,
             open: Arc::new(OpenCut {
+                apart: open.apart(),
                 headroom,
                 squares,
                 meets,
@@ -5297,6 +5304,15 @@ impl<'a> View<'a> {
         r
     }
 
+    /// Whether the straight way to `to` is open. A slope shortens a step along it, so a step that long ends before the
+    /// point: near it (a step aside past somebody, [`ASIDE`]), ground that leads there is enough.
+    fn open(&self, body: &Body, to: Vec3) -> Result<bool, Refusal> {
+        let (p, on) = (body.pose.position, [to.x, to.z]);
+        Ok(self.clear(body, on, 0)?
+            || (dist2_xz([p.x, p.z], on) <= sq(ASIDE)
+                && self.surface_of(body).is_some_and(|s| s.leads_to(body, on))))
+    }
+
     /// The corners of `body`'s kept line after the one it aims at, in order (#8776).
     pub(crate) fn corners_ahead(&self, body: Id) -> Vec<[i64; 2]> {
         self.lines
@@ -5305,16 +5321,13 @@ impl<'a> View<'a> {
             .map_or(Vec::new(), |l| l.points[l.next + 1..].to_vec())
     }
 
-    /// Check continuous level support for a possible leg around a stationary obstacle.
-    pub(crate) fn clear_level_from(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> bool {
-        let Some(surface) = self.surface_of(body) else {
-            return false;
-        };
-        let y = body.pose.position.y;
-        let start = Vec3::new(from[0], y, from[1]);
-        let end = Vec3::new(to[0], y, to[1]);
-        surface.land(body, start).is_ok_and(|placed| {
-            placed.pose.position == start && surface.check_level_chord(&placed, end).is_ok()
+    /// Whether `body`, were it at `from`, is led straight to `to` by the surface it stands on (x and z, µm): the ground a
+    /// walk there takes, up and down as it goes ([`Surface::leads_to`]).
+    pub(crate) fn leads(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> bool {
+        let start = Vec3::new(from[0], body.pose.position.y, from[1]);
+        self.surface_of(body).is_some_and(|s| {
+            s.land(body, start)
+                .is_ok_and(|b| [b.pose.position.x, b.pose.position.z] == from && s.leads_to(&b, to))
         })
     }
 
@@ -5420,7 +5433,7 @@ impl<'a> View<'a> {
         let aside = lines
             .get_mut(body.id)
             .is_some_and(|l| l.node == node && l.steps_aside(p, to))
-            && self.clear(body, [to.x, to.z], 0)?;
+            && self.open(body, to)?;
         // A straight way that runs along something lying there is the planner's to lead round (#8555).
         let along = || {
             let end = [to.x, to.z];
@@ -5432,7 +5445,7 @@ impl<'a> View<'a> {
             Some(plans) => match plans.found.get(&body.id).filter(|(t, _)| *t == to) {
                 Some((_, Ok(l))) if l.node == node => l.clone(),
                 // Asked for a way round something lying there, it knows none: the straight way is as open as before.
-                Some((_, Err(_))) if self.clear(body, [to.x, to.z], 0)? && along() => {
+                Some((_, Err(_))) if self.open(body, to)? && along() => {
                     Line::new(body, to, vec![p, [to.x, to.z]], true)
                 }
                 // The planner's search was refused: the walk hears it by name, as from its own search.
@@ -5442,7 +5455,7 @@ impl<'a> View<'a> {
                 }
                 _ => {
                     lines.forget(body.id);
-                    if !self.clear(body, [to.x, to.z], 0)? || along() {
+                    if !self.open(body, to)? || along() {
                         plans.asked.borrow_mut().push((*body, to));
                         return Ok(p);
                     }
@@ -5977,7 +5990,7 @@ impl<'a> View<'a> {
         let node = node_of(body);
         let p = [body.pose.position.x, body.pose.position.z];
         let line = |points: Vec<[i64; 2]>, whole: bool| Line::new(body, to, points, whole);
-        if self.clear(body, [to.x, to.z], 0)? {
+        if self.open(body, to)? {
             let mut points = vec![p, [to.x, to.z]];
             let (_, led) = self.round_lying(body, &mut points, None);
             let mut l = line(points, true);

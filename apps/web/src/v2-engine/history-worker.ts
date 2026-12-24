@@ -10,7 +10,7 @@ import { gesturesOf, lateWords, nodesOf, type GesturesAt } from './history-nodes
 import { coursesOver, type CoursePlaces } from './course-samples.ts';
 import {nativeId as key,bundleCarryChanges,type CarryChange} from './source/carry-fields.ts';
 import type {NodeRec} from './source/source.ts';
-import { DAY_US, dayIndexKey, headerKey, walk, type DayIndex } from './history-keys.ts';
+import { DAY_US, dayIndexKey, dayIndexOf, headerKey, walk, type DayIndex } from './history-keys.ts';
 import { dayKeeper, named, once } from './history-keep.ts';
 import { GroundSender, buffersOf, groundIn, type GroundNews } from './ground-versions.ts';
 
@@ -26,13 +26,14 @@ export type Seeked = { seq: number; at: number; start: number; length: number; n
   /** K4 (0.135): where each node on a course is over the bundle, worked out here so the page never loads the replica. */
   courses?: CoursePlaces;
   /** The open ground over the bundle, as what changed in it since the last one sent (ground-time.ts). */
-  ground?: GroundNews };
+  ground?: GroundNews;
+  /** #10378: the world no longer keeps what happened between this bundle and the next (history-keys.ts `thinned`). */
+  thinned?: true };
 export type HistoryMsg = { t: 'seeked'; s: Seeked } | { t: 'error'; seq: number; message: string };
 
 const post = (m: HistoryMsg, transfer: ArrayBuffer[] = []) => (self as unknown as Worker).postMessage(m, transfer);
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
 type IdValue = [Uint8Array, number];
-const text = new TextDecoder();
 
 /** #6357: how long a read may take before it fails. A bundle is about 1.8 MB whole, 512 KB a part: a connection that
  *  needs longer is too slow to play the past at all. */
@@ -59,11 +60,7 @@ ready().catch(() => null);
 /** A day's bundle index, `[[start µs, key, SHA-256], ...]`, or null when the day has none. Kept while the worker
  *  lives, but `today`'s (the day of the world's now, still being written) only five seconds (#3358): a seek reads the
  *  bundles written since, and one just after a read ahead asks nothing again. */
-const days = dayKeeper((day: number, base: URL): Promise<DayIndex | null> => get(new URL(dayIndexKey(day), base)).then((b) => {
-  if (!b) return null;
-  const m = decode(b) as Map<number, unknown>;
-  return (m.get(3) as unknown[][]).map((r) => [num(r[0]), text.decode(r[1] as Uint8Array), r[2] as Uint8Array] as [number, string, Uint8Array]);
-}), Date.now);
+const days = dayKeeper((day: number, base: URL): Promise<DayIndex | null> => get(new URL(dayIndexKey(day), base)).then((b) => b && dayIndexOf(decode(b) as Map<number, unknown>)), Date.now);
 const dayIndex = (base: URL, day: number, today: number) => days(day, today, base);
 /** #3358: the stored bytes of the bundles read last (a bundle's key names it for good), so a bundle read ahead, or
  *  read by the seek before, is not fetched again. A failed read is not kept. */
@@ -141,7 +138,7 @@ async function seek(base: URL, seq: number, at: number, now: number, floor?: num
   const samples=motion(nodes,from),later=await found.later(),start=num(out.get(4)),length=num(out.get(5));
   const courses=replica.courseAt?coursesOver(replica.courseAt,nodes,transitions,start,start+length):{};
   const steps=(out.get(3) as Map<number,unknown>[]).flatMap(t=>groundIn(t.get(2) as Map<number,unknown>[],num(t.get(1)))),ground=sender.news([...groundIn(out.get(2) as Map<number,unknown>[],num(out.get(1))),...steps]);
-  post({t:'seeked',s:{...(ground?{ground}:{}),seq,at,start,length,next:later,nodes,samples,timeline:{from:num(out.get(1)),transitions},carryChanges:bundleCarryChanges(extent),gestures:gesturesOf(extent),...(Object.keys(courses).length?{courses}:{})}},buffersOf(ground));
+  post({t:'seeked',s:{...(ground?{ground}:{}),seq,at,start,length,next:later,nodes,samples,timeline:{from:num(out.get(1)),transitions},carryChanges:bundleCarryChanges(extent),gestures:gesturesOf(extent),...(found.thinned?{thinned:true as const}:{}),...(Object.keys(courses).length?{courses}:{})}},buffersOf(ground));
 }
 const sender = new GroundSender();
 

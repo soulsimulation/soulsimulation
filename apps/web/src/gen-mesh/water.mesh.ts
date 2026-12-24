@@ -179,7 +179,9 @@ registerMesh({
       }
     }
     for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i + 1) % poly.length]; soup.quad([a[0], y, a[1]], [b[0], y, b[1]], [b[0], y - 0.25, b[1]], [a[0], y - 0.25, a[1]], scale(base, 0.68)); }
-    for (let a = -fr.hl + 0.2; a <= fr.hl; a += 2) for (let b = -fr.hw + 0.2; b <= fr.hw; b += 2) { const [x, z] = P(Math.min(a, fr.hl - 0.2), Math.min(b, fr.hw - 0.2)); if (!inPoly(x, z, poly)) continue; const gy = ground(x, z) - 0.3; if (y - gy > 0.2) soup.cyl([x, gy, z], 0.1, y - gy - 0.02, POST, 6); }
+    // posts 0.2 m in from the edges; a board narrower than twice that has them under its middle, thin enough not to show (#10448)
+    const il = Math.min(0.2, fr.hl), iw = Math.min(0.2, fr.hw), r = Math.min(0.1, 0.8 * fr.hl, 0.8 * fr.hw);
+    for (let a = -fr.hl + il; a <= fr.hl; a += 2) for (let b = -fr.hw + iw; b <= fr.hw; b += 2) { const [x, z] = P(Math.min(a, fr.hl - il), Math.min(b, fr.hw - iw)); if (!inPoly(x, z, poly)) continue; const gy = ground(x, z) - 0.3; if (y - gy > 0.2) soup.cyl([x, gy, z], r, y - gy - 0.02, POST, 6); }
     // the rail opens where a stair, ramp or ladder of another thing lands on the deck (the engine bridge opens the same gap)
     const ends = ctx.params.rails !== false ? linkEndsAt(ctx, e.id, poly, y) : [];
     if (ctx.params.rails !== false && y - Math.min(...poly.map(([x, z]) => ground(x, z))) > 0.4) for (let i = 0; i < poly.length; i++) {
