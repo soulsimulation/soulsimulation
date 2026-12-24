@@ -2,11 +2,12 @@
  *  around it. Six small passes; no texture of its own, no randomness, nothing kept from the frame before.
  *
  *  How: from each point walk outwards on the screen, both ways along a few lines, in steps that grow. Half a circle over
- *  the point is cut in 32 parts, each worth the same to a matt surface; whatever stands in the way fills the parts it hides,
- *  the nearest first, and only as deep as it is thick, so light passes behind a stem and nothing near throws a dark rim on
- *  what is far behind it. A part counts by how close the thing in it is: `contact` within a hand's width, `wide` within a
- *  few metres, both down to nothing at their reach. The lines turn over 4 by 4 texels, and the two smoothings are 4 by 4
- *  wide, so the turning leaves no dots; they keep to one surface (`shadeOn`).
+ *  the point is cut in 32 parts, each worth the same to a matt surface: a slice is narrow in the line of sight and wide
+ *  across it, so what hangs far before a wall hides little of the wall's sky (`shadeShare`). Whatever stands in the way
+ *  fills the parts it hides, the nearest first, and only as deep as it is thick, so light passes behind a stem. A part
+ *  counts by how close the thing in it is: `contact` within a hand's width, `wide` within a few metres, both down to
+ *  nothing at their reach. The lines turn over 4 by 4 texels, and the two smoothings are 4 by 4 wide, so the turning
+ *  leaves no dots; they keep to one surface (`shadeOn`).
  *
  *  Light goes on bouncing in a corner and takes the surface's colour with it: colour by colour, what a surface sends back
  *  darkens less (Jimenez et al., "Practical Real-Time Strategies for Accurate Indirect Occlusion", 2016). The surface's
@@ -70,6 +71,12 @@ const WALK = /* glsl */`${CELLS}
 uniform highp sampler2D tCoarse; uniform sampler2D tSide;
 uniform float uThick; uniform int uLines, uSteps;
 const float PI = 3.14159265;
+// how much of the light on a matt surface comes from between the line of sight and an angle \`a\` to the surface's own side, in one
+// slice that turns about the line of sight; the side leans from it by \`lean\` (Jimenez et al. 2016, as in GTAO)
+vec2 shadeShare( vec2 a, float lean ) {
+	vec2 t = clamp( a, -0.5 * PI, 0.5 * PI ) + lean;
+	return 0.25 * ( step( 0.0, t ) * 2.0 - 1.0 ) * ( cos( lean ) - cos( 2.0 * t - lean ) ) + 0.5 * abs( t ) * sin( lean );
+}
 int shadeCount( uint v ) {
 	v -= ( v >> 1u ) & 0x55555555u; v = ( v & 0x33333333u ) + ( ( v >> 2u ) & 0x33333333u );
 	return int( ( ( ( v + ( v >> 4u ) ) & 0x0f0f0f0fu ) * 0x01010101u ) >> 24u );
@@ -100,7 +107,7 @@ void main() {
 		vec3 line = vec3( cos( phi ), sin( phi ), 0.0 ), across = line - dot( line, eye ) * eye, axis = normalize( cross( across, eye ) );
 		vec3 facing = side - axis * dot( side, axis ); float size = length( facing ); if ( size < 1e-3 ) continue;
 		float lean = sign( dot( across, facing ) ) * acos( clamp( dot( facing, eye ) / size, -1.0, 1.0 ) ), found = 0.0;
-		uint filled = 0u;
+		float from = shadeShare( vec2( -0.5 * PI ), lean ).x, whole = cos( lean ) + lean * sin( lean ); uint filled = 0u;
 		for ( int s = 0; s < uSteps; s ++ ) for ( int way = -1; way <= 1; way += 2 ) {
 			// each line and each way starts elsewhere, so no two neighbours pass over the same gaps
 			float t = ( float( s ) + fract( float( k * 4 + l * 2 + ( way + 1 ) / 2 ) * 0.618034 + block * 0.25 + 0.31 ) ) / float( uSteps ), stride = 1.0 + ( reach - 1.0 ) * t * t;
@@ -114,14 +121,14 @@ void main() {
 			float counts = max( contact * uReach.y, wide * uReach.w ) * smoothstep( low, 2.0 * low, dot( v, side ) ); if ( counts <= 0.0 ) continue;
 			vec3 back = v - eye * uThick * mix( 0.25, 1.0, min( gone / uReach.z, 1.0 ) );
 			vec2 seen = acos( clamp( vec2( dot( v, eye ) / gone, dot( back, eye ) / length( back ) ), -1.0, 1.0 ) ) * float( way ) - lean;
-			// by the sine, so that each part is worth the same; what lies along the surface itself hides nothing
-			seen = clamp( ( 0.5 + 0.5 * sin( clamp( seen, -0.5 * PI, 0.5 * PI ) ) - 0.06 ) / 0.88, 0.0, 1.0 );
+			// so that each part is worth the same; what lies along the surface itself hides nothing
+			seen = clamp( ( ( shadeShare( seen, lean ) - from ) / whole - 0.06 ) / 0.88, 0.0, 1.0 );
 			int a = int( min( seen.x, seen.y ) * 32.0 + nudge ), b = int( max( seen.x, seen.y ) * 32.0 + nudge ), n = min( b, 32 ) - a;
 			if ( n <= 0 ) continue;
 			uint parts = ( n >= 32 ? 0xffffffffu : ( ( 1u << uint( n ) ) - 1u ) ) << uint( a );
 			found += counts * float( shadeCount( parts & ~filled ) ); filled |= parts;
 		}
-		hidden += size * found / 32.0; all += size;
+		hidden += size * whole * found / 32.0; all += size * whole;
 	}
 	gl_FragColor = vec4( clamp( 1.0 - hidden / max( all, 1e-3 ) * smoothstep( 1.5, 6.0, reach ), 0.0, 1.0 ) );
 }`;
