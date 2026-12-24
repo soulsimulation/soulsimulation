@@ -679,11 +679,9 @@ fn remade<S: Store>(
             Err(e) => return Err(e),
         }
     }
-    if mark.is_none() && !able {
-        if run.from_copy.is_none() {
-            none_begun(patient, prefix, &run.copies)?;
-            return Ok("no archive yet: the world's next start begins one".into());
-        }
+    if mark.is_none() && !able && run.from_copy.is_none() {
+        none_begun(patient, prefix, &run.copies)?;
+        return Ok("no archive yet: the world's next start begins one".into());
     }
     // What the new archive goes by: its own head and base, or the copy's.
     let by = if mark.is_none() && able {

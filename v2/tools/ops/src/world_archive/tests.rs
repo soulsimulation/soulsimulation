@@ -793,7 +793,10 @@ fn a_remake_by_a_copy_cut_off_anywhere_is_finished() {
                     }
                 }
             };
-            for named in [&format!("aside/archive-none-{taken}/"), "aside/archive-none-1/"] {
+            for named in [
+                &format!("aside/archive-none-{taken}/"),
+                "aside/archive-none-1/",
+            ] {
                 assert!(said.contains(named), "{at}: {said}");
             }
             assert_eq!(log.compared(&store, all).as_ref(), Ok(&whole), "{at}");
@@ -818,7 +821,10 @@ fn what_is_left_past_the_logs_end_is_told_of() {
         let all = log.records.len();
         let store = Kept::default();
         log.archived(&store);
-        let head = store.get(&format!("{PREFIX}archive/head")).unwrap().unwrap();
+        let head = store
+            .get(&format!("{PREFIX}archive/head"))
+            .unwrap()
+            .unwrap();
         for (key, bytes) in store.under(PREFIX) {
             let copy = format!("aside/archive-none-1/{PREFIX}{key}");
             store.put(&copy, &bytes, When::Absent).unwrap();
@@ -828,11 +834,21 @@ fn what_is_left_past_the_logs_end_is_told_of() {
         run.from_copy = Some("archive-none-1".into());
         let said = remade(&store, PREFIX, &run, || Ok(()), log.pieces(all - 3)).unwrap();
         let reach = log.numbered().len();
-        let there = format!("aside/archive-none-2/ and reached {reach}: what is past the log's end");
+        let there =
+            format!("aside/archive-none-2/ and reached {reach}: what is past the log's end");
         assert!(said.contains(&there), "fork {fork}: {said}");
-        let new = store.get(&format!("{PREFIX}archive/head")).unwrap().unwrap();
-        let (old, new) = (Head::read(&head.bytes).unwrap(), Head::read(&new.bytes).unwrap());
-        assert_eq!((old.root, old.kind, old.base), (new.root, new.kind, new.base));
+        let new = store
+            .get(&format!("{PREFIX}archive/head"))
+            .unwrap()
+            .unwrap();
+        let (old, new) = (
+            Head::read(&head.bytes).unwrap(),
+            Head::read(&new.bytes).unwrap(),
+        );
+        assert_eq!(
+            (old.root, old.kind, old.base),
+            (new.root, new.kind, new.base)
+        );
     }
 }
 
@@ -840,7 +856,12 @@ fn what_is_left_past_the_logs_end_is_told_of() {
 #[test]
 fn a_copy_of_something_else_is_refused_before_anything_is_taken_away() {
     assert!(is_copy("archive-none-17", "archive-none-"));
-    for other in ["archive-none-", "archive-none-1-17", "archive-g-17", "none-17"] {
+    for other in [
+        "archive-none-",
+        "archive-none-1-17",
+        "archive-g-17",
+        "none-17",
+    ] {
         assert!(!is_copy(other, "archive-none-"), "{other}");
     }
     let log = life(true, 50);
