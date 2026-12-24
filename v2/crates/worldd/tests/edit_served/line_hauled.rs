@@ -282,9 +282,10 @@ fn i10182_one_that_not_everybody_may_be_told_of_is_not_hauled() {
     let stood = where_is(&l.w, car_2);
     let said = |id: Id| l.field_of(id, F_CALLS).as_ref().and_then(Calls::read);
     l.until("they go", |c| c.at.is_none() && c.next == Some(1));
-    assert!(l.field_of(car_1, F_COURSE).is_some(), "the other goes");
+    let course = |id: Id| l.field_of(id, F_COURSE).as_ref().and_then(Course::read);
+    assert!(course(car_1).is_some(), "the other goes");
     assert_eq!(said(car_1).and_then(|c| c.behind), Some(l.bus));
-    assert!(l.field_of(car_2, F_COURSE).is_none(), "on no course");
+    assert!(course(car_2).is_none(), "on no course");
     assert_eq!(said(car_2).unwrap_or_default(), Calls::default());
 
     let held = l.until("they wait on the way back", |c| {

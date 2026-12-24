@@ -120,7 +120,15 @@ fn seeded_among(tag: &str, stops: &[&str], more: &[(&str, String)], small: usize
     let ids = stops.iter().copied().chain(["way", "bus", "box"]);
     let ids: Vec<&str> = ids.chain(more.iter().map(|(k, _)| *k)).collect();
     let entries = ["vehicles/open_bus.json", "vehicles/tram_stop.json"];
-    made(tag, &entries, &kinds, &things, &ids, "bus", ((56, -96), small))
+    made(
+        tag,
+        &entries,
+        &kinds,
+        &things,
+        &ids,
+        "bus",
+        ((56, -96), small),
+    )
 }
 
 /// The test world with `small` small things, `things` of `kinds` and the shipped `entries`, two Souls near `souls` (m),
