@@ -1698,6 +1698,15 @@ impl Slots {
         self.driven.remove(&thing);
     }
 
+    /// #4932: where thing `thing` is at `now` while it is driven, in the open ground's frame.
+    pub fn driven_at(&self, thing: Id, now: Micros) -> Option<Vec3> {
+        let (table, _) = self
+            .moving
+            .get(&thing)
+            .filter(|_| self.driven.contains(&thing))?;
+        Some(table.pose(table.phase(now).ok()?.0).0)
+    }
+
     /// The body that has the place `slot` of `thing`, and whether it is settled there: not on its way into it or out of
     /// it.
     pub fn in_place(&self, thing: Id, slot: u64) -> Option<(Id, bool)> {

@@ -2793,7 +2793,7 @@ fn standing(
 
 /// Whether node `h` stands on `ground`, and neither it nor anything that holds it is [`carried`]: what a reading down
 /// from the ground comes to.
-fn fixed(tree: &Tree, ground: Handle, h: Handle) -> bool {
+pub fn fixed(tree: &Tree, ground: Handle, h: Handle) -> bool {
     let mut at = h;
     while at != ground {
         let up = tree.node(at).and_then(|n| n.parent());

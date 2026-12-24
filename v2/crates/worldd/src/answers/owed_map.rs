@@ -14,6 +14,9 @@
 //! A thing that goes over the ground by itself (#4932, #10182) stands only between two of its ways. While it stands and
 //! somebody is about, it is owed its map like a load put down, so they go round it instead of standing before it until it
 //! leaves; once it has gone on, the walkers are owed the ground it stood on. With nobody about a stop costs no map.
+//!
+//! Whoever sits in the load came with it: that it lies there takes nothing from them. Whether they could still get out
+//! when they get up is judged as for anybody, so a load that would shut its own rider in waits for its map too.
 use super::*;
 use crate::measures::OWED_MAPS;
 use replica::schedule::{F_STEER, calls::F_CALLS};
@@ -309,20 +312,21 @@ fn prepare(
     let header = &town.doors.header;
     let p = part(header, &town.tree, ask, town.doors.next).map_err(|e| blocked(e, &[]))?;
     let bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
-    let bodies = but_its_riders(&town.tree, ask.load, bodies);
     let known = Known::of(town);
-    let (guard, class_guards, found) = sim::edit::safety::check_on_classes(
-        &town.tree,
-        header,
-        &p,
-        &bodies,
-        &known,
-        &snapshot.classes,
-    )
-    .map_err(|detail| {
+    let unchecked = |detail| {
         let name = "part.unsafe-check";
         blocked(Refusal { name, detail }, &[])
-    })?;
+    };
+    let classes = &snapshot.classes;
+    let sizes = bodies.iter().filter_map(|w| classes.get(&w.body).copied());
+    let (mut guard, mut class_guards, _) =
+        sim::edit::safety::guard_kept_classes(&town.tree, header, &p, &known, sizes)
+            .map_err(unchecked)?;
+    for g in std::iter::once(&mut guard).chain(class_guards.values_mut()) {
+        g.along(&town.tree, ask.load);
+    }
+    let found = sim::edit::safety::judge_by_class(&guard, &class_guards, classes, &bodies)
+        .map_err(|e| unchecked(e.to_string()))?;
     crate::setdown::part_verdict(&found)
         .map_err(|e| blocked(e.reason, &in_the_way(&found, &bodies)))?;
     let mut near = Vec::new();
@@ -346,21 +350,6 @@ fn prepare(
         souls,
         holders: BTreeSet::new(),
     })
-}
-
-/// Those of `bodies` that do not ride in `load` or in what it holds. Its riders came with it to where it lies (a thing
-/// driven there and put down with them in it, #4932): that the walkers learn of it changes nothing for them, so none of
-/// them keeps it off the map for as long as they like to sit.
-fn but_its_riders(tree: &Tree, load: Id, mut bodies: Vec<Who>) -> Vec<Who> {
-    let up = |n: &Id| tree.handle(*n).and_then(|h| tree.node(h)?.parent());
-    bodies.retain(|w| {
-        let frame = w.pose.frame;
-        frame.slot.is_none()
-            || !std::iter::successors(Some(frame.node), up)
-                .take(64)
-                .any(|n| n == load)
-    });
-    bodies
 }
 
 /// The bodies a guard's verdict names.
@@ -670,7 +659,6 @@ impl Clock {
             return Ok(Done::Walked(bases));
         }
         let bodies = buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
-        let bodies = but_its_riders(self.replica.tree(), load, bodies);
         pm.commit_verdict(&bodies, &b.classes()).map_err(|e| {
             let by = in_the_way(&e.unsafe_bodies, &bodies);
             let waits = (!prepared_again(e.reason.name)).then(|| Waits {
