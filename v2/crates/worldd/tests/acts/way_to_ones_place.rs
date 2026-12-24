@@ -911,39 +911,42 @@ fn told_to_all(store: &Mem) -> Vec<(String, Vec<String>)> {
     out
 }
 
-/// The world packs a table up as somebody sits down at it, and is refused: what it writes of that names them only if
-/// everyone may see them.
+/// The world packs a table up in the tick in which somebody sits down at it: that waits for the walkers' maps, and is
+/// refused as they are ready. What the world writes of it for everybody names them only if everybody may see them.
 #[test]
 fn i10487_a_refused_timer_names_nobody_kept_from_everyone() {
     let what = meal();
-    let comers: Vec<Comer> = vec![([-3_000, 0], Some((2, 1))), HOST];
+    let comers: Vec<Comer> = vec![([-1_500, 0], Some((2, 1))), HOST];
     let who = replica::world_model::show(dancer(0));
     let mut told = Vec::new();
     for hidden in [false, true] {
-        let (mut refused, mut in_the_way) = (0, 0);
-        for at in 2..=84 {
+        let mut in_the_way = 0;
+        for at in 70..=88 {
             let store = Mem::with(Vec::new());
             let made = solid_built(&comers, hidden);
             let (entry, host) = (wound(&what), Some(dancer(1)));
             let run = begun_on(&what, entry, &comers, made, host, store.clone());
             let wind = intent_bytes(dancer(1), 1, "test:wind", Some(reel()), BTreeMap::new());
-            let _wound = arrive(&run, 1, wind);
-            let _sat = arrive(&run, at, join_bytes(&what, 0, 1, 2));
-            run_to(&run, 140);
+            let wound = arrive(&run, 1, wind);
+            let sit = intent_bytes(dancer(0), 1, "eden:sit", Some(reel()), BTreeMap::new());
+            let sat = arrive(&run, at, sit);
+            run_to(&run, 200);
+            let said = [ended(&wound), ended(&sat)].map(|(_, how, words)| (how, words));
             run.world.stop();
-            for (event, texts) in told_to_all(&store) {
-                let note = event == worldd::acts::TIMER_REFUSED;
-                if note {
-                    println!("#10487 hidden {hidden}, sat at {at}: {texts:?}");
-                    refused += 1;
+            let all = told_to_all(&store);
+            let names: Vec<&str> = all.iter().map(|(event, _)| event.as_str()).collect();
+            println!("#10487 hidden {hidden}, sat at {at}: {said:?}; {names:?}");
+            for (event, texts) in &all {
+                if event == worldd::acts::TIMER_REFUSED {
+                    println!("#10487 hidden {hidden}, sat at {at}, refused: {texts:?}");
                     in_the_way += usize::from(texts.iter().any(|t| t == "thing-in-use"));
                 }
                 if hidden && texts.iter().any(|t| t.contains(&who)) {
-                    told.push((at, event, texts));
+                    told.push((at, event.clone(), texts.clone()));
                 }
             }
         }
-        println!("#10487 hidden {hidden}: {refused} refused, {in_the_way} by one in a place");
+        println!("#10487 hidden {hidden}: {in_the_way} refused for one in a place");
         assert!(in_the_way > 0, "SETUP: nobody was in the way, hidden {hidden}");
     }
     assert!(told.is_empty(), "told to everyone: {told:?}");
