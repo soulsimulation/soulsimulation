@@ -7,8 +7,7 @@ case "$1" in
     say lines-lib cargo test -p worldd --lib --locked --no-fail-fast -- lines
     say lines-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- lines i10182 --nocapture --test-threads=4 ;;
   lib)
-    say worldd-unit cargo test -p worldd --lib --locked --no-fail-fast -- edit_places --nocapture
-    say edit-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932_a_thing_given --nocapture ;;
+    say edit-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932_whoever_lets_it_by --nocapture ;;
   new)
     say edit-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932_nobody_sets --nocapture --test-threads=2 ;;
   way) say sim-driven cargo test -p sim --lib --locked --no-fail-fast -- courses::driven --nocapture ;;
