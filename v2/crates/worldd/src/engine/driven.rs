@@ -218,6 +218,8 @@ pub(super) struct Road {
     asked: Vec<DriveAsk>,
     /// The ways come back, by the steer that asked, with where the thing stood; and those the world asked for.
     found: BTreeMap<Id, (Pose, Found)>,
+    /// The steers waiting for their way that a stop or a later steer overtook: refused when it comes.
+    over: BTreeSet<Id>,
     back: Vec<(Id, Pose, Xz, Found)>,
     /// Those put down in what the engine wrote last.
     down: BTreeSet<Id>,
@@ -414,7 +416,9 @@ impl Engine {
     /// Each load held between bodies on `ground`: its crew, its middle on the ground and how far it reaches from there
     /// whichever way it is turned, µm.
     fn loads_about(&self, ground: Id) -> impl Iterator<Item = (Id, Xz, i64)> + '_ {
-        let on = self.active_and_pending().filter(move |(_, k)| k.ground == ground);
+        let on = self
+            .active_and_pending()
+            .filter(move |(_, k)| k.ground == ground);
         on.filter_map(|(&crew, k)| {
             let at = (k.staged.map(|s| s.sample.0))
                 .or_else(|| k.hoist.map(|h| h.at.0))
@@ -739,16 +743,8 @@ impl Engine {
             .mint()
             .map_err(|e| refusal("id-counter-exhausted", e.to_string()))?;
         let world = (Cause::World, Actor::World);
-        let mut out = crate::carrier::put_down(
-            live,
-            &self.header,
-            transfer,
-            id,
-            at,
-            pose.yaw,
-            now,
-            world,
-        )?;
+        let mut out =
+            crate::carrier::put_down(live, &self.header, transfer, id, at, pose.yaw, now, world)?;
         // Short of where it was steered it says so: where to, and who or what was in the way.
         let short = phase < d.course.within;
         let mut why = BTreeMap::from([
@@ -798,7 +794,16 @@ impl Engine {
             let order = Order { to, ..d.order };
             let make = d.going.make.clone();
             let by = (Cause::World, Actor::World);
-            match self.set_off(live, c, slots, town, (id, make, order, d.ways), &poses, now, by) {
+            match self.set_off(
+                live,
+                c,
+                slots,
+                town,
+                (id, make, order, d.ways),
+                &poses,
+                now,
+                by,
+            ) {
                 Ok(()) => return,
                 Err(r) => eprintln!("worldd: {} does not go round: {r}", show(id)),
             }
@@ -879,6 +884,15 @@ impl Engine {
         now: Micros,
     ) -> R<()> {
         let found = self.road.found.remove(&a.id);
+        if self.road.over.remove(&a.id) {
+            return Err(refusal(
+                "steer-overtaken",
+                format!(
+                    "{} was told to stop or steered elsewhere since; next: ask again once it stands",
+                    show(id)
+                ),
+            ));
+        }
         let aboard = slots
             .seated()
             .iter()
@@ -894,13 +908,18 @@ impl Engine {
             ));
         }
         if ask != Ask::Steer {
+            self.road.overtaken(id, a.id);
             let Some(d) = self.road.on.get_mut(&id) else {
                 return Err(refusal(
                     "not-moving",
                     format!("{} stands; next: rise to get off", show(id)),
                 ));
             };
-            d.does(Does::Stops);
+            d.order.does = Does::Stops;
+            // Said at once and by whom; the course it brakes on follows.
+            let what = vec![set(id, F_STEER, d.order.to_value())];
+            let by = (Cause::Intent(a.id), Actor::Soul(a.soul));
+            self.out.push(entry(live, id, what, now, by.0, by.1)?);
             return Ok(());
         }
         let driven = self.driven(live, id, town.ground)?;
@@ -946,6 +965,7 @@ impl Engine {
             if self.road.off {
                 return Err(refusal("way-search-off", "no way can be searched for now"));
             }
+            self.road.overtaken(id, a.id);
             if let Some(d) = self.road.on.get_mut(&id) {
                 if d.ends || d.order.does == Does::Stops {
                     return Err(refusal(
@@ -1061,7 +1081,10 @@ impl Engine {
     fn drive_restored(&mut self, live: &Tree, slots: &mut Slots, town: &Town, id: Id) {
         let read = || -> R<Drive> {
             let gone = || refusal("not-a-carrier", show(id));
-            let n = live.handle(id).and_then(|h| live.node(h)).ok_or_else(gone)?;
+            let n = live
+                .handle(id)
+                .and_then(|h| live.node(h))
+                .ok_or_else(gone)?;
             let order = order_of(n.fields()).ok_or_else(gone)?;
             let course = n.fields().get(&F_COURSE).and_then(Course::read);
             let course = course.ok_or_else(gone)?;
@@ -1101,6 +1124,34 @@ impl Road {
     /// The steer `intent` waits no longer: nor does the way come back for it.
     pub(super) fn late(&mut self, intent: Id) {
         self.found.remove(&intent);
+        self.over.remove(&intent);
+    }
+
+    /// The steer that waits for thing `id`'s way, asked under way, is overtaken by `later`, a stop or another steer: it
+    /// never sets the thing off again, and is answered when its search ends, one not begun yet at once.
+    fn overtaken(&mut self, id: Id, later: Id) {
+        let Some(d) = self.on.get_mut(&id) else {
+            return;
+        };
+        let (Looks::Ask(_, Some(intent)) | Looks::Out(Some(intent))) = d.looks else {
+            return;
+        };
+        if intent == later {
+            return;
+        }
+        self.over.insert(intent);
+        if let Looks::Ask(to, _) = d.looks {
+            // A search for where it is already: over with its first look.
+            let from = way::pose_of(&d.going.table, d.going.placed, 0);
+            self.asked.push(DriveAsk {
+                thing: id,
+                intent: Some(intent),
+                from,
+                to,
+                seek: Seek::new(d.ground.clone(), d.going.make.clone(), from, from.at),
+            });
+        }
+        d.looks = Looks::No;
     }
 }
 
