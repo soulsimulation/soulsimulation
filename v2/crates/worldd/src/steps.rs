@@ -1841,6 +1841,19 @@ impl Engine {
             if child.is_some_and(|a| self.working(c, a, now)) {
                 if let Some(a) = child {
                     self.lift_waits(&mut tree, c, (activity, a), now);
+                    // #9242: a lift that was ended waits for whoever stands beneath it, too.
+                    let off = self.member_under_kept(&tree, b, a, &mut free);
+                    for (m, (node, point, facing)) in free.iter().zip(off.unwrap_or_default()) {
+                        let key = (activity, m.body);
+                        assigned.insert(m.body);
+                        if walking.contains(&key)
+                            || c.body(m.body)
+                                .is_some_and(|b| apart(b.pose.position, point) > crate::bodies::ON_PLACE)
+                        {
+                            todo.push((activity, m.body, m.soul, node, point, facing));
+                            joins.insert(key, m.intent);
+                        }
+                    }
                 }
                 continue;
             }
