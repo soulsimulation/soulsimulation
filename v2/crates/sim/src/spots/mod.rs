@@ -1244,7 +1244,14 @@ pub fn past_taken(
                     keep: &keep,
                     beside: standable,
                 };
-                rings_of(g, target, taken.about(stand), Some(from), mouths, Some(only))
+                rings_of(
+                    g,
+                    target,
+                    taken.about(stand),
+                    Some(from),
+                    mouths,
+                    Some(only),
+                )
             })
         })
 }

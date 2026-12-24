@@ -1822,9 +1822,15 @@ fn a_stand_point_somebody_rests_on_is_passed_over_for_a_place_the_move_reaches_f
         let at = filled(fence);
         let apart = |k: usize| at[..k].iter().map(|q| flat(*q, at[k])).min().unwrap();
         let wide = (1..at.len()).take_while(|&k| apart(k) >= APART).count();
-        println!("fence at {fence}: {wide} places at two radii, {} in all: {at:?}", at.len() - 1);
+        println!(
+            "fence at {fence}: {wide} places at two radii, {} in all: {at:?}",
+            at.len() - 1
+        );
         assert!(wide >= 2, "{at:?}");
-        assert!((1..at.len()).all(|k| apart(k) >= crate::unstick::APART), "{at:?}");
+        assert!(
+            (1..at.len()).all(|k| apart(k) >= crate::unstick::APART),
+            "{at:?}"
+        );
         assert!(at.iter().all(|p| p.z > 65_000 && p.x <= fence), "{at:?}");
         let reached = |p: &Vec3| {
             let box_ = crate::reach::to_ring([p.x, p.z], &ring);

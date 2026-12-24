@@ -1648,10 +1648,9 @@ impl Forms {
         self.runs
             .values()
             .filter_map(|fr| match (fr.runner.step()?, fr.runner.next_step()?) {
-                (Step::WalkTo { .. }, Step::Move { name, at, on, .. }) => Some((
-                    fr.body,
-                    (name.clone(), on.unwrap_or(fr.node), at.clone()),
-                )),
+                (Step::WalkTo { .. }, Step::Move { name, at, on, .. }) => {
+                    Some((fr.body, (name.clone(), on.unwrap_or(fr.node), at.clone())))
+                }
                 _ => None,
             })
             .collect()
