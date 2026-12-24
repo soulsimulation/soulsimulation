@@ -105,13 +105,14 @@ pub fn said(
         );
         out.adds(&says);
         let room = STAYED_MOST - out.stays.len();
-        out.stays.extend(r.stopped.iter().take(room).map(|thing| Stayed {
-            thing: *thing,
-            fact: name("place"),
-            field: None,
-            why: name("stopped"),
-            other: None,
-        }));
+        out.stays
+            .extend(r.stopped.iter().take(room).map(|thing| Stayed {
+                thing: *thing,
+                fact: name("place"),
+                field: None,
+                why: name("stopped"),
+                other: None,
+            }));
     }
     if r.stays.is_empty() {
         return (!out.left.is_empty()).then_some(out);

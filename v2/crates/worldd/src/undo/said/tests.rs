@@ -156,7 +156,10 @@ fn i10422_what_has_no_undo_and_what_was_in_motion_are_said_too() {
     let all = said(live.tree(), &entries, &open, &r, false).expect("it says so");
     println!("{}", all.words);
     assert!(all.words.contains(&show(b)));
-    assert!(all.words.ends_with(" was in motion and is back at rest, where it was"));
+    assert!(
+        all.words
+            .ends_with(" was in motion and is back at rest, where it was")
+    );
     assert_eq!(all.left, [name(AT_REST)]);
     let fact = &all.stays[0];
     let fact = (fact.thing, fact.fact.as_str(), fact.why.as_str());

@@ -80,7 +80,7 @@ use replica::schedule::{F_COURSE, F_STEER};
 use replica::sky;
 use replica::time::Micros;
 use replica::tree::{F_BORROWS, Tree};
-use replica::world_model::{Audience, End, plain, show};
+use replica::world_model::{Audience, End, plain};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use unset::{States, Unset};

@@ -685,7 +685,10 @@ fn a4_a_batch_that_added_a_claim_list_is_undone_to_the_empty_list() {
         None,
     );
     let r = w.undo(&mut ok()).expect("no inverse on a thing");
-    assert_eq!(facts(&r), [(cr, Fact::Field(replica::sky::F_WEATHER_UNTIL))]);
+    assert_eq!(
+        facts(&r),
+        [(cr, Fact::Field(replica::sky::F_WEATHER_UNTIL))]
+    );
 }
 
 /// #9804: every field the engine keeps on the world's own node, a node's words and the world's words for its kinds, set
@@ -939,7 +942,11 @@ fn i10422_a_first_borrowed_entry_stays_with_what_came_by_it() {
     let r = w.undo(&mut ok()).expect("undone");
     assert_eq!(facts(&r), [(cr, Fact::Field(F_BORROWS))]);
     assert_eq!(field(&w, cr, F_BORROWS), Some(entry));
-    assert_eq!(field(&w, cr, FIELD), Some(Value::Uint(4)), "it goes with it");
+    assert_eq!(
+        field(&w, cr, FIELD),
+        Some(Value::Uint(4)),
+        "it goes with it"
+    );
     assert!(!r.part.effects.is_empty(), "its place goes back");
     assert_eq!(facts(&w.undo(&mut ok()).expect("the one before")), []);
 }
