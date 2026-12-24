@@ -4013,7 +4013,8 @@ impl<S: ObjectStore> PublicWriter<S> {
     /// So such a cut begins the next generation, whose baseline holds it once. Only where the public has nothing yet but
     /// the world's root: later on a generation without a hand-off would make every open page start again.
     fn begins_large(&self) -> bool {
-        self.player.next() == 0
+        std::env::var_os("SOULS_TRIAL_BEFORE").is_none()
+            && self.player.next() == 0
             && self.made.len() >= LARGE_FIRST_CUT
             && matches!(self.player.state(), Value::Map(state)
                 if matches!(state.get(&2), Some(Value::Array(nodes)) if nodes.len() <= 1))
