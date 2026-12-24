@@ -7,6 +7,7 @@ import {nativeId as key,carryFields} from './source/carry-fields.ts';
 import {fieldsOf} from './source/kinds-state.ts';
 import {defaultFamilyOf} from './source/family-record.ts';
 import {publicSoul,type NodeRec} from './source/source.ts';
+import {courseOf} from './course-samples.ts';
 
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -39,7 +40,7 @@ export function nodeRec(v: Map<number, unknown>): NodeRec {
   carryFields(rec,f); // membership, holds and (#5134) where an activity's node holds its slots' riders
   if (f.has(32)) rec.body = hex(f.get(32) as Uint8Array);
   if (f.get(33) instanceof Uint8Array) (rec as NodeRec & { look?: string }).look = text.decode(f.get(33) as Uint8Array); // #10158: a Soul's own look at that time, as the live reader reads it
-  if (f.has(80)) rec.course = encode(f.get(80));
+  if (f.has(80)) Object.assign(rec, courseOf(f.get(80), encode));
   // the world node's calendar (fields 60, 61), which dates each take as the live bridge dates it
   if (f.has(60) && f.has(61)) rec.sky = { 60: num(f.get(60)), 61: num(f.get(61)) };
   const family = defaultFamilyOf(f); // #5068: which slot of a default body is which hand, as the live reader reads it
