@@ -114,6 +114,11 @@ impl Owing {
     pub(super) fn any(&self) -> bool {
         !self.loads.is_empty()
     }
+
+    /// The loads still owed their map.
+    pub(super) fn loads(&self) -> impl Iterator<Item = Id> + '_ {
+        self.loads.keys().copied()
+    }
 }
 
 /// One owed map asked for: the load, where it lies, and the transfer its part is written as (in no log).
