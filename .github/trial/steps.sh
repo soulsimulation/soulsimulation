@@ -5,6 +5,12 @@ checks)
   say worldd-lines cargo test -p worldd --locked --no-fail-fast --test edit_served -- lines:: --nocapture
   say worldd-rides cargo test -p worldd --locked --no-fail-fast --test punts --test balloon_land --test stage_restart --test driven
   ;;
+puts)
+  # The tests that serve a world twice, ten times over: whether what they wait for is there each time.
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    say "puts-$i" cargo test -p worldd --locked --no-fail-fast --test edit_served -- i10182_nothing_is_put i4932_nothing_is_put i4932_who_is_private --nocapture
+  done
+  ;;
 measure)
   say measure cargo test --release -p worldd --locked --no-fail-fast --test edit_served -- --ignored i10182_measures --nocapture
   ;;
