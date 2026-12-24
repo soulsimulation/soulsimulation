@@ -5,10 +5,10 @@ import { add, clamp, cross, dot, euler, frame, len, mad, mul, sub, times, undo, 
 export type Leg = { id: string; side: number; hip: V; foot: V; long: number; lean: number };
 /** One leg: where it leaves the body, where its foot stands, and its own small differences (a made thing, not a copy). */
 export const LEGS: Leg[] = [
-  { id: 'front-left', side: 1, hip: [0.041, 0.150, 0.046], foot: [0.106, 0, 0.133], long: 1.00, lean: 0.10 },
+  { id: 'front-left', side: 1, hip: [0.041, 0.150, 0.046], foot: [0.104, 0, 0.150], long: 1.00, lean: 0.10 },
   { id: 'middle-left', side: 1, hip: [0.052, 0.147, -0.008], foot: [0.172, 0, -0.004], long: 1.03, lean: 0.02 },
   { id: 'back-left', side: 1, hip: [0.040, 0.150, -0.058], foot: [0.112, 0, -0.142], long: 1.02, lean: -0.06 },
-  { id: 'front-right', side: -1, hip: [-0.041, 0.150, 0.045], foot: [-0.103, 0, 0.136], long: 1.01, lean: 0.08 },
+  { id: 'front-right', side: -1, hip: [-0.041, 0.150, 0.045], foot: [-0.100, 0, 0.153], long: 1.01, lean: 0.08 },
   { id: 'middle-right', side: -1, hip: [-0.052, 0.147, -0.010], foot: [-0.170, 0, -0.012], long: 0.99, lean: 0.04 },
   { id: 'back-right', side: -1, hip: [-0.040, 0.150, -0.057], foot: [-0.117, 0, -0.138], long: 1.00, lean: -0.05 },
 ];
@@ -17,13 +17,15 @@ export const HEAD = [0, 0.262, 0.100];
 export const BODY = [0, 0.185, -0.01];
 export const ANTENNA_BONES = 4;
 
+/** The clay foot curls up at its end; its lowest point lies this far above the bone's end. */
+export const SOLE = 0.0026;
 /** The three frames of a leg from its hip to a foot point, x along each segment and y on its outer (upper) side.
  *  The foot segment keeps its slant; the upper two bend at a knee that stays up. */
 export function reach(leg: Leg, hip: V, foot: V, toe = 0) {
   const flat = unit([foot[0] - hip[0], 0, foot[2] - hip[2]]), up = [0, 1, 0];
   const slant = 0.20 + toe, L1 = FEMUR * leg.long, L2 = TIBIA * leg.long, L3 = TARSUS * leg.long;
   const down = unit(add(mul(flat, Math.sin(slant)), mul(up, -Math.cos(slant))));
-  const ankle = mad(foot, down, -L3);
+  const ankle = mad(mad(foot, up, -SOLE), down, -L3);
   const d = sub(ankle, hip), D = clamp(len(d), Math.abs(L1 - L2) + 1e-4, L1 + L2 - 1e-4), dir = unit(d);
   const a = (L1 * L1 - L2 * L2 + D * D) / (2 * D), h = Math.sqrt(Math.max(0, L1 * L1 - a * a));
   const side = unit(cross(up, flat)), lift = unit(add(cross(dir, side), mul(side, leg.lean * leg.side)));

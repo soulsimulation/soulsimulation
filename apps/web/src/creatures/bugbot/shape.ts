@@ -87,8 +87,8 @@ const headAt = (p: number, q: number) => cast(headField, HEAD_FROM, pole(p, q, H
 
 const eyeFrame = (e: Eye) => { const z = e.axis, x = unit(cross([0, 1, 0], z)), y = cross(z, x); return { x, y, z }; };
 // the raised ring: from inside the socket, over the crest, down until it lies in the cheek
-const RING_R = spline([[0, 0.0234], [0.16, 0.0236], [0.38, 0.0252], [0.60, 0.0286], [0.82, 0.0316], [1, 0.0334]]);
-const RING_H = spline([[0, -0.0040], [0.16, 0.0022], [0.38, 0.0058], [0.60, 0.0040], [0.82, -0.0030], [1, -0.0130]]);
+const RING_R = spline([[0, 0.0234], [0.16, 0.0236], [0.38, 0.0252], [0.60, 0.0286], [0.82, 0.0316], [1, 0.0322]]);
+const RING_H = spline([[0, -0.0040], [0.16, 0.0022], [0.38, 0.0058], [0.60, 0.0040], [0.82, -0.0030], [1, -0.0165]]);
 const ringAt = (e: Eye): Surface => (p, q) => {
   const a = p * 2 * PI, f = eyeFrame(e), low = 0.5 - 0.5 * Math.cos(a), k = smooth(0.25, 0.8, q);
   const r = (RING_R(q) + 0.0016 * low * k + 0.0007 * k * Math.sin(2 * a + e.side)) * e.size, h = RING_H(q) + 0.0010 * low * (1 - Math.abs(q - 0.45) * 1.8);
@@ -135,8 +135,8 @@ export const along = (q: number) => clamp((1 - Math.cos(PI * q)) / 2 * 0.55 + q 
 // joint can bend and stays closed.
 const thick: Record<Part, Curve> = {
   femur: spline([[0, 0.0168], [0.10, 0.0158], [0.24, 0.0116], [0.48, 0.0130], [0.72, 0.0120], [0.90, 0.0128], [1, 0.0120]]),
-  tibia: spline([[0, 0.0124], [0.075, 0.0138], [0.16, 0.0114], [0.27, 0.0124], [0.42, 0.0137], [0.60, 0.0124], [0.80, 0.0086], [0.92, 0.0082], [1, 0.0074]]),
-  tarsus: spline([[0, 0.0072], [0.12, 0.0078], [0.30, 0.0064], [0.46, 0.0069], [0.62, 0.0052], [0.80, 0.0050], [0.93, 0.0040], [1, 0.0030]]),
+  tibia: spline([[0, 0.0152], [0.075, 0.0146], [0.16, 0.0116], [0.27, 0.0124], [0.42, 0.0137], [0.60, 0.0124], [0.80, 0.0086], [0.92, 0.0082], [1, 0.0074]]),
+  tarsus: spline([[0, 0.0092], [0.12, 0.0084], [0.30, 0.0064], [0.46, 0.0069], [0.62, 0.0052], [0.80, 0.0050], [0.93, 0.0040], [1, 0.0030]]),
 };
 /** Rings the glaze pools in and the clay swells between, along each segment; every leg has its own. */
 export const RINGS: Record<Part, number[]> = { femur: [0.21, 0.46, 0.74], tibia: [0.145, 0.33, 0.52, 0.71, 0.90], tarsus: [0.16, 0.42, 0.70] };
@@ -144,8 +144,8 @@ export const ringsOf = (leg: number, part: Part) => RINGS[part].map((t, i) => t 
 const LENGTH: Record<Part, number> = { femur: FEMUR, tibia: TIBIA, tarsus: TARSUS };
 export function segment(leg: number, part: Part) {
   const L = LENGTH[part] * LEGS[leg].long, R = thick[part], rings = ringsOf(leg, part), k = LEGS[leg].side;
-  const bend = { femur: 0.0050, tibia: 0.0055, tarsus: -0.0050 }[part], over = { femur: 0.010, tibia: 0.0095, tarsus: 0.006 }[part];
-  const ends = part === 'tarsus' ? [-over, L - 0.0012] : [part === 'femur' ? -0.0165 : -over, L + over * 0.9];
+  const bend = { femur: 0.0050, tibia: 0.0055, tarsus: -0.0050 }[part], over = { femur: 0.010, tibia: 0.0128, tarsus: 0.0082 }[part];
+  const ends = part === 'tarsus' ? [-over, L - 0.0012] : [part === 'femur' ? -0.0165 : -over, L + 0.0085];
   const curve = (t: number) => {
     const u = clamp(t, 0, 1), x = mix(ends[0], ends[1], u), s = clamp(x / L);
     const toe = part === 'tarsus' ? (0.0105 + 0.0018 * Math.sin(leg * 2.3)) * smooth(0.42, 1, s) * s : 0;
@@ -166,8 +166,8 @@ export function segment(leg: number, part: Part) {
 const CORE = { c: [0, 0.188, -0.014], r: [0.055, 0.046, 0.088] };
 function coreField(p: V) {
   let d = ellipsoid(p, CORE.c, CORE.r);
-  d = join(d, ellipsoid(p, [0, 0.224, -0.038], [0.080, 0.040, 0.094]), 0.026);                // the back, up under the shell
-  d = join(d, ellipsoid(p, [0, 0.226, 0.060], [0.040, 0.034, 0.044]), 0.024);                 // the neck
+  d = join(d, ellipsoid(p, [0, 0.230, -0.036], [0.082, 0.050, 0.096]), 0.026);                // the back, up under the shell
+  d = join(d, ellipsoid(p, [0, 0.236, 0.056], [0.046, 0.044, 0.050]), 0.024);                 // the neck
   return d;
 }
 const towards = (th: number, a: number) => [Math.sin(th) * Math.sin(a), -Math.cos(th), Math.sin(th) * Math.cos(a)];
@@ -182,19 +182,24 @@ function flows(): Line[] {
   const made: Line[] = []; beads = made;
   const skinAt = (a: number, th: number) => { const d = towards(th * deg, a * deg); return [cast(coreField, BELLY_FROM, d, 0.16), d]; };
   const eyes = SPIRALS.map((s) => skinAt(s.a, s.th));
-  // each stream leaves the neck, runs down and back, and rises a little towards the tail
-  const low = spline([[0, 74], [0.16, 48], [0.45, 16], [0.8, 14], [1, 30]]), high = spline([[0, 134], [0.16, 128], [0.45, 118], [0.8, 112], [1, 116]]);
+  // Each stream starts under the chin, runs down the chest, turns back along the side and rises a little to the tail.
+  // `u` tells the streams apart: 0 the lowest, next to the middle line, 1 the highest, under the shell.
+  const ts = [0, 0.20, 0.42, 0.74, 1], round = (u: number) => spline([5 + 62 * u, 9 + 58 * u, 44 + 44 * u, 128 + 10 * u, 177].map((a, i) => [ts[i], a]));
+  const rise = (u: number) => spline([134 - 6 * u, mix(82, 126, u), mix(26, 120, u), mix(14, 113, u), mix(30, 116, u)].map((a, i) => [ts[i], a]));
   for (const side of [1, -1]) {
-    const w = STREAMS[side], all = w.reduce((a, b) => a + b, 0); let sum = 0;
-    w.forEach((k, j) => {
-      const mid = (sum + k / 2) / all, half = k / 2 / all; sum += k; const line: Line = [];
+    const w = STREAMS[side], share = (t: number) => { // as one swells its neighbours thin out
+      const k = w.map((v, j) => v * (1 + 0.55 * Math.sin(2 * PI * (t * 1.15 + j * 0.41 + (side > 0 ? 0 : 0.27))))), all = k.reduce((a, b) => a + b, 0); let sum = 0;
+      return k.map((v) => { const mid = (sum + v / 2) / all; sum += v; return [mid, v / 2 / all]; });
+    };
+    w.forEach((_, j) => {
+      const line: Line = [];
       for (let i = 0; i <= 26; i++) {
-        const t = i / 26, a = side * mix(3, 177, t), wave = 0.035 * Math.sin(2 * PI * (t * 1.3 + j * 0.37 + (side > 0 ? 0 : 0.3)));
-        const at = (u: number) => mix(low(t), high(t), u); let [P, d] = skinAt(a, at(mid + wave)); const [Q] = skinAt(a, at(mid + wave + half));
-        let r = clamp(len(sub(Q, P)) * 1.12, 0.0050, 0.0155) * (0.80 + 0.20 * Math.sin(PI * t));
+        const t = i / 26, [mid, half] = share(t)[j], spot = (u: number) => skinAt(side * round(u)(t), rise(u)(t));
+        let [P, d] = spot(mid); const [Q] = spot(mid + half), [O] = spot(mid - half);
+        let r = clamp(len(sub(Q, O)) * 0.56, 0.0032, 0.0175) * (0.82 + 0.16 * Math.sin(PI * t));
         const e = eyes[side > 0 ? 0 : 1][0], S = SPIRALS[side > 0 ? 0 : 1], v = sub(P, e), q = len(v), R = S.r + S.tube + 0.004;
         if (q < R * 2.2) { const to = Math.sqrt(q * q + R * R * (1 - (q / (R * 2.2)) ** 2)); d = unit(sub(add(e, mul(v, to / q)), BELLY_FROM)); P = cast(coreField, BELLY_FROM, d, 0.16); r *= mix(0.72, 1, q / (R * 2.2)); }
-        line.push([...mad(P, d, -0.10 * r), r, ...d]);
+        line.push([...mad(P, d, -0.22 * r), r, ...d]);
       }
       made.push(line);
     });
@@ -236,8 +241,8 @@ const feelerSkin = (side: number): Skin => (p, q) => {
 /** Grid of each part, by level: [rings, around]. For a disc, rings are counted out from its middle. */
 export type Level = 'near' | 'middle' | 'far';
 const GRID: Record<Level, Record<string, number | number[]>> = {
-  near: { shell: 35, head: 24, ball: 7, ring: [11, 44], belly: 14, stream: [22, 8], coil: [36, 8], feeler: [66, 14], femur: [17, 18], tibia: [26, 18], tarsus: [17, 14] },
-  middle: { shell: 16, head: 12, ball: 4, ring: [6, 20], belly: 7, stream: [9, 5], coil: [16, 5], feeler: [30, 7], femur: [8, 9], tibia: [12, 9], tarsus: [8, 7] },
+  near: { shell: 32, head: 24, ball: 7, ring: [11, 44], belly: 24, stream: [26, 8], coil: [36, 8], feeler: [66, 14], femur: [17, 18], tibia: [26, 18], tarsus: [17, 14] },
+  middle: { shell: 16, head: 12, ball: 4, ring: [6, 20], belly: 10, stream: [10, 5], coil: [16, 5], feeler: [30, 7], femur: [8, 9], tibia: [12, 9], tarsus: [8, 7] },
   far: { shell: 7, head: 5, ball: 2, ring: [3, 10], belly: 4, stream: [3, 3], coil: [5, 3], feeler: [9, 4], femur: [3, 5], tibia: [5, 5], tarsus: [3, 4] },
 };
 export function parts(): Form[] {
