@@ -40,7 +40,8 @@ function rig() {
   const frame = (now: number, shadows = true) => {
     passes.length = 0; sun.position.set(...sunAt(state.up)).multiplyScalar(80); keeper.aim(BOX, sun, now);
     tree.visible = false; tree.castShadow = false;   // as the page does for a draw, for what is far from the camera
-    map.needsUpdate = shadows; cache.prepare(shadows, now); map.render([sun, baked], scene); tree.visible = tree.castShadow = true;
+    // the page asks for its shadows in every second frame
+    if (shadows) map.needsUpdate = true; cache.prepare(map.needsUpdate, now); map.render([sun, baked], scene); tree.visible = tree.castShadow = true;
     return passes.map((p) => ({ ...p }));
   };
   return { frame, keeper, state, still, scene, baked, was, mesh, passes, cache, map };
@@ -102,6 +103,12 @@ void test('what comes is in the sun\'s own map at once, and leaves it when this 
   while (keeper.stats.rounds < 2) { const all = frame(t += 16); assert.deepEqual(into(all, 'sun'), keeper.stats.rounds < 2 ? ['Soul', 'tower'] : ['Soul'], `frame ${++frames}`); }
   assert.ok(frames > 1, 'the round took more than one frame, or this proves nothing');
   assert.deepEqual(into(frame(t += 16), 'sun'), ['Soul']);
+});
+
+void test('what comes has its shadow in the same picture, also in one for which the page draws none', () => {
+  const { frame, keeper, state, still, mesh } = rig(); still.push(heavy(mesh, 'hill', 900_000)); frame(0); frame(16); frame(33); assert.deepEqual(frame(50, false), []);
+  still.push(mesh('stone')); state.revision++; assert.deepEqual(into(frame(66, false), 'sun'), ['Soul', 'stone']); assert.equal(keeper.stats.rounds, 1, 'before this map has it');
+  frame(83, false); assert.equal(keeper.stats.rounds, 2); assert.deepEqual(frame(100, false), [], 'and then as before');
 });
 
 void test('a still thing that stands elsewhere, or has become more, is drawn in the sun\'s own map until this one has it so', () => {
