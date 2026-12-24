@@ -6,7 +6,7 @@ use replica::roam::{Doing, Moved, Walk, between, mix};
 use replica::time::Micros;
 
 use super::choose::{Choice, in_the_way};
-use super::keep::{Look, Mover, look, next_look, onto};
+use super::keep::{Look, Mover, look, next_look, onto, stands};
 use super::*;
 
 const S: Micros = 1_000_000;
@@ -39,7 +39,7 @@ struct Yard(Vec<[i64; 4]>);
 impl Yard {
     fn new() -> Yard {
         Yard(vec![
-            [-9 * M, -1 * M, -5 * M, 1 * M],
+            [-9 * M, -M, -5 * M, M],
             [2 * M, 2 * M, 3 * M, 8 * M],
             [4 * M, -9 * M, 11 * M, -4 * M],
             [-3 * M, -12 * M, -2 * M, -6 * M],
@@ -95,6 +95,7 @@ struct Thing {
     home: Vec3,
     moved: Moved,
     look: Micros,
+    chosen: Micros,
     seed: u64,
     walks: usize,
     changes: usize,
@@ -111,6 +112,7 @@ impl Thing {
             home,
             moved: Moved { roam: walk.clone().load().unwrap(), change: None },
             look: t,
+            chosen: t,
             seed,
             walks: 0,
             changes: 0,
@@ -123,7 +125,7 @@ impl Thing {
             doing: Doing::Stands,
             sees: None,
         };
-        thing.moved.change = onto(&begins, t, &thing.moved.roam, &wants, yard);
+        thing.moved.change = onto(&begins, t, None, &thing.moved.roam, &wants, &[], yard);
         assert!(thing.moved.change.is_some());
         thing
     }
@@ -141,12 +143,16 @@ impl Thing {
             .collect();
         let lost = in_the_way(self.moved.roam.walk(), &near, self.wants.half);
         let found = look(&self.moved, t, &self.wants, movers, yard);
-        if lost || found == Look::Lost {
+        if (lost && t >= self.chosen + 20 * S) || found == Look::Lost {
+            self.chosen = t;
             self.seed = mix(self.seed, 1, 0, 0);
             let walk = chosen(yard, self.seed, self.home, now.at, self.wants, near);
             let roam = walk.load().unwrap();
-            let change = onto(&now, t, &roam, &self.wants, yard).expect("a way onto the new walk");
-            self.moved = Moved { roam, change: Some(change) };
+            let change = onto(&now, t, None, &roam, &self.wants, movers, yard);
+            self.moved = match change {
+                Some(_) => Moved { roam, change },
+                None => stands(&now, t, &self.wants, self.seed).expect("it can always stand"),
+            };
             self.walks += 1;
         } else if let Look::Change(c) = found {
             self.moved.change = Some(c);
@@ -288,7 +294,7 @@ fn walkers_are_hardly_ever_met() {
     let mut last: Vec<_> = things.iter().map(|x| x.moved.at(0)).collect();
     // Meetings with somebody who walks: those who had set out less than AHEAD before, the others; and with a still one.
     let (mut began, mut others, mut still, mut time) = (0, 0, 0, 0);
-    let mut meets = vec![[false; 8]; 12];
+    let mut meets = [[false; 8]; 12];
     let mut passes = 0;
     for t in (0..HOURS * 3_600 * S / DT).map(|k| k * DT) {
         for w in &mut walkers {
@@ -297,7 +303,7 @@ fn walkers_are_hardly_ever_met() {
         let movers: Vec<Mover> = walkers.iter().map(|w| w.m.clone()).collect();
         let stills: Vec<Still> = walkers
             .iter()
-            .filter(|w| w.m.ahead.is_empty() && t - w.since >= 2 * S)
+            .filter(|w| w.m.ahead.is_empty() && t - w.since >= 4 * S)
             .map(|w| Still { at: w.m.at, room: ROOM })
             .collect();
         for (i, thing) in things.iter_mut().enumerate() {

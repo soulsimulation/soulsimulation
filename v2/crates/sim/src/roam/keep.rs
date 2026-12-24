@@ -6,10 +6,11 @@
 //! moment and the walker goes on unhindered: this code makes the time short, it does not promise there is none.
 
 use replica::pose::Vec3;
-use replica::roam::{Change, Moved, ONE, Reading, Roam, Run, TURN, unit};
+use replica::roam::{Change, Moved, ONE, Reading, Rest, Roam, Run, TURN, Walk, unit};
 use replica::time::Micros;
 
-use super::{Ground, Wants, dist, flat};
+use super::choose::BOW;
+use super::{Ground, Wants, dist, flat, off_line};
 
 /// How far ahead of itself it looks, world time µs.
 pub const AHEAD: Micros = 4_000_000;
@@ -136,9 +137,13 @@ pub fn look(
     let here = flat(now.at);
     let half = wants.half;
     let as_it_goes = least(|dt| flat(moved.at(t + dt).at), movers, half, AHEAD);
-    let waits = now.sees.is_some();
+    // One it waits for already, or is about to, is waited for.
+    let waits = moved.change.as_ref().and_then(Change::waits).unwrap_or(t);
     let visitor = movers.iter().find(|m| {
-        !waits && m.moves() && dist(m.ends(), here) <= VISIT && dist(m.at, here) <= VISIT_FROM
+        m.moves()
+            && dist(m.ends(), here) <= VISIT
+            && dist(m.at, here) <= VISIT_FROM
+            && waits < t + comes_in(m) + ONE
     });
     if as_it_goes >= 0 && visitor.is_none() {
         return Look::On;
@@ -194,7 +199,7 @@ pub fn look(
         i128::from(sees[0]) - i128::from(to.x),
         i128::from(sees[1]) - i128::from(to.z),
     ]));
-    match rejoin(c, &moved.roam, wants, ground) {
+    match rejoin(c, &moved.roam, wants, movers, ground) {
         Some(c) => Look::Change(c),
         None => Look::Lost,
     }
@@ -248,9 +253,24 @@ fn beginning(now: &Reading, t: Micros) -> Change {
     }
 }
 
+/// Whether a straight way from `a` to `c` keeps off everybody of `movers` who stands. One it is already nearer to than that
+/// it may walk away from.
+fn past(movers: &[Mover], a: Vec3, c: Vec3, half: i64) -> bool {
+    movers.iter().filter(|m| !m.moves()).all(|m| {
+        let keeps = (m.room + half).min(dist(m.at, flat(a)));
+        off_line(m.at, flat(a), flat(c)) >= keeps
+    })
+}
+
 /// `change` with its way back to `roam`: to the first rest it can be at while the thing rests there, straight from where
-/// its runs end or by where it began.
-fn rejoin(change: Change, roam: &Roam, wants: &Wants, ground: &impl Ground) -> Option<Change> {
+/// its runs end or by where it began, through nobody of `movers` who stands.
+fn rejoin(
+    change: Change,
+    roam: &Roam,
+    wants: &Wants,
+    movers: &[Mover],
+    ground: &impl Ground,
+) -> Option<Change> {
     let begins = change.stands();
     let from = change.runs.last().map_or(begins, |r| r.to);
     let run = |to: Vec3| Run {
@@ -260,7 +280,10 @@ fn rejoin(change: Change, roam: &Roam, wants: &Wants, ground: &impl Ground) -> O
         hurries: false,
         sees: None,
     };
-    let reaches = |a: Vec3, c: Vec3| flat(a) == flat(c) || ground.way(a, flat(c)).is_some();
+    let reaches = |a: Vec3, c: Vec3| {
+        flat(a) == flat(c)
+            || (past(movers, a, c, wants.half) && ground.way(a, flat(c)).is_some())
+    };
     // The same few places come again and again: each asked once.
     let mut by: Vec<(Vec3, Option<Vec<Run>>)> = Vec::new();
     for rest in roam.rests(change.since) {
@@ -291,16 +314,58 @@ fn rejoin(change: Change, roam: &Roam, wants: &Wants, ground: &impl Ground) -> O
     None
 }
 
-/// The change that takes a thing that is as `now` at `t` onto the walk `roam`, chosen from where it stands. `None` when
-/// none of its places can be walked to straight.
+/// The change that takes a thing that is as `now` at `t` onto the walk `roam`: by `first`, when it does not stand on the
+/// walk's ground and that is the ground beside it. `None` when none of its places can be walked to straight, past
+/// everybody of `movers` who stands.
 pub fn onto(
     now: &Reading,
     t: Micros,
+    first: Option<Vec3>,
     roam: &Roam,
     wants: &Wants,
+    movers: &[Mover],
     ground: &impl Ground,
 ) -> Option<Change> {
-    rejoin(beginning(now, t), roam, wants, ground)
+    let mut change = beginning(now, t);
+    change.runs.extend(first.map(|to| Run {
+        to,
+        speed: wants.speed,
+        stay: 0,
+        hurries: false,
+        sees: None,
+    }));
+    rejoin(change, roam, wants, movers, ground)
+}
+
+/// The walk of a thing that is as `now` at `t` and has nowhere to go: it stops, and rests there until another is chosen.
+pub fn stands(now: &Reading, t: Micros, wants: &Wants, seed: u64) -> Option<Moved> {
+    let mut change = beginning(now, t);
+    let at = change.stands();
+    let roam = Walk {
+        places: vec![at],
+        speed: wants.speed,
+        rest: wants.rest,
+        bow: BOW,
+        seed,
+    }
+    .load()
+    .ok()?;
+    let long = |r: &Rest| r.until - TURN > t + 2 * TURN;
+    let rest = roam.rests(t).into_iter().find(long)?;
+    change.last = rest.facing;
+    change.runs.push(Run {
+        to: at,
+        speed: wants.speed,
+        stay: 0,
+        hurries: false,
+        sees: None,
+    });
+    let early = rest.from - change.until();
+    change.runs[0].stay = early.max(0);
+    Some(Moved {
+        roam,
+        change: Some(change.load().ok()?),
+    })
 }
 
 /// When it looks again, µs from now, at `here` among `movers`, none of whom goes faster than `fastest`: somebody far away

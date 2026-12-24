@@ -77,9 +77,9 @@ pub const BOARD_MOST_MM: i64 = 4_000;
 /// The sections of a record: those the kind loader numbers, those the form runner reads (`forms`,
 /// `roles`), those beside its meaning, and `from`, the short file a record is written from (#6478): the same
 /// sections as a written entry's, so an activity from a short file is defined as it is written (#7307).
-const SECTIONS: [&str; 20] = [
+const SECTIONS: [&str; 21] = [
     "from", "format", "kind", "owner", "state", "links", "points", "slots", "children", "geometry",
-    "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos", "ground", "crew",
+    "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos", "ground", "crew", "roams",
 ];
 /// Namespaces never a creator's.
 const RESERVED: [&str; 2] = ["souls", "eden"];

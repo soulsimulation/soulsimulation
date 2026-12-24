@@ -1,0 +1,544 @@
+//! #10179: things the world itself moves, on N2's test world (`testworld::generate`: a square, a hall, a ring, a building
+//! with a stair and doors) and among bodies its own controller walks. Two kinds a creator defines, a small slow one and a
+//! large faster one, are placed all over the open ground, and [`worldd::roam::Roaming`] is asked tick by tick as the clock
+//! asks it, what it gives applied to the world's tree as the clock applies it.
+//!
+//! - **Alone** they wander, each in its own circle, always on ground a body may stand on and clear of every doorway, never a
+//!   jump, and nothing is written while nobody is near. A start on the same tree goes on where they are and writes nothing.
+//! - **Among walkers**: how often somebody who walks meets one, and what is written, counted and printed. Nobody's walk
+//!   ends other than it would.
+//! - **The world's own**: nobody else writes a walk; a thing taken away or put elsewhere is followed; nothing of it keeps a
+//!   world awake.
+//!
+//! `ROAM_MINUTES` sets how long the walkers walk (default 20 minutes of world time).
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use replica::apply::Replica;
+use replica::bodies::{Class, Family, Resource};
+use replica::edit::{Edit, Op, Ref, Spot, World, check};
+use replica::effects::{Actor, Body as Rec, Change, Effect, Part};
+use replica::encode::{Name, Value, encode};
+use replica::ids::{Id, Minter, Scope};
+use replica::kinds::defined;
+use replica::pose::{Frame, Quat, Support, Vec3};
+use replica::roam::{F_ROAM, F_ROAM_NOW, Moved, WORLD_ONLY, between, mix};
+use replica::rules::json::{self, Value as Json};
+use replica::world_model::Audience;
+use sim::edit::{commit, plan};
+use sim::walk::town::Town;
+use worldd::bodies::{Ask, Asked, Bodies};
+use worldd::roam::Roaming;
+
+const M: i64 = 1_000_000;
+const TICK: i64 = 50_000;
+/// A walker's room and the half sides of the two kinds, µm.
+const ROOM: i64 = 340_000;
+const SMALL: i64 = 200_000;
+const LARGE: i64 = 450_000;
+
+fn record(name: &str, side: i64, roams: &str) -> Vec<u8> {
+    let head = format!(r#""format":"souls-entry/1","kind":"yard:{name}","owner":"thing""#);
+    let bounds = format!(r#""geometry":{{"bounds_mm":[{side},250,{side}]}}"#);
+    let rest = r#""motion":{"how":"fixed"},"loose":{"ever":true}"#;
+    let text = format!(r#"{{{head},{bounds},{rest},"roams":{roams}}}"#);
+    defined::read(text.as_bytes(), &|_| false)
+        .expect("a creator's record")
+        .bytes
+}
+
+fn small() -> Vec<u8> {
+    record(
+        "small",
+        400,
+        r#"{"within_mm":4000,"speed_mm_s":250,"hurry_mm_s":600,"rest_us":[3000000,9000000]}"#,
+    )
+}
+
+fn large() -> Vec<u8> {
+    record(
+        "large",
+        900,
+        r#"{"within_mm":6000,"speed_mm_s":700,"hurry_mm_s":1500,"rest_us":[3000000,20000000],"body":"dog"}"#,
+    )
+}
+
+fn some(n: i64, tag: i64, a: i64, b: i64) -> i64 {
+    between(mix(0x5eed, n, tag, 0), a, b)
+}
+
+fn flat(p: Vec3) -> [i64; 2] {
+    [p.x, p.z]
+}
+
+fn dist(a: [i64; 2], b: [i64; 2]) -> i64 {
+    let d = [0, 1].map(|k| i128::from(b[k] - a[k]));
+    (d[0] * d[0] + d[1] * d[1]).isqrt() as i64
+}
+
+struct W {
+    live: Replica,
+    root: Id,
+    ground: Id,
+    world: World,
+    minter: Minter,
+    intents: Minter,
+    entries: Arc<Json>,
+    bodies: Bodies,
+    roaming: Roaming,
+    now: i64,
+    /// Each thing and its half side.
+    things: BTreeMap<Id, i64>,
+}
+
+impl W {
+    /// The test world with `n` small and `m` large ones placed on its open ground, and nobody in it.
+    fn new(n: i64, m: i64) -> W {
+        let im = import_eden::load(&testworld::generate(1, 0).expect("the test world").text)
+            .expect("the test world loads");
+        let (root, ground) = (im.nodes["world"], im.nodes["ground"]);
+        let h = import_eden::header(root, &im.rules).expect("a header");
+        let next = im.tree.to_state().next;
+        let doors = sim::links::Doors::new(h.clone(), im.rules.clone(), next);
+        let town = Town::new(im.tree.frozen(), ground, doors).expect("the world's walking");
+        let mut entries = Vec::new();
+        for bytes in [small(), large()] {
+            let d = defined::read(&bytes, &|_| false).expect("a record");
+            entries.push((
+                replica::world_model::plain(&d.full).to_owned(),
+                d.entry,
+            ));
+        }
+        let mut w = W {
+            live: Replica::restored(h, im.tree, next),
+            root,
+            ground,
+            world: World {
+                creator: Id::new(Scope([0xc0; 16]), 1).expect("an id"),
+                kinds: im.rules.kinds.clone(),
+            },
+            minter: Minter::new(Scope([0x77; 16])),
+            intents: Minter::new(Scope([0x11; 16])),
+            entries: Arc::new(Json::Obj(entries)),
+            bodies: Bodies::new(town, TICK).expect("bodies"),
+            roaming: Roaming::default(),
+            now: 1_000 * M,
+            things: BTreeMap::new(),
+        };
+        w.bodies.begin(w.now);
+        let (a, small_kind) = w.define(1, &small());
+        let (b, large_kind) = w.define(2, &large());
+        w.edit(vec![a, b]).expect("defined");
+        let mut k = 0;
+        for i in 0..n + m {
+            let at = loop {
+                k += 1;
+                let p = [some(k, 1, -90 * M, 110 * M), some(k, 2, -40 * M, 100 * M)];
+                if let Some(y) = w.stands(p) {
+                    break Vec3::new(p[0], y, p[1]);
+                }
+            };
+            let (kind, half) = if i < n { (&small_kind, SMALL) } else { (&large_kind, LARGE) };
+            let op = w.place(1, kind, at);
+            let names = w.edit(vec![op]).expect("placed");
+            w.things.insert(names[&1], half);
+        }
+        w
+    }
+
+    /// The height of the open ground at `p`, where a body may stand there.
+    fn stands(&self, p: [i64; 2]) -> Option<i64> {
+        let frame = Frame {
+            node: self.ground,
+            slot: None,
+        };
+        self.bodies.town.surfaces[&self.ground]
+            .place(self.ground, frame, Vec3::new(p[0], 0, p[1]), Quat::IDENTITY)
+            .ok()
+            .map(|b| b.pose.position.y)
+    }
+
+    fn define(&self, name: u64, bytes: &[u8]) -> (Op, String) {
+        let full = defined::read(bytes, &|_| false).expect("a record").full;
+        let mut op = self.place(name, &defined::kind().0, Vec3::ZERO);
+        if let Op::Place { parent, fields, .. } = &mut op {
+            *parent = Ref::Node(self.root);
+            fields.insert(defined::NAME, Value::Text(Name::new(&full).expect("a name")));
+            fields.insert(defined::ENTRY, Value::Bytes(bytes.to_vec()));
+        }
+        (op, full)
+    }
+
+    fn place(&self, name: u64, kind: &str, position: Vec3) -> Op {
+        Op::Place {
+            name,
+            kind: Name::new(kind).expect("a name"),
+            parent: Ref::Node(self.ground),
+            at: Spot {
+                slot: None,
+                position,
+                orientation: Quat::IDENTITY,
+                support: Support::None,
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        }
+    }
+
+    /// The creator's edit, checked, planned and committed as the world's: the ids its names were given.
+    fn edit(&mut self, ops: Vec<Op>) -> Result<BTreeMap<u64, Id>, &'static str> {
+        let e = Edit {
+            claim: None,
+            intent: self.intents.mint().expect("an id"),
+            actor: Actor::Creator(self.world.creator),
+            planned: self.live.version(),
+            ops,
+        };
+        let copy = self.live.frozen();
+        let checked = check(e, &copy, &self.world).map_err(|r| r.name)?;
+        let planned = plan(checked, &copy, None).map_err(|r| r.name)?;
+        let done = commit(&mut self.live, &mut self.minter, &planned, &[], self.now)
+            .map_err(|r| r.name)?;
+        Ok(done.names)
+    }
+
+    /// One tick of the world's: the bodies' step, then the things it moves itself, `effects` the tick's own so far. How
+    /// many effects were written, and the walks that ended.
+    fn tick(&mut self, effects: &[Effect]) -> (usize, Vec<(Id, Result<(), String>)>) {
+        self.now += TICK;
+        let ended = self.bodies.step(self.now);
+        let entries = Arc::clone(&self.entries);
+        let out = self.roaming.tick(
+            self.live.tree(),
+            &mut self.bodies,
+            &entries,
+            |_| Vec::new(),
+            effects,
+            self.now,
+        );
+        let n = out.len();
+        self.write(out);
+        (n, ended)
+    }
+
+    fn write(&mut self, effects: Vec<Effect>) {
+        if effects.is_empty() {
+            return;
+        }
+        let first = self.live.version();
+        let rows = effects.into_iter().zip(first..).map(|(mut e, sequence)| {
+            e.envelope.sequence = sequence;
+            e.to_value()
+        });
+        let v = Value::Map(BTreeMap::from([
+            (1, Value::Bytes(self.live.header().hash().to_bytes())),
+            (2, Value::Array(rows.collect())),
+        ]));
+        let part = Part::read(&encode(&v).expect("bytes")).expect("a part");
+        self.live.apply(&part).expect("the world takes it");
+    }
+
+    fn walk(&self, id: Id) -> Option<Moved> {
+        let tree = self.live.tree();
+        Moved::of(tree.node(tree.handle(id)?)?.fields())
+    }
+
+    fn home(&self, id: Id) -> Vec3 {
+        let tree = self.live.tree();
+        let node = tree.node(tree.handle(id).expect("a thing")).expect("a thing");
+        node.place().expect("placed").position
+    }
+
+    /// Lets each choose its first walk; how many have one with somewhere to go.
+    fn settle(&mut self) -> usize {
+        for _ in 0..120 * M / TICK {
+            self.tick(&[]);
+        }
+        let all: Vec<Moved> = self.things.keys().filter_map(|id| self.walk(*id)).collect();
+        all.iter().filter(|m| m.roam.walk().places.len() > 1).count()
+    }
+}
+
+/// `m` read tick by tick: on ground a body may stand on, at its height, in its circle, and never a jump.
+fn walks_well(w: &W, id: Id, m: &Moved, from: i64, for_s: i64) {
+    let (home, half) = (w.home(id), w.things[&id]);
+    let within = if half == SMALL { 4 * M } else { 6 * M };
+    let mut last: Option<Vec3> = None;
+    for r in m.window(from, 200_000, usize::try_from(for_s * 5).unwrap()) {
+        let y = w.stands(flat(r.at));
+        assert!(y.is_some_and(|y| (y - r.at.y).abs() <= 260_000), "{id:?}: {r:?} on {y:?}");
+        let far = dist(flat(r.at), flat(home));
+        assert!(far <= within + 700_000, "{id:?} is {far} um from home");
+        if let Some(was) = last {
+            let gone = dist(flat(was), flat(r.at));
+            assert!(gone <= 400_000, "{id:?} went {gone} um in a fifth of a second");
+        }
+        last = Some(r.at);
+    }
+}
+
+#[test]
+fn alone_they_wander_on_the_open_ground_and_nothing_is_written() {
+    let mut w = W::new(20, 2);
+    let walking = w.settle();
+    println!("{walking} of 22 have somewhere to go");
+    assert!(walking >= 18, "{walking}");
+    let mut written = 0;
+    let begun = w.now;
+    for _ in 0..3_600 * M / TICK {
+        written += w.tick(&[]).0;
+    }
+    assert_eq!(written, 0, "an hour with nobody near");
+    let ids: Vec<Id> = w.things.keys().copied().collect();
+    for id in &ids {
+        if let Some(m) = w.walk(*id) {
+            walks_well(&w, *id, &m, begun, 3_600);
+        }
+    }
+    // Nothing of them is due: a world sleeps over them.
+    assert_eq!(w.bodies.next_due(), None);
+    // Started again on the same tree they are where they were, and nothing is written.
+    let was: Vec<_> = ids.iter().map(|id| w.walk(*id).map(|m| m.at(w.now))).collect();
+    w.roaming = Roaming::default();
+    let mut again = 0;
+    for _ in 0..30 * M / TICK {
+        again += w.tick(&[]).0;
+    }
+    assert_eq!(w.roaming.len(), 22);
+    assert_eq!(again, 0, "a start writes nothing");
+    let is: Vec<_> = ids.iter().map(|id| w.walk(*id).map(|m| m.at(w.now - 30 * M))).collect();
+    assert_eq!(was, is);
+}
+
+#[test]
+fn one_put_elsewhere_begins_there_and_one_taken_away_is_let_go() {
+    let mut w = W::new(3, 0);
+    w.settle();
+    let ids: Vec<Id> = w.things.keys().copied().collect();
+    // A creator moves the first, and takes the second away.
+    let to = (0..).find_map(|k| {
+        let p = [some(k, 9, -25 * M, 25 * M), some(k, 10, -25 * M, 25 * M)];
+        w.stands(p).map(|y| Vec3::new(p[0], y, p[1]))
+    });
+    let to = to.expect("a place on the square");
+    let ops = vec![
+        Op::Move {
+            node: Ref::Node(ids[0]),
+            at: Spot {
+                slot: None,
+                position: to,
+                orientation: Quat::IDENTITY,
+                support: Support::None,
+            },
+        },
+        Op::Remove {
+            node: Ref::Node(ids[1]),
+        },
+    ];
+    let before = w.live.version();
+    w.edit(ops).expect("edited");
+    assert!(w.live.version() > before);
+    // What the tick's own effects say of it, as the clock hands them over.
+    let effects = [touching(&w, ids[0]), removing(&w, ids[1])];
+    w.tick(&effects);
+    assert_eq!(w.roaming.len(), 2);
+    for _ in 0..60 * M / TICK {
+        w.tick(&[]);
+    }
+    let m = w.walk(ids[0]).expect("it walks again");
+    for p in &m.roam.walk().places {
+        assert!(dist(flat(*p), flat(to)) <= 4 * M + 700_000, "{p:?} round {to:?}");
+    }
+    walks_well(&w, ids[0], &m, w.now, 600);
+}
+
+fn effect(w: &W, node: Id, change: Change) -> Effect {
+    use replica::effects::{Cause, ChangeRec, Envelope, Rest};
+    Effect {
+        envelope: Envelope {
+            sequence: 0,
+            at: w.now,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node,
+        },
+        events: None,
+        body: Rec::Changes(vec![ChangeRec {
+            change,
+            rest: Rest::new(),
+        }]),
+        rest: Rest::new(),
+    }
+}
+
+fn touching(w: &W, node: Id) -> Effect {
+    let tree = w.live.tree();
+    let place = tree.node(tree.handle(node).unwrap()).unwrap().place().unwrap();
+    let from = Frame {
+        node: w.ground,
+        slot: None,
+    };
+    effect(
+        w,
+        node,
+        Change::Reparent {
+            node,
+            from,
+            pose: place,
+        },
+    )
+}
+
+fn removing(w: &W, node: Id) -> Effect {
+    effect(w, node, Change::Remove { node })
+}
+
+#[test]
+fn nobody_else_writes_a_walk() {
+    let mut w = W::new(1, 0);
+    w.settle();
+    let id = *w.things.keys().next().expect("one");
+    for field in [F_ROAM, F_ROAM_NOW] {
+        let op = Op::Set {
+            node: Ref::Node(id),
+            field,
+            to: Value::Map(BTreeMap::new()),
+        };
+        assert_eq!(w.edit(vec![op]), Err(WORLD_ONLY));
+    }
+}
+
+fn humanoid() -> Family {
+    let leg = |n: &str| Resource {
+        name: Name::new(n).expect("a name"),
+        class: Class::Locomotion,
+        slot: None,
+    };
+    Family {
+        name: Name::new("souls:humanoid").expect("a name"),
+        resources: vec![leg("souls:leg-left"), leg("souls:leg-right")],
+    }
+}
+
+/// Twelve of them and eight walkers who go from one's home to another's, stand there a while and go on.
+#[test]
+fn among_walkers_they_make_way() {
+    let minutes: i64 = std::env::var("ROAM_MINUTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(20);
+    let mut w = W::new(10, 2);
+    let mut people = Vec::new();
+    for n in 0..8u64 {
+        let id = Id::new(Scope([0x5e; 16]), n + 1).expect("an id");
+        let at = (0..)
+            .find_map(|k| {
+                let k = 10_000 * (n as i64 + 1) + k;
+                let p = [some(k, 1, -25 * M, 25 * M), some(k, 2, -25 * M, 25 * M)];
+                w.stands(p).map(|_| Vec3::new(p[0], 0, p[1]))
+            })
+            .expect("a place");
+        let frame = Frame {
+            node: w.ground,
+            slot: None,
+        };
+        let body = w.bodies.town.surfaces[&w.ground]
+            .place(id, frame, at, Quat::IDENTITY)
+            .expect("on the ground");
+        w.bodies.add_body(humanoid(), body).expect("a body");
+        people.push(id);
+    }
+    w.settle();
+    let homes: Vec<Vec3> = w.things.keys().map(|id| w.home(*id)).collect();
+    let mut acts = Minter::new(Scope([0x33; 16]));
+    // When each person sets out next, and since when they walk or stand.
+    let mut plans: Vec<(i64, Option<Id>, i64)> = people.iter().map(|_| (w.now, None, w.now)).collect();
+    let (mut trips, mut refused, mut failed) = (0, 0, 0);
+    let (mut written, mut near) = (0, 0);
+    let (mut started, mut others, mut standing, mut touching) = (0, 0, 0, 0);
+    let mut deepest = 0;
+    let mut meets: BTreeMap<(usize, Id), bool> = BTreeMap::new();
+    let mut last: BTreeMap<Id, Vec3> = BTreeMap::new();
+    for _ in 0..minutes * 60 * M / TICK {
+        for (k, body) in people.iter().enumerate() {
+            let (next, walk, _) = plans[k];
+            if walk.is_some() || w.now < next {
+                continue;
+            }
+            trips += 1;
+            let home = homes[usize::try_from(some(trips, 5, 0, homes.len() as i64 - 1)).unwrap()];
+            let to = Vec3::new(
+                home.x + some(trips, 6, -3 * M, 3 * M),
+                home.y,
+                home.z + some(trips, 7, -3 * M, 3 * M),
+            );
+            let id = acts.mint().expect("an id");
+            let asked = Asked {
+                body: *body,
+                actor: Actor::Soul(*body),
+                ask: Ask::Walk {
+                    node: w.ground,
+                    point: Some(to),
+                    gait: None,
+                },
+                fallbacks: Vec::new(),
+            };
+            let taken = w.bodies.start(vec![(id, asked)]).iter().all(|(_, r)| r.is_ok());
+            refused += usize::from(!taken);
+            plans[k] = match taken {
+                true => (w.now, Some(id), w.now),
+                false => (w.now + M, None, plans[k].2),
+            };
+        }
+        let (n, ended) = w.tick(&[]);
+        written += n;
+        for (id, how) in ended {
+            if let Some(p) = plans.iter_mut().find(|p| p.1 == Some(id)) {
+                failed += usize::from(how.is_err());
+                *p = (w.now + some(trips, 8, 0, 40) * M, None, w.now);
+            }
+        }
+        let bodies: BTreeMap<Id, [i64; 2]> = (w.bodies.runner.controller.bodies())
+            .filter(|m| m.pose.frame.node == w.ground)
+            .map(|m| (m.id, flat(m.pose.position)))
+            .collect();
+        for (id, half) in &w.things {
+            let Some(m) = w.walk(*id) else { continue };
+            let at = m.at(w.now).at;
+            assert!(w.stands(flat(at)).is_some(), "{id:?} at {at:?}");
+            if let Some(was) = last.insert(*id, at) {
+                let gone = dist(flat(was), flat(at));
+                assert!(gone <= 2 * M * TICK / M + 10, "{id:?} jumped {gone} um");
+            }
+            for (k, body) in people.iter().enumerate() {
+                let Some(p) = bodies.get(body) else { continue };
+                let gap = dist(*p, flat(at)) - ROOM - half;
+                near += usize::from(gap < 2 * M);
+                let meet = gap < 0;
+                touching += usize::from(meet);
+                deepest = deepest.min(gap);
+                if meet && !meets.insert((k, *id), true).unwrap_or(false) {
+                    match plans[k] {
+                        (_, None, _) => standing += 1,
+                        (_, _, since) if w.now - since < 4 * M => started += 1,
+                        _ => others += 1,
+                    }
+                } else if !meet {
+                    meets.insert((k, *id), false);
+                }
+            }
+        }
+    }
+    println!(
+        "{minutes} min, 12 things, 8 people, {trips} walks ({refused} refused, {failed} ended otherwise): within 2 m for \
+         {} s in all; overlapped by {started} who had set out less than 4 s before, {others} others walking, {standing} \
+         standing, for {} ms in all, at most {} mm deep; {written} effects written",
+        near * 50 / 1_000,
+        touching * 50,
+        -deepest / 1_000
+    );
+    assert!(trips > minutes, "{trips} walks");
+    assert!(others * 50 <= trips, "{others} of {trips} walks met one");
+}

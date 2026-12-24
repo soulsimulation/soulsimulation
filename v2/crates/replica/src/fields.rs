@@ -183,7 +183,7 @@ pub fn on_things(n: u64) -> Option<&'static Reserved> {
     RESERVED.iter().find(|f| f.n == n && f.on == On::Thing)
 }
 
-/// The root fields only the world writes (#6723): an edit that sets one, or creates a node holding it, is refused
+/// The fields only the world writes, on its root (#6723) and on a thing it moves itself (#10179): an edit that sets one, or creates a node holding it, is refused
 /// with the refusal's name and words. `None` for every other field.
 pub fn world_only(field: u64) -> Option<(&'static str, &'static str)> {
     match field {
@@ -194,6 +194,10 @@ pub fn world_only(field: u64) -> Option<(&'static str, &'static str)> {
         crate::arrival::F_POINT => Some((
             crate::arrival::POINT_REFUSED,
             "where the world's host puts new Souls is written only by the world",
+        )),
+        crate::roam::F_ROAM | crate::roam::F_ROAM_NOW => Some((
+            crate::roam::WORLD_ONLY,
+            "where a thing the world moves itself walks is written only by the world",
         )),
         _ => None,
     }

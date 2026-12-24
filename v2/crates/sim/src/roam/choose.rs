@@ -31,12 +31,14 @@ pub struct Choice {
     stills: Vec<Still>,
     taken: Vec<[i64; 2]>,
     tried: i64,
+    from: Vec3,
     places: Vec<Vec3>,
 }
 
 impl Choice {
     /// A choice for a thing at home at `home`, standing at `now` on its walk's ground, among `stills`, with the resting
-    /// places `taken` by others. The place it stands at is the first, so it need go through nothing to begin.
+    /// places `taken` by others. The place it stands at is the first, so it need go through nothing to begin, unless
+    /// somebody stands beside it: then every place is one it can go to straight, away from them.
     pub fn new(
         seed: u64,
         home: [i64; 2],
@@ -45,6 +47,7 @@ impl Choice {
         stills: Vec<Still>,
         taken: Vec<[i64; 2]>,
     ) -> Choice {
+        let crowded = stills.iter().any(|s| !clear_of(s, now, now, wants.half));
         Choice {
             seed,
             home,
@@ -52,7 +55,8 @@ impl Choice {
             stills,
             taken,
             tried: 0,
-            places: vec![now],
+            from: now,
+            places: if crowded { Vec::new() } else { vec![now] },
         }
     }
 
@@ -66,8 +70,12 @@ impl Choice {
             self.tried += 1;
             return None;
         }
+        let places = match self.places.is_empty() {
+            true => vec![self.from],
+            false => self.places.clone(),
+        };
         Some(Walk {
-            places: self.places.clone(),
+            places,
             speed: self.wants.speed,
             rest: self.wants.rest,
             bow: BOW,
@@ -100,24 +108,42 @@ impl Choice {
             return None;
         }
         let p = ground.rest(p)?;
-        self.places
-            .iter()
-            .all(|q| self.free(ground, *q, p))
-            .then_some(p)
+        let half = self.wants.half;
+        let clear = |a: Vec3| self.stills.iter().all(|s| clear_of(s, a, p, half));
+        // Beside somebody it goes straight, and no nearer to them than it is.
+        let begins = || {
+            let away = |s: &Still| {
+                let keeps = (s.room + half).min(dist(s.at, flat(self.from)));
+                off_line(s.at, flat(self.from), flat(p)) >= keeps
+            };
+            self.stills.iter().all(away) && ground.way(self.from, flat(p)).is_some()
+        };
+        let joined = |q: &Vec3| clear(*q) && open(ground, *q, p);
+        let free = clear(p)
+            && self.places.iter().all(joined)
+            && (self.places.first() == Some(&self.from) || begins());
+        free.then_some(p)
     }
+}
 
-    /// Whether every way between `a` and `c` is free, whatever its bow.
-    fn free(&self, ground: &impl Ground, a: Vec3, c: Vec3) -> bool {
-        self.stills.iter().all(|s| clear_of(s, a, c, self.wants.half))
-            && envelope(a, c, BOW).iter().all(|line| {
-                let mut at = a;
-                line[1..].iter().all(|to| {
-                    let ends = ground.way(at, flat(*to));
-                    at = ends.unwrap_or(at);
-                    ends.is_some_and(|e| (e.y - to.y).abs() <= EVEN)
-                })
-            })
-    }
+/// Whether every way between `a` and `c` lies on open ground, whatever its bow.
+fn open(ground: &impl Ground, a: Vec3, c: Vec3) -> bool {
+    envelope(a, c, BOW).iter().all(|line| {
+        let mut at = a;
+        line[1..].iter().all(|to| {
+            let ends = ground.way(at, flat(*to));
+            at = ends.unwrap_or(at);
+            ends.is_some_and(|e| (e.y - to.y).abs() <= EVEN)
+        })
+    })
+}
+
+/// Whether all of `walk` lies on open ground still, after the ground was cut again.
+pub fn holds(walk: &Walk, ground: &impl Ground) -> bool {
+    let p = &walk.places;
+    p.iter().enumerate().all(|(i, a)| {
+        ground.rest(flat(*a)).is_some() && p[..i].iter().all(|c| open(ground, *a, *c))
+    })
 }
 
 /// Whether no way between `a` and `c` comes near `still`, for a thing `half` µm to each side.

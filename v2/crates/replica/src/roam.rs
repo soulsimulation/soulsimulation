@@ -36,6 +36,8 @@ use std::collections::BTreeMap;
 pub const F_ROAM: u64 = 112;
 /// Its last change: what it does until its walk holds again.
 pub const F_ROAM_NOW: u64 = 113;
+/// The refusal of anybody else's write of either.
+pub const WORLD_ONLY: &str = "edit.roam-walk";
 
 /// One round of a walk, world time µs.
 pub const ROUND: Micros = 600_000_000;
@@ -762,14 +764,25 @@ impl Change {
 
     /// World time it is over, µs.
     pub fn until(&self) -> Micros {
+        self.ends(self.runs.len()) + TURN
+    }
+
+    /// World time the last of its runs is over that ends facing somebody, µs: it waits for them till then.
+    pub fn waits(&self) -> Option<Micros> {
+        let last = self.runs.iter().rposition(|r| r.sees.is_some())?;
+        Some(self.ends(last + 1))
+    }
+
+    /// World time the first `n` of its runs are over, µs.
+    fn ends(&self, n: usize) -> Micros {
         let (mut at, mut facing) = (self.stands(), self.facing);
         let mut t = self.since + self.gliding();
-        for run in &self.runs {
+        for run in &self.runs[..n] {
             let (turn, w, to) = Change::leg(at, facing, run);
             t += turn + w.dur() + run.stay;
             (at, facing) = (run.to, to);
         }
-        t + TURN
+        t
     }
 
     /// Where it is at world time `t`, until the change is over. Before the change began it stands where it began: a
