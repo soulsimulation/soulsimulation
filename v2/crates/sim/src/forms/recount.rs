@@ -58,9 +58,7 @@ impl Counted {
             _ => &[],
         });
         let was = changes.filter_map(|c| match &c.change {
-            Change::Set { node, field, .. } => {
-                Some((*node, *field, cx.view.field(*node, *field)))
-            }
+            Change::Set { node, field, .. } => Some((*node, *field, cx.view.field(*node, *field))),
             _ => None,
         });
         Some(Counted {
