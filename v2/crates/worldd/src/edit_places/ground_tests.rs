@@ -274,7 +274,10 @@ impl World {
     }
 
     fn follow_id(&mut self, thing: Id) -> BTreeSet<Id> {
-        let moved = BTreeSet::from([thing]);
+        self.follow_all(&BTreeSet::from([thing]))
+    }
+
+    fn follow_all(&mut self, moved: &BTreeSet<Id>) -> BTreeSet<Id> {
         let tree = self.town.tree.frozen();
         let mut again = follow(
             &mut self.slots,
@@ -282,7 +285,7 @@ impl World {
             &self.c,
             &tree,
             &self.entries,
-            &moved,
+            moved,
         );
         let judged = self.judge(&again, false);
         again.extend(judged);
@@ -674,6 +677,12 @@ fn i4932_whoever_is_in_a_place_its_entry_gives_no_more_goes_with_the_thing() {
         let up = place.walk_end().unwrap();
         let off = [up.x - 5_000_000, up.z - 3_000_000].map(|d| d.abs() / 1_000);
         assert!(off[0] < 1_000 && off[1] < 1_000, "beside it: {off:?} mm");
+        // They leave it: read once more, and it is offered no longer.
+        assert_eq!(w.slots.release_body(body), Some((it, None)));
+        assert_eq!(w.slots.to_read_again(&w.c), [it]);
+        assert!(w.follow_all(&BTreeSet::new()).contains(&it));
+        assert_eq!(w.slots.places_of(it).count(), left, "what its entry gives");
+        assert!(w.slots.to_read_again(&w.c).is_empty(), "read once");
     }
 }
 

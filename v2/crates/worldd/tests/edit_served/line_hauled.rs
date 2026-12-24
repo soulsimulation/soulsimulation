@@ -390,6 +390,56 @@ fn i4932_whoever_asks_all_the_while_as_it_loses_its_first_gets_off_where_it_stan
     asks_all_the_while(&l, l.bus, (car, CAR), riders, (&mut cid, c));
 }
 
+/// While they stand at a stop, a creator puts a crate onto the first one and onto one it hauls. They go on with both, and
+/// then none is put before them on the rails.
+#[test]
+fn i4932_what_a_line_hauls_is_loaded_at_a_stop_as_its_first_is() {
+    let l = seeded("line-loads");
+    let (_server, _) = l.serve(&[]);
+    l.until("it is laid", |c| !c.calls.is_empty());
+    let put = |seq: u64, on: Id, [x, y, z]: [i64; 3]| {
+        let solid = [0, 0, 200, 200, 0, 0, 400, 0, 0].map(int).to_vec();
+        let op = Op::Place {
+            name: 1,
+            kind: l.w.wall.clone(),
+            parent: Ref::Node(on),
+            at: Spot {
+                slot: None,
+                position: v3(x, y, z),
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: on,
+                    height: y,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(
+                import_eden::F_SOLIDS,
+                Value::Array(vec![Value::Array(solid)]),
+            )]),
+        };
+        let got = member_bay::try_edit_from(&l.w, &l.socket, l.author, seq, &[op], true);
+        println!(
+            "#4932 put on {on:?}: {} {} {}",
+            got.kind, got.reason, got.detail
+        );
+        got
+    };
+    let car = l.ids[CARS[0]];
+    l.at("near");
+    for (k, on) in [l.bus, car].into_iter().enumerate() {
+        let got = put(1 + 30 * k as u64, on, [0, 600_000, 0]);
+        assert_eq!(got.kind, 1, "{got:?}");
+    }
+    l.between(4_000);
+    let (at, _) = l.table().at(l.now()).expect("where it is");
+    let got = put(61, l.w.ground, [at.x + FIRST[1] + 3 * M, 0, at.z]);
+    assert_eq!((got.kind, got.reason.as_str()), (2, "ground-in-use"));
+    l.at("far");
+    let faults: Vec<Calls> = l.said().into_iter().filter(|c| c.fault.is_some()).collect();
+    assert_eq!(faults, Vec::<Calls>::new());
+}
+
 /// One of those behind it is a Soul's own, which not everybody may be told of: the others go without it, it stands where
 /// it did, on the rails, and on the way back they stop before it and do not say for whom.
 #[test]
