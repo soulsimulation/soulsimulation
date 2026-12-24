@@ -3891,13 +3891,14 @@ impl ToldAct {
         })
     }
 
-    /// Whether its thing and those its arguments name are kept from nobody: neither closed containers nor in one, and not
-    /// marked private. One gone from the tree is kept from nobody: it was there as the act began, when this was asked
-    /// first, and a missing name would tell that the act took it.
+    /// Whether its thing and those its arguments name are kept from nobody: neither closed containers nor in one, shown to
+    /// everyone, and not marked private. One gone from the tree is kept from nobody: it was there as the act began, when
+    /// this was asked first, and a missing name would tell that the act took it.
     fn open(&self, tree: &Tree, closed: &Closed) -> bool {
         std::iter::once(&self.node).chain(&self.with).all(|id| {
             tree.handle(*id).is_none()
                 || !closed.holds(tree, *id)
+                    && crate::closed::shown_to_all(tree, *id)
                     && replica::who_may::ownership(tree, *id).is_none_or(|(_, private, _)| !private)
         })
     }
@@ -5928,7 +5929,7 @@ fn other_refused(
 /// Whether `id` is kept from the Soul of `body` ([`Closed::sight`], #8799): how far it is, and where one stands at it, is
 /// never told to that Soul. A closed container in the open is no such thing, only what it holds.
 pub(crate) fn hidden_from(tree: &Tree, closed: &Closed, id: Id, body: Id) -> bool {
-    closed.hidden_from_soul(tree, id, soul_of(tree, body))
+    closed.hidden_from(tree, id, body)
 }
 
 /// #8833: whether the place to stand a refusal names may be told to the Soul of `body`, by the hiding rules every act
@@ -5949,9 +5950,9 @@ pub(crate) fn tells_stand(
         && p.about.is_none_or(seen)
 }
 
-/// The thing inside a closed container, seen by anybody or not ([`Closed::hides`]), that form `form` on
-/// `node` puts the actor's own body in a place of (an effect that reparents `actor`): `node`, or the thing of a place an
-/// argument names (#8878).
+/// The thing not everyone may see, whoever asks ([`Closed::hidden_from_all`]), that form `form` on `node` puts the
+/// actor's own body in a place of (an effect that reparents `actor`): `node`, or the thing of a place an argument names
+/// (#8878).
 fn into_out_of_sight(
     tree: &Tree,
     closed: &Closed,
@@ -5974,16 +5975,27 @@ fn into_out_of_sight(
     });
     std::iter::once(node)
         .chain(slots)
-        .find(|t| closed.hides(tree, *t))
+        .find(|t| closed.hidden_from_all(tree, *t))
 }
 
-/// `place-out-of-sight`'s words: why a body may not sit or lie on `on`, and the way on.
-fn out_of_sight_words(on: Id) -> String {
-    format!(
-        "{} is inside a closed container: a body there would show everybody where it is; next: take it out, then ask \
-         again",
-        replica::world_model::show(on)
-    )
+/// The refusal of a sit or a lie on `on`, asked directly or waited for in its line, where not everyone may see it
+/// ([`Closed::hidden_from_all`]), with the way on.
+pub(crate) fn out_of_sight(tree: &Tree, closed: &Closed, on: Id) -> Option<Refusal> {
+    if !closed.hidden_from_all(tree, on) {
+        return None;
+    }
+    let (why, next) = match closed.hides(tree, on) {
+        true => (
+            "is inside a closed container",
+            "take it out and ask again, or choose another place",
+        ),
+        false => ("is not shown to everyone", "choose another place"),
+    };
+    let on = replica::world_model::show(on);
+    Some(refusal(
+        sim::orders::OUT_OF_SIGHT,
+        format!("{on} {why}: a body there would show everybody where it is; next: {next}"),
+    ))
 }
 
 /// The name of slot `slot` (1, 2, ... in its entry's order) of `thing`, by its entry.
@@ -7614,9 +7626,10 @@ impl Acts {
             // #8878, from #8882: a body that sits or lies in a place of a thing inside a closed container would name
             // that thing to everybody by its pose. Refused before anything starts, also to a Soul that sees in.
             if by_soul
-                && let Some(on) = into_out_of_sight(tree, &self.closed, entry, form, *node, &all)
+                && let Some(r) = into_out_of_sight(tree, &self.closed, entry, form, *node, &all)
+                    .and_then(|on| out_of_sight(tree, &self.closed, on))
             {
-                first.get_or_insert(refusal("place-out-of-sight", out_of_sight_words(on)));
+                first.get_or_insert(r);
                 continue;
             }
             let mut ambiguous = None;

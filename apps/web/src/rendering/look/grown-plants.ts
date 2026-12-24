@@ -21,7 +21,7 @@ import { lookMatches } from './groups/subjects.ts';
 import { balls, grow, measure, plan, shapesOf, unitOf, type GrownKind } from './growth/plan.ts';
 import { dice } from './growth/sheet.ts';
 import { GROWN, surfaceUniforms } from './plant-surface.ts';
-import type { LookFrame, LookFrameContext } from './registry.ts';
+import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
 
 type Pool = ReturnType<EntityInstancer['placed']> extends Iterable<infer P> ? P : never;
 type Def = { name?: unknown; make?: { kind?: unknown; args?: unknown } };
@@ -178,8 +178,8 @@ export function grownPlants(): LookFrame {
   return {
     id: 'grown-plants', order: -20,
     start({ scene }) {
-      (globalThis as { __grownPlants?: unknown }).__grownPlants = () => { const view = new THREE.Frustum(); if (seer) view.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(seer.projectionMatrix, seer.matrixWorldInverse)); return [...kinds.values()].map((k) => k.tally(view)); };   // probe
-      return () => { clear(); const i = instancerIn(scene); if (i) i.revision++; };   // the kept sun shadow is drawn again
+      const unask = lookProbe('__grownPlants', () => { const view = new THREE.Frustum(); if (seer) view.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(seer.projectionMatrix, seer.matrixWorldInverse)); return [...kinds.values()].map((k) => k.tally(view)); });
+      return () => { unask(); clear(); seer = null; const i = instancerIn(scene); if (i) i.revision++; };   // the kept sun shadow is drawn again
     },
     frame(ctx: LookFrameContext) {
       const { record: { plants }, scene, camera, renderer, light, shot } = ctx;
