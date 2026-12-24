@@ -38,20 +38,31 @@ jobs:
         working-directory: v2
         run: |
           set +e
+          if [ "$ARM" = with ]; then
+            cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END; git checkout -q -- .
+            cargo test -p sim --lib --locked -- --nocapture a_body_beside_the_asker 2>&1 | grep -E 'µm from the desk|m ahead: |^a wall on one|panicked|test result|^error' ; echo "EXITS wall=${PIPESTATUS[0]}"
+          fi
           cd ..; export PATH="$(ls -d /opt/hostedtoolcache/node/22.*/x64/bin | tail -1):$PATH"; node --version
           npm i -g pnpm@10.27.0 > npm.txt 2>&1; pnpm install --frozen-lockfile >> npm.txt 2>&1 || tail -5 npm.txt
           node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json 2>&1 | tail -3
-          # The arm without: v2 as it is at the commit main was merged in from.
-          if [ "$ARM" = without ]; then git fetch -q --depth 1 origin b585d19abc37edac5c4a08d466f403bd9f3740d2 && git checkout -q FETCH_HEAD -- v2; git --no-pager diff --cached --stat; fi
-          cd v2; mkdir -p ../.local/crowd-gate; O=$(cd ../.local/crowd-gate && pwd); F=$(cd ../.local/import-eden && pwd)/eden-2026.facts.json
-          cargo build -p worldd --release --tests --quiet 2>&1 | tail -20
-          EDEN_FACTS=$F CROWD_GATE_SCENES=indoors-12,mingle-24,gather-50 CROWD_GATE_SEEDS=18 CROWD_GATE_SEED_FROM=0 CROWD_GATE_OUT=$O \
-            cargo test -p worldd --release --test acts --quiet crowd_gate::crowd_gate -- --ignored --nocapture --exact > $O/log.txt 2>&1
-          grep -E '^crowd-gate' $O/log.txt | tail -80
-          node -e '
-          const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-          for (const s of r.scenes) { console.log(`ALL ${process.env.ARM} ${s.scene} faults ${s.faults} panicked ${s.panicked} ${JSON.stringify(s.bars.map((b) => b.figures))}`);
-            for (const e of s.by_seed) console.log(`SEED ${process.env.ARM} ${s.scene} ${e.seed} ${JSON.stringify(e.figures)}`); }
-          ' $O/crowd-gate.json; k=$?
-          echo "EXITS arm=$ARM read=$k"
-          [ $k = 0 ]
+          mkdir -p .local/crowd-gate; O=$(cd .local/crowd-gate && pwd); F=$(cd .local/import-eden && pwd)/eden-2026.facts.json; H=$(git rev-parse HEAD); ALL=0
+          # seeds <side> <scenes>: 18 seeds of each, the figures of every seed, and each pair at rest too near.
+          seeds() {
+            cd v2; cargo build -p worldd --release --tests --quiet 2>&1 | tail -20
+            EDEN_FACTS=$F CROWD_GATE_TRACE=rest CROWD_GATE_SCENES=$2 CROWD_GATE_SEEDS=18 CROWD_GATE_SEED_FROM=0 CROWD_GATE_OUT=$O \
+              cargo test -p worldd --release --test acts --quiet crowd_gate::crowd_gate -- --ignored --nocapture --exact > $O/log.txt 2>&1
+            grep -E '^crowd-gate' $O/log.txt | tail -80; grep -hoE 'trace rest .*' $O/log.txt | cut -c1-400 | sed "s/^/$1 $2 /" | head -400
+            SIDE=$1 node -e '
+          const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")), side = process.env.SIDE;
+          for (const s of r.scenes) { console.log(`ALL ${side} ${s.scene} faults ${s.faults} panicked ${s.panicked} ${JSON.stringify(s.bars.map((b) => b.figures))}`);
+            for (const e of s.by_seed) console.log(`SEED ${side} ${s.scene} ${e.seed} ${JSON.stringify(e.figures)}`); }
+          ' $O/crowd-gate.json; local k=$?; echo "EXITS side=$1 scenes=$2 read=$k"; [ $k = 0 ] || ALL=1; rm -f $O/crowd-gate.json; cd ..
+          }
+          # The side without: v2 as it is at the commit main was merged in from; its other three scenes were run in 51522459815.
+          if [ "$ARM" = with ]; then seeds with indoors-12,mingle-24,gather-50
+          else
+            git fetch -q --depth 1 origin b585d19abc37edac5c4a08d466f403bd9f3740d2 && git checkout -q FETCH_HEAD -- v2; git --no-pager diff --cached --stat
+            seeds without event-60
+            git checkout -q "$H" -- v2; git --no-pager diff --cached --stat; seeds with event-60
+          fi
+          echo "EXITS arm=$ARM all=$ALL"; [ $ALL = 0 ]
