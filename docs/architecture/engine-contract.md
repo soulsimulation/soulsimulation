@@ -66,6 +66,12 @@ and whether an earlier checkpoint is still waiting for it. That changes where a 
 world decided: a checkpoint is the state the effect records before it give, and no effect record follows from when
 it was taken.
 
+**What a start forgets.** A thing the world itself moves (`roams`, #10179) goes on after a start by the walk its node
+holds, checked again on the ground as it is; what it chooses follows from its id and the world's time. Since when somebody
+has stood still, who stood about when a walk was chosen, and a check or a choice under way are in no checkpoint: with
+somebody near, or a choice under way, a world that starts may choose such a thing's next walk some seconds later than the
+run before it would have, and so another one (the test named `i10179_known_limit_`). With neither it writes nothing.
+
 **When this changes.** Before any tool replays a served world's recording on the real loop, the tick each late
 result was taken at and what it was checked on become recorded inputs, and a lockstep replay holds each result to
 its tick. The two designs, and every input found, are on #8711; the tests named `i8670_known_limit_` and

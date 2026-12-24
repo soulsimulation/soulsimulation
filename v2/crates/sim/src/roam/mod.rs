@@ -25,7 +25,7 @@ pub trait Ground {
     /// every place where somebody stands to use a thing.
     fn rest(&self, p: [i64; 2]) -> Option<Vec3>;
 
-    /// Where a straight walk from `from` to `to` (x, z) ends, when all of it lies on such ground.
+    /// Where a straight walk from `from` to `to` (x, z) ends, when all of it lies on such ground, but for a few mm.
     fn way(&self, from: Vec3, to: [i64; 2]) -> Option<Vec3>;
 }
 
@@ -60,7 +60,7 @@ fn dist(a: [i64; 2], b: [i64; 2]) -> i64 {
 }
 
 /// How far `p` is from the straight line between `a` and `c`, µm.
-fn off_line(p: [i64; 2], a: [i64; 2], c: [i64; 2]) -> i64 {
+pub fn off_line(p: [i64; 2], a: [i64; 2], c: [i64; 2]) -> i64 {
     let v = [0, 1].map(|k| i128::from(c[k]) - i128::from(a[k]));
     let w = [0, 1].map(|k| i128::from(p[k]) - i128::from(a[k]));
     let long = v[0] * v[0] + v[1] * v[1];
