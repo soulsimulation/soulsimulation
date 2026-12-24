@@ -96,7 +96,8 @@ async function measure({ size, layout, arm, repeat }, o) {
         const [code, wire, first] = got('br'), [, raw] = got('identity'), [, , again] = got('br');
         all[name] = { code, fileKb: Math.round(f.n / 1024), wireKb: Math.round(wire / 1024), rawKb: Math.round(raw / 1024), firstS: first, againS: again };
       }
-      return { all, largest: files.sort((x, y) => y.n - x.n).slice(0, 5).map((f) => [mb(f.n), f.p.slice(-60)]), viewsMb: mb(files.reduce((n, f) => n + f.n, 0)) };
+      const ground = files.filter((f) => /\/f\/[0-9a-f]+$/.test(f.p));   // a large world's ground, in files of its own
+      return { all, groundFiles: { count: new Set(ground.map((f) => f.p.split('/').pop())).size, mb: mb(ground.reduce((n, f) => n + f.n, 0)) }, largest: files.sort((x, y) => y.n - x.n).slice(0, 5).map((f) => [mb(f.n), f.p.slice(-60)]), viewsMb: mb(files.reduce((n, f) => n + f.n, 0)) };
     });
     note('clockAtRest', await clock(o.rest));
 
