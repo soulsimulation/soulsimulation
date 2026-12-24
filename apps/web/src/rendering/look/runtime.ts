@@ -1,6 +1,6 @@
 import type * as THREE from 'three';
 import { sceneFinish } from '../WorldLook.ts';
-import { lookNextWanted } from './first-load.ts';
+import { dressedByName, dressing, lookNextWanted } from './first-load.ts';
 import { lookFrames, lookPatches, lookRegistryVersion, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
 import { lookHookCurrent, lookWarn, releaseMaterial, setMaterialPatches } from './material-hooks.ts';
 import { resolveLook, type LookRecord, type LookValues, type WorldLookEntry } from './record.ts';
@@ -34,6 +34,8 @@ export class LookNext {
   /** The undo of what was done before the first link, by feature. */
   private readonly early = new Map<string, () => void>();
   private recordChanged = false;
+  /** What `dresses` has said. By the thing, for two that share a material may have different names. */
+  private readonly asked = new WeakMap<THREE.Object3D, { material: THREE.Material; generation: number; yes: boolean }>();
   private readonly passes = new ScenePasses();
   private halfFloat: boolean | null = null;
 
@@ -105,10 +107,21 @@ export class LookNext {
 
   private stopFeatures() { for (const r of [...this.running.values()].reverse()) undoAll([r.undo]); this.running.clear(); undoAll([...this.early.values()].reverse()); this.early.clear(); }
   private reevaluate() {
-    this.registry = lookRegistryVersion(); this.patches = lookPatches(); this.features = lookFrames(); this.generation++;
+    this.registry = lookRegistryVersion(); this.patches = lookPatches(); this.features = lookFrames(); this.generation++; this.tellBatcher();
     this.choosePasses();
     this.refs = this.refs.filter((ref) => { const m = ref.deref(); if (m) this.visit(m, null); return !!m; });
   }
+  /** The batcher asks (../StaticBatchOwner.ts), in the running page only what is on; phones merge as they always did. */
+  private tellBatcher() {
+    const { scene, tier } = this.options;
+    if (!this.on || tier === 'phone') { if (dressedByName.delete(scene)) dressing.count++; return; }
+    dressedByName.set(scene, this.dresses); dressing.count++;
+  }
+  private readonly dresses = (material: THREE.Material, object: THREE.Object3D): boolean => {
+    const { record, generation } = this, known = this.asked.get(object); if (known && known.material === material && known.generation === generation) return known.yes;
+    const yes = this.patches.some((p) => { try { return p.named === true && p.applies(material, object, record, this.options.tier); } catch { return false; } });
+    this.asked.set(object, { material, generation, yes }); return yes;
+  };
   /** With a pass to run, WorldLook.ts hands the drawn scene over; without one it draws as if there were none. */
   private choosePasses() {
     const { scene, renderer, tier } = this.options;
