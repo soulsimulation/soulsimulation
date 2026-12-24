@@ -7438,7 +7438,7 @@ impl Engine {
                 }
                 // #9242: a build's part that lies on top of other things is too high to step over, so nobody comes to
                 // its ends to take it up again: it goes down on bare ground beside, where there is some.
-                let bare = |f: &Fixed| carry.release_bare(f, here, carried_aside::BARE);
+                let bare = |f: &Fixed| carry.release_bare(f, here, steps::BARE);
                 if interrupted_delivery(why, None, here)
                     && steps::member_parent(tree, activity).is_some()
                     && !fixed.as_ref().is_some_and(bare)
@@ -7766,7 +7766,7 @@ impl Engine {
         let entries = Arc::clone(&self.entries);
         let with = (&*entries, by.0);
         let rests = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
-            if down == Down::Bare && band[0] > level + carried_aside::BARE {
+            if down == Down::Bare && band[0] > level + steps::BARE {
                 return false;
             }
             let there = crate::setdown::landing_blockers(t, with, c, ground, q, band);

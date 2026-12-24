@@ -7,7 +7,7 @@ mod required_leave;
 pub(super) use required_leave::Departures;
 #[path = "engine/carried_aside.rs"]
 mod carried_aside;
-pub(super) use carried_aside::Aside;
+pub(super) use carried_aside::{Aside, BARE};
 use carried_aside::Because;
 
 /// How long a crew that holds its part may have a carrier still on its way to its place by it before its build says
