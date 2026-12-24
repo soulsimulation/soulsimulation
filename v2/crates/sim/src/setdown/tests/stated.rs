@@ -115,8 +115,8 @@ fn a_box_as_high_as_what_stands_on_it_is_no_top() {
 #[test]
 fn the_highest_stated_top_that_holds_it_is_taken() {
     let tops = r#"[{"top_mm": 760, "size_mm": [1200, 600]},
-        {"top_mm": 1000, "size_mm": [300, 200], "at_mm": [-400, 0]}]"#;
-    let shelf = [-400, 0, 150, 100, 0, 760, 1000];
+        {"top_mm": 1000, "size_mm": [400, 300], "at_mm": [-400, 0]}]"#;
+    let shelf = [-400, 0, 200, 150, 0, 760, 1000];
     let mut e = world();
     let (holder, desk) = furniture(&mut e, spot(), &[shelf], tops, 1_000_000);
     let mugs = filled(&mut e, holder, desk);

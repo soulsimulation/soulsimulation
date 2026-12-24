@@ -382,8 +382,10 @@ mod tests {
             at: [0, 0],
         };
         assert_eq!(
-            tops(r#"[{"top_mm": 760, "size_mm": [1300, 600]},
-                {"top_mm": 1000, "size_mm": [300, 200], "at_mm": [-400, 90]}]"#),
+            tops(
+                r#"[{"top_mm": 760, "size_mm": [1300, 600]},
+                {"top_mm": 1000, "size_mm": [300, 200], "at_mm": [-400, 90]}]"#
+            ),
             Ok(vec![
                 desk,
                 Top {
@@ -395,16 +397,29 @@ mod tests {
         );
         assert_eq!(Top::all(&parse("{}").unwrap()), Ok(Vec::new()));
         for (bad, why) in [
-            (r#"[{"size_mm": [10, 10]}]"#, "top_mm is a whole number of mm"),
-            (r#"[{"top_mm": 0, "size_mm": [10, 10]}]"#, "top_mm is above 0"),
+            (
+                r#"[{"size_mm": [10, 10]}]"#,
+                "top_mm is a whole number of mm",
+            ),
+            (
+                r#"[{"top_mm": 0, "size_mm": [10, 10]}]"#,
+                "top_mm is above 0",
+            ),
             (r#"[{"top_mm": 5}]"#, "size_mm is [x, z] in whole mm"),
-            (r#"[{"top_mm": 5, "size_mm": [10, 0]}]"#, "size_mm is above 0 each way"),
+            (
+                r#"[{"top_mm": 5, "size_mm": [10, 0]}]"#,
+                "size_mm is above 0 each way",
+            ),
             (
                 r#"[{"top_mm": 5, "size_mm": [10, 10], "at_mm": [1]}]"#,
                 "at_mm is [x, z] in whole mm",
             ),
         ] {
-            assert_eq!(tops(bad), Err(format!("geometry.tops row 0: {why}")), "{bad}");
+            assert_eq!(
+                tops(bad),
+                Err(format!("geometry.tops row 0: {why}")),
+                "{bad}"
+            );
         }
     }
 
