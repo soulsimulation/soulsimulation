@@ -14,6 +14,9 @@ const START: [i64; 2] = [20_000, 22_000];
 const TO: [i64; 2] = [20_000, -60_000];
 const BESIDE: [i64; 2] = [26_000, -20_000];
 const ASIDE: [i64; 2] = [45_000, -90_000];
+/// Where a thing stands that nobody moves: a ground with no terrain ends where its things do, so with nothing left out
+/// there it would end short of [`TO`] once it is built whole again.
+const LAST: [i64; 2] = [60_000, -95_000];
 
 struct Yard {
     w: Seeded,
@@ -60,6 +63,13 @@ fn seeded(tag: &str) -> Yard {
             "[0,0,300,300,0,0,1000,0,0]",
             0x4932_0002,
         ),
+        more(
+            "last",
+            "plinth",
+            LAST,
+            "[0,0,300,300,0,0,1000,0,0]",
+            0x4932_0002,
+        ),
     ];
     for (key, value) in top.iter_mut() {
         let k = match key.as_str() {
@@ -68,7 +78,8 @@ fn seeded(tag: &str) -> Yard {
             _ => continue,
         };
         if let json::Value::Arr(a) = value {
-            a.extend(rows.iter().map(|r| r[k].clone()));
+            // The two boxes are of one kind.
+            a.extend(rows.iter().take(2 + k).map(|r| r[k].clone()));
         }
     }
     let text = f.to_json();
@@ -244,6 +255,7 @@ fn i4932_nothing_is_put_where_a_driven_thing_stands_or_is_about_to_go() {
     let got = ada.act("eden:stand", body_of(&y.w, ada.soul), BTreeMap::new());
     assert_eq!(got.kind, 1, "off it: {got:?}");
     // The walkers' maps cut meanwhile are those a start builds.
+    pass(&y.w, Duration::from_secs(2));
     let maps: Vec<String> = (server.lines.try_iter())
         .filter(|l| l.contains("test-map "))
         .collect();
