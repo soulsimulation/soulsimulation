@@ -28,11 +28,11 @@ void test('a shell without the panes\' numbers keeps the film; one that has them
   const plain = pane('pane-1', false), thick = pane('pane-2', true), before = [plain, thick].map(state), { look, scene, frame, colours } = view('full', plain, thick);
   assert.ok(compile(plain).uniforms.uGlassFilm && !compile(plain).uniforms.uPane); assert.equal((plain.material as THREE.Material).side, THREE.DoubleSide);
   assert.ok(compile(thick).uniforms.uPane && !compile(thick).uniforms.uGlassFilm); assert.equal((thick.material as THREE.Material).side, THREE.FrontSide, 'one side: the colour is not its to draw');
-  const [far, near] = colours(); assert.equal(colours().length, 2);
+  const [far, late, near] = colours(); assert.equal(colours().length, 3);
   assert.ok(far.geometry === thick.geometry && near.geometry === thick.geometry);
   assert.ok(far.renderOrder < 0 && 0 < near.renderOrder && near.renderOrder < thick.renderOrder, 'far panes, what stands in the room, near panes, what they mirror');
-  frame(1); assert.ok(far.renderOrder < near.renderOrder && near.renderOrder < 0, 'lit lamps after both'); frame(0); assert.ok(near.renderOrder > 0);
-  for (const { material: m, matrix } of [far, near]) {
+  assert.ok(far.renderOrder < late.renderOrder && late.renderOrder < 0, 'and once more, before what stands in the room');
+  for (const { material: m, matrix } of [far, late, near]) {
     assert.deepEqual([m.side, m.blending, m.blendSrc, m.blendDst, m.blendSrcAlpha, m.blendDstAlpha], [THREE.FrontSide, THREE.CustomBlending, THREE.ZeroFactor, THREE.SrcColorFactor, THREE.ZeroFactor, THREE.OneFactor]);
     assert.ok(matrix.equals(thick.matrixWorld));
   }
@@ -52,11 +52,27 @@ void test('thickness 0, the neutral value, is the film for everybody', () => {
 void test('the colour follows its panes: hidden with what they are part of, faded with them, gone when they are; copies are found once drawn', () => {
   const room = new THREE.Group(), thick = pane('pane-1', true), copy = new THREE.Mesh(thick.geometry, thick.material); room.add(thick);
   const { look, scene, drawn, frame, colours } = view('full', room);
-  room.visible = false; frame(); assert.deepEqual(colours().map((c) => c.visible), [false, false]);
-  room.visible = true; (thick.material as THREE.Material).opacity = 0.25; frame(); assert.deepEqual(colours().map((c) => [c.visible, c.material.uniforms.uShown.value]), [[true, 0.5], [true, 0.5]]);
-  scene.add(copy); drawn.transparent.push({ object: copy, material: copy.material as THREE.Material }); frame(); assert.equal(colours().length, 4);
+  room.visible = false; frame(); assert.deepEqual(colours().map((c) => c.visible), [false, false, false]);
+  room.visible = true; (thick.material as THREE.Material).opacity = 0.25; frame(); assert.deepEqual(colours().map((c) => [c.visible, c.material.uniforms.uShown.value]), [[true, 0.5], [false, 0.5], [true, 0.5]]);
+  scene.add(copy); drawn.transparent.push({ object: copy, material: copy.material as THREE.Material }); frame(); assert.equal(colours().length, 6);
   drawn.transparent.length = 0; room.remove(thick); copy.removeFromParent(); frame(); assert.equal(colours().length, 0);
   look.dispose();
+});
+
+void test('at dusk the colour of the near panes goes from after the lamps to before them bit by bit, and the parts are always the whole', () => {
+  const { frame, colours, look } = view('full', pane('pane-1', true)), parts = (night: number) => { frame(night); return colours().map((c) => c.visible ? c.material.uniforms.uPart.value as number : 0); };
+  assert.deepEqual(parts(0), [1, 0, 1]); assert.deepEqual(parts(1), [1, 1, 0]);
+  for (let n = 0, was = 0; n <= 1; n += 0.05) { const [, late, near] = parts(n); assert.ok(Math.abs(late + near - 1) < 1e-9 && late >= was && late - was < 0.2); was = late; }
+  look.dispose();
+});
+
+void test('the inner faces look up the inside themselves: no other patch bends their view of the sky, and phones look nothing up', () => {
+  const thick = pane('pane-1', true), { look } = view('full', thick);
+  look.values({ subjects: { box: [-9, 0, -9, 9, 9, 9] }, reflections: { glass: true, orbs: true } });
+  const shader = compile(thick), text = shader.fragmentShader;
+  assert.ok('uPaneInside' in shader.uniforms && 'uMirrorAt' in shader.uniforms); assert.equal(text.split('vec3 mirrorMeet(').length, 2, 'said once'); assert.ok(text.includes('#include <envmap_physical_pars_fragment>'));
+  look.dispose();
+  const phone = view('phone', thick); assert.ok(!compile(thick).fragmentShader.includes('uPaneInside')); phone.look.dispose();
 });
 
 void test('panes throw no shadow while the look is on, also those nobody has looked at yet; nothing else changes, and off gives it back', () => {
