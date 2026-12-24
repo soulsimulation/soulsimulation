@@ -8,21 +8,22 @@ import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { juggledHands, recordedJuggles } from '../../../../mars/viewer/app/engine-view/recorded-games.ts';
 import { juggleTimes, type JuggleV1 } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
 import { cut, gestureFrom, juggleAt, juggleFrom, type Gesture } from './take-gestures.ts';
+import { V2Bridge } from './bridge.ts';
 import { chunkOf, TICKS, TICK_US, type Body } from './takes.ts';
 
 const FROM = 2000, t0 = FROM * TICK_US;
 const frame = { rulesVersion: 'test/1', datetime: '2026-06-01T12:00:00.000Z' };
 /** The world's record of a 20 s juggle (a repeated move: one record planned to the step's latest end), 1 s in. */
-const move = { name: 'souls:juggle', body: 'n1', target: 'set1', run: 'r1', start: t0 + 1_000_000, ends: [t0 + 1_300_000, t0 + 21_600_000], limbs: ['souls:hand-left'] };
+const move = { name: 'souls:juggle', body: 'n1', target: 'set1', run: 'r1', start: t0 + 1_000_000, ends: [t0 + 1_300_000, t0 + 21_600_000], limbs: ['souls:hand-right'] };
 const body = (gestures: Gesture[]): Body => ({ entity: 'v2_j_1', node: 'n1', soul: 'soul-j', name: 'Jo', heading: 0, samples: [{ at: t0 - 1_000_000, p: [5_000, 0, 5_000] }],
   held: [{ at: t0 - 1_000_000, prop: 'boule' }], gestures });
 /** The take chunk that holds world tick `tick` (a page that seeks there makes this one chunk only). */
 const chunkAt = (b: Body, tick: number) => chunkOf([b], Math.floor(tick / TICKS) * TICKS, frame).take as unknown as Take;
 const stateAt = (b: Body, tick: number) => { const take = chunkAt(b, tick); return sampleTake(take, (tick - take.startTick) * take.dt).entities.v2_j_1; };
 
-test('juggleFrom: a juggle move at the held set is a juggle in the other hand; any other move is not', () => {
+test('juggleFrom: a juggle move at the held set is a juggle in the hand its record names; any other move is not', () => {
   const g = juggleFrom(move)!;
-  assert.deepEqual(g.juggle, { item: 'set1', hand: 'right', until: move.ends[1] }, 'the move claims the free (left) hand: the set is in the right');
+  assert.deepEqual(g.juggle, { item: 'set1', hand: 'right', until: move.ends[1] }, 'the record names the hand that holds the set');
   assert.equal(g.activity, null, 'no pose of its own: the arms follow the pattern');
   assert.equal(g.start, move.start);
   assert.deepEqual(gestureFrom(move), g, 'gestureFrom hands a juggle move to juggleFrom');
@@ -98,4 +99,19 @@ test('balls and both hands at three ticks: a seek draws what playing through dra
     assert.ok(seek.hands, `two hands at ${tick}`);
     assert.deepEqual(seek, played.get(tick), `tick ${tick}`);
   }
+});
+
+test('#10386: the set is juggled from the hand the world has it in, whether the record names that hand or, as older ones do, the free one', () => {
+  const Q = 2 ** 30, BODY = 'souls:humanoid@1', T0 = 1_000_000_000_000, S = T0 + 1_000_000;
+  const family = { kind: BODY, resources: [{ name: 'souls:hand-left', class: 2 as const, slot: 1 }, { name: 'souls:hand-right', class: 2 as const, slot: 2 }] };
+  const node = (id: string, parent: string | null, kind: string, extra = {}) => ({ id, parent, kind, pos: [0, 0, 0], slot: null, rot: [Q, 0, 0, 0], at: null, ...extra });
+  const drawn = (slot: 1 | 2, named: string) => {
+    const b = new V2Bridge({ rulesVersion: 'juggle/1' });
+    b.receive({ t: 'snapshot', s: { nodes: [node('w.0', null, 'souls:place@1', { family }), node('b.7', 'w.0', BODY, { soul: 'fixture-soul', at: T0 }), node('c.1', 'b.7', 'eden:juggling_balls@1', { slot })], removed: [] } } as never);
+    const m = { body: 'b.7', name: 'souls:juggle', target: 'c.1', limbs: [`souls:hand-${named}`], run: 'r1', start: S, ends: [S + 300_000, S + 20_600_000] };
+    for (let n = 0; n < 12; n++) b.receive({ t: 'part', p: { number: n, from: T0 + n * 500_000, to: T0 + (n + 1) * 500_000, removed: [], samples: [], nodes: [], moves: n === 2 ? [m] : [], runEnds: [] } } as never);
+    const tick = (S + 2_000_000) / TICK_US, take = b.view.takes.chunks.map((c) => c.take as unknown as Take).find((x) => x.startTick <= tick && tick < x.startTick + x.ticks)!;
+    return Object.values(sampleTake(take, (tick - take.startTick) * take.dt).entities).map((e) => (e.state.juggleV1 as JuggleV1 | undefined)?.hand).find(Boolean);
+  };
+  for (const named of ['left', 'right']) { assert.equal(drawn(1, named), 'left', `in the left hand, ${named} named`); assert.equal(drawn(2, named), 'right', `in the right hand, ${named} named`); }
 });
