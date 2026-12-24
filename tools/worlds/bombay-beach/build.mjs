@@ -99,23 +99,26 @@ const roads = [
     { title: 'Beach Road', what: 'The dirt road from the end of Avenue D down to the beach.', aliases: ['road to the beach'], kind: 'road', role: 'minor', salience: 1 }),
   ...path('core/track@1', 'beach-path', [[L.avenueX('e'), south], [L.avenueX('e'), south + 90], [L.BEACH[0] + 45, L.BEACH[1] - 25], L.PIER.from], { width: 3.5, material: 'gravel', shoulder: 0 },
     { title: 'Beach Path', what: 'The dirt track from the end of Avenue E down to the beach and the pier.', aliases: ['way to the beach'], kind: 'path', role: 'minor', salience: 1 }),
-  ...path('core/track@1', 'railway-bed', L.RAILWAY, { width: 4, material: 'gravel', shoulder: 0, maxGrade: 0.02 },
-    { title: 'Railway', what: 'The railway line that runs beside the highway on its far side.', aliases: ['railroad', 'train tracks', 'rails'], kind: 'railway', role: 'landmark', salience: 2 }),
+  // rails, sleepers and bed in one: the way the train goes along
+  ...path('core/railway@1', 'railway-bed', L.RAILWAY, { width: 4, maxGrade: 0.02 },
+    { title: 'Railway', what: 'The railway line that runs beside the highway on its far side. A small train goes there and back on it.', aliases: ['railroad', 'train tracks', 'rails'], kind: 'railway', role: 'landmark', salience: 2 }),
+  ...L.HALT_PATHS.flatMap(([id, line]) => path('core/track@1', `halt-path-${id}`, line, { width: 2.5, material: 'gravel', shoulder: 0, maxGrade: 0 },
+    id === 'town' ? { title: 'Halt Path', what: 'The short path from the highway, at the top of Avenue A, to the train’s halt.', aliases: ['way to the train'], kind: 'path', role: 'minor', salience: 1 }
+      : { title: 'Halt Track', what: 'The straight track from the tyre ring over the flats and the highway to the train’s halt.', aliases: ['way to the train', 'way to the camp halt'], kind: 'path', role: 'minor', salience: 1 })),
   ...path('core/power-line@1', 'power-line', L.POWER, { spacing: 60, height: 11, wires: 3 },
     { title: 'Power Line', what: 'A line of wooden poles with wires, beside the railway.', aliases: ['power poles', 'electric line'], kind: 'line', role: 'minor', salience: 1 }),
   ...L.TOWN_POWER.flatMap((line, i) => path('core/power-line@1', `town-poles-${i + 1}`, line, { spacing: 48, height: 9, wires: 2 })),
 ];
-/** The rails: one straight 16 m piece after another along the bed, all copies of one library thing. */
-const PIECE = 16, rails = [];
-{
-  const line = L.clip(L.RAILWAY, INNER); let left = 0;
-  for (let i = 1; i < line.length; i++) {
-    const [a, b] = [line[i - 1], line[i]], l = Math.hypot(b[0] - a[0], b[1] - a[1]), yaw = r3(Math.atan2(b[0] - a[0], b[1] - a[1]));
-    let s = left + PIECE / 2;
-    for (; s <= l; s += PIECE) { const t = s / l, p = [r3(a[0] + (b[0] - a[0]) * t), r3(a[1] + (b[1] - a[1]) * t)]; if (inBox(p, 10)) rails.push({ op: 'place', def: 'core/rail-track@1', p, r: yaw, params: { sz: 2 } }); }
-    left = s - PIECE / 2 - l;
-  }
-}
+/** The train at its halt by the town, as it stands there: the engine and two wagons, their doors abreast of the shelter. */
+const HALT = { town: ['Bombay Beach Halt', 'by the railway, across the highway from the top of Avenue A'], camp: ['Camp Halt', 'by the railway, where it comes nearest to the camp'] };
+const halts = L.HALTS.map(({ id, at, dir }) => ({ op: 'place', def: 'core/tram-stop@1', name: `halt-${id}`, p: at, r: r3(Math.atan2(dir[0], dir[1]) + Math.PI),
+  about: { title: HALT[id][0], what: `A small shelter with a bench ${HALT[id][1]}, where the train stops.`, aliases: [`${id} halt`, `train stop ${id}`, ...(id === 'town' ? ['train station'] : [])], kind: 'stop', role: 'landmark', salience: 2 } }));
+const [first] = L.HALTS, onRails = (a) => first.rail.map((v, i) => r3(v + first.dir[i] * a)), along = r3(Math.atan2(first.dir[0], first.dir[1]));
+const train = [
+  { op: 'place', def: 'core/locomotive@2', name: 'the-train', p: onRails(7), r: along,
+    about: { title: 'The Train', what: 'A small steam engine with two open wagons. It goes by itself along the railway, between Bombay Beach Halt and Camp Halt; get on and off where it stands.', aliases: ['train', 'steam train'], kind: 'train', role: 'landmark', salience: 2 } },
+  ...[7 - 6.35, 7 - 6.35 - 4.34].map((a, i) => ({ op: 'place', def: 'core/rail-wagon@2', name: `train-wagon-${i + 1}`, p: onRails(a), r: along })),
+];
 
 // --- the town -------------------------------------------------------------------------------------------------------------
 const TONES = { trailer: ['#d8dcd4', '#cfe0dc', '#e6dcc6', '#d9c9b4', '#c9d3dc'], cabin: ['#8a5a3a', '#9c7a56', '#7d8a72', '#a88f72'], cottage: ['#f1e7d2', '#e4c9a8', '#d7dfd8', '#e8b9a0'], caravan: ['#efe8d8', '#dfe6e4', '#e9dcc0'], shack: ['#a08a6c', '#8f9a92', '#b89a78', '#93857a'], ruin: ['#d9d0c0', '#c9b9a4', '#bfc4bd'] };
@@ -176,10 +179,10 @@ const template = {
     ...(centred ? [] : [{ note: 'the world’s bounds', group: 'land', ops: [{ op: 'expand', bounds: BOX }] }]),
     ...mars.batches.map((b) => (b === old ? { note: 'the land round the camp: the tyre ring, the scrub, the bushy wash, the old shore, the flats and the sea', group: 'land', ops: [...land, far, was('core/panorama@1')] } : b)),
     { note: 'the highway, the railway, the power line, the camp road and the streets', group: 'roads', ops: roads },
-    ...Array.from({ length: Math.ceil(rails.length / 200) }, (_, i) => ({ note: `the rails ${i + 1}`, group: 'rails', ops: rails.slice(i * 200, (i + 1) * 200) })),
+    { note: 'the train and its two halts', group: 'rails', ops: [...halts, ...train] },
     { note: 'the town: the inn, the café, the pier, the beach, the bus with its stops and the houses', group: 'town', ops: [...places, ...stops, ...bus, ...town] },
     { note: 'what stands in the yards, along the streets and on the beach', group: 'town', ops: [...yards, ...palms, ...shore] },
   ],
 };
 writeFileSync(OUT, JSON.stringify(template) + '\n');
-console.log(`${OUT}: stage ${STAGE}, ${template.batches.reduce((n, b) => n + b.ops.length, 0)} ops, ${rails.length} rail pieces, ${town.length} houses`);
+console.log(`${OUT}: stage ${STAGE}, ${template.batches.reduce((n, b) => n + b.ops.length, 0)} ops, ${town.length} houses`);
