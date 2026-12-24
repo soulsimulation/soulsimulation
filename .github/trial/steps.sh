@@ -32,7 +32,7 @@ case "$1" in
   new)
     say landing cargo test -p worldd --test landing_stranger --locked --no-fail-fast -- i9369 i9568 i4932 --nocapture --test-threads=4
     say edit-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932 --nocapture --test-threads=2 ;;
-  way) say sim-driven cargo test -p sim --lib --locked --no-fail-fast -- courses::driven --nocapture ;;
+  way) say sim-lib cargo test -p sim --lib --locked --no-fail-fast ;;
   ride) say worldd-driven cargo test -p worldd --test driven --locked --no-fail-fast -- --nocapture --test-threads=5 ;;
   sits)
     gunzip -c ../.github/trial/town.facts.json.gz > "${RUNNER_TEMP:-target}/town.facts.json"

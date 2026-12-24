@@ -54,6 +54,9 @@ jobs:
       - name: What clippy says
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh clippy
+      - name: The engine's core
+        if: ${{ !cancelled() }}
+        run: bash .github/trial/run.sh way
       - name: The rides, served
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh ride
