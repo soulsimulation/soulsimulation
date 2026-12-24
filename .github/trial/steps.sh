@@ -7,11 +7,11 @@ case "$1" in
     say lines-lib cargo test -p worldd --lib --locked --no-fail-fast -- lines
     say lines-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- lines line_hauled i10182 --nocapture --test-threads=4 ;;
   without)
-    git checkout -q 26f32100ea169ef1e151ceec944831f71ba01bbc -- crates/worldd/src/engine/driven.rs
-    say without cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932_a_crew_at --nocapture --test-threads=2 ;;
+    git checkout -q 7b177eeaad4bc4de995f0cb6d3fef1505c616a37 -- crates/worldd/src/engine/driven.rs
+    say without cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932_a_line_is_never i4932_another_line --nocapture --test-threads=2 ;;
   lib) say worldd-lib cargo test -p worldd --lib --locked --no-fail-fast ;;
   new)
-    say edit-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932_a_crew_at --nocapture --test-threads=4 ;;
+    say edit-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- undone i4932_a_line_is i4932_another --nocapture --test-threads=4 ;;
   way) say sim-lib cargo test -p sim --lib --locked --no-fail-fast ;;
   ride) say worldd-driven cargo test -p worldd --test driven --locked --no-fail-fast -- --nocapture --test-threads=5 ;;
   sits)
