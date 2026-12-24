@@ -22,7 +22,8 @@
 //! - **An edit under it.** It brakes on the way it had, is put down where it comes to stand, its course taken away, and
 //!   is laid again from there. Where it cannot be, because its way or its stops are gone, it stays there as an ordinary
 //!   thing that stands, says why by name, and its riders get off. With riders in it, it is never moved to a new way
-//!   beside it.
+//!   beside it; with nobody in it, it is drawn onto its way only where no body, load, booked ground or solid thing is
+//!   between, and says who or that something is while it waits for that.
 //! - **A restart** finds course, calls and where it was last put down in the log and goes on with them. What a tick asks
 //!   is where the course has it now and whether that is where it was put down, never whether an arrival was seen.
 //!
@@ -99,6 +100,14 @@ struct Thing {
     doors: Vec<Xz>,
 }
 
+/// The ground `thing` is to be drawn over to stand on its way, and what moves or is booked there, once that was asked
+/// ([`Lines::asked`]).
+struct Draw {
+    thing: Id,
+    way: Swept,
+    met: Option<Met>,
+}
+
 /// Changes, by the thing they are written on.
 type Changes = BTreeMap<Id, Vec<Change>>;
 
@@ -115,6 +124,8 @@ struct Kept {
     others: Vec<(Id, Vec3)>,
     /// Something was written for it, with this course: the next tick finds that in the tree, or goes on from what is there.
     wrote: Option<Option<Course>>,
+    /// The ground it and what it hauls are to be drawn over to stand on their way.
+    draws: Vec<Draw>,
     /// Nothing is done for it before this world time.
     rest: Micros,
 }
@@ -125,7 +136,8 @@ struct Held {
     /// Whom or what it waits for, and when that was found.
     who: Id,
     said: Micros,
-    /// Since when nothing is in its way any more.
+    /// Whether its way was asked about since, and since when nothing is in it any more.
+    asked: bool,
     free: Option<Micros>,
     /// It was put down where it stands, between two stops.
     down: bool,
@@ -136,6 +148,7 @@ impl Held {
         Held {
             who,
             said,
+            asked: false,
             free: None,
             down: false,
         }
@@ -356,6 +369,20 @@ impl Under {
         leg.stop.map(|_| phase - into + leg.start + leg.dur)
     }
 
+    /// The last of its stand at the stop it is at at `phase`, or at the next it comes to, both of its course's own time: by
+    /// then it stands, whatever it brakes for. So it comes to stand between two stops or at one, and never rolls off a
+    /// stop with its clock stopped.
+    fn latest(&self, phase: Micros) -> Micros {
+        let t = self.table();
+        let into = phase.rem_euclid(t.period);
+        let on = t.legs.partition_point(|l| l.start <= into).max(1) - 1;
+        let begins = phase - into;
+        let laps = [(&t.legs[on..], begins), (&t.legs[..], begins + t.period)];
+        let mut legs = (laps.into_iter()).flat_map(|(l, at)| l.iter().map(move |l| (l, at)));
+        let stop = legs.find(|(l, _)| l.stop.is_some());
+        stop.map_or(Micros::MAX, |(l, at)| at + l.start + l.dur - 1)
+    }
+
     /// The ground it and all it hauls go over in a span of its course's own time, in two where a lap ends in it: each with
     /// the time its lap begins.
     fn over(&self, span: [Micros; 2]) -> Vec<(Micros, Swept)> {
@@ -389,6 +416,7 @@ impl Under {
         let [phase, stands] = self.going.span(at);
         let Some(stood) = self.stood() else {
             if let Some((by, who)) = self.first([phase, stands], met) {
+                let by = by.min(self.latest(phase));
                 self.clock(at, 0, self.going.within(at, by))?;
                 self.held = Some(Held::by(who, at));
             }
@@ -396,8 +424,9 @@ impl Under {
         };
         if at < stood {
             if let Some((by, who)) = self.first([phase, stands], met)
-                && by + 50_000 < stands
+                && by.min(self.latest(phase)) + 50_000 < stands
             {
+                let by = by.min(self.latest(phase));
                 self.clock(at, 0, self.going.within(at, by))?;
                 self.held.get_or_insert(Held::by(who, at));
             }
@@ -408,6 +437,7 @@ impl Under {
         }
         let first = self.first(self.going.wants(phase), met);
         if let Some(held) = &mut self.held {
+            held.asked = true;
             match first {
                 None => {
                     held.free.get_or_insert(at);
@@ -797,6 +827,7 @@ impl Kept {
             put,
             others: Vec::new(),
             wrote: None,
+            draws: Vec::new(),
             rest: Micros::MIN,
         };
         slots.stands(thing);
@@ -813,17 +844,20 @@ impl Kept {
                 station: c.station,
                 stop: 0,
             });
+            // At a stop it waits for one who gets on or off, or walks to it; else it is held by what is before it, there
+            // or between two stops.
+            let since = course.going.clock.map_or(on.now, |c| c.since);
+            let boards = said.waits.filter(|_| said.at.is_some()).and_then(|w| {
+                let crossing = slots.unsettled(thing).map(|who| (who, None));
+                let walks = w.1.map(|until| (w.0.unwrap_or(thing), Some(until)));
+                walks.or(crossing)
+            });
             let line = Line {
                 calls: calls.collect(),
                 at: said.at,
-                waiting: said
-                    .waits
-                    .filter(|_| said.at.is_some())
-                    .map(|(who, _)| who.unwrap_or(thing)),
-                until: said
-                    .waits
-                    .filter(|_| said.at.is_some())
-                    .and_then(|(_, until)| until),
+                waiting: boards.map(|(who, _)| who),
+                walks: boards.is_some_and(|(_, until)| until.is_some()),
+                until: boards.map(|(_, until)| until.unwrap_or(since.saturating_add(waits))),
                 wake: Micros::MIN,
             };
             // One whose entry says no line any more brakes as what it was.
@@ -849,14 +883,18 @@ impl Kept {
                 && let Ok(mut under) = Under::new(course, line, make, top, behind)
                 && under.offers(on, slots, thing, &said, (put, waits)).is_ok()
             {
-                // It stood between two stops for this one, put down there or not yet.
+                // It stood for this one, between two stops put down there or not yet. Whether its way is free is asked
+                // anew, half a second long.
                 under.held = said
                     .waits
-                    .filter(|_| said.at.is_none())
+                    .filter(|_| boards.is_none())
                     .map(|(who, until)| Held {
-                        down: until.is_none(),
+                        down: said.at.is_none() && until.is_none(),
                         ..Held::by(who.unwrap_or(thing), on.now)
                     });
+                for id in under.all(thing) {
+                    slots.shuts(id, under.line.until);
+                }
                 kept.under = Some(under);
                 // One that was braking to be laid again when the world closed is.
                 kept.lay = !as_laid || (stands && said.waits.is_none());
@@ -892,6 +930,28 @@ impl Kept {
             .map(|t| (t.id, written(live, t.id).2))
             .collect()
     }
+}
+
+/// What solid thing stands where `thing`, made so and so high, is drawn over `way` to its line: none of `all`, that are
+/// drawn with it.
+fn between(
+    on: &On<'_>,
+    all: &[Id],
+    (thing, make, top): (Id, &Make, i64),
+    way: &Swept,
+) -> Option<Option<Id>> {
+    let [lo, hi] = way.bounds;
+    let boxes = on.town.boxes_near([lo[0], lo[1], hi[0], hi[1]], thing);
+    let boxes: Vec<(Id, &Solid)> = boxes.filter(|(id, _)| !all.contains(id)).collect();
+    let tops = on.town.open_ground().and_then(|(_, tops)| tops);
+    let own = placed(on.live, thing).map_or(0, |(p, _)| p.position.y);
+    let height = |p: Xz| {
+        tops.as_ref()
+            .and_then(|t| t.height_at(p[0], p[1]))
+            .unwrap_or(own)
+    };
+    let met = lines::blocked(make, way, &boxes, top, height);
+    met.map(|(_, whose)| Some(whose))
 }
 
 impl Found {
@@ -999,9 +1059,44 @@ impl Lines {
         out
     }
 
-    /// Whether none is under way.
+    /// Whether none is under way or asks for the ground to its way.
     pub fn is_empty(&self) -> bool {
-        self.kept.values().all(|k| k.under.is_none())
+        self.kept
+            .values()
+            .all(|k| k.under.is_none() && k.draws.is_empty())
+    }
+
+    /// The things to be drawn onto their ways, each with the ground it goes over there: whoever knows the bodies, the
+    /// loads and what is booked [answers](Lines::answer) before the tick.
+    pub(crate) fn asked(&self) -> Vec<(Id, Swept)> {
+        let asks = self.kept.values().flat_map(|k| &k.draws);
+        asks.map(|d| (d.thing, d.way.clone())).collect()
+    }
+
+    pub(crate) fn answer(&mut self, thing: Id, met: Met) {
+        let mut asks = self.kept.values_mut().flat_map(|k| &mut k.draws);
+        if let Some(d) = asks.find(|d| d.thing == thing) {
+            d.met = Some(met);
+        }
+    }
+
+    /// Whether two of them come so near each other on their ways that one could stand in the other's: asleep each goes by
+    /// its course alone, so the world stays awake for them.
+    fn meet(&self) -> bool {
+        let way = |(going, _): (&Moving, i64)| {
+            let legs = going.table.legs.iter().filter(|l| l.stop.is_none());
+            let line: Vec<Xz> = legs
+                .flat_map(|l| [[l.from.x, l.from.z], [l.to.x, l.to.z]])
+                .collect();
+            (line, going.make.reach())
+        };
+        let ways: Vec<Vec<(Vec<Xz>, i64)>> = (self.under_way())
+            .map(|(_, u)| u.goings().map(way).collect())
+            .collect();
+        ways.iter().enumerate().any(|(k, own)| {
+            let mut others = ways[k + 1..].iter().flatten();
+            others.any(|(b, r)| own.iter().any(|(a, far)| lines::apart(a, b) < far + r))
+        })
     }
 
     fn under_way(&self) -> impl Iterator<Item = (Id, &Under)> {
@@ -1076,7 +1171,7 @@ impl Lines {
         {
             return awake;
         }
-        let awake = self.kept.values().any(|k| k.awake(standing));
+        let awake = self.kept.values().any(|k| k.awake(standing)) || self.meet();
         *last = Some((now, awake));
         awake
     }
@@ -1199,7 +1294,7 @@ impl Kept {
         }
         if u.stood().is_some() {
             // Put down, or at a stop, it stays there for as long as what is in its way does.
-            let stays = |h: Held| h.free.is_none() && (h.down || self.said.at.is_some());
+            let stays = |h: Held| h.asked && h.free.is_none() && (h.down || self.said.at.is_some());
             return !u.held.is_some_and(stays);
         }
         if u.wall.is_some() || u.read[1] - u.read[0] < u.table().period {
@@ -1270,7 +1365,8 @@ impl Kept {
                 out.entry(thing).or_default().push(none);
             }
         };
-        let mut out = Changes::new();
+        let (mut out, mut again) = (Changes::new(), false);
+        let draws = std::mem::take(&mut self.draws);
         let Some(found) = &self.found else {
             self.lay = false;
             ends(&mut out);
@@ -1279,7 +1375,11 @@ impl Kept {
         };
         let laid = found.lay(on, thing).and_then(|(laid, calls)| {
             // With somebody in any of them, it goes on from where it stands and none is moved anywhere.
-            let all = || [thing].into_iter().chain(laid.behind.iter().map(|b| found.things[b.car].id));
+            let all = || {
+                [thing]
+                    .into_iter()
+                    .chain(laid.behind.iter().map(|b| found.things[b.car].id))
+            };
             let aboard = all().any(|id| slots.holder(id).is_some());
             let ready = all().all(|id| settled(slots, id));
             let (_, here) = placed(on.live, thing)?;
@@ -1290,29 +1390,74 @@ impl Kept {
             for (own, b) in laid.follow(&course).into_iter().zip(&laid.behind) {
                 let of = &found.things[b.car];
                 let put = placed(on.live, of.id)?.0.position;
-                behind.push(Behind::new(of, first.make.speed, own, b.stations.clone(), put)?);
+                behind.push(Behind::new(
+                    of,
+                    first.make.speed,
+                    own,
+                    b.stations.clone(),
+                    put,
+                )?);
             }
             let line = Line::new(laid.calls);
             let under = Under::new(course, line, first.make.clone(), first.top, behind)?;
             // Where each stands, and where it is to stand.
-            let mut to = Vec::new();
-            for (id, (going, _)) in under.all(thing).zip(under.goings()) {
+            let (mut to, mut asks) = (Vec::new(), Vec::new());
+            for (id, (going, top)) in under.all(thing).zip(under.goings()) {
                 let (at, yaw, _) = stands_at(&going.table, on.now)?;
                 let (was, here) = placed(on.live, id)?;
+                to.push((id, was.position, at, yaw));
                 let far = lines::off(&[here.at], [at.x, at.z]);
-                if aboard && (far > AS_ONE.0 || turn(yaw, here.yaw).abs() > AS_ONE.1) {
-                    return Err(refusal(
-                        lines::OFF_WAY,
-                        format!(
-                            "{} stands {} mm off its way with somebody in it: it goes on once they have got off",
-                            show(id),
-                            far / 1000
-                        ),
+                let by = turn(yaw, here.yaw).abs();
+                if far <= AS_ONE.0 && by <= AS_ONE.1 {
+                    continue;
+                }
+                let off = |why: &str| {
+                    let turned = match by > AS_ONE.1 {
+                        true => format!(" and turned {} degrees from it", by / 1000),
+                        false => String::new(),
+                    };
+                    let who = match id == thing {
+                        true => "it".to_owned(),
+                        false => show(id),
+                    };
+                    let words =
+                        format!("{who} stands {} mm off its way{turned}, {why}", far / 1000);
+                    refusal(lines::OFF_WAY, words)
+                };
+                if aboard {
+                    again = true;
+                    return Err(off(
+                        "with somebody in it: it goes on once they have got off",
                     ));
                 }
-                to.push((id, was.position, at, yaw));
+                let on_way = Pose {
+                    at: [at.x, at.z],
+                    yaw,
+                };
+                let way = Swept::drawn(&going.make, here, on_way);
+                let known = draws.iter().find(|d| d.thing == id && d.way == way);
+                let Some(met) = known.and_then(|d| d.met) else {
+                    asks.push(Draw {
+                        thing: id,
+                        way,
+                        met: None,
+                    });
+                    continue;
+                };
+                let all: Vec<Id> = under.all(thing).collect();
+                let solid = || between(on, &all, (id, &going.make, top), &way);
+                if let Some(who) = met.map(|m| m.1).or_else(solid) {
+                    let who = match who.filter(|who| (on.told)(*who)) {
+                        Some(who) => show(who),
+                        None => "somebody or something".to_owned(),
+                    };
+                    again = true;
+                    return Err(off(&format!(
+                        "with {who} in between: it goes on once that is free"
+                    )));
+                }
             }
-            Ok((under, calls, to, ready))
+            Ok((under, calls, to, asks, ready))
         });
         let (mut under, calls, to) = match laid {
             // Somebody is getting on or off one of them: asked again shortly.
@@ -1320,11 +1465,15 @@ impl Kept {
                 self.rest = on.now + 500_000;
                 return Ok(out);
             }
-            Ok((under, calls, to, true)) => (under, calls, to),
+            Ok((under, calls, to, asks, true)) if asks.is_empty() => (under, calls, to),
+            // Drawn there at the next tick, once it is known who is between.
+            Ok((_, _, _, asks, true)) => {
+                self.draws = asks;
+                return Ok(out);
+            }
             Err(r) => {
-                // Asked again when somebody has got off, or an edit changed something.
-                self.lay = r.name == lines::OFF_WAY
-                    && found.things.iter().any(|t| slots.holder(t.id).is_some());
+                // Asked again when somebody has got off or gone, or an edit changed something.
+                self.lay = again;
                 self.rest = on.now + 1_000_000;
                 self.others = self.left_out(on.live);
                 let fault = Name::new(r.name).map(|n| (n, r.detail));
@@ -1456,6 +1605,7 @@ impl Kept {
             (None, Some(who)) => Boarding::Coming(who),
             (None, None) => Boarding::None,
         };
+        let waited = u.line.waiting;
         match u.line.due(&u.going.table, on.now, on.tick, waits, boarding) {
             None => (),
             Some(Do::Arrives(k)) => {
@@ -1483,15 +1633,26 @@ impl Kept {
                 said.at = None;
                 said.next = Some(k);
             }
+            // Once its clock stands it is left so, whoever it waits for next: since when it stands says until when.
+            Some(Do::Waits(_)) if u.stood().is_some() => (),
             Some(Do::Waits(_)) => u.clock(on.now, 0, 0)?,
-            Some(Do::Goes) => match &mut u.held {
-                // Not while something stands before it: that is asked anew first.
-                Some(held) => held.free = None,
-                None => u.clock(on.now, FULL_RATE, 0)?,
-            },
+            // Not while something stands before it, or whoever just got on or off is still beside it: that is asked first.
+            Some(Do::Goes) => {
+                let crossed = waited.filter(|_| !u.line.walks);
+                match u.held.or(crossed.map(|who| Held::by(who, on.now))) {
+                    Some(held) => {
+                        u.held = Some(Held {
+                            asked: false,
+                            free: None,
+                            ..held
+                        });
+                    }
+                    None => u.clock(on.now, FULL_RATE, 0)?,
+                }
+            }
         }
         let waits_for = match (u.line.waiting, u.held, u.stood()) {
-            (Some(who), ..) => Some((who, u.line.until)),
+            (Some(who), ..) => Some((who, u.line.until.filter(|_| u.line.walks))),
             (None, Some(held), Some(stood)) => {
                 let until = (between && !held.down).then(|| stood + STANDS);
                 Some((held.who, until))
@@ -1504,6 +1665,9 @@ impl Kept {
         said.waits = waits_for.map(|(who, until)| (Some(who).filter(told), until));
         if u.unwritten {
             u.writes(on, slots, thing, &said, (self.put, waits), &mut out)?;
+        }
+        for id in &all {
+            slots.shuts(*id, u.line.until);
         }
         self.says(thing, said, &mut out);
         Ok(out)

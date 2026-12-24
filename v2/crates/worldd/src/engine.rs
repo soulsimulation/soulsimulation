@@ -15873,7 +15873,8 @@ impl Engine {
         std::mem::take(&mut self.waits)
     }
 
-    /// The lines' part of a tick (#10182), before the acts': `coming` is who walks to a place of a thing.
+    /// The lines' part of a tick (#10182), before the acts' and after [`Engine::lines_asked`]: `coming` is who walks to a
+    /// place of a thing.
     pub(crate) fn lines_tick(
         &mut self,
         live: &Tree,

@@ -1,6 +1,6 @@
 {
  "format": "souls-form-cases/1",
- "about": "eden:bus (core/bus@1): four seats; it goes from stop to stop by itself.",
+ "about": "eden:open_bus (core/open-bus@1): four seats; it goes from stop to stop by itself.",
  "cases": [
   {
    "name": "bus_board_free_seat",
@@ -22,7 +22,7 @@
       ]
      },
      "t1": {
-      "kind": "eden:bus"
+      "kind": "eden:open_bus"
      },
      "b1": {
       "kind": "eden:humanoid",
@@ -75,7 +75,7 @@
       ]
      },
      "t1": {
-      "kind": "eden:bus",
+      "kind": "eden:open_bus",
       "slots": {
        "seat_1": [
         "b2"

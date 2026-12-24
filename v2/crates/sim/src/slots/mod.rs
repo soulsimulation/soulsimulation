@@ -1447,6 +1447,8 @@ struct Calling {
     waits: Micros,
     /// Where it is put down, until its places have followed it there: nobody gets on or off before that.
     to: Option<Vec3>,
+    /// From when on nobody new gets on where it stands, once it waits there ([`Slots::shuts`]).
+    shuts: Option<Micros>,
 }
 
 /// How long before a line leaves its stop a rider may still begin to get off, µs: a few ticks, so that it is never begun
@@ -1646,9 +1648,24 @@ impl Slots {
         waits: Micros,
     ) -> R<()> {
         self.moving(thing, course, home)?;
-        let to = self.calling.get(&thing).and_then(|c| c.to);
-        self.calling.insert(thing, Calling { stops, waits, to });
+        let was = self.calling.get(&thing);
+        let (to, shuts) = (was.and_then(|c| c.to), was.and_then(|c| c.shuts));
+        let now = Calling {
+            stops,
+            waits,
+            to,
+            shuts,
+        };
+        self.calling.insert(thing, now);
         Ok(())
+    }
+
+    /// #10182: from `at` on nobody new gets on `thing` where it stands, however long it waits there for those who are
+    /// getting on or off; `None`: as long as its stop lasts.
+    pub fn shuts(&mut self, thing: Id, at: Option<Micros>) {
+        if let Some(c) = self.calling.get_mut(&thing) {
+            c.shuts = at;
+        }
     }
 
     /// #10182: `thing`, on its way from stop to stop, is put down at `at`. Nobody gets on or off it before its places
@@ -1969,7 +1986,8 @@ impl Slots {
             show(*stop),
             comes.arrives
         );
-        let detail = format!("{words}; next: walk there and ask again as it stands");
+        let held = if held(t) { HELD } else { "" };
+        let detail = format!("{words}{held}; next: walk there and ask again as it stands");
         Err(Told::from(Refusal {
             name: "boarding-frame-away",
             detail,
@@ -5409,8 +5427,10 @@ fn off_its_call(
 ) -> Option<Away> {
     let put = line.to.is_none() && t.at(now).is_ok_and(|(p, v)| p == home && v == Vec3::ZERO);
     let stopped = t.stopped(now).ok().flatten();
+    // Whoever gets off needs no time of its stop left: it waits for them. Nobody new gets on once its wait is over.
+    let shut = left > 0 && line.shuts.is_some_and(|at| now >= at);
     let open = match stopped {
-        Some(s) => s.left >= left.max(LEAVING),
+        Some(s) => s.left >= left.max(LEAVING) && !shut,
         // It stands between two stops: its riders may get off there, nobody gets on.
         None => left == 0,
     };
@@ -5428,12 +5448,17 @@ fn off_its_call(
     } else {
         "is on its way"
     };
+    let held = if stopped.is_none() && held(t) {
+        HELD
+    } else {
+        ""
+    };
     Some(match comes {
         Some(c) => {
             let at = c.arrives.max(now);
             let s = secs_until(at, now);
             let words = format!(
-                "{} {how}; it stands at its next stop{} in {s} s, at {at} us",
+                "{} {how}; it stands at its next stop{} in {s} s, at {at} us{held}",
                 show(thing),
                 stop(c.station)
             );
@@ -5442,6 +5467,14 @@ fn off_its_call(
         None => (format!("{} {how}", show(thing)), None),
     })
 }
+
+/// Whether a thing on `t` is kept standing, or brakes for it, by what is before it or by who gets on or off.
+fn held(t: &crate::courses::Table) -> bool {
+    t.clock.is_some_and(|c| c.to == 0)
+}
+
+/// What is said then of the times of its next stops.
+const HELD: &str = " at the soonest: it stands now for somebody or something, and is later by as long as that lasts";
 
 /// The words a refusal adds for a run away from its own stop: when it is back there, world µs, so a client can time
 /// itself, and in how many seconds, the words a Soul waits by (#8184).
