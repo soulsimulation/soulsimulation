@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { HALL_DEEP, hallPlan } from './hall-light.ts';
 import { VolumeFill, volumeGrid, type VolumeBox } from './light-volume.ts';
 import { ShellMask, type ShellPart } from './shell-mask.ts';
-import { commonLevel, FADED, GroundLight, groundAhead, groundLight, type GroundLightNow, AHEAD, WALLS_UP, groundMiddle, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged, leftAt, lostAt, wideAt } from './ground-light.ts';
+import { commonLevel, FADED, floorLight, GroundLight, groundAhead, groundLight, type GroundLightNow, AHEAD, WALLS_UP, groundMiddle, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged, leftAt, lostAt, wideAt } from './ground-light.ts';
 import './index.ts';
 import { lookPatches, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -73,6 +73,11 @@ void test('one lookup in every lit material on full, none on phones, and off by 
   assert.equal(patch.applies(new THREE.MeshBasicMaterial(), null, resolveLook('full', world), 'full'), false);
   const land = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial()); land.name = 'far land: ground';
   assert.equal(patch.applies(land.material, land, resolveLook('full', world), 'full'), false, 'the ground gets none, and has no sampler left for it');
+  const floor = lookPatches().find((p) => p.id === 'floor-light')!, text = { fragmentShader: THREE.ShaderLib.standard.fragmentShader, vertexShader: THREE.ShaderLib.standard.vertexShader, uniforms: {} } as unknown as Parameters<NonNullable<typeof patch.patch>>[0];
+  assert.equal(floor.applies(land.material, land, resolveLook('full', world), 'full'), false, 'nor the hall\'s light, until it wears the look\'s own surface, whose picture carries it'); assert.equal(floor.applies(lit, null, resolveLook('full', world), 'full'), false);
+  assert.equal(floor.applies(land.material, land, resolveLook('phone', world), 'phone'), false); assert.equal(floor.patch!(text, { material: lit, record: resolveLook('full', world), tier: 'full' }), true);
+  assert.equal(text.fragmentShader.match(/\bsampler\w+/g)?.length, THREE.ShaderLib.standard.fragmentShader.match(/\bsampler\w+/g)?.length, 'without one more texture where it has none to spare'); assert.match(text.vertexShader, /vFloorLight = texelFetch\( uGroundBend/);
+  assert.equal(floor.uniforms!.uGroundBend, lookPatches().find((p) => p.id === 'ground')!.uniforms!.uGroundBend, 'the same picture, one unit');
   for (const name of ['standard', 'lambert', 'phong', 'toon'] as const) {
     const shader = { fragmentShader: THREE.ShaderLib[name].fragmentShader, vertexShader: THREE.ShaderLib[name].vertexShader, uniforms: {} } as Parameters<NonNullable<typeof patch.patch>>[0];
     assert.equal(patch.patch!(shader, { material: lit, record: resolveLook('full', world), tier: 'full' }), true, name);
@@ -205,4 +210,17 @@ void test('what the lamps give a hall beyond the reach of their grid: with it, a
   }
   assert.deepEqual([0, 20, 40, -3].map((up) => +leftAt(up, 20).toFixed(3)), [1, 0.5, 0.333, 1]);
   assert.equal(lostAt(0, reach), 0); assert.ok(Math.abs(lostAt(reach, reach) - 1) < 1e-9 && Math.abs(lostAt(99, reach) - 1) < 1e-9);
+});
+
+void test('the floor\'s light goes into the picture the ground shows now, once for each new light and each new picture', () => {
+  const light = new GroundLight(), copies: THREE.Texture[] = [], renderer = { getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, setRenderTarget() {}, copyTextureToTexture: (_from: THREE.Texture, into: THREE.Texture) => { copies.push(into); } } as unknown as THREE.WebGLRenderer;
+  const inner = light as unknown as { ready: boolean; hall: unknown; walled: number; sentNew: boolean }, [a, b] = [new THREE.Texture(), new THREE.Texture()], bend = floorLight.uGroundBend, sun = new THREE.DirectionalLight('#ffffff', 3); sun.position.set(0, 1, 0);
+  const frame = (tuning: object = { wallsDay: 2.5 }) => { light.lightFloor({ renderer, light: { sun } as GroundLightNow['light'], tuning: tuning as GroundLightNow['tuning'] }); return floorLight.uFloorPart.value; };
+  assert.equal(frame(), 0, 'no picture yet'); bend.value = a; assert.equal(frame(), 0, 'no hall yet');
+  inner.ready = true; inner.walled = 1; inner.hall = { lit: true, mask: { box: [0, 0, 0, 2, 2, 2], grid: { nx: 2, ny: 2, nz: 2, dx: 1, dy: 1, dz: 1 } }, plan: { nx: 2, nz: 2, data: new Float32Array(8).fill(1), middle: new THREE.Vector3(1, 1, 1) } };
+  assert.equal(frame(), 1); frame(); assert.deepEqual(copies, [a]);
+  inner.sentNew = true; frame(); bend.value = b; assert.equal(frame(), 1); assert.deepEqual(copies, [a, a, b]);
+  assert.equal(floorLight.uFloorHow.value.y, 1, 'as bright as what stands on it'); frame({ wallsDay: 2.5, floorDay: 1 }); assert.ok(Math.abs(floorLight.uFloorHow.value.y - 0.4) < 1e-9);
+  sun.intensity = 0; frame({ wallsDay: 2.5, floorDay: 1 }); assert.equal(floorLight.uFloorHow.value.y, 1, 'at night there is one light for both');
+  inner.walled = 0.25; assert.equal(frame(), 0.25, 'comes with the walls\' light'); inner.hall = null; bend.value = a; assert.equal(frame(), 0, 'out of the hall the picture has its own number there'); bend.value = null;
 });

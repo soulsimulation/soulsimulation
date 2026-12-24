@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { floorSeen, HALL_GLSL, hallPlan, onDome, onWalls, SEEN, SUM_SHELL_GLSL, thickPanes } from './hall-light.ts';
+import { floorSeen, HALL_GLSL, hallPlan, onDome, onWalls, outline, SEEN, SUM_SHELL_GLSL, thickPanes, WAYS } from './hall-light.ts';
 
 const colour = (r: number, g = r, b = r) => new THREE.Color(r, g, b);
 /** A function of numbers out of a shader's text, to be run here. */
@@ -26,6 +26,13 @@ void test('under a wall that leans out is the open, at its foot inside the hall,
   const plan = hallPlan({ at, fits: (x, y, z) => !!at(x, y, z) && far(x, z) < 15, outside, box: [-40, 0, -40, 40, 16, 40], grid: { nx: 80, ny: 8, nz: 80, dx: 1, dy: 2, dz: 1 } })!, share = (x: number, z: number) => plan.data[(Math.floor(z + 40) * 80 + Math.floor(x + 40)) * 2];
   for (const [x, z] of [[-1, 0], [0, 1], [0, -1]]) { assert.ok(share(18.9 * x, 18.9 * z) > 0.95, 'a metre inside'); assert.ok(share(23.1 * x, 23.1 * z) < 0.05, 'a metre outside'); }
   assert.ok(share(5.5, 0.5) > 0.9 && share(35.5, 0.5) < 0.1 && Math.abs(share(21.5, 0.5) - 0.5) < 0.3, 'through the door');
+  // and the same out of the outline's few numbers
+  const sides = outline(plan, { box: [-40, 0, -40, 40, 16, 40], grid: { nx: 80, ny: 8, nz: 80, dx: 1, dy: 2, dz: 1 } }), of = (x: number, z: number) => {
+    const dx = x - plan.middle.x, dz = z - plan.middle.z, way = ((Math.atan2(dz, dx) / (2 * Math.PI) + 1) % 1) * WAYS, n = Math.floor(way) % WAYS, m = (n + 1) % WAYS, t = way % 1, [r, w] = [0, 1].map((i) => sides[n * 2 + i] * (1 - t) + sides[m * 2 + i] * t);
+    return 1 - THREE.MathUtils.smoothstep(Math.hypot(dx, dz), r - w, r + w);
+  };
+  for (let a = 0.6; a < 5.7; a += 0.1) { assert.ok(of(18 * Math.cos(a), 18 * Math.sin(a)) > 0.9, `inside at ${a.toFixed(1)}`); assert.ok(of(24 * Math.cos(a), 24 * Math.sin(a)) < 0.1, `outside at ${a.toFixed(1)}`); }
+  for (const x of [5.5, 12.5, 18.5, 21.5, 26.5, 35.5]) assert.ok(Math.abs(of(x, 0.5) - share(x, 0.5)) < 0.15, `through the door at ${x}: ${of(x, 0.5).toFixed(2)}, ${share(x, 0.5).toFixed(2)}`);
   let most = 0; for (let z = -39.5; z < 39; z++) for (let x = -39.5; x < 39; x++) for (const [a, b] of [[1, 0], [0, 1]]) if (!wall(x, 1, z) && !wall(x + a, 1, z + b)) most = Math.max(most, Math.abs(share(x, z) - share(x + a, z + b)));
   assert.ok(most <= 0.1 + 1e-6, `from one metre to the next ${most}`);
 });

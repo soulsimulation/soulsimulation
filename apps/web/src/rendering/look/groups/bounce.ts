@@ -1,7 +1,7 @@
 // #9945: light from surfaces the sun and the lamps fall on. The ground around the viewer is lit in a small map of its own
 // (../ground-light.ts), and every lit material reads once what comes up from it. `full` only.
 import * as THREE from 'three';
-import { GROUND_LIGHT_GLSL, GroundLight, groundLight } from '../ground-light.ts';
+import { FLOOR_LIGHT_GLSL, FLOOR_VERTEX_GLSL, FLOOR_VERTEX_MAIN, floorLight, GROUND_LIGHT_GLSL, GroundLight, groundLight } from '../ground-light.ts';
 import { insertShaderText } from '../material-hooks.ts';
 import { lookPatches, registerLookFrame, registerLookPatch, type LookPatch } from '../registry.ts';
 import { lookMatches } from './subjects.ts';
@@ -28,6 +28,12 @@ export const bounce = {
   wallsDay: 1,
   /** And its colour, times this. */
   wallsHue: '#ffffff',
+  /** How much of the hall's light its floor gets in place of the open sky's; 0: the floor is lit as the open is. */
+  floor: 1,
+  /** `wallsDay` for the floor; not set: the same, and floor and things are lit alike. */
+  floorDay: undefined as number | undefined,
+  /** How much of that light's colour the floor shows, at the same brightness: 1 as it falls, 0 the colour of the open sky's. */
+  floorColour: 1,
   /** Metres of ground in the map, along a side. The light from it fades out a third of that away from the viewer; there
    *  the sky's light keeps its one colour of ground (#9591). */
   across: 128,
@@ -71,7 +77,38 @@ if ( uGroundLightOn > 0.0 ) {
 #endif`, 'before'),
 });
 
+// The ground of a closed hall: the hall's light from above in place of the open sky's, as for all that stands on it.
+registerLookPatch({
+  id: 'floor-light', order: 141, uniforms: floorLight,
+  applies: (m: Lit, object, record, tier) => tier === 'full' && record.bounce.strength > 0 && record.bounce.walls > 0 && record.bounce.floor > 0 && record.volume.shell.length > 0 && wearsGround(m, object, record, tier),
+  patch: (shader) => THREE.ShaderChunk.common.includes('varying vec3 vEdenNightWorld;')
+    && insertShaderText(shader, 'vertexShader', '#include <common>', FLOOR_VERTEX_GLSL) && insertShaderText(shader, 'vertexShader', '#include <begin_vertex>', FLOOR_VERTEX_MAIN)
+    && insertShaderText(shader, 'fragmentShader', '#include <common>', FLOOR_LIGHT_GLSL)
+    && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', /* glsl */`#if defined( RE_IndirectDiffuse )
+if ( uGroundLightOn > 0.0 ) {
+	// the shape's own side, not a grain's: shade a grain would glitter
+	float floorUp = 0.5 + 0.5 * transformNormalByInverseViewMatrix( nonPerturbedNormal, viewMatrix ).y, floorHall = floorInHall( vEdenNightWorld ) * floorUp;
+	vec3 floorSky = vec3( 0.0 ), floorSees = diffuseColor.rgb * vec3( 0.2126, 0.7152, 0.0722 );
+	#if NUM_HEMI_LIGHTS > 0
+	for ( int i = 0; i < NUM_HEMI_LIGHTS; i ++ ) floorSky += getHemisphereLightIrradiance( hemisphereLights[ i ], normal );
+	#endif
+	irradiance = max( vec3( 0.0 ), irradiance - floorSky * floorHall );
+	#if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM )
+	vec3 floorHas = floorFrom( floorSky + iblIrradiance, vFloorLight, floorSees, uFloorHow );
+	iblIrradiance = mix( iblIrradiance, floorHas, floorHall );
+	#else
+	irradiance += floorFrom( floorSky, vFloorLight, floorSees, uFloorHow ) * floorHall;
+	#endif
+}
+#endif`, 'before'),
+});
+
 let mine: GroundLight | null = null;
+registerLookFrame({
+  id: 'floor-light', order: 62,   // after the ground's own pictures, one of which carries it
+  start: () => () => {},
+  frame({ renderer, light, record: { bounce: tuning } }) { mine?.lightFloor({ renderer, light, tuning }); },
+});
 let weighed: readonly { weight: number }[] = [], weight = 0;
 const weightOf = (all: readonly { weight: number }[]) => { if (all !== weighed) { weighed = all; weight = all.reduce((s, l) => s + l.weight, 0); } return weight; };
 registerLookFrame({

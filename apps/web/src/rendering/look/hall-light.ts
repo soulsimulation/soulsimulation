@@ -57,6 +57,28 @@ export function* planHall(mask: MaskToPlan): Generator<void, HallPlan | null> {
   const at = (sure.length ? sure : columns).reduce((a, b) => (Math.hypot(b.x - x, b.z - z) < Math.hypot(a.x - x, a.z - z) ? b : a));
   return { nx, ny, nz, data, deep: yield* howDeep(cells, [nx, ny, nz], mask.grid), middle: new THREE.Vector3(at.x, box[1] + at.low + 0.3 * (at.top - at.low), at.z), floor: all * dx * dz, high: Math.max(...columns.map((c) => c.top - c.low)) };
 }
+/** How many ways out of the middle the outline has. */
+export const WAYS = 48;
+/** The hall from above in few numbers, for what has no texture left to read the plan from: two for each of `WAYS` directions
+ *  out of its middle, the metres to where a place is half of the hall, and to either side of that how far it takes to be all
+ *  of it or nothing: little at a wall, much at a door. A hall that bends round a corner comes out as far as its far end. */
+export function outline({ nx, nz, data, middle }: Pick<HallPlan, 'nx' | 'nz' | 'data' | 'middle'>, { box, grid: { dx, dz } }: Pick<ShellMask, 'box' | 'grid'>): Float32Array {
+  const out = new Float32Array(WAYS * 2), far = Math.hypot(nx * dx, nz * dz), step = Math.min(dx, dz) / 2;
+  const share = (x: number, z: number) => { const i = Math.floor((x - box[0]) / dx), k = Math.floor((z - box[2]) / dz); return i < 0 || k < 0 || i >= nx || k >= nz ? 0 : data[(k * nx + i) * 2]; };
+  for (let n = 0; n < WAYS; n++) {
+    const a = n / WAYS * 2 * Math.PI, last = [0, 0, 0];   // the last place that is nearly all, half and hardly any of the hall
+    for (let d = 0; d < far; d += step) { const s = share(middle.x + Math.cos(a) * d, middle.z + Math.sin(a) * d); [0.9, 0.5, 0.1].forEach((least, i) => { if (s >= least) last[i] = d; }); }
+    out[n * 2] = last[1] + step / 2; out[n * 2 + 1] = Math.max(step, (last[2] - last[0]) / 1.2);   // a smooth step is at 0.1 and 0.9 a fifth from its ends
+  }
+  return out;
+}
+/** GLSL: how much of that hall `xz` is, 0 to 1. `sides`: x the metres, y the softness. */
+export const OUTLINE_GLSL = /* glsl */`
+float inOutline( vec2 out_, vec2 sides[ ${WAYS} ] ) {
+  float away = length( out_ ), way = fract( atan( out_.y, out_.x ) / 6.2831853 + 1.0 ) * ${WAYS.toFixed(1)}; int n = int( way ) % ${WAYS};
+  vec2 side = mix( sides[ n ], sides[ ( n + 1 ) % ${WAYS} ], fract( way ) );
+  return 1.0 - smoothstep( side.x - side.y, side.x + side.y, away );
+}`;
 /** What a cell is: a wall (0), the hall, the open, sealed off by the ball and not yet told apart, or sealed off and nearer to the open. */
 const HERE = 1, OPEN = 2, SEALED = 3, TIGHT = 4;
 /** Cells looked through before the page may go on. */
