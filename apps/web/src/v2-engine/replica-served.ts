@@ -3,7 +3,7 @@
 // world routed to v2 (`<world>/replica.js` and `replica_bg.wasm`, the deployed v2 client's own files; the launcher's
 // cutover.mjs), so its bytes are always the running world's. The page's reader (reader.ts) posts that address to the
 // worker before the stream; it is taken here, ahead of the worker's own handler.
-type Replica = { default: () => Promise<unknown>; StreamPlayer: unknown; readPointer: unknown; historyAt: unknown; historyTimeline: unknown; courseAt: unknown; groundSheet?: unknown; groundSquare?: unknown };
+type Replica = { default: () => Promise<unknown>; StreamPlayer: unknown; readPointer: unknown; historyAt: unknown; historyTimeline: unknown; courseAt: unknown; groundSheet?: unknown; groundSquare?: unknown; roamAt?: unknown };
 
 let address: (url: string) => void = () => {};
 const served = new Promise<string>((y) => { address = y; });
@@ -33,6 +33,9 @@ export let courseAt: any;
 export let groundSheet: any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export let groundSquare: any;
+/** #10179: where a thing the world itself moves is (source/moving.ts); absent in an older world's copy. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export let roamAt: any;
 
 /** #4986 review: a CDN copy whose module has not loaded this long after the worker asked is taken as hung, and the
  *  origin's copy is loaded instead. 8 s, as the page's own (phased-entry.ts APP_CDN_HANG_MS): replica.js is the small
@@ -56,5 +59,5 @@ export default async function init(): Promise<void> {
     if (!/^\/(?!\/)[A-Za-z0-9._/-]+\/replica\.js$/.test(origin) || origin.includes('..')) throw error;
     return load(new URL(origin, location.origin).href);
   }));
-  ({ StreamPlayer, readPointer, historyAt, historyTimeline, courseAt, groundSheet, groundSquare } = m);
+  ({ StreamPlayer, readPointer, historyAt, historyTimeline, courseAt, groundSheet, groundSquare, roamAt } = m);
 }

@@ -1166,6 +1166,8 @@ pub struct Engine {
     joined_clearances: BTreeMap<Id, steps::JoinedClearance>,
     /// The working places of each joined build that a body kept a member off (#9185).
     stations_off: BTreeMap<Id, Vec<steps::StationOff>>,
+    /// By plan, the part its joined build's crew is on its way to lift (#9142).
+    choices: BTreeMap<Id, steps::Choice>,
     /// #9983: the builds in which what a leaving member holds could not be laid down, and what each goes on to bring
     /// instead ([`Engine::decide_bracing`]).
     bracing: BTreeMap<Id, steps::Bracing>,
@@ -4435,6 +4437,7 @@ impl Engine {
             counted: BTreeMap::new(),
             room_checks: BTreeMap::new(),
             stations_off: BTreeMap::new(),
+            choices: BTreeMap::new(),
             bracing: BTreeMap::new(),
             turns: BTreeMap::new(),
             joined_clearances: BTreeMap::new(),

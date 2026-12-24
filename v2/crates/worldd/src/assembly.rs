@@ -1418,6 +1418,9 @@ struct Skipped {
     filled: Option<usize>,
     /// #6034: what stood or lay about its way then.
     about: Option<About>,
+    /// #9142: the parts its crews had no way there with. Another like them may lie where there is one: empty where it is
+    /// passed over for any part.
+    no_way: std::collections::BTreeSet<Id>,
 }
 
 /// What may have shut a crew's way round (#6034), as it was when its place was passed over: the search names only what is
@@ -7522,6 +7525,7 @@ impl Assembly {
                 again,
                 filled: None,
                 about: None,
+                no_way: std::collections::BTreeSet::new(),
             },
         );
         refusal
@@ -7578,6 +7582,10 @@ impl Assembly {
             stood,
             again,
             filled: Some(filled(tree, plan)),
+            no_way: (self.no_way(plan, slot).into_iter().flatten())
+                .chain(&about.ours)
+                .copied()
+                .collect(),
             about: Some(about),
         };
         self.skipped.insert((plan, slot), skipped);
@@ -7621,6 +7629,19 @@ impl Assembly {
     /// What the build says of place `slot` of `plan` while it is passed over.
     pub(crate) fn skipped(&self, plan: Id, slot: u64) -> Option<&Stated> {
         self.skipped.get(&(plan, slot)).map(|s| &s.said)
+    }
+
+    /// [`Assembly::skipped`] for a crew whose part is `part`: a place passed over because there was no way to it with
+    /// others is open to this one (#9142).
+    pub(crate) fn skipped_with(&self, plan: Id, slot: u64, part: Id) -> Option<&Stated> {
+        self.skipped(plan, slot)
+            .filter(|_| self.no_way(plan, slot).is_none_or(|n| n.contains(&part)))
+    }
+
+    /// The parts there was no way with to place `slot` of `plan`, while it is passed over for that.
+    pub(crate) fn no_way(&self, plan: Id, slot: u64) -> Option<&std::collections::BTreeSet<Id>> {
+        let skipped = self.skipped.get(&(plan, slot))?;
+        Some(&skipped.no_way).filter(|n| !n.is_empty())
     }
 
     /// Pair the current pass with the stock the worker actually stood on.
@@ -8489,12 +8510,21 @@ mod tests {
         let joins = std::collections::BTreeSet::from([a]);
         let about = About::new(&w.tree, w.crew, [], Vec::new(), 0);
         let place = (plan, slot);
+        let again = reason.clone();
         let said = (w.asm).skip_no_way(&w.tree, place, reason, joins.clone(), None, about);
         let until = "passed over until something about its way has moved, another place is filled or emptied, or a member joins: no way";
         assert!(said.detail.ends_with(until), "{said:?}");
         w.asm
             .retry_skipped(&w.tree, plan, &joins, &|_| None, 60 * TRIED_AGAIN_AFTER);
         assert!(w.asm.skipped(plan, slot).is_some());
+        // #9142: it is open to another part than the one there was no way with, until that one had none either
+        let (tried, other) = (w.crew, w.holders[0]);
+        assert!(w.asm.skipped_with(plan, slot, tried).is_some());
+        assert!(w.asm.skipped_with(plan, slot, other).is_none());
+        let about = About::new(&w.tree, other, [], Vec::new(), 0);
+        (w.asm).skip_no_way(&w.tree, place, again, joins.clone(), None, about);
+        assert!(w.asm.skipped_with(plan, slot, tried).is_some());
+        assert!(w.asm.skipped_with(plan, slot, other).is_some());
         let was = w.asm.skipped.get_mut(&(plan, slot)).unwrap();
         was.filled = was.filled.map(|n| n + 1);
         w.asm.retry_skipped(&w.tree, plan, &joins, &|_| None, 0);
