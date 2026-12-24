@@ -298,12 +298,18 @@ impl Under {
         self.read[1] = to;
         let tops = on.town.open_ground().and_then(|(_, tops)| tops);
         let own = self.table().at(on.now).map_or(0, |(p, _)| p.y);
-        let height = |p: Xz| tops.as_ref().and_then(|t| t.height_at(p[0], p[1])).unwrap_or(own);
+        let height = |p: Xz| {
+            tops.as_ref()
+                .and_then(|t| t.height_at(p[0], p[1]))
+                .unwrap_or(own)
+        };
         for (begins, way) in self.over([from, to]) {
             let [lo, hi] = way.bounds;
             let boxes = on.town.boxes_near([lo[0], lo[1], hi[0], hi[1]], thing);
             let boxes: Vec<(Id, &Solid)> = boxes.collect();
-            if let Some((by, whose)) = lines::blocked(&self.going.make, &way, &boxes, self.top, height) {
+            if let Some((by, whose)) =
+                lines::blocked(&self.going.make, &way, &boxes, self.top, height)
+            {
                 self.wall = Some((begins + by, whose));
                 return;
             }
@@ -357,7 +363,9 @@ fn drawn(live: &Tree, h: Handle, ground: Handle, n: &NodeRef<'_>) -> Option<Draw
         .iter()
         .map(|r| {
             let Value::Array(r) = r else { return None };
-            let p = x.point(Vec3::new(um(r.first()?)?, 0, um(r.get(1)?)?)).ok()?;
+            let p = x
+                .point(Vec3::new(um(r.first()?)?, 0, um(r.get(1)?)?))
+                .ok()?;
             Some([p.x, p.z])
         })
         .collect::<Option<Vec<Xz>>>()?;
@@ -581,7 +589,10 @@ impl Kept {
                 calls: calls.collect(),
                 at: said.at,
                 waiting: said.waits.filter(|_| said.at.is_some()).map(|(who, _)| who),
-                until: said.waits.filter(|_| said.at.is_some()).and_then(|(_, until)| until),
+                until: said
+                    .waits
+                    .filter(|_| said.at.is_some())
+                    .and_then(|(_, until)| until),
                 wake: Micros::MIN,
             };
             let as_laid = same.is_some_and(|(laid, calls)| {
@@ -598,10 +609,13 @@ impl Kept {
                 && slots.calls(thing, &under.course, put, stops, waits).is_ok()
             {
                 // It stood between two stops for this one, put down there or not yet.
-                under.held = said.waits.filter(|_| said.at.is_none()).map(|(who, until)| Held {
-                    down: until.is_none(),
-                    ..Held::by(who, on.now)
-                });
+                under.held = said
+                    .waits
+                    .filter(|_| said.at.is_none())
+                    .map(|(who, until)| Held {
+                        down: until.is_none(),
+                        ..Held::by(who, on.now)
+                    });
                 kept.under = Some(under);
                 // One that was braking to be laid again when the world closed is.
                 kept.lay = !as_laid || (stands && said.waits.is_none());
@@ -614,9 +628,7 @@ impl Kept {
     /// Whether the tree has what is kept of it, and `with` for its course.
     fn stands_written(&self, live: &Tree, thing: Id, with: Option<&Course>) -> bool {
         let (course, said, put) = written(live, thing);
-        course.as_ref() == with
-            && said.unwrap_or_default() == self.said
-            && put == self.put
+        course.as_ref() == with && said.unwrap_or_default() == self.said && put == self.put
     }
 }
 
@@ -635,7 +647,11 @@ impl Found {
         };
         let own = placed(on.live, thing)?.0.position.y;
         let tops = on.town.open_ground().and_then(|(_, tops)| tops);
-        let height = |p: Xz| tops.as_ref().and_then(|t| t.height_at(p[0], p[1])).unwrap_or(own);
+        let height = |p: Xz| {
+            tops.as_ref()
+                .and_then(|t| t.height_at(p[0], p[1]))
+                .unwrap_or(own)
+        };
         let at: Vec<Xz> = self.stops.iter().map(|(_, p)| *p).collect();
         let laid = lines::lay(&self.section, &self.make, self.door, way, &at, height)?;
         let calls = laid.calls.iter().map(|c| Said {
@@ -717,7 +733,9 @@ impl Lines {
     }
 
     fn under_way(&self) -> impl Iterator<Item = (Id, &Under)> {
-        self.kept.iter().filter_map(|(&id, k)| Some((id, k.under.as_ref()?)))
+        self.kept
+            .iter()
+            .filter_map(|(&id, k)| Some((id, k.under.as_ref()?)))
     }
 
     /// Where each one under way is at `at`, and how far about there anything has to be for it to matter now, µm.
@@ -752,7 +770,11 @@ impl Lines {
         };
         self.under_way()
             .filter(|(_, u)| asked(u))
-            .flat_map(|(id, u)| u.over(u.going.span(at)).into_iter().map(move |(_, s)| (id, s)))
+            .flat_map(|(id, u)| {
+                u.over(u.going.span(at))
+                    .into_iter()
+                    .map(move |(_, s)| (id, s))
+            })
             .collect()
     }
 
@@ -835,7 +857,12 @@ impl Kept {
                 let line = [[l.from.x, l.from.z], [l.to.x, l.to.z]];
                 lines::off(&line, p) < far + r
             });
-            near.any(|l| u.going.over([l.start, l.start + l.dur]).nearer(p, r).is_some())
+            near.any(|l| {
+                u.going
+                    .over([l.start, l.start + l.dur])
+                    .nearer(p, r)
+                    .is_some()
+            })
         };
         standing().into_iter().any(|(p, r)| on(p, r))
     }
