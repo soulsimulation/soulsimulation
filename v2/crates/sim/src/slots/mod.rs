@@ -1034,9 +1034,13 @@ pub fn slot_taken(thing: Id, slot: u64, most: usize) -> Refusal {
     }
 }
 
+/// What a rise is told while its body is still on its way into its place, on foot or on its way down.
+pub const ON_ITS_WAY: &str =
+    "you are still on your way into your place; next: wait until you are in it, then rise";
+
 /// The refusal `not-seated` of a rise by a body in no place, or `on_way` (into its place, or out of it): what is so, and
 /// what to do next.
-fn not_seated(on_way: Option<&'static str>) -> Refusal {
+pub fn not_seated(on_way: Option<&'static str>) -> Refusal {
     Refusal {
         name: "not-seated",
         detail: on_way
@@ -1133,7 +1137,7 @@ pub fn placed_off(
     if let Ok(b) = floor.place_built(id, frame, at, facing, build) {
         return Ok(b);
     }
-    let Some((_, to)) = crate::ground::exits::nearest(floor.pieces(), at) else {
+    let Some((_, to)) = floor.nearest(at) else {
         return refuse("off-surface", format!("({}, {}) µm: no ground", at.x, at.z));
     };
     let mut b = floor.place_built(id, frame, to, facing, build)?;
@@ -1441,6 +1445,27 @@ struct Hold {
     state: State,
 }
 
+/// What the slots know of a thing that goes from stop to stop ([`Slots::calls`]).
+#[derive(Clone, Debug)]
+struct Calling {
+    /// The stops of a lap: each one's station of its course, the thing it stands at there, and that thing's place in the
+    /// frame the course is in.
+    stops: Vec<(usize, Id, Vec3)>,
+    /// How long past its time it waits at a stop for one who is on the way to it, µs.
+    waits: Micros,
+    /// Where it is put down, until its places have followed it there: nobody gets on or off before that.
+    to: Option<Vec3>,
+    /// From when on nobody new gets on where it stands, once it waits there ([`Slots::shuts`]).
+    shuts: Option<Micros>,
+}
+
+/// How near to a stop one is told to wait there, not to walk there, µm.
+const BY_A_STOP: i64 = 12_000_000;
+
+/// How long before a line leaves its stop a rider may still begin to get off, µs: a few ticks, so that it is never begun
+/// in the tick it leaves in. It then waits for them.
+const LEAVING: Micros = 200_000;
+
 /// The claim that holds a seated body's legs and stance: no timer, nothing cancels it; [`Slots::rise`] ends it.
 pub fn seated_shape() -> SkillShape {
     SkillShape {
@@ -1481,6 +1506,10 @@ pub struct Slots {
     /// The things that move on a course (a punt, #3603): their loaded tracks and their homes. A seat on one is taken
     /// only while it stands at its home with time to cross left, and left only there.
     moving: BTreeMap<Id, (crate::courses::Table, Vec3)>,
+    /// Those of them that go from stop to stop (#10182): got on and off wherever they are put down.
+    calling: BTreeMap<Id, Calling>,
+    /// Those of them somebody drives (#4932): nobody gets on or off one until it is put down.
+    driven: BTreeSet<Id>,
     /// The seats that move with their cabin (N14): each one's loaded run, and the seat as it stands at each station
     /// where riders get on and off.
     runs: BTreeMap<Key, Run>,
@@ -1613,7 +1642,144 @@ impl Slots {
     /// course that does not load is refused by its own name.
     pub fn moving(&mut self, thing: Id, course: &crate::courses::Course, home: Vec3) -> R<()> {
         self.moving.insert(thing, (course.load()?, home));
+        self.driven.remove(&thing);
         Ok(())
+    }
+
+    /// #10182: thing `thing` goes from stop to stop on `course`, last put down at `home`. `stops`: the station of each
+    /// stop, the thing it stands at there and that thing's place; `waits`: how long it waits there for one on the way to
+    /// it. It is got on and off where it was last put down ([`Slots::puts`]) while it stands there: at any of its stops,
+    /// and off only where it stands between two of them. Called again when its course changes.
+    pub fn calls(
+        &mut self,
+        thing: Id,
+        course: &crate::courses::Course,
+        home: Vec3,
+        stops: Vec<(usize, Id, Vec3)>,
+        waits: Micros,
+    ) -> R<()> {
+        self.moving(thing, course, home)?;
+        let was = self.calling.get(&thing);
+        let (to, shuts) = (was.and_then(|c| c.to), was.and_then(|c| c.shuts));
+        let now = Calling {
+            stops,
+            waits,
+            to,
+            shuts,
+        };
+        self.calling.insert(thing, now);
+        Ok(())
+    }
+
+    /// #10182: from `at` on nobody new gets on `thing` where it stands, however long it waits there for those who are
+    /// getting on or off; `None`: as long as its stop lasts.
+    pub fn shuts(&mut self, thing: Id, at: Option<Micros>) {
+        if let Some(c) = self.calling.get_mut(&thing) {
+            c.shuts = at;
+        }
+    }
+
+    /// #10182: `thing`, on its way from stop to stop, is put down at `at`. Nobody gets on or off it before its places
+    /// have followed it there ([`Slots::follow`]).
+    pub fn puts(&mut self, thing: Id, at: Vec3) {
+        if let Some(c) = self.calling.get_mut(&thing) {
+            c.to = Some(at);
+        }
+    }
+
+    /// Whether `thing` was moved, or put down, and its places have not followed it yet ([`Slots::follow`]).
+    pub fn follows(&self, thing: Id) -> bool {
+        self.stale.contains(&thing) || self.calling.get(&thing).is_some_and(|c| c.to.is_some())
+    }
+
+    /// #4932: thing `thing` is driven on `course`, over ground where it may stop anywhere: nobody gets on or off it, at
+    /// its course's end neither, until it is put down there ([`Slots::stands`]). Called again when its course changes.
+    pub fn drives(&mut self, thing: Id, course: &crate::courses::Course) -> R<()> {
+        let end = course.stations.last().map_or(Vec3::ZERO, |s| s.at);
+        self.moving(thing, course, end)?;
+        self.driven.insert(thing);
+        Ok(())
+    }
+
+    /// #4932: thing `thing` moves on no course any more: it stands where it is put down, its places with it
+    /// ([`Slots::follow`]).
+    pub fn stands(&mut self, thing: Id) {
+        self.moving.remove(&thing);
+        self.calling.remove(&thing);
+        self.driven.remove(&thing);
+    }
+
+    /// #4932: where thing `thing` is at `now` while it is driven, in the open ground's frame.
+    pub fn driven_at(&self, thing: Id, now: Micros) -> Option<Vec3> {
+        let (table, _) = self
+            .moving
+            .get(&thing)
+            .filter(|_| self.driven.contains(&thing))?;
+        Some(table.pose(table.phase(now).ok()?.0).0)
+    }
+
+    /// The things that take their riders along over the ground, for [`Slots::near_on_the_way`]: each sort is named here
+    /// and nowhere else. One that goes from stop to stop (#10182) not while it is put down and its places have not
+    /// followed it yet: they are given by where it stood before.
+    fn on_the_way(&self) -> impl Iterator<Item = Id> + '_ {
+        let calling = self.calling.keys().copied();
+        let calling = calling.filter(|&thing| !self.follows(thing));
+        self.driven.iter().copied().chain(calling)
+    }
+
+    /// #4932: whoever sits in a thing on its way is among the near ([`Controller::mark_held`]) where that thing is at
+    /// `now`, not where it was put last: met there, and in nobody's way where it set off. `home` is where the
+    /// world has each thing put, which its places are given by.
+    pub fn near_on_the_way(
+        &self,
+        c: &mut Controller,
+        home: &dyn Fn(Id) -> Option<Vec3>,
+        now: Micros,
+    ) {
+        for thing in self.on_the_way() {
+            if self.held_on(thing).next().is_none() {
+                continue;
+            }
+            let Some(((table, _), home)) = self.moving.get(&thing).zip(home(thing)) else {
+                continue;
+            };
+            let Ok((phase, _)) = table.phase(now) else {
+                continue;
+            };
+            let (is, heading) = table.pose(phase);
+            for (key, h) in self.held_on(thing) {
+                let Some(at) = self.places.get(&seat_of(*key)) else {
+                    continue;
+                };
+                // The place in its thing's own axes, turned as the thing is now.
+                let (from, k) = (
+                    Vec3::new(at.point.x - home.x, 0, at.point.z - home.z),
+                    key.2,
+                );
+                let faces = heading.map_or(Ok(at.facing), Quat::from_yaw_mdeg);
+                let own = at.facing.unrotate(from);
+                let own = own.map(|o| Vec3::new(o.x + at.spot(k).x, 0, o.z + at.spot(k).z));
+                if let Ok(o) = own.and_then(|o| faces?.rotate(o)) {
+                    c.mark_held(h.body, at.floor, [is.x + o.x, is.z + o.z]);
+                }
+            }
+        }
+    }
+
+    /// The body that has the place `slot` of `thing`, and whether it is settled there: not on its way into it or out of
+    /// it.
+    pub fn in_place(&self, thing: Id, slot: u64) -> Option<(Id, bool)> {
+        let mut at = self.held.range((thing, slot, 0)..=(thing, slot, u32::MAX));
+        at.next()
+            .map(|(_, h)| (h.body, matches!(h.state, State::Seated(_))))
+    }
+
+    /// The first body on its way into a place of `thing` or out of it.
+    pub fn unsettled(&self, thing: Id) -> Option<Id> {
+        let (_, h) = self
+            .held_on(thing)
+            .find(|(_, h)| !matches!(h.state, State::Seated(_)))?;
+        Some(h.body)
     }
 
     /// Thing `thing`, a ride that flies a loop from its stop with no course in the tree (a world seeded before its rides
@@ -1806,7 +1972,18 @@ impl Slots {
     /// how many whole seconds it does, when its course brings it back; `None` while it does, or does not move.
     fn off_its_stop(&self, thing: Id, now: Micros, left: Micros) -> Option<Away> {
         let (t, home) = self.moving.get(&thing)?;
+        if self.driven.contains(&thing) {
+            let words = format!(
+                "{} is on its way: nobody gets on or off it until it stands; next: a rider stops it anywhere with \
+                 carrier:stop, and then rises",
+                show(thing)
+            );
+            return Some((words, None));
+        }
         let now = self.judged(now);
+        if let Some(line) = self.calling.get(&thing) {
+            return off_its_call(thing, line, (t, *home), now, left);
+        }
         let here = t.at(now).map(|(p, _)| p);
         match (t.stopped(now), here) {
             (Ok(Some(s)), Ok(p)) if s.left >= left && p == *home => None,
@@ -1829,6 +2006,78 @@ impl Slots {
             None => Ok(()),
             Some((words, wait)) => Err(wait_told("boarding-frame-away", words, wait)),
         }
+    }
+
+    /// [`Slots::boardable`] of one who asks from `from`, in the frame the thing's course is in (#10182): a thing that goes
+    /// from stop to stop is walked to only where it stands long enough for that walk, at `speed` µm a second; else the
+    /// refusal names the stop nearest to the asker, and when it stands there.
+    pub fn boardable_from(
+        &self,
+        thing: Id,
+        now: Micros,
+        from: Vec3,
+        speed: i64,
+    ) -> Result<(), Told> {
+        let (Some((t, home)), Some(line)) = (self.moving.get(&thing), self.calling.get(&thing))
+        else {
+            return self.boardable(thing, now);
+        };
+        let at = self.judged(now);
+        let away = |p: &Vec3| {
+            let d = [p.x - from.x, p.z - from.z].map(i128::from);
+            (d[0] * d[0] + d[1] * d[1]).isqrt() as i64
+        };
+        let left = t.stopped(at).ok().flatten().map_or(0, |s| s.left);
+        let walk = (i128::from(away(home)) * 1_000_000 / i128::from(speed.max(1))) as i64;
+        let here = self.off_its_stop(thing, now, crate::links::boarding::CROSSING);
+        if here.is_none() && walk <= left.saturating_add(line.waits) {
+            return Ok(());
+        }
+        let Some((_, stop, place)) = line.stops.iter().min_by_key(|(.., p)| away(p)) else {
+            return self.boardable(thing, now);
+        };
+        // The next time it stands there that leaves room for the walk, and to cross.
+        let far = away(place);
+        let walk = (i128::from(far) * 1_000_000 / i128::from(speed.max(1))) as i64;
+        let same = |k: &usize| line.stops.iter().any(|(j, s, _)| j == k && s == stop);
+        let comes = (t.next(at, None, 2 * line.stops.len()).into_iter())
+            .filter(|s| same(&s.station) && s.arrives > at)
+            .find(|s| s.leaves.saturating_add(line.waits) >= at.saturating_add(walk));
+        let Some(comes) = comes else {
+            return self.boardable(thing, now);
+        };
+        let s = secs_until(comes.arrives, at);
+        let how = match (&here, t.stopped(at).ok().flatten()) {
+            (None, _) => "leaves its stop before you are there",
+            (_, Some(_)) => "is leaving its stop",
+            _ => "is on its way",
+        };
+        let held = if held(t) { HELD } else { "" };
+        let by = far <= BY_A_STOP;
+        let near = if by {
+            format!("you are at {}", show(*stop))
+        } else {
+            let m = far / 1_000_000;
+            format!("the stop nearest to you is {}, {m} m off", show(*stop))
+        };
+        let words = format!(
+            "{} {how}; {near}, and it stands there in {s} s{held}",
+            show(thing)
+        );
+        // Whoever is at the stop waits there; whoever is not goes there first.
+        if by {
+            return Err(wait_told("boarding-frame-away", words, Some(s.max(1))));
+        }
+        let detail = format!("{words}; next: walk there and ask again as it stands");
+        Err(Told::from(Refusal {
+            name: "boarding-frame-away",
+            detail,
+        }))
+    }
+
+    /// Whether `thing` goes from stop to stop ([`Slots::calls`]): one asks for it from a stop ([`Slots::boardable_from`]).
+    pub fn has_stops(&self, thing: Id) -> bool {
+        self.calling.contains_key(&thing)
     }
 
     /// #9075: when thing `thing`, moving on a course of its own, next rests at a stop from world time `now`, with a
@@ -2019,8 +2268,7 @@ impl Slots {
         if let Some(l) = begun.or_else(|| cl.nearest()) {
             return Resumed::Climbs(l);
         }
-        if let Some((_, to)) =
-            crate::ground::exits::nearest_where(floor.pieces(), at, &|p| !sealed(p))
+        if let Some((_, to)) = floor.nearest_where(at, &|p| !sealed(p))
             && let Ok(b) = floor.place_built(id, frame, to, facing, build)
             && cl.way_out(b.pose.position)
         {
@@ -2317,7 +2565,12 @@ impl Slots {
     /// was), or holds a place `places` no longer has, nothing changes and the thing is kept to be read again
     /// ([`Slots::to_read_again`]).
     pub fn follow(&mut self, thing: Id, places: Vec<PlaceAt>) -> bool {
-        if places.is_empty() || self.moves(thing) || self.trips.contains_key(&thing) {
+        // One that goes from stop to stop has its places where it was put down.
+        let put = self.calling.get(&thing).and_then(|c| c.to);
+        if places.is_empty()
+            || (self.moves(thing) && put.is_none())
+            || self.trips.contains_key(&thing)
+        {
             return false;
         }
         let mut next = BTreeMap::new();
@@ -2337,6 +2590,14 @@ impl Slots {
         self.drop_places(thing);
         self.put_places(next);
         self.stale.remove(&thing);
+        if let Some(at) = put {
+            if let Some((_, home)) = self.moving.get_mut(&thing) {
+                *home = at;
+            }
+            if let Some(c) = self.calling.get_mut(&thing) {
+                c.to = None;
+            }
+        }
         true
     }
 
@@ -3421,12 +3682,14 @@ impl Slots {
             let (dx, dz) = (i128::from(p.x - base.x), i128::from(p.z - base.z));
             dx * dx + dz * dz <= i128::from(CLIMB_BOUND) * i128::from(CLIMB_BOUND)
         };
-        let out = crate::ground::exits::nearest_where(floor.pieces(), base, &|p| {
-            within(p)
-                && !floors.sealed(at.floor, p, build)
-                && placed(p).is_some_and(|m| !taken(m.pose.position) && cl.way_out(m.pose.position))
-        })
-        .and_then(|(_, p)| placed(p));
+        let out = floor
+            .nearest_within(base, CLIMB_BOUND, &|p| {
+                within(p)
+                    && !floors.sealed(at.floor, p, build)
+                    && placed(p)
+                        .is_some_and(|m| !taken(m.pose.position) && cl.way_out(m.pose.position))
+            })
+            .and_then(|(_, p)| placed(p));
         let held = |why: String| {
             Ok(LetOut::Held(Refusal {
                 name: NO_WAY_OUT,
@@ -3521,9 +3784,7 @@ impl Slots {
         let driver = match hold.state {
             State::Seated(driver) => driver,
             State::Lowering { .. } => {
-                return Err(not_seated(Some(
-                    "you are still on your way into your place; next: wait until you are in it, then rise",
-                )));
+                return Err(not_seated(Some(ON_ITS_WAY)));
             }
             State::Rising(_) => {
                 return Err(not_seated(Some(
@@ -5321,6 +5582,67 @@ fn home_back(t: &crate::courses::Table, home: Vec3, now: Micros, left: Micros) -
         })
         .min()
 }
+
+/// That thing `thing`, which goes from stop to stop (`line`) on `t` and was last put down at `home`, cannot be got on or
+/// off at `now` with `left` of its stop to spare, in words that name its next stop, and in how many whole seconds it
+/// stands there; `None` while it can (#10182).
+fn off_its_call(
+    thing: Id,
+    line: &Calling,
+    (t, home): (&crate::courses::Table, Vec3),
+    now: Micros,
+    left: Micros,
+) -> Option<Away> {
+    let put = line.to.is_none() && t.at(now).is_ok_and(|(p, v)| p == home && v == Vec3::ZERO);
+    let stopped = t.stopped(now).ok().flatten();
+    // Whoever gets off needs no time of its stop left: it waits for them. Nobody new gets on once its wait is over.
+    let shut = left > 0 && line.shuts.is_some_and(|at| now >= at);
+    let open = match stopped {
+        Some(s) => s.left >= left.max(LEAVING) && !shut,
+        // It stands between two stops: its riders may get off there, nobody gets on.
+        None => left == 0,
+    };
+    if put && open {
+        return None;
+    }
+    let next = t.next(now, None, 2);
+    let comes = next.iter().find(|s| s.arrives > now).or(next.first());
+    let stop = |k: usize| {
+        let found = line.stops.iter().find(|(station, ..)| *station == k);
+        found.map_or(String::new(), |(_, stop, _)| format!(", {},", show(*stop)))
+    };
+    let how = if stopped.is_some() {
+        "is leaving its stop"
+    } else {
+        "is on its way"
+    };
+    let held = if stopped.is_none() && held(t) {
+        HELD
+    } else {
+        ""
+    };
+    Some(match comes {
+        Some(c) => {
+            let at = c.arrives.max(now);
+            let s = secs_until(at, now);
+            let words = format!(
+                "{} {how}; it stands at its next stop{} in {s} s{held}",
+                show(thing),
+                stop(c.station)
+            );
+            (words, Some(s.max(1)))
+        }
+        None => (format!("{} {how}", show(thing)), None),
+    })
+}
+
+/// Whether a thing on `t` is kept standing, or brakes for it, by what is before it or by who gets on or off.
+fn held(t: &crate::courses::Table) -> bool {
+    t.clock.is_some_and(|c| c.to == 0)
+}
+
+/// What is said then of the times of its next stops.
+const HELD: &str = " at the soonest: it stands now for somebody or something, and is later by as long as that lasts";
 
 /// The words a refusal adds for a run away from its own stop: when it is back there, world µs, so a client can time
 /// itself, and in how many seconds, the words a Soul waits by (#8184).

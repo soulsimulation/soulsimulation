@@ -40,8 +40,8 @@ enough) and claims nothing:
    archive's closed objects reach in the store, or the checkpoint's place if that is earlier, so the archive resumes
    with no gap (`archive-gap` would stop it, and the compactor with it); at the start the world brings its public
    history to that part from the archive's closed objects (#6761). An archive whose next part is past the shipped
-   pieces' last is refused (`restore-archive-ahead`, naming both): the world would number new parts the archive
-   already holds. The operator first checks the generation: rerun with `--generation` set to the label the world
+   pieces' last, or a fork's whose next record is, is refused (`restore-archive-ahead`, naming both): the world would
+   number new parts, a fork new records, that the archive already holds. The operator first checks the generation: rerun with `--generation` set to the label the world
    last shipped under (the store's newest for this world). If that is the label, the store lost records the archive
    holds; do not delete or move archive objects to get past it: file an issue with the refusal line and keep the
    store as it is (#7641). That reads the pieces from record 0, the one read

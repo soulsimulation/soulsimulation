@@ -127,9 +127,13 @@ const KIND = {
 };
 const town = L.houses().map((h, i) => { const tones = TONES[h.kind]; return { op: 'place', name: `house-${i + 1}`, p: h.p, r: r3(yawOf[h.front]), ...KIND[h.kind](tones[Math.floor(h.tone * tones.length)]) }; });
 /** The bus stops: the open side (−x) toward the road. */
-const STOP = { camp: ['Camp Bus Stop', 'at the west end of the camp, on the Camp Road'], inn: ['Inn Bus Stop', 'across Avenue A from the inn'], cafe: ['Café Bus Stop', 'in front of the café on 2nd Street'], beach: ['Beach Bus Stop', 'on Beach Road, above the beach'] };
+const STOP_SAYS = { camp: ['Camp Bus Stop', 'at the west end of the camp, on the Camp Road'], inn: ['Inn Bus Stop', 'across Avenue A from the inn'], cafe: ['Café Bus Stop', 'in front of the café on 2nd Street'], beach: ['Beach Bus Stop', 'on Beach Road, above the beach'] };
 const stops = L.STOPS.map(({ id, at, dir }) => ({ op: 'place', def: 'core/tram-stop@1', name: `bus-stop-${id}`, p: at, r: r3(Math.atan2(dir[0], dir[1]) + Math.PI),
-  about: { title: STOP[id][0], what: `A small shelter with a bench ${STOP[id][1]}, where the bus stops.`, aliases: [`${id} stop`, `bus stop ${id}`], kind: 'stop', role: 'landmark', salience: 2 } }));
+  about: { title: STOP_SAYS[id][0], what: `A small shelter with a bench ${STOP_SAYS[id][1]}, where the bus stops.`, aliases: [`${id} stop`, `bus stop ${id}`], kind: 'stop', role: 'landmark', salience: 2 } }));
+/** The bus: on its line before the camp's stop, turned the way it drives. The world lays its line from the round and the
+ *  stops beside it, and its timetable with it; nothing of that is written here. */
+const bus = L.STOPS.filter((s) => s.id === 'camp').map(({ at, dir }) => ({ op: 'place', def: 'core/open-bus@1', name: 'the-bus', p: [r3(at[0] + dir[1] * L.STOP), r3(at[1] - dir[0] * L.STOP)], r: r3(Math.atan2(dir[0], dir[1])),
+  about: { title: 'The Bus', what: 'An open bus that goes round by itself: from the camp to the inn, the beach, the café and back.', aliases: ['bus', 'the town bus'], kind: 'bus', role: 'landmark', salience: 3 } }));
 const THING = { car: ['core/family-car@1', { condition: 'worn' }], estate: ['core/family-car@1', { condition: 'worn', variant: 'estate', paint: '#a8947a' }], boat: ['core/mars-boat-1@2'], palm: ['core/palm@1'], swings: ['core/swings@1'], log: ['core/log@1'], tire: ['core/tire@1'],
   wreck: ['core/family-car@1', { condition: 'damaged', paint: '#8f6248' }], 'wreck-caravan': ['core/caravan@1', { condition: 'damaged', paint: '#cdbb9c', stripe: '#8f6248' }], debris: ['core/debris-pile@1'] };
 const thing = (what, p, r = 0) => { const [def, params] = THING[what]; return { op: 'place', def, p: p.map(r3), r: r3(r), ...(params ? { params } : {}) }; };
@@ -173,7 +177,7 @@ const template = {
     ...mars.batches.map((b) => (b === old ? { note: 'the land round the camp: the tyre ring, the scrub, the bushy wash, the old shore, the flats and the sea', group: 'land', ops: [...land, far, was('core/panorama@1')] } : b)),
     { note: 'the highway, the railway, the power line, the camp road and the streets', group: 'roads', ops: roads },
     ...Array.from({ length: Math.ceil(rails.length / 200) }, (_, i) => ({ note: `the rails ${i + 1}`, group: 'rails', ops: rails.slice(i * 200, (i + 1) * 200) })),
-    { note: 'the town: the inn, the café, the pier, the beach, the bus stops and the houses', group: 'town', ops: [...places, ...stops, ...town] },
+    { note: 'the town: the inn, the café, the pier, the beach, the bus with its stops and the houses', group: 'town', ops: [...places, ...stops, ...bus, ...town] },
     { note: 'what stands in the yards, along the streets and on the beach', group: 'town', ops: [...yards, ...palms, ...shore] },
   ],
 };

@@ -1229,6 +1229,7 @@ fn i8990_who_rides_is_what_a_rise_from_the_seat_waits_for() {
         speed: 1_000_000,
         t0: 0,
         within: 1_000 * S,
+        going: Default::default(),
     };
     let (ground, holder) = (e.ground, e.holder.clone());
     let level = Quat::IDENTITY;
@@ -1310,6 +1311,7 @@ fn i8926_what_rides_on_a_seat_is_found_again_from_the_tree_whoever_asks_first() 
             speed: 1_000_000,
             t0,
             within: 1_000 * S,
+            going: Default::default(),
         };
         c.load().expect("it loads");
         c.to_value()
@@ -1416,6 +1418,7 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
             speed: 1_000_000,
             t0: 0,
             within: 1_000 * S,
+            going: Default::default(),
         };
         c.load().expect("it loads");
         c.to_value()
@@ -2041,6 +2044,7 @@ fn a_place_is_not_taken_where_the_thing_would_rest_in_a_box_under_its_footprint(
     assert!(!taken(&low, 0, 0), "under a board lower than it is tall");
 }
 
+mod choice;
 mod sized;
 mod stated;
 

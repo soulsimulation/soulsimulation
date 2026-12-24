@@ -56,7 +56,8 @@ the machine, not a person. The code is `v2/crates/supervisor/src/deploy.rs`; the
    old build must read every schema the new one writes and every format it keeps a world in: its checkpoint's, that
    one's seed's (`carry`), its log's and its cut file's (each build prints them: `worldd schemas`; 0.197 and before
    print no such format and read the first of each). Checkpoint format 2, a ground in blocks, is asked of the world's own
-   header: a world made before there were blocks holds none, whatever build it ran on since, and goes back. Else the
+   header: a world made before there were blocks holds none, whatever build it ran on since, and goes back. The
+   same holds for stream format 4, a large ground in files, which only a world kept in blocks writes. Else the
    rollback is refused `rollback.schema-unread` or `rollback.kept-unread` and the world keeps running the new build: a
    person decides then. Otherwise the pin goes back, the world restarts, and the deploy ends when the old build answers
    the probe.

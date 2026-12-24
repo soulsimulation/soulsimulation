@@ -2118,7 +2118,7 @@ fn i10267_a_busy_hour_keeps_each_minute_once_and_a_few_copies_of_the_open_one() 
         let now = std::time::Duration::from_secs(five * 5);
         gone += a
             .shelf
-            .let_go(began + now, grace, |_| Ok(()))
+            .let_go(began + now, grace, |_| BTreeSet::new(), |_| Ok(()))
             .expect("lets go");
         let (bundles, rows) = bundles_and_rows(&store);
         assert_eq!(rows.len() as u64, five / 12 + 1, "a row for each minute");
@@ -2141,10 +2141,66 @@ fn i10267_a_busy_hour_keeps_each_minute_once_and_a_few_copies_of_the_open_one() 
     assert!(gone > 600, "{gone} older copies went");
     // The world stands still: the last ones go too, and each minute is there once, as the index names it.
     let still = began + std::time::Duration::from_secs(3600) + grace;
-    a.shelf.let_go(still, grace, |_| Ok(())).expect("lets go");
+    a.shelf
+        .let_go(still, grace, |_| BTreeSet::new(), |_| Ok(()))
+        .expect("lets go");
     let (bundles, rows) = bundles_and_rows(&store);
     assert_eq!(bundles, rows.into_iter().map(|(_, k)| k).collect());
     assert_eq!(bundles.len(), 60);
+}
+
+/// #10267: a store that refused for a while has many copies due at once: each call removes sixteen, and one that another
+/// index names stays as long as it does.
+#[test]
+#[allow(clippy::disallowed_methods)] // A start for made-up times; no clock is read after it.
+fn many_older_copies_go_a_few_at_a_time_and_none_another_index_names() {
+    let grace = std::time::Duration::from_secs(60);
+    let began = std::time::Instant::now();
+    let store = Memory::default();
+    let queue = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
+    let q = queue.clone();
+    let mut w = script::world(
+        1,
+        10,
+        Some(Box::new(move |b: &[u8]| q.borrow_mut().push(b.to_vec()))),
+    );
+    let root = w.tree.node(w.tree.root()).expect("root").id();
+    let kind = w.tree.node(w.tree.root()).expect("root").kind().clone();
+    let mut a = opened(&store, &w.header, root, &kind);
+    let mut n = 0u64;
+    for second in 0..40u64 {
+        script::tick(&mut w, second * 20, 2, 0);
+        for p in queue.borrow_mut().drain(..) {
+            a.push(n, p).expect("archives");
+            n += 1;
+        }
+        a.publish_open().expect("publishes");
+    }
+    let (all, rows) = bundles_and_rows(&store);
+    let named: BTreeSet<String> = rows.into_iter().map(|(_, k)| k).collect();
+    let older: Vec<&String> = all.difference(&named).collect();
+    assert!(older.len() > 2 * archive::LET_GO_MOST, "{}", older.len());
+    let elsewhere = BTreeSet::from([older[0].clone()]);
+    let mut go = |s: u64, named: &BTreeSet<String>| {
+        let at = began + std::time::Duration::from_secs(s);
+        a.shelf
+            .let_go(at, grace, |_| named.clone(), |_| Ok(()))
+            .expect("goes")
+    };
+    assert_eq!(go(0, &elsewhere), 0);
+    let mut went = Vec::new();
+    while let Some(k) = Some(go(60, &elsewhere)).filter(|k| *k > 0) {
+        went.push(k);
+    }
+    assert_eq!(went.iter().sum::<usize>(), older.len() - 1);
+    let (last, full) = went.split_last().expect("some went");
+    assert!(full.iter().all(|k| *k == archive::LET_GO_MOST), "{went:?}");
+    assert!(*last <= archive::LET_GO_MOST);
+    let mut left = named.clone();
+    left.extend(elsewhere);
+    assert_eq!(bundles_and_rows(&store).0, left);
+    assert_eq!(go(60, &BTreeSet::new()), 1, "nobody names it any more");
+    assert_eq!(bundles_and_rows(&store).0, named);
 }
 
 /// A stored bundle, read.
@@ -2272,13 +2328,18 @@ fn i10267_an_older_copy_that_stays_goes_later_or_with_the_next_start() {
             began + std::time::Duration::from_secs(s),
             std::time::Duration::from_secs(60),
         );
-        a.shelf.let_go(at, grace, |_| match ours {
-            true => Ok(()),
-            false => Err(Refusal {
-                name: "claim-taken",
-                detail: String::new(),
-            }),
-        })
+        a.shelf.let_go(
+            at,
+            grace,
+            |_| BTreeSet::new(),
+            |_| match ours {
+                true => Ok(()),
+                false => Err(Refusal {
+                    name: "claim-taken",
+                    detail: String::new(),
+                }),
+            },
+        )
     };
     let queue = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
     let q = queue.clone();
@@ -2341,6 +2402,78 @@ fn i10267_an_older_copy_that_stays_goes_later_or_with_the_next_start() {
     let (bundles, rows) = bundles_and_rows(&store);
     assert_eq!(rows.len(), 4, "four minutes");
     assert_eq!(bundles, rows.into_iter().map(|(_, k)| k).collect());
+}
+
+/// #10197: a ground that is not large stands in its history as it did before any ground was named by files, in a world
+/// that keeps tiles in blocks and in one from before: these sums are the ones of the archive as it was then.
+#[test]
+fn i10197_a_small_grounds_history_is_the_bytes_it_was() {
+    use replica::effects::{Body, Change, ChangeRec};
+    const SIZE: u64 = 24;
+    const TILES: u64 = 25;
+    let tile = |x: i64, z: i64, up: i32| {
+        let heights = (0..25).flat_map(|p| (p * 10 * (x as i32 + 1) + up).to_le_bytes());
+        Value::Array(vec![
+            Value::Uint(x as u64),
+            Value::Uint(z as u64),
+            Value::Bytes(heights.collect()),
+            Value::Bytes(vec![(z % 2) as u8; 16]),
+        ])
+    };
+    // 49 squares of 4 by 4 tiles, a tile in each: as many as a ground told whole has.
+    let rows = (0..7).flat_map(|z| (0..7).map(move |x| (x * 4, z * 4)));
+    let rows: Vec<Value> = rows.map(|(x, z)| tile(x, z, 0)).collect();
+    let sums = [false, true].map(|blocks| {
+        let mut w = script::World::new();
+        if blocks {
+            w.header = w.header.beginning(1).expect("a header");
+        }
+        let (header, zone) = (w.header.clone(), w.header.zone);
+        let kind = w.tree.node(w.tree.root()).expect("root").kind().clone();
+        let store = Memory::default();
+        let mut a = opened(&store, &header, zone, &kind);
+        let set = |field, to| Change::Set {
+            node: zone,
+            field,
+            to,
+            by: None,
+        };
+        let put = |rows| Change::Rows {
+            node: zone,
+            field: TILES,
+            rows,
+            len: None,
+        };
+        let entries = [
+            vec![
+                set(SIZE, Value::Uint(64_000)),
+                set(TILES, Value::Array(rows.clone())),
+            ],
+            vec![put(vec![tile(4, 8, 500)])],
+            vec![put(vec![tile(4, 8, 0), tile(24, 24, 9)])],
+            vec![set(SIZE, Value::Uint(32_000)), put(vec![tile(0, 0, 3)])],
+            vec![set(77, Value::Uint(1))],
+        ];
+        for (n, changes) in entries.into_iter().enumerate() {
+            let rec = |change| ChangeRec {
+                change,
+                rest: Default::default(),
+            };
+            let body = Body::Changes(changes.into_iter().map(rec).collect());
+            let part = w3c_change(&header, &mut w.tree, n as i64 * 60_000_000, body);
+            a.push(n as u64, part).expect("archives");
+            a.publish_open().expect("publishes");
+        }
+        a.flush().expect("flushes");
+        assert!(!store.keys().iter().any(|k| k.contains("/f/")));
+        m20_store_sum(&store)
+    });
+    println!("a small ground's history: {sums:?}");
+    let was = [
+        "b7258babdbaf6944500a0590c256148aeda7e88a6f834b44cdbf83260fa934de",
+        "77957202107da60389d7fe48d9160b2aa9a66eb30d4cedc07dfadd665732b5d2",
+    ];
+    assert_eq!(sums, was);
 }
 
 /// Every object the archive wrote, its keys and bytes, as one SHA-256: what M20 (#5554) pins, so the based bundler
@@ -2668,6 +2801,66 @@ fn m20_recorded_fork_archived_and_made_again() {
         m20_store_sum(&store),
         to_hex(&replica::ids::sha256(&all))
     );
+}
+
+/// #9833: an archive that is no fork's checks the records a start sends again as well: those its closed objects hold are
+/// taken, and the first that differs is refused by its number, with nothing added.
+#[test]
+fn records_sent_again_to_an_unbased_archive_are_checked_against_the_store() {
+    // Twelve ticks of one world; from the eighth on, `movers` bodies step in each.
+    let life = |movers: usize| {
+        let made = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Vec<u8>>::new()));
+        let logged = std::rc::Rc::clone(&made);
+        let logger = Box::new(move |b: &[u8]| logged.borrow_mut().push(b.to_vec()));
+        let mut w = script::world(1, 2, Some(logger));
+        for t in 0..12u64 {
+            script::tick(&mut w, t * 20, if t < 8 { 2 } else { movers }, 0);
+        }
+        let parts = made.borrow().clone();
+        (w, parts)
+    };
+    let ((w, one), (_, other)) = (life(2), life(3));
+    let shared = one.iter().zip(&other).take_while(|(a, b)| a == b).count();
+    assert!(shared > 3 && shared < one.len(), "{shared} shared");
+    let node = w.tree.node(w.tree.root()).unwrap();
+    let store = Memory::default();
+    let open = || {
+        let (root, kind) = (node.id(), node.kind().clone());
+        let mut a = Archiver::open(&store, PREFIX, &w.header, root, kind).unwrap();
+        a.packer.set_target(1);
+        a
+    };
+    let private = || {
+        let keys = store.keys().into_iter();
+        keys.filter(|k| k.contains("archive/"))
+            .map(|k| (store.get(&k).unwrap().unwrap().bytes, k))
+            .collect::<Vec<_>>()
+    };
+    let mut a = open();
+    for (n, raw) in one.iter().enumerate() {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    a.flush().unwrap();
+    let held = private();
+    // A start whose log is the archived one, and one whose log was cut.
+    let mut a = open();
+    for (n, raw) in one.iter().enumerate() {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    let mut a = open();
+    a.resume_public(3).unwrap();
+    for (n, raw) in one.iter().enumerate().skip(3) {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    assert_eq!(private(), held);
+    let mut a = open();
+    for (n, raw) in other[..shared].iter().enumerate() {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    let e = a.push(shared as u64, other[shared].clone()).unwrap_err();
+    let want = format!("record {shared} is archived with other bytes");
+    assert_eq!((e.name, e.detail), ("archive-source-mismatch", want));
+    assert_eq!(private(), held);
 }
 
 /// M20 (#5554): a start sends again the records since the log's last cut. Reopened, a based archive takes each one

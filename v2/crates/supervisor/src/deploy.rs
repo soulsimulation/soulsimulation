@@ -1616,6 +1616,8 @@ pub fn schemas_said(text: &str) -> Schemas {
 /// What a build that cuts a field of tiles into blocks says it may keep a world in, and what one from before it reads.
 const IN_BLOCKS: &str = "checkpoint 2";
 const IN_ONE: &str = "checkpoint 1";
+/// The public stream's format for a large ground, which only a world kept in blocks has.
+const FAR_STREAM: u64 = replica::stream::public::FAR_FORMAT;
 
 /// `new` as it keeps this world, in `state` (#10197). A build's word ([`Schemas::kept_writes`]) is what it may write; the
 /// world's own header says what it writes here ([`replica::effects::Header::tiles_in_blocks`]): a world made before
@@ -1628,6 +1630,8 @@ pub fn as_kept(mut new: Schemas, old: &Schemas, state: &Path) -> Schemas {
     {
         new.kept_writes.remove(IN_BLOCKS);
         new.kept_writes.insert(IN_ONE.to_owned());
+        // Such a world's ground is given to viewers whole, never in files of its own.
+        new.stream_writes.remove(&FAR_STREAM);
     }
     new
 }
@@ -2802,7 +2806,7 @@ mod tests {
         let line = |k: &str| format!("kept-reads {k}\nkept-writes {k}\n");
         let old = says(&FIRST_KEPT.map(line).concat());
         let new = says(
-            "kept-writes carry 1\nkept-writes checkpoint 2\nkept-writes cut 1\nkept-writes log 1\n",
+            "kept-writes carry 1\nkept-writes checkpoint 2\nkept-writes cut 1\nkept-writes log 1\nstream-writes 3 4\n",
         );
         let root = std::env::temp_dir().join(format!("in-blocks-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -2820,6 +2824,10 @@ mod tests {
             rollback_check(&old, &as_kept(new.clone(), &old, &state), true)
         };
         assert_eq!(back("before"), Ok(()));
+        // Nor does it give viewers a large ground in files of its own, a format the old build does not read.
+        let streams = |name: &str| as_kept(new.clone(), &old, &root.join(name)).stream_writes;
+        assert_eq!(streams("before"), BTreeSet::from([3]));
+        assert_eq!(streams("since"), BTreeSet::from([3, 4]));
         for name in ["since", "unread", "gone"] {
             let e = back(name).unwrap_err();
             assert!(e.starts_with("rollback.kept-unread"), "{name}: {e}");

@@ -71,6 +71,11 @@
 //!   body may stand, as the world chooses it (`Host::stand_near`, N9's spot tables); with none, the walk to the point
 //!   itself ends `souls:no-way`.
 //!
+//! - **Somebody at rest on the point.** A form's own walk right before a move, to a point another body rests on, ends on
+//!   the nearest free place on the same side that move reaches from (the world's, `sim::spots::past_taken`), or is
+//!   refused `place.none-free` by who stands there. One whose point somebody came to rest on while it walked, and that
+//!   ended out of the move's reach, is planned so once more ([`Host::kept_off`]).
+//!
 //! - **Seats and indoors** (C17, #3453). A `sit` step (or a `lie`, or a `sit` into a slot whose posture is `lie`)
 //!   asks the world to take the node's seat by B2's sit or lie move ([`Next::Sit`]), the gateway's own path; its
 //!   contact is the effect's instant, and the form's `reparent` of the actor into that slot is the step's hand-off.
@@ -2539,6 +2544,12 @@ pub struct Runner {
     /// The approach walk in progress crossed a link (into a building, #3688): when it ends, the body approaches the
     /// point again from the floor it came onto.
     again: bool,
+    /// The stand point the walk in progress goes to and the node it is in, when a move follows a form's own walk: one
+    /// ended off it, out of that move's reach, by a body that came to rest on it meanwhile is planned once more, past
+    /// that body ([`Host::kept_off`]).
+    goal: Option<(Id, Vec3)>,
+    /// That second plan was asked for: there is no third.
+    past: bool,
     /// When the step in progress began, µs: a repeated move ([`Step::Move`]'s `repeat`) goes on until its length
     /// has passed since then.
     since: Micros,
@@ -2690,6 +2701,8 @@ impl Runner {
             effected: false,
             leaving: false,
             again: false,
+            goal: None,
+            past: false,
             since: 0,
             again_move: false,
             recorded: 0,
@@ -2941,8 +2954,9 @@ impl Runner {
                 if arm_reach.is_none() {
                     self.arm = ArmPlan::Wide;
                 }
-                // A thing argument's place is read now, at the step's start (F14).
-                let Some(node) = host.read(on.unwrap_or(self.node)) else {
+                // A thing argument's place is read now, at the step's start (F14): where it stands, not the whole of
+                // it (#10197).
+                let Some((stands_in, place)) = host.placed(on.unwrap_or(self.node)) else {
                     // #9728: a leave has nothing to walk to once its thing is gone: the body stays where it is.
                     if self.leave {
                         self.planning = false;
@@ -2951,9 +2965,9 @@ impl Runner {
                     return self.end(host, name("node-gone"));
                 };
                 let to = Vec3::new(
-                    node.position.x.saturating_add(at.x),
-                    node.position.y.saturating_add(at.y),
-                    node.position.z.saturating_add(at.z),
+                    place.x.saturating_add(at.x),
+                    place.y.saturating_add(at.y),
+                    place.z.saturating_add(at.z),
                 );
                 // The world's legs to the point, or to the nearest place within reach where a body may stand, across
                 // the links on the way (C17), the point in its node's parent's frame. A world that does not say: from
@@ -2969,9 +2983,15 @@ impl Runner {
                 .saturating_add(host.reach_more().max(0));
                 // An arm reaches from the shoulder: the body's class adds nothing to it (as for a hand's place).
                 let reach = arm_reach.unwrap_or(reach);
-                let plan = node.parent.map_or(replica::host::WalkPlan::Unplanned, |p| {
+                let plan = stands_in.map_or(replica::host::WalkPlan::Unplanned, |p| {
                     host.plan_walk(self.at, p, to, reach)
                 });
+                if !approach && !self.past {
+                    let next = self.steps.get(self.at + 1);
+                    self.goal = stands_in
+                        .filter(|_| matches!(next, Some(Step::Move { .. })))
+                        .map(|p| (p, to));
+                }
                 if self.timer.is_none() {
                     self.timer =
                         Some(host.set_timer(self.limits.walk, name("souls:form-deadline")));
@@ -3083,7 +3103,9 @@ impl Runner {
                 Next::Walk(Box::new(walk))
             }
             // #9728: nor has it anything to make a move at; the effect the move would land comes with the steps' end.
-            Step::Move { on, .. } if self.leave && host.read(on.unwrap_or(self.node)).is_none() => {
+            Step::Move { on, .. }
+                if self.leave && host.placed(on.unwrap_or(self.node)).is_none() =>
+            {
                 if self.hand == Some(self.at) {
                     self.hand = None;
                 }
@@ -3184,7 +3206,7 @@ impl Runner {
             // The thing is in the body's hand: its parent in the tree is the body (B4's take).
             Step::UseHeld => {
                 let body = host.body();
-                if host.read(self.node).and_then(|n| n.parent) != Some(body) {
+                if host.placed(self.node).and_then(|(stands_in, _)| stands_in) != Some(body) {
                     return self.end(host, name("not-held"));
                 }
                 if self.hand == Some(self.at) {
@@ -3197,7 +3219,7 @@ impl Runner {
 
     fn advance(&mut self, host: &mut dyn Host) -> Next {
         self.at += 1;
-        self.again = false;
+        (self.again, self.goal, self.past) = (false, None, false);
         self.arm = ArmPlan::Here;
         self.begin(host)
     }
@@ -3276,7 +3298,13 @@ impl Runner {
             (Woke::Walked(p), Some(Step::WalkTo { .. })) => match p {
                 // In through a link: the approach again, from the floor the body came onto (#3688).
                 Progress::Done if self.again => self.begin(host),
-                Progress::Done => self.advance(host),
+                Progress::Done => match self.goal.take() {
+                    Some((node, at)) if host.kept_off(self.at, node, at) => {
+                        self.past = true;
+                        self.begin(host)
+                    }
+                    _ => self.advance(host),
+                },
                 Progress::Failed(n) => self.end(host, n),
                 Progress::Going => Next::Sleep,
             },

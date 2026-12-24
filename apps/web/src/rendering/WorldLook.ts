@@ -90,8 +90,12 @@ export function bakedSunShadowChunk(chunk: string): string {
   const cached = 'getShadow( directionalShadowMap[ 1 ], directionalLightShadows[ 1 ].shadowMapSize, directionalLightShadows[ 1 ].shadowIntensity, directionalLightShadows[ 1 ].shadowBias, directionalLightShadows[ 1 ].shadowRadius, vDirectionalShadowCoord[ 1 ] )';
   const both = SUN_SHADOW_LINE.replace(/\? (getShadow\( directionalShadowMap\[ i \][^;]*\)) : 1\.0;$/, `? min( $1, ${cached} ) : 1.0;`);
   return chunk.replace(SUN_SHADOW_BLOCK, `#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS == 2 && UNROLLED_LOOP_INDEX == 0 /* EDEN_BAKED_SUN */
+		#ifdef LOOK_SUN_SHADE /* rendering/look/sun-shade.ts */
+		directLight.color *= ( directLight.visible && receiveShadow ) ? LOOK_SUN_SHADE : 1.0;
+		#else
 		directionalLightShadow = directionalLightShadows[ i ];
 		${both}
+		#endif
 		#elif defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS ) && NUM_DIR_LIGHT_SHADOWS != 2
 		directionalLightShadow = directionalLightShadows[ i ];
 		${SUN_SHADOW_LINE}

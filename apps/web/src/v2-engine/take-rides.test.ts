@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { steeringHands } from '../../../../mars/viewer/app/engine-view/recorded-games.ts';
 import { recordedTakeChunkSchema } from '@souls/protocol';
 import { V2Bridge, type CourseAt } from './bridge.ts';
 import { drivenThings } from './driven-things.ts';
@@ -280,4 +281,42 @@ test('#4932: a Soul in the saddle of a thing that is driven off stays seated, go
     }
   }
   assert.deepEqual([...drivenThings()], ['e_bicycle'], 'the layer draws it where the takes have it; a balloon it draws as before');
+});
+
+// #4932: the entries of the content, as the world sends them.
+const said = (kind: string, file: string) => ({ id: `w.k.${kind}`, kind: 'souls:kind', parent: null, slot: null, pos: [0, 0, 0] as [number, number, number], rot, at: null,
+  defines: kind, entry: new Uint8Array(readFileSync(new URL(`../../../../content/kinds/${file}`, import.meta.url))) });
+
+test('#4932: the hands of whoever sits where a thing is driven from are on what its entry says it is steered by, standing and under way; nobody else\'s are', async () => {
+  const { coursePlaces } = await import('./course-samples.ts');
+  const start = T0 + 1_000_000;
+  // from T0 + 1 s on, along +z 2 m a second, turning a quarter to +x in the first second
+  const goes: CourseAt = (_f, t) => {
+    if (Number(t) < start) throw new Error('before-track-start');
+    return [0n, 0n, BigInt(2 * (Number(t) - start)), 0n, 0n, 2_000_000n, BigInt(Math.round(Math.min(1, (Number(t) - start) / 1e6) * 90_000))];
+  };
+  const drawn = (kind: string, file: string, slot: number) => {
+    const thing = { id: 'w.5', kind, parent: 'w.0', slot: null, pos: [0, 0, 0] as [number, number, number], rot, at: null, origin: 'e_thing' };
+    const driven = { ...thing, course: new Uint8Array([3]), turns: true as const };
+    const b = new V2Bridge({ rulesVersion: 'test/1' });
+    b.receive({ t: 'snapshot', s: { nodes: [world, said(kind, file), thing, { ...body, parent: 'w.5', slot }], removed: [] } } as never);
+    for (let n = 0; n < 12; n++) {
+      const p = part(n).p;
+      b.receive({ t: 'part', p: { ...p, nodes: n === 2 ? [driven] : [], ...(p.to > start ? { courses: coursePlaces(goes, [driven], p.from, p.to) } : {}) } });
+    }
+    return (s: number) => {
+      const tick = T0 / TICK_US + Math.round(s / DT), c = b.view.takes.chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!;
+      const e = sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT).entities[E];
+      return steeringHands(e.state, tick * TICK_US, e.p, e.yaw);
+    };
+  };
+  const near = (a: readonly number[], b: readonly number[]) => a.forEach((x, k) => assert.ok(Math.abs(x - b[k]) < 0.02, `${a} is not ${b}`));
+  const bicycle = drawn('eden:bicycle@1', 'vehicles/bicycle.json', 1);
+  // its bar is 0.42 m ahead of its middle and 0.95 m up; whoever faces +z has the right hand toward -x
+  const still = bicycle(0.8)!;
+  near(still.hands.left, [0.2, 0.95, 0.42]); near(still.hands.right, [-0.2, 0.95, 0.42]);
+  const goesOn = bicycle(3)!;
+  near(goesOn.hands.left, [0.42, 0.95, 4 - 0.2]); near(goesOn.hands.right, [0.42, 0.95, 4 + 0.2]);
+  assert.equal(goesOn.carryWeight, 1);
+  assert.equal(drawn('eden:piano_bench@1', 'music/piano_bench.json', 1)(0.8), null, 'a bench is driven by nobody');
 });

@@ -66,9 +66,11 @@ fn main() {
             let h = replica::effects::schema_hash();
             println!("reads {h}\nwrites {h}");
             // #9486: the public stream's baseline formats, which a rollback says aloud and never refuses on.
-            use replica::stream::public::{FORMAT, PACKED_FORMAT, PLAIN_FORMAT};
+            // The last only for a world of large ground (#10197), made since its own checkpoint format.
+            use replica::stream::public::{FAR_FORMAT, FORMAT, PACKED_FORMAT, PLAIN_FORMAT};
             println!(
-                "stream-reads {PLAIN_FORMAT} {PACKED_FORMAT} {FORMAT}\nstream-writes {FORMAT}"
+                "stream-reads {PLAIN_FORMAT} {PACKED_FORMAT} {FORMAT} {FAR_FORMAT}\n\
+                 stream-writes {FORMAT} {FAR_FORMAT}"
             );
             // #9726: what a world's folder keeps beside its records, which a rollback asks too: one line a format.
             for (part, format) in [

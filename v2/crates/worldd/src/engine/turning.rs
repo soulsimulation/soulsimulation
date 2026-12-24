@@ -687,12 +687,12 @@ pub(crate) mod support_tests {
 
     const ACTIVITY: &str =
         "souls:carry@12200000000000000000000000000000000000000000000000000000000000000b91";
-    const BOARD: &str =
+    pub(in crate::engine) const BOARD: &str =
         "souls:board@12200000000000000000000000000000000000000000000000000000000000000b92";
     const WALKER: &str =
         "souls:walker@12200000000000000000000000000000000000000000000000000000000000000b93";
 
-    fn n(s: &str) -> Name {
+    pub(in crate::engine) fn n(s: &str) -> Name {
         Name::new(s).expect("a name")
     }
 
@@ -761,7 +761,7 @@ pub(crate) mod support_tests {
         Header::read(&encode(&v).expect("bytes")).expect("a header")
     }
 
-    fn part(header: &Header, effects: &[Effect]) -> Part {
+    pub(in crate::engine) fn part(header: &Header, effects: &[Effect]) -> Part {
         let v = Value::Map(BTreeMap::from([
             (1, Value::Bytes(header.hash().to_bytes())),
             (
@@ -1317,7 +1317,7 @@ pub(crate) mod support_tests {
         );
     }
 
-    fn mint_id(n: u64) -> Id {
+    pub(in crate::engine) fn mint_id(n: u64) -> Id {
         Id::new(Scope([0x73; 16]), n).unwrap()
     }
 
