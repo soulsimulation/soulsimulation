@@ -526,9 +526,10 @@ test('#10440: a length, a speed, a wait and a time have a most each, the world\'
   assert.match(rust, /const BOUNDS_MOST_MM: i64 = 1_000_000;/); assert.equal(F.OWN_LENGTH_MOST_MM, 1_000_000);
   assert.deepEqual(JSON.parse(rust.match(/const OWN_SECTIONS: \[&str; \d+\] = (\[[^\]]*\]);/)[1]), F.OWN_SECTIONS);
   assert.deepEqual([F.LENGTH_MOST_MM, F.SPEED_MOST_MM_S, F.TIME_MOST_US, F.DAY_S], [100_000_000, 100_000, 365 * 86_400 * 1_000_000, 86_400]);
-  const names = {far_mm: [F.LENGTH_MOST_MM, 'a length'], pace_mm_s: [F.SPEED_MOST_MM_S, 'a speed'], us: [F.TIME_MOST_US, 'a time of a year'], after_us: [F.TIME_MOST_US, 'a time of a year'], stands_ms: [86_400_000, 'a time of a day'], lasts_s: [86_400, 'a time of a day'], set_us: [Number.MAX_SAFE_INTEGER, 'a whole number'], count: [Number.MAX_SAFE_INTEGER, 'a whole number']};
-  for (const [name, [most, what]] of Object.entries(names)) { const got = F.mostOf(name, false); assert.equal(got[0], most, name); assert.ok(got[1].startsWith(what), name); }
-  assert.equal(F.mostOf('us', true)[0], 86_400_000_000);
+  // Which name has which range is one list, which the world's test reads too (each_number_has_the_range_the_entry_check_gives_it).
+  const {numbers, own: sections} = JSON.parse(read('packages/form-rules/cases/words/numbers.json'));
+  assert.ok(numbers.length > 20); assert.deepEqual(sections, F.OWN_SECTIONS);
+  for (const {name, step = false, own = false, least, most, what} of numbers) assert.deepEqual([F.leastOf(name, step, own), ...F.mostOf(name, step, own)], [least, most, what], name);
   const hearth = load('content/kinds/camp/hearth.json');
   const over = change => { const e = copy(hearth); change(e); return F.validateEntry(e).filter(f => f.reason.includes('at most, from')).map(f => f.path); };
   const wait = e => Object.entries(e.forms).flatMap(([n, f]) => (f.steps ?? []).map((s, i) => [`forms.${n}.steps.${i}.us`, s])).find(([, s]) => s.step === 'wait');

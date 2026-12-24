@@ -158,9 +158,9 @@ export function parseEntry(text) {
 /** Validate one entry. Returns a list of `{path, reason}`; an empty list means it is accepted. */
 /** How near the line a body's feet take a line's grip may not be, mm (replica::kinds::defined `GRIP_CLEAR_MM`, #7525). */
 export const GRIP_CLEAR_MM = 150;
-/** The most places one slot for things has, the most in all of them, and the most walk boxes: replica::kinds::defined's. */
 // The most a length, a speed and a time of a kind are (#10440), as the world has them (`replica::kinds::defined`): 100 km,
 // 1 km for a length of the thing itself (one in OWN_SECTIONS), 100 m/s, a year; a wait in a step, and what is said in ms or s, a day. A number's name says its unit.
+// packages/form-rules/cases/words/numbers.json lists which name has which range, and both sides are tested against it.
 export const LENGTH_MOST_MM = 100_000_000, OWN_LENGTH_MOST_MM = 1_000_000, SPEED_MOST_MM_S = 100_000, TIME_MOST_US = 31_536_000_000_000, DAY_S = 86_400;
 export const OWN_SECTIONS = ['geometry', 'points', 'slots', 'areas', 'crew'];
 export const mostOf = (key, step, own = false) =>
@@ -173,6 +173,9 @@ export const mostOf = (key, step, own = false) =>
     : key === 'us' || key.endsWith('_us') ? [TIME_MOST_US, 'a time of a year at most']
     : key.endsWith('_ms') ? [DAY_S * 1_000, 'a time of a day at most']
     : [Number.MAX_SAFE_INTEGER, 'a whole number'];
+/** The least: as far below 0, but for how far off somebody or something may be, 1 mm or more. */
+export const leastOf = (key, step, own = false) => key === 'within_mm' ? 1 : -mostOf(key, step, own)[0];
+/** The most places one slot for things has, the most in all of them, and the most walk boxes: replica::kinds::defined's. */
 export const SLOT_PLACES_MOST = 64, PLACES_MOST = 256, SOLIDS_MOST = 64;
 /** A standard body's hand band over its feet and its reach across to a grip, mm (`GRIP_BAND_MM`, `GRIP_REACH_MM`). */
 export const GRIP_BAND_MM = [600, 1400], GRIP_REACH_MM = 500;
@@ -584,8 +587,8 @@ function arrange(s, points, p, err) {
 function scan(v, path, err, key = '', step = false, own = false) {
   if (typeof v === 'number' && !isInt(v)) err(path, `a floating-point number (${v}); write a whole number in stated units`);
   else if (typeof v === 'number') {
-    const [most, what] = mostOf(key, step, own);
-    if (Math.abs(v) > most) err(path, `${v} is not ${what}, from -${most} to ${most}`);
+    const [most, what] = mostOf(key, step, own), least = leastOf(key, step, own);
+    if (v < least || v > most) err(path, `${v} is not ${what}, from ${least} to ${most}; next: write a number in that range`);
   } else if (typeof v === 'string' && !path.startsWith('text.')) {
     if (TICK.test(v)) err(path, 'nothing is counted in ticks; durations are microseconds, rates per second');
     if (SOUL_ID.test(v)) err(path, 'names a Soul inside a field; a relation is a link');
