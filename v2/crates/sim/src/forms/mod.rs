@@ -1546,8 +1546,8 @@ impl Forms {
     /// `thing`, or `thing` is the run's own (shared, E14's lecture whose `attend` seats on a bench). One still on its
     /// way to its place keeps only an act that could make its walk end wrong (#9214, [`touch`]); `act` is what the act
     /// asked changes, none when that is not known. A run already in its place comes first, then one on its way (`true`).
-    /// One the crowd keeps from its place (#10315) keeps that place, and no act but one that takes it: what its own act
-    /// needs is asked again as it gets there, so one stuck guest never stops the party.
+    /// One the crowd keeps from its place (#10315) keeps that place, and no act but one that takes it, or the thing it is
+    /// a place of: what its own act needs is asked again as it gets there, so one stuck guest never stops the party.
     fn other_seat_run(
         &self,
         thing: Id,
@@ -1565,7 +1565,7 @@ impl Forms {
         };
         let spoilt = |fr: &&FormRun| match (act, &fr.noted.touch) {
             (Some(act), Some(walker)) if self.kept(fr.body).is_some() => {
-                act.takes_from(walker, &fr.slots_held, full)
+                act.takes_from(thing, walker, fr.node, &fr.slots_held, full)
             }
             (Some(act), Some(walker)) => act.spoils(thing, walker, fr.node, &fr.slots_held, full),
             _ => true,
@@ -2861,8 +2861,9 @@ impl Forms {
             taken.remove(&body);
             if taken.len() >= most {
                 // #10315: one the crowd keeps from it is not in it: until when it tries is said.
-                if let Some((by, until)) =
-                    taken.iter().find_map(|b| self.kept(*b).map(|until| (*b, until)))
+                if let Some((by, until)) = taken
+                    .iter()
+                    .find_map(|b| self.kept(*b).map(|until| (*b, until)))
                 {
                     return Err(Refusal {
                         name: "place-taken",
@@ -3448,7 +3449,8 @@ impl Forms {
     }
 
     /// Every thing another run has in use as `run` writes its effects. One a body only walks to a place of is not, when
-    /// what `run` does could not make that walk end wrong (#9214, [`touch`]).
+    /// what `run` does could not make that walk end wrong (#9214, [`touch`]), nor one whose body the crowd keeps from its
+    /// place, but when `run` takes that place (#10315): as it was decided when `run` began.
     fn in_use_against(&self, tree: &Tree, run: RunId) -> Vec<Id> {
         let own = self.runs.get(&run);
         let view = amounts::View {
@@ -3470,14 +3472,13 @@ impl Forms {
                             .zip(other.noted.touch.as_ref())
                             .is_some_and(|(act, walker)| {
                                 // (a thing moved takes along what stands on it, a seat among them)
+                                let (at, on) = (own.node, other.node);
+                                let held = &other.slots_held;
                                 !act.moves_things()
-                                    && !act.spoils(
-                                        own.node,
-                                        walker,
-                                        other.node,
-                                        &other.slots_held,
-                                        &full,
-                                    )
+                                    && match self.crowded.contains_key(&r) {
+                                        true => !act.takes_from(at, walker, on, held, &full),
+                                        false => !act.spoils(at, walker, on, held, &full),
+                                    }
                             })
                 })
         };

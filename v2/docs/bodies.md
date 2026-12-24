@@ -399,7 +399,7 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   second, its way is planned again from there, and it walks on until it is in its place or leaves, also where that later
   way stalls. No new way is begun later than 60 s after the first time (`forms::WAY_WAIT`); the last one walks to its
   end, and the place's own refusal is the answer. What its act needs of the thing is asked again at the end of each way.
-  Meanwhile it keeps its place, and holds off no other act of the thing. A run that holds its thing whole does not wait
+  Meanwhile it keeps its place, and holds off no other act of the thing but one that carries it off or removes it. A run that holds its thing whole does not wait
   so, and a first way that stalls ends the act `walk.blocked`, as every walk. A
   queue's head is not offered its freed seat while its sit would be refused for its way (the head before it just
   risen onto the stand point): it waits at the head of its line, legs held, logs `souls:order-waits` with that refusal

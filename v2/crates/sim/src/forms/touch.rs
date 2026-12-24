@@ -439,15 +439,21 @@ impl Touch {
         seen
     }
 
-    /// Whether this act takes one of `places`, which a body whose act is `walker` holds, or the last of a link
-    /// (`full`, [`super::Forms::full`]) that both add their actor to (#10315).
+    /// Whether this act, done at `node`, takes one of `places`, which a body whose act is `walker`, done at `at`, holds:
+    /// it fills it, or carries off or removes what it is a place of; or takes the last of a link (`full`,
+    /// [`super::Forms::full`]) that both add their actor to (#10315).
     pub fn takes_from(
         &self,
+        node: Id,
         walker: &Touch,
+        at: Id,
         places: &[(Id, u64)],
         full: &BTreeSet<Name>,
     ) -> bool {
-        places.iter().any(|p| self.places.contains(p))
+        let used = |t: Id| t == at || places.iter().any(|(p, _)| *p == t);
+        (self.moves && used(node))
+            || self.things.iter().any(|t| used(*t))
+            || places.iter().any(|p| self.places.contains(p))
             || (full.iter()).any(|ty| self.adds.contains_key(ty) && walker.adds.contains_key(ty))
     }
 
