@@ -20,7 +20,7 @@ const ASIDE: [i64; 2] = [45_000, -90_000];
 const ENDS: [[i64; 2]; 2] = [[60_000, -95_000], [60_000, 45_000]];
 /// Where two hold a load beside its way: clear of it as it goes by, and in the room its rider has to step off where it
 /// waits for whoever steps in by [`BESIDE`].
-const LOAD: [i64; 2] = [21_250, -17_500];
+const LOAD: [i64; 2] = [21_250, -18_250];
 
 struct Yard {
     w: Seeded,
@@ -418,6 +418,17 @@ fn i4932_where_a_ride_began_others_walk_while_it_goes_on() {
         .filter(|l| l.contains("worldd: test-"))
         .collect();
     println!("#4932 {said:#?}");
+    let who = body_of(&y.w, y.w.souls[1]);
+    let spot = |w: &Seeded| last_row_in(&logged_all(w), who).map(|(at, _)| [at.x / 1000, at.z / 1000]);
+    for off in [[2_500, 0], [1_500, 0], [1_000, 0], [700, 0], [0, 0], [0, 2_500], [0, 0]] {
+        let [x, z] = [START[0] + off[0], START[1] + off[1]];
+        bea.walk_to(y.w.ground, v3(x * 1000, 0, z * 1000));
+        let got = socket_end(&mut bea.s);
+        println!("DIAG {off:?}: {got:?} at {:?}, tick {}, {:?}", spot(&y.w), world_tick(&y.w), y.now());
+        for l in server.lines.try_iter() {
+            println!("DIAG   {}", l.chars().take(300).collect::<String>());
+        }
+    }
     goes(&y, &mut bea, START);
     assert_eq!(y.does(), Some(0), "SETUP: it is still on its way");
     let bea = body_of(&y.w, y.w.souls[1]);
