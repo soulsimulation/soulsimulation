@@ -1090,9 +1090,9 @@ fn i10182_one_whose_entry_lost_its_line_comes_to_a_stand() {
 #[test]
 fn i10182_nothing_is_put_where_it_is_or_is_about_to_go() {
     let l = seeded("line-put", &ALL);
-    // Served once: its log has its first part.
+    // Served once, until what it wrote can be read: its log's first part, and the header its views' thread writes later.
     let (first, _) = l.serve(&[]);
-    pass(&l.w, Duration::from_secs(1));
+    l.until("it is laid", |c| !c.calls.is_empty());
     drop(first);
     let (stop, soul) = (l.ids["stop_3"], l.w.souls[1].to_value());
     plant(&l.w, &[stop], replica::who_may::F_ACCESS, Value::Uint(2));
@@ -1120,16 +1120,20 @@ fn i10182_nothing_is_put_where_it_is_or_is_about_to_go() {
         println!("#10182 {what}: {} {} {}", got.kind, got.reason, got.detail);
         got
     };
-    let refused = |got: Got| assert_eq!((got.kind, got.reason.as_str()), (2, "ground-in-use"));
+    let refused = |got: Got, why: &str| assert_eq!((got.kind, got.reason.as_str()), (2, why));
     l.until("it stands", |c| c.at == Some(0));
     let (stood, _) = l.table().at(l.now()).expect("where it is");
-    refused(put(1, "on it at a stop", [stood.x, stood.z]));
+    // At a stop it is a thing that stands there, between two stops ground that is spoken for.
+    let got = put(1, "on it at a stop", [stood.x, stood.z]);
+    refused(got, "edit.overlaps-thing");
     l.between(4_000);
     let (at, v) = l.table().at(l.now()).expect("where it is");
     assert!(v.z < -2 * M, "it goes along its first side: {v:?}");
-    refused(put(30, "on it as it goes", [at.x, at.z]));
+    let got = put(30, "on it as it goes", [at.x, at.z]);
+    refused(got, "ground-in-use");
     let (at, _) = l.table().at(l.now()).expect("where it is");
-    refused(put(60, "3 m before it", [at.x, at.z - HALF[1] - 3 * M]));
+    let got = put(60, "3 m before it", [at.x, at.z - HALF[1] - 3 * M]);
+    refused(got, "ground-in-use");
     let got = put(90, "where it stood", [stood.x, stood.z]);
     assert_eq!(got.kind, 1, "{got:?}");
     l.at("stop_2");
