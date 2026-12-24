@@ -1791,7 +1791,7 @@ impl Ground for Board {
     }
 }
 
-/// #ISSUE: a move at the board's middle, its reach 600 mm, whose stand point 0.8 m before it somebody rests on. Each who
+/// #10293: a move at the board's middle, its reach 600 mm, whose stand point 0.8 m before it somebody rests on. Each who
 /// comes ends on a free place before the board, those from behind it too, at the two radii bodies keep at rest from
 /// everyone there while such a place is left, then as near as a walk passes one; never past the fence; then none is left.
 #[test]
@@ -1822,9 +1822,15 @@ fn a_stand_point_somebody_rests_on_is_passed_over_for_a_place_the_move_reaches_f
         let at = filled(fence);
         let apart = |k: usize| at[..k].iter().map(|q| flat(*q, at[k])).min().unwrap();
         let wide = (1..at.len()).take_while(|&k| apart(k) >= APART).count();
-        println!("fence at {fence}: {wide} places at two radii, {} in all: {at:?}", at.len() - 1);
+        println!(
+            "fence at {fence}: {wide} places at two radii, {} in all: {at:?}",
+            at.len() - 1
+        );
         assert!(wide >= 2, "{at:?}");
-        assert!((1..at.len()).all(|k| apart(k) >= crate::unstick::APART), "{at:?}");
+        assert!(
+            (1..at.len()).all(|k| apart(k) >= crate::unstick::APART),
+            "{at:?}"
+        );
         assert!(at.iter().all(|p| p.z > 65_000 && p.x <= fence), "{at:?}");
         let reached = |p: &Vec3| {
             let box_ = crate::reach::to_ring([p.x, p.z], &ring);

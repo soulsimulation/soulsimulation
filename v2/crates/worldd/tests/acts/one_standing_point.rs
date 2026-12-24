@@ -1,4 +1,4 @@
-//! #ISSUE: a thing used from one standing point serves everyone who comes, not the first alone. A form walks to the point
+//! #10293: a thing used from one standing point serves everyone who comes, not the first alone. A form walks to the point
 //! its entry gives and then makes its move. While whoever used it last still stood there, the next one's walk stopped
 //! behind them and its move was refused `out-of-reach`. Now that walk ends on the nearest free place on the same side
 //! from which the move reaches; with none left, the act is refused `place.none-free`, naming who stands on the point.
@@ -55,9 +55,18 @@ fn in_turn() -> Vec<(Id, Result<Vec<u64>, String>, Vec3)> {
         create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
         create(vessel(), VESSEL, g, board_at()),
     ];
-    built.extend(comers().iter().map(|(who, at)| create(*who, WALKER, g, *at)));
+    built.extend(
+        comers()
+            .iter()
+            .map(|(who, at)| create(*who, WALKER, g, *at)),
+    );
     let kinds = Json::Obj(vec![(VESSEL.into(), board_entry())]);
-    let run = lockstep_kinds(world_of(zone_place(), built), crowd, Mem::with(Vec::new()), kinds);
+    let run = lockstep_kinds(
+        world_of(zone_place(), built),
+        crowd,
+        Mem::with(Vec::new()),
+        kinds,
+    );
     let mut answers = Vec::new();
     for (k, (who, _)) in comers().iter().enumerate() {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -79,7 +88,9 @@ fn in_turn() -> Vec<(Id, Result<Vec<u64>, String>, Vec3)> {
             })
             .unwrap();
         ran.recv().unwrap();
-        let last = (rx.try_iter()).filter(|f| answers::progress_of(f).is_none()).last();
+        let last = (rx.try_iter())
+            .filter(|f| answers::progress_of(f).is_none())
+            .last();
         let frame = last.expect("answered within 20 s");
         println!("{who:?}: {:?}", String::from_utf8_lossy(&frame));
         answers.push((*who, answer_in(&frame).1));
@@ -119,11 +130,17 @@ fn whoever_comes_to_a_board_with_one_standing_point_uses_it_beside_those_who_sta
         all[..5].iter().all(|(_, a, _)| a.is_ok()),
         "the first five use it, the one from behind it among them"
     );
-    assert!(used.iter().all(|p| p.z > 65), "each before the board: {used:?}");
+    assert!(
+        used.iter().all(|p| p.z > 65),
+        "each before the board: {used:?}"
+    );
     for (k, p) in used.iter().enumerate() {
         for q in &used[..k] {
             let gap = ((p.x - q.x).pow(2) + (p.z - q.z).pow(2)).isqrt();
-            assert!(gap >= 500, "two who use it stand {gap} mm apart: {p:?} {q:?}");
+            assert!(
+                gap >= 500,
+                "two who use it stand {gap} mm apart: {p:?} {q:?}"
+            );
         }
     }
     for (who, answer, _) in &all {

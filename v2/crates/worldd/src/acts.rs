@@ -1869,7 +1869,8 @@ impl Sight<'_> {
             let (floor, stand) = self.on_floor(view, node, at)?;
             let flat = |p: Vec3| [p.x, p.z];
             // Near enough to keep a place this walk may end on from it.
-            let about = sim::spots::TAKEN_MOST + 2 * replica::kinds::sizes::Size::Giant.radius_mm() * 1000;
+            let about =
+                sim::spots::TAKEN_MOST + 2 * replica::kinds::sizes::Size::Giant.radius_mm() * 1000;
             let mut rests: Vec<(i64, Id, i64)> = (self.bodies.iter())
                 .filter(|(id, b)| {
                     **id != body
@@ -1892,9 +1893,8 @@ impl Sight<'_> {
                     .filter(|(f, _)| *f == floor)
                     .map(|(_, p)| flat(p))
             };
-            let outline = sim::spots::footprint(&entry).and_then(|([a, b, c, d], _)| {
-                Some([on(a)?, on(b)?, on(c)?, on(d)?])
-            });
+            let outline = sim::spots::footprint(&entry)
+                .and_then(|([a, b, c, d], _)| Some([on(a)?, on(b)?, on(c)?, on(d)?]));
             let taken = sim::spots::Taken {
                 by,
                 contact: on(contact)?,
@@ -2467,7 +2467,7 @@ impl Geometry for Sight<'_> {
             door,
             ring: ring.filter(|_| !self.approaches.contains(&body) && !sat),
             aim,
-            taken,
+            taken: taken.map(Box::new),
         };
         match planning.ask(key, *me, query, &self.map) {
             Some(FormResult::Walk(walk)) => {

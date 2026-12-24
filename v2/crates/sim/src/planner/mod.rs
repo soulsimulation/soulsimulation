@@ -172,7 +172,7 @@ pub enum FormQuery {
         aim: Option<Vec3>,
         /// Another body rests on `at`, on floor `node`, and a move follows the walk: it ends on another place that move
         /// reaches from ([`crate::spots::past_taken`]), or is refused [`crate::commit::bind::NONE_FREE`].
-        taken: Option<crate::spots::Taken>,
+        taken: Option<Box<crate::spots::Taken>>,
     },
     Line {
         to: Vec3,
