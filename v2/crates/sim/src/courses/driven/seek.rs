@@ -345,6 +345,7 @@ impl Seek {
             return Some(self.none(way.last().map(|p| p.at)));
         }
         if let Some(p) = self.slips(&way) {
+            println!("SLIPS at {p:?}");
             self.came = Some((0, p.at, self.beside_line(p.at)));
             return self.other();
         }
