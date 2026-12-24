@@ -10,7 +10,7 @@
 //!   it stays. So does one with something of somebody else's in it.
 //! - **The place of a thing that goes from stop to stop by itself** ([`F_CALLS`]) is the world's own, also where its line
 //!   let go of it: it is taken back wherever it has come to, and it sets off anew. Not while somebody is in it or
-//!   something was put on it since: that is refused [`IN_USE`], for a while.
+//!   something was put on it since: that is refused [`IN_USE`], for a while. A redo puts it where the edit had put it.
 //! - **What only makes sense together goes together** ([`together`]), or stays together: which entry a thing borrows and
 //!   everything it has by it, its owner and who may use it, the ends of a link and what the edit wrote on them, and the
 //!   things that take turns in one slot.
@@ -244,6 +244,31 @@ pub(super) fn left(unset: &Unset<'_>, writes: &[Write], part: &Part) -> Vec<Left
     let mut left: Vec<Left> = writes.iter().enumerate().map(of).collect();
     together(tree, writes, part, &mut left);
     left
+}
+
+/// Has `next`, which reverses what an undo or a redo wrote, put each thing where the edit had left it, as `left` of its
+/// `writes` has it: a thing that goes by itself stood elsewhere by then, and that place was nobody's doing.
+pub(super) fn where_it_was_put(next: &mut [Write], writes: &[Write], left: &[Left]) {
+    let mut put: BTreeMap<Id, At> = BTreeMap::new();
+    for (w, l) in writes.iter().zip(left) {
+        if let (Some(id), Reads::Place(Some(at))) = (node_of(&w.change), l.reads) {
+            put.insert(id, at);
+        }
+    }
+    for w in next {
+        let (Change::Create { node, pose, .. } | Change::Reparent { node, pose, .. }) =
+            &mut w.change
+        else {
+            continue;
+        };
+        let Some(at) = put.get(node) else { continue };
+        let same = (at.parent, at.slot) == (Some(pose.frame.node), pose.frame.slot);
+        if let Some(place) = at.place.filter(|_| same) {
+            pose.position = place.position;
+            pose.orientation = place.orientation;
+            pose.support = place.support;
+        }
+    }
 }
 
 /// The number of the writes that `i` goes with.
