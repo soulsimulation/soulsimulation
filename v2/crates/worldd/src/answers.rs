@@ -3309,6 +3309,13 @@ pub const TIMED_OUT: &str = "act.timed-out";
 /// (`sim::unstick::UNREACHABLE_NEXT`).
 pub const TIMED_OUT_NEXT: &str = "its walk had not arrived by the act's deadline; next: walk again, ask those in the way to make way, or walk by \
      another way";
+/// What an act its deadline ended says next when its form had put the body in its place already, seated, lying or
+/// standing (#10423).
+const LATE_IN_PLACE: &str =
+    "its time is over and you are still in your place; next: leave it when you want to go";
+/// What any other act its deadline ended says next (#10423).
+const LATE_NEXT: &str =
+    "it was not done by the act's deadline; next: look how things are now, then ask again";
 /// What a put says when its deadline passes while the world still searches for it (#9186).
 pub const STILL_LOOKING: &str = "the world is still looking for a place its crew can set the part in from; next: stand where you are and ask the \
      same put again: it goes on from where it is";
@@ -12143,6 +12150,7 @@ impl Clock {
                 .bodies
                 .as_ref()
                 .and_then(|b| b.way_closed(self.replica.tree(), body));
+            let held = (self.bodies.as_ref()).and_then(|b| b.sit_held_by(self.replica.tree(), id));
             let cut = self.bodies.as_mut().and_then(|b| b.time_out(id));
             // A form's run whose act timed out is left: it ends at its next stable moment (F3). An act still waiting
             // on its body's run (#4187) is left alone, and never starts.
@@ -12171,15 +12179,16 @@ impl Clock {
             }
             self.stop_put(id, now);
             let detail = match self.engine.as_mut().is_some_and(|e| e.put_late(id)) {
-                true => STILL_LOOKING,
-                false => "",
+                true => STILL_LOOKING.to_owned(),
+                false if seated.is_some() => LATE_IN_PLACE.to_owned(),
+                false => held.unwrap_or_else(|| LATE_NEXT.to_owned()),
             };
             let why = Refusal {
                 name: match seated {
                     Some(_) => acts::STILL_SEATED,
                     None => TIMED_OUT,
                 },
-                detail: detail.to_owned(),
+                detail,
             };
             self.end(id, |c| c.refused(actor, sequence, &why));
         }
