@@ -46,6 +46,19 @@
       "effects": [
         { "change": "transfer", "field": "fish", "from": { "arg": "creel" }, "into": "this", "amount": 1, "event": "released" }
       ]
+    },
+    "dig_bait": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "bait", "at_most": 0, "says": "still_enough" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "bank" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [{ "change": "set", "field": "bait", "to": 3, "event": "bait_dug" }]
     }
   },
   "motion": { "how": "fixed" },
@@ -65,11 +78,12 @@
     "field": "field",
     "fish": "fish",
     "angling": "angling",
-    "no_fish_or_bait": "This pool has no supplied fish or bait left; release a catch to return a fish, but spent bait is not restored.",
+    "no_fish_or_bait": "This pool has no fish or no bait left: release a catch to return a fish, or dig_bait for three new baits.",
     "creel_full": "This creel already holds one fish; release it before catching again.",
     "nothing_to_release": "Release needs one caught fish in the creel.",
     "stock_full": "The pool's fish stock is already full.",
-    "empty_hands": "Empty your hands and set the creel down beside the pool before angling."
+    "empty_hands": "Empty your hands and set the creel down beside the pool before angling.",
+    "still_enough": "There is bait left: catch with it first."
   },
   "card": { "text": "card", "category": "field", "synonyms": ["fish", "angling"] }
 }

@@ -114,7 +114,9 @@
       "at_least": 1
      }
     },
-    "fix": null,
+    "fix": {
+     "form": "lay_out_wax"
+    },
     "says": "no_wax"
    },
    "asker": {
