@@ -41,13 +41,14 @@ const same = (a?: Uint8Array, b?: Uint8Array) => a === b || (!!a && !!b && a.len
 export class Moving {
   private readonly held = new Map<string, { roam: Roam; read: number }>();
 
-  /** The nodes a part or a whole copy brought, and those it took away. */
-  know(nodes: Iterable<{ id: string; roam?: Roam }>, removed: Iterable<string> = []): void {
+  /** The nodes a part or a whole copy brought, and those it took away; `from`: when the part begins, µs: a thing that is
+   *  new in it was nowhere before. */
+  know(nodes: Iterable<{ id: string; roam?: Roam }>, removed: Iterable<string> = [], from = -Infinity): void {
     for (const id of removed) this.held.delete(id);
     for (const { id, roam } of nodes) {
       const had = this.held.get(id);
       if (!roam) this.held.delete(id);
-      else if (!had) this.held.set(id, { roam, read: -Infinity });
+      else if (!had) this.held.set(id, { roam, read: from - STEP_US });
       else if (!same(had.roam.walk, roam.walk) || !same(had.roam.change, roam.change)) {
         // What was read of it before its change holds stays as it was read.
         had.read = Math.min(had.read, roam.since ?? -Infinity);

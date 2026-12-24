@@ -8,6 +8,8 @@ export const DOING = ['walks', 'turns', 'stands', 'looks', 'hurries', 'waits'] a
 export type Doing = (typeof DOING)[number];
 
 export type MovedState = {
+  /** The moment, ms of the world's time. */
+  t: number;
   /** Its middle on the ground, mm in the world; `y` the world's height there. */
   x: number; y: number; z: number;
   heading: number;
@@ -104,6 +106,7 @@ function read(h: Held, us: number): MovedState {
   const a = i * ROW, b = Math.min(last, i + 1) * ROW, r = h.rows, mix = (k: number) => r[a + k] + (r[b + k] - r[a + k]) * f;
   const doing = DOING[r[a + 7]] ?? 'stands', sees = r[a + 8] || r[a + 9];
   return {
+    t: us / 1000,
     x: mix(0) / 1000, y: mix(1) / 1000, z: mix(2) / 1000,
     heading: Math.atan2(mix(3), mix(4)) * MDEG,
     speed: mix(5) / 1000,
@@ -113,8 +116,23 @@ function read(h: Held, us: number): MovedState {
   };
 }
 
-/** What a kind's entry says of how such a thing looks and how big it is. */
+let source: MovedBodies | null = null;
+/** The live bridge hands its bodies over (null when it stops). */
+export function setMovedBodies(s: MovedBodies | null): void { source = s; }
+/** The things the world itself moves that are there at world time `t`, ms: what the scene draws (WorldMovedBodies.ts). */
+export const movedBodies = (t: number): MovedBody[] => source?.at(t) ?? [];
+
+const looksRead = new WeakMap<Uint8Array, MovedLook>();
+/** What a kind's entry says of how such a thing looks and how big it is; an entry is read once. */
 export function movedLook(kind: string, entry: Uint8Array | undefined): MovedLook {
+  const had = entry && looksRead.get(entry);
+  if (had) return had;
+  const look = lookIn(kind, entry);
+  if (entry) looksRead.set(entry, look);
+  return look;
+}
+
+function lookIn(kind: string, entry: Uint8Array | undefined): MovedLook {
   let e: { looks?: { model?: unknown }; geometry?: { bounds_mm?: unknown } } = {};
   try { if (entry) e = JSON.parse(new TextDecoder().decode(entry)) ?? {}; } catch { /* drawn as a thing no entry describes */ }
   const size = e.geometry?.bounds_mm, model = e.looks?.model;

@@ -572,6 +572,8 @@ fn among_walkers_they_make_way() {
         touching * 50,
         -deepest / 1_000
     );
+    let wander = |(id, _): &&(Id, i64)| w.walk(*id).is_some_and(|m| m.roam.walk().places.len() > 1);
+    assert!(w.things.iter().filter(wander).count() >= 10);
     assert!(trips > minutes, "{trips} walks");
     assert!(others * 50 <= trips, "{others} of {trips} walks met one");
 }
