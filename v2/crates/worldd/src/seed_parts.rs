@@ -4,9 +4,7 @@
 //! read from the log is the same, and a smaller world's log begins with one part, as it did. The world's header says how
 //! many there are ([`Header::begins_with`]), so a log that holds fewer is known for one.
 
-use replica::effects::{
-    Body, Change, ChangeRec, Effect, Envelope, Header, Part, Refusal, Rest,
-};
+use replica::effects::{Body, Change, ChangeRec, Effect, Envelope, Header, Part, Refusal, Rest};
 use replica::encode::{Value, encoded_len};
 use replica::tree::in_blocks;
 
@@ -35,11 +33,7 @@ pub fn all_there(header: &Header, end: u64) -> Result<(), Refusal> {
     }
 }
 
-fn split(
-    header: &Header,
-    import: &[u8],
-    most: usize,
-) -> Result<(Header, Vec<Vec<u8>>), Refusal> {
+fn split(header: &Header, import: &[u8], most: usize) -> Result<(Header, Vec<Vec<u8>>), Refusal> {
     let mut first = Part::read(import)?;
     // What the first part holds besides fields of tiles: they have the rest of its room.
     let mut other = import.len();
@@ -196,7 +190,10 @@ mod tests {
         for most in [20_000, 50_000, 100_000] {
             let (header, parts) = split(&from, &part, most).unwrap();
             let n = parts.len() as u64;
-            assert_eq!((header.begins_with(), header.tiles_in_blocks()), (Some(n), true));
+            assert_eq!(
+                (header.begins_with(), header.tiles_in_blocks()),
+                (Some(n), true)
+            );
             assert_eq!(all_there(&header, n), Ok(()));
             let e = all_there(&header, n - 1).unwrap_err();
             assert_eq!(e.name, "log-import-cut-short");

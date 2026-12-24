@@ -104,13 +104,7 @@ fn io(p: &Path, e: std::io::Error) -> replica::effects::Refusal {
 /// The fork's header: the build, the schema, the fork's lineage, the zone and its epoch. Its head names no kind. The
 /// fork of a world that holds a field of tiles in blocks does so too, its log beginning with the one record of its
 /// head; any other keeps its parent's records as they are, and a build from before blocks goes on with it.
-fn header(
-    build: &[u8],
-    lineage: Scope,
-    zone: Id,
-    kinds: Vec<Value>,
-    in_blocks: bool,
-) -> R<Header> {
+fn header(build: &[u8], lineage: Scope, zone: Id, kinds: Vec<Value>, in_blocks: bool) -> R<Header> {
     let v = Value::Map(BTreeMap::from([
         (1, Value::Bytes(build.to_vec())),
         (2, Value::Bytes(schema_hash().to_bytes())),

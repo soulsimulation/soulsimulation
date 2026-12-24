@@ -946,6 +946,25 @@ test('rollback refuses a build from before #4954 for a world on a store generati
   assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`deploy rollback ${fresh} ${to} --from ${from} --leave-asleep --entries-within-s 300`]);
 });
 
+test('rollback of a whole site: a world the older build cannot read stays, the others go back, and the last line names it (#10197)', () => {
+  const m = join(dir, 'rollback-site'), data = join(m, 'data'), root = join(data, 'worlds'), log = join(m, 'log');
+  const [from, to] = ['f', '7'].map((c) => `1220${c.repeat(64)}`);
+  const [first, made, last] = ['a', 'b', 'c'].map((c) => `${c.repeat(32)}-${c.repeat(32)}-0`);
+  // The stand-in refuses as `deploy rollback` does for a world made since (its header says its ground is in blocks).
+  exe(join(data, 'releases', sha, 'bin/deploy'), [`echo "$2" >> ${log}`,
+    `[ "$2" != ${made} ] || { echo 'refused: rollback.kept-unread: the new build keeps the world in ["checkpoint 2"]'; exit 1; }`].join('\n'));
+  writeFileSync(join(data, 'releases', sha, 'manifest.json'),
+    `{"commit":"${sha}","version":"0.198.1","files":[]}\n{"name":"worldd","hash":"${from}","path":"bin/worldd"}\n`);
+  for (const b of [from, to]) exe(join(root, 'builds', b, 'worldd'), '# generation-bad: ');
+  for (const w of [first, made, last]) mkdirSync(join(root, 'worlds', w), { recursive: true });
+  const got = run(['rollback', to, from, first, made, last], { RELEASE_DATA: data, WORLDS_ROOT: root, RELEASE_ETC: join(m, 'etc') });
+  assert.equal(got.status, 3, got.stdout + got.stderr);
+  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [first, made, last], 'each in turn, those after the refused one too');
+  assert.equal(got.stdout.trim().split('\n').at(-1),
+    `refused: rollback.stayed: ${made} did not go back (why is above, at each); every other world did`);
+  assert.ok(existsSync(join(root, 'builds', from, 'worldd')), 'the build it still runs on is there');
+});
+
 test('move: a world whose rehearsal fails keeps its build and the other worlds move; the canary\'s, or any later failure, stops the move', async () => {
   const m = join(dir, 'kept'), data = join(m, 'data'), root = join(data, 'worlds'), rel = join(data, 'releases', sha);
   const log = join(m, 'log');
