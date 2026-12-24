@@ -147,3 +147,22 @@ void test('the outer side of a hall\'s wall is outside down to its foot, whereve
     if (y < 5) assert.ok(side(phase - 1.5, -1) > 0.9, `inner side, ${slant} ${phase} ${along} ${y}`);
   }
 });
+
+void test('another hall: the light of the last one stays until the new one is looked at all round, and goes over in a second; no hall any more: it goes as softly', () => {
+  type Inside = { enter(now: unknown): void; lookRound(now: unknown, h: unknown): void; follow(now: unknown, settling: boolean): void; draw(): boolean; fill(): void; blend(r: unknown, m: unknown, to: unknown, share: number): void; hall: { mask: unknown; next: number; seen: boolean } | null; coming: { mask: unknown; next: number } | null; walled: number; changing: number; going: boolean; leave(): void };
+  const round = () => ({ at: (x: number, y: number, z: number) => Number(Math.hypot(x, y, z) < 20), share: () => 1, outside: () => false, box: [-24, 0, -24, 24, 24, 24], grid: { nx: 12, ny: 6, nz: 12, dx: 4, dy: 4, dz: 4 } });
+  const light = new GroundLight() as unknown as Inside, shares: number[] = []; light.fill = () => {}; light.draw = () => true; let ready = true; light.blend = (_r, _m, _to, share) => { shares.push(share); };
+  const scene = new THREE.Scene(), sun = new THREE.DirectionalLight(); sun.position.set(0, 5, 1);
+  const now = (mask: unknown) => ({ shell: mask ? { mask, is: () => false } : null, tuning: { walls: 1, across: 64 }, shot: false, dt: 1 / 60, scene, renderer: {}, whole: (draw: () => void) => { if (ready) draw(); return ready; }, light: { sun, hemi: new THREE.HemisphereLight() } });
+  const enter = (mask: unknown, done: () => boolean) => { for (let i = 0; i < 5000 && !done(); i++) light.enter(now(mask)); assert.ok(done()); }, a = round(), b = round();
+  enter(a, () => !!light.hall); const first = light.hall!; for (let i = 0; i < 12; i++) light.lookRound(now(a), first); assert.ok(first.seen);
+  let frames = 0; while (light.walled < 1 && frames < 500) { light.follow(now(a), false); frames++; } assert.ok(frames >= 59 && frames <= 61, `${frames} frames to come up`);
+  enter(b, () => !!light.coming); const next = light.coming!; assert.equal(light.hall, first);
+  for (let i = 0; i < 11; i++) light.lookRound(now(b), next);
+  ready = false; for (let i = 0; i < 3; i++) { light.lookRound(now(b), next); assert.equal(light.hall, first, 'its light is not summed up yet'); assert.equal(next.next, 11); assert.equal(light.walled, 1); }
+  ready = true; light.lookRound(now(b), next);
+  assert.equal(light.hall, next); assert.equal(light.coming, null); assert.equal(light.walled, 1, 'never without'); assert.equal(light.changing, 1);
+  shares.length = 0; light.follow(now(b), false); assert.ok(shares[0] > 0 && shares[0] < 0.1, `${shares[0]} in one frame`);
+  light.enter(now(null)); assert.equal(light.hall, next); assert.ok(light.going); const was = light.walled; light.follow(now(null), false); assert.ok(was - light.walled > 0 && was - light.walled < 0.02);
+  light.leave(); assert.equal(light.hall, null); assert.equal(light.walled, 0);
+});
