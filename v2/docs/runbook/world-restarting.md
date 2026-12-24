@@ -61,6 +61,9 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   for each, and `health.json` has `"entries":{"state":"unread","files":<n>,"do":"…"}`. Its kind is as one of a world
   with no entries, above, and every other kind is served. Bring the file back from a backup while the world is stopped;
   the field is gone at the first start that reads them all.
+- **An entry taken out on purpose.** What it kept from view stays so, and each start names such kinds
+  (`worldd: entries.shown: …`). To show such a kind again, put an entry for it back into the stopped world's `entries/`,
+  without the `closed` section and with no `audience` on its state fields, and start the world.
 - **A world on an old library entry** (#7412). `health.json` has `"entries_held":[{"kind":"…","why":"…"}]` for each kind
   whose new entry the last deploy, or the last `entries take`, did not give the world. The world runs well on what it
   has. The reason says what holds it: a value on that many things, or an entry of the world's own that reads it; in a
