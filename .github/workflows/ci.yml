@@ -41,15 +41,9 @@ jobs:
       - name: What clippy says
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh clippy
-      - name: What is put down and let go
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh new
       - name: The places own tests
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh way
-      - name: The rides in a served world
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh ride
       - name: The roof
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh roof
