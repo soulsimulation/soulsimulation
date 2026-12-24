@@ -1197,10 +1197,6 @@ pub const CLIMB_RATE: i64 = crate::gaits::WALK.speed / 2;
 /// holds, µm ([`Slots::line_at`]): a body's own clearance, since a climb starts where the body stood.
 const STEP_ASIDE_ON_LINE: i64 = 300_000;
 
-/// How far from the line from its place to where a rise lands a restart still finds a body on its way out, µm
-/// ([`Slots::way_begun`]): the grid's step a landing is searched on.
-const ON_WAY_OUT: i64 = CLIMB_STEP;
-
 /// How far above its floor a restart sets a body down at once, µm ([`Slots::resume`], #5695): a walk's climb in one
 /// 50 ms tick at [`CLIMB_RATE`], 35 mm. A body higher above it is carried down at that rate.
 pub const RESUME_ABOVE: i64 = CLIMB_RATE / 20;
@@ -2139,8 +2135,7 @@ impl Slots {
     /// than [`RESUME_ABOVE`] below it (its ground corrected since), it is placed on it, named ([`Resumed::Lifted`]). Off
     /// it over no seat it could be climbing out of (inside a thing's boxes, #7129), it is left where it is
     /// ([`Resumed::Overlaps`]). Off it near a seat (a kill during a climb out), it climbs on by the climb's own rule
-    /// from where it is: to where the rise it had begun lands ([`Slots::way_begun`], #10182), so it leaves the thing on
-    /// the side it was leaving it by; else the nearest landing within [`CLIMB_BOUND`] whose line passes off the floor only over water
+    /// from where it is: the nearest landing within [`CLIMB_BOUND`] whose line passes off the floor only over water
     /// or the boxes of a thing on that floor that hold `at` ([`Resumed::Climbs`]); else the floor's nearest legal
     /// point, when its line is such a way out ([`Resumed::Nearest`]); else it is left where it is
     /// ([`Resumed::Held`]): never carried through a cut. No body standing is asked of, since a restart adds them
@@ -2182,8 +2177,8 @@ impl Slots {
             return Resumed::Overlaps;
         }
         let own: Vec<[[i64; 2]; 4]> = over
-            .iter()
-            .flat_map(|t| self.footprints[t].iter().copied())
+            .into_iter()
+            .flat_map(|t| self.footprints[&t].iter().copied())
             .collect();
         let ground = OnFloor {
             floor,
@@ -2201,8 +2196,7 @@ impl Slots {
             base: at.y - build.hover_mm * 1000,
             build,
         };
-        let begun = self.way_begun(&over, &cl, floor, id, at);
-        if let Some(l) = begun.or_else(|| cl.nearest()) {
+        if let Some(l) = cl.nearest() {
             return Resumed::Climbs(l);
         }
         if let Some((_, to)) =
@@ -2213,40 +2207,6 @@ impl Slots {
             return Resumed::Nearest(b.pose.position);
         }
         Resumed::Held
-    }
-
-    /// Where a rise from a place of `things` lands on `floor` ([`rise_point`]) that body `id`, at `at`, had begun: of the
-    /// lines from a place to there the nearest one no more than [`ON_WAY_OUT`] from it, when what is left of it is a way
-    /// out (`cl`). `None`: it is on no such line, or none is free.
-    fn way_begun(
-        &self,
-        things: &[Id],
-        cl: &Climb<'_>,
-        floor: &Surface,
-        id: Id,
-        at: Vec3,
-    ) -> Option<Vec3> {
-        let off = |a: Vec3, b: Vec3| {
-            let (ux, uz) = (i128::from(b.x - a.x), i128::from(b.z - a.z));
-            let (vx, vz) = (i128::from(at.x - a.x), i128::from(at.z - a.z));
-            let uu = (ux * ux + uz * uz).max(1);
-            let t = (vx * ux + vz * uz).clamp(0, uu);
-            ((vx - ux * t / uu).pow(2) + (vz - uz * t / uu).pow(2)).isqrt()
-        };
-        let mut lines: Vec<(i128, Vec3)> = Vec::new();
-        for pl in things.iter().flat_map(|t| self.places_of(*t)) {
-            let Ok(Some(to)) = rise_point(floor, pl, id, cl.build, &|_| false) else {
-                continue;
-            };
-            let spots = (0..pl.most()).filter_map(|k| pl.facing.rotate(pl.spot(k)).ok());
-            let from = spots.map(|d| Vec3::new(pl.point.x + d.x, 0, pl.point.z + d.z));
-            lines.extend(from.map(|from| (off(from, to), to)));
-        }
-        lines.retain(|(far, _)| *far <= i128::from(ON_WAY_OUT));
-        lines.sort_by_key(|(far, _)| *far);
-        lines
-            .into_iter()
-            .find_map(|(_, to)| cl.landing(to).filter(|&l| cl.open(l) && cl.way_out(l)))
     }
 
     /// The things with seats on `floor` whose own boxes (grown by `build`'s clearance) hold `at`, by id: what a body

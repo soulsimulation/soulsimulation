@@ -2366,46 +2366,6 @@ fn e11d_a_restart_mid_climb_climbs_on_by_the_climbs_rule_not_through_another_hul
     assert_eq!(p.pose.position, at, "placed where the log had it");
 }
 
-/// #10182: a restart that finds a body early in a step off its seat, nearer to the ground on the thing's other side
-/// than to its stand point: it goes on to where it was going, never out through the other side. One that is on no such
-/// line (400 mm beside it) climbs out to the nearest ground as before.
-#[test]
-fn i10182_a_restart_goes_on_with_a_step_off_on_the_side_it_began() {
-    let mut place = chair();
-    place.stand = [0, 1_500_000];
-    let mut w = world(place);
-    let own = [[-1_000_000, -300_000], [1_000_000, -300_000]];
-    let own = [own[0], own[1], [1_000_000, 900_000], [-1_000_000, 900_000]];
-    w.slots.footprint(w.chair, vec![own]);
-    let floor = floor_of(&[
-        [-5_000, -5_000, 5_000, -550, 0],
-        [-5_000, 1_150, 5_000, 5_000, 0],
-    ]);
-    let frame = Frame {
-        node: fixture(1),
-        slot: None,
-    };
-    let lands = |x: i64| {
-        let at = Vec3::new(x, 0, 200_000);
-        let build = replica::kinds::sizes::Build::STANDARD;
-        let r = (w.slots).resume(
-            &w.floors,
-            &floor,
-            w.bodies[0],
-            frame,
-            at,
-            Quat::IDENTITY,
-            build,
-        );
-        let super::Resumed::Climbs(to) = r else {
-            panic!("climbs on: {r:?}")
-        };
-        [to.x, to.z]
-    };
-    assert_eq!(lands(0), [0, 1_500_000], "to its stand point");
-    assert_eq!(lands(400_000), [400_000, -600_000], "the nearest ground");
-}
-
 /// E11d recheck: a climb out lands within a step's height (220 mm) of the seat's own floor. The bank behind the seat
 /// 1 m away is 300 mm up: refused, seated still. At 200 mm up it is climbed onto.
 #[test]
