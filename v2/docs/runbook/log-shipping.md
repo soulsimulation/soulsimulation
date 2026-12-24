@@ -11,9 +11,9 @@ are `v2/tools/ops/src/drill.rs`; the ten-kill test is `v2/tools/ops/o3-kill.sh`.
 before the claim is held (R17): the claim is made on the shipping thread, tried with back-off while the store does not
 answer, and the records written meanwhile are shipped under it once it is held; the history archive writes nothing
 before then, and acts with stakes stay fenced, since the mark cannot move before it. A refusal of another kind
-(`restart-gap`, another writer's claim) ends the start by name. Each
-start claims again (`shipping::take_over`, as `ops world --restart`) and ships from the mark plus one, so the history
-read from record 0 holds every record once, in order (`crates/worldd/tests/serve.rs`, three SIGKILLs). It also
+(`restart-gap`, another writer's claim) ends the start by name; one refused `restart-gap` has taken no claim (#10475).
+Each start claims again (`shipping::take_over`, as `ops world --restart`) and ships from the mark plus one, so the
+history read from record 0 holds every record once, in order (`crates/worldd/tests/serve.rs`, three SIGKILLs). It also
 archives its history (V3) under `h/<world>/<lineage>/`, which the page's history plays
 (`v2/tools/ops/o3b-history.mjs`), with the open day's event index written as it stands every 5 s, and names it in
 `views/world.json` (`"history": "../../s/h/<world>/<lineage>/"`), where pairing finds it for a Soul's `history`

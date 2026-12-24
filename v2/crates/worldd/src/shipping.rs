@@ -957,23 +957,24 @@ pub fn piece_at<S: Store>(
 
 /// A restart's claim (O3b, #3458, as the ops tool's restart, `ops world --restart`): a new epoch from the
 /// directory's mark plus one, which is where its shipping resumes, the records before it being off the machine under
-/// the mark. Refused `restart-gap` when the records this machine holds (`held`) do not reach it.
+/// the mark. Refused `restart-gap` when the records this machine holds (`held`) do not reach it, and then no claim is
+/// taken (#10475): a folder older than the store never puts the world that is running out of force.
 pub fn take_over<S: Store>(
     dir: &mut Directory<S>,
     lineage: &[u8; 16],
     zone: Id,
     held: std::ops::Range<u64>,
 ) -> R<Claim> {
-    let claim = dir.claim(lineage, zone)?;
-    let from = claim.takeover.from;
-    if from < held.start || from > held.end {
-        return refuse(
-            "restart-gap",
-            format!(
-                "the claim starts at {from}; this machine holds {} to {}",
-                held.start, held.end
-            ),
-        );
-    }
-    Ok(claim)
+    dir.claim_where(lineage, zone, |from| {
+        if from < held.start || from > held.end {
+            return refuse(
+                "restart-gap",
+                format!(
+                    "the claim starts at {from}; this machine holds {} to {}",
+                    held.start, held.end
+                ),
+            );
+        }
+        Ok(())
+    })
 }
