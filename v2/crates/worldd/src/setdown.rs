@@ -1325,7 +1325,7 @@ mod tests {
                 body: Body::Changes(vec![ChangeRec {
                     change: Change::Create {
                         node,
-                        kind: Name::new("test:cup").unwrap(),
+                        kind: Name::new("test:thing").unwrap(),
                         pose: pose(x),
                         audience: Audience::Everyone,
                         fields: BTreeMap::new(),
