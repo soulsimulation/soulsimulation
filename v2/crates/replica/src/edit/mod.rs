@@ -6,6 +6,8 @@
 //! - **Who:** the world's one creator, and nobody else (`edit.not-the-creator`).
 //! - **Marks:** an owner or access mark (`who_may::F_OWNER`, `F_ACCESS`, #3700) reads as one (`edit.owner-malformed`),
 //!   and a tint (`tint::F_TINT`, 0.134 R4) as rows of a part and a colour (`edit.tint-malformed`).
+//! - **Shape:** each length of the boxes and surfaces it writes on a thing is at most 1 km, as in a kind's own shape
+//!   (`edit.shape-too-large`, [`reach`], #10471).
 //! - **Size:** at most [`OPS_MOST`] operations (`edit.too-many-operations`) and [`NODES_MOST`] changed nodes, a removed
 //!   subtree counted whole (`edit.too-many-nodes`).
 //! - **Structure:** a placed kind is known by its full `namespace:name@hash` (`edit.kind-unknown`), and the parent's
@@ -28,6 +30,7 @@
 pub mod cells;
 pub mod claims;
 pub mod kept;
+pub mod reach;
 pub mod wire;
 
 use crate::apply::Replica;
@@ -809,6 +812,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     if let Err(why) = crate::tint::check(*f, v) {
                         return refuse(here, "edit.tint-malformed", why);
                     }
+                    if let Err(why) = reach::check(*f, v) {
+                        return refuse(here, reach::TOO_LARGE, why);
+                    }
                     // #8148: the ground's palette, on the open ground alone and a palette of the list
                     if let Err(why) = crate::ground_palette::check(*f, k, v) {
                         return refuse(here, crate::ground_palette::UNKNOWN, why);
@@ -879,6 +885,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 }
                 if let Err(why) = crate::tint::check(*field, to) {
                     return refuse(here, "edit.tint-malformed", why);
+                }
+                if let Err(why) = reach::check(*field, to) {
+                    return refuse(here, reach::TOO_LARGE, why);
                 }
                 // #5006: where new Souls arrive, on the world's root: a place of the world, or none.
                 if *field == crate::arrival::F_ARRIVAL {
@@ -983,6 +992,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 };
                 if let Err(why) = crate::tint::check(*field, &to) {
                     return refuse(here, "edit.tint-malformed", why);
+                }
+                if let Err(why) = reach::check(*field, &Value::Array(rows.clone())) {
+                    return refuse(here, reach::TOO_LARGE, why);
                 }
                 let kept = |v: &Value| tree.keeps_in_blocks(*field, v);
                 let alone = !fields.contains_key(&(*node, *field))
@@ -1108,6 +1120,11 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
             } => {
                 if new.contains_key(name) || !links.insert(*name) {
                     return refuse(here, "edit.name-twice", format!("{name} is placed twice"));
+                }
+                for rows in [closed, open] {
+                    if let Err(why) = reach::check(SOLIDS, &Value::Array(rows.clone())) {
+                        return refuse(here, reach::TOO_LARGE, why);
+                    }
                 }
                 let (kind, parent) = named(*door)?;
                 let already_linked = match door {
