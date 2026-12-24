@@ -248,7 +248,7 @@ impl Line {
     }
 
     /// How far `body` stands on the ground from the stop `name`, mm.
-    fn from_stop(&self, body: Id, name: &str) -> i64 {
+    fn off_stop(&self, body: Id, name: &str) -> i64 {
         let (on, slot, p) = self.seat(body);
         assert_eq!((on, slot), (self.w.ground, None), "on the ground by {name}");
         let [x, z] = STOPS.iter().find(|s| s.0 == name).expect("a stop").1;
@@ -457,7 +457,7 @@ fn i10182_two_strangers_ride_and_get_off_at_different_stops() {
     l.at("stop_3");
     let rose = alone(&mut ada, "eden:rise");
     assert_eq!(rose.kind, 1, "Ada gets off: {rose:?}");
-    let far = l.from_stop(a, "stop_3");
+    let far = l.off_stop(a, "stop_3");
     println!("#10182 Ada stands {far} mm from the third stop");
     assert!(far < 4_000, "by the stop");
     // Between the third and the fourth, served again from a checkpoint.
@@ -467,7 +467,7 @@ fn i10182_two_strangers_ride_and_get_off_at_different_stops() {
     l.at("stop_4");
     let rose = alone(&mut bea, "eden:rise");
     assert_eq!(rose.kind, 1, "Bea gets off: {rose:?}");
-    let far = l.from_stop(b, "stop_4");
+    let far = l.off_stop(b, "stop_4");
     println!("#10182 Bea stands {far} mm from the fourth stop");
     assert!(far < 4_000, "by the stop");
 
@@ -623,7 +623,7 @@ fn i10182_what_is_on_the_way_is_never_run_over_and_locks_nobody_in() {
     assert_eq!(l.seat(b), stood, "nobody moved her");
     let near = l.nearest(b);
     println!("#10182 it stands {near} um from her");
-    assert!(near >= 280_000 && near < 3 * M, "before her, not against her");
+    assert!((280_000..3 * M).contains(&near), "before her, not against her");
 
     // She goes; it goes on.
     goes(&l, &mut bea, [20_000, EDGES[2] - 8_000]);
@@ -650,7 +650,7 @@ fn i10182_what_is_on_the_way_is_never_run_over_and_locks_nobody_in() {
     let (at, _) = l.table().at(l.now()).expect("where it stands");
     let gap = (at.x + 30 * M).abs() - HALF[1] - 600_000;
     println!("#10182 it stands {gap} um from what was put down");
-    assert!(gap >= 0 && gap < 3 * M, "before it, not in it");
+    assert!((0..3 * M).contains(&gap), "before it, not in it");
     put(30, BOX);
     l.until("it goes on", |c| c.waits.is_none());
     l.at("stop_3");
