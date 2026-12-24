@@ -501,7 +501,8 @@ fn a_walk_past_a_covers_low_end_never_sinks_or_rises_more_than_a_step_in_a_tick(
 /// #9252: a walker who goes round somebody on ground cover never leaves it over an edge more than a step high. From the
 /// low end of [`SLOPE`]'s deck, 230 to 500 mm over the slope beside it, and from the end of a pier 300 mm over a lake:
 /// past one who stands in the way it goes on the deck, and where a row of them shuts the deck from edge to edge it
-/// stays there, though the ground beside is free.
+/// stays there, though the ground beside is free. Red on the slope where that edge is not cut (`high_edges`): it
+/// drops 353 mm in a step.
 #[test]
 fn i9252_a_way_round_somebody_never_leaves_over_a_covers_high_edge() {
     let pier = lakeside(
@@ -564,9 +565,11 @@ fn i9252_a_way_round_somebody_never_leaves_over_a_covers_high_edge() {
                 );
                 (last, ticks) = (p, ticks + 1);
             }
-            let there = arrived(&r, id(1)).is_some();
-            println!("I9252 {what}, {many} in the way: arrived {there} after {ticks} ticks, at {last:?}");
-            assert_eq!(there, many == 1, "{what}, {many} in the way");
+            println!("I9252 {what}, {many} in the way: {ticks} ticks, ends at {last:?}");
+            // Past the one it reaches its goal; before the row it ends on its own side of it.
+            let past = last.x > row[0][0] * 1000;
+            assert_eq!(past, many == 1, "{what}, {many} in the way: at {last:?}");
+            assert!(!past || (last.x - goal.x).abs() < 500_000, "{what}: at {last:?}");
         }
     }
 }
