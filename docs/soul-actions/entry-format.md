@@ -474,7 +474,18 @@ meaning, so covered by the hash.
 is, never how the engine moves it. `vehicle`: `drive` (a slot admitting one body, posture `sit`: the drive seat; every
 other body slot is a passenger seat), `steer` (a form of this kind, `who` is `holder`, with a `move` step: whoever holds
 the drive seat steers), `speed_mm_s` (whole millimetres per second above zero), `ground` (`level`: ground without doors,
-stairs or ladders; `deep_water`: water deep enough to swim in). Its size is `geometry.bounds_mm`, which is required.
+stairs or ladders; `deep_water`: water deep enough to swim in), and on level ground, optional, `turn_mm` (the radius of its
+tightest bend, whole millimetres; its own length when it says none). Its size is `geometry.bounds_mm`, which is required.
+**Driven over level ground** ([#4932](https://github.com/soulsimulation/soulsimulation/issues/4932),
+`v2/crates/worldd/src/engine/driven.rs`). Whoever sits in the drive seat steers it to a point on the open ground
+(`carrier:steer`, `x` and `z`), and it goes there with everybody in it, by one rule for every such thing: only where there
+is room for all of its size, and beside it for each rider to step off, on ground level enough for it, in bends no tighter
+than its turning circle. With no such way the steer is refused `no-way-for-its-size`, naming the nearest place it can
+come to, and nothing moves. On its way it keeps the ground free that it needs to come to a stand: it brakes before a body, a
+load, another vehicle or ground that has changed, waits up to 4 s, looks for a way round, and after three of those is put
+down where it stands. No walker steps onto the ground it needs. Any rider stops it (`carrier:stop`); nobody gets on or off
+until it stands. While it goes, the thing's `steer` field (87) says who drives it, where to, and, while it waits, since when,
+until when at most and for whom.
 Getting on and off is only while it stands still, and only where the rider could stand (`level`, `shallow`) or swim
 (`deep_water`): `dismount(entry, {moving, spot})` answers with the code `moving` or `no_footing` and a reason naming the
 spot (`door`, `stairs`, `ladder`, `blocked`). The cases are `tools/entry/cases/vehicle.json`.
