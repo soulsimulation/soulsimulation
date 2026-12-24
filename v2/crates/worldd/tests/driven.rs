@@ -10,7 +10,10 @@
 //! speed allows, no tick has any of its outline in a wall, and none has it nearer to the other Soul than that Soul is
 //! wide. Its rider is in its slot all along.
 //!
-//! `cargo test -p worldd --test driven -- --nocapture` from `v2/` (a world each, about two minutes).
+//! `cargo test -p worldd --test driven -- --nocapture` from `v2/` (a world each, about three minutes).
+
+// Served worlds on the real clock: their log is waited for in real time.
+#![allow(clippy::disallowed_methods)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -133,9 +136,14 @@ impl Drop for Served {
 }
 
 fn serve(dir: &Path) -> Served {
+    serve_with(dir, &[])
+}
+
+fn serve_with(dir: &Path, args: &[&str]) -> Served {
     let mut child = Command::new(env!("CARGO_BIN_EXE_worldd"))
         .args(["serve", "--dir"])
         .arg(dir)
+        .args(args)
         .stdout(Stdio::piped())
         .spawn_world()
         .unwrap();
@@ -743,16 +751,44 @@ fn stopped_in_a_narrow_alley_with_somebody_in_front_its_rider_gets_off() {
 }
 
 /// The world is killed in mid-ride and served again: the bicycle and its rider are where the course has them, go on to
-/// the place, and the rider gets off there.
+/// the place, and the rider gets off there. So from its log alone, and from a checkpoint taken under way.
 #[test]
 fn a_ride_goes_on_after_a_restart() {
-    let place = Place::new("restart");
-    let served = serve(&place.dir);
+    goes_on("restart", &[], |_| std::thread::sleep(Duration::from_secs(6)));
+}
+
+#[test]
+fn a_ride_goes_on_from_a_checkpoint_taken_under_way() {
+    goes_on("checkpoint", &["--checkpoint-every", "1"], |place| {
+        let from = Instant::now();
+        loop {
+            let r = sim::checkpoint::restore(&place.dir.join("checkpoints")).unwrap();
+            let order = r.and_then(|r| {
+                let n = r.tree.node(r.tree.handle(place.thing)?)?;
+                order_of(n.fields())
+            });
+            if order.is_some() {
+                break;
+            }
+            let ride = place.ride();
+            assert!(
+                from.elapsed() < Duration::from_secs(15) && !ride.stands(),
+                "no checkpoint has it under way: {:?}",
+                ride.now()
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    });
+}
+
+fn goes_on(name: &str, args: &[&str], under_way: impl Fn(&Place)) {
+    let place = Place::new(name);
+    let served = serve_with(&place.dir, args);
     let (mut a, me) = place.join(1);
     a.form("ride", place.thing);
     let to = [20_000, -60_000];
     a.done("carrier:steer", place.thing, there(to));
-    std::thread::sleep(Duration::from_secs(6));
+    under_way(&place);
     let before = place.ride();
     let at = before.now();
     assert!(!before.stands(), "under way at {at:?}");
