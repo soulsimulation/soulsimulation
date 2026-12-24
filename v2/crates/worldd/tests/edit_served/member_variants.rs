@@ -1548,10 +1548,19 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 _ => busy += usize::from(ev.fields.get(&2) == Some(&missing)),
             }
         }
-        eprintln!("{name}: so many more, by tick: {counts:?}; all in at {third_at}; {busy} waits for a busy member");
+        eprintln!(
+            "{name}: so many more, by tick: {counts:?}; all in at {third_at}; {busy} waits for a busy member"
+        );
         let said: Vec<u64> = counts.iter().map(|c| c.1).collect();
-        assert!(busy > 0, "{name}: no wait for a busy member to compare with");
-        assert_eq!(said[..4], [3, 2, 1, 1], "{name}: one by one, and one of four leaves");
+        assert!(
+            busy > 0,
+            "{name}: no wait for a busy member to compare with"
+        );
+        assert_eq!(
+            said[..4],
+            [3, 2, 1, 1],
+            "{name}: one by one, and one of four leaves"
+        );
         assert!(counts.iter().all(|c| c.0 <= third_at), "{name}");
     }
     if told.get() > 0 {

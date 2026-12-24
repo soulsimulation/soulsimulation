@@ -1685,6 +1685,17 @@ impl Engine {
                     .start_members(&mut tree, &mut b.runner.controller, ask, activity)
                     .is_err()
                 {
+                    // #10180: too few to begin at all: how many more is said to those who are in already.
+                    let (c, free) = (&b.runner.controller, members.iter().collect::<Vec<_>>());
+                    let all = (&BTreeSet::new(), None);
+                    let next =
+                        self.build_stations(&tree, (c, now), plan, &kind, (&members, &free), all);
+                    if let Err(short) = next
+                        && let Some(sim::activity::Tested::Members { .. }) = short.tested
+                    {
+                        let wait = BuildWait::Refused(short.refusal, short.tested);
+                        self.build_wait(&mut tree, activity, Some(wait), now);
+                    }
                     continue;
                 }
                 self.collect(None);
@@ -3472,12 +3483,45 @@ impl Engine {
     /// somebody stands on, on a floor it holds, is taken when there is no other: they are walked off it, or named
     /// ([`Engine::member_stock_clearance`]).
     /// Re-read the plan and the stock on every pass.
+    ///
+    /// With too few members for the activity itself, how many more it needs is said (#10180): as many as the next step
+    /// does, where that is more. A finished build waits for nobody, whoever has left it.
     fn build_stations(
+        &self,
+        tree: &Tree,
+        now: (&Controller, Micros),
+        plan: Id,
+        kind: &Name,
+        (members, free): (&[Member], &[&Member]),
+        among: (&BTreeSet<(u64, Id)>, Option<&BTreeSet<u64>>),
+    ) -> Result<Work, crate::assembly::Stated> {
+        use sim::activity::Tested;
+        let next = self.next_stations(tree, now, plan, (members, free), among);
+        let kind = self.kinds.iter().find(|k| &k.name == kind);
+        let roles = kind.map_or(&[][..], |k| k.roles.as_slice());
+        // A standing holder still fills their parent role. Only the unoccupied
+        // workers may join the fresh child, whose roles are checked at start_work.
+        let unfilled = roles.iter().map(|r| {
+            let filled = members.iter().filter(|m| m.role == r.name).count();
+            r.least.saturating_sub(filled) as u64
+        });
+        let short: u64 = unfilled.sum();
+        match next {
+            next if short == 0 => next,
+            Ok((None, places)) if places.is_empty() => Ok((None, places)),
+            Err(s) if matches!(s.tested, Some(Tested::Members { more }) if more > short) => Err(s),
+            _ => Err(crate::assembly::Stated {
+                refusal: refusal(CREW_MISSING, "waiting for the required members"),
+                tested: Some(Tested::Members { more: short }),
+            }),
+        }
+    }
+
+    fn next_stations(
         &self,
         tree: &Tree,
         (c, now): (&Controller, Micros),
         plan: Id,
-        kind: &Name,
         (members, free): (&[Member], &[&Member]),
         (avoid, only): (&BTreeSet<(u64, Id)>, Option<&BTreeSet<u64>>),
     ) -> Result<Work, crate::assembly::Stated> {
@@ -3487,25 +3531,6 @@ impl Engine {
         let ready = asm.map(|asm| asm.structure().waits(tree, plan));
         if matches!(&ready, Some(Some(left)) if left.is_empty()) {
             return Ok((None, vec![]));
-        }
-        let roles = &self
-            .kinds
-            .iter()
-            .find(|k| &k.name == kind)
-            .ok_or_else(missing)?
-            .roles;
-        // A standing holder still fills their parent role. Only the unoccupied
-        // workers may join the fresh child, whose roles are checked at start_work.
-        let unfilled = roles.iter().map(|r| {
-            let filled = members.iter().filter(|m| m.role == r.name).count();
-            r.least.saturating_sub(filled) as u64
-        });
-        let more: u64 = unfilled.sum();
-        if more > 0 {
-            return Err(crate::assembly::Stated {
-                refusal: missing(),
-                tested: Some(sim::activity::Tested::Members { more }),
-            });
         }
         let (ground, origin) = stands(c, free.first().ok_or_else(missing)?.body)?;
         let Some(gh) = tree.handle(ground) else {
