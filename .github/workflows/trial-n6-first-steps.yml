@@ -8,137 +8,21 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
   CARGO_INCREMENTAL: '0'
 jobs:
-  own:
+  met:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { as: [is, was] } }
     defaults: { run: { shell: 'bash -eo pipefail {0}', working-directory: v2 } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - name: Format
+      - name: How often somebody who walks is met, longer than the tests do
         run: |
-          rustup component add rustfmt clippy
-          cargo fmt --all --check || cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff | base64 -w 0; echo; echo PATCH-END
-      - name: Compile
-        run: cargo clippy -p sim -p worldd --all-targets --locked --keep-going 2>&1 | grep -v "Compiling\|Checking" | head -n 500
-      - name: Its own tests
-        if: always()
-        run: |
-          cargo test -p sim --locked --lib roam -- --nocapture 2>&1 | grep -v "Compiling" | tail -n 60
-          cargo test -p worldd --locked --test roam -- --nocapture 2>&1 | grep -v "Compiling" | tail -n 160
-      - name: 20,000 first walks, as it is, as it was, and with one half of it taken out
-        if: always()
-        run: |
-          cat > /tmp/r.py <<'P'
-          import sys
-          p='crates/sim/src/roam/keep.rs'
-          s=open(p).read()
-          def r(a,b):
-              global s
-              assert s.count(a)==1,a; s=s.replace(a,b)
-          if sys.argv[1] in ('was','clock'): r("const CLOCKS: i64 = 32;","const CLOCKS: i64 = 1;")
-          if sys.argv[1] in ('was','pause'): r("const PAUSE: Micros = 2_000_000;","const PAUSE: Micros = 0;")
-          open(p,'w').write(s)
-          P
-          for as in is was clock pause; do
-            python3 /tmp/r.py $as
-            echo "AS $as"
-            ROAM_FIRST=20000 cargo test -p sim --locked --release --lib what_is_just_placed -- --nocapture 2>&1 | grep -v "Compiling" | grep "first walks\|then at\|panicked\|^one \|in one tick\|test result\|error" -A1 || true
-            if [ $as != is ]; then cargo test -p worldd --locked --test roam -- --nocapture what_is_placed one_let_out 2>&1 | grep "set out\|one placed\|case\|panicked\|test result\|error" -A1 || true; fi
-            git checkout -q -- crates
-          done
-      - name: What a start costs
-        if: always()
-        run: |
-          cat >> crates/sim/src/roam/tests.rs <<'P'
-
-          #[test]
-          #[allow(clippy::disallowed_methods)]
-          fn trial_what_a_start_costs() {
-              let yard = Yard(vec![]);
-              let home = Vec3::new(0, 0, 0);
-              let one = replica::roam::ONE;
-              let begins = replica::roam::Reading { at: home, facing: [0, one], heads: [0, one], speed: 0, went: 0, doing: Doing::Stands, sees: None };
-              // Somebody stands beside it on every side: nowhere to go from home, so every clock is looked at.
-              let ring: Vec<Mover> = (0..12).map(|k| { let a = k as f64 * 0.5236; Mover { at: [(a.cos() * 650_000.0) as i64, (a.sin() * 650_000.0) as i64], ahead: vec![], speed: 0, room: ROOM } }).collect();
-              for (what, movers) in [("open", &[][..]), ("closed in", &ring[..])] {
-                  let mut all = Vec::new();
-                  for n in 0..5_000 {
-                      let walk = chosen(&yard, mix(9, n, 0, 0), home, home, SMALL, Vec::new());
-                      let roam = walk.load().unwrap();
-                      let t = 1_798_118_640 * S + some(n, 1, 0, 100_000_000) * 1_000;
-                      let began = std::time::Instant::now();
-                      let m = onto(&begins, t, None, roam, &SMALL, movers, &yard);
-                      all.push(began.elapsed().as_nanos() as u64 / 1_000);
-                      std::hint::black_box(m);
-                  }
-                  all.sort();
-                  println!("COST {what}: middle {} us, 99 of 100 under {} us, most {} us", all[2_500], all[4_950], all[4_999]);
-              }
-          }
-          P
-          cargo test -p sim --locked --release --lib trial_what_a_start -- --nocapture 2>&1 | grep "COST\|test result\|error" -A3
-          git checkout -q -- crates
-  served:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    defaults: { run: { shell: 'bash -eo pipefail {0}', working-directory: v2 } }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - name: The served test, 20 times, 4 at once
-        run: |
-          cargo test -p worldd --locked --test edit_served --no-run --message-format=json > /tmp/m.json
-          exe=$(python3 -c "
-          import json
-          for l in open('/tmp/m.json'):
-              m=json.loads(l)
-              if m.get('reason')=='compiler-artifact' and m['target']['name']=='edit_served' and m.get('executable'): print(m['executable'])" | tail -1)
-          cd crates/worldd
-          one() { sleep $(( $1 % 4 * 3 )); mkdir -p /tmp/t$1; CARGO_MANIFEST_DIR=$PWD TMPDIR=/tmp/t$1 "$exe" --exact roams::a_thing_the_world_moves_is_placed_through_the_gateway_and_read_from_the_stream --nocapture > /tmp/run-$1.txt 2>&1 || true; }
-          export -f one; export exe
-          seq 1 20 | xargs -P 4 -I{} bash -c 'one {}'
-          for i in $(seq 1 20); do
-            echo "RUN $i | $(grep -h 'places, up to' /tmp/run-$i.txt) | $(grep -h 'stands in the log' /tmp/run-$i.txt) | $(grep -h '^test result' /tmp/run-$i.txt | cut -c1-40)"
-          done
-          grep -h "panicked" -A2 /tmp/run-*.txt || true
-  legs:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix: { leg: [rust, sim, worldd, worldd-slow, worldd-long, worldd-edit-0, worldd-edit-1] }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 0, persist-credentials: false }
-      - name: Free disk
-        run: |
-          free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
-          if [ "$free" -ge 60 ]; then echo "$free GB free: nothing cleared"; exit 0; fi
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 22 }
-      - name: The pinned toolchain
-        working-directory: v2
-        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal -c rustfmt -c clippy --no-self-update
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            v2/target
-          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
-          restore-keys: v2-cargo-deps-${{ runner.os }}-
-      - name: Small file systems for the full-disk tests
-        if: matrix.leg == 'worldd'
-        run: |
-          disks=$RUNNER_TEMP/small-disks
-          for t in o10_a_full_disk_never_freezes_a_world o10_b_a_low_disk_is_said_before_it_is_full w5634_a_full_disk_ends_the_world_whatever_stderr_is; do
-            mkdir -p "$disks/$t"
-            sudo mount -t tmpfs -o "size=64m,mode=700,uid=$(id -u),gid=$(id -g)" tmpfs "$disks/$t"
-          done
-          echo "WORLDD_SMALL_DISKS=$disks" >> "$GITHUB_ENV"
-      - name: The leg
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: bash v2/tools/ci.sh ${{ matrix.leg }}
+          if [ ${{ matrix.as }} = was ]; then
+            sed -i 's/^const CLOCKS: i64 = 32;/const CLOCKS: i64 = 1;/; s/^const PAUSE: Micros = 2_000_000;/const PAUSE: Micros = 0;/' crates/sim/src/roam/keep.rs
+          fi
+          grep -n "^const CLOCKS\|^const PAUSE" crates/sim/src/roam/keep.rs
+          cargo test -p sim --locked --release --lib walkers_are_hardly -- --nocapture 2>&1 | grep "12 things\|test result\|panicked" -A2 || true
+          sed -i 's/const HOURS: i64 = 4;/const HOURS: i64 = 40;/' crates/sim/src/roam/tests.rs
+          cargo test -p sim --locked --release --lib walkers_are_hardly -- --nocapture 2>&1 | grep "12 things\|test result\|panicked" -A2 || true
+          for m in 20 240; do ROAM_MINUTES=$m cargo test -p worldd --locked --release --test roam -- --nocapture among_walkers 2>&1 | grep "12 things\|two people\|test result\|panicked" -A2 || true; done
