@@ -8,7 +8,7 @@
 use i_overlay::core::overlay_rule::OverlayRule;
 use replica::encode::Value;
 use replica::ids::{Id, Scope, sha256};
-use replica::pose::{Frame, Quat, Vec3};
+use replica::pose::{Frame, Quat, Support, Vec3};
 use replica::tree::{Handle, Tree};
 use replica::world_model::plain;
 
@@ -2846,7 +2846,8 @@ pub fn within(ring: &[Xz], p: Xz, r: i64) -> bool {
 
 /// The first body standing where `part` would be with the pose `place`, `turn` in the frame `to` (N19, #3341): a
 /// node `body` says is one (by its kind), whose centre, read in the frame of `ground`, lies within `radius` mm of a
-/// box of the part whose height span meets the body's ([`BODY_LOW`] to [`BODY_HIGH`] above its feet). The seating
+/// box of the part whose height span meets the body's ([`BODY_LOW`] to [`BODY_HIGH`] above its feet: a floating body's
+/// are on the ground it floats over, as the walkers' map and [`cut_at`] have it, #8145). The seating
 /// refuses such a seat before the lift (`site.occupied`), as G2 refuses an edit that would bury a Soul.
 #[allow(clippy::too_many_arguments)]
 pub fn stands_in(
@@ -2894,7 +2895,14 @@ pub fn stands_in_but(
         let Ok(w) = xform_to(tree, h, g) else {
             continue;
         };
-        if body_in(&boxes, w.pos, radius(n.id())) {
+        let above = match n.place().map(|p| p.support) {
+            Some(Support::Surface { height, .. }) => height,
+            _ => 0,
+        };
+        let Some(y) = w.pos.y.checked_sub(above) else {
+            continue;
+        };
+        if body_in(&boxes, Vec3 { y, ..w.pos }, radius(n.id())) {
             return Ok(Some(n.id()));
         }
     }

@@ -190,6 +190,10 @@ test('public routing and private backup carry the same placed identity while pre
     const routes=JSON.parse(await readFile(f.config.worldRoutes));assert.equal(routes.worlds.eden.canonical,false);assert.equal(routes.worlds['new-world'].stream,`/s/w/${f.instance}/views/public-stream/`);
     await assert.rejects(readdir(f.config.routesOut),{code:'ENOENT'},'unprivileged publisher never writes the existing route service output');
     const backup=JSON.parse(await readFile(join(f.config.backup,f.request)));assert.equal(backup.receipt.instance,f.instance);assert.equal(backup.authority.worlds['new-world'].instance,f.instance);
+    // the table lost, with no copy of it yet, on a machine that has another world: refused by name, never begun with this row alone
+    await rm(join(f.config.worldRoutes,'..'),{recursive:true});
+    await json(join(f.config.placement,'authority.json'),{format:'souls/world-authority/1',worldsRoot:f.config.worldsRoot,worlds:{...backup.authority.worlds,garden:{instance:'another'}}});
+    await assert.rejects(publishData(f.config,phase),/world-routes-missing/);await assert.rejects(readFile(f.config.worldRoutes),{code:'ENOENT'});
   } finally {await rm(f.dir,{recursive:true,force:true});}
 });
 
