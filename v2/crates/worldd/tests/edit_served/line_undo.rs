@@ -142,11 +142,12 @@ fn i10401_a_move_of_it_is_not_undone_under_a_rider() {
     ada.send("eden:board", l.bus, BTreeMap::new());
     // On her way to it she is no reason to refuse, as with a move by hand; sitting down in it she is.
     let soon = |on: Id| {
-        let there = (0..150).any(|_| {
+        let t = (0..150).find(|_| {
             pass(&l.w, Duration::from_millis(50));
             l.seat(a).0 == on
         });
-        assert!(there, "in {on:?}");
+        println!("LINE in {on:?} after {t:?} times 50 ms, {:?}", l.seat(a).2);
+        assert!(t.is_some(), "in {on:?}");
     };
     soon(l.bus);
     refused(30, "as she gets on");
@@ -157,8 +158,9 @@ fn i10401_a_move_of_it_is_not_undone_under_a_rider() {
     refused(90, "on its way");
     l.at("stop_2");
     ada.send_to("eden:rise", None, BTreeMap::new());
-    soon(l.w.ground);
+    pass(&l.w, Duration::from_millis(100));
     refused(120, "as she gets off");
+    soon(l.w.ground);
     let got = socket_end(&mut ada.s);
     assert_eq!(got.kind, 1, "off it: {got:?}");
     pass(&l.w, Duration::from_secs(3));
@@ -215,6 +217,11 @@ fn i10401_a_move_of_what_is_hauled_is_undone_after_it_drove_on() {
         let got = asks(&l, seq, &asked);
         println!("LINE {what}: {} {} {}", got.kind, got.reason, got.detail);
         assert_eq!((got.kind, got.left.len()), (1, 0), "{what}: {got:?}");
-        assert_eq!(at(&l, last), to, "{what}");
+        // On the rails the train takes it along again at once.
+        let (now, hauled) = (at(&l, last), behind() == Some(l.bus));
+        println!("LINE {what}: at {now:?}, put to {to:?}, hauled {hauled}");
+        assert!(now == to || to != off && hauled, "{what}: {now:?}");
     }
+    l.between(3_000);
+    assert_eq!(behind(), Some(l.bus), "it is hauled at the end");
 }
