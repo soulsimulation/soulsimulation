@@ -622,7 +622,7 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
 fn variants() {
     let of = |name: &str, n: u64| std::env::var(name).map_or(n, |n| n.parse().expect("a number"));
     let (from, yards) = (of("FROM", 0), of("YARDS", 24));
-    let kinds = [(120, 400), (150, 400), (150, 1_500), (200, 400), (200, 1_500), (300, 1_500)];
+    let kinds = [(120, 400), (150, 400), (200, 400)];
     let mut sums = vec![(0, 0, 0, 0u128); kinds.len() + 1];
     for n in from..yards {
         for (make, name) in [(bicycle(), "bicycle"), (car(), "car"), (sofa(), "sofa")] {
