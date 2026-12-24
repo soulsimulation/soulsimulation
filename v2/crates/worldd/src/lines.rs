@@ -4,8 +4,8 @@
 //!
 //! - **Laid** ([`Lines::tick`]) at the world's first tick and again when a creator's edit changed what a line was laid
 //!   from: its own thing, its way, the stops beside it. The way is the drawn one nearest under the thing, of the kinds
-//!   its entry goes along; the stops are the things of the kinds it calls at. Its door is where the first of its seats
-//!   steps off to.
+//!   its entry goes along; the stops are the things of the kinds it calls at. Its door is the middle of
+//!   where its riders step off to.
 //! - **At each stop** one entry puts the thing down where it stands, its course still on it, and says which stop is next
 //!   ([`replica::schedule::calls`]). Its places follow it there as they follow any thing that is moved, so a rider gets
 //!   on and off at every stop by the rules for a thing that stands. One more entry as it leaves; none in between.
@@ -158,16 +158,29 @@ fn drawn(live: &Tree, h: Handle, ground: Handle, n: &NodeRef<'_>) -> Option<Draw
     (line.len() >= 2).then_some(Drawn { line, width })
 }
 
-/// Where a thing's riders step off to, in its own frame: the stand point of the first of its seats.
+/// Where a thing's riders step off to, in its own frame: the middle of its places' stand points, which are all on one side
+/// of it.
 fn door(entry: &Json) -> Option<Xz> {
-    let seat = entry.get("ride")?.get("seats")?.arr()?.first()?.str()?;
-    let stand = entry.get("slots")?.get(seat)?.get("stand")?.str()?;
-    let at = entry.get("points")?.get(stand)?.get("at_mm")?.arr()?;
-    let mm = |k: usize| match at.get(k)? {
-        Json::Int(n) => i64::try_from(*n).ok()?.checked_mul(1000),
+    let mm = |v: Option<&Json>| match v {
+        Some(Json::Int(n)) => i64::try_from(*n).ok()?.checked_mul(1000),
         _ => None,
     };
-    Some([mm(0)?, mm(2)?])
+    let stand = |slot: &Json| -> Option<Xz> {
+        let at = entry.get("points")?.get(slot.get("stand")?.str()?)?;
+        let at = at.get("at_mm")?.arr()?;
+        Some([mm(at.first())?, mm(at.get(2))?])
+    };
+    let slots = entry.get("slots")?.obj()?.iter();
+    let all = slots
+        .filter(|(_, s)| s.get("admits").and_then(Json::str) == Some("body"))
+        .map(|(_, s)| stand(s))
+        .collect::<Option<Vec<Xz>>>()?;
+    let side = all.first()?[0].signum();
+    if side == 0 || all.iter().any(|p| p[0].signum() != side) {
+        return None;
+    }
+    let n = i64::try_from(all.len()).ok()?;
+    Some([0, 1].map(|k| all.iter().map(|p| p[k]).sum::<i64>() / n))
 }
 
 /// Every line of the world, by its thing, with what it is laid from: of the things that stand on the open ground.
@@ -271,7 +284,7 @@ pub(crate) fn stops_of(live: &Tree, c: &Calls) -> Vec<(usize, Id, Vec3)> {
 fn placed(live: &Tree, thing: Id) -> R<(Placed, Pose)> {
     let gone = || refusal("not-a-carrier", show(thing));
     let n = (live.handle(thing).and_then(|h| live.node(h))).ok_or_else(gone)?;
-    let p = *n.place().ok_or_else(gone)?;
+    let p = n.place().ok_or_else(gone)?;
     let front = p.orientation.rotate(Vec3::new(0, 0, 1_000_000));
     let front = front.map_err(|e| refusal("not-a-carrier", format!("its turn: {e:?}")))?;
     let pose = Pose {

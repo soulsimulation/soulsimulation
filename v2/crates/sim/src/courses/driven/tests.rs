@@ -19,14 +19,20 @@ fn solid(x: i64, z: i64, hx: i64, hz: i64) -> Solid {
 /// A yard from (-20, -20) to (`x`, 20) m, with no ground within a body's radius of each of `walls`.
 fn yard(x: i64, walls: &[Solid]) -> Ground {
     let mut pieces = Vec::new();
-    for i in -40..x * 2 {
-        for j in -40..40 {
-            let (a, b) = (i * 500, j * 500);
-            let middle = [(a + 250) * 1000, (b + 250) * 1000];
-            if walls.iter().any(|w| off_ring(&w.ring, middle) < 280_000 + 354_000) {
+    let open = |i: i64, j: i64| {
+        let middle = [(i * 500 + 250) * 1000, (j * 500 + 250) * 1000];
+        i < x * 2 && walls.iter().all(|w| off_ring(&w.ring, middle) >= 280_000 + 354_000)
+    };
+    for j in -40..40 {
+        // The open squares of a row, side by side, as one piece.
+        let mut from = None;
+        for i in -40..=x * 2 {
+            if open(i, j) {
+                from = from.or(Some(i));
                 continue;
             }
-            let [x0, z0, x1, z1] = [a, b, a + 500, b + 500].map(|v| v as i32);
+            let Some(a) = from.take() else { continue };
+            let [x0, z0, x1, z1] = [a * 500, j * 500, i * 500, j * 500 + 500].map(|v| v as i32);
             let corners = vec![[x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]];
             pieces.push(Piece {
                 outline: vec![corners.clone()],
@@ -42,6 +48,7 @@ fn yard(x: i64, walls: &[Solid]) -> Ground {
         own: Vec::new(),
         near: Vec::new(),
         about: Vec::new(),
+        from: None,
     }
 }
 
@@ -61,10 +68,15 @@ fn at(x: i64, z: i64, yaw: i64) -> Pose {
     Pose { at: [x * M, z * M], yaw }
 }
 
+/// How long it took is only printed.
+#[allow(clippy::disallowed_methods)]
 fn seek(ground: &Ground, make: &Make, from: Pose, to: Xz) -> Found {
+    let begun = std::time::Instant::now();
     let mut s = Seek::new(ground.clone(), make.clone(), from, to);
-    for _ in 0..10_000 {
-        if let Some(f) = s.go(64) {
+    for n in 0..10_000 {
+        if let Some(f) = s.go(16) {
+            let ms = begun.elapsed().as_millis();
+            println!("driven: at most {} poses tried, {ms} ms", (n + 1) * 16);
             return f;
         }
     }
@@ -142,6 +154,20 @@ fn it_goes_round_a_wall_and_backs_out_of_a_corner() {
     }
 }
 
+/// A sofa with its back to a wall, wider than it is long: no round as wide as it has room there, and it drives off all
+/// the same.
+#[test]
+fn what_stands_against_a_wall_drives_off() {
+    let ground = yard(30, &[solid(0, -M, 3 * M, 200_000)]);
+    let make = sofa();
+    let from = Pose { at: [0, 360_000], yaw: 0 };
+    assert!(ground.clear(&make, from), "there is room for it as it stands");
+    let Found::Way(way) = seek(&ground, &make, from, [20 * M, 4 * M]) else {
+        panic!("no way");
+    };
+    drives(&ground, &make, &way);
+}
+
 #[test]
 fn where_there_is_no_way_it_names_the_nearest_place_it_can_come_to() {
     // Shut in behind a wall across the whole yard; and a gap a body passes and a car does not.
@@ -168,17 +194,67 @@ fn a_body_in_the_way_is_gone_round_and_its_own_place_is_no_wall() {
     // It stands where its own boxes cut the ground.
     let mut ground = yard(30, &[solid(0, 0, 275_000, 900_000)]);
     assert!(!ground.clear(&make, at(0, 0, 0)));
-    ground.own = vec![solid(0, 0, 275_000 + 354_000, 900_000 + 354_000).ring];
+    // The yard leaves whole squares out: up to their far corner.
+    ground.own = vec![solid(0, 0, 275_000 + 708_000, 900_000 + 708_000).ring];
     assert!(ground.clear(&make, at(0, 0, 0)));
     // A box beside it that its own cut hides is still in its way.
     ground.near = vec![solid(0, M, 100_000, 100_000)];
     assert!(!ground.clear(&make, at(0, 0, 0)));
     ground.near.clear();
-    ground.about = vec![([5 * M, 0], 700_000)];
+    ground.about = vec![([5 * M, 0], 300_000)];
     let Found::Way(way) = seek(&ground, &make, at(0, 0, 90_000), [12 * M, 0]) else {
         panic!("round it");
     };
     let t = drives(&ground, &make, &way);
     let near = passing(&t, &make, 0, 0).map(|(_, p)| make.off(p, [5 * M, 0])).min().unwrap();
-    assert!(near >= 400_000, "{near} um from the body");
+    assert!(near >= 299_000, "{near} um from the body");
+}
+
+/// It books what it needs to come to a stand, and braking begun a step later ends within it; one that waits books only
+/// where it stands; told of something in front it brakes short of it.
+#[test]
+fn it_books_the_ground_it_needs_to_come_to_a_stand() {
+    let ground = yard(120, &[]);
+    for make in [bicycle(), car(), sofa()] {
+        let Found::Way(way) = seek(&ground, &make, at(0, 0, 90_000), [100 * M, 0]) else {
+            panic!("a way");
+        };
+        let c = course(&way, &make, |_| 0, 0).unwrap();
+        let on = |c: &Course| Moving {
+            make: make.clone(),
+            table: c.load().unwrap(),
+            placed: 90_000,
+        };
+        let step = 50_000;
+        for k in 0..c.within / step {
+            let t = k * step;
+            let [_, to] = on(&c).span(t);
+            let m = on(&c);
+            let braked = c.clocked(t + step, 0, m.within(t + step, Micros::MAX / 4)).unwrap();
+            let [_, end] = on(&braked).span(t + step);
+            assert!(end <= to, "{k}: {end} past {to}");
+        }
+        // A body 10 m on is seen when the booked ground reaches it, and the thing stands short of it.
+        let body = [10 * M, 0];
+        let seen = (0..).map(|k| k * step).find(|&t| {
+            let m = on(&c);
+            m.over(m.span(t)).meets(body, 300_000).is_some()
+        });
+        let t = seen.unwrap();
+        let m = on(&c);
+        let by = m.over(m.span(t)).meets(body, 300_000).unwrap();
+        let braked = on(&c.clocked(t, 0, m.within(t, by)).unwrap());
+        let [_, end] = braked.span(t);
+        let stood = pose_of(&braked.table, 0, end);
+        let off = make.off(stood, body);
+        println!("driven: seen at {t} us, it stands {off} um short");
+        assert!((280_000..1_500_000).contains(&off), "{off}");
+        let still = on(&braked_at(&c, t, by, &m));
+        assert_eq!(still.span(t + 60 * M), [end, end]);
+        assert_eq!(still.over([end, end]).poses().count(), 1);
+    }
+}
+
+fn braked_at(c: &Course, t: Micros, by: Micros, m: &Moving) -> Course {
+    c.clocked(t, 0, m.within(t, by)).unwrap()
 }

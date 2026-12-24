@@ -1495,6 +1495,8 @@ pub struct Slots {
     moving: BTreeMap<Id, (crate::courses::Table, Vec3)>,
     /// Those of them that go from stop to stop (#10182): got on and off wherever they are put down.
     calling: BTreeMap<Id, Calling>,
+    /// Those of them somebody drives (#4932): nobody gets on or off one until it is put down.
+    driven: BTreeSet<Id>,
     /// The seats that move with their cabin (N14): each one's loaded run, and the seat as it stands at each station
     /// where riders get on and off.
     runs: BTreeMap<Key, Run>,
@@ -1627,6 +1629,7 @@ impl Slots {
     /// course that does not load is refused by its own name.
     pub fn moving(&mut self, thing: Id, course: &crate::courses::Course, home: Vec3) -> R<()> {
         self.moving.insert(thing, (course.load()?, home));
+        self.driven.remove(&thing);
         Ok(())
     }
 
@@ -1661,10 +1664,29 @@ impl Slots {
         self.stale.contains(&thing) || self.calling.get(&thing).is_some_and(|c| c.to.is_some())
     }
 
-    /// Thing `thing` moves on no course any more: it stands where it is put down, its places with it ([`Slots::follow`]).
+    /// #4932: thing `thing` is driven on `course`, over ground where it may stop anywhere: nobody gets on or off it, at
+    /// its course's end neither, until it is put down there ([`Slots::stands`]). Called again when its course changes.
+    pub fn drives(&mut self, thing: Id, course: &crate::courses::Course) -> R<()> {
+        let end = course.stations.last().map_or(Vec3::ZERO, |s| s.at);
+        self.moving(thing, course, end)?;
+        self.driven.insert(thing);
+        Ok(())
+    }
+
+    /// #4932: thing `thing` moves on no course any more: it stands where it is put down, its places with it
+    /// ([`Slots::follow`]).
     pub fn stands(&mut self, thing: Id) {
         self.moving.remove(&thing);
         self.calling.remove(&thing);
+        self.driven.remove(&thing);
+    }
+
+    /// The body that has the place `slot` of `thing`, and whether it is settled there: not on its way into it or out of
+    /// it.
+    pub fn in_place(&self, thing: Id, slot: u64) -> Option<(Id, bool)> {
+        let mut at = self.held.range((thing, slot, 0)..=(thing, slot, u32::MAX));
+        at.next()
+            .map(|(_, h)| (h.body, matches!(h.state, State::Seated(_))))
     }
 
     /// The first body on its way into a place of `thing` or out of it.
@@ -1865,6 +1887,14 @@ impl Slots {
     /// how many whole seconds it does, when its course brings it back; `None` while it does, or does not move.
     fn off_its_stop(&self, thing: Id, now: Micros, left: Micros) -> Option<Away> {
         let (t, home) = self.moving.get(&thing)?;
+        if self.driven.contains(&thing) {
+            let words = format!(
+                "{} is on its way: nobody gets on or off it until it stands; next: a rider stops it anywhere with \
+                 carrier:stop, and then rises",
+                show(thing)
+            );
+            return Some((words, None));
+        }
         let now = self.judged(now);
         if let Some(line) = self.calling.get(&thing) {
             return off_its_call(thing, line, (t, *home), now, left);
