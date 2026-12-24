@@ -24,12 +24,18 @@ What it holds to:
   somebody raised at the edge has no step behind it. The land goes in pieces of about 96 tiles, so that no edit takes
   the world longer than a step.
 - **Kinds.** A world takes things of the kinds it pins. A kind it lacks that no library entry gives, or a building that
-  could not hold its floors there, comes as a kind of the extension's own (`<name>:road`); it looks the same. A library
-  kind that the world lacks comes with a release (`extend.kind-missing`).
+  could not hold its floors there, comes as a kind of the extension's own (`<name>:road`); it looks the same, and borrows
+  the entry of the kind it stands for, so a bus finds its road. `on_the_way` in the answer counts what goes on a course
+  of its own (a bus, a train) and says why one stands. A library kind that the world lacks comes with a release
+  (`extend.kind-missing`).
+- **Far from the middle.** An edit's boxes and floors lie at most 1 km from where their thing stands. So a road, a fence
+  or a pier beyond that stands at its own middle in the running world, not at the world's; it lies where it lay. A floor
+  over 2 km across is refused (`extend.too-wide`): leave it out as below.
 - **One house's floors an edit.** With two new ones in an edit the world builds all its walking ground again, which takes
   a large world longer than an edit may wait. So a town of 130 houses and roads takes about 150 edits, some minutes.
 - **Left out.** A template may hold things that stand in each other, as a chair within its table's parasol. An edit may
-  not place those (`edit.overlaps-thing`): `make --without <what holds it>/<kind>` leaves them out and counts them.
+  not place those (`edit.overlaps-thing`): `make --without <what holds it>/<kind>` leaves them out and counts them. The
+  same for the floors of painted ground (`--without eden:ground_paint/eden:floor`): 15 mm high, and as wide as the paint.
 - **In the way.** A thing that somebody put where a road, a house or water would go is listed, and nothing is sent
   until it is moved, or `--anyway` is given.
 - **Taking it back.** `undo` takes back everything, the land and the backdrop too, while the extension's edits are the

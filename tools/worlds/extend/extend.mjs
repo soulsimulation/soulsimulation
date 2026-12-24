@@ -26,7 +26,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
-import { F, THINGS_MOST, arrived, bound, broughtBy, changesOf, compile, editsOf, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, plain, thingsOf, tilesOf } from './extension.mjs';
+import { F, THINGS_MOST, arrived, bound, broughtBy, changesOf, compile, editsOf, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, plain, thingsOf, tilesOf, underWay } from './extension.mjs';
 
 /** A Soul in the way goes on, and the checker's line gets shorter; an edit refused for one is asked again so often, this long apart. */
 const TRIES = 20, WAIT_MS = 3000;
@@ -76,7 +76,7 @@ export function came(ops, live) {
 }
 
 /** Sends `ext` into the world behind `call` (one request of the creator's daemon). `importOf` is its client's; `after(k, ops, answer)` sees each edit. */
-export async function send(ext, { call, importOf, library = libraryKinds(), anyway = false, after = () => {}, lateMs = LATE_MS }) {
+export async function send(ext, { call, importOf, library = libraryKinds(), anyway = false, after = () => {}, lateMs = LATE_MS, waitMs = WAIT_MS }) {
   const live = await exported(call), plan = planOf(ext, live, await pinnedBy(call), library), stop = (code, detail, more = {}) => ({ ok: false, code, detail, ...more });
   if (plan.there.length) return stop('extend.there', `${plan.there.length} things of ${ext.name} are in this world: take them back first (undo, or back)`);
   if (plan.inTheWay.length && !anyway) return stop('extend.in-the-way', `${plan.inTheWay.length} things stand where it would build: move them, or --anyway`, { in_the_way: plan.inTheWay });
@@ -110,11 +110,18 @@ export async function send(ext, { call, importOf, library = libraryKinds(), anyw
       for (const [own, n] of names) { const id = a.names?.[n]; if (!id) throw Object.assign(new Error(`the world gave no id for ${own}`), { code: 'extend.unplaced' }); ids.set(own, id); }
     }
   } catch (e) { return stop(e.code ?? 'extend.failed', e.message, { edits: k, take_back: 'undo' }); }
-  return { ok: true, extension: ext.name, edits: k, things: lists.made.size, ...await result(ext, live, plan, call) };
+  return { ok: true, extension: ext.name, edits: k, things: lists.made.size, ...await result(ext, live, plan, call, waitMs) };
 }
-async function result(ext, live, plan, call) { const now = await exported(call), { differ, ...rest } = unchanged(live, now, plan.changes), a = arrived(ext, now, { lift: plan.land.lift, names: plan.names }); return { ...rest, changed_that_should_not: differ, new: a }; }
+async function result(ext, live, plan, call, waitMs) {
+  let now = await exported(call); // a course is laid a moment after what it leads by
+  for (let tries = 1; underWay(ext, now).stand.length && tries < 5; tries++) { await sleep(waitMs); now = await exported(call); }
+  const { differ, ...rest } = unchanged(live, now, plan.changes), a = arrived(ext, now, { lift: plan.land.lift, names: plan.names });
+  return { ...rest, changed_that_should_not: differ, new: a, on_the_way: underWay(ext, now) };
+}
 
-/** What was there before and what is there now: how many nodes are the same in every field, and those that are not. */
+/** The world's light, date and weather, which go on while anything else is done (`v2/crates/replica/src/sky.rs`). */
+const SKY = [70, 79];
+/** What was there before and what is there now: how many nodes are the same in every field (the sky of the whole world left out), and those that are not. */
 export function unchanged(before, after, changes = []) {
   const now = new Map(after.nodes.map((n) => [n.id, n])), differ = [], listed = new Set(changes.map((c) => c.id));
   const rows = (n) => new Map((n.fields[F.TILES] ?? []).map((r) => [`${r[0]},${r[1]}`, JSON.stringify(r)]));
@@ -125,6 +132,7 @@ export function unchanged(before, after, changes = []) {
     const what = ['kind', 'parent', 'pose', 'links'].filter((k) => JSON.stringify(n[k]) !== JSON.stringify(m[k]));
     for (const f of new Set([...Object.keys(n.fields), ...Object.keys(m.fields)])) {
       if (listed.has(n.id) && changes.some((c) => c.id === n.id && String(c.field) === f)) continue;
+      if (n.parent === null && Number(f) >= SKY[0] && Number(f) <= SKY[1]) continue;
       if (Number(f) === F.TILES) { const a = rows(n), b = rows(m); if ([...a].some(([k, v]) => b.get(k) !== v)) what.push('its old tiles'); continue; }
       if (JSON.stringify(n.fields[f]) !== JSON.stringify(m.fields[f])) what.push(`field ${f}`);
     }
