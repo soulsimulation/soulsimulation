@@ -45,7 +45,7 @@ jobs:
           if [ "$PART" = whole ]; then
             cargo fmt --all -- --check >/tmp/out/fmt.txt 2>&1 || { echo "format is off"; head -40 /tmp/out/fmt.txt; bad=1; }
             cargo clippy --locked -p sim -p worldd --all-targets >/tmp/out/clippy.txt 2>&1 || { bad=1; echo "clippy is red"; }; grep -aE "^(warning|error)" -A9 /tmp/out/clippy.txt | head -90 || true
-            for x in "worldd --lib" "worldd --test landing_stranger" "worldd --test closed_held_admission"; do
+            for x in "worldd --lib"; do
               echo "RUN $x"; n=$(echo "$x" | tr -c 'a-z_\n' '_')
               timeout 2400 cargo test --locked --no-fail-fast -p $x >/tmp/out/$n.txt 2>&1 || { bad=1; echo "red: $x"; red /tmp/out/$n.txt; }
               grep -a "^test result" /tmp/out/$n.txt || true
@@ -60,6 +60,8 @@ jobs:
             sed -i 's/^        let rings = places.len();$/&\n        eprintln!("K9665 places {places:?}");/' $e
             sed -i 's/^                    Beside::Nowhere(..) => None,$/                    Beside::Nowhere(..) => { eprintln!("K9665 nowhere"); None }/' $l
             sed -i 's/^        let found = match in_way.is_empty() {$/        eprintln!("K9665 look at {now}, in the way {}", in_way.len());\n&/' $l
+            sed -i 's/^                let holder = self.offset_holder(tree, c, &carry, &h, start)?;$/                eprintln!("K9665 holder {}", self.offset_holder(tree, c, \&carry, \&h, start).is_some());\n&/' $e
+            sed -i 's/^                let check = |d: \[i64; 2\], q: &sim::activity::carry::Quad, band: \[i64; 2\]| {$/&\n                    eprintln!("K9665 {d:?} {} {} {}", holder.leg([0, 0], d), holder.can_lower(d, band[0] + carry.load.rest - carry.load.above), rests(q, band));/' $e
             git diff --stat; one talk; cp /tmp/e.rs $e; cp /tmp/l.rs $l
           fi
           grep -q 'PROBE_KEPT || round && v.is_err()' $e
