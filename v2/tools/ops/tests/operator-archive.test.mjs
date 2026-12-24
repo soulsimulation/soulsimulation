@@ -28,6 +28,9 @@ const hex = (n) => randomBytes(n).toString('hex');
 // Short: a socket's path has a limit. Without a link in it, as the placement asks.
 const dir = realpathSync(mkdtempSync(join(existsSync('/tmp') ? '/tmp' : tmpdir(), 'oa-')));
 const env = { PATH: process.env.PATH, HOME: dir };
+// The builds of this test: the built worldd without its debug information (`strip -S`, GNU's and macOS's alike). The tool
+// reads a program of at most 256 MB; a release's is far below that, a debug build's with its line numbers is not.
+const WORLDD = join(dir, 'worldd');
 const procs = [], units = new Map();
 let config, directory, instance, folder, port, host, origin, stuck = false;
 
@@ -132,9 +135,11 @@ const archive = async (...args) => {
 before(async () => {
   const at = (...p) => join(dir, ...p), worldsRoot = at('worlds');
   for (const p of ['worlds/directory', 'worlds/worlds', 'placement/archived', 'placement/archives', 'placement/requests', 'placement/attempts', 'placement/status', 'backup', 'templates', 'library', 'support']) mkdirSync(at(p), { recursive: true });
-  const worldd = readFileSync(join(BIN, 'worldd')), build = `1220${sha(worldd)}`;
+  const stripped = spawnSync('strip', ['-S', '-o', WORLDD, join(BIN, 'worldd')], { encoding: 'utf8' });
+  assert.equal(stripped.status, 0, `strip: ${stripped.error ?? stripped.stderr}`);
+  const build = `1220${sha(readFileSync(WORLDD))}`;
   mkdirSync(at('worlds/builds', build), { recursive: true });
-  copyFileSync(join(BIN, 'worldd'), at('worlds/builds', build, 'worldd'));
+  copyFileSync(WORLDD, at('worlds/builds', build, 'worldd'));
   for (const program of ['deploy', 'supervisor']) copyFileSync(join(BIN, program), at('library', program));
   port = await freePort();
   // The origin's place: each world's own files under /w/<instance>/.
@@ -267,7 +272,7 @@ test('archived again, it is restored on another build only while its data is wha
   assert.ok(['world.json', 'facts.json', 'boot', 'entries', 'header', 'log.cut', 'checkpoints'].every((p) => data.parts[p]?.sha256), JSON.stringify(data.parts));
 
   // The same program with a few bytes more is another build, which reads all the old one wrote.
-  const worldd = readFileSync(join(BIN, 'worldd')), now = pin(Buffer.concat([worldd, Buffer.from('\n#9704\n')])), was = hashes(files());
+  const worldd = readFileSync(WORLDD), now = pin(Buffer.concat([worldd, Buffer.from('\n#9704\n')])), was = hashes(files());
   assert.equal((await restore()).refused, 'archive-data-mismatch');
   assert.equal((await restore('--build', old)).refused, 'archive-build-unpinned');
   const middle = readFileSync(log), changed = Buffer.from(middle); changed[length >> 1] ^= 1; writeFileSync(log, changed);

@@ -1,11 +1,13 @@
 // K4 (0.135): a thing on a course (a balloon) is in the takes, where its course has it, so the camera can follow it and
 // the page can frame a ride with it; a Soul in its slot rides with it, standing (bridge.ts, takes.ts).
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { recordedTakeChunkSchema } from '@souls/protocol';
 import { V2Bridge, type CourseAt } from './bridge.ts';
+import { setKindEntries } from './kind-entries.ts';
 import { DT, TICK_US } from './takes.ts';
 import { defaultLookOf, entityWithLook } from './take-bodies.ts';
 
@@ -121,6 +123,45 @@ test('N14: a Soul in a seat that moves with its cabin is carried by the seat, an
     assert.equal(rec.def, 'ride-cabin', 'drawn as a cabin (WorldRideCars)');
     assert.ok(rec.carrier, 'a ride: the page frames its rider with it');
   }
+});
+
+test('#10093: a car is drawn only for a ride that does not have its riders in or on itself', () => {
+  // the published entries (vite.test.ts holds that the build hands their `ride` to the page); the seats stand on courses, as a world
+  // writes them
+  const published = (kind: string) => JSON.parse(readFileSync(new URL(`../../../../content/kinds/rides/${kind}.json`, import.meta.url), 'utf8')) as object;
+  // two seats that go there and back on level ground between `stops`: in an engine's cab, from its one step to its other (Eden's
+  // steam engine until #10108), and a creator's tram, whose box is as long as its line
+  const cab = (bounds: number[], ...stops: number[][]) => ({ geometry: { bounds_mm: bounds }, points: Object.fromEntries(stops.map((at, i) => [`stop_${i}`, { role: 'stand', at_mm: at }])),
+    slots: { one: { admits: 'body', posture: 'sit', at_mm: [500, 980, stops[0][2]], stand: 'stop_0' }, two: { admits: 'body', posture: 'sit', at_mm: [-500, 980, stops[1][2]], stand: 'stop_1' } },
+    ride: { seats: ['one', 'two'], stops: ['stop_0', 'stop_1'], returns: true, start: 'ride', speed_mm_s: 2000, ground: 'level' } });
+  const rides: Record<string, object> = { cable_car: published('cable_car'), big_wheel: published('big_wheel'), carousel: published('carousel'),
+    engine: cab([2240, 5700, 8050], [1900, 0, -2400], [-1900, 0, -2400]), tram: cab([3000, 3200, 41000], [1900, 0, -20000], [1900, 0, 20000]) };
+  const b = new V2Bridge({ rulesVersion: 'test/1' }); b.courseAt = seatAt;
+  const nodes = Object.entries(rides).map(([kind, e], i) => {
+    const slots = Object.values((e as { slots: Record<string, { at_mm: [number, number, number] }> }).slots).map((x, k) => [k + 1, ...x.at_mm, 0, 1]);
+    return { ...cableCar, id: `w.${20 + i}`, kind: `test:${kind}@1`, origin: kind, slots, seats: Object.fromEntries(slots.map(([k]) => [k, new Uint8Array([2])])) };
+  });
+  b.receive({ t: 'snapshot', s: { nodes: [world, ...nodes], removed: [] } });
+  let n = 0;
+  const drawn = () => {
+    for (const to = n + 4; n < to; n++) b.receive(part(n));
+    const defs = new Map<string, Set<string>>();
+    for (const [id, e] of Object.entries((b.view.takes.chunks.at(-1)!.take as { finalState: { entities: Record<string, { def: string; carrier?: unknown }> } }).finalState.entities)) {
+      const [ride, seat] = id.split('#cabin-'); if (!seat) continue;
+      assert.ok(e.carrier, `${id}: the page frames its rider with it, car or none`);
+      defs.set(ride, (defs.get(ride) ?? new Set()).add(e.def));
+    }
+    return Object.fromEntries([...defs].map(([ride, d]) => [ride, [...d].join()]));
+  };
+  const car = 'ride-cabin', own = 'ride-seat';
+  assert.deepEqual(drawn(), { cable_car: car, big_wheel: car, carousel: car, engine: car, tram: car }, 'before the page has the entries, a car');
+  setKindEntries(new Map(Object.entries(rides).map(([kind, e]) => [`test:${kind}`, new TextEncoder().encode(JSON.stringify(e))])));
+  try {
+    // the cable car's cabins and the tram's seats leave the thing, which stays; a wheel would tip its riders out (one with hanging cars
+    // of its own has none drawn all the same: ride-carriers.ts hasOwnCars); the carousel's horses and the engine's cab have theirs.
+    // On the same page: that it had no entry a part ago is not remembered as "no ride"
+    assert.deepEqual(drawn(), { cable_car: car, big_wheel: car, carousel: own, engine: own, tram: car });
+  } finally { setKindEntries(new Map()); }
 });
 
 test('N14: in a still world (no part, only its pointer) the cabin and its rider go on along the course the pointer carries', async () => {
