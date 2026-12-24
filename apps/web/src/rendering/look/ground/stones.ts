@@ -129,7 +129,7 @@ float stoneLand = -30000.0;
 vec3 stoneDust() {
   vec2 at = ( vStoneAt - uGroundRegion.xy ) * uGroundRegion.z + 0.5; vec4 own = texture2D( uGroundColour, at ); float tended = texture2D( uGroundField, at ).a;
   if ( uGroundRegion.w <= 0.0 || max( abs( at.x - 0.5 ), abs( at.y - 0.5 ) ) > 0.5 || own.a < -20000.0 ) return uStoneDust; stoneLand = own.a + uGroundBase;
-  return groundTint( uStoneDust, own.rgb, mix( uGroundOwn.x, uGroundOwn.y, tended ) );
+  return mix( uStoneDust, groundTint( uStoneDust, own.rgb, mix( uGroundOwn.x, uGroundOwn.y, tended ) ), uGroundRegion.w ); // it comes in with the ground
 }
 // noise on a turned lattice: its squares lie with no edge of the stone and no line of the screen
 const mat3 STONE_TURN = mat3( 0.36, 0.48, -0.80, -0.80, 0.60, 0.00, 0.48, 0.64, 0.60 );
@@ -170,7 +170,7 @@ vec4 stoneSkin( vec3 p, float px ) {${reach ? `
   float up = mix( face, inverseTransformDirection( normal, viewMatrix ).y, ${reach ? '0.3' : '0.15'} );${reach ? `
   float dusty = smoothstep( 0.35, 0.90, up + ( stoneNoise( p * 2.3 ).x - 0.5 ) * 0.35 + ( stoneNoise( p * 9.0 ).x - 0.5 ) * 0.25 * near + 0.45 * ( 0.35 - skin ) ) * ( 0.62 + 0.38 * vStoneKind.y );
   dusty = max( dusty, 0.55 * smoothstep( 0.10, -0.30, vStoneOwn.y ) );` : `
-  vec3 dust = stoneDust(); float high = stoneLand < -20000.0 ? vStoneHigh.x : cameraPosition.y - ( vec4( vViewPosition, 0.0 ) * viewMatrix ).y - stoneLand; // over the ground that lies here
+  vec3 dust = stoneDust(); float high = stoneLand < -20000.0 ? vStoneHigh.x : mix( vStoneHigh.x, cameraPosition.y - ( vec4( vViewPosition, 0.0 ) * viewMatrix ).y - stoneLand, uGroundRegion.w ); // over the ground that lies here
   // dust: in soft passages on what faces up, thick in the hollows and where the sand is near, none on edges
   float broad = stoneAt( p, vec3( 0.40 ), 21.0 ).x - 0.5, less = stoneAt( p, vec3( 1.3 ), 23.0 ).x - 0.5, low = 0.30 - skin;
   float dusty = smoothstep( 0.18, 0.90, 0.9 * up + 0.60 * broad + ( 0.25 + 0.45 * smoothstep( 0.1, 0.6, up ) ) * less + 0.90 * low + 1.10 * vStoneHigh.y ) * ( 0.62 + 0.38 * vStoneKind.y );
