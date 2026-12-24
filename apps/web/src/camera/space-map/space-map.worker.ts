@@ -4,7 +4,7 @@
 // An edit redraws only the tiles its nodes (and their children) touched before and after.
 
 import { SpaceBuilder } from './build.ts';
-import { itemsOf, itemsOfScene, terrainOf, type MapNode } from './inputs.ts';
+import { itemsOf, itemsOfScene, terrainOf, worldOf, type MapNode } from './inputs.ts';
 import type { SpatialScene } from '../../../../../mars/viewer/engine/spatial/types.ts';
 import type { TileUpdate } from './space-map.ts';
 import { same } from '../../v2-engine/source/same-record.ts';
@@ -38,6 +38,8 @@ export class SpaceWorkerState {
       if (n.tiles?.length && n.tileSize) terrain = true;
       this.subtree(n.id, touched);
     }
+    const land = c.nodes.find((n) => n.farBox || (n.tiles?.length && n.tileSize));
+    if (land) this.builder.setWorld(worldOf(land), dirty);   // before the things that come with it
     if (terrain) {
       const ground = c.nodes.find((n) => n.tiles?.length && n.tileSize);
       this.builder.terrain = terrainOf(ground);
