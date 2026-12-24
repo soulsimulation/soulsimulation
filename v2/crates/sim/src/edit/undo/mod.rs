@@ -160,6 +160,8 @@ struct Batch {
     /// What each thing it moved, removed or reshaped stood through before it, and what one that its undo or its redo did
     /// so to did then: where the two stand so again, neither is in the other's way.
     stood: Stood,
+    /// What this undo or redo put beside its place.
+    put_beside: BTreeSet<Id>,
     step: Option<Step>,
     /// What the edit did, which its undo and its redo keep.
     told: Told,
@@ -1511,7 +1513,11 @@ impl History {
         stand.extend(stands_for(&beside));
         let own: (&Part, &[Write]) = (&part, &again);
         let mut next = self.batch(&before, live, own, b.step.clone(), told, b.first, &stand);
-        left::where_it_was_put(&mut next.inverse, &b.inverse, &b.left);
+        // One that stands beside its place, and that `b` found there, goes back to where it found it.
+        let found_there = |id: Id, at: Vec3, place: Vec3| {
+            !b.put_beside.contains(&id) && self.beside.get(&(id, at)) == Some(&place)
+        };
+        left::where_it_was_put(&mut next.inverse, &b.inverse, &b.left, found_there);
         // What the first undo could not take back the next one cannot either, and says so too.
         for s in &b.turned_never {
             let said = |n: &Stays| (n.thing, n.fact) == (s.thing, s.fact);
@@ -1524,7 +1530,9 @@ impl History {
         next.goes_with(&before);
         next.asks_again(&b.turned, &b.rows);
         next.stood.extend(&b.stood);
+        next.put_beside.extend(beside.keys());
         next.kept += next.rows_size() + next.stood.size() + b.turned.size() + turned.size();
+        next.kept += next.put_beside.len() * size_of::<Id>();
         next.turned = turned;
         // What is in a closed container was asked when the edit was made.
         next.unshown = unshown(next.told_of(), &before, live.tree(), &|_, _| false);
@@ -1700,6 +1708,7 @@ impl History {
             weather_stays: false,
             unshown: BTreeSet::new(),
             stood: before.stood.clone(),
+            put_beside: BTreeSet::new(),
             step,
             kept: kept + told.size,
             told,

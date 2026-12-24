@@ -339,7 +339,7 @@ fn i10415_what_stood_through_another_before_the_edit_goes_back_to_its_place() {
     let one_in = |w: &W| vec![made(w, 1, (w.boxes[2], Some(1)), [0, 0, 0], solids(300))];
     let there = one_in(&w);
     edits(&mut w, there);
-    let gone = vec![one(w.boxes[2], Change::Remove { node: nth(1) })];
+    let gone = vec![one(nth(1), Change::Remove { node: nth(1) })];
     let stood = edits(&mut w, gone);
     let back = one_in(&w);
     let (same, none) = asked_of(&w, back.clone(), &[], &stood, &[]).expect("as they stood");

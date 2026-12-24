@@ -320,8 +320,15 @@ pub(super) fn left(unset: &Unset<'_>, writes: &[Write], part: &Part, beside: &Be
 }
 
 /// Has `next`, which reverses what an undo or a redo wrote, put each thing where the edit had left it, as `left` of its
-/// `writes` has it: a thing that goes by itself stood elsewhere by then, and that place was nobody's doing.
-pub(super) fn where_it_was_put(next: &mut [Write], writes: &[Write], left: &[Left]) {
+/// `writes` has it: a thing that goes by itself stood elsewhere by then, and that place was nobody's doing. One that
+/// stands beside its place reads as at it, and is put there, but for one that the edit had `found_there`: by its id,
+/// where it stands and the place that stands for.
+pub(super) fn where_it_was_put(
+    next: &mut [Write],
+    writes: &[Write],
+    left: &[Left],
+    found_there: impl Fn(Id, Vec3, Vec3) -> bool,
+) {
     let mut put: BTreeMap<Id, At> = BTreeMap::new();
     for (w, l) in writes.iter().zip(left) {
         if let (Some(id), Reads::Place(Some(at))) = (node_of(&w.change), &l.reads) {
@@ -336,7 +343,9 @@ pub(super) fn where_it_was_put(next: &mut [Write], writes: &[Write], left: &[Lef
         };
         let Some(at) = put.get(node) else { continue };
         let same = (at.parent, at.slot) == (Some(pose.frame.node), pose.frame.slot);
-        if let Some(place) = at.place.filter(|_| same) {
+        if let Some(place) = at.place.filter(|_| same)
+            && !found_there(*node, pose.position, place.position)
+        {
             pose.position = place.position;
             pose.orientation = place.orientation;
             pose.support = place.support;
