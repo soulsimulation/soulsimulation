@@ -65,6 +65,7 @@ use replica::tree::Tree;
 use replica::world_model::{Audience, plain, show};
 use skills::form_runner::{Amount, Effect as Bound, Init, Of, Place, Step};
 
+use crate::compare::{Boxes, Pairs};
 use crate::slots::{Entry, gone, in_slot, transfer, transfer_at};
 
 type R<T> = Result<T, Refusal>;
@@ -1075,12 +1076,18 @@ impl Cx<'_> {
             return Ok((self.free_slot(into, slot)?, None));
         };
         let taken = self.view.taken_in(into, slot).len();
-        let room = crate::ground::scene::slot_spots(&v, slot).map_or(0, |(spots, _)| spots.len());
-        let spot = (taken < room)
+        let places = crate::ground::scene::slot_places(&v, slot);
+        let spot = (taken < places)
             .then(|| spot_there(&self.view, self.rules, what, into, slot))
             .flatten();
         let Some(spot) = spot else {
-            return Err(crate::slots::slot_taken(into, slot, room));
+            // Of very many places the first ones are looked at: with those taken it holds what it holds.
+            let read = crate::ground::scene::slot_spots(&v, slot).map_or(0, |(s, _)| s.len());
+            return Err(crate::slots::slot_taken(
+                into,
+                slot,
+                places.min(taken.max(read)),
+            ));
         };
         Ok((
             Frame {
@@ -1911,16 +1918,18 @@ fn in_the_way(
 }
 
 /// Things that lie loose in one frame, each with its boxes there.
-type Lying = Vec<(Id, Vec<Solid>)>;
+type Lying = Vec<(Id, Boxes<Solid>)>;
 
 /// What lies loose on a thing, looked for once ([`loose_on`]) and then compared with each place something could go to
-/// there ([`Loose::met`]), which reads nothing more: a choice among many places costs one look around.
+/// there ([`Loose::met`]), which reads nothing more: a choice among many places costs one look around, and holds
+/// each thing there against each place once and no more than so many pairs of boxes ([`Pairs`]).
 struct Loose {
     /// The boxes of what goes there ([`shape`]).
     own: BTreeMap<u64, Value>,
     /// For each thing that holds some of what lies there, the nearest first: the way from the frame of what it lies on to
     /// that thing's, and those it holds.
     lies: Vec<(crate::ground::scene::Xform, Lying)>,
+    pairs: Pairs,
 }
 
 impl Loose {
@@ -1929,13 +1938,9 @@ impl Loose {
     fn met(&self, at: Vec3, turn: Quat, counts: &dyn Fn(Id) -> bool) -> Option<Id> {
         self.lies.iter().find_map(|(x, things)| {
             let own = stood(&self.own, x.point(at).ok()?, x.rot.then(turn).ok()?);
-            let meets = |theirs: &[Solid]| {
-                own.iter().any(|a| {
-                    theirs
-                        .iter()
-                        .any(|b| crate::edit::safety::through(a, b).is_some())
-                })
-            };
+            let own = Boxes::solids(own)?;
+            let through = |a: &Solid, b: &Solid| crate::edit::safety::through(a, b).is_some();
+            let meets = |theirs| self.pairs.meet(&own, theirs, through);
             things
                 .iter()
                 .find(|(id, theirs)| meets(theirs) && counts(*id))
@@ -1981,7 +1986,7 @@ fn loose_on(view: &View, rules: &replica::tree::Rules, (thing, kind): What, into
                 place.position,
                 place.orientation,
             );
-            if !theirs.is_empty() {
+            if let Some(theirs) = Boxes::solids(theirs) {
                 things.push((id, theirs));
             }
         }
@@ -1992,7 +1997,8 @@ fn loose_on(view: &View, rules: &replica::tree::Rules, (thing, kind): What, into
         }
     }
     let own = shape(view, rules, thing, kind);
-    Loose { own, lies }
+    let pairs = Pairs::default();
+    Loose { own, lies, pairs }
 }
 
 /// The boxes of a thing of `kind` (`node`, or one about to be made) standing at `at` turned `turn` ([`shape`]).
@@ -2013,7 +2019,8 @@ fn stood(shape: &BTreeMap<u64, Value>, at: Vec3, turn: Quat) -> Vec<Solid> {
 }
 
 /// The field with the boxes of a thing of `kind` (`node`, or one about to be made): its own, else one box as large as its
-/// entry says it is ([`sizes`]). None for what is no thing (a body), and for one that states neither.
+/// entry says it is ([`sizes`]). None for what is no thing (a body), and for one that states neither. More boxes than
+/// are compared one by one are the one round them ([`crate::compare::few`]).
 fn shape(
     view: &View,
     rules: &replica::tree::Rules,
@@ -2034,7 +2041,8 @@ fn shape(
         let row = row.into_iter().collect::<Option<Vec<_>>>()?;
         Some(Value::Array(vec![Value::Array(row)]))
     });
-    rows.map(|v| (crate::ground::scene::F_SOLIDS, v))
+    rows.and_then(crate::compare::few)
+        .map(|v| (crate::ground::scene::F_SOLIDS, v))
         .into_iter()
         .collect()
 }
