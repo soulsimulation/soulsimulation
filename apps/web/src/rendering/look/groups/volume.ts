@@ -18,6 +18,13 @@ export const volume = {
   /** Metres. */
   reach: 28,
   soft: 2,
+  /** Two lights in one lamp (#10198). `faint`: the share that goes all of `reach`, an even glow on walls, glass and the far
+   *  side of the room. `near`: the pool around the lamp, `nearReach` metres wide each way, `nearSoft` blunt at its peak, dark
+   *  between one and the next. */
+  faint: 1,
+  near: 0,
+  nearReach: 7,
+  nearSoft: 1,
   /** Where crowded lamps level off (1/m²). */
   limit: 0.3,
   /** Metres per cell. */

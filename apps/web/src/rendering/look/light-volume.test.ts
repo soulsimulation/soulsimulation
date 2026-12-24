@@ -25,6 +25,13 @@ void test('a surface that faces a lamp is lit, one beside it less, one behind it
   assert.ok(at(3, 5, 0, [-1, 0, 0]) > facing);
 });
 
+void test('a lamp of two parts: a bright pool around it, dark between two, and a faint glow far off', () => {
+  const pair = [lamp(-10, -1, 0), lamp(10, -1, 0)], up: [number, number, number] = [0, 1, 0], one = filled(pair, { cell: 1 }), two = filled(pair, { cell: 1, faint: 0.3, near: 1, nearReach: 7, nearSoft: 1 });
+  const contrast = ({ at }: typeof one) => at(10, -2.5, 0, up) / at(0, -2.5, 0, up);
+  assert.ok(contrast(two) > 4 * contrast(one), `${contrast(two)} ${contrast(one)}`);
+  assert.ok(two.at(0, -2.5, 0, up) > 0); assert.ok(two.at(10, -2.5, 0, up) > two.at(12.5, -2.5, 0, up) && two.at(12.5, -2.5, 0, up) > two.at(15, -2.5, 0, up));
+});
+
 void test('many lamps add up and level off, light fades out at the sides, and a mask closes cells', () => {
   const one = filled([lamp(0, 5, 0)]).at(3, 5, 0, [-1, 0, 0]), crowd = filled(Array.from({ length: 200 }, () => lamp(0, 5, 0)));
   assert.ok(crowd.at(3, 5, 0, [-1, 0, 0]) > one * 2); assert.ok(crowd.fill.cells.every((v) => v <= OPTIONS.limit));
