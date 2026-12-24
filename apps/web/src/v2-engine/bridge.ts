@@ -245,6 +245,8 @@ export class V2Bridge {
     const t = p.stillUntil == null ? now : Math.min(now, p.stillUntil);
     return p.quietUntil === null ? t : Math.max(p.quietUntil, t);
   }
+  /** Whether it keeps the list of Souls (`view.souls`) with each part. A look back does not: nobody reads it there. */
+  listsSouls = true;
   private readonly frame: Omit<Frame, 'datetime'>;
   /** #9799: how far it had drawn when a chunk first asked about a hold, by the hold's moment, world µs: to the end of the chunks made
    *  of what the world had said, or to the playhead where that was further (the chunks past them are made again). By the ask, not by
@@ -929,7 +931,7 @@ export class V2Bridge {
     const shown = to - BEHIND_US;
     // First day (25 Nov): a body-kind node with no Soul link (an imported resident figure) is drawn but is not a Soul:
     // the Souls panel, the navbar and the card list only bodies a Soul drives.
-    const souls = new Map(bodies.filter((b) => !!this.nodes.get(b.node)?.soul).map((b) => {
+    const souls = new Map((this.listsSouls ? bodies : []).filter((b) => !!this.nodes.get(b.node)?.soul).map((b) => {
       const doing = doingOf(this.nodes.get(b.node) ?? null, b.samples, shown, this.said.some((x) => x.speaker === b.node && x.at <= shown && shown < x.at + x.length), this.wound.get(b.node), activityAt(b, shown), this.takesOffIn(b.node, shown), this.loadOf?.(b.node, shown));
       const state = doing === 'idle' || doing === 'zombie' || doing === 'asleep' ? doing : 'awake';
       return [b.soul, { id: b.soul, entityId: b.entity, name: b.name, description: b.description, doing, state } satisfies V2Soul];

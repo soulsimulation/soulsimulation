@@ -4679,6 +4679,16 @@ impl Forms {
                 out: &self.out,
             }
             .removed(fr.node);
+        // #10068: an act that changes nothing is done where its thing is: with the thing taken out of the world while it
+        // waited there, its answer says that, as one that would have changed it does. A leave is done all the same.
+        let still = how.as_str() != "done" || !removed || fr.long.is_some();
+        let how = if still || fr.noted.leave || !fr.effects.is_empty() {
+            how
+        } else {
+            let r = crate::slots::gone(fr.node, fr.kinds.get(&fr.node).map(Name::as_str));
+            self.refusal = Some((run, name(r.name), r.detail, None));
+            name(r.name)
+        };
         let o = Open {
             run,
             body: fr.body,

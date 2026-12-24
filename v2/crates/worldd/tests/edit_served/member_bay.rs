@@ -34,18 +34,38 @@ fn a_retained_holder_does_not_keep_its_old_pickup() {
     );
 }
 
+/// #8145: four as visitors come: the usual body, two that float and one that walks, those three of the class nearly
+/// all the released bodies are of, as high as the released ones are. Nobody is refused and no part turns back.
+#[test]
+#[ignore = "nightly: a whole joined build (#8145)"]
+fn a_crew_of_the_bodies_visitors_wear_fills_every_place() {
+    run_build_as(
+        "visitors",
+        "construction/deck_single",
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        (13, 24),
+        Some(["usual", "wide-floater", "wide", "wide-floater"]),
+        false,
+        Duration::ZERO,
+    );
+}
+
 pub(super) fn install_presets(w: &Seeded, roster: [&str; 4]) -> Catalogue {
     let text = format!(
         r#"{{"format":"souls/bodies/1","bodies":[
           {{"preset":"medium","hash":"{}","size":"medium","height":2000,"hover":0}},
           {{"preset":"large","hash":"{}","size":"large","height":2500,"hover":0}},
           {{"preset":"floater","hash":"{}","size":"large","height":1450,"hover":1450}},
-          {{"preset":"tall","hash":"{}","size":"standard","height":2000,"hover":0}}
+          {{"preset":"tall","hash":"{}","size":"standard","height":2000,"hover":0}},
+          {{"preset":"wide","hash":"{}","size":"medium","height":1750,"hover":0}},
+          {{"preset":"wide-floater","hash":"{}","size":"medium","height":559,"hover":1191}}
         ]}}"#,
         "61".repeat(32),
         "62".repeat(32),
         "63".repeat(32),
-        "64".repeat(32)
+        "64".repeat(32),
+        "65".repeat(32),
+        "66".repeat(32)
     );
     let catalogue = Catalogue::read(&text).unwrap();
     std::fs::write(w.dir.join("bodies.json"), text).unwrap();
@@ -58,7 +78,9 @@ pub(super) fn install_presets(w: &Seeded, roster: [&str; 4]) -> Catalogue {
         let J::Arr(row) = row else { panic!("Soul row") };
         assert_eq!(row.len(), 3);
         assert_eq!(num(&row[0]) as u64, w.souls[i].counter());
-        row.push(J::s(preset));
+        if preset != "usual" {
+            row.push(J::s(preset));
+        }
     }
     super::member_steps::set(&mut world, "souls", J::Arr(rows));
     std::fs::write(path, world.to_json()).unwrap();
@@ -264,6 +286,20 @@ pub(super) fn run_build_joined(
     handoff: bool,
     late: Duration,
 ) {
+    let crew = handoff.then_some(["floater", "medium", "large", "medium"]);
+    run_build_as(tag, file, hash, (n, joints), crew, handoff, late);
+}
+
+/// [`run_build_joined`] by a `crew` of these bodies: one of the presets each, or "usual" for the usual one.
+fn run_build_as(
+    tag: &str,
+    file: &str,
+    hash: &str,
+    (n, joints): (usize, usize),
+    crew: Option<[&'static str; 4]>,
+    handoff: bool,
+    late: Duration,
+) {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let kinds = root.join("content/kinds");
@@ -301,8 +337,7 @@ pub(super) fn run_build_joined(
         (x / 1000 - 4, z / 1000 - 5),
         Some(&entries),
     );
-    let roster = ["floater", "medium", "large", "medium"];
-    let presets = handoff.then(|| install_presets(&w, roster));
+    let presets = crew.map(|roster| (roster, install_presets(&w, roster)));
     let content = seeded_entries(&w);
     let activity = worldd::activity_kinds::activity_kinds(&content)
         .unwrap()
@@ -460,16 +495,27 @@ pub(super) fn run_build_joined(
         ms.iter().map(|m| m.intent).collect::<BTreeSet<_>>().len(),
         4
     );
-    if let Some(catalogue) = presets {
-        for ((m, h), preset) in ms.iter().zip(&hands).zip(roster) {
+    let mut hover = [0; 4];
+    if let Some((roster, catalogue)) = presets {
+        for (((m, h), preset), hover) in ms.iter().zip(&hands).zip(roster).zip(&mut hover) {
             assert_eq!(m.soul, h.soul);
+            if preset == "usual" {
+                continue;
+            }
             let n = t.node(t.handle(m.body).unwrap()).unwrap();
             let actual = n.fields().get(&BODY);
             let expected = catalogue.find(preset).unwrap();
             assert_eq!(actual, Some(&Value::Bytes(expected.hash.to_vec())));
             assert_eq!(catalogue.build_of(actual).unwrap(), expected.build);
-            assert_eq!(n.place().unwrap().support, expected.build.support(w.ground));
+            let support = expected.build.support(w.ground);
+            assert_eq!(n.place().unwrap().support, support);
+            let Support::Surface { height, .. } = support else {
+                panic!("{support:?}")
+            };
+            *hover = height;
         }
+    }
+    if handoff {
         return check_handoff(&w, &mut log, &base, cursor, &mut copy, (parent, site), &ms);
     }
     let mut proposals = BTreeMap::new();
@@ -481,7 +527,7 @@ pub(super) fn run_build_joined(
         (-4500, -4134),
         (-5000, -5000),
     ];
-    for ((h, m), (dx, dz)) in hands.iter().zip(&ms).zip(stations) {
+    for (((h, m), (dx, dz)), hover) in hands.iter().zip(&ms).zip(stations).zip(hover) {
         assert_eq!(h.soul, m.soul);
         assert!(
             t.links_at(m.soul)
@@ -491,8 +537,8 @@ pub(super) fn run_build_joined(
         );
         let body = t.node(t.handle(m.body).unwrap()).unwrap();
         assert_eq!((body.parent(), body.slot()), (Some(w.ground), None));
-        let p = body.place().unwrap().position;
-        assert_eq!(p, point(dx, dz));
+        let p = point(dx, dz);
+        assert_eq!(body.place().unwrap().position, Vec3 { y: hover, ..p });
         let diameter = 2 * sim::ground::HUMAN_RADIUS * 1000;
         assert!(feet.iter().all(|q| flat(*q, p) > diameter));
         feet.push(p);

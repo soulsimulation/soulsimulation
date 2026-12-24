@@ -48,6 +48,8 @@ function usePublicRecord(api:Api,soulId:string):Rec{
 const fadeBody=(rec:PublicRecord|null):Body|null=>rec?.fade&&['green','yellow','red'].includes(rec.fade.colour)?{state:'awake',doing:null,since:0}:null;
 
 export type SoulCardProps={api:Api;soul:PublicSoul;owner:boolean;signedIn?:boolean;bodyEvent?:Body|null;camera?:Camera;activity?:string|null;
+ /** #10151: in a look back, what it did then (null: not known); absent on the live page */
+ past?:string|null;
  /** owner only (#6518): things to ask under an empty message box (soul-asks.ts) */
  asks?:readonly string[]};
 export function SoulCard(props:SoulCardProps){
@@ -57,9 +59,9 @@ export function SoulCard(props:SoulCardProps){
  const body=newest(readBody(x.body),r?.body??null,props.bodyEvent??null)??fadeBody(r);
  const now=newest(readNow(x.now),r?.now??null);
  const place=placeOf(r?.self?.placePath);
- return props.owner?<OwnerCard {...props} body={body} now={now} place={place}/>:<SoulCardView soul={props.soul} view="visitor" body={body} now={now} place={place} camera={props.camera} story={r?.timeline} doing={doingNow(props.soul,props.activity)}/>;
+ return props.owner?<OwnerCard {...props} body={body} now={now} place={place}/>:<SoulCardView soul={props.soul} view="visitor" body={body} now={now} place={place} camera={props.camera} story={r?.timeline} doing={doingNow(props.soul,props.activity)} past={props.past}/>;
 }
-function OwnerCard({api,soul,camera,signedIn=true,body,now,place,activity,asks}:SoulCardProps&{body:Body|null;now:Now|null;place:string|null}){
+function OwnerCard({api,soul,camera,signedIn=true,body,now,place,activity,past,asks}:SoulCardProps&{body:Body|null;now:Now|null;place:string|null}){
  const {inbox,send}=useSoulInbox(api,soul.id),here=useAgentPresence(soul.id);
  const link=ownerLink(here?.link??null,here);
  // 0.137: on a world the new engine runs, the directory retires it, and its agent's ask (`souls retire`) opens the question here
@@ -67,7 +69,7 @@ function OwnerCard({api,soul,camera,signedIn=true,body,now,place,activity,asks}:
  // and disconnects it (the old route answers 409 `world.new-engine` there); Keep clears its agent's ask
  const disconnect=async()=>{const v2=v2Act('revoke');if(v2)return v2(soul.id);const r=await api(`/v1/souls/${encodeURIComponent(soul.id)}/revoke`,{});return r.status===200&&r.data?.ok===true;};
  const keep=async()=>{const v2=v2Act('keep');return v2?v2(soul.id):true;};
- return <SoulCardView soul={soul} view="owner" link={link} here={here} inbox={inbox} send={send} body={body} now={newest(now,readNow(inbox?.now))} place={place} mailbox={!!v2World()} unavailable={inbox?.unavailable===true} doing={doingNow(soul,activity)}
+ return <SoulCardView soul={soul} view="owner" link={link} here={here} inbox={inbox} send={send} body={body} now={newest(now,readNow(inbox?.now))} place={place} mailbox={!!v2World()} unavailable={inbox?.unavailable===true} doing={doingNow(soul,activity)} past={past}
   prompt={soulStartPrompt(location.origin+apiPath(''),soul.name,worldTitle(v2PageWorldName(),worldKey),soul.id)} camera={camera} signedIn={signedIn} disconnect={disconnect} retire={()=>retireSoul(api,soul,()=>true,v2Act('retire'))} retireAsked={retireAsked} keep={keep} asks={asks}/>;
 }
 
@@ -91,12 +93,15 @@ export type SoulCardViewProps={soul:PublicSoul;view:'owner'|'visitor';body:Body|
  unavailable?:boolean;
  /** B3-3: what it is doing now ("Walking"), shown in the status line while it is awake; null when not known */
  doing?:string|null;
+ /** #10151: the page looks back: what it did at that moment, or null when the past does not say. The card then tells that moment and
+  *  leaves out what is only known of the present (awake or away, its agent's link and words, a slowdown); its message box and buttons stay. */
+ past?:string|null;
  /** owner only, fixtures and shots: when the card began waiting for its agent's state (else when it first rendered without one) */
  checkingSince?:number;
  /** owner only (#6518): things to ask, under the message box while it is empty and can send */
  asks?:readonly string[]};
-export function SoulCardView({soul,view,body,now,place,camera,story,link=null,here=null,inbox=null,send,prompt='',signedIn=true,disconnect,retire,retireAsked=false,keep,clock,open,mailbox=false,unavailable=false,doing=null,checkingSince,asks}:SoulCardViewProps){
- const t=clock??Date.now();
+export function SoulCardView({soul,view,body,now,place,camera,story,link=null,here=null,inbox=null,send,prompt='',signedIn=true,disconnect,retire,retireAsked=false,keep,clock,open,mailbox=false,unavailable=false,doing=null,past,checkingSince,asks}:SoulCardViewProps){
+ const t=clock??Date.now(),then=past!==undefined;
  const [copied,setCopied]=useState<''|'ok'|'failed'>('');
  const [details,setDetails]=useState(!!open?.details);
  const title=useRef<HTMLHeadingElement>(null),alive=useRef(true);
@@ -129,26 +134,26 @@ export function SoulCardView({soul,view,body,now,place,camera,story,link=null,he
  // #1330: while the world is unavailable the last link is from before it: no Connected, no Reconnect box blaming the agent
  const connected=owner&&!down&&link?.state==='connected',disconnected=owner&&!down&&link?.state==='disconnected';
  const waiting=disconnected&&link!.reason==='approved-waiting'&&body?.state!=='zombie'&&body?.state!=='asleep';
- const sleeping=owner?disconnected:body?.state==='zombie'||body?.state==='asleep';
+ const sleeping=!then&&(owner?disconnected:body?.state==='zombie'||body?.state==='asleep');
  const state=!owner?(body?.state??'unknown'):down?'unavailable':link?(waiting?'approved-waiting':link.state):'checking';
  // #6518: an owner's card always has the camera on its Soul's body (it is in the world: the card is drawn from it); with
  // its agent not connected it reads "Show where it is", and does what Follow does
  const followShown=camera&&(owner?!down||camera.following:true),showWhere=owner&&!connected;
- const why=owner&&!down?whyAway(body,soul.name):null;
- return <article className="soul-card" aria-labelledby="soul-card-name" data-soul-state={state} data-body={body?.state} data-sleeping={sleeping?'1':undefined}>
+ const why=owner&&!down&&!then?whyAway(body,soul.name):null;
+ return <article className="soul-card" aria-labelledby="soul-card-name" data-soul-state={then?'recorded':state} data-body={then?undefined:body?.state} data-sleeping={sleeping?'1':undefined}>
   <Head soul={soul} title={title} share={share} copied={copied}/>
   <p className="soul-meta">
-   {down?<span className="soul-status" data-status="unavailable"><i aria-hidden="true"/>World unavailable</span>:owner?<OwnerStatus link={link} waiting={waiting} details={details} waited={waited} toggle={()=>setDetails(v=>!v)}/>:<VisitorStatus body={body}/>}
-   <StatusPlace text={down?'':doing&&(!body||body.state==='awake')?`${doing}${place?` at ${place}`:''}`:!owner?visitorPhrase(body,place,t):waiting?(link?.since&&t-link.since<WAITING_PROMPT_MS?'approved just now':'approved'):disconnected&&!body?(link?.since?`since ${clockAt(link.since,t)}`:''):bodyPhrase(body,place,t)} title={body?.since?clockTitle(body.since):undefined}/>
-   <VisitorFrom soulId={soul.id}/>
+   {then?<><span className="soul-status" data-status="recorded">Recorded</span><StatusPlace text={past??''}/></>:<>{down?<span className="soul-status" data-status="unavailable"><i aria-hidden="true"/>World unavailable</span>:owner?<OwnerStatus link={link} waiting={waiting} details={details} waited={waited} toggle={()=>setDetails(v=>!v)}/>:<VisitorStatus body={body}/>}
+   <StatusPlace text={down?'':doing&&(!body||body.state==='awake')?`${doing}${place?` at ${place}`:''}`:!owner?visitorPhrase(body,place,t):waiting?(link?.since&&t-link.since<WAITING_PROMPT_MS?'approved just now':'approved'):disconnected&&!body?(link?.since?`since ${clockAt(link.since,t)}`:''):bodyPhrase(body,place,t)} title={body?.since?clockTitle(body.since):undefined}/></>}
+   {!then&&<VisitorFrom soulId={soul.id}/>}
   </p>
   {why&&<p className="soul-dim soul-why" data-why-away={body!.state}>{why}</p>}
-  {waited&&<p className="soul-dim soul-checking" role="status" data-checking-why={inbox?'agent':'mailbox'}>{checkingNote(!!inbox)}</p>}
-  {slowedNow&&<p className="soul-slowed soul-dim" role="status" data-slowed={slowed!.reason}>{slowedNow}</p>}
-  {connected&&details&&<LinkDetails name={soul.name} link={link!} here={here} prompt={prompt} disconnect={disconnect} clock={t} pairOpen={!!open?.pair}/>}
-  {now&&<p className={'soul-now'+(sleeping?' soul-now-dim':'')} data-now="1"><q>{now.text}</q>{now.at>0&&<span className="soul-dim" title={clockTitle(now.at)}> · {ageText(now.at,t)}</span>}</p>}
-  {waiting&&<WaitingNote name={soul.name} place={place} since={link!.since} prompt={prompt} clock={t}/>}
-  {disconnected&&!waiting&&<ReconnectBox name={soul.name} link={link!} prompt={prompt} clock={t}/>}
+  {waited&&!then&&<p className="soul-dim soul-checking" role="status" data-checking-why={inbox?'agent':'mailbox'}>{checkingNote(!!inbox)}</p>}
+  {slowedNow&&!then&&<p className="soul-slowed soul-dim" role="status" data-slowed={slowed!.reason}>{slowedNow}</p>}
+  {connected&&details&&!then&&<LinkDetails name={soul.name} link={link!} here={here} prompt={prompt} disconnect={disconnect} clock={t} pairOpen={!!open?.pair}/>}
+  {now&&!then&&<p className={'soul-now'+(sleeping?' soul-now-dim':'')} data-now="1"><q>{now.text}</q>{now.at>0&&<span className="soul-dim" title={clockTitle(now.at)}> · {ageText(now.at,t)}</span>}</p>}
+  {waiting&&!then&&<WaitingNote name={soul.name} place={place} since={link!.since} prompt={prompt} clock={t}/>}
+  {disconnected&&!waiting&&!then&&<ReconnectBox name={soul.name} link={link!} prompt={prompt} clock={t}/>}
   {!owner&&story&&story.length>0&&<SoulStory story={story}/>}
   <div className="soul-card-thread" data-soul-thread={soul.id}/>
   {(connected||(owner&&(mailbox||down)))&&send&&<SoulMessageBox name={soul.name} inbox={inbox} send={send} draftKey={`soul:${worldKey}:${soul.id}`} asks={asks}/>}
