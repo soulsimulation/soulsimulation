@@ -234,6 +234,12 @@ void test('a tooth of the crest stays up there and does not run down to the foot
   const even = of(0), toothed = of(0.06), low = (s: typeof even) => { let sum = 0, n = 0; for (let row = 9; row < 40; row++) for (let x = 20; x < 280; x++) { sum += Math.abs(s.along[row * 300 + x]); n++; } return sum / n; };
   assert.ok(Math.abs(toothed.crest[101] - toothed.crest[108]) > 60, 'the teeth are there'); assert.ok(low(toothed) < 1.15 * low(even), `below, the side is no more folded than without them: ${low(toothed)} against ${low(even)}`);
 });
+void test('no bed runs level and equally strong through a whole range', () => {
+  const W = 1200, rows = 90, side = whole(massif({ heights: new Float32Array(W).fill(5000), step: 40, rows, seed: 5 })); let level = 0, all = 0, mean = 0;
+  for (let i = 30 * W; i < 75 * W; i++) mean += side.bed[i] / (45 * W);
+  for (let row = 30; row < 75; row++) { let own = 0; for (let x = 0; x < W; x++) { own += side.bed[row * W + x] / W; all += (side.bed[row * W + x] - mean) ** 2; } level += W * (own - mean) ** 2; }
+  assert.ok(level < 0.3 * all, `share of what one sees of the beds that lies in level bands: ${level / all}`);
+});
 void test('a range seen from the front: beds, gullies and rubble under the outline the world gave it, and the sun knows its sides', () => {
   const heights = Float32Array.from({ length: 300 }, (_, x) => 5000 + 600 * Math.sin(x / 40)), side = whole(massif({ heights, step: 40, rows: 90, seed: 5 }));
   for (let x = 20; x < 280; x++) assert.ok(Math.abs(side.crest[x] - heights[x]) < 0.05 * heights[x], `outline at ${x}: ${side.crest[x]} for ${heights[x]}`);

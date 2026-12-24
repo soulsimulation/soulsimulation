@@ -97,7 +97,7 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
       const up = Math.min(d - 1, z + 1) * w, dn = Math.max(0, z - 1) * w, o = z * w, pz = z * into, cz = Math.floor(pz);
       for (let x = 0; x < w; x++) {
         const i = o + x; if (field[i] < 1) continue;
-        const gx = (field[o + Math.min(w - 1, x + 1)] - field[o + Math.max(0, x - 1)]) / (2 * dx), gz = (field[up + x] - field[dn + x]) / (2 * dz), g = Math.sqrt(gx * gx + gz * gz), amount = ease(0.10, 0.55, g) * Math.min(1, smooth[Math.min(W - 1, x * wide)] * unit * 1.4);
+        const gx = (field[o + Math.min(w - 1, x + 1)] - field[o + Math.max(0, x - 1)]) / (2 * dx), gz = (field[up + x] - field[dn + x]) / (2 * dz), g = Math.sqrt(gx * gx + gz * gz), amount = ease(0.10, 0.55, g) * Math.min(1, smooth[Math.min(W - 1, x * wide)] * unit * 1.4) * (0.25 + 1.2 * ease(0.32, 0.72, noise(x * dx * unit * often * 0.21 + 0.4 * noise(z * into * 0.3, k, seed + 52), z * into * 0.16, seed + 50 + k))); // not every wall is cut alike: some stand whole
         if (amount <= 0) continue;
         const sx = -gz / g * 870.4, sz = gx / g * 870.4, px = x * long, cx = Math.floor(px); let c = 0, q = 0; // 0.85 waves a cell, in 1024ths
         for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
@@ -111,15 +111,16 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
     }
     field = next;
   }
-  const loose = new Float32Array(W * D), leans = new Float32Array(W);
+  const loose = new Float32Array(W * D), leans = new Float32Array(W), swells = new Float32Array(W);
   // beds: hard ones stand as cliffs right round the buttresses, soft ones lie back under them
   for (let x = 0; x < W; x++) {
-    const crest = Math.max(heights[x], 0.5), X = x * step * unit, here = 0.8 + 0.25 * noise(X * 1.7, 5.5, seed + 21), lean = leans[x] = tall * (0.085 * (noise(X * 0.45, 2.5, seed + 22) - 0.5) + 0.022 * (noise(X * 2.1, 3.5, seed + 24) - 0.5)); // beds dip and sag
+    const crest = Math.max(heights[x], 0.5), X = x * step * unit, here = 0.8 + 0.25 * noise(X * 1.7, 5.5, seed + 21), swell = swells[x] = 1 + 0.5 * (noise(X * 0.33, 9.5, seed + 26) - 0.5); // beds dip and sag, and are thicker in one place than in another
+    const lean = leans[x] = tall * (0.24 * (noise(X * 0.27, 2.5, seed + 22) - 0.5) + 0.06 * (noise(X * 0.95, 7.5, seed + 27) - 0.5) + 0.022 * (noise(X * 2.1, 3.5, seed + 24) - 0.5));
     for (let z = 0; z < D; z++) {
       const i = z * W + x, m = field[i], wear = ease(0.16, 0.42, m / Math.max(shoulder[x], 0.5)) * here * (1 - ease(0.94, 0.995, m / crest)); if (wear <= 0) { field[i] = clamp(m, 0, crest); continue; }
       const tilt = lean + 0.010 * tall * (noise(X * 5, z * stepIn * unit * 5, seed + 23) - 0.5);
-      const y = m + (read(beds.to, m + tilt) - m - tilt) * wear;
-      field[i] = clamp(y + 0.8 * (read(thin.to, y + tilt) - y - tilt) * wear, 0, crest);
+      const q = m * swell + tilt, y = m + (read(beds.to, q) - q) / swell * wear, p = y * swell + tilt;
+      field[i] = clamp(y + 0.8 * (read(thin.to, p) - p) / swell * wear, 0, crest);
     }
     if (x % 4 === 3) yield;
   }
@@ -166,7 +167,7 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
       out.open[o] = z ? open[i - W] * (1 - t) + open[i] * t : open[i];
       const steep = Math.hypot(out.along[o], out.into[o]); // no loose stone stays on what is steeper than it lies
       out.rubble[o] = Math.max(ease(0.008 * tall, 0.03 * tall, loose[i]) * (1 - ease(0.68, 1.0, steep)), 1 - ease(0.02, 0.08 + 0.16 * noise(x * step * unit * 2.4, 6.5, seed + 34), y / tall));
-      out.bed[o] = (0.62 * read(beds.hard, y + leans[x]) + 0.38 * read(thin.hard, y + leans[x])) * (0.62 + 0.55 * noise(x * step * unit * 1.5, y * unit * 5, seed + 25));
+      out.bed[o] = (0.62 * read(beds.hard, y * swells[x] + leans[x]) + 0.38 * read(thin.hard, y * swells[x] + leans[x])) * (0.25 + 0.95 * noise(x * step * unit * 1.1, y * unit * 4, seed + 25));
     }
     if (x % 4 === 3) yield;
   }
