@@ -10,7 +10,7 @@
     "centre": { "role": "stand", "at_mm": [0, 0, 0] }
   },
   "slots": {
-    "on": { "admits": "body", "posture": "lie", "most": 1, "at_mm": [0, 20, 0], "stand": "side" }
+    "on": { "admits": "body", "posture": "lie", "most": 1, "at_mm": [0, 20, 0], "yaw_mdeg": 90000, "stand": "side" }
   },
   "geometry": { "bounds_mm": [1600, 230, 1200] },
   "forms": {
