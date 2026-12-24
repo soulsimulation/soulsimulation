@@ -74,7 +74,10 @@ fn i10182_with_nobody_near_a_step_asks_nothing_of_the_world() {
     assert_eq!(asked.get(), 0, "nobody near: nothing is asked");
     u.nears(true);
     let near = steps(&mut u);
-    assert!(asked.get() > 0, "somebody near: what is in its way is asked");
+    assert!(
+        asked.get() > 0,
+        "somebody near: what is in its way is asked"
+    );
     assert!(u.stood().is_none(), "nothing in its way: it goes on");
     println!("#10182 a step with nobody near {alone} ns, with somebody near {near} ns");
 }
