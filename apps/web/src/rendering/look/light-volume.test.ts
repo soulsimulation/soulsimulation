@@ -106,7 +106,7 @@ void test('night all at once: until the volume is filled nobody paints its lamps
   installNightLighting();
   const { scene } = place(), renderer = { renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) } } as unknown as THREE.WebGLRenderer;
   const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer, scene, available: true, worlds: { w: { ...VALUES, volume: { strength: 2, cell: 0.4 } } } });
-  const frame = (night: number) => look.frame({ camera: null as never, light: { setLookScale() {} } as never, daylight: 1 - night, night, hour: 22, dt: 0.1, seconds: 0, target: null as never, shot: false });
+  const frame = (night: number) => { const now = { camera: null as never, light: { setLookScale() {} } as never, daylight: 1 - night, night, hour: 22, dt: 0.1, seconds: 0, target: null as never, shot: false, groundHeight: () => 0 }; look.frame(now); };
   look.scan(scene); frame(0); assert.equal(sharedNightLights(), null, 'by day the page paints as ever');
   frame(1); assert.equal(volumeLamps.all.length, 0, 'not filled yet'); assert.equal(sharedNightLights()?.held.size, 1); assert.equal(sharedNightLights()?.pools.length, 0);
   let n = 0; while (!volumeLamps.all.length && n++ < 5000) frame(1);
