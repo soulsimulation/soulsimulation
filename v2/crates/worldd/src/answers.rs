@@ -5422,7 +5422,7 @@ impl Clock {
     /// (`edit.map-unchecked` when no maps were prepared).
     ///
     /// One whose spot another thing came to rest on since its check is planned again on the world as it is now, before it
-    /// is written ([`crate::setdown::came`], which also counts what the forms put there and is written after this);
+    /// is written ([`crate::setdown::came`], which also counts what forms and crews put there and is written after this);
     /// one whose maps went stale is refused before that. Of those that chose one spot in one tick the first is written, so
     /// each round there is one fewer; past [`SET_DOWN_AGAIN`] rounds it is refused by name, the thing still in the hand,
     /// and never written into another.
@@ -8270,6 +8270,7 @@ impl Clock {
         // #9166: where a seat stands is judged by the clock, as the leave that left the thing on it is (#9016): a tick a
         // restarted world still owes starts where the ride has been, and would put the thing down at a stop it has left.
         let clock = self.opened(now);
+        let lands = self.landing();
         let riding = self.aboard.clone().unwrap_or_default();
         let mut done = Vec::new();
         let mut waits = Vec::new();
@@ -8418,6 +8419,13 @@ impl Clock {
                 continue;
             }
             let Ok(p) = planned else { continue };
+            // An act or a crew puts something there in this tick, written after this: it rides on, and is tried again in
+            // a second.
+            if let Some(e) = &self.engine
+                && crate::setdown::lands_there(tree, e.hand_rules(), &p, &lands)
+            {
+                continue;
+            }
             let audience = n.audience();
             let course = n.fields().contains_key(&F_COURSE);
             let mut effects: Vec<Effect> = Vec::new();
@@ -8780,12 +8788,18 @@ impl Clock {
     }
 
     /// What the forms bring to rest that is worked out and not written yet: this tick's, written after the edits and the
-    /// set-downs ([`Clock::write_forms`]), and what waits for its walkers' maps ([`Clock::hold_solids`]).
+    /// set-downs ([`Clock::write_forms`]), and what waits for its walkers' maps ([`Clock::hold_solids`]). And the parts
+    /// that crews lay down or seat in this tick ([`Clock::crews_parts`]).
     fn landing(&self) -> Vec<crate::setdown::Landing> {
         let forms = &self.forms.forms;
         let solid = forms.map_effects.iter().flat_map(|(_, group)| group);
         let held = self.held.values().flat_map(|h| &h.first);
-        let all = forms.out.iter().chain(solid).chain(held);
+        let crews = self
+            .seated
+            .iter()
+            .filter(|(r, checked, _)| checked.is_ok() && r.step != crate::assembly::Step::Probe);
+        let crews = crews.flat_map(|(r, ..)| &r.effects);
+        let all = forms.out.iter().chain(solid).chain(held).chain(crews);
         crate::setdown::landing(self.replica.tree(), all)
     }
 
@@ -16090,7 +16104,7 @@ fn edit_checker(
                                         &mut e, &copy, world, &entries, &structure, &parts,
                                     )?;
                                     crate::assembly::places_there(&e, &entries, copy.tree())?;
-                                    crate::assembly::placed_in_slots(&mut e, copy.tree());
+                                    crate::assembly::placed_in_slots(&mut e, copy.tree())?;
                                     // A part placed into a bay's slot joins as a Soul's put joins it (racks, lane C).
                                     crate::edit_joins::with_joins(
                                         &mut e, &copy, world, &structure,
