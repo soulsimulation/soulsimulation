@@ -221,6 +221,14 @@ pub(crate) fn given((tree, out): (&Tree, &[Effect]), id: Id, soul: Id) -> bool {
     Seen(&Closed::default(), tree, out).given(id, soul)
 }
 
+/// Whether `id` and all it is in are for everyone by their audiences. One not in `tree` is. Lookups up the tree only.
+pub(crate) fn shown_to_all(tree: &Tree, id: Id) -> bool {
+    let node = |id: Id| tree.node(tree.handle(id)?);
+    std::iter::successors(node(id), |n| node(n.parent()?))
+        .take(MOST_ABOVE)
+        .all(|n| n.audience() == Audience::Everyone)
+}
+
 /// What a Soul may see of a thing ([`Closed::sight`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum InView {
@@ -503,6 +511,12 @@ impl Closed {
         !self.kinds.is_empty() && self.container_of(tree, id).is_some()
     }
 
+    /// Whether `id` is one that what goes to everyone does not name (#3915): in a closed container, or not shown to all
+    /// ([`shown_to_all`]).
+    pub(crate) fn hidden_from_all(&self, tree: &Tree, id: Id) -> bool {
+        self.hides(tree, id) || !shown_to_all(tree, id)
+    }
+
     /// Whether what is in `parent` is in a closed container: `parent` is one, or is in one at any depth (#8862).
     pub fn holds(&self, tree: &Tree, parent: Id) -> bool {
         !self.kinds.is_empty() && (self.rule(tree, parent).is_some() || self.hides(tree, parent))
@@ -515,10 +529,10 @@ impl Closed {
         !self.kinds.is_empty() && keeps_from(&Seen(self, tree, &[]), thing, soul)
     }
 
-    /// Whether `id` is in a closed container whose rule's audience leaves out the Soul of body `body` (#8812): for that
-    /// body, a thing that is not there. Every closed container above it counts, whichever it is directly in; the one who
-    /// put it there is left out as in [`Closed::keeps_places_from`].
-    pub(crate) fn hides_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
+    /// Whether `id` is in a closed container whose rule's audience leaves out the Soul of body `body` (#8812). Every
+    /// closed container above it counts, whichever it is directly in; the one who put it there is left out as in
+    /// [`Closed::keeps_places_from`]. The containers' part of [`Closed::sight`] and [`Closed::tells_of`] alone.
+    fn hides_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
         !self.kinds.is_empty() && hides_from(&Seen(self, tree, &[]), id, body)
     }
 
@@ -553,9 +567,10 @@ impl Closed {
         self.sight((tree, &[]), id, soul) == InView::Kept
     }
 
-    /// The Soul of body `body`, which [`Closed::sight`] is asked for; the body itself where it has none.
-    pub(crate) fn soul_of(tree: &Tree, body: Id) -> Id {
-        soul_of(tree, body)
+    /// The same of the Soul of body `body`, or of the body itself where it has none: what a walk, an order and a crew's
+    /// way ask, as an act does.
+    pub(crate) fn hidden_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
+        self.hidden_from_soul(tree, id, soul_of(tree, body))
     }
 
     /// Whether an answer may name the body `id`, and say how far it is, to the Soul of body `to`, or with none to
@@ -563,7 +578,7 @@ impl Closed {
     /// and no closed container keeps it from them: what the reader's own copy of the world shows by name. Where this is
     /// false the answer says "somebody". A private mark says who may use a thing, not who may see who stands there, so
     /// one reader is told of the others in a private house; a note many read leaves out a body private to anybody, as a
-    /// wait's members are told (#9545). One not in `tree` is hidden by nothing here, as for [`Closed::hides_from`].
+    /// wait's members are told (#9545). One not in `tree` is hidden by nothing here.
     /// Lookups up the tree only.
     pub(crate) fn tells_of(&self, tree: &Tree, id: Id, to: Option<Id>) -> bool {
         use replica::world_model::Audience;
@@ -990,6 +1005,8 @@ impl Withhold {
                         held.extend(f.keys().copied());
                     }
                 }
+                // A field in blocks: each of its records holds some of it, or names what does. Its rows name no node.
+                held.extend(replica::tree::field_of(&m));
                 (
                     m.get(&1).and_then(|v| read_id(v).ok()),
                     !m.contains_key(&1) && m.contains_key(&10),
@@ -1382,6 +1399,11 @@ fn unnamed(
             continue;
         };
         let Some(Value::Map(fields)) = r.get_mut(&6) else {
+            // A field of tiles in blocks: its rows hold numbers and bytes alone (`replica::tree::blocks`), and an id is
+            // a list, so it names no one and stays as it is.
+            if replica::tree::is_index(&r) {
+                kept.push(item);
+            }
             continue;
         };
         if !fields.values().any(|v| replica::unnamed::names(v, &hidden)) {
@@ -2933,8 +2955,20 @@ mod tests {
                 *said.entry(want).or_default() += 1;
             }
             let sees = |t: Id, n: u64| b.closed.sight((tree, &[]), t, soul(n));
+            // What goes to everyone names what a Soul nobody has told of anything may see, and no more.
+            let containers = Containers::of(&b.closed, tree);
+            for t in things.into_iter().filter(|t| tree.handle(*t).is_some()) {
+                let named = !b.closed.hidden_from_all(tree, t);
+                assert_eq!(named, sees(t, 99) == InView::Shown, "{tick}: {}", show(t));
+                let words = format!("{} is near", show(t));
+                let kept = |id| b.closed.hidden_from_all(tree, id);
+                let said = unsaid(tree, &containers, &words, &[], &kept);
+                let unseen = format!("{UNSEEN} is near");
+                assert_eq!(said, (!named).then_some(unseen), "{tick}: {words}");
+            }
             match tick {
                 "things shown to one audience alone" => {
+                    assert!(b.closed.hidden_from_all(tree, ones));
                     assert_eq!(
                         [1, 2, 3].map(|n| sees(ones, n) == InView::Shown),
                         [true, false, false]
@@ -3226,6 +3260,18 @@ mod tests {
         };
         assert!(w.withholds_record(&tree, soul(other), &record(&[30, 31])));
         assert!(w.withholds_record(&tree, None, &record(&[30, 31])));
+        // And a block of the field, or an index over its blocks (`replica::tree`), which name it in key 12.
+        for keys in [[14, 15], [10, 11]] {
+            let part = |field: u64| {
+                let mut m = BTreeMap::from([(1, thing.to_value()), (12, Value::Uint(field))]);
+                m.extend(keys.map(|k| (k, Value::Array(Vec::new()))));
+                encode(&Value::Map(m)).unwrap()
+            };
+            assert!(w.withholds_record(&tree, soul(other), &part(30)));
+            assert!(w.withholds_record(&tree, None, &part(30)));
+            assert!(!w.withholds_record(&tree, soul(player), &part(30)));
+            assert!(!w.withholds_record(&tree, soul(other), &part(31)));
+        }
         assert!(!w.withholds_record(&tree, soul(player), &record(&[30, 31])));
         assert!(!w.withholds_record(&tree, god, &record(&[30, 31, 32])));
         assert!(!w.withholds_record(&tree, soul(other), &record(&[31, 33])));
@@ -3286,6 +3332,64 @@ mod tests {
         assert!(plain_world.parent.is_empty(), "nothing followed");
         assert!(open.kept_from(&tree, None, thing).is_empty());
         assert!(!Withhold::new(open).withholds_record(&tree, None, &record(&[30])));
+    }
+
+    #[test]
+    /// A node's record rewritten for a field that names a hidden thing keeps the node's field of tiles, which is an
+    /// index of blocks and no record with fields of its own: a Soul whose ground were rewritten so had no ground.
+    fn a_record_rewritten_for_a_name_keeps_the_nodes_field_of_tiles() {
+        use replica::tree::BIG_FIELD;
+        let h = header().beginning(1).unwrap();
+        let zone = h.zone;
+        let id = |n: u64| Id::new(zone.scope(), 10_197_000 + n).unwrap();
+        let (ground, thing) = (id(1), id(2));
+        let mut replica = replica::apply::Replica::start(h.stored()).unwrap();
+        let tree = replica.tree_for_seal();
+        let tile = |k: u64| {
+            let rows = vec![k as u8; 2_000];
+            Value::Array(vec![
+                Value::Uint(k % 8),
+                Value::Uint(k / 8),
+                Value::Bytes(rows),
+            ])
+        };
+        let names = |n: u64| Value::Array((0..n).map(|_| thing.to_value()).collect());
+        let mut made = make(ground, BOX, pose(zone, None));
+        if let Change::Create { fields, .. } = &mut made {
+            fields.insert(25, Value::Array((0..64).map(tile).collect()));
+            fields.insert(26, names(1));
+            // One of the same size that names the thing in every row: its record is rewritten.
+            fields.insert(27, names(4_000));
+        }
+        tree.apply(&h, &part(&h, tree.next(), vec![changes(zone, vec![made])]))
+            .unwrap();
+        let sealed = tree.seal().unwrap();
+        let all: BTreeMap<Vec<u8>, Vec<u8>> = sealed
+            .nodes
+            .iter()
+            .map(|(h, b)| (h.to_bytes(), b.clone()))
+            .collect();
+        let at = sealed.ids.iter().position(|i| *i == (ground, 0)).unwrap();
+        let Value::Map(mut m) = decode(&sealed.nodes[at].1).unwrap().value else {
+            panic!("a record is a map")
+        };
+        let tiles = |m: &BTreeMap<u64, Value>| replica::sync::big_field(m, 25).map(<[u8]>::to_vec);
+        let was = tiles(&m).expect("a record of its own");
+        assert!(encode(&names(4_000)).unwrap().len() >= BIG_FIELD);
+        let mut out = Redaction::default();
+        let left_out = unnamed(
+            &mut m,
+            &[thing].into(),
+            &mut |h| all.get(h).cloned(),
+            &mut out,
+        );
+        assert_eq!(left_out, Vec::<Vec<u8>>::new());
+        assert_eq!(tiles(&m), Some(was));
+        let small = |m: &BTreeMap<u64, Value>| match m.get(&6) {
+            Some(Value::Map(f)) => f.get(&26).cloned(),
+            _ => None,
+        };
+        assert!(small(&m).is_none_or(|v| !replica::unnamed::names(&v, &|i| i == thing)));
     }
 
     #[test]

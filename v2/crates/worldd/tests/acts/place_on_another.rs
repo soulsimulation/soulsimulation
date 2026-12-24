@@ -3913,8 +3913,9 @@ fn none_public_after(effects: &[Effect], order: Id, from: u64) -> usize {
 
 /// #9076: a queue for a thing in the open, its record for everyone and naming it, and the thing then shut away in a
 /// closed container. Where the queueing Soul does not see into it, the queue ends `souls:order-target-gone` at once,
-/// as for a thing taken away, with no take; on main it ran on, the head walking to the hidden tray's place and its take
-/// written under the public record. Where it does (it owns the locker too), the queue goes on and takes the place.
+/// as for a thing taken away, with no take. Where it does (it owns the locker too), the queue went on and took the
+/// place; the rule of #8878, that nobody sits in there, is newer, and a queue for a place follows the same rule as
+/// sitting there directly (#3915): it ends `souls:place-out-of-sight`, with no take.
 /// Either way every entry the order writes after the shut is the queueing body's own: none is in the public stream to
 /// tie the tray to the container.
 #[test]
@@ -3977,8 +3978,8 @@ fn i9076_a_queued_thing_shut_away_ends_the_queue_and_nothing_public_ties_it_afte
         "between the shut and the end, its walk's inputs alone: {between:?}"
     );
     none_public_after(&effects, order, shut);
-    // An owner of the locker sees the tray in it: its queue goes on, takes the place and is done, and nothing it writes
-    // after the shut is public.
+    // An owner of the locker sees the tray in it, and is told that nobody sits there: that end is all its queue writes
+    // after its walk's inputs, and nothing it writes after the shut is public.
     let (effects, order) = queued_then_shut_away(true);
     let shut = shut_at(&effects);
     let ends: Vec<&str> = effects
@@ -3988,14 +3989,13 @@ fn i9076_a_queued_thing_shut_away_ends_the_queue_and_nothing_public_ties_it_afte
         .filter_map(sim::orders::end_reason)
         .collect();
     println!("#9076 an owner's queue ends {ends:?}");
-    assert_eq!(ends, vec![sim::orders::DONE], "an owner's queue is done");
+    assert_eq!(ends, vec!["souls:place-out-of-sight"], "an owner's queue");
     assert!(
         effects
             .iter()
-            .any(|e| e.envelope.cause == Cause::Intent(order)
-                && e.envelope.sequence > shut
-                && events_of(e).contains(&sim::orders::TAKE)),
-        "it took the place after the shut"
+            .filter(|e| e.envelope.cause == Cause::Intent(order))
+            .all(|e| !events_of(e).contains(&sim::orders::TAKE)),
+        "no take"
     );
     let n = none_public_after(&effects, order, shut);
     println!("#9076 an owner's {n} entries after the shut, each its own");

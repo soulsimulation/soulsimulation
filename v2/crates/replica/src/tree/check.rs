@@ -16,6 +16,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// The field naming the Soul Actions entry a thing borrows (27, the import's `F_ENTRY`): a Mars planter's `eden:planter`.
 pub const F_BORROWS: u64 = 27;
+/// The field of a thing's scale in parts per million, when it is not 1 (`import_eden::F_SCALE`).
+pub const F_SCALE: u64 = 23;
 
 /// What a commit is checked against: the kinds by full name (what each admits), the Souls the world knows, and each
 /// audience's members as resolved when written (T8).
@@ -44,6 +46,11 @@ pub struct Sizes {
     /// The room of each of its places for things, by the slot's number (`fits_mm`): only of one that names no kinds. A
     /// place that names its kinds takes them whatever their size: that is its author's word.
     pub places: BTreeMap<u64, [i64; 3]>,
+    /// Whether a body sits or lies on its thing itself (a blanket, a mat): an area of it, or a place, is for that. Other
+    /// things are put down on such a thing as well.
+    pub lain_on: bool,
+    /// Whether a hand carries it, one or two (`motion`).
+    pub carried: bool,
 }
 
 impl Sizes {
@@ -67,10 +74,33 @@ impl Sizes {
                 .flatten()
                 .map(|room| (n, room))
         });
+        let lying = |s: &Json| {
+            s.get("admits").and_then(Json::str) == Some("body")
+                && s.get("posture").and_then(Json::str) == Some("lie")
+        };
+        let areas = e.get("areas").and_then(Json::obj).unwrap_or(&[]);
+        let on_area = |a: &Json| {
+            let on = |p: &str| a.get("allows").and_then(|w| w.get(p)).is_some();
+            on("sit") || on("lie")
+        };
         Sizes {
+            carried: matches!(
+                e.get("motion")
+                    .and_then(|m| m.get("how"))
+                    .and_then(Json::str),
+                Some("one_hand" | "two_hands")
+            ),
+            lain_on: slots.iter().any(|(_, s)| lying(s)) || areas.iter().any(|(_, a)| on_area(a)),
             thing: three(e.get("geometry").and_then(|g| g.get("bounds_mm"))),
             places: places.collect(),
         }
+    }
+
+    /// Each of `entries` by its plain name, as [`Rules::sizes`] holds them.
+    pub fn all(entries: &crate::rules::json::Value) -> BTreeMap<String, Sizes> {
+        let rows = entries.obj().unwrap_or(&[]).iter();
+        rows.map(|(name, e)| (plain(name).to_owned(), Sizes::of(e)))
+            .collect()
     }
 
     /// The sizes of one placed at `ppm` parts per million of its own size: itself and the room of its places.
@@ -379,6 +409,31 @@ impl Rules {
             return None;
         }
         lent_by(&self.kinds, entry.as_str())
+    }
+
+    /// The sizes of `node` ([`Sizes`]): its entry's, the borrowed one's included, else those of the record a creator
+    /// defined its kind by; at the scale it is placed at. None where neither is known, or these rules hold no sizes.
+    pub fn sizes_of(&self, tree: &Tree, node: Id) -> Option<Cow<'_, Sizes>> {
+        if self.sizes.is_empty() {
+            return None;
+        }
+        let n = tree.node(tree.handle(node)?)?;
+        let f = n.fields();
+        let entry = match f.get(&F_BORROWS) {
+            Some(Value::Text(t)) => t.as_str(),
+            _ => n.kind().as_str(),
+        };
+        let sizes = match self.sizes.get(plain(entry)) {
+            Some(s) => Cow::Borrowed(s),
+            None => {
+                let own = crate::kinds::defined::defined_named(tree, n.kind().as_str())?;
+                Cow::Owned(Sizes::of(&own.entry))
+            }
+        };
+        Some(match f.get(&F_SCALE) {
+            Some(Value::Uint(ppm)) => Cow::Owned(sizes.into_owned().scaled(*ppm)),
+            _ => sizes,
+        })
     }
 
     /// The hands `node` takes when held (section 18): 1 or 2, or none when it is not held in a hand. Read from the entry

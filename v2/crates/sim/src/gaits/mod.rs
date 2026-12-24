@@ -6,6 +6,9 @@
 //! Starting values are today's (walk 1.4, jog 2.5, run 4.0, wade 0.9, swim 0.8 m/s). Walk, jog and run are used on
 //! dry ground; wading on ground under at most [`WADE_DEPTH`] of water, swimming on the water's surface where it is
 //! deeper (N11b, #3198: the open ground's water pieces, `crate::ground::OpenGround::cut_water`).
+//!
+//! In a served world nobody wades or swims yet: a body goes round the water until something gives it the ability
+//! (`crate::walk::town::Town::allow`, which only tests call). A change of those two speeds alone shows nothing there.
 
 /// The ground a gait may be used on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

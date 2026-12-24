@@ -33,7 +33,9 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     tone: { curve: 'neutral', exposure: 1.15, nightExposure: 1.96 },
 
     // panes, #9594
-    glass: { centre: 0.10, rim: 0.75, power: 3, bothSidesFrom: tiered(20, 0) },
+    glass: { centre: 0.10, rim: 0.75, power: 3, bothSidesFrom: tiered(20, 0),
+      // thick coloured panes, #9597
+      thickness: 0.2, edge: 1, covered: 0.05, tilt: 0.4, waves: 0.25, lip: 0.6, dust: 0.12, dustWidth: 0.12, body: 0.25 },
 
     // round glass, #9595
     orbs: { centre: 0.08, rim: 1.32, power: 3, shine: 1.4, mirrorCentre: 0.1, glowByDay: 0, sortEvery: 0.25, roundNearest: tiered(24, 0) },
@@ -56,7 +58,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // ceramic, #9607
     ceramic: {
       of: ['eden-ceramic'],
-      trim: [{ of: 'eden-seal', colour: '#1b1a19', rough: 0.85, metal: 0 }, { of: 'eden-metal', colour: '#8d9290', rough: 0.45, metal: 0.9 }],
+      trim: [{ of: 'eden-seal', colour: '#1b1a19', rough: 0.85, metal: 0 }, { of: 'eden-metal', colour: '#84624a', rough: 0.42, metal: 0.85 }],
     },
 
     // plants, #9941
@@ -75,7 +77,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
       rocks: ['scatter*mars-rock-litter*', 'scatter*mars-boulder*', 'scatter*slab-outcrop*', 'scatter*basalt-blocks*'], instead: ['scatter*sand-ripples*'],
       ripples: 1, crust: 0.9, lumps: 1, grains: 1, sparkle: 0.7, bedrock: 1, stones: 1, stoneColors: ['#6b5c55', '#786459', '#856a5c', '#8c6e5e', '#977766'],
       dustColor: '#a17f69', sandColor: '#574a43', rockColor: '#a48c79', sand: 0.85, own: 0.12, ownTended: 0.62, tendedLight: 0.68,
-      border: 1, dust: 0.9, drift: 0.42, skyline: 0, wind: 25,
+      border: 1, dust: 0.9, drift: 0.42, skyline: 1, wind: 25,
     },
 
     // bloom, #9616
@@ -85,7 +87,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     occlusion: { strength: 3, wideReach: 10, wide: 1.2, thickness: 2 },
 
     // air, #9944
-    air: { tint: '#ffe2c4', beams: 4, open: 0.03, glow: 0.015, specks: 800, haze: 5000 },
+    air: { tint: '#ffe2c4', beams: 4, open: 0.03, sky: 0.12, glow: 0.015, specks: 800, haze: 5000 },
 
     // bounce, #9945
 

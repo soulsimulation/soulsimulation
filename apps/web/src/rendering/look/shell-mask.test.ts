@@ -24,6 +24,7 @@ void test('inside a shell is inside, the sand at its foot and under its overhang
   for (const [x, y, z] of [[0, 1, 0], [18, 1, 0], [0, 20, 0]]) assert.equal(m.at(x, y, z), 1, `${x},${y},${z}`);
   for (const [x, y, z] of [[-30, 0, 0], [30, 0, 0], [0, 0, 29], [0, 34, 0], [-31, 10, 0]]) { assert.equal(m.at(x, y, z), 0, `${x},${y},${z}`); assert.equal(m.outside(x, y, z), true, `${x},${y},${z}`); }
   assert.equal(m.at(24.5, 1, 0), 0); assert.equal(m.outside(24.5, 1, 0), false);
+  assert.ok(m.share(24.5, 1, 0) > 0.2 && m.share(24.5, 1, 0) < 0.8, `${m.share(24.5, 1, 0)}`); assert.equal(m.share(0, 1, 0), 1); assert.equal(m.share(-30, 0, 0), 0); // the wall itself: some of both
   assert.equal(m.outside(500, 0, 0), true);
 });
 

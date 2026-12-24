@@ -138,7 +138,7 @@ function* drawn(n: number, p: Float64Array, from: Int32Array, to: Int32Array, ed
 /** Half of what the shader reads for a rim and for a hollow lies at this bend (1/m; 2 is a rod of 25 cm radius). */
 const HALF = [2, 0.6];
 export const squash = (bend: number, of: 0 | 1) => bend / (Math.abs(bend) + HALF[of]);
-/** Four signed bytes a vertex (on the card a vertex is a whole number of words): rim, hollow, rust, nothing yet. */
+/** Four signed bytes a vertex: rim, hollow, rust, and one to spare. */
 export function* packed(input: CurvatureInput, reaches: readonly [rims: number, hollows: number], water: Run): Generator<void, Int8Array> {
   const from = yield* bends(input, reaches, water), n = input.vertices, values = new Int8Array(4 * n);
   yield;
