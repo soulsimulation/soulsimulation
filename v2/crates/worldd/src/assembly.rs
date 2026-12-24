@@ -3848,7 +3848,7 @@ pub fn turned_into_slots(
 /// it would stand at the holder's own origin. One moved within the place it is in already is not asked.
 pub fn places_there(
     edit: &replica::edit::Edit,
-    entries: &Json,
+    entries: &import_eden::json::Json,
     tree: &Tree,
 ) -> Result<(), replica::edit::Refused> {
     use replica::edit::{Op, Ref};
