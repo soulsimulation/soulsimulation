@@ -100,3 +100,14 @@ test('the panorama\'s foot: water by bearing in a world of today\'s size, also w
   const fine = Array.from({ length: 200 }, (_, i) => [-1000 + i * 15, 1600 + (i === 100 ? 90 : i % 2)]), many = openSea(world(3000, { ...land, sea: { ...sea, pts: [...fine, ...pts.slice(2)] } }))!;
   assert.equal(many.length, 48); assert.ok(many.some(([x, z]) => x === 500 && z === 1690), 'the headland stays');
 });
+
+test('far-land/1: a large world\'s sea is let go before the view ends, a world of today\'s size keeps its water (#10314)', () => {
+  const land = { ...(MARS_FAR_LAND as object), sea: { pts: [[-1000, 1600], [2000, 1700], [2000, 30_000], [-30_000, 30_000], [-30_000, 1600]], level: -1.2 } };
+  const sea = (extent: number) => {
+    let mat!: THREE.Material; build(world(extent, land), 'far-land/1').obj.traverse((o) => { if (o.name === 'far land: sea') mat = (o as THREE.Mesh).material as THREE.Material; });
+    const s = { vertexShader: '', fragmentShader: '', uniforms: {} as Record<string, { value: unknown }> }; mat.onBeforeCompile(s as never, null as never); return { key: mat.customProgramCacheKey(), bed: s.uniforms.uBed?.value as THREE.Vector3 | undefined };
+  };
+  const small = sea(1200), large = sea(3000), side = Math.ceil(1500 / TILE_M) * TILE_M;
+  assert.equal(small.key, 'l3-water-still'); assert.equal(small.bed, undefined);
+  assert.equal(large.key, 'l3-water-still-let-go'); assert.ok(Math.abs(large.bed!.z - (Math.hypot(side, side) + 300)) < 0.01, `the bed ends where the ring does, ${large.bed!.z}`);
+});
