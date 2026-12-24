@@ -1544,6 +1544,9 @@ pub struct Slots {
     /// #8726: the things that moved while a body was on its way into or out of one of their places, so those could not
     /// follow ([`Slots::follow`]): read again once they can ([`Slots::to_read_again`]).
     stale: BTreeSet<Id>,
+    /// #4932: the places whose things give them no more, each kept for whoever is in it ([`Slots::keeps`]): read again
+    /// once all of them have left ([`Slots::to_read_again`]). Each with whether that was asked for since.
+    kept: BTreeMap<Key, bool>,
     /// #4932: the things put down where their courses had them, until their places have followed them there
     /// ([`Slots::puts_down`]).
     unfollowed: BTreeSet<Id>,
@@ -2476,6 +2479,7 @@ impl Slots {
         for key in keys {
             self.no_ground.remove(&key);
             self.judging.remove(&key);
+            self.kept.remove(&key);
             let Some(at) = self.places.remove(&key) else {
                 continue;
             };
@@ -2679,6 +2683,25 @@ impl Slots {
             .collect()
     }
 
+    /// #4932: `slot` of `thing`, registered now, is given no more and stays only for whoever is in it.
+    pub fn keeps(&mut self, thing: Id, slot: u64) {
+        self.kept.insert((thing, slot), false);
+    }
+
+    /// Whether `thing` has places that stay only for whoever is in them ([`Slots::keeps`]).
+    pub fn keeping(&self, thing: Id) -> bool {
+        self.kept
+            .range((thing, 0)..=(thing, u64::MAX))
+            .next()
+            .is_some()
+    }
+
+    /// Whether nobody is in a place of `thing` that stays only for whoever is in it ([`Slots::keeps`]).
+    fn left_kept(&self, thing: Id) -> bool {
+        let kept = |(k, _): (&Spot, &Hold)| self.kept.contains_key(&seat_of(*k));
+        !self.held_on(thing).any(kept)
+    }
+
     /// Each hold of a place of `thing`.
     fn held_on(&self, thing: Id) -> impl Iterator<Item = (&Spot, &Hold)> {
         self.held.range((thing, 0, 0)..=(thing, u64::MAX, u32::MAX))
@@ -2721,10 +2744,15 @@ impl Slots {
     }
 
     /// #8726: the things moved while their places could not follow ([`Slots::follow`]) and that can now: no body is
-    /// on its way into or out of a place of theirs, or climbing down them.
+    /// on its way into or out of a place of theirs, or climbing down them. #4932: so those that kept a place for
+    /// somebody who has left it ([`Slots::keeps`]).
     pub fn to_read_again(&self, c: &Controller) -> Vec<Id> {
+        let kept = self.kept.iter().filter(|(_, asked)| !**asked);
+        let kept: BTreeSet<Id> = (kept.map(|(k, _)| k.0))
+            .filter(|t| self.left_kept(*t))
+            .collect();
         self.stale
-            .iter()
+            .union(&kept)
             .copied()
             .filter(|t| {
                 self.held_on(*t)
@@ -2740,6 +2768,10 @@ impl Slots {
         let again = self.to_read_again(c);
         for thing in &again {
             self.stale.remove(thing);
+            if self.left_kept(*thing) {
+                let kept = self.kept.range_mut((*thing, 0)..=(*thing, u64::MAX));
+                kept.for_each(|(_, asked)| *asked = true);
+            }
         }
         again
     }
