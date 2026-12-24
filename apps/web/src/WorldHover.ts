@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {cameraGround} from './WorldCameraGround.ts';
+import {WorldVisibilityInstances} from './WorldVisibilityInstances.ts';
 export type HoverTarget={kind:'soul'|'object'|'place';id:string;name:string;detail?:string;point:THREE.Vector3;markerPoint?:THREE.Vector3;radius:number};
 export type HoverPlace={id:string;name:string;polygon:readonly(readonly[number,number])[];level?:number;schedule?:readonly{label:string}[]};
 export function containingPlace(point:THREE.Vector3,places:readonly HoverPlace[]):HoverPlace|null{
@@ -9,6 +10,9 @@ export function containingPlace(point:THREE.Vector3,places:readonly HoverPlace[]
   if(inside&&Math.abs(size)<area){best=place;area=Math.abs(size);}
  }return best;
 }
+/** #10189: the mouse's rays go by the page's triangle cells: a model of a few million triangles took 200 to 300 ms a pick.
+ *  Cells still missing are made this many ms at a time while the mouse rests; a click makes the rest at once. */
+const RAYS=new WorldVisibilityInstances(),MAKE_MS=6;
 /** At most 30 picks/second, one shared marker and a plain-text tooltip. */
 export class WorldHover{
  readonly marker=new THREE.Mesh(new THREE.RingGeometry(.58,.67,48).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:'#fff0ab',transparent:true,opacity:.6,depthTest:false,side:THREE.DoubleSide}));
@@ -28,11 +32,13 @@ export class WorldHover{
   listen(canvas,'pointercancel',()=>{this.held=false;this.pointer=null;this.clear();});
  }
  private remember(e:PointerEvent){const r=this.canvas.getBoundingClientRect();this.pointer={x:e.clientX,y:e.clientY,ndc:new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1)};}
- pick(x:number,y:number):HoverTarget|null{
+ pick(x:number,y:number):HoverTarget|null{return this.under(x,y,Infinity);}
+ private under(x:number,y:number,ms:number):HoverTarget|null{
   if(!this.o.available())return null;const r=this.canvas.getBoundingClientRect();if(!r.width||!r.height)return null;
   const ray=new THREE.Raycaster();ray.setFromCamera(new THREE.Vector2((x-r.left)/r.width*2-1,-(y-r.top)/r.height*2+1),this.camera);
   const visible=(o:THREE.Object3D)=>{for(let p:THREE.Object3D|null=o;p;p=p.parent)if(!p.visible)return false;return true;};
-  for(const hit of ray.intersectObjects([...new Set(this.o.roots())],true)){if(!visible(hit.object))continue;let o:THREE.Object3D|null=hit.object;
+  const roots=[...new Set(this.o.roots())];if(ms<Infinity&&!RAYS.ready(roots,ray,ms))return null;
+  for(const hit of RAYS.nearest(roots,ray)){if(!visible(hit.object))continue;let o:THREE.Object3D|null=hit.object;
    while(o){const id=typeof o.userData.entity==='string'?o.userData.entity:o.name;const entity=id?this.o.entity(id):null;if(entity){
      const box=new THREE.Box3().setFromObject(o),size=box.getSize(new THREE.Vector3());
      const valid=!box.isEmpty()&&[...box.min.toArray(),...box.max.toArray()].every(Number.isFinite);
@@ -53,7 +59,7 @@ export class WorldHover{
   this.tooltip.textContent=hoverTooltipText(t.name,t.detail);this.tooltip.title=t.name+(t.detail?' · '+t.detail:'');const r=this.canvas.getBoundingClientRect();this.tooltip.style.left=Math.max(8,Math.min(r.width-180,x-r.left+12))+'px';this.tooltip.style.top=Math.max(8,y-r.top-40)+'px';this.tooltip.hidden=false;}
  /** The Soul under the pointer, if any (its name tag shows its doing line while hovered). */
  get hoveredSoul():string|null{return this.target?.kind==='soul'?this.target.id:null;}
- update(now:number){if(this.held||!this.pointer||now-this.last<34)return;this.last=now;const t=this.pick(this.pointer.x,this.pointer.y);if(t)this.show(t,this.pointer.x,this.pointer.y);else this.clear();}
+ update(now:number){if(this.held||!this.pointer||now-this.last<34)return;this.last=now;const t=this.under(this.pointer.x,this.pointer.y,MAKE_MS);if(t)this.show(t,this.pointer.x,this.pointer.y);else this.clear();}
  clear(){this.target=null;this.marker.visible=false;this.tooltip.hidden=true;this.canvas.style.cursor='';if(this.timer)clearTimeout(this.timer);this.timer=null;}
  dispose(){this.clear();for(const [t,n,f] of this.listeners)t.removeEventListener(n,f);this.tooltip.remove();this.marker.removeFromParent();this.marker.geometry.dispose();(this.marker.material as THREE.Material).dispose();}
 }

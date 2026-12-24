@@ -51,6 +51,13 @@ export type LookFrame = {
   frame?(ctx: LookFrameContext): void;
 };
 
+/** A question for whoever looks into a running page: `globalThis[name]()`. The undo takes it away again: it sees what the
+ *  feature sees, so left there it would keep a closed view's scene. */
+export function lookProbe(name: string, ask: () => unknown): () => void {
+  const all = globalThis as Record<string, unknown>; all[name] = ask;
+  return () => { if (all[name] === ask) delete all[name]; };
+}
+
 /** What a screen pass may read, after the scene was drawn and before it reaches the canvas. One reused object. */
 export type LookPassContext = LookFrameContext & {
   /** Pixels of the drawn scene. */
