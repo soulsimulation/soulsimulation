@@ -240,9 +240,9 @@ fn fits(name: &str, needs: &[Json], state: &[(String, Json)], effects: &[Effect]
             && says("field", name)
             && n.get("of").is_none()
             && n.get("link").is_none();
-        let low = whole(n.get("at_least")).is_some_and(|a| a + by >= least);
-        let high = whole(n.get("at_most")).zip(most);
-        let high = high.is_some_and(|(a, m)| a + by <= m);
+        let after = |k: &str| whole(n.get(k)).and_then(|a| a.checked_add(by));
+        let low = after("at_least").is_some_and(|a| a >= least);
+        let high = after("at_most").zip(most).is_some_and(|(a, m)| a <= m);
         own && if by < 0 { low } else { high }
     })
 }
@@ -504,6 +504,24 @@ impl Touch {
         seen
     }
 
+    /// Whether this act, done at `node`, takes one of `places`, which a body whose act is `walker`, done at `at`, holds:
+    /// it fills it, or carries off or removes what it is a place of; or takes the last of a link (`full`,
+    /// [`super::Forms::full`]) that both add their actor to (#10315).
+    pub fn takes_from(
+        &self,
+        node: Id,
+        walker: &Touch,
+        at: Id,
+        places: &[(Id, u64)],
+        full: &BTreeSet<Name>,
+    ) -> bool {
+        let used = |t: Id| t == at || places.iter().any(|(p, _)| *p == t);
+        (self.moves && used(node))
+            || self.things.iter().any(|t| used(*t))
+            || places.iter().any(|p| self.places.contains(p))
+            || (full.iter()).any(|ty| self.adds.contains_key(ty) && walker.adds.contains_key(ty))
+    }
+
     /// Whether this act, done at `node`, could make the end of a walk wrong: that of a body whose act is `walker`, done
     /// at `at`, on its way to `places`. `full`: the links this act adds its actor to that have no room for it beside
     /// those there and those coming ([`super::Forms::full`]).
@@ -635,6 +653,18 @@ mod tests {
                 walk,
                 3,
                 true,
+            ),
+            (
+                r#"{"need": "state", "field": "left", "at_most": 170141183460469231731687303715884105727}"#,
+                walk,
+                1,
+                false,
+            ),
+            (
+                r#"{"need": "state", "field": "left", "at_least": -170141183460469231731687303715884105728}"#,
+                walk,
+                -1,
+                false,
             ),
             (one, walk, 3, false),
         ] {

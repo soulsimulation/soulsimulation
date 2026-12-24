@@ -181,9 +181,11 @@ owner, in no list and no count of Souls, and nobody can tell it what to do. It w
 clear of doors, stairs and places where somebody stands to use a thing, and makes way for everybody. The entry says
 `geometry.bounds_mm` (no side over 1.5 m), `motion.how: "fixed"`, no solids, no slots and nothing it holds. The world
 keeps its walk in fields 112 and 113 of the thing, which nobody else writes; its place in the tree stays its home, and
-moving it there moves its home. Placed where neither its place nor the ground right beside it (0.6 m) is such ground, on a
-roof or next to where somebody stands to use a thing, it stays there and has no walk: field 112 is an empty map and field
-113 says why, `{8: "souls:no-open-ground"}`. The world tries again once a minute and whenever the ground there changes.
+moving it there moves its home. Placed or moved, it takes its first step within 5 s; many placed at once are given their
+walks one after another, and do not set out together. Placed where neither its place nor the ground right beside it
+(0.6 m) is such ground, on a roof or next to where somebody stands to use a thing, it stays there and has no walk: field
+112 is an empty map and field 113 says why, `{8: "souls:no-open-ground"}`. The world tries again once a minute and
+whenever the ground there changes.
 
 **How it moves and how long it lasts loose** (sections 18 and 19, SA-F10, [#2882](https://github.com/soulsimulation/soulsimulation/issues/2882)).
 Every kind of thing states both. `motion.how` is one closed list, shared with Engine v2 E5
@@ -514,8 +516,8 @@ waits up to 4 s, looks for a way round, and after three of those is put down whe
 ground it needs, and nothing can be put down where it stands or is about to go (`ground-in-use`). Any rider stops it
 (`carrier:stop`); nobody gets on or off until it stands. While it goes, the thing's `steer` field (87) says who drives it,
 where to, and, while it waits, since when, until when at most, whether a way round is being looked for and for whom, where
-everybody may be told of that one. It has no other memory of its ride: a world started again in the middle goes on as it
-would have.
+everybody may be told of that one. It has no other memory of its ride: started again in
+the middle, a world has it go on from there, to where it was steered before when a later steer's way was still looked for.
 Getting on and off is only while it stands still, and only where the rider could stand (`level`, `shallow`) or swim
 (`deep_water`): `dismount(entry, {moving, spot})` answers with the code `moving` or `no_footing` and a reason naming the
 spot (`door`, `stairs`, `ladder`, `blocked`). The cases are `tools/entry/cases/vehicle.json`.
