@@ -8209,12 +8209,14 @@ impl Engine {
     }
 
     /// The ground crew `activity`'s holds are read on: its carry's own (#8784: its carriers' floor, whose frame its
-    /// node's pose is read in), else its node's, as on a set-in (its carry ends where its part's track starts).
+    /// node's pose is read in), its set-in's own (its carry ends where its part's track starts; #9963: on a building's
+    /// floor too, while its node lives on the open ground), else its node's.
     fn crew_ground(&self, tree: &Tree, activity: Id) -> Option<Id> {
         self.carries
             .get(&activity)
             .or_else(|| self.carry_landings.get(&activity).map(|(carry, _)| carry))
             .map(|k| k.ground)
+            .or_else(|| self.asm.as_ref()?.set_in_ground(activity))
             .or_else(|| {
                 tree.handle(activity)
                     .and_then(|n| tree.node(n))
@@ -17445,6 +17447,28 @@ mod joint_tests {
             ),
         );
         assert_eq!(e.crew_ground(&im.tree, crew), Some(floor));
+    }
+
+    /// #9963: a set-in's holders are read on the ground its way runs on. On open ground that is the ground its crew's
+    /// node lives on, so nothing is read elsewhere than before; on a building's floor it is the floor.
+    #[test]
+    fn i9963_a_set_ins_holders_are_read_on_the_ground_its_way_runs_on() {
+        let im = import_eden::load(seated_floor_tests::FACTS).unwrap();
+        let mut e = engine();
+        // Stands for a crew: a node on the open ground, as a crew's is.
+        let (crew, part) = (im.nodes["e_hall"], im.nodes["e_part"]);
+        let (open, floor) = (im.nodes["ground"], im.nodes["e_hall/floor-1"]);
+        assert_eq!(e.crew_ground(&im.tree, crew), Some(open), "no set-in");
+        e.asm = Some(crate::assembly::Assembly::new(
+            e.header.clone(),
+            e.rules.clone(),
+            Default::default(),
+        ));
+        for on in [open, floor] {
+            let asm = e.asm.as_mut().unwrap();
+            asm.sets_in_on(crew, part, on);
+            assert_eq!(e.crew_ground(&im.tree, crew), Some(on));
+        }
     }
 
     /// A `carry:set-down` of crew `activity`.
