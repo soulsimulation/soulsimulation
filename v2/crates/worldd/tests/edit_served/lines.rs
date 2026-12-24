@@ -1507,6 +1507,67 @@ fn i10182_the_ground_it_has_left_is_open_with_somebody_aboard() {
     assert_eq!(maps(&server), 0, "nobody is about but Ada");
 }
 
+/// What `body` said while it let the line by: for what, since when, and until when at most, which it kept to. When it first
+/// said so, until when at most then, and when it had gone.
+fn lets_by(l: &Line, b: Id) -> [i64; 3] {
+    use replica::host::F_LETS_BY;
+    let mut said = Vec::new();
+    for p in logged_all(&l.w) {
+        for e in &p.effects {
+            let Body::Changes(cs) = &e.body else { continue };
+            for c in cs {
+                if let Change::Set {
+                    node, field, to, ..
+                } = &c.change
+                    && (*node, *field) == (b, F_LETS_BY)
+                    && let Value::Map(m) = to
+                {
+                    let us = |k| m.get(&k).and_then(replica::sky::as_int);
+                    said.push((e.envelope.at, m.get(&1).cloned(), us(2), us(3)));
+                }
+            }
+        }
+    }
+    println!("#4932 she said: {said:?}");
+    let [
+        (at, by, Some(since), Some(until)),
+        ..,
+        (gone, None, None, None),
+    ] = &said[..]
+    else {
+        panic!("that she lets it by, and that she no longer does: {said:?}")
+    };
+    assert_eq!(by, &Some(l.bus.to_value()));
+    assert!(since <= at && at < until, "{said:?}");
+    assert!(gone <= until, "no longer than she said: {said:?}");
+    assert!(l.said().iter().all(|c| c.waits.is_none()), "it waited");
+    [*at, *until, *gone]
+}
+
+/// Somebody crosses its way as it comes: she stands before the ground it is about to take, says for which thing, since when
+/// and until when at most, and goes on once it has gone by. It waits for nobody.
+#[test]
+fn i4932_whoever_lets_it_by_says_for_what_and_until_when() {
+    let l = seeded("line-lets-by", &ALL);
+    let (_server, _) = l.serve(&[]);
+    let mut bea = Hand::new(&l.socket, &l.w, l.w.souls[1]);
+    let b = goes(&l, &mut bea, [20_000, EDGES[2] + 2_600]);
+    l.at("stop_1");
+    l.between(0);
+    let from = l.now();
+    while l.table().at(l.now()).expect("where it is").0.x > 34 * M
+        || l.table().at(l.now()).expect("where it is").0.z > -129 * M
+    {
+        assert!(l.now() - from < 60 * M, "it comes");
+        pass(&l.w, Duration::from_millis(100));
+    }
+    goes(&l, &mut bea, [20_000, EDGES[2] - 4_000]);
+    lets_by(&l, b);
+    let near = l.nearest(b);
+    println!("#4932 it went by {near} um from her");
+    assert!(near >= 280_000, "it touched her");
+}
+
 /// Riders hear each other on the way, wherever each got on, and after a restart too.
 #[test]
 #[allow(clippy::disallowed_methods)]
