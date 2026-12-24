@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { addShadowProxy, trackShadowProxies } from '../../gen-mesh/shadow-proxy.ts';
 import { levelSource, placeModel, type PlacedModel } from '../../gen-mesh/placed-models.ts';
-import { detailLevels, distanceTo, measureShape, pickLevel, type AssetLevels } from './detail-levels.ts';
+import { detailLevels, distanceTo, measureShape, pickLevel, wayTo, type AssetLevels } from './detail-levels.ts';
 import type { LookFrameContext } from './registry.ts';
 
 const sha = (c: string) => c.repeat(64), rule = { edgePx: 8, hysteresis: 0.25 };
@@ -38,6 +38,14 @@ function view(t: import('node:test').TestContext, gltf: GLTF, { finer = true, le
   const run = async (x: number, frames = 80) => { camera.position.set(x, 0, 0); for (let i = 0; i < frames; i++) { feature.frame!(ctx); ctx.changed = false; if (i % 10 === 0) await new Promise((r) => setTimeout(r)); } };
   return { scene, thing, object, model, run, off: () => stop(), on: () => { stop = feature.start!(ctx) as () => void; ctx.changed = true; }, fed: () => fed, drawn: () => object.children[0] };
 }
+
+void test('the way to an asset is measured again only once the eye has gone a fiftieth of it, and is never further off', () => {
+  const { boxes, ...rest } = measureShape(new THREE.Mesh(new THREE.BoxGeometry(20, 20, 20, 8, 8, 8))); let asked = 0;
+  const shape = { ...rest, get boxes() { asked++; return boxes; } }, s = { shape, far: 0, from: new THREE.Vector3(Infinity, 0, 0) }, eye = new THREE.Vector3(120, 0, 0);
+  for (let i = 0; i < 50; i++) wayTo(s, eye); assert.equal(asked, 1, 'standing still');
+  asked = 0; let walked = 0; for (; eye.x > 14; eye.x -= 0.025, walked++) { const way = wayTo(s, eye), before = asked, now = distanceTo(shape, eye); asked = before; assert.ok(Math.abs(way - now) <= 0.021 * now + 1e-6, `${way} for ${now}`); }
+  assert.ok(asked < walked / 20, `${asked} times in ${walked} pictures`); eye.set(0, 0, 0); assert.ok(wayTo(s, eye) > 8); eye.set(10, 0, 0); assert.equal(wayTo(s, eye), 0); eye.set(12, 0, 0); assert.ok(wayTo(s, eye) > 0, 'out of a wall again');
+});
 
 void test('the near level is fetched ahead, drawn near, left when far, and rays meet the placed file', async (t) => {
   const clay = new THREE.MeshStandardMaterial({ name: 'clay', map: new THREE.Texture() }), asked: string[] = [];

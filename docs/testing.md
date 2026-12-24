@@ -587,6 +587,11 @@ node tools/look-proof/look-proof.mjs --set quick --before-only  # the page as re
 node tools/look-proof/compare.mjs .local/look-a .local/look-b   # how far two runs are apart, frame by frame
 ```
 
+`node tools/look-proof/speed.mjs --dist apps/web/dist --out .local/speed.jsonl` says what the look costs on the computer it
+runs on: the hall and the front at 17:10, 1920x1080, with the card at full speed. It reads the whole look, the light level
+(`?look=next&level=light`), its size alone, single effects taken out and look off, each between two readings of the whole
+look. It writes every reading at once, ends itself after `--minutes 15`, and times nothing without a graphics card.
+
 `--set` is `quick`, `day`, `close`, `glass`, `dusk`, `night`, `dome` (its eight cameras), `all` (at 12:00, 16:40 and
 22:30) or `guard` (Eden's town and its library, which a look for another world must not change). `--view`, `--hour`,
 `--tier full|phone`, `--weather`, or `--eye x,y,z --at x,y,z --fov 45`, choose more exactly; `--help` lists the rest. `--out`

@@ -33,8 +33,8 @@ import { compileObject } from '../../gen-mesh/texture-budget.ts';
 import { lookMatches } from './groups/subjects.ts';
 import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
 
-/** `file`: a stored asset's sha, or an address. */
-export type LevelFile = { file: string; triangles: number };
+/** `file`: a stored asset's sha, or an address. `whole`: only for a computer that draws the whole look, not for the `light` level (light-level.ts). */
+export type LevelFile = { file: string; triangles: number; whole?: boolean };
 export type AssetLevels = { of: string; levels: readonly LevelFile[] };
 type Rule = { edgePx: number; hysteresis: number };
 
@@ -86,11 +86,22 @@ export function distanceTo({ boxes, cell }: AssetShape, { x, y, z }: { x: number
 
 type Level = LevelFile & { edge: number; object: THREE.Object3D | null; state: 'waiting' | 'coming' | 'ready' | 'failed' };
 /** One asset with levels, finest first. It outlives the look being switched off, so switching back on loads nothing again. */
-type Subject = { placed: PlacedModel; key: string; shape: AssetShape; own: number; levels: Level[]; drawn: number; distance: number };
+type Subject = { placed: PlacedModel; key: string; shape: AssetShape; own: number; levels: Level[]; drawn: number; distance: number;
+  /** How far the eye was when it was last measured, and where it stood, in the model's units. */
+  far: number; from: THREE.Vector3 };
 /** Buffers handed to the GPU in one frame, at least one buffer whatever its size. */
 const FEED_BYTES = 3e6;
+/** The way to an asset is measured again once the eye has gone this share of it: no level is told apart that finely, and a building in 47 parts
+ *  has 130,000 cells to ask. Whoever stands still asks none. */
+const AGAIN = 0.02;
 /** Frames the look has drawn, past the arrival card, before anything is fetched. */
 const FIRST_FRAMES = 60;
+
+/** The way from `eye` to an asset, at most that share of it off. */
+export function wayTo(s: Pick<Subject, 'shape' | 'far' | 'from'>, eye: THREE.Vector3): number {
+  if (!(eye.distanceTo(s.from) <= AGAIN * s.far)) { s.from.copy(eye); s.far = distanceTo(s.shape, eye); }
+  return s.far;
+}
 
 const eachMesh = (root: THREE.Object3D, f: (m: THREE.Mesh) => void) => root.traverse((o) => { if ((o as THREE.Mesh).isMesh && !o.userData.shadowProxy) f(o as THREE.Mesh); });
 const materialsOf = (m: THREE.Mesh) => (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[];
@@ -201,7 +212,7 @@ export function detailLevels(): LookFrame {
       const shape = measureShape(p.model); if (!shape.triangles || !shape.edge) continue;
       const own: Level = { file: '', triangles: shape.triangles, edge: shape.edge, object: null, state: 'ready' };
       const levels = [own, ...files.map((f): Level => ({ ...f, edge: shape.edge * Math.sqrt(shape.triangles / f.triangles), object: null, state: 'waiting' }))].sort((a, b) => a.edge - b.edge);
-      subjects.set(p, { placed: p, key, shape, own: levels.indexOf(own), levels, drawn: levels.indexOf(own), distance: Infinity });
+      subjects.set(p, { placed: p, key, shape, own: levels.indexOf(own), levels, drawn: levels.indexOf(own), distance: Infinity, far: 0, from: new THREE.Vector3(Infinity, 0, 0) });
     }
   };
   const fetch = (level: Level, subject: Subject) => {
@@ -238,7 +249,7 @@ export function detailLevels(): LookFrame {
         const { object, model } = s.placed; if (!object.parent) continue;
         // in the model's own units, where its cells are; the scale drops out of edge over distance
         inverse.multiplyMatrices(object.matrixWorld, model.matrix).invert();
-        const d = Math.max(distanceTo(s.shape, eye.copy(camera.position).applyMatrix4(inverse)), s.shape.edge), edges = s.levels.map((l) => l.edge * ppu / d), first = detail.finer ? 0 : s.own;
+        const d = Math.max(wayTo(s, eye.copy(camera.position).applyMatrix4(inverse)), s.shape.edge), edges = s.levels.map((l) => l.edge * ppu / d), first = detail.finer ? 0 : s.own;
         s.distance = d * object.matrixWorld.getMaxScaleOnAxis();
         const want = Math.max(first, pickLevel(edges, s.drawn, detail)), soon = Math.max(first, pickLevel(edges.map((e) => e * detail.ahead), s.drawn, detail));
         // the nearest to the wanted one that is ready, the finer of two
