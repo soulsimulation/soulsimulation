@@ -86,10 +86,15 @@ fn left(r: &Replica) -> Option<Value> {
     node.fields().get(&LEFT).cloned()
 }
 
-/// How many things of the kind handed out `k` holds.
+/// How many things of the kind the counter hands out `k` holds.
 fn holds(r: &Replica, k: usize) -> usize {
+    held_of(r, k, "eden:ladle")
+}
+
+/// How many things of kind `kind` `k` holds.
+fn held_of(r: &Replica, k: usize, kind: &str) -> usize {
     let t = r.tree();
-    let kind = fullname("eden:ladle");
+    let kind = fullname(kind);
     let body = t.handle(member(k)).expect("the body");
     let held = t.children(body).unwrap_or(&[]).iter();
     held.filter_map(|c| t.node(*c))
@@ -128,7 +133,10 @@ fn i10388_diners_sit_down_while_the_cook_is_on_its_way() {
     let cook = g.sent_to(0, "test:join_cook", Some(band()), BTreeMap::new(), 5);
     let (a, r) = at_once(&mut g, 1..7, "test:join_diner");
     assert!(a.len() == 6 && a.iter().all(Result::is_ok), "all sit: {a:?}");
-    assert!((1..7).all(|k| sits(&r, k)), "each in a place");
+    assert!(
+        (1..7).all(|k| sits(&r, k) && held_of(&r, k, "eden:spoon") == 1),
+        "each in a place, with a spoon"
+    );
     let cook = cook();
     println!("#10388 the cook: {cook:?}");
     assert_eq!(cook, vec![Ok(())], "and the cook takes its place");
