@@ -1228,11 +1228,20 @@ mod tests {
         use super::super::turning::support_tests::crews_fixture;
         use replica::pose::Quat;
         let under = Some(Vec3::new(0, 0, zs[0] + BESIDE));
-        let (mut e, tree, c, acts) = crews_fixture(under, 400_000, 0, zs, true, false, None, None);
+        let (mut e, mut tree, mut c, acts) =
+            crews_fixture(under, 400_000, 0, zs, true, false, None, None);
         let town = town(&e, &tree, &acts[0]);
         let mut crews = Vec::new();
         for (act, z) in acts.iter().zip(zs) {
             let a = act.target.unwrap();
+            // Started, so that who holds the load can lower it beside.
+            let ask = sim::activity::Ask {
+                soul: act.soul,
+                intent: act.id,
+                at: 5_000_000,
+            };
+            e.activities.next = tree.next();
+            e.activities.start(&mut tree, &mut c, ask, a).unwrap();
             let at = Vec3::new(0, 0, z + BESIDE);
             let stands = |b: &Id| c.body(*b).unwrap().pose.position == at;
             let who = c.ids().find(stands).expect("SETUP: a third");
