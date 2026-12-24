@@ -226,7 +226,8 @@ pub(super) async fn room_of(
 
 impl Room {
     /// The world stopped, its folder given to `change`, and served again with the same Souls, from its folder alone: no
-    /// store, and its creator gone.
+    /// store, and its creator gone. It is served on the test clock from here: a start has the walkers' maps still to
+    /// make, off the clock, and what moves a solid thing waits for them, on a busy machine past an act's ten seconds.
     pub(super) fn again(&mut self, change: impl FnOnce(&Path)) {
         self._s.child.kill().unwrap();
         self._s.child.wait().unwrap();
@@ -235,7 +236,7 @@ impl Room {
             .w
             .dir
             .with_file_name(format!("r{}", self.hands[0].sequence));
-        self._s = serve_with(&self.w, &socket, None);
+        self._s = serve_clocked(&self.w, &socket);
         self._s.line("listening ", 120);
         for h in &mut self.hands {
             let mut again = Hand::new(&socket, &self.w, h.soul);
