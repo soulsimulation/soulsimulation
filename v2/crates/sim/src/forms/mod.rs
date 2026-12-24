@@ -687,6 +687,10 @@ struct Waiting {
 struct Noted {
     /// Its form needs a thing in the actor's hand (#5608): its moves use what that hand holds and are given no other.
     uses_held: bool,
+    /// The kinds (plain names) its form needs in a hand, in its needs' order (#10386: a `hand` need that `holds` one).
+    holds: Vec<String>,
+    /// The things its form needs in a hand (`held_by_actor`), the one an argument names or its own, in its needs' order.
+    held: Vec<Id>,
     /// What it needs and changes of its thing (#9214); none when that is not known.
     touch: Option<touch::Touch>,
     /// The form and its arguments, when it needs something of its thing's state: asked again as a walk ends, and as its
@@ -3140,16 +3144,29 @@ impl Forms {
         let is = |n: &replica::rules::json::Value, key: &str, to: &str| {
             n.get(key).and_then(replica::rules::json::Value::str) == Some(to)
         };
+        let holds = needs
+            .iter()
+            .filter(|n| is(n, "need", "hand"))
+            .filter_map(|n| n.get("holds").and_then(replica::rules::json::Value::str))
+            .map(|k| plain(k).to_owned())
+            .collect();
+        // The thing a need names by an argument, or its own.
+        let thing_of = |n: &replica::rules::json::Value| match n.get("thing") {
+            None => Some(act.node),
+            Some(t) => match act.args.get(t.get("arg")?.str()?)? {
+                form_runner::Arg::Node(id) => Some(*id),
+                _ => None,
+            },
+        };
+        let held = needs
+            .iter()
+            .filter(|n| is(n, "need", "held_by_actor"))
+            .filter_map(thing_of)
+            .collect();
         let pushes = needs
             .iter()
             .filter(|n| is(n, "need", "moves") && is(n, "by", "push"))
-            .filter_map(|n| match n.get("thing") {
-                None => Some(act.node),
-                Some(t) => match act.args.get(t.get("arg")?.str()?)? {
-                    form_runner::Arg::Node(id) => Some(*id),
-                    _ => None,
-                },
-            })
+            .filter_map(thing_of)
             .collect();
         let touch = bound.and_then(|(steps, effects)| touch::Touch::of(act, steps, effects));
         // #9211: with no need of its own thing either, an act that ties it is asked again as it lands.
@@ -3162,6 +3179,8 @@ impl Forms {
             intent,
             Noted {
                 uses_held,
+                holds,
+                held,
                 touch,
                 asked,
                 seen: seen.unwrap_or_default(),
@@ -4441,6 +4460,31 @@ impl Forms {
                 // is given one of them. A move whose form needs a thing in the hand (a planter's `pour` from the can
                 // held, a book slid back onto its shelf) or at a thing the body holds (a `consume`) uses what its hand
                 // holds: it is given none.
+                // #10386: it is made with the hand that holds what the form needs, not the first that is free: the run's
+                // own thing when the body holds it, else the thing the move is at, else the thing an argument of its
+                // form names (a sink's `wash`), else a thing of a kind it needs.
+                let holding = w.controller.claims(body).and_then(|b| {
+                    let all = hands::hands(b.family());
+                    let holder = |t: Id| {
+                        all.iter()
+                            .find(|h| hands::in_slot(w.tree, body, h.slot) == Some(t))
+                    };
+                    let of_kind = |k: &String| {
+                        all.iter().find(|h| {
+                            hands::in_slot(w.tree, body, h.slot)
+                                .and_then(|t| w.tree.handle(t))
+                                .and_then(|t| w.tree.node(t))
+                                .is_some_and(|n| plain(n.kind().as_str()) == k)
+                        })
+                    };
+                    let at = w.reach.aimed(body, &found.contact).unwrap_or(node);
+                    holder(fr.node)
+                        .or_else(|| holder(node))
+                        .or_else(|| holder(at))
+                        .or_else(|| fr.noted.held.iter().copied().find_map(holder))
+                        .or_else(|| fr.noted.holds.iter().find_map(of_kind))
+                        .map(|h| h.resource.clone())
+                });
                 let empty: Vec<Name> = w
                     .controller
                     .claims(body)
@@ -4464,17 +4508,25 @@ impl Forms {
                     .into_iter()
                     .map(|h| h.resource)
                     .collect();
-                match w.moves.start_with_empty(
-                    w.controller,
-                    w.due,
-                    w.mint,
-                    w.reach,
-                    body,
-                    &found,
-                    node,
-                    now,
-                    &empty,
-                ) {
+                let mut start = |mv: &Move| {
+                    w.moves.start_with_empty(
+                        w.controller,
+                        w.due,
+                        w.mint,
+                        w.reach,
+                        body,
+                        mv,
+                        node,
+                        now,
+                        &empty,
+                    )
+                };
+                // Refused so (that hand is in another move, or out of reach), it is made as before.
+                let begun = match holding.and_then(|h| hands::one_hand(&found, h)) {
+                    Some(with) => start(&with).or_else(|_| start(&found)),
+                    None => start(&found),
+                };
+                match begun {
                     Ok(n) => {
                         fr.mv = Some(n);
                         fr.round = found.round.clone().map(|r| (r, found.reach));
