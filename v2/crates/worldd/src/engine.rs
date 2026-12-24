@@ -1678,6 +1678,17 @@ enum Beside {
     Nowhere(Carry, Vec<replica::edit::Unsafe>),
 }
 
+/// Where a look for a place to put a load down looks ([`Engine::place_beside`]).
+#[derive(Clone, Copy, PartialEq)]
+enum Down {
+    /// Straight down first, then beside.
+    Straight,
+    /// Only beside.
+    Beside,
+    /// Only beside, and only on the carriers' own floor, on top of nothing (#9242).
+    Bare,
+}
+
 /// How long a landing's off-clock verdict is kept, µs (#7353): a place refused is asked again after it, as the bodies
 /// it was refused for may have moved.
 const PROBE_KEPT: Micros = 1_000_000;
@@ -7401,7 +7412,7 @@ impl Engine {
         &mut self,
         c: &Controller,
         tree: &mut Tree,
-        carry: Carry,
+        mut carry: Carry,
         here: Option<Here>,
         why: &'static str,
         by: (Micros, Actor, Cause),
@@ -7424,6 +7435,29 @@ impl Engine {
                 let fixed = Fixed::of(tree, carry.ground).ok();
                 if !fixed.as_ref().is_some_and(|f| carry.release_borne(f, here)) {
                     return self.down_beside(c, tree, carry, here, why, by, (fixed, false));
+                }
+                // #9242: a build's part that lies on top of other things is too high to step over, so nobody comes to
+                // its ends to take it up again: it goes down on bare ground beside, where there is some.
+                let bare = |f: &Fixed| carry.release_bare(f, here, carried_aside::BARE);
+                if interrupted_delivery(why, None, here)
+                    && steps::member_parent(tree, activity).is_some()
+                    && !fixed.as_ref().is_some_and(bare)
+                {
+                    let still: &Tree = tree;
+                    let beside = Fixed::at_one_time(still, || {
+                        let down = (fixed, Down::Bare);
+                        self.place_beside(c, still, carry, here, why, by, down)
+                    });
+                    carry = match beside {
+                        Beside::Goes(carry) => return Some(carry),
+                        Beside::Judging(carry) => {
+                            self.carries.insert(activity, carry);
+                            self.kept.insert(activity, (why, here));
+                            return None;
+                        }
+                        Beside::Nowhere(carry, _) => carry,
+                    };
+                    self.barred = None;
                 }
             }
             let now = by.0;
@@ -7628,7 +7662,8 @@ impl Engine {
         };
         let still: &Tree = tree;
         let beside = Fixed::at_one_time(still, || {
-            self.place_beside(c, still, carry, here, why, by, (fixed, straight))
+            let down = if straight { Down::Straight } else { Down::Beside };
+            self.place_beside(c, still, carry, here, why, by, (fixed, down))
         });
         let (mut carry, refused) = match beside {
             Beside::Goes(carry) => {
@@ -7696,8 +7731,8 @@ impl Engine {
         None
     }
 
-    /// Where `carry`'s load goes down: straight down first when `straight`, then the nearest places beside, each judged
-    /// in turn by its landing's own guard off the clock. Says and keeps nothing.
+    /// Where `carry`'s load goes down, as `down` says: straight down first or only beside, the nearest places first, each
+    /// judged in turn by its landing's own guard off the clock. Says and keeps nothing.
     #[allow(clippy::too_many_arguments)]
     fn place_beside(
         &mut self,
@@ -7707,7 +7742,7 @@ impl Engine {
         here: Option<Here>,
         why: &'static str,
         by: (Micros, Actor, Cause),
-        (fixed, straight): (Option<Fixed>, bool),
+        (fixed, down): (Option<Fixed>, Down),
     ) -> Beside {
         let from = here.map(|h| h.0);
         let (activity, load, ground) = (carry.activity, carry.board, carry.ground);
@@ -7731,6 +7766,9 @@ impl Engine {
         let entries = Arc::clone(&self.entries);
         let with = (&*entries, by.0);
         let rests = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
+            if down == Down::Bare && band[0] > level + carried_aside::BARE {
+                return false;
+            }
             let there = crate::setdown::landing_blockers(t, with, c, ground, q, band);
             let mut barred = barred.borrow_mut();
             barred.more |= there.is_err();
@@ -7742,7 +7780,7 @@ impl Engine {
         // first clear one is where it goes down; while one is out, the load is kept held.
         let named_places = places;
         let mut places: Vec<Option<[i64; 2]>> = Vec::new();
-        if straight {
+        if down == Down::Straight {
             places.push(None);
         }
         let mut checked_offset = false;

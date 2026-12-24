@@ -319,6 +319,19 @@ fn instead<W>(
         .map(|w| w.1)
 }
 
+/// Why the follow of a carrier ends who has not come to their place: no way there, a place not kept, or the rule a follow
+/// starts by (#3915).
+pub(crate) const UNREACHED: [&str; 3] = [
+    skills::close::NO_WAY,
+    skills::close::LOST_PLACE,
+    sim::orders::TARGET_GONE,
+];
+
+/// Whether follow `order` `ended` with its carrier short of their place ([`UNREACHED`]).
+fn short_of_its_place(ended: Option<(Id, &str)>, order: Id) -> bool {
+    ended.is_some_and(|(of, why)| of == order && UNREACHED.contains(&why))
+}
+
 /// Where something hangs too low for one's head ([`Until::Low`]).
 fn too_low(there: bool) -> &'static str {
     match there {
@@ -5024,6 +5037,23 @@ mod station_tests {
         }
     }
 
+    /// #9242: a carrier who waits counts as one who has not come to their place, whichever way their follow ended; one whose
+    /// follow was cancelled, or whose earlier one ended so, does not.
+    #[test]
+    fn i9242_a_carrier_who_waits_has_not_come_to_their_place() {
+        let id = |n| Id::new(Scope([7; 16]), n).unwrap();
+        for why in [
+            "souls:no-way",
+            "souls:follow-lost-place",
+            "souls:order-target-gone",
+        ] {
+            assert!(short_of_its_place(Some((id(3), why)), id(3)), "{why}");
+            assert!(!short_of_its_place(Some((id(2), why)), id(3)), "{why}");
+        }
+        assert!(!short_of_its_place(Some((id(3), "souls:replaced")), id(3)));
+        assert!(!short_of_its_place(None, id(3)));
+    }
+
     /// #9202: a crew's walk given up for a body names it in its words and as its fact, one and the same; a member, whom
     /// nobody is asked to move, and the ground are in the words alone. When it is tried again is not said here.
     #[test]
@@ -7962,11 +7992,7 @@ impl Engine {
             }
             return Ok(Some(ApproachWalk::Lead(m, ground, goal, face)));
         }
-        let failed = |body, order| {
-            b.orders.ended(body).is_some_and(|(ended, why)| {
-                order == ended && matches!(why, skills::close::NO_WAY | skills::close::LOST_PLACE)
-            })
-        };
+        let failed = |body, order| short_of_its_place(b.orders.ended(body), order);
         if let Some(asm) = self.asm.as_mut() {
             asm.failed_follow(crew, failed, |body, goal| {
                 let from = c.body(body)?.pose.position;

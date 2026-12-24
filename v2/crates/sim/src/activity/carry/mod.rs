@@ -4776,6 +4776,22 @@ impl Carry {
         }
     }
 
+    /// Whether a release straight down comes to rest on its carriers' floor, at most `by` over it, and not on top of
+    /// other things that lie there.
+    pub fn release_bare(
+        &self,
+        fixed: &Fixed,
+        here: Option<((Vec3, Quat), Option<i64>)>,
+        by: i64,
+    ) -> bool {
+        let Some((under, q)) = self.release_under(here) else {
+            return true;
+        };
+        let load = self.releasing(here, under.y);
+        let fixed = fixed.seen_from(under.y);
+        top_below(&fixed, &load, (under, q), &[], true).is_ok_and(|top| top <= by)
+    }
+
     /// The nearest place beside where breaking the carry off now would rest its load ([`Carry::release_landing`]) where
     /// it may rest (#7270; `rests`, given its outline there and the heights it spans resting there, judges the bodies
     /// about it, its carriers too, as its landing will for burying and contact), reached straight across at the height

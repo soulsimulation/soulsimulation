@@ -39,7 +39,7 @@ const STEPS_OFF: Micros = 5_000_000;
 /// was given ([`LED_GIVEN_UP`]) no longer than a refused put waits for a body, µs of world time.
 pub(super) const GOES_BY: Micros = crate::assembly::STALLED_CLEARABLE - LED_GIVEN_UP;
 /// How much higher than its carriers' floor a part on bare ground may rest, µm.
-const BARE: i64 = 10_000;
+pub(super) const BARE: i64 = 10_000;
 
 /// How far apart the stretches `a` and `b` lie on the ground, µm: 0 where they cross.
 fn stretches_apart(a: [Vec3; 2], b: [Vec3; 2]) -> i64 {

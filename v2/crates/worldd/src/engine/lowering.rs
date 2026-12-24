@@ -1026,7 +1026,7 @@ impl Engine {
                 self.looked_elsewhere[usize::from(goes_on)] = Some(now);
                 let still: &Tree = tree;
                 let beside = Fixed::at_one_time(still, || {
-                    let fixed = (Fixed::of(still, ground).ok(), false);
+                    let fixed = (Fixed::of(still, ground).ok(), Down::Beside);
                     self.place_beside(c, still, plan, Some(here), why, world, fixed)
                 });
                 match beside {
