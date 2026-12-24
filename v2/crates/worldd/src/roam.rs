@@ -719,11 +719,9 @@ impl Roaming {
             }
             let at = flat(m.pose.position);
             let speed = dist([0, 0], flat(m.linear));
-            let ahead = match b.town.next_corner_toward(m.id) {
+            let ahead = match b.town.corners_left(m.id) {
                 _ if speed == 0 => Vec::new(),
-                Some((node, corner, end)) if node == ground => {
-                    std::iter::once(corner).chain(end).collect()
-                }
+                Some((node, corners)) if node == ground => corners,
                 _ => vec![onward(at, m.linear)],
             };
             let since = match self.seen.get(&m.id) {

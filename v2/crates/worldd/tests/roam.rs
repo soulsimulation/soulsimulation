@@ -34,6 +34,7 @@ use replica::world_model::{Audience, plain};
 use sim::edit::{Committed, commit, plan};
 use sim::ground::scene::F_SOLIDS;
 use sim::host::Carried;
+use sim::roam::keep::Mover;
 use sim::walk::town::Town;
 use skills::wind_down;
 use worldd::bodies::{Ask, Asked, Bodies};
@@ -1326,6 +1327,80 @@ fn stroll(w: &mut W, people: &[Id], minutes: i64) -> Tally {
 fn minutes(or: i64) -> i64 {
     let said = std::env::var("ROAM_MINUTES").ok();
     said.and_then(|v| v.parse().ok()).unwrap_or(or)
+}
+
+/// Where a walker will be four seconds on, by every corner left of its way: one who walks alone is there. By the next corner
+/// and the end alone it is somewhere else as soon as there are more.
+#[test]
+fn a_walkers_whole_way_ahead_is_known() {
+    const ON: i64 = 4 * M;
+    let mut w = W::new(0, 0);
+    let one = w.person(1);
+    let mut acts = Minter::new(Scope([0x34; 16]));
+    // What was said of the time to come: for when, by all corners, and by the next one and the end.
+    let mut said: Vec<(i64, [i64; 2], [i64; 2])> = Vec::new();
+    let (mut asked, mut off) = (0, [0; 2]);
+    for trip in 0..40 {
+        let to = Vec3::new(
+            some(trip, 15, -40 * M, 40 * M),
+            0,
+            some(trip, 19, -30 * M, 40 * M),
+        );
+        let id = acts.mint().expect("an id");
+        let ask = Ask::Walk {
+            node: w.ground,
+            point: Some(to),
+            gait: None,
+        };
+        let asks = Asked {
+            body: one,
+            actor: Actor::Soul(one),
+            ask,
+            fallbacks: Vec::new(),
+        };
+        w.bodies.agent_acted(one, w.now);
+        if w.bodies.start(vec![(id, asks)]).iter().any(|(_, r)| r.is_err()) {
+            continue;
+        }
+        said.clear();
+        for _ in 0..180 * M / TICK {
+            if !w.tick(&[]).1.is_empty() {
+                break;
+            }
+            let body = w.bodies.runner.controller.body(one).expect("a body");
+            let (at, speed) = (flat(body.pose.position), dist([0; 2], flat(body.linear)));
+            if let Some((_, all, short)) = said.iter().find(|s| s.0 == w.now) {
+                asked += 1;
+                off[0] += i64::from(dist(at, *all) > 300_000);
+                off[1] += i64::from(dist(at, *short) > 300_000);
+            }
+            let Some((node, corners)) = w.bodies.town.corners_left(one) else {
+                continue;
+            };
+            // While it still speeds up it is not told apart from one who goes slowly.
+            if node != w.ground || corners.len() < 3 || speed < 1_200_000 {
+                continue;
+            }
+            let goes = |ahead: Vec<[i64; 2]>| {
+                let m = Mover {
+                    at,
+                    ahead,
+                    speed,
+                    room: ROOM,
+                };
+                m.after(ON)
+            };
+            let short = vec![corners[0], corners[corners.len() - 1]];
+            said.push((w.now + ON, goes(corners), goes(short)));
+        }
+    }
+    println!(
+        "{asked} times foreseen: {} more than 0.3 m off by all corners, {} by the next and the end",
+        off[0], off[1]
+    );
+    assert!(asked > 500, "{asked}");
+    assert!(off[0] * 20 <= asked, "{} of {asked} off", off[0]);
+    assert!(off[1] > 4 * off[0], "{} and {} off", off[1], off[0]);
 }
 
 /// Twelve of them and eight walkers who go from one's home to another's, stand there a while and go on.
