@@ -7388,6 +7388,8 @@ impl Assembly {
             Some(Tested::Body(body)) => (None, stood.map(|at| (body, at))),
             Some(Tested::Members { .. }) | None => (None, None),
         };
+        // A place that waits for more members (`Tested::Members`, #10180) is refused as it is chosen and is not passed
+        // over, so it is not met here; if one were, a join would have it tried again.
         let again = reason
             .tested
             .is_none()

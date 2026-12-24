@@ -1126,6 +1126,9 @@ pub struct Engine {
     lift_holds: LiftHolds,
     /// The last reported reason a joined build waits, cleared when it changes.
     build_waits: BTreeMap<Id, steps::BuildWait>,
+    /// #10180: each build that too few have joined to begin: when it was last asked how many more it needs, and who was
+    /// in it then. In memory only.
+    counted: BTreeMap<Id, (Micros, Vec<Id>)>,
     /// The unanswered put of a joined build. Begins afresh after a restart.
     room_checks: BTreeMap<Id, steps::RoomCheck>,
     /// The active ordinary place walk that clears a joined crew's loaded approach.
@@ -4071,6 +4074,7 @@ impl Engine {
             led_near: BTreeMap::new(),
             lift_holds: BTreeMap::new(),
             build_waits: BTreeMap::new(),
+            counted: BTreeMap::new(),
             room_checks: BTreeMap::new(),
             stations_off: BTreeMap::new(),
             bracing: BTreeMap::new(),

@@ -1103,6 +1103,9 @@ pub(super) enum BuildWait {
 
 const CHECKING_ROOM: &str = "member.checking-room";
 
+/// How often a build that too few have joined to begin is asked again how many more it needs (#10180), µs of world time.
+const COUNTED_AGAIN: Micros = 1_000_000;
+
 /// A first search and interrupted delivery counts live in memory only.
 /// On recovery, remember the old wait just long enough to take it back.
 pub(super) fn clear_after_restart(value: Option<&Value>) -> bool {
@@ -1640,6 +1643,7 @@ impl Engine {
         self.room_checks.retain(|a, _| active(a));
         self.joined_clearances.retain(|a, _| active(a));
         self.stations_off.retain(|a, _| active(a));
+        self.counted.retain(|a, _| active(a));
         self.bracing.retain(|a, _| active(a));
         self.unfinished.retain(active);
         let joined = |b: &Id| {
@@ -1685,17 +1689,8 @@ impl Engine {
                     .start_members(&mut tree, &mut b.runner.controller, ask, activity)
                     .is_err()
                 {
-                    // #10180: too few to begin at all: how many more is said to those who are in already.
-                    let (c, free) = (&b.runner.controller, members.iter().collect::<Vec<_>>());
-                    let all = (&BTreeSet::new(), None);
-                    let next =
-                        self.build_stations(&tree, (c, now), plan, &kind, (&members, &free), all);
-                    if let Err(short) = next
-                        && let Some(sim::activity::Tested::Members { .. }) = short.tested
-                    {
-                        let wait = BuildWait::Refused(short.refusal, short.tested);
-                        self.build_wait(&mut tree, activity, Some(wait), now);
-                    }
+                    let build = (activity, &kind, members.as_slice());
+                    self.count_missing(&mut tree, &b.runner.controller, build, plan, now);
                     continue;
                 }
                 self.collect(None);
@@ -3339,6 +3334,40 @@ impl Engine {
         self.say_wait(tree, activity, now, &event, &none, kept)
     }
 
+    /// #10180: build `activity` on `plan` has too few members to begin at all: how many more it needs is said to those
+    /// who are in already, and taken back once nothing waits for more. Looked at as somebody joins or leaves, and else
+    /// once in [`COUNTED_AGAIN`]: such a build may stay open for days.
+    fn count_missing(
+        &mut self,
+        tree: &mut Tree,
+        c: &Controller,
+        (activity, kind, members): (Id, &Name, &[Member]),
+        plan: Id,
+        now: Micros,
+    ) {
+        let who: Vec<Id> = members.iter().map(|m| m.body).collect();
+        let last = self.counted.get(&activity);
+        if last.is_some_and(|(at, was)| *was == who && now - at < COUNTED_AGAIN) {
+            return;
+        }
+        self.counted.insert(activity, (now, who));
+        let free: Vec<_> = members.iter().collect();
+        let all = (&BTreeSet::new(), None);
+        let next = self.build_stations(tree, (c, now), plan, kind, (members, &free), all);
+        let wait = next
+            .err()
+            .filter(|s| matches!(s.tested, Some(sim::activity::Tested::Members { .. })))
+            .map(|s| BuildWait::Refused(s.refusal, s.tested));
+        // Its words name the part nearest the first member, who may walk about: another part alone is no news.
+        let fact = |w: &BuildWait| {
+            let (reason, tested) = w.said();
+            (reason.name, tested)
+        };
+        if wait.is_none() || self.build_waits.get(&activity).map(fact) != wait.as_ref().map(fact) {
+            self.build_wait(tree, activity, wait, now);
+        }
+    }
+
     fn build_wait(&mut self, tree: &mut Tree, activity: Id, next: Option<BuildWait>, now: Micros) {
         // A wait written before a restart is on the node and not in memory (#8717): work that goes on empties it.
         let kept = || {
@@ -3517,6 +3546,21 @@ impl Engine {
         }
     }
 
+    /// How many of `members` hold up a standing part in a place of `plan` that nothing braces yet.
+    fn hold_up(&self, tree: &Tree, plan: Id, members: &[Member]) -> usize {
+        let braced = self.asm.as_ref().and_then(|a| a.structure().braced(tree, plan));
+        let braced = braced.unwrap_or_default();
+        let holds_up = |m: &&Member| {
+            let holds = self.activities.holder(m.body).and_then(|a| holds_on(tree, a));
+            let holds = holds.filter(|h| h.phase == grips::HELD && h.of(m.body).is_some());
+            let part = holds.and_then(|h| tree.node(tree.handle(h.load)?));
+            part.is_some_and(|n| {
+                n.parent() == Some(plan) && n.slot().is_some_and(|s| !braced.contains(&s))
+            })
+        };
+        members.iter().filter(holds_up).count()
+    }
+
     fn next_stations(
         &self,
         tree: &Tree,
@@ -3532,7 +3576,11 @@ impl Engine {
         if matches!(&ready, Some(Some(left)) if left.is_empty()) {
             return Ok((None, vec![]));
         }
-        let (ground, origin) = stands(c, free.first().ok_or_else(missing)?.body)?;
+        // With nobody free, whoever is at work comes free by itself; but not when all hold up what nothing braces yet.
+        let all_hold = || self.hold_up(tree, plan, members) == members.len();
+        let held = || members.first().filter(|_| all_hold());
+        let first = free.first().copied().or_else(held);
+        let (ground, origin) = stands(c, first.ok_or_else(missing)?.body)?;
         let Some(gh) = tree.handle(ground) else {
             return Err(missing().into());
         };
@@ -3694,15 +3742,18 @@ impl Engine {
                 return Err(brace_short(part, needs, members.len()));
             }
             let Some(hands) = free.get(..takes as usize) else {
+                // Those who hold up what nothing braces yet get free by this work alone, once nobody else is at any.
+                let held = self.hold_up(tree, plan, members);
+                let held = if free.len() + held == members.len() { held } else { 0 };
                 // Keep the same wait as when nobody was free. A changing count of
                 // busy workers does not mean the build needs another member.
-                if takes <= members.len() as u64 {
+                if takes + held as u64 <= members.len() as u64 {
                     return Err(missing().into());
                 }
                 if members.iter().any(|m| private(tree, plan, part, m.soul)) {
                     return Err(refusal("object.private", "").into());
                 }
-                return Err(crew_short(part, takes, members.len()));
+                return Err(crew_short(part, takes, (members.len(), held)));
             };
             asm.goal_admits(tree, &self.rules, plan, slot, Some(part))?;
             let n = tree
@@ -3854,8 +3905,17 @@ impl Engine {
                             None => true,
                             Some((_, gives)) => *gives && !yields && r.refusal.name != CREW_MISSING,
                         };
+                        // #10180: of two places that wait for more members, the one that needs fewer begins first.
+                        let more = |s: &crate::assembly::Stated| match s.tested {
+                            Some(sim::activity::Tested::Members { more }) => Some(more),
+                            _ => None,
+                        };
                         if first {
                             waiting = Some((r, yields));
+                        } else if let Some((said, _)) = &mut waiting
+                            && (more(said).zip(more(&r))).is_some_and(|(was, now)| now < was)
+                        {
+                            *said = r;
                         }
                     }
                 }
@@ -3941,6 +4001,21 @@ fn placement_selection_rechecks_prerequisites_and_preserves_the_first_refusal() 
     assert_eq!(visits, [2, 3]);
     ready.get_mut(&1).unwrap().clear();
     assert_eq!(first(&ready), "1");
+    // #10180: of the places that wait for more members, the one that needs fewest says how many, in either order.
+    let fewest = |of: [u64; 2]| {
+        let place = Engine::select_candidate(&ready, |n, yields| {
+            *yields = n == 1;
+            Err(too_few(n.to_string(), of[usize::from(n != 1)], (0, 0)))
+        });
+        place.unwrap_err().tested
+    };
+    let more = |more| Some(sim::activity::Tested::Members { more });
+    assert_eq!((fewest([2, 1]), fewest([1, 2])), (more(1), more(1)));
+    // Of three, two hold what is not braced yet: whatever takes two needs one more.
+    let short = crew_short(Id::new(replica::ids::Scope([7; 16]), 1).unwrap(), 2, (3, 2));
+    assert_eq!(short.tested, more(1));
+    let words = "together; this build has 3, 2 of them holding what is not braced yet; next: 1 more join this build";
+    assert!(short.refusal.detail.ends_with(words), "{}", short.refusal.detail);
     // Too few to go on from place 1: said while the others wait for hands too, not over what else keeps one waiting.
     let short = |others: &'static str| {
         said(Engine::select_candidate(&ready, |n, yields| {
@@ -4048,8 +4123,13 @@ fn step_crew(load: &Load, raise: Option<&Raise>) -> u64 {
 /// The name of a refusal for want of free members.
 const CREW_MISSING: &str = "member.crew-missing";
 
-fn crew_short(part: Id, takes: u64, members: usize) -> crate::assembly::Stated {
-    too_few(format!("{} takes {takes}", show(part)), takes, members)
+/// `part` takes `takes` at once. Of the `members`, `held` hold up what the work has to brace first (#10180).
+fn crew_short(
+    part: Id,
+    takes: u64,
+    (members, held): (usize, usize),
+) -> crate::assembly::Stated {
+    too_few(format!("{} takes {takes}", show(part)), takes, (members, held))
 }
 
 /// #6499: `part` would stand held by some of the members, with too few left to bring what braces it.
@@ -4058,14 +4138,17 @@ fn brace_short(part: Id, needs: u64, members: usize) -> crate::assembly::Stated 
         "{} is held until it is braced, which takes {needs}",
         show(part)
     );
-    too_few(what, needs, members)
+    too_few(what, needs, (members, 0))
 }
 
 /// How many more have to join is stated as a fact (#10180), beside the words.
-fn too_few(what: String, needs: u64, members: usize) -> crate::assembly::Stated {
-    let more = needs - members as u64;
-    let words =
-        format!("{what} together; this build has {members}; next: {more} more join this build");
+fn too_few(what: String, needs: u64, (members, held): (usize, usize)) -> crate::assembly::Stated {
+    let more = needs - (members - held) as u64;
+    let has = match held {
+        0 => members.to_string(),
+        _ => format!("{members}, {held} of them holding what is not braced yet"),
+    };
+    let words = format!("{what} together; this build has {has}; next: {more} more join this build");
     crate::assembly::Stated {
         refusal: refusal(CREW_MISSING, words),
         tested: Some(sim::activity::Tested::Members { more }),
