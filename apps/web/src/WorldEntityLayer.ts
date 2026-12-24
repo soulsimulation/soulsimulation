@@ -1643,6 +1643,8 @@ export class WorldEntityLayer {
     const w = waterLevel(this.model.ground(), x, z);
     return w !== null && w > y ? w : y;
   };
+  /** What `read` makes of that ground and of the world's things on it (creatures/laid-ground.ts); null before the first world. */
+  readGround = <T>(read: (terrain: (x: number, z: number) => number | null, model: WorldModel) => T): T | null => this.model && read(this.groundAt, this.model);
   /** groundAt's exact height without baking a terrain tile that is not baked yet (Terrain.peek): for scans of far points
    *  (world-env's lamp pools), which otherwise bake the whole world's terrain in one frame before a phone's card. */
   groundPeek = (x: number, z: number): number | null => {
