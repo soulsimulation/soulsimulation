@@ -10665,6 +10665,7 @@ mod tests {
                         speed: 1_000_000,
                         t0: 0,
                         within: 1_000_000_000,
+                        going: Default::default(),
                     };
                     BTreeMap::from([(replica::schedule::F_COURSE, course.to_value())])
                 }
