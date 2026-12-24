@@ -4629,23 +4629,28 @@ fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_
 }
 
 /// #9726: `worldd schemas` names the format of each thing a world's folder keeps beside its records, for a rollback's
-/// check. 0.197 names none and reads the first of each, so a world may still go back to it. A build that raises one of
-/// them fails here: from then on no world it wrote goes back to a build before it.
+/// check, and each older one it still reads. 0.197 names none and reads the first of each. A build that raises one of
+/// them fails here: from then on no world it wrote goes back to a build before it. Checkpoint 2 holds the ground's
+/// terrain in blocks, which a build before it does not read.
 #[test]
 fn i9726_a_build_names_the_formats_it_keeps_a_world_in() {
     use supervisor::deploy::{FIRST_KEPT, rollback_check, schemas_said};
     let said = worldd().arg("schemas").output().expect("worldd").stdout;
     let said = String::from_utf8(said).unwrap();
     let kept = |l: &&str| l.starts_with("kept-");
-    assert_eq!(said.lines().filter(kept).count(), 2 * FIRST_KEPT.len());
+    assert_eq!(said.lines().filter(kept).count(), 2 * FIRST_KEPT.len() + 1);
     let this = schemas_said(&said);
     assert!(this.kept_writes.is_subset(&this.kept_reads), "{this:?}");
-    let first: Vec<&str> = this.kept_writes.iter().map(String::as_str).collect();
-    assert_eq!(first, FIRST_KEPT);
+    assert!(FIRST_KEPT.iter().all(|f| this.kept_reads.contains(*f)), "{this:?}");
+    let writes: Vec<&str> = this.kept_writes.iter().map(String::as_str).collect();
+    assert_eq!(writes, ["carry 1", "checkpoint 2", "cut 1", "log 1"]);
     // 0.197's answer: this build's without the lines it did not have.
     let before: Vec<&str> = said.lines().filter(|l| !kept(l)).collect();
     let old = schemas_said(&before.join("\n"));
-    assert_eq!(rollback_check(&old, &this, true), Ok(()));
+    assert_eq!(rollback_check(&old, &this, false), Ok(()));
+    let why = rollback_check(&old, &this, true).unwrap_err();
+    assert!(why.starts_with("rollback.kept-unread") && why.contains("checkpoint 2"), "{why}");
+    assert_eq!(rollback_check(&this, &old, true), Ok(()), "and forward again");
 }
 
 /// #9726: a world whose log was compacted is rehearsed as any other: its log is read from its cut, as its start reads

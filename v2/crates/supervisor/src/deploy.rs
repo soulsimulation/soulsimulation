@@ -1326,8 +1326,10 @@ fn copy_log(state: &Path, scratch: &Path, window: usize) -> Result<Copied, Strin
     let cut = read_cut(&copy).map_err(|e| bad(&e))?.map(|c| c.at);
     let from = cut.map_or(found.first, |at| at.record);
     let end = from.max(found.first + found.records.len() as u64);
-    // A served world's first record is its import's part, the world from empty (C1): always copied.
-    let mut to = end.saturating_sub(window as u64).max(end.min(from + 1));
+    // A served world's first record is its import's part, the world from empty (C1), and a large ground's tiles are in
+    // the few after it: always copied.
+    let import = import_parts(found.after(from));
+    let mut to = end.saturating_sub(window as u64).max(end.min(from + import));
     // A fork's first record follows its checkpoint (K6), and `serve` starts a fork from its checkpoint or refuses it
     // (`served-fork-checkpoint-missing`); a compacted log follows one too (`log-compacted-past-checkpoint`). Only the
     // last two are kept, so a copy whose window begins before the oldest reaches that one: the oldest the log still
@@ -1356,6 +1358,16 @@ fn copy_log(state: &Path, scratch: &Path, window: usize) -> Result<Copied, Strin
     log.wait_durable(to).map_err(|e| bad(&e))?;
     drop(log.close());
     Ok(Copied { found, from, to })
+}
+
+/// How many of `records`, a served world's from its first, its import wrote (`worldd`'s `seed_parts`): those before the
+/// first one a tick wrote, which holds more than a header's hash and effects. One at least.
+fn import_parts(records: &[Vec<u8>]) -> u64 {
+    let import = |r: &&Vec<u8>| match decode(r).map(|d| d.value) {
+        Ok(Value::Map(m)) => m.keys().all(|k| *k <= 2),
+        _ => false,
+    };
+    records.iter().take_while(import).count().max(1) as u64
 }
 
 /// Whether the log at `served`, once `found` in it over `len` bytes, still holds every record of it. A compaction that

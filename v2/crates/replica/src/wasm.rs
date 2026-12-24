@@ -2386,11 +2386,11 @@ impl WasmCopy {
         ))
     }
 
-    /// The record a hash names (hex), if held (R7 reads the copy through it).
+    /// The record a hash names (hex), if held (R7 reads the copy through it), a field in blocks as one record
+    /// ([`crate::sync::Copy::record_whole`]).
     pub fn record(&self, hash: &str) -> Option<Vec<u8>> {
         self.copy
-            .record(&crate::encode::from_hex(hash).ok()?)
-            .map(<[u8]>::to_vec)
+            .record_whole(&crate::encode::from_hex(hash).ok()?)
     }
 
     /// Each scope node's hash, as JSON `{"<id's bytes hex>": "<hash hex>"}`.

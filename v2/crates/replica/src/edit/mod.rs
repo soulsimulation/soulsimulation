@@ -222,6 +222,59 @@ pub fn rows_replaced(now: Option<&Value>, rows: &[Value]) -> Result<Value, &'sta
     rows_put(now, rows, false)
 }
 
+/// The field `now` with `rows` as [`crate::effects::Change::Rows`] applies them: [`rows_replaced`], or with `len` each
+/// row not there added after the last and the first `len` rows kept. Refused ([`ROWS_SHAPE`]) when fewer are left.
+pub fn rows_applied(
+    now: Option<&Value>,
+    rows: &[Value],
+    len: Option<u64>,
+) -> Result<Value, &'static str> {
+    let Some(len) = len else {
+        return rows_replaced(now, rows);
+    };
+    let Value::Array(mut out) = rows_put(now, rows, true)? else {
+        return Err(ROWS_SHAPE);
+    };
+    if len > out.len() as u64 {
+        return Err(ROWS_SHAPE);
+    }
+    out.truncate(len as usize);
+    Ok(Value::Array(out))
+}
+
+/// The rows, and the length when it changes, that [`rows_applied`] makes `to` of `now` from: [`changed_rows`], or for a
+/// field that grew after its last row or lost its last ones, the rows that differ and those added. `None` when `to` is
+/// not `now` changed so, or not at all; the change is then a set of the whole field.
+pub fn changed_to(now: &Value, to: &Value) -> Option<(Vec<Value>, Option<u64>)> {
+    let (Value::Array(a), Value::Array(b)) = (now, to) else {
+        return None;
+    };
+    if a.len() == b.len() {
+        return changed_rows(now, to).map(|rows| (rows, None));
+    }
+    let both = a.len().min(b.len());
+    if both == 0 {
+        return None;
+    }
+    let mut keys = BTreeSet::new();
+    for r in a.iter().chain(&b[both..]) {
+        if !keys.insert(row_key(r)?) {
+            return None;
+        }
+    }
+    let mut rows = Vec::new();
+    for (was, is) in a.iter().zip(b) {
+        if row_key(was) != row_key(is) {
+            return None;
+        }
+        if was != is {
+            rows.push(is.clone());
+        }
+    }
+    rows.extend_from_slice(&b[both..]);
+    Some((rows, Some(b.len() as u64)))
+}
+
 /// [`rows_replaced`], `None` for any refusal.
 pub fn replaced_rows(now: Option<&Value>, rows: &[Value]) -> Option<Value> {
     rows_replaced(now, rows).ok()

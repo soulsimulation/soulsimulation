@@ -119,9 +119,9 @@ fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
 }
 
 /// A field of rows with `rows` in place ([`Change::Rows`]), or `rows-not-in-field` when they do not replace rows it
-/// holds; a cells row that does not apply by its own name ([`crate::edit::cells`]).
-pub(crate) fn rows_into(now: Option<&Value>, rows: &[Value]) -> R<Value> {
-    crate::edit::rows_replaced(now, rows).or_else(|name| {
+/// holds, or leave it with fewer than `len`; a cells row that does not apply by its own name ([`crate::edit::cells`]).
+pub(crate) fn rows_into(now: Option<&Value>, rows: &[Value], len: Option<u64>) -> R<Value> {
+    crate::edit::rows_applied(now, rows, len).or_else(|name| {
         refuse(
             name,
             "rows replace rows the field holds; a cells row is applied to the bytes it was made on",
@@ -459,10 +459,13 @@ pub enum Change {
     /// 8. Rows into a node's field of rows (#8380): each row replaces the row whose first two values are its own,
     ///    as [`crate::edit::merged_rows`] merges them, and every row it names is already there, so the field keeps its
     ///    length and order. A land edit carries only the terrain tiles it changes, never the whole field again.
+    ///    With `len` (key 5) the field may grow and shrink: a row not there is added after the last, and then the field
+    ///    keeps its first `len` rows. So land laid on carries only the new tiles, and its undo takes them off again.
     Rows {
         node: Id,
         field: u64,
         rows: Vec<Value>,
+        len: Option<u64>,
     },
     /// 7. A motion sample: T4's hand-off record as T4 writes it (pose.md rule 13), `{1: node, 2: at, 3: from,
     ///    4: to, 5: pose, 6: linear, 7: angular}`, read by T4's own reader (an island owner is refused), with the pose
@@ -552,7 +555,11 @@ impl ChangeRec {
             ),
             8 => {
                 let rows = read_array(r.take(4, "rows")?, "rows")?;
-                if rows.is_empty() {
+                let len = r
+                    .opt(5)
+                    .map(|n| read_uint(&n, "how many rows the field keeps"))
+                    .transpose()?;
+                if rows.is_empty() && len.is_none() {
                     return not_record("rows carry at least one row");
                 }
                 if rows.iter().any(|v| check_ints(v, "a row").is_err()) {
@@ -562,6 +569,7 @@ impl ChangeRec {
                     node: id(&mut r, 2)?,
                     field: read_uint(&r.take(3, "rows")?, "a field number")?,
                     rows,
+                    len,
                 }
             }
             n => return refuse("change-unknown", format!("change {n}")),
@@ -612,12 +620,21 @@ impl ChangeRec {
                 p.extend(by.map(|b| (5, int(b))));
                 p
             }
-            Change::Rows { node, field, rows } => vec![
-                (1, u(8)),
-                (2, node.to_value()),
-                (3, u(*field)),
-                (4, Value::Array(rows.clone())),
-            ],
+            Change::Rows {
+                node,
+                field,
+                rows,
+                len,
+            } => {
+                let mut p = vec![
+                    (1, u(8)),
+                    (2, node.to_value()),
+                    (3, u(*field)),
+                    (4, Value::Array(rows.clone())),
+                ];
+                p.extend(len.map(|n| (5, u(n))));
+                p
+            }
             Change::Link {
                 link,
                 ty,
@@ -2037,11 +2054,16 @@ impl State {
                     n.fields.insert(*field, to.clone());
                 }
             }
-            Change::Rows { node, field, rows } => {
+            Change::Rows {
+                node,
+                field,
+                rows,
+                len,
+            } => {
                 own.check(*node)?;
                 own.audience(self.node(*node)?.audience, *node)?;
                 if let Some(n) = self.nodes.get_mut(node) {
-                    let to = rows_into(n.fields.get(field), rows)?;
+                    let to = rows_into(n.fields.get(field), rows, *len)?;
                     n.fields.insert(*field, to);
                 }
             }

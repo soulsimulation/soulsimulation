@@ -1218,6 +1218,10 @@ fn unnamed(
             continue;
         };
         let Some(Value::Map(fields)) = r.get_mut(&6) else {
+            // A field of tiles in blocks holds numbers and bytes alone, so it names no one and stays as it is.
+            if replica::tree::is_index(&r) {
+                kept.push(item);
+            }
             continue;
         };
         if !fields.values().any(|v| replica::unnamed::names(v, &hidden)) {

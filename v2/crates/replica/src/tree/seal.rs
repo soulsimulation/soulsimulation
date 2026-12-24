@@ -25,6 +25,9 @@
 //!   of that record. The zone's root (the calendar's offsets, about 5 KB on Eden) is the one every follow re-sent.
 //!   The rule reads the field alone, never the node's children: whether a field is apart never tells a reader of
 //!   one audience, or one outside a closed container, that a child it may not see is there.
+//! - **A field of tiles is cut into blocks** (`blocks`, while [`CUT`] or [`Tree::cut_fields`] says so): the open
+//!   ground's terrain, a big field, is many records of a bounded size under an index, which key 0 names in the place of
+//!   the one record. An edited tile changes its block and the indexes over it.
 //! - **Public and private are hashed apart** (T3 rule 11): no hash covers a node, a link or a timer of another
 //!   audience. A node whose parent has another audience (and the zone's root) is a **top**, listed by its audience.
 //! - **An audience's record** is `{1: audience, 2: [top hash, ...], 3: links, 4: timers, 5: flights}`, the tops in
@@ -53,6 +56,7 @@
 //!   Souls walking on Eden's ground (megabytes of fields), a tick no longer hashes the ground's fields. A change to
 //!   the node itself lets its head go; attaching or taking out a child keeps it.
 
+use super::blocks::{self, BLOCK_KEY, Kept, Of};
 use super::{Away, Big, Life, LinkRec, Moved, NONE, NodeRec, Place, R, Tree, Where, refuse, show};
 use crate::effects::{TimerState, read_id};
 use crate::encode::{Name, Value, decode, encode, encoded_len, to_hex};
@@ -93,6 +97,11 @@ pub const FIELD_APART: usize = 1024;
 /// is read back so ([`Tree::unseal`]). On since #7165: every client a world accepts (the pin's `minVersion`) reads a
 /// node's fields through key 0. [`Tree::hold_fields_apart`] sets it for one tree (tests, measurements).
 pub const FIELDS_APART: bool = true;
+
+/// Whether a new tree cuts a field of tiles into blocks (`blocks`). A checkpoint that holds one whole, as every build
+/// wrote it before, is read back so ([`Tree::unseal`]) and stays so: its world's state hashes are the ones it logged.
+/// [`Tree::cut_fields`] sets it for one tree (tests, measurements).
+pub const CUT: bool = true;
 
 /// The key a chunk record is kept under beside its node's (`(id, CHUNK_KEY + level << 32 + index)`, [`Sealed`]'s
 /// `ids`): above every field number.
@@ -210,6 +219,15 @@ fn field_record(rec: &NodeRec, n: u64, v: &Value) -> R<(Hash, Vec<u8>)> {
     Ok((Hash::of(purpose(rec.audience), &bytes), bytes))
 }
 
+/// Whose blocks a field's are (`blocks`).
+fn of(rec: &NodeRec, field: u64) -> Of {
+    Of {
+        id: rec.id,
+        audience: rec.audience,
+        field,
+    }
+}
+
 /// The fields of a node held in records of their own: the big ones ([`BIG_FIELD`]), and, with `apart` on, those of
 /// [`FIELD_APART`] bytes or more.
 fn big_fields(rec: &NodeRec, apart: bool) -> impl Iterator<Item = (u64, &Value)> {
@@ -229,6 +247,9 @@ pub struct Sealed {
     /// big field's. What lets a keeper of records let a node's old record go once a seal gives it a new one
     /// (`sync::Records`).
     pub ids: Vec<(Id, u64)>,
+    /// Those a seal gave records for before that hold none now: the blocks of a field cut into fewer, or no longer cut
+    /// (`blocks`).
+    pub gone: Vec<(Id, u64)>,
     /// `(audience, state hash, record)`, the public audience first.
     pub audiences: Vec<(Audience, Hash, Vec<u8>)>,
 }
@@ -250,14 +271,14 @@ struct Scan {
     flights: BTreeMap<Audience, Vec<Value>>,
 }
 
-fn purpose(a: Audience) -> Purpose {
+pub(super) fn purpose(a: Audience) -> Purpose {
     match a {
         Audience::Everyone => Purpose::StatePublic,
         Audience::Of(_) => Purpose::StatePrivate,
     }
 }
 
-fn bytes_of(v: &Value) -> R<Vec<u8>> {
+pub(super) fn bytes_of(v: &Value) -> R<Vec<u8>> {
     encode(v).or_else(|e| refuse("encoding", e.to_string()))
 }
 
@@ -419,7 +440,26 @@ impl Tree {
     fn bigs(&mut self, slot: u32, mut out: Option<Giving<'_>>) -> R<Bigs> {
         let rec = &self.nodes[slot as usize];
         let mut hashes = Bigs::new();
+        let mut cut = Vec::new();
         for (n, v) in big_fields(rec, self.apart) {
+            if self.cut {
+                let kept = self.cuts.get(&slot).and_then(|c| c.get(&n));
+                let hash = match kept.and_then(Kept::hash) {
+                    Some(h) => Some(h),
+                    None => match blocks::squares(n, v) {
+                        Some(at) => {
+                            let kept = self.cuts.entry(slot).or_default().entry(n).or_default();
+                            Some(kept.cut(of(rec, n), v, &at)?)
+                        }
+                        None => None,
+                    },
+                };
+                if let Some(h) = hash {
+                    cut.push(n);
+                    hashes.insert(n, h);
+                    continue;
+                }
+            }
             let kept = self.bigs.entry(slot).or_default();
             match kept.get(&n) {
                 Some(b) if b.given || out.is_none() => {
@@ -435,6 +475,22 @@ impl Tree {
                     kept.insert(n, Big { hash: h, given });
                     hashes.insert(n, h);
                 }
+            }
+        }
+        if let (Some(kept), Some((nodes, ids))) = (self.cuts.get_mut(&slot), out) {
+            let mut to = blocks::Giving {
+                nodes,
+                ids,
+                gone: &mut self.gone,
+            };
+            let ended: Vec<u64> = kept.keys().filter(|n| !cut.contains(n)).copied().collect();
+            for n in ended {
+                if let Some(k) = kept.remove(&n) {
+                    k.end(&mut to);
+                }
+            }
+            for k in kept.values_mut() {
+                k.give(&mut to);
             }
         }
         Ok(hashes)
@@ -553,6 +609,22 @@ impl Tree {
         self.kept = None;
     }
 
+    /// Cuts a field of tiles into blocks or not ([`CUT`] at the start): every node is hashed again at the next seal and
+    /// state hash.
+    pub fn cut_fields(&mut self, on: bool) {
+        if self.cut == on {
+            return;
+        }
+        self.cut = on;
+        for rec in &mut self.nodes {
+            (rec.hash, rec.state) = (None, None);
+        }
+        self.heads.clear();
+        self.bigs.clear();
+        self.cuts.clear();
+        self.kept = None;
+    }
+
     /// Nodes [`Tree::state_hashes`] has hashed again since the tree was built: a measure of its work.
     pub fn rehashed(&self) -> u64 {
         self.rehashed
@@ -563,12 +635,22 @@ impl Tree {
         self.heads.len()
     }
 
-    /// The node's big fields' records worked out whole ([`BIG_FIELD`]), reading and keeping nothing.
+    /// The node's big fields' records worked out whole ([`BIG_FIELD`]), reading and keeping nothing: under its number
+    /// the record key 0 names, under a key of its own each block and index below it (`blocks`).
     fn whole_bigs(&self, slot: u32) -> R<Vec<(u64, Hash, Vec<u8>)>> {
         let rec = &self.nodes[slot as usize];
-        big_fields(rec, self.apart)
-            .map(|(n, v)| field_record(rec, n, v).map(|(h, b)| (n, h, b)))
-            .collect()
+        let mut out = Vec::new();
+        for (n, v) in big_fields(rec, self.apart) {
+            if self.cut
+                && let Some(all) = blocks::records(of(rec, n), v)?
+            {
+                out.extend(all);
+                continue;
+            }
+            let (h, b) = field_record(rec, n, v)?;
+            out.push((n, h, b));
+        }
+        Ok(out)
     }
 
     /// The node's hash worked out whole, reading and writing no mark.
@@ -580,6 +662,7 @@ impl Tree {
         let bigs = self
             .whole_bigs(slot)?
             .into_iter()
+            .filter(|(n, ..)| *n < BLOCK_KEY)
             .map(|(n, h, _)| (n, h))
             .collect();
         Ok(self.node_record(slot, hashes, &bigs, None)?.0)
@@ -713,6 +796,7 @@ impl Tree {
         Ok(Sealed {
             nodes,
             ids,
+            gone: std::mem::take(&mut self.gone),
             audiences,
         })
     }
@@ -780,6 +864,7 @@ impl Tree {
         Ok(Sealed {
             nodes,
             ids,
+            gone: Vec::new(),
             audiences,
         })
     }
@@ -799,7 +884,9 @@ impl Tree {
         for (n, h, bytes) in self.whole_bigs(slot)? {
             out.push((h, bytes));
             ids.push((id, n));
-            bigs.insert(n, h);
+            if n < BLOCK_KEY {
+                bigs.insert(n, h);
+            }
         }
         let (h, bytes) = self.node_record(slot, hashes, &bigs, Some((&mut *out, &mut *ids)))?;
         out.push((h, bytes));
@@ -856,7 +943,7 @@ impl Tree {
         audiences: &[(Audience, Vec<u8>)],
         fetch: &mut dyn FnMut(&[u8]) -> R<Vec<u8>>,
     ) -> R<Tree> {
-        let mut read = |a: Audience, h: &[u8]| -> R<(Value, Hash)> {
+        let mut read = |a: Audience, h: &[u8]| -> R<(Value, Hash, Vec<u8>)> {
             let bytes = fetch(h)?;
             let hash = Hash::of(purpose(a), &bytes);
             if hash.to_bytes() != h {
@@ -865,9 +952,10 @@ impl Tree {
                     format!("{} does not hash to its name", to_hex(h)),
                 );
             }
-            decode(&bytes)
-                .map(|d| (d.value, hash))
-                .or_else(|e| refuse("checkpoint-record", e.to_string()))
+            match decode(&bytes) {
+                Ok(d) => Ok((d.value, hash, bytes)),
+                Err(e) => refuse("checkpoint-record", e.to_string()),
+            }
         };
         let mut nodes: Vec<NodeIn> = Vec::new();
         let mut links: BTreeMap<Id, LinkIn> = BTreeMap::new();
@@ -878,6 +966,8 @@ impl Tree {
         // field held apart below [`BIG_FIELD`] is read back with its fields apart (#6687), for the same reason.
         let mut chunked = false;
         let mut apart = false;
+        // One that holds a field of tiles whole, from before they were cut into blocks, is read back so.
+        let mut whole = false;
         for (a, h) in audiences {
             let mut m = map(read(*a, h)?.0)?;
             if read_audience(&take(&mut m, 1)?)? != *a {
@@ -888,15 +978,17 @@ impl Tree {
                 .map(hash_bytes)
                 .collect::<R<_>>()?;
             while let Some(h) = stack.pop() {
-                let (v, hash) = read(*a, &h)?;
+                let (v, hash, _) = read(*a, &h)?;
                 // A chunk's record continues its node's children (#6675): its hashes are read as the node's were.
                 if let Some(more) = chunk_in(&v, *a)? {
                     chunked = true;
                     stack.extend(more);
                     continue;
                 }
-                let v = with_bigs(v, &mut apart, &mut |h| read(*a, h).map(|(v, _)| v))?;
+                let mut fetch = |h: &[u8]| read(*a, h).map(|(v, _, bytes)| (v, bytes));
+                let (v, cuts) = with_bigs(v, (&mut apart, &mut whole), &mut fetch)?;
                 let mut n = node_in(v, &mut links)?;
+                n.cuts = cuts;
                 if n.audience != *a {
                     return refuse(
                         "checkpoint-record",
@@ -953,6 +1045,7 @@ impl Tree {
         let mut t = Tree::start(root.id, root.kind.clone());
         t.chunked |= chunked;
         t.apart |= apart;
+        t.cut &= !whole;
         let mut hashes = Vec::new();
         t.place_all(nodes, Life::Live, &mut hashes)?;
         // #8942: flights parents first. A flight's root names the node it left, which may itself be in a flight (a cup
@@ -1123,6 +1216,9 @@ impl Tree {
             }
             slot
         };
+        if !n.cuts.is_empty() {
+            self.cuts.insert(slot, n.cuts);
+        }
         if let Some(h) = n.hash {
             hashes.push((slot, h));
         }
@@ -1217,6 +1313,8 @@ struct NodeIn {
     moved: Option<Moved>,
     children: Vec<Vec<u8>>,
     hash: Option<Hash>,
+    /// Its fields cut into blocks, as read.
+    cuts: BTreeMap<u64, Kept>,
 }
 
 impl NodeIn {
@@ -1232,6 +1330,7 @@ impl NodeIn {
             moved: None,
             children: Vec::new(),
             hash: None,
+            cuts: BTreeMap::new(),
         }
     }
 }
@@ -1328,7 +1427,7 @@ fn id_pair(v: Value) -> R<(Id, Value)> {
     Ok((read_id(&a[0])?, v))
 }
 
-fn read_audience(v: &Value) -> R<Audience> {
+pub(super) fn read_audience(v: &Value) -> R<Audience> {
     let Value::Map(m) = v else {
         return bad("an audience is not a map");
     };
@@ -1372,11 +1471,17 @@ fn link_in(v: Value) -> R<(Id, LinkIn)> {
 /// A node's record; the links it owns go into `links`.
 /// A node's record with its big fields (key 0, [`BIG_FIELD`]) read from their own records into field 6; each must be
 /// its node's (`checkpoint-record`).
-/// `apart` is set when one of them is smaller than [`BIG_FIELD`]: held apart by [`FIELD_APART`] (#6687).
-fn with_bigs(v: Value, apart: &mut bool, read: &mut dyn FnMut(&[u8]) -> R<Value>) -> R<Value> {
+/// `apart` is set when one of them is smaller than [`BIG_FIELD`]: held apart by [`FIELD_APART`] (#6687); `whole` when
+/// one is a field of tiles in one record, not in blocks. Gives the fields read from blocks too, as a tree keeps them.
+fn with_bigs(
+    v: Value,
+    (apart, whole): (&mut bool, &mut bool),
+    read: &mut blocks::Fetch<'_>,
+) -> R<(Value, BTreeMap<u64, Kept>)> {
     let mut m = map(v)?;
+    let mut cuts = BTreeMap::new();
     let Some(bigs) = m.remove(&0) else {
-        return Ok(Value::Map(m));
+        return Ok((Value::Map(m), cuts));
     };
     let id = m.get(&1).cloned();
     let mut fields = map(take(&mut m, 6)?)?;
@@ -1385,7 +1490,23 @@ fn with_bigs(v: Value, apart: &mut bool, read: &mut dyn FnMut(&[u8]) -> R<Value>
             .try_into()
             .or_else(|_| refuse("checkpoint-record", "a big field is [field, hash]"))?;
         let n = uint(&n)?;
-        let mut r = map(read(&hash_bytes(h)?)?)?;
+        let h = hash_bytes(h)?;
+        let (r, bytes) = read(&h)?;
+        let mut r = map(r)?;
+        if blocks::is_index(&r) {
+            let (Some(id), Some(a)) = (&id, m.get(&5)) else {
+                return bad("a node's record without its id or its audience");
+            };
+            let of = Of {
+                id: read_id(id)?,
+                audience: read_audience(a)?,
+                field: n,
+            };
+            let (v, kept) = blocks::read(of, (Value::Map(r), bytes), &h, read)?;
+            cuts.insert(n, kept);
+            fields.insert(n, v);
+            continue;
+        }
         if r.get(&1) != id.as_ref() {
             return refuse(
                 "checkpoint-record",
@@ -1408,10 +1529,11 @@ fn with_bigs(v: Value, apart: &mut bool, read: &mut dyn FnMut(&[u8]) -> R<Value>
         closed(&held, "a big field's record, among its fields,")?;
         closed(&r, "a big field's record")?;
         *apart |= encoded_len(&v) < BIG_FIELD;
+        *whole |= blocks::squares(n, &v).is_some();
         fields.insert(n, v);
     }
     m.insert(6, Value::Map(fields));
-    Ok(Value::Map(m))
+    Ok((Value::Map(m), cuts))
 }
 
 /// A chunk record's hashes ([`CHUNK`]), or none when `v` is a node's record (it has an id). A chunk holds its
@@ -1449,6 +1571,7 @@ fn node_in(v: Value, links: &mut BTreeMap<Id, LinkIn>) -> R<NodeIn> {
         moved: None,
         children: Vec::new(),
         hash: None,
+        cuts: BTreeMap::new(),
     };
     if let Some(p) = m.remove(&7) {
         n.place = Some(Place::of(&pose(&p)?));

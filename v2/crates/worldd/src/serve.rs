@@ -28,7 +28,7 @@
 //! - `entries/`: the Soul Actions entries (`souls-entry/1`), one file each, read into the checkers' rules by kind.
 //!   An entry whose `roles` name two or more roles is also an activity kind (C30, [`activity_kinds`]).
 //!   `moves.json`, when there, is each move's reach (`{<move>: {reach_mm}}`).
-//! - `log`: K4's log. Its first record is the import's part, every node and link the loader committed, so the log
+//! - `log`: K4's log. Its first record is the import's part (`seed_parts`: its first few, for a large ground), every node and link the loader committed, so the log
 //!   holds the world from empty and a stream written from it draws the whole world. Once compacted (`compactor`,
 //!   #3837), the bytes before `log.cut` are a hole and the log is read from the cut.
 //! - `checkpoints/`: K5's, taken by K18c's rule; a start resumes from the newest that verifies.
@@ -1933,10 +1933,13 @@ fn seed_in(args: &[String]) -> R<String> {
     std::fs::write(&secret_path, secrets).map_err(io(&secret_path))?;
     std::fs::set_permissions(&secret_path, std::fs::Permissions::from_mode(0o600))
         .map_err(io(&secret_path))?;
-    // The log, its first record the import's part: the world from empty.
+    // The log, its first record the import's part, and a large ground's other tiles in the next: the world from empty.
     let (mut log, _) =
         Log::open(FileStore::open(&dir.join("log")).map_err(refusal)?, EPOCH).map_err(refusal)?;
-    let n = log.append(built.part.clone()).map_err(refusal)?;
+    let mut n = 0;
+    for part in worldd::seed_parts::of(built.part.clone()).map_err(refusal)? {
+        n = log.append(part).map_err(refusal)?;
+    }
     log.wait_durable(n + 1).map_err(refusal)?;
     drop(log.close());
     // Its header, the one the part names (K16): every start serves the world under it.

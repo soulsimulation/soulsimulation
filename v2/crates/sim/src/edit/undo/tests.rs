@@ -1731,7 +1731,9 @@ fn a_rows_edit_and_its_undo_and_redo_carry_only_the_rows_they_change() {
             .iter()
             .flat_map(|e| e.changes())
             .filter_map(|c| match &c.change {
-                Change::Rows { node, field, rows } => Some((*node, *field, rows.clone())),
+                Change::Rows {
+                    node, field, rows, ..
+                } => Some((*node, *field, rows.clone())),
                 _ => None,
             })
             .collect()

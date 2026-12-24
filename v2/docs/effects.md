@@ -44,7 +44,12 @@ the log (K4), the in-memory tree (K2), applying and querying at speed (R1) and v
    8. rows `{2: node, 3: field number, 4: [row, ...]}` (#8380): each row in place of the field's row whose first two
       values are its own; every row it names is already in the field, so the field keeps its length and order, and a
       row that names none is `rows-not-in-field`. A land edit writes the terrain tiles it changes this way, never the
-      whole field again; a row added is a set of the whole field.
+      whole field again.
+
+      With `5: n` the field may grow and shrink: a row that names none is added after the last, and then the field keeps
+      its first `n` rows (fewer than `n` is `rows-not-in-field`). Land laid on writes only the new tiles this way, its
+      undo takes them off again, and a new world's ground past 12 MiB comes in several parts
+      (`worldd/src/seed_parts.rs`). A build from before key 5 refuses such a change by name.
 
       A row is an array. A map in a row's place is a cells row (`replica/src/edit/cells.rs`): `{0: "souls:cells", 1: k0,
       2: k1, 3: at, 4: cols, 5: x, 6: y, 7: w, 8: h, 9: bytes, 10: was}`, the amounts added to a box of cells of
