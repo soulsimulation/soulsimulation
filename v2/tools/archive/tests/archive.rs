@@ -12,7 +12,7 @@ use replica::effects::{Header, Refusal, schema_hash};
 use replica::encode::{Name, Value, decode, encode, to_hex};
 use replica::history::Bundle;
 use replica::history::timeline::Timeline;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -3021,6 +3021,8 @@ struct Asked {
     store: Memory,
     tags: fn(&[u8]) -> Tag,
     calls: RefCell<Vec<(&'static str, String)>>,
+    /// Whether the answer to a delete is lost once it is done.
+    lost: Cell<bool>,
 }
 
 impl Asked {
@@ -3093,7 +3095,14 @@ impl Store for Asked {
     }
     fn delete(&self, key: &str) -> archive::R<()> {
         self.note("delete", key);
-        self.store.delete(key)
+        self.store.delete(key)?;
+        match self.lost.get() {
+            true => Err(Refusal {
+                name: "store-unreachable",
+                detail: "staged: the answer is lost".into(),
+            }),
+            false => Ok(()),
+        }
     }
 }
 
@@ -3114,6 +3123,7 @@ fn i10008_a_run_over_again_sends_what_is_not_there(tags: fn(&[u8]) -> Tag, run: 
         store: Memory::default(),
         tags,
         calls: RefCell::default(),
+        lost: Cell::default(),
     };
     let says = tags(b"a") == TAGS[0](b"a");
     let nothing: [(&str, String); 0] = [];
@@ -3239,10 +3249,16 @@ fn i10008_a_fork_started_again_sends_only_the_minutes_that_are_not_there() {
 
 /// #10008 with #10267: a fork is started again while a minute is open. The minute's last copy, which the start found in
 /// the store, gives way to one with less in it and is let go. Once the minute holds as much as before, that copy is sent
-/// again: what the index names is there.
+/// again: what the index names is there, also when the store let the copy go and its answer was `lost`.
 #[test]
-#[allow(clippy::disallowed_methods)] // A start for made-up times; no clock is read after it.
 fn a_copy_let_go_since_the_start_is_sent_again_when_it_is_made_again() {
+    for lost in [false, true] {
+        a_copy_let_go_is_sent_again(lost);
+    }
+}
+
+#[allow(clippy::disallowed_methods)] // A start for made-up times; no clock is read after it.
+fn a_copy_let_go_is_sent_again(lost: bool) {
     let (_scratch, mut fork, base) = w3c_fork("let-go");
     let mut raws = vec![fork.head.clone()];
     for second in 1..=3u64 {
@@ -3255,6 +3271,7 @@ fn a_copy_let_go_since_the_start_is_sent_again_when_it_is_made_again() {
         store: Memory::default(),
         tags: TAGS[0],
         calls: RefCell::default(),
+        lost: Cell::new(lost),
     };
     let start = || {
         let a = Archiver::open_based(&store, PREFIX, &base).unwrap();
@@ -3279,9 +3296,11 @@ fn a_copy_let_go_since_the_start_is_sent_again_when_it_is_made_again() {
     let grace = std::time::Duration::from_secs(60);
     let go = |a: &mut Archiver<&Asked>, at| {
         let gone = a.shelf.let_go(at, grace, |_| BTreeSet::new(), |_| Ok(()));
-        gone.unwrap()
+        gone.map_err(|e| e.name)
     };
-    assert_eq!((go(&mut a, began), go(&mut a, began + grace)), (0, 1));
+    assert_eq!(go(&mut a, began), Ok(0));
+    let answer = if lost { Err("store-unreachable") } else { Ok(1) };
+    assert_eq!(go(&mut a, began + grace), answer);
     assert!(!bundles_and_rows(&store.store).0.contains(&last), "it went");
     assert_eq!(push(&mut a, 2..4), last, "and is made again");
 }

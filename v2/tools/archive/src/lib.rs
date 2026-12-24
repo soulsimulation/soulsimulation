@@ -1516,6 +1516,8 @@ impl<S: Store> Shelf<S> {
         let mut gone = 0;
         let done = may(&self.store).and_then(|()| {
             for key in due.iter().take(LET_GO_MOST) {
+                // Whatever the answer is, or if it is lost, it may be gone: made again, it is written again (#10008).
+                self.stale.remove(key);
                 match self.store.delete(key) {
                     Err(e) if e.name != "store-cannot-delete" => return Err(e),
                     _ => gone += 1,
@@ -1525,8 +1527,6 @@ impl<S: Store> Shelf<S> {
         });
         for key in &due[..gone] {
             self.older.remove(key);
-            // Not in the store any more: made again, it is written again (#10008).
-            self.stale.remove(key);
         }
         if done.is_err() {
             for key in &due[gone..] {
