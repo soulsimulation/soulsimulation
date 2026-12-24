@@ -221,6 +221,8 @@ pub(super) struct Road {
     asked: Vec<DriveAsk>,
     /// The ways come back, by the steer that asked, with where the thing stood; and those the world asked for.
     found: BTreeMap<Id, (Pose, Found)>,
+    /// The steers waiting for their way that a stop or a later steer overtook: refused when it comes.
+    over: BTreeSet<Id>,
     back: Vec<(Id, Pose, Xz, Found)>,
     /// Those put down in what the engine wrote last.
     down: BTreeSet<Id>,
@@ -977,6 +979,15 @@ impl Engine {
         now: Micros,
     ) -> R<()> {
         let found = self.road.found.remove(&a.id);
+        if self.road.over.remove(&a.id) {
+            return Err(refusal(
+                "steer-overtaken",
+                format!(
+                    "{} was told to stop or steered elsewhere since; next: ask again once it stands",
+                    show(id)
+                ),
+            ));
+        }
         let aboard = slots
             .seated()
             .iter()
@@ -992,13 +1003,18 @@ impl Engine {
             ));
         }
         if ask != Ask::Steer {
+            self.road.overtaken(id, a.id);
             let Some(d) = self.road.on.get_mut(&id) else {
                 return Err(refusal(
                     "not-moving",
                     format!("{} stands; next: rise to get off", show(id)),
                 ));
             };
-            d.does(Does::Stops);
+            d.order.does = Does::Stops;
+            // Said at once and by whom; the course it brakes on follows.
+            let what = vec![set(id, F_STEER, d.order.to_value())];
+            let by = (Cause::Intent(a.id), Actor::Soul(a.soul));
+            self.out.push(entry(live, id, what, now, by.0, by.1)?);
             return Ok(());
         }
         let driven = self.driven(live, id, town.ground)?;
@@ -1044,6 +1060,7 @@ impl Engine {
             if self.road.off {
                 return Err(refusal("way-search-off", "no way can be searched for now"));
             }
+            self.road.overtaken(id, a.id);
             if let Some(d) = self.road.on.get_mut(&id) {
                 if d.ends || d.order.does == Does::Stops {
                     return Err(refusal(
@@ -1214,6 +1231,34 @@ impl Road {
     /// The steer `intent` waits no longer: nor does the way come back for it.
     pub(super) fn late(&mut self, intent: Id) {
         self.found.remove(&intent);
+        self.over.remove(&intent);
+    }
+
+    /// The steer that waits for thing `id`'s way, asked under way, is overtaken by `later`, a stop or another steer: it
+    /// never sets the thing off again, and is answered when its search ends, one not begun yet at once.
+    fn overtaken(&mut self, id: Id, later: Id) {
+        let Some(d) = self.on.get_mut(&id) else {
+            return;
+        };
+        let (Looks::Ask(_, Some(intent)) | Looks::Out(Some(intent))) = d.looks else {
+            return;
+        };
+        if intent == later {
+            return;
+        }
+        self.over.insert(intent);
+        if let Looks::Ask(to, _) = d.looks {
+            // A search for where it is already: over with its first look.
+            let from = way::pose_of(&d.going.table, d.going.placed, 0);
+            self.asked.push(DriveAsk {
+                thing: id,
+                intent: Some(intent),
+                from,
+                to,
+                seek: Seek::new(d.ground.clone(), d.going.make.clone(), from, from.at),
+            });
+        }
+        d.looks = Looks::No;
     }
 }
 

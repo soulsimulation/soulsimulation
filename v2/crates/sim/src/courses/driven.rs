@@ -237,7 +237,10 @@ impl Ground {
         let body = Size::Standard.radius_mm();
         self.surface.holds(p)
             || (self.own.iter().any(|r| cut_round(r, p, body))
-                && self.near.iter().all(|s| off_ring(&s.ring, p) >= body * 1000))
+                && self
+                    .near
+                    .iter()
+                    .all(|s| off_ring(&s.ring, p) >= body * 1000))
     }
 
     /// The ground's height at `p`, µm.
