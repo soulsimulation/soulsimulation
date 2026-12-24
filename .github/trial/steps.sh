@@ -12,6 +12,7 @@ case "$1" in
     cd ..
     say entry-tests node --test tools/entry/*.test.mjs
     say form-rules pnpm --filter ./packages/form-rules test
+    say wheels node --test apps/web/src/gen-mesh/rolling.test.ts
     say compiler pnpm --filter ./packages/world-compiler test ;;
   acts)
     say acts cargo test -p worldd --locked --no-fail-fast --test acts
