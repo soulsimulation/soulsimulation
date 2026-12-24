@@ -34,7 +34,7 @@ import { ComponentViews } from './components.ts';
 import {recordedSleepPose} from './recorded-sleep-pose.ts';
 import {itemPoseOf} from '../../engine/items/presentation.ts';
 import { FixtureViews } from './fixtures.ts';
-import { GAIT_ACTS, GESTURE_FADE, HumanViews, REACH_LEAN_OUT, REACH_TURN, REST_ACTS, pointAimOf, type Hands, type ReachLeft, type SampledHuman, type SeatGlide, type HumanViewer, type RigCreationBudget } from './humans.ts';
+import { GAIT_ACTS, GESTURE_FADE, HumanViews, IDLE_VARIETY_ONSET, REACH_LEAN_OUT, REACH_TURN, REST_ACTS, pointAimOf, type Hands, type ReachLeft, type SampledHuman, type SeatGlide, type HumanViewer, type RigCreationBudget } from './humans.ts';
 import { stoopsOf, type Stoop } from './stoop.ts';
 import { takeLog, type LogLine, type TakeStep } from './take-log.ts';
 import type { Template } from './people.ts';
@@ -209,6 +209,9 @@ export function shiftTake(take: Take, dy: number): Take {
 type Walk = { ticks: number[]; cum: number[]; track: PoseSample[] };
 /** Exact adjacent live take windows (RecordedGaitContinuity's rule): b continues a with no gap. */
 const adjacentTakes = (a: Take, b: Take) => a.startTick + a.ticks === b.startTick && a.dt === b.dt && a.finalStateHash === b.baselineStateHash;
+/** How far back a body's gait is read, s: an idle gesture fades for GESTURE_FADE from the start of a walk, at the level the rest before it had
+ *  reached (IDLE_VARIETY_ONSET), and the stop before that rest eased out over WALK_EASE. */
+const GAIT_BACK = GESTURE_FADE + IDLE_VARIETY_ONSET + WALK_EASE;
 const EMPTY_SCENE: SpatialScene = { bounds: [0, 0, 0, 0], levels: [], surfaces: [], obstacles: [], links: [] };
 
 /**
@@ -391,7 +394,7 @@ export class TakePeople {
     const changed=nb.prev!==this.neighbours.prev||nb.next!==this.neighbours.next;
     if(changed){this.neighbours=nb;this.gaits.clear();this.strides.clear();this.indexActs();}
     const key=this.take.id+'|'+takes.map(t=>t.id).join('|');if(key===this.waterHistoryKey)return;
-    if(!changed)this.indexActs();
+    if(!changed){this.gaits.clear();this.strides.clear();this.indexActs();}
     this.waterTransition=waterTransitions(this.take,takes);this.waterHistoryKey=key;
   }
 
@@ -921,13 +924,23 @@ export class TakePeople {
   private adjacent(takes: readonly Take[]) {
     return { prev: takes.find((t) => t !== this.take && adjacentTakes(t, this.take)) ?? null, next: takes.find((t) => t !== this.take && adjacentTakes(this.take, t)) ?? null };
   }
-  /** `id`'s walking-share steps on this take's tick axis, its adjacent takes included. */
+  /** `id`'s walking-share steps on this take's tick axis, its adjacent takes included: as many before it as GAIT_BACK asks. The new
+   *  engine's takes are half a second long; with one of them the start of a walk was forgotten while the gesture it began out of was
+   *  still fading, and the hands went the rest of the way in one frame. */
   private gaitSteps(id: string): GaitSegments | null {
     if (this.gaits.has(id)) return this.gaits.get(id)!;
     const own = this.take.tracks[id], parts: { track: PoseSample[]; offset: number; end: number }[] = [];
     const { prev, next } = this.neighbours;
     // each window's track holds its last pose to the window's end (`end`): a stop is standing, not unknown, after arrival
-    if (prev?.tracks[id]) parts.push({ track: prev.tracks[id], offset: prev.startTick - this.take.startTick, end: prev.ticks });
+    if (prev?.tracks[id]) {
+      parts.push({ track: prev.tracks[id], offset: prev.startTick - this.take.startTick, end: prev.ticks });
+      // (heldWindows: the retained takes that lead without a gap into this one; the last two are the one before it and itself)
+      for (let k = this.heldWindows.length - 3; k >= 0 && this.heldWindows[k + 1][1] > -GAIT_BACK / this.take.dt; k--) {
+        const [take, offset] = this.heldWindows[k];
+        if (!take.tracks[id]) break;
+        parts.push({ track: take.tracks[id], offset, end: take.ticks });
+      }
+    }
     if (own) parts.push({ track: own, offset: 0, end: this.take.ticks });
     if (next?.tracks[id]) parts.push({ track: next.tracks[id], offset: next.startTick - this.take.startTick, end: next.ticks });
     const g = own ? gaitSegments(parts, this.take.dt) : null;
