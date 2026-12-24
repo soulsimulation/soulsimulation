@@ -4289,6 +4289,11 @@ impl Clock {
             let a = self.refusal(actor, sequence, reason);
             return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
         }
+        // A line with nothing to see in it is refused before its words are kept too.
+        if let Err(r) = words::something_said(form, &intent) {
+            let a = self.refused(actor, sequence, &r);
+            return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+        }
         let mut kept = Vec::new();
         // #8271: a check-only edit writes nothing, so it keeps no words: one that carries some is refused by name.
         if check && has_words(&value) {
