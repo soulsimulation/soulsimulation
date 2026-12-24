@@ -7,12 +7,14 @@
 //    its true elevation angle for the current eye, earth curvature included), drawn at a fixed depth just in front of
 //    the sky dome, so it is behind every real thing; a ground/water skirt fills below the horizon to ~600 m.
 // The view's depth buffer (near 0.1, far 2400) cannot hold anything beyond ~2.1 km in front of the sky dome, so the
-// panorama sits exactly there and stands in for everything farther. Coordinates: x east, z south; bearings compass.
+// panorama sits exactly there and stands in for everything farther (a large world's longer view: atmosphere/sky-depth.ts). Coordinates: x east, z south; bearings compass.
 import * as THREE from 'three';
 import { TILE_M } from '@souls/ground';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { terrainColorFor } from './ground-palette.ts';
 import { waterMaterial, waterMesh } from './water.ts';
+import { largeGround, LAND_BEYOND_M } from '../ground-size.ts';
+import { BEFORE_SKY, RANGE_STEP, SKY_DEPTH } from '../atmosphere/sky-depth.ts';
 import { GRADE_A, GRADE_B, GRADE_GLSL, GRADE_PARS } from '../atmosphere/grade.ts';
 import { NOISE_MAP } from '../atmosphere/chunks.ts';
 
@@ -156,7 +158,8 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   // the terrain picture covers whole tiles, so it can overhang the extent: start where it ends
   const [ex0, ez0, ex1, ez1] = m.ground().extent;
   const bx0 = Math.floor(ex0 / TILE_M) * TILE_M, bz0 = Math.floor(ez0 / TILE_M) * TILE_M, bx1 = Math.ceil(ex1 / TILE_M) * TILE_M, bz1 = Math.ceil(ez1 / TILE_M) * TILE_M, cx = (bx0 + bx1) / 2, cz = (bz0 + bz1) / 2, hx = (bx1 - bx0) / 2, hz = (bz1 - bz0) / 2;
-  const base = m.constants.base, R = num(P.radius, 2300), mottle = num(P.mottle, 0.5), seed = (ctx.entity.seed ?? 0) | 0;
+  // a large world's corners can lie beyond the radius it gives: the ring then goes 300 m past the farthest, all the way round
+  const base = m.constants.base, R = Math.max(num(P.radius, 2300), largeGround([ex0, ez0, ex1, ez1]) ? Math.hypot(hx, hz) + LAND_BEYOND_M : 0), mottle = num(P.mottle, 0.5), seed = (ctx.entity.seed ?? 0) | 0;
   const W = (p: V2[]): V2[] => p.map(([x, z]) => [x + ox, z + oz]);
   const terrainColor = terrainColorFor((m.state as { ground?: { palette?: string } }).ground?.palette);
   const tc = new THREE.Color();
@@ -371,7 +374,7 @@ function shrubGeometry(): THREE.BufferGeometry {
 const PANO_VERT = /* glsl */`
 attribute vec3 color;
 attribute vec3 far;       // x: distance (m; < 0 = skirt row: fraction of the horizon distance), y: haze multiplier, z: depth layer
-uniform float uBase, uK, uSkirtMin;
+uniform float uBase, uK, uSkirtMin, uSkyDepth;
 varying vec3 vColor;
 varying float vD, vHz, vW;
 void main(){
@@ -386,8 +389,9 @@ void main(){
   float m22 = projectionMatrix[2][2], m32 = projectionMatrix[3][2], farP = m32 / (m22 + 1.0), R = farP * 0.8;
   vec3 wp = cameraPosition + vec3(position.x * R, e * R, position.z * R);
   vec4 p = projectionMatrix * viewMatrix * vec4(wp, 1.0);
-  // a fixed depth just in front of the sky dome (ndc 0.99999), nearer ranges a hair in front of farther ones
-  float Pd = farP * 0.88, zn = (m22 * -Pd + m32) / Pd - max(far.z, 0.0) * 4.0e-7;
+  // a fixed depth just in front of the sky dome (sky-depth.ts), nearer ranges a hair in front of farther ones; in a long view
+  // counted from the sky, so that no land of the far ring stands behind them
+  float Pd = farP * 0.88, zn = uSkyDepth > 0.999995 ? uSkyDepth - ${BEFORE_SKY.toExponential()} - max(far.z, 0.0) * ${RANGE_STEP.toExponential()} : (m22 * -Pd + m32) / Pd - max(far.z, 0.0) * 4.0e-7;
   p.z = zn * p.w;
   gl_Position = p;
   vColor = color; vD = D; vHz = far.y; vW = far.z < 0.0 ? -far.z - 0.5 : 1.0;
@@ -497,7 +501,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e9);
   const haze = rgb(isHex(P.haze) ? P.haze : '#c6d6e2');
   const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uBase: { value: m.constants.base }, uK: { value: (1 - 0.13) / (2 * 6371000) }, uSkirtMin: { value: 600 }, uHaze: { value: new THREE.Color(...haze) }, uVis: { value: num(P.visibility, 70000) }, uLight: { value: 1 }, uNearCap: { value: 2100 }, uGroundLit: { value: new THREE.Color(1, 1, 1) } }]);
-  (uniforms as Record<string, { value: unknown }>).uEdenGradeA = { value: GRADE_A }; (uniforms as Record<string, { value: unknown }>).uEdenGradeB = { value: GRADE_B };
+  (uniforms as Record<string, { value: unknown }>).uSkyDepth = SKY_DEPTH; (uniforms as Record<string, { value: unknown }>).uEdenGradeA = { value: GRADE_A }; (uniforms as Record<string, { value: unknown }>).uEdenGradeB = { value: GRADE_B };
   const mat = new THREE.ShaderMaterial({ vertexShader: PANO_VERT, fragmentShader: PANO_FRAG, uniforms, fog: true, side: THREE.DoubleSide });
   const mesh = new THREE.Mesh(g, mat);
   mesh.name = 'panorama'; mesh.frustumCulled = false; mesh.renderOrder = 1e6 - 1; mesh.userData.cameraTransparent = true; mesh.raycast = () => {};

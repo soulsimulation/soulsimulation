@@ -16,8 +16,8 @@ import { heightFor, readWeather, smooth, weatherNow } from '../sky/weather-now.t
 import { tiered } from '../tiered.ts';
 
 export const sky = {
-  /** 'page': the page's own. 'mars': dust in the air, blue around a low sun. 'mars-held': the same with less brown. Or
-   *  a table of one's own (../sky/air.ts). */
+  /** 'page': the page's own. 'mars-held': dust in the air, blue around a low sun. Or a table of one's own
+   *  (../sky/air.ts). */
   kind: 'page' as SkyKind | SkyAir,
   /** The glow around the sun, its size, the ice, the moons and the finer stars. A phone has the colours alone. */
   drawn: tiered(true, false),
