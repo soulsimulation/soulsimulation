@@ -16,6 +16,8 @@ export type RoamAt = (walk: Uint8Array, change: Uint8Array, from: bigint, step: 
 /** A row: x, y, z µm in its parent's frame; the way it faces, x and z in millionths; µm a second; µm walked on this way;
  *  what it is doing ([`DOING`]); the direction it sees somebody in, x and z (0, 0: nobody). */
 export const ROW = 10;
+/** What a row says it is doing when it stands (moved-bodies.ts `DOING`). */
+const STANDS = 2;
 /** How far apart two rows are, world µs: straight between them is within 5 mm of the walk. */
 export const STEP_US = 100_000;
 /** How far ahead of the newest word rows are read: where it will be if nobody comes along. Said again as more is known. */
@@ -130,4 +132,21 @@ export function rowsOver(roamAt: RoamAt | undefined, nodes: Iterable<{ id: strin
   }
   if (!begun) read();
   return Object.keys(out).length ? out : undefined;
+}
+
+/** `rowsOver` of a stretch of which the world kept nothing after `kept` (#10378): there the picture is as the world was then,
+ *  and so each stands as it then was, instead of walking on by a walk the world may have changed since. */
+export function rowsKept(roamAt: RoamAt | undefined, nodes: Parameters<typeof rowsOver>[1], changes: Parameters<typeof rowsOver>[2], from: number, to: number, kept: number): MovedRows | undefined {
+  if (kept >= to) return rowsOver(roamAt, nodes, changes, from, to);
+  const known = rowsOver(roamAt, nodes, changes, Math.min(from, kept), kept), end = Math.ceil(to / STEP_US);
+  for (const [id, r] of Object.entries(known ?? {})) {
+    const had = Math.round(r.from / STEP_US), first = Math.max(had, Math.floor(from / STEP_US)), last = r.rows.length / ROW - 1, rows = new Float64Array((end - first + 1) * ROW);
+    for (let i = 0; i <= end - first; i++) {
+      const at = Math.min(first + i - had, last) * ROW;
+      rows.set(r.rows.subarray(at, at + ROW), i * ROW);
+      if (first + i - had > last && !Number.isNaN(r.rows[at])) { rows[i * ROW + 5] = 0; rows[i * ROW + 7] = STANDS; }
+    }
+    known![id] = { from: first * STEP_US, rows };
+  }
+  return known;
 }

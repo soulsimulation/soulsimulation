@@ -5,7 +5,7 @@ import { V2Bridge } from './bridge.ts';
 import { V2History } from './history.ts';
 import type { HistoryNode, HistoryTransition, Seeked } from './history-worker.ts';
 import { movedBodies, setMovedBodies, MovedBodies } from './moved-bodies.ts';
-import { Moving, rowsOver, ROW, STEP_US, type RoamAt } from './source/moving.ts';
+import { Moving, rowsKept, rowsOver, ROW, STEP_US, type RoamAt } from './source/moving.ts';
 import { TICK_US } from './takes.ts';
 
 const Q = 2 ** 30, S = 1_000_000, T0 = 1_000_000 * S, SPEED = 200; // mm/s
@@ -68,6 +68,33 @@ test('a look back at a quiet world shows a thing whose last word is long past, a
   assert.deepEqual(shown, { 'a.1': [3610 * SPEED, 0], 'b.1': [3610 * SPEED, 2000] });
   assert.ok(asked.length > 0 && Math.min(...asked) >= at(3590), 'rows are read from the window on');
   assert.deepEqual(handed, [['a.1'], ['b.1']], 'not once a change');
+});
+
+test('where the world kept only the first of an hour, each stands as it then was, until the next that was kept', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/thinned/' };
+  const at = (s: number) => T0 + s * S, HOUR = 3600, ends = 10 * S;
+  // of the first hour 10 s are kept: a.1 walks through them, b.1 is taken away in them, c.1 comes in them. The next hour's are kept too.
+  const changes: HistoryTransition[] = [
+    { at: at(4), nodes: [node('c.1', 'w.0', { roam: { ...roam, change: Uint8Array.of(1), since: at(4) } })], removed: [], samples: [] }, { at: at(9), nodes: [], removed: ['b.1'], samples: [] },
+  ];
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number; until?: number }) {
+    const second = m.at >= at(HOUR), start = second ? at(HOUR) : T0, nodes = [node('w.0', null), ...(second ? ['a.1'] : ['a.1', 'b.1']).map((id) => node(id, 'w.0', { roam }))], transitions = second ? [] : changes, next = second ? null : at(HOUR);
+    const last = Math.max(start + ends, Math.min(next ?? m.until!, m.until!)), moved = rowsKept(roamAt, nodes, transitions, Math.max(start, m.at), last, second ? last : start + ends);
+    const s: Seeked = { seq: m.seq, at: m.at, start, length: ends, next, nodes, samples: [], timeline: { from: start, transitions }, moved, ...(second ? {} : { thinned: true as const }) };
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const h = new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' });
+  const look = (from: number, to: number) => h.chunks(at(from) / TICK_US, at(to) / TICK_US, 200);
+  const shown = (s: number) => Object.fromEntries(movedBodies(at(s) / 1000, h).map((b) => { const is = b.at(at(s) / 1000); return [b.id, [Math.round(is.x), Math.round(is.z), is.speed, is.doing]]; }));
+  const stood = { 'a.1': [2000, 0, 0, 'stands'], 'c.1': [2000, 2000, 0, 'stands'] };
+  await look(5, 25);
+  assert.deepEqual(shown(7), { 'a.1': [1400, 0, 200, 'walks'], 'b.1': [1400, 0, 200, 'walks'], 'c.1': [1400, 2000, 200, 'waits'] });
+  assert.deepEqual(shown(20), stood);
+  await look(1800, 1820);
+  assert.deepEqual(shown(1810), stood);
+  await look(HOUR - 10, HOUR + 8);
+  assert.deepEqual(shown(HOUR - 5), stood, 'at the end of the hour too, once the next is read');
+  assert.equal(shown(HOUR + 5)['a.1'][0], (HOUR + 5) * SPEED, 'and from there on where that has it');
 });
 
 test('a whole copy of the world takes away what is not in it', () => {

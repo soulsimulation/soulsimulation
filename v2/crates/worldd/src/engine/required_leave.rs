@@ -191,8 +191,13 @@ fn may_begin(verdict: Judged) -> R<bool> {
         Judged::Clear => Ok(true),
         Judged::Pending => Ok(false),
         Judged::Refused(_) => Err(blocked()),
+        Judged::Failed => Err(refusal("member.leave-held", NOT_WORKED_OUT)),
     }
 }
+
+/// #10427: why a leave waits when whether its crew's part may come down could not be worked out: no ground to clear.
+const NOT_WORKED_OUT: &str = "how the part would come down here could not be worked out, so the crew still needs its \
+     carriers. Carry it elsewhere: the leave goes through once it is down";
 
 fn blocked() -> Refusal {
     refusal(
@@ -682,6 +687,7 @@ impl Engine {
         let tried = tried.map(|r| {
             r.map_err(|r| match self.departures.no_back.get(&crew) {
                 Some(why) => why.said(),
+                None if r.detail == NOT_WORKED_OUT => r,
                 None => refusal(r.name, blocked().detail),
             })
         });
