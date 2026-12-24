@@ -137,7 +137,7 @@ fn a_placed_thing_goes_while_it_stands_where_it_was_put() {
     );
     assert!(x(&w, new).is_some() && x(&w, key).is_some());
     // Gone altogether by now: there is nothing to take away, and what was changed of it is told.
-    let (mut w, room, new) = start();
+    let (mut w, _, new) = start();
     w.edit(vec![moved(new, -5)], None);
     w.foreign_by(soul(), new, Change::Remove { node: new });
     let r = undo(&mut w);
@@ -207,29 +207,6 @@ fn the_place_of_a_thing_that_goes_by_itself_is_always_taken_back() {
     assert_eq!((facts(&undo(&mut w)), x(&w, cr)), (vec![], Some(11)));
     assert_eq!(facts(&undo(&mut w)), []);
     assert_eq!(field(&w, key, FIELD), Some(Value::Uint(0)));
-}
-
-/// What a line drew along and let go of since stands where the world left it: that place is the world's too, until a Soul
-/// takes the thing from there.
-#[test]
-fn the_place_where_a_line_let_go_of_a_thing_is_taken_back() {
-    for carried in [false, true] {
-        let mut w = W::new(KEPT_MOST);
-        let (room, cr, _, _) = w.furnish(None);
-        w.edit(vec![moved(cr, 5)], None);
-        w.sets(cr, F_CALLS, runs(&w, 1));
-        let pose = spot(12, None).pose(room);
-        let from = pose.frame;
-        let node = cr;
-        w.foreign(cr, Change::Reparent { node, from, pose });
-        w.sets(cr, F_CALLS, Calls::default().to_value());
-        if carried {
-            carries(&mut w, cr, room, 20);
-        }
-        let stays = carried.then_some((cr, Fact::Place));
-        assert_eq!(facts(&undo(&mut w)), Vec::from_iter(stays));
-        assert_eq!(x(&w, cr), Some(if carried { 20 } else { 2 }));
-    }
 }
 
 /// What a line drew along and let go of since stands where the world left it: that place is the world's too, until a Soul

@@ -372,12 +372,7 @@ fn is_body(tree: &Tree, node: Id) -> bool {
 /// Who is in `node` now, at any depth, and what is there that was not among `within`: with `deep` at any depth too, else
 /// in it directly. A game begun on it since is no thing: it ends with what it is played on, as it does when that is
 /// removed by hand.
-fn others(
-    tree: &Tree,
-    node: Id,
-    within: &BTreeSet<Id>,
-    deep: bool,
-) -> (Option<Id>, Option<Id>) {
+fn others(tree: &Tree, node: Id, within: &BTreeSet<Id>, deep: bool) -> (Option<Id>, Option<Id>) {
     let top = tree.handle(node);
     let (mut who, mut what) = (None, None);
     let mut stack: Vec<_> = tree.handle(node).into_iter().collect();
