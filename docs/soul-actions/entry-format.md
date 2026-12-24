@@ -514,8 +514,8 @@ waits up to 4 s, looks for a way round, and after three of those is put down whe
 ground it needs, and nothing can be put down where it stands or is about to go (`ground-in-use`). Any rider stops it
 (`carrier:stop`); nobody gets on or off until it stands. While it goes, the thing's `steer` field (87) says who drives it,
 where to, and, while it waits, since when, until when at most, whether a way round is being looked for and for whom, where
-everybody may be told of that one. It has no other memory of its ride: a world started again in the middle goes on as it
-would have.
+everybody may be told of that one. It has no other memory of its ride: started again in
+the middle, a world has it go on from there, to where it was steered before when a later steer's way was still looked for.
 Getting on and off is only while it stands still, and only where the rider could stand (`level`, `shallow`) or swim
 (`deep_water`): `dismount(entry, {moving, spot})` answers with the code `moving` or `no_footing` and a reason naming the
 spot (`door`, `stairs`, `ladder`, `blocked`). The cases are `tools/entry/cases/vehicle.json`.
@@ -1062,7 +1062,9 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   A put, or a thing made into a place, is refused `place-blocked` when something loose on the same thing lies where it
   would go, with what lies there and the next step (take it away, then ask again) (#9806). What stands in a slot is not
   loose, and what the Soul could not take away itself bars nothing: a thing no hand carries, one that needs more hands
-  than its body has, one private to someone else. A set-down with no spot named goes to the middle of a top, so a slot there is
+  than its body has, one private to someone else. In a slot of several places (`places_mm`) it goes to the first free one
+  where nothing loose lies in its way, whoever's that is; only with something in the way at each is the first free one
+  judged so (#10329). A set-down with no spot named goes to the middle of a top, so a slot there is
   barred by the first cup set down: put a slot beside the middle where the top is also a place to set things on. The
   world asks this; the rules (`@souls/form-rules`) do not.
   A thing no hand carries (`motion.how` other than `one_hand` and `two_hands`) comes into a hand only by a form that
