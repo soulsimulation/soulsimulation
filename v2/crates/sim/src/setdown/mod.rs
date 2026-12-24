@@ -1931,22 +1931,16 @@ fn on_top(w: &mut World, a: &Ask, held: &Held) -> R<Choice> {
         let m = best.expect("four turns").1;
         let q = x.rot.then(yaw(m)?).map_err(err)?;
         let chosen = placed_bounds(tree, thing, q)?;
-        let h = chosen
-            .as_ref()
-            .map_or(held.high(), |b| (b.y1 - b.y0).max(LOW * 1000));
-        let half_root = turned(o.clear, q)?;
-        let near: Vec<&Foot> = all
-            .iter()
-            .filter(|f| f.y1 > y + 1_000 && f.y0 < y + h)
-            .collect();
+        // A footprint's half sizes along the top's own sides, µm.
+        let along = |clear: [i64; 2]| match m % 180_000 {
+            0 => (clear[0] * 1000, clear[1] * 1000),
+            _ => (clear[1] * 1000, clear[0] * 1000),
+        };
         // Where the thing would stand at `off` from the top's middle, with its bounds on the plan: none where a
-        // footprint of `clear` is not wholly on the top, or lies in one of the anchor's own boxes.
-        let at = |clear: [i64; 2], off: [i64; 2]| -> R<Option<(Vec3, Bounds)>> {
-            let (tu, tv) = if m % 180_000 == 0 {
-                (clear[0] * 1000, clear[1] * 1000)
-            } else {
-                (clear[1] * 1000, clear[0] * 1000)
-            };
+        // footprint of `clear` is not wholly on the top, or lies, `h` high, in one of the anchor's own boxes.
+        let at = |clear: [i64; 2], h: i64, off: [i64; 2]| -> R<Option<(Vec3, Bounds)>> {
+            let half_root = turned(clear, q)?;
+            let (tu, tv) = along(clear);
             if chosen.is_none() && (off[0].abs() + tu > half[0] || off[1].abs() + tv > half[1]) {
                 return Ok(None);
             }
@@ -2025,25 +2019,35 @@ fn on_top(w: &mut World, a: &Ask, held: &Held) -> R<Choice> {
         // The footprint asked to lie wholly on the top: the thing's. One known by its entry's size alone that has no room
         // there even with nothing on it goes on as one of no size does, and is kept off by no other of that sort: such a
         // top is the narrow part a table's boxes know (its leg), or a door's edge, and one thing would fill it.
-        let mut clear = o.clear;
+        let (mut clear, mut h) = match &chosen {
+            Some(b) => (o.clear, (b.y1 - b.y0).max(LOW * 1000)),
+            None => (o.clear, held.high()),
+        };
         let mut fits = true;
         if let Some(b) = bulk {
+            let (tu, tv) = along(b.half);
             fits = false;
-            for (_, _, off) in &spots {
-                if at(b.half, *off)?.is_some() {
-                    fits = true;
-                    break;
+            if tu <= half[0] && tv <= half[1] {
+                for (_, _, off) in &spots {
+                    if at(b.half, h, *off)?.is_some() {
+                        fits = true;
+                        break;
+                    }
                 }
             }
             if !fits {
-                clear = [0, 0];
+                (clear, h) = ([0, 0], LOW * 1000);
             }
         }
+        let near: Vec<&Foot> = all
+            .iter()
+            .filter(|f| f.y1 > y + 1_000 && f.y0 < y + h && (fits || !f.sized))
+            .collect();
         for &(ring, k, off) in &spots {
-            let Some((p, (lo, hi))) = at(clear, off)? else {
+            let Some((p, (lo, hi))) = at(clear, h, off)? else {
                 continue;
             };
-            if near.iter().any(|f| (fits || !f.sized) && f.meets(lo, hi)) {
+            if near.iter().any(|f| f.meets(lo, hi)) {
                 continue;
             }
             let parent = admitting(w, anchor)?;

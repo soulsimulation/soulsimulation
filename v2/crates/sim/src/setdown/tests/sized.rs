@@ -207,6 +207,15 @@ fn a_top_too_small_for_one_thing_is_never_full() {
     for next in ["cup", "book", "tub", "saucer"] {
         assert_eq!(on(&mut e, holder, next, table), first, "{next}");
     }
+    // A door's edge under a lintel 60 mm above it: a tub goes there as it did.
+    let far = spot().plus(Vec3::new(0, 0, 8_000_000)).unwrap();
+    let (holder, edge) = tiered(&mut e, far, &[[0, 0, 400, 20, 0, 0, 720]], 720);
+    let row = [0, 0, 600, 60, 0, 780, 1000].map(Value::Uint).to_vec();
+    let lintel = Value::Array(vec![Value::Array(row)]);
+    let (kind, g, at) = (e.names[3].clone(), e.ground, e.pos(edge));
+    let lintel = BTreeMap::from([(crate::ground::scene::F_SOLIDS, lintel)]);
+    e.create_with(kind, g, at, g, lintel);
+    assert_eq!(on(&mut e, holder, "tub", edge).y, 720_000);
 }
 
 /// What the world itself puts down always comes down: a thing left behind amid cups that leave no place goes where it

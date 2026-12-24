@@ -14,7 +14,7 @@ const BOOK: &str = r#"{ "format": "souls-entry/1", "kind": "test:book", "owner":
   "motion": { "how": "one_hand" }, "loose": { "ever": true }, "geometry": { "bounds_mm": [460, 60, 320] } }"#;
 /// Wide and high enough to leave no place beside it, and a hand can carry it: it has no boxes, so one walks through.
 const TUB: &str = r#"{ "format": "souls-entry/1", "kind": "test:tub", "owner": "thing",
-  "motion": { "how": "two_hands" }, "loose": { "ever": true }, "geometry": { "bounds_mm": [2100, 300, 2100] } }"#;
+  "motion": { "how": "one_hand" }, "loose": { "ever": true }, "geometry": { "bounds_mm": [2100, 300, 2100] } }"#;
 
 fn shipped(file: &str) -> String {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -39,9 +39,13 @@ async fn a_second_cup_stands_beside_the_first_and_beside_a_book_in_its_place() {
         ("three", "eden:coffee_mug", At::Ground(-28, 31)),
     ];
     let mut r = room_of("second-cup", &kinds, &things).await;
-    for (cup, desk) in [("one", "bare"), ("two", "bare"), ("three", "desk")] {
+    for (cup, desk, x) in [
+        ("one", "bare", -26),
+        ("two", "bare", -26),
+        ("three", "desk", -30),
+    ] {
         r.done(0, "eden:take", cup, &[]);
-        r.done(0, "eden:walk", desk, &[]);
+        r.walk(0, x, 28);
         r.set_on(0, cup, desk);
         assert_eq!(r.at(cup).y, 750_000, "{cup} on the top");
     }
