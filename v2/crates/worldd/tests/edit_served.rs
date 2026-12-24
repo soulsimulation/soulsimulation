@@ -7656,8 +7656,11 @@ fn left_the_world(w: &Seeded, body: Id, what: &str) {
 
 /// The crews on part `id` (its children of the crew's kind) and how many of them are kept holds (B18's `F_KEPT`).
 fn crews_on(w: &Seeded, id: Id) -> (usize, usize) {
-    let (copy, _) = served_copy(w);
-    let t = copy.tree();
+    crews_in(served_copy(w).0.tree(), id)
+}
+
+/// [`crews_on`] in `t`, a copy of the world.
+fn crews_in(t: &replica::tree::Tree, id: Id) -> (usize, usize) {
     let crews: Vec<_> = t
         .children(t.handle(id).unwrap())
         .unwrap_or(&[])

@@ -1817,8 +1817,11 @@ fn a_crew_kept_from_carrying_its_beam_says_why_and_goes_on_when_the_way_is_clear
 
 /// What build `activity` says it waits for now, as a member's look reads it off its node.
 pub(super) fn build_says(w: &Seeded, activity: Id) -> Option<String> {
-    let live = served_copy(w).0;
-    let tree = live.tree();
+    says_in(served_copy(w).0.tree(), activity)
+}
+
+/// [`build_says`] in `tree`, a copy of the world.
+pub(super) fn says_in(tree: &replica::tree::Tree, activity: Id) -> Option<String> {
     let node = tree.node(tree.handle(activity)?)?;
     match node.fields().get(&sim::activity::F_MEMBER_WAIT) {
         Some(Value::Map(f)) => match (f.get(&2), f.get(&3)) {

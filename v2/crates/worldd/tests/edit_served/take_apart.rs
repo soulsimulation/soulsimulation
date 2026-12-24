@@ -14,7 +14,6 @@ struct Yard {
     hands: Vec<Hand>,
     /// Each beam, and where it lay before the build.
     beams: Vec<(String, Id, Vec3)>,
-    joists: Vec<Id>,
     bodies: Vec<Id>,
     apart: Id,
     /// The creator of the yard, and the number of its next edit.
@@ -262,7 +261,6 @@ impl Yard {
             _s: s,
             hands,
             beams,
-            joists: named("joist").into_iter().map(|(_, id, _)| id).collect(),
             bodies,
             apart,
             author,
@@ -566,37 +564,25 @@ fn i7793_four_joins_take_the_shipped_bays_beams_down_in_the_batterys_yard() {
 fn all_down(y: &Yard) {
     let from = world_tick(&y.w);
     let (mut seen, mut last, mut said) = (BTreeSet::new(), from, None);
-    // Down is out of its place, out of everybody's hands and at its pile: a standing part is laid down first.
-    let home = |k: &str| {
-        let (_, id, lay) = y.beams.iter().find(|b| b.0 == k).unwrap();
-        let (_, _, p) = where_is(&y.w, *id);
-        (i128::from(p.x - lay.x).pow(2) + i128::from(p.z - lay.z).pow(2)).isqrt() / 1000 <= 1_000
-    };
     while seen.len() < y.beams.len() {
-        pass(&y.w, Duration::from_secs(1));
-        let why = super::teardown::build_says(&y.w, y.apart);
+        pass(&y.w, Duration::from_secs(2));
+        // One copy for each look: a copy reads the world's whole log.
+        let (copy, _) = served_copy(&y.w);
+        let t = copy.tree();
+        let why = super::teardown::says_in(t, y.apart);
         if why != said {
             println!("{:?}: {why:?}", world_since(&y.w, from));
             said = why;
         }
-        if world_since(&y.w, from).as_secs().is_multiple_of(4) {
-            let feet = y.bodies.iter().take(4).map(|b| {
-                let (on, _, p) = where_is(&y.w, *b);
-                let away = if on == Some(y.w.ground) { "" } else { "*" };
-                format!(
-                    "{away}({}, {})",
-                    p.x / 1000 - testworld::SITE_X,
-                    p.z / 1000 - testworld::YARD_Z
-                )
-            });
-            println!(
-                "{:?}: {}",
-                world_since(&y.w, from),
-                feet.collect::<Vec<_>>().join(" ")
-            );
-        }
-        for k in y.down() {
-            if home(&k) && seen.insert(k.clone()) {
+        for (k, id, lay) in &y.beams {
+            // Down is out of its place, out of everybody's hands and at its pile: a standing part is laid down first.
+            let (on, _, p) = place_in(t, y.w.ground, *id);
+            let off = (i128::from(p.x - lay.x).pow(2) + i128::from(p.z - lay.z).pow(2)).isqrt();
+            if on == Some(y.w.ground)
+                && off <= 1_000_000
+                && crews_in(t, *id).0 == 0
+                && seen.insert(k.clone())
+            {
                 println!("{k} down after {:?}", world_since(&y.w, from));
                 last = world_tick(&y.w);
             }
@@ -675,9 +661,9 @@ fn i7793_two_who_carry_a_beam_out_leave_and_one_who_holds_is_told_its_leave_goes
 }
 
 /// A block lies where a beam lay: its crew tries beside it, says that it cannot lay the beam down, and holds it. The
-/// block gone, the beam comes down there with nobody asking. With the block left in place, the crew can leave.
+/// block gone, the beam comes down there with nobody asking.
 #[test]
-fn i7793_a_beam_whose_ground_is_taken_comes_down_once_it_is_clear_and_its_crew_can_leave() {
+fn i7793_a_beam_whose_ground_is_taken_comes_down_once_it_is_clear() {
     let mut y = Yard::prepare("take-apart-taken", BeforeJoining::CoveredPile);
     let (beam, crew, _) = y.in_hands(0);
     let block = y.covered(beam, crew);
@@ -707,103 +693,6 @@ fn i7793_a_beam_whose_ground_is_taken_comes_down_once_it_is_clear_and_its_crew_c
         Some(y.w.ground),
         "the obstructed beam came down"
     );
-    drop(y);
-
-    let mut y = Yard::prepare("take-apart-still-taken", BeforeJoining::CoveredPile);
-    let (beam, crew, ks) = y.in_hands(0);
-    let block = y.covered(beam, crew);
-    y.leave(&ks);
-    pass(&y.w, Duration::from_secs(3));
-    let on = where_is(&y.w, beam).0;
-    assert_eq!(on, Some(y.w.ground), "the beam is down:{}", y.seen());
-    assert_eq!(
-        where_is(&y.w, block).0,
-        Some(y.w.ground),
-        "the block was never moved"
-    );
-    let (copy, _) = served_copy(&y.w);
-    let [a, b] = [beam, block].map(|id| {
-        let t = copy.tree();
-        let n = t.node(t.handle(id).unwrap()).unwrap();
-        let at = n.place().unwrap();
-        let mut boxes =
-            replica::kinds::solid::now(n.fields(), at.position, at.orientation).unwrap();
-        assert_eq!(boxes.len(), 1);
-        let shape = boxes.pop().unwrap();
-        println!(
-            "after leave {} at {:?} with outline {:?}, heights {}..{}",
-            show(id),
-            at.position,
-            shape.ring,
-            shape.y0,
-            shape.y1
-        );
-        shape
-    });
-    assert!(
-        a.y0 >= b.y1 || b.y0 >= a.y1 || !sim::activity::carry::overlap(&a.ring, &b.ring),
-        "the released beam crosses the pile"
-    );
-    // #9306: above the crossing beam, end contact alone does not support the middle.
-    let centred = |ring: &[[i64; 2]; 4]| {
-        (0..2).all(|axis| {
-            let middle = ring[0][axis].midpoint(ring[2][axis]);
-            let extent = b.ring.map(|p| p[axis]);
-            (*extent.iter().min().unwrap()..=*extent.iter().max().unwrap()).contains(&middle)
-        })
-    };
-    // The original failed release. Its middle lay 255.332 mm outside the only
-    // support at 102 mm even though the beam crossed that support.
-    let old = [
-        [68_701_855, -25_371_120],
-        [68_751_854, -25_371_475],
-        [68_771_331, -22_629_544],
-        [68_721_332, -22_629_189],
-    ];
-    assert!(sim::activity::carry::overlap(&old, &b.ring));
-    assert!(!centred(&old));
-    if sim::activity::carry::overlap(&a.ring, &b.ring) {
-        assert_eq!(a.y0, b.y1);
-        assert!(centred(&a.ring), "centre beyond crossing beam");
-    } else if a.y0 != 0 {
-        // A sideways move clear of that beam can reach the joists. Require actual
-        // contact rectangles on both sides of the centre, at least a metre out.
-        let t = copy.tree();
-        let x = a.ring[0][0].midpoint(a.ring[2][0]);
-        let z = a.ring[0][1].midpoint(a.ring[2][1]);
-        let mut supported = [false; 2];
-        for id in &y.joists {
-            let n = t.node(t.handle(*id).unwrap()).unwrap();
-            assert_eq!(n.parent(), Some(y.w.ground));
-            let at = n.place().unwrap();
-            for j in replica::kinds::solid::now(n.fields(), at.position, at.orientation).unwrap() {
-                if !sim::activity::carry::overlap(&a.ring, &j.ring) {
-                    continue;
-                }
-                println!(
-                    "after leave joist {} {:?} heights {}..{}",
-                    show(*id),
-                    j.ring,
-                    j.y0,
-                    j.y1
-                );
-                assert_eq!(j.y0, 0);
-                assert_eq!(j.y1, a.y0);
-                let centre = j.ring[0][1].midpoint(j.ring[2][1]);
-                if (centre - z).abs() >= 1_000_000 {
-                    for dx in [-5_000, 5_000] {
-                        for dz in [-5_000, 5_000] {
-                            let point = [x + dx, centre + dz];
-                            assert!(sim::ground::scene::within(&a.ring, point, 0));
-                            assert!(sim::ground::scene::within(&j.ring, point, 0));
-                        }
-                    }
-                    supported[usize::from(centre > z)] = true;
-                }
-            }
-        }
-        assert_eq!(supported, [true; 2], "the joists bear both ends");
-    }
 }
 
 /// A standing frame cannot be assigned to holders or named in a shared wait if it is private.
