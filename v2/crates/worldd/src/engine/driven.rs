@@ -249,8 +249,8 @@ fn radius(c: &Controller, body: Id) -> i64 {
 
 /// What a thing's entry says of being driven over level ground.
 struct Says {
-    /// The drive seat's number, in the entry's order.
-    seat: u64,
+    /// The number of the place it is driven from, in the entry's order.
+    drive: u64,
     speed: i64,
     turn: Option<i64>,
     /// Half its width and half its length, by its bounds, µm.
@@ -268,14 +268,14 @@ fn says(entry: &Json) -> Option<Says> {
     };
     let drive = v.get("drive").and_then(Json::str)?;
     let slots = entry.get("slots").and_then(Json::obj)?;
-    let seat = (1u64..).zip(slots).find(|(_, (s, _))| s == drive)?.0;
+    let drive = (1u64..).zip(slots).find(|(_, (s, _))| s == drive)?.0;
     let bounds = entry.get("geometry").and_then(|g| g.get("bounds_mm"));
     let half = match bounds.and_then(Json::arr) {
         Some([x, _, z]) => um(x).zip(um(z)).map(|(x, z)| [x / 2, z / 2]),
         _ => None,
     };
     Some(Says {
-        seat,
+        drive,
         speed: v.get("speed_mm_s").and_then(um)?,
         turn: v.get("turn_mm").and_then(um),
         half,
@@ -293,9 +293,9 @@ fn about([x, z]: Xz) -> sim::ground::scene::Solid {
     }
 }
 
-/// The steer of thing `thing` whose drive seat is slot `seat`, and what it is to the ground.
+/// A driven thing: the number of the place it is driven from, and what it is to the ground.
 struct Driven {
-    seat: u64,
+    drive: u64,
     make: Make,
     /// Where it was placed, on the open ground.
     at: Pose,
@@ -347,7 +347,7 @@ impl Engine {
         let front = place.orientation.rotate(Vec3::new(1 << 20, 0, 0));
         let front = front.map_err(|e| not(&format!("is turned no way: {e:?}")))?;
         Ok(Driven {
-            seat: says.seat,
+            drive: says.drive,
             make,
             at: Pose {
                 at: [place.position.x, place.position.z],
@@ -887,7 +887,7 @@ impl Engine {
             return Err(refusal(
                 "not-aboard",
                 format!(
-                    "{} is not seated in {}; next: get into its drive seat, then steer it",
+                    "{} is not aboard {}; next: sit down where it is driven from, then steer it",
                     show(a.body),
                     show(id)
                 ),
@@ -904,11 +904,11 @@ impl Engine {
             return Ok(());
         }
         let driven = self.driven(live, id, town.ground)?;
-        if slots.in_place(id, driven.seat) != Some((a.body, true)) {
+        if slots.in_place(id, driven.drive) != Some((a.body, true)) {
             return Err(refusal(
-                "not-in-drive-seat",
+                "not-its-driver",
                 format!(
-                    "{} is a passenger: whoever sits in the drive seat of {} steers it; any rider may carrier:stop it",
+                    "{} is a passenger: whoever sits where {} is driven from steers it; any rider may carrier:stop it",
                     show(a.body),
                     show(id)
                 ),

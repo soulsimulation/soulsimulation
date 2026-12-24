@@ -494,16 +494,23 @@ pub fn pose_of(table: &Table, placed: i64, phase: Micros) -> Pose {
     }
 }
 
+/// One of the guide's squares, and the same with what is to be read next: the least the whole way can be, how far it is.
+type Square = (i64, i64);
+type Next = Reverse<(i64, i64, Square)>;
+
+/// The squares next to a square.
+const ROUND: [Square; 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
+
 /// How far each square of the ground about a point is from it, the way the thing's middle can go: read from the point
 /// toward where it is asked for, and no farther.
 struct Guide {
     to: Xz,
     toward: (i64, i64),
-    open: BinaryHeap<Reverse<(i64, i64, (i64, i64))>>,
-    best: BTreeMap<(i64, i64), i64>,
-    done: BTreeMap<(i64, i64), i64>,
+    open: BinaryHeap<Next>,
+    best: BTreeMap<Square, i64>,
+    done: BTreeMap<Square, i64>,
     /// Whether a square is free, asked once.
-    free: BTreeMap<(i64, i64), bool>,
+    free: BTreeMap<Square, bool>,
 }
 
 /// The least way between two squares, all of them free: straight and across.
@@ -511,6 +518,21 @@ fn least(a: (i64, i64), b: (i64, i64)) -> i64 {
     let [x, z] = [(a.0 - b.0).abs(), (a.1 - b.1).abs()];
     let (most, least) = (x.max(z), x.min(z));
     (most - least) * 1000 + least * 1414
+}
+
+/// How many squares away the nearest one with room for a round as wide as the thing may be from where the thing stands.
+fn beyond(make: &Make) -> i64 {
+    make.half[0] / SQUARE + 1
+}
+
+/// The squares within `n` of one, itself left out, the nearest first.
+fn within(n: i64) -> Vec<Square> {
+    let mut out: Vec<Square> = (-n..=n)
+        .flat_map(|x| (-n..=n).map(move |z| (x, z)))
+        .filter(|s| *s != (0, 0))
+        .collect();
+    out.sort_by_key(|s| (least((0, 0), *s), *s));
+    out
 }
 
 impl Guide {
@@ -537,15 +559,16 @@ impl Guide {
         [self.to[0] + s.0 * SQUARE, self.to[1] + s.1 * SQUARE]
     }
 
-    /// Whether the round that fits in the thing, whichever way it is turned, has room at square `s`.
+    /// Whether a round as wide as the thing has room at square `s`: it goes along its length, so its width is what its
+    /// way needs, however short it is.
     fn free(&mut self, ground: &Ground, make: &Make, s: (i64, i64)) -> bool {
         if let Some(f) = self.free.get(&s) {
             return *f;
         }
         let m = self.middle(s);
-        let round = make.half[0].min(make.half[1]) - COVERS;
+        let round = make.half[0] - COVERS;
         let ring = [[0, 1], [1, 0], [0, -1], [-1, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]];
-        let least = make.half[0].min(make.half[1]);
+        let least = make.half[0];
         let free = ground.open(m)
             && (ground.about.iter()).all(|(q, r)| len([m[0] - q[0], m[1] - q[1]]) >= r + least)
             && (round <= 0
@@ -569,9 +592,13 @@ impl Guide {
             }
             *left = left.checked_sub(1)?;
             self.done.insert(at, g);
-            for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+            // Beside a wall a thing has room as it is turned there and a round has none: from such a point it is read on
+            // from the nearest squares that have.
+            let wide = at == (0, 0) && !self.free(ground, make, at);
+            let round = if wide { within(beyond(make)) } else { ROUND.to_vec() };
+            for (x, z) in round {
                 let next = (at.0 + x, at.1 + z);
-                let g = g + if x != 0 && z != 0 { 1414 } else { 1000 };
+                let g = g + least((0, 0), (x, z));
                 if self.done.contains_key(&next)
                     || self.best.get(&next).is_some_and(|b| *b <= g)
                     || !self.free(ground, make, next)
@@ -591,12 +618,9 @@ impl Guide {
     /// How far `p` is, µm, by its square or the nearest one beside it that is reached.
     fn at(&mut self, ground: &Ground, make: &Make, p: Xz, left: &mut usize) -> Option<(i64, (i64, i64))> {
         let s = self.square(p);
-        let mut round = vec![s];
-        for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
-            round.push((s.0 + x, s.1 + z));
-        }
-        // A pose with room can lie on a square whose middle has none.
-        for s in round {
+        // A pose with room can lie on a square whose middle has none, or where a round as wide as the thing has none.
+        for (x, z) in [(0, 0)].into_iter().chain(within(beyond(make))) {
+            let s = (s.0 + x, s.1 + z);
             if (s == (0, 0) || self.free(ground, make, s))
                 && let Some(d) = self.far(ground, make, s, left)
             {
@@ -620,8 +644,7 @@ impl Guide {
             if next * SQUARE > 64_000_000 {
                 break;
             }
-            let round = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
-            let down = round
+            let down = ROUND
                 .iter()
                 .map(|(x, z)| (s.0 + x, s.1 + z))
                 .filter_map(|n| Some((*self.done.get(&n)?, n)))
@@ -706,7 +729,7 @@ impl Seek {
                 return self.ended();
             };
             self.tries -= 1;
-            if let Some(way) = self.from_here(k) {
+            if let Some(way) = self.onward(k) {
                 return Some(if self.short {
                     Found::None(way.last().map(|p| p.at))
                 } else {
@@ -746,7 +769,7 @@ impl Seek {
     }
 
     /// Tries on from pose `k`: the whole way, when one step from it ends there.
-    fn from_here(&mut self, k: usize) -> Option<Vec<Pose>> {
+    fn onward(&mut self, k: usize) -> Option<Vec<Pose>> {
         let (pose, gone, back) = (self.tried[k].pose, self.tried[k].gone, self.tried[k].back);
         if self.there(pose) {
             return Some(self.way(k));
