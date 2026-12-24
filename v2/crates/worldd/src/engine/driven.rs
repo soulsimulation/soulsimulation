@@ -694,8 +694,7 @@ impl Engine {
             return;
         }
         // Where it stood last on this course: where its clock went on from there, or its start.
-        let stood = d.course.going.clock.and_then(|k| d.going.table.phase(k.since).ok());
-        if phase - stood.map_or(0, |(p, _)| p) > GONE_ON {
+        if phase - d.course.going.clock.map_or(0, |k| k.phase) > GONE_ON {
             d.order.ways = 0;
         }
         let by = met.map_or(Micros::MAX / 4, |m| m.0);
