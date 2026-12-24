@@ -11,6 +11,8 @@ struct Build {
     setup: Hand,
     hands: [Hand; 2],
     activity: Id,
+    /// The site's second bay, when it has two.
+    beside: Option<Id>,
     part: Id,
     joins: [(Id, Cause); 2],
 }
@@ -47,21 +49,44 @@ fn frame_world(d: &Path, turned: bool) -> String {
     facts.to_json()
 }
 
+const BESIDE: &str = "site-bay-e";
+/// `facts` with a second bay 4 m east of the site's.
+fn second_bay(facts: &str) -> String {
+    let mut facts = json::parse(facts).unwrap();
+    let json::Value::Obj(top) = &mut facts else {
+        panic!("facts")
+    };
+    let json::Value::Arr(things) = &mut top.iter_mut().find(|(k, _)| k == "things").unwrap().1
+    else {
+        panic!("things")
+    };
+    let mut bay = things
+        .iter()
+        .find(|t| t.get("id").and_then(json::Value::str) == Some("site-bay"))
+        .unwrap()
+        .clone();
+    set(&mut bay, "id", json::Value::s(BESIDE));
+    set(&mut bay, "pose", json::parse("[69000,0,-24000,0]").unwrap());
+    things.push(bay);
+    facts.to_json()
+}
+
 fn joined(tag: &str, shade: bool, ground: bool) -> Build {
     setup(tag, shade, ground, 1, (64, -31))
 }
-fn setup(tag: &str, shade: bool, ground: bool, most: i64, start: (i64, i64)) -> Build {
-    setup_stock(tag, shade, ground, most, start, false)
+/// `bays`: how many rack bays the site has, 1 or 2 side by side.
+fn setup(tag: &str, shade: bool, ground: bool, bays: i64, start: (i64, i64)) -> Build {
+    setup_stock(tag, shade, ground, bays, start, false)
 }
 fn setup_stock(
     tag: &str,
     shade: bool,
     ground: bool,
-    most: i64,
+    bays: i64,
     start: (i64, i64),
     only_bents: bool,
 ) -> Build {
-    setup_hold(tag, shade, ground, most, start, only_bents, None)
+    setup_hold(tag, shade, ground, bays, start, only_bents, None)
 }
 /// [`setup_stock`] with `hold`, when given: the stock's entry's `crew.hold_mm` (#9091), and whether the site's bay is
 /// turned a half turn ([`frame_world`]).
@@ -69,7 +94,7 @@ fn setup_hold(
     tag: &str,
     shade: bool,
     ground: bool,
-    most: i64,
+    bays: i64,
     start: (i64, i64),
     only_bents: bool,
     hold: Option<([[i64; 3]; 2], bool)>,
@@ -90,6 +115,7 @@ fn setup_hold(
             "yard-frame-1",
         )
     };
+    let facts = if bays == 2 { second_bay(&facts) } else { facts };
     // Keep the outward sweep clear of loose parts. The third member supplies
     // the obstruction and walks away under their own command.
     let facts = if only_bents {
@@ -117,10 +143,7 @@ fn setup_hold(
     set(
         &mut e,
         "children",
-        json::parse(&format!(
-            r#"{{"build":{{"kind":"mars:carry_activity","most":{most}}}}}"#
-        ))
-        .unwrap(),
+        json::parse(r#"{"build":{"kind":"mars:carry_activity","most":1}}"#).unwrap(),
     );
     std::fs::write(plan, e.to_json()).unwrap();
     if let Some(([l, r], _)) = hold {
@@ -188,6 +211,7 @@ fn setup_hold(
         setup,
         hands,
         activity,
+        beside: nodes.get(BESIDE).copied(),
         part: nodes[stock],
         joins,
     }
@@ -483,12 +507,13 @@ fn leaving_a_build_ends_the_walk_and_its_authority() {
 fn a_second_scope_cannot_walk_the_first_crew_off_its_stations() {
     let mut b = setup("ms-two", false, false, 2, (64, -31));
     let w = &b.w;
-    let parent = where_is(w, b.activity).0.unwrap();
-    let p = b.setup.act(
-        "activity:propose",
-        parent,
-        BTreeMap::from([(1, pinned_activity(w, "mars:carry_activity"))]),
-    );
+    // #10278: the first crew's own bay takes no second build; the bay beside it does.
+    let first = where_is(w, b.activity).0.unwrap();
+    let parent = b.beside.unwrap();
+    let ask = BTreeMap::from([(1, pinned_activity(w, "mars:carry_activity"))]);
+    let p = b.setup.act("activity:propose", first, ask.clone());
+    assert_eq!(p.reason, "activity-open-here", "{p:?}");
+    let p = b.setup.act("activity:propose", parent, ask);
     assert_eq!(p.kind, 1, "another build {p:?}");
     let other = created_by(w, &p.entries, "mars:carry_activity@");
     at_child(w, b.activity, 10);
