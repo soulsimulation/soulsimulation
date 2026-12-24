@@ -130,7 +130,11 @@ async fn a_cup_put_next_to_one_in_a_place_or_loose_in_one_stands_on_the_same_top
             assert!(x >= 90 || z >= 90, "{a} in {b}: ({x}, {z}) mm");
         }
     }
-    // LAST PLACE
+    // The place in the middle has something loose in it: a mug put on goes to the one still free.
+    r.walk(0, -30, 30);
+    r.done(0, "eden:take", "last", &[]);
+    r.done(0, "eden:put_on", "sawhorse", &[]);
+    assert_eq!(r.at("last").x, 625_000, "in the last place");
 }
 
 #[tokio::test(flavor = "multi_thread")]
