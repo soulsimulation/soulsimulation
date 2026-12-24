@@ -5,7 +5,7 @@
 //! `v2/tools/bench/hostile`. A flood of mailbox frames, an agent's or a page's, makes a bounded number of calls to the
 //! directory and is answered busy for the rest (#6585).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -431,11 +431,14 @@ async fn a6585_a_sockets_mailbox_flood_makes_a_bounded_number_of_calls() {
     set_mailbox(&gw, addr);
     let mut f = connect(&url, flood.reveal()).await;
     let mut h = connect(&url, honest.reveal()).await;
-    let (mut busy, mut replied) = (0, 0);
-    let mut count = |t: &str| match t {
-        mailbox::BUSY => busy += 1,
-        t if t.starts_with(r#"{"reply""#) => replied += 1,
-        t => panic!("an unexpected frame: {t}"),
+    let (mut refused, mut replied) = (BTreeSet::new(), 0);
+    let mut count = |t: &str| match t
+        .strip_prefix(r#"{"mailbox":{"refused":"mailbox.busy","of":"now","n":"#)
+        .and_then(|t| t.strip_suffix("}}"))
+    {
+        Some(n) => assert!(refused.insert(n.parse::<usize>().unwrap()), "{t} twice"),
+        None if t.starts_with(r#"{"reply""#) => replied += 1,
+        None => panic!("an unexpected frame: {t}"),
     };
     let sent = 1000;
     for n in 0..sent {
@@ -471,7 +474,9 @@ async fn a6585_a_sockets_mailbox_flood_makes_a_bounded_number_of_calls() {
     let most = seen.most(&soul(1).to_text());
     assert!(most <= mailbox::SOCKET_CALLS, "{most} at once");
     assert_eq!(replied, calls, "each call's answer goes back to the socket");
-    assert_eq!(busy, sent - calls, "the rest answered busy");
+    let busy = refused.len();
+    assert_eq!(busy, sent - calls, "the rest answered busy, each by its own n");
+    assert!(refused.iter().all(|n| *n < sent) && !refused.contains(&0));
     assert_eq!(gw.mailbox_calls.refused(), (sent - calls) as u64);
     let line = gw.mailbox_calls.minute_line().unwrap();
     assert!(
