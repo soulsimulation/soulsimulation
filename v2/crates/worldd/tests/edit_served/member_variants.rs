@@ -1488,6 +1488,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             placed.len()
         );
         row.now = world_tick(&w);
+        let meets = v.meets.map(|m| (m, author, socket.as_path()));
         no_rest(
             name,
             &w,
@@ -1495,8 +1496,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             &bodies,
             parent,
             carriers.keys().copied(),
-            (v.back_taken, v.no_aside),
-            v.meets.map(|m| (m, author, socket.as_path())),
+            (v.back_taken, v.no_aside, meets),
         );
         return;
     }
@@ -1659,8 +1659,7 @@ fn no_rest(
     bodies: &[Id; 6],
     parent: Id,
     crews: impl Iterator<Item = Id>,
-    (back_taken, no_aside): (bool, bool),
-    meets: Option<Met<'_>>,
+    (back_taken, no_aside, meets): (bool, bool, Option<Met<'_>>),
 ) {
     use super::member_wait::leave_wire;
     use worldd::engine::{holds_on, steps::pending_member_leave_answers};
@@ -1938,8 +1937,7 @@ fn no_rest(
         let holds = || {
             let copy = served_copy(w).0;
             let t = copy.tree();
-            t.handle(child).is_some()
-                && in_slot(t, child, sim::activity::carry::SLOT) == Some(load)
+            t.handle(child).is_some() && in_slot(t, child, sim::activity::carry::SLOT) == Some(load)
         };
         for _ in 0..60 {
             if !laid_aside || !holds() {
