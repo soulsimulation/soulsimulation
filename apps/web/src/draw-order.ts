@@ -12,6 +12,8 @@ export const drawOrder = {
   step: 0.25,
   /** The nearest `count` instances of a pool in view and within `within` metres draw with each triangle cut into `detail`² . */
   round: { count: 0, within: 0, detail: 3 },
+  /** Of those, at most `count` whose radius is more than `size` of their distance: so large in the picture that the cuts above show. */
+  finest: { count: 0, size: 0.09, detail: 8 },
   /** One pool's order, and the pools as one run: set by InstanceOrder.ts, which comes with the look's code. A material is only
    *  ever added by that code, so they are there whenever `materials` is not empty. */
   make: null as ((capacity: number) => InstanceOrder) | null,

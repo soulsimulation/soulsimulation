@@ -13,6 +13,11 @@ export const orbs = {
   roundWithin: 60,
   /** Each triangle of that shape becomes this many squared. */
   roundDetail: 3,
+  /** Of those, at most this many of each pool whose radius is more than `finestSize` of their distance draw with their
+   *  triangles cut into `finestDetail` squared. At 0.09 a body is some 200 pixels wide, where both cuts look round. */
+  finestNearest: 0,
+  finestSize: 0.09,
+  finestDetail: 8,
 };
 registerGlassFilm('orbs', 200, (record) => record.orbs);
 
@@ -24,7 +29,7 @@ registerLookPatch({
 registerLookFrame({
   id: 'orbs-order',
   frame({ camera, record: { orbs: v }, changed }) {
-    if (changed) { drawOrder.step = v.sortEvery; Object.assign(drawOrder.round, { count: v.roundNearest, within: v.roundWithin, detail: v.roundDetail }); }
+    if (changed) { drawOrder.step = v.sortEvery; Object.assign(drawOrder.round, { count: v.roundNearest, within: v.roundWithin, detail: v.roundDetail }); Object.assign(drawOrder.finest, { count: v.finestNearest, size: v.finestSize, detail: v.finestDetail }); }
     if (drawOrder.materials.size) { camera.getWorldPosition(drawOrder.eye); camera.getWorldDirection(drawOrder.forward); }
   },
 });

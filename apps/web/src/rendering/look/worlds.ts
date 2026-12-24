@@ -38,7 +38,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
       thickness: 0.2, edge: 1, covered: 0.05, tilt: 0.4, waves: 0.25, lip: 0.6, dust: 0.12, dustWidth: 0.12, body: 0.8, insideSoft: 1.6 },
 
     // round glass, #9595
-    orbs: { centre: 0.08, rim: 1.32, power: 3, shine: 1.4, mirrorCentre: 0.1, glowByDay: 0, sortEvery: 0.25, roundNearest: tiered(24, 0) },
+    orbs: { centre: 0.08, rim: 1.32, power: 3, shine: 1.4, mirrorCentre: 0.1, glowByDay: 0, sortEvery: 0.25, roundNearest: tiered(24, 0), finestNearest: tiered(3, 0) },
 
     // mirrored surroundings, #9596
     reflections: { orbs: tiered(true, false), strength: 2.5, floor: -2.2 },

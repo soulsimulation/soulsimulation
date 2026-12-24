@@ -15,12 +15,15 @@ const ASIDE = 0.35;
 const AGAIN = 15;
 
 const box = new THREE.Box3(), corner = new THREE.Vector3(), middle = new THREE.Vector3();
-const copies = new WeakMap<THREE.BufferGeometry, { detail: number; geometry: THREE.BufferGeometry }>();
+const copies = new WeakMap<THREE.BufferGeometry, Map<number, THREE.BufferGeometry>>();
 /** Kept with its original: a lamp that dims moves its body to another pool of the same shape. */
 function roundCopy(geometry: THREE.BufferGeometry, detail: number): THREE.BufferGeometry {
-  const known = copies.get(geometry); if (known?.detail === detail) return known.geometry;
-  const made = rounder(geometry, detail); known?.geometry.dispose(); copies.set(geometry, { detail, geometry: made });
-  if (!known) { const gone = () => { geometry.removeEventListener('dispose', gone); copies.get(geometry)?.geometry.dispose(); copies.delete(geometry); }; geometry.addEventListener('dispose', gone); }
+  let known = copies.get(geometry);
+  if (!known) {
+    const all = known = new Map<number, THREE.BufferGeometry>(); copies.set(geometry, all);
+    const gone = () => { geometry.removeEventListener('dispose', gone); for (const g of all.values()) g.dispose(); copies.delete(geometry); }; geometry.addEventListener('dispose', gone);
+  }
+  let made = known.get(detail); if (!made) known.set(detail, made = rounder(geometry, detail));
   return made;
 }
 
@@ -34,8 +37,8 @@ export class InstanceOrder {
   private readonly forward = new THREE.Vector3();
   private age = 0;
   private sorted = 0;
-  /** The nearest instances, in the rounder shape. */
-  round: THREE.InstancedMesh | null = null;
+  /** The nearest instances, in the rounder shape, and the nearest of those in the roundest. */
+  private readonly rounds: (THREE.InstancedMesh | null)[] = [null, null];
   constructor(capacity: number) { this.grow(capacity); }
   at(slot: number) { return this.place[slot]; }
   grow(capacity: number) {
@@ -77,41 +80,47 @@ export class InstanceOrder {
   private move(m: THREE.TypedArray, from: number, to: number) { for (let k = 0, a = from * 16, b = to * 16; k < 16; k++) m[b + k] = this.copy[a + k]; }
 
   private nearest(mesh: THREE.InstancedMesh, count: number) {
-    const { count: most, within, detail } = drawOrder.round, m = mesh.instanceMatrix.array;
-    let n = 0;
+    const { round: { count: most, within, detail }, finest } = drawOrder, last = (n: number) => this.depth[this.slots[count - 1 - n]];
+    let n = 0, f = 0;
     if (most > 0 && mesh.parent) {
-      if (!this.round || this.round.instanceMatrix.count !== most) this.makeRound(mesh, most, detail);
-      while (n < most && n < count && this.depth[this.slots[count - 1 - n]] <= within * within) n++;
-      const round = this.round!, to = round.instanceMatrix.array;
-      if (n) { for (let k = 0, a = (count - n) * 16; k < n * 16; k++) to[k] = m[a + k]; round.instanceMatrix.needsUpdate = true; }
-      round.count = n; round.visible = n > 0 && mesh.visible;
-    } else if (this.round) this.dropRound();
+      while (n < most && n < count && last(n) <= within * within) n++;
+      const m = mesh.instanceMatrix.array, r2 = mesh.geometry.boundingSphere!.radius ** 2, size2 = finest.size ** 2;
+      for (; f < finest.count && f < n; f++) { const q = (count - 1 - f) * 16; if ((m[q] ** 2 + m[q + 1] ** 2 + m[q + 2] ** 2) * r2 < size2 * last(f)) break; }
+      this.show(0, mesh, most, detail, count - n, n - f);
+      if (finest.count > 0) this.show(1, mesh, finest.count, finest.detail, count - f, f); else this.drop(1);
+    } else { this.drop(0); this.drop(1); }
     mesh.count = count - n;
   }
-  /** Made when the pool is first sorted, not when a body first comes near: a turn of the camera only copies matrices. */
-  private makeRound(mesh: THREE.InstancedMesh, most: number, detail: number) {
-    this.dropRound();
-    const round = this.round = new THREE.InstancedMesh(roundCopy(mesh.geometry, detail), mesh.material, most);
-    round.name = mesh.name; Object.assign(round.userData, mesh.userData);
-    round.castShadow = mesh.castShadow; round.receiveShadow = mesh.receiveShadow; round.renderOrder = mesh.renderOrder; round.layers.mask = mesh.layers.mask;
-    round.boundingSphere = new THREE.Sphere();
-    mesh.parent!.add(round);
+  /** `n` places of the pool from `first` on, in rounder shape `no`. Its mesh is made when the pool is first sorted, not when
+   *  a body first comes near: a turn of the camera only copies matrices. */
+  private show(no: number, mesh: THREE.InstancedMesh, most: number, detail: number, first: number, n: number) {
+    let round = this.rounds[no]; const geometry = roundCopy(mesh.geometry, detail);
+    if (!round || round.instanceMatrix.count !== most || round.geometry !== geometry) {
+      this.drop(no);
+      round = this.rounds[no] = new THREE.InstancedMesh(geometry, mesh.material, most);
+      round.name = mesh.name; Object.assign(round.userData, mesh.userData);
+      round.castShadow = mesh.castShadow; round.receiveShadow = mesh.receiveShadow; round.renderOrder = mesh.renderOrder; round.layers.mask = mesh.layers.mask;
+      round.boundingSphere = new THREE.Sphere();
+      mesh.parent!.add(round);
+    }
+    if (n) { const m = mesh.instanceMatrix.array, to = round.instanceMatrix.array; for (let k = 0, a = first * 16; k < n * 16; k++) to[k] = m[a + k]; round.instanceMatrix.needsUpdate = true; }
+    round.count = n; round.visible = n > 0 && mesh.visible;
   }
-  private dropRound() { const r = this.round; if (!r) return; this.round = null; r.removeFromParent(); r.dispose(); }
+  private drop(no: number) { const r = this.rounds[no]; if (!r) return; this.rounds[no] = null; r.removeFromParent(); r.dispose(); }
 
   /** Every instance back in its own slot, drawn by the pool's own mesh. */
   release(mesh: THREE.InstancedMesh, count: number) {
     const m = mesh.instanceMatrix.array;
     this.copy.set(m); for (let i = 0; i < count; i++) this.move(m, this.place[i], i);
-    mesh.instanceMatrix.needsUpdate = true; mesh.count = count; this.dropRound();
+    mesh.instanceMatrix.needsUpdate = true; mesh.count = count; this.dispose();
   }
   /** The rounder ones are the nearest, so they draw right after the rest: three sorts by the middle of the bounds. */
   bounds(mesh: THREE.InstancedMesh) {
-    const r = this.round, s = mesh.boundingSphere; if (!r || !s) return;
-    r.boundingSphere!.set(corner.copy(s.center).addScaledVector(drawOrder.forward, -1), s.radius + 1); r.frustumCulled = true;
+    const s = mesh.boundingSphere; if (!s) return;
+    this.rounds.forEach((r, i) => { if (!r) return; r.boundingSphere!.set(corner.copy(s.center).addScaledVector(drawOrder.forward, -1 - i), s.radius + 1 + i); r.frustumCulled = true; });
   }
-  hide() { if (this.round) this.round.visible = false; }
-  dispose() { this.dropRound(); }
+  hide() { for (const r of this.rounds) if (r) r.visible = false; }
+  dispose() { this.drop(0); this.drop(1); }
 }
 
 /** Pools whose bodies stand inside one another (a shell, the bubble in it) draw as one run, small shapes first: three sorts
