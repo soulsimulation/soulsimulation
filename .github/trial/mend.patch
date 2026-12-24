@@ -1,0 +1,262 @@
+diff --git a/v2/crates/sim/src/courses/driven.rs b/v2/crates/sim/src/courses/driven.rs
+index 0b216181a2..b99f16f514 100644
+--- a/v2/crates/sim/src/courses/driven.rs
++++ b/v2/crates/sim/src/courses/driven.rs
+@@ -25,7 +25,7 @@ use replica::pose::{Quat, Vec3};
+ use replica::schedule::course::{Course, FULL_RATE, Going, Shape, Station, Table, Way, turn};
+ use replica::time::Micros;
+ 
+-use crate::ground::cut_round;
++use crate::ground::{CUT_ROOM, cut_round};
+ use crate::ground::scene::{Solid, Terrain, Xz};
+ use crate::mover::Surface;
+ 
+@@ -46,6 +46,11 @@ pub const EDGE: i64 = 100_000;
+ const POSES: i64 = 150_000;
+ /// How far a body can stand off its middle's point and still be sure of the ground between two judged poses, µm.
+ const COVERS: i64 = Size::Standard.radius_mm() * 1000 - 100_000;
++/// How far a body keeps from a box, µm.
++const BODY: i64 = Size::Standard.radius_mm() * 1000;
++/// How far from a thing's own boxes the ground cut round them reaches at most, µm: the corners of that cut are less than
++/// a tenth farther off than its sides.
++const CUT: i64 = (Size::Standard.radius_mm() + CUT_ROOM + 1) * 1100;
+ /// Twice how near its origin comes to the point it is steered to, µm; and its shortest step straight on.
+ const SQUARE: i64 = 500_000;
+ /// A bend of a way is laid in pieces of this turn, millidegrees; the straight pieces between are within 5 mm of a
+@@ -252,10 +257,13 @@ impl Ground {
+         let body = Size::Standard.radius_mm();
+         self.surface.holds(p)
+             || (self.own.iter().any(|r| cut_round(r, p, body))
+-                && self
+-                    .near
+-                    .iter()
+-                    .all(|s| off_ring(&s.ring, p) >= body * 1000))
++                && self.near.iter().all(|s| off_ring(&s.ring, p) >= BODY))
++    }
++
++    /// Whether what the thing's own boxes cut out of the walkers' ground may come within `by` of `p`. There a body may
++    /// stand off that ground too, and nothing in it says where that ends: each point has to be asked ([`Ground::open`]).
++    fn own_near(&self, p: Xz, by: i64) -> bool {
++        self.own.iter().any(|r| off_ring(r, p) <= CUT + by)
+     }
+ 
+     /// The ground's height at `p`, µm.
+@@ -584,7 +592,8 @@ pub enum Found {
+     /// A way to the point asked for: the poses it goes through, the first where the thing stands.
+     Way(Vec<Pose>),
+     /// None; and a place the thing can come to, the nearest to the point that a way was found to: within its own length
+-    /// of the nearest ground read that is joined to where it stands. That may be where it stands.
++    /// of the nearest ground read that is joined to where it stands. That may be where it stands. No place: not one step
++    /// from where it stands has room.
+     None(Option<Xz>),
+     /// None within what one search may read and try, so there may be one all the same; and a place on the ground read
+     /// that the thing can come to, the nearest it was found a way to.
+diff --git a/v2/crates/sim/src/courses/driven/blocks.rs b/v2/crates/sim/src/courses/driven/blocks.rs
+index 330cf543ce..ab1ef14dd5 100644
+--- a/v2/crates/sim/src/courses/driven/blocks.rs
++++ b/v2/crates/sim/src/courses/driven/blocks.rs
+@@ -4,12 +4,15 @@
+ //! does. It is [`Is::Shut`] only where the middle of the thing can be nowhere in it, whichever way it is turned; every
+ //! other is free, though the thing may not fit there. So where the free blocks do not join two places there is no way
+ //! between them, and where they do there may be one.
++//!
++//! Where nothing ends the ground near a block all of it is alike, so one point of it says what it is. Not so in what the
++//! thing's own boxes cut out of the ground ([`Ground::own_near`]): there a block is shut only by a box beside the thing.
+ 
+ use std::cmp::Reverse;
+ use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+ use std::sync::Arc;
+ 
+-use super::{COVERS, Ground, Make, len};
++use super::{BODY, COVERS, Ground, Make, len, off_ring};
+ use crate::ground::SQUARE;
+ use crate::ground::scene::Xz;
+ 
+@@ -196,7 +199,11 @@ impl Blocks {
+             true => Is::Free,
+             false => Is::Shut,
+         };
+-        if near.is_empty() && !about().chain(plugs()).any(|(d, r)| d - half < r) {
++        let own = ground.own_near(c, half);
++        if own && self.beside(ground, c, half) {
++            return (Is::Shut, Vec::new());
++        }
++        if !own && near.is_empty() && !about().chain(plugs()).any(|(d, r)| d - half < r) {
+             return (open(), Vec::new());
+         }
+         // A place no body can stand, just off the ground's end, that is that near to all of the block.
+@@ -216,7 +223,7 @@ impl Blocks {
+             let ends_in_it = near.iter().any(|(d, ..)| *d <= half);
+             let is = if plugs().any(|(d, r)| d < r) {
+                 Is::Shut
+-            } else if ends_in_it {
++            } else if ends_in_it || own {
+                 Is::Free
+             } else {
+                 open()
+@@ -226,6 +233,22 @@ impl Blocks {
+         (Is::Split, near.into_iter().map(|(.., e)| e).collect())
+     }
+ 
++    /// Whether a box beside the thing shuts all that is within `half` of `c`: from each point of it there is one no body
++    /// can stand at, toward that box, so near that the thing would have it inside its outline ([`Blocks::round`]).
++    fn beside(&self, ground: &Ground, c: Xz, half: i64) -> bool {
++        ground.near.iter().any(|s| {
++            let d = off_ring(&s.ring, c);
++            if d + half + 2_000 > BODY + self.round {
++                return false;
++            }
++            let sides = [0, 1, 2, 3].map(|k| on_line(c, [s.ring[k], s.ring[(k + 1) % 4]]));
++            let to = sides.into_iter().min_by_key(|q| off(c, *q)).unwrap_or(c);
++            let by = i128::from((d - BODY + 1_000).max(0));
++            let toward = |k: usize| (i128::from(to[k] - c[k]) * by / i128::from(d.max(1))) as i64;
++            !ground.open([c[0] + toward(0), c[1] + toward(1)])
++        })
++    }
++
+     /// The block that holds `p`, and whether it is free.
+     pub fn find(&mut self, ground: &Ground, p: Xz) -> (Block, bool) {
+         self.find_from(ground, p, 0)
+@@ -280,7 +303,7 @@ impl Blocks {
+     }
+ 
+     /// Every block that touches `b`, were it at a corner, and whether it is free.
+-    pub fn beside(&mut self, ground: &Ground, b: Block) -> Vec<(Block, bool)> {
++    pub fn next_to(&mut self, ground: &Ground, b: Block) -> Vec<(Block, bool)> {
+         let [lo, hi] = bounds(b);
+         let mut out = self.over(ground, lo, hi);
+         out.retain(|(n, _)| *n != b);
+@@ -368,7 +391,7 @@ impl Front {
+             if !self.done.insert(b) {
+                 continue;
+             }
+-            for (n, free) in blocks.beside(ground, b) {
++            for (n, free) in blocks.next_to(ground, b) {
+                 if free && !self.done.contains(&n) {
+                     let dear = DEAR[usize::from(b.0)] + DEAR[usize::from(n.0)];
+                     self.comes(n, gone + off(middle(b), middle(n)) * dear / 8, Some(b));
+diff --git a/v2/crates/sim/src/courses/driven/seek.rs b/v2/crates/sim/src/courses/driven/seek.rs
+index bc418d5e0d..521c32f7fa 100644
+--- a/v2/crates/sim/src/courses/driven/seek.rs
++++ b/v2/crates/sim/src/courses/driven/seek.rs
+@@ -91,6 +91,8 @@ pub struct Seek {
+     from: Pose,
+     to: Xz,
+     pub(super) blocks: Blocks,
++    /// How far from its origin the thing asks for ground at most, its riders' steps off it among it, µm.
++    far: i64,
+     /// By square of [`EASY`]: where the ground ends within the thing's reach of it, and whether its middle is ground.
+     easy: BTreeMap<(i64, i64), (Ends, bool)>,
+     stage: Stage,
+@@ -118,7 +120,9 @@ impl Seek {
+     pub fn new(ground: Ground, make: Make, from: Pose, to: Xz) -> Seek {
+         let mut blocks = Blocks::new(&make);
+         let stage = Stage::Joined(Joined::new(&mut blocks, &ground, &make, from, to));
++        let stands = make.stands.iter().map(|s| len(*s)).max();
+         Seek {
++            far: make.reach().max(stands.unwrap_or(0)) + 2_000,
+             ground,
+             make,
+             from,
+@@ -331,6 +335,10 @@ impl Seek {
+     /// Tries the way on from one pose.
+     fn tries_on(&mut self) -> Option<Found> {
+         let may = self.tries > 0 && self.asked < ASKS_MOST && self.since < STUCK;
++        if may && self.open.is_empty() && self.lines == 1 && self.came.is_none() {
++            // Not one step from where it stands has room: no other line changes that.
++            return Some(Found::None(None));
++        }
+         let Some(Reverse((_, k))) = self.open.pop().filter(|_| may) else {
+             return self.other();
+         };
+@@ -492,7 +500,7 @@ impl Seek {
+     }
+ 
+     /// [`Ground::clear`], asked first of where the ground ends: where no end of it comes to the thing, and its middle is
+-    /// on the ground, all of it is. Only else is each of its points asked.
++    /// on the ground, all of it is. Only else is each of its points asked, and always where its own boxes cut the ground.
+     pub(super) fn clear(&mut self, p: Pose) -> bool {
+         self.asked += 1;
+         let at = p.at.map(|v| v.div_euclid(EASY));
+@@ -503,7 +511,9 @@ impl Seek {
+         if !ground.apart(make, p) {
+             return false;
+         }
+-        let room = if ends.is_empty() && open {
++        let room = if ground.own_near(p.at, self.far) {
++            ground.room(make, p, axes)
++        } else if ends.is_empty() && open {
+             true
+         } else if ends.iter().any(|e| make.meets(p, axes, e)) || !ground.open(make.mid(p)) {
+             ground.room(make, p, axes)
+@@ -516,13 +526,8 @@ impl Seek {
+     /// Where the ground ends in the square `at` of [`EASY`] and as far about it as the thing reaches, and whether the
+     /// square's middle is ground.
+     fn eases(&mut self, at: Xz) -> (Arc<Vec<[Xz; 2]>>, bool) {
+-        let make = &self.make;
+-        let far = (make.stands.iter().map(|s| len(*s)))
+-            .chain([make.reach()])
+-            .max();
+-        let far = far.unwrap_or(0) + 2_000;
+         let (lo, hi) = (at.map(|v| v * EASY), at.map(|v| (v + 1) * EASY));
+-        let ends = Arc::new(self.blocks.edges(&self.ground, lo, hi, far));
++        let ends = Arc::new(self.blocks.edges(&self.ground, lo, hi, self.far));
+         let open = self.ground.surface.holds(at.map(|v| v * EASY + EASY / 2));
+         self.easy.insert((at[0], at[1]), (ends.clone(), open));
+         (ends, open)
+diff --git a/v2/crates/sim/src/mover/mod.rs b/v2/crates/sim/src/mover/mod.rs
+index 99e771a7d5..ea87da9a90 100644
+--- a/v2/crates/sim/src/mover/mod.rs
++++ b/v2/crates/sim/src/mover/mod.rs
+@@ -799,11 +799,12 @@ impl Surface {
+         let mut lines: BTreeMap<(usize, i128), Vec<Run>> = BTreeMap::new();
+         let mut slant: std::collections::BTreeSet<[[i128; 2]; 2]> = Default::default();
+         for q in pieces {
+-            for (v, _, across) in &self.cut.pieces[q as usize].tris {
+-                if orient(v[0], v[1], v[2]) == 0 {
+-                    continue;
+-                }
+-                for k in (0..3).filter(|&k| across[k] >= SEAM) {
++            let tris = &self.cut.pieces[q as usize].tris;
++            let flat = |(v, ..): &Tri| orient(v[0], v[1], v[2]) == 0;
++            for (v, _, across) in tris.iter().filter(|t| !flat(t)) {
++                // One that has no area is no ground on the other side.
++                let ends = |&k: &usize| tris.get(across[k] as usize).is_none_or(flat);
++                for k in (0..3).filter(ends) {
+                     let (a, b) = (v[k], v[(k + 1) % 3]);
+                     let meets = |i: usize| a[i].max(b[i]) >= lo[i] && a[i].min(b[i]) <= hi[i];
+                     if !(meets(0) && meets(1)) {
+diff --git a/v2/crates/worldd/src/engine/driven.rs b/v2/crates/worldd/src/engine/driven.rs
+index b5b83f45f0..b48736cc68 100644
+--- a/v2/crates/worldd/src/engine/driven.rs
++++ b/v2/crates/worldd/src/engine/driven.rs
+@@ -380,8 +380,12 @@ fn in_use() -> Refusal {
+ 
+ /// Whether nobody passes under or over `b` on the open ground, whose heights are `tops` (none: flat at 0).
+ fn in_the_way(b: &Solid, tops: Option<&Terrain>) -> bool {
+-    let [x, z] = [0, 1].map(|k| b.ring.iter().map(|p| p[k] / 4).sum::<i64>());
+-    let floor = tops.and_then(|t| t.height_at(x, z)).unwrap_or(0);
++    in_the_way_at(b, [0, 1].map(|k| b.ring.iter().map(|p| p[k] / 4).sum()), tops)
++}
++
++/// The same by how high the ground lies at `p`.
++fn in_the_way_at(b: &Solid, p: Xz, tops: Option<&Terrain>) -> bool {
++    let floor = tops.and_then(|t| t.height_at(p[0], p[1])).unwrap_or(0);
+     sim::ground::blocks(b.y0, b.y1, true, floor)
+ }
+ 
+@@ -616,7 +620,13 @@ impl Engine {
+             Some([lo, hi]) => {
+                 let far = 1_000_000;
+                 let bb = [lo[0] - far, lo[1] - far, hi[0] + far, hi[1] + far];
+-                town.ground_solids_near(bb, thing)
++                // What hangs over it all, or is stepped over, is no more in its way than in a walker's.
++                let mut near = town.ground_solids_near(bb, thing);
++                let tops = tops.as_deref();
++                near.retain(|b| {
++                    in_the_way(b, tops) || b.ring.iter().any(|p| in_the_way_at(b, *p, tops))
++                });
++                near
+             }
+             None => Vec::new(),
+         };

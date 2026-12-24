@@ -14,6 +14,11 @@ case "$1" in
   sits)
     gunzip -c ../.github/trial/town.facts.json.gz > "${RUNNER_TEMP:-target}/town.facts.json"
     TOWN_FACTS="$(cd "${RUNNER_TEMP:-target}" && pwd)/town.facts.json" say sits cargo test --release -p worldd --lib --locked -- what_those_who_sit --ignored --nocapture ;;
+  roof) say worldd-lib cargo test -p worldd --lib --locked --no-fail-fast -- driven i4932 ;;
+  without)
+    git apply -R ../.github/trial/mend.patch
+    say without cargo test -p sim --lib --locked --no-fail-fast -- courses::driven no_area --nocapture
+    say without-worldd cargo test -p worldd --lib --locked -- i4932_a_roof ;;
   old) say old-log bash ../.github/trial/old.sh ;;
   cost) say sim-release cargo test --release -p sim --lib --locked -- courses::driven --nocapture --test-threads=1 ;;
   same)

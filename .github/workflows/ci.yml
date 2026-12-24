@@ -50,3 +50,9 @@ jobs:
       - name: The rides in a served world
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh ride
+      - name: The roof
+        if: ${{ !cancelled() }}
+        run: bash .github/trial/run.sh roof
+      - name: Without it, red as meant
+        if: ${{ !cancelled() }}
+        run: bash .github/trial/run.sh without
