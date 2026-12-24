@@ -21,6 +21,11 @@ float noise( vec2 uv, int n, int s ) {
   vec2 p = uv * float( n ); ivec2 i = ivec2( floor( p ) ); vec2 f = fract( p ), u = f * f * f * ( f * ( f * 6.0 - 15.0 ) + 10.0 );
   return mix( mix( hash( wrap( i, n ), s ), hash( wrap( i + ivec2( 1, 0 ), n ), s ), u.x ), mix( hash( wrap( i + ivec2( 0, 1 ), n ), s ), hash( wrap( i + ivec2( 1, 1 ), n ), s ), u.x ), u.y );
 }
+/** The same with another number of cells each way. */
+float noise2( vec2 uv, ivec2 n, int s ) {
+  vec2 p = uv * vec2( n ); ivec2 i = ivec2( floor( p ) ); vec2 f = fract( p ), u = f * f * f * ( f * ( f * 6.0 - 15.0 ) + 10.0 ); ivec2 a = ( i % n + n ) % n, b = ( a + 1 ) % n;
+  return mix( mix( hash( a, s ), hash( ivec2( b.x, a.y ), s ), u.x ), mix( hash( ivec2( a.x, b.y ), s ), hash( b, s ), u.x ), u.y );
+}
 float fbm( vec2 uv, int n, int s, int octaves ) { float a = 0.5, v = 0.0, w = 0.0; for ( int i = 0; i < octaves; i ++ ) { v += a * noise( uv, n, s + i ); w += a; a *= 0.5; n *= 2; } return v / w; }
 /** Broken stone, half sunk: few large, most small, in drifts with bare sand between. Height of the highest here (in cells), how
  *  far inside its outline this is (in cells, below zero outside), and its number. An outline is that of five straight breaks,
@@ -52,9 +57,9 @@ vec2 plates( vec2 uv, int n, int s ) {
 /** Where a crest line ends and its neighbours close the gap: pairs of turning points, so that the tile still closes. */
 float forks( vec2 uv ) {
   float v = 0.0;
-  for ( int k = 0; k < 12; k ++ ) {
+  for ( int k = 0; k < 18; k ++ ) {
     vec2 c = vec2( hash( ivec2( k, 1 ), 71 ), hash( ivec2( k, 2 ), 71 ) );
-    for ( int y = -1; y <= 1; y ++ ) for ( int x = -1; x <= 1; x ++ ) { vec2 d = uv - c - vec2( x, y ); float far = smoothstep( 0.5, 0.12, length( d ) ); vec2 o = vec2( 0.0, 0.05 + 0.11 * hash( ivec2( k, 3 ), 71 ) ); v += far * ( atan( d.x, d.y + o.y ) - atan( d.x, d.y - o.y ) ); }
+    for ( int y = -1; y <= 1; y ++ ) for ( int x = -1; x <= 1; x ++ ) { vec2 d = uv - c - vec2( x, y ); float far = smoothstep( 0.5, 0.12, length( d ) ); vec2 o = vec2( 0.0, 0.045 + 0.10 * hash( ivec2( k, 3 ), 71 ) ); v += far * ( atan( d.x, d.y + o.y ) - atan( d.x, d.y - o.y ) ); }
   }
   return v;
 }
@@ -85,11 +90,13 @@ vec2 relief( vec2 uv ) {
     float body = away * ( 0.62 * high + 0.30 * bed * joint ) * mix( 0.86, 1.0, split );
     return vec2( 0.088 * body - 0.004 * pits + 0.010 * fbm( uv, 33, 199, 5 ), clamp( 0.35 * bed + 0.45 * fract( part.y * 7.0 ) + 0.2 * noise( uv, 60, 201 ), 0.0, 1.0 ) );
   }
-  // wind ripples, about 13 cm from crest to crest, steep on the lee side. No crest is as high as the next: each swells, sinks
-  // into the sand and comes up again further on, bends on its own, and joins its neighbour or ends
-  float bend = 9.0 * ( fbm( uv, 3, 41, 3 ) - 0.5 ) + 2.2 * ( fbm( uv, 13, 44, 3 ) - 0.5 ), phase = uv.x * 38.0 * 6.2832 + bend + forks( uv );
-  float t = fract( phase / 6.2832 ), crest = t < 0.68 ? smoothstep( 0.0, 0.68, t ) : 1.0 - smoothstep( 0.68, 1.0, t );
-  float along = smoothstep( 0.30, 0.66, noise( uv, 17, 47 ) * 0.55 + noise( uv, 31, 48 ) * 0.45 ), strength = 0.10 + 0.90 * along * ( 0.45 + 0.55 * smoothstep( 0.3, 0.6, fbm( uv, 6, 49, 3 ) ) );
+  // wind ripples, some 14 cm from crest to crest, steep on the lee side. The crests are long and wander, stand closer here and wider
+  // there, and end or join a neighbour; each has a height of its own, which changes slowly along it. What changes the height is read at
+  // bent places: the squares of plain noise would cut the crests into short bars
+  float bend = 24.0 * ( fbm( uv, 3, 41, 2 ) - 0.5 ) + 3.4 * ( ( noise2( uv, ivec2( 9, 14 ), 44 ) * 4.0 + noise2( uv, ivec2( 18, 28 ), 45 ) * 2.0 + noise2( uv, ivec2( 36, 56 ), 46 ) ) / 7.0 - 0.5 );
+  float t = fract( uv.x * 36.0 + ( bend + forks( uv ) ) / 6.2832 ), crest = t < 0.66 ? pow( smoothstep( 0.0, 0.66, t ), 1.2 ) : 1.0 - smoothstep( 0.66, 1.0, t );
+  vec2 by = uv + vec2( 0.05, 0.09 ) * ( vec2( noise( uv, 7, 81 ), noise( uv, 7, 82 ) ) - 0.5 ) + vec2( 0.025, 0.03 ) * ( vec2( noise( uv, 17, 83 ), noise( uv, 17, 84 ) ) - 0.5 );
+  float own = 0.6 * noise2( by, ivec2( 43, 9 ), 47 ) + 0.4 * noise2( by, ivec2( 43, 19 ), 48 ), strength = ( 0.42 + 0.58 * smoothstep( 0.25, 0.72, own ) ) * ( 0.40 + 0.60 * smoothstep( 0.34, 0.60, fbm( by, 7, 49, 3 ) ) );
   return vec2( 0.0125 * strength * crest + 0.0022 * fbm( uv, 40, 145, 3 ), fbm( uv, 5, 143, 5 ) );
 }
 void main() {
