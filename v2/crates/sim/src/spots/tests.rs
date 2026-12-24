@@ -2054,3 +2054,59 @@ fn a_place_near_those_at_rest_comes_before_a_doorways_mouth() {
     println!("{} mm from the one at rest", flat(at, t.point()) / 1000);
     assert!(flat(at, t.point()) < 500_000, "{at:?}");
 }
+
+/// Open ground with two trees by the origin: no body stands within 0.5 m of one, and a walk that close to one goes
+/// round it, longer by this much, µm.
+struct Trees(i64);
+
+impl Trees {
+    fn near(a: Vec3, b: Vec3) -> usize {
+        let trees = [(-600_000, 420_000), (300_000, 650_000)].map(|(x, z)| Vec3::new(x, 0, z));
+        (trees.into_iter())
+            .filter(|t| to_segment(*t, a, b) < 500_000)
+            .count()
+    }
+}
+
+impl Ground for Trees {
+    fn stand(&self, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        (Trees::near(p, p) == 0).then_some((p, p))
+    }
+    fn passage(&self, _: Id, _: Vec3) -> bool {
+        false
+    }
+    fn walk(&mut self, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
+        Some(flat(a, b) + self.0 * Trees::near(a, b) as i64)
+    }
+}
+
+/// The known cost of #5592, on made-up ground: of four sent to a point with trees beside it, the last ends 1.4 m off on
+/// its own side though a place 0.7 m off, past the point, is free. The way there goes round a tree, 80 mm longer, and
+/// that makes it dearer by 50 mm; were it straight, the last would have the nearer place.
+#[test]
+fn the_last_of_four_ends_farther_off_where_the_nearer_place_is_a_longer_walk() {
+    let id = |n: u64| Id::new(replica::ids::Scope([0x92; 16]), n).expect("an id");
+    let from = [(5_700, -3_991), (2_594, -9_047), (-1_362, 1_064), (-6_245, 2_397)];
+    let asks: Vec<Ask> = (1..)
+        .zip(from)
+        .map(|(n, (x, z))| Ask {
+            who: id(n),
+            order: id(100 + n),
+            node: node(),
+            from: Vec3::new(x * 1_000, 0, z * 1_000),
+            target: target(0),
+            carried: false,
+        })
+        .collect();
+    let given = |round: i64| {
+        let mut spots = Spots::new();
+        spots.write(&mut Trees(round), &asks, 0).expect("a pass");
+        let place = |a: &Ask| spots.of(a.who, &a.target).expect("answered").expect("a place");
+        (asks.iter().map(place))
+            .map(|p| (p.x / 1_000, p.z / 1_000))
+            .collect::<Vec<_>>()
+    };
+    let three = [(0, 0), (0, -700), (-606, -350)];
+    assert_eq!(given(80_000), [&three[..], &[(-1_212, 700)]].concat(), "1.4 m off");
+    assert_eq!(given(0), [&three[..], &[(606, -350)]].concat(), "0.7 m off");
+}
