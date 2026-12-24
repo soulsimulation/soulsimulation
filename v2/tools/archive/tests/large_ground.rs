@@ -97,9 +97,9 @@ impl World {
     fn entry(&mut self, after: i64, list: Vec<Change>) -> Effect {
         self.at += after;
         self.next += 1;
-        // A node is made and taken away by who holds it.
-        let held = |c: &Change| matches!(c, Change::Create { .. } | Change::Remove { .. });
-        let node = match list.iter().any(held) {
+        // A node is made by who holds it; the rest of its changes, its end too, are its own.
+        let made = |c: &Change| matches!(c, Change::Create { .. });
+        let node = match list.iter().any(made) {
             true => self.root,
             false => self.land,
         };
