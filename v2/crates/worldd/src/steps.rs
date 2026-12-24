@@ -8461,7 +8461,7 @@ impl Engine {
             Some(k) if !self.beside.contains(&crew) => {
                 let lies = k.node_at(front, back)?.1.then(k.load.turn);
                 let lies = lies.map_err(|_| invalid_station())?;
-                self.raises_beside(tree, b, crew, (plan, slot), (stock, lies))
+                self.raises_beside(tree, b, crew, (plan, slot), (stock, k, lies))
             }
             _ => None,
         };
@@ -8697,6 +8697,9 @@ impl Engine {
                         .map_err(|_| invalid_station())?;
                     let v = [axis.x, 0, axis.z].map(replica::sky::int).to_vec();
                     act(self, c, Verb::Turn, BTreeMap::from([(3, Value::Array(v))]))?;
+                    if self.turning_crew(c, crew) {
+                        return Ok(None);
+                    }
                 }
                 self.beside.insert(crew);
                 return Ok(None);
