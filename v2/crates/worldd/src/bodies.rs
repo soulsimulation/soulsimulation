@@ -284,6 +284,7 @@ impl Reach for Reached<'_> {
 #[derive(Clone, Copy, Debug)]
 struct Waiting {
     id: Id,
+    actor: Actor,
     body: Id,
     place: Option<Id>,
     /// A sit's or a lie's stance; `None` for a rise.
@@ -458,9 +459,9 @@ pub struct Bodies {
     /// Sits and rises waiting for their reach, in the order asked.
     waiting: Vec<Waiting>,
     /// Bare sits and lies out of their place's reach where the body stood, each walking to the place's stand point first
-    /// (#7253: as a form's sit walks to its seat), by intent: the thing and the stance. Kept until the sit is answered:
-    /// once its walk has ended it is asked once more, and answered however it goes.
-    approach: BTreeMap<Id, (Id, Stance)>,
+    /// (#7253: as a form's sit walks to its seat), by intent, as asked. Kept until the sit is
+    /// answered: once its walk has ended it is asked once more, and answered however it goes.
+    approach: BTreeMap<Id, Waiting>,
     /// Those walks sent since the world last asked its new walks' places, `(body, intent)`: their places are asked with
     /// the gateway's walks of the same tick (#4974).
     approach_sent: Vec<(Id, Id)>,
@@ -2507,11 +2508,19 @@ impl Bodies {
     }
 
     /// The refusal of a sit or a lie of `body` on `thing` by where the thing is (#3915): `thing-missing`, as of any other
-    /// act, where its Soul does not see it, else [`crate::acts::out_of_sight`]'s. `None` where no world is asked.
-    fn no_rest_on(&self, world: Option<&World<'_>>, body: Id, thing: Id) -> Option<Refusal> {
+    /// act, where its Soul does not see it, else [`crate::acts::out_of_sight`]'s, as for a creator, who sees everything.
+    /// `None` where no world is asked.
+    fn no_rest_on(
+        &self,
+        world: Option<&World<'_>>,
+        actor: Actor,
+        body: Id,
+        thing: Id,
+    ) -> Option<Refusal> {
         let w = world?;
         let there = self.slots.place(thing).is_some() || w.tree.handle(thing).is_some();
-        if !there || w.hides(thing, body) {
+        let god = matches!(actor, Actor::Creator(_));
+        if !there || (!god && w.hides(thing, body)) {
             return Some(Refusal {
                 name: "thing-missing",
                 detail: crate::acts::gone_words(thing),
@@ -2533,17 +2542,22 @@ impl Bodies {
                     .iter()
                     .filter_map(|k| k.target().map(Slot::Named))
                     .collect();
+                let may = |t: Id| self.no_rest_on(world, a.actor, a.body, t).is_none();
                 let free = |t: Id| {
                     self.slots
                         .free(&self.runner.controller, a.body, t)
                         .is_some()
-                        && self.no_rest_on(world, a.body, t).is_none()
+                        && may(t)
                 };
                 match bind(&slots, free, 0, true) {
                     Bound::Slot { rank, .. } => Ok((rank, list[rank].clone())),
                     Bound::Ended(n) => {
-                        // #8794: one nobody can stand at is said so, not taken for held.
-                        let mut named = list.iter().filter_map(|k| k.target());
+                        // #8794: one nobody can stand at is said so, not taken for held. Asked only of those the
+                        // body may rest on (#3915).
+                        let mut named = list
+                            .iter()
+                            .filter_map(|k| k.target())
+                            .filter(|t| may(*t));
                         let ground = named.find_map(|t| self.slots.ground_refused(a.body, t, None));
                         Err(ground.unwrap_or_else(|| Refusal {
                             name: n,
@@ -2923,6 +2937,14 @@ impl Bodies {
         self.start_with(None, asks, false)
     }
 
+    /// [`Bodies::start`] for a move the world sends inside a tick (a queue's take, the wind-down's, a follower's walk
+    /// after its leader, one stood up as away): nothing else is committed with it, as with a place's own walk
+    /// ([`Bodies::take_places`]). The sits and rises that wait are left to the tick's own commit
+    /// ([`Bodies::start_committed_in`]), which reads the world and answers each.
+    pub fn start_own(&mut self, asks: Vec<(Id, Asked)>) -> Vec<(Id, R<()>)> {
+        self.start_asks(None, asks, false, false)
+    }
+
     /// The world's commit of one tick's gateway moves (step 4, after the bodies stepped): as [`Bodies::start`], and
     /// the new walks' place questions go to the planner now, with the bodies as the tick left them (#4974): the next
     /// tick reads their place and legs, so each walk is planned and its act answered a tick after it starts, not two.
@@ -2947,6 +2969,17 @@ impl Bodies {
         asks: Vec<(Id, Asked)>,
         ask_now: bool,
     ) -> Vec<(Id, R<()>)> {
+        self.start_asks(world, asks, ask_now, true)
+    }
+
+    /// Starts `asks`, and with `commit` the sits and rises that wait from earlier ticks.
+    fn start_asks(
+        &mut self,
+        world: Option<&World<'_>>,
+        asks: Vec<(Id, Asked)>,
+        ask_now: bool,
+        commit: bool,
+    ) -> Vec<(Id, R<()>)> {
         let mut out = Vec::new();
         let mut asked = Vec::new();
         let mut walked = Vec::new();
@@ -2963,7 +2996,7 @@ impl Bodies {
                 }
             };
             if let Ask::Sit { thing } | Ask::Lie { thing } = &ask
-                && let Some(r) = self.no_rest_on(world, a.body, *thing)
+                && let Some(r) = self.no_rest_on(world, a.actor, a.body, *thing)
             {
                 out.push((id, Err(r)));
                 continue;
@@ -3042,6 +3075,7 @@ impl Bodies {
                     self.replace(a.body);
                     asked.push(Waiting {
                         id,
+                        actor: a.actor,
                         body: a.body,
                         place: Some(thing),
                         stance: Some(Stance::Sit),
@@ -3051,6 +3085,7 @@ impl Bodies {
                     self.replace(a.body);
                     asked.push(Waiting {
                         id,
+                        actor: a.actor,
                         body: a.body,
                         place: Some(thing),
                         stance: Some(Stance::Lie),
@@ -3061,6 +3096,7 @@ impl Bodies {
                     let place = self.slots.held_by(a.body);
                     asked.push(Waiting {
                         id,
+                        actor: a.actor,
                         body: a.body,
                         place,
                         stance: None,
@@ -3070,7 +3106,9 @@ impl Bodies {
         }
         // The asks waiting from earlier ticks whose reach is back are committed; the new asks' reach goes to the
         // planner, for a later tick.
-        out.extend(self.commit_waiting(world.map(|w| w.tree)));
+        if commit {
+            out.extend(self.commit_waiting(world));
+        }
         walked.append(&mut self.approach_sent);
         let pairs: Vec<(Id, Id, Id)> = asked
             .iter()
@@ -3122,8 +3160,9 @@ impl Bodies {
     /// Commits the sits and rises whose reach the planner has found since they were asked: the rises in the order
     /// asked, then the sits together in B3's stable order. A sit that waits on a body in its way reads who may see whom
     /// in `world`, the world's tree now, else in the walking map's (#8941: a body in a closed container now, not only
-    /// when the map was made).
-    fn commit_waiting(&mut self, world: Option<&Tree>) -> Vec<(Id, R<()>)> {
+    /// when the map was made). A sit is asked again by the rule it was asked by at its start (#3915): it may have walked
+    /// or waited since.
+    fn commit_waiting(&mut self, world: Option<&World<'_>>) -> Vec<(Id, R<()>)> {
         let now = self.runner.now;
         let mut out = Vec::new();
         let (ready, still): (Vec<Waiting>, Vec<Waiting>) = std::mem::take(&mut self.waiting)
@@ -3142,7 +3181,7 @@ impl Bodies {
         let mut sits = Vec::new();
         for w in ready {
             if let (Some(stance), Some(thing)) = (w.stance, w.place) {
-                sits.push((w.id, w.body, thing, stance));
+                sits.push((w, thing, stance));
                 continue;
             }
             let reach = Reached {
@@ -3177,8 +3216,16 @@ impl Bodies {
             out.push((w.id, self.started(w.id, w.body, r)));
         }
         // Preserve C19's stable request order and nearest currently free slot; each distance is keyed to that slot.
-        sits.sort_by_key(|s| (s.1, s.2));
-        for (id, body, thing, stance) in sits {
+        sits.sort_by_key(|s| (s.0.body, s.1));
+        for (ask, thing, stance) in sits {
+            let (id, body) = (ask.id, ask.body);
+            if let Some(r) = self.no_rest_on(world, ask.actor, body, thing) {
+                self.still_sit.remove(&id);
+                self.sit_told.remove(&id);
+                self.approach.remove(&id);
+                out.push((id, Err(r)));
+                continue;
+            }
             // A slot whose cabin is away from its own stop is not free now (N14).
             let slots = &self.slots;
             let slot = slots.free_unless(&self.runner.controller, body, thing, &|s| {
@@ -3189,7 +3236,10 @@ impl Bodies {
                 order: Some(id),
                 slot,
                 more: reach_more(&self.runner.controller, body),
-                on: Some((world.unwrap_or(&self.town.tree), self.town.ground)),
+                on: Some((
+                    world.map_or(&self.town.tree, |w| w.tree),
+                    self.town.ground,
+                )),
             };
             let request = Request {
                 body,
@@ -3223,7 +3273,7 @@ impl Bodies {
                     if (e.name == sim::slots::WAY_CROSSING || e.name == "place-way-taken")
                         && self.still_sit.get(&id).is_some_and(|(end, _)| now >= *end) =>
                 {
-                    let tree = world.unwrap_or(&self.town.tree);
+                    let tree = world.map_or(&self.town.tree, |w| w.tree);
                     Err(Refusal {
                         name: "place-way-taken",
                         detail: self.way_unnamed(tree, body, (thing, slot), e.detail),
@@ -3231,7 +3281,7 @@ impl Bodies {
                 }
                 // #8746: a sit out of reach names the body in its way by the same rule.
                 Err(e) if e.name == "out-of-reach" => {
-                    let tree = world.unwrap_or(&self.town.tree);
+                    let tree = world.map_or(&self.town.tree, |w| w.tree);
                     Err(Refusal {
                         detail: self.way_unnamed(tree, body, (thing, slot), e.detail),
                         ..e
@@ -3266,7 +3316,7 @@ impl Bodies {
                             };
                             // Nobody learns of a body it may not see (the closed kinds' one rule): with either kept
                             // from the other, no entry is written and the one who waits reads "somebody".
-                            let tree = world.unwrap_or(&self.town.tree);
+                            let tree = world.map_or(&self.town.tree, |w| w.tree);
                             let told = self.closed.tells_both(tree, by, body);
                             if w.tell && told {
                                 let thing =
@@ -3282,12 +3332,7 @@ impl Bodies {
                             ));
                         }
                         self.still_sit.insert(id, (end, by));
-                        self.waiting.push(Waiting {
-                            id,
-                            body,
-                            place: Some(thing),
-                            stance: Some(stance),
-                        });
+                        self.waiting.push(ask);
                         continue;
                     }
                     Err(e)
@@ -3298,12 +3343,7 @@ impl Bodies {
             if r.as_ref()
                 .is_err_and(|e| e.name == sim::slots::WAY_CROSSING)
             {
-                self.waiting.push(Waiting {
-                    id,
-                    body,
-                    place: Some(thing),
-                    stance: Some(stance),
-                });
+                self.waiting.push(ask);
                 continue;
             }
             self.still_sit.remove(&id);
@@ -3314,7 +3354,7 @@ impl Bodies {
                 && !self.approach.contains_key(&id)
                 && self.walk_to_place(id, body, thing, slot)
             {
-                self.approach.insert(id, (thing, stance));
+                self.approach.insert(id, ask);
                 self.approach_sent.push((body, id));
                 // Started: the world watches it as it does a gateway walk, to its route's own deadline.
                 out.push((id, Ok(())));
@@ -3847,7 +3887,7 @@ impl Bodies {
                 }
                 // #7253: a bare sit's walk to its place, ended: done (or as near as the crowd allows), the sit is asked
                 // again from there; ended otherwise, the sit is answered with how its walk ended.
-                if let Some((thing, stance)) = self.approach.get(&id).copied() {
+                if let Some(ask) = self.approach.get(&id).copied() {
                     self.short.remove(&id);
                     self.stopped_short.remove(&id);
                     self.goal_moved.remove(&id);
@@ -3856,12 +3896,7 @@ impl Bodies {
                     if how.is_ok() {
                         // Its reach is asked afresh from where the walk ended, not read from where it began.
                         self.reached.retain(|k, _| k.3 != id);
-                        self.waiting.push(Waiting {
-                            id,
-                            body,
-                            place: Some(thing),
-                            stance: Some(stance),
-                        });
+                        self.waiting.push(ask);
                         continue;
                     }
                     self.approach.remove(&id);
@@ -4630,7 +4665,7 @@ impl Bodies {
     /// #5759: seated `body`, whose Soul's client is away too long (`crate::away`), stands up as the wind-down stands a
     /// body ([`Do::Stand`]): the world's rise, by the path every rise takes ([`Bodies::start`]), so its seat is freed
     /// through the slots. It is no move of the wind-down's, so the rule never holds it. Returns what that start
-    /// answered, for the caller to answer: other intents' sits and rises it committed among them.
+    /// answered, for the caller to answer.
     /// #5774: a body held standing in a standing slot (a speaker at its lectern) steps off it onto the slot's own point,
     /// where the next Soul to take the slot goes: once off, it walks back ([`Bodies::step_back_now`]), away from where
     /// `world` has the slot's thing.
@@ -4642,7 +4677,7 @@ impl Bodies {
         let Ok(id) = self.mint.mint() else {
             return Vec::new();
         };
-        let started = self.start(vec![(
+        let started = self.start_own(vec![(
             id,
             Asked {
                 body,
@@ -4786,7 +4821,7 @@ impl Bodies {
     /// One move of the rule's, by the path every move intent takes ([`Bodies::start`]), under a fresh id.
     fn wind_move(&mut self, body: Id, ask: Ask) {
         let Ok(id) = self.mint.mint() else { return };
-        let started = self.start(vec![(
+        let started = self.start_own(vec![(
             id,
             Asked {
                 body,
@@ -5738,15 +5773,17 @@ mod taken_tests {
             let stand = at.walk_end().expect("a stand point");
             b.add_place(at).expect("added");
             // As the planner answers for a body whose walk to its place ended short: 2.7 m to its stand point.
-            b.approach.insert(ask, (chair, Stance::Sit));
-            b.reached
-                .insert((body, chair, slot, ask), [3 * M, 27 * M / 10]);
-            b.waiting.push(Waiting {
+            let sit = Waiting {
                 id: ask,
+                actor: Actor::Soul(body),
                 body,
                 place: Some(chair),
                 stance: Some(Stance::Sit),
-            });
+            };
+            b.approach.insert(ask, sit);
+            b.reached
+                .insert((body, chair, slot, ask), [3 * M, 27 * M / 10]);
+            b.waiting.push(sit);
             let out = b.commit_waiting(None);
             let [(_, Err(r))] = out.as_slice() else {
                 panic!("one refusal: {out:?}")
