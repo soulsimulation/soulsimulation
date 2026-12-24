@@ -66,13 +66,13 @@ vec2 relief( vec2 uv ) {
     float bed = fbm( uv, 12, 51, 4 ) * 0.0034 + 0.0017 * fbm( uv, 200, 57, 2 ) * ( 0.35 + 1.3 * noise( uv, 17, 59 ) );
     return vec2( bed + max( coarse.x, fine.x ) - 0.0004, max( coarse.y, fine.y ) > 0.0 ? 0.5 + 0.5 * ( coarse.y > fine.y ? coarse.z : fine.z ) : 0.5 * hash( ivec2( floor( fract( uv ) * 512.0 ) ), 71 ) );
   }
-  if ( uLayer == ${LAYER.lumps} ) { // trodden and settled sand: soft lumps, hollows, and broken grit of half a centimetre to six
-    vec2 bent = uv + 0.03 * vec2( fbm( uv, 6, 3, 3 ), fbm( uv, 6, 9, 3 ) ); vec3 grit = chips( uv + 0.003 * ( vec2( noise( uv, 150, 65 ), noise( uv, 150, 66 ) ) - 0.5 ), 52, 61, 0.09, 0.52, 0.50, 6 );
+  if ( uLayer == ${LAYER.lumps} ) { // trodden and settled sand: soft lumps, hollows, and broken grit of one centimetre to two: what is larger needs a lit side and a shadow, and is real (stones.ts)
+    vec2 bent = uv + 0.03 * vec2( fbm( uv, 6, 3, 3 ), fbm( uv, 6, 9, 3 ) ); vec3 grit = chips( uv + 0.003 * ( vec2( noise( uv, 150, 65 ), noise( uv, 150, 66 ) ) - 0.5 ), 52, 61, 0.09, 0.17, 0.62, 6 );
     float soft = fbm( bent, 7, 21, 5 ), knob = 1.0 - abs( 2.0 * fbm( bent, 13, 27, 4 ) - 1.0 ), cell = ${(TILE.lumps).toFixed(3)} / 52.0;
     return vec2( soft * 0.075 + knob * knob * 0.02 + grit.x * cell * ( 0.7 + 0.6 * noise( uv, 200, 97 ) ), clamp( 0.5 + grit.y * cell * 50.0, 0.25, 1.0 ) );
   }
   if ( uLayer == ${LAYER.crust} ) { // a thin crust, broken: ragged flakes with one side raised and the other level with the sand, and clods between
-    vec2 bent = uv + 0.035 * vec2( fbm( uv, 17, 3, 4 ) - 0.5, fbm( uv, 17, 13, 4 ) - 0.5 ); vec3 clod = chips( mix( uv, bent, 0.3 ), 44, 61, 0.10, 0.62, 0.75, 5 );
+    vec2 bent = uv + 0.035 * vec2( fbm( uv, 17, 3, 4 ) - 0.5, fbm( uv, 17, 13, 4 ) - 0.5 ); vec3 clod = chips( mix( uv, bent, 0.3 ), 44, 61, 0.10, 0.28, 0.75, 5 );
     float flake = fbm( bent, 9, 81, 5 ), worn = 0.012 + 0.16 * pow( noise( uv, 14, 95 ), 2.0 ), lie = smoothstep( 0.54, 0.54 + worn, flake ), high = lie * ( 0.004 + 0.012 * noise( uv, 7, 91 ) + 0.004 * fbm( uv, 22, 99, 5 ) );
     float lump = clod.x * ${(TILE.crust).toFixed(3)} / 44.0 * ( 0.35 + 0.7 * noise( uv, 90, 97 ) );
     return vec2( max( high, lump ) + 0.007 * fbm( uv, 18, 31, 5 ), clamp( max( lie, 0.5 * smoothstep( 0.0, 0.08, clod.y ) ), 0.0, 1.0 ) );
