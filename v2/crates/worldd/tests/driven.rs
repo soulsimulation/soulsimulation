@@ -343,19 +343,22 @@ struct Ride {
     clock: (u64, Micros),
 }
 
+/// A thing of half sizes `x` and `z`, µm, as fast as a bicycle.
+fn make(x: i64, z: i64) -> Make {
+    let size = Solid {
+        ring: [[-x, -z], [x, -z], [x, z], [-x, z]],
+        y0: 0,
+        y1: 0,
+        loose: false,
+        lying: false,
+    };
+    Make::new(&[size], vec![[-600_000, 0]], None, 5_000_000).unwrap()
+}
+
 impl Ride {
     fn read(dir: &Path, thing: Id) -> Ride {
-        let (x, z) = (275_000, 900_000);
-        let size = Solid {
-            ring: [[-x, -z], [x, -z], [x, z], [-x, z]],
-            y0: 0,
-            y1: 0,
-            loose: false,
-            lying: false,
-        };
-        let make = Make::new(&[size], vec![[-600_000, 0]], None, 5_000_000).unwrap();
         let mut ride = Ride {
-            make,
+            make: make(275_000, 900_000),
             legs: Vec::new(),
             said: Vec::new(),
             clock: (0, 0),
@@ -577,8 +580,8 @@ fn a_bicycle_goes_300_m_round_a_wall_and_round_whoever_steps_in_its_way() {
     place.end();
 }
 
-/// No way that fits: into a pen with no gate. Refused by name before anything moves, with the nearest place it can come
-/// to; a steer there is taken.
+/// No way that fits: into a pen with no gate. Refused by name before anything moves, with about the nearest place it can
+/// come to; a steer there is taken.
 #[test]
 fn a_place_it_cannot_come_to_is_refused_with_the_nearest_it_can() {
     let place = Place::new("no-way");
@@ -594,7 +597,7 @@ fn a_place_it_cannot_come_to_is_refused_with_the_nearest_it_can() {
         .expect_err("no way into the pen");
     assert!(why.starts_with("no-way-for-its-size"), "{why}");
     assert!(place.ride().legs.iter().all(|l| l.3.is_none()), "unmoved");
-    let near = why.split("come to is (").nth(1).expect("the nearest place");
+    let near = why.split("can come to (").nth(1).expect("the nearest place");
     let near: Vec<f64> = near
         .split(')')
         .next()
@@ -672,7 +675,8 @@ fn stopped_in_a_narrow_alley_with_somebody_in_front_its_rider_gets_off() {
 }
 
 /// The world is killed in mid-ride and served again: the bicycle and its rider are where the course has them, go on to
-/// the place, and the rider gets off there. So from its log alone, and from a checkpoint taken under way.
+/// the place, and the rider gets off there. So from its log alone, and from a checkpoint taken under way. Another Soul
+/// that walks straight at it then goes round it: what stands there is in its way.
 #[test]
 fn a_ride_goes_on_after_a_restart() {
     goes_on("restart", &[], |_| {
@@ -720,6 +724,9 @@ fn goes_on(name: &str, args: &[&str], under_way: impl Fn(&Place)) {
     drop(served);
     let served = serve(&place.dir);
     let mut a = connect(&place.dir, 1, seq, lineage);
+    let (mut b, other) = place.join(2);
+    let [west, east] = [-3_000, 3_000].map(|x| on_foot([to[0] + x, to[1]]));
+    b.send("eden:walk", Some(place.ground), west);
     let ride = place.stands(Duration::from_secs(90));
     ride.check(&[]);
     let end = ride.now();
@@ -739,6 +746,21 @@ fn goes_on(name: &str, args: &[&str], under_way: impl Fn(&Place)) {
         jumps(off).0
     );
     assert!(flat(off[0].at, off[off.len() - 1].at) < 1_500_000);
+    // The other Soul, from one side of it to the other.
+    assert_eq!(b.answer("eden:walk"), Ok(()));
+    let first = place.on_foot(other).len();
+    b.done("eden:walk", place.ground, east);
+    let rows = place.on_foot(other);
+    let last = last_at(&rows);
+    assert!(beside(last, [to[0] * 1_000 + 3_000_000, to[1] * 1_000], 300));
+    // Its own box, narrower than all of it: what a walker keeps clear of.
+    let its = Swept::standing(&make(100_000, 850_000), end);
+    let near = (rows[first..].iter())
+        .filter_map(|r| its.nearer([r.at.x, r.at.z], 10_000_000))
+        .min();
+    println!("the other Soul came {near:?} um from it");
+    let round = 270_000..1_500_000;
+    assert!(near.is_some_and(|n| round.contains(&n)), "round it, not through it: {near:?}");
     drop(served);
     place.end();
 }

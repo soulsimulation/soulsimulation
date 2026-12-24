@@ -478,13 +478,15 @@ stairs or ladders; `deep_water`: water deep enough to swim in). Its size is `geo
 **Driven over level ground** ([#4932](https://github.com/soulsimulation/soulsimulation/issues/4932),
 `v2/crates/worldd/src/engine/driven.rs`). Whoever sits in the drive seat steers it to a point on the open ground
 (`carrier:steer`, `x` and `z`), and it goes there with everybody in it, by one rule for every such thing: only where there
-is room for all of its size, and beside it for each rider to step off, on ground level enough for it. With no such way the
-steer is refused `no-way-for-its-size`, naming the nearest place it can come to, and nothing moves; one whose way is not
-found by the act's deadline is refused `no-way-in-time`. On its way it keeps the
+is room for all of its size, and beside it for each rider to step off (but for the first metre or so, where they got on),
+on ground level enough for it. With no such way the
+steer is refused `no-way-for-its-size`, naming a place it can come to, within its own length of the nearest there is, and
+nothing moves; one whose way is not found by the act's deadline is refused `no-way-in-time`. On its way it keeps the
 ground free that it needs to come to a stand: it brakes before a body, a load, another vehicle or ground that has changed,
 waits up to 4 s, looks for a way round, and after three of those is put down where it stands. No walker steps onto the
-ground it needs. Any rider stops it (`carrier:stop`); nobody gets on or off until it stands. While it goes, the thing's
-`steer` field (87) says who drives it, where to, and, while it waits, since when, until when at most and for whom.
+ground it needs, and nothing can be put down where it stands or is about to go (`ground-in-use`). Any rider stops it
+(`carrier:stop`); nobody gets on or off until it stands. While it goes, the thing's `steer` field (87) says who drives it,
+where to, and, while it waits, since when, until when at most and for whom, where everybody may be told of that one.
 Getting on and off is only while it stands still, and only where the rider could stand (`level`, `shallow`) or swim
 (`deep_water`): `dismount(entry, {moving, spot})` answers with the code `moving` or `no_footing` and a reason naming the
 spot (`door`, `stairs`, `ladder`, `blocked`). The cases are `tools/entry/cases/vehicle.json`.
