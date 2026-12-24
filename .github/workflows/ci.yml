@@ -60,3 +60,6 @@ jobs:
       - name: The lines
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh lines
+      - name: What ticks the acts by hand
+        if: ${{ !cancelled() }}
+        run: bash .github/trial/run.sh acts
