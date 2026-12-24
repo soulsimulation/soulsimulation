@@ -2204,6 +2204,24 @@ impl Engine {
                 c.body(m.body)
                     .is_none_or(|b| Some(sim::index::place_of(b).0) != site)
             };
+            for m in members.iter().filter(|m| up(m)) {
+                let Some(q) = c.body(m.body) else { continue };
+                let near: Vec<_> = c
+                    .bodies()
+                    .filter(|o| o.id != m.body && o.pose.frame.node != site.unwrap_or(o.id))
+                    .map(|o| (show(o.id), show(o.pose.frame.node), o.pose.position.x / 10_000, o.pose.position.z / 10_000))
+                    .collect();
+                look(
+                    &format!("up {}", show(m.body)),
+                    format!(
+                        "on {} at {:?} cm, corners {:?}, others {near:?}, {}",
+                        show(q.pose.frame.node),
+                        (q.pose.position.x / 10_000, q.pose.position.z / 10_000),
+                        b.town.corners_left(m.body).map(|(n, v)| (show(n), v.iter().map(|p| (p[0] / 1000, p[1] / 1000)).collect::<Vec<_>>())),
+                        b.walk_said(m.body)
+                    ),
+                );
+            }
             free.sort_by_key(|m| up(m));
             if let Some(p) = self.hand_ups.get(&activity)
                 && !p.first(&mut free)
