@@ -239,7 +239,10 @@ fn i10182_somebody_in_each_of_four_rides_there_and_back() {
             assert!(far.abs() <= 100, "{k} is {far} mm out of its place");
         }
     }
-    println!("#10182 with four behind it, there and back takes {} s", lap / M);
+    println!(
+        "#10182 with four behind it, there and back takes {} s",
+        lap / M
+    );
 
     l.at("far");
     l.between(4_000);
@@ -540,7 +543,7 @@ fn ring(tag: &str) -> Line {
         &things,
         &ids,
         "engine",
-        ((20, -88), 0),
+        ((20, -88), 2, 0),
     )
 }
 
