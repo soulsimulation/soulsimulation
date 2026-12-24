@@ -15,14 +15,12 @@ const HEAVY = 4000;
 /** Steps of the coarse copy's grid along the longest side: 1.75 cm for a body of 56 cm. */
 const GRID = 32;
 
-/** How far the copy lies inside the surface it stands for, in cells: it may be off by half a cell, and must not shade its own body. */
-const INSIDE = 0.6;
-
-/** The same shape, coarser: the corners in each cell of a grid become one, at their middle, a little inwards. Positions only. */
+/** The same shape, coarser: the corners in each cell of a grid become one, at their middle. Positions only. */
 export function coarseCopy(from: THREE.BufferGeometry, grid = GRID): THREE.BufferGeometry {
   const at = from.attributes.position, index = from.index, count = index?.count ?? at.count, x = new Float32Array(at.count), y = new Float32Array(at.count), z = new Float32Array(at.count);
-  const box = new THREE.Box3(), p = new THREE.Vector3(); for (let i = 0; i < at.count; i++) { p.fromBufferAttribute(at, i); box.expandByPoint(p); x[i] = p.x; y[i] = p.y; z[i] = p.z; }
-  const { min, max } = box, cell = Math.max(max.x - min.x, max.y - min.y, max.z - min.z) / grid || 1, side = grid + 1;
+  // the box holds the numbers as they are kept here, 32 bits each: one read as 64 could leave a corner just outside it
+  const p = new THREE.Vector3(), min = new THREE.Vector3(Infinity, Infinity, Infinity), max = min.clone().negate(); for (let i = 0; i < at.count; i++) { p.fromBufferAttribute(at, i); x[i] = p.x; y[i] = p.y; z[i] = p.z; min.min(p.set(x[i], y[i], z[i])); max.max(p); }
+  const cell = Math.max(max.x - min.x, max.y - min.y, max.z - min.z) / grid || 1, side = grid + 1;
   const own = new Uint32Array(at.count), cells = new Int32Array(side ** 3).fill(-1), sum: number[] = [], many: number[] = [];
   for (let i = 0; i < at.count; i++) {
     const key = Math.floor((x[i] - min.x) / cell) + side * (Math.floor((y[i] - min.y) / cell) + side * Math.floor((z[i] - min.z) / cell));
@@ -35,9 +33,8 @@ export function coarseCopy(from: THREE.BufferGeometry, grid = GRID): THREE.Buffe
     const key = a < b && a < c ? (a * n + b) * n + c : b < c ? (b * n + c) * n + a : (c * n + a) * n + b; if (seen.has(key)) continue;
     seen.add(key); corners.push(a, b, c);
   }
-  const g = new THREE.BufferGeometry(), to = new THREE.Float32BufferAttribute(sum.map((v, i) => v / many[Math.floor(i / 3)]), 3); g.setAttribute('position', to); g.setIndex(corners);
-  g.computeVertexNormals(); const out = g.attributes.normal, d = -INSIDE * cell; for (let i = 0; i < to.count; i++) to.setXYZ(i, to.getX(i) + d * out.getX(i), to.getY(i) + d * out.getY(i), to.getZ(i) + d * out.getZ(i));
-  g.deleteAttribute('normal'); g.computeBoundingSphere(); return g;
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(sum.map((v, i) => v / many[Math.floor(i / 3)]), 3)); g.setIndex(corners);
+  g.computeBoundingSphere(); return g;
 }
 
 type Cast = { model: string; undo: (() => void)[]; /** Its meshes that do not cast yet. */ wait: THREE.Mesh[] };

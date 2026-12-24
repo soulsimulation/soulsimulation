@@ -12,7 +12,18 @@ test('a coarse copy keeps the outline and drops the triangles', () => {
   const from = new THREE.SphereGeometry(0.28, 160, 120), to = coarseCopy(from), p = new THREE.Vector3(); let least = 1, most = 0;
   for (let i = 0; i < to.attributes.position.count; i++) { const r = p.fromBufferAttribute(to.attributes.position, i).length(); least = Math.min(least, r); most = Math.max(most, r); }
   assert.ok(to.index!.count < from.index!.count / 4, `${to.index!.count / 3} of ${from.index!.count / 3}`);
-  assert.ok(least > 0.255 && most < 0.278, `${least} to ${most}`);
+  assert.ok(least > 0.268 && most < 0.281, `${least} to ${most}`);
+});
+
+test('packed positions: no corner of the shape is lost', () => {
+  // Whole numbers of 16 bits, as the packed models hold them. Read back, -30001 / 32767 is a little less in 32 bits than in 64.
+  const cube = new THREE.BoxGeometry(2, 2, 2, 40, 40, 40), p = new THREE.Vector3(), by = 30001 / 32767; assert.ok(Math.fround(-by) < -by);
+  const from = new THREE.BufferGeometry(); from.setAttribute('position', new THREE.BufferAttribute(Int16Array.from(cube.attributes.position.array, (v) => Math.round(v * 30001)), 3, true)); from.setIndex(cube.index);
+  const to = coarseCopy(from).attributes.position;
+  for (let k = 0; k < 8; k++) {
+    const corner = new THREE.Vector3(k & 1 ? by : -by, k & 2 ? by : -by, k & 4 ? by : -by); let near = Infinity; for (let i = 0; i < to.count; i++) near = Math.min(near, p.fromBufferAttribute(to, i).distanceTo(corner));
+    assert.ok(near < 0.1, `the copy ends ${near} from corner ${k}`);
+  }
 });
 
 test('bodies cast while they are named, and are as they were after', () => {
