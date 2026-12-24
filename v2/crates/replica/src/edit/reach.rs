@@ -3,9 +3,9 @@
 //! [`POINTS_MOST`] (#10490). What a world holds from before is read as it is.
 //!
 //! What is drawn along a line or round an outline on the open ground (a fence, a road, a pier) has its boxes in the
-//! ground's own frame, and so have its floors: how far one lies from the ground's middle is where it is, not how long
-//! it is. There the most is of its lengths alone, and it may lie anywhere on the largest ground there can be
-//! ([`GROUND_MOST_MM`], #10541).
+//! ground's own frame, wherever it stands itself, and its floors in its own; as a rule it stands at the ground's middle.
+//! How far a box or a floor lies from there is where it is, not how long it is. So there the most is of its lengths
+//! alone, and it may lie anywhere on the largest ground there can be ([`GROUND_MOST_MM`], #10541).
 use crate::encode::Value;
 use crate::kinds::defined::BOUNDS_MOST_MM;
 use crate::select::{F_LINE, F_OUTLINE, F_SOLIDS, F_SURFACES};

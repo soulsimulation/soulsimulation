@@ -709,8 +709,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
             })
         };
         // #10541: whether a node is drawn along a line or round an outline; and whether `field` of a node of kind `kind` in
-        // `parent` holds boxes or surfaces in the open ground's frame: those of what is so drawn on the ground do, and
-        // those of a floor of such a thing (as `sim::ground::scene` reads them).
+        // `parent` is measured by its lengths alone: the boxes of what is so drawn on the ground, which lie in the ground's
+        // frame whatever the thing's own place is, and the surfaces of its floors, which follow that place (as
+        // `sim::ground::scene` reads both). Such a thing stands at the ground's middle as a rule, so its floors lie far out too.
         let drawn = |of: Ref| reach::DRAWN.iter().any(|&f| value(of, f).is_some());
         let laid = |field: u64, kind: &str, parent: Option<Ref>, itself: &dyn Fn() -> bool| {
             let on_ground = |of: Option<Ref>| {
