@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use replica::effects::{Actor, Body, Change, TransferRec};
 use replica::encode::{Name, Value, decode, encode};
+use replica::host::F_LETS_BY;
 use replica::ids::{Id, Scope, Version};
 use replica::intents::{Intent, Target};
 use replica::pose::Vec3;
@@ -1156,6 +1157,68 @@ fn a_car_and_a_crew_with_a_load_pass_each_other() {
         assert!(near >= 200_000, "{near} µm from a carrier");
     }
     d.form("stand", driver);
+    drop(served);
+    place.end();
+}
+
+/// A Soul walks across a car's way while it comes: it stands before the ground the car needs, says on its body for which
+/// thing, since when and until when at most, and walks on once the car has gone by. The car does not stop for it.
+#[test]
+fn whoever_lets_a_car_by_says_for_what_and_for_how_long_at_most() {
+    let place = Place::with("lets-by", &[CAR]);
+    let served = serve(&place.dir);
+    let (mut a, _) = place.join(1);
+    let (mut b, other) = place.join(2);
+    b.done("eden:walk", place.ground, on_foot([17_400, -40_000]));
+    a.form("ride", place.thing);
+    let to = [20_000, -76_000];
+    a.done("carrier:steer", place.thing, there(to));
+    let from = Instant::now();
+    // From there it needs the ground at -40 m before a walker is on it.
+    while place.ride().now().at[1] > -12_000_000 {
+        assert!(from.elapsed() < Duration::from_secs(60), "the car comes");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    b.done("eden:walk", place.ground, on_foot([23_000, -40_000]));
+    let ride = place.stands(Duration::from_secs(60));
+    let mut said = Vec::new();
+    for p in parts(&place.dir) {
+        for e in p.effects {
+            let at = e.envelope.at;
+            let Body::Changes(cs) = e.body else { continue };
+            for c in cs {
+                if let Change::Set {
+                    node, field, to, ..
+                } = c.change
+                    && (node, field) == (other, F_LETS_BY)
+                    && let Value::Map(m) = to
+                {
+                    let us = |k| m.get(&k).and_then(replica::sky::as_int);
+                    said.push((at, m.get(&1).cloned(), us(2), us(3)));
+                }
+            }
+        }
+    }
+    println!("it said: {said:?}");
+    let [(at, by, since, until), .., (_, none, ..)] = &said[..] else {
+        panic!("it says that it lets the car by, and that it no longer does: {said:?}")
+    };
+    assert_eq!((by, none), (&Some(place.thing.to_value()), &None));
+    let (since, until) = (since.unwrap(), until.unwrap());
+    assert!(
+        since <= *at && *at < until && until - since < 12_000_000,
+        "{said:?}"
+    );
+    assert!(
+        !ride
+            .said
+            .iter()
+            .any(|s| matches!(s.1, Some(Does::Waits { .. }))),
+        "the car went by without a stop: {:?}",
+        ride.said
+    );
+    let (_, near) = ride.check(&place.on_foot(other));
+    assert!(near >= 200_000, "{near} µm from the walker");
     drop(served);
     place.end();
 }
