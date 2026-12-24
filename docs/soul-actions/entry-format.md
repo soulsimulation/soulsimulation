@@ -392,7 +392,9 @@ standing reach above its feet. No carrier is exempt, at any step:
   it is clear, up to the slot's height, where the members apart take it over, and in level. What decides is the part's
   size, the reach of those who hold it and the opening, so a crate goes onto a stage by it as a sheet onto a floor. The
   place a refusal names to put it from is then one it is held from the whole way, with room for a walk's end where there
-  is any. Once a carrier lets go on the slide, the
+  is any. Where there is no such place with those members where they stand, it names none for the crew: `it is held the
+  whole way from no place beside it`, and its next step says where they are to stand: by the grips as the part comes up on
+  their level, and on to its slot. Once a carrier lets go on the slide, the
   world walks it 0.6 m off the part's line, to a side it can stand on, before the carrier walking the part in comes
   that near, so the two never end in one place (`part.way-blocked`, naming it, when neither side is ground or there
   is no time). A part held across its

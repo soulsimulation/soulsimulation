@@ -367,19 +367,9 @@ impl Deck {
         self.carry_once(crew, away);
         // One above is too few from everywhere: every place is asked for, and it takes this long.
         self.join_apart(crew, 1);
-        let to = BTreeMap::from([
-            (1, self.row.to_value()),
-            (2, Value::Uint(self.number(name))),
-        ]);
-        let real = Instant::now();
-        let got = self.hands[0].act("part:put", crew, to);
-        println!(
-            "TOLD {name}, one above, after {} ms: {} {}",
-            real.elapsed().as_millis(),
-            got.kind,
-            got.reason
-        );
-        assert_eq!(got.kind, 2, "{name}: one above: {got:?}");
+        let first = self.told_to_stand(crew, name);
+        let near = above.iter().filter(|a| reaches(a.1, first)).count();
+        assert!(near > 0, "{name}: {first:?} is by nobody of {above:?}");
         self.join_apart_from(crew, 3..2 + up);
         let place = self.told_place(crew, name);
         self.carry_once(crew, place);
@@ -396,6 +386,39 @@ impl Deck {
         way.iter()
             .map(|p| [p.x / 1000 - testworld::SITE_X, p.y / 1000])
             .collect()
+    }
+
+    /// Asked where no place holds `crew`'s part on its way into `name`, with those above where they stand: the world
+    /// names no place to carry it to and says where those above are to stand, the first of those, mm from the row's middle.
+    fn told_to_stand(&mut self, crew: Id, name: &str) -> (i64, i64) {
+        let to = BTreeMap::from([
+            (1, self.row.to_value()),
+            (2, Value::Uint(self.number(name))),
+        ]);
+        let real = Instant::now();
+        let got = self.hands[0].act("part:put", crew, to);
+        println!(
+            "TOLD {name}, too few above, after {} ms: {} {} {}",
+            real.elapsed().as_millis(),
+            got.kind,
+            got.reason,
+            got.detail
+        );
+        assert_eq!(got.kind, 2, "{name}: too few above: {got:?}");
+        assert!(
+            got.detail.starts_with(worldd::assembly::UNHELD_FROM)
+                && !got.detail.contains(worldd::assembly::FED_FROM),
+            "{name}: a place named that does not hold it: {got:?}"
+        );
+        let (_, next) = got.detail.split_once("; next: those apart stand ").unwrap();
+        let number = |axis: &str| -> i64 {
+            let v = next.split_once(axis).unwrap().1;
+            v.split(' ').next().unwrap().parse().unwrap()
+        };
+        (
+            number("x=") - testworld::SITE_X,
+            number("z=") - testworld::YARD_Z,
+        )
     }
 
     /// Where the world says `crew`'s part would go into `name` from, mm from the row's middle, asked where it is now.
@@ -850,6 +873,38 @@ fn found_on_the_first_try(tag: &str, n: i64) {
     let lies = ends(1_200, (-4_500, -2_060));
     let way = k.found_up(2, "sheet_1_1_upper", lies, away(-1, -2_060, n), &SHEET_WEST);
     assert!(in_steps(&way), "the sheet goes in steps");
+    k.nobody_jumped();
+}
+
+/// Whether one who stands at `p` reaches a grip over `at`, on the plan, both mm from the row's middle.
+fn reaches(p: (i64, i64), at: (i64, i64)) -> bool {
+    (p.0 - at.0).pow(2) + (p.1 - at.1).pow(2) <= 700 * 700
+}
+
+/// Those above stand by the deck's far edge: from no place do they get the beam. They are told where to stand, not the
+/// crew where to go; once they stand there, the crew is told a place.
+#[test]
+fn i9142_those_above_who_stand_back_are_told_where_to_stand() {
+    let lies = (-2_600, -1_448);
+    let mut k = Deck::serve("9142-up-back", &[("mars:deck_beam", lies.0, lies.1)]);
+    k.walk(&WAIT[..2], "outside the end frame");
+    let by = beside(lies);
+    let (crew, beam) = k.lifted(0, UPPER, [(0, by[0]), (1, by[1])], &BEAM_EAST);
+    k.carry_once(crew, away(-1, -1_448, 0));
+    k.join_apart(crew, 2);
+    let first = k.told_to_stand(crew, UPPER);
+    println!("BACK: told {first:?}");
+    assert!(!BEAM_EAST.iter().any(|a| reaches(a.1, first)), "{first:?}");
+    assert!(BEAM_WEST.iter().any(|a| reaches(a.1, first)), "{first:?}");
+    for (n, to) in BEAM_WEST {
+        let got = k.hands[n].act("activity:leave", crew, BTreeMap::new());
+        assert_eq!(got.kind, 1, "Soul {n} leaves: {got:?}");
+        k.deck_walk(n, to);
+    }
+    k.join_apart(crew, 2);
+    let place = k.told_place(crew, UPPER);
+    k.carry_once(crew, place);
+    k.goes_up(crew, beam, UPPER, &BEAM_WEST);
     k.nobody_jumped();
 }
 
