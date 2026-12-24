@@ -104,6 +104,8 @@ int shadeCount( uint v ) {
 uniform vec4 uLampWalk; uniform float uLampRise; uniform int uLampSteps; // how much, metres, width, how much more close by
 // light on the ground at night that no lamp gives, in the volume's unit: where the lamps give less, their shade fades
 const float ELSEWHERE = 0.35;
+// the last pass gives a part of every shade back (its floor, and the colour of the surface): so much more has to be asked for
+const float GIVEN = 1.6;
 uniform sampler3D uVolume; uniform vec3 uVolumeMin, uVolumeSize, uVolumePush, uVolumeLight;
 // the share of all soft light left at a point when what stands towards the lamps takes theirs, and when what floats over it does
 vec2 shadeLamps( vec3 at, vec3 side, float low, float k ) {
@@ -111,7 +113,7 @@ vec2 shadeLamps( vec3 at, vec3 side, float low, float k ) {
 	if ( any( notEqual( p, clamp( p, 0.0, 1.0 ) ) ) ) return vec2( 1.0 );
 	vec4 from = textureLod( uVolume, p, 0.0 ); float one = length( from.xyz );
 	float lit = max( 0.0, 0.25 * from.w + 0.5 * dot( from.xyz, up ) ) * max( uVolumeLight.r, max( uVolumeLight.g, uVolumeLight.b ) );
-	lit /= lit + ELSEWHERE; float over = uRestBodies > 0 ? 1.0 - lit * ( 1.0 - restLeaves( here, up, from ) ) : 1.0;
+	lit /= lit + ELSEWHERE; float over = uRestBodies > 0 ? max( 0.0, 1.0 - GIVEN * lit * ( 1.0 - restLeaves( here, up, from ) ) ) : 1.0;
 	float much = uLampWalk.x * min( 1.0, one / max( from.w, 1e-6 ) ) * lit; // one: all from one side
 	if ( much < 0.02 ) return vec2( 1.0, over );
 	vec3 to = from.xyz / one; float rise = dot( to, up ); to = normalize( to + up * ( max( rise, uLampRise ) - rise ) );

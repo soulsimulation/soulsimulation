@@ -45,6 +45,9 @@ void test('under a floating body the stronger shade counts, not both; the bodies
     map: () => new THREE.WebGLRenderTarget(4, 4, { count: 2 }), fill: (m: THREE.ShaderMaterial) => { texts.push(m.fragmentShader); } } as unknown as LookPassContext;
   const shade = new ScreenShade(ctx); shade.draw(ctx, true); shade.dispose(); const own = texts.filter((t) => t.includes('restLeaves('));
   assert.equal(texts.length, 4); assert.equal(own.length, 1); assert.match(own[0], /left = min\( left \* lamps\.x, lamps\.y \);/); assert.equal(screenShade.underBodies, 0);
+  // what is asked for comes out behind the last pass: its floor, then the light that bounces on a surface of 0.3
+  const given = Number(own[0].match(/GIVEN = (\d\.\d)/)![1]), comes = (take: number) => { const x = screenShade.least + (1 - screenShade.least) * (1 - given * take), a = 0.3; return 1 - ((x * (2.0404 * a - 0.3324) - 4.7951 * a + 0.6417) * x + 2.7552 * a + 0.6903) * x; };
+  for (const take of [0.04, 0.15, 0.25]) assert.ok(Math.abs(comes(take) - take) < 0.01, `${take} comes out as ${comes(take)}`);
 });
 
 void test('towards the lamps is walked only at night, in a world that asks for it, and in no pass of its own', () => {
