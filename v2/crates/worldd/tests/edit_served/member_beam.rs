@@ -1188,7 +1188,11 @@ fn transition(tag: &str) {
                 "souls:member-waiting" => {
                     assert_eq!(env.node, parent);
                     assert_eq!((env.actor, env.cause), (Actor::World, Cause::World));
-                    waits.push((env.sequence, f[&2].clone()));
+                    // #10180: how many more it needs is said from the first join and withdrawn with the fourth.
+                    let withdrawn = waits.is_empty() && f[&2] == Value::Bytes(vec![]);
+                    if fourth.is_some() && !withdrawn {
+                        waits.push((env.sequence, f[&2].clone()));
+                    }
                 }
                 "souls:member-step" if env.node == parent => {
                     walks.push((env.sequence, env.actor, env.cause))
@@ -1367,10 +1371,19 @@ fn a_third_member_needs_a_fourth_before_the_raise() {
         assert_eq!(socket_end(&mut h.s).kind, 1);
     }
     let w = &y.w;
-    until(w, || reason(w, "member.crew-missing").is_some());
-    let (on, said) = reason(w, "member.crew-missing").unwrap();
-    assert_eq!(on, parent);
-    assert!(said.contains("next: 1 more join this build"), "{said}");
+    // #10180: said from the first join, one fewer with each.
+    let one_more = |v: &replica::effects::Event| {
+        let said = match v.fields.get(&3) {
+            Some(Value::Bytes(b)) => String::from_utf8_lossy(b),
+            _ => return false,
+        };
+        v.name.as_str() == "souls:member-waiting" && said.contains("next: 1 more join this build")
+    };
+    until(w, || {
+        let log = logged(w);
+        let mut on = log.iter().flat_map(|p| &p.effects);
+        on.any(|e| e.envelope.node == parent && e.events.iter().flatten().any(one_more))
+    });
     pass(w, Duration::from_secs(20));
     assert_eq!(where_is(w, second), lay, "it stays where it lies");
     assert_eq!(where_is(w, beam).0, Some(w.ground));
