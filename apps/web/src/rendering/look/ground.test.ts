@@ -13,7 +13,7 @@ import { AROUND, CUTS, RockFeet, rockFeet } from './ground/rock-foot.ts';
 import { FarDesk, farBy } from './ground/far-desk.ts';
 import { SEATS, seat } from './worker-seats.ts';
 import { farBuffers, farShape, plainShape, risesAt, shadowOver, walkedOf, type FarAsk, type PlainAsk } from './ground/far-shapes.ts';
-import { airBefore, DOUBLINGS, farGround, plainGeometry, rangesOf, Skyline, SLICE, SLICE_LONG, worn } from './ground/skyline.ts';
+import { airBefore, DOUBLINGS, farAir, farGround, plainGeometry, rangesOf, Skyline, SLICE, SLICE_LONG, worn } from './ground/skyline.ts';
 import { BEFORE_SKY, SKY_DEPTH, skyDepth, viewPast } from '../../atmosphere/sky-depth.ts';
 const whole = <T>(work: Generator<unknown, T, void>): T => { let r = work.next(); while (!r.done) r = work.next(); return r.value; };
 const plainOf = (ask: Partial<PlainAsk>) => plainGeometry(whole(plainShape({ cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0], ...ask })));
@@ -267,6 +267,12 @@ void test('the ranges are read from the page\'s picture, over north too; one end
   const middle = a.crest[Math.round(a.crest.length / 2)]; assert.ok(Math.abs(middle - 6000) < 330, `${middle}`);
   assert.ok(a.crest[0] < 100, 'the free end comes down to the plain'); assert.ok(a.crest.at(-1)! > 5000, 'the covered one does not');
   assert.equal(rangesOf(farPicture(1).geometry), null, 'a world with a sea keeps the page\'s picture');
+});
+void test('a flank is veiled where near land cuts it off and clear at its crest; the plain has no such veil', () => {
+  const text = (rock: boolean) => { const s = { uniforms: {}, vertexShader: '', fragmentShader: '#include <fog_fragment>' } as unknown as LookShader; assert.ok(farAir(s, rock)); return s.fragmentShader; };
+  const m = /farLeft = min\( farLeft, mix\( ([\d.]+), 1\.0, smoothstep\( ([\d.]+), ([\d.]+), farUp \) \) \);/.exec(text(true)); assert.ok(m); assert.ok(!text(false).includes('farLeft = min( farLeft, mix('));
+  const [least, from, top] = m.slice(1).map(Number), left = (metres: number) => { const t = Math.min(1, Math.max(0, (metres / 3200 - from) / (top - from))); return least + (1 - least) * t * t * (3 - 2 * t); };
+  assert.ok(left(3500) < 0.75, 'half way up, where a near slope hides the rest'); assert.ok(left(8500) > 0.95, 'the crest'); assert.ok(left(0) >= 0.5, 'thin: rock still shows through');
 });
 void test('a tooth of the crest stays up there and does not run down to the foot as a fold', () => {
   const crest = (tooth: number) => Float32Array.from({ length: 300 }, (_, x) => 5000 * (1 - tooth * (x % 14 < 7 ? 1 : 0))), of = (tooth: number) => whole(massif({ heights: crest(tooth), step: 40, rows: 90, seed: 5 }));
