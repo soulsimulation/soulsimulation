@@ -1431,6 +1431,31 @@ fn member_scope_requires_start_restores_without_claims_and_leave_revokes_steps()
             .name,
         "activity-not-started"
     );
+    // #10180: before it starts it says one thing alone: how many more members it needs.
+    let short = super::Refusal {
+        name: "member.crew-missing",
+        detail: "one more".into(),
+    };
+    let said = super::WaitSaid {
+        kept: true,
+        summary: None,
+        somebody: false,
+        leaving: &[],
+    };
+    let now = 2_500;
+    let mut wait = |tested| {
+        w.acts
+            .member_wait(&mut w.tree, root, now, (&short, tested), said)
+            .map_err(|r| r.name)
+    };
+    assert_eq!(wait(None), Err("activity-not-started"));
+    let more = |more| Some(super::Tested::Members { more });
+    assert_eq!(wait(more(1)), Ok(()));
+    let node = w.tree.node(w.tree.handle(root).unwrap()).unwrap();
+    let Some(Value::Map(kept)) = node.fields().get(&super::F_MEMBER_WAIT) else {
+        panic!("not on the node")
+    };
+    assert_eq!(kept.get(&10), Some(&Value::Uint(1)));
     let second = w.ask(1, 3_000);
     w.acts
         .join(

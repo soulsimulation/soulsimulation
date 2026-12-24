@@ -127,7 +127,8 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       const history = past ? new V2History(past, () => makeHistoryReader(replica), frame, hour, parts) : null;
       if (history) setV2History(history);
       // W2: the world's first picture from the stream, for a world with no captured snapshot (stream-scene.ts)
-      const fromStream = new SceneFromStream(conn.welcome?.worldId ?? 'v2');
+      const fromStream = new SceneFromStream(conn.welcome?.worldId ?? 'v2', (held) => world.knows(held));
+      fromStream.ask = (squares) => made.wantGround(squares); made.ground((m) => fromStream.ground(m)); // #10191
       // #4159: the live stream from the CDN when the launcher names it (stream-cdn.ts), else from this page's origin
       // time to Live: the reader the page's first phase started (early-stream.ts), with all it has read so far, else a new one
       // #5006: Build's catalogue reads the kinds the world pins from the header the reader reads (creator-build.ts)

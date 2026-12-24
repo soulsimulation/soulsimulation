@@ -40,6 +40,8 @@ export type LookFrameContext = {
   dt: number; seconds: number;
   /** What the camera looks at. */
   target: THREE.Vector3;
+  /** The height of the page's own ground at x, z, or of the water on it; null where it is not known. */
+  groundHeight(x: number, z: number): number | null;
   /** A `?shot` page: be repeatable (no easing by wall time, no randomness). */
   shot: boolean;
 };
@@ -50,6 +52,13 @@ export type LookFrame = {
   /** Before every draw while the look is on, after the page has set the sun, sky, camera and exposure. */
   frame?(ctx: LookFrameContext): void;
 };
+
+/** A question for whoever looks into a running page: `globalThis[name]()`. The undo takes it away again: it sees what the
+ *  feature sees, so left there it would keep a closed view's scene. */
+export function lookProbe(name: string, ask: () => unknown): () => void {
+  const all = globalThis as Record<string, unknown>; all[name] = ask;
+  return () => { if (all[name] === ask) delete all[name]; };
+}
 
 /** What a screen pass may read, after the scene was drawn and before it reaches the canvas. One reused object. */
 export type LookPassContext = LookFrameContext & {

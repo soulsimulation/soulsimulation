@@ -24,6 +24,7 @@ void test('inside a shell is inside, the sand at its foot and under its overhang
   for (const [x, y, z] of [[0, 1, 0], [18, 1, 0], [0, 20, 0]]) assert.equal(m.at(x, y, z), 1, `${x},${y},${z}`);
   for (const [x, y, z] of [[-30, 0, 0], [30, 0, 0], [0, 0, 29], [0, 34, 0], [-31, 10, 0]]) { assert.equal(m.at(x, y, z), 0, `${x},${y},${z}`); assert.equal(m.outside(x, y, z), true, `${x},${y},${z}`); }
   assert.equal(m.at(24.5, 1, 0), 0); assert.equal(m.outside(24.5, 1, 0), false);
+  assert.ok(m.share(24.5, 1, 0) > 0.2 && m.share(24.5, 1, 0) < 0.8, `${m.share(24.5, 1, 0)}`); assert.equal(m.share(0, 1, 0), 1); assert.equal(m.share(-30, 0, 0), 0); // the wall itself: some of both
   assert.equal(m.outside(500, 0, 0), true);
 });
 
@@ -58,7 +59,7 @@ function world() {
 const VALUES: LookValues = { subjects: { box: BOX, lamps: ['orb'] }, volume: { strength: 2, shell: ['shell'] } };
 const renderer = { renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) } } as unknown as THREE.WebGLRenderer;
 const looking = (scene: THREE.Scene, tier: 'full' | 'phone') => { const look = new LookNext({ worldId: 'w', tier, search: '?look=next', renderer, scene, available: true, worlds: { w: VALUES } });
-  return { look, frame: (shot = true) => look.frame({ camera: null as never, light: { setLookScale() {} } as never, daylight: 0, night: 1, hour: 22, dt: 0.1, seconds: 0, target: null as never, shot }) }; };
+  return { look, frame: (shot = true) => look.frame({ camera: null as never, light: { setLookScale() {} } as never, daylight: 0, night: 1, hour: 22, dt: 0.1, seconds: 0, target: null as never, shot, groundHeight: () => null }) }; };
 const ALL = ['5,5', '34,34', '-8,0', '0,8'];
 
 void test('full: every light lands in exactly one of the volume and the painted map; the look off gives them all back', () => {

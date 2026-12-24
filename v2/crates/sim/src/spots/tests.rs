@@ -556,11 +556,15 @@ fn a_walk_round_is_kept_to_ground_and_to_the_body_that_keeps_the_point() {
 }
 
 /// #10188: open ground round a desk 1.4 by 0.7 m whose middle is the target: no standard body stands within its radius
-/// of the desk.
-struct RoundADesk;
+/// of the desk, nor within it of a wall (half sizes, x and z) round a middle.
+struct RoundADesk(Vec<(Vec3, [i64; 2])>);
 impl ClassGround for RoundADesk {
     fn stand(&self, _: Size, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
-        (p.y == 0 && (p.x.abs() >= 980_000 || p.z.abs() >= 630_000)).then_some((p, p))
+        let in_wall = |&(w, [x, z]): &(Vec3, [i64; 2])| {
+            (p.x - w.x).abs() < x + 280_000 && (p.z - w.z).abs() < z + 280_000
+        };
+        (p.y == 0 && (p.x.abs() >= 980_000 || p.z.abs() >= 630_000) && !self.0.iter().any(in_wall))
+            .then_some((p, p))
     }
     fn passage(&self, _: Size, _: Id, _: Vec3) -> bool {
         false
@@ -573,25 +577,30 @@ impl ClassGround for RoundADesk {
 /// #10188: an asker 4.2 m from a desk with another body at rest right beside it, on the desk's side: the body alone
 /// shuts the straight way to every place by the desk. The way round it is open, so the asker is granted a place by the
 /// desk, as it is with nobody there (before, one beside its own feet). With a second body beside the first, neither
-/// alone shuts the way: it is not walked round, as in any crowd.
+/// alone shuts the way: it is not walked round, as in any crowd. A body is beside the asker up to 1.28 m off, a pitch
+/// past both bodies' room: one farther on the line shuts the places behind it, as before. With a wall on one side of
+/// the body the way round is by the other; with one on each side there is none.
 #[test]
 fn a_body_beside_the_asker_keeps_no_place_by_a_desk_from_it() {
     let id = |n: u64| Id::new(replica::ids::Scope([0x60; 16]), n).unwrap();
     let ask = ask_6040(Vec3::new(2_259_000, 0, 3_572_000));
-    let granted = |rest: &[(i64, i64)]| {
+    let among = |rest: &[(i64, i64)], walls: &[(Vec3, [i64; 2])]| {
         let rest: Vec<_> = (100..)
             .zip(rest)
             .map(|(n, &(x, z))| (id(n), node(), Vec3::new(x, 0, z), Size::Standard))
             .collect();
         let mut spots = Spots::new();
         spots
-            .write_sized(&mut RoundADesk, &[(ask, Size::Standard)], &rest, 0)
+            .write_sized(
+                &mut RoundADesk(walls.to_vec()),
+                &[(ask, Size::Standard)],
+                &rest,
+                0,
+            )
             .unwrap();
-        flat(
-            spots.of(ask.who, &ask.target).unwrap().unwrap(),
-            Vec3::ZERO,
-        )
+        flat(spots.of(ask.who, &ask.target).unwrap().unwrap(), Vec3::ZERO)
     };
+    let granted = |rest: &[(i64, i64)]| among(rest, &[]);
     let alone = granted(&[]);
     let beside = granted(&[(2_000_000, 3_000_000)]);
     println!("{alone} µm from the desk's middle alone, {beside} with a body beside the asker");
@@ -602,6 +611,25 @@ fn a_body_beside_the_asker_keeps_no_place_by_a_desk_from_it() {
     );
     let two = granted(&[(1_700_000, 3_200_000), (2_260_000, 2_950_000)]);
     assert!(two > 1_400_000, "two bodies are not walked round: {two}");
+    // Straight ahead on the line to the desk's middle, 1.27 m and 1.29 m from the asker.
+    let (near, far) = (
+        granted(&[(1_580_000, 2_499_000)]),
+        granted(&[(1_569_000, 2_482_000)]),
+    );
+    println!("1.27 m ahead: {near}, 1.29 m ahead: {far}");
+    assert!(near < 1_000_000, "a pitch past both rooms: {near}");
+    assert!(far > 1_400_000, "farther than that, as before: {far}");
+    // Walls 3 m long across the line, their ends 0.3 m either side of the body's middle: it stands in the gap.
+    let wall = |x: i64| (Vec3::new(x, 0, 3_000_000), [1_500_000, 50_000]);
+    let (right, left) = (wall(3_800_000), wall(200_000));
+    let gap = Vec3::new(2_000_000, 0, 3_000_000);
+    let between = RoundADesk(vec![right, left]).stand(Size::Standard, node(), gap);
+    assert!(between.is_some(), "a body may stand in the gap");
+    let one = among(&[(2_000_000, 3_000_000)], &[right]);
+    let both = among(&[(2_000_000, 3_000_000)], &[right, left]);
+    println!("a wall on one side: {one}, on both: {both}");
+    assert!(one < 1_000_000, "round by the other side: {one}");
+    assert!(both > 1_400_000, "no way round: {both}");
 }
 
 /// #6040: a walker granted a place of ring 1 before the ring stood round it, and held still on its way for [`STUCK`],
@@ -1818,4 +1846,74 @@ fn i9024_the_first_ring_stop_finds_the_place_every_ring_finds() {
             }
         }
     }
+}
+
+/// Open ground with a board on it, 1.6 m by 0.4 m round the origin, and a fence along x = `fence` that a walk goes
+/// round by 10 m.
+struct Board {
+    fence: i64,
+}
+
+impl Ground for Board {
+    fn stand(&self, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        (p.x.abs() > 1_080_000 || p.z.abs() > 480_000).then_some((p, p))
+    }
+    fn passage(&self, _: Id, _: Vec3) -> bool {
+        false
+    }
+    fn walk(&mut self, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
+        let past = |p: Vec3| p.x > self.fence;
+        let round = if past(a) == past(b) { 0 } else { 10_000_000 };
+        Some(flat(a, b) + round)
+    }
+}
+
+/// #10293: a move at the board's middle, its reach 600 mm, whose stand point 0.8 m before it somebody rests on. Each who
+/// comes ends on a free place before the board, those from behind it too, at the two radii bodies keep at rest from
+/// everyone there while such a place is left, then as near as a walk passes one; never past the fence; then none is left.
+#[test]
+fn a_stand_point_somebody_rests_on_is_passed_over_for_a_place_the_move_reaches_from() {
+    const APART: i64 = 560_000;
+    let t = Target::new(node(), Vec3::new(0, 0, 800_000));
+    let ring = box_ring(800_000, 200_000).map(|p| [p.x, p.z]);
+    let filled = |fence: i64| {
+        let mut g = Board { fence };
+        let mut at = vec![t.point()];
+        for k in 0..100 {
+            let from = Vec3::new(0, 0, if k % 2 == 0 { -4_000_000 } else { 4_000_000 });
+            let taken = Taken {
+                by: Some(node()),
+                contact: [0, 65_000],
+                outline: Some(ring),
+                within: 830_000,
+                rests: at.iter().map(|p| ([p.x, p.z], APART)).collect(),
+            };
+            match past_taken(&mut g, t, &taken, (node(), from)) {
+                Some(p) => at.push(p),
+                None => return at,
+            }
+        }
+        panic!("a place for everybody: {at:?}")
+    };
+    for fence in [i64::MAX, 700_000] {
+        let at = filled(fence);
+        let apart = |k: usize| at[..k].iter().map(|q| flat(*q, at[k])).min().unwrap();
+        let wide = (1..at.len()).take_while(|&k| apart(k) >= APART).count();
+        println!(
+            "fence at {fence}: {wide} places at two radii, {} in all: {at:?}",
+            at.len() - 1
+        );
+        assert!(wide >= 2, "{at:?}");
+        assert!(
+            (1..at.len()).all(|k| apart(k) >= crate::unstick::APART),
+            "{at:?}"
+        );
+        assert!(at.iter().all(|p| p.z > 65_000 && p.x <= fence), "{at:?}");
+        let reached = |p: &Vec3| {
+            let box_ = crate::reach::to_ring([p.x, p.z], &ring);
+            box_.min(crate::reach::flat([p.x, p.z], [0, 65_000])) <= 830_000
+        };
+        assert!(at.iter().all(reached), "{at:?}");
+    }
+    assert!(filled(i64::MAX).len() > filled(700_000).len());
 }

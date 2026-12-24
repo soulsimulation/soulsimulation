@@ -1641,13 +1641,16 @@ impl Forms {
             .collect()
     }
 
-    /// Each body whose step in progress is a walk right before a `move`: the move's name, so the world can end the walk
-    /// within that move's own reach of the thing (#4072: a `touch` on a long bench).
-    pub fn walk_moves(&self) -> BTreeMap<Id, Name> {
+    /// Each body whose step in progress is a walk right before a `move`: the move's name, the thing it is made at and
+    /// the point of it, if it names one, so the world can end the walk within that move's own reach of the thing
+    /// (#4072: a `touch` on a long bench).
+    pub fn walk_moves(&self) -> BTreeMap<Id, (Name, Id, Option<Name>)> {
         self.runs
             .values()
             .filter_map(|fr| match (fr.runner.step()?, fr.runner.next_step()?) {
-                (Step::WalkTo { .. }, Step::Move { name, .. }) => Some((fr.body, name.clone())),
+                (Step::WalkTo { .. }, Step::Move { name, at, on, .. }) => {
+                    Some((fr.body, (name.clone(), on.unwrap_or(fr.node), at.clone())))
+                }
                 _ => None,
             })
             .collect()
@@ -3278,12 +3281,7 @@ impl Forms {
     /// How large each of the world's `entries` is and what its places have room for, which a put is asked
     /// ([`amounts::place_takes`]). Called after [`Forms::kinds`], which knows none.
     pub fn sizes(&mut self, entries: &replica::rules::json::Value) {
-        self.hand_rules.sizes = entries
-            .obj()
-            .unwrap_or(&[])
-            .iter()
-            .map(|(name, e)| (plain(name).to_owned(), replica::tree::Sizes::of(e)))
-            .collect();
+        self.hand_rules.sizes = replica::tree::Sizes::all(entries);
     }
 
     /// A seat a thing's form took or left (its sit or lie, or its rise, ended `done`) is written on the body's
@@ -4741,13 +4739,25 @@ impl Forms {
             .removed(fr.node);
         // #10068: an act that changes nothing is done where its thing is: with the thing taken out of the world while it
         // waited there, its answer says that, as one that would have changed it does. A leave is done all the same.
-        let still = how.as_str() != "done" || !removed || fr.long.is_some();
-        let how = if still || fr.noted.leave || !fr.effects.is_empty() {
-            how
+        // Where its asker named the thing, it is done where its asker sees it (#3915), but for a body in a place of it:
+        // a sit goes on once the body is there.
+        let changes = fr.long.is_some() || !fr.effects.is_empty();
+        let lost = if how.as_str() != "done" || changes || fr.noted.leave {
+            None
         } else {
-            let r = crate::slots::gone(fr.node, fr.kinds.get(&fr.node).map(Name::as_str));
-            self.refusal = Some((run, name(r.name), r.detail, None));
-            name(r.name)
+            let in_it = w.places.as_ref().and_then(|p| p.slots.held_by(fr.body)) == Some(fr.node);
+            let own = fr.noted.named.get(&fr.node).filter(|_| !in_it);
+            let own: BTreeSet<Id> = own.copied().into_iter().collect();
+            let unseen = w.reach.out_of_sight(&self.out, fr.body, &own);
+            let kind = fr.kinds.get(&fr.node).map(Name::as_str);
+            unseen.or_else(|| removed.then(|| crate::slots::gone(fr.node, kind)))
+        };
+        let how = match lost {
+            Some(r) => {
+                self.refusal = Some((run, name(r.name), r.detail, None));
+                name(r.name)
+            }
+            None => how,
         };
         let o = Open {
             run,

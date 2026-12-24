@@ -1558,7 +1558,7 @@ pub fn definition_kind() -> String {
 /// uses; the world does.
 #[wasm_bindgen(js_name = defineName)]
 pub fn define_name(record: &str) -> String {
-    match defined::read(record.as_bytes(), &|_| false) {
+    match defined::read_new(record.as_bytes(), &|_| false) {
         Ok(d) => format!(
             r#"{{"ok":true,"kind":{},"bytes":{}}}"#,
             json_str(&d.full),
@@ -1777,7 +1777,7 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                                 "the definition is its record, as bytes".into(),
                             ));
                         };
-                        let d = defined::read(sent, &|ns| boot.contains(ns))?;
+                        let d = defined::read_new(sent, &|ns| boot.contains(ns))?;
                         if defines.contains_key(&d.full) {
                             return Err((
                                 "kind.collision",
@@ -1809,8 +1809,9 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                     let (k, _) = named(*node)?;
                     crate::ground_palette::check(*field, &k, to)
                         .map_err(|why| (crate::ground_palette::UNKNOWN, why))?;
-                    written = crate::edit::write_size(None, written, to)
-                        .map_err(|r| (r.name, r.detail))?;
+                    written =
+                        crate::edit::write_size(None, written, crate::encode::encoded_len(to))
+                            .map_err(|r| (r.name, r.detail))?;
                     if targets.contains(&(*node, *field)) {
                         fields.insert((*node, *field), to.clone());
                     }
@@ -1847,7 +1848,12 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                         "edit.rows",
                         "rows go into a field of rows, each at least two values".to_owned(),
                     ))?;
-                    written = crate::edit::write_size(None, written, &to)
+                    // The world says for good: it alone knows whether it keeps the field in blocks.
+                    let alone = !fields.contains_key(&(*node, *field))
+                        && now.is_some_and(|v| crate::tree::in_blocks(*field, v))
+                        && crate::tree::in_blocks(*field, &to);
+                    let more = crate::edit::rows_size(rows, &to, alone);
+                    written = crate::edit::write_size(None, written, more)
                         .map_err(|r| (r.name, r.detail))?;
                     fields.insert((*node, *field), to);
                     Ok(())
@@ -2364,7 +2370,7 @@ impl WasmCopy {
     }
 
     /// Ends the sync: lets go what the scope no longer reaches, and gives R5's counts as JSON, with `heldBytes`, the
-    /// records a snapshot of the scope would fetch.
+    /// records held as [`WasmCopy::record`] gives them.
     pub fn finish(&mut self) -> Result<String, JsError> {
         let d = self
             .descent
@@ -2382,15 +2388,14 @@ impl WasmCopy {
             s.sent,
             s.got,
             s.held,
-            self.copy.held_bytes()
+            self.copy.held_whole_bytes()
         ))
     }
 
-    /// The record a hash names (hex), if held (R7 reads the copy through it).
+    /// The record a hash names (hex), if held (R7 reads the copy through it), a field in blocks as one record
+    /// ([`crate::sync::Copy::record_whole`]).
     pub fn record(&self, hash: &str) -> Option<Vec<u8>> {
-        self.copy
-            .record(&crate::encode::from_hex(hash).ok()?)
-            .map(<[u8]>::to_vec)
+        self.copy.record_whole(&crate::encode::from_hex(hash).ok()?)
     }
 
     /// Each scope node's hash, as JSON `{"<id's bytes hex>": "<hash hex>"}`.
@@ -2407,7 +2412,9 @@ impl WasmCopy {
 /// Where a moving node is at world time `t` (#3603): `field` is the node's course field ([`crate::schedule::F_COURSE`],
 /// 80) as its record holds it (the value's canonical bytes), `t` world µs. Gives `[x, y, z, vx, vy, vz]` in whole
 /// units (a `BigInt64Array`): its position in its parent's frame, µm, and its velocity, µm a second, read by the same
-/// formula the world reads ([`crate::schedule::course::place_at`]). Throws (`schedule-malformed`, the track's load refusals,
+/// formula the world reads ([`crate::schedule::course::place_at`]). Of a course that says its headings (#4932) a seventh
+/// number is the yaw it is turned to about +y in that frame, millidegrees, in place of the turn its node was placed
+/// with. Throws (`schedule-malformed`, the track's load refusals,
 /// `before-track-start`) when the field is not a course the world would move the node by; the node then stands where
 /// it was placed.
 #[wasm_bindgen(js_name = courseAt)]
@@ -2418,5 +2425,62 @@ pub fn course_at(field: &[u8], t: i64) -> Result<Vec<i64>, JsError> {
         Course::read(&v).ok_or_else(|| JsError::new("schedule-malformed: not a course"))?;
     let table = course.load().map_err(js)?;
     let (p, v) = table.at(t).map_err(js)?;
-    Ok(vec![p.x, p.y, p.z, v.x, v.y, v.z])
+    let mut out = vec![p.x, p.y, p.z, v.x, v.y, v.z];
+    out.extend(table.yaw(t).map_err(js)?);
+    Ok(out)
+}
+
+/// The values of one row [`roam_at`] gives.
+const ROAM_ROW: usize = 10;
+
+/// Where a thing the world itself moves is (#10179): `walk` and `change` are its node's fields
+/// [`crate::roam::F_ROAM`] (112) and [`crate::roam::F_ROAM_NOW`] (113; empty when it has none) as its record holds them
+/// (the values' canonical bytes). Gives `count` rows (at most 4096) from world time `from` on, `step` µs apart, each ten
+/// whole numbers (a `BigInt64Array`): x, y, z (µm, in its parent's frame), the way it faces (x, z, millionths), its speed
+/// (µm a second), what it walked on this way (µm), what it is doing (0 walks, 1 turns, 2 stands, 3 looks, 4 hurries,
+/// 5 waits) and the direction it sees somebody in (x, z, millionths; 0, 0 for nobody). Read by the same formula the
+/// world reads ([`crate::roam::Moved`]). Throws (`roam-malformed`) when the walk is none the world would move the thing
+/// by; it then stands where it was placed.
+#[wasm_bindgen(js_name = roamAt)]
+pub fn roam_at(
+    walk: &[u8],
+    change: &[u8],
+    from: i64,
+    step: i64,
+    count: usize,
+) -> Result<Vec<i64>, JsError> {
+    use crate::roam::{Doing, Moved};
+    let walk = decode(walk).map_err(js)?.value;
+    let change = match change {
+        [] => None,
+        bytes => Some(decode(bytes).map_err(js)?.value),
+    };
+    let moved = Moved::read(&walk, change.as_ref())
+        .ok_or_else(|| JsError::new("roam-malformed: not a walk"))?;
+    let mut out = Vec::with_capacity(count.min(4096) * ROAM_ROW);
+    for r in moved.window(from, step, count.min(4096)) {
+        let doing = match r.doing {
+            Doing::Walks => 0,
+            Doing::Turns => 1,
+            Doing::Stands => 2,
+            Doing::Looks => 3,
+            Doing::Hurries => 4,
+            Doing::Waits => 5,
+        };
+        let [sx, sz] = r.sees.unwrap_or([0, 0]);
+        let row: [i64; ROAM_ROW] = [
+            r.at.x,
+            r.at.y,
+            r.at.z,
+            r.facing[0],
+            r.facing[1],
+            r.speed,
+            r.went,
+            doing,
+            sx,
+            sz,
+        ];
+        out.extend(row);
+    }
+    Ok(out)
 }

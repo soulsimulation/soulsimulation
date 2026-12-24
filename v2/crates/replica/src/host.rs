@@ -197,6 +197,11 @@ pub trait Host {
     fn position(&self, node: Id) -> Option<Vec3> {
         self.read(node).map(|s| s.position)
     }
+    /// What a node stands in and its position there, as [`Host::read`] shows them: a world may answer without copying the
+    /// rest of the node.
+    fn placed(&self, node: Id) -> Option<(Option<Id>, Vec3)> {
+        self.read(node).map(|s| (s.parent, s.position))
+    }
     /// An answer about geometry, in integers, or none.
     fn ask(&self, q: &Ask) -> Option<Answer>;
     /// Where the body may stand within `reach` of `at` (µm, the frame of the node it stands on) to act there (C15,
@@ -234,6 +239,11 @@ pub trait Host {
     /// current touch partner, whose spacing their roles set (#8383).
     fn apart(&self, _other: Id) -> Option<i64> {
         None
+    }
+    /// Whether another body rests on `at` of `node` (µm), the stand point this body's walk at step `step` went to, and
+    /// the move after it does not reach from where the walk ended. `false` when the world does not say.
+    fn kept_off(&self, _step: usize, _node: Id, _at: Vec3) -> bool {
+        false
     }
     /// Whether a body standing at `at` (µm, the frame of the floor the body stands on) stands in the way of a link: near
     /// one of its ends there, or on its line (a doorway, a stair, a ladder; #9251); with `more`, that much farther from

@@ -77,9 +77,10 @@ pub const BOARD_MOST_MM: i64 = 4_000;
 /// The sections of a record: those the kind loader numbers, those the form runner reads (`forms`,
 /// `roles`), those beside its meaning, and `from`, the short file a record is written from (#6478): the same
 /// sections as a written entry's, so an activity from a short file is defined as it is written (#7307).
-const SECTIONS: [&str; 20] = [
+const SECTIONS: [&str; 21] = [
     "from", "format", "kind", "owner", "state", "links", "points", "slots", "children", "geometry",
     "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos", "ground", "crew",
+    "roams",
 ];
 /// Namespaces never a creator's.
 const RESERVED: [&str; 2] = ["souls", "eden"];
@@ -620,6 +621,7 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     }
     // #9006: where its crew stands, as a boot kind's entry says it.
     super::crew::Crew::read(&entry).or_else(invalid)?;
+    super::roams::Roams::read(&entry).or_else(invalid)?;
     let name = entry.get("kind").and_then(Json::str).unwrap_or("");
     let Some((ns, _)) = name.split_once(':') else {
         return invalid("kind is namespace:name");
@@ -803,12 +805,56 @@ fn cover_in(entry: &Json, name: &str) -> Result<Option<crate::world_model::Cover
 
 /// A new definition as a creator sends it (an edit's define, a form's make of one): [`read`], then the rules that came
 /// after records were first stored, which only a new definition meets (#7748, [`slot_places_within`]: a thing slot of
-/// several names a place for each). A stored record is read by [`read`] alone, so a revision kept before keeps its bytes
+/// several names a place for each; #10175, [`tops_within`]: its tops read, and lie within it). A stored record is read by [`read`] alone, so a revision kept before keeps its bytes
 /// and is still found (`stored`, [`kinds_in`], [`entry_named`]).
 pub fn read_new(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     let d = read(sent, boot)?;
     slot_places_within(&d.entry)?;
+    tops_within(&d.entry)?;
     Ok(d)
+}
+
+/// The most tops an entry states (#10175).
+const TOPS_MOST: usize = 16;
+/// How far a stated top may reach past `geometry.bounds_mm`, mm: a drawn edge a little past a rounded size.
+const TOP_PAST_MM: i64 = 50;
+
+/// #10175: `geometry.tops`, where a record states it, is a list of 1 to [`TOPS_MOST`] tops that read
+/// ([`super::ways::Top::all`]), each within the record's `geometry.bounds_mm` but for [`TOP_PAST_MM`]: tops lie within
+/// their thing. Every length here is within [`BOUNDS_MOST_MM`], so no sum overflows.
+fn tops_within(entry: &Json) -> Result<(), Why> {
+    let Some(stated) = entry.get("geometry").and_then(|g| g.get("tops")) else {
+        return Ok(());
+    };
+    if !stated
+        .arr()
+        .is_some_and(|rows| (1..=TOPS_MOST).contains(&rows.len()))
+    {
+        return invalid(format!(
+            "geometry.tops is a list of 1 to {TOPS_MOST} tops, each of top_mm, size_mm and at_mm, or left out"
+        ));
+    }
+    let tops = super::ways::Top::all(entry).or_else(invalid)?;
+    let Some([w, h, d]) = bounds_of(entry) else {
+        return invalid(
+            "a record that states geometry.tops states geometry.bounds_mm [x, y, z] in whole mm"
+                .to_owned(),
+        );
+    };
+    for (k, t) in tops.iter().enumerate() {
+        let within = |at: i64, size: i64, span: i64| 2 * at.abs() + size <= span + 2 * TOP_PAST_MM;
+        if !within(t.at[0], t.size[0], w)
+            || !within(t.at[1], t.size[1], d)
+            || t.top > h + TOP_PAST_MM
+        {
+            return invalid(format!(
+                "geometry.tops row {k}: top {} mm, size {:?} mm at {:?} mm reaches outside geometry.bounds_mm \
+                 [{w}, {h}, {d}]; a top lies within the thing's bounds",
+                t.top, t.size, t.at
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// `kind.floor-outside` (#6859): a record that declares ways states its `geometry.bounds_mm` `[x, y, z]`, and each of
@@ -1462,7 +1508,12 @@ pub fn under_open(entry: &Json) -> bool {
 /// frame: field 12's rows, as the import writes a seeded thing's from its model) gives those instead, so a thing with
 /// gaps (a rack frame's two posts) is walked through where a seeded one is. A list [`read`] would refuse gives none:
 /// a creator's record with one is never committed, and a content entry's are checked by its tests.
+///
+/// A thing the world itself moves (`roams`, #10179) has none: it goes out of everybody's way and is in nobody's.
 pub fn solids_of(entry: &Json) -> Option<Value> {
+    if entry.get("roams").is_some() {
+        return None;
+    }
     let g = entry.get("geometry")?;
     if let Some(v) = g.get("solids_mm") {
         return own_solids(v).ok();
@@ -1961,6 +2012,46 @@ mod tests {
         assert!(effect_words_checked(&d.entry).is_err(), "refused when new");
         let kept = stored(&d.full, &d.bytes).expect("found by its full name");
         assert_eq!((&kept.bytes, &kept.entry), (&d.bytes, &d.entry));
+    }
+
+    /// #10175: a new definition whose tops do not read, are none, are too many or lie outside its thing is refused by
+    /// name; one a world holds from before is read as it did, so what is placed of it keeps its kind. A top a little past
+    /// a rounded size passes.
+    #[test]
+    fn i10175_only_a_new_definition_is_asked_for_its_tops() {
+        let sent = |tops: &str| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:table", "owner": "thing", "geometry": {{"bounds_mm": [1200, 735, 800], "tops": {tops}}}}}"#
+            )
+        };
+        let row = r#"{"top_mm": 750, "size_mm": [1200, 800], "at_mm": [5, -5]}"#;
+        let many = |n: usize| format!("[{}]", vec![row; n].join(", "));
+        for good in [many(1), many(TOPS_MOST)] {
+            assert!(read_new(sent(&good).as_bytes(), &|_| false).is_ok());
+        }
+        for (bad, why) in [
+            (r#"{"top_mm": 750, "size_mm": [900, 600]}"#, "is a list of"),
+            ("[]", "is a list of"),
+            (many(TOPS_MOST + 1).as_str(), "is a list of"),
+            (
+                r#"[{"height": 750, "size_mm": [900, 600]}]"#,
+                "row 0: top_mm",
+            ),
+            (r#"[{"top_mm": 0, "size_mm": [900, 600]}]"#, "row 0: top_mm"),
+            (r#"[{"top_mm": 800, "size_mm": [900, 600]}]"#, "outside"),
+            (r#"[{"top_mm": 700, "size_mm": [1400, 600]}]"#, "outside"),
+            (
+                r#"[{"top_mm": 700, "size_mm": [900, 600]}, {"top_mm": 700, "size_mm": [200, 200], "at_mm": [0, -400]}]"#,
+                "row 1",
+            ),
+        ] {
+            let (name, detail) = read_new(sent(bad).as_bytes(), &|_| false).unwrap_err();
+            assert_eq!(name, "kind.invalid", "{bad}");
+            assert!(detail.contains(why), "{bad}: {detail}");
+            let old = read(sent(bad).as_bytes(), &|_| false).expect("a stored record is read");
+            let kept = stored(&old.full, &old.bytes).expect("found by its full name");
+            assert_eq!(kept.bytes, old.bytes, "{bad}");
+        }
     }
 
     /// #9535: the words are those the entry check takes: `effects.json` is the one list each side is tested against (the
