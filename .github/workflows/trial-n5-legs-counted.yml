@@ -14,4 +14,4 @@ jobs:
         run: |
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --no-self-update
-          cd v2 && cargo check --locked -p worldd
+          cd v2 && cargo check --locked -p worldd --test near_probe
