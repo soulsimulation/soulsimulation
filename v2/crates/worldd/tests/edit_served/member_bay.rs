@@ -229,7 +229,41 @@ pub(super) fn build(tag: &str, file: &str, hash: &str, n: usize, joints: usize) 
     run_build(tag, file, hash, n, joints, false);
 }
 
+/// #6499: once the frames are braced all four are free, and the crews take turns: nobody who brought one of the last
+/// seven parts brings the next.
+fn crews_took_turns(w: &Seeded) {
+    let mut crews: Vec<(Id, BTreeSet<Id>)> = Vec::new();
+    for e in logged(w).iter().flat_map(|p| &p.effects) {
+        for v in e.events.iter().flatten() {
+            if v.name.as_str() != grips::GRIPS {
+                continue;
+            }
+            let h = grips::Holds::read(&Value::Map(v.fields.clone())).unwrap();
+            if h.phase == grips::LIFT && crews.last().is_none_or(|(load, _)| *load != h.load) {
+                crews.push((h.load, h.holds.iter().map(|g| g.body).collect()));
+            }
+        }
+    }
+    let last = &crews[crews.len() - 7..];
+    assert!(
+        last.windows(2).all(|two| two[0].1.is_disjoint(&two[1].1)),
+        "the same ones again: {last:?}"
+    );
+}
+
 fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff: bool) {
+    run_build_joined(tag, file, hash, (n, joints), handoff, Duration::ZERO);
+}
+
+/// [`run_build`], the others joining `late` after the first (#10038).
+pub(super) fn run_build_joined(
+    tag: &str,
+    file: &str,
+    hash: &str,
+    (n, joints): (usize, usize),
+    handoff: bool,
+    late: Duration,
+) {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let kinds = root.join("content/kinds");
@@ -399,7 +433,10 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
     assert_eq!(got.kind, 1, "{got:?}");
     let parent = created_by(&w, &got.entries, "mars:carry_activity@");
     let mut hands = [0, 1, 2, 3].map(|i| Hand::new(&socket, &w, w.souls[i]));
-    for h in &mut hands {
+    for (i, h) in hands.iter_mut().enumerate() {
+        if i == 1 && !late.is_zero() {
+            pass(&w, late);
+        }
         h.send("activity:join", parent, BTreeMap::new());
     }
     let mut receipts = BTreeMap::new();
@@ -779,6 +816,9 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
         ms
     );
     holders_were_there(&w);
+    if n == 13 {
+        crews_took_turns(&w);
+    }
     let (replay, _) = served_copy(&w);
     assert_eq!(copy.version(), replay.version());
     assert_eq!(

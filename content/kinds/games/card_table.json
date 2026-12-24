@@ -4,7 +4,7 @@
   "owner": "thing",
   "state": {
     "cards": {"n": 28, "type": "int", "unit": "count", "default": 52, "min": 0, "max": 52, "audience": {"rule": "everyone"}},
-    "phase": {"n": 29, "type": "enum", "values": ["waiting", "playing", "over"], "default": "waiting", "audience": {"rule": "everyone"}},
+    "phase": {"n": 29, "type": "enum", "values": ["waiting", "playing", "over"], "default": "waiting", "audience": {"rule": "creator"}},
     "pile": {"n": 30, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 4, "audience": {"rule": "everyone"}}
   },
   "links": {
@@ -67,7 +67,6 @@
       "steps": [],
       "effects": [
         {"change": "transfer", "field": "pile", "from": "this", "into": "this", "into_field": "cards", "amount": 4, "event": "shuffled"},
-        {"change": "set", "field": "phase", "to": "playing", "event": "dealt"},
         {"change": "unlink", "link": "winner", "from": "all", "event": "dealt"},
         {"change": "link", "link": "turn", "from": "actor", "event": "dealt"}
       ]
@@ -75,7 +74,7 @@
     "play_card": {
       "who": {"link": "turn"},
       "starts": "act",
-      "needs": [{"need": "state", "field": "phase", "is": "playing", "says": "no_round"}, {"need": "state", "field": "pile", "at_most": 3, "says": "round_down"}, {"need": "state", "field": "pile", "at_most": 2, "says": "fourth_card"}, {"need": "hand", "holds": "eden:table_hand", "says": "no_cards"}],
+      "needs": [{"need": "linked", "link": "turn", "says": "no_round"}, {"need": "state", "field": "pile", "at_most": 3, "says": "round_down"}, {"need": "state", "field": "pile", "at_most": 2, "says": "fourth_card"}, {"need": "hand", "holds": "eden:table_hand", "says": "no_cards"}],
       "steps": [{"step": "move", "move": "play_card"}],
       "effects": [
         {"change": "transfer", "field": "cards", "from": "this", "into": "this", "into_field": "pile", "amount": 1, "event": "played_a_card"},
@@ -90,7 +89,7 @@
     "play_fourth_card": {
       "who": {"link": "turn"},
       "starts": "act",
-      "needs": [{"need": "state", "field": "phase", "is": "playing", "says": "no_round"}, {"need": "state", "field": "pile", "at_most": 3, "says": "round_down"}, {"need": "state", "field": "pile", "at_least": 3, "says": "not_the_fourth"}, {"need": "hand", "holds": "eden:table_hand", "says": "no_cards"}],
+      "needs": [{"need": "linked", "link": "turn", "says": "no_round"}, {"need": "state", "field": "pile", "at_most": 3, "says": "round_down"}, {"need": "state", "field": "pile", "at_least": 3, "says": "not_the_fourth"}, {"need": "hand", "holds": "eden:table_hand", "says": "no_cards"}],
       "steps": [{"step": "move", "move": "play_card"}],
       "effects": [
         {"change": "transfer", "field": "cards", "from": "this", "into": "this", "into_field": "pile", "amount": 1, "event": "played_a_card"},
@@ -103,11 +102,10 @@
     "take_the_pile": {
       "who": {"link": "top"},
       "starts": "act",
-      "needs": [{"need": "state", "field": "phase", "is": "playing", "says": "no_round"}, {"need": "state", "field": "pile", "at_least": 4, "says": "round_not_down"}],
+      "needs": [{"need": "linked", "link": "turn", "says": "no_round"}, {"need": "state", "field": "pile", "at_least": 4, "says": "round_not_down"}],
       "steps": [],
       "effects": [
         {"change": "link", "link": "winner", "from": "actor", "event": "won_the_round"},
-        {"change": "set", "field": "phase", "to": "over", "event": "won_the_round"},
         {"change": "unlink", "link": "top", "from": "all", "event": "won_the_round"},
         {"change": "unlink", "link": "turn", "from": "all", "event": "won_the_round"}
       ]
@@ -139,7 +137,7 @@
   },
   "roles": {
     "player": {"need": "required", "open": true, "places": {"in": "this", "slots": ["north", "east", "south", "west"], "posture": "sit"}},
-    "now": {"floor": "turn", "stage": "phase"}
+    "now": {"floor": "turn"}
   },
   "motion": {"how": "pushed_by_one"},
   "loose": {"ever": true},
@@ -215,6 +213,7 @@
     "no_table_hand": "you hold no hand from a card table: pick one up to give it back",
     "round_on": "a round is on: play your card on your turn",
     "no_round": "no round is on: deal first",
+    "phase_kept": "The field phase is no longer used. It stays declared because a world that has this kind would otherwise keep its whole older entry (entries.state-removed).",
     "round_down": "four cards are down: whoever played the card on top takes the pile (take_the_pile)",
     "fourth_card": "three cards are down: play the fourth with play_fourth_card, then take_the_pile",
     "not_the_fourth": "play_fourth_card is for the fourth card of a round: with fewer than three down, play_card",
