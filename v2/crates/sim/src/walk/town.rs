@@ -5842,6 +5842,31 @@ impl<'a> View<'a> {
         })
     }
 
+    /// [`crate::spots::past_taken`] over this town's ground: where a walk of `from` right before a move ends when another
+    /// body rests on `at` (µm, floor `node`'s frame), the stand point it goes to.
+    pub fn stand_past(
+        &self,
+        node: Id,
+        at: Vec3,
+        taken: &crate::spots::Taken,
+        from: &Body,
+    ) -> Option<Vec3> {
+        let mut scratch = self.scratch.borrow_mut();
+        let mut g = Grounds {
+            tree: self.tree,
+            map: MapRef::Shared(self.map, &mut scratch),
+            surfaces: self.surfaces,
+            buildings: self.buildings,
+            ground: self.ground,
+            passages: self.passages,
+            door: None,
+            mouths: true,
+            water: self.water,
+        };
+        let from = (node_of(from), from.pose.position);
+        crate::spots::past_taken(&mut g, Target::new(node, at), taken, from)
+    }
+
     /// [`crate::spots::within_any`] over this town's ground: a place within `reach` of `at` (µm, `node`'s frame) for
     /// any walker of this view's class, a doorway's mouth included.
     fn stand_near_any(&self, node: Id, at: Vec3, reach: i64, door: Option<Id>) -> Option<Vec3> {
