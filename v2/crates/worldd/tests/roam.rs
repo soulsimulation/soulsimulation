@@ -36,12 +36,12 @@ const M: i64 = 1_000_000;
 const TICK: i64 = 50_000;
 /// A walker's room and the half sides of the two kinds, µm.
 const ROOM: i64 = 340_000;
-const SMALL: i64 = 200_000;
+const SMALL: i64 = 215_000;
 const LARGE: i64 = 450_000;
 
-fn record(name: &str, side: i64, roams: &str) -> Vec<u8> {
+fn record(name: &str, size: [i64; 3], roams: &str) -> Vec<u8> {
     let head = format!(r#""format":"souls-entry/1","kind":"yard:{name}","owner":"thing""#);
-    let bounds = format!(r#""geometry":{{"bounds_mm":[{side},250,{side}]}}"#);
+    let bounds = format!(r#""geometry":{{"bounds_mm":{size:?}}}"#);
     let rest = r#""motion":{"how":"fixed"},"loose":{"ever":true}"#;
     let text = format!(r#"{{{head},{bounds},{rest},"roams":{roams}}}"#);
     defined::read(text.as_bytes(), &|_| false)
@@ -52,7 +52,7 @@ fn record(name: &str, side: i64, roams: &str) -> Vec<u8> {
 fn small() -> Vec<u8> {
     record(
         "small",
-        400,
+        [430, 330, 370],
         r#"{"within_mm":4000,"speed_mm_s":250,"hurry_mm_s":600,"rest_us":[3000000,9000000]}"#,
     )
 }
@@ -60,7 +60,7 @@ fn small() -> Vec<u8> {
 fn large() -> Vec<u8> {
     record(
         "large",
-        900,
+        [400, 600, 900],
         r#"{"within_mm":6000,"speed_mm_s":700,"hurry_mm_s":1500,"rest_us":[3000000,20000000],"body":"dog"}"#,
     )
 }
