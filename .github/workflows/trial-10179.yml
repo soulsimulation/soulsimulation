@@ -1,0 +1,97 @@
+name: trial-10258-sweep
+on:
+  push:
+    branches: [trial/10258-sweep-2]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        env: { BASE: 1fe913fd269694e58526ad8b7f5428cae5991fff }
+        run: |
+          set +e
+          cargo fmt --all; f=$?
+          echo "FMT-PATCH-BEGIN"; git diff | gzip -9 | base64 -w 160; echo "FMT-PATCH-END"
+          cargo check -p skills -p sim -p worldd --all-targets 2>&1 | grep -v 'Checking\|Compiling' | grep -A12 '^error' | head -150; h=${PIPESTATUS[0]}; test $h = 0 || { echo "EXITS check=$h"; exit 1; }
+          git add -A; git -c user.name=t -c user.email=t@example.invalid commit -qm fmt; N=$(git rev-parse HEAD)
+          git fetch -q --depth 1 origin $BASE
+          R=crates/skills/src/route.rs
+          one() { test "$(grep -cF -- "$1" $R)" = 1 || { echo "EXITS no-single-line: $1"; exit 1; }; }
+          build() { # the arm's name; its sources are in place
+            CARGO_TARGET_DIR=$RUNNER_TEMP/t cargo test --release -p worldd --test acts --no-run --message-format=json 2>$RUNNER_TEMP/err-$1 | grep '"name":"acts"' | grep -o '"executable":"[^"]*"' | tail -1 | cut -d'"' -f4 > $RUNNER_TEMP/exe
+            test -s $RUNNER_TEMP/exe || { echo "EXITS build-$1"; grep -A12 '^error' $RUNNER_TEMP/err-$1 | head -60; exit 1; }
+            cp "$(cat $RUNNER_TEMP/exe)" $RUNNER_TEMP/bin-$1; echo "BUILT $1 $(sha256sum $RUNNER_TEMP/bin-$1 | cut -c1-12)"; }
+          fresh() { git checkout -q $N -- crates; touch $R; }
+          B='// From here on as if they had no heads'
+          note() { one "$B"; sed -i "s|^\( *\)$B|\1println!(\"BUDGET {:?} {}\", self.leg, self.lost);\n&|" $R; }
+          fresh; note; build new
+          fresh; note; one 'self.corner = Some((self.leg, aim));'; sed -i 's|self.corner = Some((self.leg, aim));|self.corner = Some((self.leg, leg.to));|' $R; build straight
+          fresh; note; one 'level.iter().any(|m| m.id == n.id && within(m))'; sed -i 's/level.iter().any(|m| m.id == n.id \&\& within(m))/level.iter().any(|m| m.id == n.id \&\& !m.end \&\& within(m))/' $R; build middle
+          fresh; note; one 'self.tick - gained * self.tick / free'; sed -i 's|self.tick - gained \* self.tick / free|if 4 * gained < free { self.tick } else { 0 }|' $R; build quarter
+          fresh; for c in replica skills sim worldd; do git rm -rq --cached crates/$c/src; rm -rf crates/$c/src; done
+          git checkout -q $BASE -- crates/replica/src crates/skills/src crates/sim/src crates/worldd/src; build main
+          fresh
+          cd crates/worldd; export RUNNER_TEMP
+          for k in two corner niche straight camp does one; do for a in new main straight middle quarter; do echo "$a $k"; done; done | xargs -P 4 -L 1 bash -c 'LYING_CASES=1500 LYING_KIND=$1 timeout 150 $RUNNER_TEMP/bin-$0 i10258_no_walk_is_lost --nocapture --test-threads=1 2>&1 | grep "BUDGET\|SWEEP\|^#10258\|panicked\|result:" > $RUNNER_TEMP/out-$0-$1; true'
+          for k in one two camp does straight niche corner; do for a in new main straight middle quarter; do
+            echo "ARM $a $k $(grep -c SWEEP $RUNNER_TEMP/out-$a-$k) $(grep '^#10258\|result:\|panicked' $RUNNER_TEMP/out-$a-$k | tr '\n' '|' | cut -c1-400)"
+          done; done
+          python3 - "$RUNNER_TEMP" <<'P'
+          import re,sys,collections
+          T=sys.argv[1]
+          W=re.compile(r'SWEEP (\w+) (\d+) (\w+): \((Ok\((\d+)\)|Err\("(.*?)"\)), (\d+), (\d+)\) \((Ok\((\d+)\)|Err\("(.*?)"\)), (\d+), (\d+)\)')
+          def read(a,k):
+              out,b={},0
+              for l in open(f"{T}/out-{a}-{k}"):
+                  if "BUDGET" in l: b+=1; l=l[l.index("SWEEP"):] if "SWEEP" in l else ""
+                  m=W.search(l)
+                  if m:
+                      ms=int(m[10]) if m[10] else None
+                      out[int(m[2]),m[3]]=(ms,m[11],int(m[12]),int(m[13]),b); b=0
+              return out
+          for k in "one two camp does straight niche corner".split():
+              main=read("main",k)
+              for a in "new straight middle quarter".split():
+                  got=read(a,k); c=collections.Counter(); late=[]; bad=[]
+                  for key,(ms,err,short,near,b) in got.items():
+                      if key not in main: continue
+                      o=main[key]; lim=60 if key[1]=="Order" else 300
+                      ok=lambda w: w[0] is not None and w[2]<=lim
+                      c["walks"]+=1; c["budget"]+=b>0; c["over_new"]+=near<250; c["over_main"]+=o[3]<250
+                      if ok(o):
+                          c["main_ok"]+=1
+                          if not ok(got[key]): c["LOST_"+key[1]]+=1; bad.append((key,o[:3],got[key][:3]))
+                          else:
+                              late.append(ms-o[0]); c["over2s_"+key[1]]+=ms-o[0]>2000
+                              if ms-o[0]>2000: bad.append((key,o[:3],got[key][:3]))
+                      elif ok(got[key]): c["found"]+=1
+                  late.sort()
+                  print("SUM",k,a,dict(c),"late mean",sum(late)//max(1,len(late)),"p99",late[len(late)*99//100] if late else None,"most",late[-1] if late else None)
+                  if a in("new","quarter"): print("BAD",k,a,len(bad),bad[:14])
+          P
+          echo "EXITS fmt=$f done"
