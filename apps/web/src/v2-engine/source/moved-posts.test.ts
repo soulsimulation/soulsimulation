@@ -104,7 +104,7 @@ test('one that has its walk is posted with its rows, in each part and in a still
 test('a walk the replica refuses leaves its thing where it was placed, and the others go on', async () => {
   // the walk of the first is longer than this replica reads
   const things = [new Map<number, unknown>([[30, 1], [112, new Map([[2, 250_000]])]]), new Map<number, unknown>([[30, 1], [112, new Map([[2, 1]])]])];
-  const now = await posts('refuses', things), last = (id: string) => id.split('-').at(-1), mine = (id: string) => id.startsWith('09');
+  const now = await posts('refuses', things), last = (id: string) => id.split('.').at(-1), mine = (id: string) => id.startsWith('09');
   const nodes = now.flatMap((m) => (m as { s?: { nodes: { id: string; roam?: unknown }[] } }).s?.nodes ?? []).filter((n) => mine(n.id));
   assert.deepEqual(Object.fromEntries(nodes.map((n) => [last(n.id), !!n.roam])), { 1: false, 2: true });
   assert.deepEqual([...new Set(now.flatMap((m) => Object.keys(m.p?.moved ?? {})).map(last))], ['2']);
