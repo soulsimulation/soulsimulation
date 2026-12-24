@@ -108,8 +108,15 @@ mod tests {
         for field in [F_OUTLINE, F_LINE] {
             assert_eq!(check(field, &of(POINTS_MOST)), Ok(()));
             let why = check(field, &of(POINTS_MOST + 1)).unwrap_err();
-            assert!(why.contains("4097 points; ") && why.contains("; next: "), "{why}");
+            assert!(
+                why.contains("4097 points; ") && why.contains("; next: "),
+                "{why}"
+            );
         }
-        assert_eq!(check(25, &of(POINTS_MOST + 1)), Ok(()), "another field's rows");
+        assert_eq!(
+            check(25, &of(POINTS_MOST + 1)),
+            Ok(()),
+            "another field's rows"
+        );
     }
 }
