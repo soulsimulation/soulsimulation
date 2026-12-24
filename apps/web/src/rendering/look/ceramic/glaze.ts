@@ -21,6 +21,8 @@ uniform vec4 uCeramicFar;
 uniform vec4 uCeramicNight;
 /** what the glaze mirrors, times the light the body gets from it: the sky, the ground, the picture of the inside (0: there is none); how much it mirrors at the rim */
 uniform vec4 uCeramicMirror;
+/** how much of the shape's large tones is laid on a shape that brings vertex colours, how strong the slow waves are, the least blur of what is mirrored (roughness) */
+uniform vec4 uCeramicOwn;
 uniform samplerCube uCeramicInside;
 uniform vec3 uCeramicDeep, uCeramicClay, uCeramicStain, uCeramicIron, uCeramicDust;
 varying vec4 vCeramicBend; varying float vCeramicSpan; varying vec4 vCeramicAlong;
@@ -58,17 +60,23 @@ const SURFACE = /* glsl */`{${PLACE}
 		cSpeck *= 1.0 - cGlare; cPit *= 1.0 - cGlare; cFine *= mix( 1.0, min( 1.0, 0.03 / max( 1e-4, length( cFine ) ) ), cGlare ); }
 #endif
 
+	// a shape that brings colours of its own has its large tones in them: green in its hollows, rust on its rims. Then only what is fine comes on top
+#ifdef USE_COLOR
+	float cTones = uCeramicOwn.x;
+#else
+	float cTones = 1.0;
+#endif
 	// how thick the glaze lies is the shape's doing: it leaves what stands out, gathers where limbs meet and against what holds the panes. The map only frays that
-	float cOut = max( vCeramicBend.x, 0.0 ), cRun = cSlow.x - 0.5, cSeal = vCeramicBend.w * ( 1.0 + 0.35 * cRun ), cHollow = saturate( - 1.1 * vCeramicBend.y - 0.7 * vCeramicBend.x + smoothstep( 0.55, 0.95, cSeal ) );
-	float cThick = saturate( 0.30 + 0.20 * cRun + 1.5 * cHollow - 0.5 * cOut );
-	float cStand = ( 1.1 * cOut + 0.25 * max( vCeramicBend.y, 0.0 ) ) * ( 1.0 - 0.7 * cRun ) + 0.08 * ( cSlow.y - 0.5 ) - 0.03 * cMarks.x;
+	float cOut = max( vCeramicBend.x, 0.0 ), cRun = cSlow.x - 0.5, cSeal = vCeramicBend.w * ( 1.0 + 0.35 * cRun ), cCrook = - 1.1 * vCeramicBend.y - 0.7 * vCeramicBend.x, cCorner = smoothstep( 0.55, 0.95, cSeal ), cHollow = saturate( cCrook + cCorner );
+	float cThick = saturate( 0.30 + 0.20 * cRun + 1.5 * cHollow - 0.5 * cOut ), cTint = saturate( 0.30 + 0.20 * cRun + 1.5 * saturate( cTones * max( cCrook, 0.0 ) + cCorner ) - 0.5 * cOut );
+	float cStand = cTones * ( 1.1 * cOut + 0.25 * max( vCeramicBend.y, 0.0 ) ) * ( 1.0 - 0.7 * cRun ) + 0.08 * ( cSlow.y - 0.5 ) - 0.03 * cMarks.x;
 	// what gathered against a seal came from beside it: there the glaze is thin, and the clay warms it
 	cStand += 0.55 * smoothstep( 0.22, 0.42, cSeal ) * ( 1.0 - smoothstep( 0.48, 0.70, cSeal ) ) * ( 0.8 + 1.2 * ( cSlow.y - 0.5 ) );
 	float cThin = smoothstep( 0.40, 0.95, cStand ) * uCeramicWear.y;
 
 	// light goes down through the glaze and comes back up: longer where it is thick, and where it is looked at aslant
 	float cPath = 0.5 + 0.5 / sqrt( 1.0 - ( 1.0 - cNV * cNV ) * 0.444 );
-	vec3 cColour = diffuseColor.rgb * exp( log( uCeramicDeep ) * uCeramicWear.x * 1.6 * max( cThick * cPath - 0.25, 0.0 ) );
+	vec3 cColour = diffuseColor.rgb * exp( log( uCeramicDeep ) * uCeramicWear.x * 1.6 * max( cTint * cPath - 0.25, 0.0 ) );
 	cColour *= 1.0 + 0.14 * smoothstep( 0.15, 0.5, cStand );                                            // thin and pale, then stained, then gone
 	cColour = mix( cColour, cColour * uCeramicStain * 2.0, 0.45 * cThin );
 	// crackle: a wide net where the glaze is thin, finer cracks between where it is thick
@@ -77,7 +85,7 @@ const SURFACE = /* glsl */`{${PLACE}
 	cColour *= mix( vec3( 1.0 ), uCeramicStain * 1.1, 0.8 * cLine );
 	cColour = mix( cColour, uCeramicIron, 0.85 * cSpeck * uCeramicWear.w );
 	// rust: it begins on a rim, and water draws it down from there in threads that thin out; the broad map again, stretched
-	float cRust = 0.0, cWash = vCeramicBend.z * uCeramicWear.y;
+	float cRust = 0.0, cWash = vCeramicBend.z;
 	if ( cWash > 0.02 ) {
 		vec2 cSide = cShare.xz / max( 1e-3, cShare.x + cShare.z ), cThread = vec2( 0.62, 0.05 ), cDrawn = vec2( 0.0 );
 		if ( cSide.x > 0.0 ) cDrawn += cSide.x * textureGrad( uCeramicBroad, cP.zy * cThread, cDx.zy * cThread, cDy.zy * cThread ).zw;
@@ -85,7 +93,7 @@ const SURFACE = /* glsl */`{${PLACE}
 		// level places have no side: there it is the blot itself
 		cDrawn = mix( cSlow, cDrawn, saturate( 8.0 * ( cShare.x + cShare.z ) ) );
 		float cWhere = smoothstep( 0.42, 0.90, cSlow.y + 0.3 * cRun );                                        // not every rim rusts
-		cRust = cWash * cWhere * uCeramicMore.w * ( 0.30 + 0.9 * smoothstep( 0.30, 0.95, cDrawn.x ) ) * ( 1.0 + 0.8 * cLine );
+		cRust = cWash * cWhere * uCeramicMore.w * ( 0.30 * cTones + 0.9 * smoothstep( mix( 0.50, 0.30, cTones ), 0.95, cDrawn.x ) ) * ( 1.0 + 0.8 * cLine );
 		cRust = 1.0 - exp( - 1.6 * cRust * cRust - 0.35 * cRust );
 		cColour = mix( cColour, mix( cColour * uCeramicStain * 2.2, uCeramicClay * ( 0.8 + 0.5 * cSlow.x ), cRust * cRust ), 0.9 * cRust );
 	}
@@ -106,7 +114,7 @@ const SURFACE = /* glsl */`{${PLACE}
 	diffuseColor.rgb = mix( cColour, diffuseColor.rgb, smoothstep( uCeramicFar.x, uCeramicFar.y, length( vViewPosition ) ) );
 
 	// the glaze finds its own level: its skin follows the shape and waves of its own, not the asset's normal map
-	vec3 cSlope = cBroad * uCeramicCoat.z, cSmall = cFine * uCeramicCoat.z * cNear;
+	vec3 cSlope = cBroad * uCeramicCoat.z * uCeramicOwn.y, cSmall = cFine * uCeramicCoat.z * cNear;
 	vec3 cSkin = cSlope + cSmall + cJointSlope; cSkin -= dot( cSkin, cN ) * cN;
 	// the moon is a weak light: only the slow waves bend its image, and gently, or they would tear it to shreds
 	vec3 cCoat = mix( cSkin, 0.4 * ( cSlope - dot( cSlope, cN ) * cN ), uCeramicNight.x );
@@ -147,18 +155,25 @@ if ( uCeramicNight.x > 0.0 ) {
 
 /* What the glaze mirrors. The body's light from the ground is dimmed, as nothing knows how much of the ground a place sees;
  * a mirror looks at one spot of it, and that is as bright as it is drawn. A ray that goes into the space the shell stands
- * around meets what is in there: the picture the round glass mirrors (#9596). */
+ * around meets what is in there: the picture the round glass mirrors (#9596); and so does one that comes down on its floor,
+ * whichever way it goes. The glaze is uneven in ways no pixel shows, so nothing in it has a sharp edge, a horizon least. */
+const BLUR = /* glsl */`
+#if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM )
+float cKeptRough = material.clearcoatRoughness; material.clearcoatRoughness = pow( pow4( cKeptRough ) + pow4( uCeramicOwn.z ), 0.25 );
+#endif`;
 const MIRROR = /* glsl */`
 #if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM )
 {
 	vec3 cRay = transformDirectionByInverseViewMatrix( reflect( - geometryViewDir, geometryClearcoatNormal ), viewMatrix );
-	vec3 cSeen = clearcoatRadiance * mix( uCeramicMirror.x, uCeramicMirror.y, smoothstep( 0.0, 0.2, - cRay.y ) );
+	vec3 cSeen = clearcoatRadiance * mix( uCeramicMirror.x, uCeramicMirror.y, smoothstep( - 0.1, 0.35, - cRay.y ) );
 	if ( uCeramicMirror.z * uMirrorMiddle.w > 0.0 ) {
 		vec3 cFrom = ( vEdenNightWorld - uMirrorMiddle.xyz ) / uMirrorSpan;
 		float cIn = max( smoothstep( - 0.1, 0.35, - dot( cRay, normalize( cFrom / uMirrorSpan + 1e-6 ) ) ), 1.0 - smoothstep( 0.5, 0.85, length( cFrom ) ) );
+		vec2 cLands = cFrom.xz + cRay.xz / uMirrorSpan.xz * ( max( vEdenNightWorld.y - uMirrorMiddle.y, 0.0 ) / max( - cRay.y, 0.02 ) );
+		cIn = max( cIn, smoothstep( 0.02, 0.3, - cRay.y ) * ( 1.0 - smoothstep( 0.8, 1.1, length( cLands ) ) ) );
 		if ( cIn > 0.0 ) cSeen = mix( cSeen, textureLod( uCeramicInside, mirrorMeet( cRay ), roughnessToMip( material.clearcoatRoughness ) ).rgb * uCeramicMirror.z, cIn );
 	}
-	clearcoatRadiance = cSeen;
+	clearcoatRadiance = cSeen; material.clearcoatRoughness = cKeptRough;
 }
 #endif`;
 
@@ -169,8 +184,10 @@ export function patchGlaze(shader: LookShader, common: string): boolean {
     && insertShaderText(shader, 'vertexShader', '#include <begin_vertex>', 'vCeramicBend = vec4( _curvature.xyz, _curvature.w < 0.995 ? _curvature.w : 0.0 ); vCeramicSpan = _span; vCeramicAlong = vec4( _along.xyz, dot( _along.xyz, _along.xyz ) > 0.25 ? _along.w : 0.0 );')
     && insertShaderText(shader, 'fragmentShader', '#define STANDARD', '#define USE_CLEARCOAT')
     && insertShaderText(shader, 'fragmentShader', '#include <common>', `${DECLARE}\n${MAPS}\n${MEET}`)
+    && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_maps>', BLUR, 'before')
     && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_maps>', MIRROR)
-    // the page's own surface noise (rendering/WorldLook.ts) is for rough things: its bump, under a lamp that grazes it, reads as creased cloth here
+    // the page's own surface noise (rendering/WorldLook.ts) is for rough things: its bump, under a lamp that grazes it, reads as creased cloth here. SURFACE sets the
+    // body's roughness straight after it, and nothing reads it in between
     && insertShaderText(shader, 'fragmentShader', '#include <normal_fragment_maps>', 'roughnessFactor = 0.0;', 'before')
     && insertShaderText(shader, 'fragmentShader', '#include <clearcoat_normal_fragment_maps>', SURFACE)
     && insertShaderText(shader, 'fragmentShader', '#include <lights_physical_fragment>', 'material.clearcoat = saturate( ceramicSkin.x ); material.clearcoatRoughness = clamp( ceramicSkin.y, 0.0525, 1.0 ); material.clearcoatF0 = vec3( 0.06 ); material.clearcoatF90 = 0.5;')
