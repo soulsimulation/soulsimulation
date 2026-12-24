@@ -1882,7 +1882,7 @@ fn a_stand_point_somebody_rests_on_is_passed_over_for_a_place_the_move_reaches_f
         for k in 0..100 {
             let from = Vec3::new(0, 0, if k % 2 == 0 { -4_000_000 } else { 4_000_000 });
             let taken = Taken {
-                by: node(),
+                by: Some(node()),
                 contact: [0, 65_000],
                 outline: Some(ring),
                 within: 830_000,

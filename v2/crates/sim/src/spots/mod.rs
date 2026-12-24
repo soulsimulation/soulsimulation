@@ -1203,8 +1203,8 @@ pub fn within_any(g: &mut dyn Ground, target: Target, reach: i64) -> Option<Vec3
 /// reaches from ([`past_taken`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Taken {
-    /// Who rests on the stand point.
-    pub by: Id,
+    /// Who rests on the stand point, if the one who asks may be told; a refusal says "somebody" of any other.
+    pub by: Option<Id>,
     /// Where the move touches the thing, x and z µm, on the floor the walk ends on.
     pub contact: [i64; 2],
     /// The corners of the thing's box there, in order, by its entry ([`footprint`]): a move reaches the nearer of the

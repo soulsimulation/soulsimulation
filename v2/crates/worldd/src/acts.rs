@@ -1888,6 +1888,7 @@ impl Sight<'_> {
             // A walk passes a body at rest this far off, so none ends nearer.
             let on_it = sim::unstick::APART + skills::route::AT_SPOT;
             let by = rests.first().filter(|r| r.0 < on_it)?.1;
+            let by = (self.closed.tells_of(self.tree, by, Some(body))).then_some(by);
             let on = |p: Vec3| {
                 self.carry_now(view, next.thing, p, &|f| self.same_frame(f, floor))
                     .filter(|(f, _)| *f == floor)
