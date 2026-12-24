@@ -21,7 +21,7 @@ const GOAL: (i64, i64) = (18_250_000, 4_816_000);
 /// Flat open ground from -32 m to 32 m both ways (squares of 16 m: x = 16 m is a square's edge) with one thing on it:
 /// two walls 3 m long and 40 mm thick, 940 mm apart, slanted 30 degrees off the edge, which the strip between them
 /// crosses about z = 8.7 m. One wall ends just short of the edge; the other runs 1.4 m on into the next square.
-fn passage_world() -> String {
+pub(super) fn passage_world() -> String {
     let tile = |tx: i64, tz: i64| {
         format!(
             r#"{{"tx": {tx}, "tz": {tz}, "heights": "AAAAAAAAAAAAAAAAAAAAAA==", "classes": "AA=="}}"#

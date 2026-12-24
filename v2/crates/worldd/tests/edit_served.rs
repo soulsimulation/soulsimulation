@@ -4390,6 +4390,8 @@ mod defined_assembly;
 mod driven_ground;
 #[path = "edit_served/edge_walk.rs"]
 mod edge_walk;
+#[path = "edit_served/far_tile.rs"]
+mod far_tile;
 #[path = "edit_served/edit_order.rs"]
 mod edit_order;
 #[path = "edit_served/entries_back.rs"]
