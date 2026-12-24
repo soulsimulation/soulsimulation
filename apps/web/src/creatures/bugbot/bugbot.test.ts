@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
 import { loadLook, type State } from '../looks.ts';
-import { at as put, deg } from './math.ts';
-import { LEGS, SOLE, TARSUS } from './rig.ts';
+import { at as put, deg, undo } from './math.ts';
+import { ANTENNA_BONES, LEGS, SOLE, TARSUS } from './rig.ts';
 import { level, RIG, type Level } from './shape.ts';
 import { Walk } from './walk.ts';
 
@@ -103,6 +103,24 @@ test('a standing foot has a dark spot under it, a lifted one none; what is mirro
   const worn = (c: typeof a) => ((c.object as THREE.LOD).levels[0].object as THREE.SkinnedMesh).material as THREE.MeshStandardMaterial;
   b.step({ ...at(5000)!, fresh: true }, 1 / 60, at); assert.equal(worn(a).envMap, map); assert.equal(worn(a).envMapIntensity, 1.5); assert.equal(worn(b).envMap, null);
   a.dispose(); b.dispose();
+});
+
+test('where nothing says how it walks, it stands: at its place, on six feet, alive in the head and feelers', async () => {
+  // A world whose own copy of the rules cannot say yet where such a body goes: the page knows its place and its heading, no more.
+  const look = await loadLook('look:bugbot'); assert.ok(look);
+  for (const seed of [1, 7, 23]) for (const size of [1, 0.7]) for (const ahead of ['nothing', 'the same']) {
+    const here = (t: number): State => ({ t, x: 2300, y: 40, z: -1700, heading: 130000, speed: 0, went: 0, doing: 'stands', sees: null });
+    const at = (t: number) => (ahead === 'nothing' ? null : here(t)), walk = new Walk(RIG, seed, size); let first: number[][] | null = null, head = 0, low = Infinity, high = 0; const tips: number[][] = [];
+    for (let i = 0; i < 1800; i++) {
+      const pose = walk.step({ ...here(1e6 + i * 1000 / 30), fresh: i === 0 }, i ? 1 / 30 : 0, at), feet = walk.feet.map((f) => [...f.at]); first ??= feet;
+      assert.ok(pose.every((m) => m.every(Number.isFinite)), `numbers at ${i}`); assert.ok(walk.feet.every((f) => !f.up), `a foot lifted at ${i}`); assert.deepEqual(feet, first, `a foot moved at ${i}`);
+      assert.deepEqual([walk.place.x, walk.place.y, walk.place.z], [2.3, 0.04, -1.7]); assert.ok(walk.stretch < 0.99);
+      low = Math.min(low, pose[1][13]); high = Math.max(high, pose[1][13]); head = Math.max(head, Math.abs(pose[2][8]));
+      tips.push([1, 2].flatMap((s) => put(undo(pose[2]), pose[2 + s * ANTENNA_BONES].slice(12, 15)))); // each feeler's last joint, as the head sees it
+    }
+    assert.ok(low > 0.15 && high - low < 0.02, `the body stays up: ${low} to ${high}`); assert.ok(head > 0.03, `the head looks about: ${head}`);
+    for (const n of [0, 3]) { const far = Math.max(...tips.map((v) => Math.hypot(...[0, 1, 2].map((k) => v[n + k] - tips[0][n + k])))); assert.ok(far > 0.005, `a feeler feels about: ${far}`); }
+  }
 });
 
 test('what casts is drawn into the sun\'s map as much nearer to it as surfaces ask from; nothing else moves', async () => {
