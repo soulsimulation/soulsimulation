@@ -53,10 +53,10 @@ export const ceramic = {
   edge: 1.2,
   clay: '#7a4226',
   stain: '#8a5a36',
-  /** Hairlines in the glaze: a wide net where it is thin, a fine one where it is thick. */
+  /** Hairlines in the glaze, in pieces of one to four centimetres, in the patches where it gathered. */
   crackle: 0.6,
-  /** How much more they show than they cover, from some 5 m on, where a pixel is wider than a line, in the patches where the glaze gathered. */
-  crackleFar: 2.5,
+  /** From some two metres on, where a pixel is wider than a line: how much of a tone the net leaves where it is, times what it covers. */
+  crackleFar: 1,
   /** Iron specks, and their colour. */
   speckle: 0.7,
   iron: '#3a2417',
