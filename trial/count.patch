@@ -1,0 +1,79 @@
+diff --git a/v2/crates/sim/src/ground/scene.rs b/v2/crates/sim/src/ground/scene.rs
+index 4870d977ed..21bbaff9d6 100644
+--- a/v2/crates/sim/src/ground/scene.rs
++++ b/v2/crates/sim/src/ground/scene.rs
+@@ -536,7 +536,15 @@ pub(crate) fn chord_covered(from: [i128; 2], to: [i128; 2], triangles: &[[[i128;
+         }
+         Ok(end.cmp(ChordAt(1, 1))? != Less)
+     };
+-    check().unwrap_or(false)
++    check().unwrap_or_else(|()| {
++        NOFIT.set(true);
++        false
++    })
++}
++
++thread_local! {
++    /// Trial only: the last level chord said no because its fractions do not fit.
++    pub static NOFIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+ }
+ 
+ impl Terrain {
+@@ -556,7 +564,10 @@ impl Terrain {
+         // the chord alone give no answer, all of them are asked.
+         self.level_chord(from, to, tri, y, false)
+             .or_else(|()| self.level_chord(from, to, tri, y, true))
+-            .unwrap_or(false)
++            .unwrap_or_else(|()| {
++                NOFIT.set(true);
++                false
++            })
+     }
+ 
+     /// Where a tile between two tiles along x and two along z may be, row by row: each place there, or, where the ground
+diff --git a/v2/crates/sim/src/mover/mod.rs b/v2/crates/sim/src/mover/mod.rs
+index ef7787f9d1..b43db6331a 100644
+--- a/v2/crates/sim/src/mover/mod.rs
++++ b/v2/crates/sim/src/mover/mod.rs
+@@ -804,7 +804,41 @@ impl Surface {
+     /// Certifies continuous support for this exact level chord, without changing the body.
+     /// The caller must use the surface selected for the body's admitted build. The frame,
+     /// support offset and both endpoint heights remain exact; edges never slide here.
++    #[track_caller]
+     pub fn check_level_chord(&self, body: &Body, end: Vec3) -> R<()> {
++        use std::collections::BTreeMap;
++        use std::sync::Mutex;
++        type Counts = BTreeMap<(u32, &'static str), u64>;
++        static SEEN: Mutex<Counts> = Mutex::new(BTreeMap::new());
++        let by = std::panic::Location::caller();
++        crate::ground::scene::NOFIT.set(false);
++        let r = self.check_level_chord_now(body, end);
++        if std::env::var_os("N2CHORD").is_some() {
++            let kind = match &r {
++                Ok(()) => "yes",
++                Err(_) if crate::ground::scene::NOFIT.get() => "NOFIT",
++                Err(e) if e.name == "no-route" => "headroom",
++                Err(_) => "no",
++            };
++            let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
++            let n = seen.entry((by.line(), kind)).or_default();
++            *n += 1;
++            let p = body.pose.position;
++            if *n > 0 {
++                eprintln!(
++                    "N2CHORD {}:{} {kind} {n} body {} from {:?} to {:?}",
++                    by.file().rsplit('/').next().unwrap_or(""),
++                    by.line(),
++                    body.id.counter(),
++                    [p.x, p.z],
++                    [end.x, end.z]
++                );
++            }
++        }
++        r
++    }
++
++    fn check_level_chord_now(&self, body: &Body, end: Vec3) -> R<()> {
+         let Support::Surface { surface, height } = body.pose.support else {
+             return refuse("level-chord.unsupported", "body has no surface support");
+         };
