@@ -274,29 +274,41 @@ const byOrigin = (world) => { const m = new Map(); for (const n of world.nodes) 
 /** The running world's nodes that this extension brought. */
 export const broughtBy = (ext, live) => { const o = byOrigin(live); return ext.nodes.flatMap((n) => o.get(textOf(n.fields[F.ORIGIN])) ?? []); };
 
+/** The most houses and roads whose rooms or doors one edit brings: the world reads each again, 64 together at most. */
+const BUILDINGS_MOST = 32;
 /**
  * The edits that place what `things` holds (the client's import of `thingsOf`'s file), each a list of operations with
- * names of its own (`@1:7`) for what it places, for `bound`. A thing with a floor in it (a house, a road) goes whole in
- * an edit of its own, first: for two new ones in one edit the world builds all its walking ground again, which takes a
- * large world longer than an edit may wait. The rest goes together, last, so a bus finds its street and its stops.
+ * names of its own (`@1:7`) for what it places, for `bound`. First the houses and roads as shells; then the floors, one
+ * house's an edit, for two new ones in one edit the world builds all its walking ground again, which takes a large world
+ * longer than an edit may wait; then what is on the floors, level by level, since a thing rests on one the world has
+ * given an id; then their doors. The rest goes last, so a bus finds its street and its stops.
  */
 export function editsOf(things) {
-  const all = [], topOf = new Map(), floored = new Set();
+  const all = [], topOf = new Map(), depth = new Map(), floored = new Set();
   for (let b = 0, ops; (ops = things.next()); b++) {
     const own = (name) => `@${b}:${name}`;
     things.took(Object.fromEntries(ops.filter((o) => o.op !== 'set').map((o) => [o.name, own(o.name)])));
     for (const o of ops) all.push(o.op === 'set' ? { ...o, node: own(o.node) } : { ...o, name: own(o.name) });
   }
   if (things.left() || things.counts?.dropped) throw no('extend.unplaced', `${things.left()} things name one that is not there, ${things.counts?.dropped ?? 0} fields cannot be sent`);
-  for (const o of all) if (o.op === 'place') { topOf.set(o.name, topOf.get(o.in) ?? o.name); if (plain(o.kind) === 'eden:floor') floored.add(topOf.get(o.name)); }
-  const by = Map.groupBy(all, (o) => topOf.get(o.op === 'place' ? o.name : o.op === 'set' ? o.node : o.ends[o.owner])), edits = [], rest = [];
-  for (const [top, ops] of by) {
-    if (ops.length > OPS_MOST) throw no('extend.too-large', `a thing of ${ops.length} operations does not fit in one edit`);
-    if (floored.has(top)) edits.push(ops);
-    else if (rest.length && rest.at(-1).length + ops.length <= OPS_MOST) rest.at(-1).push(...ops);
-    else rest.push([...ops]);
+  for (const o of all) if (o.op === 'place') { topOf.set(o.name, topOf.get(o.in) ?? o.name); depth.set(o.name, (depth.get(o.in) ?? -1) + 1); if (plain(o.kind) === 'eden:floor') floored.add(topOf.get(o.name)); }
+  const of = (o) => (o.op === 'place' ? o.name : o.op === 'set' ? o.node : o.ends[o.owner]), LINKS = 1000;
+  /** Whole groups of `ops` by what `key` gives, at most OPS_MOST operations and `most` groups an edit. */
+  const packed = (ops, key, most = Infinity) => {
+    const edits = []; let groups = Infinity;
+    for (const some of Map.groupBy(ops, key).values()) for (let k = 0; k < some.length; k += OPS_MOST) {
+      const part = some.slice(k, k + OPS_MOST);
+      if (groups >= most || edits.at(-1).length + part.length > OPS_MOST) { edits.push([]); groups = 0; }
+      edits.at(-1).push(...part); groups++;
+    }
+    return edits;
+  };
+  const level = (o) => (o.op === 'link' ? LINKS : depth.get(of(o))), top = (o) => topOf.get(of(o)), edits = [];
+  for (const housed of [true, false]) {
+    const levels = Map.groupBy(all.filter((o) => floored.has(top(o)) === housed), level);
+    for (const l of [...levels.keys()].sort((x, y) => x - y)) edits.push(...packed(levels.get(l), l ? top : of, !housed || !l ? Infinity : l === 1 ? 1 : BUILDINGS_MOST));
   }
-  return [...edits, ...rest];
+  return edits;
 }
 /** `ops` of `editsOf` as the world takes them: what this edit places by number, what an earlier one placed by its id (`ids`). */
 export function bound(ops, ids) {
