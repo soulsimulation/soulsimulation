@@ -970,7 +970,10 @@ impl Engine {
         d.looks = Looks::No;
         if !matches!(found, Found::Way(_)) {
             let [x, z] = from.at.map(|v| v as f64 / 1e6);
-            eprintln!("worldd: {} finds no way round at ({x:.2}, {z:.2}) m: {found:?}", show(id));
+            eprintln!(
+                "worldd: {} finds no way round at ({x:.2}, {z:.2}) m: {found:?}",
+                show(id)
+            );
         }
         if let Found::Way(poses) = found
             && d.order.does != Does::Stops
