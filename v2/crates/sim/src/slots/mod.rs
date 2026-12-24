@@ -1715,12 +1715,9 @@ impl Slots {
     }
 
     /// The things that take their riders along over the ground, for [`Slots::near_on_the_way`]: each sort is named here
-    /// and nowhere else. One that goes from stop to stop (#10182) not while it is put down and its places have not
-    /// followed it yet: they are given by where it stood before.
+    /// and nowhere else.
     fn on_the_way(&self) -> impl Iterator<Item = Id> + '_ {
-        let calling = self.calling.keys().copied();
-        let calling = calling.filter(|&thing| !self.follows(thing));
-        self.driven.iter().copied().chain(calling)
+        self.driven.iter().copied()
     }
 
     /// #4932: whoever sits in a thing on its way is among the near ([`Controller::mark_held`]) where that thing is at
@@ -1733,9 +1730,6 @@ impl Slots {
         now: Micros,
     ) {
         for thing in self.on_the_way() {
-            if self.held_on(thing).next().is_none() {
-                continue;
-            }
             let Some(((table, _), home)) = self.moving.get(&thing).zip(home(thing)) else {
                 continue;
             };
