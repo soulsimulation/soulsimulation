@@ -253,6 +253,11 @@
                 "event": "eden:put_the_ladle_back",
                 "node": "t1",
                 "changes": []
+              },
+              {
+                "event": "eden:put_the_ladle_back",
+                "node": "t1",
+                "changes": []
               }
             ]
           }
