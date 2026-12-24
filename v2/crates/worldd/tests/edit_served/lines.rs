@@ -643,15 +643,31 @@ fn asks_all_the_while(
         let key = (encode(&who.to_value()).unwrap(), seq);
         clock.lock().unwrap().answered.contains(&key)
     };
+    // The last answer to each of `sent` that has one, which is taken out.
+    let answers = |s: &mut UnixStream, who: Id, sent: &mut Vec<u64>| -> Vec<Got> {
+        let had = sent.len();
+        sent.retain(|&seq| !answered(who, seq));
+        let mut last = || loop {
+            let got = socket_read(s);
+            if got.kind != 3 {
+                break got;
+            }
+        };
+        (sent.len()..had).map(|_| last()).collect()
+    };
     let (mut maker, author) = (connect_socket(&l.socket), l.author);
-    // What each asks for is sent again as soon as it is answered, but for what was taken.
-    let (mut seq, mut basis, mut edits, mut boards) = (0, 0, true, true);
-    let (mut edit_sent, mut board_sent) = (false, false);
-    let mut asked = vec![false; riders.len()];
-    let mut rises = 0;
-    while !riders.is_empty() {
+    let (mut seq, mut basis, mut edits, mut edit) = (0, 0, true, Vec::new());
+    // Each who asks, what is not answered yet, and whether they still ask: until they are refused for anything else than
+    // that it has not come to a stand, or it is done.
+    let mut asks: Vec<_> = (riders.iter_mut())
+        .map(|(soul, _)| (&mut **soul, "eden:rise", None))
+        .chain([(other, "eden:board", Some(thing))])
+        .map(|(soul, verb, on)| (soul, verb, on, Vec::new(), true))
+        .collect();
+    let (mut off, mut rises) = (0, 0);
+    while off < bodies.len() {
         assert!(l.now() - from < 90 * M, "each of them gets off");
-        if edits && !std::mem::replace(&mut edit_sent, true) {
+        if edits && edit.is_empty() {
             seq += 1;
             let node = Ref::Node(gone);
             let bytes = edit_batch_intent(&l.w, author.1, seq, basis, vec![Op::Remove { node }]);
@@ -659,41 +675,27 @@ fn asks_all_the_while(
             maker.write_all(&len).unwrap();
             maker.write_all(&bytes).unwrap();
             clock_sent(&maker, Some(&clock), author.0, seq);
+            edit.push(seq);
         }
-        for ((soul, _), asked) in riders.iter_mut().zip(&mut asked) {
-            if !std::mem::replace(asked, true) {
-                rises += 1;
-                soul.send_to("eden:rise", None, BTreeMap::new());
-            }
-        }
-        if boards && !std::mem::replace(&mut board_sent, true) {
-            other.send("eden:board", thing, BTreeMap::new());
+        for (soul, verb, on, sent, _) in asks.iter_mut().filter(|a| a.4) {
+            soul.send_to(verb, *on, BTreeMap::new());
+            sent.push(soul.sequence);
+            rises += i64::from(on.is_none());
         }
         pass(&l.w, Duration::from_millis(50));
-        for k in (0..riders.len()).rev() {
-            let soul = &mut riders[k].0;
-            if !answered(soul.soul, soul.sequence) {
-                continue;
+        for (soul, verb, on, sent, still) in &mut asks {
+            for got in answers(&mut soul.s, soul.soul, sent) {
+                off += usize::from(got.kind == 1 && on.is_none());
+                if got.reason != "boarding-frame-away" && std::mem::take(still) {
+                    println!("{verb}: {got:?}");
+                }
             }
-            let got = socket_end(&mut soul.s);
-            asked[k] = false;
-            if got.kind == 1 {
-                riders.remove(k);
-                asked.remove(k);
-            } else {
-                assert_eq!(got.reason, "boarding-frame-away", "{got:?}");
-            }
-        }
-        if board_sent && boards && answered(other.soul, other.sequence) {
-            boards = socket_end(&mut other.s).kind != 1;
-            board_sent = false;
         }
         // Made while the world goes on, it is made again when that was in its way.
-        if edit_sent && edits && answered(author.0, seq) {
-            let got = socket_end(&mut maker);
+        for got in answers(&mut maker, author.0, &mut edit) {
             let stale = ["edit.stale", "edit.body-stale"].contains(&got.reason.as_str());
             assert!(got.kind == 1 || stale, "{got:?}");
-            (edits, edit_sent, basis) = (got.kind != 1, false, got.version);
+            (edits, basis) = (got.kind != 1, got.version);
         }
     }
     let ticks = (l.now() - from) / TICK_US;
