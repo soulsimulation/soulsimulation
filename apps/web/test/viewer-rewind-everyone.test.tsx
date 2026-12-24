@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ViewerFrame } from '../src/ViewerFrame.tsx';
+import { setV2History, type V2History } from '../src/v2-engine/history.ts';
+import { TICK_US } from '../src/v2-engine/tick.ts';
 import type { WorldViewerHandle, WorldViewerState } from '../src/WorldViewer.ts';
 
 // The arrival light looks for the boot page's progress bar while it renders; this file has no page.
@@ -37,4 +39,14 @@ test('the header has no other time control, with or without a world clock: they 
 test("a recording's pill reads Recorded with the clock of the moment shown", () => {
   const html = frame({ state: { ...live, presentation: 'history', playback: 'paused' }, worldTime: 'Sat · 6:12 am' });
   assert.match(html, /Recorded · 6:12 am/);
+});
+
+test('#10378: a recording whose own minute the world no longer keeps says as of when it is shown', () => {
+  const three = Date.UTC(2026, 11, 20, 15, 0) * 1000, at = (us: number, presentation = 'history') => frame({ state: { ...live, shownTick: us / TICK_US, presentation, playback: 'paused' } });
+  setV2History({ stop() {}, asItWasAt: (us: number) => (us >= three + 60e6 ? three : null) } as unknown as V2History);
+  try {
+    assert.match(at(three + 24 * 60e6), /Recorded · as it was at \d+:00/);
+    assert.doesNotMatch(at(three + 30e6), /as it was at/);
+    assert.doesNotMatch(at(three + 24 * 60e6, 'live'), /as it was at/);
+  } finally { setV2History(null); }
 });
