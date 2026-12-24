@@ -5,6 +5,7 @@
 //!
 //! - **Alone** they wander, each in its own circle, always on ground a body may stand on and clear of every doorway, never a
 //!   jump, and nothing is written while nobody is near. A start on the same tree goes on where they are and writes nothing.
+//! - **Beside water**, some to wade and some to swim in, they keep to the shore.
 //! - **Among walkers**: how often somebody who walks meets one, and what is written, counted and printed. Nobody's walk
 //!   ends other than it would.
 //! - **The world's own**: nobody else writes a walk; a thing taken away or put elsewhere is followed; nothing of it keeps a
@@ -96,6 +97,8 @@ struct W {
     now: i64,
     /// Each thing and its half side.
     things: BTreeMap<Id, i64>,
+    /// Nothing of the world's own moves in it.
+    still: bool,
     cost: Cost,
 }
 
@@ -112,8 +115,13 @@ struct Cost {
 impl W {
     /// The test world with `n` small and `m` large ones placed on its open ground, and nobody in it.
     fn new(n: i64, m: i64) -> W {
-        let im = import_eden::load(&testworld::generate(1, 0).expect("the test world").text)
-            .expect("the test world loads");
+        let text = testworld::generate(1, 0).expect("the test world").text;
+        W::of(&text, [[-90, 110], [-40, 100]], n, m)
+    }
+
+    /// The world `text` with `n` small and `m` large ones placed on its open ground in `spread`, m along x and z.
+    fn of(text: &str, spread: [[i64; 2]; 2], n: i64, m: i64) -> W {
+        let im = import_eden::load(text).expect("the world loads");
         let (root, ground) = (im.nodes["world"], im.nodes["ground"]);
         let h = import_eden::header(root, &im.rules).expect("a header");
         let next = im.tree.to_state().next;
@@ -135,6 +143,7 @@ impl W {
             roaming: Roaming::default(),
             now: 1_000 * M,
             things: BTreeMap::new(),
+            still: false,
             cost: Cost::default(),
         };
         w.bodies.begin(w.now);
@@ -145,7 +154,8 @@ impl W {
         for i in 0..n + m {
             let at = loop {
                 k += 1;
-                let p = [some(k, 1, -90 * M, 110 * M), some(k, 2, -40 * M, 100 * M)];
+                let on = |i: usize| some(k, i as i64 + 1, spread[i][0] * M, spread[i][1] * M);
+                let p = [on(0), on(1)];
                 if let Some(y) = w.stands(p) {
                     break Vec3::new(p[0], y, p[1]);
                 }
@@ -249,6 +259,9 @@ impl W {
     fn tick(&mut self, effects: &[Effect]) -> (usize, Ended) {
         self.now += TICK;
         let ended = self.bodies.step(self.now);
+        if self.still {
+            return (0, ended);
+        }
         let entries = Arc::clone(&self.entries);
         let began = std::time::Instant::now();
         let out = self.roaming.tick(
@@ -383,6 +396,75 @@ fn alone_they_wander_on_the_open_ground_and_nothing_is_written() {
 }
 
 /// A kind of the world's own entries roams by its entry, as a creator's does by its definition.
+/// Two waters on flat ground, one to wade and one to swim in, each 6 m square in the middle of its 16 m of shore.
+const WATERS: [[i64; 2]; 2] = [[5, 5], [21, 5]];
+const WIDE: i64 = 6;
+
+fn shore() -> String {
+    let water = |i: usize, level: i64| {
+        let [x, z] = WATERS[i].map(|v| v * 1_000);
+        let (far, side) = (x + WIDE * 1_000, z + WIDE * 1_000);
+        format!(
+            r#"{{"id":"w{i}.water","of":"water","kind":"pond","name":"w{i}","level":{level},
+            "polygon":[[{x},{z}],[{far},{z}],[{far},{side}],[{x},{side}]]}}"#
+        )
+    };
+    // 17 x 17 heights of four bytes and 16 x 16 classes of one, all 0.
+    let (heights, classes) = ("A".repeat(1_542) + "==", "A".repeat(342) + "==");
+    let tile =
+        |x: i64| format!(r#"{{"tx":{x},"tz":0,"heights":"{heights}","classes":"{classes}"}}"#);
+    format!(
+        r#"{{"format":"souls/import-eden/1","kinds":[],"things":[],"doors":[],"places":[{},{}],"bake":{{}},
+        "byRef":{{}},"ground":{{"tileM":16,"tiles":[{},{}]}}}}"#,
+        water(0, 300),
+        water(1, 1_500),
+        tile(0),
+        tile(1)
+    )
+}
+
+#[test]
+fn beside_water_they_keep_to_the_shore() {
+    let mut w = W::of(&shore(), [[1, 31], [1, 15]], 10, 2);
+    for [x, z] in WATERS {
+        let middle = [(x + WIDE / 2) * M, (z + WIDE / 2) * M];
+        assert_eq!(
+            w.stands(middle),
+            None,
+            "the middle of a water is no dry ground"
+        );
+    }
+    let walking = w.settle();
+    let (mut nearest, mut round) = (i64::MAX, 0);
+    let ids: Vec<Id> = w.things.keys().copied().collect();
+    for id in ids {
+        let Some(m) = w.walk(id) else { continue };
+        walks_well(&w, id, &m, w.now, 3_600);
+        for [x, z] in WATERS {
+            let mut sides = [false; 4];
+            for r in m.window(w.now, 200_000, 18_000) {
+                let p = flat(r.at);
+                // How far outside each side of the water it is; inside all four it is in the water.
+                let off = [
+                    x * M - p[0],
+                    p[0] - (x + WIDE) * M,
+                    z * M - p[1],
+                    p[1] - (z + WIDE) * M,
+                ];
+                let out = off.into_iter().max().expect("four");
+                assert!(out >= 0, "{id:?} is {} um into the water at {p:?}", -out);
+                nearest = nearest.min(out);
+                sides = [0, 1, 2, 3].map(|k| sides[k] || off[k] == out);
+            }
+            round += usize::from(sides.iter().filter(|s| **s).count() > 1);
+        }
+    }
+    println!(
+        "{walking} of 12 walk beside water, {round} times past a corner of it, {nearest} um from it at the nearest"
+    );
+    assert!(walking >= 8 && round > 0, "{walking}, {round}");
+}
+
 #[test]
 fn a_kind_of_the_worlds_own_entries_roams_by_its_entry() {
     let mut w = W::new(0, 0);
@@ -569,6 +651,9 @@ fn a_silent_soul_winds_down_among_them_as_if_alone_and_the_world_may_sleep() {
 struct Tally {
     trips: i64,
     refused: usize,
+    /// The refusals by name, and when the last walk was taken.
+    why: BTreeMap<String, usize>,
+    taken: i64,
     failed: usize,
     written: usize,
     /// Samples (a tick, a pair) nearer than two metres, and with their rooms overlapping; and the deepest overlap, µm.
@@ -636,9 +721,17 @@ fn stroll(w: &mut W, people: &[Id], minutes: i64) -> Tally {
                 },
                 fallbacks: Vec::new(),
             };
+            // Its controller spoke: it does not wind down.
+            w.bodies.agent_acted(*body, w.now);
             let answers = w.bodies.start(vec![(id, asked)]);
             let taken = answers.iter().all(|(_, r)| r.is_ok());
             sum.refused += usize::from(!taken);
+            if taken {
+                sum.taken = w.now;
+            }
+            for e in answers.iter().filter_map(|(_, r)| r.as_ref().err()) {
+                *sum.why.entry(e.name.to_string()).or_default() += 1;
+            }
             plans[k] = match taken {
                 true => (w.now, Some(id), w.now),
                 false => (w.now + M, None, plans[k].2),
@@ -723,7 +816,21 @@ fn among_walkers_they_make_way() {
     let people: Vec<Id> = (0..8).map(|n| w.person(n)).collect();
     w.settle();
     let for_min = minutes(20);
+    let begun = w.now;
     let s = stroll(&mut w, &people, for_min);
+    // The same people on the same walks where the things stand still.
+    let mut other = W::new(10, 2);
+    other.still = true;
+    let same: Vec<Id> = (0..8).map(|n| other.person(n)).collect();
+    other.settle();
+    let o = stroll(&mut other, &same, for_min);
+    println!(
+        "refused: {:?}, the last walk taken after {} s; where they stand still: {:?}, {} s",
+        s.why,
+        (s.taken - begun) / M,
+        o.why,
+        (o.taken - begun) / M
+    );
     println!(
         "{for_min} min, 12 things, 8 people, {} walks ({} refused, {} ended otherwise): within 2 m for {} s in all; \
          overlapped by {} who had set out less than 4 s before, {} others walking, {} standing, for {} ms in all, at \
@@ -753,7 +860,31 @@ fn among_walkers_they_make_way() {
         s.pairs * 50,
         -s.pair_deepest / 1_000
     );
+    // Nobody's way is another for them.
+    let walks = |s: &Tally| {
+        (
+            s.trips,
+            s.refused,
+            s.failed,
+            s.taken,
+            s.pairs,
+            s.pair_deepest,
+        )
+    };
+    assert_eq!(walks(&s), walks(&o));
+    for id in &people {
+        let at = |w: &W| {
+            w.bodies
+                .runner
+                .controller
+                .body(*id)
+                .map(|b| b.pose.position)
+        };
+        assert_eq!(at(&w), at(&other), "{id:?}");
+    }
     assert!(w.moves() >= 10);
+    let last = (w.now - s.taken) / M;
+    assert!(last < 120, "nobody walked for the last {last} s");
     assert!(s.trips > for_min, "{} walks", s.trips);
     let others = i64::try_from(s.others).unwrap();
     assert!(
