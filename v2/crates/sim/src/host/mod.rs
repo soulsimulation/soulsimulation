@@ -2270,6 +2270,7 @@ impl Runner {
         self.reground(town);
         self.leave_spots_for_places();
         let at = self.now + self.tick;
+        replica::laps::lap("legs: found again on changed ground");
         let marks = self.marks();
         // The world's own refusals: the tick goes on, and the first is returned at its end. With a planner the spot
         // tables are its own (K18b).
@@ -2365,6 +2366,7 @@ impl Runner {
                 None => {}
             }
         }
+        replica::laps::lap("legs: turns, places granted");
         let settled: BTreeSet<Id> = self
             .granted
             .keys()
@@ -2391,6 +2393,7 @@ impl Runner {
             &mut self.units,
             &mut wants.lines,
         );
+        replica::laps::lap("legs: skills");
         // A walker's line asked again only once the batch it went in has been taken without it (S8): until then it
         // stands, as it does while its first request is out.
         if let Some(b) = batches {
@@ -2431,7 +2434,9 @@ impl Runner {
         // Those waiting at a narrow place stand in its queue; its owner's turns keep its far end clear (N8). A body
         // staying by its own order is passed (N10).
         let queued = self.queued();
+        replica::laps::lap("legs: followers, inputs");
         refused.extend(carry_past(&staged, &mut self.controller, town, at, &queued));
+        replica::laps::lap("legs: crossings begun");
         // The tick's end: each skill's own entries set its body's fields.
         self.set_marks(&staged.emits);
         for (who, p) in &staged.ended {
@@ -2465,6 +2470,7 @@ impl Runner {
         // Wading ground and water, the standard class's only (#3225).
         let wet = [crate::gaits::Ground::Wading, crate::gaits::Ground::Water]
             .map(|g| town.surfaces_on(replica::kinds::sizes::Size::Standard, g));
+        replica::laps::lap("legs: ended");
         let stepped = self.controller.step_in(
             move |_, size, ground| {
                 if ground != crate::gaits::Ground::Dry {
