@@ -2353,7 +2353,7 @@ fn field_value(entry: &Value, n: u64, w: &[i64]) -> Result<encode::Value, Refusa
 }
 
 /// A hatch's verdict, the steps it took and, with a yes, the fields it answered with their new values, in its
-/// declared order. A no refuses the act with the hatch's `why` (`hatch-said-no`).
+/// declared order. A no refuses the act with the words of the hatch's `why` (`hatch-said-no`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verdict {
     pub yes: bool,
@@ -2408,11 +2408,14 @@ pub fn run_hatch(
     })
 }
 
-/// The refusal a hatch's no gives the act: `hatch-said-no`, with its `why`.
-pub fn hatch_no(hatch: &Hatch) -> Refusal {
+/// The refusal a hatch's no gives the act: `hatch-said-no`, with the words its `why` names in the text table of `entry`,
+/// as a need's `says` is told; the key itself where the entry has none.
+pub fn hatch_no(entry: &Value, hatch: &Hatch) -> Refusal {
+    let why = hatch.why.as_str();
+    let words = entry.get("text").and_then(|t| t.get(why)?.str());
     Refusal {
         name: "hatch-said-no",
-        detail: hatch.why.as_str().to_owned(),
+        detail: words.unwrap_or(why).to_owned(),
     }
 }
 

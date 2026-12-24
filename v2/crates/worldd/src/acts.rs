@@ -7167,7 +7167,7 @@ impl Acts {
 
     /// The sets form `form`'s code hatch answers for `node`, if the form has one (F8, #3713): its declared reads from
     /// the node's fields and the act's arguments, run in the module the world ships under its hash. A no refuses the
-    /// act `hatch-said-no` with the hatch's `why`; a module the world does not ship is `hatch-module-missing`.
+    /// act `hatch-said-no` with the words of its `why`; a module the world does not ship is `hatch-module-missing`.
     fn hatch_sets(
         &self,
         tree: &Tree,
@@ -7195,7 +7195,7 @@ impl Acts {
         )?;
         let v = skills::form_runner::run_hatch(&hatch, module, entry, &reads)?;
         if !v.yes {
-            return Err(skills::form_runner::hatch_no(&hatch));
+            return Err(skills::form_runner::hatch_no(entry, &hatch));
         }
         Ok(Some(
             v.sets

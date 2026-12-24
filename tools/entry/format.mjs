@@ -1732,7 +1732,7 @@ function hatch(f, path, ctx, err) {
       if (!t || !['bool', 'enum', 'int', 'duration', 'list'].includes(t)) err(`${p}.answers.fields.${i}`, 'names a bool, enum, int, duration or list state field of this kind');
     });
   } else err(`${p}.answers`, '"verdict", {"field": <a state field of this kind>} or {"fields": [<state fields>]}');
-  if (!(typeof h.why === 'string' && h.why in ctx.text)) err(`${p}.why`, 'names an entry of the text table saying what no declared form could do');
+  if (!(typeof h.why === 'string' && h.why in ctx.text)) err(`${p}.why`, 'names an entry of the text table: what the Soul is told when the function says no');
 }
 
 /** A draw: a table of outcomes, each a name, a weight (a whole number, or one int field of this kind), an event and the

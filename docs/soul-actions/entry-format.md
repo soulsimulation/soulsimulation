@@ -901,7 +901,9 @@ list) and every `count` or `duration` argument the function may see, and nothing
 1 000 000; `answers` is `"verdict"` (the form can be done only if the function says yes), `{"field": <name>}` (its whole
 number answer is that field's new value) or `{"fields": [<name>, ...]}` (a verdict, and with a yes it writes these
 fields' new values, a list's records among them, in place of the form's own sets of them: the chess table's moves answer
-`pieces`, `en_passant` and `castling`); `why` names a text entry saying what no declared form could do. The function is
+`pieces`, `en_passant` and `castling`); `why` names a text entry, told to the Soul with
+the refusal when the function says no (`hatch-said-no`), as a need's `says` is: what the act asks for, in at most 240
+bytes (the chess table's names `promotion` and its values) (#10154). The function is
 pure: no I/O, no clock, no randomness, no float, the same bytes in Node, the browser and the new engine. The check gate
 (rule `hatch`) refuses a hatch that reads fewer than two things, or only bool fields with a verdict (a declared form's needs
 say those), and a kind with more than four. It prints the number of hatches in the kit, and marks an entry that names one
