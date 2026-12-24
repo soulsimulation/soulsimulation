@@ -1011,9 +1011,7 @@ fn i7794_one_lets_others_pass_for_ten_seconds_in_all_on_its_way_to_a_place() {
     let sec = 1_000_000;
     let stood = |would: &dyn Fn(i64) -> bool| {
         let mut pass = LetPass::new(Vec3::ZERO);
-        (0..120)
-            .filter(|&t| pass.stands(would(t), t * sec))
-            .count()
+        (0..120).filter(|&t| pass.stands(would(t), t * sec)).count()
     };
     assert_eq!(stood(&|_| false), 0);
     assert_eq!(stood(&|_| true), 10);
