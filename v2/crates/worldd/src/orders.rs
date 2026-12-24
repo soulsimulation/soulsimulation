@@ -97,8 +97,8 @@ impl Where for World<'_> {
         body: Id,
         thing: Id,
     ) -> (bool, Option<(Id, Vec3)>) {
-        // #8995: the same rule as a waiting sit's make-way (#8941): neither the thing nor the place is named where the
-        // thing, or the place's floor, is a closed container or in one.
+        // #8995: the same rule as a waiting sit's make-way (#8941): neither the thing nor the place is named where not
+        // everyone may see the thing, or the place's floor.
         let to = self
             .slots
             .free(c, body, thing)
@@ -113,6 +113,9 @@ impl Where for World<'_> {
     fn kept_from(&self, thing: Id, body: Id) -> bool {
         // #9076: by the one rule a Soul's own copy is cut by (#8812, #3915).
         self.closed.hidden_from(self.tree, thing, body)
+    }
+    fn rests_on(&self, thing: Id) -> bool {
+        !self.closed.hidden_from_all(self.tree, thing)
     }
 }
 impl World<'_> {
@@ -301,6 +304,15 @@ fn accept_seen(
                 detail: replica::world_model::show(gone),
             });
         }
+    }
+    // #3915: a queue for a place follows the same rule as sitting there directly, and is refused in the same words.
+    if intent.verb.as_str() == "souls:queue"
+        && let Some(Target::Node(thing)) = intent.target
+        && let Some(replica::encode::Value::Text(act)) = intent.parameters.get(&1)
+        && sim::orders::commits(act)
+        && let Some(e) = crate::acts::out_of_sight(world.unwrap_or(&b.town.tree), &b.closed, thing)
+    {
+        return Err(e);
     }
     // #8871: a queue for a thing nobody can stand at to take is refused at once, with the way out, not left to wait.
     if intent.verb.as_str() == "souls:queue"
