@@ -2,12 +2,14 @@
 // body is read with its look (field 33), as the stream's is.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { V2Bridge } from './bridge.ts';
 import { nodeRec } from './history-nodes.ts';
 import { V2History } from './history.ts';
 import type { Seeked } from './history-worker.ts';
 import { lookBodyOf } from './take-bodies.ts';
-import { TICK_US } from './takes.ts';
+import { DT, TICK_US } from './takes.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, S = 1_000_000, END = 12 * S, CHANGED = T0 + 5 * S + 630_000;
 const id = (n: number) => [new Uint8Array(16), n], place = 'souls:place@1', kind = 'souls:body@1';
@@ -54,4 +56,20 @@ for (const still of [false, true]) test(`a look back shows each Soul in its own 
     if (c.fromTick * TICK_US >= CHANGED) { after++; assert.deepEqual(d[first], punk, `once it had changed, at ${c.fromTick}`); }
   }
   assert.ok(before >= 4 && after >= 3, `${before} seconds before, ${after} after`);
+});
+
+test('nobody walks in jerks for it: one who walks alone, a step written every 1.1 s, goes on evenly', async () => {
+  const [w0, walker] = [raw(0, place, null), raw(1, kind, 0, WOMAN)].map(nodeRec), x = (at: number) => Math.round((at - T0) * 1.2);
+  const steps = Array.from({ length: 10 }, (_, k) => T0 + (k + 1) * 1_100_000).map((at) => ({ at, nodes: [], removed: [], samples: [[walker.id, w0.id, null, at, x(at), 0, 0]] as Seeked['samples'] }));
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    const s: Seeked = { seq: m.seq, at: m.at, start: T0, length: END, next: null, nodes: [w0, walker], samples: [[walker.id, w0.id, null, T0, 0, 0, 0]], timeline: { from: T0, transitions: steps } };
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const chunks = await new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' }).chunks(T0 / TICK_US, (T0 + 9 * S) / TICK_US, 40);
+  let was: number | null = null, most = 0;
+  for (const c of chunks) for (let k = 0; k <= c.toTick - c.fromTick; k++) {
+    const p = Object.values(sampleTake(c.take as unknown as Take, k * DT).entities)[0].p[0];
+    if (was !== null) most = Math.max(most, Math.abs(p - was)); was = p;
+  }
+  assert.ok(most < 0.1, `at 1.2 m/s: ${most.toFixed(2)} m in one tick`);
 });

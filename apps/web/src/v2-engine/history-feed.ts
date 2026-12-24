@@ -28,7 +28,7 @@ export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | un
     for (const t of s.timeline.transitions) {
       const quiet = (q: number) => { bridge.receive({ t: 'pointer', p: { newest: null, newestTo: null, period: 0, anchorWorld: 0, anchorWallMs: 0, quietUntil: q } }); take(); };
       for (let q = last + step; q < t.at; q += step) quiet(q);
-      if (t.at - last > TICKS * TICK_US) quiet(t.at); // the seconds before a change are made before it is known, so they show what was
+      if (t.at - last > TICKS * TICK_US && !t.samples.length) quiet(t.at); // the seconds before a change are made before it is known, so they show what was
       feed(t.at, t.nodes, t.removed, t.samples, changes.filter((c) => last < c.at && c.at <= t.at)); last = t.at;
     }
     const remaining = changes.filter((c) => c.at > last);
