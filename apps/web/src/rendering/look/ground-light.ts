@@ -201,6 +201,8 @@ const COMES_UP = 1.5;
 const FOLLOW_AGAIN = 6, FOLLOWS = 0.25;
 /** Seconds in which a hall's light comes, goes, or goes over into another hall's: then it follows every frame, a little at a time. */
 const GOES_OVER = 1;
+/** Seconds the walls' light takes to come up: it is ready some time after the page opens, and must not be seen to begin. */
+export const WALLS_UP = 6;
 /** Nothing has changed: one part of the work in this many frames, so that what creeps (the sun, a shadow) is still followed. */
 const RESTS = 8;
 /** Frames of full work after a change, by which all layers are near their new value; and what counts as one. */
@@ -501,7 +503,7 @@ export class GroundLight {
     for (const k of ['uSky', 'uSkyLod', 'uSkyPower', 'uVolume', 'uHall', 'uHallMin', 'uHallSize', 'uHallFoot']) u[k].value = s[k].value;
     u.uVolumeMin.value.copy(s.uVolumeMin.value); u.uVolumeSize.value.copy(s.uVolumeSize.value); u.uVolumeLight.value.copy(s.uVolumeLight.value);
     this.fill(renderer, this.asks, this.facts);
-    const plain = (n.uPlainSky.value as THREE.Color).copy(light.hemi.color).multiplyScalar(light.hemi.intensity); n.uFacts.value = this.facts.texture; n.uSent.value = this.sent.texture; n.uWalls.value = this.walled = !h?.seen ? 0 : shot ? 1 : Math.min(1, Math.max(0, this.walled + (this.going ? -dt : dt) / GOES_OVER));
+    const plain = (n.uPlainSky.value as THREE.Color).copy(light.hemi.color).multiplyScalar(light.hemi.intensity); n.uFacts.value = this.facts.texture; n.uSent.value = this.sent.texture; n.uWalls.value = this.walled = !h?.seen ? 0 : shot ? 1 : Math.min(1, Math.max(0, this.walled + (this.going ? -dt : dt) / WALLS_UP));
     if (h?.seen) {
       const v = this.sends.uniforms, { sun } = light; v.uFacts.value = this.facts.texture; v.uShell.value = this.shell.texture; v.uHow.value.set(tuning.walls, floorSeen(h.plan), h.thick ? 1 : 0); v.uSky.value.copy(plain);
       if (h.thick) { v.uThrough.value.copy(h.thick.through); v.uGlow.value.copy(h.thick.glow); }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { commonLevel, FADED, GroundLight, groundAhead, groundLight, type GroundLightNow, groundMiddle, FACED, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged } from './ground-light.ts';
+import { commonLevel, FADED, GroundLight, groundAhead, groundLight, type GroundLightNow, groundMiddle, FACED, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged, WALLS_UP } from './ground-light.ts';
 import './index.ts';
 import { lookPatches, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -153,7 +153,7 @@ void test('another hall: the light of the last one stays until the new one is lo
   const now = (mask: unknown) => ({ shell: mask ? { mask, is: () => false } : null, tuning: { walls: 1, across: 64 }, shot: false, dt: 1 / 60, scene, renderer: {}, light: { sun, hemi: new THREE.HemisphereLight() } });
   const enter = (mask: unknown, done: () => boolean) => { for (let i = 0; i < 5000 && !done(); i++) light.enter(now(mask)); assert.ok(done()); }, a = round(), b = round();
   enter(a, () => !!light.hall); const first = light.hall!; for (let i = 0; i < 12; i++) light.lookRound(now(a), first); assert.ok(first.seen);
-  let frames = 0; while (light.walled < 1 && frames < 500) { light.follow(now(a), false); frames++; } assert.ok(frames >= 59 && frames <= 61, `${frames} frames to come up`);
+  let frames = 0; while (light.walled < 1 && frames < 500) { light.follow(now(a), false); frames++; } assert.ok(Math.abs(frames - 60 * WALLS_UP) <= 1, `${frames} frames to come up`);
   enter(b, () => !!light.coming); const next = light.coming!; assert.equal(light.hall, first);
   for (let i = 0; i < 12; i++) { assert.equal(light.hall, first); assert.equal(light.walled, 1); light.lookRound(now(b), next); }
   assert.equal(light.hall, next); assert.equal(light.coming, null); assert.equal(light.walled, 1, 'never without'); assert.equal(light.changing, 1);
