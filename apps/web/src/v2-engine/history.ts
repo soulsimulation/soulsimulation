@@ -11,8 +11,11 @@ import { BEHIND_US, V2Bridge } from './bridge.ts';
 import { seededLooksReady, type CatalogueBody } from './take-bodies.ts';
 import { TICK_US, TICKS, type Frame, type RecordedChunk } from './takes.ts';
 import type { HistoryMsg, Seeked } from './history-worker.ts';
+import type { GesturesAt } from './history-nodes.ts';
 import { DAY_US, dayIndexKey, headerKey, yearCountsKey } from './history-keys.ts';
 import { once } from './history-keep.ts';
+import { groundTime } from './ground-time.ts';
+import type { GroundPast, GroundSpan } from './ground-versions.ts';
 
 /** The world's history export, from the page's config: the route's `v2History`, else beside the stream's `views/`. */
 export function historyBase(stream: string, config: unknown): string | null {
@@ -42,6 +45,9 @@ export class V2History {
   /** #10225: the weather at world µs `at` of a past window that is held, as the world had it then; null: its history says none. */
   weather(at: number) { return this.carry(at)?.weather.filter((w) => w[0] <= at).at(-1)?.[1] ?? null; }
   private readonly parts:CarriedParts|undefined;
+  private readonly begun = new Map<number, GesturesAt[]>();
+  private ground: GroundPast | null = null;
+  private readonly grounds = new WeakMap<Seeked, GroundSpan>();
   constructor(base: string, make: () => Worker, frame: Omit<Frame, 'datetime'>, hour?: string,parts?:CarriedParts) { this.base = base; this.make = make; this.frame = frame; this.hour = hour; this.parts=parts; }
   /** The world's body catalogue, as the live bridge is given it (use-v2-souls.ts): without it every past body was drawn
    *  as a default person, a preset's hover lift still applied (#5780). */
@@ -57,6 +63,7 @@ export class V2History {
       w.onmessage = (e: MessageEvent<HistoryMsg>) => {
         const m = e.data, seq = m.t === 'seeked' ? m.s.seq : m.seq, done = this.waiting.get(seq);
         this.waiting.delete(seq);
+        if (m.t === 'seeked') { const span = this.ground?.told(m.s.ground); if (span) this.grounds.set(m.s, span); } // each one, also of a seek given up: they build on each other
         done?.(m.t === 'seeked' ? m.s : new Error(m.message));
       };
       // #6357: a worker whose script failed to load, or that threw while starting, answers nothing: every waiting seek
@@ -117,12 +124,13 @@ export class V2History {
   async chunks(from: number, to: number, limit: number, signal?: AbortSignal, nowTick?: number | null): Promise<RecordedChunk[]> {
     // one-second chunks, as the old /v1/takes gives a past window (B3-4: the live page plays half-second ones)
     // the bundle feed (native carry playback, history-feed.ts) is loaded on the first past window, not with the page
-    const { feedBundle, thingsHeld, weatherIn } = await import('./history-feed.ts'), { activitiesOf } = await import('./past-activities.ts');
+    const { feedBundle, thingsHeld, underWay, weatherIn } = await import('./history-feed.ts'), { activitiesOf } = await import('./past-activities.ts');
+    groundTime.past = this.ground ??= new (await import('./ground-versions.ts')).GroundPast();
     const bridge = new V2Bridge(this.frame, this.hour, TICKS), got = new Map<number, RecordedChunk>(), endUs = to * TICK_US;
     if (this.catalogue) bridge.looks(this.catalogue);
     bridge.listsSouls = false;
     await seededLooksReady().catch(() => {}); // the looks of Souls with none of their own: a past chunk is made once and kept
-    const parts=this.parts?.fork(),bodies=new Map<string,string>(),weather:ReturnType<typeof weatherIn>=[];
+    const parts=this.parts?.fork(),bodies=new Map<string,string>(),weather:ReturnType<typeof weatherIn>=[],spans:{at:number;span:GroundSpan}[]=[];
     const now = (nowTick ?? to) * TICK_US;
     let at = await this.start(from * TICK_US, endUs), first = true, next: number | null = null, read: Seeked | null = null;
     const last = Math.min(endUs + STEP_US, at + limit * TICKS * TICK_US + BEHIND_US); // no bundle from here on is needed
@@ -138,9 +146,12 @@ export class V2History {
       // past the newest one (no next yet) the world is as that bundle left it, and a minute ago is played from there
       const until = Math.min(s.next ?? Infinity, endUs + 2 * STEP_US);
       weather.push(...weatherIn(s));
-      feedBundle(s, bridge, parts, take, first, STEP_US, read);
+      // #10286: a window that begins in this bundle has the gestures that began before it, if the one before was played
+      const begun = this.begun.get(s.start); if (s.next !== null) { this.begun.set(s.next, underWay(s, begun)); if (this.begun.size > 12) this.begun.delete(this.begun.keys().next().value!); }
+      feedBundle(first && begun?.length ? { ...s, gestures: [...begun, ...(s.gestures ?? [])] } : s, bridge, parts, take, first, STEP_US, read);
+      const span = this.grounds.get(s); if (span) spans.push({ at: s.timeline?.from ?? s.start, span });
       first = false;
-      for (let t = (s.timeline?.transitions.at(-1)?.at ?? s.start) + STEP_US; t < until + STEP_US && got.size < limit; t += STEP_US) {
+      for (let t = Math.max(s.timeline?.transitions.at(-1)?.at ?? s.start, s.gestures?.at(-1)?.at ?? 0) + STEP_US; t < until + STEP_US && got.size < limit; t += STEP_US) {
         bridge.receive({ t: 'pointer', p: { newest: null, newestTo: null, period: 0, anchorWorld: 0, anchorWallMs: 0, quietUntil: Math.min(t, until) } });
         take();
       }
@@ -154,6 +165,7 @@ export class V2History {
       const from2 = Math.floor(next / TICK_US);
       return this.chunks(from2, from2 + (to - from), limit, signal, nowTick ?? to);
     }
+    if(got.size)this.ground.window(Math.min(...got.keys())*TICK_US,Math.max(...[...got.values()].map(c=>c.toTick))*TICK_US,spans);
     if(parts&&got.size){const values=[...got.values()];this.carryWindows.push({from:Math.min(...values.map(c=>c.fromTick))*TICK_US,to:Math.max(...values.map(c=>c.toTick))*TICK_US,activity:activitiesOf(values),parts,bodies,things:thingsHeld(values,parts,bodies),weather});if(this.carryWindows.length>12)this.carryWindows.shift();}
     return [...got.values()].sort((a, b) => a.fromTick - b.fromTick).slice(0, limit);
   }

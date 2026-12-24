@@ -7,11 +7,13 @@ use archive::{
     Archiver, Segment, fetch, rebuild_bundles, restore, state_hash, stored_bundles, words,
     words_in_bundle, words_in_object,
 };
-use directoryd::directory::store::{Memory, Store};
-use replica::effects::{Header, schema_hash};
+use directoryd::directory::store::{Memory, Object, Store, When};
+use replica::effects::{Header, Refusal, schema_hash};
 use replica::encode::{Name, Value, decode, encode, to_hex};
 use replica::history::Bundle;
+use replica::history::timeline::Timeline;
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 const PREFIX: &str = "worlds/test/";
@@ -557,7 +559,6 @@ fn w3c_initial_fork_base_matches_newest_checkpoint_and_complete_source() {
 
 #[test]
 fn w3c_actual_fork_base_physical_inputs_restart_store_only_and_rolling_seek() {
-    use directoryd::directory::store::When;
     use replica::encode::{Value, encode};
     use replica::history::{DAY, public_snapshot};
     use replica::views::Redactions;
@@ -2063,6 +2064,344 @@ fn b15_an_idle_fresh_world_publishes_its_open_window() {
     let closed = index(&store);
     assert_eq!(closed.len(), 1, "one row per start after it closes");
     assert_eq!(closed[0].0, first[0].0);
+}
+
+/// Each bundle in the store, by key, and the rows of its days' indexes, each a start and the bundle it names.
+fn bundles_and_rows(store: &Memory) -> (BTreeSet<String>, Vec<(i64, String)>) {
+    let (indexes, bundles): (Vec<String>, Vec<String>) = store
+        .keys()
+        .into_iter()
+        .filter(|k| k.contains("/bundles/"))
+        .partition(|k| k.ends_with("/index"));
+    let rows = indexes
+        .iter()
+        .flat_map(|k| {
+            let o = store.get(k).expect("get").expect("listed");
+            replica::history::DayIndex::read(&o.bytes)
+                .expect("index")
+                .bundles
+        })
+        .map(|(start, key, _)| (start, key))
+        .collect();
+    (bundles.into_iter().collect(), rows)
+}
+
+/// #10267: a busy hour, its open minute published every five seconds. The store keeps the bundle of each finished minute
+/// and, of the open one, the newest and those younger than the grace; a reader reads what the index it holds names for
+/// as long as the grace.
+#[test]
+#[allow(clippy::disallowed_methods)] // A start for made-up times; no clock is read after it.
+fn i10267_a_busy_hour_keeps_each_minute_once_and_a_few_copies_of_the_open_one() {
+    let grace = std::time::Duration::from_secs(60);
+    let began = std::time::Instant::now();
+    let store = Memory::default();
+    let queue = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
+    let q = queue.clone();
+    let mut w = script::world(
+        1,
+        10,
+        Some(Box::new(move |b: &[u8]| q.borrow_mut().push(b.to_vec()))),
+    );
+    let root = w.tree.node(w.tree.root()).expect("root").id();
+    let kind = w.tree.node(w.tree.root()).expect("root").kind().clone();
+    let mut a = opened(&store, &w.header, root, &kind);
+    let (mut n, mut gone, mut readers) = (0u64, 0, std::collections::VecDeque::new());
+    for five in 0..720u64 {
+        for t in five * 5..five * 5 + 5 {
+            script::tick(&mut w, t * 20, 2, 0);
+        }
+        for p in queue.borrow_mut().drain(..) {
+            a.push(n, p).expect("archives");
+            n += 1;
+        }
+        a.publish_open().expect("publishes");
+        let now = std::time::Duration::from_secs(five * 5);
+        gone += a
+            .shelf
+            .let_go(began + now, grace, |_| BTreeSet::new(), |_| Ok(()))
+            .expect("lets go");
+        let (bundles, rows) = bundles_and_rows(&store);
+        assert_eq!(rows.len() as u64, five / 12 + 1, "a row for each minute");
+        assert!(
+            bundles.len() <= rows.len() + 12,
+            "after {now:?}: {} bundles of {} minutes",
+            bundles.len(),
+            rows.len()
+        );
+        readers.push_back((now, rows));
+        while readers.front().is_some_and(|(at, _)| *at + grace < now) {
+            readers.pop_front();
+        }
+        for (at, rows) in &readers {
+            for (_, key) in rows {
+                assert!(bundles.contains(key), "{key}, by the index of {at:?}");
+            }
+        }
+    }
+    assert!(gone > 600, "{gone} older copies went");
+    // The world stands still: the last ones go too, and each minute is there once, as the index names it.
+    let still = began + std::time::Duration::from_secs(3600) + grace;
+    a.shelf
+        .let_go(still, grace, |_| BTreeSet::new(), |_| Ok(()))
+        .expect("lets go");
+    let (bundles, rows) = bundles_and_rows(&store);
+    assert_eq!(bundles, rows.into_iter().map(|(_, k)| k).collect());
+    assert_eq!(bundles.len(), 60);
+}
+
+/// #10267: a store that refused for a while has many copies due at once: each call removes sixteen, and one that another
+/// index names stays as long as it does.
+#[test]
+#[allow(clippy::disallowed_methods)] // A start for made-up times; no clock is read after it.
+fn many_older_copies_go_a_few_at_a_time_and_none_another_index_names() {
+    let grace = std::time::Duration::from_secs(60);
+    let began = std::time::Instant::now();
+    let store = Memory::default();
+    let queue = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
+    let q = queue.clone();
+    let mut w = script::world(
+        1,
+        10,
+        Some(Box::new(move |b: &[u8]| q.borrow_mut().push(b.to_vec()))),
+    );
+    let root = w.tree.node(w.tree.root()).expect("root").id();
+    let kind = w.tree.node(w.tree.root()).expect("root").kind().clone();
+    let mut a = opened(&store, &w.header, root, &kind);
+    let mut n = 0u64;
+    for second in 0..40u64 {
+        script::tick(&mut w, second * 20, 2, 0);
+        for p in queue.borrow_mut().drain(..) {
+            a.push(n, p).expect("archives");
+            n += 1;
+        }
+        a.publish_open().expect("publishes");
+    }
+    let (all, rows) = bundles_and_rows(&store);
+    let named: BTreeSet<String> = rows.into_iter().map(|(_, k)| k).collect();
+    let older: Vec<&String> = all.difference(&named).collect();
+    assert!(older.len() > 2 * archive::LET_GO_MOST, "{}", older.len());
+    let elsewhere = BTreeSet::from([older[0].clone()]);
+    let mut go = |s: u64, named: &BTreeSet<String>| {
+        let at = began + std::time::Duration::from_secs(s);
+        a.shelf
+            .let_go(at, grace, |_| named.clone(), |_| Ok(()))
+            .expect("goes")
+    };
+    assert_eq!(go(0, &elsewhere), 0);
+    let mut went = Vec::new();
+    while let Some(k) = Some(go(60, &elsewhere)).filter(|k| *k > 0) {
+        went.push(k);
+    }
+    assert_eq!(went.iter().sum::<usize>(), older.len() - 1);
+    let (last, full) = went.split_last().expect("some went");
+    assert!(full.iter().all(|k| *k == archive::LET_GO_MOST), "{went:?}");
+    assert!(*last <= archive::LET_GO_MOST);
+    let mut left = named.clone();
+    left.extend(elsewhere);
+    assert_eq!(bundles_and_rows(&store).0, left);
+    assert_eq!(go(60, &BTreeSet::new()), 1, "nobody names it any more");
+    assert_eq!(bundles_and_rows(&store).0, named);
+}
+
+/// A stored bundle, read.
+fn bundle_of(stored: &[u8]) -> Bundle {
+    let bytes = archive::bundle_body(stored).expect("inflates");
+    Bundle::read(&bytes).expect("a bundle")
+}
+
+/// #10267: a minute, once begun, is never opened again. Two busy minutes, and on the second one's first tick a record a
+/// tick older than the one before it (#10251): it stands in the second, and the first is what it was.
+#[test]
+fn i10267_a_record_a_tick_back_over_a_minutes_border_leaves_both_minutes_whole() {
+    const SECOND: i64 = 1_000_000;
+    let two_minutes = |a: &mut Archiver<&Memory>,
+                       store: &Memory,
+                       header: &Header,
+                       mut n: u64,
+                       part: &mut dyn FnMut(i64, u64) -> Vec<u8>| {
+        let minutes = || -> Vec<(i64, Bundle)> {
+            let (_, rows) = bundles_and_rows(store);
+            let read = |key: &str| store.get(key).expect("get").expect("stored").bytes;
+            rows.iter()
+                .map(|(start, key)| (*start, bundle_of(&read(key))))
+                .collect()
+        };
+        let mut push = |a: &mut Archiver<&Memory>, at| {
+            a.push(n, part(at, n)).expect("archives");
+            a.publish_open().expect("publishes");
+            n += 1;
+        };
+        push(a, 60 * SECOND);
+        let start = minutes()[0].0;
+        for at in (1..60)
+            .map(|s| start + s * SECOND)
+            .filter(|at| *at > 60 * SECOND)
+        {
+            push(a, at);
+        }
+        let before = minutes();
+        let [(_, first)] = before.as_slice() else {
+            panic!("one minute")
+        };
+        let next = start + 60 * SECOND;
+        push(a, next);
+        push(a, next - 50_000);
+        for s in 1..60 {
+            push(a, next + s * SECOND);
+        }
+        a.flush().expect("flushes");
+        let after = minutes();
+        let starts: Vec<i64> = after.iter().map(|(start, _)| *start).collect();
+        assert_eq!(starts, [start, next]);
+        assert!(first.records() > 50);
+        assert_eq!(after[0].1.hash(), first.hash(), "the first is what it was");
+        assert_eq!(
+            after[1].1.records(),
+            61,
+            "and the second holds every record"
+        );
+        // Both play as a page plays them, the late record at the second one's start.
+        for ((start, b), late) in after.iter().zip([0, 1]) {
+            let to = start + 60 * SECOND - 1;
+            let played = Timeline::read(header.stored(), b.bytes(), &b.hash(), *start, to);
+            assert_eq!(played.expect("plays").stats.late.count, late);
+        }
+    };
+
+    let mut w = script::World::new();
+    let node = w.tree.node(w.tree.root()).expect("root");
+    let (root, kind) = (node.id(), node.kind().clone());
+    let store = Memory::default();
+    let mut a = opened(&store, &w.header, root, &kind);
+    let header = w.header.clone();
+    two_minutes(&mut a, &store, &header, 0, &mut |at, value| {
+        w3c_set(&header, &mut w.tree, at, value)
+    });
+
+    let (_scratch, mut fork, base) = w3c_fork("i10267");
+    let store = Memory::default();
+    let mut a = Archiver::open_based(&store, PREFIX, &base).expect("opens");
+    a.push(0, fork.head.clone()).expect("archives");
+    let header = fork.header.clone();
+    two_minutes(&mut a, &store, &header, 1, &mut |at, value| {
+        let raw = w3c_set(&header, &mut fork.tree, at, value);
+        w3c_append(&mut fork, &raw);
+        raw
+    });
+}
+
+/// A running world's store at a start, over what the last run left: a finished minute or a day's index that is there
+/// already is written over, as `worldd` writes it.
+#[derive(Clone, Copy)]
+struct Restarted<'a>(&'a Memory);
+
+impl Store for Restarted<'_> {
+    fn get(&self, key: &str) -> Result<Option<Object>, Refusal> {
+        self.0.get(key)
+    }
+
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> Result<String, Refusal> {
+        match (when, self.0.get(key)?) {
+            (When::Absent, Some(old)) => self.0.put(key, bytes, When::Is(&old.etag)),
+            _ => self.0.put(key, bytes, when),
+        }
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<String>, Refusal> {
+        self.0.list(prefix)
+    }
+
+    fn delete(&self, key: &str) -> Result<(), Refusal> {
+        self.0.delete(key)
+    }
+}
+
+/// #10267: what is refused stays and goes later; nothing goes while another holds the claim; the last minute of a day
+/// goes like any other; and what a stop leaves goes with the next start.
+#[test]
+#[allow(clippy::disallowed_methods)] // A start for made-up times; no clock is read after it.
+fn i10267_an_older_copy_that_stays_goes_later_or_with_the_next_start() {
+    let began = std::time::Instant::now();
+    let store = Memory::default();
+    let go = |a: &mut Archiver<&Memory>, s: u64, ours: bool| {
+        let (at, grace) = (
+            began + std::time::Duration::from_secs(s),
+            std::time::Duration::from_secs(60),
+        );
+        a.shelf.let_go(
+            at,
+            grace,
+            |_| BTreeSet::new(),
+            |_| match ours {
+                true => Ok(()),
+                false => Err(Refusal {
+                    name: "claim-taken",
+                    detail: String::new(),
+                }),
+            },
+        )
+    };
+    let queue = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
+    let q = queue.clone();
+    let mut w = script::world(
+        1,
+        10,
+        Some(Box::new(move |b: &[u8]| q.borrow_mut().push(b.to_vec()))),
+    );
+    let root = w.tree.node(w.tree.root()).expect("root").id();
+    let kind = w.tree.node(w.tree.root()).expect("root").kind().clone();
+    let mut a = opened(&store, &w.header, root, &kind);
+    let mut parts = Vec::new();
+    let mut run = |a: &mut Archiver<&Memory>, seconds: std::ops::Range<u64>| {
+        for t in seconds {
+            script::tick(&mut w, t * 20, 2, 0);
+        }
+        for p in queue.borrow_mut().drain(..) {
+            a.push(parts.len() as u64, p.clone()).expect("archives");
+            parts.push(p);
+        }
+        a.publish_open().expect("publishes");
+        bundles_and_rows(&store)
+    };
+    // The world began in its first minute, which has its own bundle. Midnight falls between the second run and the third.
+    run(&mut a, 86_390..86_394);
+    let (two, before) = run(&mut a, 86_394..86_398);
+    assert_eq!((two.len(), before.len()), (3, 2), "one of them older");
+    let (five, rows) = run(&mut a, 86_400..86_404);
+    assert_eq!((five.len(), rows.len()), (5, 3), "two of them older");
+    let named: BTreeSet<String> = rows.into_iter().map(|(_, k)| k).collect();
+    let held = || bundles_and_rows(&store).0;
+    assert_eq!(go(&mut a, 0, true).expect("looks"), 0);
+    assert_eq!(go(&mut a, 59, true).expect("looks"), 0);
+    let e = go(&mut a, 60, false).expect_err("another holds the claim");
+    assert_eq!(e.name, "claim-taken");
+    store.set_reachable(false);
+    assert_eq!(go(&mut a, 119, true).expect("not due again yet"), 0);
+    let e = go(&mut a, 120, true).expect_err("the store does not answer");
+    assert_eq!(e.name, "store-unreachable");
+    store.set_reachable(true);
+    assert_eq!(held(), five, "nothing went");
+    assert_eq!(go(&mut a, 179, true).expect("not due again yet"), 0);
+    assert_eq!(go(&mut a, 180, true).expect("they go"), 2);
+    assert_eq!(held(), named);
+    // Two more, and the world stops before they go: the next start removes them once their minute is over.
+    run(&mut a, 86_404..86_406);
+    let (left, _) = run(&mut a, 86_406..86_408);
+    assert_eq!(left.len(), 5, "two of them older");
+    drop(a);
+    let mut a = Archiver::open(Restarted(&store), PREFIX, &w.header, root, kind).expect("opens");
+    a.packer.set_target(20_000);
+    for t in 86_460..86_462u64 {
+        script::tick(&mut w, t * 20, 2, 0);
+    }
+    parts.append(&mut queue.borrow_mut());
+    for (n, p) in parts.iter().enumerate() {
+        a.push(n as u64, p.clone()).expect("archives again");
+    }
+    a.publish_open().expect("publishes");
+    let (bundles, rows) = bundles_and_rows(&store);
+    assert_eq!(rows.len(), 4, "four minutes");
+    assert_eq!(bundles, rows.into_iter().map(|(_, k)| k).collect());
 }
 
 /// Every object the archive wrote, its keys and bytes, as one SHA-256: what M20 (#5554) pins, so the based bundler

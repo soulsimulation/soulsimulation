@@ -1628,6 +1628,33 @@ pub fn moving(bodies: &Bodies) -> Vec<Who> {
         let Some(b) = runner.controller.body(id) else {
             continue;
         };
+        // #4932: one aboard a driven thing under way is where that thing is now, not where it was put last: held by it, on
+        // the ground there, as somebody who stands there is judged.
+        let aboard = b.pose.frame.slot.is_some().then_some(b.pose.frame.node);
+        let there = aboard.and_then(|t| Some((t, bodies.slots.driven_at(t, runner.now)?)));
+        if let Some((thing, position)) = there {
+            out.push(Who {
+                soul: b.id,
+                body: b.id,
+                pose: Pose {
+                    frame: Frame {
+                        node: town.ground,
+                        slot: None,
+                    },
+                    position,
+                    orientation: b.pose.orientation,
+                    support: Support::Surface {
+                        surface: thing,
+                        height: 0,
+                    },
+                },
+                has: sim::walk::water::WALKER,
+                crossing: None,
+                rise: None,
+                held_at: None,
+            });
+            continue;
+        }
         let who = Who {
             soul: b.id,
             body: b.id,

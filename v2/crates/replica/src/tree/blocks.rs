@@ -163,7 +163,7 @@ fn foretold(grid: &[i32], w: usize, i: usize) -> i32 {
 
 /// Bytes that are a square grid of 32-bit little-endian numbers as `[side, differences]`, each from what its
 /// neighbours foretell, zigzag, as a varint; as they are when that does not halve them.
-fn folded(v: &Value) -> Value {
+pub(crate) fn folded(v: &Value) -> Value {
     let Value::Bytes(b) = v else { return v.clone() };
     let Some(w) = side(b.len()) else {
         return v.clone();
@@ -188,7 +188,7 @@ fn folded(v: &Value) -> Value {
     Value::Array(vec![Value::Uint(w as u64), Value::Bytes(out)])
 }
 
-fn unfolded(v: Value) -> R<Value> {
+pub(crate) fn unfolded(v: Value) -> R<Value> {
     let Value::Array(pair) = v else { return Ok(v) };
     let [Value::Uint(w), Value::Bytes(b)] = pair.as_slice() else {
         return bad("a packed grid is [side, differences]");
@@ -712,6 +712,24 @@ pub fn as_one(of: &Of, v: Value) -> Value {
         (5, crate::hash::audience(of.audience)),
         (6, Value::Map(BTreeMap::from([(of.field, v)]))),
     ]))
+}
+
+/// The block of one square of the field `of`, whose rows are those at `places` in it, in order.
+pub(crate) fn block(of: Of, rows: &[Value], places: &[u64]) -> R<(Hash, Vec<u8>)> {
+    let r = Record::block(&of, rows, places)?;
+    Ok((r.hash, r.bytes.unwrap_or_default()))
+}
+
+/// The rows of a block's record `v`, in the field's order; refused when it is not the block at `at` of the field `of`.
+pub(crate) fn rows_of(of: Of, at: At, v: Value) -> R<Vec<Value>> {
+    let mut r = Reading {
+        of,
+        rows: BTreeMap::new(),
+        kept: Kept::default(),
+    };
+    let m = r.own(v)?;
+    r.block(m, at)?;
+    Ok(r.rows.into_values().collect())
 }
 
 /// Whose field a top index holds.

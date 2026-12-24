@@ -8,6 +8,8 @@ import {fieldsOf} from './source/kinds-state.ts';
 import {defaultFamilyOf} from './source/family-record.ts';
 import {skyFields} from './source/sky-record.ts';
 import {publicSoul,type NodeRec} from './source/source.ts';
+import {gestureEvent,type Gestures} from './source/move-record.ts';
+import {courseOf} from './course-samples.ts';
 
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -40,7 +42,7 @@ export function nodeRec(v: Map<number, unknown>): NodeRec {
   carryFields(rec,f); // membership, holds and (#5134) where an activity's node holds its slots' riders
   if (f.has(32)) rec.body = hex(f.get(32) as Uint8Array);
   if (f.get(33) instanceof Uint8Array) (rec as NodeRec & { look?: string }).look = text.decode(f.get(33) as Uint8Array); // #10158: a Soul's own look at that time, as the live reader reads it
-  if (f.has(80)) rec.course = encode(f.get(80));
+  if (f.has(80)) Object.assign(rec, courseOf(f.get(80), encode));
   // the world node's calendar, zone and weather, as the live reader reads them (#10225: without the zone the past was lit at UTC)
   const sky = skyFields(f);
   if (sky) rec.sky = sky;
@@ -76,6 +78,19 @@ function bundleSouls(bundle: unknown): Map<string, string> {
 export function nodesOf(bundle: unknown): (n: Map<number, unknown>) => ReturnType<typeof nodeRec> {
   const souls = bundleSouls(bundle);
   return (n) => { const rec = nodeRec(n), soul = souls.get(rec.id); return soul ? { ...rec, soul } : rec; };
+}
+
+/** #10286: what the bodies did with themselves over a decoded bundle (a nod, a wave, a sit; a run cut short), at each time a record
+ *  says so, in time order: the events the live page draws gestures from, by the same reader (`gestureEvent`). */
+export type GesturesAt = Gestures & { at: number };
+export function gesturesOf(bundle: unknown): GesturesAt[] {
+  const view = isMap(bundle) ? bundle.get(6) : null, out = new Map<number, GesturesAt>();
+  for (const e of list(isMap(view) && view.get(8))) for (const v of list(isMap(e) && e.get(8))) {
+    if (!isMap(v)) continue;
+    const at = num((e as Map<number, unknown>).get(2)), of = out.get(at) ?? { at, moves: [], runEnds: [] };
+    if (gestureEvent(of, v.get(1), v.get(2), at) && (of.moves.length || of.runEnds.length)) out.set(at, of);
+  }
+  return [...out.values()].sort((a, b) => a.at - b.at);
 }
 
 /** #10251: what to say of a bundle whose `historyTimeline` counted records older than the one before them (`8: [how many, the
