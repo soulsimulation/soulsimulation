@@ -683,7 +683,10 @@ async fn a_thing_given_to_an_act_is_asked_whose_it_is() {
         r.set(thing, F_OWNER, other.to_value()).await;
         r.set(thing, F_ACCESS, Value::Uint(2)).await;
     }
-    let whose = format!("Soul {}'s and private; next: ", replica::world_model::show(other));
+    let whose = format!(
+        "Soul {}'s and private; next: ",
+        replica::world_model::show(other)
+    );
     let private = "object.private";
     r.refused("eden:take", "mug", &[], private, "");
     r.refused("eden:pick_up", "me", &[("thing", "mug")], private, &whose);
@@ -692,7 +695,13 @@ async fn a_thing_given_to_an_act_is_asked_whose_it_is() {
     let locked = [("thing", "locked_up")];
     r.refused("eden:pick_up", "me", &locked, "thing-missing", "");
     r.walk(0, -30, 29);
-    r.refused("test:take_off", "stand", &[("thing", "there")], private, &whose);
+    r.refused(
+        "test:take_off",
+        "stand",
+        &[("thing", "there")],
+        private,
+        &whose,
+    );
     for form in ["test:draw", "test:fill", "test:smash"] {
         r.refused(form, "stand", &[("jug", "jug")], private, &whose);
         // The world's own pick, with no other near.
