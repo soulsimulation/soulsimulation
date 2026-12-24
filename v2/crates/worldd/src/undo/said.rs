@@ -160,12 +160,7 @@ pub fn said(
             &changed,
             kept.len() - kept_never,
         ),
-        (
-            NO_UNDO,
-            "what has no undo stays",
-            &never,
-            kept_never,
-        ),
+        (NO_UNDO, "what has no undo stays", &never, kept_never),
     ] {
         if all.is_empty() && kept == 0 {
             continue;

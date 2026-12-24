@@ -116,21 +116,23 @@ prove interrupted pending operations or crash replay.
    the way there, and one that was removed is back by itself, each with what to do; the rest of the edit is undone;
    #10422: `souls:no-undo`, what the world has no way back from, and `souls:at-rest`, what was in motion when it was
    taken away and is back at rest; #10415: `souls:put-beside`, what stands beside its place, for another thing stands
-   there by now), and so does an edit's whose state values were brought to ones their fields take (rule 15:
-   `souls:state-value`, #9928). With those of #10401, #10422 and #10415, `12: [{1: thing, 2: fact, 3: field, 4: why,
-   5: other}, ...]` says each as a fact, at most 32 (the words count the rest): fact `place`, `field` (the one
-   numbered 3), `there` or `join`; why `changed` (by the body 5, when everyone may see it), `holds` (5 was put in it
-   since), `in-use` (things are of the kind it defines), `gone`, `nowhere` (what it was in or joined to is gone),
-   `with` (it only makes sense with 5, which stays: 1 itself where that is another fact of it), `gone-on` (it went
-   behind 5; of a `place` it stays where it is, of `there` it is back) or `behind` (it goes behind 5 on a line again).
-   Each fact that stays is said once, and again by the undo after a redo for as long as it stays; one of a thing that
-   is not for everyone is only counted in the words. With `souls:no-undo`, why `no-undo`; with `souls:at-rest`, fact
-   `place`, why `stopped`; and with `souls:put-beside`, fact `place`, why `taken` (by 5, when everyone may see it). A
-   refusal is `{.., 3: 2, 4: reason, 5: version now, 6: [node, ...], 7: operation, 8: detail}`, naming what changed
-   since its basis (6 left out when empty), for an edit, the operation that failed by its place in the batch (7 left
-   out when none), and the refusal's own words (8: UTF-8 bytes, at most 240, left out when it has none; words over 240
-   are cut at a word and end in `…`, and a next step, last after `; next: `, is kept whole: the words before it are
-   cut, and only a step over 240 alone is cut,
+   there by now),
+   and so does an edit's whose state values were brought to ones their fields take (rule 15: `souls:state-value`,
+   #9928), and a set-down's whose thing counts as somebody else's from then on (rule 16: `souls:counts-as`). With
+   those of #10401, #10422 and #10415, `12: [{1: thing, 2: fact, 3: field, 4: why, 5: other}, ...]` says each as a fact,
+   at most 32 (the words count the rest): fact `place`, `field` (the one numbered 3), `there` or `join`; why
+   `changed` (by the body 5, when everyone may see it), `holds` (5 was put in it since), `in-use` (things are of the
+   kind it defines), `gone`, `nowhere` (what it was in or joined to is gone), `with` (it only makes sense with 5,
+   which stays: 1 itself where that is another fact of it), `gone-on` (it went behind 5; of a `place` it stays
+   where it is, of `there` it is back) or `behind` (it goes behind 5 on a line again); with `souls:no-undo`, `no-undo`,
+   with `souls:at-rest`, `stopped` of a `place`, and with `souls:put-beside`, `taken` of a `place` (by 5, when everyone
+   may see it). Each fact that stays is said
+   once, and again by the undo after a redo for as long as it stays; one of a thing that is not for everyone is
+   only counted in the words. A refusal is `{.., 3: 2, 4: reason, 5: version now, 6: [node, ...], 7: operation, 8:
+   detail}`, naming what changed since its basis (6 left out when empty), for an
+   edit, the operation that failed by its place in the batch (7 left out when none), and the refusal's own words
+   (8: UTF-8 bytes, at most 240, left out when it has none; words over 240 are cut at a word and end in `…`, and a
+   next step, last after `; next: `, is kept whole: the words before it are cut, and only a step over 240 alone is cut,
    with the words before it left out (#9085); `together.too-far`'s say how far apart and how far the
    move reaches, and a form whose move is out of reach says how far its thing is and the move's reach, `look: 31200 mm
    to <id>, reach 20000 mm`; an aimed move at a thing it does not see adds `, not in sight`, or past 60 m `, sight 60000
@@ -425,7 +427,14 @@ where it stepped off.
     the place is chosen and again at the tick that writes it. Past it the refusal is `out-of-reach`: how far it is, how
     far the body reaches, and a point to stand at from which the same words choose the same place; the thing stays in
     the hand. `here` looks for a place only within the reach. What the world itself sets down (a leave's, a crew's) is
-    not asked this. Code: `worldd::setdown`; the
+    not asked this. A set-down `on` a thing that is private to someone else is refused `object.private`, as every other
+    use of it is, with whose it is and what to do instead; it is asked when the place is chosen and again when it is
+    written, and the thing stays in the hand. On private ground or a private floor it is never refused: whoever holds
+    something may always put it down where it stands. A thing with no owner or access of its own counts as whatever it
+    is in, so the receipt of a set-down into something private to another adds `8: words` and `11: [souls:counts-as]`:
+    whose the thing counts as now, and who can take it from there. Nothing in an older world is rewritten: an unmarked
+    thing that lies on such a table is still its owner's to take, and is anyone's again once they put it down on what is
+    everyone's. Code: `worldd::setdown`; the
     daemon's `set-down` command sends it.
 
 **Step 0.** The five orders are ranked fallbacks, a held stance, follow, standing in a queue and taking part.

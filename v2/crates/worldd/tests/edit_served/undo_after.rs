@@ -296,7 +296,9 @@ fn i10422_a_door_in_its_doorway_comes_back_with_the_passage() {
         let joins = link.and_then(|link| Some((link, tree.link(link)?)));
         let ways = |id: Id| {
             let all = tree.links_of(tree.handle(id).expect("a room")).unwrap();
-            all.iter().filter(|e| tree.ty(e).as_str() == DOORWAY).count()
+            all.iter()
+                .filter(|e| tree.ty(e).as_str() == DOORWAY)
+                .count()
         };
         if let Some((link, (ty, ends, ..))) = joins
             && ty.as_str() == DOORWAY
@@ -322,7 +324,10 @@ fn i10422_a_door_in_its_doorway_comes_back_with_the_passage() {
         let p = n.place().expect("it stands").position;
         let off = ((p.x - to.x) as f64).hypot((p.z - to.z) as f64) / 1e6;
         let there = n.parent() == Some(floor) && off < 0.5;
-        println!("DOOR walk: {} {}, {off:.2} m from there", got.kind, got.reason);
+        println!(
+            "DOOR walk: {} {}, {off:.2} m from there",
+            got.kind, got.reason
+        );
         there
     };
     assert!(walks(outside), "she stands before the door");
