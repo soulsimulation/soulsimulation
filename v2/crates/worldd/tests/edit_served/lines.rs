@@ -106,6 +106,8 @@ fn seeded_among(tag: &str, stops: &[&str], more: &[(&str, String)], small: usize
         "body/humanoid.json",
         "vehicles/open_bus.json",
         "vehicles/tram_stop.json",
+        "rest/sleeping_mat.json",
+        "floors/round_carpet.json",
     ] {
         let name = Path::new(f).file_name().unwrap();
         std::fs::copy(root.join(f), entries.join(name)).expect("a shipped entry");
@@ -132,6 +134,8 @@ fn seeded_among(tag: &str, stops: &[&str], more: &[(&str, String)], small: usize
         ("open-bus", "point"),
         ("tram-stop", "point"),
         ("plinth", "point"),
+        ("sleeping-mat", "point"),
+        ("round-carpet", "point"),
     ];
     let kinds = kinds.iter().zip(0x1018_2000_u64..).map(|((k, form), n)| {
         let row = format!(
@@ -886,6 +890,89 @@ fn i10182_what_is_on_the_way_is_never_run_over_and_locks_nobody_in() {
     assert!(l.nearest(b) >= 280_000, "it touched her");
 }
 
+/// A thing of `kind` lying on the ground, a box of these half sides and this height, mm.
+fn lying(id: &str, kind: &str, [x, z]: [i64; 2], [a, b, high]: [i64; 3]) -> String {
+    format!(
+        r#"{{"id":"{id}","def":"core-{kind}@1","ref":"core-{kind}@1","parent":null,"pose":[{x},0,{z},0],"scale_ppm":1000000,"name":"{id}","solids":[[0,0,{a},{b},0,0,{high},0,0]]}}"#
+    )
+}
+
+/// How far the front of the thing, going along -x, is from `off` before the point `x`, mm.
+fn before(l: &Line, x: i64, off: i64) -> i64 {
+    let (at, _) = l.table().at(l.now()).expect("where it stands");
+    at.x / 1_000 - x - off - HALF[1] / 1_000
+}
+
+/// Somebody lies on a mat on its way, lower than what a walker cannot step on: it stands before them, and before the mat
+/// too once they have got up; when that is gone it goes on.
+#[test]
+fn i10182_somebody_asleep_on_a_mat_is_never_run_over() {
+    const AT: [i64; 2] = [22_000, EDGES[2]];
+    let mat = lying("mat", "sleeping-mat", AT, [410, 1_000, 150]);
+    let l = seeded_with("line-mat", &ALL, &[("mat", mat)]);
+    let (_server, _) = l.serve(&[]);
+    let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+    let a = goes(&l, &mut ada, [AT[0] + 2_000, AT[1] - 3_000]);
+    let got = ada.act("eden:lie", l.ids["mat"], BTreeMap::new());
+    assert_eq!(got.kind, 1, "she lies down: {got:?}");
+    let lies = l.seat(a);
+    assert_eq!(lies.0, l.ids["mat"]);
+    let held = |c: &Calls| c.at.is_none() && c.waits.is_some();
+    let said = l.until("it waits", held);
+    pass(&l.w, Duration::from_secs(8));
+    let gap = before(&l, AT[0], 410);
+    println!("#10182 it stands {gap} mm before the mat: {:?}", said.waits);
+    assert!((200..4_000).contains(&gap), "before her, not over her");
+    assert_eq!(l.seat(a), lies, "nobody moved her");
+    let rose = alone(&mut ada, "eden:rise");
+    assert_eq!(rose.kind, 1, "she gets up: {rose:?}");
+    goes(&l, &mut ada, [AT[0], AT[1] - 8_000]);
+    pass(&l.w, Duration::from_secs(5));
+    let said = l.says();
+    assert!(held(&said), "the mat still lies there: {said:?}");
+    let at = Spot {
+        slot: None,
+        position: v3(0, 0, -100 * M),
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: l.w.ground,
+            height: 0,
+        },
+    };
+    let node = Ref::Node(l.ids["mat"]);
+    l.edit(1, Op::Move { node, at });
+    l.until("it goes on", |c| c.waits.is_none());
+    l.at("stop_2");
+}
+
+/// Somebody sits on a carpet on its way, so low that it goes over it with nobody there: it stands before them until they
+/// have gone, and then goes on over it.
+#[test]
+fn i10182_somebody_on_a_carpet_is_never_run_over() {
+    const AT: [i64; 2] = [22_000, EDGES[2]];
+    let carpet = lying("carpet", "round-carpet", AT, [1_580, 1_600, 50]);
+    let l = seeded_with("line-carpet", &ALL, &[("carpet", carpet)]);
+    let (_server, _) = l.serve(&[]);
+    let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+    let a = goes(&l, &mut ada, [AT[0] + 2_500, AT[1] - 3_000]);
+    let got = ada.act("eden:sit", l.ids["carpet"], BTreeMap::new());
+    assert_eq!(got.kind, 1, "she sits down: {got:?}");
+    let sits = l.seat(a);
+    assert_eq!(sits.0, l.ids["carpet"]);
+    let hers = |c: &Calls| c.at.is_none() && c.waits.is_some_and(|(w, _)| w == Some(a));
+    l.until("it waits for her", hers);
+    pass(&l.w, Duration::from_secs(8));
+    let gap = before(&l, AT[0], 800);
+    println!("#10182 it stands {gap} mm before the place she sits in");
+    assert!((200..5_000).contains(&gap), "before her, not over her");
+    assert_eq!(l.seat(a), sits, "nobody moved her");
+    let rose = alone(&mut ada, "eden:rise");
+    assert_eq!(rose.kind, 1, "she gets up: {rose:?}");
+    goes(&l, &mut ada, [AT[0], AT[1] - 8_000]);
+    l.until("it goes on", |c| c.waits.is_none());
+    l.at("stop_2");
+}
+
 /// Somebody stands three metres before it at its stop: it stays there, inside its stop, for as long as they do, says for
 /// whom, and its rider gets off and on again; so it is after a restart, with nothing written for it; when they have gone
 /// it goes on. And a restart while a rider gets off at a stop loses nobody and lets it go on.
@@ -1199,9 +1286,11 @@ fn i10182_riders_hear_each_other_on_the_way() {
     let (server, _) = l.serve(&[]);
     let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
     let a = goes(&l, &mut ada, [EDGES[1] + 6_000, -98_000]);
-    let b = goes(&l, &mut bea, [EDGES[1] + 6_000, -101_000]);
+    let b = goes(&l, &mut bea, [EDGES[1] + 2_400, -98_750]);
     l.at("stop_1");
     boards(&l, &mut ada, a);
+    let hear = heard_by(&l, &mut ada, a, "at the stop");
+    assert!(hear.contains(&b), "Bea stands beside it: {hear:?}");
     l.between(3_000);
     let hear = heard_by(&l, &mut ada, a, "on the way");
     assert!(!hear.contains(&b), "Bea stayed at the stop: {hear:?}");
