@@ -987,6 +987,17 @@ struct Crowded {
     told: bool,
 }
 
+/// `until` as whole seconds from `now`, rounded up.
+fn secs_to(until: Micros, now: Micros) -> i64 {
+    (until.saturating_sub(now).max(0) + 999_999) / 1_000_000
+}
+
+/// What another Soul is told of one the crowd keeps from its place, on its way till `until` at least (#10315).
+fn kept_from(until: Micros, now: Micros) -> String {
+    let s = secs_to(until, now);
+    format!("kept from it by others in the way: no new way to it is begun after {s} s")
+}
+
 /// Whether `emits` say that the walk of `body` ended short of its goal, as near as the crowd let it ([`F_SHORT`]).
 fn ended_short(emits: &[Emit], body: Id) -> bool {
     emits.iter().any(|e| {
@@ -1502,6 +1513,13 @@ impl Forms {
             .collect()
     }
 
+    /// Until when a new way is begun for `body`, which the crowd keeps from the place it walks to (#10315); none for any
+    /// other.
+    fn kept(&self, body: Id) -> Option<Micros> {
+        let run = self.by_body.get(&body)?;
+        self.crowded.get(run).map(|c| c.until)
+    }
+
     /// The first body on its way to a place of `thing` its run holds (#10182): its walk or its sitting down is ahead.
     pub fn coming(&self, thing: Id) -> Option<Id> {
         self.slot_runs
@@ -1528,6 +1546,8 @@ impl Forms {
     /// `thing`, or `thing` is the run's own (shared, E14's lecture whose `attend` seats on a bench). One still on its
     /// way to its place keeps only an act that could make its walk end wrong (#9214, [`touch`]); `act` is what the act
     /// asked changes, none when that is not known. A run already in its place comes first, then one on its way (`true`).
+    /// One the crowd keeps from its place (#10315) keeps that place, and no act but one that takes it: what its own act
+    /// needs is asked again as it gets there, so one stuck guest never stops the party.
     fn other_seat_run(
         &self,
         thing: Id,
@@ -1544,6 +1564,9 @@ impl Forms {
                 .filter(|fr| fr.body != body)
         };
         let spoilt = |fr: &&FormRun| match (act, &fr.noted.touch) {
+            (Some(act), Some(walker)) if self.kept(fr.body).is_some() => {
+                act.takes_from(walker, &fr.slots_held, full)
+            }
             (Some(act), Some(walker)) => act.spoils(thing, walker, fr.node, &fr.slots_held, full),
             _ => true,
         };
@@ -1738,7 +1761,7 @@ impl Forms {
             .collect()
     }
 
-    /// Whether `body`'s run has a place still to take, or is taking it now (#10315).
+    /// Whether `body`'s run has a place still to take (#10315).
     pub fn to_a_place(&self, body: Id) -> bool {
         let run = self.by_body.get(&body).and_then(|r| self.runs.get(r));
         run.is_some_and(|fr| (fr.runner.ahead().iter()).any(|s| matches!(s, Step::Sit { .. })))
@@ -2784,6 +2807,17 @@ impl Forms {
         if let Some((other, walks)) = other {
             let left =
                 || time_left(w, other).map_or_else(String::new, |s| format!(", about {s} s more"));
+            if let Some(until) = self.kept(other.body).filter(|_| walks) {
+                return Err(Refusal {
+                    name: "thing-reserved",
+                    detail: format!(
+                        "what this act takes of {} is kept for {}, {}; next: choose another place, or ask again then",
+                        show(node),
+                        show(other.body),
+                        kept_from(until, now)
+                    ),
+                });
+            }
             return Err(match walks {
                 false => reserved(node, (other.body, None)),
                 // (once that one is there the link is full, so asking then is no use)
@@ -2826,6 +2860,20 @@ impl Forms {
             let mut taken: BTreeSet<Id> = self.seat_holders(thing, slot).into_iter().collect();
             taken.remove(&body);
             if taken.len() >= most {
+                // #10315: one the crowd keeps from it is not in it: until when it tries is said.
+                if let Some((by, until)) =
+                    taken.iter().find_map(|b| self.kept(*b).map(|until| (*b, until)))
+                {
+                    return Err(Refusal {
+                        name: "place-taken",
+                        detail: format!(
+                            "slot {slot} of {} is kept for {}, {}; next: ask for another place, or ask again then",
+                            show(thing),
+                            show(by),
+                            kept_from(until, now)
+                        ),
+                    });
+                }
                 return Err(Refusal {
                     name: "place-taken",
                     detail: format!(
@@ -3898,7 +3946,8 @@ impl Forms {
         let Some(fr) = self.runs.get_mut(&run) else {
             return false;
         };
-        if fr.runner.place_walk().is_none() {
+        // One that holds its thing whole would keep everybody from it meanwhile: it ends at once.
+        if fr.runner.place_walk().is_none() || self.reserved.get(&fr.node) == Some(&run) {
             return false;
         }
         let from = now.saturating_add(WALK_ON_AFTER);
@@ -3920,9 +3969,10 @@ impl Forms {
         c.from = from;
         if !std::mem::replace(&mut c.told, true) {
             let words = format!(
-                "{}: others stand in the way to your place; you walk on to it by yourself, for at most {} s more",
+                "{}: others stand in the way to your place; you walk on to it by yourself, and no new way is begun after \
+                 {} s; a stop or a walk frees you at once",
                 show(fr.node),
-                (c.until - now + 999_999) / 1_000_000
+                secs_to(c.until, now)
             );
             let told = Refusal {
                 name: WAY_WAITS,
@@ -3933,10 +3983,11 @@ impl Forms {
         true
     }
 
-    /// The walk of `body`'s run stalled (C21): one the crowd kept from its place before walks on instead of ending
-    /// (#10315, [`Forms::walks_on`]). Its time over, it asks for its place once more from where it stands, and the
-    /// place's own refusal is its answer. Whether it was such a run; if not, [`Forms::stall`] ends it: the first walk to
-    /// a place that stalls ends there and then, as every walk, since its act may name another thing to go on to (#8276).
+    /// The walk of `body`'s run stalled (C21): one the crowd kept from its place before ends short there, as near as it
+    /// came (#10315). What its act needs of the thing is asked again, then its place: in it, on its way again
+    /// ([`Forms::walks_on`]), or refused by the place. Whether it was such a run; if not, [`Forms::stall`] ends it: the
+    /// first walk to a place that stalls ends there and then, as every walk, since its act may name another thing to go
+    /// on to (#8276).
     pub fn stalled_in_crowd<G: Geometry, R: Reach>(
         &mut self,
         w: &mut World<'_, G, R>,
@@ -3946,22 +3997,23 @@ impl Forms {
         let Some(&run) = self.by_body.get(&body) else {
             return false;
         };
-        let walks = |fr: &FormRun| fr.walk.is_some() && fr.runner.place_walk().is_some();
-        if !self.crowded.contains_key(&run) || !self.runs.get(&run).is_some_and(walks) {
+        if !self.crowded.contains_key(&run) {
             return false;
         }
-        let why = match self.walks_on(run, now) {
-            true => Woke::Crowded,
-            false => Woke::Walked(Progress::Done),
+        let Some(fr) = self.runs.get_mut(&run) else {
+            return false;
         };
-        if let Some(fr) = self.runs.get_mut(&run)
-            && let Some(d) = fr.walk.take()
-        {
-            fr.walked = true;
-            Self::drop_walk(&mut self.walks, &mut self.marks, body);
-            let _ = w.controller.release(body, d);
+        if fr.runner.place_walk().is_none() {
+            return false;
         }
-        self.wake(w, run, why, now);
+        let Some(d) = fr.walk.take() else {
+            return false;
+        };
+        fr.walked = true;
+        self.ended_short.insert(run);
+        Self::drop_walk(&mut self.walks, &mut self.marks, body);
+        let _ = w.controller.release(body, d);
+        self.wake(w, run, Woke::Walked(Progress::Done), now);
         true
     }
 
@@ -4799,7 +4851,7 @@ impl Forms {
         self.still_way.remove(&run);
         self.still_told.remove(&run);
         self.ended_short.remove(&run);
-        self.crowded.remove(&run);
+        let kept = self.crowded.remove(&run).is_some();
         self.rise_way.remove(&run);
         self.left.remove(&run);
         self.blocked.remove(&run);
@@ -4807,6 +4859,10 @@ impl Forms {
             return;
         };
         let body = fr.body;
+        // #10315: refused where the crowd kept it, it stays there: the caller sees that it stands apart (#9248).
+        if kept && self.apart && self.refusal.as_ref().is_some_and(|r| r.0 == run) {
+            self.walk_ended.push(body);
+        }
         if let Some(d) = fr.walk.take() {
             Self::drop_walk(&mut self.walks, &mut self.marks, body);
             let _ = w.controller.release(body, d);

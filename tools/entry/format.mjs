@@ -1009,22 +1009,24 @@ const LINE_STANDS_MS = 5000;
 /** A ride's line (#10182): its stops lie apart in the world, so the whole thing goes from one to the next with its riders. */
 function line(entry, r, slots, points, err) {
   if (!isObj(r.line)) { err('ride.line', 'an object: {"along", "calls_at", "stands_ms", "waits_ms"}'); return; }
-  only(r.line, ['along', 'calls_at', 'stands_ms', 'waits_ms'], 'ride.line', err);
+  only(r.line, ['along', 'calls_at', 'hauls', 'stands_ms', 'waits_ms'], 'ride.line', err);
   const kinds = (k, what) => {
     const v = r.line[k];
     if (!Array.isArray(v) || !v.length || v.some(n => typeof n !== 'string' || !/^[a-z][a-z0-9_]*:[a-z][a-z0-9_]*$/.test(n)) || new Set(v).size !== v.length) err(`ride.line.${k}`, `one or more kinds of ${what}, each once, as "eden:<name>"`);
   };
   kinds('along', 'drawn way it goes along');
   kinds('calls_at', 'thing it stops at, beside that way');
+  if (r.line.hauls !== undefined) kinds('hauls', 'thing it takes with it, coupled behind it');
   if (!(isInt(r.line.stands_ms) && r.line.stands_ms >= LINE_STANDS_MS)) err('ride.line.stands_ms', `how long it stands at each stop, whole milliseconds, ${LINE_STANDS_MS} or more: a rider crosses in two seconds`);
   if (!(isInt(r.line.waits_ms) && r.line.waits_ms >= 0)) err('ride.line.waits_ms', 'how long at most it waits at a stop for one who is on the way to it, whole milliseconds');
   if (r.turn_mm !== undefined && !(isInt(r.turn_mm) && r.turn_mm > 0)) err('ride.turn_mm', 'the radius of the tightest circle it turns on, whole millimetres above zero');
   if (r.ground === 'air') err('ride.ground', 'a line goes along a drawn way: over the ground or on water');
-  if (typeof r.returns !== 'boolean') err('ride.returns', 'true if it goes to the end of its way and back without turning round, false if its way is a round');
+  if (typeof r.returns !== 'boolean') err('ride.returns', 'true if it goes to the end of its way and back without turning round (or round a way that closes), false if its way is a round');
   // Its stops stand on the side its riders step off to: all the places a body takes in it have their stand points there.
   const bodies = Object.entries(slots).filter(([, s]) => s?.admits === 'body');
   const sides = new Set(bodies.map(([, s]) => Math.sign(points[s.stand]?.at_mm?.[0] ?? 0)));
-  if (!(sides.size === 1 && !sides.has(0))) err('ride.seats', 'the stand points of a line\'s seats are all on one side of it: its stops stand there');
+  // What hauls others runs on a way nobody else drives on: its riders may step off to both sides, and a stop stands on either.
+  if (sides.has(0) || !(sides.size === 1 || (r.line.hauls && sides.size === 2))) err('ride.seats', 'the stand points of a line\'s seats are all on one side of it: its stops stand there (one that hauls others may have them on both)');
   if (Array.isArray(r.seats)) for (const [n] of bodies) if (!r.seats.includes(n)) err('ride.seats', `names every slot a body takes in it: "${n}" goes along too`);
 }
 

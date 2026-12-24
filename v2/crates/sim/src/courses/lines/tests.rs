@@ -9,54 +9,74 @@ const M: i64 = 1_000_000;
 const S: Micros = 1_000_000;
 const TICK: Micros = 50_000;
 
-/// A line to lay: what it is, its door, its way and its stops.
+/// A line to lay: what it is, its door, its way, its stops, and what stands behind it.
 struct Case {
     section: Section,
     make: Make,
     door: Xz,
     way: Drawn,
     stops: Vec<Xz>,
+    behind: Vec<Car>,
+}
+
+/// A thing of half this width and length.
+fn made([x, z]: Xz, turn: i64, speed: i64) -> Make {
+    let solid = Solid {
+        ring: [[-x, -z], [x, -z], [x, z], [-x, z]],
+        y0: 0,
+        y1: 3 * M,
+        loose: false,
+        lying: false,
+    };
+    Make::new(&[solid], Vec::new(), Some(turn), speed).unwrap()
 }
 
 impl Case {
     fn new(half: Xz, turn: i64, speed: i64, returns: bool, way: &[[i64; 2]], width: i64) -> Case {
-        let [x, z] = half;
-        let solid = Solid {
-            ring: [[-x, -z], [x, -z], [x, z], [-x, z]],
-            y0: 0,
-            y1: 3 * M,
-            loose: false,
-            lying: false,
-        };
         Case {
             section: Section {
                 along: vec!["a".into()],
                 calls_at: vec!["b".into()],
+                hauls: Vec::new(),
                 stands: 20 * S,
                 waits: 60 * S,
                 returns,
                 speed,
                 turn: Some(turn),
             },
-            make: Make::new(&[solid], Vec::new(), Some(turn), speed).unwrap(),
-            door: [x + 600_000, 0],
+            make: made(half, turn, speed),
+            door: [half[0] + 600_000, 0],
             way: Drawn {
                 line: way.iter().map(|p| p.map(|v| v * M)).collect(),
                 width,
             },
             stops: Vec::new(),
+            behind: Vec::new(),
+        }
+    }
+
+    /// The first of it, standing where its way begins.
+    fn first(&self) -> Car {
+        let [a, b] = [
+            self.way.line[0],
+            self.way.line.get(1).copied().unwrap_or([0, M]),
+        ];
+        Car {
+            make: self.make.clone(),
+            at: Pose {
+                at: a,
+                yaw: yaw_toward(b[0] - a[0], b[1] - a[1], 0).unwrap(),
+            },
+            doors: vec![self.door],
         }
     }
 
     fn lay(&self) -> R<Laid> {
-        lay(
-            &self.section,
-            &self.make,
-            self.door,
-            &self.way,
-            &self.stops,
-            |_| 0,
-        )
+        let cars: Vec<Car> = [self.first()]
+            .into_iter()
+            .chain(self.behind.clone())
+            .collect();
+        lay(&self.section, &cars, &self.way, &self.stops, |_| 0)
     }
 
     fn refused(&self) -> &'static str {
@@ -491,6 +511,200 @@ fn what_stands_on_its_way_is_named_and_what_it_passes_is_not() {
     let there = slope([0, ahead + M / 2]);
     assert_eq!(on([there, there + 50_000], &slope), None);
     assert_eq!(on([there, there + 150_000], &slope), Some((by, who(3))));
+}
+
+/// The things of [`rails`] and of [`road`] with three more behind each, at `at` along the first piece of its way: 7 m
+/// long, 0.3 m apart, the last of them turned round.
+fn with_three_behind(mut c: Case, at: i64) -> (Case, Vec<i64>) {
+    let first = c.first().at;
+    c.section.turn = Some(c.make.turn);
+    c.section.hauls = vec!["c".into()];
+    let by: Vec<i64> = (0..3)
+        .map(|k| c.make.half[1] + 3_800_000 + k * 7_300_000)
+        .collect();
+    let on = |far: i64| put(first.at, axes(first.yaw), [0, far]);
+    c.behind = by
+        .iter()
+        .enumerate()
+        .map(|(k, by)| Car {
+            make: made([M, 3_500_000], 10 * M, c.make.speed),
+            at: Pose {
+                at: on(at - by),
+                yaw: (first.yaw + if k == 2 { 180_000 } else { 0 }).rem_euclid(360_000),
+            },
+            doors: vec![[1_600_000, 0], [-1_600_000, 0]],
+        })
+        .collect();
+    (c, by)
+}
+
+#[test]
+fn what_it_hauls_stays_so_far_behind_it_through_every_bend() {
+    for (name, c, goes) in [("rails", rails(), 60 * M), ("road", road(), 70 * M)] {
+        let alone = c.lay().unwrap();
+        let (c, by) = with_three_behind(c, goes);
+        let mut cars = vec![c.first()];
+        cars[0].at.at = put(cars[0].at.at, axes(cars[0].at.yaw), [0, goes]);
+        cars.extend(c.behind.clone());
+        // Some stand elsewhere on the way: they are none of it.
+        let mut far = c.behind[0].clone();
+        far.at.at = put(far.at.at, axes(far.at.yaw), [0, 30 * M]);
+        cars.insert(1, far);
+        let laid = lay(&c.section, &cars, &c.way, &c.stops, |_| 0)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(
+            laid.behind.iter().map(|b| b.car).collect::<Vec<_>>(),
+            [2, 3, 4],
+            "{name}"
+        );
+        let t = laid.course.load().unwrap();
+        let own: Vec<Table> = laid
+            .behind
+            .iter()
+            .map(|b| b.course.load().unwrap())
+            .collect();
+        // The way as the first one goes it, to find how far apart any two of them are along it.
+        let along = Along::new(rounded(&c.way.line, !c.section.returns, c.make.turn, 0).unwrap());
+        let whole = along.whole();
+        for (b, o) in laid.behind.iter().zip(&own) {
+            assert_eq!(o.period, t.period, "{name}");
+            assert!(
+                b.course.stations.len() < 3 * laid.course.stations.len(),
+                "{name}"
+            );
+        }
+        let on = |p: Pose| -> Vec<i64> {
+            let near = along.beside(p.at).into_iter().filter(|b| b.off < 20_000);
+            near.map(|b| b.along).collect()
+        };
+        for k in 0..=t.period / (5 * TICK) {
+            let now = k * 5 * TICK;
+            let first = on(pose(&t, now));
+            for (i, (o, by)) in own.iter().zip(&by).enumerate() {
+                let p = pose(o, now);
+                let mut near = i64::MAX;
+                for a in &first {
+                    for b in on(p) {
+                        near = near.min(((a - b).rem_euclid(whole) - by).abs());
+                    }
+                }
+                assert!(
+                    near < 20_000,
+                    "{name}: {i} is {near} um from {by} behind at {now}"
+                );
+                // It turns where the way does, not where the first one does, and faces as it was placed.
+                let faces = if i == 2 { 180_000 } else { 0 };
+                let turned = on(p)
+                    .into_iter()
+                    .map(|b| turn(along.pose(b).yaw + faces, p.yaw).abs());
+                let turned = turned.min().unwrap_or(i64::MAX);
+                assert!(
+                    turned < 1_500,
+                    "{name}: {i} is turned {turned} off its way at {now}"
+                );
+            }
+        }
+        // At every stop all of them stand from the same moment, for as long, to a few milliseconds.
+        for (n, call) in laid.calls.iter().enumerate() {
+            let stop = t.next(0, Some(call.station), 1)[0];
+            for (b, o) in laid.behind.iter().zip(&own) {
+                let s = o.next(0, Some(b.stations[n]), 1)[0];
+                assert_eq!(s.arrives, stop.arrives, "{name}");
+                assert!(
+                    (s.leaves - stop.leaves).abs() < 5_000,
+                    "{name}: {} and {}",
+                    s.leaves,
+                    stop.leaves
+                );
+            }
+        }
+        // Nothing behind it, nothing hauled; and with them it takes no bend faster than they may.
+        assert!(alone.behind.is_empty());
+        assert!(t.period >= alone.course.load().unwrap().period, "{name}");
+        println!(
+            "{name}: {} stations first, {:?} behind",
+            laid.course.stations.len(),
+            laid.behind
+                .iter()
+                .map(|b| b.course.stations.len())
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+/// One that hauls others keeps to the middle of its way, and takes a square corner on a circle of 24 m: 9.94 m inside it, as
+/// the page draws a railway's rails there (`packages/generators/src/road.ts`, `railLine`).
+#[test]
+fn one_that_hauls_keeps_to_the_middle_of_its_way() {
+    let mut c = rails();
+    c.section.returns = true;
+    c.way = Drawn {
+        line: [[-80, 0], [70, 0], [70, 90]]
+            .map(|p: Xz| p.map(|v| v * M))
+            .to_vec(),
+        width: 2_800_000,
+    };
+    c.make = made([1_120_000, 4 * M], 24 * M, 6 * M);
+    // Along +x its own +x is -z, and along +z it is +x.
+    c.stops = vec![[-40 * M, -3 * M], [73 * M, 70 * M]];
+    let (c, _) = with_three_behind(c, 25 * M);
+    let mut first = c.first();
+    first.at.at[0] += 25 * M;
+    let cars: Vec<Car> = [first].into_iter().chain(c.behind.clone()).collect();
+    let laid = lay(&c.section, &cars, &c.way, &c.stops, |_| 0).unwrap();
+    assert_eq!(laid.behind.len(), 3);
+    let courses = [&laid.course]
+        .into_iter()
+        .chain(laid.behind.iter().map(|b| &b.course));
+    for (k, course) in courses.enumerate() {
+        let t = course.load().unwrap();
+        let near =
+            (0..t.period / (S / 20)).map(|n| len(minus(pose(&t, n * S / 20).at, [70 * M, 0])));
+        let near = near.min().unwrap();
+        // Its circle passes 9.941 m from the corner, and a straight piece of it lies up to CHORD inside it.
+        let circle = 9_941_000;
+        assert!(
+            (circle - 10_000..=circle + CHORD).contains(&near),
+            "{k}: {near} um from the corner"
+        );
+        let most = (0..t.period / S)
+            .map(|n| c.off(pose(&t, n * S).at))
+            .max()
+            .unwrap();
+        assert!(most < 7_200_000, "{k}: {most} um off");
+    }
+}
+
+/// One that could come back along its way goes round it where it is closed.
+#[test]
+fn a_way_that_closes_is_gone_round_by_one_that_returns() {
+    let mut c = road();
+    let round = c.lay().unwrap();
+    c.section.returns = true;
+    assert_eq!(c.lay().unwrap().course, round.course);
+    // Open, there and back.
+    c.way.line.truncate(4);
+    c.stops.truncate(3);
+    assert_eq!(c.lay().unwrap().calls.len(), 4);
+}
+
+#[test]
+fn it_goes_the_way_it_faces() {
+    // Drawn from the other end, a line is the same line.
+    for c in [rails(), road()] {
+        let mut other = c.way.clone();
+        other.line.reverse();
+        let laid = lay(&c.section, &[c.first()], &other, &c.stops, |_| 0).unwrap();
+        let was = c.lay().unwrap();
+        assert_eq!(laid.calls.len(), was.calls.len());
+        let [a, b] = [&laid, &was].map(|l| l.course.load().unwrap());
+        assert!(
+            (a.period - b.period).abs() < S / 10,
+            "{} and {}",
+            a.period,
+            b.period
+        );
+    }
 }
 
 #[test]

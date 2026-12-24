@@ -916,12 +916,13 @@ impl Bodies {
                 detail: "the prepared map changed".into(),
             });
         }
+        let live = maps.live()?;
         let current: BTreeSet<_> = self
             .runner
             .controller
             .bodies()
             .filter_map(|body| self.runner.controller.build_basis(body.id))
-            .filter(|b| maps.live.affects(b, self.town.ground))
+            .filter(|b| live.affects(b, self.town.ground))
             .map(|b| b.moved.id)
             .collect();
         let prepared: BTreeSet<_> = maps
@@ -955,11 +956,8 @@ impl Bodies {
                 detail: r.detail,
             })?;
         self.town
-            .check_install(&maps.live)
-            .and_then(|()| {
-                self.town
-                    .check_landings(&maps.live, &self.runner.controller)
-            })
+            .check_install(live)
+            .and_then(|()| self.town.check_landings(live, &self.runner.controller))
             .map_err(|r| replica::edit::Refused {
                 op: None,
                 name: r.name,
@@ -986,10 +984,10 @@ impl Bodies {
     /// where the commit's write would be; the town's transaction is then rolled back, whatever `check` answered.
     pub(crate) fn check_commit_map(
         &mut self,
-        maps: crate::buildsafe::PreparedMaps,
+        maps: &mut crate::buildsafe::PreparedMaps,
         check: impl FnOnce() -> Result<(), replica::edit::Refused>,
     ) -> Result<(), replica::edit::Refused> {
-        self.check_map(&maps)?;
+        self.check_map(maps)?;
         self.runner
             .controller
             .certify_rebinds(&maps.rebinds)
@@ -1000,7 +998,7 @@ impl Bodies {
             })?;
         // The transaction's own refusal, or the check's answer: the town is rolled back on either (`install_then`).
         let mut judged = None;
-        let rolled = self.town.install_then(maps.live, &maps.part, || {
+        let rolled = self.town.install_then(&mut maps.live, &maps.part, || {
             judged = Some(check());
             Err::<(), _>(Refusal {
                 name: "edit.check-only",
@@ -1018,13 +1016,14 @@ impl Bodies {
         }
     }
 
-    /// Pairs the town transaction with the existing live edit write. Every input refusal leaves both unchanged.
+    /// Pairs the town transaction with the existing live edit write. Every input refusal leaves both unchanged, and the
+    /// prepared ground in `maps`.
     pub(crate) fn commit_map(
         &mut self,
-        maps: crate::buildsafe::PreparedMaps,
+        maps: &mut crate::buildsafe::PreparedMaps,
         commit: impl FnOnce() -> Result<sim::edit::Committed, replica::edit::Refused>,
     ) -> Result<sim::edit::Committed, replica::edit::Refused> {
-        self.check_map(&maps)?;
+        self.check_map(maps)?;
         let rebinds = self
             .runner
             .controller
@@ -1040,7 +1039,7 @@ impl Bodies {
             .runner
             .controller
             .commit_rebinds(&rebinds, || {
-                town.install_then(maps.live, &maps.part, || {
+                town.install_then(&mut maps.live, &maps.part, || {
                     commit().map_err(|r| {
                         let error = Refusal {
                             name: r.name,
@@ -1058,11 +1057,14 @@ impl Bodies {
                     detail: r.detail,
                 })
             })?;
+        let Some(worker) = maps.worker.take() else {
+            unreachable!("taken with the live town's")
+        };
         self.planner
-            .install(maps.before, maps.worker, Arc::clone(&done.part));
+            .install(Arc::clone(&maps.before), worker, Arc::clone(&done.part));
         self.runner.prepared_ground(&rebinds, &self.town);
         self.runner.controller.renumber_moving(&maps.rebinds);
-        self.form_map = maps.after;
+        self.form_map = Arc::clone(&maps.after);
         self.planned.keep_map(&self.form_map);
         self.reached.clear();
         self.form_answers.clear();
@@ -3052,7 +3054,7 @@ impl Bodies {
                         let mut r = refusal(n, ask.target().unwrap_or(a.body));
                         // And a walk asked of a body in a place, that the place holds its legs until it rises.
                         if n == "resource-held"
-                            && let Some(words) = crate::needs::legs_held(&self.slots, a.body)
+                            && let Some(words) = crate::needs::legs_held(&self.slots, a.body, self.runner.now)
                         {
                             r.detail = words;
                         }
@@ -4201,7 +4203,8 @@ pub fn legal_near(
     {
         return Ok(b);
     }
-    let (_, to) = sim::ground::exits::nearest_where(floor.pieces(), at, &|p| !sealed(p))
+    let (_, to) = floor
+        .nearest_where(at, &|p| !sealed(p))
         .ok_or_else(|| Refusal {
             name: "off-surface",
             detail: format!("({}, {}) µm: no legal point on its floor", at.x, at.z),
@@ -5286,10 +5289,10 @@ mod map_tests {
         let mut invalid =
             crate::buildsafe::PreparedMaps::prepare(&live, &planned, minter.clone(), &[], &source)
                 .unwrap();
-        let refused =
+        let mut refused =
             crate::buildsafe::PreparedMaps::prepare(&live, &planned, minter.clone(), &[], &source)
                 .unwrap();
-        let stale =
+        let mut stale =
             crate::buildsafe::PreparedMaps::prepare(&live, &planned, minter.clone(), &[], &source)
                 .unwrap();
         let mut bad = (*invalid.part).clone();
@@ -5326,7 +5329,7 @@ mod map_tests {
         let mut reserved = minter.clone();
         assert!(
             bodies
-                .commit_map(invalid, || {
+                .commit_map(&mut invalid, || {
                     called.set(true);
                     sim::edit::commit(&mut live, &mut reserved, &planned, &[], 0)
                 })
@@ -5364,7 +5367,7 @@ mod map_tests {
         let changed_live = live.tree().to_state();
         let mut reserved = minter.clone();
         let error = bodies
-            .commit_map(refused, || {
+            .commit_map(&mut refused, || {
                 sim::edit::commit(&mut live, &mut reserved, &planned, &[], 0)
             })
             .unwrap_err();
@@ -5386,13 +5389,19 @@ mod map_tests {
         bodies.form_map = Arc::new(bodies.town.versions.clone());
         let mut reserved = minter;
         let error = bodies
-            .commit_map(stale, || {
+            .commit_map(&mut stale, || {
                 sim::edit::commit(&mut live, &mut reserved, &planned, &[], 0)
             })
             .unwrap_err();
         assert_eq!(error.name, "edit.stale");
         assert_eq!(live.tree().to_state(), changed_live);
         assert_eq!(bodies.town.tree.to_state(), town_before);
+        assert!(
+            [&invalid, &refused, &stale]
+                .iter()
+                .all(|m| m.live.is_some() && m.worker.is_some()),
+            "a refused commit leaves the prepared ground with its caller"
+        );
         println!(
             "K18d: invalid staged part, real live edit.stale and obsolete map identity leave both trees/map/worker unchanged; independently opened door preserved"
         );
