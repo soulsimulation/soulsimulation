@@ -1873,7 +1873,8 @@ struct Changed {
 }
 
 /// The six sets of 2,326 measured (Eden 2026 and the Mars camp, 30 Nov). Before #5592, body 1 was given a place 0.7 m
-/// off and body 2 the point.
+/// off and body 2 the point. The first two sets' places are those since Eden's template moved a tree beside each point
+/// (#10071 trees-set-71, #10143 trees-set-18): the gaps of the two together are the same, the walks 2.3 m shorter.
 const CHANGED: [Changed; 6] = [
     Changed {
         map: "eden",
@@ -1889,7 +1890,7 @@ const CHANGED: [Changed; 6] = [
             [84665000, -67041000],
             [84665000, -67741000],
             [84059000, -67391000],
-            [85271000, -66691000],
+            [83453000, -66341000],
         ],
     },
     Changed {
@@ -1905,8 +1906,8 @@ const CHANGED: [Changed; 6] = [
         places: [
             [-23740000, 103439000],
             [-24346000, 103789000],
-            [-23740000, 104139000],
-            [-24952000, 102739000],
+            [-24346000, 103089000],
+            [-23740000, 102739000],
         ],
     },
     Changed {
@@ -2058,27 +2059,32 @@ fn known_cost_the_six_changed_crowds_at_every_size() {
     }
 }
 
-/// Records a known cost of #5592 (accepted on the issue), not a wanted result: with four sent to the second set's
-/// point, one ends 1.4 m off. A place 0.7 m off is free, and by today's cost dearer by 21.7 mm. Before, none of these
-/// orders did. Which body it is depends on the ids, or on who asks first; never on the order within one tick.
+/// Records a known cost of #5592 (accepted on the issue), not a wanted result: with four sent to the first set's point,
+/// one ends 1.4 m off. A place 0.7 m off is free, and by today's cost dearer by 44 mm. Which body it is depends on the
+/// ids, or on who asks first; never on the order within one tick. The second set had this cost, by 21.7 mm, until its
+/// tree was moved (#10143); there none ends farther than 1 m off now, in any order.
 #[test]
 #[ignore = "needs the generated Eden facts file (EDEN_FACTS)"]
 fn known_cost_one_of_four_ends_farther_off_in_some_orders() {
     let t = changed_town("eden");
-    let s = &CHANGED[1];
-    let far = |got: &[Vec3]| got.iter().any(|p| s.gap(*p) > 1_000_000);
-    let (mut sent, mut ids, mut apart) = (0, 0, 0);
-    let first = s.given(&t, [1, 2, 3, 4], &[0, 1, 2, 3], false);
-    for o in orders() {
-        let one_tick = s.given(&t, [1, 2, 3, 4], &o, false);
-        assert_eq!(one_tick, first, "the order within a tick changes nothing");
-        sent += usize::from(far(&one_tick));
-        let who = o.map(|k| k as u64 + 1);
-        ids += usize::from(far(&s.given(&t, who, &[0, 1, 2, 3], false)));
-        apart += usize::from(far(&s.given(&t, [1, 2, 3, 4], &o, true)));
+    for (s, want) in CHANGED.iter().zip([(24, 4, 4), (0, 0, 0)]) {
+        let far = |got: &[Vec3]| got.iter().any(|p| s.gap(*p) > 1_000_000);
+        let (mut sent, mut ids, mut apart) = (0, 0, 0);
+        let first = s.given(&t, [1, 2, 3, 4], &[0, 1, 2, 3], false);
+        for o in orders() {
+            let one_tick = s.given(&t, [1, 2, 3, 4], &o, false);
+            assert_eq!(one_tick, first, "the order within a tick changes nothing");
+            sent += usize::from(far(&one_tick));
+            let who = o.map(|k| k as u64 + 1);
+            ids += usize::from(far(&s.given(&t, who, &[0, 1, 2, 3], false)));
+            apart += usize::from(far(&s.given(&t, [1, 2, 3, 4], &o, true)));
+        }
+        println!(
+            "#5592 {:?}, 1.4 m off in: {sent} orders in a tick, {ids} id orders, {apart} a tick apart",
+            s.to
+        );
+        assert_eq!((sent, ids, apart), want, "{:?}, of 24 each", s.to);
     }
-    println!("#5592 1.4 m off in: {sent} orders in a tick, {ids} id orders, {apart} a tick apart");
-    assert_eq!((sent, ids, apart), (24, 4, 4), "of 24 each; before, none");
 }
 
 /// N4 item 6 (#5279 follow-up): what a target in a doorway's clearance costs. Its table keeps the fine places round it
