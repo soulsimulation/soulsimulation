@@ -5,7 +5,7 @@
 // and how much processor time the page's process and the browser's graphics process used. One arm of each speed more is
 // profiled: the first 20 s, a steady 10 s, and a 4 s trace. `away` looks from the same place with the crowd behind it.
 //   node tools/bench/capacity/page/crowd.mjs --souls 200 [--plan desktop:free,laptop:free,...] [--out <dir>] [--browser-cpus 24-31]
-// A plan's arm is <desktop|laptop>:<free|away>[:profile]. Needs what page.mjs needs. Loopback only, never a live world.
+// A plan's arm is <desktop|laptop>:<free|away>[:profile|nogap|turns]. Needs what page.mjs needs. Loopback only, never a live world.
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { serialize } from 'node:v8';
@@ -24,7 +24,7 @@ const { values: o } = parseArgs({ options: { souls: { type: 'string', default: '
   seconds: { type: 'string', default: '60' }, radius: { type: 'string', default: '30' }, out: { type: 'string' }, 'browser-cpus': { type: 'string' }, hour: { type: 'string', default: '12:00' }, 'gather-sec': { type: 'string', default: '120' }, 'allow-software': { type: 'boolean', default: false } } });
 const SECONDS = Number(o.seconds), VIEWPORT = { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 };
 const TIER = { desktop: { slow: 1 }, laptop: { slow: 2 } }, CAMERA = { free: 'eye=0,16,36&at=0,0,0', away: 'eye=0,16,36&at=0,0,120' };
-const PLAN = o.plan.split(',').map((x) => { const [tier, camera, profile] = x.split(':'); if (!TIER[tier] || !CAMERA[camera] || (profile && profile !== 'profile')) throw new Error(`--plan: ${x}`); return { tier, camera, profile: !!profile }; });
+const PLAN = o.plan.split(',').map((x) => { const [tier, camera, profile] = x.split(':'); if (!TIER[tier] || !CAMERA[camera] || (profile && !['profile', 'nogap', 'turns'].includes(profile))) throw new Error(`--plan: ${x}`); return { tier, camera, profile: profile === 'profile', what: profile === 'profile' ? undefined : profile }; });
 const OUT = resolve(o.out ?? join(ROOT, '.local/bench/page', new Date().toISOString().replace(/[:.]/g, '-')));
 mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms))), log = (s) => console.error(`[page ${new Date().toISOString().slice(11, 19)}] ${s}`);
@@ -90,7 +90,7 @@ function walkers(world, targets) {
 // ------------------------------------------------------------------ the page
 // Before the app loads: frame timestamps, draws and triangles a frame, long tasks, and when a stream part arrives.
 const INIT = `(() => {
-  const P = window.__pageBench = { frames: [], perFrame: [], long: [], parts: [], ran: [], bodies: [], skinned: 0, shades: 0, calls: [], took: {}, kept: [], keep: false, on: true, draws: 0, tris: 0, moved: null, plain: [], followed: null, near: null, group: null, looked: 0 };
+  const P = window.__pageBench = { frames: [], perFrame: [], long: [], parts: [], ran: [], bodies: [], skinned: 0, shades: 0, calls: [], took: {}, kept: [], keep: false, gap: true, turns: false, on: true, draws: 0, tris: 0, moved: null, plain: [], followed: null, near: null, group: null, looked: 0 };
   try { new PerformanceObserver((l) => { for (const e of l.getEntries()) P.long.push([e.startTime, e.duration]); }).observe({ type: 'longtask', buffered: true }); } catch {}
   const first = new Map();
   const tick = (t) => { if (P.on) { P.frames.push(t); if (P.draws) P.perFrame.push([t, P.draws, P.tris]); } P.draws = 0; P.tris = 0;
@@ -125,8 +125,19 @@ const INIT = `(() => {
     if (id && P.followed === null && performance.getEntriesByName('sim:card-done').length) { const r = w?.residents?.().find((x) => x.id === id); if (r && !P.group?.children.some((c) => c.name === r.body)) P.followed = now; }
   };
   const raf = window.requestAnimationFrame.bind(window);
-  window.requestAnimationFrame = (f) => raf((t) => { const a = performance.now(); try { f(t); } finally { const ms = performance.now() - a, last = P.ran.at(-1); if (last && last[0] === t) last[1] += ms; else P.ran.push([t, ms]); } });
+  window.requestAnimationFrame = (f) => raf((t) => { const a = performance.now(); try { f(t); } finally { const ms = performance.now() - a, last = P.ran.at(-1); if (last && last[0] === t) last[1] += ms; else P.ran.push([t, ms]); if (P.after && ms > 5) P.after(ms); } });
   raf(function own(t) { tick(t); });
+  // Two what-ifs, in the bench alone (the page's code is not changed): \`nogap\`, the 30 ms the page waits after a slow picture (frame-pacing.ts) left out;
+  // \`turns\`, that and the steps in which a new look is prepared (people.ts yieldTemplate) let in, once the card has lifted, only after a picture and for at most 0.7 of the time the picture took.
+  if (!P.gap) { const later = window.setTimeout.bind(window); window.setTimeout = (f, ms, ...a) => { if (ms === 30 && typeof f === 'function' && String(f).includes('requestAnimationFrame')) { f(); return 0; } return later(f, ms, ...a); }; }
+  if (P.turns) {
+    const C = window.MessageChannel, wait = [], own = new C(); let until = 0, open = false, last = 0, lifted = false;
+    window.MessageChannel = class extends C { constructor() { super(); const port = this.port2, post = port.postMessage.bind(port); port.postMessage = (d, ...r) => { if (d === 0 && (lifted ||= performance.getEntriesByName('sim:card-done').length > 0)) wait.push(() => post(0)); else post(d, ...r); }; } };
+    const next = () => { if (wait.length && performance.now() < until) { wait.shift()(); own.port2.postMessage(1); } else open = false; };
+    own.port1.onmessage = next;
+    P.after = (ms) => { last = performance.now(); until = last + Math.max(8, 0.7 * ms); if (!open) { open = true; own.port2.postMessage(1); } };
+    setInterval(() => { if (performance.now() - last > 250) P.after(0); }, 100);
+  }
   const W = window.Worker; window.Worker = class extends W { constructor(...a) { super(...a); this.addEventListener('message', (e) => { const t = e.data?.t; if (t === 'part') P.parts.push(performance.now()); if (P.keep && (t === 'part' || t === 'snapshot') && P.kept.length < 160) P.kept.push(e.data); }); } };
   const p = WebGL2RenderingContext.prototype, wrap = (o, name, f) => { const orig = o[name]; if (orig) o[name] = function (...a) { f(a); return orig.apply(this, a); }; };
   const draw = (mode, count, n) => { P.draws++; if (mode === 4) P.tris += (count / 3) * n; };
@@ -193,10 +204,10 @@ function split(profile, name) {
   profile.samples.forEach((id, i) => { if (nodes.has(id)) { const k = of(id); ms[k] = (ms[k] ?? 0) + (profile.timeDeltas[i] ?? 0) / 1000; } });
   return Object.fromEntries(Object.entries(ms).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, Math.round(v)]));
 }
-async function arm(browser, url, { tier, camera, profile }, file) {
+async function arm(browser, url, { tier, camera, profile, what }, file) {
   const ctx = await browser.newContext({ ...VIEWPORT, locale: 'en-US' });
   try {
-    await ctx.addInitScript(profile ? INIT.replace('keep: false', 'keep: true') : INIT);
+    await ctx.addInitScript(INIT.replace('keep: false', `keep: ${profile && camera === 'free'}`).replace('gap: true', `gap: ${!what}`).replace('turns: false', `turns: ${what === 'turns'}`));
     const page = await ctx.newPage(), cdp = await ctx.newCDPSession(page), sys = await browser.newBrowserCDPSession(), errors = [];
     page.on('pageerror', (e) => errors.push(String(e?.message ?? e).slice(0, 200)));
     if (TIER[tier].slow > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: TIER[tier].slow });
@@ -224,12 +235,12 @@ async function arm(browser, url, { tier, camera, profile }, file) {
     const r1 = (x) => (x == null ? null : +x.toFixed(1)), standing = (s) => d.plain.filter(([t]) => t <= card + s * 1000).at(-1)?.[1] ?? 0;
     const windows = WINDOWS.filter(([, b]) => b <= (profile ? 70 : SECONDS)).map(([a, b]) => {
       const from = card + a * 1000, to = card + b * 1000, inside = (t) => t >= from && t < to, iv = d.frames.slice(1).map((t, i) => [t, t - d.frames[i]]).filter(([t]) => inside(t)).map(([, x]) => x);
-      const ran = d.ran.filter(([t]) => inside(t)).map(([, x]) => x), draws = d.perFrame.filter(([t]) => inside(t)), crowd = d.bodies.filter(([t]) => inside(t)), mid = (k) => quantile(crowd.map((x) => x[k]), 0.5), long = d.long.filter(([t]) => inside(t)).map(([, x]) => x), sum = (l) => l.reduce((x, y) => x + y, 0);
+      const shown = d.ran.filter(([t, x]) => inside(t) && x > 3).map(([t]) => t), between = shown.slice(1).map((t, i) => t - shown[i]), ran = d.ran.filter(([t]) => inside(t)).map(([, x]) => x), draws = d.perFrame.filter(([t]) => inside(t)), crowd = d.bodies.filter(([t]) => inside(t)), mid = (k) => quantile(crowd.map((x) => x[k]), 0.5), long = d.long.filter(([t]) => inside(t)).map(([, x]) => x), sum = (l) => l.reduce((x, y) => x + y, 0);
       const c0 = cpu.filter(([t]) => t <= a + 1).at(-1), c1 = cpu.find(([t]) => t >= b - 1), share = (k) => (c0 && c1 && c1[0] - c0[0] > 5 ? r1(100 * ((c1[1][k] ?? 0) - (c0[1][k] ?? 0)) / (c1[0] - c0[0])) : null);
-      return { from: a, to: b, frames: iv.length, p50: r1(quantile(iv, 0.5)), p95: r1(quantile(iv, 0.95)), worst: r1(Math.max(0, ...iv)), over50: iv.filter((x) => x > 50).length, over100: iv.filter((x) => x > 100).length, callbackP50: r1(quantile(ran, 0.5)), callbackP95: r1(quantile(ran, 0.95)), callbackShare: r1(100 * sum(ran) / (to - from)),
+      return { from: a, to: b, pictures: shown.length, perSecond: r1(shown.length / (b - a)), betweenP50: r1(quantile(between, 0.5)), betweenP95: r1(quantile(between, 0.95)), betweenWorst: r1(Math.max(0, ...between)), pictures50: between.filter((x) => x > 50).length, frames: iv.length, p50: r1(quantile(iv, 0.5)), p95: r1(quantile(iv, 0.95)), worst: r1(Math.max(0, ...iv)), over50: iv.filter((x) => x > 50).length, over100: iv.filter((x) => x > 100).length, callbackP50: r1(quantile(ran, 0.5)), callbackP95: r1(quantile(ran, 0.95)), callbackShare: r1(100 * sum(ran) / (to - from)),
         longMsPerS: r1(sum(long) / (b - a)), draws: quantile(draws.map((x) => x[1]), 0.5), trisK: r1((quantile(draws.map((x) => x[2]), 0.5) ?? 0) / 1000), pageProcess: share('renderer'), graphicsProcess: share('GPU'), pillarsAtEnd: standing(b), bodies: mid(1), bodiesInView: mid(2), bodiesMoved: mid(3), bodyDraws: mid(4), bodyShadowDraws: mid(5) };
     });
-    if (profile) {
+    if (profile && camera === 'free') {
       // the parts the page had, as they came: for the benchmark in Node (watched.mjs --parts)
       const n = await page.evaluate(() => window.__pageBench.kept.length), kept = [];
       for (let i = 0; i < n; i++) kept.push(JSON.parse(await page.evaluate((k) => JSON.stringify(window.__pageBench.kept[k], (key, v) => (v instanceof Uint8Array ? { $u8: btoa(Array.from(v, (x) => String.fromCharCode(x)).join('')) } : typeof v === 'bigint' ? { $big: String(v) } : v)), i), (key, v) => (v && typeof v === 'object' && '$u8' in v ? new Uint8Array(Buffer.from(v.$u8, 'base64')) : v && typeof v === 'object' && '$big' in v ? BigInt(v.$big) : v)));
@@ -257,10 +268,10 @@ function pin(browserPid, cpus) {
 const res = { schema: 'crowd-bench/1', args: o, cores: availableParallelism(), renderer: null, rows: [], worlds: [] };
 const save = () => {
   writeFileSync(join(OUT, 'results.json'), JSON.stringify(res, null, 1));
-  const L = [`Renderer: ${res.renderer}. ${res.cores} logical processors.`, '', '| Souls | arm | s after the card | frame p50 / p95 / worst, ms | over 50 / over 100 ms | frame callback p50 / p95, ms | callback, % | long tasks, ms a s | page process, % | graphics process, % | draws | triangles, k | pillars at the end | bodies: there / in view / posed | body draws: picture / shadow |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|'];
-  for (const r of res.rows) if (r.error) L.push(`| ${r.souls} | ${r.arm} | ${r.error} |`); else for (const w of r.windows) L.push(`| ${r.souls} | ${r.arm} | ${w.from} to ${w.to} | ${w.p50} / ${w.p95} / ${w.worst} | ${w.over50} / ${w.over100} of ${w.frames} | ${w.callbackP50} / ${w.callbackP95} | ${w.callbackShare} | ${w.longMsPerS} | ${w.pageProcess ?? '-'} | ${w.graphicsProcess ?? '-'} | ${w.draws} | ${w.trisK} | ${w.pillarsAtEnd} | ${w.bodies} / ${w.bodiesInView} / ${w.bodiesMoved} | ${w.bodyDraws} / ${w.bodyShadowDraws} |`);
+  const L = [`Renderer: ${res.renderer}. ${res.cores} logical processors.`, '', '| Souls | arm | s after the card | pictures a second | between two pictures p50 / p95 / worst, ms | frame p50 / p95 / worst, ms | over 50 / over 100 ms | frame callback p50 / p95, ms | callback, % | long tasks, ms a s | page process, % | graphics process, % | draws | triangles, k | pillars at the end | bodies: there / in view / posed | body draws: picture / shadow |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|'];
+  for (const r of res.rows) if (r.error) L.push(`| ${r.souls} | ${r.arm} | ${r.error} |`); else for (const w of r.windows) L.push(`| ${r.souls} | ${r.arm} | ${w.from} to ${w.to} | ${w.perSecond} | ${w.betweenP50} / ${w.betweenP95} / ${w.betweenWorst} | ${w.p50} / ${w.p95} / ${w.worst} | ${w.over50} / ${w.over100} of ${w.frames} | ${w.callbackP50} / ${w.callbackP95} | ${w.callbackShare} | ${w.longMsPerS} | ${w.pageProcess ?? '-'} | ${w.graphicsProcess ?? '-'} | ${w.draws} | ${w.trisK} | ${w.pillarsAtEnd} | ${w.bodies} / ${w.bodiesInView} / ${w.bodiesMoved} | ${w.bodyDraws} / ${w.bodyShadowDraws} |`);
   for (const r of res.rows.filter((x) => !x.error)) L.push('', `${r.arm}: card ${r.card} s; pillars most ${r.pillarsMost}, last gone ${r.pillarsGoneAfterCard ?? 'not by the end'} s after it; ${r.inView} in view of ${r.souls}; heap ${r.heapMb} MB; ${r.geometries} geometries, ${r.textures} textures; load ${r.load}, card in use ${r.gpu} %; errors ${JSON.stringify(r.errors)}`, '', `Pixels read back: ${JSON.stringify(r.back)}. Graphics calls over 2 ms after the card: ${JSON.stringify(r.held)}`);
-  for (const r of res.rows.filter((x) => x.profiles)) for (const [k, p] of Object.entries(r.profiles)) L.push('', `**${r.souls} Souls, ${r.arm}, ${k}**`, '', k === 'trace' ? p.threads.map((t) => `${t.name}: busy ${t.busyMs} of ${p.ms} ms; ${t.most.join('; ')}`).join('\n\n') : `${((n) => `ms a picture (${n} pictures): ${Object.entries(p.split).map(([k, v]) => `${k} ${(v / n).toFixed(1)}`).join('; ')}`)(Math.max(1, r.windows.filter((w) => (k === 'steady' ? w.from === 60 : w.to <= 20)).reduce((a, w) => a + w.frames, 0)))}\n\nbusy ${Math.round(100 * p.busy)} %. By file: ${p.files.slice(0, 14).map((x) => `${x.what} ${(100 * x.share).toFixed(1)} %`).join('; ')}\n\nSelf: ${p.self.slice(0, 25).map((x) => `${x.what} ${(100 * x.share).toFixed(1)} %`).join('; ')}\n\nWith what it calls: ${p.inclusive.slice(0, 45).map((x) => `${x.what} ${(100 * x.share).toFixed(1)} %`).join('; ')}`);
+  for (const r of res.rows.filter((x) => x.profiles)) for (const [k, p] of Object.entries(r.profiles)) L.push('', `**${r.souls} Souls, ${r.arm}, ${k}**`, '', k === 'trace' ? p.threads.map((t) => `${t.name}: busy ${t.busyMs} of ${p.ms} ms; ${t.most.join('; ')}`).join('\n\n') : `${((n) => `ms a picture (${n} pictures): ${Object.entries(p.split).map(([k, v]) => `${k} ${(v / n).toFixed(1)}`).join('; ')}`)(Math.max(1, r.windows.filter((w) => (k === 'steady' ? w.from === 60 : w.to <= 20)).reduce((a, w) => a + w.pictures, 0)))}\n\nbusy ${Math.round(100 * p.busy)} %. By file: ${p.files.slice(0, 14).map((x) => `${x.what} ${(100 * x.share).toFixed(1)} %`).join('; ')}\n\nSelf: ${p.self.slice(0, 25).map((x) => `${x.what} ${(100 * x.share).toFixed(1)} %`).join('; ')}\n\nWith what it calls: ${p.inclusive.slice(0, 45).map((x) => `${x.what} ${(100 * x.share).toFixed(1)} %`).join('; ')}`);
   writeFileSync(join(OUT, 'REPORT.md'), L.join('\n') + '\n');
 };
 const { chromium } = resolvePlaywright({ serverRoot: ROOT }) ?? {};
@@ -295,7 +306,7 @@ try {
   if (walk.counts.signedIn < souls) throw new Error(`${walk.counts.signedIn} of ${souls} Souls signed in`);
   let n = 0;
   for (const p of PLAN) {
-    const name = `${++n}-${p.tier}-${p.camera}${p.profile ? '-profile' : ''}`, load = +loadavg()[0].toFixed(1), gpu = cardUse(), started = new Date().toISOString();
+    const name = `${++n}-${p.tier}-${p.camera}${p.profile ? '-profile' : p.what ? `-${p.what}` : ''}`, load = +loadavg()[0].toFixed(1), gpu = cardUse(), started = new Date().toISOString();
     let row; try { row = await arm(browser, `${page.page}?hour=${o.hour}&${CAMERA[p.camera]}`, p, join(OUT, name)); } catch (e) { row = { error: String(e?.message ?? e).split('\n')[0].slice(0, 400) }; }
     res.rows.push({ souls, arm: name, load, gpu, started, ...row }); save();
     log(`${name}: ${row.error ?? row.windows.map((w) => `${w.from}-${w.to} s p50 ${w.p50} p95 ${w.p95} callback ${w.callbackP50}, pillars ${w.pillarsAtEnd}`).join('; ')}`);

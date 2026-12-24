@@ -10,6 +10,7 @@ import { deserialize, serialize } from 'node:v8';
 
 const opt = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const code = (f) => import(new URL(`../../../apps/web/src/${f}`, import.meta.url));
+const { sampleTake } = await import('../../../mars/viewer/engine/take/replay.ts');
 const [{ V2Bridge }, { seededLooksReady }, { edenModel, edenNodes, contentKinds }, { CreatorKinds }, { WorldState, setKindFields }, { CarriedParts }, { entryLooks, SceneFromStream }, { WorldFacts }, { forMap }, { loadOf, setCarryPage, setNativeBodyEntities }, { validChunks }] = await Promise.all(
   ['v2-engine/bridge.ts', 'v2-engine/take-bodies.ts', 'v2-engine/step-stretch.ts', 'v2-engine/creator-kinds.ts', 'v2-engine/world-state.ts', 'v2-engine/take-parts.ts', 'v2-engine/source/stream-scene.ts', 'camera/world-facts.ts', 'camera/space-map/client.ts', 'v2-engine/carry-page.ts', 'WorldGeometry.ts'].map(code));
 await seededLooksReady();
@@ -32,6 +33,12 @@ function madeUp(souls) {
   return out;
 }
 
+/** One picture's reading of the recording at its moment (`sampleTake`): ms, and how much of it is the copy of each body's state. */
+function pictures(chunks) {
+  const take = chunks.at(-2).take, end = take.ticks * take.dt, own = globalThis.structuredClone, run = () => { const all = []; for (let k = 0; k < 400; k++) { const t = performance.now(); sampleTake(take, (k % 50) / 50 * end); if (k >= 100) all.push(performance.now() - t); } all.sort((x, y) => x - y); return +all[all.length >> 1].toFixed(2); };
+  const whole = run(); let copies = 0, size = 0; globalThis.structuredClone = (x) => { copies++; if (copies < 400) size += JSON.stringify(x).length; return x; }; const without = run(); globalThis.structuredClone = own;
+  return { 'a picture reads, ms': whole, 'without the copies, ms': without, 'copies a picture': copies / 400, 'bytes a copy': Math.round(size / 399) };
+}
 function play(messages, label) {
   const bytes = messages.map((m) => serialize(m)), ms = {}, all = [];
   let measured = false;
@@ -54,9 +61,10 @@ function play(messages, label) {
     if (measured) all.push(performance.now() - t);
   });
   setCarryPage(null);
+  const picture = pictures(b.view.takes.chunks);
   all.sort((x, y) => x - y);
   const n = all.length, r = (v) => +v.toFixed(2);
-  return { world: label, parts: n, 'KB a part': r(bytes.slice(WARM + 1).reduce((x, y) => x + y.length, 0) / n / 1024), 'mean ms': r(all.reduce((x, y) => x + y, 0) / n), 'middle ms': r(all[n >> 1]), 'p95 ms': r(all[Math.floor(n * 0.95)]), ...Object.fromEntries(Object.entries(ms).map(([k, v]) => [k, r(v / n)])), chunks: b.view.takes.chunks.length, lists: seen };
+  return { world: label, parts: n, 'KB a part': r(bytes.slice(WARM + 1).reduce((x, y) => x + y.length, 0) / n / 1024), 'mean ms': r(all.reduce((x, y) => x + y, 0) / n), 'middle ms': r(all[n >> 1]), 'p95 ms': r(all[Math.floor(n * 0.95)]), ...Object.fromEntries(Object.entries(ms).map(([k, v]) => [k, r(v / n)])), chunks: b.view.takes.chunks.length, lists: seen, ...picture };
 }
 const recording = opt('--parts', ''), rows = recording ? [play(deserialize(readFileSync(recording)), 'recorded')] : opt('--souls', '50,200').split(',').map((n) => play(madeUp(+n), `${n} Souls`));
 for (const row of rows) console.log(JSON.stringify(row));
