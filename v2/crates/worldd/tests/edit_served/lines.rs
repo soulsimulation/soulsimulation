@@ -1316,6 +1316,22 @@ fn i10182_two_lines_whose_ways_cross_wait_for_each_other() {
     assert!(near > 0, "they met");
 }
 
+/// The entry of `kind` says no line any more, as a release brings it to a world that runs.
+fn loses_its_line(l: &Line, kind: &str) {
+    let release = l.w.dir.parent().unwrap().join("release");
+    std::fs::create_dir_all(&release).unwrap();
+    let entry = l.w.dir.join(format!("entries/eden.{kind}.json"));
+    let mut with = json::parse(&std::fs::read_to_string(&entry).expect("its entry")).unwrap();
+    let json::Value::Obj(all) = &mut with else {
+        panic!("an entry")
+    };
+    all.retain(|(k, _)| k != "ride");
+    std::fs::write(release.join(format!("{kind}.json")), with.to_json()).expect("written");
+    let (status, out) = entries_cmd("stage", &l.w.dir, &release);
+    assert!(status == 0 && out.contains("1 changed"), "{out}");
+    supervisor::deploy::swap_entries(&l.w.dir, true).unwrap();
+}
+
 /// Somebody rides a bicycle over its way and back while it comes, each time begun a little later, so that now the one and
 /// now the other is there first: whichever comes second waits, neither comes near the other, the line goes on round, and
 /// each ride ends where it was steered to.
@@ -1398,19 +1414,7 @@ fn i10182_one_whose_entry_lost_its_line_comes_to_a_stand() {
     boards(&l, &mut ada, a);
     l.between(3_000);
     drop(server);
-    // As a release brings it to a world that runs.
-    let release = l.w.dir.parent().unwrap().join("release");
-    std::fs::create_dir_all(&release).unwrap();
-    let entry = l.w.dir.join("entries/eden.open_bus.json");
-    let mut with = json::parse(&std::fs::read_to_string(&entry).expect("its entry")).unwrap();
-    let json::Value::Obj(all) = &mut with else {
-        panic!("an entry")
-    };
-    all.retain(|(k, _)| k != "ride");
-    std::fs::write(release.join("open_bus.json"), with.to_json()).expect("written");
-    let (status, out) = entries_cmd("stage", &l.w.dir, &release);
-    assert!(status == 0 && out.contains("1 changed"), "{out}");
-    supervisor::deploy::swap_entries(&l.w.dir, true).unwrap();
+    loses_its_line(&l, "open_bus");
     let (_server, _) = l.serve(&[]);
     l.until("it runs no line", |c| *c == Calls::default());
     assert!(l.course().is_none(), "on no course");
