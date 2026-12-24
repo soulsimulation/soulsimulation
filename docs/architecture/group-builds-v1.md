@@ -67,6 +67,10 @@ counted with the others. Another cause starts its own time again, but all of the
 the part last came nearer its place. A put whose time is up is asked once more before the place is passed over. One wait
 has no such end: a member who has not yet come to its place.
 
+A carrier who does not come to its place by a part that is led to where it is laid down to be raised is named after 5 s,
+and after half a minute the part is put down where it is held and the place passed over. Led on again from the same
+spot, the crew counts that as one wait (#10449).
+
 A crew of two whose set-down is refused because somebody stands where the part would rest, or because it would tip
 there, carries it aside and sets it down there (#9242), a minute after it was stopped on its way: at most 3 m at a
 time, by the crew's ordinary walk, to ground where it rests by the ordinary set-down's own rules, over nobody and past

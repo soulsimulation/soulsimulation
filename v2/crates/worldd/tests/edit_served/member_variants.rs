@@ -347,7 +347,7 @@ fn i10449_a_part_whose_carrier_cannot_come_to_its_place_is_put_down_and_the_buil
         "a carrier's place taken",
         "i10449p",
         Variant {
-            walled: Some((0, -1_177)),
+            walled: Some((-300, -1_177)),
             ..PLAIN
         },
     );
@@ -1449,7 +1449,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             if t.handle(crew).is_none() {
                 wall = None;
                 eprintln!("{name}: tick {} the crew is over", now - row.from);
-                assert!(not_come, "{name}: the build never said who does not come: {reason:?}");
+                assert!(
+                    not_come,
+                    "{name}: the build never said who does not come: {reason:?}"
+                );
                 let gone = [Op::Remove {
                     node: Ref::Node(node),
                 }];
