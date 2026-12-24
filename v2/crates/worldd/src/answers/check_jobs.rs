@@ -28,7 +28,8 @@ pub(super) const PLACED: &str =
 const LANDING: &str = "how the load comes to rest could not be worked out; it is set down where it is as soon as \
      nobody is in its way; next: look at it again before you ask for more";
 /// Any other step of a crew.
-const STEP: &str = "this step could not be worked out, and nothing of it was written; next: ask again, or at another place";
+const STEP: &str = "this step could not be worked out, and nothing of it was written; next: do it at another place, or \
+     here later: the same step is looked at again after 10 seconds, then ever less often, 5 minutes apart at most";
 
 /// What the asker of a crew's step is told.
 pub(super) fn of_step(step: Step) -> &'static str {
