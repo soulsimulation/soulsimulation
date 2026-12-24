@@ -1323,6 +1323,7 @@ impl Cx<'_> {
                                         r.detail
                                     ),
                                 })?;
+                            point_there(&self.view, self.rules, self.node, *s)?;
                             // (nor one it has no room for)
                             room_there(&self.view, self.rules, (None, kind), self.node, *s)
                                 .map_err(|r| Refusal {
@@ -1692,6 +1693,8 @@ impl Cx<'_> {
 ///   it. A body is not asked: its place is the seats' matter.
 /// - **room**: a place that states its room and names no kinds takes what stands in it ([`room_there`]), else
 ///   `child-not-admitted` too, saying both sizes.
+/// - **a point to stand at**: a place its entry gives a point, on a thing that lists none for it, is refused
+///   `slot-unknown` ([`no_point`]): what went there would stand at the thing's own origin.
 /// - **judged where fixed**: a thing of a creator's kind with solids goes where it is fixed geometry (a slot its holder
 ///   gives a point, N19) only by an edit or a set-down, which judge what it would bury or cut off (BUILDSAFE). A form's
 ///   put or reparent judges nothing, so it is refused `solid-into-slot` (#3697 re-review); a boot thing keeps today's
@@ -1723,6 +1726,7 @@ pub(crate) fn takes_there(
                 ),
             })?;
     }
+    point_there(view, rules, into, slot)?;
     room_there(view, rules, (Some(thing), &kind), into, slot).map_err(|r| Refusal {
         name: r.name,
         detail: format!(
@@ -1754,6 +1758,51 @@ pub(crate) fn takes_there(
         );
     }
     Ok(())
+}
+
+/// Whether `into` has a point for slot `slot`, where its entry gives that place one ([`no_point`]): a put or a make asks.
+fn point_there(view: &View, rules: &replica::tree::Rules, into: Id, slot: u64) -> R<()> {
+    let Some(of) = view.kind(into) else {
+        return Ok(());
+    };
+    let Some(holder) = sizes(view, rules, Some(into), &of) else {
+        return Ok(());
+    };
+    let borrows = matches!(view.field(into, F_ENTRY),
+        Some(Value::Text(t)) if plain(t.as_str()) != plain(of.as_str()));
+    let listed = view.field(into, crate::ground::scene::F_SLOTS);
+    match no_point(&holder, listed.as_ref(), borrows, slot) {
+        Some(why) => refuse("slot-unknown", format!("slot {slot} of {}: {why}", show(into))),
+        None => Ok(()),
+    }
+}
+
+/// Why a thing goes in no slot `slot` of one whose entry states `holder` and whose slots field is `listed`: the entry
+/// gives the place a point and this thing lists none for it (a smaller one of its kind), so what went there would stand
+/// at the thing's own origin. None where the entry gives the slot no point (a hand, a carry), and none for a thing with no
+/// slots field yet that goes by its own entry: the world gives it every point with the next thing taken
+/// (`worldd`'s resting geometry).
+pub fn no_point(
+    holder: &replica::tree::Sizes,
+    listed: Option<&Value>,
+    borrows: bool,
+    slot: u64,
+) -> Option<String> {
+    use crate::ground::scene::slot_most;
+    let has = |n: u64| listed.is_some_and(|v| slot_most(v, n).is_some());
+    if !holder.pointed.contains(&slot) || has(slot) || (listed.is_none() && !borrows) {
+        return None;
+    }
+    let others: Vec<String> = (holder.pointed.iter().filter(|n| has(**n)).take(5))
+        .map(u64::to_string)
+        .collect();
+    Some(format!(
+        "others of its kind have this place, this one has no point for it; next: {}put it somewhere else",
+        match others.is_empty() {
+            true => String::new(),
+            false => format!("name a place it has ({}), or ", others.join(", ")),
+        }
+    ))
 }
 
 /// Whether slot `slot` of `into` has room for a thing of `kind` ([`replica::tree::Rules::room_in`]), each scaled as it is
@@ -2048,6 +2097,7 @@ pub(crate) static NO_RULES: replica::tree::Rules = replica::tree::Rules {
     plain: BTreeMap::new(),
     lends: BTreeMap::new(),
     sizes: BTreeMap::new(),
+    laid: BTreeMap::new(),
 };
 
 /// [`takes_there`] on `tree` as it stands, for an act before anybody walks (`worldd`'s acts): `None` when the place

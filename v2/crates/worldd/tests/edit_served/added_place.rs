@@ -1,0 +1,368 @@
+//! Served: a release adds a place to what a kind already has. A made-up shelf and a made-up bench are the world's from its
+//! facts, which give them their places (so the kind's pin holds those places and no others); a made-up rack is the
+//! world's by its entry alone. The release gives each a third place, and a Soul asks for it: of one that stood already,
+//! and of one placed after. What it puts there stands at the place's point, on the old one as on the new. A shelf that
+//! has fewer places than its kind says so, before anybody walks.
+use super::*;
+
+const PUT: &str = r#"{ "who": "anyone", "starts": "act",
+  "takes": { "thing": { "type": "thing", "select": { "of": "things", "in": "held", "anchor": "me",
+    "order": "nearest", "rank": 1 } } },
+  "needs": [{ "need": "held_by_actor", "thing": { "arg": "thing" } }],
+  "steps": [{ "step": "walk_to", "point": "front" }],
+  "effects": [{ "change": "reparent", "what": { "arg": "thing" }, "into": "PLACE", "event": "put" }] }"#;
+const MAKE: &str = r#"{ "who": "anyone", "starts": "act", "steps": [{ "step": "walk_to", "point": "front" }],
+  "effects": [{ "change": "create", "kind": "test:crate", "into": "PLACE", "event": "made" }] }"#;
+const SIT: &str = r#"{ "who": "anyone", "starts": "act", "needs": [{ "need": "slot_free", "slot": "PLACE" }],
+  "steps": [{ "step": "walk_to", "point": "front" }, { "step": "sit", "slot": "PLACE" }],
+  "effects": [{ "change": "reparent", "what": "actor", "into": "PLACE", "event": "sat_down" }] }"#;
+const CRATE: &str = r#"{ "format": "souls-entry/1", "kind": "test:crate", "owner": "thing",
+  "motion": { "how": "one_hand" }, "loose": { "ever": true },
+  "points": { "grip": { "role": "grip", "at_mm": [0, 50, 0] } }, "geometry": { "bounds_mm": [150, 150, 150] },
+  "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
+    "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } } }"#;
+
+/// Where the three places of a kind are, mm: the third is the release's.
+const PLACES: [(&str, [i64; 3]); 3] = [
+    ("left", [-400, 465, 20]),
+    ("right", [400, 465, 20]),
+    ("middle", [0, 465, 20]),
+];
+
+/// The entry of `kind`, a thing with the first `places` of [`PLACES`], each admitting `admits`, and a form to go or put
+/// something into each, and one to make something in each.
+fn entry(kind: &str, admits: &str, places: usize) -> String {
+    let of = &PLACES[..places];
+    let sit = match admits {
+        "body" => r#""posture": "sit", "#,
+        _ => "",
+    };
+    let slots: Vec<String> = of
+        .iter()
+        .map(|(name, at)| {
+            format!(
+                r#""{name}": {{ "admits": "{admits}", {sit}"most": 1, "at_mm": {at:?}, "stand": "front" }}"#
+            )
+        })
+        .collect();
+    let all: &[(&str, &str)] = match admits {
+        "body" => &[("to", SIT)],
+        _ => &[("to", PUT), ("make", MAKE)],
+    };
+    let forms: Vec<String> = of
+        .iter()
+        .flat_map(|(name, _)| {
+            all.iter()
+                .map(move |(verb, form)| format!(r#""{verb}_{name}": {}"#, form.replace("PLACE", name)))
+        })
+        .collect();
+    format!(
+        r#"{{ "format": "souls-entry/1", "kind": "{kind}", "owner": "thing", "motion": {{ "how": "fixed" }},
+  "loose": {{ "ever": true }}, "slots": {{ {} }},
+  "points": {{ "front": {{ "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 }} }},
+  "geometry": {{ "bounds_mm": [1600, 440, 549] }}, "forms": {{ {} }} }}"#,
+        slots.join(", "),
+        forms.join(", ")
+    )
+}
+
+/// The test world's facts with a shelf at (-30, 27) and a bench at (-26, 27), each with the first two of [`PLACES`], and
+/// a smaller shelf at (-38, 27) with the first alone.
+fn facts() -> String {
+    let text = testworld::generate(1, 0).unwrap().text;
+    let kind = |k: &str, h: &str| {
+        let hash = h.repeat(32);
+        format!(r#"{{"ref":"{k}@1","hash":"{hash}","name":"test:{k}","form":"point"}}"#)
+    };
+    let slot = |n: usize| {
+        let (name, at) = PLACES[n];
+        format!(
+            r#"{{"n":{},"id":"{name}","kind":"place","at":{at:?},"yaw":0,"capacity":1}}"#,
+            n + 1
+        )
+    };
+    let thing = |id: &str, k: &str, x: i64, places: usize| {
+        let slots: Vec<String> = (0..places).map(slot).collect();
+        format!(
+            r#"{{"id":"{id}-{k}","def":"{k}@1","ref":"{k}@1","parent":null,"pose":[{x},0,27000,0],"scale_ppm":1000000,"name":"{k}","slots":[{}],"solids":[[0,0,800,270,0,0,440,0,0]]}}"#,
+            slots.join(",")
+        )
+    };
+    let at = |t: &str, list: &str, more: String| {
+        let open = format!("\"{list}\":[");
+        assert_eq!(t.matches(&open).count(), 1, "one list of {list}");
+        let start = t.find(&open).expect("the list") + open.len();
+        format!("{}{more},{}", &t[..start], &t[start..])
+    };
+    let kinds = [kind("shelf", "a1"), kind("bench", "b2")].join(",");
+    let things = [
+        thing("old", "shelf", -30_000, 2),
+        thing("old", "bench", -26_000, 2),
+        thing("small", "shelf", -38_000, 1),
+    ]
+    .join(",");
+    at(&at(&text, "kinds", kinds), "things", things)
+}
+
+struct Site {
+    w: Seeded,
+    s: Served,
+    hands: [Hand; 2],
+    god: (Ws, Actor, u64, u64),
+    made: BTreeMap<String, Id>,
+}
+
+impl Site {
+    async fn open(tag: &str) -> Site {
+        let d = scratch(tag);
+        let shipped = closed_public::entries(&d);
+        for (name, text) in [
+            ("shelf", entry("test:shelf", "thing", 2)),
+            ("bench", entry("test:bench", "body", 2)),
+            ("rack", entry("test:rack", "thing", 2)),
+            ("crate", CRATE.to_owned()),
+        ] {
+            std::fs::write(shipped.join(format!("{name}.json")), text).unwrap();
+        }
+        let text = facts();
+        let w = seed_entries(&d, &text, 2, (-40, 30), Some(&shipped));
+        let nodes = import_eden::load(&text).unwrap().nodes;
+        let (c, god) = creator(0xc9);
+        record(&d.join("bucket"), &w, c);
+        let (s, hands, ws) = Site::up(&w, god, [0, 0], "s").await;
+        let made = ["old shelf", "old bench", "small shelf"]
+            .map(|k| (k.to_owned(), nodes[&k.replace(' ', "-")]));
+        let mut site = Site {
+            w,
+            s,
+            hands,
+            god: (ws, god, 0, 0),
+            made: made.into(),
+        };
+        site.place("old rack", "test:rack", -34, 27).await;
+        site.place("other rack", "test:rack", -42, 25).await;
+        for n in 0..4 {
+            site.place(&format!("crate {n}"), "test:crate", -32 + n, 31)
+                .await;
+        }
+        site
+    }
+
+    async fn up(w: &Seeded, god: Actor, at: [u64; 2], name: &str) -> (Served, [Hand; 2], Ws) {
+        let socket = w.dir.with_file_name(name);
+        let s = serve(w, &socket, &w.dir.with_file_name("bucket"));
+        s.line("listening ", 120);
+        let (url, tokens) = gateway(&socket, &[god]).await;
+        let ws = sign_in(&url, &tokens[0]).await;
+        let hands = [0, 1].map(|n| {
+            let mut hand = Hand::new(&socket, w, w.souls[n]);
+            hand.sequence = hand.sequence.max(at[n]);
+            hand
+        });
+        (s, hands, ws)
+    }
+
+    /// The world stops, `between`, and starts again.
+    async fn again(&mut self, name: &str, between: impl FnOnce(&Path)) {
+        self.s.child.kill().unwrap();
+        self.s.child.wait().unwrap();
+        between(&self.w.dir);
+        let at = [self.hands[0].sequence, self.hands[1].sequence];
+        (self.s, self.hands, self.god.0) = Site::up(&self.w, self.god.1, at, name).await;
+    }
+
+    /// How many times each thing's places were written in the log.
+    fn written(&self) -> BTreeMap<Id, usize> {
+        let mut times = BTreeMap::new();
+        served_copy_by(&self.w, &mut |_, part| {
+            for e in &part.effects {
+                let replica::effects::Body::Changes(cs) = &e.body else {
+                    continue;
+                };
+                for c in cs {
+                    if let replica::effects::Change::Set { node, field, .. } = &c.change
+                        && *field == import_eden::F_SLOTS
+                    {
+                        *times.entry(*node).or_default() += 1;
+                    }
+                }
+            }
+        });
+        times
+    }
+
+    /// The world's pin of the kind `plain`, else the one its creator's copy names it by.
+    fn pinned(&self, plain: &str) -> Name {
+        let of = |k: &str| replica::world_model::plain(k) == plain;
+        let header = std::fs::read(self.w.dir.join("header")).unwrap();
+        let header = replica::effects::Header::read(&header).unwrap();
+        let pinned = header.kinds.into_iter().find(|k| of(k.as_str()));
+        pinned.unwrap_or_else(|| {
+            let (_, rules) = served_copy(&self.w);
+            let k = rules.kinds.keys().find(|k| of(k.as_str()));
+            Name::new(k.expect("a kind of the world")).unwrap()
+        })
+    }
+
+    /// A thing the creator places on the ground, accepted.
+    async fn place(&mut self, name: &str, kind: &str, x: i64, z: i64) {
+        let (position, height) = (v3(x * M, 0, z * M), 0);
+        let surface = self.w.ground;
+        let at = Spot {
+            slot: None,
+            position,
+            orientation: Quat::IDENTITY,
+            support: Support::Surface { surface, height },
+        };
+        let got = self.placed(kind, surface, at).await;
+        assert_eq!(got.kind, 1, "{name} placed: {got:?}");
+        self.made.insert(name.to_owned(), got.names[&1]);
+    }
+
+    /// The answer to a creator's place of a `kind` into slot `slot` of `on`.
+    async fn place_into(&mut self, kind: &str, on: &str, slot: u64) -> Got {
+        let at = Spot {
+            slot: Some(slot),
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::Slot,
+        };
+        self.placed(kind, self.made[on], at).await
+    }
+
+    async fn placed(&mut self, kind: &str, parent: Id, at: Spot) -> Got {
+        let kind = self.pinned(kind);
+        let (ws, god, sequence, version) = &mut self.god;
+        loop {
+            *sequence += 1;
+            let op = Op::Place {
+                name: 1,
+                kind: kind.clone(),
+                parent: Ref::Node(parent),
+                at,
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            };
+            let (got, _) = send(ws, edit_intent(&self.w, *god, *sequence, *version, op)).await;
+            *version = (*version).max(got.version);
+            if got.reason != "edit.stale" {
+                return got;
+            }
+        }
+    }
+
+    fn act(&mut self, who: usize, verb: &str, on: &str) -> Got {
+        self.hands[who].act(verb, self.made[on], BTreeMap::new())
+    }
+
+    fn walk(&mut self, who: usize, x: i64, z: i64) {
+        self.hands[who].walk_to(self.w.ground, v3(x * M, 0, z * M));
+        let got = socket_end(&mut self.hands[who].s);
+        assert_eq!(got.kind, 1, "Soul {who} walks to {x}, {z}: {got:?}");
+    }
+
+    /// The points at which things stand in place `slot` of `on`, mm in its own frame.
+    fn points(&self, on: &str, slot: u64) -> Vec<[i64; 3]> {
+        let copy = served_copy(&self.w).0;
+        let tree = copy.tree();
+        let holder = tree.handle(self.made[on]).unwrap();
+        let mut at = Vec::new();
+        for c in tree.children(holder).unwrap_or(&[]) {
+            if tree.node(*c).unwrap().slot() == Some(slot) {
+                let x = sim::ground::scene::xform_to(tree, *c, holder);
+                let p = x.expect("a place its holder has a point for").pos;
+                at.push([p.x, p.y, p.z].map(|v| v / 1000));
+            }
+        }
+        at
+    }
+
+    /// Where Soul `who` is, by the log.
+    fn whereabouts(&self, who: usize) -> Vec3 {
+        let copy = served_copy(&self.w).0;
+        let tree = copy.tree();
+        let node = tree.node(tree.handle(self.w.souls[who]).unwrap()).unwrap();
+        node.place().unwrap().position
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_place_a_release_adds_is_a_place_of_what_stands_and_of_what_comes() {
+    let mut r = Site::open("added-place").await;
+    r.again("r", |dir| {
+        for (name, admits) in [("shelf", "thing"), ("bench", "body"), ("rack", "thing")] {
+            let file = dir.join("entries").join(format!("{name}.json"));
+            assert!(file.exists(), "the world's own entry");
+            std::fs::write(file, entry(&format!("test:{name}"), admits, 3)).unwrap();
+        }
+    })
+    .await;
+    for (n, kind) in ["shelf", "bench", "rack"].into_iter().enumerate() {
+        let x = [-30, -26, -34][n];
+        r.place(&format!("new {kind}"), &format!("test:{kind}"), x, 35)
+            .await;
+    }
+
+    // Into the place the release added: a Soul's put, a thing made there, and a creator's own.
+    let (_, middle) = PLACES[2];
+    for (n, on) in ["old shelf", "new shelf", "old rack"]
+        .into_iter()
+        .enumerate()
+    {
+        r.walk(0, -31, 32);
+        let got = r.act(0, "test:take", &format!("crate {n}"));
+        assert_eq!(got.kind, 1, "a crate in its hand: {got:?}");
+        let got = r.act(0, "test:to_middle", on);
+        assert_eq!(got.kind, 1, "{on}: {got:?}");
+        assert_eq!(r.points(on, 3), [middle], "{on}: not at its own feet");
+    }
+    let got = r.act(0, "test:make_middle", "other rack");
+    assert_eq!(got.kind, 1, "made there: {got:?}");
+    assert_eq!(r.points("other rack", 3), [middle]);
+    let got = r.place_into("test:crate", "new rack", 3).await;
+    assert_eq!(got.kind, 1, "a creator's own: {got:?}");
+    assert_eq!(r.points("new rack", 3), [middle]);
+
+    // The smaller shelf has the first place alone: of the others of its kind it says why not and what to do, to a Soul
+    // from where it stands, and to a creator.
+    r.walk(0, -31, 32);
+    let got = r.act(0, "test:take", "crate 3");
+    assert_eq!(got.kind, 1, "a crate in its hand: {got:?}");
+    let before = r.whereabouts(0);
+    for verb in ["test:to_middle", "test:to_right"] {
+        let got = r.act(0, verb, "small shelf");
+        assert_eq!(got.reason, "slot-unknown", "{verb}: {got:?}");
+        println!("added: the smaller shelf, {verb}: {}", got.detail);
+        assert!(got.detail.contains("next: name a place it has (1)"));
+    }
+    assert_eq!(r.whereabouts(0), before, "nobody walked for it");
+    let got = r.place_into("test:crate", "small shelf", 2).await;
+    assert_eq!(got.reason, "slot-unknown", "a creator: {got:?}");
+    let got = r.act(0, "test:make_middle", "small shelf");
+    assert_eq!(got.reason, "slot-unknown", "made there: {got:?}");
+    let got = r.act(0, "test:to_left", "small shelf");
+    assert_eq!(got.kind, 1, "the place it has: {got:?}");
+    assert_eq!(r.points("small shelf", 1), [PLACES[0].1]);
+    assert_eq!(r.points("small shelf", 2).len() + r.points("small shelf", 3).len(), 0);
+
+    // A body's place is read from the entry: the old bench has it as the new one does.
+    for (who, on) in [(1, "old bench"), (0, "new bench")] {
+        r.walk(who, -27, 32);
+        let got = r.act(who, "test:to_middle", on);
+        assert_eq!(got.kind, 1, "{on}: {got:?}");
+    }
+
+    // The limit: a creator's own place into it on a kind whose places the facts gave goes by the places its pin was
+    // made with, and is refused.
+    let got = r.place_into("test:crate", "old shelf", 3).await;
+    assert_eq!(got.reason, "child-not-admitted", "{got:?}");
+
+    // Written once.
+    let once = r.written();
+    assert_eq!(once.get(&r.made["old shelf"]), Some(&1));
+    assert_eq!(once.get(&r.made["old rack"]), Some(&1));
+    assert_eq!(once.get(&r.made["small shelf"]), None);
+    r.again("t", |_| {}).await;
+    r.place("a crate after", "test:crate", -36, 35).await;
+    assert_eq!(r.written(), once, "a second start writes none");
+}

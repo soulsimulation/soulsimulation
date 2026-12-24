@@ -360,6 +360,302 @@ fn seeded_things_at_one_point_stand_apart_at_the_slots_places() {
     );
 }
 
+/// A slots field of `rows`, each `[n, x, y, z, yaw, most, ...]`, mm.
+fn listed(rows: &[&[i64]]) -> Value {
+    let n = |v: &i64| match u64::try_from(*v) {
+        Ok(u) => Value::Uint(u),
+        Err(_) => Value::Nint(v.unsigned_abs() - 1),
+    };
+    let row = |r: &&[i64]| Value::Array(r.iter().map(n).collect());
+    Value::Array(rows.iter().map(row).collect())
+}
+
+/// The slots field of `node`.
+fn slots_field(tree: &Tree, node: Id) -> Option<Value> {
+    let n = tree.node(tree.handle(node)?)?;
+    n.fields().get(&F_SLOTS).cloned()
+}
+
+/// A shelf of three places, 1.2 m, 1.6 m and 2 m up, and a hook with a rail of two places that hangs what it holds: two
+/// kinds that hold in different ways, each with a last place that a release added.
+fn shelf_of_three() -> Json {
+    json::parse(r#"{"format":"souls-entry/1","kind":"test:shelf","owner":"thing","geometry":{"bounds_mm":[900,1800,300]},"slots":{"lower":{"admits":"thing","at_mm":[0,1200,0]},"upper":{"admits":"thing","at_mm":[0,1600,0],"yaw_mdeg":90000,"most":2},"over":{"admits":"thing","at_mm":[-100,2000,0]}},"motion":{"how":"fixed"}}"#).unwrap()
+}
+fn hook_and_rail() -> Json {
+    json::parse(r#"{"format":"souls-entry/1","kind":"test:rail","owner":"thing","geometry":{"bounds_mm":[3600,1900,50]},"slots":{"hook":{"admits":"thing","at_mm":[0,1000,0]},"rail":{"admits":"thing","kinds":["test:cloth"],"most":2,"at_mm":[0,1500,0],"hang":true,"places_mm":[[-600,1794,0],[600,1794,0]],"fits_mm":[400,400,300]}},"motion":{"how":"fixed"}}"#).unwrap()
+}
+
+/// A place a release adds to a kind is, from the next start on, a place of the things of it that stand already, and what
+/// was put into it before the world had a point for it stands there and no more at the thing's own feet. The points a
+/// thing has stay as they are; it is written once; and only at a start.
+#[test]
+fn a_place_a_release_adds_is_a_place_of_what_stands_already() {
+    for (name, entry, slot, own, more, at) in [
+        (
+            "a shelf",
+            shelf_of_three(),
+            3,
+            listed(&[&[1, 0, 1150, 30, 0, 1], &[2, 0, 1600, 0, 90_000, 2]]),
+            listed(&[
+                &[1, 0, 1150, 30, 0, 1],
+                &[2, 0, 1600, 0, 90_000, 2],
+                &[3, -100, 2000, 0, 0, 1],
+            ]),
+            Vec3::new(-100_000, 2_000_000, 0),
+        ),
+        (
+            "a rail",
+            hook_and_rail(),
+            2,
+            listed(&[&[1, 0, 1000, 0, 0, 1]]),
+            listed(&[
+                &[1, 0, 1000, 0, 0, 1],
+                &[2, 0, 1500, 0, 0, 2, 200, 1, -600, 1794, 0, 600, 1794, 0],
+            ]),
+            Vec3::new(-600_000, 1_594_000, 0),
+        ),
+    ] {
+        let (tree, header, engine, thing, held) = world(entry, slot, Some(own.clone()));
+        assert!(
+            standing(&tree, held, thing).is_err(),
+            "{name}: before, no point for the place"
+        );
+        let running = engine.resting_geometry(&tree, 0).unwrap();
+        assert!(
+            running.iter().all(|e| e.envelope.node != thing),
+            "{name}: not while the world runs"
+        );
+        let mut after = tree.frozen();
+        apply(
+            &mut after,
+            &header,
+            engine.starting_geometry(&tree, 0).unwrap(),
+        );
+        assert_eq!(slots_field(&after, thing), Some(more), "{name}");
+        assert_eq!(standing(&after, held, thing).unwrap(), at, "{name}");
+        let again = engine.starting_geometry(&after, 0).unwrap();
+        assert!(
+            again
+                .iter()
+                .all(|e| e.envelope.node != thing && e.envelope.node != held),
+            "{name}: a second start writes nothing"
+        );
+    }
+}
+
+/// Which things get such a place: one that lists every place the world's facts gave its kind. A smaller one of its kind
+/// gets none (where its entry has the place may be beside it), nor does one that lists none at all, nor one that goes
+/// by another kind's entry. One of another size has it at its size, and a body's place is never among them.
+#[test]
+fn only_a_thing_with_all_the_places_of_its_kind_gets_an_added_one() {
+    use import_eden::{F_ENTRY, F_SCALE};
+    use worldd::engine::added_slot_rows;
+    let shelf = shelf_of_three();
+    let rows = thing_slot_rows(&shelf).unwrap();
+    let laid = std::collections::BTreeSet::from([1, 2]);
+    let ask = |fields: Vec<(u64, Value)>| {
+        added_slot_rows(
+            "test:shelf",
+            &shelf,
+            &fields.into_iter().collect(),
+            &rows,
+            Some(&laid),
+        )
+    };
+    let two = listed(&[&[1, 0, 1200, 0, 0, 1], &[2, 0, 1600, 0, 0, 2]]);
+    let whole = ask(vec![(F_SLOTS, two.clone())]).unwrap();
+    assert_eq!(
+        whole,
+        listed(&[
+            &[1, 0, 1200, 0, 0, 1],
+            &[2, 0, 1600, 0, 0, 2],
+            &[3, -100, 2000, 0, 0, 1]
+        ])
+    );
+    assert_eq!(ask(vec![(F_SLOTS, whole)]), None, "it has them all");
+    let one = listed(&[&[1, 0, 1200, 0, 0, 1]]);
+    assert_eq!(ask(vec![(F_SLOTS, one)]), None, "a smaller one");
+    assert_eq!(ask(vec![(F_SLOTS, listed(&[]))]), None, "it lists none");
+    let other = Value::Text(Name::new("test:cupboard").unwrap());
+    assert_eq!(
+        ask(vec![(F_SLOTS, two.clone()), (F_ENTRY, other)]),
+        None,
+        "by another's entry"
+    );
+    let half = ask(vec![(F_SLOTS, two), (F_SCALE, Value::Uint(500_000))]).unwrap();
+    assert_eq!(
+        half,
+        listed(&[
+            &[1, 0, 1200, 0, 0, 1],
+            &[2, 0, 1600, 0, 0, 2],
+            &[3, -50, 1000, 0, 0, 1]
+        ]),
+        "at its size"
+    );
+    // A bench on whose back something may lie by now: the seat beside it is no thing's place.
+    let bench = json::parse(r#"{"format":"souls-entry/1","kind":"test:bench","owner":"thing","slots":{"hook":{"admits":"thing","at_mm":[0,900,0]},"seat":{"admits":"body","at_mm":[0,450,0]},"back":{"admits":"thing","at_mm":[0,950,0]}}}"#).unwrap();
+    let got = added_slot_rows(
+        "test:bench",
+        &bench,
+        &BTreeMap::from([(F_SLOTS, listed(&[&[1, 0, 900, 0, 0, 1]]))]),
+        &thing_slot_rows(&bench).unwrap(),
+        None,
+    );
+    let with_back = listed(&[&[1, 0, 900, 0, 0, 1], &[3, 0, 950, 0, 0, 1]]);
+    assert_eq!(got, Some(with_back));
+}
+
+/// Whether a thing goes to a place it lists no point for is told by what its entry says of that place, never by a number
+/// or a name: one the entry gives no point (a hand, a carry) holds what is in it without; one it gives a point is
+/// refused, with the places the thing has. A thing with no slots field yet is given its points with the next take.
+#[test]
+fn a_place_without_a_point_is_told_from_a_hand_by_its_entry() {
+    use sim::forms::amounts::no_point;
+    let of = |entry: &str| replica::tree::Sizes::of(&json::parse(entry).unwrap());
+    let shelf = replica::tree::Sizes::of(&shelf_of_three());
+    let hand = of(r#"{"kind":"test:porter","slots":{"over":{"admits":"thing"},"seat":{"admits":"body","at_mm":[0,450,0]}}}"#);
+    let one = listed(&[&[1, 0, 1200, 0, 0, 1]]);
+    assert_eq!(no_point(&shelf, Some(&one), false, 1), None, "listed");
+    let why = no_point(&shelf, Some(&one), false, 3).expect("no point for it");
+    assert!(why.ends_with("next: name a place it has (1), or put it somewhere else"), "{why}");
+    for slot in [1, 2, 3] {
+        assert_eq!(no_point(&hand, Some(&one), true, slot), None, "a hand, a seat, none");
+    }
+    assert_eq!(no_point(&shelf, None, false, 3), None, "not given any yet");
+    let why = no_point(&shelf, None, true, 3).expect("by another's entry: never given any");
+    assert!(why.ends_with("next: put it somewhere else"), "{why}");
+}
+
+/// A world with some thousand things of one kind: its first start after such a release writes each one's points once, in
+/// a part the log takes with room to spare, and the start after writes none.
+#[test]
+fn thousands_of_one_kind_get_an_added_place_in_one_start() {
+    const MANY: u64 = 4000;
+    let own = listed(&[&[1, 0, 1200, 0, 0, 1], &[2, 0, 1600, 0, 90_000, 2]]);
+    let (mut tree, header, engine, first, _) = world(shelf_of_three(), 1, Some(own.clone()));
+    let node = tree.node(tree.handle(first).unwrap()).unwrap();
+    let (kind, ground) = (node.kind().clone(), node.parent().unwrap());
+    let made = (1..=MANY).map(|n| Change::Create {
+        node: Id::new(Scope([95; 16]), n).unwrap(),
+        kind: kind.clone(),
+        pose: Pose {
+            frame: Frame {
+                node: ground,
+                slot: None,
+            },
+            position: Vec3::new(n as i64 * 1_000_000, 0, 60_000_000),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(F_SLOTS, own.clone())]),
+    });
+    changes(&mut tree, &header, made.collect());
+    let rows = |effects: &[Effect]| -> Vec<Effect> {
+        let points = |e: &&Effect| match &e.body {
+            Body::Changes(cs) => (cs.iter())
+                .any(|c| matches!(&c.change, Change::Set { field, .. } if *field == F_SLOTS)),
+            _ => false,
+        };
+        effects.iter().filter(points).cloned().collect()
+    };
+    let began = std::time::Instant::now();
+    let effects = engine.starting_geometry(&tree, 0).unwrap();
+    let took = began.elapsed();
+    let of_places = rows(&effects);
+    assert_eq!(of_places.len() as u64, MANY + 1);
+    let all = Value::Array(of_places.iter().map(Effect::to_value).collect());
+    let bytes = replica::encode::encode(&all).unwrap().len();
+    println!("added: {MANY} things of one kind: {bytes} bytes of points, found in {took:?}");
+    assert!(
+        bytes * 20 < sim::commit::TICK_PARTS_MOST,
+        "{bytes} bytes of a part"
+    );
+    let mut after = tree.frozen();
+    apply(&mut after, &header, effects);
+    let again = engine.starting_geometry(&after, 0).unwrap();
+    assert!(rows(&again).is_empty(), "the next start writes none");
+}
+
+/// What the next start writes of Eden as its facts and its entries are, by kind, and which things keep fewer places than
+/// their entry has. A count to read, not a judgement; that a start after writes none is.
+/// `cargo test -p worldd --release --test resting_slots eden -- --ignored --nocapture` from `v2/`.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file (EDEN_FACTS; tests/eden.rs)"]
+fn eden_s_next_start_counts_the_places_its_things_get() {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let facts = std::env::var("EDEN_FACTS")
+        .unwrap_or_else(|_| format!("{root}/.local/import-eden/eden-2026.facts.json"));
+    let text = std::fs::read_to_string(facts).expect("the facts file");
+    let mut texts: Vec<(String, String)> = Vec::new();
+    let mut dirs = vec![std::path::PathBuf::from(format!("{root}/content/kinds"))];
+    while let Some(dir) = dirs.pop() {
+        for file in std::fs::read_dir(dir).unwrap() {
+            let path = file.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|x| x == "json")
+                && let Ok(text) = std::fs::read_to_string(&path)
+                && let Ok(e) = json::parse(&text)
+                && e.get("format").and_then(Json::str) == Some("souls-entry/1")
+                && let Some(kind) = e.get("kind").and_then(Json::str)
+            {
+                texts.push((kind.to_owned(), text));
+            }
+        }
+    }
+    let im = import_eden::load_with(&text, &texts).expect("Eden loads");
+    let header = Header::read(&im.log.0).unwrap();
+    let entries = texts
+        .iter()
+        .map(|(k, t)| (k.clone(), json::parse(t).unwrap()))
+        .collect();
+    let entries = std::sync::Arc::new(Json::Obj(entries));
+    let engine =
+        Engine::new(header.clone(), im.rules.clone(), vec![], Scope([98; 16])).with_loads(&entries);
+    let began = std::time::Instant::now();
+    let effects = engine.starting_geometry(&im.tree, 0).unwrap();
+    println!(
+        "added: Eden: {} things of the start, found in {:?}",
+        effects.len(),
+        began.elapsed()
+    );
+    let mut after = im.tree.frozen();
+    apply(&mut after, &header, effects);
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    let (mut stack, mut things) = (vec![after.root()], 0);
+    while let Some(h) = stack.pop() {
+        stack.extend(after.children(h).unwrap_or(&[]));
+        let node = after.node(h).unwrap();
+        let name = import_eden::entry_name(node.kind().as_str(), node.fields());
+        let Some(entry) = entries.get(name) else {
+            continue;
+        };
+        things += 1;
+        let now = slots_field(&after, node.id());
+        let was = slots_field(&im.tree, node.id());
+        if was.is_some() && was != now {
+            *counts.entry(format!("{name}: more places")).or_default() += 1;
+        }
+        let sizes = replica::tree::Sizes::of(entry);
+        let less = |n: &u64| {
+            let of = replica::world_model::plain(node.kind().as_str());
+            sim::forms::amounts::no_point(&sizes, now.as_ref(), name != of, *n).is_some()
+        };
+        if sizes.pointed.iter().any(less) {
+            *counts
+                .entry(format!("{name}: fewer than its entry has"))
+                .or_default() += 1;
+        }
+    }
+    println!("added: Eden: {things} things with an entry: {counts:?}");
+    let again = engine.starting_geometry(&after, 0).unwrap();
+    assert!(again.is_empty(), "the next start writes none");
+}
+
 /// #7748 (review): a body seated in a body's place is never moved at start, even where the place's row is long (names
 /// places and hangs what it holds, as a row written before the entry check refused that on a body's place): only a
 /// plain thing of the world's rules, holding nothing, is stood apart; a body is left to the judged paths.

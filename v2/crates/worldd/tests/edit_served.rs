@@ -4282,6 +4282,8 @@ async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refuse
     assert_eq!(rose.kind, 1, "still seated, so it rises: {rose:?}");
 }
 
+#[path = "edit_served/added_place.rs"]
+mod added_place;
 #[path = "edit_served/arrival_point.rs"]
 mod arrival_point;
 #[path = "edit_served/asked_places.rs"]

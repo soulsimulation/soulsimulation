@@ -3843,6 +3843,60 @@ pub fn turned_into_slots(
     }
 }
 
+/// A creator's place or move into a place that its holder's entry (of `entries`) gives a point and the holder, which
+/// stands in `tree`, lists none for, is refused `slot-unknown`, as a Soul's put is ([`sim::forms::amounts::no_point`]):
+/// it would stand at the holder's own origin. One moved within the place it is in already is not asked.
+pub fn places_there(
+    edit: &replica::edit::Edit,
+    entries: &Json,
+    tree: &Tree,
+) -> Result<(), replica::edit::Refused> {
+    use replica::edit::{Op, Ref};
+    for (i, op) in edit.ops.iter().enumerate() {
+        let (into, slot) = match op {
+            Op::Place {
+                parent: Ref::Node(into),
+                at,
+                ..
+            } => (Some(*into), at.slot),
+            Op::Move {
+                node: Ref::Node(node),
+                at,
+            } => {
+                let moved = tree.handle(*node).and_then(|h| tree.node(h));
+                let other = moved.filter(|n| n.slot() != at.slot);
+                (other.and_then(|n| n.parent()), at.slot)
+            }
+            _ => continue,
+        };
+        let (Some(into), Some(slot)) = (into, slot) else {
+            continue;
+        };
+        let Some(holder) = tree.handle(into).and_then(|h| tree.node(h)) else {
+            continue;
+        };
+        let (kind, fields) = (holder.kind().as_str(), holder.fields());
+        let name = import_eden::entry_name(kind, fields);
+        let Some(entry) = entries.get(name) else {
+            continue;
+        };
+        let why = sim::forms::amounts::no_point(
+            &replica::tree::Sizes::of(entry),
+            fields.get(&sim::ground::scene::F_SLOTS),
+            name != replica::world_model::plain(kind),
+            slot,
+        );
+        if let Some(why) = why {
+            return Err(replica::edit::Refused {
+                op: Some(i),
+                name: "slot-unknown",
+                detail: format!("slot {slot} of {}: {why}", replica::world_model::show(into)),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// #7748: a creator's place into a slot its holder gives a point stands at the slot's first free place, turned as the
 /// slot hangs what it holds: the world's one choice ([`sim::ground::scene::slot_spot`]), as a Soul's put and a seeded
 /// holder take it. A place that states its own spot in the slot keeps it. The places taken are those of the slot's

@@ -2175,6 +2175,23 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
     let part = Part::read(&part_bytes).map_err(|e| format!("{}: {}", e.name, e.detail))?;
     tree.commit(&header, &part, &rules)
         .map_err(|e| format!("commit refused: {}: {}", e.name, e.detail))?;
+    let mut stack = vec![tree.root()];
+    while let Some(h) = stack.pop() {
+        stack.extend(tree.children(h).unwrap_or(&[]));
+        let Some(node) = tree.node(h) else { continue };
+        let Some(Value::Array(rows)) = node.fields().get(&F_SLOTS) else {
+            continue;
+        };
+        let listed = rows.iter().filter_map(|r| match r {
+            Value::Array(c) => match c.first() {
+                Some(Value::Uint(n)) => Some(*n),
+                _ => None,
+            },
+            _ => None,
+        });
+        let kind = plain(node.kind().as_str()).to_owned();
+        rules.laid.entry(kind).or_default().extend(listed);
+    }
 
     let mut bake = BTreeMap::new();
     if let Json::Obj(o) = need(&f, "bake")? {

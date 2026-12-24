@@ -1369,6 +1369,80 @@ pub fn thing_slot_rows(entry: &Json) -> Option<Value> {
         .flatten()
 }
 
+/// The slots field of a thing of `kind` whose `fields` list points for some of its entry's places for things and none for
+/// others: the points it lists, each as it is, and after them those it does not, as `rows` ([`thing_slot_rows`] of
+/// `entry`) has them for a thing placed now, laid on its outline or at its scale where it has one. So a place a release
+/// adds to a kind is a place of every thing of it that stands, and what was put into it before stands at its point.
+///
+/// None when nothing is missing, so a start after writes none. None too for one that goes by another kind's entry; for
+/// one that lists no place at all, as somebody said it has none; and for a smaller one of its kind, which lists fewer
+/// places than `laid`, those the facts gave its kind: where the entry has the place may be beside it. A body's place is
+/// left out: who sits there is held by the entry.
+pub fn added_slot_rows(
+    kind: &str,
+    entry: &Json,
+    fields: &BTreeMap<u64, Value>,
+    rows: &Value,
+    laid: Option<&BTreeSet<u64>>,
+) -> Option<Value> {
+    let number = |r: &Value| match r {
+        Value::Array(c) => match c.first() {
+            Some(Value::Uint(n)) => Some(*n),
+            _ => None,
+        },
+        _ => None,
+    };
+    let Some(Value::Array(had)) = fields.get(&sim::ground::scene::F_SLOTS) else {
+        return None;
+    };
+    let has: BTreeSet<u64> = had.iter().filter_map(number).collect();
+    if has.is_empty()
+        || laid.is_some_and(|l| !l.is_subset(&has))
+        || import_eden::entry_name(kind, fields) != plain(kind)
+    {
+        return None;
+    }
+    let mut added = replica::tree::Sizes::of(entry).pointed;
+    added.retain(|n| !has.contains(n));
+    if added.is_empty() {
+        return None;
+    }
+    let laid_out = import_eden::slot_rows_on_outline(kind, entry, fields);
+    let Value::Array(all) = laid_out.as_ref().unwrap_or(rows) else {
+        return None;
+    };
+    let scale = match fields.get(&import_eden::F_SCALE) {
+        Some(Value::Uint(ppm)) if laid_out.is_none() => *ppm,
+        _ => 1_000_000,
+    };
+    let mut out = had.clone();
+    out.extend(
+        all.iter()
+            .filter(|r| number(r).is_some_and(|n| added.contains(&n)))
+            .map(|r| row_at_scale(r, scale)),
+    );
+    Some(Value::Array(out))
+}
+
+/// A slot's row (`replica::kinds::defined::slots_of`) at `ppm` parts per million: its point, how far what hangs in it
+/// hangs and its places are lengths; its number, turn, count and way of hanging are not.
+fn row_at_scale(row: &Value, ppm: u64) -> Value {
+    let Value::Array(cells) = row else {
+        return row.clone();
+    };
+    let of = |v: u64| u64::try_from(u128::from(v) * u128::from(ppm) / 1_000_000).unwrap_or(v);
+    let cells = cells.iter().enumerate().map(|(k, c)| match (k, c) {
+        (0 | 4 | 5 | 7, _) => c.clone(),
+        (_, Value::Uint(v)) => Value::Uint(of(*v)),
+        (_, Value::Nint(v)) => match of(*v + 1) {
+            0 => Value::Uint(0),
+            v => Value::Nint(v - 1),
+        },
+        _ => c.clone(),
+    });
+    Value::Array(cells.collect())
+}
+
 /// A lift's way, found: none for a straight way, else the poses of one that turns the load, or its refusal.
 pub type Way = R<Option<Vec<turn::Ends>>>;
 
@@ -3885,7 +3959,8 @@ impl Engine {
         self.resting(tree, now, false)
     }
 
-    /// The resting geometry a world records at start-up ([`Engine::resting_geometry`]), and, at start-up only, what
+    /// The resting geometry a world records at start-up ([`Engine::resting_geometry`]), and, at start-up only, the
+    /// points of the places its entry has beside those a thing lists ([`added_slot_rows`]: a release added them), and what
     /// a slot of several holds at its one point stood at the slot's places ([`Engine::seated_apart`], #7748). A take,
     /// a seating or a lift while the world runs gives the geometry alone: what it seats chose its place already.
     pub fn starting_geometry(&self, tree: &Tree, now: Micros) -> R<Vec<Effect>> {
@@ -3903,7 +3978,8 @@ impl Engine {
         while let Some(h) = stack.pop() {
             let Some(n) = tree.node(h) else { continue };
             let f = n.fields();
-            if !(f.contains_key(&F_SOLIDS) && f.contains_key(&F_SLOTS)) {
+            // At a start, one that lists places too: its entry may have more by now ([`added_slot_rows`]).
+            if !f.contains_key(&F_SOLIDS) || !f.contains_key(&F_SLOTS) || start {
                 without.push((n.id(), h));
             }
             stack.extend(tree.children(h).unwrap_or(&[]));
@@ -3981,6 +4057,15 @@ impl Engine {
             {
                 given.insert(id, rows.clone());
                 sets.push((F_SLOTS, rows.clone()));
+            }
+            if start
+                && has_slots
+                && let Some(rows) = &rest.slots
+                && let Some(rows) =
+                    added_slot_rows(kind, &rest.entry, fields, rows, self.rules.laid.get(plain(kind)))
+            {
+                given.insert(id, rows.clone());
+                sets.push((F_SLOTS, rows));
             }
             if sets.is_empty() {
                 continue;
