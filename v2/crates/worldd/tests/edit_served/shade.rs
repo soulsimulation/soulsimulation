@@ -39,6 +39,7 @@ fn shade_world_with_rails(
         entries.join("humanoid.json"),
     )
     .unwrap();
+    std::fs::copy(root.join("food/coffee_mug.json"), entries.join("coffee_mug.json")).unwrap();
     // The site's slots as its entry numbers them.
     let text = std::fs::read_to_string(root.join("carpentry/shade_site.json")).unwrap();
     let kind = replica::kinds::entry::entry_to_kind(&text).unwrap();
@@ -76,6 +77,7 @@ fn shade_world_with_rails(
         ("testworld-timber-bent@1", "mars:timber_bent"),
         ("testworld-timber-rail@1", "mars:timber_rail"),
         ("testworld-shade-cloth@1", "mars:shade_cloth"),
+        ("testworld-coffee-mug@1", "eden:coffee_mug"),
     ];
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let things = [
@@ -85,6 +87,7 @@ fn shade_world_with_rails(
         ("timber-rail-1", 2, [x - rail_dx, 0, z, 0]),
         ("timber-rail-2", 2, [x + rail_dx, 0, z, 0]),
         ("shade-cloth", 3, [x + cloth_dx, 0, z, 0]),
+        ("mug", 4, [x - 3_300, 0, z - 3_500, 0]),
     ];
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
@@ -382,6 +385,15 @@ fn shade_a_take_by_too_many_or_too_few_is_refused_and_the_cloth_rests_on_both_ra
     for k in 0..4 {
         leave(&mut hands, k, four);
     }
+    let boxes = |id: Id| t.node(t.handle(id).unwrap()).unwrap().fields().get(&12).cloned();
+    println!("SHADE site's boxes {:?}; cloth's {:?}; rail's {:?}", boxes(site), boxes(cloth), boxes(rails[0]));
+    let mug = im.nodes["mug"];
+    ok(hands[4].act("eden:take", mug, BTreeMap::new()), "Soul 5 takes the mug");
+    walk(&mut hands, &[(4, at(-1_700, 0))], "Soul 5 beside the shade");
+    let place = Value::Text(Name::new("place:next_to").unwrap());
+    let got = hands[4].act("hands:set-down", mug, BTreeMap::from([(1, place), (2, cloth.to_value())]));
+    println!("SHADE set-down: {got:?}");
+    println!("SHADE mug {:?}; site {:?}; cloth {:?}", where_is(&w, mug), where_is(&w, site), where_is(&w, cloth));
 }
 
 /// Each Soul named walks to its place, all at once; every walk ends there.
