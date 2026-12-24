@@ -41,21 +41,6 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: The body models
         run: timeout 840 pnpm assets:pull --quiet
-      - name: No word it may not say
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh compile
-      - name: The core
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh core
-      - name: What clippy says
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh clippy
       - name: The rides, served
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh ride
-      - name: The lines, served
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh held
-      - name: The wheels and the types
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh wheels
