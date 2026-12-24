@@ -14,7 +14,7 @@ jobs:
     defaults: { run: { shell: 'bash -eo pipefail {0}', working-directory: v2 } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
+        with: { fetch-depth: 0, persist-credentials: false }
       - name: Format
         run: |
           rustup component add rustfmt clippy
@@ -24,39 +24,54 @@ jobs:
       - name: The library's
         if: always()
         run: cargo test -p replica --locked --test far --test ids 2>&1 | grep -v "Compiling" | tail -n 60
+      - name: The saved history's
+        if: always()
+        run: cargo test -p archive --locked --test large_ground --test archive 2>&1 | grep -v "Compiling" | tail -n 120
+      - name: The small ground's sums, by the archive as it was
+        if: always()
+        run: |
+          python3 - <<'P'
+          s=open('tools/archive/tests/archive.rs').read()
+          i=s.index("/// #10197: a ground that is not large stands in its history"); j=s.index("/// Every object the archive wrote, its keys and bytes, as one SHA-256: what M20")
+          open('/tmp/small.rs','w').write(s[i:j])
+          P
+          git fetch -q --depth 60 origin main; git worktree add -q /tmp/was 9c14b63f2a
+          cat /tmp/small.rs >> /tmp/was/v2/tools/archive/tests/archive.rs
+          cd /tmp/was/v2 && CARGO_TARGET_DIR=/tmp/was-target cargo test -p archive --locked --test archive i10197_a_small -- --nocapture 2>&1 | grep "small ground\|test result\|^error" | tail -n 20
       - name: The stream's
         if: always()
         run: cargo test -p worldd --locked --lib far_ground -- --nocapture 2>&1 | grep -v "Compiling" | tail -n 60
-      - name: Red when a part goes before its ground
+      - name: The folder's
+        if: always()
+        run: cargo test -p worldd --locked --bin worldd i10197 2>&1 | grep -v "Compiling" | tail -n 60
+      - name: Red when a bundle goes before its files
         if: always()
         run: |
-          f=crates/worldd/src/view_out/mod.rs; cp $f /tmp/mod.rs
           python3 - <<'P'
-          p='crates/worldd/src/view_out/mod.rs'; s=open(p).read()
-          a="        self.sheets(self.generation_dir(), None)?;\n        self.send(Op::Part(Box::new(files)))?;\n"
-          assert s.count(a)==1; l=a.splitlines(True); open(p,'w').write(s.replace(a,l[1]+l[0]))
+          def r(p,a,b):
+              s=open(p).read(); assert s.count(a)==1,a; open(p,'w').write(s.replace(a,b))
+          r('tools/archive/src/lib.rs',"            self.shelf.put_files(self.bundler.files())?;\n            self.shelf.put_open(&bundle)?;\n","            self.shelf.put_open(&bundle)?;\n            self.shelf.put_files(self.bundler.files())?;\n")
           P
-          if cargo test -p worldd --locked --lib a_kill_never_leaves -- --nocapture > red.txt 2>&1; then echo "GREEN with the part first"; exit 1; fi
-          grep "test result\|panicked\|is named and not there" red.txt; grep -q "is named and not there" red.txt
-          cp /tmp/mod.rs $f
-      - name: Red when a generation's first file goes before its ground
+          if cargo test -p archive --locked --test large_ground an_end_between > red1.txt 2>&1; then echo "GREEN 1"; exit 1; fi
+          grep -h "^test .*FAILED\|test result\|panicked\|is there" red1.txt; grep -q "a file that a bundle names is there" red1.txt
+          git checkout -q -- tools
+      - name: Red when the folder's order is not kept
         if: always()
         run: |
-          f=crates/worldd/src/view_out/mod.rs
-          python3 - <<'P'
-          p='crates/worldd/src/view_out/mod.rs'; s=open(p).read()
-          a="        self.sheets(self.generation_dir(), over)?;\n"; b="            baseline,\n        ))?;\n"
-          i=s.index(a); assert s.count(a)==1; j=s.index(b,i)+len(b)
-          s=s[:i]+s[i+len(a):j]+a+s[j:]
-          a="        w.sheets(w.generation_dir(), None)?;\n        immutable(&w.generation_dir().join(\"baseline\"), &opened)?;\n"
-          assert s.count(a)==1; l=a.splitlines(True); open(p,'w').write(s.replace(a,l[1]+l[0]))
+          cat > /tmp/r.py <<'P'
+          import sys
+          def r(p,a,b):
+              s=open(p).read(); assert s.count(a)==1,a; open(p,'w').write(s.replace(a,b))
+          q='crates/worldd/src/serve.rs'
+          if sys.argv[1]=='1': r(q,"named.contains(k.as_str()) || k.starts_with(archive::GROUNDS)","named.contains(k.as_str())")
+          else: r(q,".partition(|k| k.starts_with(archive::GROUNDS));",".partition(|_| true);")
           P
-          git --no-pager diff --stat -- $f
-          if cargo test -p worldd --locked --lib a_kill_ -- --nocapture > red.txt 2>&1; then echo "GREEN with the first file first"; exit 1; fi
-          grep "^test \|test result\|panicked\|is named and not there" red.txt; test "$(grep -c 'far_ground::a_kill.*FAILED' red.txt)" = 2
-      - name: The other page still builds
-        if: always()
-        run: npm ci --prefix web --no-audit --no-fund > /dev/null && cd web && npx tsc --noEmit -p . | head -40
+          for n in 1 2; do
+            python3 /tmp/r.py $n
+            if cargo test -p worldd --locked --bin worldd i10197_the_folder_has > red.txt 2>&1; then echo "GREEN $n"; exit 1; fi
+            grep -h "^test .*FAILED\|test result\|panicked\|not its ground" red.txt; grep -q "and not its ground" red.txt
+            git checkout -q -- crates
+          done
   legs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60

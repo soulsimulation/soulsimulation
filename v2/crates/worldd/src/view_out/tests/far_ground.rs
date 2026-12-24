@@ -375,7 +375,10 @@ fn a_large_ground_is_read_from_its_files_at_every_part_and_in_older_generations(
     last.sort();
     assert_eq!(left, last, "those written since the folder was deleted");
     for (g, files) in &without.gens {
-        assert!(*files == ran.gens[g], "{g} is written again, its ground too");
+        assert!(
+            *files == ran.gens[g],
+            "{g} is written again, its ground too"
+        );
     }
 }
 
@@ -468,7 +471,10 @@ fn a_ground_that_shrinks_below_the_line_is_given_whole_from_the_next_generation(
             now[hill] = grounds[n - 1].clone();
         }
         let there = read(before, p.state()).expect("the ground");
-        assert!(there == by_place(now.clone()), "part {n}: all of it, no more");
+        assert!(
+            there == by_place(now.clone()),
+            "part {n}: all of it, no more"
+        );
     }
     assert!(after.keys().all(|n| !n.starts_with("f/")));
     let mut p = PublicPlayer::start(h.stored(), &after["baseline"]).unwrap();
@@ -566,10 +572,7 @@ fn a_ground_in_a_closed_container_or_with_kept_tiles_has_no_files() {
     }
     let inside = vec![i3948_create(&h, 0, holder, h.zone, 5), inside];
     let open = vec![laid(&h, 0, Audience::Everyone, tiles(32))];
-    for (what, first, rule) in [
-        ("closed", inside, i3948_closed(&h)),
-        ("tiles", open, kept),
-    ] {
+    for (what, first, rule) in [("closed", inside, i3948_closed(&h)), ("tiles", open, kept)] {
         for (hides, rule) in [(true, rule), (false, Closed::default())] {
             let seq = first.len() as u64;
             let hill = Change::Rows {
