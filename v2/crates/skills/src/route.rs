@@ -145,6 +145,9 @@ pub const WALKS_OUT: u32 = 4;
 /// before it ends as near as the crowd allows, out of every room at rest (#7557): a step back and a way round from
 /// there that only bring it back to the same place.
 pub const BACKS: u32 = 2;
+/// Held by the head or the feet of somebody lying (#10258): the look for a way round them at which the walk keeps off
+/// their middle alone. The ways it found before led to none.
+pub const LOOKS_ROUND: u32 = 3;
 /// How long a walk held in the way of a link that found no room to stand waits before it looks again, µs (#9251): the
 /// search tries up to [`RANGE`] / [`OUT_STEP`] rings of sixteen points, and the walk stays held until somebody moves.
 pub const LOOK_AGAIN: Micros = 1_000_000;
@@ -264,6 +267,9 @@ pub struct Route {
     /// Its walk out of the rooms at rest ends the walk where it gets out (#7557): a crowd at rest it keeps stepping
     /// back from.
     end_out: bool,
+    /// Those lying whose head or feet were in its way, while they are near, and how often it looked for a way round
+    /// them: at [`LOOKS_ROUND`] it keeps off their middle alone (#10258).
+    lying: Vec<(Id, u32)>,
     /// Before this, a walk in the way of a link that found no room to stand looks for none again (#9251).
     look_after: Micros,
     /// Where it last landed from a link.
@@ -328,6 +334,7 @@ impl Route {
             walked_out: None,
             backs: None,
             end_out: false,
+            lying: Vec::new(),
             look_after: Micros::MIN,
             landed: None,
             crowd: 0,
@@ -833,16 +840,10 @@ impl Skill for Route {
         let room = 2 * self.room + SLACK;
         let mut spaces = std::collections::BTreeMap::new();
         let dist = |n: &Near| len([p.x - n.position.x, p.z - n.position.z]);
-        // #10258: somebody lying is kept off by the head and the feet too, but never from where the walk ends: a stand
-        // point beside another's mat is at its legs, and whoever goes to its own place gets there.
-        let last = leg.link.is_none() && self.leg + 1 == self.legs.len();
-        let ends_by = |n: &Near| {
-            last && n.end && len([leg.to.x - n.position.x, leg.to.z - n.position.z]) < room + PASS
-        };
-        let near: Vec<Near> = match host.ask(&Ask::Near { radius }) {
+        let mut near: Vec<Near> = match host.ask(&Ask::Near { radius }) {
             Some(Answer::Near(n)) => n
                 .into_iter()
-                .filter(|n| (n.position.y - p.y).abs() < LEVEL && !ends_by(n))
+                .filter(|n| (n.position.y - p.y).abs() < LEVEL)
                 .filter(|n| {
                     if !approach {
                         return true;
@@ -851,7 +852,7 @@ impl Skill for Route {
                     if dist(n) > RANGE.max(space + 2 * stride) {
                         return false;
                     }
-                    if space > room {
+                    if space > room && !n.end {
                         spaces.insert(n.id, space);
                     }
                     true
@@ -859,7 +860,20 @@ impl Skill for Route {
                 .collect(),
             _ => Vec::new(),
         };
-        let space = |n: &Near| spaces.get(&n.id).copied().unwrap_or(room);
+        // #10258: somebody lying is kept off by the head and the feet too, where there is room to go round them. Those
+        // points turn a step and a way round, nothing else: where a walk may end, who gives way and who is crowded is
+        // read from the bodies' middles (`near`) alone.
+        let ends = self.ends_kept(host, (p, leg.to), past.as_deref(), &near);
+        near.retain(|n| !n.end);
+        let kept: std::borrow::Cow<[Near]> = if ends.is_empty() {
+            (&near).into()
+        } else {
+            near.iter().copied().chain(ends).collect()
+        };
+        let space = |n: &Near| {
+            let own = spaces.get(&n.id).filter(|_| !n.end);
+            own.copied().unwrap_or(room)
+        };
         // A wide link whose mouth is crowded is taken in turns too (A2-4): the walker marks itself waiting for it, and
         // from the next tick its owner keeps its turns.
         let crowded = leg.link.is_some()
@@ -867,7 +881,6 @@ impl Skill for Route {
             && gap <= MARK
             && near
                 .iter()
-                .filter(|n| !n.end)
                 .filter(|n| len([n.position.x - leg.to.x, n.position.z - leg.to.z]) <= CROWD_AT)
                 .count()
                 >= CROWD;
@@ -978,7 +991,7 @@ impl Skill for Route {
                     [p.x, p.z],
                     want,
                     self.tick,
-                    &near,
+                    &kept,
                     2 * self.room + SLACK,
                     None,
                 );
@@ -1045,7 +1058,7 @@ impl Skill for Route {
                                 [p.x, p.z],
                                 [w[0] * half / l, w[1] * half / l],
                                 self.tick,
-                                &near,
+                                &kept,
                                 2 * self.room + SLACK,
                                 None,
                             )
@@ -1106,7 +1119,7 @@ impl Skill for Route {
                     [p.x, p.z],
                     want,
                     self.tick,
-                    &near,
+                    &kept,
                     2 * self.room + SLACK,
                     None,
                 );
@@ -1217,9 +1230,9 @@ impl Skill for Route {
                         p.y,
                         s.z - AT_DETOUR * (s.z - p.z) / run,
                     );
-                    if clear_by(turn, leg.to, &near, space)
-                        && clear_by(p, s, &near, space)
-                        && clear_by(s, leg.to, &near, space)
+                    if clear_by(turn, leg.to, &kept, space)
+                        && clear_by(p, s, &kept, space)
+                        && clear_by(s, leg.to, &kept, space)
                         && reaches(host, s)
                     {
                         self.detour = Some((s, self.leg, DETOUR_TICKS));
@@ -1312,7 +1325,7 @@ impl Skill for Route {
         let calm = self.spot && leg.link.is_none() && gap <= CALM;
         let mut pushers: Vec<(Near, i64)> = Vec::new();
         if !shoulder && !calm {
-            for n in &near {
+            for n in kept.iter() {
                 let settled = self.spot && host.field(n.id, F_SETTLED).is_some();
                 // A body ahead pushes; one beside or behind only when within two spaces: from farther it would
                 // press the walker into an edge (#4215).
@@ -1433,7 +1446,7 @@ impl Skill for Route {
         let clearance = |n: &Near| {
             if squeezed(n) {
                 squeeze
-            } else if self.kept_off.contains(&n.id) {
+            } else if self.kept_off.contains(&n.id) && !n.end {
                 // #7557: one that held it inside its room at rest keeps that room until it moves.
                 rest_of(n.id).map_or(room, |a| room.max(a + SLACK))
             } else {
@@ -1444,15 +1457,15 @@ impl Skill for Route {
             [p.x, p.z],
             want,
             self.tick,
-            &near,
+            &kept,
             clearance,
             self.slide.map(|(t, _)| t),
         );
         if !spaces.is_empty()
             && step != [0, 0]
-            && near.iter().any(|n| dist(n) <= clearance(n) + 2 * stride)
+            && kept.iter().any(|n| dist(n) <= clearance(n) + 2 * stride)
         {
-            step = surface_step(host, p, step, self.tick, &near, clearance);
+            step = surface_step(host, p, step, self.tick, &kept, clearance);
         }
         // Held: the guard cut its step to under half (read at the leg's end next tick, A2-2).
         self.short = len(step) * 2 < len(want);
@@ -1612,7 +1625,7 @@ impl Skill for Route {
             let out = if self.out || k >= WALKS_OUT || (in_way && host.now() < self.look_after) {
                 None
             } else {
-                self.room_to_stand(host, p, &near, &rooms, leg.to)
+                self.room_to_stand(host, p, &kept, &rooms, leg.to)
             };
             match out {
                 Some(s) => {
@@ -1651,7 +1664,7 @@ impl Skill for Route {
         // Back from a step back: a way round the body it stepped back from, from here (never back again).
         if self.detour.is_none()
             && let Some(b) = self.retry.take()
-            && let Some((s, false, exit)) = self.way_round(host, (p, aim), b, &near, wait, space)
+            && let Some((s, false, exit)) = self.way_round(host, (p, aim), b, &kept, wait, space)
         {
             self.detour = Some((s, self.leg, DETOUR_TICKS));
             self.exit = exit;
@@ -1664,12 +1677,14 @@ impl Skill for Route {
             let link = leg.link;
             let queued =
                 |host: &dyn Host, id: Id| mark_of(host, id).is_some_and(|(l, _)| link == Some(l));
-            let blocker = near
+            let blocker = kept
                 .iter()
                 .filter(|n| {
                     standing(n.id)
                         && dist(n)
-                            <= match rest_of(n.id).filter(|_| self.kept_off.contains(&n.id)) {
+                            <= match rest_of(n.id)
+                                .filter(|_| self.kept_off.contains(&n.id) && !n.end)
+                            {
                                 // #7557: one it is kept off holds it from its room at rest.
                                 Some(a) => room.max(a + SLACK) + 2 * self.speed * self.tick / 1_000_000,
                                 None => space(n) + 2 * stride,
@@ -1692,7 +1707,21 @@ impl Skill for Route {
                     self.blocked += 1;
                     if self.blocked >= DETOUR_AFTER {
                         self.blocked = 0;
-                        let way = self.way_round(host, (p, aim), *b, &near, wait, space);
+                        let way = self.way_round(host, (p, aim), *b, &kept, wait, space);
+                        // #10258: held by the head or the feet of somebody lying with no way round them, or to and
+                        // fro between ways that lead to none: it walks on as past anybody, off the middle alone.
+                        let found = matches!(way, Some((_, false, _)));
+                        let holds = |n: &&Near| {
+                            n.end && (n.id == b.id || dist(n) <= space(n) + 2 * stride)
+                        };
+                        let mut ends: Vec<Id> =
+                            kept.iter().filter(holds).map(|n| n.id).collect();
+                        ends.dedup();
+                        if self.let_ends_go(&ends, found) {
+                            self.last = Some((p, step, turn));
+                            walk(host, step);
+                            return Progress::Going;
+                        }
                         // No way round it from here, it came head-on (it has come toward this one since it
                         // was first seen near: one that never moved, or stands ahead going the same way, is not
                         // coming through), and the two are alone (no third body in reach: a crowd is the
@@ -1763,7 +1792,7 @@ impl Skill for Route {
                                 let way = in_way_of_link(&*host, p, leg.to);
                                 let looks = in_room || way;
                                 let out = if looks && !(way && host.now() < self.look_after) {
-                                    self.room_to_stand(host, p, &near, &rooms, leg.to)
+                                    self.room_to_stand(host, p, &kept, &rooms, leg.to)
                                 } else {
                                     None
                                 };
@@ -1809,6 +1838,83 @@ impl Skill for Route {
 }
 
 impl Route {
+    /// The points toward the head and the feet, among `near`, of those lying that a walk at `p` on its way to `to` keeps
+    /// off (#10258). Not those of one the world named to squeeze past (`past`), nor one's by which the walk ends: a stand
+    /// point beside another's mat is at its legs, and whoever goes to its own place gets there. Nor, from when they are
+    /// first in its way, those of one with no room to go round: across a passage they would shut it.
+    fn ends_kept(
+        &mut self,
+        host: &mut dyn Host,
+        (p, to): (Vec3, Vec3),
+        past: Option<&[Id]>,
+        near: &[Near],
+    ) -> Vec<Near> {
+        let lies = |id: Id| near.iter().any(|n| n.end && n.id == id);
+        self.lying.retain(|(id, _)| lies(*id));
+        let room = 2 * self.room + SLACK;
+        let last = self.leg + 1 == self.legs.len() && self.legs[self.leg].link.is_none();
+        let mut kept = Vec::new();
+        for n in near.iter().filter(|n| n.end) {
+            let by = len([to.x - n.position.x, to.z - n.position.z]);
+            if last && by < room + PASS || past.is_some_and(|ids| ids.contains(&n.id)) {
+                continue;
+            }
+            let looks = match self.lying.iter().find(|(id, _)| *id == n.id) {
+                Some((_, looks)) => *looks,
+                None if clear_by(p, to, std::slice::from_ref(n), |_| room) => 0,
+                None => {
+                    let looks = if self.goes_round(host, p, n.id, near) { 0 } else { LOOKS_ROUND };
+                    self.lying.push((n.id, looks));
+                    looks
+                }
+            };
+            if looks < LOOKS_ROUND {
+                kept.push(*n);
+            }
+        }
+        kept
+    }
+
+    /// Whether there is room past the head or past the feet of `id`, who lies: a point a body's two rooms and [`PASS`]
+    /// beyond it, that a straight walk from `p` reaches and nobody at rest is by.
+    fn goes_round(&self, host: &mut dyn Host, p: Vec3, id: Id, near: &[Near]) -> bool {
+        let room = 2 * self.room + SLACK;
+        let own = |end: bool| near.iter().filter(move |n| n.id == id && n.end == end);
+        let Some(m) = own(false).next().map(|n| n.position) else {
+            return true;
+        };
+        own(true).any(|n| {
+            let e = n.position;
+            let u = [e.x - m.x, e.z - m.z];
+            let (l, far) = (len(u).max(1), room + PASS);
+            let s = Vec3::new(e.x + u[0] * far / l, p.y, e.z + u[1] * far / l);
+            let free = |o: &Near| {
+                o.id == id
+                    || o.velocity != Vec3::ZERO
+                    || len([s.x - o.position.x, s.z - o.position.z]) >= room
+            };
+            near.iter().all(free) && reaches(host, s)
+        })
+    }
+
+    /// Counts that the walk looked for a way round the head or the feet of `ends`, who lie and hold it, and `found` one
+    /// or not. True when it keeps off those of one of them no longer, until that one is out of its way: none was found,
+    /// or it looked [`LOOKS_ROUND`] times.
+    fn let_ends_go(&mut self, ends: &[Id], found: bool) -> bool {
+        let mut let_go = false;
+        for id in ends {
+            let k = self.lying.iter().position(|(i, _)| i == id);
+            let k = k.unwrap_or_else(|| {
+                self.lying.push((*id, 0));
+                self.lying.len() - 1
+            });
+            let looks = &mut self.lying[k].1;
+            *looks = if found { *looks + 1 } else { LOOKS_ROUND };
+            let_go |= *looks >= LOOKS_ROUND;
+        }
+        let_go
+    }
+
     /// A point beside `b` (a body at rest between the walker at `p` and its aim), clear of every body near and that a
     /// straight walk from `p` reaches (`Ask::Toward` answers it itself): first on the side away from `b`, then the
     /// other, each one, two and three passes out (A2-2). Else sideways along a row, past its end; else, boxed in, in two

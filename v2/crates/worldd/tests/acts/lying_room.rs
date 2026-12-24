@@ -3,7 +3,11 @@
 //! stands is moved because somebody lies down beside them. The bodies are driven directly, on the open ground, with no
 //! frame round the beds: nothing but the sleepers keeps a walker off.
 
+use super::blocked_by_whom::town_walled;
+use super::listed::{arrive, run_to};
 use super::*;
+use replica::host::Progress;
+use sim::controller::{Part as Of, Stance};
 use worldd::bodies::{Ask, Asked};
 
 /// The points one who lies is kept off by: its middle, and 570 mm toward the feet and the head.
@@ -100,7 +104,11 @@ fn tick(b: &mut Bodies) -> Vec<(Id, Result<(), String>)> {
 
 /// `standing` where they stand, by [`who`], and one lying in each of `beds`, by [`who`] after them.
 fn scene(standing: &[Vec3], beds: &[Bed]) -> Bodies {
-    let (town, ground) = town();
+    scene_in(town(), standing, beds)
+}
+
+/// [`scene`] in `town`.
+fn scene_in((town, ground): (Town, Id), standing: &[Vec3], beds: &[Bed]) -> Bodies {
     let frame = Frame {
         node: ground,
         slot: None,
@@ -333,5 +341,272 @@ fn i10258_nobody_who_stands_is_moved_by_one_who_lies_down_beside_them() {
             gap(place(&b, who(k)), at(x, z)) <= 60_000,
             "body {k} is there"
         );
+    }
+}
+
+/// `body` lies down where it is on the ground, in no place, the feet the way it faces.
+fn lies_on_the_ground(b: &mut Bodies, body: Id) {
+    let shape = replica::bodies::SkillShape {
+        name: name("test:lie"),
+        claims: vec![replica::bodies::Want::All(Class::Locomotion)],
+        blocks: vec![],
+        cancelled_by: vec![],
+    };
+    let c = &mut b.runner.controller;
+    let legs = c.claim(body, &shape).expect("nothing else holds it");
+    c.set(body, legs, Of::Stance(Stance::Lie))
+        .expect("it lies down");
+}
+
+/// How a walk is asked for: by an order, or as an act's own walk to where its next step is done (a sit).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum By {
+    Order,
+    Act,
+}
+
+/// Walks `body` to `to`: how long it took, ms, or why it failed; and how far it is from `to` then and the nearest it
+/// came to a point of those lying in `beds`, mm.
+fn goes(
+    b: &mut Bodies,
+    (body, by): (Id, By),
+    intent: u64,
+    to: Vec3,
+    beds: &[Bed],
+) -> (Result<i64, String>, i64, i64) {
+    let from = b.runner.now;
+    match by {
+        By::Order => send(b, body, intent, to),
+        By::Act => {
+            let legs = vec![skills::route::Leg { to, link: None }];
+            let mut walk = skills::route::Route::new(legs, worldd::bodies::WALK, TICK);
+            walk.short_within = skills::route::AT_GOAL;
+            b.runner.start(body, Box::new(walk)).expect("it sets out");
+        }
+    }
+    let mut least = i64::MAX;
+    loop {
+        let ended = tick(b);
+        let p = place(b, body);
+        for q in beds.iter().flat_map(|b| b.points()) {
+            least = least.min(gap(p, q));
+        }
+        let how = match by {
+            By::Order => ended
+                .into_iter()
+                .find(|(i, _)| *i == id(intent))
+                .map(|(_, r)| r),
+            By::Act => b.runner.ended.get(&body).map(|(_, how)| match how {
+                Progress::Done => Ok(()),
+                other => Err(format!("{other:?}")),
+            }),
+        };
+        let took = b.runner.now - from;
+        let how = how.or_else(|| (took >= LONG).then(|| Err("no end in 30 s".to_owned())));
+        if let Some(how) = how {
+            return (
+                how.map(|()| took / 1000),
+                gap(p, to) / 1000,
+                least / 1000,
+            );
+        }
+    }
+}
+
+/// Walls either side of a passage `wide` mm wide along z, from 4 m before the middle to 8 m past it.
+fn passage(wide: i64) -> Vec<[i64; 4]> {
+    let x = wide / 2 + 50;
+    vec![[-x, 2_000, 50, 6_000], [x, 2_000, 50, 6_000]]
+}
+
+/// #10258: somebody lying across a passage does not shut it. With no room round the head or the feet a walk passes as it
+/// did before those counted, and without standing in front of the sleeper first; a goal 2 m behind is reached as one 6 m
+/// behind is, by an order and by an act's walk. Where one side has room, it goes round that one.
+#[test]
+fn i10258_one_lying_across_a_passage_does_not_shut_it() {
+    // A niche by the feet, with a place to stand in it and no way on.
+    let niche = vec![
+        [-850, 2_000, 50, 6_000],
+        [850, -2_450, 50, 1_550],
+        [1_250, -950, 450, 50],
+        [1_650, -200, 50, 750],
+        [1_250, 550, 450, 50],
+        [850, 4_250, 50, 3_750],
+    ];
+    let mut wrong = Vec::new();
+    for (scene, walls, x, round) in [
+        ("1.2 m", passage(1_200), 0, false),
+        ("1.6 m", passage(1_600), 0, false),
+        ("2.2 m", passage(2_200), 0, false),
+        ("1.6 m and a niche", niche, 0, false),
+        ("3.0 m, by one wall", passage(3_000), -400, true),
+        ("3.0 m", passage(3_000), 0, true),
+    ] {
+        for on_a_mat in [false, true] {
+            for far in [2_000, 6_000] {
+                for by in [By::Order, By::Act] {
+                    let beds = [bed(x, 0, 1)];
+                    let there = town_walled(mid(), &walls);
+                    let mut b = scene_in(there, &[at(0, -3_000)], &beds);
+                    if on_a_mat {
+                        lie_down(&mut b, 1, &beds);
+                    } else {
+                        lies_on_the_ground(&mut b, who(1));
+                    }
+                    let (how, short, least) = goes(&mut b, (who(0), by), 1, at(0, far), &beds);
+                    let line = format!(
+                        "#10258 across a passage of {scene}, on a mat {on_a_mat}, {far} mm behind, {by:?}: {how:?} ms, \
+                         {short} mm short, nearest {least} mm"
+                    );
+                    println!("{line}");
+                    let within = if by == By::Order { 60 } else { 300 };
+                    // At a walk, with a second or two to go round or to squeeze by.
+                    let most = (3_000 + far) * 1_000 / 1_300 + 4_000;
+                    let arrives = how.is_ok_and(|ms| ms <= most) && short <= within;
+                    if !arrives || round && least < KEPT / 1000 {
+                        wrong.push(line);
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// #10258: a goal by the head or the feet of somebody lying on the ground is reached as before, from either side: only
+/// the middle keeps a body's whole room at rest.
+#[test]
+fn i10258_a_goal_by_the_head_or_the_feet_of_one_on_the_ground_is_reached() {
+    let beds = [bed(0, 0, 1)];
+    let mut wrong = Vec::new();
+    for by in [By::Order, By::Act] {
+        for from in [at(300, -3_000), at(-3_000, 200)] {
+            let mut b = scene(&[from], &beds);
+            lies_on_the_ground(&mut b, who(1));
+            let mut intent = 0;
+            for end in [570, -570] {
+                for off in [330, 380, 420, 460, 500, 540, 580, 640] {
+                    for (dx, dz) in [
+                        (1_000, 0),
+                        (707, 707),
+                        (0, 1_000),
+                        (-707, 707),
+                        (-1_000, 0),
+                        (-707, -707),
+                        (0, -1_000),
+                        (707, -707),
+                    ] {
+                        let (x, z) = (end + off * dx / 1_000, off * dz / 1_000);
+                        // Outside the room its middle keeps at rest.
+                        if x * x + z * z < 600 * 600 {
+                            continue;
+                        }
+                        intent += 2;
+                        let to = at(x, z);
+                        let (how, short, _) = goes(&mut b, (who(0), by), intent, to, &beds);
+                        let line = format!(
+                            "#10258 to {off} mm from the end at {end}, ({x}, {z}), {by:?}: {how:?} ms, {short} mm short"
+                        );
+                        println!("{line}");
+                        let within = if by == By::Order { 60 } else { 300 };
+                        if !(how.is_ok_and(|ms| ms <= 8_000) && short <= within) {
+                            wrong.push(line);
+                        }
+                        let (back, short, _) =
+                            goes(&mut b, (who(0), By::Order), intent + 1, from, &beds);
+                        if !(back.is_ok() && short <= 60) {
+                            wrong.push(format!("back from ({x}, {z}): {back:?}, {short} mm short"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} fail: {wrong:#?}", wrong.len());
+}
+
+/// The first Soul before the sofa, somebody lying on the ground `BACK` mm before the sofa's stand point, between walls
+/// `WIDE` mm apart.
+fn sofa_hall<const WIDE: i64, const BACK: i64>() -> Result<Bodies, replica::effects::Refusal> {
+    let stand = Vec3::new(sofa_at().x - 500_000, 0, sofa_at().z + 740_000);
+    let sleeper = Vec3::new(stand.x, 0, stand.z + BACK * 1000);
+    let x = WIDE / 2 + 50;
+    // From 0.6 m before the stand point to 5 m behind the sleeper.
+    let walls = [-x, x].map(|x| [x, (5_600 - BACK) / 2, 50, (BACK + 4_400) / 2]);
+    let (town, ground) = town_walled(sleeper, &walls);
+    let first = Vec3::new(sleeper.x, 0, sleeper.z + 3_000_000);
+    let mut b = bodies_on(town, ground, [(ground, first), (ground, sleeper)])?;
+    lies_on_the_ground(&mut b, w2());
+    Ok(b)
+}
+
+/// #10258: a sit past somebody lying across a passage is done, not refused `walk.blocked`: in a served world, whose watch
+/// ends an act's walk that stands still for 3 s.
+#[test]
+fn i10258_a_sit_past_one_lying_across_a_passage_is_done() {
+    type Hall = fn() -> Result<Bodies, replica::effects::Refusal>;
+    let halls: [(&str, Hall); 6] = [
+        ("1.2 m, 2 m behind", sofa_hall::<1_200, 2_000>),
+        ("1.2 m, 6 m behind", sofa_hall::<1_200, 6_000>),
+        ("1.6 m, 2 m behind", sofa_hall::<1_600, 2_000>),
+        ("1.6 m, 6 m behind", sofa_hall::<1_600, 6_000>),
+        ("2.2 m, 2 m behind", sofa_hall::<2_200, 2_000>),
+        ("2.2 m, 6 m behind", sofa_hall::<2_200, 6_000>),
+    ];
+    let mut wrong = Vec::new();
+    for (hall, make) in halls {
+        let stands = make().expect("they are there");
+        let mut changes = built();
+        for (_, change) in &mut changes {
+            if let Change::Create { node, pose, .. } = change
+                && (*node == w1() || *node == w2())
+            {
+                pose.position = place(&stands, *node);
+            }
+        }
+        let run = lockstep_on(world_of(zone_place(), changes), make);
+        let sit = intent_bytes(w1(), 1, "test:sit_first", Some(sofa()), BTreeMap::new());
+        let rx = arrive(&run, 1, sit);
+        let (mut at, mut last) = (1, None);
+        while at < 800 && last.is_none() {
+            at += 10;
+            run_to(&run, at);
+            last = rx.try_iter().find(|f| answers::progress_of(f).is_none());
+        }
+        run.stop();
+        let how = last.map(|f| answer_in(&f).1.map(|_| ()));
+        let line = format!("#10258 a sit past one across {hall}: {how:?} after {} ms", at * 50);
+        println!("{line}");
+        if how != Some(Ok(())) {
+            wrong.push(line);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// #10258: who closes a walk's way is said of somebody lying there too, in a place or on the ground, by the head and the
+/// feet as by the middle; never of one the line passes a walker's room from.
+#[test]
+fn i10258_one_who_lies_in_the_way_is_named() {
+    let named = |b: &Bodies, off: i64| {
+        let (here, aim) = (at(off, -400), at(off, 3_000));
+        let c = &b.runner.controller;
+        let by = sim::walk::stall::closers(c, who(0), ground(), [here.x, here.z], [aim.x, aim.z]);
+        by.into_iter().map(|(who, ..)| who).collect::<Vec<_>>()
+    };
+    let beds = [bed(0, 0, 1)];
+    for on_a_mat in [false, true] {
+        let mut b = scene(&[at(0, -3_000)], &beds);
+        if on_a_mat {
+            lie_down(&mut b, 1, &beds);
+        } else {
+            lies_on_the_ground(&mut b, who(1));
+        }
+        for off in [0, 300, 570, 850, -850] {
+            assert_eq!(named(&b, off), [who(1)], "on a mat {on_a_mat}, {off} mm off");
+        }
+        for off in [900, -900] {
+            assert!(named(&b, off).is_empty(), "on a mat {on_a_mat}, {off} mm off");
+        }
     }
 }
