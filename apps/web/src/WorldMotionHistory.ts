@@ -31,7 +31,7 @@ export class WorldMotionHistory {
     private readonly deadlineMs: number;
     /** `fetch` null (a world the new engine runs, #10441): nothing is ever asked for. Its past is read a bundle at a time, the
      *  world whole each (Eden: 1.6 MB), and the first picture waited for it wherever the stream held less than the window:
-     *  always in a still world whose generation has no part yet. The page starts with what the stream has. */
+     *  in a generation's first seconds. The page starts with what the stream has. */
     constructor(fetch: ((from: number, to: number, limit: number, signal: AbortSignal) => Promise<Chunk[]>) | null, signal: AbortSignal, requiredSeconds = 4, deadlineMs = 5000) { this.fetch = fetch; this.signal = signal; this.requiredSeconds = requiredSeconds; this.deadlineMs = deadlineMs; }
     get loading() { return this.state === 'new' || this.state === 'loading'; }
     get enabled() { return this.state === 'ready'; }
