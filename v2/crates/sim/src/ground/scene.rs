@@ -2901,6 +2901,41 @@ pub fn within(ring: &[Xz], p: Xz, r: i64) -> bool {
     })
 }
 
+/// The room a body takes where it stands (#8145): what every question "is anyone in the way there?" is asked with, a
+/// put's, a build's and a seating's alike.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Room {
+    /// Its size class's, mm.
+    pub radius: i64,
+    /// How far over the ground something must be to be over its head, mm: its own height and what it floats at, as the
+    /// walkers' headroom has it, and never less than [`BODY_HIGH`], which their ground is cut to for everybody.
+    pub high: i64,
+}
+
+impl Room {
+    pub fn of(build: &replica::kinds::sizes::Build) -> Room {
+        Room {
+            radius: build.size.radius_mm(),
+            high: (build.height_mm + build.hover_mm).max(BODY_HIGH),
+        }
+    }
+
+    /// Whether a box from `y0` to `y1` is at the height of this body with its feet at `feet`, µm.
+    pub fn at_height(self, feet: i64, [y0, y1]: [i64; 2]) -> bool {
+        y1 > feet + BODY_LOW * 1000 && y0 < feet + self.high * 1000
+    }
+}
+
+/// A body of this radius, mm, no taller than [`BODY_HIGH`].
+impl From<i64> for Room {
+    fn from(radius: i64) -> Room {
+        Room {
+            radius,
+            high: BODY_HIGH,
+        }
+    }
+}
+
 /// The first body standing where `part` would be with the pose `place`, `turn` in the frame `to` (N19, #3341): a
 /// node `body` says is one (by its kind), whose centre, read in the frame of `ground`, lies within `radius` mm of a
 /// box of the part whose height span meets the body's ([`BODY_LOW`] to [`BODY_HIGH`] above its feet: a floating body's
@@ -2917,12 +2952,14 @@ pub fn stands_in(
     radius: i64,
     body: &dyn Fn(&str) -> bool,
 ) -> Result<Option<Id>, String> {
-    stands_in_but(tree, ground, part, to, place, turn, &|_| radius, body, &[])
+    let room = |_: Id| Room::from(radius);
+    stands_in_but(tree, ground, part, to, place, turn, &room, body, &[])
 }
 
 /// [`stands_in`], leaving out the bodies `but` (#5067: a crew's carriers who walk beside its part as it is set in
 /// will not stand where they stand now when it is seated; the seating is checked again, with them, when its track
-/// ends), each body judged with its own `radius` (mm: #7566, its size class's, as the walkers' map cuts round it).
+/// ends), each body judged with its own `room` (#7566, as the walkers' map cuts round its size class; #8145, to its
+/// own head).
 #[allow(clippy::too_many_arguments)]
 pub fn stands_in_but(
     tree: &Tree,
@@ -2931,7 +2968,7 @@ pub fn stands_in_but(
     to: Frame,
     place: Vec3,
     turn: Quat,
-    radius: &dyn Fn(Id) -> i64,
+    room: &dyn Fn(Id) -> Room,
     body: &dyn Fn(&str) -> bool,
     but: &[Id],
 ) -> Result<Option<Id>, String> {
@@ -2959,7 +2996,7 @@ pub fn stands_in_but(
         let Some(y) = w.pos.y.checked_sub(above) else {
             continue;
         };
-        if body_in(&boxes, Vec3 { y, ..w.pos }, radius(n.id())) {
+        if body_in(&boxes, Vec3 { y, ..w.pos }, room(n.id())) {
             return Ok(Some(n.id()));
         }
     }
@@ -2982,12 +3019,12 @@ pub fn stands_in_at(
 ) -> Result<bool, String> {
     let g = tree.handle(ground).ok_or("no such ground")?;
     let boxes = site_boxes(tree, g, part, to, place, turn)?;
-    Ok(body_in(&boxes, at, radius))
+    Ok(body_in(&boxes, at, radius.into()))
 }
 
-/// [`stands_in_at`] as the walkers' ground is cut round the part (#5547, [`super::cut_round`]): whether a body of
-/// `radius` mm whose feet are at `at` would be left off the ground once `part` stands with the pose `place`, `turn` in
-/// the frame `to`.
+/// [`stands_in_at`] as the walkers' ground is cut round the part (#5547, [`super::cut_round`]): whether a body that
+/// takes `room` (a radius in mm alone: one no taller than [`BODY_HIGH`]) with its feet at `at` would be left off the
+/// ground, or with the part too low over its head, once `part` stands with the pose `place`, `turn` in the frame `to`.
 #[allow(clippy::too_many_arguments)]
 pub fn cut_at(
     tree: &Tree,
@@ -2996,15 +3033,14 @@ pub fn cut_at(
     to: Frame,
     place: Vec3,
     turn: Quat,
-    radius: i64,
+    room: impl Into<Room>,
     at: Vec3,
 ) -> Result<bool, String> {
+    let room = room.into();
     let g = tree.handle(ground).ok_or("no such ground")?;
     let boxes = site_boxes(tree, g, part, to, place, turn)?;
     Ok(boxes.iter().any(|s| {
-        s.y1 > at.y + BODY_LOW * 1000
-            && s.y0 < at.y + BODY_HIGH * 1000
-            && super::cut_round(&s.ring, [at.x, at.z], radius)
+        room.at_height(at.y, [s.y0, s.y1]) && super::cut_round(&s.ring, [at.x, at.z], room.radius)
     }))
 }
 
@@ -3032,13 +3068,11 @@ pub fn site_boxes(
     Ok(boxes)
 }
 
-/// Whether a body of `radius` mm whose feet are at `p` meets one of `boxes`: its centre within `radius` of a box whose
-/// height span meets the body's ([`BODY_LOW`] to [`BODY_HIGH`] above its feet).
-fn body_in(boxes: &[Solid], p: Vec3, radius: i64) -> bool {
+/// Whether a body that takes `room` with its feet at `p` meets one of `boxes`: its centre within its radius of a box
+/// at its height ([`Room::at_height`]).
+fn body_in(boxes: &[Solid], p: Vec3, room: Room) -> bool {
     boxes.iter().any(|s| {
-        s.y1 > p.y + BODY_LOW * 1000
-            && s.y0 < p.y + BODY_HIGH * 1000
-            && within(&s.ring, [p.x, p.z], radius * 1000)
+        room.at_height(p.y, [s.y0, s.y1]) && within(&s.ring, [p.x, p.z], room.radius * 1000)
     })
 }
 
