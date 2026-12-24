@@ -2590,6 +2590,24 @@ const VIEWS_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 /// index it has 5 s (`history-keep.ts`), then gives one read of a bundle 30 s at most (`history-worker.ts`).
 const OLDER_KEPT: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// How often a world's saved history is weighed, and a step taken where it weighs more than it may ([`thinned`]).
+const WEIGHED_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// #10378: the most the world's saved minutes and the files of large grounds may weigh before the oldest hours keep only
+/// their first minute, `$WORLDD_HISTORY_MOST_BYTES`. No limit unless one is set: then nothing goes. A value that is not a
+/// number of bytes above 0 sets none, and is said once.
+fn history_most() -> Option<u64> {
+    let said = std::env::var("WORLDD_HISTORY_MOST_BYTES").ok()?;
+    let most = said.trim().parse::<u64>().ok().filter(|n| *n > 0);
+    if most.is_none() {
+        let _ = writeln!(
+            std::io::stderr(),
+            "worldd: WORLDD_HISTORY_MOST_BYTES is no number of bytes above 0: the public history has no limit"
+        );
+    }
+    most
+}
+
 /// Exact public keys only: private archive/source/checkpoint objects never enter the export tree.
 fn history_public_key(key: &str) -> bool {
     let number = |s: &str| {
@@ -3104,6 +3122,21 @@ impl Again {
             }),
         }
     }
+    /// #10378: the key of each copy of a large ground's file in the export directory, as [`Again::exported_bundles`].
+    fn exported_grounds(&self) -> Vec<String> {
+        let real_dir = |p: &std::path::Path| {
+            std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+        };
+        let under = self.public.join(archive::GROUNDS);
+        if !real_dir(&self.public) || !real_dir(&self.public.join("history")) || !real_dir(&under) {
+            return Vec::new();
+        }
+        let names = std::fs::read_dir(&under).into_iter().flatten().flatten();
+        names
+            .filter_map(|e| e.file_name().into_string().ok())
+            .map(|name| format!("{}{name}", archive::GROUNDS))
+            .collect()
+    }
     /// #8939: the key of each bundle copy in the export directory (`bundles/<day>/<name>`, not the day indexes),
     /// following no symlink; none when it cannot be read.
     fn exported_bundles(&self) -> Vec<String> {
@@ -3208,9 +3241,11 @@ impl Again {
                 self.settled(key, self.pending.newest(key), removed);
             }
         }
-        // With no complete list, any bundle's copy whose key the store no longer holds.
+        // With no complete list, the copy of any bundle, and of any file of a large ground (#10378), whose key the store no
+        // longer holds.
         if before.is_none() {
-            for key in self.exported_bundles() {
+            let copies = self.exported_bundles().into_iter();
+            for key in copies.chain(self.exported_grounds()) {
                 if history_public_key(&key) && listed.binary_search(&key).is_err() {
                     let removed = self.unplace(&key);
                     self.settled(&key, self.pending.newest(&key), removed);
@@ -3641,8 +3676,9 @@ impl Store for Again {
         let mut unanswered = false;
         let result = self
             .answered(|| {
-                // The private archive's keys do not say which process wrote them, and what is closed there stays.
-                if key.starts_with("archive/") {
+                // The private archive's keys do not say which process wrote them, and what is closed there stays. Nor does
+                // the mark of how far the history is thinned (#10378).
+                if key.starts_with("archive/") || key == archive::thin::KEPT {
                     self.still_ours()?;
                 }
                 let tried = match self.store.put(key, bytes, when) {
@@ -4478,6 +4514,8 @@ fn archive_parts(
     let mut reading = feed.place.ended > 0;
     // Whether older copies stayed when they were due ([`older_go`]).
     let mut kept = false;
+    // The history's limit, when it was last weighed, and whether the last step was refused ([`thinned`]).
+    let (most, mut weighed, mut refused) = (history_most(), None, false);
     loop {
         // A stop (#5731): what waits in the channel and the log is taken, the open window published as it stands
         // (not closed: a start after the stop goes on in it), and no part is taken after; the process ends by the
@@ -4553,6 +4591,41 @@ fn archive_parts(
             (fresh, viewed) = (false, std::time::Instant::now());
         }
         older_go(&mut a, std::time::Instant::now(), &mut kept);
+        if weighed.is_none_or(|at: std::time::Instant| at.elapsed() >= WEIGHED_EVERY) {
+            thinned(&mut a, most, &mut refused);
+            weighed = Some(std::time::Instant::now());
+        }
+    }
+}
+
+/// The world's saved history weighed, for `health.json`, and one step of its thinning where it weighs more than `most`
+/// ([`archive::Shelf::thin`], #10378). Its writes are tried until the store takes them, as every write of an index is: one
+/// whose answer is lost may have been done. Any other refusal is said once, the step is taken again the next time, and
+/// the saving goes on.
+fn thinned(a: &mut Archiver<Again>, most: Option<u64>, refused: &mut bool) {
+    match a.shelf.thin(most, Again::still_ours) {
+        Ok(is) => {
+            *refused = false;
+            let or_null = |n: Option<String>| n.unwrap_or_else(|| "null".into());
+            measures::HISTORY_KEPT.set_json(format!(
+                "{{\"minutes\":{},\"files\":{},\"bytes\":{},\"most_bytes\":{},\"thinned_to_us\":{},\"over\":{}}}",
+                is.minutes,
+                is.files,
+                is.bytes,
+                or_null(most.map(|n| n.to_string())),
+                or_null(is.thinned.map(|at| at.to_string())),
+                is.over
+            ));
+        }
+        Err(e) => {
+            if !std::mem::replace(refused, true) {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "worldd: the public history is not thinned for now, the saving goes on: {}",
+                    refusal(e)
+                );
+            }
+        }
     }
 }
 
@@ -8166,6 +8239,11 @@ mod tests {
 
         /// [`Staged::logging`], a life of the same world that goes another way from tick `alike` on.
         fn living(name: &str, fork: bool, most: usize, alike: u64) -> Staged {
+            Self::paced(name, fork, most, alike, 60)
+        }
+
+        /// [`Staged::living`], `every` ticks of 50 ms between two that are told.
+        fn paced(name: &str, fork: bool, most: usize, alike: u64, every: u64) -> Staged {
             use archive::script;
             use sim::checkpoint::{Blobs, Checkpoints};
             let dir = std::env::temp_dir().join(format!("{name}-{fork}-{}", std::process::id()));
@@ -8191,7 +8269,7 @@ mod tests {
                 ArchiveBase::read(w.header.stored(), &bytes).unwrap()
             });
             for t in 0..180u64 {
-                script::tick(&mut w, t * 60, if t < alike { 2 } else { 3 }, 30 * 20);
+                script::tick(&mut w, t * every, if t < alike { 2 } else { 3 }, 30 * 20);
             }
             let parts = made.borrow().clone();
             let most = most.min(parts.len());
@@ -8524,6 +8602,144 @@ mod tests {
             assert_eq!(stored, named, "fork {fork}: only what the index names");
             assert_eq!(again.pending.before(), None, "no start copied here");
             assert!(again.pending.lock().failed.is_empty(), "nothing is pending");
+            let _ = std::fs::remove_dir_all(&world.dir);
+        }
+    }
+
+    /// #10378: three hours of a world, a minute each: over its limit, the oldest hour but its first minute leaves the store
+    /// and the folder a minute after the index named it, a few at a time. Without a limit nothing goes. A store that
+    /// refuses the index, or a claim that is not answered, leaves all as it was, and the saving goes on. A start brings
+    /// nothing back, and takes a ground's file that the store no longer has out of the folder.
+    #[test]
+    fn i10378_an_hour_is_thinned_in_store_and_folder_and_a_start_brings_nothing_back() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        for fork in [false, true] {
+            let world = Staged::paced("archiver-thinned", fork, usize::MAX, u64::MAX, 1200);
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let public = world.dir.join("w").join("history");
+            let silent = Arc::new(AtomicBool::new(false));
+            let run = || {
+                let silent = Arc::clone(&silent);
+                let ours = move || match silent.load(SeqCst) {
+                    false => Ok(()),
+                    true => Err(Refusal {
+                        name: "store-error",
+                        detail: "staged: no answer".into(),
+                    }),
+                };
+                let store = Staged::store(&s, "w");
+                Again::new(store, public.clone(), world.header.stored().to_vec())
+                    .claimed(Box::new(ours))
+            };
+            std::fs::create_dir_all(world.dir.join("w")).unwrap();
+            let again = run();
+            again
+                .put("header", world.header.stored(), When::Absent)
+                .unwrap();
+            let start = |again: &Again| {
+                let mut a = world.open(again.clone()).unwrap();
+                for (n, p) in world.parts.iter().enumerate() {
+                    a.push(n as u64, p.clone()).unwrap();
+                }
+                a.publish_open().unwrap();
+                a
+            };
+            let mut a = start(&again);
+            // The bundles there, the same in the store and in the folder, and those the folder's indexes name.
+            let there = || {
+                let mut stored = again.list("bundles/").unwrap();
+                let indexes: Vec<String> =
+                    stored.extract_if(.., |k| k.ends_with("/index")).collect();
+                let stored: std::collections::BTreeSet<String> = stored.into_iter().collect();
+                assert_eq!(stored, again.exported_bundles().into_iter().collect());
+                let mut named = std::collections::BTreeSet::new();
+                for key in indexes {
+                    let bytes = std::fs::read(public.join(&key)).unwrap();
+                    let index = replica::history::DayIndex::read(&bytes).unwrap();
+                    named.extend(index.bundles.into_iter().map(|(_, k, _)| k));
+                }
+                assert!(named.is_subset(&stored), "the index names what is there");
+                (stored, named)
+            };
+            let says = |what: &str| {
+                let said = measures::HISTORY_KEPT.said();
+                assert!(said.contains(what), "{what} in {said}");
+            };
+            let began = std::time::Instant::now();
+            let at = |s: u64| began + std::time::Duration::from_secs(s);
+            let (mut refused, mut kept) = (false, false);
+            let all = there();
+            assert_eq!(all.0.len(), 180, "fork {fork}: a minute each");
+            thinned(&mut a, None, &mut refused);
+            older_go(&mut a, at(0), &mut kept);
+            assert_eq!(there(), all, "without a limit nothing goes");
+            says("{\"minutes\":180,\"files\":0,\"bytes\":");
+            says("\"most_bytes\":null,\"thinned_to_us\":null,\"over\":false}");
+
+            silent.store(true, SeqCst);
+            thinned(&mut a, Some(1), &mut refused);
+            assert!(refused && again.put(archive::thin::KEPT, b"", When::Absent).is_err());
+            assert!(again.get(archive::thin::KEPT).unwrap().is_none());
+            silent.store(false, SeqCst);
+            s.refuse_writes(usize::MAX, 403, "/bundles/");
+            for _ in 0..2 {
+                refused = false;
+                thinned(&mut a, Some(1), &mut refused);
+                assert!(refused, "the index is not written");
+            }
+            s.refuse_writes(0, 403, "");
+            older_go(&mut a, at(0), &mut kept);
+            older_go(&mut a, at(60), &mut kept);
+            assert_eq!(there(), all, "refused, nothing goes");
+            a.publish_open().unwrap();
+
+            thinned(&mut a, Some(1), &mut refused);
+            assert!(!refused);
+            let (stored, named) = there();
+            assert_eq!(stored, all.0, "a reader may still come for them");
+            let hour = all.1.len() - named.len();
+            assert!((55..60).contains(&hour), "fork {fork}: {hour} minutes go");
+            older_go(&mut a, at(100), &mut kept);
+            older_go(&mut a, at(159), &mut kept);
+            assert_eq!(there().0, all.0);
+            older_go(&mut a, at(160), &mut kept);
+            assert_eq!(there().0.len(), all.0.len() - archive::LET_GO_MOST);
+            thinned(&mut a, Some(1), &mut refused);
+            assert_eq!(there().1, named, "one hour is in hand at a time");
+            (0..3).for_each(|_| older_go(&mut a, at(161), &mut kept));
+            assert_eq!(there(), (named.clone(), named.clone()), "fork {fork}");
+            thinned(&mut a, Some(1), &mut refused);
+            assert_eq!(there().1, named, "the last whole hour stays");
+            says("\"most_bytes\":1,\"thinned_to_us\":3600000000,\"over\":true}");
+            assert!(!kept && again.pending.lock().failed.is_empty());
+            drop(a);
+
+            // A start: it copies what the store has, and makes no minute that the mark says is gone.
+            let orphan = format!("{}1220{}", archive::GROUNDS, "0a".repeat(32));
+            std::fs::create_dir_all(public.join(archive::GROUNDS)).unwrap();
+            std::fs::write(public.join(&orphan), b"of a minute that is gone").unwrap();
+            let next = run();
+            let a = start(&next);
+            next.restore_public().unwrap();
+            assert_eq!(there(), (named.clone(), named.clone()), "fork {fork}");
+            assert!(!public.join(&orphan).exists(), "the store has it no more");
+            drop(a);
+            // Nor does one in an empty folder, as after a restore: the mark lies in the store.
+            let folder = world.dir.join("restored").join("history");
+            std::fs::create_dir_all(world.dir.join("restored")).unwrap();
+            let restored = Again::new(
+                Staged::store(&s, "w"),
+                folder,
+                world.header.stored().to_vec(),
+            );
+            let a = start(&restored);
+            restored.restore_public().unwrap();
+            assert_eq!(there().0, named, "fork {fork}: restored");
+            let copied: std::collections::BTreeSet<String> =
+                restored.exported_bundles().into_iter().collect();
+            assert_eq!(copied, named, "fork {fork}: restored");
+            drop(a);
             let _ = std::fs::remove_dir_all(&world.dir);
         }
     }

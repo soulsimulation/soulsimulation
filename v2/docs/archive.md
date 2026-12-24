@@ -163,8 +163,22 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    happened, and a fork's 172 MB, more than a bundle may inflate to. A ground in more than 49 squares of 256 m, in a world whose header
    keeps tiles in blocks, stands there as its sheets' names, as in the viewers' stream, and a land edit as the new
    names (`replica::stream::named`). The sheets and squares are files of their own, `history/f/<hash>`, stored once
-   each. Nothing clears them away: they go only with the world's whole archive. Every other world's bundles are as
-   they were, byte for byte, and a bundle from before, its ground in it, is read as ever.
+   each. They go only with the minutes that need them (below), or with the world's whole archive. Every other world's
+   bundles are as they were, byte for byte, and a bundle from before, its ground in it, is read as ever.
+   **The oldest hours may be thinned (#10378).** Without a limit every minute stays for good. A world given one
+   (`WORLDD_HISTORY_MOST_BYTES`, [operations](../../docs/operations.md)) keeps every minute until its bundles and its
+   ground's files weigh more than it, each file counted as 16 KiB at least; then the oldest hour keeps its first
+   minute only, then the next (`Shelf::thin`, `v2/tools/archive/src/thin.rs`). The hour of the newest minute and the
+   one before it stay whole. When no hour is left to thin nothing more goes, and `health.json` says so.
+   A minute that stays needs no other: it holds the public state at its start. A ground's file goes when no minute that
+   stays needs it, from the first minute that named it to the last, and only after those minutes are gone.
+   The order: `history/kept`, the mark, says before which world time only the first minute of each hour is kept; then
+   the day's index is written without the others, its key 4 saying the same for that day; a minute later their bundles
+   go, a few with each pass of the archiver, and a minute after those the files. The archiver's thread does it, never
+   the clock's, one hour at a time, after it has asked for the world's claim. Every start goes by the mark as it makes
+   the history again, so it finishes what an end in the middle left and brings nothing back. The archive's objects and
+   the event index are never thinned: with the mark removed, a start makes every minute again, byte for byte.
+   A fork's history is its own: it is made from the fork's checkpoint, never from its parent's minutes.
 7. **No words.** A record holds text by reference only (`{21: id}`, T8 and K4), so objects and bundles do too. Words
    reach a viewer beside a reference, at delivery ([audience.md](audience.md) rule 8), never from history. The check
    decodes every object, record and bundle, refuses a reference with words beside it, and searches the bytes for every
@@ -175,7 +189,8 @@ a store path inside a value is a byte string, since text in v2 is always a name.
 8. **A seek** (`archive::seek`, applied by `replica::history::seek::state_at`, which builds for WASM) gives the public
    state at world time `t`: it reads the day's bundle index, takes the last bundle that starts at or before `t` (a
    day with none, or with no index after a still day, sends it to the day before, back to the newest day that has
-   one: a year at most, never before day 0), inflates it, checks it by the SHA-256 the index names,
+   one: a year at most, never before day 0; in a thinned hour that is the hour's first minute, and the index's key 4
+   says that more happened after it), inflates it, checks it by the SHA-256 the index names,
    and applies the bundle's records up to `t` on its snapshot. Two requests, nothing kept between seeks. The state is
    the history level's: motion samples less than a second apart are thinned (rule 5).
 9. **The event index** is a view, keyed by audience; only the public audience's (`everyone`) is built. Each public
