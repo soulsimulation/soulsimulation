@@ -1,0 +1,47 @@
+name: trial-10179-walk
+on:
+  push:
+    branches: [trial/10179-walk]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo fmt --all; f=$?
+          echo "FMT-PATCH-BEGIN"; git diff | gzip -9 | base64 -w 160; echo "FMT-PATCH-END"
+          node tools/arch/check.mjs 2>&1 | tail -20; k=${PIPESTATUS[0]}
+          cargo test -p replica roam -- --nocapture 2>&1 | tail -80; a=${PIPESTATUS[0]}
+          cargo test -p replica 2>&1 | grep -v "^test .*ok$" | grep -E "FAILED|panicked|failed|error|test result" | tail -40; b=${PIPESTATUS[0]}
+          cargo clippy -p replica -p wasm-load --all-targets -- -D warnings 2>&1 | tail -60; c=${PIPESTATUS[0]}
+          cargo clippy -p replica --target wasm32-unknown-unknown -- -D warnings 2>&1 | tail -30; w=${PIPESTATUS[0]}
+          v=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$v" --locked --root target/tools --quiet 2>&1 | tail -5
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors 2>&1 | tail -5
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm 2>&1 | tail -5
+          cargo run --release -p wasm-load --quiet -- roam 1000 > target/wasm-load/roam.jsonl; x=$?
+          node tools/wasm-load/roam.mjs target/wasm-load/pkg target/wasm-load/roam.jsonl; d=$?
+          ls -l target/wasm-load/pkg/replica_bg.wasm
+          echo "EXITS fmt=$f arch=$k roam=$a replica=$b clippy=$c wasmclippy=$w native=$x same=$d"
+          test "$f$k$a$b$c$w$x$d" = 00000000
