@@ -30,15 +30,16 @@
 //! - **Only a crew takes, only a part, only one nobody else has** ([`Assembly::take`]): the activity must be a kind
 //!   a standing part admits as its holders (`part.not-a-crew`), the thing a part B18 reads (`part.not-a-part`), not in
 //!   a body's hand (`part.in-a-hand`), not riding or held by another activity (`part.held-by-another`), within
-//!   its carriers' standing reach (`reach.too-high`), and every carrier within reach of its own hold
-//!   (`part.grip-out-of-reach`, naming the carrier).
+//!   its carriers' standing reach (`reach.too-high`; #9142: at its end, those who hold it there, on whatever level
+//!   they stand), and every carrier within reach of its own hold (`part.grip-out-of-reach`, naming the carrier).
 //! - **Put from close by** (`part.out-of-reach` beyond [`PUT_REACH`] of where the part goes): the set-in track is
 //!   short and straight.
 //! - **A seating refused at its track's end or at its commit** stops where its track has it then, and goes back along
 //!   a straight track to where its set-in started ([`Assembly::stop`]); there it is handed back to the crew's carry
 //!   ([`Assembly::returned`]), and the crew may put again. The part never leaves its crew's slot. While a part is on its
 //!   way in or back, or its seating waits for its commit, its crew is not left (`crew.setting-in`, `crate::engine`;
-//!   one apart from it may leave a way in, #9274);
+//!   one apart from it may leave a way in, #9274, and while the part would hang without it, it holds on until others
+//!   have the part, #9142);
 //!   otherwise a leave breaks the carry off and the part is set down where it is (C3), so no part goes with an
 //!   activity that ends.
 //!
@@ -257,7 +258,7 @@ pub struct Setting {
     pub(crate) blocked: Option<Stated>,
     /// Whether its last step on the way back was refused: it stands until what is in its way leaves.
     pub(crate) halted: bool,
-    explicit: bool,
+    pub(crate) explicit: bool,
     /// An explicit fit returning to its carriers. Only uninterrupted refusals count.
     pub(crate) refused_return: Option<(Micros, Stated)>,
     /// Only the optional landing retry is paced, never the return itself.
@@ -2664,6 +2665,27 @@ impl Setting {
     fn drop_hold(&mut self, gone: Id) {
         self.taken.retain(|t| t.0 != gone);
         self.above.retain(|a| a.0 != gone);
+    }
+
+    /// Whether members apart from its crew take hold of its part on the way (#9131).
+    pub(crate) fn handed(&self) -> bool {
+        !self.taken.is_empty()
+    }
+
+    /// Who holds its part on the way in, and when: its crew `carriers` and those apart ([`Setting::taken`]).
+    fn dues(&self, carriers: &[Id]) -> Vec<crate::held_way::Due> {
+        let let_go = |b: &Id| self.fed.iter().find(|l| l.0 == *b).map(|l| l.1);
+        let own = carriers.iter().map(|b| crate::held_way::Due {
+            body: *b,
+            from: self.t0,
+            until: let_go(b),
+        });
+        let apart = self.taken.iter().map(|t| crate::held_way::Due {
+            body: t.0,
+            from: t.2,
+            until: t.3,
+        });
+        own.chain(apart).collect()
     }
 
     /// How far over its crew's feet its part may be seated ([`reach_of`]): by those who hold it to the end now.
@@ -6167,7 +6189,7 @@ impl Assembly {
         for (s, end, _, start) in self.returning.values_mut() {
             // A blocked step delays both clocks. Shifting only the end of a straight
             // return changes its interpolation fraction and the load creeps ahead.
-            if s.explicit {
+            if s.explicit || s.handed() {
                 let blocked = if s.paused.is_some() {
                     Some(refusal("part.way-back-held", "a carrier cannot walk back beside the part. Clear the path or restore the footing").into())
                 } else {
@@ -6365,20 +6387,7 @@ impl Assembly {
         let Some(s) = self.setting.get_mut(&activity) else {
             return Ok(());
         };
-        let let_go = |b: &Id| s.fed.iter().find(|l| l.0 == *b).map(|l| l.1);
-        let holds: Vec<crate::held_way::Due> = carriers
-            .iter()
-            .map(|b| crate::held_way::Due {
-                body: *b,
-                from: s.t0,
-                until: let_go(b),
-            })
-            .chain(s.taken.iter().map(|t| crate::held_way::Due {
-                body: t.0,
-                from: t.2,
-                until: t.3,
-            }))
-            .collect();
+        let holds = s.dues(carriers);
         let borne = |t: Micros| bears(s.on(t));
         crate::held_way::without(&holds, gone, carriers.len(), s.ticks_from(now), &borne).map_err(
             |(t, n)| {
@@ -6401,10 +6410,72 @@ impl Assembly {
         Ok(())
     }
 
-    /// Where crew `activity`'s part, on its way in, was held as its track started, and the ground and the node it is
-    /// set in on.
-    pub fn setting_from(&self, activity: Id) -> Option<(Vec3, Id, Id)> {
-        let s = self.setting.get(&activity)?;
+    /// #9142: whether `body`, apart from crew `activity`, holds its part on its way in at `now` and has to go on holding
+    /// it: without it too few would hold the part somewhere on the rest of the way, and somewhere on the way back too.
+    /// The crew is `carriers`, and only `members` hold (one may have left since the last tick); `bears` as for
+    /// [`Assembly::goes_on_without`].
+    pub fn has_to_hold(
+        &self,
+        activity: Id,
+        body: Id,
+        (carriers, members): (&[Id], &[Id]),
+        now: Micros,
+        bears: &dyn Fn((Vec3, Quat)) -> bool,
+    ) -> bool {
+        let Some(s) = self.setting.get(&activity) else {
+            return false;
+        };
+        if !s.takes(now).contains(&body) {
+            return false;
+        }
+        let mut holds = s.dues(carriers);
+        holds.retain(|h| members.contains(&h.body));
+        let borne = |t: Micros| bears(s.on(t));
+        let fails = |times: Vec<Micros>| {
+            crate::held_way::without(&holds, body, carriers.len(), times, &borne).is_err()
+        };
+        let tick = sim::activity::carry::HOIST_TICK;
+        let back = (0..).map(|k| now - k * tick).take_while(|t| *t >= s.t0);
+        fails(back.collect()) && fails(s.ticks_from(now).collect())
+    }
+
+    /// #9142: whether crew `activity`'s part is on its way back from a way in on which members apart took hold.
+    pub(crate) fn handed_back(&self, activity: Id) -> bool {
+        self.returning
+            .get(&activity)
+            .is_some_and(|r| r.0.handed())
+    }
+
+    /// #9142: ends crew `activity`'s way back where its part is now, its node handed over there, at rest: what the
+    /// caller does with the part is its own. None when it is on no way back, or that could not be written.
+    pub(crate) fn end_return(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        now: Micros,
+    ) -> Option<(Setting, Vec<Effect>)> {
+        let (s, ..) = self.returning.get(&activity)?;
+        let (ground, here) = (s.ground, s.checked.1);
+        let owners = (Owner::Mover, Owner::Mover);
+        match self.hand_off(tree, now, activity, ground, owners, here, Vec3::ZERO) {
+            Ok(effects) => {
+                let (s, ..) = self.returning.remove(&activity)?;
+                self.ended(activity);
+                Some((s, effects))
+            }
+            Err(r) => {
+                eprintln!("worldd: a way back was not ended: {r}");
+                self.seating.parts.clear();
+                None
+            }
+        }
+    }
+
+    /// Where crew `activity`'s part, on its way in or back, was held as its track started, and the ground and the node
+    /// it is set in on.
+    pub fn way_from(&self, activity: Id) -> Option<(Vec3, Id, Id)> {
+        let back = || self.returning.get(&activity).map(|r| &r.0);
+        let s = self.setting.get(&activity).or_else(back)?;
         Some((s.start.0, s.ground, s.target.to.node))
     }
 
