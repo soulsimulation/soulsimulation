@@ -2641,6 +2641,14 @@ impl Slots {
         true
     }
 
+    /// The places of `thing` bodies are settled in: the slot of each, and which of the slot's places it is.
+    pub fn settled_on(&self, thing: Id) -> Vec<(u64, u32)> {
+        self.held_on(thing)
+            .filter(|(_, h)| matches!(h.state, State::Seated(_)))
+            .map(|(k, _)| (k.1, k.2))
+            .collect()
+    }
+
     /// Each hold of a place of `thing`.
     fn held_on(&self, thing: Id) -> impl Iterator<Item = (&Spot, &Hold)> {
         self.held.range((thing, 0, 0)..=(thing, u64::MAX, u32::MAX))
