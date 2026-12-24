@@ -167,7 +167,7 @@ const MIRROR = /* glsl */`
 	vec3 cRay = transformDirectionByInverseViewMatrix( reflect( - geometryViewDir, geometryClearcoatNormal ), viewMatrix );
 	// the ground's own light comes on top, looked up straight below: the soft picture has the sky's in it down to well under the horizon, and undimmed with the ground's it would be a bright line
 	vec3 cGround = textureLod( envMap, envMapRotation * vec3( 0.0, - 1.0, 0.0 ), roughnessToMip( 0.5 ) ).rgb * envMapIntensity;
-	vec3 cSeen = clearcoatRadiance * uCeramicMirror.x + cGround * ( uCeramicMirror.y - uCeramicMirror.x ) * smoothstep( - 0.1, 0.6, - cRay.y );
+	vec3 cSeen = clearcoatRadiance * uCeramicMirror.x + cGround * max( 0.0, uCeramicMirror.y - uCeramicMirror.x ) * smoothstep( - 0.1, 0.6, - cRay.y );
 	if ( uCeramicMirror.z * uMirrorMiddle.w > 0.0 ) {
 		vec3 cFrom = ( vEdenNightWorld - uMirrorMiddle.xyz ) / uMirrorSpan, cOutward = normalize( cFrom / uMirrorSpan + 1e-6 );
 		float cIn = max( smoothstep( - 0.1, 0.35, - dot( cRay, cOutward ) ), 1.0 - smoothstep( 0.5, 0.85, length( cFrom ) ) );
