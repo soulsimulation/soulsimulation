@@ -496,10 +496,10 @@ function footSea(m: WorldModel, wet: { from: number; to: number } | null): V2[] 
 /** `sea`: how many corners that sea has (0: water by bearing only). */
 const PANO_VERT = (sea: number) => /* glsl */`
 attribute vec3 color;
-${sea ? 'attribute vec3 water;\nvarying vec3 vWater;\n' : ''}attribute vec4 far;       // x: distance (m; < 0 = skirt row: fraction of the horizon distance), y: haze multiplier, z: depth layer, w: how much of it covers what lies behind (left out, it is 1)
+${sea ? 'attribute vec3 water;\nvarying vec3 vWater;\n' : ''}attribute vec4 far;       // x: distance (m; < 0 = skirt row: fraction of the horizon distance), y: haze multiplier, z: depth layer, w: how much of it covers what lies behind (left out, it is 1); 2 more on a mountain's rock
 uniform float uBase, uK, uSkirtMin, uSkyDepth;
 varying vec3 vColor;
-varying float vD, vHz, vW, vThere, vGoes;
+varying float vD, vHz, vW, vThere, vGoes, vRises;
 varying vec3 vFarTo;
 void main(){
   // orthographic views (maps) draw no panorama
@@ -518,7 +518,7 @@ void main(){
   float zn = ${FAR_DEPTH} + (far.z < 0.0 ? ${BEHIND.foot.toExponential()} : -far.z * ${RANGE_STEP.toExponential()});
   p.z = zn * p.w;
   gl_Position = p;
-  vColor = color; vD = D; vHz = far.y; vW = far.z < 0.0 ? -far.z - 0.5 : 1.0; vThere = far.w; vGoes = far.z > 0.0 ? 0.0 : D; vFarTo = wp - cameraPosition;${sea ? ' vWater = water;' : ''}
+  vColor = color; vD = D; vHz = far.y; vW = far.z < 0.0 ? -far.z - 0.5 : 1.0; vThere = far.w; vGoes = far.z > 0.0 ? 0.0 : D; vRises = e + 2.0 * sqrt(camH * uK); vFarTo = wp - cameraPosition;${sea ? ' vWater = water;' : ''}
 }`;
 const PANO_FRAG = (sea: number) => /* glsl */`
 uniform vec3 fogColor;
@@ -527,7 +527,7 @@ uniform vec3 uHaze;
 uniform float uVis, uLight, uNearCap;
 uniform vec3 uGroundLit;
 varying vec3 vColor;
-varying float vD, vHz, vW, vThere, vGoes;
+varying float vD, vHz, vW, vThere, vGoes, vRises;
 varying vec3 vFarTo;
 ${sea ? `varying vec3 vWater;
 uniform vec2 uSea[${sea}];
@@ -553,7 +553,9 @@ void main(){
   // the long-range haze, then the scene's own air (the same exp² fog as every lit thing, up to the view's reach)
   float farF = (1.0 - exp(-vD / uVis)) * vHz;
   c = mix(c, uHaze * uLight, clamp(farF, 0.0, 0.94));
-  gl_FragColor = vec4(c, vThere);
+  // the foot of a mountain is thin where the land before the horizon lies behind it; from the horizon's line up there is only sky
+  // behind, and rock is solid (red walls 63 km off stood on a band of blue)
+  gl_FragColor = vec4(c, vThere > 1.5 ? mix(min(vThere - 2.0, 1.0), 1.0, smoothstep(-0.004, 0.0, vRises)) : vThere);
   #include <colorspace_fragment>
   // three mixes fog after the output conversion (fog_fragment follows colorspace_fragment): do the same, so the
   // panorama's foot and the far land meet in one colour
@@ -637,7 +639,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
       let base = mix(r.c, mul(r.c, 1.15), Math.min(1, my / r.h));
       if (r.c2) base = mix(base, r.c2, strata(my, mb));
       const tone = (k: number): RGB => mul(base, lit * gully * (k === 0 ? 0.9 : 1));
-      for (const [v, k] of [[a, ka], [b2, kb], [c, kc]] as const) vert(v.b, v.y, tone(k), r.d, hzOf(k), layer, k || held ? 1 : FOOT);
+      for (const [v, k] of [[a, ka], [b2, kb], [c, kc]] as const) vert(v.b, v.y, tone(k), r.d, hzOf(k), layer, goesOn ? (k || held ? 3 : 2 + FOOT) : 1);
     };
     for (let i = 0; i < n; i++) for (let k = 0; k < FR.length - 1; k++) {
       const a = grid[i][k], b2 = grid[i + 1][k], c = grid[i][k + 1], d = grid[i + 1][k + 1];

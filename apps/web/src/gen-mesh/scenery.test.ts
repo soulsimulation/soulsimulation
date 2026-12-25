@@ -148,7 +148,7 @@ test('a level surface is cut along rings and spokes and keeps its outline and it
 test('panorama/1: a range thins out over the plain before its foot, and the page reads its place from its rock (#10677)', () => {
   const g = (build(world(), 'panorama/1').obj.children[0] as THREE.Mesh).geometry, far = g.attributes.far, p = g.attributes.position; assert.equal(far.itemSize, 4);
   const first = new Map<number, number>(); let clear = 0, thin = 0;
-  for (let i = 0; i < far.count; i++) { const l = far.getZ(i); if (l <= 0) { assert.equal(far.getW(i), 1); continue; } if (!first.has(l)) first.set(l, far.getX(i)); if (p.getY(i) > 0) assert.equal(far.getX(i), first.get(l)); else { assert.ok(far.getX(i) <= first.get(l)! && far.getX(i) >= first.get(l)! * 0.69); thin++; if (far.getW(i) === 0) clear++; } }
+  for (let i = 0; i < far.count; i++) { const l = far.getZ(i); if (l <= 0) { assert.equal(far.getW(i), 1); continue; } if (!first.has(l)) first.set(l, far.getX(i)); if (p.getY(i) > 0) { assert.equal(far.getX(i), first.get(l)); assert.equal(far.getW(i), 3, 'rock says that it is rock'); } else { assert.ok(far.getX(i) <= first.get(l)! && far.getX(i) >= first.get(l)! * 0.69); thin++; if (far.getW(i) === 0) clear++; } }
   assert.ok(clear > 500 && thin > clear, `${clear} ${thin}`);
 });
 
