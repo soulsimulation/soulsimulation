@@ -3297,7 +3297,7 @@ impl Engine {
         let on_stock = on_floor_of(tree, stock, foot(on).into_iter());
         let refusal = match on_stock {
             Some(_) => sim::structure::on_part(tree, stock, on, false),
-            None => part_blocked(tree, &self.closed, on, stock),
+            None => part_blocked(tree, &self.closed, on, stock, "lifted"),
         };
         if !up {
             return Err(refusal);
@@ -8494,7 +8494,8 @@ impl Engine {
     ) -> Vec<u64> {
         let row = || {
             let ph = tree.handle(plan)?;
-            let kind = tree.node(ph)?.kind().as_str();
+            let site = tree.node(ph)?;
+            let kind = site.kind().as_str();
             let admits = &self.rules.kinds.get(kind)?.slots;
             let joins = |n| -> Option<BTreeSet<&str>> {
                 let to = self.place_entry(kind, n)?.get("joins")?.arr()?.iter();
@@ -8731,6 +8732,7 @@ impl Engine {
             .get(&crew)
             .filter(|l| l.walk == m.intent && l.front == m.body)
             .and_then(|l| l.goal);
+        let ended_off = led_goal.filter(|g| b.retrying_place(crew, m.body, *g));
         let mut given_up = None;
         // A failed station walk records the person on that walk. None inside Some means that
         // no outside body may be named. Neither case can fall back to a nearer bystander.
@@ -9085,7 +9087,12 @@ impl Engine {
             goal: (plan, slot),
             lifted: carry.track.first().map_or(0, |s| s.0),
         };
-        match self.on_route(tree, &b.runner.controller, crew, errand, (front, back), now) {
+        let (c, at) = (&b.runner.controller, (front, back));
+        // #9142: from where its walk ended off a pose of its way, it goes on to the next.
+        if let Some(pose) = ended_off {
+            self.past_off(tree, c, crew, errand, at, pose);
+        }
+        match self.on_route(tree, c, crew, errand, at, now) {
             Next::Free => {}
             Next::Wait => return Ok(None),
             Next::Go(point, face) => return Ok(Some(ApproachWalk::Leg(m, ground, point, face))),
