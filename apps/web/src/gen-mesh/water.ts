@@ -7,6 +7,9 @@ import * as THREE from 'three';
 
 const shared = { uTime: { value: 0 }, uViewEnd: { value: 1e9 } };
 let last = -1;
+/** #10836: a colour made no brighter than `most`, all three channels by one factor. Limited channel by channel, an orange glint lost
+ *  its red first, then its green, and drew as stripes of other hues. */
+export const SAME_HUE_GLSL = `vec3 sameHue(vec3 c, vec3 most){ const vec3 eye = vec3(0.2126, 0.7152, 0.0722); return c * min(1.0, dot(most, eye) / max(dot(c, eye), 1e-4)); }`;
 /** Advance the shared water clock (idempotent within a frame). */
 export function tickWater(nowMs = performance.now()) { if (nowMs !== last) { last = nowMs; shared.uTime.value = nowMs / 1000; } }
 
@@ -18,9 +21,6 @@ export const LET_GO = [0.84, 0.99] as const;
 /** #10526: how far the scene's air greys such water: as far as it greys the panorama that goes on behind it
  *  (scenery.mesh.ts, uNearCap), or a pale band of its own lay across the sea before the horizon. */
 export const AIR_CAP_M = 2100;
-/** #10836: a colour made no brighter than `most`, all three channels by one factor. Limited channel by channel, an orange glint lost
- *  its red first, then its green, and drew as stripes of other hues. */
-export const SAME_HUE_GLSL = `vec3 sameHue(vec3 c, vec3 most){ const vec3 eye = vec3(0.2126, 0.7152, 0.0722); return c * min(1.0, dot(most, eye) / max(dot(c, eye), 1e-4)); }`;
 const LET_GO_GLSL = `{ vec2 wo = cameraPosition.xz - uBed.xy, wr = vWaterWorld.xz - cameraPosition.xz; float wa = max(dot(wr, wr), 1.0), wb = dot(wo, wr), wd = length(vWaterWorld - cameraPosition);
   float bedEnd = (sqrt(max(wb * wb - wa * (dot(wo, wo) - uBed.z * uBed.z), 0.0)) - wb) / wa * wd;
   diffuseColor.a *= 1.0 - smoothstep(clamp(bedEnd, ${LET_GO[0]} * uViewEnd, 0.97 * uViewEnd), ${LET_GO[1]} * uViewEnd, wd); }`;
