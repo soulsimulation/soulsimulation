@@ -1751,6 +1751,51 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
         }
         println!("pair {seed}:{a}:{b} at rest from tick {t0}");
     }
+    // PROBE (never merged): every pair at rest too near, each body's rows with the link it is carried across, its events and
+    // orders, from 5 s before to 20 s after.
+    if std::env::var("N42_SEEDS").is_ok() {
+        let mut across: BTreeMap<(usize, i64), String> = BTreeMap::new();
+        for rec in recover(&s.run.store.0.lock().unwrap().bytes.clone()).unwrap().records {
+            if sim::recorder::is_input(&rec) { continue; }
+            let p = Part::read(&rec).unwrap();
+            let Some(Value::Uint(t)) = p.rest.get(&answers::TICK) else { continue };
+            if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+                for v in rows {
+                    let Some((b, ..)) = worldd::bodies::read_row(v) else { continue };
+                    let c = b.counter() as usize;
+                    if b.scope() != Scope([0x65; 16]) || c < 1 || c > n { continue; }
+                    if let Some((l, along)) = worldd::bodies::read_link(v) {
+                        across.insert((c - 1, *t as i64), format!("across {} at {}", replica::world_model::show(l), along));
+                    }
+                }
+            }
+        }
+        for &(a, b, mm, t) in &m.rest_pairs {
+            println!("N42 pair seed {seed}: {a} ({}) and {b} ({}) {mm} mm at tick {t}", s.sizes[a].name(), s.sizes[b].name());
+            for k in [a, b] {
+                for o in orders.iter().filter(|o| o.body == k && o.sent <= t + 400 && o.answered.as_ref().is_none_or(|(u, _)| *u >= t - 100)) {
+                    println!("N42 {seed}:{k} order {:?} to {} sent {} answered {:?}", o.verb, o.place, o.sent, o.answered);
+                }
+                for (u, name, fields) in events_on(s, k, t - 100, t + 400) {
+                    println!("N42 {seed}:{k} tick {u} event {name} {}", fields.chars().take(300).collect::<String>());
+                }
+                let mut last = None;
+                for r in tr[k].iter().filter(|r| r.tick >= t - 100 && r.tick <= t + 400) {
+                    let c = across.get(&(k, r.tick)).cloned().unwrap_or_default();
+                    println!("N42 {seed}:{k} tick {} at ({}, {}, {}) in {} {c}{}", r.tick, r.at.x / 1000, r.at.y / 1000, r.at.z / 1000, replica::world_model::show(r.frame),
+                        last.filter(|l| r.tick - l > 1).map_or(String::new(), |l| format!(" after {} still", r.tick - l - 1)));
+                    last = Some(r.tick);
+                }
+                for (j, rows) in tr.iter().enumerate().filter(|(j, _)| *j != a && *j != b) {
+                    if let Some(r) = rows.iter().take_while(|r| r.tick <= t).last()
+                        && let Some(me) = tr[k].iter().take_while(|r| r.tick <= t).last()
+                        && dist(r.at, me.at) < 1_500_000 {
+                        println!("N42 {seed}:{k} beside it at tick {t}: {j} ({}) at ({}, {}) {} mm, last moved {}, seated {}", s.sizes[j].name(), r.at.x / 1000, r.at.z / 1000, dist(r.at, me.at) / 1000, r.tick, r.seated);
+                    }
+                }
+            }
+        }
+    }
     // `CROWD_GATE_TRACE=rest` prints each pair at rest too near (bar 4) with each body's last orders before it, and
     // where both stood over the 20 s before it, each second.
     if std::env::var("CROWD_GATE_TRACE").ok().as_deref() == Some("rest") {
@@ -2264,6 +2309,9 @@ fn crowd_gate() {
             if pair_traced().is_some_and(|p| p.0 != seed) {
                 continue;
             }
+            if std::env::var("N42_SEEDS").is_ok_and(|v| !v.split(' ').any(|x| x.parse() == Ok(seed))) {
+                continue;
+            }
             let t0 = std::time::Instant::now();
             let m = run_scene(&e, scene, seed);
             println!(
@@ -2272,7 +2320,7 @@ fn crowd_gate() {
                 m.digest,
                 t0.elapsed().as_secs_f64()
             );
-            if seed == from && pair_traced().is_none() {
+            if seed == from && pair_traced().is_none() && std::env::var("N42_SEEDS").is_err() {
                 let again = run_scene(&e, scene, seed);
                 digests.push((seed, m.digest.clone(), again.digest.clone()));
             }
