@@ -14,7 +14,8 @@ export const DEFAULT_LOOK: LookValues = {
   // the ground sends light back up; a room keeps a light of its own
   bounce: { strength: 1, lamps: 0.5, roofs: 1, rooms: 1.25 },
   // shade where things meet
-  occlusion: { strength: 1.35, fine: 0.334, wideReach: 4, wide: 0.9, contactReach: 0.35, contact: 1.3, thickness: 1 },
+  occlusion: { strength: 1.35, fine: 0.334, wideReach: 4, wide: 0.9, contactReach: 0.35, contact: 1.3, thickness: 1,
+    marks: ['tire-tracks *'], markLight: 0.75 },
   // panes: clear in the middle, bright at a slant
   subjects: { glass: ['is:glass'] },
   glass: { centre: 0.35, rim: 1.6, power: 3 },

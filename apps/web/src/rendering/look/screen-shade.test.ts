@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import type { Daylight } from '../../daylight.ts';
 import { LookNext } from './index.ts';
+import { DEFAULT_LOOK } from './presets.ts';
 import { screenShade, shadeLean, shadeScale } from './screen-shade.ts';
 import { sceneFinish } from '../WorldLook.ts';
 
@@ -37,4 +38,16 @@ void test('a sharp screen costs no more, and a page that had to draw fewer pixel
   assert.deepEqual([0.7, 1, 2].map((ratio) => shadeScale(ratio, 0.5)), [0.5, 0.5, 0.25]);
   const { look, draw, filled } = view(true, 2); look.values({ occlusion: { strength: 1 } }); draw(); assert.equal(filled[0], '40x20'); look.dispose();
   assert.deepEqual([shadeLean('auto', 1, false), shadeLean('auto', 0.85, false), shadeLean('auto', 0.85, true), shadeLean('full', 0.5, false), shadeLean('lean', 2, true)], [false, true, false, false, true]);
+});
+
+void test('wheel tracks stay readable: with the soft shading they are drawn darker, and nothing else is', () => {
+  const { look, scene } = view(true), mark = new THREE.MeshStandardMaterial(), land = new THREE.MeshStandardMaterial();
+  for (const [name, m] of [['tire-tracks camp-tracks', mark], ['entity-terrain 0,0', land]] as const) { const mesh = new THREE.Mesh(new THREE.BufferGeometry(), m); mesh.name = name; scene.add(mesh); }
+  const text = (m: THREE.Material) => { const s = { vertexShader: '', fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0]; m.onBeforeCompile(s, null as unknown as THREE.WebGLRenderer); return s.fragmentShader; };
+  const { marks, markLight } = DEFAULT_LOOK.occlusion!; assert.ok(markLight! > 0.5 && markLight! < 1);
+  look.set(false); look.set(true); // it looks through the scene when it comes on
+  look.values({ occlusion: { strength: 1, marks, markLight } });
+  assert.match(text(mark), /#include <color_fragment>\s+diffuseColor\.rgb \*= uMarkLight;/); assert.ok(!text(land).includes('uMarkLight'));
+  look.values({ occlusion: { strength: 0, marks, markLight } }); assert.ok(!text(mark).includes('uMarkLight'), 'the page\'s own shading does it there');
+  look.dispose();
 });
