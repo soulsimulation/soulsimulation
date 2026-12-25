@@ -1,0 +1,28 @@
+name: trial rdt2 crowds
+on:
+  push:
+    branches: ["trial/rdt2-10784*"]
+permissions:
+  contents: read
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [c7f7b99278, 3d5acb0f6285e380563ea34b98d94a5b538aa678, 584d1b2a68820ab35133d330b8418990b1f2fddb]
+        part: ["rdt_a rdt_b", "rdt_c rdt_g rdt_h", "rdt_d rdt_e rdt_f"]
+    name: ${{ matrix.tree }} ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env: { CARGO_INCREMENTAL: "0", CARGO_PROFILE_RELEASE_DEBUG: "0" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - run: |
+          cp v2/crates/sim/tests/rdt_10784.rs "$RUNNER_TEMP/t.rs"
+          git checkout -q ${{ matrix.tree }}
+          cp "$RUNNER_TEMP/t.rs" v2/crates/sim/tests/rdt_10784.rs
+          cd v2; rustup toolchain install 1.94.0 --profile minimal --no-self-update
+          cargo test --release --locked -p sim --test rdt_10784 --no-run || exit 1
+          for p in ${{ matrix.part }}; do timeout 2400 cargo test --release --locked -p sim --test rdt_10784 "$p" -- --nocapture --test-threads 1 2>&1 | grep -vE '^\s*$'; done
+          true
