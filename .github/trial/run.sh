@@ -39,6 +39,35 @@ case $PART in
       cargo test -p worldd --test edit_served $f 2>&1 | grep -v "\.\.\. ok$" | tail -60 || red $f
     done
     ;;
+  undo)
+    T check
+    cargo clippy -p sim --all-targets -- -D warnings 2>&1 | grep -v "Compiling\|Checking\|Download" | tail -150 || red clippy
+    T tests
+    cargo test -p sim --lib undo -- --nocapture 2>&1 | grep -v "\.\.\. ok$" | tail -150 || red undo
+    T worldd
+    cargo clippy -p worldd --all-targets -- -D warnings 2>&1 | grep -v "Compiling\|Checking\|Download" | tail -200 || red clippy-worldd
+    cargo test -p worldd --lib undo 2>&1 | grep -v "\.\.\. ok$" | tail -60 || red said
+    cargo test -p worldd --test edit_served operator -- --nocapture 2>&1 | tail -80 || red operator
+    cargo test -p worldd --test edit_served undo 2>&1 | grep -v "\.\.\. ok$" | tail -80 || red served-undo
+    cargo test -p worldd --test edit_served redo 2>&1 | grep -v "\.\.\. ok$" | tail -80 || red served-redo
+    ;;
+  back)
+    OLDER_WORLDD=$(tools/older-worldd.sh "$(mktemp -d)") || red fetch
+    export OLDER_WORLDD
+    cargo test -p worldd --test edit_served goes_back_to_an_older -- --ignored --nocapture 2>&1 | tail -80 || red back
+    ;;
+  page)
+    cd ..
+    corepack enable
+    pnpm install --frozen-lockfile --ignore-scripts 2>&1 | tail -5 || red install
+    T types
+    pnpm --filter @souls/web exec tsc --noEmit -p . 2>&1 | tail -40 || red types
+    T tests
+    node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/v2-engine/kept-edits.test.ts apps/web/src/v2-engine/creator-socket.test.ts \
+      apps/web/src/v2-engine/creator-press.test.ts apps/web/src/v2-engine/edit-log.test.ts apps/web/src/god-ui/*.test.* apps/web/test/account-approval-lifecycle.test.mjs 2>&1 | tail -120 || red page
+    node v2/tools/ops/runbook-check.mjs || red runbook
+    node tools/changelog/compile.mjs --check || red changelog
+    ;;
   site)
     cd ..
     npm ci --ignore-scripts 2>&1 | tail -3

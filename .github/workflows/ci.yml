@@ -48,4 +48,5 @@ jobs:
         env:
           PART: ${{ matrix.part }}
           FILTER: ${{ inputs.filter }}
+          GH_TOKEN: ${{ github.token }}
         run: bash .github/trial/run.sh
