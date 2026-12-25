@@ -28,6 +28,24 @@ test('a record with no walk, or an emptied one, is no such thing', () => {
   assert.deepEqual(ifRead(one(), () => []), { id: 'a' }, 'it answers nothing');
 });
 
+test('one whose kind has a look of its own stands where it was placed while the replica cannot say where it walks (#10510)', () => {
+  const Q = 2 ** 30, at = (deg: number) => [Math.cos(deg * Math.PI / 360) * Q, 0, Math.sin(deg * Math.PI / 360) * Q, 0].map(Math.round), looks = { 'yard:small': 'look:small' };
+  const one = (x = 5_000_000, deg = 90, kind = 'yard:small@1220ab') => ({ id: 'a', kind, pos: [x, 40_000, -2_000_000], rot: at(deg), roam: { walk: Uint8Array.of(1), change: Uint8Array.of(2), since: 7_000_000 } });
+  const refuses = [undefined, () => { throw Error('roam-malformed'); }, () => []] as (RoamAt | undefined)[];
+  for (const [i, r] of refuses.entries()) {
+    const m = new Moving(), rec = ifRead(one(), r, looks); assert.ok(rec.roam, `${i}`);
+    m.know([rec], [], 10_000_000);
+    const { a } = m.rows(r, all, 11_000_000)!, rows = Array.from({ length: a.rows.length / ROW }, (_, k) => [...a.rows.subarray(k * ROW, (k + 1) * ROW)].map(Math.round));
+    assert.equal(a.from, 10_000_000); assert.equal(rows.length, (1_000_000 + AHEAD_US) / STEP_US + 1);
+    for (const row of rows) { assert.deepEqual([row[0], row[1], row[2], row[5], row[6], row[7], row[8], row[9]], [5_000_000, 40_000, -2_000_000, 0, 0, 2, 0, 0]); assert.ok(Math.abs(row[3] - 1e6) < 5 && Math.abs(row[4]) < 5, `it faces as it was placed: ${row}`); }
+    m.know([ifRead(one(), r, looks)], [], 11_000_000); assert.equal(m.rows(r, all, 11_000_000), undefined, 'the same said again');
+    m.know([ifRead(one(6_000_000), r, looks)], [], 12_000_000); assert.equal(m.rows(r, all, 12_000_000)!.a.rows.at(-ROW), 6_000_000, 'moved by somebody: there');
+    assert.deepEqual(rowsOver(r, [ifRead(one(), r, looks)], [{ at: 3_000_000, nodes: [ifRead(one(6_000_000), r, looks)], removed: [] }], 0, 5_000_000)!.a.rows.filter((_, k) => k % ROW === 0 && (k / ROW === 0 || k / ROW === 29 || k / ROW === 31)), Float64Array.of(5_000_000, 5_000_000, 6_000_000), 'and looking back, at every moment');
+    assert.equal(ifRead(one(0, 0, 'yard:plain@1'), r, looks).roam, undefined, 'without a look: drawn as any other thing');
+  }
+  assert.deepEqual(ifRead(one(), roamAt, looks), one(), 'and as it walks where the replica can say it');
+});
+
 test('rows go on from where they were read, a little ahead of the world; a new thing has none from before it was there', () => {
   const m = new Moving();
   m.know([node('a', walk(1))], [], 10_000_000);

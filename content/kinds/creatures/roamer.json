@@ -1,0 +1,35 @@
+{
+ "format": "souls-entry/1",
+ "kind": "yard:roamer",
+ "owner": "thing",
+ "geometry": {
+  "bounds_mm": [
+   370,
+   430,
+   330
+  ]
+ },
+ "motion": {
+  "how": "fixed"
+ },
+ "loose": {
+  "ever": true
+ },
+ "roams": {
+  "within_mm": 1500,
+  "speed_mm_s": 250,
+  "hurry_mm_s": 600,
+  "rest_us": [
+   3000000,
+   9000000
+  ]
+ },
+ "text": {
+  "card": "A small thing that walks about by itself, in the test world.",
+  "creatures": "creatures"
+ },
+ "card": {
+  "text": "card",
+  "category": "creatures"
+ }
+}

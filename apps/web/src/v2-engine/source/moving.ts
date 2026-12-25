@@ -3,12 +3,14 @@
 // world writes nothing while one goes its way. This side runs in the reader's worker, which holds the replica: it reads
 // each such node's rows for the time a part spans, and a little ahead, and posts them (moved-bodies.ts reads them on the
 // page).
+import { KIND_MODELS } from './kind-models.ts';
 
 /** The fields, as `replica::roam` numbers them. */
 export const WALK = 112, CHANGE = 113;
 
-/** What a node's record keeps of them: each field's canonical bytes, and from when the change holds, world µs. */
-export type Roam = { walk: Uint8Array; change?: Uint8Array; since?: number };
+/** What a node's record keeps of them: each field's canonical bytes, and from when the change holds, world µs. `stands`: the
+ *  row it stands at, for want of a replica that reads the walk (`ifRead`). */
+export type Roam = { walk: Uint8Array; change?: Uint8Array; since?: number; stands?: readonly number[] };
 
 /** The replica's `roamAt`: `count` rows from `from` on, `step` µs apart, each [`ROW`] whole numbers; throws by name. */
 export type RoamAt = (walk: Uint8Array, change: Uint8Array, from: bigint, step: bigint, count: number) => ArrayLike<bigint>;
@@ -16,6 +18,8 @@ export type RoamAt = (walk: Uint8Array, change: Uint8Array, from: bigint, step: 
 /** A row: x, y, z µm in its parent's frame; the way it faces, x and z in millionths; µm a second; µm walked on this way;
  *  what it is doing ([`DOING`]); the direction it sees somebody in, x and z (0, 0: nobody). */
 export const ROW = 10;
+/** Of what it is doing, in a row: it stands. */
+const STANDS = 2;
 /** How far apart two rows are, world µs: straight between them is within 5 mm of the walk. */
 export const STEP_US = 100_000;
 /** How far ahead of the newest word rows are read: where it will be if nobody comes along. Said again as more is known. */
@@ -36,21 +40,29 @@ export function roamOf(f: ReadonlyMap<number, unknown>, encode: (v: unknown) => 
   const now = change instanceof Map && change.size ? { change: encode(change), since: Number(change.get(1)) } : {};
   return { roam: { walk: encode(walk), ...now } };
 }
-/** `rec` as it is, when the replica `roamAt` is of can say where the thing is; else no longer as one the world moves. The
- *  replica is the world's own copy: an older one has no such reading, or none of this walk, and then the thing stands where it
- *  was placed, like any other. */
-export function ifRead<T extends { roam?: Roam }>(rec: T, roamAt: RoamAt | undefined): T {
+/** The row of a thing that stands where its record has it: its place, and the way it was placed to face. */
+function placed({ pos: [x, y, z], rot: [w, a, b, c] }: { pos: readonly number[]; rot: readonly number[] }): number[] {
+  const n = w * w + a * a + b * b + c * c || 1, fx = 2 * (a * c + w * b) / n, fz = 1 - 2 * (a * a + b * b) / n, f = Math.hypot(fx, fz) || 1;
+  return [x, y, z, fx / f * 1e6, (fz / f || (fx ? 0 : 1)) * 1e6, 0, 0, STANDS, 0, 0];
+}
+/** `rec` as it is, when the replica `roamAt` is of can say where the thing is. The replica is the world's own copy: an older one
+ *  has no such reading, or none of this walk. Then a thing whose kind has a look of its own (`models`) is one the world moves all
+ *  the same, and stands where it was placed (#10510); any other is no longer one, and is drawn there like a chair or a lamp. */
+export function ifRead<T extends { id?: string; kind?: string; pos?: readonly number[]; rot?: readonly number[]; roam?: Roam }>(rec: T, roamAt: RoamAt | undefined, models: Readonly<Record<string, string>> = KIND_MODELS): T {
   const r = rec.roam;
   if (!r) return rec;
   try { if (roamAt?.(r.walk, r.change ?? none, BigInt(r.since ?? 0), BigInt(STEP_US), 1).length === ROW) return rec; } catch { /* it refuses the walk */ }
-  delete rec.roam;
+  if (rec.pos && rec.rot && Object.hasOwn(models, rec.kind?.split('@')[0] ?? '')) rec.roam = { walk: r.walk, stands: placed({ pos: rec.pos, rot: rec.rot }) };
+  else delete rec.roam;
   return rec;
 }
 
 const none = new Uint8Array(), nowhere = () => new Float64Array(ROW).fill(NaN);
 /** `count` rows from step `first` on. */
-function readRows(roamAt: RoamAt, { walk, change }: Roam, first: number, count: number): Float64Array {
+function readRows(roamAt: RoamAt | undefined, { walk, change, stands }: Roam, first: number, count: number): Float64Array {
   const out = new Float64Array(count * ROW);
+  if (stands) { for (let k = 0; k < count; k++) out.set(stands, k * ROW); return out; }
+  if (!roamAt) throw Error('roamAt: this replica has none');
   for (let k = 0; k < count;) {
     const some = roamAt(walk, change ?? none, BigInt((first + k) * STEP_US), BigInt(STEP_US), Math.min(PIECE, count - k));
     if (!some.length || some.length % ROW || k + some.length / ROW > count) throw Error(`roamAt: ${some.length} numbers for ${count - k} rows`);
@@ -59,7 +71,7 @@ function readRows(roamAt: RoamAt, { walk, change }: Roam, first: number, count: 
   }
   return out;
 }
-const same = (a?: Uint8Array, b?: Uint8Array) => a === b || (!!a && !!b && a.length === b.length && a.every((v, i) => v === b[i]));
+const same = (a?: ArrayLike<number>, b?: ArrayLike<number>) => a === b || (!!a && !!b && a.length === b.length && Array.prototype.every.call(a, (v, i) => v === b[i]));
 
 /** The things the world moves, as the reader's worker keeps them. */
 export class Moving {
@@ -76,7 +88,7 @@ export class Moving {
       const had = this.held.get(id);
       if (!roam) end(id);
       else if (!had) { this.held.set(id, { roam, read: from - STEP_US }); this.ended.delete(id); }
-      else if (!same(had.roam.walk, roam.walk) || !same(had.roam.change, roam.change)) {
+      else if (!same(had.roam.walk, roam.walk) || !same(had.roam.change, roam.change) || !same(had.roam.stands, roam.stands)) {
         // What was read of it before its change holds, or before a walk that names none came, stays as it was read.
         had.read = Math.min(had.read, roam.since ?? from);
         had.roam = roam;
@@ -90,7 +102,7 @@ export class Moving {
    *  said again since something changed; at most the newest `most` of each; and the end of those that ceased. Undefined
    *  with none. */
   rows(roamAt: RoamAt | undefined, drawn: { has(id: string): boolean }, to: number, ahead = AHEAD_US, most = MOST): MovedRows | undefined {
-    if (!(this.held.size || this.ended.size) || !roamAt || !Number.isFinite(to)) return undefined;
+    if (!(this.held.size || this.ended.size) || !Number.isFinite(to)) return undefined;
     const out: MovedRows = {}, end = Math.ceil((to + ahead) / STEP_US);
     for (const [id, at] of this.ended) out[id] = { from: Math.ceil(Math.max(0, at) / STEP_US) * STEP_US, rows: nowhere() };
     this.ended.clear();

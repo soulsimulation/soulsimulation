@@ -1,0 +1,21 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:bugbot",
+  "owner": "thing",
+  "geometry": { "bounds_mm": [370, 430, 370] },
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "roams": { "within_mm": 2000, "speed_mm_s": 248, "hurry_mm_s": 600, "rest_us": [3000000, 9000000] },
+  "looks": {
+    "model": "look:bugbot",
+    "shape": {"round":20,"shapes":[{"kind":"box","at":[0,190,-50],"size":[170,130,190],"tint":"shell"},{"kind":"box","at":[0,230,95],"size":[110,100,90],"tint":"shell"},{"kind":"box","at":[-30,250,142],"size":[24,24,10],"tint":"eye"},{"kind":"box","at":[30,250,142],"size":[24,24,10],"tint":"eye"},{"kind":"box","at":[-30,350,110],"size":[10,140,10],"tint":"joint"},{"kind":"box","at":[30,350,110],"size":[10,140,10],"tint":"joint"},{"kind":"box","at":[-130,75,120],"size":[24,150,24],"tint":"joint"},{"kind":"box","at":[130,75,120],"size":[24,150,24],"tint":"joint"},{"kind":"box","at":[-165,75,-10],"size":[24,150,24],"tint":"joint"},{"kind":"box","at":[165,75,-10],"size":[24,150,24],"tint":"joint"},{"kind":"box","at":[-130,75,-150],"size":[24,150,24],"tint":"joint"},{"kind":"box","at":[130,75,-150],"size":[24,150,24],"tint":"joint"},{"kind":"box","at":[-115,160,120],"size":[60,20,20],"tint":"joint"},{"kind":"box","at":[115,160,120],"size":[60,20,20],"tint":"joint"},{"kind":"box","at":[-130,160,-10],"size":[90,20,20],"tint":"joint"},{"kind":"box","at":[130,160,-10],"size":[90,20,20],"tint":"joint"},{"kind":"box","at":[-105,160,-130],"size":[70,20,20],"tint":"joint"},{"kind":"box","at":[105,160,-130],"size":[70,20,20],"tint":"joint"}],"palette":{"shell":"#d08a2e","joint":"#3b3430","eye":"#17130f"},"tags":["creature","insect","robot","object"]}
+  },
+  "text": {
+    "card": "A ceramic insect that walks about by itself and makes way for people.",
+    "creatures": "creatures",
+    "insect": "insect",
+    "robot": "robot",
+    "bug": "bug"
+  },
+  "card": { "text": "card", "category": "creatures", "synonyms": ["insect", "robot", "bug"] }
+}
