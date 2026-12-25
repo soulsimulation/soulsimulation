@@ -1437,12 +1437,14 @@ impl Projection {
     }
 
     /// [`observation_delta`] from the projection last observed to this one, read from the rows changed since, which
-    /// it then observes.
+    /// it then observes. A node's row larger than [`WHOLE_MOST`] that changed only in some rows of one field is told as
+    /// those rows ([`FIELD_ROWS`]): a creator digs one tile, and the megabytes of ground round it aren't told again.
     pub fn observe(&mut self) -> R<Value> {
         let mut delta = BTreeMap::new();
         if self.next != self.seen_next {
             delta.insert(1, Value::Uint(self.next));
         }
+        let mut alone = Vec::new();
         for ((k, id), was) in std::mem::take(&mut self.seen_rows) {
             let now = self.rows[&k].get(&id);
             if now == was.as_ref() {
@@ -1452,10 +1454,19 @@ impl Projection {
                 Some(b) => decoded(b)?,
                 None => Value::Array(vec![id.to_value()]),
             };
+            if let Some(was) = was.filter(|w| k == 2 && now.is_some() && w.len() > WHOLE_MOST)
+                && let Some(rows) = field_rows(&[decoded(&was)?], &row, false)?
+            {
+                alone.push(rows);
+                continue;
+            }
             match delta.entry(k).or_insert_with(|| Value::Array(Vec::new())) {
                 Value::Array(rows) => rows.push(row),
                 _ => unreachable!("a keyed field's rows"),
             }
+        }
+        if !alone.is_empty() {
+            delta.insert(FIELD_ROWS, Value::Array(alone));
         }
         if self.seen_time.take().is_some_and(|t| t != self.time) {
             delta.insert(7, decoded(&self.time)?);
@@ -1729,6 +1740,10 @@ fn plain_context(
 /// the node's whole row ([`expanded`]) before anything else reads the delta, so every path plays what it always did.
 pub const FIELD_ROWS: u64 = 10;
 
+/// The largest row of a node that a history's observation always tells whole ([`Projection::observe`]). A saved minute
+/// keeps every observation in it, so a larger one told whole at each small change was more than a minute may hold.
+const WHOLE_MOST: usize = 64 << 10;
+
 /// The node's fields in a projection row's value (`NodeState::to_value`, key 5).
 const NODE_FIELDS: u64 = 5;
 
@@ -1745,7 +1760,7 @@ pub fn compacted(before: &Value, delta: Value) -> R<Value> {
     let mut kept = Vec::with_capacity(rows.len());
     let mut moved = Vec::new();
     for row in rows {
-        match field_rows(old, &row)? {
+        match field_rows(old, &row, crate::edit::cells::writing())? {
             Some(f) => moved.push(f),
             None => kept.push(row),
         }
@@ -1758,8 +1773,8 @@ pub fn compacted(before: &Value, delta: Value) -> R<Value> {
 }
 
 /// `[id, field, rows]` for `row`, a delta's `[id, value]`, when the node's row in `old` differs from `value` only in
-/// some rows of one field, and those rows are under half the field's bytes.
-fn field_rows(old: &[Value], row: &Value) -> R<Option<Value>> {
+/// some rows of one field, and those rows are under half the field's bytes. `cells`: a row may go as its cells row.
+fn field_rows(old: &[Value], row: &Value, cells: bool) -> R<Option<Value>> {
     let [id, new] = arr(row)? else {
         return Ok(None);
     };
@@ -1788,7 +1803,7 @@ fn field_rows(old: &[Value], row: &Value) -> R<Option<Value>> {
         return Ok(None);
     };
     let vb = &fb[f];
-    let Some(rows) = crate::edit::changed_rows(va, vb) else {
+    let Some(rows) = crate::edit::changed_rows_as(va, vb, cells) else {
         return Ok(None);
     };
     let rows = Value::Array(rows);
