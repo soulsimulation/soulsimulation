@@ -7,8 +7,9 @@
 //!   along. None: `no-way-for-its-size`, nothing moved, and the nearest place a way was found to. Asked under way, it brakes
 //!   first and goes on from where it stands. Asked within [`ON_FROM`] of the end of its way, for a place onward of that end,
 //!   it goes on there without a stand: the way is searched from that end while it goes, and laid on to its course
-//!   ([`way::join`]). One that comes back too late for that is as any asked under way; where there is none, the steer is
-//!   refused and it goes to the end of its way.
+//!   ([`way::join`]). One that comes back too late for that is as any asked under way, and one asked so late that it comes
+//!   to the end of its way first is gone to from there; where there is none, the steer is refused and it goes to the end
+//!   of its way.
 //! - **On its way** it is on a course ([`F_COURSE`]) with its headings, its paces and a clock of its own; its riders'
 //!   frames are its slots, so they go with it, and nothing is written per tick.
 //! - **It books the ground it needs to come to a stand** ([`Moving::span`]) at every step of the bodies, before they step
@@ -1472,6 +1473,10 @@ impl Engine {
             if d.ends {
                 match self.drive_ends(live, slots, id, &d, now) {
                     Ok(()) => {
+                        // It came to its end before it stood for a steer elsewhere: that is asked again from there.
+                        if let Looks::Ask(_, Some(i)) = d.looks {
+                            self.rerun.extend(self.waiting.remove(&i));
+                        }
                         self.road.down.insert(id, d);
                         continue;
                     }

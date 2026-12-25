@@ -438,8 +438,6 @@ fn it_books_the_ground_it_needs_to_come_to_a_stand() {
     }
 }
 
-/// One whose entry, kept from before there was a most, says a speed and a bend past all measure goes by the most there is:
-/// how it brakes, what it books and its way are reckoned as any other's.
 /// The speed it goes at world time `t` on `table`, µm/s, along the ground.
 fn speed(table: &Table, t: Micros) -> i64 {
     let (_, v) = table.at(t).unwrap();
@@ -717,6 +715,8 @@ fn what_is_onward_of_it() {
     }
 }
 
+/// One whose entry, kept from before there was a most, says a speed and a bend past all measure goes by the most there is:
+/// how it brakes, what it books and its way are reckoned as any other's.
 #[test]
 fn it_has_a_fastest_speed_and_a_widest_bend_whatever_its_entry_says() {
     let most = i64::MAX / 1_000 * 1_000;
