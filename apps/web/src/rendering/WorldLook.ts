@@ -37,7 +37,7 @@ export function shadowFollowBox(target: { x: number; y: number; z: number }, eye
   if (!Number.isFinite(dist) || ![target.x, target.y, target.z].every(Number.isFinite) || !(mapSize > 0)) return null;
   const half = Math.max(Number(new URLSearchParams(globalThis.location?.search ?? '').get('half') ?? 24), Math.min(160, Math.ceil((dist * 0.9 + 12) / 8) * 8)), texel = (2 * half) / mapSize;
   const cx = Math.round(target.x / texel) * texel, cz = Math.round(target.z / texel) * texel, cy = Math.round(target.y);
-  return { half, cx, cy, cz, texel, radius: Math.max(1.25, Math.min(3.5, 0.18 / texel)), normalBias: Math.max(0.05, 2 * texel), key: `${half}|${cx}|${cy}|${cz}|${mapSize}` };
+  return { half, cx, cy, cz, texel, radius: Math.max(1.25, Math.min(3.5, 0.18 / texel)), normalBias: Math.max(Number(new URLSearchParams(globalThis.location?.search ?? '').get('off') ?? 0.05), Number(new URLSearchParams(globalThis.location?.search ?? '').get('offt') ?? 2) * texel), key: `${half}|${cx}|${cy}|${cz}|${mapSize}` };
 }
 
 // ------------------------------------------------------------------ daylight shadow filtering
