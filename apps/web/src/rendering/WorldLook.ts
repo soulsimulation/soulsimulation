@@ -86,7 +86,7 @@ export const SUN_RIM = 0.15;
  *  number and not another shader text, so that no surface needs a program of its own for it. */
 export const SOFT_RIM = 0.999;
 const AT_RIM = 'vDirectionalShadowCoord[ 0 ].xy';
-const fadeAtRim = (line: string) => line.replaceAll('.shadowIntensity,', `.shadowIntensity * max( step( 1.0, directionalLightShadows[ 0 ].shadowIntensity ), smoothstep( 0.0, ${SUN_RIM.toFixed(3)}, min( min( ${AT_RIM}.x, ${AT_RIM}.y ), 1.0 - max( ${AT_RIM}.x, ${AT_RIM}.y ) ) ) ),`);
+const fadeAtRim = (line: string) => line.replaceAll('.shadowIntensity,', `.shadowIntensity * max( step( 1.0, directionalLightShadows[ 0 ].shadowIntensity ), smoothstep( 0.0, max( 0.0001, ( 1.0 - directionalLightShadows[ 0 ].shadowIntensity ) * 100.0 ), min( min( ${AT_RIM}.x, ${AT_RIM}.y ), 1.0 - max( ${AT_RIM}.x, ${AT_RIM}.y ) ) ) ),`);
 const SUN_SHADOW_BLOCK = `#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
 		directionalLightShadow = directionalLightShadows[ i ];
 		${SUN_SHADOW_LINE}
