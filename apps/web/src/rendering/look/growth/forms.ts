@@ -332,6 +332,8 @@ export type FoliageLook = {
   leaves: number; long: number; wide: number;
   /** The colour of the topmost leaves and of those deep inside, and how much of each. */
   sunny: string; sunnyMuch: number; deep: string; deepMuch: number;
+  /** The published colour times this: a leaf is seldom seen in full light, a smooth ball mostly is. */
+  fresh: number;
   /** How different the leaves are in brightness, 0..1. */
   mixed: number;
   /** How open the crown is below, 0..1. */
@@ -340,7 +342,7 @@ export type FoliageLook = {
   /** How early the coarser levels are taken: metres the finest one counts as straying. */
   stray: number;
 };
-export const FOLIAGE: FoliageLook = { tuft: 0.4, out: 0.72, leaves: 19, long: 0.35, wide: 0.7, sunny: '#a9c95a', sunnyMuch: 0.5, deep: '#1f4a2c', deepMuch: 0.28, mixed: 0.2, bare: 0.15, thin: 0.7, stray: 0.005 };
+export const FOLIAGE: FoliageLook = { tuft: 0.4, out: 0.72, leaves: 19, long: 0.35, wide: 0.7, sunny: '#a9c95a', sunnyMuch: 0.5, deep: '#1f4a2c', deepMuch: 0.24, fresh: 1, mixed: 0.2, bare: 0.15, thin: 0.7, stray: 0.005 };
 
 /** A round crown of small leaves in the room of the published balls: the balls carry tufts, a tuft carries leaves that lie
  *  over it like shingles, and between the tufts one sees in, and through at the rim. Farther away there are fewer and larger
@@ -360,7 +362,7 @@ export function* foliage(g: Growth, balls: readonly { at: V3; r: V3; colour: Rgb
     }
     return out;
   });
-  const own = (t: Tuft, y: number, light: number) => blend(blend(t.colour, sunny, k.sunnyMuch * smooth(0.35, 1, height(y)) * light), deep, k.deepMuch * (1 - light));
+  const own = (t: Tuft, y: number, light: number) => blend(blend([t.colour[0] * k.fresh, t.colour[1] * k.fresh, t.colour[2] * k.fresh], sunny, k.sunnyMuch * smooth(0.35, 1, height(y)) * light), deep, k.deepMuch * (1 - light));
   if (fine < 0.2) {
     for (const [n, b] of balls.entries()) {
       // how far the tufts reach this way, from the ball's middle
@@ -400,7 +402,7 @@ export function* foliage(g: Growth, balls: readonly { at: V3; r: V3; colour: Rgb
       g.grid(rows, 1, false, SKIN.leaf, c(), (u, v, p) => {
         const width = u <= 0 || u >= 1 ? 0 : half * pow(sin(PI * pow(u, 0.85)), 0.7), s = (v * 2 - 1) * width, f = u * long, down = -bend * u * u * 2;
         p.x = from[0] + go[0] * f + cross[0] * s + face[0] * down; p.y = from[1] + go[1] * f + cross[1] * s + face[1] * down; p.z = from[2] + go[2] * f + cross[2] * s + face[2] * down;
-        p.r = h[0]; p.g = h[1]; p.b = h[2]; p.open = open * mix(0.8, 1, u); p.thin = k.thin; p.upper = 1; p.along = u * 0.5; p.across = (s / long) * 0.5;
+        p.r = h[0]; p.g = h[1]; p.b = h[2]; p.open = open * mix(0.8, 1, u); p.thin = k.thin; p.upper = 0.4; p.along = u * 0.5; p.across = (s / long) * 0.5;
       }, way);
     }
     yield;
