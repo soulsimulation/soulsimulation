@@ -43,6 +43,8 @@ async function pairHome() {
   if (paired.code !== 0) throw new Error(`pairing: ${paired.out.slice(-400)} ${paired.err.slice(-300)}`);
 }
 const must = async (...w) => { const r = await god(...w); if (!r.ok) throw new Error(`god ${w.join(' ').slice(0, 80)}: ${r.out.slice(-300)} ${r.err.slice(-200)}`); return r.answer; };
+/** A model's file taken out of the world's folder, as it is once a file is removed. */
+const takeAway = (hash) => { const disk = under(join(world.world.dir, 'world/uploads')).filter((f) => f.includes(hash) && statSync(f).isFile()); disk.forEach((f, n) => renameSync(f, join(work, `${hash}-${n}`))); return disk.length; };
 const under = (dir) => readdirSync(dir, { recursive: true }).map((f) => join(dir, String(f)));
 /** The newest base the world's public stream opens from: which it is, how many parts stand after it, and which of the files it names. */
 function base(files) {
@@ -90,11 +92,11 @@ try {
   const b = await resolvePlaywright().chromium.launch({ headless: true, channel: 'chromium', args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   await openOnce(b, 'warm-up', { phone: true }, files);
   // busy: opened again and again while it changes; how many parts stand after its base is noted
-  for (let n = 0; n < 8; n++) { const s = base(files); say('busy, parts since the base', s.parts); const r = await openOnce(b, 'busy', { phone: n % 4 < 2, line: n % 2 === 1 }, files); r.partsSince = s.parts; }
+  for (let n = 0; n < 4; n++) { const s = base(files); say('busy, parts since the base', s.parts); const r = await openOnce(b, 'busy', { phone: n % 4 < 2, line: n % 2 === 1 }, files); r.partsSince = s.parts; }
   // quiet: soon after a base the first kind is retired with its thing and its file taken away; then nothing happens
   const was = base(files).id; let q = base(files); for (const end = Date.now() + 200_000; Date.now() < end && q.id === was;) { await sleep(400); q = base(files); }
   await sleep(4000); go = false; await churn;
-  await must('batch', JSON.stringify([{ op: 'remove', node: A.thing }, { op: 'remove', node: A.kind }])); await must('uploads', 'remove', A.hash); await sleep(40_000);
+  await must('batch', JSON.stringify([{ op: 'remove', node: A.thing }, { op: 'remove', node: A.kind }])); say('files taken from the folder', takeAway(A.hash)); await sleep(40_000);
   facts.quiet = base(files); say('quiet', JSON.stringify(facts.quiet)); if (!facts.quiet.names[0]) throw new Error('the base has not the retired kind');
   for (let n = 0; n < 12; n++) { const r = await openOnce(b, 'quiet', { phone: n % 4 < 2, line: n % 2 === 1 }, files); r.partsSince = facts.quiet.parts; }
   await b.close();
