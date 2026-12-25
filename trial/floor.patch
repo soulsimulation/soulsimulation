@@ -1,0 +1,37 @@
+diff --git a/v2/crates/worldd/src/engine/hand_up.rs b/v2/crates/worldd/src/engine/hand_up.rs
+index 66c653e22b..cd618ad15f 100644
+--- a/v2/crates/worldd/src/engine/hand_up.rs
++++ b/v2/crates/worldd/src/engine/hand_up.rs
+@@ -491,19 +491,22 @@ impl Engine {
+         out
+     }
+ 
+-    /// Whether no floor of the build is over the part `beside` its place, where it is on its way up.
++    /// Whether no floor of the build is over any of the part `beside` its place, where it is on its way up.
+     fn no_floor_over(goes: &Goes, axis: [i64; 2], middle: Vec3, beside: Vec3) -> bool {
+         let at = [middle.x + beside.x, middle.z + beside.z];
+-        let half = goes.load.half_length;
+-        [-half, -half / 2, 0, half / 2, half]
+-            .into_iter()
+-            .all(|along| {
+-                let [x, z] = Load::stand_at(at, axis, [along, 0]);
+-                !goes.decks.iter().flat_map(|d| &d.tops).any(|s| {
+-                    let room = goes.load.half_width + BESIDE_STEP;
+-                    stood_on(std::slice::from_ref(s), Vec3::new(x, s.y, z), room)
+-                })
++        let over = |along: i64, across: i64| {
++            let [x, z] = Load::stand_at(at, axis, [along, across]);
++            let mut tops = goes.decks.iter().flat_map(|d| &d.tops);
++            tops.any(|s| {
++                let p = Vec3::new(x, s.y, z);
++                stood_on(std::slice::from_ref(s), p, BESIDE_STEP)
+             })
++        };
++        let parts = |half: i64| [-half, -half / 2, 0, half / 2, half];
++        let across = parts(goes.load.half_width);
++        parts(goes.load.half_length)
++            .into_iter()
++            .all(|a| across.iter().all(|b| !over(a, *b)))
+     }
+ 
+     /// How far beside its place the crew `hands` raises the part, each at its of `feet` from the part's middle, and what
