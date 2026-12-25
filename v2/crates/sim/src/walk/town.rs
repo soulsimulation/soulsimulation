@@ -3247,10 +3247,10 @@ impl Town {
             passages: &mut self.passages,
             square_pieces: &mut self.square_pieces,
         }
-        drop(lp);
-        let lp = crate::laps::on("put: versions");
         .put((&self.tree, ground), (fresh, after), &versions, &mut left);
         self.versions = versions;
+        drop(lp);
+        let lp = crate::laps::on("put: versions");
         drop(lp);
         let _lp = crate::laps::on("put: stale");
         // The wet surfaces follow the map's wet pieces (#3225).
