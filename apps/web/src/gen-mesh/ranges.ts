@@ -19,10 +19,15 @@ export type Relief = {
 export const WALL = 0.1;
 const DEG = Math.PI / 180, STEP_DEG = 0.25;
 
-function hash(x: number, y: number, s: number): number { let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(s, 1442695041)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; h = Math.imul(h, -2048144777); return ((h ^ (h >>> 13)) >>> 0) / 4294967296; }
+/** Places of a lattice in a shuffled order, and a value for each: looked up, not worked out, as a range asks a hundred thousand times. */
+const ORDER = new Uint8Array(512), VALUE = new Float32Array(256);
+for (let i = 0; i < 256; i++) ORDER[i] = i;
+for (let i = 255, h = 0x2545f491; i >= 0; i--) { h = (Math.imul(h, 1664525) + 1013904223) | 0; const j = (h >>> 8) % (i + 1), t = ORDER[i]; ORDER[i] = ORDER[j]; ORDER[j] = t; VALUE[i] = (h >>> 0) / 4294967296; }
+ORDER.copyWithin(256, 0, 256);
+/** Smooth noise, 0 to 1. */
 function noise(x: number, y: number, s: number): number {
-  const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j, u = f * f * (3 - 2 * f), v = g * g * (3 - 2 * g);
-  const a = hash(i, j, s), b = hash(i + 1, j, s), c = hash(i, j + 1, s), d = hash(i + 1, j + 1, s);
+  const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j, u = f * f * (3 - 2 * f), v = g * g * (3 - 2 * g), p = ORDER[ORDER[s & 255] + (i & 255)], q = ORDER[ORDER[s & 255] + ((i + 1) & 255)], m = (j + (s >> 8)) & 255, n = (m + 1) & 255;
+  const a = VALUE[ORDER[p + m]], b = VALUE[ORDER[q + m]], c = VALUE[ORDER[p + n]], d = VALUE[ORDER[q + n]];
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 /** Sharp crests between round hollows, 0 to 1. */
@@ -32,7 +37,7 @@ const ease = (a: number, b: number, x: number) => { const t = Math.max(0, Math.m
 /** `body`: how high the range stands at a bearing, metres, without its peaks and notches. `mean`: the height its crest has on average. */
 export function reliefOf(r: Rising, body: (bearing: number) => number, mean: number): Relief {
   const columns = Math.max(8, Math.ceil((r.to - r.from) / STEP_DEG)) + 1, rows = r.front ? 6 : 10, along = ((r.to - r.from) * DEG * r.d) / (columns - 1);
-  const DEEP = r.front ? 18 : 34, wide = r.h * (r.front ? 5 : 3.6), into = wide / (DEEP - 1), size = Math.max(1400, r.h * 2.3);   // `size`: metres from one great spur to the next
+  const DEEP = r.front ? 14 : 28, wide = r.h * (r.front ? 5 : 3.6), into = wide / (DEEP - 1), size = Math.max(1400, r.h * 2.3);   // `size`: metres from one great spur to the next
   const H = new Float32Array(columns * DEEP), R = new Float32Array(columns * DEEP), eye = r.h * 0.2;   // looked at from a little above the plain
   const cut = Math.min(0.85, 0.3 + r.rough * 1.1);
   for (let c = 0; c < columns; c++) {

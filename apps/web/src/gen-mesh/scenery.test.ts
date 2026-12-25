@@ -10,6 +10,7 @@ import { TILE_M } from '@souls/ground';
 import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-compiler';
 import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
+import { reliefOf } from './ranges.ts';
 import { FAR_SKY, FAR_SKY_GLSL, levelBeyond, LONG_AIR, pathBeyond, putBeyond, roundPast, STACK, straightBeyond, strayBeyond, waverBeyond } from './beyond.ts';
 import { openSea, withinBox } from './scenery.mesh.ts';
 import { seaMurk, waterMaterial } from './water.ts';
@@ -88,7 +89,7 @@ test('panorama/1: every range drawn, layered far to near, within budget; sea bea
   const mesh = obj.children[0] as THREE.Mesh, st = mesh.userData.panorama as { tris: number; ranges: number };
   const given = (MARS_PANORAMA.ranges as { foothills?: number }[]).length, withFoot = (MARS_PANORAMA.ranges as { foothills?: number }[]).filter((r) => (r.foothills ?? 0.5) > 0).length;
   assert.equal(st.ranges, given + withFoot);
-  assert.ok(st.tris < 30000, `tris ${st.tris}`);
+  assert.ok(st.tris < 45000, `tris ${st.tris}`);   // #10774: ranges have valleys; on a phone nothing more (scenery-phone.test.ts)
   assert.equal(mesh.frustumCulled, false); assert.ok(mesh.renderOrder < 1e6, 'drawn before the sky dome');
   assert.equal((mesh.material as THREE.ShaderMaterial).uniforms.uSkyDepth, SKY_DEPTH, 'it stands before the sky, wherever that is (#10191)');
   const far = mesh.geometry.attributes.far as THREE.BufferAttribute;
@@ -251,5 +252,16 @@ test('sky, foot of the mountains, land, ways and ranges stand apart in steps of 
       const at = (o: number) => (sky - f(before + f(o))) / step, [foot, ground, over, ranges] = [at(STACK.foot), at(STACK.ground), at(STACK.over), at(STACK.ranges)];
       assert.ok(foot >= 10, `the foot ${foot} steps before the sky`); assert.ok(ground - foot >= 2, `the land ${ground - foot} before the foot`); assert.ok(over - ground >= 2, `ways and sea ${over - ground} before the land`); assert.ok(ranges - over >= 2, `the ranges ${ranges - over} before them`);
     } finally { SKY_DEPTH.value = skyDepth(2400); }
+  }
+});
+
+test('a range is a relief that the light of the hour falls on; a smooth wall keeps the light it is painted with (#10774)', () => {
+  const m = reliefOf({ from: 0, to: 40, d: 20_000, h: 1000, rough: 0.3, seed: 3 }, () => 700, 700);
+  let sum = 0, high = 0, left = 0, right = 0; for (let c = 0; c < m.columns; c++) { const top = m.up[(c + 1) * m.rows - 1]; sum += top / m.columns; high = Math.max(high, top); for (let j = 1; j < m.rows; j++) assert.ok(m.up[c * m.rows + j] >= m.up[c * m.rows + j - 1], 'it rises from the foot to the crest'); }
+  for (const a of m.along) if (a > 0.15) left++; else if (a < -0.15) right++;
+  assert.ok(Math.abs(sum - 700) < 1, `as high as the world says, ${sum}`); assert.ok(high > 750, `peaks, ${high}`); assert.ok(left > m.along.length * 0.15 && right > m.along.length * 0.15, `slopes to both sides, ${left} ${right}`);
+  for (const [rough, relief] of [[0.3, true], [0.06, false]] as const) {
+    const g = (build(world(1000, MARS_FAR_LAND, { ranges: [{ from: 0, to: 40, d: 20_000, h: 1000, rough, foothills: 0 }] }), 'panorama/1').obj.children[0] as THREE.Mesh).geometry, { far, stands, position } = g.attributes;
+    for (let i = 0; i < far.count; i++) { const l = Math.hypot(stands.getX(i), stands.getY(i), stands.getZ(i)); assert.ok(far.getZ(i) > 0 && relief ? Math.abs(l - 1) < 1e-4 : l === 0, `${rough} at ${position.getY(i)}: ${l}`); }
   }
 });
