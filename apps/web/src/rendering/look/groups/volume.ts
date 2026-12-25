@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { insertShaderText } from '../material-hooks.ts';
 import { registerLookFrame, registerLookPatch, type LookFrameContext } from '../registry.ts';
-import { lampClusters, VolumeFill, volumeGrid, type LampCluster, type VolumeLamp } from '../light-volume.ts';
+import { lampClusters, VolumeFill, volumeGrid, type House, type LampCluster, type VolumeLamp } from '../light-volume.ts';
 import { placedFiles, placedOver } from '../placed-files.ts';
 import { ShellMask, type ShellPart } from '../shell-mask.ts';
 import { VolumeFade } from '../volume-fade.ts';
@@ -82,9 +82,17 @@ export const volumeShell = { wanted: false, get now(): ShellMask | null { return
 export const volumeLamps = { get all() { return lamps; }, get version() { return version; }, clusters: (size: number): LampCluster[] => lampClusters(lamps, size) };
 
 const sphere = new THREE.Sphere(), matrix = new THREE.Matrix4(), point = new THREE.Vector3();
+/** The space inside a house that publishes it (`userData.innerBox`, in that group's own measure), as it stands in the world. */
+export function houseOf(o: THREE.Object3D): House | null {
+  const b = o.userData.innerBox as readonly number[] | undefined; if (!b) return null;
+  const e = o.matrixWorld.elements, sx = Math.hypot(e[0], e[2]), sz = Math.hypot(e[8], e[10]); if (!(sx > 0 && sz > 0)) return null;
+  point.set((b[0] + b[3]) / 2, b[1], (b[2] + b[5]) / 2).applyMatrix4(o.matrixWorld);
+  return { x: point.x, z: point.z, halfX: (b[3] - b[0]) / 2 * sx, halfZ: (b[5] - b[2]) / 2 * sz, cos: e[0] / sx, sin: -e[2] / sx, low: point.y, high: point.y + (b[4] - b[1]) * e[5] };
+}
+const housesKey = (of: readonly House[]) => of.map((h) => Object.values(h).map((v) => v.toFixed(2)).join()).sort().join(' ');
 /** Every lamp of the record and every published light in the box that keeps still and steady. A thing made of several
- *  matching meshes is one lamp; one that bobs (gen-mesh/motion.ts) counts at the middle of its way. `shell`, when given, receives the meshes the record names as the shell. */
-export function findLamps(scene: THREE.Scene, { subjects, volume: v }: LookFrameContext['record'], shell?: THREE.Mesh[]): VolumeLamp[] {
+ *  matching meshes is one lamp; one that bobs (gen-mesh/motion.ts) counts at the middle of its way. `shell`, when given, receives the meshes the record names as the shell, `houses` the houses. */
+export function findLamps(scene: THREE.Scene, { subjects, volume: v }: LookFrameContext['record'], shell?: THREE.Mesh[], houses?: House[]): VolumeLamp[] {
   const box = subjects.box, out: VolumeLamp[] = [], parts = new Map<unknown, THREE.Sphere>();
   if (!box) return out;
   const add = (key: unknown, at: THREE.Matrix4, geometry: THREE.BufferGeometry, up = 0) => {
@@ -94,6 +102,7 @@ export function findLamps(scene: THREE.Scene, { subjects, volume: v }: LookFrame
     const known = parts.get(key); if (known) known.union(sphere); else parts.set(key, sphere.clone());
   };
   scene.traverse((o) => {
+    const house = houses && houseOf(o); if (house) houses.push(house);
     if (o.userData.edenLightSources) for (const { x, y, z, live, scale, color } of publishedLights(o)) if (!live) out.push({ x, y, z, weight: Math.max(0.3, Math.min(2, scale)), from: 'published', ...(color && { color }) });
     const mesh = o as THREE.InstancedMesh, material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
     if (!mesh.isMesh) return;
@@ -211,11 +220,11 @@ registerLookFrame({
     }
     const until = now + (shot ? Infinity : FILL_MS);
     if (look) {
-      const shell: THREE.Mesh[] | undefined = v.shell.length ? [] : undefined, all = standing(findLamps(scene, record, shell)), key = shell?.length ? shellKey(shell) : '';
+      const shell: THREE.Mesh[] | undefined = v.shell.length ? [] : undefined, houses: House[] = [], all = standing(findLamps(scene, record, shell, houses)), key = shell?.length ? shellKey(shell) : '';
       if (key !== shellFound || !shell?.length) { shellFound = key; if (shell?.length) building = new ShellMask(box, volumeGrid(box, v.cell), shellParts(shell), v.seal); else walls = null; } // the old one holds until then
-      if (!building && !day) refill(all, record, box);
+      if (!building && !day) refill(all, houses, record, box);
     }
-    if (building?.step(until - performance.now())) { walls = building.closed ? building : null; building = null; found = ''; if (!day) refill(standing(findLamps(scene, record)), record, box); }
+    if (building?.step(until - performance.now())) { walls = building.closed ? building : null; building = null; found = ''; if (!day) { const houses: House[] = []; refill(standing(findLamps(scene, record, undefined, houses)), houses, record, box); } }
     if (day) return;
     if (filling?.fill.step(until - performance.now())) {
       show(filling.fill, box, v.push, atOnce || shot); atOnce = false; lamps = filling.lamps; version++; hand(lamps, filling.outside, v); filling = null;
@@ -227,9 +236,9 @@ registerLookFrame({
   },
 });
 /** Add the lamps up again if they changed. A lamp outside the shell is the painted map's, not the volume's. */
-function refill(all: readonly VolumeLamp[], { volume: v }: LookFrameContext['record'], box: NonNullable<LookFrameContext['record']['subjects']['box']>) {
-  const shell = walls, out = (l: VolumeLamp) => !!shell?.outside(l.x, l.y, l.z), next = all.filter((l) => !out(l)), key = `${lampsKey(all)}|${shell ? shellFound : ''}`;
+function refill(all: readonly VolumeLamp[], houses: readonly House[], { volume: v }: LookFrameContext['record'], box: NonNullable<LookFrameContext['record']['subjects']['box']>) {
+  const shell = walls, out = (l: VolumeLamp) => !!shell?.outside(l.x, l.y, l.z), next = all.filter((l) => !out(l)), key = `${lampsKey(all)}|${shell ? shellFound : ''}|${housesKey(houses)}`;
   if (key === found) return;
   found = key;
-  filling = { lamps: next, outside: all.filter(out), fill: new VolumeFill(box, next, { ...v, ...(shell && { mask: (x: number, y: number, z: number) => shell.share(x, y, z) }) }, THREE.DataUtils.toHalfFloat) };
+  filling = { lamps: next, outside: all.filter(out), fill: new VolumeFill(box, next, { ...v, houses, ...(shell && { mask: (x: number, y: number, z: number) => shell.share(x, y, z) }) }, THREE.DataUtils.toHalfFloat) };
 }
