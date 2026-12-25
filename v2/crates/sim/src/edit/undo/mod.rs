@@ -54,6 +54,15 @@
 //!   brought back, though the public index keeps silent on a closed container ([`History::told`]). It is in memory only,
 //!   as the rest of the history: a start has none. A creator who edited before the start and asks for an undo or a redo
 //!   when none was made since is told so by a name of its own, [`BEFORE_START`] (#10099).
+//! - **The one that is meant (#10541).** An undo or a redo may name its edit by its number in that list. That one is
+//!   turned, wherever it is among those kept, and no other: what newer edits wrote stays as they left it, fact by fact, as
+//!   what a Soul changed does; a thing that this one placed and a newer one changed stays with it. When it is not there
+//!   to turn, for it was turned already, it is refused [`NOT_KEPT`]. So one that is sent twice, or after an edit from the
+//!   creator's other window, never reaches an edit that was not meant. Where all of it stays, by what somebody put or
+//!   changed there since, it is not turned: it stands as before and can be named again. The newest, when none is named, is
+//!   turned all the same, or it would shut the older ones.
+//!   A newer edit that took away what the older one had put there gives it back when it is undone in its turn, though
+//!   the older one is undone: each is taken back by itself.
 //! - **Bound.** The history keeps at most [`KEPT_MOST`] bytes of inverse effects (64 MiB, an eighth of today's 512 MB
 //!   journal cap), measured as their encoded size; the oldest batches leave first and can no longer be undone.
 
@@ -94,6 +103,8 @@ pub const KEPT_MOST: usize = 64 << 20;
 /// The refusal of an undo or a redo by a creator whose edits are all from before the world's start (#10099): they
 /// stand, and the history a start begins with has none of them.
 pub const BEFORE_START: &str = "undo.before-start";
+/// An undo or a redo that names its edit, when that one is not there to turn (#10541).
+pub const NOT_KEPT: &str = "undo.not-kept";
 const BEFORE_START_SAYS: &str = "the world has started again since: undo and redo reach only edits made after its last \
      start. What was edited before stands: change it by hand, naming the thing to move, set or remove";
 
@@ -1073,12 +1084,19 @@ struct Again {
     states: Arc<States>,
     since: Since,
     beside: Beside,
+    newer: Newer,
     actor: Actor,
     at: Micros,
     redo: bool,
+    of: Option<u64>,
 }
 
 impl Preview {
+    /// The one it was asked of by its `first`, none when the newest was meant.
+    pub fn of(&self) -> Option<u64> {
+        self.again.of
+    }
+
     /// What it would write on `copy` with what `held` names left as it is, and which of its things fit nowhere else then.
     pub fn without(
         &self,
@@ -1090,14 +1108,17 @@ impl Preview {
             states,
             since,
             beside,
+            newer,
             actor,
             at,
             redo,
+            ..
         } = &self.again;
         let seen = Seen {
             states,
             since,
             beside,
+            newer,
         };
         let admitted = admit(batch, seen, copy, *at, held)?;
         let event = named(*redo);
@@ -1172,12 +1193,16 @@ struct Admitted {
     turned: Turned,
 }
 
+/// The facts that newer edits which stand wrote, of things of one that is undone before them ([`History::newer`]).
+type Newer = BTreeSet<(Id, Fact)>;
+
 /// What the history knows of the things its batches name.
 #[derive(Clone, Copy)]
 struct Seen<'a> {
     states: &'a States,
     since: &'a Since,
     beside: &'a Beside,
+    newer: &'a Newer,
 }
 
 /// What of `b`'s inverse is written on `live` at `at` ([`left`]) with what `held` names left as it is, or why nothing is.
@@ -1201,7 +1226,7 @@ fn admit(
         &unset,
         inverse,
         (&b.left, &b.rows),
-        seen.since,
+        (seen.since, seen.newer),
         seen.beside,
         held,
     )?;
@@ -1408,7 +1433,7 @@ impl History {
         closes: Closes<'_>,
     ) {
         for b in std::mem::take(&mut self.undone) {
-            self.since.forget(b.ids());
+            self.since.forget(b.told_of());
         }
         let mut told = Told::of(before, live.tree(), part, closes);
         crate::laps::lap("undo: told");
@@ -1427,7 +1452,7 @@ impl History {
         batch.goes_with(before);
         batch.kept += batch.rows_size() + batch.stood.size();
         batch.unshown = unshown(batch.told_of(), before, live.tree(), closes);
-        self.since.watch(batch.ids());
+        self.since.watch(batch.told_of());
         self.done.push_back(Arc::new(batch));
         self.trim();
     }
@@ -1438,24 +1463,75 @@ impl History {
         self.since.saw(part);
     }
 
+    /// The place among the edits done (or, with `redo`, among those undone) of the one that `actor` asks to turn: the
+    /// newest, or the one of this `first` ([`History::told`]) wherever it is; the refusal when there is none.
+    fn which(&self, redo: bool, of: Option<u64>, actor: Actor) -> Result<usize, Refused> {
+        let all = match redo {
+            true => self.undone.len(),
+            false => self.done.len(),
+        };
+        let newest = all.checked_sub(1).ok_or_else(|| self.none(redo, actor))?;
+        let Some(first) = of else { return Ok(newest) };
+        // From the newest on, where the one that is named mostly is.
+        let is = |i: &usize| self.one(redo, *i).is_some_and(|b| b.first == first);
+        (0..all).rev().find(is).ok_or_else(|| Refused {
+            op: None,
+            name: NOT_KEPT,
+            detail: match redo {
+                true => "nothing was redone: that edit is not among those undone; ask which edits are kept".to_owned(),
+                false => "nothing was undone: that edit was undone already, or is older than what the world keeps; \
+                          what its undo said stays is changed by hand; ask which edits are kept"
+                    .to_owned(),
+            },
+        })
+    }
+
+    /// The facts of the things of the `i`th edit done that newer ones which stand wrote: an undo leaves them, for they are
+    /// those edits' by now, also where one wrote again what this one had. None for the newest, nor for a redo.
+    fn newer(&self, redo: bool, i: usize) -> Newer {
+        let mut newer = Newer::new();
+        if redo || i + 1 >= self.done.len() {
+            return newer;
+        }
+        // Only the things that another edit kept names too are looked for: few, or none, mostly.
+        let mut own: BTreeMap<Id, usize> = BTreeMap::new();
+        for id in self.done[i].told_of() {
+            *own.entry(id).or_default() += 1;
+        }
+        own.retain(|id, times| self.since.edits(*id) > *times);
+        if !own.is_empty() {
+            for b in self.done.range(i + 1..) {
+                let never = b.never.iter().map(|s| (s.thing, s.fact));
+                let wrote = b.inverse.iter().map(left::fact_of).chain(never);
+                newer.extend(wrote.filter(|(id, _)| own.contains_key(id)));
+            }
+        }
+        newer
+    }
+
+    fn one(&self, redo: bool, i: usize) -> Option<&Arc<Batch>> {
+        match redo {
+            true => self.undone.get(i),
+            false => self.done.get(i),
+        }
+    }
+
     /// The effects an undo (or, with `redo`, a redo) would write on `live` now, after G1's gate and as its facts
     /// stand, numbered from `live`'s version; nothing is written. The world plans its guard and maps on these off the
     /// clock, then commits with [`History::undo`] or [`History::redo`], whose rule finds the same effects.
     pub fn preview(
         &self,
         redo: bool,
+        of: Option<u64>,
         live: &Replica,
         world: &World,
         actor: Actor,
         at: Micros,
     ) -> Result<Preview, Refused> {
-        let b = if redo {
-            self.undone.last()
-        } else {
-            self.done.back()
-        };
-        let b = b.ok_or_else(|| self.none(redo, actor))?;
-        let admitted = self.admit(b, live, world, actor, at, &Held::default())?;
+        let i = self.which(redo, of, actor)?;
+        let b = self.one(redo, i).expect("one it names");
+        let newer = self.newer(redo, i);
+        let admitted = self.admit((b, &newer), live, world, actor, at, &Held::default())?;
         Ok(Preview {
             effects: b.effects(&admitted.writes, live, at, actor, named(redo)),
             exact: admitted.exact,
@@ -1465,9 +1541,11 @@ impl History {
                 states: Arc::clone(&self.states),
                 since: self.since.only(b.ids()),
                 beside: self.beside.clone(),
+                newer,
                 actor,
                 at,
                 redo,
+                of,
             },
         })
     }
@@ -1508,7 +1586,15 @@ impl History {
         at: Micros,
         rule: Rule<'_>,
     ) -> Result<Reversed, Refused> {
-        self.turn(false, live, world, actor, at, &Found::default(), rule)
+        self.turn(
+            (false, None),
+            live,
+            world,
+            actor,
+            at,
+            &Found::default(),
+            rule,
+        )
     }
 
     /// Redoes the newest undo, giving back the same ids, or refuses and changes nothing.
@@ -1520,14 +1606,23 @@ impl History {
         at: Micros,
         rule: Rule<'_>,
     ) -> Result<Reversed, Refused> {
-        self.turn(true, live, world, actor, at, &Found::default(), rule)
+        self.turn(
+            (true, None),
+            live,
+            world,
+            actor,
+            at,
+            &Found::default(),
+            rule,
+        )
     }
 
-    /// [`History::undo`], or with `redo` [`History::redo`], with what its check `found`.
+    /// [`History::undo`], or with `redo` [`History::redo`], with what its check `found`; `of` the newest, or of the one
+    /// that has this `first`.
     #[allow(clippy::too_many_arguments)]
     pub fn turn(
         &mut self,
-        redo: bool,
+        (redo, of): (bool, Option<u64>),
         live: &mut Replica,
         world: &World,
         actor: Actor,
@@ -1535,21 +1630,23 @@ impl History {
         found: &Found,
         rule: Rule<'_>,
     ) -> Result<Reversed, Refused> {
-        let newest = match redo {
-            true => self.undone.last(),
-            false => self.done.back(),
-        };
-        let Some(b) = newest else {
-            return Err(self.none(redo, actor));
-        };
-        let (r, next) = self.reverse(b, live, world, actor, at, found, rule, named(redo))?;
-        self.since.watch(next.ids());
+        let i = self.which(redo, of, actor)?;
+        let named_one = of.is_some();
+        let b = self.one(redo, i).expect("one it names");
+        let of = (&**b, &self.newer(redo, i));
+        let (r, next) = self.reverse(of, live, world, actor, at, found, rule, named(redo))?;
+        // One that is named and of which all stays is not turned: it can be named again, once what holds it is gone.
+        let held = |s: &Stays| !matches!(s.why, Why::Gone | Why::Never);
+        if named_one && r.part.effects.is_empty() && r.stays.iter().any(held) {
+            return Ok(r);
+        }
+        self.since.watch(next.told_of());
         let was = match redo {
-            true => self.undone.pop(),
-            false => self.done.pop_back(),
+            true => Some(self.undone.remove(i)),
+            false => self.done.remove(i),
         };
         if let Some(b) = was {
-            self.since.forget(b.ids());
+            self.since.forget(b.told_of());
         }
         let next = Arc::new(next);
         match redo {
@@ -1607,7 +1704,7 @@ impl History {
     #[allow(clippy::too_many_arguments)]
     fn reverse(
         &self,
-        b: &Batch,
+        (b, newer): (&Batch, &Newer),
         live: &mut Replica,
         world: &World,
         actor: Actor,
@@ -1623,7 +1720,7 @@ impl History {
             again,
             turned,
             ..
-        } = self.admit(b, live, world, actor, at, &found.held)?;
+        } = self.admit((b, newer), live, world, actor, at, &found.held)?;
         let tree = live.tree();
         let mut beside = Asides::new();
         for w in &mut writes {
@@ -1703,7 +1800,7 @@ impl History {
     /// G1's gate for writing `b`'s inverse on `live` at `at`, and what of it is written now ([`admit`]), or why nothing is.
     fn admit(
         &self,
-        b: &Batch,
+        (b, newer): (&Batch, &Newer),
         live: &Replica,
         world: &World,
         actor: Actor,
@@ -1721,6 +1818,7 @@ impl History {
             states: &self.states,
             since: &self.since,
             beside: &self.beside,
+            newer,
         };
         admit(b, seen, live, at, held)
     }
@@ -1816,7 +1914,7 @@ impl History {
             && let Some(b) = self.done.pop_front()
         {
             self.kept -= b.kept;
-            self.since.forget(b.ids());
+            self.since.forget(b.told_of());
         }
     }
 }

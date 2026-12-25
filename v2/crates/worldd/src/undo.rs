@@ -15,7 +15,7 @@ use crate::measures;
 use aside::Settled;
 use replica::apply::Replica;
 use replica::edit::{Refused, Unsafe};
-use replica::effects::{Actor, Effect, Header, Part};
+use replica::effects::{Actor, Body, Change, ChangeRec, Effect, Header, Part};
 use replica::encode::{Value, encode};
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
@@ -155,6 +155,19 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
     // A live claim's area is its holder's: the lead's undo may not reach into it (#3727).
     let would = &a.would;
     replica::edit::claims::judge_effects(a.copy, &would.effects)?;
+    // Asked on the world as it stood and looked at on a later copy (#10541): what it takes away can be gone by then.
+    let gone = |c: &ChangeRec| match c.change {
+        Change::Remove { node } => a.copy.tree().handle(node).is_none(),
+        _ => false,
+    };
+    let mut changes = would.effects.iter().flat_map(|e| match &e.body {
+        Body::Changes(cs) => cs.as_slice(),
+        _ => &[],
+    });
+    if changes.any(gone) {
+        let why = "the world changed since the undo was asked";
+        return Err(refused("edit.stale", why));
+    }
     let souls = buildsafe::judged(buildsafe::souls(a.copy, a.kinds), a.moving);
     let ground = buildsafe::open_ground(a.copy);
     let effects = would.effects.clone();
@@ -164,10 +177,12 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
         held,
     } = match ground {
         Some(ground) => {
+            let bodies: Vec<Id> = souls.iter().map(|s| s.body).collect();
             let w = aside::World {
                 copy: a.copy,
                 ground,
                 entries: a.entries,
+                bodies: &bodies,
             };
             let writes = (effects, would.exact.clone());
             let without = |held: &Held| would.without(held, a.copy);

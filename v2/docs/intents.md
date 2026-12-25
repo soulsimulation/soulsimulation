@@ -410,7 +410,15 @@ where it stepped off.
     no log row, no kept answer, and the creator's own mailbox calls it a question, not an edit (#8881). The history is in memory, so a start has none: a creator who edited before it and has no edit since is
     refused an undo or a redo `undo.before-start` (#10099), whose detail says that those edits stand and are changed by
     hand; `undo.nothing` and `undo.nothing-to-redo` are for one with none at all. A world
-    before it refuses the question unread, `intent.edit-not-a-batch`.
+    before it refuses the question unread, `intent.edit-not-a-batch`. An undo or a redo may name the edit it means
+    (#10541) by its `first` in that list, `{5: 1, 9: first}`: the world turns that one, wherever it is among those
+    kept, and no other. What a newer edit wrote stays as it is, with the thing it is on, and is named like whatever else
+    stayed. Where all of it stays, by what somebody put or changed there since, the answer says so and the edit is not
+    turned: named again once that is gone, it is taken back. Named or not, an undo takes no ground from under what stands
+    on it by now: the ground's tiles stay and are named with that thing (`taken`), but for what stood there before that
+    ground was laid. One that is not there to turn, for it was turned already, is refused `undo.not-kept`. So one sent a second
+    time after a late answer, or after an edit from the creator's other window, never reaches an edit that was not
+    meant. A world before it refuses `9` unread, as above.
     This adds a kind and two optional answer fields and changes no other kind's bytes
     (`goldens.txt`): additive, as the coordinator decided on #3362, so the protocol stays version 1.
 16. **A set-down is a form verb, `hands:set-down`** (E4's caller, #3604): its target is the thing the actor's body

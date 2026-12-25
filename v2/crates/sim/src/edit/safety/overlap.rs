@@ -62,7 +62,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod spot;
 mod stood;
 pub use spot::{Search, spot_near};
-pub use stood::{Stood, stood};
+pub use stood::{Stood, from_under, stood};
 
 /// The refusal of a change that stands a thing's solid through another thing's solid.
 pub const OVERLAPS: &str = "edit.overlaps-thing";

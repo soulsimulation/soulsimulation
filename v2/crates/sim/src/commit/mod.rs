@@ -212,6 +212,7 @@ fn part_guarded(
     effects: &[Effect],
     structure: &Structure,
 ) -> Result<(Part, usize), Refusal> {
+    crate::laps::lap("part: before");
     let v = Value::Map(BTreeMap::from([
         (1, Value::Bytes(live.header().hash().to_bytes())),
         (
@@ -219,13 +220,18 @@ fn part_guarded(
             Value::Array(effects.iter().map(Effect::to_value).collect()),
         ),
     ]));
+    crate::laps::lap("part: values");
     let bytes = encode(&v).map_err(|e| Refusal {
         name: "encoding",
         detail: e.to_string(),
     })?;
+    crate::laps::lap("part: encoded");
     let part = Part::read(&bytes)?;
+    crate::laps::lap("part: read");
     structure.check(live.tree(), &part.effects)?;
+    crate::laps::lap("part: structure check");
     structure.admits(live.tree(), &part.effects)?;
+    crate::laps::lap("part: structure admits");
     Ok((part, bytes.len()))
 }
 

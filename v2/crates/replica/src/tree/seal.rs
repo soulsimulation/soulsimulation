@@ -443,8 +443,11 @@ impl Tree {
                     Some(h) => Some(h),
                     None => match blocks::squares(n, v) {
                         Some(at) => {
+                            crate::laps::lap("seal: squares");
                             let kept = self.cuts.entry(slot).or_default().entry(n).or_default();
-                            Some(kept.cut(of(rec, n), v, &at)?)
+                            let h = kept.cut(of(rec, n), v, &at)?;
+                            crate::laps::lap("seal: blocks cut");
+                            Some(h)
                         }
                         None => None,
                     },
