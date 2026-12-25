@@ -32,8 +32,16 @@ export function setAssetLoader(loader: GLTFLoader): () => void {
   return () => { if (shared === owner) shared = null; };
 }
 const reader = (): Reader => shared ??= { key: {}, manager: THREE.DefaultLoadingManager, loader: null };
-/** The browser keeps the file; if it did not come, the next model asks for it again. */
-const code = () => import('./gltf-loader.ts');
+/** Asks again after each of `waits` (ms) for what did not come, then gives up with the last error. */
+export async function comes<T>(ask: () => Promise<T>, waits: readonly number[] = [500, 2_000]): Promise<T> {
+  for (const ms of waits) try { return await ask(); } catch { await new Promise((r) => { setTimeout(r, ms); }); }
+  return ask();
+}
+let coming: ReturnType<typeof readCode> | null = null;
+const readCode = () => comes(() => import('./gltf-loader.ts'));
+/** One asking for all models. A short cut of the line must not leave the first of them boxes until the page is loaded anew; if it lasts, the next model
+ *  asks from the beginning. */
+const code = () => coming ??= readCode().catch((e: unknown) => { coming = null; throw e; });
 async function loaderOf(r: Reader): Promise<GLTFLoader> { if (r.loader) return r.loader; const { makeLoader } = await code(); return r.loader ??= makeLoader(); }
 /** GLB source identities select a mutable viewer representation; other stored objects retain their hash URL. */
 /** 0.133 V1: a model the world does not serve itself (a v2 creator kind's upload, v2-engine/creator-kinds.ts), by its sha. */

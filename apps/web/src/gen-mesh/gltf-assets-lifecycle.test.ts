@@ -102,3 +102,11 @@ test('the page\'s first part names the reader of model files by its type only', 
   const text = readFileSync(new URL('./gltf-assets.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(text, /^import (?!type )[^\n]*(?:GLTFLoader|DRACOLoader|meshopt|gltf-loader)/m); assert.match(text, /import\('\.\/gltf-loader\.ts'\)/);
 });
+test('the reader of model files is asked for twice more, after 0.5 and 2 s, before the models are given up', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] }); const { comes } = await import('./gltf-assets.ts'), turn = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+  let asked = 0; const after = (bad: number) => { asked = 0; return comes(async () => { if (++asked <= bad) throw Error(`cut ${asked}`); return 'here'; }); };
+  assert.equal(await after(0), 'here'); assert.equal(asked, 1, 'once when it comes');
+  const back = after(2); await turn(); t.mock.timers.tick(499); await turn(); assert.equal(asked, 1); t.mock.timers.tick(1); await turn(); assert.equal(asked, 2);
+  t.mock.timers.tick(1_999); await turn(); assert.equal(asked, 2); t.mock.timers.tick(1); assert.equal(await back, 'here'); assert.equal(asked, 3);
+  const gone = assert.rejects(after(3), /cut 3/); await turn(); t.mock.timers.tick(500); await turn(); t.mock.timers.tick(2_000); await gone; assert.equal(asked, 3, 'then given up');
+});
