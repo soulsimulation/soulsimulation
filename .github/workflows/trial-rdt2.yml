@@ -1,0 +1,27 @@
+name: trial-rdt2
+on: { push: { branches: ["trial/rdt2-10784-f"] } }
+permissions: { contents: read }
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [head, mend]
+        part: ["unit", "rdt_e rdt_f rdt_c", "rdt_i"]
+    name: ${{ matrix.tree }} ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env: { CARGO_INCREMENTAL: "0", CARGO_PROFILE_RELEASE_DEBUG: "0" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          if [ "${{ matrix.tree }}" = mend ]; then python3 rdt/mend.py; git diff --stat; fi
+          cat rdt/unit.rs >> v2/crates/sim/src/unstick/mod.rs
+          cd v2; rustup toolchain install 1.94.0 --profile minimal --no-self-update
+          if [ "${{ matrix.part }}" = unit ]; then
+            cargo test --release --locked -p sim --lib unstick -- --nocapture --test-threads 1 2>&1 | tail -150
+            cargo test --release --locked -p sim --test close_ends --test turns --test unstick --test stair_meeting --test crossers --no-fail-fast 2>&1 | grep -E '^test |test result|panicked|error'
+          else
+            for p in ${{ matrix.part }}; do timeout 1800 cargo test --release --locked -p sim --test rdt_10784 "$p" -- --nocapture --test-threads 1 2>&1 | grep -vE '^\s*$'; done
+          fi
+          true
