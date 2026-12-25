@@ -7,6 +7,8 @@ use replica::history::{Bundle, DayIndex};
 
 const SECOND: i64 = 1_000_000;
 const FIELD: u64 = 200;
+/// The most bytes a stored bundle may inflate to.
+const MOST: usize = 144 << 20;
 const DAY_INDEX: &str = "bundles/00000000/index";
 
 /// A world's history in parts and how its archiver opens: a small change in each of four minutes, and in the second,
@@ -63,10 +65,7 @@ impl Told {
             });
         }
         Told {
-            header: fork
-                .as_ref()
-                .map_or(&w.header, |f| &f.world.header)
-                .clone(),
+            header: fork.as_ref().map_or(&w.header, |f| &f.world.header).clone(),
             root: w.root,
             kind: w.place(),
             land: fork.as_ref().map_or(w.land, |f| f.land),
@@ -117,16 +116,19 @@ fn minutes(store: &Memory) -> BTreeMap<i64, (String, [u8; 32])> {
     rows.map(|(start, key, hash)| {
         let stored = store.get(&key).expect("get").expect("a named minute");
         let body = bundle_body(&stored.bytes).expect("inflates");
-        assert_eq!(Bundle::read_named(&body, &hash).expect("reads").start, start);
+        assert_eq!(
+            Bundle::read_named(&body, &hash).expect("reads").start,
+            start
+        );
         (start, (key, hash))
     })
     .collect()
 }
 
-/// A minute from `start` as an older build stored it, more in it than one may hold: its key and its bytes.
-fn older(header: &Header, start: i64) -> (String, [u8; 32], Vec<u8>) {
+/// A minute from `start` as an older build stored it, with `bytes` in it: its key, its hash and what is stored.
+fn older(header: &Header, start: i64, bytes: usize) -> (String, [u8; 32], Vec<u8>) {
     let nothing = Value::Map([(1, Value::Array(vec![])), (2, Value::Array(vec![]))].into());
-    let view = Value::Map([(8, Value::Array(vec![Value::Bytes(vec![7; 160 << 20])]))].into());
+    let view = Value::Map([(8, Value::Array(vec![Value::Bytes(vec![7; bytes])]))].into());
     let made = Bundle::new(header.hash().to_bytes(), start, WINDOW, nothing, view);
     let made = made.expect("a bundle");
     let key = format!(
@@ -159,7 +161,7 @@ fn a_minute_too_large_is_left_out_and_the_history_goes_on() {
         // The world as it runs: its open minute published small, then too large, and then the next ones.
         let store = Memory::default();
         let mut a = told.opened(&store);
-        let mut push = |a: &mut Archiver<&Memory>, parts: std::ops::Range<usize>| {
+        let push = |a: &mut Archiver<&Memory>, parts: std::ops::Range<usize>| {
             for n in parts {
                 a.push(n as u64, told.parts[n].clone()).expect("archives");
             }
@@ -176,14 +178,17 @@ fn a_minute_too_large_is_left_out_and_the_history_goes_on() {
         assert!(a.left_out().is_empty());
         let mut there = minutes(&store);
         assert_eq!(there.remove(&large).as_ref(), begun.get(&large));
-        assert_eq!(there.keys().collect::<Vec<_>>(), without().keys().collect::<Vec<_>>());
+        assert_eq!(
+            there.keys().collect::<Vec<_>>(),
+            without().keys().collect::<Vec<_>>()
+        );
         for (start, (_, hash)) in without() {
             assert_eq!(there[&start].1, hash, "the minute at {start}");
         }
         drop(a);
 
         // An older build's store: the minute lies there whole, and the index names it.
-        let (key, hash, stored) = older(&told.header, large);
+        let (key, hash, stored) = older(&told.header, large, 160 << 20);
         store.put(&key, &stored, When::Absent).expect("puts");
         let at = format!("{PREFIX}{DAY_INDEX}");
         let old = store.get(&at).expect("get").expect("an index");
@@ -195,12 +200,12 @@ fn a_minute_too_large_is_left_out_and_the_history_goes_on() {
         store.put(&at, &bytes, When::Is(&old.etag)).expect("puts");
 
         // Started again, twice: the minute is gone, and nothing else is.
+        let hashes = |rows: BTreeMap<i64, (String, [u8; 32])>| {
+            let rows = rows.into_iter();
+            rows.map(|(s, (_, h))| (s, h)).collect::<Vec<_>>()
+        };
         for _ in 0..2 {
             assert_eq!(told.started(&store, all), [large]);
-            let hashes = |rows: BTreeMap<i64, (String, [u8; 32])>| {
-                let rows = rows.into_iter();
-                rows.map(|(s, (_, h))| (s, h)).collect::<Vec<_>>()
-            };
             assert_eq!(hashes(minutes(&store)), hashes(without()));
             assert!(store.get(&key).expect("get").is_none(), "it is removed");
         }
@@ -215,6 +220,64 @@ fn a_minute_too_large_is_left_out_and_the_history_goes_on() {
         let again: Vec<_> = again.iter().map(|b| (b.start, b.hash())).collect();
         let rows: Vec<_> = minutes(&store).into_iter().map(|(s, r)| (s, r.1)).collect();
         assert_eq!(again, rows);
+
+        // A world that stopped in that minute, its newest: started twice there, and then it goes on.
+        let store = Memory::default();
+        told.started(&store, told.large - 4);
+        store.put(&key, &stored, When::Absent).expect("puts");
+        let mut before = without();
+        before.retain(|start, _| *start < large);
+        for _ in 0..2 {
+            assert_eq!(told.started(&store, told.large), [large]);
+            if told.fork.is_none() {
+                assert_eq!(hashes(minutes(&store)), hashes(before.clone()));
+            }
+        }
+        assert_eq!(told.started(&store, all), [large]);
+        assert_eq!(hashes(minutes(&store)), hashes(without()));
+        assert!(store.get(&key).expect("get").is_none(), "it is removed");
+    }
+}
+
+/// A minute that comes to exactly what one may hold is kept and reads, as ever; one byte more, and it is left out. The
+/// reading and the making agree on which.
+#[test]
+fn the_largest_minute_that_reads_is_the_largest_that_is_made() {
+    let made = |bytes: usize| {
+        let mut w = World::new(false);
+        let made = w.entry(0, vec![w.create(ground(1, 1))]);
+        let set = w.entry(SECOND, vec![w.set(FIELD, Value::Bytes(vec![7; bytes]))]);
+        let next = w.entry(MINUTE, vec![w.set(FIELD, Value::Uint(1))]);
+        let parts = [made, set, next].map(|e| w.part(&e));
+        let store = Memory::default();
+        let mut a = Archiver::open(&store, PREFIX, &w.header, w.root, w.place()).expect("opens");
+        for (n, p) in parts.into_iter().enumerate() {
+            a.push(n as u64, p).expect("archives");
+        }
+        a.shelf.flush().expect("writes the index");
+        let there = minutes(&store).remove(&0).map(|(key, _)| {
+            let stored = store.get(&key).expect("get").expect("there").bytes;
+            bundle_body(&stored).expect("inflates").len()
+        });
+        (there, a.left_out())
+    };
+    let (some, _) = made(MOST - (1 << 20));
+    let room = MOST - some.expect("it fits");
+    let bytes = MOST - (1 << 20) + room;
+    assert_eq!(made(bytes - 1), (Some(MOST - 1), vec![]));
+    assert_eq!(made(bytes), (Some(MOST), vec![]));
+    assert_eq!(made(bytes + 1), (None, vec![0]));
+
+    // What a store holds, whoever made it.
+    let header = World::new(false).header;
+    let (_, _, over) = older(&header, MINUTE, 1 << 20);
+    let over = bundle_body(&over).expect("inflates").len() - (1 << 20);
+    for (len, reads) in [(MOST - 1, true), (MOST, true), (MOST + 1, false)] {
+        let (_, _, stored) = older(&header, MINUTE, len - over);
+        match bundle_body(&stored) {
+            Ok(body) => assert!(reads && body.len() == len, "{len}"),
+            Err(e) => assert!(!reads && e.name == TOO_LARGE, "{len}: {e:?}"),
+        }
     }
 }
 
@@ -222,7 +285,7 @@ fn a_minute_too_large_is_left_out_and_the_history_goes_on() {
 #[test]
 fn a_minute_too_large_is_not_a_damaged_one() {
     let header = World::new(false).header;
-    let (key, _, stored) = older(&header, MINUTE);
+    let (key, _, stored) = older(&header, MINUTE, 160 << 20);
     let named = key.rsplit_once('-').map(|(_, hash)| hash);
     let fault = |stored: &[u8], named| bundle_body_named(stored, named).expect_err("refused");
     assert_eq!(bundle_body(&stored).expect_err("refused").name, TOO_LARGE);

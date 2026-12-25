@@ -11714,10 +11714,7 @@ mod tests {
         let now = under().get(&beside).unwrap().unwrap().etag;
         let cut = &other[..other.len() - 1];
         under().put(&beside, cut, When::Is(&now)).unwrap();
-        assert_eq!(
-            start("another folder").unwrap_err().name,
-            "history-inflate"
-        );
+        assert_eq!(start("another folder").unwrap_err().name, "history-inflate");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
