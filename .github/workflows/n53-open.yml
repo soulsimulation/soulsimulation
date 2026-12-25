@@ -18,8 +18,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: main, sha: 530fe39048ca44384d2ff0c5806222c7a956d136 }
-          - { what: edges, sha: 3bbb57f050e64014dbdb8dd0becbba9dfe129d78 }
+          - { what: new-land, sha: 3dc3b119a276e9215f707c15a3158a071f711d55 }
+          - { what: edges, sha: 54e13c4eec34aae8ae60d93452d174d270b302fd }
+          - { what: early-beside-kept, sha: 37b06243cbaa752e71685a915a4a5528d7438f9a }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, ref: '${{ matrix.sha }}' }
