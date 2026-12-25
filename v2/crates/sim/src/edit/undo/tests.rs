@@ -2552,9 +2552,16 @@ fn rows_taken_out_come_back_in_their_places() {
         for gone in [vec![62, 63], vec![40, 60, 63], vec![63, 41], vec![0, 9]] {
             let what = format!("in blocks {in_blocks}, {gone:?}");
             let (mut w, cr) = world_of(in_blocks);
-            let hashes = |w: &mut W| w.live.tree_for_seal().state_hashes().expect("hashes");
+            // What a save names the field by; and the state's hashes from what is kept are those worked out whole.
+            let hashes = |w: &mut W| {
+                let tree = w.live.tree_for_seal();
+                let kept = tree.state_hashes().expect("hashes");
+                assert_eq!(kept, tree.state_hashes_whole().expect("hashes"), "{what}");
+                tree.blocks_hash(tree.handle(cr).expect("the crate"), ROWS)
+            };
             w.edit(first_set(cr, ROWS, whole(&[])), None);
             let full = hashes(&mut w);
+            assert_eq!(full.is_some(), in_blocks);
             let took = w.edit(
                 vec![Op::RowsOut {
                     node: Ref::Node(cr),
@@ -2577,6 +2584,8 @@ fn rows_taken_out_come_back_in_their_places() {
             let (mut other, crate_) = world_of(in_blocks);
             other.edit(first_set(crate_, ROWS, whole(&gone)), None);
             assert_eq!(field(&other, crate_, ROWS), field(&w, cr, ROWS));
+            assert_eq!(crate_, cr);
+            assert!(hashes(&mut other) == without, "{what}: as if never there");
             for _ in 0..2 {
                 assert!(w.undo(&mut ok()).expect("undone").stays.is_empty());
                 assert_eq!(field(&w, cr, ROWS), Some(whole(&[])), "{what}");
