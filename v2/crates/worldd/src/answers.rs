@@ -6137,14 +6137,15 @@ impl Clock {
                 let done = match (&mut self.bodies, maps, c.walk) {
                     (Some(b), Some(mut maps), _) => b
                         .commit_map(&mut maps, write)
-                        .map(|c| (c, maps.checker.take())),
+                        .map(|c| (c, Some(maps.checker.take()))),
                     // A thing walkers go round never reaches the world without its maps.
                     (Some(_), None, true) => Err(Refused {
                         op: None,
                         name: "edit.map-unchecked",
                         detail: "no walkers' map was prepared for the set-down".into(),
                     }),
-                    _ => write().map(|c| (c, None)),
+                    // With no walkers the checker's town cuts the ground for it itself.
+                    (_, _, walk) => write().map(|c| (c, walk.then_some(None))),
                 };
                 done.map_err(|r| {
                     Told::from(Refusal {
@@ -6154,11 +6155,11 @@ impl Clock {
                 })
             });
             match done {
-                Ok((c, checker)) => {
+                Ok((c, made)) => {
                     self.unsealed = true;
                     // The edit checker's town takes it too, with the ground made for it, as an edit's commit (G1e).
                     if let Some(w) = &self.walkers {
-                        w.committed(Arc::clone(&c.part), self.replica.version(), checker);
+                        w.moved(&c.part, self.replica.version(), made);
                     }
                     self.receipts.index(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());

@@ -428,8 +428,8 @@ impl Clock {
         };
         self.unsealed = true;
         if let Some(w) = &self.walkers {
-            let checker = shared.maps.as_mut().and_then(|m| m.checker.take());
-            w.committed(Arc::clone(&part), self.replica.version(), checker);
+            let made = shared.maps.as_mut().map(|m| m.checker.take());
+            w.moved(&part, self.replica.version(), made);
         }
         self.receipts.index(&part.effects);
         self.effects.extend(part.effects.iter().cloned());
