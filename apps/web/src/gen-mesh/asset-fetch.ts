@@ -7,6 +7,7 @@
 // caller keeps FileLoader.
 import { assetBytes } from '../asset-bytes.ts';
 import { cdnRoute, onCdnByte, type CdnRoute } from '../cdn-assets.ts';
+import { FILE_CAP, FULL } from './picture-sizes.ts';
 
 const OFF = typeof location !== 'undefined' && new URLSearchParams(location.search).get('assetworker') === '0';
 const NO_IMAGES = typeof location !== 'undefined' && new URLSearchParams(location.search).get('workerImages') === '0';   // A/B: images decoded by GLTFLoader
@@ -14,6 +15,33 @@ export const SRC = `
 // Phone arrival round 2 (lane L3): a GLB's embedded PNG/JPEG/WebP images are decoded here as GLTFLoader's
 // ImageBitmapLoader would (same bytes, premultiplyAlpha 'none', colorSpaceConversion 'none'). On the main thread each one
 // first cost a Blob copy of its bytes (~0.15 s of a 4x phone on Mars) and a decode scheduled behind the parse.
+// #10584: each is shrunk here to the size the page keeps, so that no full-size picture travels to the page and back, and
+// has a key: the same bytes at the same size are the same picture. One the page was given already is not decoded again
+// ([index, null, key]); should the page have let go of it, three decodes it.
+const CAPS = ${JSON.stringify(FULL ? {} : FILE_CAP)}, given = new Set();
+function sizesOf(json) {
+  const caps = new Map(), use = (ref, cap) => {
+    const t = ref && cap && json.textures && json.textures[ref.index]; if (!t) return;
+    const x = t.extensions || {}, i = [x.EXT_texture_webp, x.EXT_texture_avif, t].map((o) => o && o.source).find((v) => v !== undefined);
+    if (i !== undefined) caps.set(i, Math.max(caps.get(i) || 0, cap));
+  };
+  for (const m of json.materials || []) { for (const k in CAPS) use(m[k] || (m.pbrMetallicRoughness || {})[k], CAPS[k]); }
+  return caps;
+}
+const longest = new Map();   // of the pictures decoded so far, by their bytes: one that is small already is the same picture for every use
+async function picture(i, bytes, type, cap) {
+  let sha;
+  try { sha = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) => b.toString(16).padStart(2, '0')).join(''); } catch (e) { /* no digest on an insecure page */ }
+  const keyOf = () => sha && sha + '@' + (cap && longest.get(sha) > cap ? cap : '');
+  if (longest.has(sha) && given.has(keyOf())) return [i, null, keyOf()];
+  const whole = await createImageBitmap(new Blob([bytes], { type }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }), side = Math.max(whole.width, whole.height);
+  if (sha) longest.set(sha, side);
+  if (!cap || side <= cap) return [i, whole, keyOf()];
+  try {
+    const k = cap / side, w = Math.max(1, Math.round(whole.width * k)), h = Math.max(1, Math.round(whole.height * k)), small = await createImageBitmap(whole, { resizeWidth: w, resizeHeight: h, resizeQuality: 'high', premultiplyAlpha: 'none' });
+    whole.close(); return [i, small, keyOf(), Math.max(w, h)];
+  } catch (e) { return [i, whole]; }   // the page shrinks it, so it is nobody else's
+}
 async function decodeImages(buf, n) {
   try {
     if (typeof createImageBitmap !== 'function' || n < 28) return [];
@@ -23,11 +51,11 @@ async function decodeImages(buf, n) {
     if (bin + 8 > n || dv.getUint32(bin + 4, true) !== 0x004E4942) return [];
     const json = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, jl))), b0 = bin + 8, b1 = b0 + dv.getUint32(bin, true);
     if (b1 > n || (json.buffers && json.buffers[0] && json.buffers[0].uri !== undefined)) return [];
-    const jobs = (json.images || []).map((im, i) => {
+    const caps = sizesOf(json), jobs = (json.images || []).map((im, i) => {
       const bv = im && im.bufferView !== undefined && json.bufferViews ? json.bufferViews[im.bufferView] : null;
       if (!bv || (bv.buffer || 0) !== 0 || !/^image\\/(png|jpeg|webp)$/.test(im.mimeType || '')) return null;
       const off = b0 + (bv.byteOffset || 0); if (off + bv.byteLength > b1) return null;
-      return createImageBitmap(new Blob([new Uint8Array(buf, off, bv.byteLength)], { type: im.mimeType }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }).then((b) => [i, b], () => null);
+      return picture(i, new Uint8Array(buf, off, bv.byteLength), im.mimeType, caps.get(i)).catch(() => null);
     }).filter(Boolean);
     return (await Promise.all(jobs)).filter(Boolean);
   } catch (e) { return []; }
@@ -131,9 +159,11 @@ self.onmessage = async (ev) => {
   const send = async (out, viaCdn) => {
     if (job.cancelled) return;
     const images = decode ? await decodeImages(out.buffer, out.byteLength) : [];
-    if (job.cancelled) { for (const [, bitmap] of images) bitmap.close(); return; }
-    try { self.postMessage({ id, loaded: out.byteLength, buffer: out.buffer, images, ...(viaCdn ? { cdn: true } : {}) }, [out.buffer, ...images.map((x) => x[1])]); }
-    catch (e) { for (const [, bitmap] of images) bitmap.close(); throw e; }
+    const drop = () => { for (const x of images) if (x[1]) x[1].close(); };
+    if (job.cancelled) return drop();
+    try { self.postMessage({ id, loaded: out.byteLength, buffer: out.buffer, images, ...(viaCdn ? { cdn: true } : {}) }, [out.buffer, ...images.map((x) => x[1]).filter(Boolean)]); }
+    catch (e) { drop(); throw e; }
+    for (const x of images) if (x[1] && x[2]) given.add(x[2]);
   };
   try {
     const original = (signal) => fetch(url, { credentials: 'same-origin', signal });
@@ -160,6 +190,8 @@ self.onmessage = async (ev) => {
   finally { if (running.get(id) === job) running.delete(id); for (const ctl of job.requests) ctl.abort(); job.requests.clear(); }
 };`;
 
+/** A picture of a file: its place there, decoded (null: the page was given the same one before), its key, its longest side if it was shrunk. */
+export type WorkerPicture = [index: number, bitmap: ImageBitmap | null, key?: string, shrunk?: number];
 type Job = { url: string; resolve: (b: ArrayBuffer) => void; reject: (e: Error) => void; cleanup: () => void; posted: boolean };
 let worker: Worker | null | undefined;
 const stats = { delivered: 0, images: 0, failed: false, cdn: 0, get pending() { return jobs.size; } };   // probes (tools/speed)
@@ -171,13 +203,13 @@ function start(): Worker | null {
   try {
     if (OFF || typeof Worker === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof location === 'undefined') return (worker = null);
     const w = new Worker(URL.createObjectURL(new Blob([SRC], { type: 'text/javascript' })));
-    w.onmessage = (ev: MessageEvent<{ id: number; total?: number | null; loaded?: number; buffer?: ArrayBuffer; images?: [number, ImageBitmap][]; error?: string; status?: number; cdn?: boolean }>) => {
+    w.onmessage = (ev: MessageEvent<{ id: number; total?: number | null; loaded?: number; buffer?: ArrayBuffer; images?: WorkerPicture[]; error?: string; status?: number; cdn?: boolean }>) => {
       const m = ev.data, job = jobs.get(m.id);
-      if (!job || worker !== w) { for (const [, bitmap] of m.images ?? []) bitmap.close(); return; }
+      if (!job || worker !== w) { for (const [, bitmap] of m.images ?? []) bitmap?.close(); return; }
       if (m.error !== undefined) { jobs.delete(m.id); job.cleanup(); assetBytes.done(job.url, false); job.reject(Object.assign(new Error(`asset fetch failed: ${m.error} (${job.url})`), m.status ? { status: m.status } : {})); return; }
       if (m.total !== undefined) assetBytes.headers(job.url, m.total);
       if (m.loaded !== undefined) assetBytes.progress(job.url, m.loaded);
-      if (m.buffer) { jobs.delete(m.id); job.cleanup(); assetBytes.done(job.url, true); stats.delivered++; if (m.cdn) stats.cdn++; stats.images += m.images?.length ?? 0; if (m.images?.length) decoded.set(m.buffer, new Map(m.images)); job.resolve(m.buffer); }
+      if (m.buffer) { jobs.delete(m.id); job.cleanup(); assetBytes.done(job.url, true); stats.delivered++; if (m.cdn) stats.cdn++; stats.images += m.images?.length ?? 0; if (m.images?.length) decoded.set(m.buffer, m.images); job.resolve(m.buffer); }
     };
     // a worker that cannot run (blocked blob: URLs) fails every pending job; later loads use FileLoader
     w.onerror = () => { if (worker !== w) return; worker = null; stats.failed = true; w.terminate(); for (const [id, job] of jobs) { jobs.delete(id); job.cleanup(); assetBytes.done(job.url, false); job.reject(Object.assign(new Error(`asset worker unavailable (${job.url})`), { unavailable: true })); } };
@@ -186,9 +218,9 @@ function start(): Worker | null {
   } catch { return (worker = null); }
 }
 
-/** Images the worker decoded for a GLB it delivered (image index -> bitmap), for GLTFLoader (gltf-assets.ts). */
-const decoded = new WeakMap<ArrayBuffer, Map<number, ImageBitmap>>();
-export function decodedImagesOf(buffer: ArrayBuffer): Map<number, ImageBitmap> | null { return decoded.get(buffer) ?? null; }
+/** Images the worker decoded for a GLB it delivered, for GLTFLoader (gltf-assets.ts). */
+const decoded = new WeakMap<ArrayBuffer, WorkerPicture[]>();
+export function decodedImagesOf(buffer: ArrayBuffer): WorkerPicture[] | null { return decoded.get(buffer) ?? null; }
 
 /** Start the worker early (the viewer's mount): its startup needs a main-thread turn, which a phone's arrival build
  *  would otherwise not give it until its downloads are already late. */
