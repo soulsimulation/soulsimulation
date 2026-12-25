@@ -23,7 +23,7 @@ export const WORLDS = {
       { name: 'at the tables outdoors', eye: [-4.5, 1.9, -3], at: [-11.5, 1.1, -13] },
     ],
     bloom: { strength: 1.6, from: 0.1, lamps: 3, panes: 2, knee: 1.2, kneeNight: 0.35, close: 0.2, wide: 0.35 },
-    faults: ['Only the gallery has lamps. At night the patio, the tables and the open land hardly change: start the night in the gallery (7, then 4).', 'The aisles beside the gallery are dark in both: their strings of lights glow, but the world gives them no light to throw yet.', 'In the gallery at night the yellow roof beams lean a little to orange in "after".', 'The page of "after" also has what was built since the live release, not the look alone.'],
+    faults: ['Only the gallery has lamps. At night the patio, the tables and the open land hardly change: start the night in the gallery (7, then 4).', 'The aisles beside the gallery are dark in both: their strings of lights glow, but the world gives them no light to throw yet.', 'The yellow stripe on the front of the patio flickers or is missing: a beam and the deck lie in the same plane, in the world itself.', 'The page of "after" also has what was built since the live release, not the look alone.'],
   },
 };
 /** The releases whose number is known here; any other is named by its commit. */
