@@ -267,7 +267,7 @@ test('move: the directory and the origin go on the release once, after the world
       'exec "$@"',
     ].join('\n'));
     exe(join(shim, 'systemctl'), [
-      'case "$1 $3 $4" in "show -p LoadState") if [ -n "$UNIT" ]; then printf "LoadState=loaded\\n%s\\n" "$UNIT"; else echo LoadState=not-found; fi; exit 0 ;; esac',
+      'case "$1 $3 $4" in "show -p LoadState") if [ -n "$MUTE" ]; then exit 1; elif [ -n "$UNIT" ]; then printf "LoadState=%s\\n%s\\n" "${LOAD:-loaded}" "$UNIT"; else echo LoadState=not-found; fi; exit 0 ;; esac',
       'case $1 in cat) printf "%s\\n" "$CAT"; exit 0 ;; esac',
       'case "$1 $2" in "is-active --quiet") case $3 in worldd@*) w=${3#worldd@}; case " $STILL " in *" ${w%.service} "*) exit 3 ;; esac; case " $ASLEEP " in *" ${w%.service} "*) exit 3 ;; esac; exit 0 ;; esac ;; esac',
       'case "$1 $2 $3 $4" in "show -p ExecMainStatus --value") w=${5#worldd@}; case " $ASLEEP " in *" ${w%.service} "*) echo 75 ;; *) echo 0 ;; esac; exit 0 ;; esac',
@@ -486,8 +486,9 @@ test('move: the directory and the origin go on the release once, after the world
   // settings, does not see it: the move asks as the unit's own user before anything restarts, and refuses.
   const reads = machine('reads'), etcOf = reads.env.RELEASE_ETC, keyFile = join(etcOf, 'a.key'), secrets = join(etcOf, 'secrets.env');
   const asUnit = { ...reads.env, UNIT: `User=souls\nSupplementaryGroups=\nProtectHome=yes\nEnvironment=\nEnvironmentFiles=${join(etcOf, 'directory.env')} (ignore_errors=yes)\nEnvironmentFiles=${secrets} (ignore_errors=yes)` };
-  const note = join(etcOf, 'reads-check.txt'), quietly = lines0(reads);
+  const note = join(etcOf, 'reads-check.txt');
   const refusedFor = (why, more = {}) => {
+    const quietly = lines0(reads);
     for (const cmd of [['reads'], ['move', sha]]) {
       const r = run(cmd, { ...asUnit, ...more });
       assert.equal(r.status, 3, r.stdout + r.stderr);
@@ -520,7 +521,7 @@ test('move: the directory and the origin go on the release once, after the world
   writeFileSync(`${reads.env.LOG}.asked`, '');
   const readable = run(['reads'], asUnit);
   assert.equal(readable.status, 0, readable.stdout + readable.stderr);
-  assert.match(readable.stdout, /^reads: all 3 can read what their start needs$/m);
+  assert.match(readable.stdout, /^reads: all 3 can read the backup's key, where one is set$/m);
   assert.equal(existsSync(note), false, 'the note of an earlier refusal goes');
   assert.equal(read(`${reads.env.LOG}.asked`), `--quiet --wait --pipe --collect -p RuntimeMaxSec=30 -p User=souls -p ProtectHome=yes -p EnvironmentFile=-${join(etcOf, 'directory.env')} -p EnvironmentFile=-${secrets} /bin/sh -s -- \n`,
     'as the unit runs, and units of the same settings once');
@@ -532,13 +533,32 @@ test('move: the directory and the origin go on the release once, after the world
   refusedFor(/not there or not readable/);
   const given = { ...asUnit, CAT: `[Service]\nUser=souls\n\n# a drop-in\n[Service]\nLoadCredential=the-key:${kept}\nExecStart=`,
     UNIT: `${asUnit.UNIT}\nLoadCredential=[unprintable]\nExecStart={ path=/usr/bin/env ; argv[]=/usr/bin/env SOULS_BACKUP_KEY_FILE=\${CREDENTIALS_DIRECTORY}/the-key /bin/program launch a ; ignore_errors=no ; pid=0 }` };
-  for (const cmd of [['reads'], ['move', sha]]) assert.match(run(cmd, given).stdout, /^reads: all 3 can read what their start needs$/m);
+  for (const cmd of [['reads'], ['move', sha]]) assert.match(run(cmd, given).stdout, /^reads: all 3 can read the backup's key, where one is set$/m);
   rmSync(`${reads.env.LOG}.credentials`, { recursive: true });
   writeFileSync(kept, 'too short\n');
   assert.match(run(['reads'], given).stdout, /refused: release\.unreadable: 3 of 3 /);
   rmSync(kept);
   assert.match(run(['reads'], given).stdout, /refused: release\.unreadable: 3 of 3 /);
   assert.match(read(note), /cannot: a credential of its unit cannot be set up/);
+  // a key the unit gets another way than this check carries, and a specifier other than its instance: a warning
+  for (const CAT of ['SetCredential=the-key:a passphrase in the unit', 'ImportCredential=the-key', `LoadCredential=the-key:%h/kept.key`]) {
+    const other = run(['reads'], { ...given, CAT: `[Service]\n${CAT}` });
+    assert.equal(other.status, 0, other.stdout + other.stderr);
+    assert.match(other.stdout, /^warn: release\.reads: 3 of 3 could not be asked /m);
+    assert.match(read(note), /could not be asked: its key is a credential given in a way this check does not carry/);
+  }
+  // blanks round the sign, and the unit's own instance in the name
+  for (const w of [...reads.worlds, 'souls-directory']) writeFileSync(join(etcOf, `${w}.key`), 'another passphrase of the test\n');
+  assert.match(run(['reads'], { ...given, CAT: `[Service]\n LoadCredential = the-key:${join(etcOf, '%i.key')}` }).stdout, /^reads: all 3 /m);
+  // a unit systemd holds as broken, and a settings file its unit requires and that is not there: neither starts again;
+  // no answer at all is a warning
+  writeFileSync(secrets, 'SOULS_BACKUP_URL=\n');
+  for (const LOAD of ['bad-setting', 'masked', 'error']) refusedFor(new RegExp(`cannot: systemd does not start it as its unit stands \\(LoadState=${LOAD}\\)`), { LOAD });
+  refusedFor(/cannot: a settings file its unit requires is not there/, { UNIT: `${asUnit.UNIT}\nEnvironmentFiles=${join(etcOf, 'gone.env')} (ignore_errors=no)` });
+  const mute = run(['reads'], { ...asUnit, MUTE: '1' });
+  assert.equal(mute.status, 0, mute.stdout + mute.stderr);
+  assert.match(mute.stdout, /^warn: release\.reads: 3 of 3 could not be asked /m);
+  assert.match(read(note), /could not be asked: systemctl show gave no answer/);
   rmSync(join(reads.env.RELEASE_DATA, 'releases', sha, 'moved'), { recursive: true });
   mkdirSync(join(reads.env.RELEASE_DATA, 'releases', sha, 'moved'));
   writeFileSync(secrets, `SOULS_BACKUP_URL=s3:https://store.test/backup\nSOULS_BACKUP_KEY_FILE=${keyFile}\n`);
@@ -549,6 +569,18 @@ test('move: the directory and the origin go on the release once, after the world
   const goes = run(['move', sha], asUnit);
   assert.equal(goes.status, 0, goes.stdout + goes.stderr);
   assert.match(goes.stdout, /^reads: all 3 can read[^]*^move: deploy /m);
+
+  // The workflow's step runs the release.sh of the commit it releases: one from before the question goes on without it.
+  const step = read(join(here, '../../../../.github/workflows/release-v2.yml')).match(/- name: What a start reads\n[^]*?run: \|\n([^]*?)\n {6}#/)[1];
+  const tree = join(dirname(reads.env.LOG), 'tree'), copy = join(tree, 'v2/tools/ops/release/release.sh');
+  mkdirSync(dirname(copy), { recursive: true });
+  exe(join(tree, 'ssh'), 'shift\nexec bash -c "$*"');
+  for (const [text, status, says] of [[read(release), 3, /refused: release\.unreadable/], [read(release).replace(/^reads\(\)/m, 'was()'), 0, /^::warning::what a start reads is not asked/]]) {
+    writeFileSync(copy, text);
+    const r = spawnSync('bash', ['-eo', 'pipefail', '-c', step], { cwd: tree, encoding: 'utf8', env: { ...process.env, ...asUnit, LOAD: 'masked', RELEASE_TARGET: 'machine.test', RELEASE_SSH: join(tree, 'ssh'), GITHUB_STEP_SUMMARY: join(tree, 'summary') } });
+    assert.equal(r.status, status, r.stdout + r.stderr);
+    assert.match(r.stdout, says);
+  }
 
   // An unhealthy directory: its previous program and unit go back, it is restarted on them, and the release stops
   // before the origin.

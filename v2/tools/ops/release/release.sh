@@ -551,20 +551,42 @@ key_file() {
 # and all: never by what a settings file says alone. systemd reads the files, so no value is in a command line. Units
 # alike are asked once. One that cannot be asked is only a warning: this never holds a release on its own fault.
 can_read() {
-  local u i s line f shown with creds key last='' said='' asked=0 unasked=0 cannot=0 note=$ETC/reads-check.txt bad=''
+  local u i s line f shown with creds key odd last='' heard='' said asked=0 unasked=0 cannot=0 note=$ETC/reads-check.txt bad=''
+  # a machine without systemd (a rehearsal's)
+  command -v systemctl > /dev/null || set --
   for u; do
+    said=
     shown=$(systemctl show "$u" -p LoadState -p User -p Group -p SupplementaryGroups -p ProtectHome -p ProtectSystem \
       -p PrivateTmp -p Environment -p EnvironmentFiles -p ExecStart 2> /dev/null < /dev/null) || true
-    # a unit systemd does not know (a scratch machine, the tests' stand-ins)
-    grep -qx 'LoadState=loaded' <<< "$shown" || continue
-    asked=$((asked + 1)) with=() key=
+    # Only a unit systemd does not know is passed over (a scratch machine, the tests' stand-ins). One it holds as broken
+    # does not start again: two start lines from a drop-in, say, are `bad-setting`.
+    line=$(sed -n 's/^LoadState=//p' <<< "$shown")
+    [ "$line" != not-found ] || continue
+    asked=$((asked + 1)) with=() key= odd=
+    case $line in
+      loaded) ;;
+      '') said="systemctl show gave no answer" ;;
+      bad-setting | error | masked) said="cannot: systemd does not start it as its unit stands (LoadState=$line)" ;;
+      *) said="LoadState=$line" ;;
+    esac
     while IFS= read -r line; do
       case $line in
         *=) ;;
         User=* | Group=* | SupplementaryGroups=* | ProtectHome=* | ProtectSystem=* | PrivateTmp=*) with+=(-p "$line") ;;
         EnvironmentFiles=*)
           f=${line#*=}
-          case $f in *'(ignore_errors=no)') with+=(-p "EnvironmentFile=${f% (ignore_errors=*}") ;; *) with+=(-p "EnvironmentFile=-${f% (ignore_errors=*}") ;; esac
+          case $f in
+            *'(ignore_errors=no)')
+              f=${f% (ignore_errors=*}
+              with+=(-p "EnvironmentFile=$f")
+              # `ls` of its folder tells a file that is not there from one this user may not look at
+              case $f in
+                *[*?[]*) ;; # a pattern
+                *) [ -e "$f" ] || ! ls "$(dirname "$f")" > /dev/null 2>&1 || said=${said:-"cannot: a settings file its unit requires is not there"} ;;
+              esac
+              ;;
+            *) with+=(-p "EnvironmentFile=-${f% (ignore_errors=*}") ;;
+          esac
           ;;
         ExecStart=*) key=$(key_file "$line") ;;
         Environment=*)
@@ -576,19 +598,31 @@ can_read() {
       esac
     done <<< "$shown"
     # the credentials from the unit's text, which `systemctl show` prints as [unprintable]; an empty one clears those
-    # before it, as systemd reads them, and %i is its instance
+    # before it, as systemd reads them, and %i is its instance. One with another specifier is not carried
     i=${u%.service} i=${i#*@} creds=()
     while IFS= read -r line; do
       if [ -z "${line#*=}" ]; then creds=(); continue; fi
       line=${line//%i/$i} line=${line//%I/$i}
-      creds+=(-p "$line")
-    done < <(systemctl cat "$u" 2> /dev/null < /dev/null | sed -nE 's/^[[:space:]]*(LoadCredential(Encrypted)?=)[[:space:]]*/\1/p' || true)
+      case $line in *%*) ;; *) creds+=(-p "$line") ;; esac
+    done < <(systemctl cat "$u" 2> /dev/null < /dev/null | sed -nE 's/^[[:space:]]*(LoadCredential(Encrypted)?)[[:space:]]*=[[:space:]]*/\1=/p' || true)
     with+=(${creds[@]+"${creds[@]}"})
-    if [ -z "$last" ] || [ "${with[*]-} $key" != "$last" ]; then
-      last="${with[*]-} $key" s=0
+    # a key the unit is given another way (SetCredential, ImportCredential, a folder): its absence here says nothing
+    case $key in
+      @credentials@/*) grep -qE "=${key#*/}(:|\$)" < <(printf '%s\n' ${creds[@]+"${creds[@]}"}) || odd="its key is a credential given in a way this check does not carry" ;;
+    esac
+    if [ -n "$said" ]; then
+      :
+    elif [ -n "$last" ] && [ "${with[*]-} $key$odd" = "$last" ]; then
+      said=$heard
+    else
+      last="${with[*]-} $key$odd" s=0
       said=$(systemd-run --quiet --wait --pipe --collect -p RuntimeMaxSec=30 ${with[@]+"${with[@]}"} /bin/sh -s -- "$key" <<< "$START_READS" 2>&1) || s=$?
+      # its answer, whatever else was printed beside it
+      line=$(grep -m 1 -E '^(cannot: .*|reads)$' <<< "$said") && said=$line
+      case $said in "cannot: the file "*) said=${odd:-$said} ;; esac
       # systemd's own exit status for a unit it does not start because a credential cannot be set up
       [ "$s" != 243 ] || said="cannot: a credential of its unit cannot be set up: its file is not there or not readable"
+      heard=$said
     fi
     case $said in
       reads) ;;
@@ -598,12 +632,12 @@ can_read() {
   done
   if [ -z "$bad" ]; then
     rm -f "$note"
-    if [ "$asked" = 0 ]; then echo "reads: no unit here to ask"; else echo "reads: all $asked can read what their start needs"; fi
+    if [ "$asked" = 0 ]; then echo "reads: no unit here to ask"; else echo "reads: all $asked can read the backup's key, where one is set"; fi
     return 0
   fi
   (umask 077; printf %s "$bad" > "$note.new" && mv -f "$note.new" "$note") || true
-  [ "$unasked" = 0 ] || echo "warn: release.reads: $unasked of $asked could not be asked whether they can read what their start needs (${note##*/} on the machine names each and why)"
-  [ "$cannot" = 0 ] || refuse "release.unreadable: $cannot of $asked could not start again: nothing was restarted (${note##*/} on the machine names each and what it cannot read)"
+  [ "$unasked" = 0 ] || echo "warn: release.reads: $unasked of $asked could not be asked whether they can start again (${note##*/} on the machine names each and why)"
+  [ "$cannot" = 0 ] || refuse "release.unreadable: $cannot of $asked could not start again: nothing was restarted (${note##*/} on the machine names each and why)"
 }
 # The units a move restarts whose start reads the backup's settings: these worlds', and the directory's.
 reading_units() {

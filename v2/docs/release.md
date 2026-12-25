@@ -88,8 +88,10 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
      changes anything: could every world that runs or sleeps, and the directory, start again? A world whose start cannot
      read a file its settings name is down on every build, and a rehearsal, run without those settings, passes. It is
      asked in a throw-away unit with the real unit's user, settings files, credentials and start line, as systemd
-     resolves them, drop-ins included. A `no` refuses `release.unreadable` and restarts nothing; one that cannot be
-     asked is `warn: release.reads`. `/etc/souls/reads-check.txt` on the machine says which and what, never a value.
+     resolves them, drop-ins included; a unit systemd holds as broken, or whose required settings file is not there, is a
+     `no`. A `no` refuses `release.unreadable` and restarts nothing; one that cannot be asked is `warn: release.reads`.
+     `/etc/souls/reads-check.txt` on the machine says which and what, never a value. A commit whose `release.sh` is
+     older than the question is released without it.
 4. **Move.** The canary world (input `canary`, default the first awake world by name) by `deploy`: rehearsal, pin,
    restart, the canary watch, a rollback by itself on a fault; a sleeping canary is woken for it. Then every other
    world, one at a time, by `deploy --leave-asleep`: a world asleep is pinned and given its entries, not started
