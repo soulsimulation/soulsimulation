@@ -95,27 +95,30 @@ const COLOUR = /* glsl */`
     float here = softNoise(vSoftAt.xz / 88.0 + 61.0) * 0.46 + softNoise(vSoftAt.xz / 27.0 + 37.0) * 0.28 + fine * 0.18 + grain * 0.08;
     salt = max(salt, uMore.z * smoothstep(0.53, 0.6, here)); mud = uMore.z * smoothstep(0.47, 0.4, here);
   }
-  if (uMore.x > 0.0) {   // the shores of other years: pale salt where each stood longest, and a dark rim of weed below it
-    float at = (away + (softNoise(vec2(along / 95.0, 7.0)) - 0.5) * 9.0 + (softNoise(vec2(along / 23.0, away / 40.0)) - 0.5) * 2.6) / uMore.y, one = floor(at), in1 = at - one, blur = px / uMore.y;
-    float there = softHash(vec2(one, 3.0)), held = smoothstep(0.25, 0.55, softNoise(vec2(along / 130.0 + one * 7.3, one * 1.7)) * 0.6 + there * 0.5), broken = 0.55 + 0.45 * softNoise(vec2(along / 8.0, one * 5.1));
-    float crest = smoothstep(0.02, 0.12 + blur, in1) * (1.0 - smoothstep(0.3 + 0.2 * there, 0.42 + 0.2 * there + blur, in1)), weed = smoothstep(0.6, 0.7 + blur, in1) * (1.0 - smoothstep(0.78, 0.92 + blur, in1));
-    float seen = uMore.x * (1.0 - smoothstep(0.5, 1.2, blur)); salt = mix(salt, max(salt * 0.4, crest * held * broken), seen); mud = mix(mud, max(mud * 0.6, weed * held), seen);
+  if (uMore.x > 0.0) {   // the shores of other years: pale salt where each stood longest, and a dark rim of weed below it. None lies as far from the next as the last did
+    float at = (away + (softNoise(vSoftAt.xz / 71.0 + 7.0) - 0.5) * 15.0 + (softNoise(vSoftAt.xz / 19.0 + 3.0) - 0.5) * 4.0 + (softNoise(vSoftAt.xz / 4.3) - 0.5) * 1.1) / uMore.y; at += (softNoise(vec2(at * 0.8, 5.0)) - 0.5) * 1.3;
+    float one = floor(at), in1 = at - one, blur = px / uMore.y, there = softHash(vec2(one, 3.0));
+    float held = smoothstep(0.42, 0.68, softNoise(vSoftAt.xz / 83.0 + one * 7.3) * 0.75 + there * 0.35), broken = 0.35 + 0.65 * smoothstep(0.25, 0.6, softNoise(vSoftAt.xz / 6.5 + one * 5.1)), broad = 0.12 + 0.34 * there * (0.5 + softNoise(vSoftAt.xz / 37.0 + one));
+    float crest = smoothstep(0.0, 0.2 + blur, in1) * (1.0 - smoothstep(broad, broad + 0.22 + blur, in1)), weed = smoothstep(0.62, 0.76 + blur, in1) * (1.0 - smoothstep(0.8, 1.0 + blur, in1)) * smoothstep(0.35, 0.6, softNoise(vSoftAt.xz / 23.0 + one * 3.0));
+    float seen = uMore.x * (1.0 - smoothstep(0.5, 1.2, blur)); salt = mix(salt, max(salt * 0.55, crest * held * broken), seen); mud = mix(mud, max(mud * 0.7, weed * held), seen);
     softHigh += crest * held * 0.05 * seen;
   }
-  softShine = uWet.x * smoothstep(0.25, 0.9, away / uSoft.x + (patches - 0.5) * 0.7 + (wide - 0.5) * 0.4);
+  softShine = uWet.x * smoothstep(0.3, 1.0, away / uSoft.x + (patches - 0.5) * 0.8 + (wide - 0.5) * 0.5);
   if (uMore.w > 0.0 && m < 0.25) {   // from a few steps away
-    float near = uMore.w * (1.0 - smoothstep(0.08, 0.25, m));
-    vec2 bent = vSoftAt.xz + 0.12 * vec2(softNoise(vSoftAt.xz * 1.9), softNoise(vSoftAt.xz * 1.9 + 19.0));
-    vec2 big = softPlate(bent / 0.85), small = softPlate(bent / 0.27 + 31.0);
-    float dry = smoothstep(0.42, 0.62, softNoise(vSoftAt.xz / 3.1 + 71.0)) * (1.0 - softShine), thin = m * 1.4;
-    float rim = (1.0 - smoothstep(0.03, 0.09 + thin / 0.85, big.x)) * (1.0 - 0.8 * softShine), crack = (1.0 - smoothstep(0.02, 0.07 + thin / 0.27, small.x)) * dry * (1.0 - smoothstep(0.03, 0.1, m));
-    float lump = softNoise(vSoftAt.xz * 6.0), sand = mix(softHash(floor(vSoftAt.xz * 55.0)), 0.5, smoothstep(0.012, 0.035, m));
-    vec2 bit = vSoftAt.xz * vec2(21.0, 33.0); float shell = step(0.9 - 0.1 * salt, softHash(floor(bit) + 7.0)) * (1.0 - smoothstep(0.2, 0.42, length(fract(bit) - 0.5))) * (1.0 - smoothstep(0.012, 0.04, m)) * (1.0 - 0.7 * mud);
+    float near = uMore.w * (1.0 - smoothstep(0.08, 0.25, m)), thin = m * 1.3;
+    vec2 bent = vSoftAt.xz + 0.3 * vec2(softNoise(vSoftAt.xz * 1.1), softNoise(vSoftAt.xz * 1.1 + 19.0)) + 0.07 * vec2(softNoise(vSoftAt.xz * 5.3 + 3.0), softNoise(vSoftAt.xz * 5.3 + 41.0));
+    vec2 big = softPlate(bent / 0.62), small = softPlate(bent / 0.17 + 31.0);
+    // it has dried into plates here and there only, and their borders are nowhere equally wide
+    float dried = smoothstep(0.38, 0.62, softNoise(vSoftAt.xz / 7.7 + 71.0) * 0.7 + softNoise(vSoftAt.xz / 2.3 + 13.0) * 0.3) * (1.0 - softShine), fine2 = smoothstep(0.5, 0.7, softNoise(vSoftAt.xz / 2.9 + 27.0)) * dried, gape = 0.25 + 1.3 * softNoise(vSoftAt.xz * 1.7 + 9.0);
+    float rim = (1.0 - smoothstep(0.015 * gape, 0.075 * gape + thin / 0.62, big.x)) * dried, crack = (1.0 - smoothstep(0.02, 0.08 * gape + thin / 0.17, small.x)) * fine2 * (1.0 - smoothstep(0.02, 0.06, m));
+    float lump = softNoise(vSoftAt.xz * 5.0) * 0.6 + softNoise(vSoftAt.xz * 13.0 + 7.0) * 0.4, sand = mix(softNoise(vSoftAt.xz * 95.0) * 0.6 + softNoise(vSoftAt.xz * 41.0) * 0.4, 0.5, smoothstep(0.008, 0.03, m));
+    vec2 lie = mat2(0.83, 0.56, -0.56, 0.83) * vSoftAt.xz * 26.0, cell = floor(lie); float is = softHash(cell + 7.0), turn = is * 90.0; vec2 in2 = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * (fract(lie) - 0.5 - 0.2 * vec2(sin(is * 311.0), cos(is * 173.0)));
+    float drifts = smoothstep(0.45, 0.75, softNoise(vSoftAt.xz / 3.7 + 57.0)), shell = step(0.96 - 0.3 * drifts, is) * (1.0 - smoothstep(0.1, 0.17, length(in2 * vec2(1.0, 1.9)))) * (1.0 - smoothstep(0.01, 0.035, m)) * (1.0 - 0.7 * mud);
     // on crust the salt has grown up along the borders; in mud they are open
     float up = smoothstep(0.15, 0.6, salt);
-    c *= 1.0 + near * ((big.y - 0.5) * 0.12 + (sand - 0.5) * 0.3 + (lump - 0.5) * 0.14 - (1.0 - up) * (rim * 0.3 + crack * 0.34));
-    salt = max(salt, near * up * rim * 0.9); salt = max(salt, near * shell * 0.85);
-    softHigh += near * ((lump - 0.5) * 0.02 + (sand - 0.5) * 0.004 + rim * mix(-0.02, 0.018, up) - crack * 0.012 * (1.0 - up) + shell * 0.004);
+    c *= 1.0 + near * ((big.y - 0.5) * 0.12 * dried + (sand - 0.5) * 0.42 + (lump - 0.5) * 0.24 - (1.0 - up) * (rim * 0.3 + crack * 0.3));
+    salt = max(salt, near * up * rim * 0.8) * (1.0 - near * 0.22 * (1.0 - lump) - near * 0.2 * up * (1.0 - sand)); salt = max(salt, near * shell * 0.85);
+    softHigh += near * ((lump - 0.5) * 0.035 + (sand - 0.5) * 0.005 + rim * mix(-0.016, 0.01, up) - crack * 0.008 * (1.0 - up) + shell * 0.004);
   }
   if (uWet.y > 0.0 && m < 0.5) {   // tyre marks press the crust in and turn up the damp ground under it
     vec2 a = softTrack(vSoftAt.xz, vec2(0.94, 0.34), 3.0, m), b = softTrack(vSoftAt.xz, vec2(-0.5, 0.866), 11.0, m); if (b.x > a.x) a = b;
@@ -130,7 +133,7 @@ const COLOUR = /* glsl */`
     c *= 1.0 - 0.16 * rut; softHigh -= 0.02 * rut;
   }
   c = mix(c, uMud * (0.86 + 0.28 * patches), mud * 0.8 * (1.0 - salt)); c = mix(c, uStreak * (0.94 + 0.12 * patches), salt * (1.0 - 0.6 * softShine));
-  diffuseColor.rgb = c * (1.0 - 0.5 * softShine);
+  diffuseColor.rgb = c * (1.0 - 0.36 * softShine);
   diffuseColor.a = smoothstep(0.1, 0.9, away / uSoft.x + (patches - 0.5) * 0.9 + (wide - 0.5) * 0.3) * smoothstep(0.0, 0.15, away / uSoft.x)
     * smoothstep(0.1, 0.9, vColor.g * ${EDGE_M}.0 / 45.0 + (patches - 0.5) * 0.9 * step(vColor.g, 0.9)) * smoothstep(0.0, 7.0, vColor.g * ${EDGE_M}.0) * worn;
 }`;

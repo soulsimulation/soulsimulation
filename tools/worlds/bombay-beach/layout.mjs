@@ -184,11 +184,25 @@ const sway = (i, d) => 0.6 * Math.sin(i * 1.13 + d * 0.7) + 0.4 * Math.sin(i * 2
  *  basin, with dark bushes along it. The pale flats lie between it and the water. */
 export const OLD_SHORE = curve([[-1060, 1490], [-1040, 1200], [-900, 1000], [-650, 850], [-350, 730], [0, 640], [350, 585], [750, 610], [1100, 700], [1270, 765]]);
 const WAY = dense(OLD_SHORE, 40);
+/** A line and its half widths with a point every `m` metres. */
+function finer(line, half, m) {
+  const L = [line[0]], H = [half[0]];
+  for (let i = 1; i < line.length; i++) { const [a, b] = [line[i - 1], line[i]], n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / m)); for (let k = 1; k <= n; k++) { const t = k / n; L.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); H.push(half[i - 1] + (half[i] - half[i - 1]) * t); } }
+  // its bends are round
+  for (let k = 0; k < 3; k++) for (let i = 1, was = L[0]; i < L.length - 1; i++) { const p = L[i]; L[i] = [(was[0] + 2 * p[0] + L[i + 1][0]) / 4, (was[1] + 2 * p[1] + L[i + 1][1]) / 4]; was = p; }
+  return [L, H];
+}
+/** A line as an outline that is `half[i]` metres wide to either side of its point `i`. */
+function uneven(line, half) { const to = right(line, 1), side = (s) => line.map((p, i) => whole([p[0] + (to[i][0] - p[0]) * half[i] * s, p[1] + (to[i][1] - p[1]) * half[i] * s])); return [...side(1), ...side(-1).reverse()]; }
 /** The line `d` metres below the old shore's middle; near its two ends the dark ground runs out to a point. */
 const below = (d) => { const line = right(WAY, 1); return WAY.map((p, i) => { const e = Math.abs(d) > 10 ? d + sway(i, d) * 3 : (d + sway(i, d) * 4) * Math.min(1, (i + 0.2) / 3, (WAY.length - 0.8 - i) / 3); return whole([p[0] + (line[i][0] - p[0]) * e, p[1] + (line[i][1] - p[1]) * e]); }); };
 const band = ([from, to]) => [...below(from), ...below(to).reverse()];
-/** The line's own dark ground, and the pale ground below it, streaked with the salt that the falling water left. */
-export const OLD_SHORE_GROUND = band([-10, 10]), OLD_SALT = band([12, 150]);
+/** The shores of other years, one below the other: salt and dark weed in uneven lines, from a little above the old shore down to the flats. */
+export const OLD_SALT = band([-22, 150]);
+/** The dark bushes along it stand in clumps: wide here, a few metres there. */
+export const OLD_BUSHES = uneven(OLD_SHORE, OLD_SHORE.map((_, i) => 9 + 8 * Math.sin(i * 1.9) + 5 * Math.sin(i * 0.73 + 1)));
+/** The same line as the far land draws it: short pieces of uneven width that lie beside each other, with gaps. */
+export const OLD_SHORE_PIECES = OLD_SHORE.slice(0, -2).flatMap((_, i) => (i % 3 === 2 ? [] : [{ line: beside(OLD_SHORE.slice(i, i + 3), Math.round(9 * Math.sin(i * 2.3))), w: Math.round(6 + 4 * Math.sin(i * 1.7)) }]));
 /** The salt crust: how far up the beach it reaches from the water. */
 export const CRUST = 16;
 const upBeach = (d) => SHORE.map(([x, z]) => [x, z - d]), townSide = dense([[-2900, 1180], [-2300, 1290], [-1960, 1440], [-1800, 1486], [-1075, 1494]], 60).map(([x, z], i) => whole([x, z + sway(i, 2) * 5]));
@@ -202,6 +216,18 @@ export const FLATS = [...townSide, ...OLD_SHORE, [1450, 965], [1700, 965], [1930
 /** Between Avenue G and H, from the dry shore out over the water. */
 export const PIER = { from: [avenueX('g') + 30, 1805], to: [avenueX('g') + 42, 1925] };
 export const BEACH = [avenueX('e') - 60, 1765];
+/** The way on foot from Avenue E down to the pier. */
+export const BEACH_PATH = [[avenueX('e'), TOWN_BOX[1][1]], [avenueX('e'), TOWN_BOX[1][1] + 90], [BEACH[0] + 45, BEACH[1] - 25], PIER.from];
+/** Between Highway 111, the tyre ring, the camp and the town nobody built a road: cars, bikes and unicycles went where others had gone.
+ *  A web of worn tracks, by eye after what is seen from the air: from the highway past the ring's west side, wide where it bends off
+ *  over the pale ground, and together again at the end of 1st Street; thinner ones to the camp, and down to the beach. Each is a line with half its width at every point. */
+export const TRACKS = [
+  { name: 'worn-tracks', web: 0.9, line: [HIGHWAY_JOINT, [-420, -470], [-335, -300], [-268, -110], [-262, 60], [-322, 190], [-520, 345], [-740, 545], [-930, 722], at(E, N)], half: [9, 16, 22, 24, 27, 34, 40, 46, 32, 9] },
+  { name: 'worn-tracks-camp', web: 0.8, line: [[-40, 28], [-130, 62], [-230, 118], [-322, 190], [-430, 275]], half: [6, 11, 15, 22, 9] },
+  { name: 'worn-tracks-north', web: 0.6, line: [[-100, 52], [-95, -20], [-92, -190], [-290, -402], HIGHWAY_JOINT], half: [6, 9, 12, 15, 7] },
+  { name: 'worn-tracks-beach', web: 0.85, line: [BEACH_ROAD[0], BEACH_ROAD[1], [-1552, 1690], [-1572, 1728]], half: [5, 8, 15, 12] },
+  { name: 'worn-tracks-pier', web: 0.75, line: BEACH_PATH, half: [4, 6, 8, 9] },
+].map(({ line, half, ...of }) => ({ ...of, area: uneven(...finer(line, half, 24)) }));
 /** The bushy wash: dark strands side by side from the highway down, [line, width]; the first is mars-two's own line. */
 export const WASHES = [
   [[[59, -2348], [354, -1640], [531, -1227], [885, -578], [1239, 12], [1534, 425], [1711, 779]], 50],
