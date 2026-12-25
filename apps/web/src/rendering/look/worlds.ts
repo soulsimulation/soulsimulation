@@ -130,6 +130,8 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     environment: { ground: '#c9b79a', bounce: 0.2, skyHue: 0 },
     // a dry lake bed: the evening sun shows none of the land's metre-wide waves in full
     light: { calmLand: 0.5 },
+    // caravans up to 3 m high stand here: their tops are ground seen from above, not roofs of rooms, or a pale island lies round their wheels at 17:10
+    bounce: { cut: 3 },
     tone: { curve: 'neutral', exposure: 1.12, nightExposure: 1.35 },
     sky: { kind: 'page' },
     air: { tint: '#fff1de' },
