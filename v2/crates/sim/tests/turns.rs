@@ -17,7 +17,7 @@ use sim::links::turns::{Facts, State, Turn, Turns};
 use sim::unstick::{APART, Ladder, Rung};
 use sim::walk::town::Town;
 use skills::route::LEVEL;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const SPEED: i64 = 1_400_000; // µm a second
 const TICK: i64 = 50_000; // µs
@@ -738,6 +738,14 @@ fn c6263_a_held_carry_climbs_the_ladder() {
         if staying {
             assert!(!made_way, "a staying body is sent nothing");
             assert_eq!(ended.map(|e| e.1), Some("goal-unreachable"));
+            let why = ladder.log.iter().find_map(|r| match &r.rung {
+                Rung::Ended { detail, .. } => Some(detail.as_str()),
+                _ => None,
+            });
+            assert!(
+                why.is_some_and(|d| d.contains("waiting for room at the other end of the stairs (")),
+                "told what it waits for: {why:?}"
+            );
             // The ladder's END (15 s) after the carry reached its end and stood, a second's measure later.
             assert!(
                 ended.is_some_and(|e| e.0 <= 20_000_000),
@@ -1926,4 +1934,99 @@ fn i7664_two_reaching_a_links_two_ends_in_one_tick_land_two_radii_apart() {
             .all(|(_, (d, _))| *d >= 2 * skills::route::ROOM),
         "two reaching the stair's two ends at once came within two radii: {nearest:?}"
     );
+}
+
+/// #10258: somebody who stays stands 0.3 m from each end of a link taken in turns, and one walker wants over it each
+/// way. Nobody can be let in, so the turn changes sides again and again: each walk still ends within a minute. Before,
+/// every change started the walkers' clocks again, and both stood there for ever.
+#[test]
+fn i10258_where_somebody_stays_by_each_end_every_walk_ends() {
+    use sim::links::turns::narrow;
+    let (first, _) = town();
+    let links: Vec<_> = first
+        .buildings
+        .iter()
+        .flat_map(|b| b.links.iter())
+        .filter(|l| l.blocked.is_none() && narrow(l))
+        .cloned()
+        .collect();
+    let (mut kinds, mut told) = (BTreeSet::new(), 0);
+    for l in links {
+        let [Some(a), Some(b)] = l.ends else { continue };
+        let at = |node: Id, p: Vec3| {
+            let ground = first.surfaces.get(&node)?;
+            let body = ground.place(id(0), Frame { node, slot: None }, p, Quat::IDENTITY);
+            body.ok().map(|b| b.pose.position)
+        };
+        // Beyond each end, on the first side with ground: 1.5 m and 0.3 m from it.
+        let off = |end: &sim::links::End, r: i64| {
+            let m = end.middle();
+            [(1, 0), (0, 1), (-1, 0), (0, -1)]
+                .map(|(x, z)| Vec3::new(m.x + x * r, m.y, m.z + z * r))
+        };
+        let side = |end: &sim::links::End| {
+            (0..4).find(|&i| {
+                [1_500_000, 300_000]
+                    .iter()
+                    .map(|&r| off(end, r)[i])
+                    .all(|p| at(end.floor, p).is_some_and(|q| dist(p, q) < 100_000))
+            })
+        };
+        let (Some(i), Some(j)) = (side(&a), side(&b)) else {
+            continue;
+        };
+        let (mut t, _) = town();
+        let mut c = Runner::new(TICK);
+        let mut ladder = Ladder::new();
+        for (k, end, s) in [(0, &a, i), (1, &b, j)] {
+            let stays = stand(&t, id(50 + k), end.floor, off(end, 300_000)[s]);
+            c.add_body(humanoid(), stays).expect("a body");
+            c.stay(id(50 + k));
+        }
+        let mut over = true;
+        for (k, from, s, to, g) in [(1, &a, i, &b, j), (2, &b, j, &a, i)] {
+            let body = stand(&t, id(k), from.floor, off(from, 1_500_000)[s]);
+            let goal = off(to, 1_500_000)[g];
+            let legs = walk(&mut c, &mut t, body, SPEED, to.floor, goal);
+            let Ok(legs) = legs else {
+                over = false;
+                break;
+            };
+            over &= legs.iter().any(|leg| leg.link == Some(l.id));
+            ladder.add(id(k), id(k), SPEED, to.floor, goal, legs);
+        }
+        if !over {
+            continue;
+        }
+        let mut ticks = 0;
+        while ticks < 1_200 && !ladder.done(&c) {
+            ladder
+                .step(&mut c, &mut t)
+                .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+            ticks += 1;
+        }
+        println!(
+            "#10258 somebody by each end, {:?} {} mm wide: ended after {ticks} ticks, arrived {:?}",
+            l.kind,
+            l.width / 1000,
+            [1, 2].map(|k| arrived(&c, id(k)).is_some())
+        );
+        assert!(ladder.done(&c), "every walk ends: {:?}", l.kind);
+        for e in &ladder.log {
+            if let Rung::Ended { detail, .. } = &e.rung {
+                assert!(
+                    detail
+                        .starts_with("you came no nearer for 15 seconds, waiting for your turn at the "),
+                    "told why: {detail}"
+                );
+                told += 1;
+            }
+        }
+        kinds.insert(format!("{:?}", l.kind));
+    }
+    assert!(
+        kinds.contains("Stairs") && kinds.contains("Doorway"),
+        "a stair and a doorway tried: {kinds:?}"
+    );
+    assert!(told > 0, "somebody is told");
 }
