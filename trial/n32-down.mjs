@@ -5,7 +5,8 @@ import { appendFile, mkdir, mkdtemp, readFile, readdir, rename, writeFile } from
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { rehearse, setupParts, simulatedHarness } from '../tools/playtest/rack-bay/site.mjs';
+import { setupParts } from '../tools/playtest/rack-bay/build-setup.mjs';
+import { rehearse, simulatedHarness } from '../tools/playtest/rack-bay/site.mjs';
 import { takes } from './n32-take.mjs';
 
 const { values: o } = parseArgs({ options: { out: { type: 'string' }, until: { type: 'string', default: '60' } } });
