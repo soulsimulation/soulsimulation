@@ -523,6 +523,8 @@ async fn a6471_an_upload_an_edit_named_is_not_removed_before_that_edit_s_expiry(
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_micros() as i64;
+    // Long enough that a slow machine still delivers it before then: past its expiry it would count for an hour.
+    let left = 5_000_000;
     // Under a parent the world does not hold: it passes the gateway, and the world refuses it.
     let nowhere = Id::new(Scope([0x77; 16]), 9).unwrap();
     let got = send(
@@ -532,7 +534,7 @@ async fn a6471_an_upload_an_edit_named_is_not_removed_before_that_edit_s_expiry(
             1,
             0,
             &[define(nowhere, &format!("upload:{pending}"))],
-            now + 1_000_000,
+            now + left,
         ),
     )
     .await;
@@ -547,10 +549,10 @@ async fn a6471_an_upload_an_edit_named_is_not_removed_before_that_edit_s_expiry(
         "{early}"
     );
     assert!(dir.join(&pending).is_file(), "kept");
-    let lapse = 1_000_000 + gatewayd::uploads::NAMED_SLACK_US + 300_000;
+    let lapse = left + gatewayd::uploads::NAMED_SLACK_US + 300_000;
     tokio::time::sleep(Duration::from_micros(lapse as u64)).await;
     // What the world told of its past before that edit could no longer reach it says nothing of this upload yet.
-    past_needs(&dir, now + 1_000_000, &[]);
+    past_needs(&dir, now + left, &[]);
     let (status, early) = http(&base, "DELETE", &at, &token, b"").await;
     println!("its past told up to then only: {status} {early}");
     assert_eq!(status, 503, "{early}");
