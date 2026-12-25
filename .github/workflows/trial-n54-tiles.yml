@@ -1,0 +1,24 @@
+# Trial, never merged: a ground dug many times in a minute of a copied world's history.
+name: trial n54 tiles, floor
+on: { push: { branches: ["trial/n54-tiles-floor"] } }
+permissions: { contents: read }
+env: { OLD: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a, MAIN: 530fe39048ca44384d2ff0c5806222c7a956d136, CARGO_INCREMENTAL: "0", CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0" }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { part: [floor] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-0
+          restore-keys: v2-cargo-deps-${{ runner.os }}-
+      - run: bash .github/trial/floor.sh
