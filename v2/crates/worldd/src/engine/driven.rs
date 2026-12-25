@@ -87,8 +87,8 @@ const ON_FROM: Micros = 10_000_000;
 /// How much of what it has gone a course that is laid on keeps, µs: a page still draws what was a moment ago.
 const KEPT: Micros = 2_000_000;
 /// How near one on the way into a thing that stands is for its driver to wait for them, µm: some seconds' walk; and how
-/// long a driver waits at most for all who come one after the other, µs. A wait that began longer ago than the last is
-/// over: the next begins anew.
+/// long a driver waits at most for all who come one after the other or again and again, µs, until the thing sets off. A
+/// wait that began longer ago than the last is over: the next begins anew.
 const COMES: i64 = 12_000_000;
 const WAITS_IN: Micros = 10_000_000;
 const WAITED: Micros = 60_000_000;
@@ -615,11 +615,8 @@ impl Engine {
             .into_iter()
             .filter(|who| *who != by)
             .find_map(near)
-            .filter(|_| !self.road.on.contains_key(&id));
-        let Some(who) = who else {
-            self.road.waited.remove(&id);
-            return None;
-        };
+            .filter(|_| !self.road.on.contains_key(&id))?;
+        // Kept when nobody comes any more: whoever breaks off and starts again holds it no longer than one who comes.
         let since = self.road.waited.entry(id).or_insert(now);
         waits_on_for(since, now).then_some(who)
     }
