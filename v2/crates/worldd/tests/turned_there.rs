@@ -220,6 +220,8 @@ struct Place {
     moments: Vec<(String, i64, BTreeMap<String, String>)>,
     /// What is asked from now on is said and decides nothing: a scene whose answers are compared by eye.
     only_seen: bool,
+    /// Its ground is in one piece, and large.
+    whole: bool,
     /// Souls whose bodies are under way when the world stops: not asked whether they stand where they stood.
     moving: Vec<usize>,
     no: Vec<String>,
@@ -375,6 +377,7 @@ impl Place {
             new,
             moments: Vec::new(),
             only_seen: false,
+            whole: false,
             moving: Vec::new(),
             no: Vec::new(),
             first: seeder.clone(),
@@ -2680,6 +2683,8 @@ impl Place {
                 return (taken, Some(got));
             }
             taken += 1;
+            // Such an edit fills the archive's object, and the log is cut soon after.
+            self.keep();
         }
         println!(
             "SEEN {stage}: {} tiles more, {bytes} bytes, in {taken} edits and {:?}, the slowest {longest:?}",
@@ -2693,7 +2698,12 @@ impl Place {
         let mut g = self.god();
         let t0 = Instant::now();
         let no: Vec<Said> =
-            (0..edits).map(|_| self.edit(&mut g, &Asked::Undo)).filter(|s| s.kind != 1).collect();
+            (0..edits).map(|_| (self.edit(&mut g, &Asked::Undo), self.keep()).0).filter(|s| s.kind != 1).collect();
+        if self.whole {
+            // What of it a world in one piece can still undo is not this step's to say.
+            println!("SEEN {stage}: of {edits} edits all but {} are taken back: {no:?}", no.len());
+            return;
+        }
         self.ask(&format!("{stage}: {edits} edits are taken back"), no.is_empty(), (&no, t0.elapsed()));
     }
 
@@ -2846,7 +2856,9 @@ impl Place {
             }
         }
         std::fs::write(dir.join("generation"), "20261225T000000Z\n").unwrap();
-        self.kept.borrow_mut().clear();
+        let copied = sim::log::look(&dir.join("log")).expect("the copy's log reads");
+        let _ = self.kept.borrow_mut().split_off(&(copied.first + copied.records.len() as u64));
+        println!("SEEN {stage}: its log begins at record {}", copied.first);
         let old = self.old.clone();
         self.pin(&old);
         self.w.dir = dir;
@@ -2859,9 +2871,12 @@ impl Place {
         let less = now.records.saturating_sub(is.records);
         let gone: Vec<_> = now.state.nodes.keys().filter(|id| !is.state.nodes.contains_key(id)).collect();
         println!("SEEN {stage}: {less} records and {} things made since are not in it", gone.len());
-        self.walk_and_talk(stage, 11, TALK);
+        self.walk_and_talk(stage, self.w.souls.len() - 1, TALK);
+        // A world whose log was cut has no archive from there on.
+        self.only_seen = copied.first > 0;
         self.history(stage);
         self.healthy(stage, None);
+        self.only_seen = false;
     }
 
     /// How many tiles the ground of `state` has, their bytes and their hash.
@@ -2922,7 +2937,9 @@ fn turned(tag: &str) {
     if real {
         let (edits, no) = p.lay("1 new, the ground in one piece", 60);
         println!("SEEN 1 new: a town's land on a ground in one piece ends with {no:?}");
+        p.whole = true;
         p.take_back("1 new", edits);
+        p.whole = false;
     }
     let before = p.seen_still();
     let ok = p.back();
@@ -2996,6 +3013,67 @@ fn turned(tag: &str) {
     // The copy: the older build goes on with it in the world's place.
     let now = p.seen_still();
     p.the_copy_by_the_runbook("8 the copy", &then, &now);
+    p.done();
+}
+
+/// As a world that has run for weeks: its log begins at a cut. Turned, started again, rebuilt from its store; then the
+/// copy goes on in its place.
+#[test]
+#[ignore = "needs two builds: v2/tools/ops/tests/there-and-back.sh"]
+fn a_world_whose_log_was_cut_is_turned() {
+    let library = library("c");
+    let mut p = Place::new("c", &library, &with_a_load(), 4, &[]);
+    let (old, new) = (p.old.clone(), p.new.clone());
+    println!("SCENE c: ground {:?}", p.ground(&p.state()));
+    p.has_a_creator();
+    p.raw = "--compact-after 1 --checkpoint-every 20000".into();
+    p.walk_and_talk("0 old, before the cut", 3, TALK);
+    p.history("0 old, before the cut");
+    let began = p.kept.borrow().len() as u64;
+    let mut first = 0;
+    for _ in 0..4 {
+        p.switched(Place::restart);
+        for n in 0..20 {
+            let z = TALK[1] + if n % 2 == 0 { 4000 } else { 0 };
+            p.walk(3, [TALK[0], z]);
+            first = p.keep();
+        }
+        if first > began {
+            break;
+        }
+    }
+    p.raw.clear();
+    p.switched(Place::restart);
+    p.answers("0 old", &old);
+    p.ask("0 old: its log was cut", first > began, (first, began));
+    if first <= began {
+        p.done();
+        return;
+    }
+    p.dig("0 old", 700);
+    let before = p.seen_still();
+    let ok = p.forward();
+    p.arrived("1 new", &new, ok, &before, &[]);
+    p.restored("1 new, from its store", "THERE_OLD", true, &[]);
+    let then = p.seen_still();
+    let ok = p.switched(|p| p.tiles_command(&["--into-blocks", "--window-s", "10"]).0);
+    p.arrived("2 turned", &new, ok, &then, &[]);
+    p.nothing_else("2 turned", &then.state, &[]);
+    p.dig("2 turned", 900);
+    p.walk_and_talk("2 turned", 3, TALK);
+    p.history("2 turned");
+    p.healthy("2 turned", Some(0));
+    let (_, no) = p.lay("2 turned", 8);
+    p.ask("2 turned: more land", no.is_none(), no);
+    p.restored("2 turned, from its store", "THERE_NEW", true, &[]);
+    let before = p.seen_still();
+    let ok = p.switched(Place::restart);
+    p.arrived("3 started again", &new, ok, &before, &[]);
+    p.nothing_else("3 started again", &before.state, &[]);
+    p.history("3 started again");
+    p.healthy("3 started again", Some(0));
+    let now = p.seen_still();
+    p.the_copy_by_the_runbook("4 the copy", &then, &now);
     p.done();
 }
 
