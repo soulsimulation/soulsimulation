@@ -210,10 +210,7 @@ pub(super) fn clear_place<T>(
 ) -> Option<Vec3> {
     let axis = to.1.rotate(Vec3::new(1 << 20, 0, 0)).ok()?;
     let (ax, az) = (i128::from(axis.x), i128::from(axis.z));
-    let (x, z) = (
-        i128::from(from.0.x - to.0.x),
-        i128::from(from.0.z - to.0.z),
-    );
+    let (x, z) = (i128::from(from.0.x - to.0.x), i128::from(from.0.z - to.0.z));
     // Each side: how far out on its way the crew is, that way on the plan, and its length.
     let mut sides: Vec<(i128, [i128; 2], i128)> = [-1, 0, 1]
         .into_iter()
@@ -452,7 +449,9 @@ mod tests {
     fn a_blocked_opening_has_no_clear_place() {
         let from = hands(-1_900 * MM);
         let crew = below(-1_900 * MM);
-        let p = put(true, 700 * MM, |f, to| clear_place(&(), &crew, (from, to), f));
+        let p = put(true, 700 * MM, |f, to| {
+            clear_place(&(), &crew, (from, to), f)
+        });
         assert_eq!(p, None);
     }
 
