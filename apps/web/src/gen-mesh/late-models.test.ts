@@ -34,6 +34,10 @@ test('a world whose own models fill the plan opens as before', (t) => {
   page(t, [[sha('e'), EAGER_BYTES]]); const before = eagerShas(); late(thing(sha('a'), [0, 0, 0]));
   assert.deepEqual(eagerShas(), before); assetShown(sha('e')); assert.equal(arrivalGate.pending(), false);
 });
+test('the last planned model stands only after that time, a later one never comes: the card is told then', (t) => {
+  const clock = page(t, [[sha('e'), 1000]]); late(thing(sha('a'), [0, 0, 0])); arrivalGate.ready(); clock.wait(2000); assert.equal(arrivalGate.pending(), true, 'a planned one is missing');
+  let told = 0; t.after(arrivalGate.subscribe(() => told++)); assetShown(sha('e')); assert.equal(arrivalGate.pending(), false); assert.ok(told > 0, 'nothing else would take the card away in a page where nothing moves');
+});
 test('a card that has gone never comes back', async (t) => {
   page(t); assert.equal(covered(), true); arrivalMark('card-done'); await Promise.resolve(); assert.equal(covered(), false); late(thing(sha('a'), [0, 0, 0])); assert.equal(arrivalGate.pending(), false); assert.deepEqual(eagerShas(), []);
 });
