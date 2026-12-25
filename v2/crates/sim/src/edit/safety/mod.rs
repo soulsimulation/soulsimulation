@@ -566,7 +566,7 @@ fn map_after(
     let link_of = |id: Id| links.get(&id).map(|l| (*l).clone());
     let (mut map, bs) = match fresh {
         Fresh::Whole(a) => (a.0.clone(), &[][..]),
-        Fresh::Squares(squares, _, bs) => {
+        Fresh::Squares(squares, _, bs, _) => {
             let mut m = before.clone();
             let cut = squares
                 .iter()
