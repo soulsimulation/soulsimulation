@@ -2,7 +2,7 @@
 //! tip there, or whose carrier shuts somebody else's way while the crew itself waits, carries its part aside and sets it
 //! down there.
 //!
-//! - **The place** is the nearest that will do ([`Engine::place_aside`]): the whole crew moved over as it stands, in rings
+//! - **The place** is, for a part that would tip, where it lay ([`Engine::place_back`]); else the nearest that will do ([`Engine::place_aside`]): the whole crew moved over as it stands, in rings
 //!   [`RING`] apart, sixteen ways round, out to [`FAR`]; away from the assembly first. Each holder's way there is ground it
 //!   may stand on, nobody is in the way of the part or of its holders, nobody stands where it comes down, and it rests
 //!   there by the ordinary set-down's own plan. First where it lies clear of the assembly's places, of the loose parts
@@ -14,8 +14,8 @@
 //! - **Bounds.** One search in [`AGAIN`], [`PLANS`] rests planned in it, [`WALKS`] ways aside in one lift, crews of two
 //!   (a larger one holds, as it did). With no place, or past them, the crew holds, the build says who stands where, and
 //!   the set-down is asked again each pass, as before.
-//! - **After it** the part lies free and its place is passed over ([`crate::assembly::Assembly::skip`]) until what
-//!   stopped it has moved: then the build takes the part up again by itself.
+//! - **After it** the part lies free and its place is passed over ([`Engine::passes_over`]) until what stopped it has
+//!   moved: then the build takes the part up again by itself.
 //!
 //! Nobody outside the build is moved or walked anywhere.
 use super::required_leave::{Back, Return};
@@ -215,7 +215,19 @@ impl Engine {
                 self.asides.insert(crew, a);
                 return;
             }
-            if let Some((way, far)) = self.place_aside(tree, b, crew, now, &a.went) {
+            // #6503: a part that would tip goes back to where it lay, while it can.
+            let tips = a.why.0.refusal.name == sim::activity::carry::UNBALANCED;
+            let back = (tips && matches!(cause, Because::Refused(_)))
+                .then(|| self.place_back(tree, b, crew, now, &mut None))
+                .flatten()
+                .filter(|w| !a.went.iter().any(|p| apart(*p, w.front) < RING));
+            let way = match back {
+                Some(way) => Some((way, None)),
+                None => {
+                    (self.place_aside(tree, b, crew, now, &a.went)).map(|(w, far)| (w, Some(far)))
+                }
+            };
+            if let Some((way, far)) = way {
                 let who = |ids: &BTreeSet<Id>| {
                     let seen = ids.iter().all(|id| self.open_obstacle(tree, *id));
                     match seen {
@@ -231,11 +243,15 @@ impl Engine {
                     _ if below.is_empty() => "it would tip where it is held".to_owned(),
                     _ => format!("{} where it would rest", who(&below)),
                 };
+                let lies = self.lies.get(&crew).filter(|_| tips);
+                let lies = lies.map_or("", |l| l.said());
+                let to = far.map_or("back to where it lay".to_owned(), |far| {
+                    format!("{} mm aside", far / 1000)
+                });
                 a.said = refusal(
                     a.why.0.refusal.name,
                     format!(
-                        "{part}: {cause}. Its crew carries it {} mm aside and sets it down there",
-                        far / 1000
+                        "{part}: {cause}. Its crew carries it {to} and sets it down there{lies}"
                     ),
                 );
                 a.went.push(way.front);
@@ -272,11 +288,7 @@ impl Engine {
                 .get(&crew)
                 .map_or(why.0.refusal, |a| a.said.clone());
         }
-        let joins = self.build_joins(parent);
-        match self.asm.as_mut() {
-            Some(asm) => asm.skip(tree, place, why.0, joins, why.1, now),
-            None => why.0.refusal,
-        }
+        self.passes_over(tree, (parent, crew), place, why, now)
     }
 
     /// #9242: somebody of no crew of build `parent` who walks and has come no nearer for some seconds because a carrier of
