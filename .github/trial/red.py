@@ -27,6 +27,7 @@ cases = {
   'bodywhole': [(C, spaced('|| plain(kind) == BODY {'), '{', 1)],
   'held': [lit(C, 'let right = of_a_body(tree, id)', 'let right = is_body(tree, id)')],
   'handout': [lit(C, 'up(tree, id).any(|id| is_body(tree, id))', 'is_body(tree, id)')],
+  'group': [lit(C, 'Write::Itself(At::There(id)) if is_group(tree, *id)', 'Write::Itself(At::There(id)) if false && is_group(tree, *id)')],
   'bodyof': [(C, spaced('Write::Tie(ty, _) if plain(ty) == BODY_OF'), 'Write::Tie(ty, _) if false && plain(ty) == BODY_OF', 1)],
   'bodykind': [(C, spaced('node.is_some_and(|n| plain(n.kind().as_str()) == BODY) || soul_of(tree, id) != id'), 'let _ = node; soul_of(tree, id) != id', 1)],
   'bodyaway': [lit(C, 'Change::Remove { node } => out.push(Write::Itself(at(*node))),', 'Change::Remove { .. } => {}')],

@@ -91,6 +91,12 @@ case $PART in
     without undo $IN
     without tick -p worldd --lib an_operator_writes_nothing
     ;;
+  group)
+    python3 -I ../.github/trial/red.py group || red "not taken out"
+    if cargo test -p worldd --lib an_operator_writes_nothing > "$RUNNER_TEMP/red.log" 2>&1; then red "still green"; fi
+    grep -A3 "panicked\|^error" "$RUNNER_TEMP/red.log" | cut -c1-300 | head -20
+    grep -q "^test result: FAILED" "$RUNNER_TEMP/red.log" || red "not a failed test"
+    ;;
   second)
     # The first look taken out: what is written is judged all the same, and none of the ways gets through.
     git add -A crates && git -c user.name=t -c user.email=t@example.invalid commit -qm fmt
