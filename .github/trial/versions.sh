@@ -11,7 +11,7 @@ if [ ! -f "$F/eden.spots.json" ]; then
    node v2/tools/bench/act-cost/facts.mjs --template worlds/templates/eden-2026.json --map content/worlds/eden/map.json --out "$F/eden.json" --spots "$F/eden.spots.json")
 fi
 T build
-build() { (cd "$1/v2" && CARGO_TARGET_DIR=$2 CARGO_PROFILE_RELEASE_DEBUG=line-tables-only cargo build --release -p worldd -p bench --bin worldd --bin act-cost 2>&1 | tail -4); sha256sum "$2/release/worldd" | cut -c1-16; }
+build() { (cd "$1/v2" && CARGO_TARGET_DIR=$2 CARGO_PROFILE_RELEASE_DEBUG=line-tables-only cargo build --release -p worldd -p bench --bin worldd --bin act-cost 2>&1 | grep -v "^warning\|Compiling" | tail -40); sha256sum "$2/release/worldd" | cut -c1-16; }
 build "$W" "$O/target-live"; build "$HERE" "$CARGO_TARGET_DIR"
 n=0
 for arm in ${ORDER:-live main main live}; do n=$((n+1))
