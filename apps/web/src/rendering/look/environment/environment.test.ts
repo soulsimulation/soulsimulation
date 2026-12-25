@@ -6,13 +6,15 @@ import { resolveLook } from '../record.ts';
 import { WORLD_LOOKS } from '../worlds.ts';
 import { LookNext, type LookFrameContext } from '../index.ts';
 import { applyAnisotropy, raiseAnisotropy } from './anisotropy.ts';
-import { readSky, skyColours, type SkyNow } from './sky-colours.ts';
+import { readSky, skyColours, skyOnGround, type SkyNow } from './sky-colours.ts';
 import { duskShare, skyShares } from './sky-light.ts';
 
 (globalThis as { location?: unknown }).location ??= new URL('http://offline.invalid/w/fixture');  // world-path.ts reads it on import
 const { Daylight } = await import('../../../daylight.ts');
+const { createWorldAtmosphere } = await import('../../../WorldAtmosphere.ts');
+const { lookExposure } = await import('../../WorldLook.ts');
 
-const TUNING = { sky: 1, skyHue: 1, ground: '#c08040', bounce: 0.5, nightSky: 1.5, nightColour: '#ffffff' };
+const TUNING = { sky: 1, skyHue: 1, ground: '#c08040', bounce: 0.5, nightSky: 1.5, nightLeast: 0, nightColour: '#ffffff' };
 function now(sunY: number, intensity: number, daylight: number, sky: [number, number, number]): SkyNow {
   const sun = new THREE.DirectionalLight(0xffffff, intensity), dome = new SkyDome().uniforms;
   sun.position.set(Math.sqrt(1 - sunY * sunY), sunY, 0); dome.uZenith.value.setRGB(...sky); dome.uHorizon.value.setRGB(...sky);
@@ -40,12 +42,32 @@ void test('less of the sky\'s colour keeps its brightness', () => {
   assert.ok(Math.abs(luma(all) - luma(grey)) < 1e-6); assert.ok(Math.abs(grey.r - grey.b) < 1e-6);
 });
 
-void test('the night sky\'s light can have a colour of its own; the day\'s never has it, and white leaves both', () => {
-  const sky: [number, number, number] = [0.02, 0.01, 0.01], blue = { ...TUNING, nightColour: '#0000ff' };
-  const day = now(1, 2, 1, sky), night = now(0.1, 0, 0, sky), of = (at: SkyNow, k: typeof TUNING) => { const c = readSky(at, k, skyColours()); return [c.zenith, c.horizon].map((x) => x.toArray()); };
-  assert.deepEqual(of(day, blue), of(day, TUNING)); assert.equal(resolveLook('full').environment.nightColour, '#ffffff');
-  for (const [r, g, b] of of(night, blue)) assert.deepEqual([r, g, b], [0, 0, 0.015]);
-  const dusk = of(now(0.05, 0.5, 0.5, sky), blue)[0]; assert.ok(dusk[0] > 0 && dusk[2] / dusk[0] > 0.5, 'bit by bit');
+void test('a least light for the night: it lifts the dark, in its own colour, and leaves day and dusk as they are', () => {
+  const luma = (c: THREE.Color) => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722, moon = { ...TUNING, nightSky: 1, nightLeast: 0.05 }, none = { ...moon, nightLeast: 0 };
+  const of = (day: number, v: number, k: typeof TUNING) => readSky(now(day, 0, day, [v, v, v]), k, skyColours()).zenith;
+  assert.deepEqual(of(1, 0.4, moon).toArray(), of(1, 0.4, none).toArray());
+  assert.ok(luma(of(0.5, 0.3, moon)) < 1.03 * luma(of(0.5, 0.3, none)), 'dusk'); assert.ok(Math.abs(luma(of(0, 0.01, moon)) - 0.051) < 1e-3, 'night');
+  const blue = of(0, 0.01, { ...moon, nightColour: '#0000ff' }), dusk = of(0.5, 0.3, { ...moon, nightColour: '#0000ff' }); assert.ok(blue.b > 10 * blue.r); assert.ok(dusk.r > 0.96 * dusk.b);
+  assert.deepEqual([resolveLook('full').environment.nightLeast, resolveLook('full').environment.nightColour], [0, '#ffffff']);
+});
+
+void test('Little Martians: from sunset to night the open land is never lighter than the look had it at sunset, and the night is moonlit', () => {
+  const { environment: k, light: share, tone } = resolveLook('full', WORLD_LOOKS['verdelis-eden-1']), before = { ...k, nightLeast: 0, nightColour: '#ffffff' };
+  const scene = new THREE.Scene(), light = new Daylight(scene), sky = createWorldAtmosphere(scene), camera = new THREE.PerspectiveCamera(); light.setNightLighting(true);
+  /** What the page's own sky and sun put on flat ground at that minute, times the exposure. */
+  const at = (minute: number) => {
+    const clock = `2026-06-21T${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}:00`; light.update(clock);
+    sky.update({ seconds: 1, dt: 0, clock, daylight: light.daylight, camera, eden: true, profile: 'world', reducedMotion: true, weather: null });
+    const day = light.daylight!, by = lookExposure(day, 0), exposure = lookExposure(day, 1.4) * (tone.nightExposure + (tone.exposure - tone.nightExposure) * by);
+    const dome = (scene.getObjectByName('atmosphere: sky and clouds') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>).material.uniforms as SkyDome['uniforms'];
+    const height = light.sun.position.clone().sub(light.sun.target.position).normalize().y, sun = share.sun * light.sun.intensity * height / Math.PI;
+    const land = (tuning: typeof k) => exposure * (sun + k.strength * skyOnGround(readSky({ dome, background: scene.background as THREE.Color, sun: light.sun, daylight: day }, tuning, skyColours())));
+    return { day, minute, was: land(before), is: land(k) };
+  };
+  const evening = Array.from({ length: 12 * 12 }, (_, i) => at(12 * 60 + i * 5)), sunset = evening.findIndex((x) => x.day <= 0.5), rest = evening.slice(sunset), night = evening.at(-1)!;
+  assert.ok(sunset > 0 && night.day === 0);
+  for (const x of rest) assert.ok(x.is <= rest[0].was * 1.001, `minute ${x.minute}, daylight ${x.day.toFixed(2)}: ${x.is.toFixed(3)}, at sunset ${rest[0].was.toFixed(3)}`);
+  assert.ok(night.is > 3 * night.was, `${night.is} against ${night.was}`); light.dispose(); sky.dispose();
 });
 
 void test('off unless a world asks, and never on a phone', () => {

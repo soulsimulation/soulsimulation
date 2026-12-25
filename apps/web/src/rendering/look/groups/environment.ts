@@ -24,8 +24,11 @@ export const environment = {
   skyHue: 1,
   /** The night sky's light, times the drawn night sky. */
   nightSky: 1,
-  /** Colour of the night sky's light, times the drawn night sky's: a drawn night can be warmer at its horizon than moonlight
-   *  is. White leaves it; by day it does nothing. */
+  /** The least light the sky gives when it is dark, before `nightSky`, as linear light (a drawn clear night is at about 0.01);
+   *  0: only what is drawn. Unlike a higher `nightSky` it adds next to nothing at dusk. With `hold` it does nothing. */
+  nightLeast: 0,
+  /** Colour of the light that `nightLeast` adds, times the drawn night sky's: a drawn night can be warmer at its horizon than
+   *  moonlight is. White leaves it. */
   nightColour: '#ffffff',
   /** Colour of the ground, as it throws light back up. */
   ground: '#5b5040',
