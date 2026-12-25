@@ -3,8 +3,8 @@
 //! length to whichever side is clear, one of them walking out with it ([`crate::engine::feed_out`]). They set it down where it
 //! comes out, and from then on it is a part that lies ready like any other. Here: which parts those are, where the two
 //! stand, and what their crew does. Every way is judged by the taking out itself.
-use super::*;
 use super::carried_aside::{self, Because};
+use super::*;
 use crate::assembly::{Crew, Stated, Stood};
 use crate::bodies::Bodies;
 use crate::engine::{feed_out, for_ends};
@@ -83,7 +83,8 @@ impl Fetches {
         self.refused.retain(|crew, _| are(crew));
         if let Ok(found) = self.found.get_mut() {
             found.retain(|_, f| now - f.made < 6 * FOUND_AGAIN);
-            self.down.retain(|(part, _)| found.keys().any(|k| k.0 == *part));
+            self.down
+                .retain(|(part, _)| found.keys().any(|k| k.0 == *part));
         }
     }
 
@@ -118,7 +119,11 @@ impl Engine {
     ) -> R<Option<Stations>> {
         let unread = || refusal("part-nowhere", show(part));
         let [front, back] = hands else {
-            let many = format!("{} is carried by {}: not taken down yet", show(part), hands.len());
+            let many = format!(
+                "{} is carried by {}: not taken down yet",
+                show(part),
+                hands.len()
+            );
             return Err(refusal("member.part-by-more", many));
         };
         let gh = tree.handle(ground).ok_or_else(unread)?;
@@ -192,7 +197,17 @@ impl Engine {
                 sides: &[],
             };
             let acts = &self.activities;
-            asm.take_check(tree, acts, build, part, (f, k), ground, true, reach, Some(&crew))
+            asm.take_check(
+                tree,
+                acts,
+                build,
+                part,
+                (f, k),
+                ground,
+                true,
+                reach,
+                Some(&crew),
+            )
         };
         let x = xform_to(
             tree,

@@ -2752,8 +2752,7 @@ impl Engine {
         self.stations_off.retain(|a, _| active(a));
         self.choices.0.retain(|a, _| active(a));
         self.hand_ups.retain(|a, _| active(a));
-        self.fetches
-            .retain(|a| self.activities.started(*a), now);
+        self.fetches.retain(|a| self.activities.started(*a), now);
         self.hand_up_plans
             .retain(|plan| live.handle(*plan).is_some());
         self.beside.retain(|a, _| self.carries.contains_key(a));
@@ -5683,7 +5682,8 @@ impl Engine {
             let (hands, _) = hands.split_at(carry);
             asm.goal_admits(tree, &self.rules, plan, slot, Some(part))?;
             if lies_above(tree, part, (plan, ground)) {
-                let places = self.fetch_places(tree, (b, now), (build, plan, ground), part, hands)?;
+                let places =
+                    self.fetch_places(tree, (b, now), (build, plan, ground), part, hands)?;
                 return Ok((Some((part, slot)), places.ok_or_else(missing)?));
             }
             let n = tree
@@ -10939,10 +10939,14 @@ impl Engine {
         }
         // #9142: what lies on a floor of the build is taken off it and set down first.
         if carry.is_none() && lies_above(tree, stock, (plan, ground)) {
-            return self.fetches_down(tree, b, (crew, stock), now).map(|()| None);
+            return self
+                .fetches_down(tree, b, (crew, stock), now)
+                .map(|()| None);
         }
         if carry.is_some() && self.fetches.took(crew) {
-            return self.lays_fetched(tree, b, (parent, crew), now).map(|()| None);
+            return self
+                .lays_fetched(tree, b, (parent, crew), now)
+                .map(|()| None);
         }
         // #9201: the leader's walk with the part lifted, counted while it comes no nearer its place. Given up (by this
         // count, by the place walker, or held up), nothing more walks: the world asks the ordinary set-down below.

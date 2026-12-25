@@ -682,7 +682,8 @@ impl Floor {
         let (w, (socket, author)) = (&self.row.w, self.row.creator());
         let (copy, rules) = served_copy(w);
         let (t, top) = (copy.tree(), v3(0, 19_000, 0));
-        let to = sim::ground::scene::xform_to(t, t.handle(on).unwrap(), t.handle(w.ground).unwrap());
+        let to =
+            sim::ground::scene::xform_to(t, t.handle(on).unwrap(), t.handle(w.ground).unwrap());
         let mut op = on_ground(w, &rules, "mars:plywood_sheet", (0, 0));
         let Op::Place { parent, at, .. } = &mut op else {
             unreachable!()
@@ -724,7 +725,7 @@ fn i9142_a_sheet_let_down_on_the_floor_above_is_fetched_down_and_laid() {
 /// The two above hold it alone, and both are gone at once.
 #[test]
 fn trial_both_gone() {
-    let mut one = floor("trial-both-gone", 7, 1);
+    let mut one = floor("trial-both-gone", 6, 1);
     let crew = one.goes(|p| p.y > 3_000_000 && p.x > testworld::SITE_X * 1000 - 500_000);
     let hold = one.holders(crew);
     println!("Souls {hold:?} are gone");
