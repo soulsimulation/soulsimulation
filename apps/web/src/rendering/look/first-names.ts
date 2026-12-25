@@ -9,9 +9,9 @@ import type { LookTier } from './tiered.ts';
  *  the two together. `on`: for everyone who opens it without `?look=`. `phone`: phones take a part of it, the groups in the
  *  entry's own list; false: they fetch nothing of the look. */
 export const LOOK_WORLDS: ReadonlyMap<string, { readonly on: boolean; readonly phone: boolean }> = new Map([
-  ['verdelis-eden-1', { on: false, phone: false }],
-  ['eden-2026-1', { on: false, phone: false }],
-  ['mars-2027-1', { on: false, phone: false }],
+  ['verdelis-eden-1', { on: true, phone: false }],
+  ['eden-2026-1', { on: true, phone: false }],
+  ['mars-2027-1', { on: true, phone: false }],
 ]);
 
 /** `?look=next` on, `?look=off` (or `flat`, which also drops today's look pass) off, whatever the world says; else its default. */

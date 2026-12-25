@@ -2496,9 +2496,9 @@ fn q2_a_walk_ends_in_a_buildings_main_room_on_the_ground_or_beside_a_soul() {
     );
 }
 
-/// 0.135: a walk to a thing or another Soul ends facing it, as a person turns to what they came to; a walk to the
-/// ground (a place it ends in) keeps the facing it had. The body's facing is the world's (its pose's orientation), not
-/// the drawing's: the page reads it from the stream.
+/// 0.135: a walk to a thing or another Soul ends facing it, as a person turns to what they came to; a walk to a point on
+/// the ground with nothing near ends facing the way of its last step, as the page draws it. The body's facing is the
+/// world's (its pose's orientation), not the drawing's: the page reads it from the stream.
 #[test]
 fn a_walk_to_a_thing_or_a_soul_ends_facing_it() {
     use worldd::bodies::{Ask, Asked};
@@ -2641,27 +2641,44 @@ fn a_walk_to_a_thing_or_a_soul_ends_facing_it() {
         "a walk to a place ends facing the nearest thing there: {o} um off at 1 m"
     );
 
-    // To a point on the open ground with nothing standing within a few steps: the facing it had is kept.
-    let before = b
-        .runner
-        .controller
-        .body(body_id())
-        .unwrap()
-        .pose
-        .orientation;
+    // To a point on the open ground with nothing standing within a few steps: it is not turned while it walks, and stops
+    // facing the way of its last step, the one before the world finds it there.
+    let pose = |b: &Bodies| b.runner.controller.body(body_id()).unwrap().pose;
+    let before = pose(&b).orientation;
     point(&mut b, 4, start()).expect("the walk back to the start starts");
-    assert_eq!(run(&mut b, soul(4)), Ok(()));
-    let after = b.runner.controller.body(body_id()).unwrap().pose;
-    println!(
-        "to the open ground at {:?}: facing kept {}",
-        after.position,
-        after.orientation == before
+    let (mut last, mut ended) = (None, None);
+    for _ in 0..8_000 {
+        let was = pose(&b).position;
+        let done = b.step(b.runner.now + b.runner.tick);
+        let is = pose(&b);
+        if is.position != was {
+            assert_eq!(is.orientation, before, "not turned while it walks");
+            last = Some((was, is.position));
+        }
+        ended = done.into_iter().find(|(i, _)| *i == soul(4));
+        if ended.is_some() {
+            break;
+        }
+    }
+    assert_eq!(ended, Some((soul(4), Ok(()))));
+    let (from, to) = last.expect("it walked");
+    let beyond = Vec3::new(
+        to.x + (to.x - from.x) * 1_000,
+        to.y,
+        to.z + (to.z - from.z) * 1_000,
     );
-    // the walk itself never turns the world's body (above), so a kept facing is the one it had at the stand
-    assert_eq!(
-        after.orientation, before,
-        "a walk to a place with nothing near keeps its facing"
+    let o = off(&b, beyond);
+    println!("to the open ground: facing {o} um off the way of its last step, {from:?} to {to:?}");
+    assert!(
+        o < 20_000,
+        "a walk to a place with nothing near ends facing the way of its last step: {o} um off at 1 m"
     );
+    let turned = pose(&b).orientation;
+    assert_ne!(turned, before, "it was turned");
+    for _ in 0..40 {
+        let _ = b.step(b.runner.now + b.runner.tick);
+    }
+    assert_eq!(pose(&b).orientation, turned, "once, and kept");
 }
 
 /// I4's durable half (0.133 verification): a walk outlives the gateway connection it came on (the gateway restarted

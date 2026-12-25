@@ -333,6 +333,22 @@ export function cullAsOneBody(holder: THREE.Object3D): void {
   }
 }
 
+/**
+ * #8116: bones draw nothing, yet they are most of a body's objects, and three visits each one of every body in the world
+ * for the picture and again for each shadow. A bone with no mesh anywhere under it is not `visible`, so both walks stop
+ * there. Skinning, matrices and clips do not ask for that.
+ */
+export function hideBareBones(model: THREE.Object3D): void {
+  const bare = (o: THREE.Object3D): boolean => {
+    let all = (o as THREE.Bone).isBone === true;
+    const under: THREE.Object3D[] = [];
+    for (const c of o.children) if (bare(c)) under.push(c); else all = false;
+    if (!all) for (const c of under) c.visible = false; // the topmost ones, the rest stay as they are
+    return all;
+  };
+  bare(model);
+}
+
 export function createRig(t: Template): Rig {
   const { model, mixer, idle, walk, extra,appearance } = fit(t.gltf,t.appearance);
   model.traverse((o) => {
@@ -351,6 +367,7 @@ export function createRig(t: Template): Rig {
   holder.userData.bodyModel=t.name;
   holder.add(inner);
   cullAsOneBody(holder);
+  hideBareBones(model);
   idle.play();
   walk.play();
   walk.setEffectiveWeight(0);
