@@ -1,0 +1,46 @@
+# Trial, never merged: a town goes into a running world made by 0.197 and out of it again, with the engine started again in the middle.
+name: trial-n6-hosted
+on: { push: { branches: [trial/n6-hosted-a] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: trial-n6-hosted-a, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arm: a, stages: 'old turn one two' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a, path: .local/old }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, repository: soulsimulation/soul, ref: v0.6.37, path: .local/client-old }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, repository: soulsimulation/soul, ref: 66f892243b5ab6af05103674cc3ab1cd76b1cc92, path: .local/client-new }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: Install caddy
+        run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { path: got, run-id: '51765281251', github-token: '${{ github.token }}' }
+      - name: Everything outside the checkout
+        run: |
+          O=$RUNNER_TEMP/n6; mkdir -p "$O/old" "$O/new"; tar xzf got/engine-old/engine.tgz -C "$O/old"; tar xzf got/engine-new/engine.tgz -C "$O/new"; rm -rf got
+          mv .local/client-old "$O/client-old"; mv .local/client-new "$O/client-new"; mv .local/old "$O/checkout-old"
+          pnpm install --frozen-lockfile; (cd "$O/checkout-old" && pnpm install --frozen-lockfile); free -m; nproc
+      - name: The proof
+        env: { CUT: '8', GH_TOKEN: '${{ github.token }}' }
+        run: O=$RUNNER_TEMP/n6 OLD=$RUNNER_TEMP/n6/checkout-old bash .local/n6/run.sh ${{ matrix.stages }}
+      - if: ${{ !cancelled() }}
+        name: What the engine said
+        run: tail -c 6000 "$RUNNER_TEMP/n6/w/logs/worldd.log" || true
