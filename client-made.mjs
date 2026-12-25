@@ -87,7 +87,7 @@ try {
   // A world the new release makes, in blocks from its start.
   for (const [name, served] of [['released', client], ['new', own]]) {
     dir = join(out, `made-${name}`); mkdirSync(dir, { recursive: true });
-    await up(newAt, newBin, newPkg, served, null);
+    await up(newAt, newBin, newPkg, served);
     const p = await person(`m-${name}`, served).soul(); await p.god();
     const j = p.say('act', 'life:join', '--wait'); ask(`${name} library: it joins`, j.phase === 'done', short(j));
     for (let n = 0; n < 3; n++) acts(`${name} library, a world made new, ${n}`, p);
