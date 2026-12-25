@@ -1,15 +1,15 @@
 // The ways of glide.mjs, world metres: from, to, where the first picture looks (it moves along), metres a picture; `ahead`: the orbit target.
 export const LINES = {
   'mars-two': [
-    { name: 'walk', from: [-60, 1.7, 62], to: [-12, 1.7, 22], look: [10, 1.7, 2], step: 0.12 },
-    { name: 'drive', from: [-150, 2.4, 20], to: [-30, 2.4, 20], look: [0, 1.5, -10], step: 0.24 },
-    { name: 'flight', from: [-160, 45, 160], to: [-20, 35, 40], look: [0, 0, 0], lookTo: [10, 0, -20], step: 0.6, ahead: 100 }],
+    { name: 'walk', from: [-60, 1.7, 62], to: [-12, 1.7, 22], look: [10, 1.7, 2], step: 0.12, speed: 3 },
+    { name: 'drive', from: [-150, 2.4, 20], to: [-30, 2.4, 20], look: [0, 1.5, -10], step: 0.24, speed: 12 },
+    { name: 'flight', from: [-160, 45, 160], to: [-20, 35, 40], look: [0, 0, 0], lookTo: [10, 0, -20], step: 0.4, speed: 25, ahead: 100 }],
   'mars-bombay-beach': [
-    { name: 'walk', from: [-1770, 1.8, 900], to: [-1770, 1.8, 960], look: [-1770, 1.7, 1100], step: 0.12 },
-    { name: 'drive', from: [-1860, 2.4, 925], to: [-1720, 2.4, 925], look: [-1000, 2, 925], step: 0.24 },
-    { name: 'flight', from: [-1500, 45, 720], to: [-1500, 45, 900], look: [-1500, 0, 850], step: 0.6, ahead: 100 }],
+    { name: 'walk', from: [-1770, 1.8, 900], to: [-1770, 1.8, 960], look: [-1770, 1.7, 1100], step: 0.12, speed: 3 },
+    { name: 'drive', from: [-1860, 2.4, 925], to: [-1720, 2.4, 925], look: [-1000, 2, 925], step: 0.24, speed: 12 },
+    { name: 'flight', from: [-1500, 45, 720], to: [-1500, 45, 900], look: [-1500, 0, 850], step: 0.4, speed: 25, ahead: 100 }],
   'eden-2026': [
-    { name: 'walk', from: [-60, 1.7, 90.5], to: [0, 1.7, 90.5], look: [200, 1.7, 90.5], step: 0.12 },
-    { name: 'drive', from: [105, 2.4, -36], to: [105, 2.4, 100], look: [105, 2, 300], step: 0.24 },
-    { name: 'flight', from: [-100, 40, 110], to: [60, 40, 60], look: [20, 0, 40], step: 0.6, ahead: 100 }],
+    { name: 'walk', from: [-60, 1.7, 90.5], to: [0, 1.7, 90.5], look: [200, 1.7, 90.5], step: 0.12, speed: 3 },
+    { name: 'drive', from: [105, 2.4, -36], to: [105, 2.4, 100], look: [105, 2, 300], step: 0.24, speed: 12 },
+    { name: 'flight', from: [-100, 40, 110], to: [60, 40, 60], look: [20, 0, 40], step: 0.4, speed: 25, ahead: 100 }],
 };

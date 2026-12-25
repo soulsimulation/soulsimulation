@@ -12,7 +12,7 @@ import { resolvePlaywright } from '../playtest/lib/platform.mjs';
 import { waitLive, watchConsole } from '../first-day/page.mjs';
 import { LINES } from './glide-lines.mjs';
 
-const { values: o } = parseArgs({ options: { world: { type: 'string' }, out: { type: 'string', default: process.env.LOOKS_OUT }, hour: { type: 'string', default: '12:00' }, query: { type: 'string', default: '' }, arms: { type: 'string', default: '' }, lines: { type: 'string' }, wide: { type: 'boolean', default: false }, size: { type: 'string', default: '1920x1080' } } });
+const { values: o } = parseArgs({ options: { world: { type: 'string' }, out: { type: 'string', default: process.env.LOOKS_OUT }, hour: { type: 'string', default: '12:00' }, query: { type: 'string', default: '' }, arms: { type: 'string', default: '' }, lines: { type: 'string' }, wide: { type: 'boolean', default: false }, live: { type: 'boolean', default: false }, size: { type: 'string', default: '1920x1080' } } });
 const out = resolve(o.out), t0 = Date.now(), say = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(6), ...a.map((x) => typeof x === 'string' ? x : JSON.stringify(x))); mkdirSync(join(out, 'world'), { recursive: true });
 let world = null, browser = null, turn = null;
 const down = async () => { const b = browser, w = world; browser = world = null; await b?.close().catch(() => {}); turn?.release('done'); turn = null; await w?.stop().catch(() => {}); };
@@ -25,19 +25,21 @@ try {
   const [width, height] = o.size.split('x').map(Number), ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, locale: 'en-US' }); await ctx.addInitScript({ path: fileURLToPath(new URL('./glide-page.js', import.meta.url)) });
   for (const arm of o.arms.split(';')) {
   const tag = arm.replace(/[^\w]/g, ''), page = await ctx.newPage(), con = watchConsole(page), lines = LINES[o.world].filter((l) => !o.lines || o.lines.split(',').includes(l.name)), first = lines[0]; page.setDefaultTimeout(240_000);
-  await page.goto(`${world.page}?shot=1&merged=1&hour=${o.hour}&weather=clear&eye=${first.from}&at=${first.look}${o.query ? `&${o.query}` : ''}${arm ? `&${arm}` : ''}`); await waitLive(page, 90); await page.waitForFunction(() => window.__soulsEntity?.camera && window.__glide.renderer, null, { timeout: 60_000 });
+  await page.goto(`${world.page}?${o.live ? '' : `shot=1&merged=1&hour=${o.hour}&`}weather=clear&eye=${first.from}&at=${first.look}${o.query ? `&${o.query}` : ''}${arm ? `&${arm}` : ''}`); await waitLive(page, 90); await page.waitForFunction(() => window.__soulsEntity?.camera && window.__glide.renderer, null, { timeout: 60_000 });
   say('page open', arm, await page.evaluate(() => { const gl = window.__glide.renderer.getContext(), x = gl.getExtension('WEBGL_debug_renderer_info'); return x ? gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : null; }));
   const settle = async (ms) => { const t = Date.now(); let was = '', since = t; while (Date.now() - t < ms) { const now = await page.evaluate(() => { const s = window.__soulsEntity, i = s.renderer.info; return `${s.layer?.drawn?.size} ${i.memory.geometries} ${i.memory.textures} ${s.layer?.freezeSettled}`; }); if (now !== was) { was = now; since = Date.now(); } if (Date.now() - since > 4000) return now; await new Promise((r) => setTimeout(r, 250)); } return `not settled: ${was}`; };
   const all = {};
   for (const line of lines) {
-    await page.evaluate((l) => window.__glide.place(l), line); const state = await settle(45_000);
+    if (o.live && line !== first) { await page.goto(`${world.page}?weather=clear&eye=${line.from}&at=${line.look}${o.query ? `&${o.query}` : ''}${arm ? `&${arm}` : ''}`); }
+    if (o.live) await page.waitForFunction(() => performance.getEntriesByName('sim:card-done').length && window.__soulsEntity?.camera && window.__glide.scene, null, { polling: 100 });
+    if (!o.live) await page.evaluate((l) => window.__glide.place(l), line); const state = o.live ? 'from the card on' : await settle(45_000);
     const long = Math.hypot(...line.to.map((v, i) => v - line.from[i])), steps = Math.max(2, Math.round(long / line.step)), began = Date.now();
-    await page.evaluate(({ line, steps }) => window.__glide.run(line, { steps }), { line, steps });
+    await page.evaluate(({ line, steps, live, long }) => window.__glide.run(line, { steps, live, long, keep: live ? 14 : 10 }), { line, steps, live: o.live, long });
     const r = await page.evaluate(() => ({ events: window.__glide.events, squares: window.__glide.squares }));
-    for (const p of await page.evaluate(() => window.__glide.take())) { const n = `${tag}${o.world}-${line.name}-${o.hour.replace(':', '')}-${String(p.f).padStart(4, '0')}`; save(`${n}-a.jpg`, p.a); save(`${n}-b.jpg`, p.b); }
+    for (const p of await page.evaluate(() => window.__glide.take())) { const n = `${o.live ? 'live-' : ''}${tag}${o.world}-${line.name}-${o.hour.replace(':', '')}-${String(p.f).padStart(4, '0')}`; save(`${n}-a.jpg`, p.a); save(`${n}-b.jpg`, p.b); }
     all[line.name] = { line, steps, state, seconds: (Date.now() - began) / 1000, ...r };
     say('GLIDE', line.name, `${long.toFixed(0)} m, ${steps} pictures, ${((Date.now() - began) / 1000).toFixed(0)} s, ${state}`);
-    for (const e of r.events.slice().sort((a, b) => b.score - a.score).slice(0, 6)) say('  ', e.f, 'eye', e.eye, 'changed', e.all, (e.blobs[0] ? `${e.blobs[0].w}x${e.blobs[0].h} at ${e.blobs[0].x},${e.blobs[0].y} ${e.blobs[0].to} ${e.blobs[0].by}` : ''), 'came', e.came.length, 'went', e.went.length, 'other', e.other.length, 'shadows', e.shadow.map((s) => [s.half, s.on.length, s.off.length]));
+    for (const e of r.events.slice().sort((a, b) => b.score - a.score).slice(0, 6)) say('  ', e.f, 'eye', e.eye, 'changed', e.all, (e.blobs[0] ? `${e.blobs[0].w}x${e.blobs[0].h} at ${e.blobs[0].x},${e.blobs[0].y} ${e.blobs[0].to} ${e.blobs[0].by}` : ''), ...(o.live ? [`${e.t} ms`, e.fresh.slice(0, 4).map((x) => `${x.n.slice(0, 60)} ${x.px}px ${x.d}m`)] : []), 'came', e.came.length, 'went', e.went.length, 'other', e.other.length, 'shadows', e.shadow.map((s) => [s.half, s.on.length, s.off.length]));
     if (o.wide) for (const t of [0.1, 0.5, 0.9]) { const { a, b, ...w } = await page.evaluate(({ line, t }) => window.__glide.wide(line, t), { line, t }); const n = `${tag}${o.world}-${line.name}-${o.hour.replace(':', '')}-wide${t * 100}`; save(`${n}-a.jpg`, a); save(`${n}-b.jpg`, b); (all[line.name].wide ??= []).push(w); say('  WIDE', t, 'half', w.half, 'missing', w.all, w.blobs.slice(0, 3)); }
     writeFileSync(join(out, `glide-${tag}${o.world}-${o.hour.replace(':', '')}.json`), JSON.stringify(all));
   }

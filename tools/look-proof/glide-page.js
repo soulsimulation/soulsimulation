@@ -20,10 +20,10 @@
   const big = [0, 1].map(() => { const c = document.createElement('canvas'); c.width = 1920; c.height = 1080; return c; }); let turn = 0, last = null, lastDrawn = null, lastCasts = new Map(), lastLight = null, spare = null;
   const luma = () => { sg.drawImage(G.renderer.domElement, 0, 0, W, H); const d = sg.getImageData(0, 0, W, H).data, l = new Uint8Array(W * H); for (let i = 0, k = 0; i < l.length; i++, k += 4) l[i] = d[k] * 0.3 + d[k + 1] * 0.59 + d[k + 2] * 0.11; return l; };
   /** The darkest and the lightest within R points of each: what the camera's own step may have moved there. */
-  function around(a, R) {
+  function around(a, reach) {
     const lo = new Uint8Array(W * H), hi = new Uint8Array(W * H), lo2 = new Uint8Array(W * H), hi2 = new Uint8Array(W * H);
-    for (let y = 0; y < H; y++) for (let x = 0, i = y * W; x < W; x++, i++) { let m = 255, n = 0; for (let k = Math.max(0, x - R), e = Math.min(W - 1, x + R); k <= e; k++) { const v = a[y * W + k]; if (v < m) m = v; if (v > n) n = v; } lo[i] = m; hi[i] = n; }
-    for (let y = 0; y < H; y++) { const a0 = Math.max(0, y - R), a1 = Math.min(H - 1, y + R); for (let x = 0, i = y * W; x < W; x++, i++) { let m = 255, n = 0; for (let k = a0; k <= a1; k++) { const p = k * W + x; if (lo[p] < m) m = lo[p]; if (hi[p] > n) n = hi[p]; } lo2[i] = m; hi2[i] = n; } }
+    for (let y = 0; y < H; y++) for (let x = 0, i = y * W, R = reach[y]; x < W; x++, i++) { let m = 255, n = 0; for (let k = Math.max(0, x - R), e = Math.min(W - 1, x + R); k <= e; k++) { const v = a[y * W + k]; if (v < m) m = v; if (v > n) n = v; } lo[i] = m; hi[i] = n; }
+    for (let y = 0; y < H; y++) { const R = reach[y], a0 = Math.max(0, y - R), a1 = Math.min(H - 1, y + R); for (let x = 0, i = y * W; x < W; x++, i++) { let m = 255, n = 0; for (let k = a0; k <= a1; k++) { const p = k * W + x; if (lo[p] < m) m = lo[p]; if (hi[p] > n) n = hi[p]; } lo2[i] = m; hi2[i] = n; } }
     return [lo2, hi2];
   }
   /** Places that changed by more than the step explains, in points of a 1080-line picture, largest first. */
@@ -37,6 +37,8 @@
       if (n >= 30) out.push({ x: x0 * 2, y: y0 * 2, w: (x1 - x0 + 1) * 2, h: (y1 - y0 + 1) * 2, area: n * 4, by: Math.round((sum + Math.abs(val)) / n), to: up ? 'lighter' : 'darker' }); }
     return { all: all * 4, blobs: out.sort((p, q) => q.area * q.by - p.area * p.by).slice(0, 8) };
   }
+  /** How far one step may move what stands on the ground in each row of the small picture, points: 1 and the way itself, 14 at most. */
+  const reaches = (cam, step) => { const out = new Uint8Array(H), e = cam.position, h = e.y - G.ground; for (let y = 0; y < H; y++) { const p = e.clone().set(0, 1 - 2 * (y + 0.5) / H, 0.5).unproject(cam).sub(e).normalize(), far = p.y < 0 ? h / -p.y : 1e6; out[y] = Math.min(14, 2 + Math.ceil(step * 560 / Math.min(far, 60 * Math.max(1, h / 8)))); } return out; };
   const name = (o) => { const n = []; for (let p = o; p && n.length < 4; p = p.parent) if (p.name) n.push(String(p.name).slice(0, 60)); const m = Array.isArray(o.material) ? o.material[0] : o.material; return `${n.join(' < ')} [${m?.name || m?.type}]`; };
   let known = null; const suns = () => { if (known?.scene !== G.scene) { const l = []; G.scene.traverse((o) => { if (o.isDirectionalLight && o.castShadow) l.push(o); }); known = { scene: G.scene, l }; } return known.l; };
   const lights = () => suns().map((l) => ({ half: +l.shadow.camera.right.toFixed(1), at: l.target.position.toArray().map((v) => +v.toFixed(1)), m: l.shadow.matrix.clone() }));
@@ -48,24 +50,25 @@
   function after() {
     const here = drawn, shade = casts; drawn = new Map(); casts = new Map(); if (!G.on || G.busy) return;
     const cam = window.__soulsEntity.camera, R = G.renderer.domElement, c = big[turn ^= 1], prev = big[turn ^ 1]; c.getContext('2d').drawImage(R, 0, 0, 1920, 1080);
-    const now = luma(), L = lights();
+    const now = G.live ? 1 : luma(), L = lights();
     if (last && G.frame >= G.skip) {
-      const d = changed(last, now, G.reach, G.over), came = list(here.keys(), lastDrawn, cam), went = list(lastDrawn.keys(), here, cam), other = [...here].filter(([o, g]) => lastDrawn.has(o) && lastDrawn.get(o) !== g).map(([o]) => show(o, cam)).slice(0, 8);
+      const d = G.live ? { all: 0, blobs: [] } : changed(last, now, reaches(cam, G.line.step), G.over), came = list(here.keys(), lastDrawn, cam), went = list(lastDrawn.keys(), here, cam), other = [...here].filter(([o, g]) => lastDrawn.has(o) && lastDrawn.get(o) !== g).map(([o]) => show(o, cam)).slice(0, 8);
       const sc = []; for (const [k, s] of shade) { const was = lastCasts.get(k); if (was) { const on = list(s, was, cam), off = list(was, s, cam); if (on.length || off.length) sc.push({ half: +k.right.toFixed(1), n: s.size, on, off }); } }
-      const top = d.blobs[0], score = d.blobs.reduce((s, b) => s + b.area * b.by, 0);
+      const top = d.blobs[0], fresh = came.filter((o) => o.scr && o.scr[0] > 0 && o.scr[0] < 1920 && o.scr[1] > 0 && o.scr[1] < 1080 && o.d > o.r && !/Derived|soft ground|^road|entity-terrain/.test(o.n) && !went.some((w) => w.at && o.at && Math.hypot(...w.at.map((v, i) => v - o.at[i])) < Math.max(0.5, o.r * 0.5))), score = G.live ? fresh.reduce((s, o) => s + o.px * o.px, 0) : d.blobs.reduce((s, b) => s + b.area * b.by, 0);
       if (top || came.length || went.length || other.length || sc.length) { for (const b of d.blobs.slice(0, 4)) { b.was = inSquare(b.x + b.w / 2, b.y + b.h * 0.7, cam, lastLight?.[0]); b.is = inSquare(b.x + b.w / 2, b.y + b.h * 0.7, cam, L[0]); }
-        const e = { f: G.frame, eye: cam.position.toArray().map((v) => +v.toFixed(2)), all: d.all, score, blobs: d.blobs, came, went, other, shadow: sc, sun: L.map(({ half, at }) => ({ half, at })), sunWas: lastLight?.map(({ half, at }) => ({ half, at })) }; G.events.push(e);
+        const e = { f: G.frame, eye: cam.position.toArray().map((v) => +v.toFixed(2)), all: d.all, score, blobs: d.blobs, t: Math.round(performance.now() - G.t0), fresh, came, went, other, shadow: sc, sun: L.map(({ half, at }) => ({ half, at })), sunWas: lastLight?.map(({ half, at }) => ({ half, at })) }; G.events.push(e);
         // two pictures one after the other of the changes that weigh most, none within a second of a heavier one
         const kept = G.pics, close = kept.find((p) => Math.abs(p.f - G.frame) < 12); if (score > 3000 && (close ? score > close.score : kept.length < G.keep || score > Math.min(...kept.map((p) => p.score)))) { const p = { f: G.frame, score, a: null, b: null, wait: [] }; if (close) kept.splice(kept.indexOf(close), 1); else if (kept.length >= G.keep) kept.splice(kept.indexOf(kept.reduce((m, q) => (q.score < m.score ? q : m))), 1); kept.push(p); for (const [k, v] of [['a', prev], ['b', c]]) p.wait.push(new Promise((ok) => v.toBlob((x) => { p[k] = x; ok(); }, 'image/jpeg', 0.92))); } }
     }
     G.squares.push([G.frame, ...L.map((l) => l.half)]);
     last = now; lastDrawn = here; for (const [k, s] of shade) lastCasts.set(k, s); lastLight = L;
+    if (G.live) { G.frame++; const t = (performance.now() - G.t0) / 1000 * G.line.speed / G.long; if (t >= 1) { G.on = false; G.finished?.(); return; } G.steps = 1001; pin(t * 1000); return; }
     if (++G.frame >= G.steps) { G.on = false; G.finished?.(); return; }
     pin(G.frame);
   }
   const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
   /** The orbit target `ahead` metres along the line of sight, as when a visitor walks there. */
-  const pin = (f) => { const t = G.steps > 1 ? f / (G.steps - 1) : 0, eye = mix(G.line.from, G.line.to, t), at = mix(G.line.look, G.line.lookTo ?? G.line.look.map((v, i) => v + G.line.to[i] - G.line.from[i]), t), n = Math.hypot(...at.map((v, i) => v - eye[i])), ahead = G.line.ahead ?? 12; window.__shotCamera = { eye, at: at.map((v, i) => eye[i] + (v - eye[i]) / n * ahead) }; };
+  const pin = (f) => { const t = G.steps > 1 ? f / (G.steps - 1) : 0, eye = mix(G.line.from, G.line.to, t), at = mix(G.line.look, G.line.lookTo ?? G.line.look.map((v, i) => v + G.line.to[i] - G.line.from[i]), t), n = Math.hypot(...at.map((v, i) => v - eye[i])), ahead = G.line.ahead ?? 12; const to = at.map((v, i) => eye[i] + (v - eye[i]) / n * ahead); window.__shotCamera = { eye, at: to }; if (G.live) { const w = window.__soulsEntity; w.camera.position.fromArray(eye); w.controls.target.fromArray(to); w.controls.update?.(); } };
   G.place = (line, t = 0) => { G.line = line; G.steps = 1001; pin(Math.round(t * 1000)); };
   G.run = (line, o) => new Promise((ok) => { last = null; lastDrawn = null; lastCasts = new Map(); lastLight = null; Object.assign(G, { line, frame: 0, events: [], squares: [], pics: [], skip: 6, reach: 3, over: 9, keep: 10, ground: line.ground ?? 0, ...o, finished: ok, t0: performance.now() }); pin(0); G.on = true; });
   const url = (b) => new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(b); });
@@ -73,7 +76,7 @@
   const frames = (n) => new Promise((ok) => { const to = G.draws + n, look = () => (G.draws >= to ? ok() : raf(look)); look(); });
   const grab = async () => { const c = big[0]; await new Promise((ok) => { const b = G.draws, look = window.requestAnimationFrame; const go = () => look(() => { if (G.draws > b) { c.getContext('2d').drawImage(G.renderer.domElement, 0, 0, 1920, 1080); ok(); } else go(); }); go(); }); return c; };
   /** The camera stands: the picture as it is, and with the sun's square as wide as it ever gets. What only the second has is missing today. */
-  G.wide = async (line, t) => { G.place(line, t); G.ground = line.ground ?? 0; await frames(140); const shot = async () => { let ok; const p = new Promise((r) => { ok = r; }); snap = ok; return p; }; const a = await shot(); const sun = suns()[0], cam = sun.shadow.camera, was = { left: cam.left, right: cam.right, top: cam.top, bottom: cam.bottom }, r = sun.shadow.radius, nb = sun.shadow.normalBias; Object.assign(cam, { left: -160, right: 160, top: 160, bottom: -160 }); cam.updateProjectionMatrix(); sun.shadow.normalBias = 0.3125; sun.shadow.radius = 1.25; await frames(40); const b = await shot(); Object.assign(cam, was); cam.updateProjectionMatrix(); sun.shadow.radius = r; sun.shadow.normalBias = nb; await frames(10); return { half: was.right, eye: window.__shotCamera.eye.map((v) => +v.toFixed(1)), ...changed(a.l, b.l, 3, 9), a: a.url, b: b.url }; };
+  G.wide = async (line, t) => { G.place(line, t); G.ground = line.ground ?? 0; await frames(140); const shot = async () => { let ok; const p = new Promise((r) => { ok = r; }); snap = ok; return p; }; const a = await shot(); const sun = suns()[0], cam = sun.shadow.camera, was = { left: cam.left, right: cam.right, top: cam.top, bottom: cam.bottom }, r = sun.shadow.radius, nb = sun.shadow.normalBias; Object.assign(cam, { left: -160, right: 160, top: 160, bottom: -160 }); cam.updateProjectionMatrix(); sun.shadow.normalBias = 0.3125; sun.shadow.radius = 1.25; await frames(40); const b = await shot(); Object.assign(cam, was); cam.updateProjectionMatrix(); sun.shadow.radius = r; sun.shadow.normalBias = nb; await frames(10); return { half: was.right, eye: window.__shotCamera.eye.map((v) => +v.toFixed(1)), ...changed(a.l, b.l, new Uint8Array(H).fill(2), 9), a: a.url, b: b.url }; };
   let snap = null; const tick = () => { raf(tick); }; tick();
   const orig = window.requestAnimationFrame; window.requestAnimationFrame = (cb) => orig((t) => { const b = G.draws; cb(t); if (snap && G.draws > b) { const s = snap; snap = null; s({ l: luma(), url: G.renderer.domElement.toDataURL('image/jpeg', 0.92) }); } });
 })();
