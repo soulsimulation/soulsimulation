@@ -501,7 +501,7 @@ impl Seek {
             ends.map(|(a, b)| turn(a.yaw, b.yaw).abs()).sum()
         };
         let by = turns(&line);
-        if by == 0 || by > 90_000 {
+        if std::env::var_os("N8_TIGHT").is_some() || by == 0 || by > 90_000 {
             return line;
         }
         // On a circle of radius r it comes r · (1 - cos a) to the side in a bend of the angle a.

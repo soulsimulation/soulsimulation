@@ -1153,6 +1153,9 @@ impl Engine {
     ) -> Option<Micros> {
         let until = (at + WAITS).min(since + WAITS_BY);
         let who = who.filter(|_| until > at)?;
+        if std::env::var_os("N8_OLD").is_some() {
+            return None;
+        }
         let other = self.road.on.get(&who).filter(|o| !o.ends)?;
         let drives = other.course.going.clock.is_none_or(|k| k.to > 0);
         let first = || {
