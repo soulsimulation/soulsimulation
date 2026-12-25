@@ -45,6 +45,11 @@ export const ground = {
   /** What the ground is made of: fine bright dust, dark sand, rock; how much sand lies over the dust, and how much the
    *  mesh's own colour still tints both, on open land and on tended ground. */
   dustColor: '#ffffff', sandColor: '#ffffff', rockColor: '#ffffff', sand: 0, own: 1, ownTended: 1,
+  /** 1: the ground is made of the mesh's own colour; the three colours above then say what dust, sand and rock are beside it
+   *  (white: the same). For a world that keeps its ground's colour. */
+  self: 0,
+  /** A dry lake bed, 0 to 1: the crust is mud split into plates; places that are still damp, darker and smooth. */
+  mud: 0, damp: 0,
   /** How light tended ground is beside open land of the same make. */
   tendedLight: 1,
   /** Fine dust near things, 0 to 1. */
@@ -194,10 +199,11 @@ registerLookFrame({
     const v = record.ground;
     if (tier !== 'full' || !v.of.length) { if (detail) forget(scene); return; }
     const u = groundUniforms, now = performance.now(), wind = v.wind * Math.PI / 180;
-    if (!detail) { detail = new GroundDetail(1024, Math.min(4, renderer.capabilities.getMaxAnisotropy())); detail.draw(renderer); u.uGroundDetail.value = detail.texture; }
+    if (detail && detail.mud !== v.mud > 0) { detail.dispose(); detail = null; }
+    if (!detail) { detail = new GroundDetail(1024, Math.min(4, renderer.capabilities.getMaxAnisotropy()), v.mud > 0); detail.draw(renderer); u.uGroundDetail.value = detail.texture; }
     map ??= new GroundMap();
     if (changed) {
-      u.uGroundRelief.value.set(v.ripples, v.crust, v.lumps, v.grains); u.uGroundMix.value.set(v.border, v.dust, 0, v.sand); u.uGroundMore.value.set(v.sparkle, Math.cos(wind), Math.sin(wind), v.bedrock);
+      u.uGroundRelief.value.set(v.ripples, v.crust, v.lumps, v.grains); u.uGroundMix.value.set(v.border, v.dust, v.self, v.sand); u.uGroundDry.value.set(v.mud, v.damp, 0, 0); u.uGroundMore.value.set(v.sparkle, Math.cos(wind), Math.sin(wind), v.bedrock);
       u.uGroundCoarse.value = v.coarse; u.uGroundDust.value.set(v.dustColor); u.uGroundSand.value.set(v.sandColor); u.uGroundRock.value.set(v.rockColor); u.uGroundOwn.value.set(v.own, v.ownTended, 1, v.tendedLight); lookedAt = -Infinity; afresh = true;
     }
     sun.copy(light.sun.position).sub(light.sun.target.position).normalize(); u.uGroundSun.value.copy(sun);

@@ -68,6 +68,14 @@ vec2 relief( vec2 uv ) {
     float lump = clod.x * ${(TILE.crust).toFixed(3)} / 40.0 * ( 0.35 + 0.7 * noise( uv, 90, 97 ) );
     return vec2( max( high, lump ) + 0.007 * fbm( uv, 18, 31, 5 ), clamp( max( lie, 0.5 * smoothstep( 0.05, 0.25, clod.x ) ), 0.0, 1.0 ) );
   }
+  if ( uLayer == ${LAYER.crust + 100} ) { // mud that dried and shrank: plates of a hand to a forearm, split again within, their rims curled up a little
+    vec2 bent = uv + 0.020 * vec2( fbm( uv, 11, 3, 4 ) - 0.5, fbm( uv, 11, 13, 4 ) - 0.5 ) + 0.004 * vec2( fbm( uv, 60, 23, 3 ) - 0.5, fbm( uv, 60, 33, 3 ) - 0.5 );
+    vec2 slab = plates( bent, 9, 281 ), part = plates( bent, 21, 291 );
+    float gape = 0.012 + 0.030 * noise( uv, 8, 295 ), fine = 0.020 + 0.05 * noise( uv, 13, 297 ), some = smoothstep( 0.42, 0.60, noise( uv, 9, 299 ) + 0.25 * ( hash( ivec2( int( slab.y * 9999.0 ), 3 ), 301 ) - 0.5 ) );
+    float whole = smoothstep( gape, gape + 0.030, slab.x ) * mix( 1.0, smoothstep( fine, fine + 0.05, part.x ), some );
+    float curl = exp( - max( slab.x - gape, 0.0 ) * 14.0 ) * 0.0022 + some * exp( - max( part.x - fine, 0.0 ) * 12.0 ) * 0.0012;
+    return vec2( whole * ( 0.0068 + 0.0016 * slab.y + curl ) + 0.0016 * fbm( uv, 40, 303, 4 ), clamp( 0.55 * slab.y + 0.25 * part.y + 0.2 * fbm( uv, 15, 305, 4 ), 0.0, 1.0 ) );
+  }
   if ( uLayer == ${LAYER.bedrock} ) { // flat slabs of layered stone, split along straight joints, worn and pitted
     vec2 bent = uv + 0.16 * vec2( fbm( uv, 4, 3, 6 ) - 0.5, fbm( uv, 4, 13, 6 ) - 0.5 ) + 0.02 * vec2( fbm( uv, 27, 23, 4 ) - 0.5, fbm( uv, 27, 33, 4 ) - 0.5 ); vec2 slab = plates( bent, 4, 181 ), part = plates( bent, 11, 191 );
     float worn = 0.05 + 0.16 * noise( uv, 9, 205 ), joint = smoothstep( 0.0, worn, slab.x ), split = mix( 1.0, smoothstep( 0.0, 0.05, part.x ), step( 0.55, fract( part.y * 5.0 ) ) * smoothstep( 0.45, 0.6, noise( uv, 13, 207 ) ) ), pits = smoothstep( 0.62, 0.80, noise( uv, 120, 195 ) ) * noise( uv, 21, 196 );
@@ -85,24 +93,27 @@ vec2 relief( vec2 uv ) {
 }
 void main() {
   if ( uLayer == ${LAYER.soft} ) { result = vec4( fbm( at, 20, 301, 3 ), fbm( at, 20, 311, 3 ), fbm( at, 20, 321, 3 ), fbm( at, 20, 331, 3 ) ); return; }
-  float tile = uLayer == 0 ? ${TILE.grains.toFixed(3)} : uLayer == 1 ? ${TILE.lumps.toFixed(3)} : uLayer == 2 ? ${TILE.crust.toFixed(3)} : uLayer == 3 ? ${TILE.ripples.toFixed(3)} : ${TILE.bedrock.toFixed(3)}, e = uTexel;
+  float tile = uLayer == 0 ? ${TILE.grains.toFixed(3)} : uLayer == 1 ? ${TILE.lumps.toFixed(3)} : uLayer == 2 || uLayer == ${LAYER.crust + 100} ? ${TILE.crust.toFixed(3)} : uLayer == 3 ? ${TILE.ripples.toFixed(3)} : ${TILE.bedrock.toFixed(3)}, e = uTexel;
   vec2 here = relief( at ); float x = relief( at + vec2( e, 0.0 ) ).x - relief( at - vec2( e, 0.0 ) ).x, y = relief( at + vec2( 0.0, e ) ).x - relief( at - vec2( 0.0, e ) ).x;
   vec2 slope = vec2( x, y ) / ( 2.0 * e * tile );
-  float full = uLayer == 0 ? 0.0085 : uLayer == 1 ? 0.095 : uLayer == 2 ? 0.03 : uLayer == 3 ? 0.0125 : 0.10;
+  float full = uLayer == 0 ? 0.0085 : uLayer == 1 ? 0.095 : uLayer == 2 ? 0.03 : uLayer == ${LAYER.crust + 100} ? 0.0125 : uLayer == 3 ? 0.0125 : 0.10;
   result = vec4( clamp( slope / ${SLOPE.toFixed(2)}, -1.0, 1.0 ) * 0.5 + 0.5, clamp( here.x / full, 0.0, 1.0 ), here.y );
 }`;
 
 export class GroundDetail {
   readonly target: THREE.WebGLArrayRenderTarget;
   private drawn = false;
-  constructor(size = 1024, anisotropy = 8) {
+  /** The crust is a dried lake's, split into plates. */
+  readonly mud: boolean;
+  constructor(size = 1024, anisotropy = 8, mud = false) {
+    this.mud = mud;
     this.target = new THREE.WebGLArrayRenderTarget(size, size, 6, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy });
   }
   get texture() { return this.target.texture; }
   draw(renderer: THREE.WebGLRenderer) {
     if (this.drawn) return; this.drawn = true;
     const material = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: { uLayer: { value: 0 }, uTexel: { value: 1 / this.target.width } }, depthTest: false, depthWrite: false, toneMapped: false });
-    drawFull(renderer, material, (draw) => { for (let i = 0; i < 6; i++) { material.uniforms.uLayer.value = i; draw(this.target, i); } });
+    drawFull(renderer, material, (draw) => { for (let i = 0; i < 6; i++) { material.uniforms.uLayer.value = this.mud && i === LAYER.crust ? i + 100 : i; draw(this.target, i); } });
     material.dispose();
   }
   dispose() { this.target.dispose(); }
