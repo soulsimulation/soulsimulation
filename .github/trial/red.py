@@ -38,6 +38,8 @@ cases = {
 }
 for path, old, new, n in cases[sys.argv[1]]:
     s = open(path).read()
-    found = len(re.findall(old, s))
+    # A change of the rows themselves: only in the one that is run.
+    at = s.index('async fn an_operator_lets_nobody') if path == T else 0
+    found = len(re.findall(old, s[at:]))
     assert found == n or n is None and found, (path, old, found)
-    open(path, 'w').write(re.sub(old, lambda _: new, s))
+    open(path, 'w').write(s[:at] + re.sub(old, lambda _: new, s[at:]))
