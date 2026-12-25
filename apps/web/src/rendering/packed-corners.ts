@@ -35,7 +35,9 @@ const full = (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | unde
 
 /** Packs the directions and colours of a finished shape; what is packed already, or has another form, stays as it is. */
 export function packCorners(g: THREE.BufferGeometry): void {
+  const T = (globalThis as any).__corners, t0 = typeof Event === 'undefined' ? 0 : new Event('t').timeStamp; if (T?.mode === 'full') return;   // trial only
   const { normal, color } = g.attributes;
   if (full(normal)) g.setAttribute('normal', packedDirections(normal));
-  if (full(color)) g.setAttribute('color', packedColours(color));
+  if (full(color)) g.setAttribute('color', T?.mode === 'half' ? halfColours(color) : packedColours(color));
+  if (T) { const ms = new Event('t').timeStamp - t0; T.ms += ms; T.longest = Math.max(T.longest, ms); T.corners += g.attributes.position.count; T.pieces++; }
 }

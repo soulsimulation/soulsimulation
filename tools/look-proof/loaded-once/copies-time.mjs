@@ -1,0 +1,36 @@
+// What a frame costs with copies that stand still sent again in every frame (A, as main) and not (B, #10617): one page, the arm changed in it. Trial only.
+// node copies-time.mjs keep <template> <kept folder>              starts the world, saves what its page loads (inside looks.mjs --run)
+// node copies-time.mjs read <kept folder> <out> [seconds a turn]   opens it from the folder: no server, no port, nothing from any site; A B B A A B B A
+import { createRequire } from 'node:module'; import { mkdirSync, writeFileSync } from 'node:fs'; import { loadavg } from 'node:os'; import { join, resolve } from 'node:path'; import { answerFrom, fillFrom, isPointer, Kept } from '../kept.mjs';
+const { chromium } = createRequire(new URL('../../../apps/web/package.json', import.meta.url))('@playwright/test'), t0 = Date.now(), say = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1), ...a), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), [, , mode, a1, a2, a3] = process.argv, mac = process.platform === 'darwin';
+const mid = (x, q = 0.5) => { const s = [...x].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(s.length * q))] : null; };
+const open = async (browser, address, before) => {
+  const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, locale: 'en-US', serviceWorkers: 'block' }); await ctx.addInitScript({ path: new URL('../inpage.js', import.meta.url).pathname }); await before(ctx);
+  const p = await ctx.newPage(), errors = []; p.on('pageerror', (e) => errors.push(String(e).slice(0, 200))); p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
+  await p.goto(`${address}?shot=1&hour=11:00&weather=clear&dpr=1`, { waitUntil: 'commit', timeout: 60_000 }); await p.waitForFunction(() => window.__soulsEntity?.camera && window.__shotReady === true, null, { timeout: 120_000 });
+  let was = '', since = Date.now(); const t = since; while (Date.now() - t < 45_000 && Date.now() - since < 3000) { const now = await p.evaluate(() => { const s = window.__soulsEntity, i = s.renderer.info.memory; return `${s.layer.drawn.size} ${i.geometries} ${i.textures}`; }); if (now !== was) { was = now; since = Date.now(); } await sleep(250); }
+  return { ctx, p, errors, settled: Date.now() - since >= 3000 ? was : `NOT SETTLED ${was}` };
+};
+if (mode === 'keep') {
+  const { startOldPage } = await import('../../playtest/arena/new-engine/old-page.mjs'), kept = Kept.make(resolve(a2), ''); let world, browser;
+  try {
+    world = await startOldPage({ template: resolve(a1), dir: join(process.env.LOOKS_OUT ?? '.local', 'world'), pkg: process.env.V2_REPLICA_PKG, bin: process.env.V2_BIN, timeoutMs: 300_000, log: () => {} }); say('world stands'); kept.index.world = world.page;
+    browser = await chromium.launch({ headless: true, channel: 'chromium', args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+    const { settled, errors, ctx } = await open(browser, world.page, async (ctx) => { await fillFrom(ctx, kept); ctx.on('response', (r) => { if (/\/pointer$/.test(new URL(r.url()).pathname) && r.ok()) kept.stands(Date.now()); }); });
+    say('kept', kept.save(), 'answers; page:', settled, 'errors', JSON.stringify(errors).slice(0, 300), 'pointer known to kept.mjs:', Object.keys(kept.index.answers).some((k) => isPointer(k.split(' ')[0]))); await ctx.close();
+  } catch (e) { say('FAILED', String(e.stack ?? e).slice(0, 900)); process.exitCode = 1; } finally { await Promise.race([browser?.close(), sleep(10_000)]); await Promise.race([world?.stop(), sleep(20_000)]); process.exit(); }
+} else {
+  const kept = Kept.open(resolve(a1)), out = resolve(a2), secs = Number(a3 ?? 20), r = { seconds: secs, turns: [] }, save = () => writeFileSync(join(out, 'copies-time.json'), JSON.stringify(r, null, 1)); mkdirSync(out, { recursive: true });
+  const browser = await chromium.launch({ headless: true, channel: 'chromium', args: ['--ignore-gpu-blocklist', '--disable-gpu-vsync', '--disable-frame-rate-limit', ...(mac ? ['--use-angle=metal'] : ['--no-sandbox', '--disable-dev-shm-usage'])] });
+  try {
+    const { p, errors, settled } = await open(browser, kept.index.world, (ctx) => answerFrom(ctx, kept)); r.settled = settled; r.errors = errors; r.missing = [...kept.missing]; say('page', settled, '| from the folder', kept.from.folder, 'from a site', kept.from.site, 'not there', kept.missing.size, [...kept.missing].slice(0, 5).join(' ').slice(0, 300));
+    r.world = await p.evaluate(async () => { const P = window.__lookProof; P.scene(); P.gap = 8; await P.waitFrames(5); const c = await P.align(600_000, 60); const g = [...window.__glbPools].filter((q) => q.ready); return { gpu: P.gpuName(), clock: c, groups: g.length, copies: g.reduce((n, q) => n + q.members.length, 0) }; }); say(JSON.stringify(r.world)); save();
+    // the arm: what a copy remembers its last place in, single precision (A, main) or double (B). Sends are counted by the version the groups' places carry.
+    const arm = (name) => p.evaluate((name) => { for (const q of window.__glbPools) for (const m of q.members) m.seen = (name === 'A' ? new Float32Array(16) : new Float64Array(16)).fill(NaN); }, name);
+    const turn = (count) => p.evaluate(async (count) => { const v = () => { let n = 0; for (const q of window.__glbPools) for (const m of q.meshes) n += m.instanceMatrix.version; return n; }, P = window.__lookProof; await P.waitFrames(10); const v0 = v(), f0 = P.frames, t = await P.time(count); return { ...t, sends: v() - v0, frames: P.frames - f0 }; }, count);
+    await arm('B'); const first = await turn(60), count = Math.max(60, Math.round(secs * 1000 / mid(first.interval))); say('a frame takes about', mid(first.interval).toFixed(1), 'ms;', count, 'frames a turn');
+    for (const name of [...'ABBAABBA']) { await arm(name); const load = loadavg()[0], t = await turn(count), row = { arm: name, load: [load, loadavg()[0]], frames: t.frames, sendsAFrame: +(t.sends / t.frames).toFixed(2) }; for (const k of ['cpu', 'interval', 'gpu']) row[k] = { median: mid(t[k]), p95: mid(t[k], 0.95), n: t[k].length }; r.turns.push(row); save(); say(name, `script ${row.cpu.median?.toFixed(2)} ms (p95 ${row.cpu.p95?.toFixed(2)}), frame ${row.interval.median?.toFixed(2)} (p95 ${row.interval.p95?.toFixed(2)}), gpu ${row.gpu.median?.toFixed(2)}, sends a frame ${row.sendsAFrame}`); }
+    for (const k of ['cpu', 'interval', 'gpu']) { const d = []; for (let i = 0; i + 1 < r.turns.length; i += 2) { const [x, y] = [r.turns[i], r.turns[i + 1]], a = x.arm === 'A' ? x : y, b = x.arm === 'A' ? y : x; if (a[k].median != null) d.push(+(b[k].median - a[k].median).toFixed(3)); } (r.repairMinusMain ??= {})[k] = d; } say('repair minus main, ms, by neighbours:', JSON.stringify(r.repairMinusMain));
+    for (const name of ['A', 'B']) { await arm(name); await p.evaluate(() => window.__lookProof.waitFrames(6)); const s = await p.evaluate(() => window.__lookProof.shot()); writeFileSync(join(out, `arm-${name}.png`), Buffer.from(s.png.split(',')[1], 'base64')); } save();
+  } catch (e) { say('FAILED', String(e.stack ?? e).slice(0, 900)); r.failed = String(e).slice(0, 300); process.exitCode = 1; } finally { save(); await Promise.race([browser.close(), sleep(10_000)]); process.exit(); }
+}
