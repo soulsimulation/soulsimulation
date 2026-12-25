@@ -26,4 +26,4 @@ jobs:
           echo PIN-ON; TRIAL_DUMP=$RUNNER_TEMP/on.txt run
           echo PIN-ON-AGAIN; TRIAL_DUMP=$RUNNER_TEMP/on2.txt run
           cmp $RUNNER_TEMP/on.txt $RUNNER_TEMP/on2.txt && echo SAME-TWICE
-          python3 -I ../trial/pin.py $RUNNER_TEMP/off.txt $RUNNER_TEMP/on.txt
+          python3 -I ../trial/pin2.py $RUNNER_TEMP/off.txt $RUNNER_TEMP/on.txt; for m in off on; do echo "PIN2 rows $m $(grep -c '^[0-9]* row' $RUNNER_TEMP/$m.txt)"; done

@@ -1511,6 +1511,12 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
             }
         }
         std::fs::write(to, out).unwrap();
+        let effects = records.iter().filter(|r| !sim::recorder::is_input(r));
+        println!(
+            "motion history bytes: {} in all, {} in its parts",
+            log.len(),
+            effects.map(Vec::len).sum::<usize>()
+        );
     }
     // #9310: a sit can start after the mover has stepped. The restart row and the handoff
     // must already face the unturned chair's +z, even though this body walked up at an angle.
