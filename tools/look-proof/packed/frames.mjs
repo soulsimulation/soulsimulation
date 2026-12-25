@@ -1,21 +1,44 @@
 // What a page's frames do while its pictures are packed (#10595): a world as any visitor opens it, with a branch's build laid over it
-// (../serve.mjs). It rests, then packs, then rests again; the frames of the three are compared. Nothing is written, nobody is signed in.
-//   node tools/look-proof/packed/frames.mjs --world <address> --dist <build of apps/web> --out <folder> [--rest 15] [--most 240]
+// (../serve.mjs). Nothing is written, nobody is signed in.
+//   node tools/look-proof/packed/frames.mjs --world <address> --dist <build of apps/web> --out <folder> [--view 'eye=x,y,z&at=x,y,z'] [--arrivals 3] [--rest 15] [--most 240]
+// First the arrivals, plain and packed in turn: the frames of the first 20 s after the start card. Then one page that rests, packs and rests again.
 import { mkdirSync, writeFileSync } from 'node:fs'; import { loadavg } from 'node:os'; import { join, resolve } from 'node:path'; import { parseArgs } from 'node:util';
 import { browsersPath, launchArgs, resolvePlaywright } from '../../playtest/lib/platform.mjs'; import { serveBuild } from '../serve.mjs';
-const { values: o } = parseArgs({ options: { world: { type: 'string' }, dist: { type: 'string' }, out: { type: 'string' }, rest: { type: 'string', default: '15' }, most: { type: 'string', default: '240' } } });
+const { values: o } = parseArgs({ options: { world: { type: 'string' }, dist: { type: 'string' }, out: { type: 'string' }, view: { type: 'string', default: '' }, arrivals: { type: 'string', default: '0' }, rest: { type: 'string', default: '15' }, most: { type: 'string', default: '240' } } });
 const out = resolve(o.out), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), t0 = Date.now(), say = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1), ...a); mkdirSync(out, { recursive: true }); browsersPath();
-const browser = await resolvePlaywright().chromium.launch({ args: launchArgs().args }), end = setTimeout(() => { say('ended: took too long'); process.exit(3); }, (Number(o.most) + 200) * 1000);
-const sum = (l) => { const s = [...l].sort((a, b) => a - b), at = (q) => +(s[Math.floor(q * (s.length - 1))] ?? NaN).toFixed(1); return { frames: s.length, middle: at(0.5), of100: at(0.99), longest: at(1), over20: s.filter((x) => x > 20).length, over34: s.filter((x) => x > 34).length, over60: s.filter((x) => x > 60).length }; };
+const browser = await resolvePlaywright().chromium.launch({ args: launchArgs().args }), end = setTimeout(() => { say('ended: took too long'); process.exit(3); }, (Number(o.most) + 250 + Number(o.arrivals) * 140) * 1000);
+const sum = (l) => { const s = [...l].sort((a, b) => a - b), at = (q) => +(s[Math.floor(q * (s.length - 1))] ?? NaN).toFixed(1); return { frames: s.length, middle: at(0.5), of100: at(0.99), longest: s.slice(-5).reverse().map((x) => +x.toFixed(1)), over20: s.filter((x) => x > 20).length, over34: s.filter((x) => x > 34).length, over60: s.filter((x) => x > 60).length }; };
+const errors = [], r = { load: loadavg(), arrivals: [], phases: {} };
+const save = () => writeFileSync(join(out, 'frames.json'), JSON.stringify(r, null, 1));
+
+async function open(packed, hold) {
+  const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, serviceWorkers: 'block' }), served = await serveBuild(ctx, { world: o.world, dist: resolve(o.dist) }), p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(String(e).slice(0, 200)));
+  await p.addInitScript((hold) => {
+    let s; Object.defineProperty(window, '__packedPictures', { get: () => s, set: (v) => { s = v; v.hold = hold; } });
+    const F = (window.__frames = { list: [], was: 0 }), f = (t) => { if (F.was) F.list.push(t - F.was); F.was = t; requestAnimationFrame(f); }; requestAnimationFrame(f);
+    // the moment the start card goes, seen in the page itself: what came before does not count
+    const w = setInterval(() => { if (performance.getEntriesByName('sim:card-done').length) { clearInterval(w); F.list.length = 0; } }, 5);
+  }, hold);
+  await p.goto(`${o.world}?${[packed && 'tex=packed', 'appcdn=0', o.view].filter(Boolean).join('&')}`, { waitUntil: 'commit', timeout: 60_000 });
+  await p.waitForFunction(() => performance.getEntriesByName('sim:card-done').length > 0, null, { timeout: 120_000 }); say(packed ? 'packed' : 'plain', 'card gone', served.fromBuild, 'files from the build');
+  const state = () => p.evaluate(() => { const s = window.__packedPictures; return s && { ...s, say: s.say.map((x) => ({ size: `${x.w}x${x.h}`, colour: x.shown, close: x.close, steps: x.levels.map((l) => l[0]).join(' '), far: x.levels[0]?.[1] })) }; });
+  return { ctx, p, state, take: () => p.evaluate(() => window.__frames.list.splice(0)) };
+}
+const brief = (s) => s && { ...s, say: undefined };
+
 try {
-  const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, serviceWorkers: 'block' }), served = await serveBuild(ctx, { world: o.world, dist: resolve(o.dist) }), p = await ctx.newPage(), errors = []; p.on('pageerror', (e) => errors.push(String(e).slice(0, 200)));
-  await p.addInitScript(() => { let s; Object.defineProperty(window, '__packedPictures', { get: () => s, set: (v) => { s = v; v.hold = true; } }); const F = (window.__frames = { list: [], was: 0 }); const f = (t) => { if (F.was) F.list.push(t - F.was); F.was = t; requestAnimationFrame(f); }; requestAnimationFrame(f); });
-  await p.goto(`${o.world}?tex=packed&appcdn=0`, { waitUntil: 'commit', timeout: 60_000 }); await p.waitForFunction(() => performance.getEntriesByName('sim:card-done').length > 0, null, { timeout: 120_000 }); say('card gone', served.fromBuild, 'files from the build');
-  const state = () => p.evaluate(() => { const s = window.__packedPictures; return s && { ...s, say: s.say.map((x) => ({ size: `${x.w}x${x.h}`, colour: x.shown, close: x.close, steps: x.levels.map((l) => l[0]).join(' '), far: x.levels[0]?.[1] })) }; }), take = () => p.evaluate(() => window.__frames.list.splice(0));
+  for (let i = 0; i < Number(o.arrivals); i++) for (const packed of i % 2 ? [true, false] : [false, true]) {
+    const { ctx, state, take } = await open(packed, false); await sleep(20_000);
+    const row = { packed, load: loadavg()[0], ...sum(await take()), said: brief(await state()) }; r.arrivals.push(row); say(JSON.stringify(row)); save(); await ctx.close();
+  }
+  const { p, state, take } = await open(true, true);
   let was = -1, since = Date.now(); const begun = Date.now(); while (Date.now() - begun < 120_000) { const n = (await state())?.waiting ?? -1; if (n !== was) { was = n; since = Date.now(); } if (Date.now() - since > 15_000) break; await sleep(500); }
-  say('at rest', JSON.stringify({ ...(await state()), say: undefined })); const card = await p.evaluate(() => { const g = document.createElement('canvas').getContext('webgl2'), e = g?.getExtension('WEBGL_debug_renderer_info'); return e && g.getParameter(e.UNMASKED_RENDERER_WEBGL); });
-  const r = { card, load: loadavg(), phases: {} }; await sleep(2000); await take(); await sleep(Number(o.rest) * 1000); r.phases.before = sum(await take());
-  const from = Date.now(); await p.evaluate(() => { if (window.__packedPictures) window.__packedPictures.hold = false; }); let s; while (Date.now() - from < Number(o.most) * 1000) { await sleep(500); s = await state(); if (!s?.busy) break; } r.packedInS = +((Date.now() - from) / 1000).toFixed(1); r.phases.packing = sum(await take());
+  say('at rest', JSON.stringify(brief(await state())));
+  r.card = await p.evaluate(() => { const g = document.createElement('canvas').getContext('webgl2'), e = g?.getExtension('WEBGL_debug_renderer_info'); return e && g.getParameter(e.UNMASKED_RENDERER_WEBGL); });
+  await sleep(2000); await take(); await sleep(Number(o.rest) * 1000); r.phases.before = sum(await take());
+  const from = Date.now(); await p.evaluate(() => { if (window.__packedPictures) window.__packedPictures.hold = false; }); let s; while (Date.now() - from < Number(o.most) * 1000) { await sleep(500); s = await state(); if (!s?.busy) break; }
+  r.packedInS = +((Date.now() - from) / 1000).toFixed(1); r.phases.packing = sum(await take());
   await sleep(Number(o.rest) * 1000); r.phases.after = sum(await take()); r.said = await state(); r.errors = errors.slice(0, 8); r.loadAfter = loadavg();
-  writeFileSync(join(out, 'frames.json'), JSON.stringify(r, null, 1)); await p.screenshot({ path: join(out, 'frames.png') }).catch(() => {}); const { said, ...rest } = r; say(JSON.stringify({ ...rest, said: { ...said, say: undefined } }, null, 1));
+  save(); await p.screenshot({ path: join(out, 'frames.png') }).catch(() => {}); say(JSON.stringify({ ...r, arrivals: undefined, said: brief(r.said) }, null, 1));
 } catch (e) { say('FAILED', String(e.stack ?? e).slice(0, 600)); process.exitCode = 1; } finally { clearTimeout(end); await Promise.race([browser.close().catch(() => {}), sleep(8000)]); process.exit(); }
