@@ -53,19 +53,24 @@ vec3 airAfter( vec3 col, vec3 d ) {
 }
 // a veil: soft above, firmer below, with a thin shade under it
 vec3 airVeil( float y, float around, float turns, float height, float row ) {
-  float e = y - height - 0.06 * ( textureLod( uNoise, vec2( around * turns, row ), 1.0 ).r - 0.5 ), under = e + 0.028;
+  if ( abs( y - height ) > 0.13 ) return vec3( 0.0 );
+  float e = y - height - 0.06 * ( textureLod( uNoise, vec2( around * turns, row ), 1.0 ).r - 0.5 ), under = e + 0.028; if ( e > 0.10 || e < - 0.08 ) return vec3( 0.0 );
   float there = smoothstep( 0.40, 0.75, textureLod( uNoise, vec2( around * turns * 2.0 + 0.3, row + 0.2 ), 1.0 ).g );
   return there * ( exp( - e * e / ( e > 0.0 ? 0.0012 : 0.00022 ) ) * vec3( 0.10, 0.09, 0.07 ) - exp( - under * under / 0.0003 ) * vec3( 0.05, 0.055, 0.06 ) );
 }
 // what one band of ice lets through: firmer below, frayed above, wider toward one end, of threads and with ragged ends
 float airBand( vec3 q, vec3 c, vec3 along, vec3 across, vec2 size, float dense, float k ) {
-  float to = dot( q, c ); if ( to < 0.5 ) return 1.0;
-  float x = dot( q, along ) / to, u = x / size.x, t = dot( q, across ) / to + size.y * 0.30 * sin( x * 2.3 + k * 2.0 ); t *= 1.0 + 0.45 * u; float y = t / size.y;
-  if ( abs( u ) > 1.25 || y < - 1.65 || y > 2.95 ) return 1.0;
+  float to = dot( q, c ); if ( to < 0.69 ) return 1.0;
+  float x = dot( q, along ) / to, u = x / size.x; if ( abs( u ) > 1.25 ) return 1.0;
+  float t = dot( q, across ) / to + size.y * 0.30 * sin( x * 2.3 + k * 2.0 ); t *= 1.0 + 0.45 * u; float y = t / size.y;
+  if ( y < - 1.65 || y > 2.95 ) return 1.0;
   float soft = textureLod( uNoise, vec2( x * 0.45 + k * 0.31, t * 2.2 + k * 0.17 ), 1.5 ).g, row = t + x * 0.03;
-  float thin = textureLod( uNoise, vec2( x * 0.5 + k * 0.57, row * 9.0 + k * 0.41 ), 1.0 ).r, fine = textureLod( uNoise, vec2( x * 1.7 + k * 0.23, row * 32.0 ), 1.1 ).g;
-  y += 1.1 * ( soft - 0.5 ); float there = pow( 1.0 - smoothstep( 0.05, 1.0, abs( u ) + 0.5 * ( thin - 0.5 ) ), 1.3 ) * smoothstep( - 1.1, - 0.1, y ) * pow( 1.0 - smoothstep( - 0.3, 2.4, y ), 1.5 );
-  float ice = dense * there * ( 0.3 + 0.7 * smoothstep( 0.3, 0.7, soft ) ) * ( 0.22 + 0.78 * smoothstep( 0.30, 0.70, 0.48 * thin + 0.52 * fine ) );
+  // most of what is near a band lies beside it: where less ice is left than a step of the screen's colours, nothing more is read
+  y += 1.1 * ( soft - 0.5 ); float past = 1.0 - smoothstep( - 0.3, 2.4, y ), most = dense * smoothstep( - 1.1, - 0.1, y ) * past * sqrt( past ) * ( 0.3 + 0.7 * smoothstep( 0.3, 0.7, soft ) );
+  if ( most < 0.004 ) return 1.0;
+  float thin = textureLod( uNoise, vec2( x * 0.5 + k * 0.57, row * 9.0 + k * 0.41 ), 1.0 ).r; most *= pow( 1.0 - smoothstep( 0.05, 1.0, abs( u ) + 0.5 * ( thin - 0.5 ) ), 1.3 );
+  if ( most < 0.004 ) return 1.0;
+  float ice = most * ( 0.22 + 0.78 * smoothstep( 0.30, 0.70, 0.48 * thin + 0.52 * textureLod( uNoise, vec2( x * 1.7 + k * 0.23, row * 32.0 ), 1.1 ).g ) );
   return 1.0 - ice * ( 1.0 - 0.45 * ice ); // its core stays thin enough to show the threads
 }
 vec3 airHigh( vec3 col, vec3 d, float off ) {
