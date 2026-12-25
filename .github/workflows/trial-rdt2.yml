@@ -1,0 +1,34 @@
+name: trial rdt2 crowds
+on:
+  push:
+    branches: ["trial/rdt2-10784-e"]
+permissions:
+  contents: read
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [c7f7b99278, 584d1b2a68820ab35133d330b8418990b1f2fddb, mend]
+        part: ["rdt_a rdt_b rdt_c", "rdt_h rdt_d rdt_e rdt_f", "rdt_i"]
+    name: ${{ matrix.tree }} ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env: { CARGO_INCREMENTAL: "0", CARGO_PROFILE_RELEASE_DEBUG: "0" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - run: |
+          cp v2/crates/sim/tests/rdt_10784.rs "$RUNNER_TEMP/t.rs"
+          t=${{ matrix.tree }}; [ "$t" != mend ] || t=584d1b2a68820ab35133d330b8418990b1f2fddb
+          git checkout -q "$t"
+          if [ "${{ matrix.tree }}" = mend ]; then python3 -c "
+          p='v2/crates/sim/src/links/turns.rs'; s=open(p).read()
+          i=s.index('if !s.unused {'); j=s.index('s.timeline.push(Turn::Change')
+          open(p,'w').write(s[:i]+s[i:j].replace('if !s.unused {','if !step {')+s[j:])"; git diff --stat; git diff | head -30; fi
+          cp "$RUNNER_TEMP/t.rs" v2/crates/sim/tests/rdt_10784.rs
+          cd v2; rustup toolchain install 1.94.0 --profile minimal --no-self-update
+          cargo test --release --locked -p sim --test rdt_10784 --no-run || exit 1
+          for p in ${{ matrix.part }}; do timeout 2400 cargo test --release --locked -p sim --test rdt_10784 "$p" -- --nocapture --test-threads 1 2>&1 | grep -vE '^\s*$'; done
+          if [ "${{ matrix.tree }}" = mend ] && [ "${{ matrix.part }}" = "rdt_a rdt_b rdt_c" ]; then cargo test --release --locked -p sim --test close_ends --test turns --test unstick --test stair_meeting --test crossers --no-fail-fast 2>&1 | grep -E '^test |test result|panicked'; fi
+          true
