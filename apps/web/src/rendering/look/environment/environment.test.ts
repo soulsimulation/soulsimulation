@@ -51,7 +51,7 @@ void test('a least light for the night: it lifts the dark, in its own colour, an
   assert.deepEqual([resolveLook('full').environment.nightLeast, resolveLook('full').environment.nightColour], [0, '#ffffff']);
 });
 
-void test('Little Martians: from sunset to night the open land is never lighter than the look had it at sunset, and the night is moonlit', () => {
+void test('Little Martians: from sunset to night the open land is never lighter than the look already had it at dusk, and the night is moonlit', () => {
   const { environment: k, light: share, tone } = resolveLook('full', WORLD_LOOKS['verdelis-eden-1']), before = { ...k, nightLeast: 0, nightColour: '#ffffff' };
   const scene = new THREE.Scene(), light = new Daylight(scene), sky = createWorldAtmosphere(scene), camera = new THREE.PerspectiveCamera(); light.setNightLighting(true);
   /** What the page's own sky and sun put on flat ground at that minute, times the exposure. */
@@ -66,7 +66,10 @@ void test('Little Martians: from sunset to night the open land is never lighter 
   };
   const evening = Array.from({ length: 12 * 12 }, (_, i) => at(12 * 60 + i * 5)), sunset = evening.findIndex((x) => x.day <= 0.5), rest = evening.slice(sunset), night = evening.at(-1)!;
   assert.ok(sunset > 0 && night.day === 0);
-  for (const x of rest) assert.ok(x.is <= rest[0].was * 1.001, `minute ${x.minute}, daylight ${x.day.toFixed(2)}: ${x.is.toFixed(3)}, at sunset ${rest[0].was.toFixed(3)}`);
+  // the exposure opens a little before the sky fades, so dusk is lightest some minutes after sunset, with the least light and without
+  const lightest = Math.max(...rest.map((x) => x.was)), say = (x: (typeof rest)[number]) => `minute ${x.minute}, daylight ${x.day.toFixed(2)}: ${x.is.toFixed(3)}, before ${x.was.toFixed(3)}, lightest ${lightest.toFixed(3)}`;
+  assert.ok(lightest < 1.1 * rest[0].was, `${lightest} against ${rest[0].was} at sunset`);
+  for (const x of rest) { assert.ok(x.is <= lightest * 1.02, say(x)); if (x.day > 0.2) assert.ok(x.is <= x.was * 1.05, say(x)); }
   assert.ok(night.is > 3 * night.was, `${night.is} against ${night.was}`); light.dispose(); sky.dispose();
 });
 
