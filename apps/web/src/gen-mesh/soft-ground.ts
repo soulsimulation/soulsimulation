@@ -17,16 +17,17 @@ export const softOrder = (fade: number, m2: number) => -1 - fade / 1000 - Math.m
 export type SoftGround = { color: string; fade: number; streaks: number; streak: string; along: [number, number]; more?: Partial<SoftMore> };
 /** #10681: what else such a ground can have, each 0 (none) unless its kind or the world gives it.
  *  `lines`: how strong the lines are that a falling water left one below the other, `every` so many metres from the edge;
+ *  `gravel`: small stones thrown over it, and no plates;
  *  `mosaic`: how much of it is a patchwork of crust (in the streaks' colour) and mud; `close`: what is seen from a few steps
  *  away: plates with cracks between them, lumps, grit and broken shells; `wet`: how dark and shining it is, inward from its
  *  edge; `tracks`: how clear the tyre marks are that cross it; `web`: it is nothing but what many feet or wheels wore into the
  *  ground there along `way` (x, z and half its width, at most `WAY` points): some faint tracks that cross, part and fade, paler
  *  or darker than the ground, which shows between them. */
-export type SoftMore = { lines: number; every: number; mosaic: number; close: number; wet: number; tracks: number; web: number; way: [number, number, number][]; mud: string };
+export type SoftMore = { lines: number; every: number; mosaic: number; close: number; wet: number; tracks: number; web: number; gravel: number; way: [number, number, number][]; mud: string };
 export const WAY = 24;
 const share = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);
 const wayOf = (v: unknown): SoftMore['way'] => { const w = Array.isArray(v) ? v.filter((p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite)) as SoftMore['way'] : []; return w.length > 1 && w.length <= WAY ? w : []; };
-export const softMore = (p: Record<string, unknown>): SoftMore => ({ way: wayOf(p.way), lines: share(p.lines), every: typeof p.every === 'number' && p.every >= 2 ? p.every : 10, mosaic: share(p.mosaic), close: share(p.close), wet: share(p.wet), tracks: share(p.tracks), web: wayOf(p.way).length ? share(p.web) : 0, mud: typeof p.mud === 'string' ? p.mud : '#8a7a66' });
+export const softMore = (p: Record<string, unknown>): SoftMore => ({ way: wayOf(p.way), lines: share(p.lines), every: typeof p.every === 'number' && p.every >= 2 ? p.every : 10, mosaic: share(p.mosaic), close: share(p.close), wet: share(p.wet), tracks: share(p.tracks), gravel: share(p.gravel), web: wayOf(p.way).length ? share(p.web) : 0, mud: typeof p.mud === 'string' ? p.mud : '#8a7a66' });
 type V2 = [number, number];
 const FACES: Record<string, V2> = { e: [1, 0], w: [-1, 0], s: [0, 1], n: [0, -1] };
 /** The pieces of an outline that it fades to: all but those that face a side in `whole` (letters of e, w, s, n) and its
@@ -57,7 +58,7 @@ export const softAlong = (poly: V2[]): V2 => { const { u, v, hl, hw } = areaFram
 const HEAD = /* glsl */`
 uniform vec3 uGround, uStreak, uMud;
 uniform vec4 uMore;   // lines, how many metres from one to the next, mosaic, close
-uniform vec3 uWet;    // wet, tracks, web
+uniform vec4 uWet;    // wet, tracks, web, gravel
 uniform vec3 uWay[${WAY}]; uniform int uWays;   // its points: x, z, half its width
 uniform vec4 uSoft;   // fade (m), how strong the streaks are, the way they run (x, z)
 varying vec3 vSoftAt;
@@ -121,7 +122,8 @@ const COLOUR = /* glsl */`
     salt = max(salt, uMore.z * smoothstep(0.47, 0.66, here) * (0.62 + 0.38 * grain)); mud = uMore.z * (1.0 - smoothstep(0.36, 0.52, here)) * (0.35 + 0.65 * smoothstep(0.25, 0.7, grain * 0.6 + fine * 0.4));
     // broken white shell over it, thick in drifts, thin between them, washed out of the hollows
     float strewn = smoothstep(0.25, 0.7, softNoise(q / 11.0 + 83.0) * 0.6 + mix(softNoise(vSoftAt.xz / vec2(2.7, 5.3) + vec2(57.0, 0.0)), 0.5, smoothstep(1.0, 3.0, m)) * 0.4);
-    salt = max(salt, uMore.z * uMore.w * (0.3 + 0.55 * strewn) * (1.0 - 0.6 * mud)); mud *= 1.0 - 0.4 * strewn;
+    float sown = smoothstep(0.3, 0.7, softNoise(vSoftAt.xz / 27.0 + vec2(47.0, 0.0)) * 0.55 + softNoise(vSoftAt.xz / 9.0 + vec2(0.0, 53.0)) * 0.45);   // much of it here, hardly any there
+    salt = max(salt * (0.7 + 0.45 * sown), uMore.z * uMore.w * (0.06 + 0.3 * strewn + 0.62 * sown) * (1.0 - 0.6 * mud)); mud *= 1.0 - 0.4 * strewn;
   }
   if (uMore.x > 0.0) {   // the shores of other years, a bundle of thin pale lines of salt with dark weed between them, no two as wide or as far apart
     float at = (away + (softNoise(vSoftAt.xz / 88.0 + 7.0) - 0.5) * 18.0 + (softNoise(vSoftAt.xz / 23.0 + 3.0) - 0.5) * 3.2 + (softNoise(vSoftAt.xz / 6.0) - 0.5) * 0.9) / uMore.y, blur = px / uMore.y;
@@ -137,12 +139,12 @@ const COLOUR = /* glsl */`
     vec2 bent = at + 0.16 * vec2(softNoise(at * 2.1), softNoise(at * 2.1 + vec2(0.0, 19.0))) + 0.05 * vec2(softNoise(at * 7.3 + vec2(3.0, 0.0)), softNoise(at * 7.3 + vec2(0.0, 41.0)));
     vec2 big = softPlate(bent / 0.37), small = softPlate(bent / 0.115 + vec2(31.0, 0.0));
     // only a few damp hollows have dried into plates; their borders are nowhere equally wide, often stop, and sand has run into them
-    float dried = smoothstep(0.43, 0.64, softNoise(at / 6.1 + vec2(71.0, 0.0)) * 0.62 + softNoise(at / 1.7 + vec2(13.0, 0.0)) * 0.38) * smoothstep(0.56, 0.72, softNoise(at / 17.0 + vec2(5.0, 0.0))) * (1.0 - softShine), fine2 = smoothstep(0.45, 0.65, softNoise(at / 1.9 + vec2(27.0, 0.0))) * dried, gape = smoothstep(0.22, 0.8, softNoise(at * 2.6 + vec2(9.0, 0.0)));
+    float dried = smoothstep(0.43, 0.64, softNoise(at / 6.1 + vec2(71.0, 0.0)) * 0.62 + softNoise(at / 1.7 + vec2(13.0, 0.0)) * 0.38) * smoothstep(0.56, 0.72, softNoise(at / 17.0 + vec2(5.0, 0.0))) * (1.0 - softShine) * (1.0 - uWet.w), fine2 = smoothstep(0.45, 0.65, softNoise(at / 1.9 + vec2(27.0, 0.0))) * dried, gape = smoothstep(0.22, 0.8, softNoise(at * 2.6 + vec2(9.0, 0.0)));
     float rim = (1.0 - smoothstep(0.02 * gape, 0.012 + 0.045 * gape + thin / 0.37, big.x)) * dried * smoothstep(0.02, 0.25, gape) * (0.35 + 0.65 * softNoise(at * 9.0 + vec2(0.0, 23.0))) * (1.0 - smoothstep(0.015, 0.06, m)), crack = (1.0 - smoothstep(0.03, 0.05 + 0.08 * gape + thin / 0.115, small.x)) * fine2 * (1.0 - smoothstep(0.01, 0.035, m));
     float lump = softNoise(at * 5.0) * 0.55 + softNoise(lie * 13.0) * 0.45, sand = mix(softNoise(lie * 95.0) * 0.55 + softNoise(lie * 41.0) * 0.45, 0.5, smoothstep(0.008, 0.03, m)), mid = softNoise(at * 1.3 + vec2(3.0, 0.0));
     // shells lie in drifts; from farther away a drift is a paler patch
     float drift = smoothstep(0.42, 0.72, softNoise(at / vec2(2.7, 5.3) + vec2(57.0, 0.0)) * 0.6 + softNoise(at * vec2(1.9, 1.1) + vec2(7.0, 0.0)) * 0.4) * (1.0 - 0.75 * mud);
-    vec2 a = softGrit(at, 24.0, m, 0.05 + 0.5 * drift * drift), b = softGrit(at + vec2(3.1, 0.0), 61.0, m, 0.07 + 0.2 * drift + 0.7 * drift * drift); float up = smoothstep(0.15, 0.6, salt), shell = near * 0.75 * max(a.x, b.x * 0.8);
+    vec2 a = softGrit(at, 24.0, m, 0.05 + 0.5 * drift * drift + uWet.w * (0.12 + 0.3 * mid)), b = softGrit(at + vec2(3.1, 0.0), 61.0, m, 0.07 + 0.2 * drift + 0.7 * drift * drift + uWet.w * (0.3 + 0.4 * mid)); float up = smoothstep(0.15, 0.6, salt), shell = near * (0.75 - 0.2 * uWet.w) * max(a.x, b.x * 0.8);
     c *= 1.0 + near * ((big.y - 0.5) * 0.1 * dried + (sand - 0.5) * 0.4 + (lump - 0.5) * 0.2 + (mid - 0.5) * 0.22 - 0.12 * dried - (rim * 0.34 + crack * 0.22));
     salt = max(salt * (1.0 - near * (0.3 * (1.0 - lump) + 0.22 * (1.0 - sand) + 0.25 * (1.0 - mid) + 0.3 * rim)), near * drift * 0.3);
     softShell = vec2(shell, a.x > 0.1 ? a.y : b.y);
@@ -174,7 +176,7 @@ export function softGround(of: SoftGround): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, transparent: true, depthWrite: false }); m.name = 'soft ground';
   const more = softMore(of.more ?? {});
   m.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, { uMud: { value: new THREE.Color(more.mud) }, uMore: { value: new THREE.Vector4(more.lines, more.every, more.mosaic, more.close) }, uWet: { value: new THREE.Vector3(more.wet, more.tracks, more.web) }, uWay: { value: Array.from({ length: WAY }, (_, i) => new THREE.Vector3(...(more.way[i] ?? [0, 0, 1]))) }, uWays: { value: more.way.length }, uGround: { value: new THREE.Color(of.color) }, uStreak: { value: new THREE.Color(of.streak) }, uSoft: { value: new THREE.Vector4(of.fade, of.streaks, ...of.along) } });
+    Object.assign(shader.uniforms, { uMud: { value: new THREE.Color(more.mud) }, uMore: { value: new THREE.Vector4(more.lines, more.every, more.mosaic, more.close) }, uWet: { value: new THREE.Vector4(more.wet, more.tracks, more.web, more.gravel) }, uWay: { value: Array.from({ length: WAY }, (_, i) => new THREE.Vector3(...(more.way[i] ?? [0, 0, 1]))) }, uWays: { value: more.way.length }, uGround: { value: new THREE.Color(of.color) }, uStreak: { value: new THREE.Color(of.streak) }, uSoft: { value: new THREE.Vector4(of.fade, of.streaks, ...of.along) } });
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSoftAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSoftAt = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>${HEAD}`).replace('#include <color_fragment>', COLOUR)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.7, softShine);').replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${LIGHT}`);
