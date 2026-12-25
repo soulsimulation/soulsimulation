@@ -6,8 +6,8 @@ is −z, east is +x, metres, the camp at 0, 0.
 | Place | From the camp | What is there |
 | --- | --- | --- |
 | Tyre ring | 200 m north-west | the oval ring of tyres |
-| Camp Road | from the camp's west end | a dirt road, 1.5 km, to 1st Street |
-| North Road | from the camp's west end | a dirt road, 0.8 km, past the tyre ring to Highway 111 |
+| Camp Tracks | from the camp's west end | worn tracks over open ground, 1.5 km, to 1st Street: no road was built |
+| North Tracks | from the camp's west end | worn tracks, 0.8 km, past the tyre ring to Highway 111 |
 | Bombay Beach | 1.9 km south-west | avenues A to H and Aisle of Palms, 1st to 5th Street, of old worn asphalt, about 300 homes on lots: trailers, low houses, caravans and a few fallen walls, with sheds, cars, fences and heaps; two small dirt lanes behind the lots, First Lane and Second Lane |
 | The Drive-In | 1.9 km | Avenue E, below 3rd Street: 18 old wrecked cars and caravans in rows before a white wall, a long low house beside them |
 | The Inn | 2.0 km | Avenue A between 1st and 2nd Street, behind an open lot: a counter with stools, tables, a kitchen; a terrace, an old sign at the road |
@@ -27,13 +27,13 @@ is −z, east is +x, metres, the camp at 0, 0.
 | The Bushy Wash, the Green Basin | 1.0 to 2 km east | green strands of bushes that meet above the flats (whole size only) |
 
 A bus's round is drawn as one closed way (`bus-round`), with stops at the camp, the inn, the beach and the café.
-It is only a line: the camp road's or the street's own surface shows. An open bus drives it by itself, in that order from the camp: inn, beach, café and back. A round takes about a quarter of an hour.
+It is only a line: the worn tracks or the street's own surface shows. An open bus drives it by itself, in that order from the camp: inn, beach, café and back. A round takes about a quarter of an hour.
 
 A small train, an engine with two open wagons, goes there and back on the railway, 1.7 km, between two halts: one across
 the highway from the top of Avenue A, and one where the rails come nearest to the camp. A track leads there from the tyre
 ring.
 
-By car the way to town is 3 km: North Road, Highway 111 south-west, and in by Avenue A. It is level, 8 m wide and more, and
+By car the way to town is 3 km: the North Tracks, Highway 111 south-west, and in by Avenue A. It is level, 8 m wide and more, and
 crosses neither the railway nor the wash; the foot track to the camp's halt crosses the highway near (−540, −565).
 `CAR_WAY` in the layout holds its middle line, and `tools/template-clear/car-way.test.mjs` sweeps a car along it.
 
@@ -47,13 +47,15 @@ crosses neither the railway nor the wash; the foot track to the camp's halt cros
 - `node tools/worlds/bombay-beach/build.mjs` writes the template. `STAGE` in the layout picks its size: `whole` is 4 km
   square, `first` is 2.45 km from west to east and 2.7 km from north to south, with the camp, the road, the town and its beach. `--stage` tries the other one.
 
-Everything else is a thing of the core library, but for the signs, the mast and `soft-ground`, which `build.mjs` makes for this template.
+Everything else is a thing of the core library, but for the signs, the mast, `low-scrub` and `soft-ground`, which `build.mjs` makes for this template.
 
 - `soft-ground` is painted ground without an outline to be seen: it begins over `fade` metres, broken `streaks` run along its
   edge, and toward the sides in `whole` it does not fade, because it ends there under water or goes on as its other half.
   The page works all of it out a pixel at a time (`apps/web/src/gen-mesh/soft-ground.ts`), so a flat of a square kilometre is a few thousand triangles.
+  Its other values are each 0 unless given: `lines` (old waterlines, `every` so many metres), `mosaic` (washes of crust and mud), `close` (cracks, grit and shells
+  from a few steps away), `wet`, `tracks` (single tyre marks), `gravel` (small stones and no cracks, ending ragged: the lots, `YARDS` in `layout.mjs`, one outline for each row of blocks), and `web` with `way`: only what wheels and feet wore along a line, faint tracks that cross, part and fade.
 - The sea is one: `far-land`'s `sea` gives the lake inside the world its colour and `murk` (1: nothing of its bed shows), and the
-  panorama's `water` goes on in the same tone.
+  panorama's `water` goes on in the same tone. `calm` makes it still, and near the shore, where one sees the bed, it takes the colour `shallow`.
 - Every street, avenue and the highway is counted as a road for two: both halves free for a car, 1.6 m free beside both edges (`car-way.test.mjs`).
 
 ## Where the measurements come from

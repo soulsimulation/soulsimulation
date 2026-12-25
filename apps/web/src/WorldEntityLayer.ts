@@ -50,7 +50,7 @@ import { mottleSector } from './gen-mesh/terrain-mottle.ts';
 import { viewPast } from './atmosphere/sky-depth.ts';
 import { applyWorldRealism } from './WorldEdenRealism.ts';
 import { stepSurfaceKit } from './WorldEdenSurfaceKit.ts';
-import { seaMurk, waterMaterial, waterMesh } from './gen-mesh/water.ts';
+import { type SeaCalm, seaCalm, seaMurk, shoreWater, waterMaterial, waterMesh } from './gen-mesh/water.ts';
 import { assetUrl, loadAsset } from './gen-mesh/gltf-assets.ts';
 import { assetBytes } from './asset-bytes.ts';
 import { noteUploadSizes } from './cdn-assets.ts';
@@ -1924,12 +1924,12 @@ export class WorldEntityLayer {
   }
   /** The sea drawn past the world's edge, where the far land gives it a colour: water at its level inside the world is the same
    *  sea and looks the same. */
-  private farSea(): { level: number; c: string; murk: number } | null {
+  private farSea(): { level: number; c: string; murk: number; still: SeaCalm | null } | null {
     const m = this.model!;
     for (const e of m.entities.values()) {
       const d = m.resolvedDef(e.def); if (d?.make.kind !== 'gen' || d.make.gen !== 'far-land/1') continue;
-      const s = e.params?.sea as { level?: unknown; c?: unknown; murk?: unknown } | null | undefined;
-      return typeof s?.c === 'string' ? { level: m.constants.base + (typeof s.level === 'number' ? s.level : -1), c: s.c, murk: seaMurk(s) } : null;
+      const s = e.params?.sea as { level?: unknown; c?: unknown; murk?: unknown; calm?: unknown; shallow?: unknown } | null | undefined;
+      return typeof s?.c === 'string' ? { level: m.constants.base + (typeof s.level === 'number' ? s.level : -1), c: s.c, murk: seaMurk(s), still: seaCalm(s) } : null;
     }
     return null;
   }
@@ -1940,8 +1940,8 @@ export class WorldEntityLayer {
       if (w.path && this.model!.entities.has(w.id)) continue;
       // a hair below the level: where the ground around a pond is exactly at its level (a carve's rim) the water plane
       // was coplanar with the terrain and z-fought into a jagged edge near the camera; now the ground wins there
-      const of = sea && w.area && Math.abs(w.level - sea.level) < 0.05 ? { color: sea.c, opacity: sea.murk } : undefined;
-      want.set(JSON.stringify([w, of]), () => waterMesh((w.area ? flatWater(w.area) : ribbon(w.path!, w.w!)).translate(0, w.level - WATER_SINK_M, 0), waterMaterial(of), 'entity-water'));
+      const of = sea && w.area && Math.abs(w.level - sea.level) < 0.05 ? { color: sea.c, opacity: sea.murk, ...(sea.still ? { still: sea.still } : {}) } : undefined;
+      want.set(JSON.stringify([w, of]), () => waterMesh((w.area ? (of?.still ? shoreWater(w.area, g.extent) : flatWater(w.area)) : ribbon(w.path!, w.w!)).translate(0, w.level - WATER_SINK_M, 0), waterMaterial(of), 'entity-water'));
     }
     if (g.seaLevel !== undefined) {
       const [bx0, bz0, bx1, bz1] = g.extent, half = Math.max(bx1 - bx0, bz1 - bz0) / 2, level = g.seaLevel;

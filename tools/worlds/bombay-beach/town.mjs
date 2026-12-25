@@ -141,3 +141,20 @@ export const WORKS = [
 ].map(([def, x, d, r, s, name, title, what, aliases]) => ({ def, p: [x, r2(shoreZ(x) + d)], r, s, name, title, what, aliases }));
 /** Dark stumps of an old pier, in two uneven rows. */
 export const STUMPS = Array.from({ length: 13 }, (_, i) => [r2(-1652 + (i >> 1) * 3.4 + hash(i, 71)), (i % 2) * 2.6 - 24 + (i >> 1) * 2.1 + hash(i, 72)]).map(([x, d]) => [x, r2(shoreZ(x) + d)]);
+
+// --- what people left on a few lots ---------------------------------------------------------------------------------------
+const lotOf = (i) => lots.find((l) => l.i === i);
+/** On lots nobody lives on, each another story: [thing, lot, metres to the right, metres back, turn]. */
+export const LEFT_ON_LOTS = [
+  ['boat', 91, 0.5, 17, 0.7], ['flat-tire', 91, 4.6, 12, 0], ['flat-tire', 91, 5.1, 12.7, 1], ['tire', 91, -4.4, 14, 2.1], ['heap-boards', 91, -4.5, 29, 0.3],
+  ['heap-boards', 133, 4.6, 24, 1.9], ['wreck', 133, -3.8, 27, 2.4], ['flat-tire', 133, 2.1, 12.4, 0.5],
+  ['wreck-caravan', 221, 1.5, 20, 1.3], ['heap-tyres', 221, -5, 29, 0.9], ['flat-tire', 221, 6.1, 15, 0.2], ['tire', 221, 6.8, 16.4, 1.1],
+  ['heap-boat', 198, -2, 16, 2.6], ['heap-boards', 198, 5.5, 26, 1.2],
+  ['fence-fallen', 103, -7.4, 12, 1.5], ['fence-fallen', 91, 7, 24, 1.4], ['fence-fallen', 221, -8.4, 9, 1.5], ['fence-fallen', 221, -8.1, 19, 1.66], ['pallets', 91, -5.2, 24, 0.35], ['pallets', 133, 5.4, 18, 1.1],
+].map(([what, i, a, b, turn]) => { const l = lotOf(i); return { what, p: on(l, a, b), r: r2(l.y + turn) }; });
+/** Where somebody burnt what was left: [place, half its width]. */
+export const BURNT = [[133, -1, 13, 1.5], [198, 5, 12, 1.05]].map(([i, a, b, r]) => [on(lotOf(i), a, b), r]);
+/** Ways trodden from the street to a door. */
+export const TRODDEN = [62, 96, 134, 200, 213, 223].map((i) => { const l = lotOf(i), home = houses().find(({ p: [x, z] }) => x > l.box[0] && x < l.box[2] && z > l.box[1] && z < l.box[3]);
+  const back = -((home.p[0] - l.p[0]) * Math.sin(l.y) + (home.p[1] - l.p[1]) * Math.cos(l.y)), side = (home.p[0] - l.p[0]) * Math.cos(l.y) - (home.p[1] - l.p[1]) * Math.sin(l.y), door = back - 3.6;
+  return [on(l, side * 0.2 + 0.8, -2.5), on(l, side * 0.4 + 0.5, door * 0.35), on(l, side * 0.9 + 0.6, door * 0.7), on(l, side, door)]; });
