@@ -5,11 +5,13 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { LookSwitch } from './first-load.ts';
+import { LOOK_WORLDS } from './first-names.ts';
+import { saidOfLook } from '../../inline-config.ts';
 
 /** A view's switch, and how often it asked for the look's code. */
 function view(search: string, load: () => Promise<typeof import('./runtime.ts')> = () => import('./runtime.ts'), available = true) {
   const asked = { times: 0 }, scene = new THREE.Scene(), drawn = { opaque: [], transmissive: [], transparent: [] };
-  const renderer = { renderLists: { get: () => drawn } } as unknown as THREE.WebGLRenderer;
+  const renderer = { renderLists: { get: () => drawn }, extensions: { has: () => false } } as unknown as THREE.WebGLRenderer;
   const look = new LookSwitch({ worldId: 'w', tier: 'full', search, renderer, scene, available }, () => { asked.times++; return load(); });
   return { look, scene, asked };
 }
@@ -19,16 +21,16 @@ void test('with the look off its code is never asked for; a page that wants it a
   await off.look.scan(off.scene); off.look.dispose(); await flat.look.scan(flat.scene);
   assert.deepEqual([off.asked.times, off.look.look, flat.asked.times], [0, null, 0]);
   const on = view('?look=next');
-  assert.deepEqual([on.asked.times, on.look.look], [1, null]);
+  assert.deepEqual([on.asked.times, on.look.look], [1, null]); assert.deepEqual([off.look.coming, flat.look.coming, on.look.coming], [false, false, true], 'known before the code is there');
   await on.look.scan(on.scene);
-  assert.equal(on.look.probe().on, true); on.look.dispose();
+  assert.equal(on.look.probe().on, true); assert.equal(on.look.coming, true); await on.look.probe().set(false); assert.equal(on.look.coming, false); on.look.dispose();
 });
 
 void test('code that fails or hangs never holds the page: it is said once, and what comes late still starts', async (t) => {
   const warn = t.mock.method(console, 'warn', () => {});
   const failed = view('?look=next', () => Promise.reject(Error('gone')));
   await failed.look.scan(failed.scene); await failed.look.probe().set(true); await failed.look.scan(failed.scene);
-  assert.deepEqual([failed.look.look, failed.asked.times, warn.mock.callCount()], [null, 1, 1]);
+  assert.deepEqual([failed.look.look, failed.asked.times, warn.mock.callCount()], [null, 1, 1]); assert.equal(failed.look.coming, false, 'the page draws without it');
   let arrive = (_: typeof import('./runtime.ts')) => {};
   const slow = view('?look=next', () => new Promise((r) => { arrive = r; })), closed = view('?look=next', async () => import('./runtime.ts'));
   await slow.look.scan(slow.scene, 1); assert.equal(slow.look.look, null);
@@ -46,11 +48,22 @@ void test('a ?shot page that started with the look off can switch it on, change 
   look.dispose(); assert.equal(probe.on, false);
 });
 
+void test('a world the site has switched off on a computer runs as on a phone, and one whose phones have nothing never asks for the code', (t) => {
+  const worlds = LOOK_WORLDS as Map<string, { on: boolean; phone: boolean }>, options = (worldId: string) => ({ worldId, tier: 'full' as const, search: '', renderer: {} as THREE.WebGLRenderer, scene: new THREE.Scene(), available: true });
+  worlds.set('part', { on: true, phone: true }); worlds.set('none', { on: true, phone: false }); t.after(() => { worlds.delete('part'); worlds.delete('none'); });
+  const run = async (worldId: string, site: 'on' | 'off' | null) => { const got: unknown[] = [], s = new LookSwitch(options(worldId), async () => ({ LookNext: class { constructor(o: { tier: string; on: boolean }) { got.push([o.tier, o.on]); } scan() {} dispose() {} } }) as never, site); await s.scan(new THREE.Scene()); s.dispose(); return got; };
+  return Promise.all([run('part', null), run('part', 'off'), run('none', null), run('none', 'off')]).then((got) => assert.deepEqual(got, [[['full', true]], [['phone', true]], [['full', true]], []]));
+});
+
 void test('page code takes values from first-load.ts only, so the rest of the look stays out of the first load', () => {
   const src = fileURLToPath(new URL('../../', import.meta.url)), here = join(src, 'rendering/look/'), wrong: string[] = [];
   for (const file of readdirSync(src, { recursive: true, encoding: 'utf8' })) {
     const path = join(src, file); if (!/(?<!\.test)\.tsx?$/.test(file) || (path.startsWith(here) && !/first-(load|names)\.ts$/.test(path))) continue;
-    for (const [line, from] of readFileSync(path, 'utf8').matchAll(/^\s*(?:import|export)\s+(?!type\b)(?:[^'"\n]*?\bfrom\s*)?['"]([^'"]+)['"]/gm)) if (path.startsWith(here) ? !(path.endsWith('first-load.ts') && from === './first-names.ts' || from === '../../quality-tier.ts' /* the page's own, there from the start */) : /(^|\/)(look\/(?!first-(?:load|names)\.ts)|InstanceOrder\.ts)/.test(from)) wrong.push(`${file}: ${line.trim()}`);
+    for (const [line, from] of readFileSync(path, 'utf8').matchAll(/^\s*(?:import|export)\s+(?!type\b)(?:[^'"\n]*?\bfrom\s*)?['"]([^'"]+)['"]/gm)) if (path.startsWith(here) ? !(path.endsWith('first-load.ts') && from === './first-names.ts' || /^\.\.\/\.\.\/(quality-tier|inline-config)\.ts$/.test(from) /* the page's own, there from the start */) : /(^|\/)(look\/(?!first-(?:load|names)\.ts)|InstanceOrder\.ts)/.test(from)) wrong.push(`${file}: ${line.trim()}`);
   }
   assert.deepEqual(wrong, []);
+});
+
+void test('of the page\'s config only the words on and off count', () => {
+  assert.deepEqual([{ look: 'on' }, { look: 'off' }, { look: 'OFF' }, { look: true }, { look: ['off'] }, {}, null, undefined].map(saidOfLook), ['on', 'off', null, null, null, null, null, null]);
 });

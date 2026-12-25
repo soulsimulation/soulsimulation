@@ -46,12 +46,15 @@ function releaseTexturePreparation(owner: TexturePreparation) {
   if (!queue.length && scheduled !== null) { cancelAnimationFrame(scheduled); scheduled = null; }
 }
 
+/** Asked before a model of its own is linked, while the look (rendering/look) is on, for it changes the programs: it dresses the model
+ *  first; or false, not now: nobody knows yet whether the first picture shows it. */
+export const beforeLink: { ask: ((root: THREE.Object3D) => boolean) | null } = { ask: null };
 /** Compile a model's shader programs in the background (KHR_parallel_shader_compile) before it is first drawn: a new
  *  material variant otherwise blocks the frame that first draws it (~0.3 s over LM's load). Not three's compileAsync: its
  *  readiness poll reads `properties.get(material).currentProgram.isReady()` in its own timer and threw an uncaught
  *  TypeError on production when LiveWorld re-mounted (the old renderer disposed, its properties gone) mid-compile. */
 export async function compileModel(g: GLTF, owner = captureTexturePreparation()): Promise<void> {
-  const r = owner?.renderer; if (!r || !owner.scene || !owner.camera) return;
+  const r = owner?.renderer; if (!r || !owner.scene || !owner.camera || beforeLink.ask?.(g.scene) === false) return;
   try { r.compile(g.scene, owner.camera, owner.scene); } catch { return; /* compiled on first draw instead */ }
   const mats = new Set<THREE.Material>();
   g.scene.traverse((o) => { const m = (o as THREE.Mesh).material; if (m) for (const x of Array.isArray(m) ? m : [m]) mats.add(x); });
@@ -59,8 +62,13 @@ export async function compileModel(g: GLTF, owner = captureTexturePreparation())
 }
 /** Same for a loose object (not in the scene; compiled against the scene's lights), e.g. a new InstancedMesh pool whose
  *  USE_INSTANCING variant would otherwise compile on the frame that first draws it (lane PERF2). */
+/** Compile the programs of meshes that stand in no scene yet. Resolves when they are ready, or after 3 s. */
+export function compileMeshes(meshes: readonly THREE.Mesh[]): Promise<void> {
+  const all = new THREE.Object3D(); all.children = [...meshes]; // not add(): they stay nobody's children
+  return compileObject(all);
+}
 export async function compileObject(o: THREE.Object3D): Promise<void> {
-  const owner = current, r = owner?.renderer; if (!r || !owner.scene || !owner.camera) return;
+  const owner = current, r = owner?.renderer; if (!r || !owner.scene || !owner.camera || beforeLink.ask?.(o) === false) return;
   try { r.compile(o, owner.camera, owner.scene); } catch { return; }
   const mats = new Set<THREE.Material>();
   o.traverse((x) => { const m = (x as THREE.Mesh).material; if (m) for (const y of Array.isArray(m) ? m : [m]) mats.add(y); });

@@ -57,6 +57,13 @@ void test('one side a frame, and the page finds everything as it left it', () =>
   GRADE_A.x = 0; mirror.dispose();
 });
 
+void test('a side that lacked a program is taken again, and the light is made only of whole ones', () => {
+  const { scene, tree, pane } = place(), mirror = new InsideMirror(64), sky = new THREE.CubeTexture(); let drawn = 0, ready = false;
+  const r = fake(() => { drawn++; }), whole = (draw: () => void) => { draw(); return ready; }, step = () => mirror.step(r, scene, sky, 1, [pane], [tree], undefined, whole);
+  mirror.begin(new THREE.Vector3(0, 5, 0)); for (let i = 0; i < 9; i++) assert.equal(step(), false); assert.equal(drawn, 9); assert.equal(mirror.busy, true);
+  ready = true; for (let i = 0; i < 6; i++) assert.equal(step(), i === 5, 'all six are still to come'); assert.equal(mirror.busy, false); GRADE_A.x = 0; mirror.dispose();
+});
+
 void test('taken again for another light or other things, not for a little', () => {
   const at = (deg: number, light = 2, night = 0, key = 'a', lamps = 0) => ({ sun: new THREE.Vector3(Math.cos(deg * Math.PI / 180), Math.sin(deg * Math.PI / 180), 0), light, night, key, lamps });
   assert.equal(mirrorStale(null, at(50), 4), true);

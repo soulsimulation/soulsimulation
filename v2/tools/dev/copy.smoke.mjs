@@ -46,7 +46,7 @@ async function more(c) {
     const file = join(c.dir, `soul-${k}`), say = (...words) => JSON.parse(spawnSync(file, words, { encoding: 'utf8', timeout: 120_000 }).stdout.trim().split('\n').at(-1));
     writeFileSync(file, text.replaceAll(`${c.dir}/home/.souls`, `${c.dir}/home-${k}/.souls`), { mode: 0o700 });
     mkdirSync(join(c.dir, `home-${k}`));
-    const yes = await fetch(new URL('/v1/pair/approve', c.world), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: say('pair', c.world).code, confirm: true, test_person: 'Ada' }) });
+    const yes = await fetch(new URL('/v1/pair/approve', c.world), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: say('pair', c.world, '--name', `Wren ${k + 1}`).code, confirm: true, test_person: 'Ada' }) });
     assert.ok(yes.ok, `the approval answered ${yes.status}`);
     const began = say('start');
     assert.ok(began.started, JSON.stringify(began));
