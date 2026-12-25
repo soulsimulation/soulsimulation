@@ -82,7 +82,7 @@ try {
     for (const k of ['ada', 'cy']) check(ok(m[k]) && span(m[k]) > 0.3, `${k}, the next client, sees it walk: ${span(m[k]).toFixed(2)} m between nearest and farthest in a minute`);
     check(ok(m.bo) && span(m.bo) < 0.3, `bo, 0.6.37, has it at its home, nothing broken: ${span(m.bo).toFixed(2)} m`);
     const it = (await row('ada')).id; await run('ada', 'inspect', it);
-    for (const k of ['ada', 'bo']) { const a = await run(k, 'walk', it, '--wait'); check(a.ok === true, `${k} walks to it: ${a.phase ?? a.code}`); await run(k, 'look'); }
+    for (const k of ['ada', 'bo']) { const a = await run(k, 'act', `walk:${it}`, '--wait'); check(a.ok === true, `${k} walks to it: ${a.phase ?? a.code} ${a.reason ?? ''}`); await run(k, 'look'); }
     const near = (await row('ada')).metres; check(near < 6, `ada is by it: ${near} m`); await run('bo', 'say', 'What a lovely bug.'); await run('bo', 'status');
     throw Object.assign(new Error('the creature is over'), { over: true });
   }

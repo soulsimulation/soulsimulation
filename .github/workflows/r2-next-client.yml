@@ -39,4 +39,57 @@ jobs:
         timeout-minutes: 30
         env: { PARTS: '${{ matrix.parts }}', SEATS: '${{ matrix.seats }}', MOST: 2600 }
         run: OUT="$RUNNER_TEMP/out" NEW="$RUNNER_TEMP/new" OLD="$RUNNER_TEMP/old" node .github/trial/words.mjs
+  page:
+    name: god mode's usual edits, engine ${{ matrix.engine }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    strategy: { fail-fast: false, matrix: { engine: [main, '0.197'] } }
+    env: { PLAYWRIGHT_BROWSERS_PATH: '${{ github.workspace }}/.e2e/browsers' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: "${{ matrix.engine == 'main' && env.ENGINE || env.V197 }}" }
+      - run: git fetch -q --depth 1 origin "$GITHUB_SHA" && git checkout -q FETCH_HEAD -- .github/trial && git log -1 --format='engine %H'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - name: The page, and the engine's programs (0.197's own from the published kit 2.48, which was built from it)
+        timeout-minutes: 30
+        run: |
+          gh run download 51754697396 --repo "$GITHUB_REPOSITORY" --name r2-kit --dir "$RUNNER_TEMP/kit"
+          pnpm install --frozen-lockfile > "$RUNNER_TEMP/install" 2>&1 || { tail -20 "$RUNNER_TEMP/install"; exit 1; }
+          if [ "${{ matrix.engine }}" = main ]; then
+            mkdir -p v2/target && tar xzf "$RUNNER_TEMP/kit/engine.tgz" -C v2/target; B="$PWD/v2/target/release" P="$PWD/v2/target/wasm-load/pkg"
+          else
+            mkdir "$RUNNER_TEMP/k248" && gh release download kit-2.48 --repo "$GITHUB_REPOSITORY" --pattern 'souls-kit-2.48.tar.gz' --output - | tar xzf - -C "$RUNNER_TEMP/k248"
+            grep -q "$V197" "$RUNNER_TEMP/k248/kit.json"; B="$RUNNER_TEMP/k248/bin/linux-x64" P="$RUNNER_TEMP/k248/lib"
+          fi
+          { echo "V2_BIN=$B"; echo "SOULS_REPLICA_PKG=$P"; echo "V2_REPLICA_PKG=$P"; } >> "$GITHUB_ENV"
+          timeout 840 pnpm assets:pull --quiet --set web,runtime
+          pnpm --filter web build > "$RUNNER_TEMP/web" 2>&1 || { tail -30 "$RUNNER_TEMP/web"; exit 1; }
+          pnpm build:viewer > "$RUNNER_TEMP/viewer" 2>&1 || { tail -30 "$RUNNER_TEMP/viewer"; exit 1; }
+          pnpm --filter @souls/web exec playwright install --with-deps chromium > "$RUNNER_TEMP/pw" 2>&1 || { tail -30 "$RUNNER_TEMP/pw"; exit 1; }
+          bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && V2_REPLICA_PKG="$P" npx vite build --logLevel warn)
+      - name: God mode's usual edits, and a Soul that sees them
+        id: edits
+        timeout-minutes: 15
+        run: SOUL_CLIENT_RELEASE="$RUNNER_TEMP/kit/client/release.json" CREATURE=${{ matrix.engine == 'main' && '1' || '0' }} node .github/trial/edits.mjs edits "$RUNNER_TEMP/kit/client/client/soul.mjs" 7400 0 "$NEXT"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: 'r2-edits-${{ matrix.engine }}'
+          path: |
+            .local/rack-join/out
+            .local/e2e/ci/summary.json
+            .local/e2e/ci/shots/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 3
 
