@@ -230,10 +230,17 @@ export class FloaterView {
     this.templates.clear();
   }
 
+  /** What unpacks the scans is fetched beside the first of them, once, not when it has come. */
+  private unpacker(): void {
+    const draco = (this.loader as { dracoLoader?: { preload?(): unknown; decoderPending?: Promise<unknown> | null } | null }).dracoLoader;
+    draco?.preload?.(); draco?.decoderPending?.catch(() => {}); // if it does not come, each model says so
+  }
+
   private template(file: string): Promise<THREE.Object3D> {
     let t = this.templates.get(file);
     if (!t) {
       const normals = import('./scan-normals.ts').catch(() => null); // fetched beside the first model
+      if (!file.startsWith('/')) this.unpacker(); // #10212: every scan of ours is packed with Draco (tools/floaters); a body made elsewhere may not be
       t = this.loader.loadAsync(file.startsWith('/')?file:this.base+file).then(async (g) => {
         try { (await normals)?.turnScanNormals(g); await this.prepareModel?.(g); }
         catch (error) { disposeModel(g.scene); throw error; }
