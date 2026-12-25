@@ -32,7 +32,7 @@ function rig() {
   } };
   Object.assign(renderer, { shadowMap: map });
   const scene = new THREE.Scene(), sun = new THREE.DirectionalLight(), baked = new THREE.DirectionalLight(); names.set(sun, 'sun'); names.set(baked, 'page'); baked.shadow.autoUpdate = false; baked.shadow.needsUpdate = true;   // as daylight.ts leaves it
-  Object.assign(sun.shadow.camera, { left: -48, right: 48, top: 48, bottom: -48 }); scene.add(sun, sun.target, baked, baked.target);
+  Object.assign(sun.shadow.camera, { left: -48, right: 48, top: 48, bottom: -48 }); sun.shadow.camera.updateProjectionMatrix(); scene.add(sun, sun.target, baked, baked.target);
   const mesh = (name: string, triangles = 2) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9 * triangles), 3)); const m = new THREE.Mesh(g); m.name = name; m.castShadow = true; scene.add(m); return m; };
   const tree = mesh('tree'), still = [mesh('house', 400_000), tree], state = { revision: 1, up: 60 }; mesh('Soul');
   const cache = new SunShadowCache(renderer, scene, sun, baked, { enabled: () => true, statics: () => still, revision: () => state.revision });
@@ -44,7 +44,7 @@ function rig() {
     if (shadows) map.needsUpdate = true; cache.prepare(map.needsUpdate, now); map.render([sun, baked], scene); tree.visible = tree.castShadow = true;
     return passes.map((p) => ({ ...p }));
   };
-  return { frame, keeper, state, still, scene, baked, was, mesh, passes, cache, map };
+  return { frame, keeper, state, still, scene, sun, baked, was, mesh, passes, cache, map };
 }
 
 void test('the whole box is in the map from every side, and its grid keeps its size as the sun turns', () => {
@@ -223,7 +223,8 @@ void test('a thing throws one shadow: inside the box from the whole map, outside
 });
 
 for (const kind of ['one model', 'several models'] as const) void test(`copies drawn together (${kind}) on both sides of the walls: each throws one shadow, also after one was carried in`, () => {
-  const r = rig(), { scene } = r, shape = new THREE.SphereGeometry(1, 8, 6), places = Object.values(EDGE), at = ([x, z]: readonly [number, number]) => new THREE.Matrix4().makeTranslation(x, 0, z);
+  const r = rig(), { scene } = r; Object.assign(r.sun.shadow.camera, { left: -900, right: 900, top: 900, bottom: -900, near: -900, far: 1800 }); r.sun.shadow.camera.updateProjectionMatrix();   // a square with all of them in it
+  const shape = new THREE.SphereGeometry(1, 8, 6), places = Object.values(EDGE), at = ([x, z]: readonly [number, number]) => new THREE.Matrix4().makeTranslation(x, 0, z);
   const one = new THREE.InstancedMesh(shape, new THREE.MeshBasicMaterial(), places.length + 1), many = new THREE.BatchedMesh(16, 200, 1000), stones = kind === 'one model' ? one : many; stones.name = 'stones'; stones.castShadow = true; scene.add(stones); scene.updateMatrixWorld(true);
   const id = many.addGeometry(shape); places.forEach((p, i) => { one.setMatrixAt(i, at(p)); many.setMatrixAt(many.addInstance(id), at(p)); }); one.setMatrixAt(places.length, new THREE.Matrix4().makeScale(0, 0, 0)); one.instanceMatrix.needsUpdate = true;
   const only = (all: string[]) => all.filter((n) => n.startsWith('stones')).sort(), names = (...at: (readonly [number, number])[]) => at.map(([x, z]) => `stones ${x},${z}`).sort();
@@ -239,4 +240,20 @@ void test('a world\'s stones outside are drawn in blocks, so that the square dra
   thrown(r, 0); const back = keeper.outside(scene); const blocks = scene.children.filter((c) => c !== stones && c.name === 'stones') as THREE.InstancedMesh[]; back();
   assert.equal(blocks.reduce((n, b) => n + b.count, 0), 400); assert.ok(blocks.length >= 100 && blocks.length < 160, `${blocks.length} blocks`); assert.ok(blocks.every((b) => b.frustumCulled && b.boundingSphere!.radius < 40));
   assert.deepEqual({ ...keeper.stats.outside, triangles: 0 }, { things: 0, copies: 400, blocks: blocks.length, triangles: 0 });
+});
+
+void test('of the blocks outside the page\'s pass is handed the ones three would draw in the sun\'s square, in the same order; all of them when another light draws too', () => {
+  const r = rig(), { scene, state, map } = r, stones = new THREE.InstancedMesh(new THREE.SphereGeometry(0.5, 8, 6), new THREE.MeshBasicMaterial(), 900); stones.name = 'stones'; stones.castShadow = true; stones.position.set(7, 0, -11); stones.rotation.y = 0.4; stones.scale.setScalar(1.5); scene.add(stones);
+  for (let i = 0; i < 900; i++) stones.setMatrixAt(i, new THREE.Matrix4().makeTranslation((i % 30 - 15) * 24, i % 7, (Math.floor(i / 30) - 15) * 24)); scene.updateMatrixWorld(true);
+  const { sun } = r, blocks = () => scene.children.filter((c) => c !== stones && c.name === 'stones') as THREE.InstancedMesh[];
+  thrown(r, 0); let few = 0;
+  for (const [x, z] of [[0, 0], [130, 40], [-200, 260], [900, 900]]) for (const up of [4, 25, 70]) {
+    state.up = up; sun.target.position.set(x, 0, z); sun.position.set(...sunAt(up)).multiplyScalar(80).add(sun.target.position); scene.updateMatrixWorld(true);
+    const back = r.keeper.outside(scene), all = blocks(); back(); sun.shadow.updateMatrices(sun); const frustum = sun.shadow.getFrustum().clone(), want = all.filter((b) => b.intersectsFrustum(frustum));
+    const undo = r.keeper.outside(scene, sun); assert.deepEqual(blocks().map((b) => b.id), want.map((b) => b.id), `${x},${z} at ${up}`); undo(); assert.equal(blocks().length, 0); if (want.length && want.length < all.length / 3) few++; assert.ok(all.length > 100);
+  }
+  assert.ok(few >= 6, `${few}`);
+  const other = new THREE.DirectionalLight(), seen: number[] = []; sun.target.position.set(0, 0, 0); scene.updateMatrixWorld(true);
+  for (const draws of [false, true]) { other.shadow.autoUpdate = draws; const outside = r.keeper.outside.bind(r.keeper); r.keeper.outside = (s, only) => { seen.push(only ? 1 : 0); return outside(s, only); }; map.needsUpdate = true; r.cache.prepare(true, 5000); map.render([sun, r.baked, other], scene); r.keeper.outside = outside; }
+  assert.deepEqual(seen, [1, 0]);
 });

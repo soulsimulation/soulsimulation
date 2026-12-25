@@ -54,7 +54,7 @@ type ShadowRender = THREE.WebGLRenderer['shadowMap']['render'];
  *  holds; the rest is drawn into the sun's own map, with what moves. Of copies drawn together his map may hold a part:
  *  `outside` shows the others for that pass, until the function that comes back is called. Until his first map is complete
  *  he is not `ready` and answers nothing, and the page keeps the cached map as it does without him. */
-export type StillShadow = { readonly ready: boolean; draw(render: ShadowRender, camera: THREE.Camera): readonly THREE.Object3D[] | undefined; outside(scene: THREE.Scene): () => void };
+export type StillShadow = { readonly ready: boolean; draw(render: ShadowRender, camera: THREE.Camera): readonly THREE.Object3D[] | undefined; outside(scene: THREE.Scene, only?: THREE.DirectionalLight): () => void };
 export type SunShadowSource = {
   /** False: the cached map is cleared (casts nothing) and the sun's map draws everything, as without the cache. */
   enabled: () => boolean;
@@ -135,7 +135,8 @@ export class SunShadowCache {
     // a stand-in for the shadow pass alone is shown by its hook in the pass itself (gen-mesh/shadow-proxy.ts)
     const quiet = kept?.filter((o) => o.castShadow) ?? []; for (const o of quiet) o.castShadow = false;
     this.stats.statics = statics.length; this.stats.hidden = hidden.length;
-    const back = kept && this.keeper?.outside(scene);
+    const alone = lights.every((l) => { const { shadow } = l as THREE.DirectionalLight; return l === this.sun || !shadow || !(shadow.autoUpdate || shadow.needsUpdate); });   // no other light draws in this pass
+    const back = kept && this.keeper?.outside(scene, alone ? this.sun : undefined);
     try { return this.original.call(map, lights, scene, camera); } finally { back?.(); for (const o of hidden) o.visible = true; for (const o of quiet) o.castShadow = true; }
   }
 
