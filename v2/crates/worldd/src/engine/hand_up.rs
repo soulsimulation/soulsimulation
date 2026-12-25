@@ -27,6 +27,9 @@ const STAND_FINE: i64 = 50_000;
 /// How far to either side of a straight way into its place a part is tried, and in what steps, µm.
 const ASIDE: i64 = 1_200_000;
 const ASIDE_STEP: i64 = 300_000;
+/// The room to every side the crew has where it raises a part, if there is such a place, µm: it comes there turning, and
+/// its walk ends a little off.
+const ROOM: i64 = 2 * skills::route::AT_SPOT;
 /// The most who go up to take one part over.
 pub(super) const MOST_ABOVE: usize = 4;
 
@@ -459,9 +462,9 @@ impl Engine {
     }
 
     /// How far beside its place the crew `hands` raises the part, each at its of `feet` from the part's middle, and what
-    /// `serves` says of the way in from there: the first way that serves, the nearest first. Straight up beside the
-    /// place before a way in steps ([`crate::assembly`]'s `over`), where the crew stands farther out and steps the part
-    /// in over its heads as far as it reaches.
+    /// `serves` says of the way in from there: the first way that serves, the nearest first, one with [`ROOM`] about the
+    /// crew before one without. Straight up beside the place before a way in steps ([`crate::assembly`]'s `over`), where
+    /// the crew stands farther out and steps the part in over its heads as far as it reaches.
     fn ways_in<T>(
         &self,
         (tree, b): (&Tree, &Bodies),
@@ -482,12 +485,18 @@ impl Engine {
             goes.level,
         )?;
         let beside = |d: Vec3, y: i64| (Vec3::new(node.0.x + d.x, y, node.0.z + d.z), node.1);
-        let stands = |d: Vec3| {
+        let stands = |d: Vec3, room: i64| {
             hands.iter().zip(feet).all(|(body, foot)| {
                 let p = Vec3::new(middle.x + d.x + foot.x, goes.level, middle.z + d.z + foot.z);
                 let body = b.runner.controller.body(*body);
-                let spot = body.and_then(|m| b.town.walk_spot(m, goes.ground, p));
-                spot.is_some_and(|q| off(p, q) <= i128::from(skills::route::AT_SPOT).pow(2))
+                let at = |p: Vec3| {
+                    let spot = body.and_then(|m| b.town.walk_spot(m, goes.ground, p));
+                    spot.is_some_and(|q| off(p, q) <= i128::from(skills::route::AT_SPOT).pow(2))
+                };
+                let round = [(room, 0), (-room, 0), (0, room), (0, -room)];
+                at(p)
+                    && (room == 0
+                        || (round.iter()).all(|(x, z)| at(Vec3::new(p.x + x, p.y, p.z + z))))
             })
         };
         // Where each of them holds it, from its middle.
@@ -497,7 +506,7 @@ impl Engine {
         });
         let far = i128::from(GRIP_REACH - SPARE).pow(2);
         // The place farther out than `from` from which they step it in to there.
-        let farther = |from: Vec3| {
+        let farther = |from: Vec3, room: i64| {
             let out = i64::try_from(off(from, Vec3::ZERO).isqrt()).ok()?;
             let step = |t: i64| Vec3::new(from.x * t / out, 0, from.z * t / out);
             let reached = |t: i64| {
@@ -512,17 +521,17 @@ impl Engine {
             let there = (1..=GRIP_REACH / STAND_STEP).map(|k| k * STAND_STEP);
             (there.take_while(|t| reached(*t)))
                 .filter_map(|t| from.plus(step(t)).ok())
-                .find(|d| stands(*d))
+                .find(|d| stands(*d, room))
         };
         let ways: Vec<Vec3> = tries(axis, load.half_length + 2 * GRIP_REACH)
             .into_iter()
             .filter(|d| Engine::no_floor_over(goes, axis, middle, *d))
             .collect();
-        for in_steps in [false, true] {
+        for (in_steps, room) in [(false, ROOM), (false, 0), (true, ROOM), (true, 0)] {
             for &from in &ways {
                 let raised = match in_steps {
-                    false => Some(from).filter(|d| stands(*d)),
-                    true => farther(from),
+                    false => Some(from).filter(|d| stands(*d, room)),
+                    true => farther(from, room),
                 };
                 let Some(raised) = raised else { continue };
                 let n = (off(from, Vec3::ZERO).isqrt() / BESIDE_STEP as i128) as usize + 1;
