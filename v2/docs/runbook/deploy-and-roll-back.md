@@ -57,8 +57,9 @@ the machine, not a person. The code is `v2/crates/supervisor/src/deploy.rs`; the
    one's seed's (`carry`), its log's and its cut file's (each build prints them: `worldd schemas`; 0.197 and before
    print no such format and read the first of each). Checkpoint format 2, a ground in blocks, is asked of the world's own
    header and of its step (`tiles.step`): a world made before there were blocks holds none, whatever build it ran on
-   since, and goes back, until its operator has turned it to blocks ([below](#a-worlds-tiles-in-blocks)). The
-   same holds for stream format 4, a large ground in files, which only a world kept in blocks writes. Else the
+   since, and goes back, until its operator has turned it to blocks ([below](#a-worlds-tiles-in-blocks)). A world that
+   was turned goes back only to a build that says `kept-reads turned 1`: the first builds with blocks know those made so
+   and not those turned since. The same holds for stream format 4, a large ground in files, which only a world kept in blocks writes. Else the
    rollback is refused `rollback.schema-unread` or `rollback.kept-unread` and the world keeps running the new build: a
    person decides then. Otherwise the pin goes back, the world restarts, and the deploy ends when the old build answers
    the probe.
@@ -190,8 +191,9 @@ What to know before:
   old world, or the turned one if the record was written; it is never tried again by itself, so ask again. If the record
   was written, the next start says `turned` once a checkpoint of the world so is on the disk, and `turning` until then: a
   world that stays there has a disk that takes no checkpoint, and no rollback is allowed before it is put right.
-- **Which builds read it.** After the turn only builds that read blocks. A rollback to one from before is refused,
-  `rollback.kept-unread`.
+- **Which builds read it.** After the turn only builds whose `worldd schemas` says `kept-reads turned 1`. A rollback to
+  any other is refused, `rollback.kept-unread`: to the first builds with blocks too, which take such a world for one in
+  one piece.
 - **The way back** is `--into-one-piece`, and then the rollback. It loses nothing: what was done since stays, in the world
   and in its public history. It is refused, with nothing changed, once the ground is over 15 MiB or lies on more than 49
   squares of 256 m (`tiles.too-large` says how many tiles have to go first), and in a world that was made in blocks

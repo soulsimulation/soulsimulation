@@ -51,6 +51,9 @@ const OF: &str = "copy.json";
 const FORMAT: &str = "souls/tiles/1";
 /// The line of a build's `worldd schemas` that says it can turn a world.
 pub const SAYS: &str = "turns tiles-in-blocks";
+/// The format of a world that was turned, as `worldd schemas` names it among what a build keeps and reads: a rollback
+/// asks it (`deploy::as_kept`).
+pub const TURNED_KEPT: &str = "turned 1";
 
 /// How a world keeps its tiles, and so what a step turns it into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -314,7 +317,7 @@ pub fn in_blocks(state: &Path) -> Result<bool, String> {
 /// What a person reads before a world is turned, and after: which builds read it, and the way back.
 pub const WAY_BACK: &str = "\
 Until it is turned, a build from before tiles were kept in blocks still reads it, and a rollback to one is allowed. From \
-the turn on only builds that read blocks do (their `worldd schemas` says `kept-reads checkpoint 2`), and a rollback to \
+the turn on only builds that know a turned world do (their `worldd schemas` says `kept-reads turned 1`), and a rollback to \
 another is refused.\n\
 The way back to such a build is `--into-one-piece`, on a build that reads blocks: it loses nothing, as long as the \
 ground is no larger than one record may hold.\n\

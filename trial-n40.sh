@@ -10,5 +10,6 @@ step checkpoint cargo test -q -p sim --lib checkpoint
 step supervisor cargo test -q -p supervisor --lib
 step large_ground cargo test -q -p archive --test large_ground
 step far_ground cargo test -q -p worldd --lib far_ground
+step formats cargo test -p worldd --test serve i9726
 step turned cargo test -p worldd --test edit_served i10197 -- --nocapture --test-threads=3
 exit $bad
