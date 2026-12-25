@@ -2,9 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { LookNext, type LookValues } from './index.ts';
-import { lampClusters, VolumeFill, volumeGrid, type VolumeBox, type VolumeLamp } from './light-volume.ts';
+import { lampClusters, VolumeFill, volumeGrid, type House, type VolumeBox, type VolumeLamp } from './light-volume.ts';
 import { volumeUniforms } from './air-light.ts';
-import { atRest, findLamps, volumeLamps } from './groups/volume.ts';
+import { atRest, findLamps, houseOf, volumeLamps } from './groups/volume.ts';
 import { animate } from '../../gen-mesh/motion.ts';
 import { resolveLook } from './record.ts';
 import { installNightLighting } from '../../WorldNightLights.ts';
@@ -134,6 +134,43 @@ void test('a lamp that has moved on takes its light along by and by, in the text
   thing.position.x -= 3; scene.updateMatrixWorld(true); clock += 5000; for (let i = 0; i < 20; i++) frame(); assert.ok(sent.length > done);
   look.values({ volume: { reach: 12 } }); n = 0; while (volumeUniforms()!.uVolume.value === texture && n++ < 30) frame(); assert.ok(n < 30, 'another value does not wait for that');
   look.dispose();
+});
+
+/** Two houses of 6 by 8 m back to back, their wall `off` metres along, all turned by `turn`; a lamp in each. */
+function backToBack(off: number, turn: number, scale = 1) {
+  const all = new THREE.Group(), house = (x: number) => { const g = new THREE.Group(); g.userData.innerBox = [-3, 0, -4, 3, 5, 4]; g.position.x = x; all.add(g); return g; };
+  const two = [house(3), house(-3)]; all.position.set(off, 0, 0.3); all.rotation.y = turn; all.scale.setScalar(scale); all.updateMatrixWorld(true);
+  const at = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyMatrix4(all.matrixWorld), light = (x: number): VolumeLamp => ({ ...at(x, 2.2, 0), weight: 1, from: 'subject' });
+  return { houses: two.map((g) => houseOf(g)!), lamps: [light(3), light(-1.5)] as const, at, normal: (x: number) => new THREE.Vector3(x, 0, 0).applyEuler(all.rotation) };
+}
+/** The shader's lookup, 1.25 cells out along the normal (PAST_A_WALL). */
+function reads(lamps: readonly VolumeLamp[], houses: readonly House[], p: THREE.Vector3, n: THREE.Vector3) {
+  const box: VolumeBox = [-30, -3, -30, 30, 21, 30], fill = new VolumeFill(box, lamps, { cell: 1.2, reach: 12, soft: 1.2, limit: 0.22, houses }), c = [0, 0, 0, 0]; fill.step();
+  const { nx, ny, dx, dy, dz } = fill.grid, u = (p.x + 1.25 * n.x * dx - box[0]) / dx - 0.5, v = (p.y + 1.25 * n.y * dy - box[1]) / dy - 0.5, w = (p.z + 1.25 * n.z * dz - box[2]) / dz - 0.5, i = Math.floor(u), j = Math.floor(v), k = Math.floor(w);
+  for (let e = 0; e < 8; e++) { const [a, b, d] = [e & 1, e >> 1 & 1, e >> 2], s = (a ? u - i : 1 - u + i) * (b ? v - j : 1 - v + j) * (d ? w - k : 1 - w + k); for (let m = 0; m < 4; m++) c[m] += s * fill.cells[(((k + d) * ny + j + b) * nx + i + a) * 4 + m]; }
+  return Math.max(0, c[3] / 4 + (c[0] * n.x + c[1] * n.y + c[2] * n.z) / 2);
+}
+void test('two rooms back to back: each side of the wall is as bright as with its own lamp alone, however the houses are turned and wherever the cells fall', () => {
+  let without = 1;
+  for (const turn of [0, 0.3, Math.PI / 4, 1.2, -2]) for (let off = 0; off < 1.2; off += 0.2) for (const along of [-2.5, 0.7, 2]) {
+    const { houses, lamps, at, normal } = backToBack(off, turn);
+    for (const side of [0, 1]) {
+      const p = at(0, 1.8, along), n = normal(side ? -1 : 1), alone = reads([lamps[side]], [], p, n), both = reads(lamps, houses, p, n); without = Math.min(without, reads(lamps, [], p, n) / alone);
+      assert.ok(alone > 0.005 && Math.abs(both / alone - 1) < (turn ? 0.04 : 1e-6), `turn ${turn}, ${off}, side ${side}: ${both / alone}`);
+    }
+  }
+  assert.ok(without < 0.75, `before, a quarter of it was gone: ${without}`);
+});
+void test('a lamp in a house lights the open ground as before; one outdoors, or one house alone, changes no number', () => {
+  const { houses, lamps, at } = backToBack(0.4, 0.3), up = new THREE.Vector3(0, 1, 0), front = at(3, 0, 5.5);
+  assert.ok(reads([lamps[0]], [], front, up) > 0); assert.equal(reads([lamps[0]], houses, front, up), reads([lamps[0]], [], front, up));
+  const cells = (of: readonly VolumeLamp[], h: readonly House[]) => { const f = new VolumeFill([-30, -3, -30, 30, 21, 30], of, { cell: 1.2, reach: 12, soft: 1.2, limit: 0.22, houses: h }); f.step(); return f.cells; };
+  const street = { ...lamps[0], ...at(3, 3, 7) }; assert.deepEqual(cells([street], houses), cells([street], [])); assert.deepEqual(cells(lamps, houses.slice(0, 1)), cells(lamps, []));
+  assert.notDeepEqual(cells(lamps, houses), cells(lamps, []));
+});
+void test('a house that is moved, turned and scaled is taken through its own matrix', () => {
+  const { houses: [h], at } = backToBack(0.4, 0.3, 1.5), corner = at(6, 5, 4), [x, z] = [h.x + h.halfX * h.cos + h.halfZ * h.sin, h.z - h.halfX * h.sin + h.halfZ * h.cos];
+  assert.ok(Math.hypot(x - corner.x, z - corner.z, h.high - corner.y) < 1e-9); assert.equal(h.low, 0); assert.ok(Math.abs(h.halfX - 4.5) < 1e-9);
 });
 
 void test('a lamp that hovers counts at the middle of its way, at any moment and also where the layer lets it rest', () => {
