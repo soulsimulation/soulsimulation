@@ -282,6 +282,23 @@ fn held_from(
     Some(set)
 }
 
+/// Who of those above gets which place, by how far in from where their floor is come onto each place lies (`depths`) and
+/// each of them is (`who`: how far in one stands there already, or how far one has to go until there). Nobody can go past
+/// another there: the farthest in is for whoever stands farthest in, the next for the next, and those who are still to
+/// come take the rest in the order in which they arrive. The place of each.
+fn one_behind_another(who: &[Result<i128, i128>], depths: &[i128]) -> Vec<usize> {
+    let mut first: Vec<usize> = (0..who.len()).collect();
+    first.sort_by_key(|i| match who[*i] {
+        Ok(deep) => (0, -deep),
+        Err(far) => (1, far),
+    });
+    let mut deepest: Vec<usize> = (0..depths.len()).collect();
+    deepest.sort_by_key(|k| -depths[*k]);
+    let mut out: Vec<(usize, usize)> = first.into_iter().zip(deepest).collect();
+    out.sort_unstable();
+    out.into_iter().map(|(_, k)| k).collect()
+}
+
 /// What a plan was made for. The same again gives the same plan.
 #[derive(PartialEq, Eq)]
 struct Asked {
@@ -603,7 +620,7 @@ impl Engine {
             sizes: who.iter().map(|m| body_class(c, *m)).collect(),
             others: others.clone(),
         };
-        self.hand_up_plans.of((plan, slot), asked, || {
+        let places = self.hand_up_plans.of((plan, slot), asked, || {
             let axis = goes.load.lies_along(goes.at.1).ok()??;
             let under = ends.map(|along| {
                 let [x, z] = Load::stand_at([0, 0], axis, [along, 0]);
@@ -618,7 +635,60 @@ impl Engine {
                 all.find_map(|s| s.over(way, (&grips, &theirs), crew, above))
             })?;
             Some(got)
-        })
+        })?;
+        let above = who.get(crew..)?;
+        Some(self.in_turn_above(tree, b, goes, above, &places).unwrap_or(places))
+    }
+
+    /// `places` for those of `above` who go there, each its own ([`one_behind_another`]). None, and they stay as they are,
+    /// for people of more than one size, each of whose places is for them, and where no way onto that floor is known.
+    fn in_turn_above(
+        &self,
+        tree: &Tree,
+        b: &Bodies,
+        goes: &Goes,
+        above: &[Id],
+        places: &Stations,
+    ) -> Option<Stations> {
+        let c = &b.runner.controller;
+        let who = above.get(..places.len())?;
+        let size = body_class(c, *who.first()?);
+        if who.iter().any(|m| body_class(c, *m) != size) {
+            return None;
+        }
+        let gh = tree.handle(goes.ground)?;
+        let there = |(floor, p): (Id, Vec3)| {
+            let to = xform_to(tree, tree.handle(floor)?, gh).ok()?;
+            to.point(p).ok()
+        };
+        // The floors walked on to from `floor`, and where they are come onto, on the plan's ground.
+        let landing = |floor: Id| {
+            let (floors, ways) = b.town.landing(size, floor);
+            let ways: Vec<Vec3> = ways.into_iter().filter_map(there).collect();
+            (floors, ways)
+        };
+        let gap = |a: Vec3, b: &Vec3| off(a, *b).isqrt();
+        let (floors, ways) = landing(places.first()?.0);
+        let far = |p: Vec3| ways.iter().map(|w| gap(p, w)).min();
+        let depths: Option<Vec<i128>> = (places.iter())
+            .map(|(floor, p, _)| far(there((*floor, *p)).filter(|_| floors.contains(floor))?))
+            .collect();
+        let known: Option<Vec<Result<i128, i128>>> = (who.iter())
+            .map(|m| {
+                let on = sim::index::place_of(c.body(*m)?).0;
+                let at = stands_on(tree, c, goes.ground, *m).ok()?;
+                if floors.contains(&on) {
+                    return far(at).map(Ok);
+                }
+                // From another floor one goes down first.
+                let down = Some(on).filter(|on| *on != goes.ground);
+                let down = down.map_or(Vec::new(), |on| landing(on).1).into_iter();
+                let round = down.filter_map(|w| Some(gap(at, &w) + far(w)?)).min();
+                round.or_else(|| far(at)).map(Err)
+            })
+            .collect();
+        let turns = one_behind_another(&known?, &depths?);
+        turns.into_iter().map(|k| places.get(k).copied()).collect()
     }
 
     /// Where crew `crew` raises `part`, which it holds by `carry` turned as `turned`, for those of it who stand on a floor
@@ -852,6 +922,18 @@ mod tests {
             None,
             "a floor that ends too far away"
         );
+    }
+
+    /// On a floor where nobody goes past another, whoever stands farthest in gets the farthest place, and those who are
+    /// still to come take the rest, the first to arrive the farthest of them.
+    #[test]
+    fn those_above_go_in_one_behind_another() {
+        assert_eq!(one_behind_another(&[Ok(10), Ok(20)], &[15, 5]), [1, 0]);
+        assert_eq!(one_behind_another(&[Ok(20), Ok(10)], &[15, 5]), [0, 1]);
+        // One stands there, two come up: the second of them is the nearer.
+        let who = [Err(900), Ok(3), Err(400)];
+        assert_eq!(one_behind_another(&who, &[10, 30, 20]), [0, 1, 2]);
+        assert_eq!(one_behind_another(&[], &[]), [0; 0]);
     }
 
     /// The nearest place beside comes first: to a side of the part's length before one as far beyond its end.
