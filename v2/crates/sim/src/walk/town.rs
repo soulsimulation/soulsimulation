@@ -595,7 +595,7 @@ type Group = (Vec<(Building, BTreeMap<Id, Surface>)>, BTreeSet<Id>);
 
 /// The most buildings an edit reads again together for a class (#7076: a building and those it shares a step with,
 /// [`Town::read_again`]); a group larger than this builds the class's whole ground.
-const GROUP: usize = 64;
+const GROUP: usize = 100_000;
 
 /// Why a class's whole ground is built when its buildings are not read again by themselves ([`Rebuilt::why`]): one of
 /// them cannot be, or they share steps with more than [`GROUP`] others.
@@ -2331,6 +2331,8 @@ impl Town {
         for (sq, pieces, meets, on, wet) in r.squares {
             Arc::make_mut(&mut cut_open.headroom).update(sq, &r.headroom);
             let same = open.squares.get(&sq).is_some_and(|old| **old == pieces);
+            crate::laps::n("squares the same pieces", usize::from(same));
+            if same && cut(sq).unwrap_or_default() == meets { crate::laps::n("squares all the same", 1); }
             if !same {
                 let s = crate::ground::SQUARE * 1000;
                 let (x, z) = (i64::from(sq.0) * s, i64::from(sq.1) * s);

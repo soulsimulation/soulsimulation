@@ -1139,6 +1139,27 @@ impl Index {
         let sq = SQUARE * 1000;
         type Group = ([i64; 4], BTreeSet<(i64, i64)>);
         let mut groups: Vec<Group> = Vec::new();
+        {
+            let mut alone: BTreeSet<(i64, i64)> = BTreeSet::new();
+            let mut bare: BTreeSet<(i64, i64)> = BTreeSet::new();
+            for bb in &changed_bbs {
+                let own = grow(*bb, affect(radius));
+                let mut put = |b: [i64; 4], bare: Option<&mut BTreeSet<(i64, i64)>>| {
+                    let [i0, j0, i1, j1] = b.map(|v| v.div_euclid(sq));
+                    let all: Vec<_> = (j0..=j1).flat_map(|j| (i0..=i1).map(move |i| (j, i))).collect();
+                    alone.extend(all.iter().copied());
+                    if let Some(b) = bare { b.extend(all); }
+                };
+                put(own, Some(&mut bare));
+                for d in &doors {
+                    let b = door_bb(d);
+                    if meets(&b, &own) { put(b, None); }
+                }
+            }
+            crate::laps::n("squares with doors apart", alone.len());
+            crate::laps::n("squares with no doors", bare.len());
+            crate::laps::n("changed boxes", changed_bbs.len());
+        }
         for bb in changed_bbs {
             let mut affect = grow(bb, affect(radius));
             for d in &doors {

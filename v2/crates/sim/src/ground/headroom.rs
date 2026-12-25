@@ -233,7 +233,23 @@ impl Headroom {
                 let top = &faces[k];
                 let overlaps = done
                     .entry((outline, k))
-                    .or_insert_with(|| over(ring, &top.ring));
+                    .or_insert_with(|| {
+                        let t = std::time::Instant::now();
+                        let o = over(ring, &top.ring);
+                        let us = t.elapsed().as_micros() as usize;
+                        let (a, b, c) = if o.is_empty() {
+                            ("over empty n", "over empty us", "over empty verts")
+                        } else if o.len() == 1 && o[0].len() == ring.len() && o[0].iter().all(|p| ring.contains(p)) {
+                            ("over all n", "over all us", "over all verts")
+                        } else {
+                            ("over part n", "over part us", "over part verts")
+                        };
+                        crate::laps::n(a, 1);
+                        crate::laps::n(b, us);
+                        crate::laps::n(c, top.ring.len());
+                        if solid.y0 - top.y < BAND { crate::laps::n("over low us", us); }
+                        o
+                    });
                 for overlap in overlaps.iter() {
                     let around = bounds(overlap);
                     let limit = Arc::new(Limit {
