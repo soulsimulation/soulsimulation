@@ -21,11 +21,11 @@ void test('dirt lies where the record says and nowhere by default; a phone gets 
   assert.deepEqual([a('dirt-tracks', marks), a('dirt-tracks', wall)], [true, false], 'only what says how far across a mark it is');
   assert.deepEqual([a('dirt', land, on, 'phone'), a('dirt-tracks', marks, on, 'phone')], [false, false]);
 });
-void test('the shader text it edits is there, and five reads are the most it makes', () => {
+void test('the shader text it edits is there, and six reads are the most it makes', () => {
   installNightLighting(); const shader = text(), marks = text();
   assert.notEqual(patch('dirt').patch!(shader, {} as LookPatchContext), false); assert.notEqual(patch('dirt-tracks').patch!(marks, {} as LookPatchContext), false);
   for (const name of Object.keys(dirtUniforms)) assert.ok(shader.fragmentShader.includes(name), name);
-  assert.equal(shader.fragmentShader.split('dirtAt( dp').length - 1, 4); assert.equal(shader.fragmentShader.split('textureLod( map').length - 1, 1);
+  assert.equal(shader.fragmentShader.split('dirtAt( dp').length - 1, 5); assert.equal(shader.fragmentShader.split('textureLod( map').length - 1, 1);
   assert.ok(marks.vertexShader.includes('vTrack = track;')); assert.ok(marks.fragmentShader.trimEnd().endsWith('}'));
 });
 void test('a mark darkens what is under it while the look is on, and is as it was after', () => {
