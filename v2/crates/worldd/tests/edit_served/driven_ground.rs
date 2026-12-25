@@ -22,10 +22,7 @@ const TO: [i64; 2] = [20_000, -60_000];
 const BESIDE: [i64; 2] = [26_000, -20_000];
 const ASIDE: [i64; 2] = [45_000, -90_000];
 /// Where another bicycle stands, farther on along the same line.
-fn second() -> [i64; 2] {
-    let by = std::env::var("N8_SHIFT").map_or(0, |v| v.parse::<i64>().unwrap());
-    [20_000, -78_000 - by]
-}
+const SECOND: [i64; 2] = [20_000, -78_000];
 /// Where two things stand that nobody moves: a ground with no terrain ends where its things do, so with nothing left out
 /// there it would end short of [`TO`], and of [`START`] once the bicycle is gone, when it is cut again.
 const ENDS: [[i64; 2]; 2] = [[60_000, -95_000], [60_000, 45_000]];
@@ -73,11 +70,19 @@ enum With {
     Slot,
     /// A thing 0.3 m beside the box, through it.
     Through,
+    /// The second bicycle so much farther back than [`SECOND`], mm.
+    Back(i64),
 }
 
 impl With {
     fn low(self) -> bool {
         matches!(self, With::Low | With::Near)
+    }
+
+    /// Where the second bicycle stands, mm.
+    fn second(self) -> [i64; 2] {
+        let back = if let With::Back(by) = self { by } else { 0 };
+        [SECOND[0], SECOND[1] - back]
     }
 }
 
@@ -163,7 +168,7 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
         more(
             "second",
             "bicycle",
-            second(),
+            with.second(),
             "[0,0,100,850,0,0,1000,0,0]",
             0x4932_0001,
         ),
@@ -687,13 +692,24 @@ fn track(w: &Seeded, thing: Id, start: [i64; 2], to: i64) -> Vec<way::Pose> {
     out
 }
 
-/// Two that come toward each other on one line: neither ever touches the other, and both come to where they were steered.
+/// Two that come toward each other on one line: neither ever touches the other, and both come to where they were steered,
+/// wherever they meet: here at three places, at each of which the one looks for its way round at another moment of the
+/// other's.
 #[test]
 fn i4932_two_that_come_toward_each_other_never_touch() {
-    let y = seeded("driven-two");
+    for back in [std::env::var("N8_SHIFT").unwrap().parse::<i64>().unwrap()] {
+        two_meet(back);
+    }
+}
+
+/// The second of the two so much farther `back`, mm.
+fn two_meet(back: i64) {
+    let with = With::Back(back);
+    let second = with.second();
+    let y = seeded_for(&format!("driven-two-{back}"), 2, with);
     let _server = y.serve();
     let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
-    goes(&y, &mut bea, [second()[0] - 2_000, second()[1]]);
+    goes(&y, &mut bea, [second[0] - 2_000, second[1]]);
     let got = bea.act("eden:ride", y.second, BTreeMap::new());
     assert_eq!(got.kind, 1, "on it: {got:?}");
     let to = [START[0], START[1] - 6_000];
@@ -713,7 +729,7 @@ fn i4932_two_that_come_toward_each_other_never_touch() {
         pass(&y.w, Duration::from_secs(1));
     }
     let end = world_tick(&y.w);
-    let [a, b] = [(y.bicycle, START), (y.second, second())].map(|(t, s)| track(&y.w, t, s, end));
+    let [a, b] = [(y.bicycle, START), (y.second, second)].map(|(t, s)| track(&y.w, t, s, end));
     // Its outline every 50 mm, as points; how far a point is from the other's outline, mm.
     let half = [275.0, 900.0];
     let turned = |p: &way::Pose| (p.yaw as f64 / 180_000.0 * std::f64::consts::PI).sin_cos();
@@ -743,7 +759,7 @@ fn i4932_two_that_come_toward_each_other_never_touch() {
     });
     let near = near.fold(f64::MAX, f64::min);
     println!(
-        "#4932 two: {near:.0} mm at the nearest, both stand after {:?}",
+        "#4932 two, {back} mm back: {near:.0} mm at the nearest, both stand after {:?}",
         world_since(&y.w, from)
     );
     let is = |p: &way::Pose| [p.at[0] / 1_000, p.at[1] / 1_000, p.yaw / 1_000];
