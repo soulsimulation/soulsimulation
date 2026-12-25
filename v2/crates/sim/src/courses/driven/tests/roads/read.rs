@@ -237,6 +237,7 @@ fn many(name: &str, seed: u64, scenes: usize, each: usize, make: &Make, scene: i
     let mut longest = Vec::new();
     let (mut jumps, mut late) = ([0; 2], [0; 2]);
     for n in 0..scenes {
+        println!("STATE {name} scene {n}: {}", d.0);
         let g = scene(&mut d);
         let free = without(&g);
         let mut k = 0;
@@ -264,6 +265,7 @@ fn many(name: &str, seed: u64, scenes: usize, each: usize, make: &Make, scene: i
             all += 1;
             let from = Pose { at, yaw: yaws[d.to(yaws.len() as i64) as usize] };
             let (with, a) = searched(&g, make, from, to);
+            println!("SPENT {name} scene {n} | {:?} | all {a} ms", crate::courses::driven::ways::LOG.take());
             let (was, b) = searched(&free, make, from, to);
             for (k, v) in [a, b].into_iter().enumerate() {
                 ms[k] += v;
@@ -288,7 +290,7 @@ fn many(name: &str, seed: u64, scenes: usize, each: usize, make: &Make, scene: i
                 match both {
                     (Some(w), Some(v)) => {
                         slower.push(w.ms * 100 / v.ms.max(1));
-                        longest.push((w.ms * 100 / v.ms.max(1), w.ms / 1_000, v.ms / 1_000, metres(&w.poses), metres(&v.poses)));
+                        longest.push((w.ms * 100 / v.ms.max(1), w.ms / 1_000, v.ms / 1_000, metres(&w.poses), metres(&v.poses), n, from.at, from.yaw, to));
                     }
                     (None, _) => {
                         unsafe_ += 1;
