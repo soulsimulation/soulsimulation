@@ -1880,6 +1880,7 @@ impl Ladder {
                 continue;
             };
             let (order, speed, wleg) = (w.order, w.speed, w.leg);
+            let last = wleg + 1 == w.legs.len();
             let p = body.pose.position;
             let gap = len(p, leg.to);
             // The corner its line aims at on the way to this leg's end: the way left goes through it. A route round a
@@ -1928,13 +1929,22 @@ impl Ladder {
                 let way =
                     |l: Id| format!("the {} ({})", town.called(l), replica::world_model::show(l));
                 let place = match (waits, leg.link) {
+                    (_, Some(l)) if held => {
+                        format!("waiting for room at the other end of {}", way(l))
+                    }
                     (Some((l, _)), _) => format!("waiting for your turn at {}", way(l)),
-                    (None, link) => format!(
-                        "{}.{} m short of {}",
-                        gap / 1_000_000,
-                        gap % 1_000_000 / 100_000,
-                        link.map_or("where you were going".to_owned(), way)
-                    ),
+                    (None, link) => {
+                        let point = match last {
+                            true => "where you were going",
+                            false => "the next point on your way",
+                        };
+                        format!(
+                            "{}.{} m short of {}",
+                            gap / 1_000_000,
+                            gap % 1_000_000 / 100_000,
+                            link.map_or(point.to_owned(), way)
+                        )
+                    }
                 };
                 let detail = format!(
                     "you came no nearer for {} seconds, {place}; {UNREACHABLE_NEXT}",
