@@ -98,6 +98,9 @@ const CRUST_GLSL = `
               float grain = mix(1.0, 0.45 + 0.75 * calmNoise(vWaterWorld.xz / 0.045).x, 1.0 - smoothstep(0.015, 0.05, px)), pale = clamp(max(0.85 * foam, 0.5 * salt) * grain, 0.0, 0.85) * uCalm;
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.70, 0.71, 0.67), pale); diffuseColor.a = max(diffuseColor.a, pale); calmShore *= 1.0 - pale; }`;
 
+/** Metres from a lake's outline to where its water comes out of the ground: the bed falls away softly (the lake's `edge`), and until
+ *  then it lies above the water and hides whatever is drawn there. The shore's drawing begins here, not at the outline. */
+const BED_ABOVE_M = 3.3;
 /** What makes it calm: no rolling waves and no white dashes, but breath-fine ripples in patches with smooth water between
  *  them; by the shore one sees the bed through it. Its corners carry how far the shore is (`shoreWater`; far off where none says so). */
 function calmWater(shader: { uniforms: Record<string, THREE.IUniform>; fragmentShader: string }, of: SeaCalm) {
@@ -118,7 +121,7 @@ vec3 calmNoise(vec2 p){ vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 
   put('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, mix(0.2, 0.31, smoothstep(10.0, 400.0, length(vWaterWorld - cameraPosition))), uCalm);');
   put('// soft broken streaks, not a W across the bed', `// soft broken streaks, not a W across the bed
         if (all(greaterThan(vWaterWorld.xz, uWithout.xy)) && all(lessThan(vWaterWorld.xz, uWithout.zw))) discard;
-        { float reach = vWaterUv.x, off = reach + (calmNoise(vWaterWorld.xz / vec2(71.0, 47.0)).x - 0.5) * min(reach * 0.7, 34.0) + (calmNoise(vWaterWorld.xz / 19.0 + 7.0).x - 0.5) * min(reach * 0.5, 9.0);
+        { float reach = max(vWaterUv.x - ${BED_ABOVE_M}, 0.0), off = reach + (calmNoise(vWaterWorld.xz / vec2(71.0, 47.0)).x - 0.5) * min(reach * 0.7, 34.0) + (calmNoise(vWaterWorld.xz / 19.0 + 7.0).x - 0.5) * min(reach * 0.5, 9.0);
           float film = smoothstep(0.0, 4.2, off), deep = max(smoothstep(3.0, 88.0, off), clamp(vWaterUv.y, 0.0, 1.0)), lanes = calmNoise(vWaterWorld.xz / vec2(420.0, 170.0) + 3.0).x * 0.65 + calmNoise(vWaterWorld.xz / vec2(130.0, 60.0)).x * 0.35;
           diffuseColor.rgb = mix(diffuseColor.rgb, mix(uShallow, diffuseColor.rgb * (0.86 + 0.28 * lanes), sqrt(deep)), uCalm); diffuseColor.a *= mix(1.0, 0.16 + 0.84 * film, uCalm);
           // where water becomes land: a metre or two of dark wet sand whose edge wanders, moving in and out by a hand's width

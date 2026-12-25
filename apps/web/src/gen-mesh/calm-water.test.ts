@@ -54,6 +54,6 @@ test('a surface that fills both of its water coordinates with one large number, 
 });
 test('the water\'s edge has its bits of foam and salt inside the sea\'s own drawing, and other water has nothing of it', () => {
   const text = (still: { calm: number; shallow: string } | null) => { const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }; waterMaterial({ color: '#17527b', still }).onBeforeCompile(shader as never, undefined as never); return shader.fragmentShader; };
-  const calm = text({ calm: 1, shallow: '#6f7f6c' }); assert.ok(calm.includes('float foam =') && calm.includes('float salt =')); assert.ok(!text(null).includes('foam'));
+  const calm = text({ calm: 1, shallow: '#6f7f6c' }); assert.ok(calm.includes('max(vWaterUv.x - 3.3, 0.0)'), 'it begins where the bed goes under, or the ground hides it'); assert.ok(calm.includes('float foam =') && calm.includes('float salt =')); assert.ok(!text(null).includes('foam'));
   for (const [a, b] of ['{}', '()']) assert.equal(calm.split(a).length, calm.split(b).length, `${a}${b}`);
 });
