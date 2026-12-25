@@ -16,6 +16,8 @@
 //!   - [`UNDER_BUILDING`]: a thing holding a floor with a room stands where the ground changes (the box round its
 //!     floors' surfaces, on the open ground): the ground is not re-terraced under a building (today's server does not
 //!     re-check a joined or load-bearing part under a terrain edit either, `docs/architecture/godmode.md`).
+//!   - [`STANDS_ON`]: a thing stands on a tile that a rows-out operation takes away, by the rule an undo keeps to
+//!     (`crate::ground::open::standing_on`), and stays there. Each such thing is named with its tiles.
 //!   - [`UNSETTLED`]: a thing resting on the open ground whose origin's ground the edit raises or lowers, and which the
 //!     batch does not move by exactly that change (a pose change written in the batch, never a silent move).
 //!   - [`MALFORMED`]: the tiles cannot be read, their size changes, or their sample counts differ.
@@ -29,6 +31,7 @@
 mod tests;
 
 use super::safety::Who;
+use crate::ground::open::stands_where;
 use crate::ground::scene::{
     F_SURFACES, F_TILE_SIZE, F_TILES, FLOOR, PLACE, ROOM, Terrain, tile_box, tiles_box, xform_to,
 };
@@ -48,6 +51,8 @@ pub const UNDER_SOUL: &str = "edit.terrain-under-soul";
 pub const UNDER_BUILDING: &str = "edit.terrain-under-building";
 /// A thing resting where the ground changes is not moved with it.
 pub const UNSETTLED: &str = "edit.terrain-unsettled";
+/// A thing stands on ground that the edit takes out.
+pub const STANDS_ON: &str = "edit.terrain-stands-on";
 /// The tiles cannot be read, or their size or sample counts change.
 pub const MALFORMED: &str = "edit.terrain-malformed";
 /// The ground would reach farther than [`GROUND_MOST`].
@@ -55,9 +60,10 @@ pub const TOO_LARGE: &str = "edit.ground-too-large";
 /// New tiles touch neither the ground that is there nor, tile by tile, each other up to it.
 pub const APART: &str = "edit.ground-apart";
 /// Every refusal a terrain edit has of its own (A3's list).
-pub const REFUSED: [&str; 6] = [
+pub const REFUSED: [&str; 7] = [
     UNDER_SOUL,
     UNDER_BUILDING,
+    STANDS_ON,
     UNSETTLED,
     MALFORMED,
     TOO_LARGE,
@@ -84,6 +90,8 @@ pub struct Guard {
     ground: Id,
     cell: i64,
     cells: BTreeSet<(i64, i64)>,
+    /// What stands on tiles that are taken out, bodies too, each with those tiles.
+    on: Vec<(Id, BTreeSet<(i64, i64)>)>,
     unsettled: Vec<(Id, i64)>,
 }
 
@@ -259,6 +267,20 @@ impl Guard {
                 .collect();
             return Err(refused(UNDER_SOUL, text.join("\n")));
         }
+        let things = self
+            .on
+            .iter()
+            .filter(|(t, _)| !bodies.iter().any(|w| w.body == *t));
+        let stands: Vec<String> = things
+            .map(|(t, tiles)| {
+                let tiles = tiles.iter().map(|(x, z)| format!("({x}, {z})"));
+                let tiles = tiles.collect::<Vec<_>>().join(" ");
+                format!("{} stands on ground that is taken out: {tiles}", show(*t))
+            })
+            .collect();
+        if !stands.is_empty() {
+            return Err(refused(STANDS_ON, stands.join("\n")));
+        }
         let left: Vec<String> = self
             .unsettled
             .iter()
@@ -375,7 +397,9 @@ pub fn guard(
         return Ok(None);
     };
     let sets_tiles = checked.edit.ops.iter().any(|op| {
-        matches!(op, Op::Set { node: Ref::Node(n), field, .. } | Op::Rows { node: Ref::Node(n), field, .. }
+        matches!(op, Op::Set { node: Ref::Node(n), field, .. }
+            | Op::Rows { node: Ref::Node(n), field, .. }
+            | Op::RowsOut { node: Ref::Node(n), field, .. }
             if *n == ground && (*field == F_TILES || *field == F_TILE_SIZE))
     });
     if !sets_tiles {
@@ -406,11 +430,28 @@ pub fn guard(
             "the tile size changes from {size0:?} to {size} mm"
         )));
     }
-    let (n, cells) = changed(&old, &new).map_err(bad)?;
+    let (n, mut cells) = changed(&old, &new).map_err(bad)?;
+    // Ground that is taken out goes from under who stands on it, however flat it lies.
+    let takes_out = checked.edit.ops.iter().any(|op| {
+        matches!(op, Op::RowsOut { node: Ref::Node(n), field: F_TILES, .. } if *n == ground)
+    });
+    let gone: BTreeSet<(i64, i64)> = match takes_out {
+        true => old.keys().filter(|k| !new.contains_key(k)).copied().collect(),
+        false => BTreeSet::new(),
+    };
+    let n = n as i64;
+    for (tx, tz) in &gone {
+        cells.extend((0..n * n).map(|c| (tx * n + c % n, tz * n + c / n)));
+    }
+    let on = match gone.is_empty() {
+        true => Vec::new(),
+        false => stands_where(&after, ground, (size * 1000, &gone)).map_err(bad)?,
+    };
     let guard = Guard {
         ground,
-        cell: size * 1000 / n as i64,
+        cell: size * 1000 / n,
         cells,
+        on,
         unsettled: Vec::new(),
     };
     let (t0, t1) = (
@@ -428,7 +469,8 @@ pub fn guard(
         let floors = building(before, c);
         if !floors.is_empty() {
             let bb = bounds(before, gb, &floors).map_err(bad)?;
-            if bb[0] <= bb[2] && guard.meets(bb) {
+            let named = guard.on.iter().any(|(t, _)| *t == node.id());
+            if bb[0] <= bb[2] && !named && guard.meets(bb) {
                 return Err(refused(
                     UNDER_BUILDING,
                     format!("{} stands where the ground changes", show(node.id())),

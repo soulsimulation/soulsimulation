@@ -704,15 +704,29 @@ fn reach(tree: &Tree, gh: Handle, h: Handle) -> Result<Option<[i64; 4]>, String>
 pub fn standing_on(
     tree: &Tree,
     ground: Id,
-    (side, on): (i64, &BTreeSet<(i64, i64)>),
+    on: (i64, &BTreeSet<(i64, i64)>),
 ) -> Result<Vec<Id>, String> {
+    let all = stands_where(tree, ground, on)?;
+    Ok(all.into_iter().map(|(id, _)| id).collect())
+}
+
+/// [`standing_on`], each thing with those of the tiles that it stands on.
+pub fn stands_where(
+    tree: &Tree,
+    ground: Id,
+    (side, on): (i64, &BTreeSet<(i64, i64)>),
+) -> Result<Vec<(Id, BTreeSet<(i64, i64)>)>, String> {
     let gh = tree.handle(ground).ok_or("no such ground")?;
     let tiles = |from: i64, to: i64| {
         let first = from.div_euclid(side);
         first..=(to - 1).div_euclid(side).max(first)
     };
-    let meets =
-        |b: &[i64; 4]| tiles(b[0], b[2]).any(|i| tiles(b[1], b[3]).any(|j| on.contains(&(i, j))));
+    let meets = |b: &[i64; 4]| {
+        let all = tiles(b[0], b[2]);
+        let (from, to) = (b[1], b[3]);
+        all.flat_map(move |i| tiles(from, to).map(move |j| (i, j)))
+            .filter(|tile| on.contains(tile))
+    };
     let mut out = Vec::new();
     for &c in tree.children(gh).unwrap_or(&[]) {
         let mut boxes = reaches(&Scene::of_child(tree, gh, c, None)?);
@@ -731,8 +745,9 @@ pub fn standing_on(
             let at = xform_to(tree, c, gh).ok().map(|x| [x.pos.x, x.pos.z]);
             boxes.extend(at.map(|[x, z]| [x, z, x, z]));
         }
-        if boxes.iter().any(meets) {
-            out.push(n.id());
+        let under: BTreeSet<(i64, i64)> = boxes.iter().flat_map(meets).collect();
+        if !under.is_empty() {
+            out.push((n.id(), under));
         }
     }
     Ok(out)

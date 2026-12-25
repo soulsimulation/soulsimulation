@@ -895,26 +895,29 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Inverse {
             // #8380: a field the batch wrote as rows goes back as the rows it changed.
             let rows = here
                 .filter(|_| rowed.contains_key(&at))
-                .and_then(|h| tree.changed_to(*field, h, was));
-            let change = match rows {
-                Some((rows, len)) => Change::Rows {
-                    node: *id,
-                    field: *field,
-                    rows,
-                    len,
-                },
-                None => Change::Set {
+                .and_then(|h| tree.rows_to(*field, h, was));
+            let changes = match rows {
+                Some(all) => all
+                    .into_iter()
+                    .map(|(rows, len)| Change::Rows {
+                        node: *id,
+                        field: *field,
+                        rows,
+                        len,
+                    })
+                    .collect(),
+                None => vec![Change::Set {
                     node: *id,
                     field: *field,
                     to: to.clone(),
                     by: None,
-                },
+                }],
             };
-            out.push(Write {
+            out.extend(changes.into_iter().map(|change| Write {
                 node: *id,
                 audience: n.audience(),
                 change,
-            });
+            }));
         }
     }
     Inverse {
