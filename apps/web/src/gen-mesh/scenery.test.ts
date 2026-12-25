@@ -12,6 +12,8 @@ import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
 import { FAR_SKY, FAR_SKY_GLSL, levelBeyond, LONG_AIR, pathBeyond, putBeyond, waverBeyond } from './beyond.ts';
 import { openSea } from './scenery.mesh.ts';
+import { seaMurk, waterMaterial } from './water.ts';
+import { patchWaterSurface } from '../WorldWaterDetail.ts';
 import { MARS_FAR_LAND, MARS_PANORAMA } from '../../../../tools/god-skill/e2e/marsland-far-data.mjs';
 
 function world(extent = 1200, farLand: unknown = MARS_FAR_LAND) {
@@ -175,4 +177,14 @@ test('a shore goes on in bays past what is given, and what is given keeps its pl
   const added = out.filter((p) => !sea.includes(p)); assert.ok(added.length > 40 && added.length < 120, `${added.length}`);
   for (const [x, z] of added) { assert.ok(Math.hypot(x, z) > 2600 * 0.98, `${x} ${z}`); assert.ok(Math.abs(z - 1600) < 5500); }
   const east = added.filter((p) => p[0] > 0).map((p) => p[0]); assert.deepEqual(east, [...east].sort((a, b) => a - b), 'in the order of the outline');
+});
+
+test('the far sea is worked on once, also where the world has water of its own at the sea\'s level: a name said twice in its shader and it is not drawn (#10677)', () => {
+  const { sea } = MARS_FAR_LAND as unknown as { sea: { c: string; murk?: number } }; patchWaterSurface(waterMaterial({ color: sea.c, opacity: seaMurk(sea) }));   // WorldEntityLayer.rebuildWater draws that water with it
+  const w = world(), seas = () => { const found: THREE.MeshStandardMaterial[] = []; build(w, 'far-land/1').obj.traverse((o) => { if (/far land: sea/.test(o.name)) found.push((o as THREE.Mesh).material as THREE.MeshStandardMaterial); }); assert.ok(found.length >= 2); return found; };
+  for (let again = 0; again < 3; again++) for (const m of seas()) {
+    patchWaterSurface(m);   // as the page does with every water it finds
+    const sh = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader } as THREE.WebGLProgramParametersWithUniforms; m.onBeforeCompile(sh, null as never);
+    for (const text of [sh.vertexShader, sh.fragmentShader]) for (const name of ['varying vec3 vWaterSurfW', 'varying float vPastView', 'uniform vec4 uEdenWaterSky']) assert.ok(text.split(name).length <= 2, `${name}, built ${again + 1} times`);
+  }
 });
