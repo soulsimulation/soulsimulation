@@ -8,6 +8,7 @@ import { median, p95, pagesOf, parseArgs, parseValues, SETS, shotUrl, summary, t
 import { buildFile, servedHead, splicePage, typeOf } from './serve.mjs';
 import { STALE_MS, tryLock } from './lock.mjs';
 import { difference } from './compare.mjs';
+import { clockAt, isAsset, isPointer, keyOf, Kept } from './kept.mjs';
 
 const temp = (t) => { const d = mkdtempSync(join(tmpdir(), 'look-proof-')); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };
 
@@ -87,4 +88,15 @@ test('an aimed camera has the proof\'s lens for the whole frame, also while the 
   assert.equal(camera.fov, 45);
   renderer.render(scene, camera); assert.equal(camera.drawnWith, 45); assert.equal(camera.zoom, 1); assert.equal(camera.view.enabled, false);
   P.aim({ eye: [0, 0, 0], at: [0, 0, 1], fov: 60 }); assert.equal(camera.fov, 60);
+});
+
+test('a kept world: the first answer to each address, one time for every clock, and whole or refused', (t) => {
+  const d = join(temp(t), 'kept'), k = Kept.make(d, 'https://a.b/w/x/'), url = 'https://s.b/s/w/1/views/2/everyone/pointer', body = (s) => ({ status: 200, headers: { 'content-type': 'x', 'set-cookie': 'no' }, body: Buffer.from(s) });
+  assert.ok(isPointer(url)); assert.ok(!isPointer('https://a.b/pointer')); assert.ok(isAsset('https://c.d/x.GLB?a=1')); assert.ok(!isAsset(url));
+  assert.equal(keyOf('https://a.b/w/x/?eye=1#watch', { document: true }), 'https://a.b/w/x/'); assert.equal(keyOf('https://a.b/f?q=1', { range: 'bytes=0-9' }), 'https://a.b/f?q=1 bytes=0-9');
+  k.put(keyOf(url), body('first')); k.put(keyOf(url), body('second')); k.save(); assert.throws(() => Kept.open(d), /not whole/);
+  k.stands(5000); k.stands(9000); k.save(); const again = Kept.open(d), a = again.get(keyOf(url));
+  assert.equal(String(a.body), 'first'); assert.deepEqual(a.headers, { 'content-type': 'x' }); assert.equal(again.index.at, 4000); assert.equal(again.get('other'), null); assert.throws(() => Kept.open(join(d, 'none')), /no kept world/);
+  const w = vm.createContext({}); vm.runInContext(clockAt(4000).repeat(2), w); assert.deepEqual(vm.runInContext('[Date.now(), +new Date, +new Date(7), new Date instanceof Date, Date.UTC(1970, 0, 1), typeof Date()]', w).join(), '4000,4000,7,true,0,string');
+  assert.throws(() => parseArgs(['--keep', 'a', '--kept', 'b']), /not both/);
 });
