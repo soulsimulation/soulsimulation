@@ -1,0 +1,22 @@
+--- a/v2/crates/worldd/src/assembly.rs
++++ b/v2/crates/worldd/src/assembly.rs
+@@ -8166,17 +8166,8 @@
+                 || (s.about.as_ref()).is_some_and(|a| {
+                     now >= a.since + TRIED_AFTER_A_MOVE && a.stepped(joins, body_at)
+                 });
+-            // #6503: each of the things a part would tip over there counts by itself. One that a crew of this build has in
+-            // its hands does not: the place is open to that one ([`Assembly::skipped_with`]), and were it opened to all,
+-            // two parts each in the other's way would be carried there in turns for good.
+-            let ours = |now: Option<Rested>| now.and_then(crew).is_some_and(|(p, _)| p == plan);
+-            let also = (s.also.iter()).any(|(t, was)| {
+-                let now = rested(tree, *t);
+-                now != *was && !ours(now)
+-            });
+-            // What is named is one of them there, and counts as they do.
+-            let named = thing && !s.lifted && s.also.is_empty();
+-            let moved = gone || also || named || off.is_some_and(|b| !member(b));
++            let also = (s.also.iter()).any(|(t, was)| rested(tree, *t) != *was);
++            let moved = gone || also || thing && !s.lifted || off.is_some_and(|b| !member(b));
+             s.stepped = stepped;
+             if stepped {
+                 s.again.get_or_insert(now + TRIED_AGAIN_AFTER);
