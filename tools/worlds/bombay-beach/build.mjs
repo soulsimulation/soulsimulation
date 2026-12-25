@@ -123,8 +123,9 @@ const [[west, north], [east, south]] = L.TOWN_BOX;
 /** The lanes are bare light sand, a little paler than the ground, worn into it: a way more than a road. */
 const SAND_WAY = { material: 'sand', color: '#b5aca2', wear: 0.5, shoulder: 0, maxGrade: 0 };
 const campingTrack = path('core/track@1', 'camping-track', T.CAMPING.track, { width: 4, ...SAND_WAY });
-const lanes = T.LANES.flatMap((line, i) => path('core/track@1', `lane-${i + 1}`, line, { width: T.LANE_WIDTH, ...SAND_WAY },
-  { title: ['First Lane', 'Second Lane'][i], what: `The small sandy lane behind the lots, between ${['1st and 2nd', '2nd and 3rd'][i]} Street.`, aliases: [`lane ${i + 1}`, 'back lane'], kind: 'street', role: 'minor', salience: 1 }));
+/** A lane stops at each avenue and goes on beyond it, so that no sand lies across the paving. The piece by Avenue D has the name. */
+const lanes = T.LANES.flatMap(([[, z]], i) => L.AVENUES.slice(1).flatMap(([to], k) => { const [from] = L.AVENUES[k], half = L.WIDTH.street / 2; return path('core/track@1', `lane-${i + 1}-${from}`, [[r3(L.avenueX(from) + half), z], [r3(L.avenueX(to) - half), z]], { width: T.LANE_WIDTH, ...SAND_WAY },
+  from === 'd' ? { title: ['First Lane', 'Second Lane'][i], what: `The small sandy lane behind the lots, between ${['1st and 2nd', '2nd and 3rd'][i]} Street. It runs from Avenue A to the Aisle of Palms.`, aliases: [`lane ${i + 1}`, 'back lane'], kind: 'street', role: 'minor', salience: 1 } : undefined); }));
 const poles = T.POLES.flatMap(({ line, spacing }, i) => path('core/power-line@1', `town-poles-${i + 1}`, line, { spacing, height: 9, wires: 2 }));
 const roads = [
   ...path('core/street@1', 'highway-111', L.dense(L.HIGHWAY, 40), { width: L.WIDTH.highway, material: 'asphalt', kerb: false, shoulder: 0, lines: true, ...HIGHWAY },
@@ -263,15 +264,15 @@ const driveIn = [
       : { op: 'place', p: p.map(r3), r: r3(-Math.PI / 2 + ((k * 5) % 7 - 3) * 0.05), ...(k % 5 === 2 ? SEATED : k % 3 ? WRECKS[k % WRECKS.length] : CARS[k % CARS.length]) })),
 ];
 const places = [
-  { op: 'place', def: 'core/bar@1', name: 'the-inn', p: T.INN.at, r: r3(yawOf[T.INN.front]), params: { ...PLAIN, roofPitch: 5, floorHeight: 2.8, windows: 0.3, wear: 0.4, porch: 2, wall: '#c0673f', trim: '#8a4a32', roofColor: '#b3a390', material: 'plaster' },
+  { op: 'place', def: 'core/bar@1', name: 'the-inn', p: T.INN.at, r: r3(yawOf[T.INN.front]), params: { ...PLAIN, roofPitch: 5, floorHeight: 2.8, windows: 0.3, wear: 0.4, porch: 2, wall: '#cc8562', trim: '#8a5a44', roofColor: '#b3a390', material: 'plaster' },
     about: { title: 'The Inn', what: 'The town’s low roadside bar and kitchen, on Avenue A near 2nd Street, where people sit at the counter.', aliases: ['inn', 'the bar'], kind: 'inn', role: 'landmark', salience: 3 } },
   { op: 'place', def: 'core/cafe@1', name: 'the-cafe', p: T.CAFE.at, r: r3(yawOf[T.CAFE.front]), params: { ...PLAIN, roofPitch: 8, wear: 0.3, wall: '#ece6d8', trim: '#8a7a66', roofColor: '#b5a893' },
     about: { title: 'The Café', what: 'The town’s small café on 2nd Street, with tables inside and a porch.', aliases: ['cafe', 'the cafe', 'coffee'], kind: 'cafe', role: 'landmark', salience: 3 } },
-  { op: 'place', def: sign('cafe-sign', ['The Cafe', 'open'], '#4a5a5c'), p: [T.CAFE.at[0] - 9, T.CAFE.at[1] - 11.5], r: r3(Math.PI - 0.5), s: 2 },
+  { op: 'place', def: sign('cafe-sign', ['The Cafe', 'open'], '#9db8b2'), p: [T.CAFE.at[0] - 9, T.CAFE.at[1] - 11.5], r: r3(Math.PI - 0.5), s: 2 },
   // the height counts from the water: 0.2 m above the beach, a step a walker takes from the sand
   place('core/pier@1', 'the-pier', { path: [L.PIER.from, L.PIER.to] }, { width: 3, height: r3(0.2 - L.SEA_LEVEL), rails: false, platform: 6 },
     { title: 'The Pier', what: 'A wooden pier out over the Salton Sea, south of the town.', aliases: ['pier', 'jetty'], kind: 'pier', role: 'landmark', salience: 3 }),
-  { op: 'place', def: 'core/corner-shop@1', name: 'the-market', p: T.MARKET.at, r: r3(yawOf[T.MARKET.front]), params: { ...PLAIN, roof: 'flat', roofPitch: 0, wall: '#d2583a', trim: '#8a3a28', roofColor: '#a98a78', porch: 1.2 },
+  { op: 'place', def: 'core/corner-shop@1', name: 'the-market', p: T.MARKET.at, r: r3(yawOf[T.MARKET.front]), params: { ...PLAIN, roof: 'flat', roofPitch: 0, wall: '#d47a5a', trim: '#8f5040', roofColor: '#a98a78', porch: 1.2 },
     about: { title: 'The Market', what: 'The town’s one shop, a low orange-red box on Avenue A at 3rd Street with a wide bare forecourt.', aliases: ['market', 'shop', 'store', 'the shop'], kind: 'shop', role: 'landmark', salience: 3 } },
   { op: 'place', def: sign('market-sign', ['The Market', 'cold drinks'], '#f1e3c2'), p: [T.MARKET.at[0] - 14, T.MARKET.at[1] + 13], r: r3(-Math.PI / 2 - 0.5), s: 2 },
   ...[[-10, -4, 0.1], [-11, 5, 3.2]].map(([x, z, r], k) => ({ op: 'place', def: 'old-pickup@1', p: [T.MARKET.at[0] + x, T.MARKET.at[1] + z], r, params: { paint: k ? '#8a5f4a' : '#e4e2dc' } })),
