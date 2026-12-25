@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CORE_KIT, WorldModel, applyBatch } from '@souls/world-compiler';
 import { meshFor } from './registry.ts';
 import { MaterialLib } from './materials.ts';
-import './fm-old.mesh.ts';
+import './fm-old-scenery.ts';
 import { MARS_PANORAMA } from '../../../../tools/god-skill/e2e/marsland-far-data.mjs';
 const w = new WorldModel({ constants: { extent: 1200, ground: 'land' }, seed: 'far', state: { ground: { palette: 'desert' } } } as never);
 for (const d of CORE_KIT as never[]) w.defineDef(d, 'core', 0);
