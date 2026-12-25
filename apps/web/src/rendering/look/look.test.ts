@@ -4,9 +4,10 @@ import * as THREE from 'three';
 import { WebGLRenderLists } from 'three/src/renderers/webgl/WebGLRenderLists.js';
 import { insertShaderText, LookNext, lookMatches, lookNextWanted, registerLookFrame, registerLookPatch, tiered, hourOfDay, type LookFrameContext } from './index.ts';
 import { variantOf } from '../../gen-mesh/material-variants.ts';
-import { compileUnderLook, keyValueUnderLook, LOOK_ON, versionUnderLook } from './first-load.ts';
+import { compileUnderLook, dressing, keyValueUnderLook, LOOK_ON, versionUnderLook } from './first-load.ts';
 import { LOOK_DEFAULTS, resolveLook } from './record.ts';
 import { WORLD_LOOKS } from './worlds.ts';
+import { findBodies } from './groups/halos.ts';
 import { StaticBatchOwner } from '../StaticBatchOwner.ts';
 
 /** A renderer as far as the look reads one: the list of what was drawn. */
@@ -154,6 +155,31 @@ void test('a patched material stays in its merged batch through the switch', asy
     look.set(true); await batches.prepare([root], { generation: 2, sharePlainMaterials: true }); assert.equal(render().usedLastRender, 2, 'and is merged when patched already');
     batches.dispose(); look.dispose();
   } finally { off(); }
+});
+
+/** Two pieces of clay and two plain ones in one cell, and two lamps found by their mesh's name, each piece with a material of its own as its file brings it. */
+function cell(tier: 'full' | 'phone' = 'full') {
+  const world = { subjects: { lamps: ['level-* glow'] }, ceramic: { of: ['clay'] } }, scene = new THREE.Scene(), root = new THREE.Group(), drawn = { opaque: [], transmissive: [], transparent: [] };
+  const look = new LookNext({ worldId: 'w', tier, search: '', renderer: { renderLists: { get: () => drawn } } as unknown as THREE.WebGLRenderer, scene, available: true, worlds: { w: world } });
+  const piece = (material: string, name = '') => { const m = mesh(new THREE.MeshStandardMaterial({ name: material, color: 0x884422 }), name); m.geometry.setAttribute('bend', new THREE.BufferAttribute(new Float32Array(24 * 2).fill(0.5), 2)); root.add(m); return m; };
+  const clay = [piece('clay'), piece('clay')], plain = [piece('wood'), piece('stone')], lamps = [piece('lit', 'level-0 glow'), piece('lit', 'level-1 glow')]; scene.add(root); scene.updateMatrixWorld(true);
+  const batches = new StaticBatchOwner(scene); let generation = 0;
+  return { look, scene, clay, plain, lamps, batches, prepare: () => batches.prepare([root], { generation: ++generation, sharePlainMaterials: true, incremental: true, hideWholeRoots: true }),
+    /** What is drawn, by material name, with the attributes and corners of each: merged ones first. */
+    seen: () => batches.withRender(() => { const out: string[] = []; for (const from of [batches.group, root]) from.traverseVisible((o) => { const { isMesh, material, geometry: g } = o as THREE.Mesh; if (isMesh) out.push(`${(material as THREE.Material).name}: ${Object.keys(g.attributes).sort()} ${g.attributes.position.count}`); }); return out; }, dressing.count) };
+}
+void test('clay keeps its name and all its attributes: what the look dresses by name is never merged as plain, and only while the look is on', async () => {
+  const ALL = ['Derived static material: color,normal,position 144'], REST = ['Derived static material: color,normal,position 96'], CLAY = Array<string>(2).fill('clay: bend,normal,position,uv 24');
+  const { look, scene, clay, lamps, batches, prepare, seen } = cell();
+  await prepare(); assert.deepEqual(seen(), ALL, 'without the look all six are one'); const was = batches.group.children[0];
+  look.set(true); assert.deepEqual(seen().slice(0, 2), CLAY, 'the old merge is dropped in the same frame'); await prepare(); assert.deepEqual(seen(), [...REST, ...CLAY]);
+  for (const m of clay) assert.match(m.material.customProgramCacheKey(), /look:.*ceramic/);
+  assert.equal(findBodies(scene, look.record).filter(({ object }) => lamps.some((l) => l === object)).length, 2, 'the lamps are merged, and still found by their names');
+  look.values({ ceramic: { of: ['stone'] } }); await prepare(); assert.deepEqual(seen(), ['Derived static material: color,normal,position 120', 'stone: bend,normal,position,uv 24'], 'other names, another choice');
+  look.values(null); look.set(false); await prepare(); assert.deepEqual(seen(), ALL); const now = batches.group.children[0] as THREE.Mesh;
+  for (const k of ['position', 'normal', 'color'] as const) assert.deepEqual(now.geometry.attributes[k].array, (was as THREE.Mesh).geometry.attributes[k].array, `${k}: the same as before the look`);
+  batches.dispose(); look.dispose();
+  const phone = cell('phone'), before = dressing.count; phone.look.set(true); await phone.prepare(); assert.deepEqual(phone.seen(), ALL, 'phones merge as before'); assert.equal(dressing.count, before); phone.batches.dispose(); phone.look.dispose();
 });
 
 void test('what a feature does before the first link is linked with the scene, once dressed, and undone when the look goes off', () => {
