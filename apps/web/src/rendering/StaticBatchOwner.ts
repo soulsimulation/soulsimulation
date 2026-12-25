@@ -160,6 +160,10 @@ const casts=(m:THREE.Mesh)=>m.castShadow||m.userData.shadowProxied===true;
 /** One macrotask's pause: a posted message, not a clamped timer. */
 const yieldMain=()=>new Promise<void>(resolve=>{if(typeof MessageChannel==='undefined'){setTimeout(resolve,0);return;}const c=new MessageChannel();c.port1.onmessage=()=>{c.port1.close();c.port2.close();resolve();};c.port2.postMessage(0);});
 
+/** Trial only (#9942): the longest pieces of work without a pause: step, ms, when. */
+const parts={at:0,list:[] as [string,number,number][]};(globalThis as {__mergeParts?:unknown}).__mergeParts=parts.list;
+const note=(name:string,d:number,t:number)=>{if(d>4){parts.list.push([name,Math.round(d),Math.round(t)]);if(parts.list.length>600)parts.list.shift();}};
+const step=(name:string)=>{const t=performance.now(),d=t-parts.at;parts.at=t;note(name,d,t);};
 /** Trial only (#9942): what is another thing now than when it was taken. */
 function whyChanged(list:{part:Source[]}[],snapshot:StaticBatchSnapshot,shaderMerge?:StaticShaderMerge){const out:string[]=[];let n=0;try{const cache=validationWindow(),paths=snapshot.refresh();cache.paths=paths;
  for(const {part} of list)for(const s of part){const m=s.mesh,g=m.geometry,why=paths.get(m)!==true?(()=>{let p:THREE.Object3D|null=m;while(p&&p.parent&&p.parent.children.includes(p)&&p.visible)p=p.parent;return p&&p.parent?`path: ${p.name||p.type} ${p.visible?'gone':'hidden'}`:p&&(p as THREE.Scene).isScene?'path: another place in the list':`path: ${p?.name||p?.type} without a parent`;})():g!==s.geometry?'geometry':materialOf(m,shaderMerge,cache.sources)!==s.material?`material ${s.material.name} now ${(m.material as THREE.Material).name}`:versionUnderLook(s.material)!==s.materialVersion?`version of ${s.material.name}`:!eligible(m,cache.materials,true,true,shaderMerge,cache.derived,cache.sources,false)?'no longer eligible':!m.matrixWorld.elements.every((v,i)=>v===s.matrix[i])?'moved':casts(m)!==s.cast?'casts':m.receiveShadow!==s.receive?'receives':m.renderOrder!==s.order?'order':m.frustumCulled!==s.frustum?'culled':m.layers.mask!==s.layers?'layers':!unchanged(s,cache,s.material,shaderMerge)?'attributes, bounds or program':'';if(!why)continue;n++;let r:THREE.Object3D=m;while(r.parent&&!r.name&&!(r.parent as THREE.Scene).isScene)r=r.parent;const say=`${m.name||r.name||m.type}: ${why}`;if(out.length<12)out.push(say);}
@@ -176,6 +180,7 @@ export class StaticBatchOwner{
  private hiddenList:(THREE.Object3D|null)[]=[];
  /** Three's removal/disposal events can call back into the owner or throw. Detach the entire retired set before
   * disposing any resources, keep cleanup going, and never let a listener roll back a published replacement. */
+ private fresh=false;
  private cleanup(action:()=>void){try{action();}catch(error){this.cleanupError??=error instanceof Error?error.message:'static-batches.cleanup-failed';}}
  private release(batches:Batch[],materials:Iterable<THREE.Material>=[]){const committing=this.committing;this.committing=true;try{for(const batch of batches)this.cleanup(()=>batch.mesh.removeFromParent());for(const batch of batches)this.cleanup(()=>batch.geometry.dispose());for(const material of materials)this.cleanup(()=>material.dispose());}finally{this.committing=committing;}}
  /** Forget the live set without disposing it; publication and cleanup are separate synchronous steps. */
@@ -195,9 +200,9 @@ export class StaticBatchOwner{
   // Even a synchronous build can invoke callbacks that render, fail or start a newer preparation.
   const sliced=sliceMs!==undefined,previous=new Map(this.batches.map(b=>[b.key,b])),acceptedBytes=this.batches.reduce((n,b)=>n+b.bytes,0),next:Batch[]=[],built:Batch[]=[],newMaterials=new Map<string,THREE.MeshStandardMaterial>();let sliceStart=performance.now();const window=validationWindow();
   const obsolete=()=>this.disposed||signal?.aborted||preparation!==this.preparation;
-  const breathe=()=>{if(obsolete())throw new DOMException('Obsolete render preparation','AbortError');if(!sliced||performance.now()-sliceStart<sliceMs)return null;return yieldMain().then(()=>{for(const [key,cache] of Object.entries(window))if(key!=='paths'&&cache instanceof Map)cache.clear();signatures.clear();sliceStart=performance.now();if(obsolete())throw new DOMException('Obsolete render preparation','AbortError');});};
+  const breathe=()=>{step('up to a pause');if(obsolete())throw new DOMException('Obsolete render preparation','AbortError');if(!sliced||performance.now()-sliceStart<sliceMs)return null;return yieldMain().then(()=>{for(const [key,cache] of Object.entries(window))if(key!=='paths'&&cache instanceof Map)cache.clear();signatures.clear();sliceStart=parts.at=performance.now();if(obsolete())throw new DOMException('Obsolete render preparation','AbortError');});};
   let budgetSkippedMeshes=0,budgetSkippedBatches=0,workingGeometryPeakBytes=acceptedBytes,reusedBatches=0,builtBytes=0;
-  const inputLength=roots.length,inputStamps:{index:number;root:THREE.Object3D}[]=[];
+  parts.at=performance.now();const inputLength=roots.length,inputStamps:{index:number;root:THREE.Object3D}[]=[];
   let candidatesSeen:{part:Source[]}[]=[];
   const prepareStart=performance.now(),options=this.limits,buckets=new Map<string,Source[]>(),snapshot=new StaticBatchSnapshot(this.scene,options.maxNodes),nextRoots:THREE.Object3D[]=[],seenRoots=new Set<THREE.Object3D>(),signatures=new Map<THREE.Material,string|null>(),materials=new Set<THREE.Material>();let meshes=0,retained=0,rootInputs=0,sourceTruncated=false;
   try{
@@ -222,7 +227,7 @@ export class StaticBatchOwner{
     nextRoots.push(root);for(const item of staged){materials.add(item.source.material);const bucket=buckets.get(item.key)??[];bucket.push(item.source);buckets.set(item.key,bucket);}
    }
    // A single bounded refresh after enumeration also supplies cached parent proofs for incremental reuse.
-   snapshot.finishCapture();window.paths=snapshot.refresh();
+   step('last roots');snapshot.finishCapture();window.paths=snapshot.refresh();step('snapshot refresh');
    const inverseScene=this.scene.matrixWorld.clone().invert(),candidates:{part:Source[];estimate:number;order:number;key:string}[]=[];candidatesSeen=candidates;
    // Bucket insertion follows source traversal, spatial cell, material and draw
    // state. Keep this stable order for equal benefit/byte ratios; UUIDs never
@@ -242,15 +247,15 @@ export class StaticBatchOwner{
     const workingBytes=acceptedBytes+builtBytes+2*estimate;
     if(retained+estimate>options.maxMergedBytes||workingBytes>options.maxWorkingBytes){if(budgetPolicy==='partial-cells/1'){budgetSkippedMeshes+=part.length;budgetSkippedBatches++;continue;}throw Error('static-batches.geometry-budget');}workingGeometryPeakBytes=Math.max(workingGeometryPeakBytes,workingBytes);const copies:THREE.BufferGeometry[]=[];let merged:THREE.BufferGeometry|null=null,workspaceExceeded=false,copyBytes=0,mergeEstimate=0;const plain=part[0].plain;
     const derived=plain?null:mergedMaterial(part[0].material,shaderMerge,window.derived);if(derived===false)continue;
-    try{for(const s of part){if(sliced){const pause=breathe();if(pause)await pause;}if(!unchanged(s,window,derived??s.material,shaderMerge))throw Error('static-batches.source-changed');const copy=plain?new THREE.BufferGeometry():s.geometry.clone();copies.push(copy);if(plain)plainCopy(s,copy);const toBatch=new THREE.Matrix4().multiplyMatrices(inverseScene,s.mesh.matrixWorld);if(derived)shaderMerge!.attributes(copy,s.mesh,toBatch,derived);copy.applyMatrix4(toBatch);
+    try{for(const s of part){if(sliced){const pause=breathe();if(pause)await pause;}if(!unchanged(s,window,derived??s.material,shaderMerge))throw Error('static-batches.source-changed');const copy=plain?new THREE.BufferGeometry():s.geometry.clone();copies.push(copy);if(plain)plainCopy(s,copy);const toBatch=new THREE.Matrix4().multiplyMatrices(inverseScene,s.mesh.matrixWorld);if(derived)shaderMerge!.attributes(copy,s.mesh,toBatch,derived);copy.applyMatrix4(toBatch);step(`copy of ${copy.attributes.position.count} corners`);
      // An adapter can append attributes beyond the source estimate. Account its returned copy before admitting
      // the merged allocation. Arbitrary allocations inside the callback are not a bound on total JS heap.
      copyBytes+=geometryBytes(copy);mergeEstimate+=estimatedBytes(copy);const allocated=acceptedBytes+builtBytes+copyBytes;workingGeometryPeakBytes=Math.max(workingGeometryPeakBytes,allocated);
      if(retained+mergeEstimate>options.maxMergedBytes||allocated+mergeEstimate>options.maxWorkingBytes){workspaceExceeded=true;break;}workingGeometryPeakBytes=Math.max(workingGeometryPeakBytes,allocated+mergeEstimate);
-    }if(!workspaceExceeded){if(sliced){const pause=breathe();if(pause)await pause;}merged=mergeGeometries(copies,false);}}finally{for(const g of copies)this.cleanup(()=>g.dispose());}
+    }if(!workspaceExceeded){if(sliced){const pause=breathe();if(pause)await pause;}merged=mergeGeometries(copies,false);step(`merge of ${copies.length} with ${merged?.attributes.position.count} corners`);}}finally{for(const g of copies)this.cleanup(()=>g.dispose());}
     if(workspaceExceeded){if(budgetPolicy==='partial-cells/1'){budgetSkippedMeshes+=part.length;budgetSkippedBatches++;continue;}throw Error('static-batches.geometry-budget');}
     if(!merged)continue;
-    try{const bytes=geometryBytes(merged);if(retained+bytes>options.maxMergedBytes)throw Error('static-batches.geometry-budget');merged.computeBoundingBox();merged.computeBoundingSphere();const first=part[0];let material=derived??first.material;if(plain){let shared=newMaterials.get(plain)??this.sharedMaterials.get(plain);if(!shared){shared=derivedPlainMaterial(first.material as THREE.MeshStandardMaterial);newMaterials.set(plain,shared);}material=shared;}const mesh=new THREE.Mesh(merged,material);mesh.name='Derived static cell';mesh.castShadow=first.cast;mesh.receiveShadow=first.receive;mesh.renderOrder=first.order;mesh.frustumCulled=first.frustum;mesh.layers.mask=first.layers;const batch:Batch={mesh,geometry:merged,geometryStamp:geometryStamp(merged),material,sources:part,bytes,key,okay:false};releaseAfterUpload(batch,this.released);next.push(batch);built.push(batch);retained+=bytes;builtBytes+=bytes;}catch(error){this.cleanup(()=>merged!.dispose());throw error;}
+    try{const bytes=geometryBytes(merged);if(retained+bytes>options.maxMergedBytes)throw Error('static-batches.geometry-budget');merged.computeBoundingBox();merged.computeBoundingSphere();step(`bounds of ${merged.attributes.position.count} corners`);const first=part[0];let material=derived??first.material;if(plain){let shared=newMaterials.get(plain)??this.sharedMaterials.get(plain);if(!shared){shared=derivedPlainMaterial(first.material as THREE.MeshStandardMaterial);newMaterials.set(plain,shared);}material=shared;}const mesh=new THREE.Mesh(merged,material);mesh.name='Derived static cell';mesh.castShadow=first.cast;mesh.receiveShadow=first.receive;mesh.renderOrder=first.order;mesh.frustumCulled=first.frustum;mesh.layers.mask=first.layers;const batch:Batch={mesh,geometry:merged,geometryStamp:geometryStamp(merged),material,sources:part,bytes,key,okay:false};releaseAfterUpload(batch,this.released);next.push(batch);built.push(batch);retained+=bytes;builtBytes+=bytes;}catch(error){this.cleanup(()=>merged!.dispose());throw error;}
    }
    // PERF-BATCH: a root whose every drawable is in a batch is hidden whole while its batches draw, so three.js walks
    // one object instead of its subtree (a lamp with a light, or a thing with a sprite, hides mesh by mesh).
@@ -258,7 +263,7 @@ export class StaticBatchOwner{
    const coverage=new Map<THREE.Object3D,boolean>();for(const [root,info] of rootInfo)info.whole=hideWholeRoots&&snapshot.covered(root,batched,coverage);
    const usedMaterials=new Set(next.map(b=>b.material)),ownedMaterials=new Map([...this.sharedMaterials,...newMaterials].filter(([,m])=>usedMaterials.has(m))),retiredMaterials=[...this.sharedMaterials.values(),...newMaterials.values()].filter(m=>!usedMaterials.has(m));
    if(obsolete()||this.rendering)throw new DOMException('Obsolete render preparation','AbortError');
-   this.committing=true;
+   step('coverage of roots');this.committing=true;
    try{
     // add() dispatches events: an attachment error is still a pre-commit failure. Old metadata remains intact.
     for(const b of built)this.group.add(b.mesh);
@@ -275,7 +280,7 @@ export class StaticBatchOwner{
     if(!next.every(b=>candidateCurrent(b,this.group)))throw Error('static-batches.candidate-changed');
     this.batches=next;this.roots=nextRoots;this.snapshot=snapshot;this.rootInfo=rootInfo;this.shaderMerge=shaderMerge;this.sharedMaterials=ownedMaterials;this.generation=generation;this.validatedRevision=null;this.callsSaved=this.used=this.fallback=0;
     this.sourceMaterials=materials.size;this.budgetSkippedMeshes=budgetSkippedMeshes;this.budgetSkippedBatches=budgetSkippedBatches;this.workingGeometryPeakBytes=workingGeometryPeakBytes;this.reusedBatches=reusedBatches;this.preparationError=null;
-    built.length=0;newMaterials.clear();this.release([...previous.values()],retiredMaterials);
+    step('last check and commit');this.fresh=true;built.length=0;newMaterials.clear();this.release([...previous.values()],retiredMaterials);
    }finally{this.committing=false;}
    return{generation,status:'ready' as const};
   }catch(error){(globalThis as {__mergeWhy?:unknown[]}).__mergeWhy=[...((globalThis as {__mergeWhy?:unknown[]}).__mergeWhy??[]),{at:Math.round(performance.now()),after:Math.round(performance.now()-prepareStart),error:String(error).slice(0,90),changed:whyChanged(candidatesSeen,snapshot,shaderMerge)}].slice(-6);this.release(built,newMaterials.values());if(preparation===this.preparation)this.preparationError=error instanceof Error?error.message:'static-batches.prepare-failed';throw error;}finally{if(preparation===this.preparation){this.prepareCpuMs=performance.now()-prepareStart;this.sourceNodes=snapshot.sourceNodes;this.ancestorNodes=snapshot.ancestorNodes;this.topologyLinks=snapshot.linkVisits;this.matrixUpdates=snapshot.matrixUpdates;this.rootInputs=rootInputs;this.sourceTruncated=sourceTruncated;this.sourceMeshes=meshes;this.workingGeometryPeakBytes=workingGeometryPeakBytes;}}
@@ -285,7 +290,8 @@ export class StaticBatchOwner{
   * Any changed/detached/dynamic/partly-hidden bucket uses original meshes.
   * With `revision` (PERF-BATCH), sources are validated only when it differs from the last validated one: the caller
   * promises to change it before anything under its roots moves, hides, shows, is added or removed. */
- withRender<T>(draw:()=>T,revision?:number):T{
+ withRender<T>(draw:()=>T,revision?:number):T{const was=this.fresh,t=was?performance.now():0;this.fresh=false;try{return this.drawWith(draw,revision);}finally{if(was)note('first draw after it',performance.now()-t,performance.now());}}
+ private drawWith<T>(draw:()=>T,revision?:number):T{
   if(this.committing)throw Error('static-batches.render-during-commit');if(this.disposed||!this.batches.length)return draw();if(this.rendering)throw Error('static-batches.nested-render');this.rendering=true;const start=performance.now(),hidden=this.hiddenList;let hiddenCount=0;this.used=this.fallback=this.callsSaved=this.wholeRootsHidden=0;
   try{
    const validate=revision===undefined||revision!==this.validatedRevision;this.validatedLastRender=validate;
