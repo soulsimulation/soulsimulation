@@ -1,0 +1,27 @@
+// A still sea's shape knows its distance to the shore (#10681, water.ts `shoreWater`): it covers the same water, and only a real shore counts.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { seaCalm, shoreWater, waterMaterial } from './water.ts';
+
+const facts = (area: [number, number][], world: [number, number, number, number]) => {
+  const g = shoreWater(area, world), p = g.attributes.position, u = g.attributes.waterUv, idx = g.index!; let m2 = 0, least = Infinity;
+  for (let i = 0; i < idx.count; i += 3) { const [a, b, c] = [0, 1, 2].map((k) => idx.getX(i + k)), s = ((p.getZ(b) - p.getZ(a)) * (p.getX(c) - p.getX(a)) - (p.getX(b) - p.getX(a)) * (p.getZ(c) - p.getZ(a))) / 2; m2 += s; least = Math.min(least, s); }
+  return { m2, least, at: Array.from({ length: p.count }, (_, i) => [p.getX(i), p.getZ(i), u.getX(i)]) };
+};
+test('a sea that goes on past the world has its shore on one side only, and every triangle looks up', () => {
+  const line = Array.from({ length: 41 }, (_, i): [number, number] => [-600 + i * 30, 5 * Math.sin(i * 0.8)]), sea: [number, number][] = [...line, [600, 700], [-600, 700]];
+  let want = 0; sea.forEach((a, i) => { const b = sea[(i + 1) % sea.length]; want += (a[0] * b[1] - b[0] * a[1]) / 2; });
+  for (const way of [sea, [...sea].reverse()]) {
+    const f = facts(way, [-500, -500, 500, 500]);
+    assert.ok(Math.abs(f.m2 - Math.abs(want)) < Math.abs(want) * 0.002, `${f.m2} m2 of ${want}`); assert.ok(f.least > -0.01, `${f.least}`);
+    for (const [x, z, away] of f.at) if (Math.abs(x) < 440) { if (z < 6 && away < 1) assert.ok(z > -6); if (z > 650) assert.ok(away > 60, `${x} ${z} ${away}`); }
+  }
+});
+test('a pond has shore all round', () => {
+  const pond = Array.from({ length: 48 }, (_, i): [number, number] => [150 * Math.cos((i / 48) * 2 * Math.PI), 150 * Math.sin((i / 48) * 2 * Math.PI)]);
+  for (const [x, z, away] of facts(pond, [-500, -500, 500, 500]).at) assert.ok(Math.abs(150 - Math.hypot(x, z) - away) < 1.5, `${x} ${z} ${away}`);
+});
+test('only a sea that asks for it is calm, and it has a program of its own', () => {
+  assert.equal(seaCalm({}), null); assert.equal(seaCalm({ calm: 0 }), null); assert.deepEqual(seaCalm({ calm: 2 }), { calm: 1, shallow: '#6f7a68' });
+  assert.equal(waterMaterial({ color: '#123456' }).customProgramCacheKey(), 'l3-water-still'); assert.equal(waterMaterial({ color: '#123456', still: seaCalm({ calm: 1 }) }).customProgramCacheKey(), 'l3-water-still-calm');
+});
