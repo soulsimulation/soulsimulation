@@ -8919,7 +8919,12 @@ impl Engine {
             goal: (plan, slot),
             lifted: carry.track.first().map_or(0, |s| s.0),
         };
-        match self.on_route(tree, &b.runner.controller, crew, errand, (front, back), now) {
+        let (c, at) = (&b.runner.controller, (front, back));
+        // #9142: from where its walk ended off a pose of its way, it goes on to the next.
+        self.past_off(tree, c, crew, errand, at, |p| {
+            b.retrying_place(crew, m.body, p)
+        });
+        match self.on_route(tree, c, crew, errand, at, now) {
             Next::Free => {}
             Next::Wait => return Ok(None),
             Next::Go(point, face) => return Ok(Some(ApproachWalk::Leg(m, ground, point, face))),
