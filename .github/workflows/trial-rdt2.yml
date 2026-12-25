@@ -1,0 +1,27 @@
+name: trial-rdt2
+on: { push: { branches: ["trial/rdt2-10798-b"] } }
+permissions: { contents: read }
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [c7f7b99278, 6455f35bbc9e4604f7d5876a6bb637fa7f65c522]
+        part: [ends]
+    name: ${{ matrix.tree }} ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env: { CARGO_INCREMENTAL: "0", CARGO_PROFILE_RELEASE_DEBUG: "0" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - run: |
+          cp -r rdt "$RUNNER_TEMP/rdt"; git checkout -q ${{ matrix.tree }}
+          cat "$RUNNER_TEMP/rdt/ends.rs" "$RUNNER_TEMP/rdt/add.rs" >> v2/crates/sim/tests/turns.rs
+          cp "$RUNNER_TEMP/rdt/scenes.rs" v2/crates/sim/tests/rdt_10784.rs
+          cd v2; rustup toolchain install 1.94.0 --profile minimal --no-self-update
+          case ${{ matrix.part }} in
+            ends) cargo test --release --locked -p sim --test turns rdt_both -- --nocapture --test-threads 1 2>&1 | tail -200 ;;
+            hundred) cargo test --release --locked -p sim --test turns rdt_hundred -- --nocapture --test-threads 1 2>&1 | tail -30 ;;
+            scenes) cargo test --release --locked -p sim --test rdt_10784 -- --nocapture --test-threads 1 2>&1 | grep -vE '^\s*$' ;;
+          esac
