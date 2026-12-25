@@ -108,8 +108,9 @@ pub struct Seek {
     pub(super) most: usize,
     since: usize,
     lines: usize,
-    /// For how many poses the ground was asked.
+    /// For how many poses the ground was asked, and for how many it may be.
     asked: usize,
+    asks: usize,
     /// Set once no way to the point asked for is proven: the search is for the nearest place, and this says so.
     short: bool,
     /// Set once nothing more can be proven.
@@ -142,11 +143,17 @@ impl Seek {
             since: 0,
             lines: 0,
             asked: 0,
+            asks: ASKS_MOST,
             short: false,
             cut: false,
             nearest: None,
             came: None,
         }
+    }
+
+    /// Whether the thing has room at the point at all, to be asked first.
+    pub fn stand(&self) -> Stand {
+        Stand::new(self.ground.clone(), self.make.clone(), self.to)
     }
 
     /// Goes on by `slice` poses at most, and by [`BLOCKS_A_POSE`] blocks of the ground for each: what it came to, once
@@ -170,6 +177,18 @@ impl Seek {
             }
         }
         None
+    }
+
+    /// The same, that gives up once it has asked for `most` poses, or judged [`BLOCKS_A_POSE`] blocks for each.
+    pub(super) fn within(mut self, most: usize) -> Seek {
+        self.asks = most.min(ASKS_MOST);
+        self.most = (most * BLOCKS_A_POSE).min(BLOCKS_MOST);
+        self
+    }
+
+    /// For how many poses the ground was asked, and the blocks judged, as so many poses.
+    pub(super) fn spent(&self) -> usize {
+        self.asked + self.blocks.read / BLOCKS_A_POSE
     }
 
     /// For how many poses the ground was asked.
@@ -349,7 +368,7 @@ impl Seek {
 
     /// Tries the way on from one pose.
     fn tries_on(&mut self) -> Option<Found> {
-        let may = self.tries > 0 && self.asked < ASKS_MOST && self.since < STUCK;
+        let may = self.tries > 0 && self.asked < self.asks && self.since < STUCK;
         if may && self.open.is_empty() && self.lines == 1 && self.came.is_none() {
             // Not one step from where it stands has room: no other line changes that.
             return Some(Found::None(None));
@@ -386,6 +405,12 @@ impl Seek {
         goes.into_iter().find(|p| !self.clear(*p))
     }
 
+    /// How long a thing takes that goes `way` at its pace.
+    pub(super) fn takes(&self, way: &[Pose]) -> Option<Micros> {
+        let course = course(way, &self.make, |p| self.ground.height(p), 0);
+        Some(course.ok()?.within)
+    }
+
     /// The point of the line that a way there goes toward from `p`.
     fn beside_line(&self, p: Xz) -> usize {
         let Stage::Way(line) = &self.stage else {
@@ -405,7 +430,7 @@ impl Seek {
         let Stage::Way(line) = &self.stage else {
             return None;
         };
-        if self.tries == 0 || self.asked >= ASKS_MOST || self.lines >= LINES {
+        if self.tries == 0 || self.asked >= self.asks || self.lines >= LINES {
             return Some(self.none(near));
         }
         // The narrowest place of the line within its own length and a bend of the pose that came farthest.
@@ -720,6 +745,76 @@ impl Seek {
             });
         }
         Some(line)
+    }
+}
+
+/// Whether a thing has room at all at the point it is steered to, asked before any way there is looked for
+/// ([`Stand::go`]): over the free blocks alone a point close before a wall, or at the foot of a jetty, is ground, and
+/// every line there would be tried in vain.
+pub struct Stand {
+    ground: Ground,
+    make: Make,
+    /// The places to judge: the point and close about it, [`Stand::HERE`] of them, then those about it, the nearest first.
+    places: Vec<Xz>,
+    next: usize,
+}
+
+impl Stand {
+    /// How many places count as the point itself.
+    const HERE: usize = 9;
+    /// How far about the point another place is looked for, µm.
+    const ABOUT: i64 = 8_000_000;
+
+    pub fn new(ground: Ground, make: Make, to: Xz) -> Stand {
+        let near = SQUARE / 2 - 10_000;
+        let mut places = vec![to];
+        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            if (x, z) != (0, 0) {
+                let by = if x != 0 && z != 0 {
+                    near * 7 / 10
+                } else {
+                    near
+                };
+                places.push([to[0] + x * by, to[1] + z * by]);
+            }
+        }
+        // To a tenth of a metre, as a place is named to whoever steers.
+        let round = to.map(|v| (v + 50_000).div_euclid(100_000) * 100_000);
+        let most = Stand::ABOUT / SQUARE;
+        let mut about: Vec<(i64, Xz)> = (-most..=most)
+            .flat_map(|x| (-most..=most).map(move |z| [x, z]))
+            .map(|k| [0, 1].map(|i| round[i] + k[i] * SQUARE))
+            .map(|p| (len([p[0] - to[0], p[1] - to[1]]), p))
+            .filter(|(far, _)| (SQUARE / 2..=Stand::ABOUT).contains(far))
+            .collect();
+        about.sort_unstable();
+        places.extend(about.into_iter().map(|(_, p)| p));
+        Stand {
+            ground,
+            make,
+            places,
+            next: 0,
+        }
+    }
+
+    /// Judges `slice` places on. `Some(None)`: a way there is to be looked for. `Some` of a place: it has no room at the
+    /// point whichever way it faces, and that is the nearest where it has room whichever way it comes.
+    pub fn go(&mut self, slice: usize) -> Option<Option<Xz>> {
+        for _ in 0..slice {
+            let Some(&at) = self.places.get(self.next) else {
+                return Some(None);
+            };
+            let room = |yaw| self.ground.clear(&self.make, Pose { at, yaw });
+            if self.next < Stand::HERE {
+                if (0..360_000).step_by(5_000).any(room) {
+                    return Some(None);
+                }
+            } else if (0..360_000).step_by(15_000).all(room) {
+                return Some(Some(at));
+            }
+            self.next += 1;
+        }
+        None
     }
 }
 

@@ -535,7 +535,8 @@ tightest bend, whole millimetres, 1000000 at most; its own length when it says n
 is room for all of its size, and beside it for each rider to step off (but for the first metre or so, where they got on),
 on ground level enough for it, in bends no tighter than its turning circle. With no such way the
 steer is refused `no-way-for-its-size`, naming its size, how wide a way it needs with its riders stepping off beside it, and
-the nearest place a way was found to, and nothing moves; where none was found by the act's deadline, or within what one search may read, it is refused
+the nearest place a way was found to, and nothing moves; at a point where it has no room whichever way it faces it is refused
+so at once, before any way is looked for, and named the nearest place that has; where none was found by the act's deadline, or within what one search may read, it is refused
 `no-way-in-time`, which says that there may be one all the same. On its way it keeps the
 ground free that it needs to come to a stand: it brakes before a body, a load, another vehicle or ground that has changed,
 waits up to 4 s, or 20 s for another vehicle that drives by or, of two in each other's way, goes first; then it looks for
@@ -554,9 +555,10 @@ driven thing: where a road helps, it comes onto it from the open ground, drives 
 into the next road where the two meet, and leaves it for the last stretch. Steered to a point on a road, it stands in its lane
 beside that point. A road counts as helping where the way by it is
 shorter than the way over the ground, a metre off the roads counted as three on them. In a road with no room for two of
-the thing side by side, and in one driven one way, it keeps to the middle; it never drives against one driven one way. Past what
-stands in its lane it goes aside, no farther than it has to, and back into the lane. With no way by the roads it looks for one as
-if there were none. On ground without roads nothing is different.
+the thing side by side, and in one driven one way, it keeps to the middle; by the roads it never drives against one driven one
+way. Past what stands in its lane it goes aside, first toward the middle of the road and no farther than it has to, and back
+into the lane. With no way by the roads, or none found soon, it looks for one as if there were none: that one knows no lanes and
+no directions. So does it where the way by the roads takes more than three times as long. On ground without roads nothing is different.
 Getting on and off is only while it stands still, and only where the rider could stand (`level`, `shallow`) or swim
 (`deep_water`): `dismount(entry, {moving, spot})` answers with the code `moving` or `no_footing` and a reason naming the
 spot (`door`, `stairs`, `ladder`, `blocked`). The cases are `tools/entry/cases/vehicle.json`.

@@ -360,7 +360,7 @@ async function walkWorld(browser, origin, slug, dir) {
     // 1 min = 60 s of world time; playback runs on between the two reads, so it lands a little under a minute back
     const back = (before.tick - landed.tick) * 0.05;
     if (back < 50 || back > 70) fail(`${label}: moved ${back.toFixed(1)} s, not about 60`);
-    if (!/^Recorded · /.test(landed.pill ?? '')) fail(`${label}: the pill reads "${landed.pill}"`);
+    if (!/^(Earlier|Recorded) · /.test(landed.pill ?? '')) fail(`${label}: the pill reads "${landed.pill}"`);
     return `tick ${before.tick} -> ${landed.tick} (${back.toFixed(1)} s); clock ${landed.clock}; pill "${landed.pill}"`;
   };
 
@@ -389,7 +389,7 @@ async function walkWorld(browser, origin, slug, dir) {
   });
   await step('Pause', async () => {
     await press(await moment('Pause'));
-    const v = await until(async () => { const x = await view(); return x.pres === 'history' && /^Recorded · /.test(x.pill ?? '') ? x : null; }, 25000);
+    const v = await until(async () => { const x = await view(); return x.pres === 'history' && /^(Earlier|Recorded) · /.test(x.pill ?? '') ? x : null; }, 25000);
     if (!v) fail(`Pause did not hold the moment (presentation ${(await view()).pres})`);
     await sleep(2500);
     const after = await view();

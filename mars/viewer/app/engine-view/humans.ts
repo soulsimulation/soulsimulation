@@ -58,6 +58,7 @@ import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armsOf, clamp01, contact, cu
 import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, downTime, kneelDrop, loadPosture, reachBend, reachDown, reachTurn, shoulderAt, SQUAT_HIP, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
 import { LOAD_REACH, stoopPosture, type Stoop } from './stoop.ts';
 import { groundFootLift } from './ground-foot-fit.ts';
+import { lowestOf } from './lowest-point.ts';
 import { flightOf, gaitAt, stairFootTarget, type Flight, type Gait } from './stair-gait.ts';
 import {measureStairRigContact,stairContactEnvelope,stairBearingRotation,type StairRigContact} from './stair-rig-contact.ts';
 import {stairSoleFit} from './stair-sole.ts';
@@ -3070,15 +3071,18 @@ function skinnedPoints(rig: Rig, stride: number, out: (p: THREE.Vector3, part: B
   });
 }
 
-/** Skinned vertices of a mesh (indices). */
-type VertexRefs = { mesh: THREE.SkinnedMesh; idx: number[] }[];
+/** Skinned vertices of a mesh (indices). Bodies of one template share the lists, so nothing may write to them. */
+type VertexRefs = { mesh: THREE.SkinnedMesh; idx: readonly number[] }[];
+/** The same while its lists are being gathered. */
+type GatheredRefs = { mesh: THREE.SkinnedMesh; idx: number[] }[];
 
-type StoredRefs={mesh:number;idx:number[]}[];
+type StoredRefs={mesh:number;idx:readonly number[]}[];
 type ShapeStamp={geometry:THREE.BufferGeometry;attributes:(THREE.BufferAttribute|THREE.InterleavedBufferAttribute)[];versions:number[]};
 type StandingShape={stamps:ShapeStamp[];front:ReturnType<typeof frontDepths>;body:StoredRefs;leg:Map<number,StoredRefs>;foot:Map<number,StoredRefs>;hand:Map<number,StoredRefs>};
 const standingShapes=new WeakMap<Template,StandingShape>();
 /** The same immutable template in Idle0 has the same surface measurements for every actor. Cache numbers and vertex
- * indices only: mesh references are rebound to this actor, never retained from the actor that first measured them.
+ * indices only: mesh references are rebound to this actor, never retained
+ * from the actor that first measured them.
  * Attribute replacement/version changes invalidate the cache (kit shape edits and geometry updates). */
 function standingShape(rig:Rig,limbSides:ReadonlyMap<THREE.Object3D,number>,measureFront:()=>ReturnType<typeof frontDepths>){
  const meshes:THREE.SkinnedMesh[]=[];
@@ -3091,13 +3095,13 @@ function standingShape(rig:Rig,limbSides:ReadonlyMap<THREE.Object3D,number>,meas
   return s.geometry===meshes[i].geometry&&s.attributes.length===a.length&&a.every((v,k)=>v===s.attributes[k]&&version(v)===s.versions[k]);
  });
  if(old&&matches){
-  const bind=(refs:StoredRefs):VertexRefs=>refs.map(r=>({mesh:meshes[r.mesh],idx:r.idx.slice()}));
+  const bind=(refs:StoredRefs):VertexRefs=>refs.map(r=>({mesh:meshes[r.mesh],idx:r.idx}));
   return{
    front:{...old.front,foot:old.front.foot.map(p=>[...p] as [number,number])},
    surf:{body:bind(old.body),leg:new Map([...old.leg].map(([side,r])=>[side,bind(r)])),foot:new Map([...old.foot].map(([side,r])=>[side,bind(r)])),hand:new Map([...old.hand].map(([side,r])=>[side,bind(r)]))},
   };
  }
- const front=measureFront(),surf=surfaceRefs(rig,limbSides),save=(refs:VertexRefs):StoredRefs=>refs.map(r=>({mesh:meshes.indexOf(r.mesh),idx:r.idx.slice()}));
+ const front=measureFront(),surf=surfaceRefs(rig,limbSides),save=(refs:VertexRefs):StoredRefs=>refs.map(r=>({mesh:meshes.indexOf(r.mesh),idx:r.idx}));
  standingShapes.set(rig.template,{
   stamps:meshes.map(m=>{const a=attributes(m);return{geometry:m.geometry,attributes:a,versions:a.map(version)};}),
   front:{...front,foot:front.foot.map(p=>[...p] as [number,number])},
@@ -3108,7 +3112,7 @@ function standingShape(rig:Rig,limbSides:ReadonlyMap<THREE.Object3D,number>,meas
 
 /** Foot and hand vertices of a rig, per side (+1 = the person's left: z < 0 with the holder at the origin facing +x). */
 function surfaceRefs(rig: Rig, limbSides: ReadonlyMap<THREE.Object3D, number>) {
-  const out: { leg: Map<number, VertexRefs>; foot: Map<number, VertexRefs>; hand: Map<number, VertexRefs>; body: VertexRefs } = { leg:new Map(), foot: new Map(), hand: new Map(), body: [] };
+  const out: { leg: Map<number, GatheredRefs>; foot: Map<number, GatheredRefs>; hand: Map<number, GatheredRefs>; body: GatheredRefs } = { leg:new Map(), foot: new Map(), hand: new Map(), body: [] };
   const p = V(), idx = new THREE.Vector4(), wt = new THREE.Vector4();
   rig.holder.updateMatrixWorld(true);
   rig.model.traverse((o) => {
@@ -3156,17 +3160,25 @@ export function restNeed(v: View, layout: string, bench: number, floor: number):
   const scored: { mesh: THREE.SkinnedMesh; i: number; n: number }[] = [];
   for (const r of v.surf.body ?? []) { let k = 0; eachSkinnedWorld([r], _vp, (p) => { const n = under(p.x, p.z) - p.y; scored.push({ mesh: r.mesh, i: r.idx[k++], n }); if (n > need) need = n; }); }
   scored.sort((a, b) => b.n - a.n);
-  const refs: VertexRefs = [];
+  const refs: GatheredRefs = [];
   for (const s of scored.slice(0, REST_KEEP)) { let r = refs.find((q) => q.mesh === s.mesh); if (!r) refs.push((r = { mesh: s.mesh, idx: [] })); r.idx.push(s.i); }
   v.restCache = { key, n: 0, refs };
   return need;
 }
-/** Lowest point (world y) of these vertices as rendered now (bone world matrices up to date). */
-function lowestY(refs: VertexRefs | undefined) {
+/** Lowest point (world y) of these vertices as rendered now (bone world matrices up to date): lowest-point.ts. */
+export function lowestY(refs: VertexRefs | undefined) {
   let low = Infinity;
-  eachSkinnedWorld(refs, _vp, (p) => { low = Math.min(low, p.y); });
+  for (const r of refs ?? []) low = Math.min(low, bonesOnly(r.mesh) ? lowestOf(r.mesh, r.idx) : lowestEach(r));
   return low;
 }
+/** The same, each vertex worked out whole: for a mesh with morphs, and what the test holds the other against. */
+export function lowestEach(r: VertexRefs[number]) {
+  let low = Infinity;
+  eachSkinnedWorld([r], _vp, (p) => { low = Math.min(low, p.y); });
+  return low;
+}
+/** Bones alone move its vertices. */
+const bonesOnly = (m: THREE.SkinnedMesh) => m.isSkinnedMesh && !(m.geometry.morphAttributes.position && m.morphTargetInfluences) && !!m.geometry.attributes.skinIndex;
 const _vp = new THREE.Vector3();
 /** PERF-PASSES: each vertex's world position as rendered now, exactly `mesh.getVertexPosition(i, out).applyMatrix4(mesh.matrixWorld)`
  *  (three 0.186's SkinnedMesh.applyBoneTransform, the same operations in the same order), but each bone's skinning
@@ -3180,7 +3192,7 @@ export function eachSkinnedWorld(refs: VertexRefs | undefined, out: THREE.Vector
 function eachSkinned(refs: VertexRefs | undefined, out: THREE.Vector3, each: (p: THREE.Vector3) => void, world:boolean) {
   for (const r of refs ?? []) {
     const m = r.mesh as THREE.SkinnedMesh, g = m.geometry;
-    if (!m.isSkinnedMesh || (g.morphAttributes.position && m.morphTargetInfluences) || !g.attributes.skinIndex) { for (const i of r.idx) {m.getVertexPosition(i,out);if(world)out.applyMatrix4(m.matrixWorld);each(out);} continue; }
+    if (!bonesOnly(m)) { for (const i of r.idx) {m.getVertexPosition(i,out);if(world)out.applyMatrix4(m.matrixWorld);each(out);} continue; }
     const bones = m.skeleton.bones, inverses = m.skeleton.boneInverses, pos = g.attributes.position, si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
     if (_skinMark.length < bones.length) _skinMark = new Uint32Array(bones.length * 2);
     while (_skinM.length < bones.length) _skinM.push(new THREE.Matrix4());

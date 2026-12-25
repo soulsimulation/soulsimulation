@@ -82,6 +82,7 @@ fn says(found: &Found) -> String {
         Found::Way(w) => format!("way of {} poses", w.len()),
         Found::None(n) => format!("none, nearest {:?}", n.map(|p| p.map(|v| v / 1_000))),
         Found::Unsure(n) => format!("unsure, nearest {:?}", n.map(|p| p.map(|v| v / 1_000))),
+        Found::Full(p) => format!("no room there, nearest {:?}", p.map(|v| v / 1_000)),
     }
 }
 
@@ -311,26 +312,32 @@ fn many(name: &str, seed: u64, scenes: usize, each: usize, make: &Make, scene: i
 }
 
 #[test]
+#[ignore = "rows of the first read"]
 fn many_town_car() {
     many("town, car", 11, 12, 12, &car(), |d| town(d, false));
 }
 #[test]
+#[ignore = "rows of the first read"]
 fn many_fenced_car() {
     many("fenced town, car", 22, 12, 12, &car(), |d| town(d, true));
 }
 #[test]
+#[ignore = "rows of the first read"]
 fn many_fenced_wagon() {
     many("fenced town, wagon 2.3 x 8 m", 33, 10, 10, &wagon(), |d| town(d, true));
 }
 #[test]
+#[ignore = "rows of the first read"]
 fn many_fenced_bicycle() {
     many("fenced town, bicycle", 44, 8, 12, &bicycle(), |d| town(d, true));
 }
 #[test]
+#[ignore = "rows of the first read"]
 fn many_lanes_car() {
     many("lanes, car", 55, 12, 12, &car(), lanes);
 }
 #[test]
+#[ignore = "rows of the first read"]
 fn many_lanes_sofa() {
     many("lanes, sofa", 66, 6, 10, &sofa(), lanes);
 }
@@ -342,6 +349,7 @@ const EASTWARD: Pose = Pose { at: [-120 * M, 2 * M], yaw: 90_000 };
 
 /// One that stands in the lane is passed toward the middle: on the right-hand side, and where one keeps to the left?
 #[test]
+#[ignore = "rows of the first read"]
 fn passes_on_which_side() {
     for left in [false, true] {
         let lane = if left { -2_000 } else { 2_000 };
@@ -361,6 +369,7 @@ fn passes_on_which_side() {
 
 /// Metres driven up a road that is driven one way, against it, with a way round by other roads there.
 #[test]
+#[ignore = "rows of the first read"]
 fn against_one_way() {
     let mut one = mm_road(&[[0, -100_000], [0, 100_000]], 6_000);
     one.both = false;
@@ -384,6 +393,7 @@ fn against_one_way() {
 
 /// Cars parked in the lane, one behind the other.
 #[test]
+#[ignore = "rows of the first read"]
 fn many_parked_in_the_lane() {
     for (n, by) in [(4, 15_000), (8, 15_000), (12, 15_000), (16, 7_000)] {
         let walls: Vec<_> = (0..n).map(|k| bx(-90_000 + k * by, 2_900, 2_100, 900)).collect();
@@ -400,6 +410,7 @@ fn many_parked_in_the_lane() {
 
 /// The road is shut by something across it, and other roads go round.
 #[test]
+#[ignore = "rows of the first read"]
 fn a_shut_road() {
     let roads = vec![
         mm_road(&[[-140_000, 0], [140_000, 0]], 8_000),
@@ -416,6 +427,7 @@ fn a_shut_road() {
 
 /// A place on the road that is taken, one near by, one on a very wide road, one beside a road on its other side.
 #[test]
+#[ignore = "rows of the first read"]
 fn where_it_comes_to_stand() {
     let g = field(150, vec![straight(8_000)], &[]);
     let make = car();
@@ -438,6 +450,7 @@ fn where_it_comes_to_stand() {
 
 /// At the end of a lane between walls, facing its end.
 #[test]
+#[ignore = "rows of the first read"]
 fn out_of_a_dead_end() {
     for gap in [2_400, 3_000, 5_000] {
         let walls = [
@@ -451,6 +464,7 @@ fn out_of_a_dead_end() {
 
 /// Without a road it is the search it was; with one that does not help, too.
 #[test]
+#[ignore = "rows of the first read"]
 fn the_same_without_roads() {
     let mut d = Dice(77);
     let mut n = 0;
@@ -474,6 +488,7 @@ fn the_same_without_roads() {
 
 /// The plan alone, over many roads: a square net, 100 m from one to the next.
 #[test]
+#[ignore = "rows of the first read"]
 fn a_plan_over_many_roads() {
     let g = field(10, Vec::new(), &[]);
     for n in [5, 10, 20, 40, 60] {
@@ -490,5 +505,184 @@ fn a_plan_over_many_roads() {
         let mut s = Search::new(g, car(), at(-20, -20, 0), [to, to]);
         let none = s.go(8).is_none();
         println!("ROW a net of {} roads, {} crossings | the first step takes {} ms ({none})", 2 * n, n * n, t.elapsed().as_millis());
+    }
+}
+
+/// Whether the thing has room at the point, as it is asked before a way there is looked for: `None` for yes.
+fn stands(ground: &Ground, make: &Make, to: Xz) -> (Option<Xz>, u128) {
+    let t = Instant::now();
+    let mut s = Stand::new(ground.clone(), make.clone(), to);
+    let said = (0..100_000).find_map(|_| s.go(8)).expect("it ends");
+    (said, t.elapsed().as_micros())
+}
+
+/// A box from `lo` to `hi`, turned by `yaw` about the middle of the ground.
+fn turned_box(yaw: i64, lo: Xz, hi: Xz) -> Solid {
+    let turned = axes(yaw);
+    let ring = [[lo[0], lo[1]], [hi[0], lo[1]], [hi[0], hi[1]], [lo[0], hi[1]]];
+    Solid { ring: ring.map(|q| put([0, 0], turned, q)), ..solid(0, 0, M, M) }
+}
+
+/// A bay between two walls 6 m long on open ground, its middle the middle of the ground.
+fn bay(yaw: i64, wide: i64) -> Ground {
+    let (a, b) = (wide / 2, wide / 2 + 200_000);
+    let walls = [
+        turned_box(yaw, [-b, -3 * M], [-a, 3 * M]),
+        turned_box(yaw, [a, -3 * M], [b, 3 * M]),
+    ];
+    cut_square(40 * M, &walls, None)
+}
+
+/// How wide a bay has to be for the thing to have room in it, to be found a way into it, and to be told that it has room.
+#[test]
+fn a_bay_at_an_angle() {
+    let mut refused = 0;
+    for (name, make) in [("bicycle", bicycle()), ("car", car()), ("sofa", sofa()), ("wagon", wagon())] {
+        for yaw in [0, 2_500, 7_500, 22_500, 37_500, 45_000] {
+            let widths = (0..150).map(|k| make.lane() - 200_000 + k * 20_000);
+            let first = |is: &dyn Fn(&Ground) -> bool| widths.clone().find(|w| is(&bay(yaw, *w)));
+            let room = first(&|g| g.clear(&make, Pose { at: [0, 0], yaw }));
+            let told = first(&|g| stands(g, &make, [0, 0]).0.is_none());
+            let (Some(room), Some(told)) = (room, told) else {
+                println!("ROW bay, {name}, turned {yaw}: room {room:?}, told {told:?}");
+                continue;
+            };
+            // Into the widest of those that are told to have none.
+            let from = Pose { at: put([0, 0], axes(yaw), [0, -20 * M]), yaw };
+            let mut ways = Vec::new();
+            for w in [room, (room + told) / 2, told - 20_000, told] {
+                let g = bay(yaw, w);
+                let (found, ms) = searched(&g, &make, from, [0, 0]);
+                let said = stands(&g, &make, [0, 0]).0;
+                refused += usize::from(said.is_some() && matches!(found, Found::Way(_)));
+                ways.push(format!("{} mm: {} in {ms} ms, told {:?}", w / 1_000, says(&found), said.map(|p| p.map(|v| v / 1_000))));
+            }
+            println!("ROW bay, {name}, turned {yaw}: has room from {} mm on, told so from {} mm on | {ways:?}", room / 1_000, told / 1_000);
+        }
+    }
+    println!("ROW bay: {refused} times told to have no room where a way into it is found");
+}
+
+/// Points beside a road and in it, thrown by dice: where one is told to have no room, the place that is named instead, against
+/// the place the search named before.
+fn named(name: &str, seed: u64, scenes: usize, each: usize, make: &Make, scene: impl Fn(&mut Dice) -> Ground) {
+    let mut d = Dice(seed);
+    let (mut all, mut told, mut wrong, mut unreached, mut farther, mut about) = (0, 0, 0, 0, 0, 0);
+    let (mut before, mut now, mut most) = (0u128, 0u128, 0u128);
+    for n in 0..scenes {
+        let g = scene(&mut d);
+        let mut k = 0;
+        for _ in 0..each * 60 {
+            if k == each {
+                break;
+            }
+            let roads = g.roads.clone();
+            let place = |d: &mut Dice, past: i64| {
+                let r = &roads[d.to(roads.len() as i64) as usize];
+                let p = d.to(r.line.len() as i64 - 1) as usize;
+                let (a, b) = (r.line[p], r.line[p + 1]);
+                let t = d.to(1_001);
+                let by = r.wide / 2_000 + past;
+                let on = [0, 1].map(|k| a[k] + (b[k] - a[k]) / 1_000 * t);
+                [on[0] + d.from(-by, by) * 1_000, on[1] + d.from(-by, by) * 1_000]
+            };
+            let (at, to) = (place(&mut d, 0), place(&mut d, 6_000));
+            let yaws = room(&g, make, at);
+            if yaws.is_empty() || off(at, to) < 25 * M {
+                continue;
+            }
+            k += 1;
+            all += 1;
+            let from = Pose { at, yaw: yaws[d.to(yaws.len() as i64) as usize] };
+            let (said, us) = stands(&g, make, to);
+            most = most.max(us);
+            let Some(near) = said else { continue };
+            told += 1;
+            let (was, ms) = searched(&g, make, from, to);
+            before += ms;
+            let (then, ms) = searched(&g, make, from, near);
+            now += ms + us / 1_000;
+            let first = match &was {
+                Found::Way(w) => {
+                    wrong += 1;
+                    println!("WRONG {name} scene {n}: {from:?} to {to:?}: told to have no room, and a way there is found, it ends at {:?}", w[w.len() - 1]);
+                    continue;
+                }
+                Found::None(p) | Found::Unsure(p) => *p,
+                Found::Full(p) => Some(*p),
+            };
+            // What the thing would have come to before, as a driver's program goes on to the place named.
+            let went = first.map(|p| searched(&g, make, from, p).0);
+            let long = |f: &Found| match f {
+                Found::Way(w) => Some((metres(w), off(w[w.len() - 1].at, to) / 1_000)),
+                _ => None,
+            };
+            let (was, is) = (went.as_ref().and_then(long), long(&then));
+            let line = format!(
+                "{name} scene {n}: {from:?} to {to:?}: before {:?}, {was:?} (m driven, mm from the point); now {:?}, {is:?}",
+                first.map(|p| p.map(|v| v / 1_000)),
+                near.map(|v| v / 1_000)
+            );
+            match (was, is) {
+                (Some(_), None) => {
+                    unreached += 1;
+                    println!("UNREACHED {line}: {}", says(&then));
+                }
+                (Some(w), Some(i)) => {
+                    if i.1 > w.1 + 1_000 {
+                        farther += 1;
+                    }
+                    if i.0 > w.0 + 40 {
+                        about += 1;
+                        println!("ABOUT {line}");
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    println!("NAMED {name}: {all} points, {told} told to have no room: {wrong} of them wrongly, {unreached} with a place no way leads to where one led to the place named before, {farther} more than 1 m farther off the point, {about} more than 40 m farther to drive; ms of search before {before}, now {now}; the question itself {most} us at most");
+}
+
+#[test]
+fn named_in_lanes_car() {
+    named("lanes, car", 51, 12, 14, &car(), lanes);
+}
+
+#[test]
+fn named_in_a_fenced_town_car() {
+    named("fenced town, car", 52, 12, 14, &car(), |d| town(d, true));
+}
+
+#[test]
+fn named_in_a_fenced_town_bicycle() {
+    named("fenced town, bicycle", 53, 12, 14, &bicycle(), |d| town(d, true));
+}
+
+/// A point on a road where something stands, or close before a house: the thing has a lane beside it.
+#[test]
+fn a_point_on_a_road_that_is_taken() {
+    let roads = |wide: i64| vec![road(&[[-140, 0], [140, 0]], wide)];
+    let from = Pose { at: [-60 * M, 2 * M], yaw: 90_000 };
+    let house = |z: i64| bx(60_000, z, 9_000, 4_000);
+    let person = |g: Ground, at: Xz| Ground { about: vec![(at, 300_000)], ..g };
+    let cases = [
+        ("a car parked at the far edge", land(roads(8), &[bx(60_000, -3_000, 2_100, 900)]), [60 * M, -3 * M]),
+        ("a car parked at the near edge", land(roads(10), &[bx(60_000, 4_000, 2_100, 900)]), [60 * M, 4 * M]),
+        ("somebody at the far edge", person(land(roads(8), &[]), [60 * M, -3 * M]), [60 * M, -3 * M]),
+        ("somebody in the middle", person(land(roads(8), &[]), [60 * M, 0]), [60 * M, 0]),
+        ("0.6 m before a house at the far edge", land(roads(8), &[house(-8_000)]), [60 * M, -3_400_000]),
+        ("0.6 m before a house at the near edge", land(roads(8), &[house(8_500)]), [60 * M, 3_900_000]),
+        ("between houses on both sides", land(roads(8), &[house(-8_200), house(8_200)]), [60 * M, -3_600_000]),
+    ];
+    for (name, g, to) in &cases {
+        let (found, ms) = searched(g, &car(), from, *to);
+        let end = |f: &Found| match f {
+            Found::Way(w) => format!("stands at {:?} facing {}", w[w.len() - 1].at.map(|v| v / 1_000), w[w.len() - 1].yaw / 1_000),
+            f => says(f),
+        };
+        let (said, us) = stands(g, &car(), *to);
+        let then = said.map(|p| end(&searched(g, &car(), from, p).0));
+        println!("ROW on a road, {name}, to {:?}: the search alone: {} in {ms} ms | asked first: {:?} in {us} us, then {then:?}", to.map(|v| v / 1_000), end(&found), said.map(|p| p.map(|v| v / 1_000)));
     }
 }

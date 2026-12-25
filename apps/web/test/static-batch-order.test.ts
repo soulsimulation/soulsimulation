@@ -8,7 +8,7 @@ import { MaterialLib } from '../src/gen-mesh/materials.ts';
 import '../src/gen-mesh/areas.mesh.ts';
 import { mergedRealismAttributes, mergedRealismMaterial } from '../src/WorldEdenRealism.ts';
 import { WebGLRenderLists } from 'three/src/renderers/webgl/WebGLRenderLists.js';
-import { drapeArea, Soup, soupMesh, type RGB } from '../src/gen-mesh/soup.ts';
+import { drapeArea, layerOf, Soup, soupMesh, type RGB } from '../src/gen-mesh/soup.ts';
 import { StaticBatchOwner } from '../src/rendering/StaticBatchOwner.ts';
 
 // Painted grounds lie at one height, so where two overlap the one drawn last is the one that is seen. A wide one shares its
@@ -64,6 +64,29 @@ test('grounds with and without an index merge into one piece, and the last made 
   owner.dispose();
 });
 
+/** A ground whose layer comes from when it was laid, then from its size. */
+function layer(born: number, x: number, z: number, wide: number, deep: number, color: RGB): Ground & { born: number; m2: number; over: (x: number, z: number) => boolean } {
+  const soup = new Soup(), poly: [number, number][] = [[x - wide, z - deep], [x + wide * 0.8, z - deep * 0.9], [x + wide, z + deep], [x - wide * 0.7, z + deep * 0.8]]; drapeArea(soup, poly, 1.5, (a, b) => land(a, b) + Math.sin(a * 2.1) * Math.cos(b * 1.7) * 0.05, 0.02, () => color);
+  const inside = (px: number, pz: number) => { let c = false; for (let i = 0, k = 3; i < 4; k = i++) if ((poly[i][1] > pz) !== (poly[k][1] > pz) && px < (poly[k][0] - poly[i][0]) * (pz - poly[i][1]) / (poly[k][1] - poly[i][1]) + poly[i][0]) c = !c; return c; };
+  return { born, m2: wide * deep, mesh: soupMesh(soup, `laid at ${born}`, { shadow: false, layer: layerOf(poly, born) })!, at: [x, z], half: wide, color, over: inside };
+}
+test('grounds whose outlines cross: the later laid lies on the earlier, of one step the smaller on the wider, drawn alone or as one piece', async () => {
+  const base = layer(16_661, 0, 0, 130, 90, [1, 0, 0]), dark = (x = 60) => layer(4_881_848, x, 10, 120, 70, [0, 1, 0]), heart = layer(4_881_848, 70, 15, 40, 60, [0, 0, 1]), tile = layer(48_157, 95, 60, 50, 60, [1, 1, 0]);
+  // in no order at all, as a world lists its things; then the dark one is moved (made anew), then taken away
+  for (const now of [[heart, dark(), tile, base], [tile, dark(-40), base, heart], [heart, base, tile]]) {
+    const scene = new THREE.Scene(), roots = now.map((g) => { const r = new THREE.Group(); r.add(g.mesh); scene.add(r); return r; }), points: [number, number][] = [], top: RGB[] = [];
+    for (let i = 0; i < 400; i++) { const x = -150 + (i * 137.31) % 320, z = -110 + (i * 61.77) % 240, on = now.filter((g) => g.over(x, z)).sort((a, b) => b.born - a.born || a.m2 - b.m2); if (on.length < 2) continue; points.push([x, z]); top.push(on[0].color); }
+    assert.ok(points.length > 20, `${points.length} places with two or more`);
+    for (const [side, eye] of Object.entries(EYES)) assert.deepEqual(seen(scene, eye, points), top, `each drawn alone, from the ${side}`);
+    const owner = new StaticBatchOwner(scene, { cellSize: 512, maxMergedBytes: 64 * 1024 * 1024, maxWorkingBytes: 128 * 1024 * 1024 }); await owner.prepare(roots, { generation: 1, sharePlainMaterials: true, incremental: true, hideWholeRoots: true });
+    assert.equal(owner.inspection().batches, 1); assert.equal(owner.inspection().batchedMeshes, now.length); for (const [side, eye] of Object.entries(EYES)) owner.withRender(() => assert.deepEqual(seen(scene, eye, points), top, `as one piece, from the ${side}`)); owner.dispose();
+  }
+});
+test('the layer of a ground: between 0 and 1, a step later always over, in one step a ten-thousandth smaller already over', () => {
+  const square = (side: number): [number, number][] => [[0, 0], [side, 0], [side, side], [0, side]];
+  for (const born of [0, 1, 48_157, 4_881_848, 2 ** 31]) { const o = layerOf(square(300), born); assert.ok(o > 0 && o < 1); assert.ok(layerOf(square(4000), born + 1) > layerOf(square(0.5), born)); assert.ok(layerOf(square(299.98), born) > o, `${born}`); }
+});
+
 test('plain things without any index stay without one, and a few small ones with and without share a 16-bit one', async () => {
   const material = new THREE.MeshStandardMaterial({ color: 0x884422 }), box = (x: number, plain: boolean) => { const g = new THREE.BoxGeometry(), m = new THREE.Mesh(plain ? g.toNonIndexed() : g, material); m.position.x = x; return m; };
   for (const [kinds, index] of [[[true, true], null], [[true, false, true], Uint16Array]] as const) {
@@ -87,18 +110,28 @@ const kit = () => {
   (w.state as { ground?: { palette?: string } }).ground = { palette: 'meadow' }; return w;
 };
 const lib = new MaterialLib();
-function lawn(w: WorldModel, name: string, x: number, z: number, side: number, material: string, color: string): Ground {
-  const h = side / 2, r = applyBatch(w, { ops: [{ op: 'place', def: 'core/lawn@1', name, shape: { area: [[x - h, z - h], [x + h, z - h], [x + h, z + h], [x - h, z + h]] }, params: { material, color, edge: 0 } as never }] }, 'god', 1);
+function lawn(w: WorldModel, name: string, x: number, z: number, side: number, material: string, color: string, stripes = false): Ground {
+  const h = side / 2, r = applyBatch(w, { ops: [{ op: 'place', def: 'core/lawn@1', name, shape: { area: [[x - h, z - h], [x + h, z - h], [x + h, z + h], [x - h, z + h]] }, params: { material, color, edge: 0, stripes } as never }] }, 'god', 1);
   assert.equal(r.result.accepted, true, JSON.stringify(r.result));
+  return { mesh: built(w, name), at: [x, z], half: h, color: [+(color === '#ff0000'), +(color === '#00ff00'), +(color === '#0000ff')] };
+}
+function built(w: WorldModel, name: string): THREE.Mesh {
   const e = w.get(name)!, def = w.resolvedDef(e.def)!, ctx: MeshCtx = { def, entity: e, params: { ...(e.params ?? {}) } as never, args: {}, baked: w.bake(def, e.params ?? {}, e.seed ?? 0, e.shape), model: w, materials: lib, tint: (_k, f) => f };
-  const mesh = meshFor(def)!.build(ctx) as THREE.Mesh; return { mesh, at: [x, z], half: h, color: [+(color === '#ff0000'), +(color === '#00ff00'), +(color === '#0000ff')] };
+  return meshFor(def)!.build(ctx) as THREE.Mesh;
+}
+const hue = (c: RGB): RGB => { const most = Math.max(...c); return c.map((v) => +(v > 0 && v === most)) as RGB; };
+/** The grounds as the page lists them, merged with `megabytes` of room: how many pieces, and what is seen at some points. */
+async function drawn(meshes: THREE.Mesh[], megabytes = 64) {
+  const scene = new THREE.Scene(), roots = meshes.map((m) => { const root = new THREE.Group(); root.add(m.clone()); scene.add(root); return root; }), room = megabytes * 1024 * 1024, owner = new StaticBatchOwner(scene, { cellSize: 96, maxMergedBytes: room, maxWorkingBytes: 2 * room });
+  await owner.prepare(roots, { generation: 1, sharePlainMaterials: true, shaderMerge, incremental: true, hideWholeRoots: true, budgetPolicy: 'partial-cells/1' });
+  return { pieces: owner.inspection().batches, at(eye: THREE.Vector3, points: [number, number][]) { let out: RGB[] = []; owner.withRender(() => { out = seen(scene, eye, points).map(hue); }); return out; } };
 }
 const shaderMerge = { material: mergedRealismMaterial, attributes: (copy: THREE.BufferGeometry, mesh: THREE.Mesh, to: THREE.Matrix4) => mergedRealismAttributes(copy, mesh, to) };
 
 for (const material of ['grass', 'moss']) test(`a small ${material} ground on a wide one lies on top from every side on Eden's meadow too`, async () => {
-  // two of 40,000 m² with an index, two small ones on them without; 37,500 m² is where the index begins
+  // Every lawn shares its corners now (#10581); the two small ones are given without an index, as other makers' things can come.
   const w = kit(), made = [lawn(w, 'west', -110, 60, 200, material, '#ff0000'), lawn(w, 'east', 110, -60, 200, material, '#00ff00'), lawn(w, 'small-west', -95, 75, 40, material, '#0000ff'), lawn(w, 'small-east', 80, -40, 40, material, '#0000ff')];
-  assert.deepEqual(made.map((g) => !!g.mesh.geometry.index), [true, true, false, false]); assert.ok(made.every((g) => /^meadow lawn turf/.test((g.mesh.material as THREE.Material).name)));
+  assert.ok(made.every((g) => g.mesh.geometry.index)); for (const g of made.slice(2)) g.mesh.geometry = g.mesh.geometry.toNonIndexed(); assert.ok(made.every((g) => /^meadow lawn turf/.test((g.mesh.material as THREE.Material).name)));
   const scene = new THREE.Scene(), roots = made.map((g) => { const r = new THREE.Group(); r.add(g.mesh); scene.add(r); return r; }), room = 64 * 1024 * 1024;
   const prepare = async (owner: StaticBatchOwner, generation = 1) => { await owner.prepare(roots, { generation, sharePlainMaterials: true, shaderMerge, incremental: true, hideWholeRoots: true, budgetPolicy: 'partial-cells/1' }); return owner.inspection(); };
   const owner = new StaticBatchOwner(scene, { cellSize: 512, maxMergedBytes: room, maxWorkingBytes: 2 * room }), kept = await prepare(owner);
@@ -108,7 +141,6 @@ for (const material of ['grass', 'moss']) test(`a small ${material} ground on a 
     const x = g.at[0] + u * g.half, z = g.at[1] + v * g.half; points.push([x, z]);
     last.push(made.findLast((o) => Math.abs(x - o.at[0]) < o.half && Math.abs(z - o.at[1]) < o.half)!.color);
   }
-  const hue = (c: RGB): RGB => { const most = Math.max(...c); return c.map((v) => +(v > 0 && v === most)) as RGB; };
   for (const [side, eye] of Object.entries(EYES)) owner.withRender(() => assert.deepEqual(seen(scene, eye, points).map(hue), last, `seen from the ${side}`));
   const g = (owner.group.children[0] as THREE.Mesh).geometry, corners = made.reduce((n, { mesh: { geometry: o } }) => n + (o.index?.count ?? o.attributes.position.count), 0);
   assert.equal(g.index!.count, corners); assert.ok(g.attributes.edenMerged && g.attributes.edenMergedS);
@@ -118,4 +150,23 @@ for (const material of ['grass', 'moss']) test(`a small ${material} ground on a 
   const own = made.reduce((n, { mesh: { geometry: o } }) => n + Object.values(o.attributes).reduce((m, a) => m + a.array.byteLength, 0) + (o.index?.array.byteLength ?? 0), 0);
   const tight = new StaticBatchOwner(scene, { cellSize: 512, maxMergedBytes: own, maxWorkingBytes: 2 * room }), none = await prepare(tight);
   assert.equal(none.batches, 0); assert.equal(none.workingGeometryPeakBytes, 0); tight.dispose();
+});
+
+test('a ground whose colour is changed stays where it was laid, though the page draws it anew and lists it last', async () => {
+  const w = kit(), wide = lawn(w, 'wide', 0, 0, 200, 'grass', '#ff0000'), small = lawn(w, 'small', 30, 20, 40, 'grass', '#0000ff'), id = w.get('wide')!.id, before = wide.mesh.renderOrder;
+  const r = applyBatch(w, { ops: [{ op: 'set', id, params: { color: '#00ff00' } as never }] }, 'god', 9_000); assert.equal(r.result.accepted, true, JSON.stringify(r.result));
+  const again = built(w, 'wide'); assert.equal(again.renderOrder, before, 'the world still says when it was laid'); assert.ok(small.mesh.renderOrder > before);
+  const shown = await drawn([small.mesh, again]); assert.equal(shown.pieces, 1);
+  for (const [side, eye] of Object.entries(EYES)) assert.deepEqual(shown.at(eye, [[30, 20], [44, 6], [-60, 50]]), [[0, 0, 1], [0, 0, 1], [0, 1, 0]], `seen from the ${side}`);
+});
+
+test('grounds of different surfaces lie as they were laid, whatever is merged with what', async () => {
+  const w = kit(), make = (name: string, x: number, z: number, side: number, material: string, color: string, stripes = false) => lawn(w, name, x, z, side, material, color, stripes);
+  // far off, first: a meadow lawn, so that the piece of the meadow lawns begins under everything
+  const off = make('off', 300, 0, 60, 'grass', '#ff0000'), sand = make('sand', 0, 0, 200, 'sand', '#00ff00'), grass = make('on-sand', 30, 20, 60, 'grass', '#0000ff'), striped = make('striped', 30, 20, 20, 'grass', '#ff0000', true), aside = make('aside', -300, 0, 60, 'sand', '#00ff00');
+  assert.notEqual(striped.mesh.material, grass.mesh.material);
+  const all = [off, sand, grass, striped, aside], points: [number, number][] = [[300, 10], [-60, 50], [50, 40], [32, 24], [-300, 10]], want = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 0, 0], [0, 1, 0]];
+  for (const list of [all, [...all].reverse(), [grass, off, aside, striped, sand]]) for (const room of [64, 0.7, 0.05]) { const shown = await drawn(list.map((g) => g.mesh), room); for (const [side, eye] of Object.entries(EYES)) assert.deepEqual(shown.at(eye, points), want, `${shown.pieces} pieces, seen from the ${side}`); if (room === 64) assert.ok(shown.pieces >= 1); }
+  // nothing between them: grounds that touch nothing of another surface stay together in one piece each
+  const apart = kit(), rows = [0, 1, 2, 3, 4, 5].map((i) => { const g = lawn(apart, `row-${i}`, i * 60, 0, 40, i % 2 ? 'sand' : 'grass', '#ff0000'); return g.mesh; }); assert.equal((await drawn(rows)).pieces, 2);
 });

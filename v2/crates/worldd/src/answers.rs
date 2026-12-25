@@ -10900,6 +10900,10 @@ impl Clock {
             let r = match (self.engine.as_mut(), self.bodies.as_mut()) {
                 (Some(e), Some(b)) => {
                     e.controller_tick = Some(b.runner.tick);
+                    // #4932: whoever is on the way into what is steered, for its driver to wait for.
+                    if let (engine::Verb::Steer, Some(t)) = (a.verb, a.target) {
+                        e.steer_leaves(t, self.forms.forms.comers(t).collect());
+                    }
                     e.act_told(
                         self.replica.tree(),
                         &mut b.runner.controller,

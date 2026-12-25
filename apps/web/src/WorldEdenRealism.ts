@@ -364,9 +364,10 @@ export type BuildingStyle={role:1|2|3|4|5|6|7;wall:number;roof:number;baseY:numb
 const realismTime={value:0};
 /** Scene seconds for animated finishes (water ripples). Wraps to keep float precision. */
 export function setRealismTime(seconds:number){if(Number.isFinite(seconds))realismTime.value=seconds%3600;}
-/** Derivative bump from the procedural height (three's bumpmap formulation), no tangents or maps needed. */
+/** Derivative bump from the procedural height (three's bumpmap formulation), no tangents or maps needed. A triangle without a width
+ *  has no slope: det and grad are zero there, and `normalize` of nothing is no number, a white or black point (#10695). */
 const BUMP=/* glsl */`if(edenBumpAmt>0.){vec3 sx=dFdx(-vViewPosition),sy=dFdy(-vViewPosition),r1=cross(sy,normal),r2=cross(normal,sx);float det=dot(sx,r1);
- vec3 grad=sign(det)*(dFdx(edenBump)*r1+dFdy(edenBump)*r2);normal=normalize(abs(det)*normal-grad*edenBumpAmt);}`;
+ vec3 grad=sign(det)*(dFdx(edenBump)*r1+dFdy(edenBump)*r2);vec3 bent=abs(det)*normal-grad*edenBumpAmt;if(dot(bent,bent)>0.)normal=normalize(bent);}`;
 type CompileShader=Parameters<THREE.Material['onBeforeCompile']>[0];
 function patchShader(shader:CompileShader,uniforms:Record<string,THREE.IUniform>,god=false,facade=false){
  Object.assign(shader.uniforms,uniforms);shader.uniforms.edenTime=realismTime;shader.uniforms.edenRealismU=shader.uniforms.edenRealism;shader.uniforms.edenStyleU=shader.uniforms.edenStyle;const head=(god?'#define EDEN_GOD_SURFACE\n':'')+(facade?'#define EDEN_FACADE\n':'');

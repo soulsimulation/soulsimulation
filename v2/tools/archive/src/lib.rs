@@ -32,14 +32,16 @@ use std::thread::JoinHandle;
 
 use directoryd::directory::store::{Store, Tag, When};
 use miniz_oxide::deflate::compress_to_vec;
-use miniz_oxide::inflate::decompress_to_vec_with_limit;
+use miniz_oxide::inflate::stream::{InflateState, inflate};
+use miniz_oxide::inflate::{TINFLStatus, decompress_to_vec_with_limit};
+use miniz_oxide::{DataFormat, MZFlush, MZStatus};
 use replica::audience::{REFERENCE, WORDS};
 use replica::effects::{Effect, Header, Part, Refusal, State, read_id};
 use replica::encode::{Name, Value, decode, encode};
 use replica::history::events::{ClosedKinds, HOUR, Indexer, KeptFields, PUBLIC, YEAR_DAYS};
 use replica::history::shown::Shown;
 use replica::history::{Bundle, DAY, DayIndex, WINDOW_LEAST, day_of, public_snapshot};
-use replica::ids::{Hash, Id, sha256};
+use replica::ids::{Hash, Id, Sha256, sha256};
 use replica::kinds::defined::defines;
 use replica::stream::far::File;
 use replica::stream::named::Named;
@@ -159,7 +161,7 @@ impl Segment {
             return refuse("archive-crc", "the checksum does not match the bytes");
         }
         decompress_to_vec_with_limit(z, INFLATE_MOST)
-            .or_else(|e| refuse("archive-inflate", format!("{e:?}")))
+            .or_else(|e| refuse("archive-inflate", format!("{:?}", e.status)))
     }
 
     pub fn read(bytes: &[u8]) -> R<Segment> {
@@ -953,6 +955,10 @@ pub struct Bundler {
     stale: bool,
     /// The large grounds, which the public's copy names in place of their tiles (#10197); none before the first entry.
     grounds: Option<Named>,
+    /// The start of the window left out last, as too large ([`Bundler::fitting`]).
+    left_out: Option<i64>,
+    /// The windows left out that [`Archiver::left_out`] has not given yet.
+    unsaid: Vec<i64>,
 }
 
 impl Bundler {
@@ -970,6 +976,8 @@ impl Bundler {
             public: None,
             stale: false,
             grounds: None,
+            left_out: None,
+            unsaid: Vec::new(),
         }
     }
 
@@ -1000,6 +1008,8 @@ impl Bundler {
             public: None,
             stale: false,
             grounds: None,
+            left_out: None,
+            unsaid: Vec::new(),
         })
     }
     /// A bundler not yet fed, to tell nothing of what is inside a thing of a `closed` kind (#8861).
@@ -1059,6 +1069,19 @@ impl Bundler {
         }
     }
 
+    /// `made`, unless it is larger than a stored bundle may be: none could read it, and a world ended at each start on one
+    /// that was stored. That window is left out of the history, and not made again while it is open, for a window only
+    /// grows. Those around it stand alone, each with the whole public state at its start.
+    fn fitting(&mut self, made: Option<Bundle>) -> Option<Bundle> {
+        let made = made?;
+        if made.bytes().len() <= BUNDLE_MOST {
+            return Some(made);
+        }
+        self.left_out = Some(made.start);
+        self.unsaid.push(made.start);
+        None
+    }
+
     fn projected(&self, header: &Header, state: &State) -> R<Value> {
         let public = self.redactions.scrub(project(header, state)?);
         replica::stream::public::validate_projection(header, &public)?;
@@ -1066,7 +1089,9 @@ impl Bundler {
     }
     /// The window as a bundle, read in place: the open one is published every few seconds (M20, #5554).
     fn close_based(&self, header: &Header, open: &BasedWindow) -> R<Option<Bundle>> {
-        if open.rows.is_empty() && open.view.output().records.is_empty() {
+        if self.left_out == Some(open.start)
+            || open.rows.is_empty() && open.view.output().records.is_empty()
+        {
             return Ok(None);
         }
         let terminal = open
@@ -1231,7 +1256,8 @@ impl Bundler {
                             let old = public.value()?;
                             let observed_digest = public.digest();
                             if let Some(open) = mode.open.take() {
-                                done.extend(self.close_based(header, &open)?);
+                                let made = self.close_based(header, &open)?;
+                                done.extend(self.fitting(made));
                             }
                             mode.open = Some(BasedWindow {
                                 start,
@@ -1280,10 +1306,11 @@ impl Bundler {
             return Ok(None);
         };
         let out = view.output();
-        if out.records.is_empty() {
+        if out.records.is_empty() || self.left_out == Some(start) {
             return Ok(None);
         }
-        Bundle::new(h.hash().to_bytes(), start, WINDOW, snapshot, out.to_value()).map(Some)
+        let made = Bundle::new(h.hash().to_bytes(), start, WINDOW, snapshot, out.to_value())?;
+        Ok(self.fitting(Some(made)))
     }
 
     /// Feeds one record (a T6 part, named by `header`); returns the bundles it closed.
@@ -1324,14 +1351,22 @@ impl Bundler {
         Ok(done)
     }
 
-    /// The open window as a bundle, left open: a running world's latest minute, published before it closes.
-    pub fn open_bundle(&self) -> R<Option<Bundle>> {
+    /// The open window as a bundle, left open: a running world's latest minute, published before it closes. None where
+    /// it is left out ([`Bundler::fitting`]).
+    pub fn open_bundle(&mut self) -> R<Option<Bundle>> {
+        let made = self.clone_open()?;
+        Ok(self.fitting(made))
+    }
+    fn clone_open(&self) -> R<Option<Bundle>> {
         if self.based.is_some() {
             return self.clone_based_open();
         }
         let (Some((start, snapshot, view)), Some(h)) = (&self.open, &self.header) else {
             return Ok(None);
         };
+        if self.left_out == Some(*start) {
+            return Ok(None);
+        }
         let out = view.output();
         if out.records.is_empty() {
             return Ok(None);
@@ -1355,7 +1390,7 @@ impl Bundler {
     /// Closes the open window (at shutdown).
     pub fn finish(&mut self) -> R<Option<Bundle>> {
         if self.based.is_some() {
-            return self.clone_based_open();
+            return self.open_bundle();
         }
         self.close()
     }
@@ -1371,10 +1406,45 @@ pub fn bundle_stored(b: &Bundle) -> Vec<u8> {
     compress_to_vec(b.bytes(), 6)
 }
 
+/// The refusal of a stored bundle that is whole and holds more than one may: an older build's, for none is made now
+/// ([`Bundler::fitting`]). A start passes over it; a damaged one, `history-inflate`, ends it.
+pub const TOO_LARGE: &str = "history-too-large";
+
 /// A bundle's bytes from its stored bytes, inflated up to a limit; check them by the hash its index names.
 pub fn bundle_body(stored: &[u8]) -> R<Vec<u8>> {
-    decompress_to_vec_with_limit(stored, BUNDLE_MOST)
-        .or_else(|e| refuse("history-inflate", format!("{e:?}")))
+    bundle_body_named(stored, None)
+}
+
+/// [`bundle_body`], of a bundle whose key says its SHA-256, in hex. Only one that reaches the limit is asked for it: it
+/// is [`TOO_LARGE`] when it is whole and the one its key names, else as damaged as any other.
+pub fn bundle_body_named(stored: &[u8], named: Option<&str>) -> R<Vec<u8>> {
+    // Of the fault only its name is said: it holds all that was inflated too.
+    let fault = match decompress_to_vec_with_limit(stored, BUNDLE_MOST) {
+        Ok(body) => return Ok(body),
+        Err(e) => e.status,
+    };
+    let is = |hash: [u8; 32]| named.is_none_or(|n| replica::encode::to_hex(&hash) == n);
+    if fault == TINFLStatus::HasMoreOutput && inflated_hash(stored).is_some_and(is) {
+        return refuse(TOO_LARGE, format!("it holds more than {BUNDLE_MOST} bytes"));
+    }
+    refuse("history-inflate", format!("{fault:?}"))
+}
+
+/// The SHA-256 of what `stored` inflates to, however much, a piece at a time and none kept; none when it is damaged or
+/// ends too early.
+fn inflated_hash(stored: &[u8]) -> Option<[u8; 32]> {
+    let mut state = InflateState::new_boxed(DataFormat::Raw);
+    let (mut rest, mut piece, mut hash) = (stored, vec![0; 1 << 16], Sha256::default());
+    loop {
+        let did = inflate(&mut state, rest, &mut piece, MZFlush::None);
+        hash.update(&piece[..did.bytes_written]);
+        rest = &rest[did.bytes_consumed..];
+        match did.status {
+            Ok(MZStatus::StreamEnd) => return Some(hash.finish()),
+            Ok(_) if did.bytes_written + did.bytes_consumed > 0 => {}
+            _ => return None,
+        }
+    }
 }
 
 /// The start of a bundle stored under its content's hash, `<start>-<hash>`; none of one under its start alone.
@@ -2219,6 +2289,11 @@ impl<S: Store> Archiver<S> {
             self.feed_public(n, &bytes)?;
         }
         self.packer.push(n, bytes)
+    }
+
+    /// The starts of the minutes too large for the public history, and so left out of it, since the last call.
+    pub fn left_out(&mut self) -> Vec<i64> {
+        std::mem::take(&mut self.bundler.unsaid)
     }
 
     /// Closes what is open: the object, the window and the day's index.
