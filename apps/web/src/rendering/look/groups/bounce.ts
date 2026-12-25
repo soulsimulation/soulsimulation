@@ -1,7 +1,7 @@
 // #9945: light from surfaces the sun and the lamps fall on. The ground around the viewer is lit in a small map of its own
 // (../ground-light.ts), and every lit material reads once what comes up from it. `full` only.
 import * as THREE from 'three';
-import { GROUND_LIGHT_GLSL, GroundLight, groundLight, ROOFS_GLSL } from '../ground-light.ts';
+import { GROUND_LIGHT_GLSL, GroundLight, groundLight, ROOFS_GLSL, SHELL_READ, WALLS_READ } from '../ground-light.ts';
 import { arrivalGate } from '../../../gen-mesh/lazy-assets.ts';
 import { insertShaderText } from '../material-hooks.ts';
 import { lookPatches, registerLookFrame, registerLookPatch, type LookPatch } from '../registry.ts';
@@ -78,6 +78,13 @@ if ( uGroundLightOn > 0.0 ) {
 	#endif
 }
 #endif`, 'before'),
+});
+
+// A wall of the hall sees its other walls and few panes: it reads the light of a wall in place of the hall's, in the same one read.
+registerLookPatch({
+  id: 'hall-wall', order: 145, named: true,   // after the one above
+  applies: (m, object, record, tier) => record.bounce.walls > 0 && record.volume.strength > 0 && record.volume.shell.length > 0 && !m.transparent && lookMatches(record.volume.shell, m, object) && lookPatches().find((p) => p.id === 'bounce')!.applies(m, object, record, tier),
+  patch: (shader) => { const was = shader.fragmentShader; shader.fragmentShader = was.replace(WALLS_READ, SHELL_READ); return shader.fragmentShader !== was; },
 });
 
 // Before what comes up from below is put in: that is worked out for the place itself, and stays whole.

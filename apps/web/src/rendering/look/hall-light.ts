@@ -112,6 +112,17 @@ float hallLit( float frame, float share, float behind, float ground, float lamps
   float back = frame + 0.09 * ( 1.0 - share ); // clean glass throws back a little, too
   return ( back * ( sees * ground + lamps ) + behind ) / ( 1.0 - back * ( 1.0 - sees ) );
 }`;
+/** How much of the panes a side of the shell itself sees, for all that the middle of the hall sees of them. The middle looks up at a roof of
+ *  panes; a wall has clay beside, above and across from it, and what it sees of the sky through panes is little, near a door as elsewhere.
+ *  Worked out by rays on a dome of ribs and thick panes: over the horizon 8 to 18 % of a wall's view is pane, at any height, and 63 % of the
+ *  middle's. */
+export const PANES_FROM_A_WALL = 0.25;
+/** GLSL: the light such a side gets, from the numbers of `hallLit`. The rest of its view is shell, which the floor and the lamps light. */
+export const WALL_GLSL = /* glsl */`
+float wallLit( float frame, float share, float behind, float ground, float lamps, float sees ) {
+  float clay = 1.0 - ${PANES_FROM_A_WALL} * ( 1.0 - share ), own = frame / max( share, 0.01 );
+  return hallLit( own * clay, clay, ${PANES_FROM_A_WALL} * behind, ground, lamps, sees );
+}`;
 /** That part, for a cap of the hall's height over its floor. */
 export const floorSeen = ({ floor, high }: Pick<HallPlan, 'floor' | 'high'>) => 1 / (1 + (high * high * Math.PI) / floor);
 /** The mean over the panes of a dome of the sun's light on them; `up`: the sine of its height. */

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { ASKED, ASKS_GLSL, commonLevel, FADED, GroundLight, HIGH_GLSL, UNDER_GLSL, groundAhead, groundLight, type GroundLightNow, groundMiddle, FACED, heights, HEIGHTS_GLSL, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged, ROOF_HIGH_GLSL, WALLS_UP } from './ground-light.ts';
+import { ASKED, ASKS_GLSL, commonLevel, FADED, GroundLight, HIGH_GLSL, UNDER_GLSL, groundAhead, groundLight, type GroundLightNow, groundMiddle, FACED, heights, HEIGHTS_GLSL, IN_THE_HALL, LAYERS, layerHeight, SHELL_READ, WALLS_READ, sortScene, lightChanged, ROOF_HIGH_GLSL, WALLS_UP } from './ground-light.ts';
 import './index.ts';
 import { lookFrames, lookPatches, type LookFrameContext, type LookShader } from './registry.ts';
 import { volumeShell } from './groups/volume.ts';
@@ -77,6 +77,20 @@ void test('one lookup in every lit material on full, none on phones, and off by 
     assert.equal(shader.fragmentShader.split('textureLod( uGroundLight').length, 3); assert.match(shader.fragmentShader, /c\.a > 0\.0 && front < 5\.0 \? textureLod/, 'the second only low down in a hall or beside one');
   }
   assert.equal(groundLight.uGroundLightOn.value, 0);
+});
+
+void test('a wall of the hall reads the light of a wall, everything else the hall\'s, each in one read', () => {
+  installNightLighting();
+  const [bounce, wall] = ['bounce', 'hall-wall'].map((id) => lookPatches().find((p) => p.id === id)!), of = (name: string, more = {}) => new THREE.MeshStandardMaterial({ name, ...more }), eden = resolveLook('full', WORLD_LOOKS['verdelis-eden-1']);
+  const is = (m: THREE.Material, record = eden, tier: 'full' | 'phone' = 'full') => wall.applies(m, null, record, tier);
+  assert.deepEqual([is(of('eden-ceramic')), is(of('eden-glass', { transparent: true })), is(of('stone')), is(of('eden-ceramic'), resolveLook('phone', WORLD_LOOKS['verdelis-eden-1']), 'phone')], [true, false, false, false]);
+  for (const id of ['eden-2026-1', 'mars-2027-1']) assert.equal(is(of('eden-ceramic'), resolveLook('full', WORLD_LOOKS[id])), false, 'no hall is named there');
+  const text = (patches: typeof bounce[]) => { const shader = { fragmentShader: THREE.ShaderLib.standard.fragmentShader, vertexShader: THREE.ShaderLib.standard.vertexShader, uniforms: {} } as Parameters<NonNullable<typeof bounce.patch>>[0]; for (const p of [...patches].sort((a, b) => a.order - b.order)) assert.equal(p.patch!(shader, { material: of(''), record: eden, tier: 'full' }), true, p.id); return shader.fragmentShader; };
+  const plain = text([bounce]), side = text([bounce, wall]), reads = (s: string) => s.match(/(textureLod|texelFetch)\( uGroundLight/g)!.length;
+  assert.equal(side.replace(SHELL_READ, WALLS_READ), plain); assert.notEqual(side, plain); assert.equal(reads(side), reads(plain));
+  // the place it reads, in texels: upright the third, facing up the second, always in the middle of the layer that is no place
+  const at = (y: number) => (new Function('max', 'n', `return ${SHELL_READ.match(/vec3\((.*)\), 0\.0/)![1].replace(/^/, '[').replace(/$/, ']')}`) as (...a: unknown[]) => number[])(Math.max, { y });
+  for (const [y, x] of [[0, 2.5], [-0.6, 2.5], [1, 1.5]]) { const [u, v, w] = at(y); assert.ok(Math.abs(u * 96 - x) < 1e-4 && Math.abs(v * 96 - 0.5) < 1e-4 && Math.abs(w * (LAYERS + 1) - LAYERS - 0.5) < 1e-4, `${y}: ${u * 96}`); }
 });
 
 void test('a new map is drawn over a dozen frames, in one even light, and the page finds everything as it left it', async () => {
