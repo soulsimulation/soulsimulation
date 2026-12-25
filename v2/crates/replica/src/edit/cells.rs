@@ -694,7 +694,9 @@ mod tests {
     /// rows it names, are what making the field anew and comparing the whole of both say.
     #[test]
     fn random_rows_change_and_go_back_as_comparing_the_fields_says() {
-        use crate::edit::{changed_to, rows_applied, rows_changed_as, rows_merged, rows_undone};
+        use crate::edit::{
+            changed_to, rows_applied, rows_changed_as, rows_give, rows_merged, rows_undone,
+        };
         let mut n: u64 = 0x5eed;
         let mut next = |most: u64| {
             n = n
@@ -733,6 +735,8 @@ mod tests {
                 continue;
             };
             assert_eq!(rows_applied(Some(&now), &rows, len).as_ref(), Ok(&made));
+            assert!(rows_give(Some(&now), &rows, len, &made));
+            assert!(!rows_give(Some(&now), &rows, len, &now));
             let back = rows_undone(&made, &now, &rows.iter().collect::<Vec<_>>());
             assert_eq!(back, changed_to(&made, &now), "{now:?} {rows:?}");
             let (undo, was) = back.unwrap();

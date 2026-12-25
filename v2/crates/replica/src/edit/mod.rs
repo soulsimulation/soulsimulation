@@ -42,6 +42,7 @@ use crate::kinds::defined;
 use crate::pose::{Frame, Pose, Quat, Support, Vec3};
 use crate::read::Read;
 use crate::world_model::{Audience, End, Kind, plain, show, takes};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The most operations a batch may carry.
@@ -276,11 +277,15 @@ fn place_key(r: &Value) -> Result<(Vec<u8>, bool), &'static str> {
 /// `now` with `rows` put in, in the order written, each into the field as the rows before it left it: a whole row in
 /// place of the row with its key, or after the last when `add` and none has it; a cells row ([`cells`]) applied to
 /// the row it names, which must be there. A list that holds a cells row names each key once.
-fn rows_put(now: Option<&Value>, rows: &[Value], add: bool) -> Result<Value, &'static str> {
+fn rows_put<'a>(
+    now: Option<&'a Value>,
+    rows: &'a [Value],
+    add: bool,
+) -> Result<Vec<Cow<'a, Value>>, &'static str> {
     let Some(Value::Array(now)) = now else {
         return Err(ROWS_SHAPE);
     };
-    let mut out = now.clone();
+    let mut out: Vec<Cow<'a, Value>> = now.iter().map(Cow::Borrowed).collect();
     let mut at = BTreeMap::new();
     for (i, r) in out.iter().enumerate() {
         at.insert(row_key(r).ok_or(ROWS_SHAPE)?, i);
@@ -294,26 +299,31 @@ fn rows_put(now: Option<&Value>, rows: &[Value], add: bool) -> Result<Value, &'s
         }
         match at.get(&k) {
             Some(&i) if is_cells => {
-                let Value::Array(row) = &out[i] else {
+                let Value::Array(row) = &*out[i] else {
                     return Err(ROWS_SHAPE);
                 };
-                out[i] = Value::Array(cells::apply(row, r)?);
+                out[i] = Cow::Owned(Value::Array(cells::apply(row, r)?));
             }
-            Some(&i) => out[i] = r.clone(),
+            Some(&i) => out[i] = Cow::Borrowed(r),
             None if add && !is_cells => {
                 at.insert(k, out.len());
-                out.push(r.clone());
+                out.push(Cow::Borrowed(r));
             }
             None => return Err(ROWS_SHAPE),
         }
     }
-    Ok(Value::Array(out))
+    Ok(out)
+}
+
+/// The field of these rows.
+fn rows_whole(rows: Vec<Cow<'_, Value>>) -> Value {
+    Value::Array(rows.into_iter().map(Cow::into_owned).collect())
 }
 
 /// The field `now` with `rows` merged in, as [`Op::Rows`] says, or why not by name: [`ROWS_SHAPE`] when `now` is not
 /// an array of rows or a row has fewer than two values, and a cells row's own refusals ([`cells`], #8380).
 pub fn rows_merged(now: Option<&Value>, rows: &[Value]) -> Result<Value, &'static str> {
-    rows_put(now, rows, true)
+    rows_put(now, rows, true).map(rows_whole)
 }
 
 /// [`rows_merged`], `None` for any refusal.
@@ -326,7 +336,7 @@ pub fn merged_rows(now: Option<&Value>, rows: &[Value]) -> Option<Value> {
 /// not by name: [`ROWS_SHAPE`] when `now` is not a field of rows, a row has fewer than two values, or a row names
 /// none of `now`'s (a row added is a set of the whole field, as before), and a cells row's own refusals.
 pub fn rows_replaced(now: Option<&Value>, rows: &[Value]) -> Result<Value, &'static str> {
-    rows_put(now, rows, false)
+    rows_put(now, rows, false).map(rows_whole)
 }
 
 /// The field `now` with `rows` as [`crate::effects::Change::Rows`] applies them: [`rows_replaced`], or with `len` each
@@ -336,17 +346,32 @@ pub fn rows_applied(
     rows: &[Value],
     len: Option<u64>,
 ) -> Result<Value, &'static str> {
+    rows_after(now, rows, len).map(rows_whole)
+}
+
+/// Whether [`rows_applied`] makes `to` of `now`, without making it.
+pub(crate) fn rows_give(now: Option<&Value>, rows: &[Value], len: Option<u64>, to: &Value) -> bool {
+    let made = rows_after(now, rows, len);
+    let (Ok(made), Value::Array(to)) = (made, to) else {
+        return false;
+    };
+    made.len() == to.len() && made.iter().zip(to).all(|(a, b)| **a == *b)
+}
+
+fn rows_after<'a>(
+    now: Option<&'a Value>,
+    rows: &'a [Value],
+    len: Option<u64>,
+) -> Result<Vec<Cow<'a, Value>>, &'static str> {
     let Some(len) = len else {
-        return rows_replaced(now, rows);
+        return rows_put(now, rows, false);
     };
-    let Value::Array(mut out) = rows_put(now, rows, true)? else {
-        return Err(ROWS_SHAPE);
-    };
+    let mut out = rows_put(now, rows, true)?;
     if len > out.len() as u64 {
         return Err(ROWS_SHAPE);
     }
     out.truncate(len as usize);
-    Ok(Value::Array(out))
+    Ok(out)
 }
 
 /// The rows, and the length when it changes, that [`rows_applied`] makes `to` of `now` from: [`changed_rows`], or for a
