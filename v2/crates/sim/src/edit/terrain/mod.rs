@@ -36,11 +36,13 @@ use crate::ground::scene::{
     F_SURFACES, F_TILE_SIZE, F_TILES, FLOOR, PLACE, ROOM, Terrain, tile_box, tiles_box, xform_to,
 };
 use crate::ground::{HUMAN_RADIUS, MARGIN};
+use replica::apply::Replica;
 use replica::edit::{Checked, Op, Ref, Refused};
 use replica::effects::{Body, Change, ChangeRec, Header, Part};
 use replica::encode::Value;
 use replica::ids::Id;
 use replica::pose::Vec3;
+use replica::read::Read;
 use replica::tree::{Handle, Tree};
 use replica::world_model::{plain, show};
 use std::collections::{BTreeMap, BTreeSet};
@@ -93,6 +95,8 @@ pub struct Guard {
     /// The things that stand on tiles that are taken out, each with those tiles. Who stands there is the tick's to say
     /// ([`UNDER_SOUL`]): an edit is tried out before it with nobody named.
     on: Vec<(Id, BTreeSet<(i64, i64)>)>,
+    /// The tiles that are taken out, and a tile's side (µm).
+    gone: (i64, BTreeSet<(i64, i64)>),
     unsettled: Vec<(Id, i64)>,
 }
 
@@ -239,6 +243,26 @@ impl Guard {
     /// The cells whose heights change.
     pub fn cells(&self) -> usize {
         self.cells.len()
+    }
+
+    /// On the commit tick: nothing was put on a tile that is taken out since the edit was looked at, at `version`; else
+    /// it is `edit.stale`, and asked again it names that thing. Only the things that changed since are looked at.
+    pub fn still(&self, live: &Replica, version: u64) -> Result<(), Refused> {
+        let (side, gone) = &self.gone;
+        if gone.is_empty() {
+            return Ok(());
+        }
+        let tree = live.tree();
+        let new = |id: Id| live.stamp(id) > version && !super::is_body(tree, id);
+        let on = stands_where(tree, self.ground, (*side, gone), &new)
+            .map_err(|why| refused(MALFORMED, why))?;
+        match on.first() {
+            Some((id, _)) => Err(refused(
+                "edit.stale",
+                format!("{} came to stand where ground is taken out", show(*id)),
+            )),
+            None => Ok(()),
+        }
     }
 
     /// On the commit tick, lookups only: refuses the edit by the first Soul whose body stands on the open ground within
@@ -446,16 +470,19 @@ pub fn guard(
     for (tx, tz) in &gone {
         cells.extend((0..n * n).map(|c| (tx * n + c % n, tz * n + c / n)));
     }
-    let mut on = match gone.is_empty() {
+    let on = match gone.is_empty() {
         true => Vec::new(),
-        false => stands_where(&after, ground, (size * 1000, &gone)).map_err(bad)?,
+        false => {
+            let thing = |id: Id| !super::is_body(&after, id);
+            stands_where(&after, ground, (size * 1000, &gone), &thing).map_err(bad)?
+        }
     };
-    on.retain(|(id, _)| !super::is_body(&after, *id));
     let guard = Guard {
         ground,
         cell: size * 1000 / n,
         cells,
         on,
+        gone: (size * 1000, gone),
         unsettled: Vec::new(),
     };
     let (t0, t1) = (

@@ -9,7 +9,8 @@
 #![allow(clippy::disallowed_methods)]
 
 use super::{
-    APART, GROUND_MOST, MALFORMED, REFUSED, TOO_LARGE, UNDER_BUILDING, UNDER_SOUL, UNSETTLED, grows,
+    APART, GROUND_MOST, MALFORMED, REFUSED, STANDS_ON, TOO_LARGE, UNDER_BUILDING, UNDER_SOUL,
+    UNSETTLED, grows,
 };
 use crate::edit::safety::Who;
 use crate::edit::{commit, plan};
@@ -1067,6 +1068,59 @@ fn i10490_a_tile_apart_from_the_ground_is_refused_by_name() {
     e.run(add(&e, TILES), &[], 1_000)
         .expect("beside the ground");
     assert!(e.live.version() > v0);
+}
+
+/// #10541: a tile is taken out by the hash of what was laid. Not from under a thing, nor from under one that is put there
+/// after the edit was looked at and before it is made: nothing in the box's move touches the ground's own record.
+#[test]
+fn i10541_a_tile_goes_from_under_nothing_that_came_while_the_edit_was_looked_at() {
+    let im = field_and(&[(TILES, 0)]);
+    let mut e = Edits::of(&im);
+    let (box_id, node) = (im.nodes["box"], Ref::Node(e.ground));
+    let named = |tx: i64| {
+        let (h, c) = tile(tx, 0, &flat);
+        let row = Value::Array(vec![int(tx), int(0), Value::Bytes(h), Value::Bytes(c)]);
+        let hash = Value::Bytes(replica::edit::row_hash(&row).expect("a row").to_vec());
+        Value::Array(vec![int(tx), int(0), hash])
+    };
+    let out = vec![Op::RowsOut {
+        node,
+        field: F_TILES,
+        rows: vec![named(TILES)],
+    }];
+    let to = |e: &Edits, x: i64, z: i64| {
+        let Op::Move { node, at } = e.lift(box_id, 0) else {
+            unreachable!()
+        };
+        let position = Vec3::new(x * M, at.position.y, z * M);
+        vec![Op::Move {
+            node,
+            at: Spot { position, ..at },
+        }]
+    };
+    let edit = Edit {
+        claim: None,
+        intent: e.intents.mint().unwrap(),
+        actor: Actor::Creator(e.world.creator),
+        planned: e.live.version(),
+        ops: out.clone(),
+    };
+    let copy = e.live.frozen();
+    let checked = check(edit, &copy, &e.world).expect("the tile as it was laid");
+    let planned = plan(checked, &copy, Some(e.ground)).expect("nothing stands there");
+    let there = to(&e, TILES * N + 8, 8);
+    e.run(there, &[], 1_000).expect("the box is put there");
+    let r = commit(&mut e.live, &mut e.minter, &planned, &[], 1_000).expect_err("since");
+    println!("{}: {}", r.name, r.detail);
+    assert_eq!(r.name, "edit.stale");
+    assert!(r.detail.contains(&show(box_id)), "names it: {}", r.detail);
+    let r = e.run(out.clone(), &[], 1_000).expect_err("it stands there");
+    println!("{}: {}", r.name, r.detail);
+    assert_eq!(r.name, STANDS_ON);
+    assert!(r.detail.contains(&show(box_id)) && r.detail.contains("(3, 0)"));
+    let away = to(&e, BOX[0], BOX[1]);
+    e.run(away, &[], 1_000).expect("the box goes back");
+    e.run(out, &[], 1_000).expect("and the tile goes");
 }
 
 /// #10490: a ground cut only near its parts has every square a whole cut has where the tiles lie together; and one that
