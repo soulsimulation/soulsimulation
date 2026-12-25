@@ -38,8 +38,8 @@ import { begun, inMemory, onDisk, runName } from './record.mjs';
 /** A Soul in the way goes on, and the checker's line gets shorter; an edit refused for one is asked again so often, this long apart. */
 const TRIES = 20, FEW = 3, WAIT_MS = 3000;
 const SOUL_THERE = new Set(['edit.terrain-under-soul', 'edit.would-bury', 'edit.in-use', 'edit.would-cut-off', 'edit.body-stale', 'edit.body-support-changed', 'edit.checker-busy']);
-/** The answer was late: `LATE_MS` after the client is with the world again the edit has been made whole, or it never will be. */
-const NO_ANSWER = new Set(['act.timed-out', 'edit.unanswered', 'daemon-not-answering']), LATE_MS = 20_000;
+/** The answer was late, or the world was away: `LATE_MS` after the client is with the world again the edit has been made whole, or it never will be. */
+const NO_ANSWER = new Set(['act.timed-out', 'edit.unanswered', 'daemon-not-answering', 'world.restarting']), LATE_MS = 20_000;
 /** What a world from before its ground was kept in blocks lets one edit make of the whole ground (`replica::edit::WRITTEN_MOST`). */
 const IN_ONE = 16 << 20;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), no = (code, detail) => Object.assign(new Error(detail), { code });
