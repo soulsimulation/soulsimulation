@@ -3230,20 +3230,52 @@ mod tests {
             link(id(10), "souls:owns", [open, id(8)]),
         ];
         for (what, wrote, says) in [
-            ("into it", vec![make(id(9), THING, pose(crate_, Some(2)))], not_open),
-            ("under it", vec![make(id(9), THING, pose(inside, Some(1)))], not_open),
+            (
+                "into it",
+                vec![make(id(9), THING, pose(crate_, Some(2)))],
+                not_open,
+            ),
+            (
+                "under it",
+                vec![make(id(9), THING, pose(inside, Some(1)))],
+                not_open,
+            ),
             ("kept to one", vec![kept_to_one], not_open),
-            ("beside it", vec![make(id(9), THING, pose(zone, None))], Ok(())),
+            (
+                "beside it",
+                vec![make(id(9), THING, pose(zone, None))],
+                Ok(()),
+            ),
             ("a container with what it holds", brought, Ok(())),
             ("a thing in it", vec![set(inside, 30)], not_open),
             ("a thing in the open", vec![set(open, 30)], Ok(())),
-            ("the claims", vec![set(zone, F_CLAIMS)], Err("operator.claims")),
-            ("put in", vec![moved(open, zone, pose(crate_, Some(2)))], not_open),
-            ("moved in it", vec![moved(inside, crate_, pose(crate_, Some(2)))], not_open),
+            (
+                "the claims",
+                vec![set(zone, F_CLAIMS)],
+                Err("operator.claims"),
+            ),
+            (
+                "put in",
+                vec![moved(open, zone, pose(crate_, Some(2)))],
+                not_open,
+            ),
+            (
+                "moved in it",
+                vec![moved(inside, crate_, pose(crate_, Some(2)))],
+                not_open,
+            ),
             ("moved", vec![moved(open, zone, pose(zone, None))], Ok(())),
             ("out of it", vec![Change::Remove { node: inside }], not_open),
-            ("the container", vec![Change::Remove { node: crate_ }], Ok(())),
-            ("tied to it", vec![link(id(9), "souls:owns", [open, inside])], not_open),
+            (
+                "the container",
+                vec![Change::Remove { node: crate_ }],
+                Ok(()),
+            ),
+            (
+                "tied to it",
+                vec![link(id(9), "souls:owns", [open, inside])],
+                not_open,
+            ),
             ("let go of it", vec![Change::Unlink { link: tie }], not_open),
         ] {
             let effects = [changes(zone, wrote)];
