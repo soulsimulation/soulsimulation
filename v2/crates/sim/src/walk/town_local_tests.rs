@@ -2347,7 +2347,7 @@ fn groups_away_and_back(
                 i128::from(p.x - about.x).pow(2) + i128::from(p.z - about.z).pow(2)
             };
             all.sort_by_key(|(id, p)| (off(p), *id));
-            pick.extend(all.iter().take(many));
+            pick.extend(all.iter().take(many).copied());
         }
         let (pick, at): (Vec<Id>, Vec<Vec3>) = pick.into_iter().unzip();
         let again = all_placed_again(&t, &pick);
