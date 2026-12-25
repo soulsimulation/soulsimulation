@@ -18,6 +18,7 @@ import { farAir, farGround, farUniforms, rangesOf, readFarSky, rockPatch, rockUn
 import { Strewn } from '../ground/strewn.ts';
 import { luma } from '../sky/air.ts';
 import { GROUND_LIT, GROUND_MAIN, GROUND_OWN, GROUND_PARS, groundUniforms } from '../ground/surface.ts';
+import type { EntityInstancer } from '../../../EntityInstancer.ts';
 import { lookMatches } from './subjects.ts';
 
 export const ground = {
@@ -120,9 +121,12 @@ export function findGround(scene: THREE.Scene, of: readonly string[], plants: re
   };
   visit(scene); return { ground, standing };
 }
-/** Meshes by name. */
-function named(scene: THREE.Scene, of: readonly string[]): THREE.Mesh[] {
-  const out: THREE.Mesh[] = []; if (of.length) scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !o.userData.lookGround && m.geometry.attributes.position && lookMatches(of, null, m)) out.push(m); }); return out;
+/** Meshes by name; and what is drawn for many things of one kind, by the kind's: such a pool has a number for a name, and no thing of its own above it. */
+export function named(scene: THREE.Scene, of: readonly string[]): THREE.Mesh[] {
+  const out: THREE.Mesh[] = []; if (of.length) scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !o.userData.lookGround && m.geometry.attributes.position && lookMatches(of, null, m)) out.push(m); });
+  const pools = of.length ? scene.getObjectByName('entity-instances')?.userData.instancer as EntityInstancer | undefined : undefined;
+  for (const pool of pools?.placed() ?? []) { const kind = (pool.def as { name?: string } | null)?.name; if (kind && pool.slots.size && lookMatches(of, { name: kind } as THREE.Material, null)) for (const m of pool.meshes) if (!m.userData.shadowProxy && !out.includes(m)) out.push(m); }
+  return out;
 }
 /** `groundTint` of ../ground/surface.ts: a share of the page's own hue at the colour's own brightness. */
 const tint = (c: THREE.Color, own: THREE.Color, share: number) => c.lerp(tinted.copy(own).multiplyScalar(luma(c) / Math.max(luma(own), 0.02)), share), tinted = new THREE.Color();

@@ -19,7 +19,8 @@ import { BEFORE_SKY, SKY_DEPTH, skyDepth, viewPast } from '../../atmosphere/sky-
 const whole = <T>(work: Generator<unknown, T, void>): T => { let r = work.next(); while (!r.done) r = work.next(); return r.value; };
 const plainOf = (ask: Partial<PlainAsk>) => plainGeometry(whole(plainShape({ cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0], ...ask })));
 import { GROUND_MAIN, groundUniforms } from './ground/surface.ts';
-import { findGround, ground, laidOn, overPicture, stoneShade } from './groups/ground.ts';
+import { findGround, ground, laidOn, named, overPicture, stoneShade } from './groups/ground.ts';
+import { EntityInstancer } from '../../EntityInstancer.ts';
 import { chooseSubjects } from './groups/reflections.ts';
 import { lookFrames, lookPatches, type LookPatchContext, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -401,4 +402,10 @@ void test('far rocks cost next to nothing: a thousand heaps of small stones take
   const heap = new THREE.BufferGeometry(), pos: number[] = []; for (let k = 0; k < 9; k++) pos.push(...new THREE.IcosahedronGeometry(0.1 + 0.02 * k, 0).translate(k, 0, 0).attributes.position.array); heap.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   const far = restone(heap, [], farTriangles(1200, 0.52), undefined, 0.025); assert.ok(far.index!.count / 3 <= 9 * 40, `${far.index!.count / 3}`);
   const stone = lumpGeometry(31, 4, true); assert.ok(stone.attributes.position.count / 3 <= 40);
+});
+void test('rock placed thing by thing, which the page draws from one pool, is named by its kind; its shadow alone, another kind and an empty pool are not', () => {
+  const scene = new THREE.Scene(), pools = new EntityInstancer(), proto = () => { const g = new THREE.Group(); for (const shadow of [false, true]) { const m = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial()); if (shadow) (m.material as THREE.Material).name = 'shadow-proxy'; g.add(m); } return g; };
+  for (const name of ['plates', 'lamp', 'plates-none']) pools.ensure(`#${name}`, proto(), { name }); pools.set('#plates', 'a', new THREE.Vector3(4, 0, 0), 0, 1); pools.set('#lamp', 'b', new THREE.Vector3(), 0, 1); scene.add(pools.group);
+  const found = named(scene, ['scatter*plates*', 'plates*']); assert.deepEqual(found.map((m) => m.name), ['instances:#plates:0']); assert.deepEqual(named(scene, []), []);
+  const strewn = new Strewn(), was = found[0].geometry; strewn.dress(found, [], ['#6b5c55']); assert.notEqual(found[0].geometry, was, 'and it is broken anew'); strewn.undress(); assert.equal(found[0].geometry, was); strewn.dispose(); pools.dispose();
 });
