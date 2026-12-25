@@ -28,7 +28,9 @@ const materialOf=(mesh:THREE.Mesh,shaderMerge?:StaticShaderMerge,cache?:Map<THRE
 export type StaticBatchPreparation={generation:number;signal?:AbortSignal;budgetPolicy?:'partial-cells/1';sourcePolicy?:'complete-roots/1';sharePlainMaterials?:boolean;incremental?:boolean;hideWholeRoots?:boolean;shaderMerge?:StaticShaderMerge;
  /** PERF-LOAD: give the main thread back after this many ms of work (one cell at a time); the old batches keep drawing
   *  until the new set is complete, and a newer generation started meanwhile makes this one obsolete. */
- sliceMs?:number};
+ sliceMs?:number;
+ /** #10212: has the programs of the new meshes made beside the page; until then the originals are drawn, and nothing waits. */
+ link?:(meshes:readonly THREE.Mesh[])=>Promise<void>};
 // Source policy is independent of geometry-byte partial-cells: strict overflow rejects the attempt; complete-roots
 // commits only fully inspected roots before the first exhausted input/node/mesh/topology budget. All others stay original.
 // These are structural work/known geometry bounds, not a wall-time or global heap guarantee. They exclude arbitrary
@@ -201,7 +203,7 @@ export class StaticBatchOwner{
  private clear(){const batches=this.batches,materials=this.sharedMaterials;this.retire();this.sharedMaterials=new Map();this.shaderMerge=undefined;this.release(batches,materials.values());}
  private preparation=0;private preparing:Promise<void>|null=null;
  reset(){if(this.committing)throw Error('static-batches.reset-during-commit');if(this.rendering)throw Error('static-batches.reset-during-render');this.preparation++;this.clear();}
- async prepare(roots:readonly THREE.Object3D[],{generation,signal,budgetPolicy,sourcePolicy,sharePlainMaterials=false,incremental=false,hideWholeRoots=false,shaderMerge,sliceMs}:StaticBatchPreparation){
+ async prepare(roots:readonly THREE.Object3D[],{generation,signal,budgetPolicy,sourcePolicy,sharePlainMaterials=false,incremental=false,hideWholeRoots=false,shaderMerge,sliceMs,link}:StaticBatchPreparation){
   if(this.disposed||this.rendering||this.committing)throw Error('static-batches.unavailable');if(budgetPolicy!==undefined&&budgetPolicy!=='partial-cells/1')throw Error('static-batches.invalid-budget-policy');if(sourcePolicy!==undefined&&sourcePolicy!=='complete-roots/1')throw Error('static-batches.invalid-source-policy');if(!Number.isSafeInteger(generation)||generation<0)throw Error('static-batches.invalid-generation');if(generation<this.latestGeneration)throw Error('static-batches.obsolete-generation');if(signal?.aborted)throw new DOMException('Obsolete render preparation','AbortError');this.latestGeneration=generation;
   // A newer call invalidates its predecessor immediately, but does not allocate a second private candidate while
   // that predecessor is paused. The latch settles after cleanup, including errors/abort/reentrant newer calls.
@@ -270,6 +272,7 @@ export class StaticBatchOwner{
     if(!merged)continue;
     try{const bytes=geometryBytes(merged);if(retained+bytes>options.maxMergedBytes)throw Error('static-batches.geometry-budget');merged.computeBoundingBox();merged.computeBoundingSphere();const first=part[0];let material=derived??first.material;if(plain){let shared=newMaterials.get(plain)??this.sharedMaterials.get(plain);if(!shared){shared=derivedPlainMaterial(first.material as THREE.MeshStandardMaterial);newMaterials.set(plain,shared);}material=shared;}const mesh=new THREE.Mesh(merged,material);mesh.name='Derived static cell';mesh.castShadow=first.cast;mesh.receiveShadow=first.receive;mesh.renderOrder=first.order;mesh.frustumCulled=first.frustum;mesh.layers.mask=first.layers;const batch:Batch={mesh,geometry:merged,geometryStamp:geometryStamp(merged),material,sources:part,bytes,key,okay:false};releaseAfterUpload(batch,this.released);next.push(batch);built.push(batch);retained+=bytes;builtBytes+=bytes;}catch(error){this.cleanup(()=>merged!.dispose());throw error;}
    }
+   if(link&&built.length){await link(built.map(b=>b.mesh));if(obsolete())throw new DOMException('Obsolete render preparation','AbortError');}
    // PERF-BATCH: a root whose every drawable is in a batch is hidden whole while its batches draw, so three.js walks
    // one object instead of its subtree (a lamp with a light, or a thing with a sprite, hides mesh by mesh).
    const rootInfo=new Map<THREE.Object3D,RootInfo>(),batched=new Set<THREE.Mesh>();for(const batch of next){for(const s of batch.sources){batched.add(s.mesh);const info=rootInfo.get(s.root)??{batches:new Set<Batch>(),whole:true};info.batches.add(batch);rootInfo.set(s.root,info);}}

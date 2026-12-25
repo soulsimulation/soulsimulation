@@ -21,16 +21,16 @@ void test('with the look off its code is never asked for; a page that wants it a
   await off.look.scan(off.scene); off.look.dispose(); await flat.look.scan(flat.scene);
   assert.deepEqual([off.asked.times, off.look.look, flat.asked.times], [0, null, 0]);
   const on = view('?look=next');
-  assert.deepEqual([on.asked.times, on.look.look], [1, null]);
+  assert.deepEqual([on.asked.times, on.look.look], [1, null]); assert.deepEqual([off.look.coming, flat.look.coming, on.look.coming], [false, false, true], 'known before the code is there');
   await on.look.scan(on.scene);
-  assert.equal(on.look.probe().on, true); on.look.dispose();
+  assert.equal(on.look.probe().on, true); assert.equal(on.look.coming, true); await on.look.probe().set(false); assert.equal(on.look.coming, false); on.look.dispose();
 });
 
 void test('code that fails or hangs never holds the page: it is said once, and what comes late still starts', async (t) => {
   const warn = t.mock.method(console, 'warn', () => {});
   const failed = view('?look=next', () => Promise.reject(Error('gone')));
   await failed.look.scan(failed.scene); await failed.look.probe().set(true); await failed.look.scan(failed.scene);
-  assert.deepEqual([failed.look.look, failed.asked.times, warn.mock.callCount()], [null, 1, 1]);
+  assert.deepEqual([failed.look.look, failed.asked.times, warn.mock.callCount()], [null, 1, 1]); assert.equal(failed.look.coming, false, 'the page draws without it');
   let arrive = (_: typeof import('./runtime.ts')) => {};
   const slow = view('?look=next', () => new Promise((r) => { arrive = r; })), closed = view('?look=next', async () => import('./runtime.ts'));
   await slow.look.scan(slow.scene, 1); assert.equal(slow.look.look, null);
