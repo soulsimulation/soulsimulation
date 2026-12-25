@@ -177,4 +177,14 @@ test('the horizon is built again only for the ground it is made from: the far la
     assert.ok(asked().some(([x, z]) => x === 1 && z === 0) && ground.rough('1,0'), 'a square that differs from its simple form'); for (const [x, z] of asked()) give(x, z); for (let i = 0; i < 400; i++) frame(300, 10, 0);
     assert.ok(self.sectors.has('1,0')); assert.deepEqual(done, before, 'not for a square that lands'); same('after a square has landed'); end(); layer.dispose();
   }
+  { // a small world that is made large while the page is open, and larger again
+    const { layer, self, frame } = await layerOf(500), { ground, give, asked } = pieces(), { done, same, end } = place(self), l = self as unknown as { fromStream: boolean; groundShown: unknown }, settled = () => new Promise((r) => setTimeout(r));
+    const small = new Map<string, Float32Array>(); for (let z = -8; z < 8; z++) for (let x = -8; x < 8; x++) small.set(`${x},${z}`, new Float32Array(65 * 65).fill(0));
+    l.fromStream = true; l.groundShown = groundTime.now = small; fixTerrain(self.model.terrain, small); self.rebuildTerrain();
+    try {
+      groundTime.sheets = ground; groundTime.box = [-1536, -1536, 1536, 1536]; layer.followGround(null); await settled(); for (const [x, z] of asked()) give(x, z); await settled(); await settled();
+      for (let i = 0; i < 5; i++) { layer.followGround(null); frame(0, 10, 0); } assert.deepEqual(layer.groundExtent(), [-1500, -1500, 1500, 1500]); same('after the world has been made large');
+      groundTime.box = [-1536, -1536, 2048, 1536]; layer.followGround(null); for (let i = 0; i < 5; i++) { layer.followGround(null); frame(0, 10, 0); } assert.deepEqual(layer.groundExtent(), [-1500, -1500, 2000, 1500]); same('and larger again');
+    } finally { groundTime.sheets = undefined; groundTime.box = null; groundTime.now = null; end(); layer.dispose(); }
+  }
 });
