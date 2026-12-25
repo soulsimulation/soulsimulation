@@ -73,7 +73,7 @@ test('the panorama\'s foot: water by bearing in a world of today\'s size, also w
   const pano = (w: WorldModel) => { let mesh!: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; build(w, 'panorama/1').obj.traverse((o) => { if ((o as THREE.Mesh).isMesh) mesh = o as typeof mesh; }); return mesh; };
   const pts = [[-1000, 1600], [2000, 1700], [2000, 30_000], [-30_000, 30_000], [-30_000, 1600]], sea = { pts, level: -1.2 }, land = { ...(MARS_FAR_LAND as object), sea };
   for (const small of [world(1200, land), world(3000, { ...land, sea: null })]) {
-    const m = pano(small); assert.equal(m.geometry.attributes.water, undefined); assert.ok(!('uSea' in m.material.uniforms)); assert.doesNotMatch(m.material.fragmentShader + m.material.vertexShader, /seaThere|vWater|undefined/);
+    const m = pano(small); assert.match(m.material.vertexShader, /far\.z < 0\.0 \? 0e\+0 : 0e\+0 - far\.z/, 'no land goes on here: ranges and foot stand as they always have'); assert.equal(m.geometry.attributes.water, undefined); assert.ok(!('uSea' in m.material.uniforms)); assert.doesNotMatch(m.material.fragmentShader + m.material.vertexShader, /seaThere|vWater|undefined/);
   }
   // where the drawing stops, 30 km out, the sea and its shore go on; the shore keeps its places
   const large = world(3000, land), open = [[-1000, 1600], [2000, 1700], [2000, 3_000_000], [-3_000_000, 3_000_000], [-3_000_000, 1600]]; assert.deepEqual(openSea(large), open);
