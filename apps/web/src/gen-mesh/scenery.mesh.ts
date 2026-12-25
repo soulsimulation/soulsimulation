@@ -576,7 +576,7 @@ ${relief ? `  vec3 air = uHaze * uLight;
     // before it has something of the sky low down, as that is just now
     vec3 n = normalize(vStands); float grey = dot(vColor, vec3(0.2126, 0.7152, 0.0722));
     c = vColor * uSkyLit * (0.38 + 0.42 * n.y) + (0.3 * vColor + 1.6 * uRock * grey) * uSunFar * max(dot(n, uSunAt), 0.0);
-    if (uFarReach > 0.0) air = mix(air, farSky(vFarTo), 0.3);
+    if (uFarReach > 0.0) air = mix(air, farSky(vFarTo), 0.15);
   }
 ` : ''}  // the long-range haze, then the scene's own air (the same exp² fog as every lit thing, up to the view's reach)
   float farF = (1.0 - exp(-vD / uVis)) * vHz;
@@ -617,7 +617,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   const pos: number[] = [], col: number[] = [], far: number[] = [], goesOn = landGoesOn(), sea = footSea(m, water), wet: number[] = [];   // wet: each corner's water, below 0 on a range
   const dir = (b: number): [number, number] => [Math.sin(b * DEG), -Math.cos(b * DEG)];
   const stands: number[] = [], drawn: number[] = [], none: RGB = [0, 0, 0], up: RGB = [0, 1, 0];
-  const vert = (...a: Parameters<typeof place>) => { drawn.push(pos.length / 3); place(...a); };
+  const vert = (b: number, y: number, c: RGB, D: number, hz: number, layer: number, there?: number, w?: RGB, n?: RGB) => { drawn.push(pos.length / 3); place(b, y, c, D, hz, layer, there, w, n); };
   const place = (b: number, y: number, c: RGB, D: number, hz: number, layer: number, there = 1, w?: RGB, n = none) => { if (sea) wet.push(...(w ?? [-1, -1, -1])); const [dx, dz] = dir(b); pos.push(dx, y, dz); col.push(c[0], c[1], c[2]); far.push(D, hz, layer); if (goesOn) { far.push(there); stands.push(n[0], n[1], n[2]); } };
   // ---- skirt below the horizon (layer 0): ground or water per bearing, rows by fraction of the horizon distance
   const inWater = (b: number) => { if (!water) return 0; let x = b; while (x < water.from) x += 360; const t = x - water.from, span = water.to - water.from; return t > span ? 0 : sstep(0, 2.5, t) * sstep(0, 2.5, span - t); };
