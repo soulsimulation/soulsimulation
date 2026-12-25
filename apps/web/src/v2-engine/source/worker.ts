@@ -184,7 +184,7 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   };
   const links = publicLinks(v.get(9), key); // C05 (#5345): membership and reservations, for the camera
   if (links) rec.links = links;
-  Object.assign(rec, ifRead(roamOf(f, encode), replica.roamAt)); // #10179: a thing the world itself moves, if the replica can say where it is
+  ifRead(Object.assign(rec, roamOf(f, encode)), replica.roamAt); // #10179: a thing the world itself moves, if the replica can say where it is or it has a look to stand in
   // The importer's fields share numbers with a kind's own state fields (a fridge's `open` is field 1): each is read
   // only in the shape the importer writes it.
   const o = f.get(1);
@@ -238,10 +238,6 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   if (Array.isArray(inside) && Array.isArray(inside[0])) rec.placeIn = { building: key(inside[0] as IdValue), level: inside.length > 1 ? num(inside[1]) : null };
   const box = f.get(PART_BOX);
   if (Array.isArray(box) && box.length === 6) rec.partBox = box.map(num);
-  // R4 (0.134): a creator's tint, `[part, rgb]` rows (field 145)
-  const tint = f.get(145);
-  const text = (t: unknown) => (typeof t === 'string' ? t : t instanceof Uint8Array ? new TextDecoder().decode(t) : null);
-  if (Array.isArray(tint)) rec.tint = tint.flatMap((r) => (Array.isArray(r) && r.length === 2 && text(r[0]) !== null ? [[text(r[0])!, num(r[1])] as [string, number]] : []));
   carryFields(rec,f); // membership, holds and (#5134) where an activity's node holds its slots' riders
   const fields = fieldsOf(f); // #3871: its kind's state, by field number
   if (fields) rec.fields = fields;
