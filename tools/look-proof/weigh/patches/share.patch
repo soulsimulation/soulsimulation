@@ -1,0 +1,94 @@
+diff --git a/apps/web/src/WorldMeshLod.test.ts b/apps/web/src/WorldMeshLod.test.ts
+index 9110282d67..63ded78515 100644
+--- a/apps/web/src/WorldMeshLod.test.ts
++++ b/apps/web/src/WorldMeshLod.test.ts
+@@ -60,8 +60,8 @@ test('painted vertex colours (a track across flat ground) survive simplification
+   assert.ok(painted[0].triangles<32768*0.3,'and the rest of the ground still simplifies');
+ });
+ 
+-test('decals (polygon offset) and transparent layers are never simplified', async () => {
+-  const scene=new THREE.Scene(),decal=new THREE.Mesh(terrain(),new THREE.MeshBasicMaterial({polygonOffset:true,polygonOffsetFactor:-2})),glass=new THREE.Mesh(terrain(),new THREE.MeshBasicMaterial({transparent:true}));scene.add(decal,glass);
++test('decals (polygon offset), transparent layers and what keeps its exact shape are never simplified', async () => {
++  const scene=new THREE.Scene(),decal=new THREE.Mesh(terrain(),new THREE.MeshBasicMaterial({polygonOffset:true,polygonOffsetFactor:-2})),glass=new THREE.Mesh(terrain(),new THREE.MeshBasicMaterial({transparent:true})),own=new THREE.Mesh(terrain(),new THREE.MeshBasicMaterial());own.userData.exactShape=true;scene.add(decal,glass,own);
+   const camera=new THREE.PerspectiveCamera(45,1,0.1,2400);camera.position.set(0,40,900);scene.updateMatrixWorld(true);
+   const lod=new WorldMeshLod({...PHONE_MESH_LOD,budgetMs:1e9},async()=>simplifier);await new Promise(r=>setTimeout(r,0));
+   frame(lod,scene,camera);assert.equal(lod.stats.meshes,0);
+diff --git a/apps/web/src/WorldMeshLod.ts b/apps/web/src/WorldMeshLod.ts
+index 32db56114d..f12a769172 100644
+--- a/apps/web/src/WorldMeshLod.ts
++++ b/apps/web/src/WorldMeshLod.ts
+@@ -41,7 +41,7 @@ export function buildLevels(s:Simplifier,geometry:THREE.BufferGeometry,ratios:re
+ }
+ const suitable=(m:THREE.Mesh,min:number)=>{
+   const mat=m.material as THREE.Material;if(Array.isArray(mat)||mat.polygonOffset||mat.transparent)return false;   // decals and see-through layers draped on other surfaces keep their exact shape
+-  const g=m.geometry;if(!m.isMesh||(m as THREE.SkinnedMesh).isSkinnedMesh||(m as THREE.InstancedMesh).isInstancedMesh||!m.frustumCulled||m.userData.keepDetail||!g||!g.index)return false;
++  const g=m.geometry;if(!m.isMesh||(m as THREE.SkinnedMesh).isSkinnedMesh||(m as THREE.InstancedMesh).isInstancedMesh||!m.frustumCulled||m.userData.keepDetail||m.userData.exactShape||!g||!g.index)return false;
+   const pos=g.attributes.position as THREE.BufferAttribute|undefined;
+   return !!pos&&!(pos as unknown as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute&&pos.itemSize===3&&g.index.count/3>=min&&g.groups.length<=1&&g.drawRange.start===0&&g.drawRange.count===Infinity&&!Object.keys(g.morphAttributes).length;
+ };
+diff --git a/apps/web/src/gen-mesh/soup.test.ts b/apps/web/src/gen-mesh/soup.test.ts
+index b8195ae2e7..43754b9081 100644
+--- a/apps/web/src/gen-mesh/soup.test.ts
++++ b/apps/web/src/gen-mesh/soup.test.ts
+@@ -111,7 +111,7 @@ test('ground of facets (#10581): the very same triangles in the same colours and
+     if (name === 'wide' && !far) assert.ok(g.attributes.position.count * 4.5 < index.length, `${g.attributes.position.count} corners for ${index.length}`);
+   }
+   const m = soupMesh(lay(wide, true, 1.5).s, 'ground')!, other = soupMesh(lay(wide, false, 1.5).s, 'ground')!, own = m.material as MeshStandardMaterial, was = other.material as MeshStandardMaterial;
+-  assert.equal(own.flatShading, true); assert.equal(was.flatShading, false); assert.equal(own.vertexColors, true); assert.equal(own.roughness, was.roughness); assert.equal(m.userData.keepDetail, true, 'drawn whole at every distance');
++  assert.equal(own.flatShading, true); assert.equal(was.flatShading, false); assert.equal(own.vertexColors, true); assert.equal(own.roughness, was.roughness); assert.equal(m.userData.exactShape, true, 'no coarser copies for the distance'); assert.equal(m.userData.keepDetail, undefined, 'one too small to see may still be left out');
+ });
+ test('ground of facets: a single triangle put in by hand keeps its place and colour', () => {
+   const s = new Soup(true), a: V3 = [0, 0, 0], b: V3 = [0, 0, 1], c: V3 = [1, 0, 1], red: RGB = [1, 0, 0]; drapeArea(s, [[0, 0], [6, 0], [6, 6], [0, 6]], 1.5, () => 0, 0.02, () => red); const n = s.tris; s.tri(a, b, c, red); const g = s.geometry();
+@@ -120,16 +120,18 @@ test('ground of facets: a single triangle put in by hand keeps its place and col
+ test('a large mesh keeps equal corners once, and its triangles are the same, bit for bit', () => {
+   // flat in the west, hilly in the east; 300 by 400 m at 1 m: 720,000 corners
+   const height = (x: number, z: number) => (x < 0 ? 2 : 2 + Math.sin(x / 9) * Math.cos(z / 7)), colour = (x: number, z: number): RGB => [0.5 + hf(x, z) * 0.1, 0.4, x < -100 ? -0 : 0];
+-  const area: Outline = [[-150, -200], [150, -190], [149, 200], [-150, 200]], small: Outline = [[-60, -60], [60, -60], [60, 60], [-60, 60]];
++  const area: Outline = [[-150, -200], [150, -190], [149, 200], [-150, 200]], small: Outline = [[-15, -15], [15, -15], [15, 15], [-15, 15]], middle: Outline = [[-60, -60], [60, -60], [60, 60], [-60, 60]];
+   const make = (poly: Outline, whole: boolean) => { const s = new Soup(); if (whole) s.settle = () => {}; drapeArea(s, poly, 1, height, 0.02, colour); return { s, g: s.geometry() }; };
+-  const { s, g } = make(area, false), old = make(area, true), index = g.index!; assert.ok(index); assert.equal(old.g.index, null); assert.equal(make(small, false).g.index, null, 'a smaller mesh is as it was');
++  const { s, g } = make(area, false), old = make(area, true), index = g.index!; assert.ok(index); assert.equal(old.g.index, null); assert.equal(make(small, false).g.index, null, 'a small mesh is as it was'); assert.ok(make(small, false).s.tris > 1_500);
++  const half = make(middle, false).g, halfOld = make(middle, true).g; assert.equal(half.index!.count, halfOld.attributes.position.count); assert.ok(half.attributes.position.count < half.index!.count * 0.6, 'one of 86,400 shares them at its end');
++  for (let i = 0; i < half.index!.count; i++) for (let k = 0; k < 3; k++) if (half.attributes.position.array[half.index!.array[i] * 3 + k] !== halfOld.attributes.position.array[i * 3 + k]) assert.fail('another triangle');
+   assert.equal(index.count, old.g.attributes.position.count); assert.equal(s.tris, old.s.tris); assert.ok(g.attributes.position.count < index.count * 0.6, `${g.attributes.position.count} of ${index.count} corners`);
+   for (const name of ['position', 'normal', 'color']) {
+     const a = new Uint32Array(g.attributes[name].array.buffer), b = new Uint32Array(old.g.attributes[name].array.buffer); let other = 0;
+     for (let i = 0; i < index.count; i++) for (let k = 0; k < 3; k++) if (a[index.array[i] * 3 + k] !== b[i * 3 + k]) other++;
+     assert.equal(other, 0, name);
+   }
+-  assert.deepEqual(g.boundingBox, old.g.boundingBox); assert.equal(soupMesh(s, 'large')!.userData.keepDetail, true);
++  assert.deepEqual(g.boundingBox, old.g.boundingBox); assert.equal(soupMesh(s, 'large')!.userData.exactShape, true);
+ });
+ test('shared corners: what shares a place but not its normal or colour stays apart, so no edge goes soft', () => {
+   const red: RGB = [1, 0, 0], grey: RGB = [0.5, 0.5, 0.5], a: V3 = [0, 0, 0], b: V3 = [0, 0, 1], c: V3 = [1, 0, 1], d: V3 = [1, 0, 0];
+diff --git a/apps/web/src/gen-mesh/soup.ts b/apps/web/src/gen-mesh/soup.ts
+index 48446bccac..69411e54dd 100644
+--- a/apps/web/src/gen-mesh/soup.ts
++++ b/apps/web/src/gen-mesh/soup.ts
+@@ -22,6 +22,8 @@ function icoPositions(detail: 0 | 1): Float32Array {
+ 
+ /** From this many corners on a mesh stores equal ones once (`Soup.settle`). The largest in Eden and Mars has 61,000. */
+ const SHARE_FROM = 100_000;
++/** And from this many when it is finished: a road, a garden or a hedge of a town has 10,000 to 60,000, half of them equal. */
++const SHARE_AT_END = 9_000;
+ /** #10191: corners equal in place, normal and colour, bit for bit, are kept once, and the triangles name them: the same
+  *  picture from a third of the memory where a large ground is painted (5.3 million corners in a town of 2 km, 1.2 of them
+  *  different). */
+@@ -79,7 +81,7 @@ export class Soup {
+   get tris() { return ((this.shared?.count ?? 0) + this.pos.length / 3) / 3; }
+   /** Called now and then while a large mesh is made: once it has `SHARE_FROM` corners more, equal ones are put together. */
+   settle(last = false) {
+-    if (this.pos.length < SHARE_FROM * 3 && !(last && this.shared)) return;
++    if (this.pos.length < SHARE_FROM * 3 && !(last && (this.shared || this.pos.length >= SHARE_AT_END * 3))) return;
+     (this.shared ??= new SharedCorners()).take(this.pos, this.nor, this.col); this.pos = []; this.nor = []; this.col = [];
+   }
+   /** One triangle; flat normal unless given per-vertex normals. */
+@@ -229,7 +231,7 @@ export function soupMesh(s: Soup, name: string, opts: { shadow?: boolean; receiv
+   if (!s.tris) return null;
+   const m = new THREE.Mesh(s.geometry(), s.facets ? facetMaterial() : vertexMaterial());
+   m.name = name; m.castShadow = opts.shadow ?? true; m.receiveShadow = opts.receive ?? true; m.renderOrder = opts.layer ?? 0; m.userData.cameraTransparent = true;
+-  if (m.geometry.index) m.userData.keepDetail = true;   // drawn whole at every distance, as without shared corners
++  if (m.geometry.index) m.userData.exactShape = true;   // no coarser copies for the distance (WorldMeshLod), as without shared corners
+   return m;
+ }
+ 
