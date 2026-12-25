@@ -2,9 +2,8 @@
 # big.sh <around|takes>: both builds, one after the other.
 set -uo pipefail
 if [ "$1" = around ]; then
-  for t in around; do for b in base head; do
-    echo "== $t $b $(date +%T)"; RD_OUT=$PWD/o/$b timeout 900 t/$b --nocapture --exact rd_big::$t 2>&1 | grep -aE '^RD|panicked|^test ' -A2 | cut -c1-300
-  done; done
+  for b in base head; do RD_OUT=$PWD/o/$b timeout 1200 t/$b --nocapture --exact rd_big::around > $b.txt 2>&1 & done; wait
+  for b in base head; do echo "== around $b $(date +%T)"; grep -aE '^RD|panicked|^test ' -A2 $b.txt | cut -c1-300; done
   for f in around-placed around-fork; do echo "== $f: before and after"; diff -U0 o/base/$f o/head/$f && echo "the same"; echo "-- all of it, after"; cat o/head/$f; done
   exit 0
 fi
