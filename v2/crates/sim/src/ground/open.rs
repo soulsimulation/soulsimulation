@@ -706,15 +706,16 @@ pub fn standing_on(
     ground: Id,
     on: (i64, &BTreeSet<(i64, i64)>),
 ) -> Result<Vec<Id>, String> {
-    let all = stands_where(tree, ground, on)?;
+    let all = stands_where(tree, ground, on, &|_| true)?;
     Ok(all.into_iter().map(|(id, _)| id).collect())
 }
 
-/// [`standing_on`], each thing with those of the tiles that it stands on.
+/// [`standing_on`] among the things that `of` says, each with those of the tiles that it stands on.
 pub fn stands_where(
     tree: &Tree,
     ground: Id,
     (side, on): (i64, &BTreeSet<(i64, i64)>),
+    of: &dyn Fn(Id) -> bool,
 ) -> Result<Vec<(Id, BTreeSet<(i64, i64)>)>, String> {
     let gh = tree.handle(ground).ok_or("no such ground")?;
     let tiles = |from: i64, to: i64| {
@@ -729,8 +730,11 @@ pub fn stands_where(
     };
     let mut out = Vec::new();
     for &c in tree.children(gh).unwrap_or(&[]) {
-        let mut boxes = reaches(&Scene::of_child(tree, gh, c, None)?);
         let n = tree.node(c).ok_or("a node that is gone")?;
+        if !of(n.id()) {
+            continue;
+        }
+        let mut boxes = reaches(&Scene::of_child(tree, gh, c, None)?);
         let has = |f: u64| n.fields().get(&f);
         if let Some(ring) = has(F_OUTLINE) {
             along(&ring_mm(ring)?, &mut boxes);

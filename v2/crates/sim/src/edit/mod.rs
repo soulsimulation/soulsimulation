@@ -557,6 +557,7 @@ fn guarded(
     }
     confirm(live, checked)?;
     if let Some(t) = &planned.terrain {
+        t.still(live, checked.edit.planned)?;
         t.judge(bodies)?;
     }
     let mut unsafe_ = Vec::new();
