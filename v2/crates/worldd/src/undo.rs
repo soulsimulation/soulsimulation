@@ -80,12 +80,9 @@ fn part_from(header: &Header, first: u64, mut effects: Vec<Effect>) -> Result<Pa
     Part::read(&bytes).map_err(|r| refused(r.name, r.detail))
 }
 
-/// The first unsafe body, as an edit's refusal names it.
+/// The first unsafe body, in the words of an edit's refusal: who, where, and what to do.
 pub fn verdict(v: &[Unsafe]) -> Result<(), Refused> {
-    match v.first() {
-        Some(u) => Err(refused(u.name, format!("{:?} at {:?}", u.soul, u.node))),
-        None => Ok(()),
-    }
+    v.first().map_or(Ok(()), |u| Err(u.refused()))
 }
 
 /// Whether `a` writes what `b` does: the same changes by the same nodes to the same audiences, in order (their

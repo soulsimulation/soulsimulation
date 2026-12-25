@@ -433,9 +433,10 @@ where it stepped off.
     on them (`with`). Nor does it put a thing back into ground that was shaped since, or over it in the air: that
     thing stays where it is, or away (`with` the ground); and what something was set on since is not taken from under
     it (`holds`), nor what a newer edit joined from where it was joined. While a Soul stands where it would do so, it
-    is refused `edit.terrain-under-soul`, as an edit is. One that is not there to turn, for it was turned already, is
-    refused `undo.not-kept`. So one sent a second time after a late answer, or after an edit from the creator's other
-    window, never reaches an edit that was not meant. A world before it refuses `9` unread, as above.
+    is refused `edit.terrain-under-soul`, as an edit is, or `edit.would-bury` where the ground it stands on would go;
+    both name the Soul. One that is not there to turn, for it was turned already, is refused `undo.not-kept`. So one
+    sent a second time after a late answer, or after an edit from the creator's other window, never reaches an edit that
+    was not meant. A world before it refuses `9` unread, as above.
     An undo or a redo with no name is of the newest edit of the asker's own side: the creator's, or that operator's of
     the site. One of the other side is turned by its name alone, and the receipt says then whose edit it was and how long
     ago it was made (rule 8: `souls:operators-edit`, to an operator `souls:creators-edit`). What the other side wrote
