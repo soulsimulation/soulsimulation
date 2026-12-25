@@ -13,6 +13,12 @@ import { chromeLease } from '../tools/god-skill/lib/chrome-lease.mjs';
 const root = resolve(import.meta.dirname, '..'), CANVAS = 'canvas[aria-label="Live 3D view of the world"]';
 const PRESERVE = () => { const orig = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (type, attrs) { if (/webgl/.test(String(type))) attrs = { ...(attrs || {}), preserveDrawingBuffer: true }; return orig.call(this, type, attrs); }; };
 const SEEDED = () => { let a = 0x6992; Math.random = () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
+// The page's own clock wakes a frame every 16 ms, 25 times in 24 film frames: one frame in 24 would step twice as far. From
+// window.__byHand on, the page draws exactly once for each frame of the film.
+const BY_HAND = () => { const raf = window.requestAnimationFrame.bind(window), caf = window.cancelAnimationFrame.bind(window), due = new Map(); let id = 1e9;
+  window.requestAnimationFrame = f => { if (!window.__byHand) return raf(f); due.set(++id, f); return id; };
+  window.cancelAnimationFrame = i => { if (!due.delete(i)) caf(i); };
+  window.__drawOnce = () => { const now = [...due.values()]; due.clear(); for (const f of now) f(performance.now()); return now.length; }; };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 /** One take after another in one browser. A take: {name, from, to (ms), camera, stills?: [seconds from its start]}: with
@@ -28,7 +34,7 @@ export async function takes(list, { url, out, size = '1920x1080', fps = 60, mbps
       try {
         const page = await context.newPage(), shot = rangeShot(t.camera, { fromUs: t.from * 1000, toUs: t.to * 1000, aspect: width / height });
         page.on('pageerror', e => errors.push(String(e).slice(0, 200)));
-        await page.addInitScript(PRESERVE); await page.clock.install(); await page.addInitScript(SEEDED);
+        await page.addInitScript(PRESERVE); await page.clock.install(); await page.addInitScript(SEEDED); await page.addInitScript(BY_HAND);
         await page.route(u => u.pathname === '/__lv/shot.json', r => r.fulfill({ contentType: 'application/json', body: JSON.stringify(shot) }));
         await page.goto(takeUrl(url, { hour, shot: true }), { waitUntil: 'domcontentloaded' });
         await page.waitForFunction(worldArrived, null, { timeout: 120_000 });
@@ -67,18 +73,16 @@ export async function takes(list, { url, out, size = '1920x1080', fps = 60, mbps
           const ivf = !codec.startsWith('avc'), file = createWriteStream(join(out, `${t.name}.${ivf ? 'ivf' : 'h264'}`)), n = Math.round(seconds * fps);
           if (ivf) { const h = Buffer.alloc(32); h.write('DKIF'); h.writeUInt16LE(32, 6); h.write(codec === 'vp8' ? 'VP80' : 'VP90', 8); h.writeUInt16LE(width, 12); h.writeUInt16LE(height, 14); h.writeUInt32LE(fps, 16); h.writeUInt32LE(1, 20); h.writeUInt32LE(n, 24); file.write(h); }
           const drain = async last => { const b = Buffer.from(await page.evaluate(async end => { const w = window.__n32; if (end) await w.enc.flush(); if (w.error) throw Error(w.error); const u = new Uint8Array(await new Blob(w.parts.splice(0)).arrayBuffer()); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); }, last), 'base64'); bytes += b.length; file.write(b); };
-          await page.evaluate(() => window.__soulsShot.play());
-          let was = null;
+          await page.evaluate(() => { window.__byHand = true; }); await page.clock.runFor(34); // frames already asked for the old way
+          await page.evaluate(() => window.__soulsShot.play()); let drew = 0;
           for (let i = 0; i < n; i++) {
             await run(Math.round((i + 1) * 1000 / fps));
-            let tick = await page.evaluate(() => window.__soulsShot.tick());
-            for (let k = 0; k < 3 && tick === was; k++) { await page.clock.runFor(1); ran++; tick = await page.evaluate(() => window.__soulsShot.tick()); }
-            was = tick; ticks.add(tick);
-            await page.evaluate(() => { window.__n32.frame(); return null; });
+            const [d, tick] = await page.evaluate(() => { const d = window.__drawOnce(); window.__n32.frame(); return [d, window.__soulsShot.tick()]; });
+            drew += d > 0; ticks.add(tick);
             if (i % 30 === 29) await drain(false);
             if (i % (fps * 10) === 0) { await jpeg(`${t.name}-at${i / fps}.jpg`); say('frame', { name: t.name, i, of: n, wall: (Date.now() - began) / 1000 }); }
           }
-          await drain(true); await new Promise(r => file.end(r));
+          await drain(true); await new Promise(r => file.end(r)); if (drew < n) say('frames that drew nothing', { name: t.name, n: n - drew });
         }
         const r = { name: t.name, seconds, codec, MB: +(bytes / 1e6).toFixed(1), ticks: ticks.size, wall: (Date.now() - began) / 1000, gpu, errors: errors.length, error: errors[0] };
         results.push(r); say('taken', r);
