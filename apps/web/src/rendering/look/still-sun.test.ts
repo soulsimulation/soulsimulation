@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { SunShadowCache } from '../SunShadowCache.ts';
-import { castersOf, fitSun, StillSun, SUN_STEP } from './still-sun.ts';
+import type { LookFrameContext } from './registry.ts';
+import { castersOf, fitSun, stillSun, StillSun, SUN_STEP } from './still-sun.ts';
 
 const BOX = [-108, -3, -76, 108, 58, 76] as const, WIDE = 3840, HIGH = 2880;
 const sunAt = (up: number, round = 20): [number, number, number] => { const u = up * Math.PI / 180, r = round * Math.PI / 180; return [Math.cos(u) * Math.sin(r), Math.sin(u), -Math.cos(u) * Math.cos(r)]; };
@@ -47,7 +48,7 @@ function rig() {
     return passes.map((p) => ({ ...p }));
   };
   let pebble: THREE.Mesh | null = null; const stir = () => { if (!pebble) still.push(pebble = mesh('pebble')); pebble.position.x++; pebble.updateMatrixWorld(); state.revision++; };   // one still thing moves a little
-  return { frame, keeper, state, still, scene, baked, was, mesh, passes, cache, map, stir, lose };
+  return { frame, keeper, state, still, scene, baked, was, mesh, passes, cache, map, sun, renderer, stir, lose };
 }
 
 void test('the whole box is in the map from every side, and its grid keeps its size as the sun turns', () => {
@@ -151,6 +152,18 @@ void test('a world still on its way: no empty map takes the place of the page\'s
   const { frame, keeper, state, still, scene, baked } = rig(), late = still.splice(0); for (const m of late) scene.remove(m);
   for (let t = 0; t < 200; t += 16) frame(t); assert.equal(keeper.ready, false); assert.notEqual(baked.shadow.mapSize.x, WIDE);
   for (const m of late) scene.add(m); still.push(...late); state.revision++; const all = frame(216); assert.equal(keeper.ready, true); assert.ok(into(all, 'still').includes('tree')); assert.deepEqual(into(all, 'sun'), ['Soul']);
+});
+
+void test('the sun the page puts up until the world has a clock begins no map: what comes after nightfall would be drawn again in every pass', () => {
+  const { keeper, state, still, scene, baked, mesh, passes, cache, map, sun, renderer } = rig(), look = stillSun(); keeper.dispose();
+  const frame = (now: number, daylight: number | null) => {
+    passes.length = 0; sun.position.set(...sunAt(30)).multiplyScalar(80); sun.intensity = daylight === null ? 2 : 2.6 * daylight; map.needsUpdate = true;
+    look.frame!({ renderer, scene, light: { sun, baked }, daylight, tier: 'full', shot: false, record: { light: { wholeShadows: true }, subjects: { box: BOX } } } as unknown as LookFrameContext);
+    cache.prepare(true, now); map.render([sun, baked], scene); return passes.map((p) => ({ ...p }));
+  };
+  for (let t = 0; t < 100; t += 16) assert.deepEqual(into(frame(t, null), 'still'), []);
+  still.push(mesh('hall')); state.revision++; let halls = 0; for (let t = 1000; t < 2000; t += 16) { const all = frame(t, 0); assert.deepEqual(into(all, 'sun'), ['Soul']); halls += into(all, 'page').filter((n) => n === 'hall').length; } assert.equal(halls, 1);
+  const lit = frame(2000, 0.2); assert.ok(into(lit, 'still').includes('hall')); assert.deepEqual(into(lit, 'sun'), ['Soul']);
 });
 
 void test('until its first map is complete the page goes on with its own; from then on nobody else draws into it', () => {
