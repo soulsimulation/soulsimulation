@@ -1625,7 +1625,7 @@ impl Town {
 
     /// Every way in or up that starts on the open ground, as lines there and how near each nobody stands, µm: what
     /// [`Town::in_passage_by`] asks for one point, for many at once (#9142). Within a doorway its whole width counts.
-    pub fn passages_on_ground(&self) -> Vec<([Vec3; 2], i64)> {
+    pub fn passages_on_ground(&self) -> Vec<Passage> {
         let mut out = Vec::new();
         for &(bi, li) in self.passages.on.get(&self.ground).map_or(&[][..], |v| &v[..]) {
             let b = &self.buildings[bi as usize];
@@ -4426,6 +4426,9 @@ fn passage_indexed(
     }
     most
 }
+
+/// A way in or up as a line on the open ground, and how near it nobody stands, µm ([`Town::passages_on_ground`]).
+pub type Passage = ([Vec3; 2], i64);
 
 /// The passage's clearances [`in_passage_but`] tests (µm): [`CLEAR`] round a link's end on a floor, and half
 /// [`CLEAR`] past its width along its line.

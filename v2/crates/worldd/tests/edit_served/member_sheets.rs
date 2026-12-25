@@ -795,8 +795,10 @@ impl Floor {
 fn at_the_first_try(tag: &str, bodies: [&str; 5]) {
     let one = open_as(FIRST, tag, 5, 1, Some(bodies), false);
     one.lay(1, Duration::from_secs(300));
-    println!("told:\n{}", one.told().join("\n"));
+    let told = one.told();
+    println!("told:\n{}", told.join("\n"));
     assert_eq!(one.lifted(), 1);
+    assert!(!told.iter().any(|t| t.starts_with("member.nobody-reaches")));
 }
 
 /// One who reaches less high than the others: those who do not take the sheet over there do not count, and who comes

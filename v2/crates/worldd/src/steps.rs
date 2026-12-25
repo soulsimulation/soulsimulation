@@ -3149,12 +3149,16 @@ impl Engine {
                     // #9142: a part that those who come first find no way to hand up, or one that takes more than they are,
                     // is asked for with others of them in their stead: who fits where it is raised, and who above, is not
                     // alike for a wide or a tall one.
-                    if self.hand_up_plans.found_none() && self.hand_up_plans.asks_others(plan, now)
+                    // Of those who may go up, the narrowest and then the lowest first, but who reaches less than most
+                    // after all others.
+                    let of = |m: &&Member| {
+                        let short = hand_up::is_short(b, m.body);
+                        (short, hand_up::frame_of(c, m.body))
+                    };
+                    let all: Vec<hand_up::Asks> = free.iter().map(of).collect();
+                    if self.hand_up_plans.found_none()
+                        && self.hand_up_plans.asks_others(plan, &all, now)
                     {
-                        // Of those who may go up, the narrowest and then the lowest first, but who reaches less than
-                        // most after all others.
-                        let of = |m: Id| (hand_up::is_short(b, m), hand_up::frame_of(c, m));
-                        let all: Vec<_> = free.iter().map(|m| of(m.body)).collect();
                         let mut other = None;
                         for order in hand_up::orders(&all) {
                             if self.hand_up_plans.waits() {
@@ -3173,7 +3177,7 @@ impl Engine {
                         match other {
                             Some(other) => (next, free) = other,
                             None if self.hand_up_plans.waits() => {}
-                            None => self.hand_up_plans.no_other(plan, now),
+                            None => self.hand_up_plans.no_other(plan, all, now),
                         }
                     }
                     // #8145: where all that is left needs a place that one was kept off for its head alone, another goes
@@ -5587,17 +5591,20 @@ impl Engine {
                         return Err(refusal(WAITS_FOR, first).into());
                     }
                     let got = above(slot, g);
-                    // Those who are there find no place, but there are too few of them, whoever they are, and as many like the
-                    // least of them would do: how many it takes is what the build waits for.
-                    if matches!(got, Err(None))
-                        && members.len() < who.len()
-                        && let Ok(up) = by(&like_first, slot, g)
-                        && carry + up.len() > members.len()
-                        && !members.iter().any(|m| private(tree, plan, part, m.soul))
-                    {
-                        let takes = (carry + up.len()) as u64;
-                        return Err(crew_short(part, takes, (members.len(), 0)));
-                    }
+                    // Where they find no place, or one that takes more than they are, as many like the least of them may do
+                    // with fewer: with too few for that as well, that is how many it takes, whoever they are.
+                    let too_few = |up: usize| carry + up > members.len();
+                    let got = match got {
+                        Err(None) => by(&like_first, slot, g)
+                            .ok()
+                            .filter(|up| too_few(up.len()))
+                            .ok_or(None),
+                        Ok(up) if too_few(up.len()) => Ok(by(&like_first, slot, g)
+                            .ok()
+                            .filter(|l| l.len() < up.len() && too_few(l.len()))
+                            .unwrap_or(up)),
+                        got => got,
+                    };
                     got.map_err(|in_way| match in_way {
                         Some(who) => part_blocked(tree, &self.closed, who, part, "taken over"),
                         None => {

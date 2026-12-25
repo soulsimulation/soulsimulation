@@ -1226,7 +1226,7 @@ pub struct Engine {
     hand_up_plans: hand_up::Plans,
     /// #9142: the ways in and up from the open ground ([`sim::walk::town::Town::passages_on_ground`]), and in which
     /// version of which ground.
-    passages: (Option<(Id, u64)>, Vec<([Vec3; 2], i64)>),
+    passages: (Option<(Id, u64)>, Vec<sim::walk::town::Passage>),
     /// Where each crew raises its part beside its place for those above (#9142): None once it was led there, and where
     /// there is no such place. From then on the put says where it goes.
     beside: BTreeMap<Id, Option<(Vec3, replica::pose::Quat)>>,
