@@ -57,11 +57,12 @@ const BACK_LONGEST: Micros = 120_000_000;
 const BACK_STEP: i64 = 50_000;
 const BACK_STILL: Micros = 3_000_000;
 
-/// A crew's way back to where its load last lay, for a leave that waits on a load with no rest where the crew stands:
-/// where its front and back stand there (µm, its floor's frame) and the load's heading, checked before the first step.
-struct Return {
+/// A crew's way to another place where its load can rest, there being none where the crew stands: back to where it last
+/// lay, for a leave that waits, or aside ([`super::carried_aside`], #9242). Where its front and back stand there (µm,
+/// its floor's frame) and the load's heading, checked before the first step.
+pub(super) struct Return {
     part: Id,
-    front: Vec3,
+    pub(super) front: Vec3,
     back: Vec3,
     face: Quat,
     /// Since when it has been led, and how many different walks.
@@ -77,7 +78,7 @@ struct Return {
 }
 
 /// What a crew whose load cannot rest where it stands does about it.
-enum Back {
+pub(super) enum Back {
     /// Nothing: there is no checked place within reach, or it was given up.
     Hold,
     /// It holds while the place or the way to it is judged off the clock.
@@ -145,17 +146,42 @@ impl Waiting {
     }
 }
 
-struct Descent {
+pub(super) struct Descent {
     transfer: Id,
-    crew: Vec<Member>,
+    pub(super) crew: Vec<Member>,
     assignment: Holds,
     stands: Vec<sim::activity::carry::clear::Stands>,
 }
 
 impl Return {
+    /// A way of the crew that holds `part` from where its `front` stands now to `there`, its front and its back.
+    pub(super) fn to(part: Id, front: Vec3, there: (Vec3, Vec3), now: Micros) -> Option<Return> {
+        let d = there.0.minus(there.1).ok()?;
+        Some(Return {
+            part,
+            front: there.0,
+            back: there.1,
+            face: sim::activity::carry::yaw_toward([d.x, d.z]).ok()?,
+            since: now,
+            leads: 0,
+            going: None,
+            seen: (front, now),
+            over: false,
+        })
+    }
+
     /// Whether the crew is moving on its way: its front was seen a step on within [`BACK_STILL`].
     fn under_way(&self, now: Micros) -> bool {
         now.saturating_sub(self.seen.1) <= BACK_STILL
+    }
+
+    /// How long its front has come no further on the walk it is on, µs of the world's time.
+    pub(super) fn still_for(&self, now: Micros) -> Micros {
+        now.saturating_sub(self.seen.1)
+    }
+
+    pub(super) fn give_up(&mut self) {
+        self.over = true;
     }
 
     /// Whether its way back is over by its bounds: led too many times, too long, or from farther than a crew is led
@@ -408,7 +434,7 @@ impl Engine {
 
     // A pending leave is a reason to stop work. It is never proof
     // of membership, ability to carry, or ownership of another load.
-    fn bound_crew(&self, t: &Tree, k: &Carry) -> Option<Descent> {
+    pub(super) fn bound_crew(&self, t: &Tree, k: &Carry) -> Option<Descent> {
         let a = k.activity;
         let parent = member_parent(t, a)?;
         let (plan, _) = self.scope(t, parent)?;
@@ -709,7 +735,7 @@ impl Engine {
     }
 
     /// `crew`'s front and back as its holds order them, and where each stands on the floor it carries on.
-    fn ends_now(
+    pub(super) fn ends_now(
         &self,
         t: &Tree,
         c: &Controller,
@@ -808,18 +834,7 @@ impl Engine {
             *why = Some(NoBack::Taken);
             return None;
         }
-        let d = front_there.minus(back_there).ok()?;
-        Some(Return {
-            part: k.board,
-            front: front_there,
-            back: back_there,
-            face: sim::activity::carry::yaw_toward([d.x, d.z]).ok()?,
-            since: now,
-            leads: 0,
-            going: None,
-            seen: (front, now),
-            over: false,
-        })
+        Return::to(k.board, front, (front_there, back_there), now)
     }
 
     /// Whether no body outside `crew` stands where its load would come down with its ends at `ends`, each by its own
@@ -878,7 +893,32 @@ impl Engine {
         now: Micros,
         busy: &impl Fn(Id, Id) -> bool,
     ) -> Back {
-        if !self.judges || self.departures.returning.get(&crew).is_some_and(|r| r.over) {
+        let mut way = self.departures.returning.remove(&crew);
+        let mut why = None;
+        let does = self.lead_there(t, b, (crew, now), busy, &mut way, |e, b| {
+            e.place_back(t, b, crew, now, &mut why)
+        });
+        if let Some(why) = why {
+            self.departures.no_back.insert(crew, why);
+        }
+        if let Some(way) = way {
+            self.departures.returning.insert(crew, way);
+        }
+        does
+    }
+
+    /// One pass of `crew` on its `way` to another place for its load, that place worked out by `place` when there is no
+    /// way yet and the crew stands still. It holds once it is there, given up, or with no place.
+    pub(super) fn lead_there(
+        &mut self,
+        t: &Tree,
+        b: &mut crate::bodies::Bodies,
+        (crew, now): (Id, Micros),
+        busy: &impl Fn(Id, Id) -> bool,
+        way: &mut Option<Return>,
+        place: impl FnOnce(&Self, &crate::bodies::Bodies) -> Option<Return>,
+    ) -> Back {
+        if !self.judges || way.as_ref().is_some_and(|r| r.over) {
             return Back::Hold;
         }
         let c = &b.runner.controller;
@@ -902,7 +942,7 @@ impl Engine {
         }
         // Whether it is under way: where its front stands is read each pass.
         let front_now = self.ends_now(t, c, crew).map(|e| e.0.1);
-        if let (Some(r), Some(at)) = (self.departures.returning.get_mut(&crew), front_now)
+        if let (Some(r), Some(at)) = (way.as_mut(), front_now)
             && apart(at, r.seen.0) >= BACK_STEP
         {
             r.seen = (at, now);
@@ -916,7 +956,7 @@ impl Engine {
                 || c.body(m.body).is_none_or(|v| v.linear != Vec3::ZERO)
         }) {
             // Its bounds hold while it walks too: a walk that never settles is not sent again past them.
-            let r = self.departures.returning.get(&crew);
+            let r = way.as_ref();
             if r.is_some_and(|r| r.late(now, None)) {
                 return Back::Hold;
             }
@@ -930,34 +970,27 @@ impl Engine {
                 _ => Back::Looking,
             };
         }
-        if !self.departures.returning.contains_key(&crew) {
-            let mut why = None;
-            let Some(r) = self.place_back(t, b, crew, now, &mut why) else {
-                if let Some(why) = why {
-                    self.departures.no_back.insert(crew, why);
-                }
-                return Back::Hold;
-            };
-            self.departures.returning.insert(crew, r);
+        if way.is_none() {
+            *way = place(self, b);
         }
+        let Some(r) = way.as_mut() else {
+            return Back::Hold;
+        };
         let c = &b.runner.controller;
         let Some(((f, front), (_, back))) = self.ends_now(t, c, crew) else {
             return Back::Hold;
         };
-        let r = &self.departures.returning[&crew];
         let (to, back_to, face) = (r.front, r.back, r.face);
         // Never from farther than the place was checked from: a crew that has since been walked elsewhere is not led.
         let late = r.late(now, Some(apart(front, to)));
         // There, and still no rest: nothing more is tried.
         let there = self.back_there(t, c, crew, r);
-        let give_up = |e: &mut Self| {
-            if let Some(r) = e.departures.returning.get_mut(&crew) {
-                r.over = true;
-            }
+        let give_up = |r: &mut Return| {
+            r.over = true;
             Back::Hold
         };
         if late || there || !self.back_free(t, c, crew, (to, back_to), now) {
-            return give_up(self);
+            return give_up(r);
         }
         // Where it would rest there, judged off the clock before the first step and again before each walk on.
         let plan = self.carries[&crew].planning_copy();
@@ -976,7 +1009,7 @@ impl Engine {
         match verdict.and_then(may_begin) {
             Ok(true) => {}
             Ok(false) => return Back::Looking,
-            Err(_) => return give_up(self),
+            Err(_) => return give_up(r),
         }
         let params = BTreeMap::from([(CREW_WALK, crew.to_value())]);
         if self
@@ -997,7 +1030,7 @@ impl Engine {
         };
         let (point, face) = match next {
             Next::Wait => return Back::Looking,
-            Next::Blocked(..) => return give_up(self),
+            Next::Blocked(..) => return give_up(r),
             Next::Turn(h) => {
                 let v = [h[0], 0, h[1]].map(replica::sky::int).to_vec();
                 let turn = at_member(&f, crew, Verb::Turn, BTreeMap::from([(3, Value::Array(v))]));
@@ -1011,26 +1044,22 @@ impl Engine {
                 );
                 return match turned {
                     Ok(()) => Back::Turning,
-                    Err(_) => give_up(self),
+                    Err(_) => give_up(r),
                 };
             }
             Next::Free => (to, face),
             Next::Go(point, face) => (point, face),
         };
-        let mut under_way = true;
-        if let Some(r) = self.departures.returning.get_mut(&crew) {
-            if r.going != Some((point, face)) {
-                r.leads += 1;
-                // A new walk is under way from its first step.
-                r.seen.1 = now;
-            }
-            r.going = Some((point, face));
-            under_way = r.under_way(now);
+        if r.going != Some((point, face)) {
+            r.leads += 1;
+            // A new walk is under way from its first step.
+            r.seen.1 = now;
         }
+        r.going = Some((point, face));
         Back::Go(
             (crew, f.body, f.soul, ground, point, face),
             f.intent,
-            under_way,
+            r.under_way(now),
         )
     }
 
