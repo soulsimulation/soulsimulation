@@ -24,7 +24,7 @@ import {FogBanks} from './atmosphere/fogbanks.ts';
 import {SURF} from '../../../mars/viewer/app/engine-view/content/assets/eden-regions/coast-surf.ts';
 import {skyBodies,type SkyBodies} from './atmosphere/astro.ts';
 import {setGrade,clearGrade} from './atmosphere/grade.ts';
-import {longView} from './atmosphere/sky-depth.ts';
+import {inLongView} from './atmosphere/sky-depth.ts';
 import {setWindowLife} from './WorldNightLights.ts';
 import {ScaledNumber,TintedColor,overcast} from './atmosphere/lighting.ts';
 import {type WeatherState,type WeatherKind,type WeatherOverride,weatherKindAt,targetFor,easeWeather,copyWeather,weatherEaseRate,setWeatherChanged,parseWeatherOverride,cycleKind,clockMs,hourOf,hash01} from './atmosphere/weather.ts';
@@ -262,7 +262,7 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
   // The dust layer is spatially uneven and ground-biased in the shared fog chunk.
   // Suppress it inside rooms, and omit it from map renders; a heavy episode stays navigable.
   DUST.value.x=dustScheduled&&!ortho?dustSample.intensity*(indoors?.06:1):0;
-  DUST.value.w=!ortho&&longView((camera as THREE.PerspectiveCamera).far)?1:0;
+  DUST.value.w=!ortho&&inLongView()?1:0;
   const drift=frameDustDrift;DUST.value.y=drift;DUST.value.z=drift*.375;
   MIST.value.x=ortho||indoors?0:mistWanted;
   sky.uniforms.uBow.value.w=Math.min(.9,state.fog*.9*layer+state.rain*.25);

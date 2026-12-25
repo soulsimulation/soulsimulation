@@ -3,7 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { longView, seeTo, viewPast } from './sky-depth.ts';
+import { readFileSync } from 'node:fs';
+import { LAND_BEYOND_M, largeGround } from '../ground-size.ts';
+import { SKY_DEPTH, inLongView, seeTo, skyDepth, viewPast } from './sky-depth.ts';
 import { cloudMean, installAtmosphereChunks, makeAtmosphereNoise } from './chunks.ts';
 
 const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -27,6 +29,13 @@ test('in a long view the air eases off and ends as thick as before the sea and t
   let was = 0, step = 10; for (let d = 10; d < 6000; d += 10) { const v = f(d, 1), s = v - was; assert.ok(s >= -1e-9 && s <= step + 1e-9 && step - s < 0.2, `no edge at ${d}`); was = v; step = s; }
   assert.equal(f(1500, 1), 1500); assert.equal(f(2700, 1), 2100); assert.equal(f(9000, 1), 2100);
 });
-test('only a world too large for the usual view has a long one: 2,400 m in every other, from every height (#10677)', () => {
-  assert.equal(longView(2400), false); const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 2400); seeTo(camera, 0); assert.equal(camera.far, 2400); assert.equal(longView(viewPast(Math.hypot(1536, 1537) + 300)), true);
+test('the worlds of today keep the air they have; only one too large for the usual view has a long one (#10677)', () => {
+  const extents = new Map(['eden-2026', 'mars-two', 'littlemartians-two'].map((name) => { const { constants } = JSON.parse(readFileSync(new URL(`../../../../worlds/templates/${name}.json`, import.meta.url), 'utf8')) as { constants: { extent: number } }, h = constants.extent / 2; return [name, [-h, -h, h, h] as const]; }));
+  // as WorldEntityLayer sets the view's end and LiveWorld hands it on, each frame
+  const page = (extent: readonly [number, number, number, number]) => { const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 2400); seeTo(camera, largeGround(extent) ? Math.ceil(viewPast(Math.hypot(extent[2] - extent[0], extent[3] - extent[1]) + LAND_BEYOND_M)) : 0); return camera.far; };
+  try {
+    for (const [name, extent] of extents) { assert.equal(page(extent), 2400, name); assert.equal(inLongView(), false, name); }
+    assert.equal(page([-1950, -650, 500, 2048]), 5128); assert.equal(inLongView(), true); assert.equal(page([-2000, -2000, 2000, 2000]), 7744);
+    page([-500, -500, 500, 500]); assert.equal(inLongView(), false, 'a small world after a large one');
+  } finally { SKY_DEPTH.value = skyDepth(2400); }
 });

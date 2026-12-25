@@ -20,6 +20,9 @@ export const skyDepth = (viewEnd: number): number => (longView(viewEnd) ? LONG :
  *  goes on: gen-mesh/beyond.ts) covers the rest. */
 export const shownTo = (viewEnd: number): number => (longView(viewEnd) ? viewEnd : viewEnd * 0.88);
 export const SKY_DEPTH = { value: USUAL };
+/** Whether the page shows a world that needs a long view. By the page's own view: the small pictures of a place in God Mode are taken by
+ *  cameras that see 3 km and more in any world. */
+export const inLongView = (): boolean => SKY_DEPTH.value === LONG;
 
 /** The page's camera sees to `end` metres, if it doesn't yet, and the sky stands where its view needs it: also back where it
  *  was, when a small world follows a large one in the same page. */
