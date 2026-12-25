@@ -281,3 +281,16 @@ test('#10673: lamps that are switched off merge whole; one or all of them switch
  for(let i=0;i<160;i++)sync(i,true);layer();owner.withRender(()=>{for(let i=0;i<160;i++)lit(i);},revision);
  owner.dispose();
 });
+// Taking one thing out of a group moves the ones after it up. Every batch of a world was undone by it, and thousands of
+// meshes were drawn one by one until the next merge: in the picture of each thing a creator moved or took away.
+test('a thing taken away undoes its own batch, not those of the things after it, and does not end a merge it is not in',async()=>{
+ const scene=new THREE.Scene(),things=new THREE.Group(),material=new THREE.MeshStandardMaterial();scene.add(things);
+ const thing=(x:number)=>{const g=new THREE.Group();for(const y of[0,1]){const m=new THREE.Mesh(new THREE.BoxGeometry(),material);m.position.y=y;g.add(m);}g.position.x=x;things.add(g);return g;};
+ const loose=thing(500),gone=thing(0),beside=thing(100),after=thing(200),owner=new StaticBatchOwner(scene),options={sourcePolicy:'complete-roots/1',hideWholeRoots:true} as const;
+ await owner.prepare([gone,beside,after],{generation:1,...options});let revision=1;const drawnApart=()=>{let out:THREE.Object3D[]=[];owner.withRender(()=>{out=[gone,beside,after].filter(o=>o.visible&&o.children.some(c=>c.visible));},++revision);return out;};
+ assert.deepEqual(drawnApart(),[]);loose.removeFromParent();assert.deepEqual(drawnApart(),[],'one that is in no batch');
+ gone.removeFromParent();assert.deepEqual(drawnApart(),[gone]);assert.deepEqual(drawnApart(),[gone],'and so in the next picture');
+ beside.removeFromParent();things.add(beside);assert.deepEqual(drawnApart(),[gone],'one that has only changed its place in the list');
+ const merge=thing(300);things.remove(merge);things.children.unshift(merge);merge.parent=things;let held=()=>{};const linked=new Promise<void>(done=>{held=done;});
+ const next=owner.prepare([beside,after],{generation:2,...options,link:()=>linked});await Promise.resolve();merge.removeFromParent();held();await next;assert.equal(owner.inspection().generation,2);assert.deepEqual(drawnApart(),[gone]);owner.dispose();
+});

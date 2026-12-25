@@ -42,6 +42,21 @@ export function blockCellsOf(model: WorldModel, pad = 0.6, region?: readonly [nu
   });
   return st.cells;
 }
+/** All of `blockCellsOf(model, pad)`, a few things a step, for who can wait for it: each step of a town of 10,000 things takes
+ *  well under a millisecond, all of them 15 to 20. When the model changes in between, the last steps see it and the first do
+ *  not: who asks looks at the model's key again. */
+export function* blockCellsSteps(model: WorldModel, pad = 0.6): Generator<void, BlockCells> {
+  const key = model.safetyCacheKey(), had = blockIndex.get(key);
+  if (had?.all && had.pad === pad) return had.cells;
+  const cells: BlockCells = new Map(), all = [...model.entities.values()];
+  for (let i = 0; i < all.length; i += BLOCK_STEP) {
+    model.readPass(() => { for (const e of all.slice(i, i + BLOCK_STEP)) addBlocks(model, e, pad, cells); });
+    yield;
+  }
+  if (model.safetyCacheKey() === key) blockIndex.set(key, { pad, cells, done: new Set(all.map((e) => e.id)), all: true });
+  return cells;
+}
+const BLOCK_STEP = 100;
 /** Where each thing is, without a bake: its shape's box, else its root ancestor's stored pose (a point box), and how far
  *  its blocked ground can reach beyond that box. */
 function blockAnchors(model: WorldModel): Anchor[] {
