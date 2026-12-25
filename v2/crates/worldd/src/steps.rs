@@ -2712,6 +2712,7 @@ impl Engine {
         walking: &BTreeSet<(Id, Id)>,
     ) {
         b.stand_by.clear();
+        b.looks_on.clear();
         self.hand_up_plans.next_pass();
         self.step_clear_places(live, queued, b, now, todo, joins);
         let candidates: Vec<_> = self
@@ -3213,8 +3214,10 @@ impl Engine {
                             (next, free) = (Ok(work), turn);
                         }
                     }
-                    // #9142: with a plan for one of its places still to be made, the build goes on as it is, in this pass.
+                    // #9142: with a plan for one of its places still to be made, the build goes on as it is, in this pass,
+                    // and so do those on their way to their places.
                     if self.hand_up_plans.put_off() {
+                        b.looks_on.extend(members.iter().map(|m| (activity, m.body)));
                         continue;
                     }
                     match (&next, hung) {
@@ -9528,7 +9531,7 @@ fn i9142_an_outer_place_of_an_upper_row_is_waited_for() {
     assert_eq!(awaited(&e, &ready), [0; 0], "nothing is handed up");
     for n in 1..=6 {
         e.hand_up_plans.next_pass();
-        assert!(e.hand_up_plans.made((ground, n), (1, 0)));
+        assert!(e.hand_up_plans.made((ground, n), (&[1], 0)));
     }
     assert_eq!(awaited(&e, &ready), [1, 2, 4, 5]);
     ready.remove(&3);

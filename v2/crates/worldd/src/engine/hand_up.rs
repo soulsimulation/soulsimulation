@@ -546,10 +546,10 @@ struct Asked {
 }
 
 /// Where those above stand to hand a part up to a place, if anywhere, and what that was asked for: when, and on which
-/// version of the ground there.
+/// versions of the ground there and of the floors over it.
 struct Plan {
     asked: Asked,
-    ground: u64,
+    floors: Vec<u64>,
     made: Micros,
     stands: Option<Stations>,
 }
@@ -613,20 +613,21 @@ impl Plans {
         (self.0.lock()).is_ok_and(|kept| kept.plans.keys().any(there))
     }
 
-    /// The plan for `at`, made by `make` when none is kept for `asked`, or when that one is old ([`MADE_AGAIN`]) and its
-    /// `ground` is not in the version it was then. None as well while it is still to be made ([`Plans::put_off`]).
+    /// The plan for `at`, made by `make` when none is kept for `asked`, or when that one is old ([`MADE_AGAIN`]) and one
+    /// of its `floors` is not in the version it was then. None as well while it is still to be made
+    /// ([`Plans::put_off`]).
     fn of(
         &self,
         at: Place,
         asked: Asked,
-        (ground, now): (u64, Micros),
+        (floors, now): (Vec<u64>, Micros),
         make: impl FnOnce() -> Option<Stations>,
     ) -> Option<Stations> {
         let Ok(mut kept) = self.0.lock() else {
             return make();
         };
         let old = kept.plans.get(&at).filter(|p| p.asked == asked);
-        let holds = old.is_some_and(|p| p.ground == ground || now - p.made < MADE_AGAIN);
+        let holds = old.is_some_and(|p| p.floors == floors || now - p.made < MADE_AGAIN);
         let old = old.map(|p| p.stands.clone());
         if holds || !kept.turn(at.0) {
             kept.put_off |= old.is_none();
@@ -635,7 +636,7 @@ impl Plans {
         let stands = make();
         let plan = Plan {
             asked,
-            ground,
+            floors,
             made: now,
             stands: stands.clone(),
         };
@@ -651,13 +652,14 @@ impl Plans {
 
     /// Asks for a plan for place `slot` of `plan`, which finds nobody a place. Whether it was made.
     #[cfg(test)]
-    pub(super) fn made(&self, (plan, slot): (Id, u64), when: (u64, Micros)) -> bool {
+    pub(super) fn made(&self, (plan, slot): (Id, u64), when: (&[u64], Micros)) -> bool {
         let asked = Asked {
             part: (String::new(), Quat::IDENTITY),
             built: 0,
             others: Vec::new(),
         };
         let made = std::cell::Cell::new(false);
+        let when = (when.0.to_vec(), when.1);
         self.of((plan, slot, false, Vec::new()), asked, when, || {
             made.set(true);
             None
@@ -673,32 +675,39 @@ fn i9142_one_plan_is_made_in_a_pass_and_no_build_shuts_another_out() {
     let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
     let (a, b) = (id(1), id(2));
     let mut plans = Plans::default();
-    assert!(plans.made((a, 1), (1, 0)) && !plans.put_off());
-    assert!(!plans.made((a, 2), (1, 0)), "one was made");
-    assert!(!plans.made((b, 1), (1, 0)), "in the whole world");
+    assert!(plans.made((a, 1), (&[1], 0)) && !plans.put_off());
+    assert!(!plans.made((a, 2), (&[1], 0)), "one was made");
+    assert!(!plans.made((b, 1), (&[1], 0)), "in the whole world");
     assert!(!plans.turn(b), "nor a crew's own");
     assert!(plans.put_off() && !plans.put_off(), "said once");
     assert!(plans.handed(a, 1) && !plans.handed(b, 1));
     // The one that waited first has the next turn, then the other.
     plans.next_pass();
     assert!(!plans.turn(b));
-    assert!(plans.made((a, 2), (1, 0)), "it waited first");
+    assert!(plans.made((a, 2), (&[1], 0)), "it waited first");
     assert!(!plans.turn(b));
     plans.next_pass();
-    assert!(!plans.made((a, 3), (1, 0)), "the other's turn");
-    assert!(plans.turn(b) && !plans.made((b, 1), (1, 0)));
+    assert!(!plans.made((a, 3), (&[1], 0)), "the other's turn");
+    assert!(plans.turn(b) && !plans.made((b, 1), (&[1], 0)));
     // A turn that is not taken is over with its pass.
     plans.next_pass();
     plans.next_pass();
-    assert!(plans.put_off() && plans.made((a, 3), (1, 0)));
+    assert!(plans.put_off() && plans.made((a, 3), (&[1], 0)));
     // The ground has changed: a plan stands until it is old, and then until there is a turn for it.
     plans.next_pass();
-    assert!(!plans.made((a, 1), (2, MADE_AGAIN - 1)));
-    assert!(plans.made((a, 1), (2, MADE_AGAIN)));
-    assert!(!plans.made((a, 2), (2, MADE_AGAIN)));
+    assert!(!plans.made((a, 1), (&[2], MADE_AGAIN - 1)));
+    assert!(plans.made((a, 1), (&[2], MADE_AGAIN)));
+    assert!(!plans.made((a, 2), (&[2], MADE_AGAIN)));
     assert!(!plans.put_off(), "the old one serves");
     plans.next_pass();
-    assert!(plans.made((a, 2), (2, MADE_AGAIN)));
+    assert!(plans.made((a, 2), (&[2], MADE_AGAIN)));
+    // So too when the ground is as it was and a floor over it has changed.
+    let later = 2 * MADE_AGAIN;
+    plans.next_pass();
+    assert!(plans.made((b, 1), (&[2, 7], later)));
+    plans.next_pass();
+    assert!(!plans.made((b, 1), (&[2, 7], 2 * later)), "nothing moved");
+    assert!(plans.made((b, 1), (&[2, 8], 2 * later)), "a floor did");
 }
 
 impl Engine {
@@ -968,7 +977,12 @@ impl Engine {
         let parts = (tree.handle(plan)).and_then(|h| tree.children(h));
         let parts = parts.unwrap_or(&[]).iter();
         let parts = parts.filter(|p| tree.node(**p).is_some_and(|n| n.slot().is_some()));
-        let (built, ground) = (parts.count(), b.town.versions.of(goes.ground));
+        let built = parts.count();
+        // What is laid on a floor of the build or taken off it opens and shuts places too, not the ground's alone.
+        let floors: Vec<u64> = std::iter::once(goes.ground)
+            .chain(goes.decks.iter().map(|d| d.node))
+            .map(|n| b.town.versions.of(n))
+            .collect();
         let others: Vec<(Id, Vec3)> = c
             .bodies()
             .filter(|m| m.linear == Vec3::ZERO && !members.iter().any(|k| k.body == m.id))
@@ -988,7 +1002,7 @@ impl Engine {
             };
             let sizes = who.iter().map(|m| body_class(c, *m)).collect();
             let make = || self.taken_over((tree, b), goes, ways, who, near);
-            (self.hand_up_plans).of((plan, slot, alone, sizes), asked, (ground, now), make)
+            (self.hand_up_plans).of((plan, slot, alone, sizes), asked, (floors.clone(), now), make)
         };
         let Some(places) = plan(&near, false) else {
             let places = (!others.is_empty()).then(|| plan(&[], true)).flatten();
