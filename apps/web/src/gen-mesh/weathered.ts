@@ -96,20 +96,26 @@ const WEATHER = /* glsl */`
 /** Leaves: the crown's edge is cut leaf by leaf where one looks along it, with dark holes between lit leaves. It follows the kit's own
  *  metres, so that it does not swim when the wind bends the plant. A palm's fans (kind 9) are pleated and keep their edge. */
 const LEAVES = /* glsl */`
-   float kind=ring-floor(ring/16.)*16.;vec2 p1=L.xy+L.z*vec2(.73,.31),p2=L.zy+L.x*vec2(.61,-.37);
-   float leaf=.5*oldNoise(p1,vec2(.075,.06),px)+.5*oldNoise(p2+19.,vec2(.085,.065),px),tuft=.5*oldNoise(p1+5.,vec2(.3),px)+.5*oldNoise(p2+11.,vec2(.36),px);
-   float hole=.55*leaf+.45*tuft,facing=abs(dot(normalize(vNormal),normalize(vViewPosition)));vec3 c=diffuseColor.rgb;
-   if(kind<8.5){
-    if(hole<mix(.53,.33,smoothstep(0.,.6,facing)))discard;
-    c*=(.42+.8*smoothstep(.34,.6,hole))*(.8+.4*tuft);edenBump=hole*.05;edenBumpAmt=near;
-   }else if(kind>10.5){
-    vec2 q=L.xy+fract(ring)*97.;float body=oldNoise(q+9.,vec2(.34),px),leaf2=.5*oldNoise(q,vec2(.07,.055),px)+.5*oldNoise(mat2(.8,.6,-.6,.8)*q+3.,vec2(.05,.09),px);
-    float out1=length(L.xy)/L.z+(body-.5)*.6;hole=.55*leaf2+.45*oldNoise(q+31.,vec2(.19),px);
-    if(out1>1.||hole<mix(.33,.68,smoothstep(.4,1.,out1)))discard;
-    c*=(.42+.8*smoothstep(.34,.6,hole))*(.8+.4*body)*mix(.72,1.05,smoothstep(.2,.9,out1));tuft=body;
-   }else{float pleat=oldNoise(vec2(L.x+L.z,L.y*.2),vec2(.05,.4),px);c*=(.6+.55*pleat)*(.82+.3*tuft);}
+   float kind=ring-floor(ring/16.)*16.;bool spray=kind>10.5;float px2=px;vec3 c=diffuseColor.rgb;
+   // single small leaves, each with a place, a turn and a shade of its own, in two layers; further off their mean
+   vec2 q=spray?L.xy+fract(ring)*97.:abs(n.y)>.62?L.xz:vec2(atan(L.z*1.7,L.x*1.7+.3)*.9+L.x*.35+L.z*.35,L.y);
+   float body=oldNoise(q+9.,vec2(.31),px),small=oldNoise(q+31.,vec2(.12),px),far2=smoothstep(.012,.04,px),got=0.,shade=.5,rib=0.;
+   if(kind<8.5||spray){
+    if(spray&&abs(dot(normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition))),normalize(vViewPosition)))<.3)discard; // seen edge on it would be a blade
+    float full=spray?1.-smoothstep(.6,.92,length(L.xy)/L.z+(body-.5)*.75+(small-.5)*.3):1.;
+    if(far2<1.)for(int k=0;k<2;k++){vec2 w=(k==0?q:mat2(.6,.8,-.8,.6)*q+5.3)/.062,cell=floor(w);
+     for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec2 g=cell+vec2(x,y);float h=oldHash(g+float(k)*37.),a=h*6.2832;
+      if(fract(h*57.)>full*1.25-.25)continue;
+      vec2 d=w-g-.5-.3*vec2(sin(h*41.),cos(h*67.));d=mat2(cos(a),sin(a),-sin(a),cos(a))*d;d.x*=.95;float v=abs(d.y)*2.3+d.x*d.x*1.15;
+      if(v<.72&&h*.6+float(k)*.4>got-.001){got=max(got,h*.6+float(k)*.4+.01);shade=fract(h*91.);rib=smoothstep(.1,.0,abs(d.y))*.35+.5*d.y;}}}
+    float core=step(.99,full)*step(.4,small),mean=step(.36,full*(.6+.6*(small-.5)+.3*(body-.5)));
+    if(spray){if((far2<.5?max(step(.005,got),core):mean)<.5)discard;}
+    else{float rim=abs(dot(normalize(vNormal),normalize(vViewPosition)));if(got<.005&&far2<.5&&rim<.42+.3*(body-.5))discard;if(far2>=.5&&rim<.3*small+.12)discard;}
+    float lit=got>.005?.62+.62*shade:.26;lit=mix(lit,.86,far2);
+    c*=lit*(.66+.62*body)*(1.+.25*rib*(1.-far2));edenBump=(got>.005?.012+.012*rib:0.);edenBumpAmt=near;
+   }else{float pleat=oldNoise(vec2(L.x+L.z,L.y*.2),vec2(.05,.4),px);c*=(.6+.55*pleat)*(.82+.3*body);}
    float lum=dot(c,vec3(.3,.59,.11));c=mix(c,vec3(lum)*vec3(1.1,1.04,.86),.25);
-   diffuseColor.rgb=mix(c,vec3(.46,.37,.265)*.8,.1+.14*clamp(n.y,0.,1.));edenRough=1.7;
+   diffuseColor.rgb=mix(c,vec3(.46,.37,.265)*.8,.08+.1*clamp(n.y,0.,1.));edenRough=1.7;
 `;
 /** Put the weather where the patterns are, in a surface program that has just been patched (patchGodSurface). */
 export function weatherShader(shader: { fragmentShader: string; uniforms?: Record<string, unknown> }, leaves = false): void {
