@@ -1,0 +1,22 @@
+// #10675, trial only: a page with the look before a lost graphics context and after it, as main (?keep) and mended; own world, clock held, then running.
+// node lost.mjs <template> <hour>    (inside looks.mjs --run; files into $LOOKS_OUT)
+import { createRequire } from 'node:module'; import { writeFileSync } from 'node:fs'; import { join, resolve } from 'node:path';
+const need = createRequire(new URL('../../../apps/web/package.json', import.meta.url)), { chromium } = need('@playwright/test'), { PNG } = need('pngjs'), t0 = Date.now(), say = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1), ...a), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const [, , template, hour] = process.argv, out = process.env.LOOKS_OUT, R = { hour, arms: {} }, save = () => writeFileSync(join(out, 'lost.json'), JSON.stringify(R, null, 1)); let world, browser;
+const VIEWS = { hall: { eye: [-32, -0.6, 8], at: [20, 5, 2], fov: 45 }, outside: { eye: [-45, 0.35, 125], at: [5, 13, 20], fov: 45 } };
+const shot = async (p) => Buffer.from((await p.evaluate(async () => (await window.__lookProof.shot()).png)).split(',')[1], 'base64');
+const numbers = (a, b) => { const x = PNG.sync.read(a), y = PNG.sync.read(b); let n = 0; const m = [0, 0, 0], k = [0, 0, 0]; for (let i = 0; i < x.data.length; i += 4) { let d = 0; for (let c = 0; c < 3; c++) { m[c] += x.data[i + c]; k[c] += y.data[i + c]; d = Math.max(d, Math.abs(x.data[i + c] - y.data[i + c])); } if (d > 8) n++; } const t = x.width * x.height; return { middleBefore: m.map((v) => +(v / t).toFixed(1)), middleNow: k.map((v) => +(v / t).toFixed(1)), over8: +(n / t).toFixed(4) }; };
+try {
+  const { startOldPage } = await import('../../playtest/arena/new-engine/old-page.mjs'); world = await startOldPage({ template: resolve(template), dir: join(out, 'world'), pkg: process.env.V2_REPLICA_PKG, bin: process.env.V2_BIN, timeoutMs: 300_000, log: () => {} }); say('world stands');
+  browser = await chromium.launch({ headless: true, channel: 'chromium', args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+  for (const [arm, more] of [['mended', ''], ['main', '&keep']]) {
+    const a = (R.arms[arm] = { errors: [], views: {} }), ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, locale: 'en-US', serviceWorkers: 'block', reducedMotion: 'reduce' }); await ctx.addInitScript({ path: new URL('../inpage.js', import.meta.url).pathname });
+    const p = await ctx.newPage(); p.on('pageerror', (e) => a.errors.push(String(e).slice(0, 200))); p.on('console', (m) => { if (m.type() !== 'log' && m.type() !== 'info') a.errors.push(`${a.lost ? 'after' : 'before'} ${m.text().slice(0, 200)}`); });
+    await p.goto(`${world.page}?shot=1&hour=${hour}&weather=clear&dpr=1&look=next${more}`, { waitUntil: 'commit', timeout: 60_000 }); await p.waitForFunction(() => window.__soulsEntity?.camera && window.__shotReady === true, null, { timeout: 150_000 }); await sleep(4000);
+    await p.evaluate(async () => { const P = window.__lookProof; P.scene(); P.gap = 8; await P.waitFrames(5); return P.align(600_000, 60); }); a.on = await p.evaluate(() => window.__soulsLookNext.on); const before = {};
+    const views = async (tag, frames) => { for (const [v, pin] of Object.entries(VIEWS)) { await p.evaluate(async ([pin, n]) => { const P = window.__lookProof; P.aim(pin); await P.waitFrames(n); }, [pin, frames]); const s = await shot(p); writeFileSync(join(out, `${arm}-${v}-${tag}.png`), s); if (tag === 'before') before[v] = s; else (a.views[v] ??= {})[tag] = numbers(before[v], s); } say(arm, tag, JSON.stringify(a.views)); save(); };
+    await views('before', 200); await views('again', 60);
+    a.pass = await p.evaluate(async () => { const r = window.__lookProof.renderer(), l = r.getContext().getExtension('WEBGL_lose_context'), was = r.shadowMap; l.loseContext(); await new Promise((d) => setTimeout(d, 1500)); l.restoreContext(); await new Promise((d) => setTimeout(d, 1500)); return r.shadowMap !== was; }); a.lost = true; say(arm, 'lost and given back; new shadow pass', a.pass);
+    await sleep(5000); await views('after', 60); await p.evaluate(() => window.__lookProof.waitFrames(200)); await views('later', 60); await ctx.close();
+  }
+} catch (e) { say('FAILED', String(e.stack ?? e).slice(0, 900)); process.exitCode = 1; } finally { save(); await Promise.race([browser?.close().catch(() => {}), sleep(10_000)]); await Promise.race([world?.stop?.().catch(() => {}), sleep(20_000)]); process.exit(); }

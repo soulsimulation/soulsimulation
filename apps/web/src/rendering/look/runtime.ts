@@ -46,7 +46,7 @@ export class LookNext {
 
   constructor(options: LookNextOptions) {
     this.options = options;
-    this.world = (options.worlds ?? WORLD_LOOKS)[options.worldId] ?? {};
+    this.world = (options.worlds ?? WORLD_LOOKS)[options.worldId] ?? WORLD_LOOKS['verdelis-eden-1'];   // trial: a world of one's own wears the dome world's record
     this.record = resolveLook(options.tier, this.world);
     this.set(lookNextWanted(options.search, this.world.on === true));
   }
@@ -128,7 +128,7 @@ export class LookNext {
    *  source. They let go of all of it and begin as on the first day; every program is linked anew after a loss in any case. */
   private startOver() {
     const { shadowMap } = this.options.renderer, lost = this.on && this.shadowPass !== null && this.shadowPass !== shadowMap;
-    this.shadowPass = shadowMap; if (lost) { this.set(false); this.set(true); }
+    this.shadowPass = shadowMap; if (lost && !/[?&]keep\b/.test(this.options.search)) { this.set(false); this.set(true); }
   }
   dispose() {
     this.set(false);
