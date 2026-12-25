@@ -31,6 +31,7 @@
  "notMeasured": {
   "core-flag@1": "builder failed in Node: ReferenceError: document is not defined",
   "eden:lost_and_found": "its entry draws nothing",
-  "mars:carry": "its entry draws nothing"
+  "mars:carry": "its entry draws nothing",
+  "mars:take_apart": "its entry draws nothing"
  }
 }
