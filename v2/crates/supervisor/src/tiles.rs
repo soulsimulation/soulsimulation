@@ -539,7 +539,9 @@ impl Deploy<'_> {
         }
         note("asked and restarted".into());
         let socket = served_socket(self.root, &self.world);
-        let first = watch_unit(&socket, &self.canary, probe, true, &mut || unit.exited());
+        // Not before its start has the ask: until then it is the process that leaves that answers.
+        let first = taken_up(&state, self.canary.start_within, &mut || unit.exited())
+            .and_then(|()| watch_unit(&socket, &self.canary, probe, true, &mut || unit.exited()));
         let away = t0.elapsed();
         let watched = first.and_then(|()| {
             note(format!(
@@ -672,6 +674,31 @@ impl Deploy<'_> {
     }
 }
 
+/// Waits until a start has taken up what `state` asks: a service manager restarts a world while its old process still
+/// serves, and that one leaves the ask as it is.
+fn taken_up(
+    state: &Path,
+    within: Duration,
+    exited: &mut dyn FnMut() -> Option<String>,
+) -> Result<(), String> {
+    let until = Instant::now() + within;
+    loop {
+        if Step::read(state)?.is_some_and(|s| s.state != State::Asked) {
+            return Ok(());
+        }
+        if let Some(why) = exited() {
+            return Err(why);
+        }
+        if Instant::now() >= until {
+            return Err(format!(
+                "tiles.not-taken-up: no start read the ask in {} s",
+                within.as_secs()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// The step in `state` once it has come to an end; as it stands where it has not within [`SAID_WITHIN`], or at once
 /// where nobody serves it any more (`serves`).
 fn ended(state: &Path, serves: bool) -> Result<Option<Step>, String> {
@@ -733,6 +760,29 @@ mod tests {
             assert!(Step::read(&d).is_err(), "{bad}");
             assert!(turned(&d));
         }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Nothing is judged by what the process that leaves answers: only a start takes up the ask.
+    #[test]
+    fn the_world_is_watched_once_its_start_has_the_ask() {
+        let d = dir("taken-up");
+        let ask = Step::asked(Form::Blocks, "a world", "ab12");
+        ask.write(&d).unwrap();
+        let (soon, long) = (Duration::from_millis(200), Duration::from_secs(60));
+        let late = taken_up(&d, soon, &mut || None).unwrap_err();
+        assert!(late.starts_with("tiles.not-taken-up"), "{late}");
+        let ended = taken_up(&d, long, &mut || Some("it ended".into()));
+        assert_eq!(ended, Err("it ended".into()));
+        let mut asked = 0;
+        let taken = taken_up(&d, long, &mut || {
+            asked += 1;
+            if asked == 3 {
+                ask.clone().now(State::Begun, "").write(&d).unwrap();
+            }
+            None
+        });
+        assert_eq!((taken, asked), (Ok(()), 3));
         std::fs::remove_dir_all(&d).unwrap();
     }
 
