@@ -535,6 +535,11 @@ impl Door {
             self.point(a0, n1),
         ]
     }
+    /// The passage through it, [`PASSAGE_REACH`] past a wall grown by `d` on each side.
+    fn passage(&self, d: i64) -> [P; 4] {
+        let reach = d + PASSAGE_REACH;
+        self.rect(-self.half, self.half, self.n0 - reach, self.n1 + reach)
+    }
 }
 
 fn inside_convex(r: &[P], p: P) -> bool {
@@ -611,6 +616,126 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
     prepare_on(s, radius, t, None)
 }
 
+/// A box's outline on the grid, and the same grown by `d` mm: what is cut round it.
+fn box_on(
+    b: &Solid,
+    d: i64,
+    g: &dyn Fn([i64; 2]) -> Result<P, String>,
+) -> Result<(Vec<P>, Vec<P>), String> {
+    let r: Vec<P> = b.ring.iter().map(|p| g(*p)).collect::<Result<_, _>>()?;
+    let gr = match grow_box(&b.ring, d) {
+        Some(oct) => hull(oct.iter().map(|p| g(*p)).collect::<Result<_, _>>()?),
+        None => grow(&r, d),
+    };
+    Ok((r, gr))
+}
+
+/// The open ground's height under the middle of box `b`, µm.
+fn under(b: &Solid, terrain: Option<&Terrain>) -> i64 {
+    let (x, z) = b
+        .ring
+        .iter()
+        .fold((0, 0), |(x, z), p| (x + p[0] / 4, z + p[1] / 4));
+    Terrain::ground(terrain, x, z, b.y0)
+}
+
+/// The doorway `dw` on the grid, the open ground under it at `ground` (µm), as deep as the boxes `flat` beside it
+/// (each its outline and its height span over that ground) make it.
+fn door_on<'a>(
+    dw: &Doorway,
+    ground: i64,
+    flat: impl IntoIterator<Item = &'a (Vec<P>, i64, i64)>,
+    g: &dyn Fn([i64; 2]) -> Result<P, String>,
+) -> Result<Door, String> {
+    let (at, o) = (g(dw.at)?, g([0, 0])?);
+    let unit = |v: [i64; 2]| -> Result<[i64; 2], String> {
+        let e = g(v)?;
+        Ok([i64::from(e.x - o.x), i64::from(e.y - o.y)])
+    };
+    // The axes are a metre long in µm, so on the grid they are millimetres per metre.
+    let (along, across) = (unit(dw.along)?, unit(dw.across)?);
+    let mut door = Door {
+        link: dw.link,
+        at,
+        along,
+        across,
+        half: dw.width / 2000,
+        y: dw.y,
+        ground,
+        n0: -DOOR_HALF_DEPTH,
+        n1: DOOR_HALF_DEPTH,
+        step: dw.step,
+    };
+    if dw.step {
+        // A step has no depth and is floor on one side and ground on the other: nothing is taken from either.
+        (door.n0, door.n1) = (0, 0);
+        return Ok(door);
+    }
+    // Its depth is the wall's: the boxes either side of the opening, just past its edges.
+    let flank = [
+        door.point(-door.half - 50, 0),
+        door.point(door.half + 50, 0),
+    ];
+    for (r, y0, y1) in flat {
+        if spans(*y0, *y1, dw.y - door.ground) && flank.iter().any(|f| inside_convex(r, *f)) {
+            // A box of the door's own wall runs along it. One that meets the opening end-on (a corridor's side
+            // wall starting at the jamb) runs through it, and would make the whole corridor doorway.
+            let cs: Vec<(i64, i64)> = r.iter().map(|p| door.coords(*p)).collect();
+            let span = |f: fn(&(i64, i64)) -> i64| {
+                cs.iter().map(f).max().unwrap_or(0) - cs.iter().map(f).min().unwrap_or(0)
+            };
+            if span(|c| c.1) > span(|c| c.0) {
+                continue;
+            }
+            for (_, n) in cs {
+                door.n0 = door.n0.min(n);
+                door.n1 = door.n1.max(n);
+            }
+        }
+    }
+    Ok(door)
+}
+
+/// What the open ground's cut reads of the boxes about a doorway of it: the ground under it, how deep it is
+/// ([`door_on`]) and what stands in its passage ([`meets`]). A doorway that reads the same before and after a change
+/// changes no square (#10130).
+#[derive(PartialEq, Eq)]
+struct Jambs {
+    ground: i64,
+    depth: [i64; 2],
+    posts: Vec<Vec<P>>,
+}
+
+/// [`Jambs`] of the open ground's doorway `dw`, of the boxes `solids` about it on `terrain`, for a body of `radius` mm.
+fn jambs<'a>(
+    dw: &Doorway,
+    terrain: Option<&Terrain>,
+    solids: impl Iterator<Item = &'a Solid>,
+    radius: i64,
+) -> Result<Jambs, String> {
+    let g = |p: [i64; 2]| on_grid(&Quat::IDENTITY, &Turn::NONE, p);
+    let d = radius + CUT_ROOM;
+    let (mut flat, mut grown) = (Vec::new(), Vec::new());
+    for b in solids {
+        let (r, gr) = box_on(b, d, &g)?;
+        let lift = under(b, terrain);
+        let top = (b.y1 - lift).max(scene::box_over_lowest(terrain, b));
+        flat.push((r, b.y0 - lift, b.y1 - lift));
+        grown.push((gr, b.y0 - lift, top));
+    }
+    let ground = Terrain::ground(terrain, dw.at[0], dw.at[1], dw.y);
+    let door = door_on(dw, ground, &flat, &g)?;
+    let window = bounds(&door.passage(d));
+    grown.retain(|(r, y0, y1)| {
+        spans(*y0, *y1, door.y - door.ground) && meets_box(&bounds(r), &window)
+    });
+    Ok(Jambs {
+        ground,
+        depth: [door.n0, door.n1],
+        posts: grown.into_iter().map(|(r, ..)| r).collect(),
+    })
+}
+
 /// The high edges of one ground cover ([`scene::high_edges`]).
 type HighEdges<'a> = &'a dyn Fn(&scene::Surface) -> Vec<(scene::Xz, scene::Xz)>;
 
@@ -639,20 +764,12 @@ fn prepare_on(
     let mut flat = Vec::with_capacity(s.solids.len());
     let tops: BTreeSet<(i64, &[[i64; 2]])> = s.tops.iter().map(|t| (t.y, &t.ring[..])).collect();
     for b in &s.solids {
-        let r: Vec<P> = b.ring.iter().map(|p| g(*p)).collect::<Result<_, _>>()?;
-        let gr = match grow_box(&b.ring, d) {
-            Some(oct) => hull(oct.iter().map(|p| g(*p)).collect::<Result<_, _>>()?),
-            None => grow(&r, d),
-        };
+        let (r, gr) = box_on(b, d, &g)?;
         let bb = bounds(&gr);
         // On the open ground a box is measured from the ground under its middle, as a footprint is (#3241): a fence
         // on a hill spans the body at its foot as on flat ground. The open ground's plan, cut at 0, meets it there.
         let lift = if s.open {
-            let (x, z) = b
-                .ring
-                .iter()
-                .fold((0, 0), |(x, z), p| (x + p[0] / 4, z + p[1] / 4));
-            Terrain::ground(s.terrain.as_ref(), x, z, b.y0)
+            under(b, s.terrain.as_ref())
         } else {
             0
         };
@@ -684,58 +801,16 @@ fn prepare_on(
     }
     let mut never = Vec::new();
     let mut doors = Vec::new();
-    let o = g([0, 0])?;
     for dw in &s.doorways {
-        let at = g(dw.at)?;
-        let unit = |v: [i64; 2]| -> Result<[i64; 2], String> {
-            let e = g(v)?;
-            Ok([i64::from(e.x - o.x), i64::from(e.y - o.y)])
+        let ground = if s.open {
+            Terrain::ground(s.terrain.as_ref(), dw.at[0], dw.at[1], dw.y)
+        } else {
+            0
         };
-        // The axes are a metre long in µm, so on the grid they are millimetres per metre.
-        let (along, across) = (unit(dw.along)?, unit(dw.across)?);
-        let mut door = Door {
-            link: dw.link,
-            at,
-            along,
-            across,
-            half: dw.width / 2000,
-            y: dw.y,
-            ground: if s.open {
-                Terrain::ground(s.terrain.as_ref(), dw.at[0], dw.at[1], dw.y)
-            } else {
-                0
-            },
-            n0: -DOOR_HALF_DEPTH,
-            n1: DOOR_HALF_DEPTH,
-            step: dw.step,
-        };
+        let door = door_on(dw, ground, &flat, &g)?;
         if dw.step {
-            // A step has no depth and is floor on one side and ground on the other: nothing is taken from either.
-            (door.n0, door.n1) = (0, 0);
             doors.push(door);
             continue;
-        }
-        // Its depth is the wall's: the boxes either side of the opening, just past its edges.
-        let flank = [
-            door.point(-door.half - 50, 0),
-            door.point(door.half + 50, 0),
-        ];
-        for (r, y0, y1) in &flat {
-            if spans(*y0, *y1, dw.y - door.ground) && flank.iter().any(|f| inside_convex(r, *f)) {
-                // A box of the door's own wall runs along it. One that meets the opening end-on (a corridor's side
-                // wall starting at the jamb) runs through it, and would make the whole corridor doorway.
-                let cs: Vec<(i64, i64)> = r.iter().map(|p| door.coords(*p)).collect();
-                let span = |f: fn(&(i64, i64)) -> i64| {
-                    cs.iter().map(f).max().unwrap_or(0) - cs.iter().map(f).min().unwrap_or(0)
-                };
-                if span(|c| c.1) > span(|c| c.0) {
-                    continue;
-                }
-                for (_, n) in cs {
-                    door.n0 = door.n0.min(n);
-                    door.n1 = door.n1.max(n);
-                }
-            }
         }
         let rect = door.rect(-door.half, door.half, door.n0, door.n1);
         let gr = grow(&rect, d);
@@ -899,13 +974,12 @@ fn meets(
     within: Option<[i32; 4]>,
     out: &mut Vec<Meet>,
 ) {
-    let reach = g.d + PASSAGE_REACH;
     let around: Vec<[i32; 4]> = shapes.iter().map(|sh| bounds(&sh[0])).collect();
     for door in &g.doors {
         if (door.y - door.ground - y).abs() >= BODY_LOW * 1000 {
             continue;
         }
-        let q0 = door.rect(-door.half, door.half, door.n0 - reach, door.n1 + reach);
+        let q0 = door.passage(g.d);
         let window = bounds(&q0);
         if within.is_some_and(|w| !meets_box(&w, &window)) {
             continue;
