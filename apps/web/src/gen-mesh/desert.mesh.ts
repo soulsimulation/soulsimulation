@@ -194,7 +194,8 @@ registerMesh({
     const scatter = () => { const blocked = blockedBy(ctx.model, e); return scrubPoints(area, ctx.params as never, seed, (x, z) => blocked(x, z) || water(x, z)); };
     const fill = (pts: ScrubPt[]) => {
       const byK: ScrubPt[][] = [[], [], [], [], []];
-      for (const p of pts) byK[p.k].push(p);
+      const twigs = ctx.params.twigs === true;   // seen from standing height, turned and stretched, two bushes and one tuft are variety enough: each shape is a draw
+      for (const p of pts) byK[twigs && p.k === 1 ? 0 : small && p.k === 4 ? 3 : p.k].push(p);
       const m = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), sc = new THREE.Vector3();
       byK.forEach((list, k) => {
         if (!list.length) return;
