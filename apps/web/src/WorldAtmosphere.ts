@@ -24,6 +24,7 @@ import {FogBanks} from './atmosphere/fogbanks.ts';
 import {SURF} from '../../../mars/viewer/app/engine-view/content/assets/eden-regions/coast-surf.ts';
 import {skyBodies,type SkyBodies} from './atmosphere/astro.ts';
 import {setGrade,clearGrade} from './atmosphere/grade.ts';
+import {inLongView} from './atmosphere/sky-depth.ts';
 import {setWindowLife} from './WorldNightLights.ts';
 import {ScaledNumber,TintedColor,overcast} from './atmosphere/lighting.ts';
 import {type WeatherState,type WeatherKind,type WeatherOverride,weatherKindAt,targetFor,easeWeather,copyWeather,weatherEaseRate,setWeatherChanged,parseWeatherOverride,cycleKind,clockMs,hourOf,hash01} from './atmosphere/weather.ts';
@@ -158,7 +159,7 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
  }
  function deactivate(){disposeRainCover();rainbowThings.apply(0);
   if(!active)return;active=false;WIND.value.y=0;root.visible=false;
-  lights.sun?.restore();lights.hemi?.restore();background.restore();clearGrade();halos.mesh.visible=false;fog.density=0;DUST.value.x=0;MIST.value.x=0;MIST.value.w=0;ATMOS.value.x=0;SHEEN.value.w=0;RIPPLE.value.y=0;SURF.value.y=0;SKY_OBJECTS.value.x=SKY_OBJECTS.value.y=0;SKY_OBJECTS.value.z=1;ROTOR.value.w=sailAngle=0;
+  lights.sun?.restore();lights.hemi?.restore();background.restore();clearGrade();halos.mesh.visible=false;fog.density=0;DUST.value.x=DUST.value.w=0;MIST.value.x=0;MIST.value.w=0;ATMOS.value.x=0;SHEEN.value.w=0;RIPPLE.value.y=0;SURF.value.y=0;SKY_OBJECTS.value.x=SKY_OBJECTS.value.y=0;SKY_OBJECTS.value.z=1;ROTOR.value.w=sailAngle=0;
  }
  /** Clouds dim the sun and grey the sky; fog/mist thicken the air; rain wets the ground. */
  function applyWeather(frame:AtmosphereFrame,day:number){
@@ -255,10 +256,13 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
   const ortho=!!(camera as THREE.OrthographicCamera).isOrthographicCamera;camera.getWorldPosition(camAt);
   const indoors=!ortho&&(profile==='world'?!!indoorsOf?.(camAt.x,camAt.y,camAt.z):insideBuilding(camAt.x,camAt.y,camAt.z)||underCover(covers,camAt));
   const layer=ortho?0:(indoors?.25:1)/(1+Math.max(0,camAt.y-6)/10);
-  fog.density=ortho?0:.0009*(palLook?.fog??1)+(state.fog*.022+state.rain*.0055)*layer+state.cloud*.0006;
+  // the haze of clear air lies low too: unchanged up to 40 m, 0.72 of it at 100 m, 0.48 at 300 m, 0.36 at 1,000 m (#10677)
+  const thin=.3+.7/(1+Math.max(0,camAt.y-40)/90);
+  fog.density=ortho?0:(.0009*(palLook?.fog??1)+state.cloud*.0006)*thin+(state.fog*.022+state.rain*.0055)*layer;
   // The dust layer is spatially uneven and ground-biased in the shared fog chunk.
   // Suppress it inside rooms, and omit it from map renders; a heavy episode stays navigable.
   DUST.value.x=dustScheduled&&!ortho?dustSample.intensity*(indoors?.06:1):0;
+  DUST.value.w=!ortho&&inLongView()?1:0;
   const drift=frameDustDrift;DUST.value.y=drift;DUST.value.z=drift*.375;
   MIST.value.x=ortho||indoors?0:mistWanted;
   sky.uniforms.uBow.value.w=Math.min(.9,state.fog*.9*layer+state.rain*.25);
