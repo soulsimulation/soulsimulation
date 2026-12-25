@@ -365,10 +365,10 @@ export function* foliage(g: Growth, balls: readonly { at: V3; r: V3; colour: Rgb
     for (const [n, b] of balls.entries()) {
       // how far the tufts reach this way, from the ball's middle
       const reach = (x: number, y: number, z: number) => { let far = 0.66 * hypot(x * b.r[0], y * b.r[1], z * b.r[2]); for (const t of tufts[n]) { const px = t.at[0] - b.at[0], py = t.at[1] - b.at[1], pz = t.at[2] - b.at[2], along = px * x + py * y + pz * z, left = t.r * t.r * 1.05 - (px * px + py * py + pz * pz - along * along); if (left > 0) far = max(far, along + Math.sqrt(left)); } return far; };
-      const c = d.fork(`far${n}`), full = b.r[0];
+      const c = d.fork(`far${n}`), full = b.r[0], spots = Array.from({ length: 120 }, () => c.between(-1, 1)); let nth = 0;
       g.grid(7, b.r[0] > 1.7 ? 12 : 9, true, SKIN.leaf, c(), (u, v, p) => {
         const a = v * TURN + n, s = sin(PI * u), y = -cos(PI * u), x = cos(a) * s, z = sin(a) * s, f = reach(x, y, z); p.x = b.at[0] + x * f; p.y = b.at[1] + y * f; p.z = b.at[2] + z * f;
-        const light = clamp(0.62 + 0.45 * y + 0.5 * (f / full - 0.95)), h = own(tufts[n][0] ?? { colour: b.colour } as Tuft, p.y, light); p.r = h[0]; p.g = h[1]; p.b = h[2]; p.open = mix(0.5, 0.92, light); p.thin = 0.2; p.upper = 0.5; p.along = 0; p.across = 0.3;
+        const spot = u > 0 && u < 1 && v < 1 ? spots[nth++ % 120] : 0, light = clamp(0.5 + 0.36 * y + 0.7 * (f / full - 0.95) + 0.2 * spot), h = own(tufts[n][0] ?? { colour: b.colour } as Tuft, p.y, light); p.r = h[0]; p.g = h[1]; p.b = h[2]; p.open = mix(0.42, 0.9, light); p.thin = 0.2; p.upper = 0.5; p.along = 0; p.across = 0.3;
       });
       yield;
     }
@@ -380,7 +380,7 @@ export function* foliage(g: Growth, balls: readonly { at: V3; r: V3; colour: Rgb
     tint(p, b.colour, deep, 0.75); p.open = 0.35; p.thin = 0; p.upper = 0; p.along = 0; p.across = 0.3;
   });
   yield;
-  const share = clamp((fine / 0.8) ** 1.7), grown = pow(share, -0.27), full = smooth(0.4, 0, share), rows = fine > 0.6 ? 4 : fine > 0.3 ? 3 : 2, all = tufts.flat();
+  const share = clamp((fine / 0.8) ** 1.5), grown = pow(share, -0.3), full = smooth(0.4, 0, share), rows = fine > 0.6 ? 4 : fine > 0.3 ? 3 : 2, all = tufts.flat();
   for (const t of all) {
     const phase = t.c.fork('sway')(), e = t.c.fork('leaves'), [ox, oy, oz] = t.to, up = abs(oy) > 0.9 ? unit(0, oz, -oy) : unit(oz, 0, -ox), side = unit(oy * up[2] - oz * up[1], oz * up[0] - ox * up[2], ox * up[1] - oy * up[0]), body = t.r * mix(0.74, 0.88, full), start = e(), start2 = e(), m = round(9.1 * t.r * t.r * k.leaves * share), beside = all.filter((o) => o !== t && hypot(o.at[0] - t.at[0], o.at[1] - t.at[1], o.at[2] - t.at[2]) < o.r + t.r);
     g.grid(fine > 0.6 ? 6 : fine > 0.3 ? 5 : 4, fine > 0.6 ? 9 : fine > 0.3 ? 7 : 6, true, SKIN.leaf, phase, (u, v, p) => {

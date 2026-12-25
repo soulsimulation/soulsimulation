@@ -180,7 +180,7 @@ class Kind {
       const old = m.geometry, g = lookMatches([`instances:${round}`], null, m) ? balls(shapes, round, old) : null; this.rounded.set(m, old); if (g) m.geometry = g;
     }
     for (const m of this.rounded.keys()) if (!this.pool.meshes.includes(m)) { this.square(m); }
-    for (const m of this.hidden.keys()) if (!this.pool.meshes.includes(m) && !this.over.includes(m)) this.hidden.delete(m);
+    for (const [m, undo] of this.hidden) if (!this.pool.meshes.includes(m) && !this.over.includes(m)) { undo(); this.hidden.delete(m); }
   }
   private square(m: THREE.InstancedMesh) { const old = this.rounded.get(m); if (old && m.geometry !== old) { m.geometry.dispose(); m.geometry = old; } this.rounded.delete(m); }
   private replaces(m: THREE.InstancedMesh) { return m.userData.shadowProxy === true || lookMatches([`instances:${this.rule.part}`], null, m); }
@@ -274,11 +274,12 @@ export function grownPlants(): LookFrame {
       if (!plants.kinds.length) return;
       seer = camera;
       const instancer = instancerIn(scene); if (!instancer) return;
-      if (--due < 0 || seen !== instancer.revision) {
+      const fresh = tend(instancer, shot, performance.now() + (shot ? Infinity : arrivalOver() ? GROW_MS : BEHIND_MS));
+      if (--due < 0 || fresh || seen !== instancer.revision) {
         due = 20; const world = scene.getObjectByName('entity-world'), taken = new Set<GrownKind>();
         if (world) for (const k of kinds.values()) if (k.rule.also && !taken.has(k.rule)) { taken.add(k.rule); if (k.standIn((scattered ??= new Scattered()).meshes(world))) instancer.revision++; }
       }
-      const moved = seen !== instancer.revision, fresh = tend(instancer, shot, performance.now() + (shot ? Infinity : arrivalOver() ? GROW_MS : BEHIND_MS));
+      const moved = seen !== instancer.revision;
       const ppu = renderer.domElement.clientHeight / (2 * Math.tan((camera.fov * Math.PI) / 360)) * (camera.zoom || 1);
       for (const k of kinds.values()) { k.cover(); if (moved || fresh) k.place(instancer); k.levels(camera.position, ppu, plants.strayPx); }
       if (fresh) instancer.revision++;
