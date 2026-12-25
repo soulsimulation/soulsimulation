@@ -1,0 +1,68 @@
+# Trial, never merged: the memory of a copied world while its ground is changed.
+name: trial-n54-all
+on: { push: { branches: [trial/n54-all] } }
+permissions: { contents: read, actions: read }
+env: { BRAIN_MODE: fake, OLD: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a, MAIN: 530fe39048ca44384d2ff0c5806222c7a956d136, MEND: fb998981e7b3deca77165204d89541917e48eee1, BLOCKS: eec4619ea401c84068111b2c314dd98062e890ee, TILES: 0cb6624974c432aec7eb05fef8adccf9ed031a2d, BOTH: e17e9380db20316dce022f4217264c286b6a8897 }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  fork:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include:
+          - { build: tiles, what: '200', round: 1 }
+          - { build: both, what: '200', round: 1 }
+          - { build: tiles, what: 'back-old', round: 1 }
+          - { build: tiles, what: 'back-main', round: 1 }
+          - { build: tiles, what: '200', round: 2 }
+          - { build: mend, what: '200', round: 1 }
+          - { build: both, what: '200', round: 2 }
+          - { build: tiles, what: 'land', round: 1 }
+          - { build: both, what: 'land', round: 1 }
+          - { build: blocks, what: '200', round: 1 }
+          - { build: mend, what: 'land', round: 1 }
+          - { build: blocks, what: 'land', round: 1 }
+          - { build: main, what: '200', round: 1 }
+          - { build: mend, what: '200', round: 2 }
+          - { build: main, what: up, round: 1 }
+          - { build: main, what: up, round: 2 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: trial, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: old, persist-credentials: false, ref: "${{ env.OLD }}" }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: new, persist-credentials: false, ref: "${{ matrix.build == 'mend' && env.MEND || matrix.build == 'main' && env.MAIN || matrix.build == 'tiles' && env.TILES || matrix.build == 'both' && env.BOTH || env.BLOCKS }}" }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: bin-old, path: a/old, run-id: '51776062713', github-token: '${{ github.token }}' }
+      - if: matrix.build == 'tiles' || matrix.build == 'both'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: "bin-${{ matrix.build }}", path: a/new, run-id: '51813408313', github-token: '${{ github.token }}' }
+      - if: matrix.build == 'mend' || matrix.build == 'blocks'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: "bin-${{ matrix.build }}", path: a/new, run-id: '51810989540', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: bin-tiles, path: a/tiles, run-id: '51813408313', github-token: '${{ github.token }}' }
+      - if: matrix.what == 'back-main'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: bin-mend, path: a/main, run-id: '51794688816', github-token: '${{ github.token }}' }
+      - if: matrix.build == 'main'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: bin-mend, path: a/new, run-id: '51794688816', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: tool, path: c, run-id: '51813408313', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: templates-old, path: c, run-id: '51805952346', github-token: '${{ github.token }}' }
+      - run: |
+          tar xzf a/old/bin.tgz -C a/old; tar xzf a/new/bin.tgz -C a/new; A=$PWD; chmod +x c/turned_there c/templates.old; case ${{ matrix.what }} in 30) D='DIGS=30 EVERY_MS=1300' ;; 120) D='DIGS=120 EVERY_MS=440' ;; 200) D='DIGS=200 EVERY_MS=285' ;; up) D="DIGS=20 EVERY_MS=2500 THERE_BACK=$A/a/tiles/bin/worldd"; tar xzf a/tiles/bin.tgz -C a/tiles ;; back-old) D="DIGS=200 EVERY_MS=285 THERE_BACK=$A/a/old/bin/worldd" ;; back-main) D="DIGS=200 EVERY_MS=285 THERE_BACK=$A/a/main/bin/worldd"; tar xzf a/main/bin.tgz -C a/main ;; *) D='ENLARGE=8' ;; esac; mkdir -p /tmp/f
+          [ ${{ matrix.build }} != blocks ] || D="$D TURN=1"
+          sudo install -d /usr/local/lib/souls; sudo install -m 755 a/new/bin/supervisor /usr/local/lib/souls/supervisor
+          sudo install -m 644 new/v2/tools/ops/units/worldd@.service /etc/systemd/system/; sudo systemctl daemon-reload
+          mkdir -p w/v2/crates/worldd; cd w/v2/crates/worldd
+          sudo env PATH="$PATH" THERE_OLD="$A/a/old/bin/worldd" THERE_NEW="$A/a/new/bin/worldd" THERE_BIN="$A/a/new/bin" THERE_OUT=/tmp/f THERE_OLD_KINDS="$A/old/content/kinds" THERE_NEW_KINDS="$A/new/content/kinds" THERE_CUTTER=/bin/false THERE_READ="$A/trial/.local/start-memory/live-read.sh" THERE_LOOK="$A/new/v2/tools/ops/watch/look.mjs" THERE_TEMPLATES="$A/c/templates.old" THERE_EMPTY="$A/old/worlds/templates/empty/facts.json" SIDE=16 LIMIT=2G $D \
+            timeout 2400 "$A/c/turned_there" --ignored --nocapture --exact a_fork_is_dug_on_one_build > "$A/f.txt" 2>&1 || echo "not to its end"
+          sed -E 's/[0-9a-f]{32}-[0-9a-f]{32}-[0-9]+/<world>/g' "$A/f.txt" | grep -E '^STEP|panicked' -A1 | grep -vE '^--' | cut -c1-1100 || true
+          sudo dmesg | grep -iE 'killed process' | cut -c1-200 || echo "no kill in the log of the kernel"
