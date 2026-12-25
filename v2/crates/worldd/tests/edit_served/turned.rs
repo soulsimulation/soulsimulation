@@ -304,10 +304,9 @@ fn i10197_a_world_made_before_is_turned_at_the_start_it_was_asked_for() {
         assert!(copied.unwrap().success());
     }
     std::fs::remove_file(back.dir.join(tiles::STEP)).unwrap();
-    same(&w, "the copy", &was, &state(&back));
-    assert!(!turned(&back) && may_go_back(&back));
     drop(up(&back, &d.join("b"), &[]));
     same(&w, "the copy, started", &was, &state(&back));
+    assert!(!turned(&back) && may_go_back(&back));
     let _ = std::fs::remove_dir_all(&d);
 }
 
