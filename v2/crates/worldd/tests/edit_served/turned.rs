@@ -105,7 +105,10 @@ fn world(tag: &str) -> (PathBuf, Seeded, Actor) {
     let field = FIELD;
     let laid = Asked::Batch(vec![Op::Set { node, field, to }], None);
     e.done(&mut world, laid);
-    e.done(&mut world, Asked::Batch(vec![wall(&w, -30 * M, 30 * M)], None));
+    e.done(
+        &mut world,
+        Asked::Batch(vec![wall(&w, -30 * M, 30 * M)], None),
+    );
     drop((s, world));
     (d, w, actor)
 }
@@ -167,7 +170,12 @@ fn same(w: &Seeded, what: &str, was: &State, is: &State) {
         assert!(now.is_some(), "{what}: {id:?} is gone");
         let now = now.expect("there");
         let other = |f: &&u64| n.fields.get(f) != now.fields.get(f);
-        let fields: Vec<_> = n.fields.keys().chain(now.fields.keys()).filter(other).collect();
+        let fields: Vec<_> = n
+            .fields
+            .keys()
+            .chain(now.fields.keys())
+            .filter(other)
+            .collect();
         assert!(fields.is_empty(), "{what}: {id:?}: fields {fields:?}");
         assert!(n == now, "{what}: {id:?}: {n:?} is {now:?}");
     }
@@ -250,7 +258,13 @@ fn i10197_a_world_made_before_is_turned_at_the_start_it_was_asked_for() {
     println!("{}", done.said);
     assert_eq!(done.state, Is::Turned, "{}", done.said);
     let health = std::fs::read_to_string(w.dir.join("health.json")).unwrap();
-    println!("{}", &health[health.find("\"tiles\"").unwrap_or(0)..].chars().take(300).collect::<String>());
+    println!(
+        "{}",
+        &health[health.find("\"tiles\"").unwrap_or(0)..]
+            .chars()
+            .take(300)
+            .collect::<String>()
+    );
     // Nothing from before the start can be undone, as after any start.
     let mut e = Edits {
         w: &w,
@@ -264,7 +278,10 @@ fn i10197_a_world_made_before_is_turned_at_the_start_it_was_asked_for() {
     for to in [Value::Uint(0), mark()] {
         let node = Ref::Node(w.root);
         let field = F_IN_BLOCKS;
-        let got = e.ask(&mut world, Asked::Batch(vec![Op::Set { node, field, to }], None));
+        let got = e.ask(
+            &mut world,
+            Asked::Batch(vec![Op::Set { node, field, to }], None),
+        );
         assert_eq!((got.kind, got.reason.as_str()), (2, "edit.tiles-in-blocks"));
     }
     drop((s, world));
@@ -333,7 +350,10 @@ fn i10197_a_turned_world_is_turned_back_and_keeps_what_was_done_since() {
     let (s, mut world) = up(&w, &d.join("s"), &[]);
     let dug = e.rows(vec![row(5, 9), row(63, 9)]);
     e.done(&mut world, dug);
-    e.done(&mut world, Asked::Batch(vec![wall(&w, -34 * M, 30 * M)], None));
+    e.done(
+        &mut world,
+        Asked::Batch(vec![wall(&w, -34 * M, 30 * M)], None),
+    );
     drop((s, world));
     let was = state(&w);
     assert!(turned(&w) && !may_go_back(&w));
@@ -374,7 +394,13 @@ fn i10197_a_ground_too_large_for_one_piece_is_not_turned_back() {
         planned: 0,
     };
     let (s, mut world) = up(&w, &d.join("s"), &[]);
-    let land = |k: u64| Value::Array(vec![Value::Uint(k), Value::Uint(1), Value::Bytes(vec![7; 65_000])]);
+    let land = |k: u64| {
+        Value::Array(vec![
+            Value::Uint(k),
+            Value::Uint(1),
+            Value::Bytes(vec![7; 65_000]),
+        ])
+    };
     for of in 0..32 {
         let rows = (0..8).map(|k| land(of * 8 + k)).collect();
         let laid = e.rows(rows);
@@ -395,7 +421,12 @@ fn i10197_a_ground_too_large_for_one_piece_is_not_turned_back() {
 #[test]
 fn i10197_a_turn_cut_off_anywhere_leaves_the_world_whole() {
     let (d, w, _) = world("turncut");
-    cut_off(&d, &w, Form::Blocks, &["begun", "copying", "copied", "tried", "written"]);
+    cut_off(
+        &d,
+        &w,
+        Form::Blocks,
+        &["begun", "copying", "copied", "tried", "written"],
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -404,7 +435,12 @@ fn i10197_a_turn_cut_off_anywhere_leaves_the_world_whole() {
 fn i10197_a_turn_back_cut_off_anywhere_leaves_the_world_whole() {
     let (d, w, _) = world("backcut");
     assert_eq!(turn(&d, &w, Form::Blocks).state, Is::Turned);
-    cut_off(&d, &w, Form::OnePiece, &["begun", "copied", "tried", "written"]);
+    cut_off(
+        &d,
+        &w,
+        Form::OnePiece,
+        &["begun", "copied", "tried", "written"],
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -427,7 +463,10 @@ fn cut_off(d: &Path, w: &Seeded, into: Form, before: &[&str]) {
         println!("{point}: left {:?}", step(&t));
         same(w, point, &was, &state(&t));
         assert_eq!(turned(&t) == to, done, "{point}: what the log says");
-        assert!(!may_go_back(&t) || !turned(&t), "{point}: a build from before cannot read it");
+        assert!(
+            !may_go_back(&t) || !turned(&t),
+            "{point}: a build from before cannot read it"
+        );
         drop(up(&t, &d.join("s"), &[]));
         let is = Step::read(&t.dir).unwrap().unwrap();
         println!("{point}: then {:?}: {}", is.state, is.said);
@@ -473,8 +512,14 @@ fn i10197_a_turn_that_cannot_be_done_is_refused_and_the_world_serves_as_it_was()
     }
     let asked = Step::read(&w.dir).unwrap().unwrap();
     let others = [
-        ("another world's", Step::asked(Form::Blocks, "0-0-1", &asked.build)),
-        ("another build's", Step::asked(Form::Blocks, &asked.world, "00")),
+        (
+            "another world's",
+            Step::asked(Form::Blocks, "0-0-1", &asked.build),
+        ),
+        (
+            "another build's",
+            Step::asked(Form::Blocks, &asked.world, "00"),
+        ),
     ];
     for (what, other) in others {
         let t = twin(&d, &w, "other");
