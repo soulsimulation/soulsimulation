@@ -629,6 +629,8 @@ pub(crate) struct Built {
     anew: Vec<String>,
     /// Whether each entry's kind can be carried (#5983), as the import read them: set beside every tree a start builds.
     carried: BTreeMap<String, bool>,
+    /// What its facts say of the points their things list, for the start's geometry (#10458).
+    laid: Arc<import_eden::FactPlaces>,
 }
 
 /// The conversation's kind (E26, #3329), as its fixture writes it.
@@ -995,6 +997,7 @@ fn build_from(
         stock,
         anew: Vec::new(),
         carried,
+        laid: Arc::new(im.laid),
     })
 }
 
@@ -1387,7 +1390,8 @@ fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]
     .with_stated(
         &catalog.entries,
         worldd::engine::Stated::for_tree(&catalog.entries, live.tree()),
-    );
+    )
+    .with_laid(&built.laid);
     let mut geometry = engine.starting_geometry(live.tree(), 0).map_err(refusal)?;
     for (offset, effect) in geometry.iter_mut().enumerate() {
         effect.envelope.sequence = live.version() + offset as u64;
@@ -6284,6 +6288,7 @@ fn serve(args: &[String]) -> R<()> {
     cfg.hatches = hatches(&dir.join("hatches"))?;
     // The engine's own acts (C2) and the activities they run (C30).
     cfg.engine = Some((built.rules.clone(), built.activities.clone()));
+    cfg.laid = Arc::clone(&built.laid);
     cfg.define = define;
     // With a directory, its authoritative creator (including none) is always used; static metadata is only the
     // standalone seeded-world fallback. A lookup refused above ended the start; one the store did not answer (R17)

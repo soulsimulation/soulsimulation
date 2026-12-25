@@ -18,7 +18,7 @@ registerMesh({
     if (typeof document === 'undefined') return root;
     const face = ((ctx.args.faces ?? []) as (NeonFace & { neon?: boolean })[]).find((f) => f.neon); if (!face) return root;
     const st = ctx.entity.state ?? {}, lit = st.on === true, id = ctx.entity.id;
-    const warm = lit && wasOff.get(id) === true; wasOff.set(id, !lit);
+    const warm = lit && !ctx.preview && wasOff.get(id) === true; if (!ctx.preview) wasOff.set(id, !lit);
     const text = typeof st.text === 'string' ? st.text : (ctx.def.state as { text?: { default?: unknown } } | undefined)?.text?.default;
     mountNeon(root, { id, text, tube: ctx.tint('tube', '#ff3d8e'), border: ctx.tint('border', '#2fd6ff'), face, lit, warm, night: () => nightOf(ctx.model) });
     return root;
