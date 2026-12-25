@@ -26,3 +26,4 @@ pub fn say() {
         println!("    lap {k}: {:.1} ms, {n}", us as f64 / 1e3);
     }
 }
+pub fn quiet() { ALL.lock().unwrap().clear(); }

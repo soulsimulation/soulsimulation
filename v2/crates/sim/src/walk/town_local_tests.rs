@@ -2357,11 +2357,14 @@ fn groups_away_and_back(
             let p = p.unwrap_or_else(|| part(&t, again.clone()));
             let who = standing_about(&t, &at[..at.len().min(40)]);
             let header = t.doors.header.clone();
+            crate::laps::quiet();
             let t0 = Instant::now();
             let (standard, mut kept, r) =
                 guard_kept_classes(&t.tree, &header, &p, &Known::of(&t), classes)
                     .expect("the guard");
             let ms = t0.elapsed().as_secs_f64() * 1e3;
+            println!("== {world} {round} {what} {ms:.0} ms");
+            crate::laps::say();
             let cut = format!("{} squares, {} buildings", r.squares(), r.buildings());
             kept.insert(Size::Standard, standard);
             let mut unsafe_ = 0;
