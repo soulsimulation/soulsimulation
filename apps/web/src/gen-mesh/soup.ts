@@ -218,10 +218,19 @@ export function vertexMaterial(): THREE.MeshStandardMaterial {
 let facetMat: THREE.MeshStandardMaterial | null = null;
 /** The same for a soup of facets. Its corners' normals only keep the shadows that fall on it off itself. */
 export function facetMaterial(): THREE.MeshStandardMaterial { if (!facetMat) { facetMat = vertexMaterial().clone(); facetMat.flatShading = true; } return facetMat; }
-export function soupMesh(s: Soup, name: string, opts: { shadow?: boolean; receive?: boolean } = {}): THREE.Mesh | null {
+/**
+ * #10581: the drawing order of a ground painted on the land: between 0 and 1, a smaller one after (so over) a wider one. Where two
+ * overlap they are at one height, and the one drawn last is seen; without this, distance and chance would say which. It hangs on
+ * nothing but the ground itself, so laying, moving or taking away one changes no other. `id` settles two of one size.
+ */
+export function layerOf(poly: [number, number][], id: string): number {
+  let hash = 0; for (let i = 0; i < id.length; i++) hash = (Math.imul(hash, 31) + id.charCodeAt(i)) >>> 0;
+  return (1 - hash / 2 ** 32 * 1e-6) / (1 + Math.sqrt(wideOf(poly)));
+}
+export function soupMesh(s: Soup, name: string, opts: { shadow?: boolean; receive?: boolean; layer?: number } = {}): THREE.Mesh | null {
   if (!s.tris) return null;
   const m = new THREE.Mesh(s.geometry(), s.facets ? facetMaterial() : vertexMaterial());
-  m.name = name; m.castShadow = opts.shadow ?? true; m.receiveShadow = opts.receive ?? true; m.userData.cameraTransparent = true;
+  m.name = name; m.castShadow = opts.shadow ?? true; m.receiveShadow = opts.receive ?? true; m.renderOrder = opts.layer ?? 0; m.userData.cameraTransparent = true;
   if (m.geometry.index) m.userData.keepDetail = true;   // drawn whole at every distance, as without shared corners
   return m;
 }
