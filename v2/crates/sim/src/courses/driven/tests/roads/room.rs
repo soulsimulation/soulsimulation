@@ -158,7 +158,7 @@ fn thrown(seed: u64, scene: fn(&mut Dice) -> Ground) -> Vec<(Ground, Pose, Xz)> 
 type Known<'a> = (u64, fn(&mut Dice) -> Ground, &'a [Xz]);
 
 /// Of those the points, mm, that were once refused although the lane beside them was free, and those for which a place
-/// over 40 m farther to drive was named, beyond a wall. With `ALL` set, every point: those farther are told.
+/// over 40 m farther to drive was named, beyond a wall, or one so close before a wall that no way led there. With `ALL` set, every point: those farther are told.
 #[test]
 fn it_is_told_no_worse_place_than_the_search_finds() {
     let all = std::env::var("ALL").is_ok();
@@ -172,6 +172,7 @@ fn it_is_told_no_worse_place_than_the_search_finds() {
         [-61_690, -62_998],
         [-80_225, 2_243],
         [31_775, 57_670],
+        [11_464, 61_565],
     ];
     let in_town: &[Xz] = &[[2_188, 53_130]];
     let scenes: [Known; 2] = [(51, lanes, in_lanes), (52, town, in_town)];
