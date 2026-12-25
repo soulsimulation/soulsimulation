@@ -1,0 +1,146 @@
+diff --git a/v2/crates/sim/src/courses/driven/seek.rs b/v2/crates/sim/src/courses/driven/seek.rs
+index 521c32f..5fc505d 100644
+--- a/v2/crates/sim/src/courses/driven/seek.rs
++++ b/v2/crates/sim/src/courses/driven/seek.rs
+@@ -168,6 +168,20 @@ impl Seek {
+         None
+     }
+ 
++    /// N30 probe: what it has spent.
++    pub fn told(&self) -> String {
++        format!(
++            "poses {} asked {} lines {} blocks {} stuck {} short {} cut {}",
++            TRIES_MOST - self.tries,
++            self.asked,
++            self.lines,
++            self.blocks.read,
++            self.since,
++            self.short,
++            self.cut
++        )
++    }
++
+     fn none(&self, near: Option<Xz>) -> Found {
+         if self.cut {
+             Found::Unsure(near)
+diff --git a/v2/crates/worldd/src/engine/driven.rs b/v2/crates/worldd/src/engine/driven.rs
+index f282f25..e76dfbd 100644
+--- a/v2/crates/worldd/src/engine/driven.rs
++++ b/v2/crates/worldd/src/engine/driven.rs
+@@ -210,6 +210,7 @@ pub struct DriveAsk {
+     seek: Option<Seek>,
+     /// Nobody asks for it any more: the search ends where it is.
+     over: Arc<AtomicBool>,
++    n30: (std::time::Instant, std::time::Duration, u32),
+ }
+ 
+ /// How many poses the way thread tries, each with its share of the ground read, before it turns to what else is asked
+@@ -219,10 +220,33 @@ const SLICE: usize = 8;
+ impl DriveAsk {
+     /// Searches on: what it came to, once that is known.
+     pub fn go_on(&mut self) -> Option<Found> {
++        let t0 = std::time::Instant::now();
++        let gone = self.over.load(Ordering::Relaxed);
+         let found = match &mut self.seek {
+-            Some(seek) if !self.over.load(Ordering::Relaxed) => seek.go(SLICE)?,
+-            _ => Found::Unsure(None),
++            Some(seek) if !gone => seek.go(SLICE),
++            _ => Some(Found::Unsure(None)),
+         };
++        self.n30.1 += t0.elapsed();
++        self.n30.2 += 1;
++        let found = found?;
++        eprintln!(
++            "N30W from {} {} yaw {} to {} {} found {} search_ms {} since_asked_ms {} slices {} over {} {}",
++            self.from.at[0],
++            self.from.at[1],
++            self.from.yaw,
++            self.to[0],
++            self.to[1],
++            match &found {
++                Found::Way(w) => format!("way-{}", w.len()),
++                Found::Unsure(n) => format!("unsure-{n:?}"),
++                Found::None(n) => format!("none-{n:?}"),
++            },
++            self.n30.1.as_millis(),
++            self.n30.0.elapsed().as_millis(),
++            self.n30.2,
++            gone,
++            self.seek.as_ref().map_or(String::new(), |s| s.told())
++        );
+         self.seek = None;
+         Some(found)
+     }
+@@ -2178,6 +2202,7 @@ impl Road {
+             to,
+             seek: Some(seek),
+             over,
++            n30: (std::time::Instant::now(), std::time::Duration::ZERO, 0),
+         });
+     }
+ 
+diff --git a/v2/crates/worldd/tests/driven.rs b/v2/crates/worldd/tests/driven.rs
+index 779d2ac..90de260 100644
+--- a/v2/crates/worldd/tests/driven.rs
++++ b/v2/crates/worldd/tests/driven.rs
+@@ -1766,3 +1766,60 @@ fn a_sofa_on_castors_goes_by_the_same_rule() {
+     drop(served);
+     place.end();
+ }
++
++/// N30 probe: a car stopped at many places a little apart on the same way, and what its next steer comes to.
++#[test]
++fn n30_where_a_car_is_stopped_and_what_its_next_steer_comes_to() {
++    let num = |k: &str, or: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
++    let (from, step, count) = (num("N30_FROM", 13_000), num("N30_STEP", 50), num("N30_COUNT", 60));
++    let next = std::sync::atomic::AtomicU64::new(0);
++    let one = |k: u64| {
++        let ms = from + k * step;
++        let place = Place::with(&format!("n30-{k}"), &[CAR]);
++        let served = serve(&place.dir);
++        let (mut a, _) = place.join(1);
++        let (mut b, second) = place.join(2);
++        let (mut c, _) = place.join(3);
++        let (mut d, _) = place.join(4);
++        a.form("ride", place.thing);
++        for who in [&mut b, &mut c, &mut d] {
++            who.form("board", place.thing);
++        }
++        a.done("carrier:steer", place.thing, there([20_000, -330_000]));
++        std::thread::sleep(Duration::from_millis(ms));
++        b.done("carrier:stop", place.thing, BTreeMap::new());
++        let at = place.stands(Duration::from_secs(40)).now();
++        b.form("stand", second);
++        let stood = last_at(&place.on_foot(second));
++        let begun = Instant::now();
++        let said = a.act("carrier:steer", Some(place.thing), there([330_000, -330_000]));
++        println!(
++            "N30R slept {ms} car {} {} yaw {} rider {} {} steer_ms {} {}",
++            at.at[0],
++            at.at[1],
++            at.yaw,
++            stood[0],
++            stood[1],
++            begun.elapsed().as_millis(),
++            said.map_or_else(|e| e, |()| "OK".to_owned())
++        );
++        drop(served);
++        place.end();
++    };
++    std::thread::scope(|s| {
++        for _ in 0..num("N30_WORKERS", 3) {
++            s.spawn(|| {
++                loop {
++                    let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                    if k >= count {
++                        break;
++                    }
++                    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| one(k)));
++                    if done.is_err() {
++                        println!("N30R slept {} BROKEN", from + k * step);
++                    }
++                }
++            });
++        }
++    });
++}
