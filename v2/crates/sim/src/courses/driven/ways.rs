@@ -9,9 +9,9 @@
 //! - **The lane driven** ([`Track`]) is that line with a bend at each corner: as wide as the thing's speed wants, and
 //!   passing the corner by no more than [`INSIDE`], so it stays on the road.
 //! - **The way** ([`Search`]). Over the ground to the road, and from it to the point, it is searched as anywhere
-//!   ([`Seek`]). On the road each pose of the lane is judged as any other; where something stands in it the thing goes
-//!   round that, as over open ground, and back into its lane. Where that does not come through, the whole way is searched
-//!   as if there were no road.
+//!   ([`Seek`]). On the road each pose of the lane is judged as any other; past something that stands in it the thing goes
+//!   aside, no farther and no longer than it has to, and back into its lane. Where there is no room beside it, it goes round
+//!   as over open ground; where that does not come through either, the whole way is searched as if there were no road.
 //!
 //! Without a road on the ground it is [`Seek`] alone.
 
@@ -35,6 +35,11 @@ const INSIDE: i64 = 1_000_000;
 /// farther on, µm.
 const READS: i64 = 64_000_000;
 const HOLDS: i64 = 20_000_000;
+/// Over how much of its lane it goes aside of it, or back into it, µm: the first of these there is room for. And by how much
+/// farther aside it tries each time, µm, to how much more than its own width at most.
+const SHIFTS: [i64; 4] = [15_000_000, 12_000_000, 9_000_000, 6_000_000];
+const ASIDE: i64 = 500_000;
+const ASIDES: i64 = 4_000_000;
 /// How long the piece of the lane may be that something takes up, µm, and how often it goes round something.
 const ROUND: i64 = 80_000_000;
 const ROUNDS: usize = 16;
@@ -496,6 +501,41 @@ fn turned(pose: Pose, line: &[Pose]) -> i64 {
     ends.map(|(a, b)| turn(a.yaw, b.yaw).abs()).sum()
 }
 
+/// From a line to one `off` µm beside it to the thing's own +x (to its other side, less than 0), over `long` µm of it, in two
+/// bends that are alike: for each pose how far along, how far aside, and how far turned off the line, millidegrees. `None`
+/// where that takes a bend tighter than `turns`.
+fn shift(off: i64, long: i64, turns: i64) -> Option<Vec<(i64, i64, i64)>> {
+    let d = off.abs().max(1);
+    let wide = ((sq(d) + sq(long)) / (4 * i128::from(d))) as i64;
+    let most = 2 * facing([d, long])?;
+    if wide < turns || most > 90_000 {
+        return None;
+    }
+    let of = |sine: i64| (i128::from(wide) * i128::from(sine) / i128::from(ONE)) as i64;
+    let n = (long / 1_500_000).max(most / PIECE) + 1;
+    let bend = |k: i64| {
+        let by = most * k / n;
+        let [sine, cosine] = axes(by)[1];
+        (of(sine), of(ONE - cosine), by)
+    };
+    let to = off.signum();
+    let first = (1..=n).map(bend).map(|(on, by, turn)| (on, to * by, to * turn));
+    let then = (0..n).rev().map(bend);
+    let then = then.map(|(on, by, turn)| (long - on, to * (d - by), to * turn));
+    Some(first.chain(then).collect())
+}
+
+/// `pose`, `off` µm aside to its own +x and turned by `by`.
+fn aside(pose: Pose, off: i64, by: i64) -> Pose {
+    let left = axes(pose.yaw)[0];
+    Pose {
+        at: [0, 1].map(|k| {
+            pose.at[k] + (i128::from(left[k]) * i128::from(off) / i128::from(ONE)) as i64
+        }),
+        yaw: (pose.yaw + by).rem_euclid(360_000),
+    }
+}
+
 /// What a thing that goes by the roads does next.
 enum Does {
     /// Comes into its lane so far along or later; `true` once the ground was searched for a way to it.
@@ -677,7 +717,66 @@ impl ByRoad {
         to
     }
 
-    /// Drives its lane on from `by`: as far as it is free, and round what stands in it.
+    /// Its poses from `from` along its lane, `off` aside of it, by one of [`shift`].
+    fn shifts(&self, from: i64, off: i64, by: &[(i64, i64, i64)]) -> Vec<Pose> {
+        let on = |(on, by, turn): &_| aside(self.track.pose(from + on), off + by, *turn);
+        by.iter().map(on).collect()
+    }
+
+    /// Past what stands in its lane where that is free no farther than `free`: aside of it as late and as little as there is
+    /// room for, first to its own +x, along there, and back into the lane as soon as that has room again. Its way from its
+    /// lane at `by`, and how far along the lane it is back in it.
+    fn passes(&self, seek: &mut Seek, by: i64, free: i64) -> Option<(Vec<Pose>, i64)> {
+        let turns = seek.make.turn;
+        let most = (free + ROUND).min(self.leaves);
+        let far = (2 * seek.make.half[0] + ASIDES) / ASIDE;
+        for off in (1..=far).flat_map(|k| [k * ASIDE, -k * ASIDE]) {
+            let shapes = |off: i64| {
+                let all = SHIFTS.map(|long| shift(off, long, turns).map(|by| (long, by)));
+                all.into_iter().flatten().collect::<Vec<_>>()
+            };
+            let (over, back) = (shapes(off), shapes(-off));
+            let begins = (0..=(free - by) / (2 * SQUARE)).map(|k| free - 2 * k * SQUARE);
+            let mut all = begins.flat_map(|from| over.iter().map(move |by| (from, by)));
+            let out = all.find_map(|(from, (long, by))| {
+                let line = self.shifts(from, 0, by);
+                let free = from + long < most && seek.goes(self.track.pose(from), &line);
+                free.then_some((from, from + long, line))
+            });
+            let Some((from, mut at, line)) = out else {
+                continue;
+            };
+            let on = self.track.over(by, from).map(|p| p.1);
+            let mut way: Vec<Pose> = on.filter(|_| from > by).collect();
+            way.extend(line);
+            while at < most {
+                let last = way[way.len() - 1];
+                let back = back.iter().find_map(|(long, by)| {
+                    let to = at + long;
+                    let on = (0..=SHIFTS[0] / SQUARE).map(|k| to + k * SQUARE);
+                    let mut on = on.take_while(|on| *on <= self.leaves);
+                    let free = to <= self.leaves && on.all(|on| seek.clear(self.track.pose(on)));
+                    let line = self.shifts(at, off, by);
+                    (free && seek.goes(last, &line)).then_some((to, line))
+                });
+                if let Some((to, line)) = back {
+                    way.extend(line);
+                    return Some((way, to));
+                }
+                let next = (at + SQUARE).min(most);
+                let on = self.track.over(at, next);
+                let on: Vec<Pose> = on.map(|(_, p)| aside(p, off, 0)).collect();
+                if !seek.goes(last, &on) {
+                    break;
+                }
+                way.extend(on);
+                at = next;
+            }
+        }
+        None
+    }
+
+    /// Drives its lane on from `by`: as far as it is free, and past what stands in it.
     fn drives(&mut self, seek: &mut Seek, by: i64) -> Step {
         let to = (by + READS).min(self.leaves);
         let free = if by < to { self.free(seek, by, to) } else { to };
@@ -706,7 +805,12 @@ impl ByRoad {
         if self.rounds > ROUNDS {
             return Step::Not;
         }
-        // The first place past it where the lane has room again, for some metres.
+        if let Some((line, on)) = self.passes(seek, stop, free) {
+            self.way.extend(line);
+            self.does = Does::Drives(on);
+            return Step::On;
+        }
+        // No room beside the lane: over the ground to the first place past it where the lane has room again, for some metres.
         let most = (free + ROUND).min(self.leaves);
         let mut on = (free + SQUARE..most).step_by(SQUARE as usize);
         let on = on.find(|on| (0..=8).all(|k| seek.clear(self.track.pose(on + k * SQUARE))));
@@ -773,7 +877,7 @@ impl Search {
         let begun = std::time::Instant::now();
         let step = by.step(&mut self.seek, slice);
         if is(by) != was || !matches!(step, Step::On) {
-            self.said.push(format!("{was} at {:?} asked {} {} us", by.last().at.map(|v| v / 100_000), self.seek.asked_all(), begun.elapsed().as_micros()));
+            self.said.push(format!("{was} at {:?} asked {} {} us", by.way.last().map(|p| p.at.map(|v| v / 100_000)), self.seek.asked_all(), begun.elapsed().as_micros()));
         }
         match step {
             Step::On => None,

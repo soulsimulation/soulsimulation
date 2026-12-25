@@ -205,7 +205,7 @@ impl Make {
     }
 
     /// The poses between `a` and `b`, `b` among them, no corner going farther than [`POSES`] from one to the next.
-    fn between(&self, a: Pose, b: Pose) -> impl Iterator<Item = Pose> + use<> {
+    pub fn between(&self, a: Pose, b: Pose) -> impl Iterator<Item = Pose> + use<> {
         let by = turn(a.yaw, b.yaw);
         let far = len([b.at[0] - a.at[0], b.at[1] - a.at[1]])
             + (i128::from(self.reach()) * i128::from(by.abs()) * 17_454 / 1_000_000_000) as i64;
