@@ -107,8 +107,8 @@ export async function linkRest(renderer: THREE.WebGLRenderer, scene: THREE.Scene
   }
 }
 
-const flat = new THREE.Scene(), eye = new THREE.Camera(), sheet = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(9, 3))); // with a position: three writes another program for a shape without
-  sheet.frustumCulled = false; flat.add(sheet);
+// with a position: three writes another program for a shape without one
+const flat = new THREE.Scene(), eye = new THREE.Camera(), sheet = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(9, 3))); sheet.frustumCulled = false; flat.add(sheet);
 /** Is the program there that this full-screen material needs to draw into `to`? If nobody has asked for it yet, that is done now, and the
  *  driver makes it beside the page. */
 export function programThere(renderer: THREE.WebGLRenderer, material: THREE.Material, to: THREE.RenderTarget): boolean {
