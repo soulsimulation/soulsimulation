@@ -7207,10 +7207,8 @@ sim::laps::lap("rule: applied");
                                 |(_, read)| read,
                             );
                             debug_assert!(
-                                catalog.reads(&engine::Physical::current(
-                                    &self.boot,
-                                    preview.tree()
-                                )),
+                                catalog
+                                    .reads(&engine::Physical::current(&self.boot, preview.tree())),
                                 "the check read the definitions otherwise"
                             );
                             catalog.preserves(&self.structure)?;
