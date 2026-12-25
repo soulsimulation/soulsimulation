@@ -35,7 +35,7 @@ jobs:
           npm ci --prefix v2/web --no-audit --no-fund
           (cd v2/web && V2_REPLICA_PKG="$PWD/../target/wasm-load/pkg" npx vite build --logLevel warn)
           git clone -q https://github.com/soulsimulation/soul.git "$RUNNER_TEMP/new"; cp -r "$RUNNER_TEMP/new" "$RUNNER_TEMP/old"
-          (cd "$RUNNER_TEMP/new" && git checkout -q c4b7b07364e5a201cb29838117048f5374159436 && npm ci --no-audit --no-fund --silent && SOULS_KIT="$(ls "$RUNNER_TEMP"/engine/*.tar.gz)" node tools/kit.mjs fetch && git log -1 --format='next client %H %s')
+          (cd "$RUNNER_TEMP/new" && git checkout -q 4cfa7a52f4024112e7658ea15a913566de6f4794 && npm ci --no-audit --no-fund --silent && SOULS_KIT="$(ls "$RUNNER_TEMP"/engine/*.tar.gz)" node tools/kit.mjs fetch && git log -1 --format='next client %H %s')
           (cd "$RUNNER_TEMP/old" && git checkout -q v0.6.37 && npm ci --no-audit --no-fund --silent && node tools/kit.mjs fetch && git log -1 --format='client 0.6.37 %H')
           test -f "$RUNNER_TEMP/new/kit/lib/replica.js" && test -f "$RUNNER_TEMP/old/kit/lib/replica.js"
       - name: Drive

@@ -36,8 +36,7 @@ try {
   for (const k of ['ada', 'bo', 'cy', ...(process.env.PARTS?.match(/points|mixed/) ? ['eye'] : [])]) { at[k] = await pairSeat({ world: w, dir: join(dir, 'seats'), label: k, name: k[0].toUpperCase() + k.slice(1) }); const name = k[0].toUpperCase() + k.slice(1);
     // the next client comes in once it has a name of its own; a Soul that isn't in the world after that ends the trial here
     if (seats.get(k) !== 'old') await run(k, 'profile', 'name', name);
-    await at[k].join(); let seen = null; for (let n = 0; n < 30; n++) { seen = await at[k].cli('look'); if (seen.ok && seen.me) break; await sleep(1000); }
-    if (!seen?.me) throw new Error(`${k} is not in the world: ${JSON.stringify(seen.raw ?? seen).slice(0, 400)}`); }
+    const joined = await at[k].join(); if (!joined.body) throw new Error(`${k} is not in the world: ${JSON.stringify(joined).slice(0, 400)}`); }
   line(`joined; the car stands at ${START}`);
   const only = (process.env.PARTS ?? 'find,in,far,go,mind,off,again,left').split(',');
   const has = (p) => only.includes(p);
@@ -115,7 +114,7 @@ try {
   if (has('go')) {
     const going = steer('ada', along(lane[0], lane[1], 150), '--wait'); await sleep(6000);
     await run('bo', 'look'); await run('ada', 'look'); await run('bo', 'act', 'rise', '--wait'); await run('bo', 'can', 'rise'); await going;
-    for (let n = 0; n < 40 && /under way/.test(JSON.stringify((await at.bo.cli('look')).me ?? '')); n++) await sleep(1000);
+    for (let n = 0; n < 40 && /under way/.test(JSON.stringify((await at.bo.cli('look')).doing ?? '')); n++) await sleep(1000);
     await run('bo', 'look'); for (const k of ['ada', 'bo']) await run(k, 'next', '--now');
   }
   if (has('mind')) {
