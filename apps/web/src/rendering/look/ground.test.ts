@@ -6,7 +6,7 @@ import { GroundMap } from './ground/map.ts';
 import { AT_WALL, driftGeometry, driftTile, UNDERFOOT } from './ground/drift.ts';
 import { patience, Still } from './ground/still.ts';
 import { CLASSES, footShade, hash, STEP, stoneGeometry, thickness } from './ground/stones.ts';
-import { bodiesOf, cleft, faceOf, farTriangles, restone, Strewn } from './ground/strewn.ts';
+import { bodiesOf, chip, cleft, faceOf, farTriangles, restone, Strewn } from './ground/strewn.ts';
 import { massif, sunlit } from './ground/massif.ts';
 import { finish, FOOT, lumpGeometry, rockGeometry, rockTriangles, rockWork } from './ground/rock.ts';
 import { AROUND, CUTS, RockFeet, rockFeet } from './ground/rock-foot.ts';
@@ -116,10 +116,10 @@ void test('sand meets a wall that runs across the squares in a calm line, not in
   }
 });
 
-void test('a rock the world has placed singly keeps its height and its reach each way, and no two break alike', () => {
+void test('a rock the world has placed singly lies: its reach each way stays, it is about half as high as long, a third of it is in the ground, and no two break alike', () => {
   const g = new THREE.IcosahedronGeometry(1, 1).scale(1.2, 0.8, 0.9).rotateY(0.4).translate(0.1, 0.7, 0), reach = (of: THREE.BufferGeometry, way: number) => { const p = of.attributes.position; let far = 0; for (let i = 0; i < p.count; i++) if (p.getY(i) > 0) far = Math.max(far, p.getX(i) * Math.cos(way) + p.getZ(i) * Math.sin(way)); return far; };
   const a = restone(g, [], 4000, 3), b = restone(g, [], 4000, 4); g.computeBoundingBox();
-  for (const now of [a, b]) { assert.ok(Math.abs(now.boundingBox!.max.y - g.boundingBox!.max.y) < 0.01); for (let w = 0; w < 6.28; w += 0.2) { const more = reach(now, w) - reach(g, w); assert.ok(more < 0.04 && more > -0.25, `${w.toFixed(1)}: ${(more * 100).toFixed(0)} cm; no farther out than it was, and less only where a corner broke off`); } }
+  for (const now of [a, b]) { const { min, max } = now.boundingBox!, long = g.boundingBox!.max.x - g.boundingBox!.min.x; assert.ok(max.y <= g.boundingBox!.max.y && max.y > 0.3 * long && max.y < 0.5 * long, `${max.y} high, ${long} long`); assert.ok(-min.y > 0.4 * max.y, 'deep in the sand'); for (let w = 0; w < 6.28; w += 0.2) { const more = reach(now, w) - reach(g, w); assert.ok(more < 0.04 && more > -0.32, `${w.toFixed(1)}: ${(more * 100).toFixed(0)} cm; no farther out than it was, and less only where a corner broke off`); } }
   assert.notDeepEqual(Array.from(a.attributes.position.array.slice(0, 90)), Array.from(b.attributes.position.array.slice(0, 90)));
 });
 void test('a thin plate at the foot of a rock that stands alone is left out, and the sand line goes by height above the ground', () => {
@@ -142,8 +142,14 @@ void test('a rock is one sheet without a fold: seen from the middle of its foot,
 void test('two blocks side by side with a narrow gap are one rock that has split: together no wider than they were, and less far apart', () => {
   const block = (x: number, long: number, high: number) => new THREE.CylinderGeometry(0.8, 0.9, 1, 7).toNonIndexed().scale(0.5, high, long).translate(x, high / 2, 0), pair = (gap: number) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([block(-0.45 - gap / 2, 1, 1.3), block(0.45 + gap / 2, 0.95, 1.2)].flatMap((b) => Array.from(b.attributes.position.array)), 3)); g.computeBoundingBox(); return g; };
   const near = pair(0.2), parts = bodiesOf(near); cleft(parts); assert.ok(parts.every((p) => p.split)); const g = restone(near, [], 6000, 3), was = near.boundingBox!, now = g.boundingBox!;
-  assert.ok(now.min.x > was.min.x - 0.05 && now.max.x < was.max.x + 0.05 && now.min.z > was.min.z - 0.05 && now.max.z < was.max.z + 0.05 && Math.abs(now.max.y - was.max.y) < 0.02, JSON.stringify([was, now]));
+  assert.ok(now.min.x > was.min.x - 0.05 && now.max.x < was.max.x + 0.05 && now.min.z > was.min.z - 0.05 && now.max.z < was.max.z + 0.05 && now.max.y <= was.max.y && now.max.y > 0.35 * (was.max.x - was.min.x), JSON.stringify([was, now]));
   const far = bodiesOf(pair(0.9)); cleft(far); assert.ok(far.every((p) => !p.split), 'farther apart they are two');
+});
+void test('a low block at the side of a large one is what came off it: it lies before the break, and together they reach no farther out than they did', () => {
+  const big = new THREE.IcosahedronGeometry(1, 1).scale(1, 0.75, 0.9).translate(0, 0.7, 0), low = new THREE.IcosahedronGeometry(0.5, 1).scale(1.1, 0.7, 0.8).translate(0.62, 0.35, 0.5), g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([...big.attributes.position.array, ...low.attributes.position.array], 3)); const parts = bodiesOf(g); assert.equal(parts.length, 2); chip(parts); const [a, b] = parts, tall = (p: typeof a) => p.box.max.y - p.box.min.y;
+  assert.deepEqual([a.split, b.split], [[1, 0], [-1, 0]]); assert.ok(b.box.min.x - a.box.max.x > 0.05 && b.box.min.x - a.box.max.x < 0.2, 'a gap a hand goes into'); assert.ok(tall(b) < 0.7 * tall(a)); assert.ok(Math.abs(a.share! + b.share! - 1) < 0.1);
+  const now = restone(g, [], 5000, 7).attributes.position; for (let w = 0; w < 6.28; w += 0.2) { let was = 0, is = 0; for (let i = 0; i < g.attributes.position.count; i++) was = Math.max(was, g.attributes.position.getX(i) * Math.cos(w) + g.attributes.position.getZ(i) * Math.sin(w)); for (let i = 0; i < now.count; i++) if (now.getY(i) > 0) is = Math.max(is, now.getX(i) * Math.cos(w) + now.getZ(i) * Math.sin(w)); assert.ok(is < was + 0.06, `${w.toFixed(1)}: ${((is - was) * 100).toFixed(0)} cm farther`); }
 });
 void test('sand lies at the feet of rocks: on the ground wherever that is, never higher than a hand, and out at nothing', () => {
   const g = new THREE.IcosahedronGeometry(1, 1).scale(1.2, 0.8, 0.9).translate(0, 0.7, 0), rock = restone(g, [], 4000, 3), feet = rock.userData.feet; assert.equal(feet.length, 1); assert.equal(feet[0].reach.length, AROUND);

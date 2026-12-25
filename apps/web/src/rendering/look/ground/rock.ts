@@ -32,15 +32,17 @@ export const cellsFor = (triangles: number, least = 6) => Math.max(least, 2 * Ma
 /** `size`: its box in metres, the part in the ground too. `n`: one sheet of n by n cells is drawn over it, so it has no seam. `flat`:
  *  a slab, level on top, with broken sides. The attribute `hollow`: how far a point lies back from those around it, -1 to 1. `split`: this is
  *  one half of a rock that has come apart, and the other lies that way (along x or z). With the same seed the two are one stone.
+ *  `share`: how much of the whole rock's length that half is. A single one (neither flat nor hard, little `crisp`) lies as rock does that broke
+ *  long ago: a few large faces, steep sides, a top that is nearly level and round at its edge.
  *  `hard`: as rock lies in the open: a block tipped to one side, flat breaks with sharp edges, its beds to be seen. */
-export function* rockWork(seed: number, size: THREE.Vector3, n: number, flat = false, crisp = 0.3, split?: readonly [number, number], hard = false): Generator<void, THREE.BufferGeometry> {
+export function* rockWork(seed: number, size: THREE.Vector3, n: number, flat = false, crisp = 0.3, split?: readonly [number, number], hard = false, share = 0.5): Generator<void, THREE.BufferGeometry> {
   const r = (k: number, s: number) => hash(k, seed, s), cuts: number[] = [], cut = (x: number, y: number, z: number, at: number) => { const l = Math.hypot(x, y, z) * at; cuts.push(x / l, y / l, z / l); };
-  const sides = flat ? 7 + Math.floor(r(1, 4) * 4) : 5 + Math.floor(r(1, 4) * 3), off = r(1, 5) * 6.2832, way = r(2, 9) * 6.2832, tip = 0.16 + 0.24 * r(5, 7);
-  for (let k = 0; k < sides; k++) { const a = off + (k + 0.8 * (r(k, 6) - 0.5)) / sides * Math.PI * 2; const steep = k === Math.floor(r(6, 7) * sides); cut(Math.cos(a), flat ? 0.05 + 0.25 * r(k, 7) : hard ? 0.06 + 0.22 * r(k, 7) - tip * Math.cos(a - way) : steep ? 0.12 : 0.24 + 0.60 * r(k, 7) ** 1.4, Math.sin(a), 0.72 + 0.28 * r(k, 8)); } // one side stands, the others lean back
+  const lies = !flat && !hard && crisp <= 1, sides = flat ? 7 + Math.floor(r(1, 4) * 4) : (lies ? 4 : 5) + Math.floor(r(1, 4) * 3), off = r(1, 5) * 6.2832, way = r(2, 9) * 6.2832, tip = 0.16 + 0.24 * r(5, 7);
+  for (let k = 0; k < sides; k++) { const a = off + (k + 0.8 * (r(k, 6) - 0.5)) / sides * Math.PI * 2; const steep = k === Math.floor(r(6, 7) * sides); cut(Math.cos(a), flat ? 0.05 + 0.25 * r(k, 7) : hard ? 0.06 + 0.22 * r(k, 7) - tip * Math.cos(a - way) : lies ? 0.05 + (steep ? 0 : 0.30 * r(k, 7)) : steep ? 0.12 : 0.24 + 0.60 * r(k, 7) ** 1.4, Math.sin(a), (lies ? 0.80 : 0.72) + (lies ? 0.20 : 0.28) * r(k, 8)); } // one side stands, the others lean back
   // a slab lies level; a block is high on one side and slants to the other, and one of its upper corners is gone
-  const slant = flat ? 0.08 * r(3, 9) : hard ? tip + 0.10 * r(3, 9) : 0.30 + 0.38 * r(3, 9); cut(Math.cos(way) * slant, 1, Math.sin(way) * slant, flat || hard ? 0.80 + 0.12 * r(4, 9) : 0.66 + 0.12 * r(4, 9));
-  if (!flat) { const a = way + 1.6 + 1.6 * r(6, 9); cut(Math.cos(a), 0.75 + 0.35 * r(7, 9), Math.sin(a), 0.74 + 0.10 * r(8, 9)); }
-  for (let k = 0, more = flat ? 2 : 2 + Math.floor(r(5, 9) * 3); k < more; k++) { const a = off + 1 + (k + r(k, 10)) / more * Math.PI * 2; cut(Math.cos(a), 0.55 + 0.9 * r(k, 11), Math.sin(a), 0.92 + 0.22 * r(k, 12)); }
+  const slant = flat ? 0.08 * r(3, 9) : hard ? tip + 0.10 * r(3, 9) : lies ? 0.10 + 0.14 * r(3, 9) : 0.30 + 0.38 * r(3, 9); cut(Math.cos(way) * slant, 1, Math.sin(way) * slant, flat || hard || lies ? 0.80 + 0.12 * r(4, 9) : 0.66 + 0.12 * r(4, 9));
+  if (!flat) { const a = way + 1.6 + 1.6 * r(6, 9); cut(Math.cos(a), (lies ? 0.45 : 0.75) + 0.35 * r(7, 9), Math.sin(a), (lies ? 0.80 : 0.74) + 0.10 * r(8, 9)); }
+  for (let k = 0, more = flat ? 2 : lies ? 1 + Math.floor(r(5, 9) * 2) : 2 + Math.floor(r(5, 9) * 3); k < more; k++) { const a = off + 1 + (k + r(k, 10)) / more * Math.PI * 2; cut(Math.cos(a), 0.55 + 0.9 * r(k, 11), Math.sin(a), 0.92 + 0.22 * r(k, 12)); }
   // how far out the body reaches along (x, y, z), and which way it faces there: where two breaks meet the edge is worn, here more, there less
   const p = [0, 0, 0, 1, 0]; const at = (x: number, y: number, z: number, worn: number, mix = -1) => {
     let most = 0; for (let c = 0; c < cuts.length; c += 3) most = Math.max(most, cuts[c] * x + cuts[c + 1] * y + cuts[c + 2] * z);
@@ -48,17 +50,20 @@ export function* rockWork(seed: number, size: THREE.Vector3, n: number, flat = f
     p[0] = a; p[1] = b; p[2] = e; p[3] = sum ** (-1 / worn) / most; p[4] = top / sum;
   };
   // what stands out farthest or highest goes first: no corner of an old rock is a horn
-  for (let k = 0; k < (flat ? 3 : hard ? 2 : 6); k++) {
+  for (let k = 0; k < (flat ? 3 : hard ? 2 : lies ? 5 : 6); k++) {
     let far = 0, out = 0, X = 0, Y = 1, Z = 0; for (let i = 0; i < 160; i++) { const y = 0.12 + 0.88 * i / 160, w = Math.sqrt(1 - y * y), t = i * 2.39996 + seed; at(Math.cos(t) * w, y, Math.sin(t) * w, 60); const reach = p[3] * (k % 2 ? 1 : 0.35 + y); if (reach > far) { far = reach; out = p[3]; X = Math.cos(t) * w; Y = y; Z = Math.sin(t) * w; } }
     cut(X + 0.3 * (r(k, 81) - 0.5), Y + 0.25 * r(k, 82), Z + 0.3 * (r(k, 83) - 0.5), out * (k % 2 ? 0.80 + 0.10 * r(k, 84) : 0.86 + 0.06 * r(k, 84)));
   }
   // pieces have come off along its edges and corners: first a few large ones, then many small
-  for (const [many, s, least, most] of [[flat ? 7 : hard ? 9 : 14, 21, 0.02, 0.10], [hard ? 24 : 60, 31, 0.006, 0.03]]) for (let k = 0, tries = 0; k < many && tries < many * 6; tries++) {
+  for (const [many, s, least, most] of [[flat ? 7 : hard || lies ? 9 : 14, 21, 0.02, 0.10], [hard ? 24 : 60, 31, 0.006, 0.03]]) for (let k = 0, tries = 0; k < many && tries < many * 6; tries++) {
     const a = r(tries, s) * 6.2832, y = r(tries, s + 1) ** 1.3, w = Math.sqrt(1 - y * y), x = Math.cos(a) * w, z = Math.sin(a) * w; at(x, y, z, 30, tries + s * 1000); if (p[4] > 0.62) continue; k++;
     cut(p[0], p[1], p[2], (p[0] * x + p[1] * y + p[2] * z) / Math.hypot(p[0], p[1], p[2]) * p[3] * (1 - least - (most - least) * r(tries, s + 5) ** 2)); // between the faces that meet here, so it takes off no more than their edge
   }
   if (split) { // all of that was the whole rock's: seen from the middle of this half, and with the face where it came apart
-    const [ex, ez] = split, sx = 1 - 0.5 * Math.abs(ex), sz = 1 - 0.5 * Math.abs(ez); for (let c = 0; c < cuts.length; c += 3) { const l = 1 + 0.5 * (cuts[c] * ex + cuts[c + 2] * ez); cuts[c] *= sx / l; cuts[c + 1] /= l; cuts[c + 2] *= sz / l; }
+    const [ex, ez] = split, rest = 1 - share, sx = 1 - rest * Math.abs(ex), sz = 1 - rest * Math.abs(ez); for (let c = 0; c < cuts.length; c += 3) {
+      const l = Math.max(0.1, 1 + rest * (cuts[c] * ex + cuts[c + 2] * ez)); cuts[c] *= sx / l; cuts[c + 1] /= l; cuts[c + 2] *= sz / l;
+      const near = Math.hypot(cuts[c], cuts[c + 1], cuts[c + 2]) * 0.8; if (near > 1) { cuts[c] /= near; cuts[c + 1] /= near; cuts[c + 2] /= near; } // no break of the other half goes through this one's middle
+    }
     const t = 0.10 * (r(1, 95) - 0.5) * (ex + ez); cut(ex + t * ez, 0.03 + 0.06 * r(2, 95), ez + t * ex, 0.97);
   }
   const hx = size.x / 2, hy = size.y / 2, hz = size.z / 2, up = 1 - FOOT, S = Math.min(0.5, hx, hy * up, hz), step = Math.max(size.x, size.z) * 1.6 / n;
@@ -70,7 +75,7 @@ export function* rockWork(seed: number, size: THREE.Vector3, n: number, flat = f
   for (let j = 0; j < m; j++, yield) for (let i = 0; i < m; i++) {
     // the sheet's squares are laid round as rings, so none is much larger than another
     const a = i / n * 2 - 1, b = j / n * 2 - 1, ring = Math.max(Math.abs(a), Math.abs(b)), turn = ring === 0 ? 0 : Math.abs(a) >= Math.abs(b) ? (a > 0 ? 0 : Math.PI) + Math.PI / 4 * b / a : (b > 0 ? 0.5 : 1.5) * Math.PI - Math.PI / 4 * a / b;
-    const down = Math.min(1, ring / RIM) * Math.PI / 2, x = Math.cos(turn) * Math.sin(down), y = Math.max(0, Math.cos(down)), z = Math.sin(turn) * Math.sin(down); at(x, y, z, (hard ? 3.5 : crisp > 1 ? 1.6 : 1) * (21 + 96 * noise3(x * 1.9, y * 1.9, z * 1.9, seed + 19) ** 1.5)); q[0] = x * p[3] * hx; q[1] = y * p[3] * hy * up; q[2] = z * p[3] * hz;
+    const down = Math.min(1, ring / RIM) * Math.PI / 2, x = Math.cos(turn) * Math.sin(down), y = Math.max(0, Math.cos(down)), z = Math.sin(turn) * Math.sin(down); at(x, y, z, (hard ? 3.5 : crisp > 1 ? 1.6 : 1 - 0.5 * smooth(0.25, 0.75, y)) * (21 + 96 * noise3(x * 1.9, y * 1.9, z * 1.9, seed + 19) ** 1.5)); q[0] = x * p[3] * hx; q[1] = y * p[3] * hy * up; q[2] = z * p[3] * hz;
     const o = (j * m + i) * 3, sharp = Math.hypot(p[0] / hx, p[1] / (hy * up), p[2] / hz) || 1; body[o] = p[0] / hx / sharp; body[o + 1] = p[1] / (hy * up) / sharp; body[o + 2] = p[2] / hz / sharp;
     let nx = x * hx, ny = y * hy * up, nz = z * hz; // always straight out from the middle of its foot: so no part can fold over another
     const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l; const under = ring > RIM ? (ring - RIM) / (1 - RIM) : 0; const sunk = under * hy * (1 + FOOT); q[1] += FOOT * hy; // the skirt goes straight down from the foot, and there the breaks run out: a notch would be a slit in the sand
