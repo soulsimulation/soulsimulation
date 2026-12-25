@@ -2243,7 +2243,7 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
             (past, round_a_body(ahead, *p))
         });
     }
-    let reached = |off: &[i64; 2]| {
+    let reached = |off: [i64; 2]| {
         let [x, z] = off.map(i128::from);
         within.is_none_or(|r| x * x + z * z <= i128::from(r.um).pow(2))
     };
