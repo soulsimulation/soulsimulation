@@ -108,6 +108,8 @@ pub struct Guard {
 
 /// The tiles of the open ground `g` in `tree`: each (tx, tz) with its samples a side and its heights, mm.
 type Tiles = BTreeMap<(i64, i64), (usize, Vec<i32>)>;
+/// One of them.
+type Tile = ((i64, i64), (usize, Vec<i32>));
 
 fn int(v: &Value) -> Option<i64> {
     match v {
@@ -133,7 +135,7 @@ fn tiles(tree: &Tree, g: Handle) -> Result<(Option<i64>, Tiles), String> {
 }
 
 /// One tile of the open ground, from its row.
-fn tile(r: &Value) -> Result<((i64, i64), (usize, Vec<i32>)), String> {
+fn tile(r: &Value) -> Result<Tile, String> {
     let [tx, tz, Value::Bytes(h), Value::Bytes(c)] = row(r) else {
         return Err("a terrain tile is [tx, tz, heights, classes]".into());
     };
