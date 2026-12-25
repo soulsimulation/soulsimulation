@@ -6820,7 +6820,7 @@ impl Acts {
             blocked: BTreeMap::new(),
             approached: BTreeSet::new(),
             short: BTreeSet::new(),
-            next: BTreeMap::new(),
+            stated: BTreeMap::new(),
             planning: RefCell::new(Planning::default()),
             makes: RefCell::new(Makes::default()),
             aims: BTreeMap::new(),

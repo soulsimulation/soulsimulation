@@ -8709,7 +8709,7 @@ impl Clock {
             }
             for (act, how) in acts {
                 self.role_parts.2.ended(act, how == "done", now);
-                self.form_ended(act, how, None, None, None, now);
+                self.form_ended(act, how, None, None, Default::default(), now);
             }
             // And every activity it is in, as a leave (0.135 A2): its partners are not left holding with a ghost.
             if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
@@ -10816,14 +10816,21 @@ impl Clock {
             };
             match r {
                 Ok(sim::forms::Asked::Applied(_)) => {
-                    self.form_ended(id, "done".into(), None, None, None, now)
+                    self.form_ended(id, "done".into(), None, None, Default::default(), now)
                 }
                 Ok(sim::forms::Asked::Started(run)) => self.form_started(id, run, now),
                 Ok(_) => {}
                 // A list whose last alternatives cannot start ends as the run before them would have (#8276).
                 Err(r) if again => {
                     let r = r.words_only();
-                    self.form_ended(id, r.name.to_owned(), Some(r.detail), None, None, now)
+                    self.form_ended(
+                        id,
+                        r.name.to_owned(),
+                        Some(r.detail),
+                        None,
+                        Default::default(),
+                        now,
+                    )
                 }
                 Err(r) => self.end(id, |c| c.told(actor, sequence, body, &r)),
             }
