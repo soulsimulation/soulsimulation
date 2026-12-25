@@ -79,6 +79,13 @@ export class V2History {
    *  as a default person, a preset's hover lift still applied (#5780). */
   private catalogue: readonly CatalogueBody[] | null = null;
   looks(bodies: readonly CatalogueBody[]): void { this.catalogue = bodies; }
+  /** The catalogue on its way: a past chunk is made once and kept, so a window asked for before it is in (a link to a
+   *  moment, opened cold: #10637) waits for it, `most` ms at most: without it the past is drawn in default people. */
+  private coming: Promise<unknown> = Promise.resolve();
+  looksComing(p: Promise<unknown>, most = 10_000): void {
+    let late: ReturnType<typeof setTimeout> | undefined;
+    this.coming = Promise.race([p.catch(() => {}), new Promise((ok) => { late = setTimeout(ok, most); })]).finally(() => clearTimeout(late));
+  }
 
   /** The world's first moment (µs), else the moment asked for: no seek walks to a day before it. */
   private floor: number | undefined;
@@ -155,6 +162,7 @@ export class V2History {
     const { ThingsPast, changesIn } = await import('./things-then.ts'), changes: number[] = [];
     this.things ??= new ThingsPast();
     const bridge = new V2Bridge(this.frame, this.hour, TICKS), got = new Map<number, RecordedChunk>(), endUs = to * TICK_US;
+    await this.coming;
     if (this.catalogue) bridge.looks(this.catalogue);
     bridge.listsSouls = false;
     bridge.movers = new MovedBodies(Infinity); // #10179
