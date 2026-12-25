@@ -2373,7 +2373,17 @@ fn groups_away_and_back(
             let n = t.tree.node(c).unwrap();
             let scene = crate::ground::Scene::of_child(&t.tree, gh, c, terrain.as_deref());
             let plain = scene.is_ok_and(|s| s.waters.is_empty() && s.areas.is_empty());
-            if let Some(p) = n.place().filter(|_| plain && n.slot().is_none()) {
+            // Every other round none at the ground's edge, where a small world is built whole.
+            let inside = |p: Vec3| {
+                let sq = crate::ground::SQUARE * 1000;
+                let of = |v: i64, d: i64| (v + d * sq).div_euclid(sq) as i32;
+                (-1..=1).all(|i| {
+                    (-1..=1).all(|j| t.basis.open.squares.contains_key(&(of(p.x, i), of(p.z, j))))
+                })
+            };
+            if let Some(p) = n.place().filter(|_| plain && n.slot().is_none())
+                && (round % 2 == 0 || inside(p.position))
+            {
                 all.push((n.id(), p.position));
             }
         }

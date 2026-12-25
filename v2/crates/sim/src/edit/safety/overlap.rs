@@ -1726,7 +1726,8 @@ mod tests {
         );
     }
 
-    /// A part of `changes` by the world, each in an effect of its own node's (the ground's for a node it makes).
+    /// A part of `changes` by the world, each in an effect of its own node's (the ground's for a node it makes, a link's
+    /// first end's for a link).
     fn part_of(copy: &Replica, ground: Id, changes: Vec<Change>) -> Part {
         let next = copy.tree().to_state().next;
         let effects = changes
@@ -1735,6 +1736,7 @@ mod tests {
             .map(|(i, change)| {
                 let node = match &change {
                     Change::Reparent { node, .. } => *node,
+                    Change::Link { ends, .. } => ends[0],
                     _ => ground,
                 };
                 Effect {
