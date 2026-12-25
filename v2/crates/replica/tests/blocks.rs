@@ -93,7 +93,7 @@ struct World {
     ground: Id,
     records: Records,
     copy: Copy,
-    /// The parts it took, as its log has them.
+    /// The parts it was given, a refused one too.
     log: Vec<Vec<u8>>,
 }
 
@@ -182,9 +182,8 @@ impl World {
             (1, Value::Bytes(self.header_hash.clone())),
             (2, Value::Array(vec![e.to_value()])),
         ]));
-        let part = encode(&v).unwrap();
-        self.replica.apply_bytes(&part)?;
-        self.log.push(part);
+        self.log.push(encode(&v).unwrap());
+        self.replica.apply_bytes(&encode(&v).unwrap())?;
         self.seq += 1;
         Ok(())
     }
