@@ -10,6 +10,7 @@ import type { DefaultFamily } from './family-record.ts';
 import type { SheetName } from './far-ground.ts';
 import type { Fields } from './kinds-state.ts';
 import type { MovedRows, Roam } from './moving.ts';
+import type { Change } from './early-rows.ts';
 
 /** One node as the page needs it, read from R1's replica after a part. */
 export type NodeRec = {
@@ -183,6 +184,8 @@ export type PartRec = { number: number; from: number; to: number; nodes: NodeRec
   /** #5584: the samples, in this part, of the drawn nodes it removed (`samples` has none of theirs), in entry order; absent
    *  when there are none. Only the carry recording reads them: a load's way down with a crew that goes as it lands. */
   removedSamples?: SampleRec[];
+  /** What is drawn over it of the newest edit of this page's own creator, whose part has not come (early-rows.ts). */
+  early?: Change;
   /** K4 (0.135): where each node on a course is over the part (../course-samples.ts). */
   courses?: Record<string, number[]>;
   /** First-day round 4: when each still node on a course moves on, world µs (../course-samples.ts `courseLeaves`). */
@@ -192,7 +195,7 @@ export type PartRec = { number: number; from: number; to: number; nodes: NodeRec
 
 /** The COMPLETE currently drawable public state, including no opaque-frame descendants. A new source/worker
  * cannot know the caller's previous nodes. No invented part time, effects, events or motion. */
-export type SnapshotRec = { nodes: NodeRec[]; removed: string[] };
+export type SnapshotRec = { nodes: NodeRec[]; removed: string[]; early?: Change };
 
 /** Reconcile a full snapshot against the actual caller's retained state, including a history/live/source restart. */
 export function reconcileSnapshot(previous: Iterable<string>, snapshot: SnapshotRec): SnapshotRec {

@@ -13,6 +13,7 @@ import { heldEntriesAt, bodySlotsOf, propOf, seatOf, seededLooksReady, SEAT_REAC
 import { keptLook, sameFamily, type KeptLook } from './kept-look.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import type { GroundMsg } from './source/far-ground.ts';
+import type { Change } from './source/early-rows.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
 import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
 import { facingAt, facingKey, keepPlaces, lastWay, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
@@ -88,7 +89,7 @@ type Pointer = { newest: number | null; newestTo: number | null; period: number;
   /** #8089: the reader's direct asks so far (part-ask.ts). */
   asks?: { asked: number; early: number; fallbacks: number; looks: number; lateTurns: number } };
 type Msg = { t: 'pointer'; p: Pointer } | { t: 'part'; p: PartRec } | { t: 'snapshot'; s: { nodes: NodeRec[]; removed: string[] } } | { t: 'error'; message: string } | { t: 'format'; format: number }
-  | { t: 'catching'; behind: number } | { t: 'out-of-step'; waits: boolean } | { t: 'ground'; g: GroundMsg };
+  | { t: 'catching'; behind: number } | { t: 'out-of-step'; waits: boolean } | { t: 'ground'; g: GroundMsg } | { t: 'early'; e: Change };
 
 /** N14: the def of a cabin a seat that moves with its cabin is drawn in (WorldRideCars, by LiveWorld). */
 export const CABIN = 'ride-cabin';
@@ -299,6 +300,8 @@ export class V2Bridge {
 
   /** #6359: tells the reader the page has been hidden a while (it reads nothing), or is shown again (it reads at once). */
   hidden(flag: boolean): void { this.worker?.postMessage({ hidden: flag }); }
+  /** The world has carried out an edit of this page's creator, with its log entries up to `to` (source/early-rows.ts). */
+  edited(to: number): void { this.worker?.postMessage({ edited: to }); }
 
   /** #10197: a large world's ground as it comes (source/far-ground.ts): its sheets, the squares asked for with `wantGround`,
    *  and what is late. What came before the page listens is kept for it, in order. */
@@ -314,6 +317,7 @@ export class V2Bridge {
   receive(m: Msg): void {
     if (m.t === 'error') { this.view.error = m.message; return; }
     if (m.t === 'ground') { if (this.onGround) this.onGround(m.g); else this.groundCame.push(m.g); return; }
+    if (m.t === 'early') { this.onPart?.(); return; } // what it changes, those who draw it have (use-v2-souls.ts); it is looked at now
     if (m.t === 'out-of-step') { this.view.outOfStep = m.waits ? 'waits' : 'anew'; return; }
     if (m.t === 'catching') { this.view.catching = { behind: m.behind, said: (this.view.catching?.said ?? 0) + 1 }; return; }
     // #4535: the worker posts this at each try at a baseline it cannot read; a reload refused (one a minute ago for the

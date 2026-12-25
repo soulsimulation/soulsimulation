@@ -7,6 +7,7 @@ import { test } from 'node:test';
 // the page modules it loads read `location` when loaded
 Object.assign(globalThis, { location: { origin: 'http://localhost:5960', pathname: '/w/eden/', search: '', hash: '', href: 'http://localhost:5960/w/eden/' } });
 const { MailBox: OwnerBox, V2OwnerMailbox, BoxSocket, inboxOf, mailboxPlace, viewToken, NothingOwned, AGENT_GONE_MS } = await import('./owner-mailbox.ts');
+const { hearEdits } = await import('./early-edit.ts');
 const { encode, decode } = await import('cborg');
 
 const GRANT = `soul-${'2b'.repeat(16)}-2`;
@@ -70,6 +71,16 @@ test('a put the mailbox never answers fails visibly, and a late answer does not 
   sock.onText!(JSON.stringify({ sent: { id: 'late' } }));
   assert.equal((await mb.read()).latest, null);
   assert.equal(box.messages[0].state, 'refused');
+});
+
+test('the gateway\'s word that an edit of this page\'s creator was carried out goes to the stream\'s reader, and is no message', () => {
+  const box = new OwnerBox(), heard: number[] = [];
+  let changes = 0; box.onChange = () => { changes++; };
+  hearEdits((to) => heard.push(to));
+  assert.equal(box.text(JSON.stringify({ edited: { to: 101 } })), true); assert.equal(box.text(JSON.stringify({ edited: { to: 'x' } })), true);
+  hearEdits(null);
+  box.text(JSON.stringify({ edited: { to: 102 } }));
+  assert.deepEqual([heard, changes], [[101], 0]);
 });
 
 test('a failed close reads as "Could not do it"', () => {

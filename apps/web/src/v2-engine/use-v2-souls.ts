@@ -34,6 +34,7 @@ import { forgetAllText } from '../gen-mesh/kits/slide.ts';
 import { claimEarlyReader, replicaUrl, takeEarlyScene, v2Stream } from './early-stream.ts';
 import { pausesWhenHidden, watchHidden } from './hidden-pause.ts';
 import { lookClock } from './look-clock.ts';
+import { hearEdits } from './early-edit.ts';
 
 // The inline config as the page arrived with it: the app takes (deletes) window.__simConfig at its first config read
 // (inline-config.ts), before this hook's effect reads v2Replica, v2History and v2Bodies, so it is kept at load.
@@ -111,6 +112,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       const made = bridge = new V2Bridge(frame, hour);
       if (followsConnection(location.search)) { made.view.follow = new PlayDelay(PLAY_DELAY); made.view.back = new FurtherBack(); } // #8093, #9657
       made.onTakes = () => handOver(made, st, setNativeBodyEntities); // #8088: before start, a reader started early has parts in hand
+      hearEdits((to) => made.edited(to)); // an edit of this page's own creator is drawn before its part (source/early-rows.ts)
       made.onPart = () => look.part(); // what a part changed is looked at when it has come (look-clock.ts)
       bridge.loadOf = (body, at) => loadOf(parts.recorded, body, at); // #10147: `parts` hears each part before the bridge (below)
       // K4: a thing on a course (a balloon) and its riders move where its course has them: the reader's worker posts the
@@ -198,7 +200,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       const now = [st.takes, said, st.ticker, st.edge, st.streamNotice, lastSouls, lastEntities, st.kernel];
       if (now.some((x, i) => x !== shown[i])) { shown = now; force((n) => n + 1); }
     });
-    return () => { stopped = true; look.stop(); unwatchHidden?.(); setCarryPage(null); setHandStep(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); setBuildFound(null); releaseHeldKinds(); forgetAllText(); };
+    return () => { stopped = true; look.stop(); hearEdits(null); unwatchHidden?.(); setCarryPage(null); setHandStep(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); setBuildFound(null); releaseHeldKinds(); forgetAllText(); };
   }, [stream]);
   return s.current;
 }

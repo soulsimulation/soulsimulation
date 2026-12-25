@@ -14,6 +14,7 @@
 // held (a book picked up from a table is not also drawn on the table), and drawn again, where v2 has it, once it is
 // set down. A thing the stream no longer holds (eaten, put away) is removed from the layer too.
 import { TICK_US } from './takes.ts';
+import { earlyIn } from './source/early-rows.ts';
 import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
 import { GROUND_PALETTES } from '@souls/ground';
 
@@ -413,6 +414,11 @@ export class WorldState {
   }
 
   receive(m: Msg): void {
+    this.take(m);
+    const e = earlyIn(m); // after what the part says: it is from before that edit (source/early-rows.ts)
+    if (e) this.take({ t: 'snapshot', s: e } as Msg);
+  }
+  private take(m: Msg): void {
     const c = m.t === 'part' ? (m as { p: { nodes: NodeLike[]; removed: string[]; to?: number } }).p : m.t === 'snapshot' ? (m as { s: { nodes: NodeLike[]; removed: string[] } }).s : null;
     if (!c) return;
     // a node record does not say when in its part it changed: its end, so a change is never drawn before it happened

@@ -55,6 +55,21 @@ test('a door opened and a lamp lit on v2 are drawn so with the part that says it
   assert.equal(ws.things.has('e_lamp'), false, 'a removed node is no longer v2\'s word');
 });
 
+test('what its creator has just changed is drawn at once, over a part from before the edit (source/early-rows.ts)', () => {
+  const ws = new WorldState(), { l, apply } = layer([{ id: 'e_lamp', state: { on: false } }]);
+  const lamp = (on: number) => node('a.2', 'eden:desk_lamp', 'e_lamp', { 28: on });
+  ws.receive(part([lamp(0)]));
+  ws.receive({ t: 'early', e: { nodes: [lamp(1)], removed: [] } } as never);
+  const d = ws.diff(l, 0)!;
+  assert.equal(d.tick, undefined, 'the layer does not hold it until the picture reaches a part\'s end');
+  apply(d); assert.equal(l.model.entities.get('e_lamp')!.state!.on, true);
+  const before = part([lamp(0)]) as { t: 'part'; p: object };
+  ws.receive({ ...before, p: { ...before.p, early: { nodes: [lamp(1)], removed: [] } } } as never);
+  assert.equal(ws.diff(l, 0), null);
+  ws.receive(part([lamp(0)]));
+  apply(ws.diff(l, 0)); assert.equal(l.model.entities.get('e_lamp')!.state!.on, false, 'and the part that holds it wins');
+});
+
 test('a thing the layer does not hold, or a layer with no model yet, makes no diff', () => {
   const ws = new WorldState();
   ws.receive(part([node('a.1', 'eden:door', 'e_elsewhere', { 6: 1 })]));

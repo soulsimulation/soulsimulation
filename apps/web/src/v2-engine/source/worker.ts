@@ -31,6 +31,7 @@ import { PollDue } from './poll-due.ts';
 import { PartAsk, varied, WAITS } from './part-ask.ts';
 import { JoinedError, joinedFor, readJoined } from './joined.ts';
 import { FarGround, type GroundMsg, type Tile } from './far-ground.ts';
+import { asQueried, EarlyRows, readTold, type Change } from './early-rows.ts';
 
 /** Parts fetched at once from the one played (#3822): a joiner far behind is not one round trip a part. 64 (#4898):
  *  a cold arrival on an hour-old checkpoint reads some 7,000 small part files. Only while no read is refused (#5068). */
@@ -70,7 +71,7 @@ const LEFT_MS = 10_000, LATE_MS = 250;
 const SLOW = 3, SLOW_PARTS = 1.35, SLOW_MS = [4000, 8000, 16_000, 30_000] as const;
 
 type Msg = { t: 'snapshot'; s: SnapshotRec } | { t: 'pointer'; p: Pointer } | { t: 'part'; p: PartRec } | { t: 'error'; message: string } | { t: 'format'; format: number }
-  | { t: 'catching'; behind: number } | { t: 'out-of-step'; waits: boolean } | { t: 'ground'; g: GroundMsg };
+  | { t: 'catching'; behind: number } | { t: 'out-of-step'; waits: boolean } | { t: 'ground'; g: GroundMsg } | { t: 'early'; e: Change };
 // This worker's own scope, taken once: a test harness that loads several workers in one process gives each its own.
 const scope = self as unknown as Worker & { location?: { origin?: string } };
 const post = (m: Msg, transfer: Transferable[] = []) => scope.postMessage(m, transfer);
@@ -79,6 +80,8 @@ const post = (m: Msg, transfer: Transferable[] = []) => scope.postMessage(m, tra
 let hidden = false;
 /** The live poll, once the first install holds: run at once when the page is shown again. */
 let wake: (() => void) | null = null;
+/** An edit of this page's own creator was carried out (early-rows.ts). */
+let edited: ((to: number) => void) | null = null;
 /** #10197: a large world's ground, whose squares the page asks for (`want`). */
 let land: FarGround | null = null;
 
@@ -430,6 +433,21 @@ async function run(stream: URL) {
       return new Map((query(new Map<number, unknown>([[1, 7], [2, ids]])) as Map<number, unknown>[]).map(v => [key(v.get(1) as IdValue), v]));
     } catch { manyOk = false; return null; }
   };
+  /** These nodes as the parts played so far have them, and those that are not there. */
+  const asPlayed = (ids: readonly IdValue[]) => readChanged(ids, key,
+    (id) => query(new Map<number, unknown>([[1, 1], [2, id]])) as Map<number, unknown>,
+    () => new Map((decode(player.snapshot()) as Map<number, unknown>[]).map(v => [key(v.get(1) as IdValue), v])),
+    nodeRec, many);
+  /** The words of a record's references, as far as they are here; null for the rest. */
+  const wordsIn = (r: NodeRec) => {
+    if (r.name) r.name = words.get(r.name) ?? null;
+    if (r.description) r.description = words.get(r.description) ?? null;
+    if (r.placeName) r.placeName = words.get(r.placeName) ?? null;
+    if (r.aliases) r.aliases = words.get(r.aliases) ?? null;
+    if (r.what) r.what = words.get(r.what) ?? null;
+    if (r.texts) for (const k in r.texts) { const ref = r.texts[k]; r.texts[k] = ref ? words.get(ref) ?? null : null; }
+    return r;
+  };
   const resolveWords = (nodes: NodeRec[]) => {
     for (const r of nodes) {
       // #7986: and its text fields' (a board's, a sign's): a part that changes the node no longer carries their words
@@ -437,12 +455,7 @@ async function run(stream: URL) {
       if (refs.length) named.set(r.id, refs); else named.delete(r.id);
       const lacks = refs.filter((x) => !words.has(x));
       if (lacks.length) lacking.set(r.id, lacks); else lacking.delete(r.id);
-      if (r.name) r.name = words.get(r.name) ?? null;
-      if (r.description) r.description = words.get(r.description) ?? null;
-      if (r.placeName) r.placeName = words.get(r.placeName) ?? null;
-      if (r.aliases) r.aliases = words.get(r.aliases) ?? null;
-      if (r.what) r.what = words.get(r.what) ?? null;
-      if (r.texts) for (const k in r.texts) { const ref = r.texts[k]; r.texts[k] = ref ? words.get(ref) ?? null : null; }
+      wordsIn(r);
     }
   };
   // Preserve opaque local records in the WASM/public copy and here. Drawing may only observe a complete actual
@@ -470,7 +483,7 @@ async function run(stream: URL) {
   };
   const moving = new Moving(); // #10179
   const onCourse = () => [...coursed].filter(id => drawn.has(id)).map(id => known.get(id)!);
-  const observe = (nodes: NodeRec[], removed: string[], samples: PartRec['samples'], rest?: Omit<PartRec, 'nodes' | 'removed' | 'samples'>) => {
+  const observe = (nodes: NodeRec[], removed: string[], samples: PartRec['samples'], rest?: Omit<PartRec, 'nodes' | 'removed' | 'samples'>, told?: () => Change | undefined) => {
     const ending: NodeRec[] = [];
     // #9761: the world names the open ground as changed whenever a body is put on it or moves between things on it, though
     // nothing in it is other than it was. The page has it then: its megabytes of tiles are not handed over again. (A whole
@@ -522,10 +535,33 @@ async function run(stream: URL) {
     // #5584: a node this part removed (not one only hidden: it is still known), in a frame that is still drawn
     const ended = new Set(gone.filter(id => !known.has(id)));
     const removedSamples = ended.size ? samples.filter(s => ended.has(s[0]) && drawn.has(s[1])) : [];
-    if (rest) post({ t: 'part', p: { ...rest, nodes: visible, removed: gone, samples: samples.filter(s => drawn.has(s[0])), ...(removedSamples.length ? { removedSamples } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(moved ? { moved } : {}) } }, transfer);
-    else post({ t: 'snapshot', s: { nodes: visible, removed: gone } }, transfer);
+    // what stays drawn of this page's own creator's newest edit, in the message that would undo it (early-rows.ts)
+    const still = told?.(), onTop = still ? { early: still } : {};
+    if (rest) post({ t: 'part', p: { ...rest, ...onTop, nodes: visible, removed: gone, samples: samples.filter(s => drawn.has(s[0])), ...(removedSamples.length ? { removedSamples } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(moved ? { moved } : {}) } }, transfer);
+    else post({ t: 'snapshot', s: { nodes: visible, removed: gone, ...onTop } }, transfer);
     letWordsGo();
   };
+  // What this page's own creator has just changed, before its part: from this page's origin, as no edge is to keep it.
+  const early = new EarlyRows({
+    read: async () => {
+      const at = scope.location?.origin?.startsWith('http') ? new URL(stream.pathname, scope.location.origin) : stream;
+      const res = await fetch(new URL('now', at), { cache: 'no-store', signal: AbortSignal.timeout(LOOK_MS) });
+      return res.ok ? readTold(decode(new Uint8Array(await res.arrayBuffer())), key) : null;
+    },
+    here: () => ({ generation: active, next: Number(player.next()), version }),
+    record: (id, row) => {
+      const r = nodeRec(asQueried(idOf(id), row)), was = known.get(id);
+      if (/:(humanoid|body)$/.test(r.kind.split('@')[0]!) || r.tiles || r.far || r.course || r.seats || r.roam || was?.course) return null;
+      return wordsIn({ ...r, soul: was?.soul ?? null, ...(was?.links ? { links: was.links } : {}) });
+    },
+    drawn: (id) => drawn.has(id),
+    stands: (ids) => {
+      const now = asPlayed(ids.map(idOf));
+      return { nodes: now.nodes.filter((n) => drawn.has(n.id)).map(wordsIn), removed: now.removed };
+    },
+    post: (e) => post({ t: 'early', e }),
+  });
+  edited = (to) => { if (!hidden && player && active) void early.told(to); };
   // #4535: a baseline in a format this page's bundle cannot read is never played: the page reloads for the new one
   // (stream-format.ts) instead of sitting frozen.
   // #8808: a generation's baseline never changes, so one whose format was refused is not read again; the page is told at each try.
@@ -612,7 +648,7 @@ async function run(stream: URL) {
   // The whole public copy as one snapshot: what a baseline or a catch-up shows.
   const showAll = (nodes: NodeRec[]) => {
     const present = new Set(nodes.map(n => n.id));
-    observe(nodes, [...known.keys()].filter(id => !present.has(id)), []);
+    observe(nodes, [...known.keys()].filter(id => !present.has(id)), [], undefined, () => early.whole());
   };
   // #3822: a joiner far behind plays the parts the clock would cut past anyway (more than BEHIND_US + CUT_US before
   // the newest) deferred: no digest each, nothing read back or posted. The state they make is then checked against
@@ -649,10 +685,7 @@ async function run(stream: URL) {
     came = false;
     const ids = [...lacking].filter(([id, refs]) => !said.has(id) && refs.some((x) => words.has(x))).map(([id]) => idOf(id));
     if (!ids.length) return [];
-    const now = readChanged(ids, key,
-      (id) => query(new Map<number, unknown>([[1, 1], [2, id]])) as Map<number, unknown>,
-      () => new Map((decode(player.snapshot()) as Map<number, unknown>[]).map(v => [key(v.get(1) as IdValue), v])),
-      nodeRec, many);
+    const now = asPlayed(ids);
     for (const id of now.removed) lacking.delete(id);
     return now.nodes;
   };
@@ -673,13 +706,7 @@ async function run(stream: URL) {
     version = played.version;
     playedTo = played.to;
     playedAt = performance.now();
-    const { nodes, removed } = readChanged(
-      changed.map(([id]) => id), key,
-      (id) => query(new Map<number, unknown>([[1, 1], [2, id]])) as Map<number, unknown>,
-      () => new Map((decode(player.snapshot()) as Map<number, unknown>[]).map(v => [key(v.get(1) as IdValue), v])),
-      nodeRec,
-      many,
-    );
+    const { nodes, removed } = asPlayed(changed.map(([id]) => id));
     const samples = JSON.parse(player.samples()) as PartRec['samples'];
     for (const s of samples) movedTo = Math.max(movedTo, s[3]);
     let happened: PartRec['happened'] = [];
@@ -711,7 +738,7 @@ async function run(stream: URL) {
     resolveWords(nodes);
     let carryChanges:PartRec['carryChanges']=[],carryError:string|undefined;
     try{carryChanges=carryChangesInPart(bytes);}catch(error){carryError=String(error);}
-    observe(nodes, removed, samples, { number: played.number, from: played.from, to: played.to, hash: played.hash, said, happened, moves, runEnds, carryChanges, ...(carryError?{carryError}:{}) });
+    observe(nodes, removed, samples, { number: played.number, from: played.from, to: played.to, hash: played.hash, said, happened, moves, runEnds, carryChanges, ...(carryError?{carryError}:{}) }, () => early.after(n, new Set([...removed, ...nodes.map((r) => r.id)])));
     shownTo = n;
     return true;
   };
@@ -987,7 +1014,8 @@ async function run(stream: URL) {
   setInterval(tick, POLL_MS);
 }
 
-scope.onmessage = (e: MessageEvent<{ stream: string } | { hidden: boolean } | { want: [number, number][] }>) => {
+scope.onmessage = (e: MessageEvent<{ stream: string } | { hidden: boolean } | { want: [number, number][] } | { edited: number }>) => {
+  if ('edited' in e.data) { edited?.(e.data.edited); return; }
   if ('want' in e.data) { land?.want(e.data.want); return; }
   if ('hidden' in e.data) { hidden = e.data.hidden; if (!hidden) wake?.(); return; }
   run(new URL(e.data.stream)).catch((err) => post({ t: 'error', message: String(err?.stack ?? err) }));

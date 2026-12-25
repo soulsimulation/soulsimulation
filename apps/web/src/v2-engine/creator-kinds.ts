@@ -20,6 +20,7 @@ import {entityId} from './entity-id.ts';
 import { defSchema, hashOf, coreLibrary, type StoredDef } from '@souls/world-compiler';
 import { KIT_ROLES } from '@souls/generators';
 import { same as sameRecord } from './source/same-record.ts';
+import { earlyIn } from './source/early-rows.ts';
 import { alike, drawnState, inHand, kindFieldsNow, placedOf, thingState, tintState, turnOf, type LayerLike, type WorldDiff } from './world-state.ts';
 import { isFrame, layerDraws } from './layer-draws.ts';
 import { planPlaces } from './plan-entry.ts';
@@ -580,6 +581,8 @@ export class CreatorKinds {
       const m = e.data as Msg;
       if (m.t === 'part' && 'p' in m) this.apply(m.p.nodes, m.p.removed.filter((id) => !this.keeps(id)));
       else if (m.t === 'snapshot' && 's' in m) this.apply(m.s.nodes, m.s.removed);
+      const early = earlyIn(m); // drawn over what the part says, which is from before that edit (source/early-rows.ts)
+      if (early) this.apply(early.nodes, early.removed.filter((id) => !this.keeps(id)));
     });
     return w;
   }
