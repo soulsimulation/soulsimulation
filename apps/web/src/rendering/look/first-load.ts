@@ -50,8 +50,12 @@ export class LookSwitch {
   /** Without the look, behind the cover, once the scene's programs were asked for. The driver ends its work on a program in the first draw with
    *  it: all of them in one frame held the page, and the cover with it, for one to three seconds. From here on a frame begins with a few. */
   opens() { const { first } = this, { renderer } = this.options; if (first && !this.look && !this.code && first.attach(renderer)) first.start(); }
-  /** Round each draw of the page. `sun`: the light whose shadow of still things is kept, if there is one. */
-  begins() { if (this.first?.waiting) { this.first.frame(); this.first.drawing(this.options.scene); } }
+  /** Before each frame of the page without the look. False: leave this one undrawn, and `ends` with it: behind the cover the graphics card is still busy. */
+  begins(): boolean {
+    const { first } = this; if (!first?.waiting) return true;
+    first.frame(); if (first.rest()) return false; first.drawing(this.options.scene); return true;
+  }
+  /** After its draw. `sun`: the light whose shadow of still things is kept, if there is one. */
   ends(sun?: THREE.Object3D | null) {
     const { first } = this; if (!first?.waiting) return;
     const whole = first.over((anew) => { this.options.renderer.shadowMap.needsUpdate = true; if (anew && sun) sun.userData.stillChanged = ((sun.userData.stillChanged as number | undefined) ?? 0) + 1; });
