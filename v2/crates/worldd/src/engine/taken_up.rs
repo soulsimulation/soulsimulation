@@ -98,7 +98,7 @@ impl Engine {
             && up.room(&fixed.seen_from(up.floor), [0, 0])
     }
 
-    /// Whether `carry`'s load, a build's, comes to rest where somebody who holds it would no longer reach it from where
+    /// Whether `carry`'s load, a build's, sets off to come to rest where somebody who holds it does not reach it from where
     /// they stand: down from a deck, or farther aside than they reach. It is in nobody's hands on the way there. `gone`:
     /// the Soul whose leave lets it down, whose hold counts no more.
     pub(super) fn out_of_hands(
@@ -131,7 +131,8 @@ impl Engine {
         hands.into_iter().any(|(ground, hand)| {
             let reaches = |feet| {
                 let hand = crate::assembly::Carrier { feet, ..hand };
-                crate::assembly::out_of_reach(&[hand], h.to).is_ok()
+                let there = |at| crate::assembly::out_of_reach(&[hand], at).is_ok();
+                there(h.from) && there(h.to)
             };
             !stands_on(tree, c, ground, hand.body).is_ok_and(reaches)
         })
@@ -270,7 +271,7 @@ mod tests {
     fn i9142_a_builds_rail_leaves_the_hands_that_do_not_reach_its_place() {
         let boxes = [[-500, 0], [500, 0]];
         let high = |y| Some(((Vec3::new(0, y, 0), replica::pose::Quat::IDENTITY), Some(0)));
-        for why in [RESTARTED, "souls:partner-left"] {
+        for why in ["souls:partner-left", RESTARTED] {
             let ((aside, up, fixed, _), held) = let_down_as(true, high(3_000_000), true, &boxes, why);
             let d = aside.expect("beside");
             assert!(up.room(&fixed, d), "{why}: {d:?}");

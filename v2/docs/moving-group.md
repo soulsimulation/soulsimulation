@@ -239,9 +239,11 @@ once (`souls:rest-blocked`), with who it is by the same rule (#9563).
 so a load that a build's crew holds goes first where both who take it up by its ends have room to stand, no higher over
 their floor than they carry it: straight down if that is so there, else the nearest such places beside, as far out as
 brings the load and the one at its end past what it is over (`carry.no-room-to-take` in `souls:set-down-waiting`, with how
-far aside). A restart takes it out of everybody's hands: where one alone holds it, who reaches no such place, it goes to
-one all the same, past every body there. With no such place it goes down as any other. A load handed up between floors
-needs it: it goes in over the build while those below stand still.
+far aside). Where one alone still holds it, after a restart or with another holder gone, and reaches no such place, it goes
+to one all the same, past every body there. With no such place it goes down as any other. A load handed up between floors
+needs it: it goes in over the build while those below stand still. Whoever holds such a load is said to hold it on its way
+down only if they reach it where it comes to rest; otherwise all let go as it sets off (`souls:released`), and it comes
+down by itself.
 
 **Never rested where it would cut a Soul off (#7353).** Before a load goes down (a set-down asked, a carrier gone, a
 break-off, led or not, a member's leave), its landing at each place is judged off the clock by its own guard, as a judge-only part: straight
