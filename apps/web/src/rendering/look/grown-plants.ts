@@ -176,18 +176,22 @@ class Kind {
     }
     return true;
   }
+  /** Is this one of the shared meshes (ScatterPools.ts) that draw what it stands in for? A scattered thing that has come
+   *  to rest hands its copies to one, by its geometry and material, and hides its own mesh. */
+  private shares(m: THREE.InstancedMesh) { return this.over.some((o) => o.geometry === m.geometry && o.material === m.material); }
   /** The published parts: not drawn while this is (it waits for its shader). A pool that grew has new meshes. */
-  cover() {
+  cover(shared: readonly THREE.InstancedMesh[]) {
     if (!this.ready || !this.mesh?.visible) return;
     for (const m of this.pool.meshes) if (!this.hidden.has(m) && this.replaces(m)) this.hidden.set(m, undrawn(m));
     for (const m of this.over) if (!this.hidden.has(m)) this.hidden.set(m, undrawn(m));
+    for (const m of shared) if (!this.hidden.has(m) && this.shares(m)) this.hidden.set(m, undrawn(m));
     const { round } = this.rule, shapes = round && this.pool.meshes.some((m) => !this.rounded.has(m)) ? shapesOf(this.args) : null;
     if (round && shapes) for (const m of this.pool.meshes) {
       if (this.rounded.has(m)) continue;
       const old = m.geometry, g = lookMatches([`instances:${round}`], null, m) ? balls(shapes, round, old) : null; this.rounded.set(m, old); if (g) m.geometry = g;
     }
     for (const m of this.rounded.keys()) if (!this.pool.meshes.includes(m)) { this.square(m); }
-    for (const [m, undo] of this.hidden) if (!this.pool.meshes.includes(m) && !this.over.includes(m)) { undo(); this.hidden.delete(m); }
+    for (const [m, undo] of this.hidden) if (!this.pool.meshes.includes(m) && !this.over.includes(m) && !(shared.includes(m) && this.shares(m))) { undo(); this.hidden.delete(m); }
   }
   private square(m: THREE.InstancedMesh) { const old = this.rounded.get(m); if (old && m.geometry !== old) { m.geometry.dispose(); m.geometry = old; } this.rounded.delete(m); }
   private replaces(m: THREE.InstancedMesh) { return m.userData.shadowProxy === true || lookMatches([`instances:${this.rule.part}`], null, m); }
@@ -243,8 +247,8 @@ const GROW_MS = 4;
 export function grownPlants(): LookFrame {
   let kinds = new Map<string, Kind>(), seen = -1, wanted: readonly GrownKind[] | null = null, material: THREE.MeshStandardMaterial | null = null, seer: THREE.Camera | null = null, away: GrowAway | null = null;
   /** What is scattered is asked for again now and then: the world's things come and go one by one. */
-  let scattered: Scattered | null = null, due = 0;
-  const clear = () => { away?.dispose(); away = null; for (const k of kinds.values()) k.dispose(); kinds = new Map(); material?.dispose(); material = null; seen = -1; wanted = null; foreseen = false; scattered = null; due = 0; };
+  let scattered: Scattered | null = null, due = 0, shared: THREE.Object3D | undefined;
+  const clear = () => { away?.dispose(); away = null; for (const k of kinds.values()) k.dispose(); kinds = new Map(); material?.dispose(); material = null; seen = -1; wanted = null; foreseen = false; scattered = null; due = 0; shared = undefined; };
   /** Looked for through the whole scene once, not in every frame; again when it has left the scene. */
   let pools: THREE.Object3D | undefined;
   const instancerIn = (scene: THREE.Scene) => { let top: THREE.Object3D | null = pools ?? null; while (top && top !== scene) top = top.parent; if (!top) pools = scene.getObjectByName('entity-instances'); return pools?.userData.instancer as EntityInstancer | undefined; };
@@ -286,11 +290,12 @@ export function grownPlants(): LookFrame {
       const fresh = tend(instancer, shot, performance.now() + (shot ? Infinity : arrivalOver() ? GROW_MS : BEHIND_MS));
       if (--due < 0 || fresh || seen !== instancer.revision) {
         due = 20; const world = scene.getObjectByName('entity-world'), taken = new Set<GrownKind>();
+        shared = world?.children.find((o) => o.name === 'scatter pools');
         if (world) for (const k of kinds.values()) if (k.rule.also && !taken.has(k.rule)) { taken.add(k.rule); if (k.standIn((scattered ??= new Scattered()).meshes(world))) instancer.revision++; }
       }
       const moved = seen !== instancer.revision;
       const ppu = renderer.domElement.clientHeight / (2 * Math.tan((camera.fov * Math.PI) / 360)) * (camera.zoom || 1);
-      for (const k of kinds.values()) { k.cover(); if (moved || fresh) k.place(instancer); k.levels(camera.position, ppu, plants.strayPx); }
+      for (const k of kinds.values()) { k.cover((shared?.children ?? []) as THREE.InstancedMesh[]); if (moved || fresh) k.place(instancer); k.levels(camera.position, ppu, plants.strayPx); }
       if (fresh) instancer.revision++;
       if (arrivalOver()) away?.forget();
       seen = instancer.revision;

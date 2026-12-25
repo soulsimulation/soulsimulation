@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { EntityInstancer } from '../../EntityInstancer.ts';
+import { ScatterPools } from '../../ScatterPools.ts';
 import { partOf, type GrownKind } from './growth/plan.ts';
 import { grownPlants } from './grown-plants.ts';
 import type { LookFrameContext } from './registry.ts';
@@ -95,6 +96,23 @@ void test('scattered things named by a kind are stood in for: same draw, own pla
     const at = new THREE.Matrix4(), size = (i: number) => { m.getMatrixAt(i, at); return at.getMaxScaleOnAxis(); }, near = size(0), there = [2, 4, 6].map(size); for (const s of there) assert.ok(s > near * 0.4 && s < near * 0.62, `${near} ${s}`);
     const calm = v.instancer.revision; for (let i = 0; i < 50; i++) v.run(); assert.equal(v.instancer.revision, calm, 'nothing moved, nothing is placed again');
     thing.remove(field); for (let i = 0; i < 30; i++) v.run(); assert.equal(m.instanceCount, 2); v.undo(); assert.equal(copies(many), 3);
+  } finally { delete (kind as { also?: unknown }).also; }
+});
+
+void test('a scattered thing that came to rest is drawn from the shared pools: never both crowns, however often it wakes', () => {
+  const v = view(1), world = new THREE.Group(), things = new THREE.Group(), pools = new ScatterPools(), old = new THREE.SphereGeometry(1, 6, 4), bark = new THREE.MeshStandardMaterial();
+  const field = (id: string, n: number, geometry: THREE.BufferGeometry, name: string) => { const f = new THREE.Group(), m = new THREE.InstancedMesh(geometry, bark, n); f.name = id; m.name = name; m.userData.scatter = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, new THREE.Matrix4().makeTranslation(i * 9, 0, 20)); things.add(f.add(m)); return f; };
+  const wood = field('wood', 5, old, 'scatter:made-up'), more = field('more', 40, old, 'scatter:made-up'), rocks = field('rocks', 7, new THREE.BoxGeometry(), 'scatter:rock');
+  /** Every copy of a shape that three would draw. */
+  const drawn = (g: THREE.BufferGeometry) => { let n = 0; world.traverseVisible((o) => { const m = o as THREE.InstancedMesh; if (m.isInstancedMesh && m.geometry === g) n += copies(m); }); return n; };
+  const box = (rocks.children[0] as THREE.InstancedMesh).geometry;
+  world.name = 'entity-world'; v.scene.add(world.add(things, pools.group)); (kind as { also?: unknown }).also = [{ of: 'scatter:made*', size: 0.5 }];
+  try {
+    pools.add('wood', wood); pools.add('rocks', rocks); pools.updateBounds(); assert.equal(drawn(old), 45);
+    v.run(); v.run(); assert.equal(v.drawn()!.instanceCount, 2 * 46); assert.equal(drawn(old), 0); assert.equal(drawn(box), 7, 'what nothing stands in for is drawn');
+    pools.add('more', more); pools.updateBounds(); v.run(); assert.equal(drawn(old), 0, 'the pool grew: it has a new mesh');
+    pools.remove('wood'); pools.updateBounds(); v.run(); assert.equal(drawn(old), 0, 'its own mesh shows again'); pools.add('wood', wood); v.run(); assert.equal(drawn(old), 0);
+    assert.equal(v.drawn()!.instanceCount, 2 * 46); v.undo(); assert.equal(drawn(old), 45, 'all is given back');
   } finally { delete (kind as { also?: unknown }).also; }
 });
 
