@@ -292,7 +292,10 @@ impl Place {
         let mut p = Place::seeded("THERE_MAKER", tag, library, things, souls, short);
         let old = p.old.clone();
         p.now_given(&old);
-        p.pin(&old);
+        p.switched(|p| {
+            p.pin(&old);
+            true
+        });
         p.first = old;
         p
     }
