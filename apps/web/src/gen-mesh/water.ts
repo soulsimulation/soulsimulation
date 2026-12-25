@@ -139,6 +139,8 @@ vec3 calmNoise(vec2 p){ vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 
           } }`);
   // a glint that grows bright softly: a plate with a hard rim is what a mere limit makes of it
   put('gl_FragColor.rgb = min(gl_FragColor.rgb, uFlow', 'float shine = max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b)), over = max(shine - 0.6, 0.0); vec3 soft = gl_FragColor.rgb * (min(shine, 0.6) + over / (1.0 + over * 3.4)) / max(shine, 1e-4); gl_FragColor.rgb = uCalm > 0.0 ? mix(min(gl_FragColor.rgb, vec3(0.7, 0.8, 0.87)), soft, uCalm) : min(gl_FragColor.rgb, uFlow');
+  // no twinkling points (WorldWaterDetail.ts `waterGlitter`, 2 cm long, out to 70 m): on still water they read as crumbs
+  put('#include <tonemapping_fragment>', '#define waterGlitter(w, n, eye, t) 0.0\n#include <tonemapping_fragment>');
   // the sky lies on it: seen flat it is nearly all sky, from above hardly any. The sky by the horizon has the colour of the scene's
   // haze, whatever the hour; a ruffled patch turns to the darker sky higher up, so wind shows as lanes
   put('#include <fog_fragment>', `#ifdef USE_FOG

@@ -67,3 +67,8 @@ test('a phone keeps the sea it had, letter by letter: a sea that asks for calm h
     assert.deepEqual(text(null), ['l3-water-still', '0bc915c595246f7a', '45789820a949a1b7', '#16507a']); assert.deepEqual(text({ x: 0, z: 0, r: 2400 }), ['l3-water-still-let-go', '0bc915c595246f7a', '4cb9244847cddf8b', '#16507a']);
   } finally { [page.window, page.location] = was; if (was[0] === undefined) delete page.window; if (was[1] === undefined) delete page.location; }
 });
+test('a calm sea has no twinkling points of light, which read as crumbs on it; other water keeps them', async () => {
+  const { patchWaterSurface } = await import('../WorldWaterDetail.ts'), text = (still: { calm: number; shallow: string } | null) => { const m = waterMaterial({ color: '#17527c', still }), shader = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader }; assert.equal(patchWaterSurface(m), 'standard'); m.onBeforeCompile(shader as never, undefined as never); return shader.fragmentShader; };
+  const calm = text({ calm: 1, shallow: '#6f7f6c' }), off = calm.indexOf('#define waterGlitter(w, n, eye, t) 0.0\n'); assert.ok(off > calm.indexOf('float waterGlitter(vec3 w'), 'after the function itself'); assert.ok(off < calm.indexOf('waterGlitter(vWaterSurfW'), 'before it is asked');
+  const other = text(null); assert.ok(other.includes('waterGlitter(vWaterSurfW')); assert.ok(!other.includes('#define waterGlitter'));
+});
