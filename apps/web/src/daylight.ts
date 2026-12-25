@@ -11,6 +11,16 @@ import { fitNearPlane } from '../../../mars/viewer/lib/depth-fit.ts';
 const DAY_SKY = new THREE.Color('#a6bed0'), NIGHT_SKY = new THREE.Color('#121a2b'), DUSK_SKY = new THREE.Color('#d99a6c');
 const SUN_WHITE = new THREE.Color('#fff2dc'), SUN_WARM = new THREE.Color('#ffb36b');
 
+/** three gives a sun's shadow map a colour picture of four bytes a point beside its depth, and nothing reads it: the lit
+ *  materials compare with the depth. WebGLRenderer has no target without colour, so this one has a single byte a point
+ *  (#10596). Otherwise as three makes it (WebGLShadowMap.js); it is sized there to `mapSize` before each draw, and made
+ *  anew, with four, only if the kind of shadow map changes. */
+function oneChannel(light: THREE.DirectionalLight) {
+  const { x, y } = light.shadow.mapSize, map = light.shadow.map = new THREE.WebGLRenderTarget(x, y, { format: THREE.RedFormat });
+  const depth = map.depthTexture = new THREE.DepthTexture(x, y, THREE.UnsignedIntType);
+  depth.name = `${light.name}.shadowMap`; depth.compareFunction = THREE.LessEqualCompare; depth.minFilter = depth.magFilter = THREE.LinearFilter;
+}
+
 /** Sky colour, sun and fill light for the world clock (Bombay Beach sun, the engine's own solar model). */
 export class Daylight {
   readonly hemi = new THREE.HemisphereLight(0xffffff, 0x5b5040, 1.6);
@@ -74,14 +84,14 @@ export class Daylight {
     installStableShadowFilter();
     this.scene = scene;
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.mapSize.set(2048, 2048); oneChannel(this.sun);
     this.sun.shadow.bias = -0.0002;
     this.sun.shadow.normalBias = 0.05;
     this.fill.position.set(-12, 18, 12);
     scene.add(this.hemi, this.sun, this.sun.target);
     if (bakedShadow && installBakedSunShadow()) {
       const baked = this.baked = new THREE.DirectionalLight(0x000000, 0);
-      baked.name = 'sun (cached shadow)'; baked.castShadow = true;
+      baked.name = 'sun (cached shadow)'; baked.castShadow = true; oneChannel(baked);
       // drawn once by whichever shadow pass comes first (so it is never unwritten), then only by SunShadowCache
       baked.shadow.autoUpdate = false; baked.shadow.needsUpdate = true;
       scene.add(baked, baked.target);

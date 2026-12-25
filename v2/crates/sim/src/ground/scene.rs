@@ -312,6 +312,12 @@ pub struct Terrain {
 /// The side of a terrain's tiles, µm, and each one's (tx, tz).
 pub type Keys = (i64, Vec<(i64, i64)>);
 
+/// The (tx, tz) of a terrain's tile as a row of its ground's tiles holds it.
+pub fn tile_key(tile: &Value) -> Option<(i64, i64)> {
+    let r = row(tile);
+    Some((r.first().and_then(int)?, r.get(1).and_then(int)?))
+}
+
 /// The box of the tile (tx, tz) of a terrain of tiles `side` µm a side, `[x0, z0, x1, z1]` µm.
 pub fn tile_box(side: i64, (tx, tz): (i64, i64)) -> [i64; 4] {
     let (x0, z0) = (tx.saturating_mul(side), tz.saturating_mul(side));
@@ -844,10 +850,8 @@ impl Terrain {
             .checked_mul(1000)
             .filter(|s| *s > 0)
             .ok_or("a terrain tile of no size")?;
-        let key = |r| match (row(r).first().and_then(int), row(r).get(1).and_then(int)) {
-            (Some(tx), Some(tz)) => Ok((tx, tz)),
-            _ => Err("a terrain tile is [tx, tz, heights, classes]".to_owned()),
-        };
+        let wrong = || "a terrain tile is [tx, tz, heights, classes]".to_owned();
+        let key = |r| tile_key(r).ok_or_else(wrong);
         let keys = row(rows).iter().map(key).collect::<Result<_, _>>()?;
         Ok(Some((side, keys)))
     }
@@ -907,6 +911,26 @@ impl Terrain {
             tiles,
             tops: Default::default(),
         }))
+    }
+
+    /// The same terrain with the tiles `rows` in place of its own there, and without those of `gone`; its tops none.
+    pub fn with_rows(&self, rows: &[Value], gone: &[Value]) -> Result<Terrain, String> {
+        let side = u64::try_from(self.side / 1000).map_err(|e| e.to_string())?;
+        let fields = BTreeMap::from([
+            (F_TILE_SIZE, Value::Uint(side)),
+            (F_TILES, Value::Array(rows.to_vec())),
+        ]);
+        let written = Terrain::read(&fields, None, Some(self))?.ok_or("tiles of no size")?;
+        let mut tiles = self.tiles.clone();
+        for tile in gone.iter().filter_map(tile_key) {
+            tiles.remove(&tile);
+        }
+        tiles.extend(written.tiles);
+        Ok(Terrain {
+            side: self.side,
+            tiles,
+            tops: Default::default(),
+        })
     }
 
     /// The same terrain with the tops of the ground cover `covers` (the open ground's frame, µm) over it: inside one,
@@ -1498,7 +1522,7 @@ fn int(v: &Value) -> Option<i64> {
 const MM_MOST: i64 = 1_000_000_000;
 
 /// A field's mm as µm: `None` when it is no whole number or beyond [`MM_MOST`].
-fn um(v: &Value) -> Option<i64> {
+pub(crate) fn um(v: &Value) -> Option<i64> {
     int(v)
         .filter(|n| (-MM_MOST..=MM_MOST).contains(n))
         .map(|n| n * 1000)

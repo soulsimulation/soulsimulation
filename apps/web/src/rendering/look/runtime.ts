@@ -38,6 +38,7 @@ export class LookNext {
   /** three's keeper of draw lists, watched while the look is on; and the scene's list of this frame. */
   private lists: { of: THREE.WebGLRenderer['renderLists']; undo: () => void } | null = null;
   private drawn: DrawList | null = null; private told = false;
+  private gathered = false;
   private readonly passes = new ScenePasses();
   private halfFloat: boolean | null = null;
 
@@ -80,20 +81,25 @@ export class LookNext {
    *  error: from then on the scene's list is the next one. So which it is, three says when it asks for it. */
   private watchLists() {
     this.drawn = null; const { renderer: { renderLists: of }, scene } = this.options; if (!this.on || !of || this.lists?.of === of) return;
-    this.lists?.undo(); const get = of.get;
+    this.lists?.undo(); const get = of.get, undo = new Map<DrawList, () => void>();
     const mine: typeof get = (whose, depth) => {
       const list = get.call(of, whose, depth); if (whose !== scene || this.drawn) return list;
       drawnLists.set(scene, this.drawn = list);
+      // three closes the list when it knows what is in view and before it draws any of it: whatever is new there is dressed for this very draw
+      if (!undo.has(list) && list.finish) {
+        const finish = list.finish, end = () => { finish(); this.gathered = true; try { this.gather(list); } catch (e) { lookWarn('list', e); } };
+        list.finish = end; undo.set(list, () => { if (list.finish === end) list.finish = finish; });
+      }
       if (depth > 0 && !this.told) { this.told = true; console.warn(`look: ${depth} render${depth > 1 ? 's' : ''} ended in an error and were never closed, the scene is drawn from three's list ${depth}`); }
       return list;
     };
-    of.get = mine; this.lists = { of, undo: () => { if (of.get === mine) of.get = get; drawnLists.delete(scene); } };
+    of.get = mine; this.lists = { of, undo: () => { if (of.get === mine) of.get = get; for (const one of undo.values()) one(); drawnLists.delete(scene); } };
   }
-  /** After a draw: the renderer's own list of what it just drew names every material in use, whether it was loaded,
-   *  cloned, instanced or merged into a batch. New ones are patched for the next frame. */
-  collect() {
+  /** After a draw: what was not looked at before it (a draw without `frame`) is patched for the next one. */
+  collect() { if (!this.gathered) this.gather(this.drawn ?? drawnList(this.options.renderer, this.options.scene)); this.gathered = false; }
+  /** The renderer's own list of what it draws names every material in use, whether it was loaded, cloned, instanced or merged into a batch. */
+  private gather(list: DrawList) {
     if (this.registry !== lookRegistryVersion()) this.reevaluate();
-    const list = this.drawn ?? drawnList(this.options.renderer, this.options.scene);
     let last: THREE.Material | null = null;
     for (const items of [list.opaque, list.transmissive, list.transparent]) for (const { material, object } of items) if (material !== last) { last = material; this.meet(material, object); }
   }
