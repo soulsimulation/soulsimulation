@@ -417,7 +417,8 @@ fn coming(host: &dyn Host, link: Id, end: Vec3, gap: i64) -> bool {
     let Some(Answer::Near(near)) = host.ask(&Ask::Near { radius: RANGE }) else {
         return false;
     };
-    let lands_here = gap < 2 * ROOM + SLACK;
+    let at_step = host.read(link).and_then(|s| s.fields.get(&F_TURNS).cloned()).is_none_or(|v| v == Value::Uint(STEP_TURNS));
+    let lands_here = gap < 2 * ROOM + SLACK && (at_step || off() & 2 == 0);
     near.iter().any(|n| {
         let left = len([end.x - n.position.x, end.z - n.position.z]);
         let toward = i128::from(n.velocity.x) * i128::from(end.x - n.position.x)
@@ -657,6 +658,12 @@ fn guard_by(
 fn reaches(host: &mut dyn Host, s: Vec3) -> bool {
     let body = host.body();
     matches!(host.ask(&Ask::Toward { from: body, to: s }), Some(Answer::Point(q)) if q.x == s.x && q.z == s.z)
+}
+
+/// TRIAL: which form (N42R).
+pub fn off() -> u32 {
+    static A: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *A.get_or_init(|| std::env::var("N42R").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
 }
 
 /// Whether link `link` lets `who` in now.
@@ -1178,7 +1185,7 @@ impl Skill for Route {
                 let back = kept(want);
                 let most = half * self.tick / 1_000_000;
                 let step = match gains(back) {
-                    Some(g) if g < most / 4 => {
+                    Some(g) if g < most / 4 && (at_step || crate::route::off() & 1 == 0) => {
                         [[-want[1], want[0]], [want[1], -want[0]]]
                             .into_iter()
                             .map(kept)
