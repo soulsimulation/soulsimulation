@@ -2826,7 +2826,7 @@ impl Place {
 
     /// The copy put in place of a world that no build can serve, by the runbook's words; `old` goes on with it. What of
     /// `now` is not in it is said.
-    fn the_copy_by_the_runbook(&mut self, stage: &str, then: &Seen, now: &Seen) {
+    fn the_copy_by_the_runbook(&mut self, stage: &str, then: &Seen, now: &Seen, hands: &[Id]) {
         let unit = format!("worldd@{}.service", self.name);
         self.let_go();
         assert!(self.systemctl(&["stop", &unit]).status().unwrap().success());
@@ -2863,11 +2863,17 @@ impl Place {
         let _ = self.kept.borrow_mut().split_off(&(copied.first + copied.records.len() as u64));
         println!("SEEN {stage}: its log begins at record {}", copied.first);
         let old = self.old.clone();
-        self.pin(&old);
+        if copied.first > 0 {
+            // Its first records are in the store's old place alone, and a claim in a fresh one starts at 0.
+            let (ok, said) = self.run(&given("THERE_BIN").join("supervisor"), &["pin", &self.name, &old]);
+            assert!(ok, "pinned: {said}");
+            let _ = self.systemctl(&["restart", &unit]).status();
+        } else {
+            self.pin(&old);
+        }
         self.w.dir = dir;
         self.moments.clear();
         if copied.first > 0 {
-            // Its first records are in the store's old place alone, and a claim in a fresh one starts at 0.
             std::thread::sleep(Duration::from_secs(8));
             let log = std::fs::read_to_string(self.base.join("unit/log")).unwrap_or_default();
             let last = log.lines().rev().find(|l| l.starts_with("worldd serve: ")).map(str::to_owned);
@@ -2881,7 +2887,7 @@ impl Place {
         self.lost.borrow_mut().clear();
         self.answers(stage, &old);
         let is = self.seen_still();
-        self.the_same(&format!("{stage}: as it stood at the turn"), &then.state, &is.state, &[]);
+        self.the_same(&format!("{stage}: as it stood at the turn"), &then.state, &is.state, hands);
         let less = now.records.saturating_sub(is.records);
         let gone: Vec<_> = now.state.nodes.keys().filter(|id| !is.state.nodes.contains_key(id)).collect();
         println!("SEEN {stage}: {less} records and {} things made since are not in it", gone.len());
@@ -3169,13 +3175,15 @@ fn a_world_whose_log_was_cut_is_turned() {
     p.history("5 old again");
     p.healthy("5 old again", None);
     p.only_seen = false;
+    let stream = p.health_of("stream");
+    p.ask("5 old again: its stream is there for viewers", stream.contains("serving"), stream);
     let before = p.seen_still();
     let ok = p.forward();
     p.arrived("6 new", &new, ok, &before, &[]);
     p.history("6 new");
     p.healthy("6 new", Some(0));
     let now = p.seen_still();
-    p.the_copy_by_the_runbook("7 the copy", &then, &now);
+    p.the_copy_by_the_runbook("7 the copy", &then, &now, &[]);
     p.done();
 }
 
