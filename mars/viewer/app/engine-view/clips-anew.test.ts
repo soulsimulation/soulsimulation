@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CHARACTER_WIRE } from './character-wire.ts';
 import { clipsAnew } from './clips-anew.ts';
+import { HumanViews, setHumanGround, type SampledHuman } from './humans.ts';
 import { createRig, templateFromGltf } from './people.ts';
 
 async function template(name: 'casual' | 'woman') {
@@ -52,4 +53,39 @@ test('#8116: beginning anew neither lets go of a bone nor takes one up while the
   clipsAnew(b.rig.mixer, b.rig.idle, b.rig.walk, b.reference); assert.equal(taken, 0);
   const extra = Object.values(b.rig.extra)[0]!; extra.play(); taken = 0; clipsAnew(b.rig.mixer, b.rig.idle, b.rig.walk, b.reference); b.rig.mixer.update(0);
   assert.equal((b.rig.mixer as unknown as { _nActiveActions: number })._nActiveActions, 2, 'another clip is stopped');
+});
+
+// The whole pose, with its feet fitted to the ground from where they were a picture before: two crowds of the same bodies through the
+// same pictures, one of them always the long way (its bones behind stand-ins, which the short way does not know).
+test('#8116: bodies that walk, run, wave and sit on uneven ground are posed the same, to the bit, picture after picture', async () => {
+  setHumanGround((x, z) => 0.15 * Math.sin(x * 1.7) * Math.cos(z * 1.3));
+  try {
+    const source = [await template('casual'), await template('woman')], crowds = [new HumanViews(), new HumanViews()]; for (const c of crowds) c.setTemplates(source);
+    const ACTS = ['walk', 'walk', 'walk', 'jog', 'idle', 'wave', 'sit', 'talk', 'dance', 'reach'], drawn = new Set<string>();
+    let seed = 11, long = 0, short = 0; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const who = Array.from({ length: 8 }, (_, i) => ({ id: `body-${i}`, x: i * 2, z: 0, yaw: i, act: 'walk', since: 0, dist: 0 }));
+    type Inner = { views: Map<string, { rig: ReturnType<typeof createRig>; clipReference: { o: THREE.Object3D }[] }> };
+    const views = crowds.map((c) => (c as unknown as Inner).views);
+    for (let n = 0; n < 500; n++) {
+      const t = 100 + n / 30, frame = who.map((w) => {
+        if (rnd() < 0.02) { w.act = ACTS[Math.floor(rnd() * ACTS.length)]; w.since = t; }
+        const goes = w.act === 'walk' || w.act === 'jog', speed = w.act === 'jog' ? 2.6 : goes ? 1.3 : 0;
+        w.yaw += (rnd() - 0.5) * 0.1; w.x += Math.cos(w.yaw) * speed / 30; w.z += Math.sin(w.yaw) * speed / 30; w.dist += speed / 30; drawn.add(w.act);
+        const y = 0.15 * Math.sin(w.x * 1.7) * Math.cos(w.z * 1.3);
+        return { id: w.id, p: [w.x, y, w.z], yaw: w.yaw, walk: goes ? 1 : 0, walkDist: w.dist, speed, activity: w.act, activityAge: t - w.since, ...(w.act === 'sit' ? { seatHeight: 0.45 } : {}) } as SampledHuman;
+      });
+      for (const [i, c] of crowds.entries()) {
+        c.setFrame(structuredClone(frame), t);
+        if (n === 0 && i === 0) for (const v of views[0].values()) v.clipReference = v.clipReference.map((s) => ({ ...s, o: { position: { copy: (x: THREE.Vector3) => s.o.position.copy(x) }, quaternion: { copy: (x: THREE.Quaternion) => s.o.quaternion.copy(x) }, scale: { copy: (x: THREE.Vector3) => s.o.scale.copy(x) } } as unknown as THREE.Object3D }));
+        if (n === 1) for (const v of views[i].values()) { const m = v.rig.mixer, stop = m.stopAllAction; m.stopAllAction = function () { if (i) short++; else long++; return stop.call(this); }; }
+        c.render(1);
+      }
+      for (const [id, v] of views[1]) {
+        const all = (x: typeof v) => { const l = [...x.rig.holder.position.toArray(), x.rig.holder.rotation.y]; x.rig.model.traverse((o) => { l.push(...o.position.toArray(), ...o.quaternion.toArray(), ...o.scale.toArray()); }); return l; };
+        assert.deepEqual(all(v), all(views[0].get(id)!), `${id}, picture ${n}`);
+      }
+    }
+    assert.ok(drawn.size >= 7, `${[...drawn]}`); assert.ok(long > 1500 && short < long / 4, `clips let go of ${long} times the long way, ${short} the short`);
+    for (const c of crowds) c.clear();
+  } finally { setHumanGround(() => 0); }
 });
