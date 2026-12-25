@@ -3,7 +3,7 @@ import { sceneFinish } from '../WorldLook.ts';
 import { dressedByName, dressing, lookNextWanted } from './first-load.ts';
 import { lookFrames, lookPatches, lookRegistryVersion, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
 import { lookHookCurrent, lookWarn, releaseMaterial, setMaterialPatches } from './material-hooks.ts';
-import { resolveLook, type LookRecord, type LookValues, type WorldLookEntry } from './record.ts';
+import { entryFor, resolveLook, type LookRecord, type LookValues, type WorldLookEntry } from './record.ts';
 import { drawsHalfFloat, ScenePasses } from './scene-passes.ts';
 import type { LookTier } from './tiered.ts';
 import { WORLD_LOOKS } from './worlds.ts';
@@ -44,7 +44,7 @@ export class LookNext {
 
   constructor(options: LookNextOptions) {
     this.options = options;
-    this.world = (options.worlds ?? WORLD_LOOKS)[options.worldId] ?? {};
+    this.world = entryFor(options.tier, (options.worlds ?? WORLD_LOOKS)[options.worldId] ?? {});
     this.record = resolveLook(options.tier, this.world);
     this.set(lookNextWanted(options.search, this.world.on === true));
   }

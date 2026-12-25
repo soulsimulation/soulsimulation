@@ -28,8 +28,14 @@ export const LOOK_DEFAULTS = { subjects, light, environment, tone, glass, orbs, 
 export type LookRecord = typeof LOOK_DEFAULTS;
 /** Values over the defaults: some groups, some fields of them. */
 export type LookValues = { [G in keyof LookRecord]?: Partial<LookRecord[G]> };
-/** One world's entry. `on`: the look is on for everyone who opens the world without `?look=`. */
-export type WorldLookEntry = LookValues & { on?: boolean };
+/** One world's entry. `on`: the look is on for everyone who opens the world without `?look=`. `phone`: phones take these groups
+ *  of the entry only, and the defaults for the rest; without it, all of them. */
+export type WorldLookEntry = LookValues & { on?: boolean; phone?: readonly (keyof LookRecord)[] };
+/** What of a world's entry counts on this tier. */
+export function entryFor(tier: LookTier, { on, phone, ...values }: WorldLookEntry): WorldLookEntry {
+  const strange = phone?.find((group) => !Object.hasOwn(LOOK_DEFAULTS, group)); if (strange) throw Error(`look: no group '${strange}'`);
+  return { on, ...(tier === 'phone' && phone ? Object.fromEntries(Object.entries(values).filter(([group]) => phone.includes(group as keyof LookRecord))) : values) };
+}
 
 /** Plain values for one tier: the defaults, then each layer over them. An unknown group or field throws (a typo would
  *  otherwise do nothing, silently). */

@@ -6,16 +6,16 @@ import { insertShaderText, LookNext, lookMatches, lookNextWanted, registerLookFr
 import { variantOf } from '../../gen-mesh/material-variants.ts';
 import { compileUnderLook, dressing, keyValueUnderLook, versionUnderLook } from './first-load.ts';
 import { LOOK_MANY, LOOK_ON } from './first-names.ts';
-import { LOOK_DEFAULTS, resolveLook } from './record.ts';
+import { entryFor, LOOK_DEFAULTS, resolveLook } from './record.ts';
 import { WORLD_LOOKS } from './worlds.ts';
 import { findBodies } from './groups/halos.ts';
 import { StaticBatchOwner } from '../StaticBatchOwner.ts';
 
 /** A renderer as far as the look reads one: the list of what was drawn. */
-function view(search: string, worlds = {}) {
+function view(search: string, worlds = {}, tier: 'full' | 'phone' = 'full') {
   const scene = new THREE.Scene(), drawn = { opaque: [] as unknown[], transmissive: [], transparent: [] };
   const renderer = { renderLists: { get: () => drawn } } as unknown as THREE.WebGLRenderer;
-  const look = new LookNext({ worldId: 'w', tier: 'full', search, renderer, scene, available: true, worlds });
+  const look = new LookNext({ worldId: 'w', tier, search, renderer, scene, available: true, worlds });
   const draw = (...meshes: THREE.Mesh[]) => { drawn.opaque = meshes.map((object) => ({ object, material: object.material })); if (look.on) look.collect(); };
   return { look, scene, draw };
 }
@@ -28,8 +28,8 @@ const comment = (id: string, order: number) => registerLookPatch({ id, order, ap
 void test('the switch: next is on, off and flat beat a world whose default is on, and no world turns it on', () => {
   assert.deepEqual([lookNextWanted('?look=next', false), lookNextWanted('', false), lookNextWanted('', true)], [true, false, true]);
   assert.deepEqual([lookNextWanted('?look=off', true), lookNextWanted('?look=flat', true)], [false, false]);
-  for (const [id, world] of Object.entries(WORLD_LOOKS)) assert.deepEqual([...LOOK_MANY.get(id) ?? []].sort(), [...new Set((['full', 'phone'] as const).flatMap((tier) => resolveLook(tier, world).detail.many.flatMap((m) => m.things)))].sort(), `${id}: \`detail.many\` in worlds.ts and LOOK_MANY in first-load.ts name the same things`);
-  for (const [id, world] of Object.entries(WORLD_LOOKS)) { assert.notEqual(world.on, true, id); assert.equal(LOOK_ON.has(id), world.on === true, `${id}: \`on\` in worlds.ts and LOOK_ON in first-load.ts say the same`); resolveLook('phone', world); }
+  for (const [id, world] of Object.entries(WORLD_LOOKS)) assert.deepEqual([...LOOK_MANY.get(id) ?? []].sort(), [...new Set((['full', 'phone'] as const).flatMap((tier) => resolveLook(tier, entryFor(tier, world)).detail.many.flatMap((m) => m.things)))].sort(), `${id}: \`detail.many\` in worlds.ts and LOOK_MANY in first-load.ts name the same things`);
+  for (const [id, world] of Object.entries(WORLD_LOOKS)) { assert.notEqual(world.on, true, id); assert.equal(LOOK_ON.has(id), world.on === true, `${id}: \`on\` in worlds.ts and LOOK_ON in first-load.ts say the same`); resolveLook('phone', entryFor('phone', world)); }
 });
 
 void test('a patch runs once per material, in order, over the material\'s own hook, and the key changes with the switch', () => {
@@ -93,6 +93,17 @@ void test('the record: defaults, the world\'s values, the phone\'s, overrides in
   const { look } = view('', { w: world });
   assert.equal(look.values({ light: { hemi: 0.5 } }).light.sun, 1.5); assert.equal(look.values({ light: { fill: 0 } }).light.hemi, 0.5);
   assert.deepEqual(look.values(null).light, { ...LOOK_DEFAULTS.light, sun: 1.5 });
+});
+
+void test('phones take the groups an entry names for them; the rest of it, and all of it elsewhere, is as before', () => {
+  const world = { on: true, phone: ['tone', 'light'], tone: { exposure: 1.3 }, light: { sun: tiered(1.5, 1.2) }, glass: { rim: 0.123 } } as const, worlds = { w: world };
+  const [full, phone] = (['full', 'phone'] as const).map((tier) => view('', worlds, tier).look);
+  assert.deepEqual([full.on, phone.on], [true, true], 'on for both');
+  assert.deepEqual([full.record.tone.exposure, full.record.light.sun, full.record.glass.rim], [1.3, 1.5, 0.123]);
+  assert.deepEqual([phone.record.tone.exposure, phone.record.light.sun, phone.record.glass], [1.3, 1.2, resolveLook('phone').glass]);
+  assert.equal(phone.values({ glass: { rim: 0.2 } }).glass.rim, 0.2, 'values laid over in the page reach every group'); assert.deepEqual(phone.values(null).glass, resolveLook('phone').glass);
+  const { phone: _, ...all } = world; assert.equal(view('', { w: all }, 'phone').look.record.glass.rim, 0.123, 'without a list phones take everything');
+  assert.throws(() => entryFor('full', { phone: ['glas'] } as never), /glas/);
 });
 
 void test('frame features start with the look, hear of a changed record and are undone with it', () => {
