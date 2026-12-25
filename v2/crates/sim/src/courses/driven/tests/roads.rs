@@ -107,7 +107,10 @@ fn it_keeps_to_the_right_there_and_back() {
         for (way, which) in [(way, "there"), (back, "back")] {
             let (all, out) = keeps(&roads, &way, |r| r.wide / 4);
             println!("{name}, {which}: {all} poses in its lane, out of it {out:?}");
-            assert!(all > 1_200 && out.is_empty(), "{name}, {which}: {all}, {out:?}");
+            assert!(
+                all > 1_200 && out.is_empty(),
+                "{name}, {which}: {all}, {out:?}"
+            );
         }
     }
 }

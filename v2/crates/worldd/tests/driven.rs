@@ -1444,7 +1444,11 @@ fn right_of_middle(p: Pose) -> Option<(i64, i64)> {
     };
     // `a` has the greater coordinate on its right, `b` on its left.
     let by = [down(p.yaw, a).abs(), down(p.yaw, b).abs()];
-    Some(if by[0] < by[1] { (off, by[0]) } else { (-off, by[1]) })
+    Some(if by[0] < by[1] {
+        (off, by[0])
+    } else {
+        (-off, by[1])
+    })
 }
 
 /// A car goes over open ground to a road, along it and round its corner, and a bicycle comes the other way: each keeps to
@@ -1467,14 +1471,21 @@ fn a_car_and_a_bicycle_keep_to_the_right_of_the_road_and_pass_each_other() {
         for k in [0, 1] {
             let ride = place.stands_of(k, Duration::from_secs(200));
             let end = ride.now();
-            assert!(beside(end.at, to[k].map(|v| v * 1_000), 300), "{k}: {end:?}");
+            assert!(
+                beside(end.at, to[k].map(|v| v * 1_000), 300),
+                "{k}: {end:?}"
+            );
         }
     }
     let rides = [place.ride_of(0), place.ride_of(1)];
     for (k, ride) in rides.iter().enumerate() {
         ride.check(&[]);
         let waits = |s: &&(Micros, Option<Does>)| matches!(s.1, Some(Does::Waits { .. }));
-        assert_eq!(ride.said.iter().filter(waits).count(), 0, "{k} waits for nobody");
+        assert_eq!(
+            ride.said.iter().filter(waits).count(),
+            0,
+            "{k} waits for nobody"
+        );
         let (from, to) = (ride.legs[1].0, ride.legs.last().unwrap().0);
         let on: Vec<(i64, i64)> = (from..to)
             .step_by(50_000)

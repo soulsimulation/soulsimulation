@@ -519,7 +519,9 @@ fn shift(off: i64, long: i64, turns: i64) -> Option<Vec<(i64, i64, i64)>> {
         (of(sine), of(ONE - cosine), by)
     };
     let to = off.signum();
-    let first = (1..=n).map(bend).map(|(on, by, turn)| (on, to * by, to * turn));
+    let first = (1..=n)
+        .map(bend)
+        .map(|(on, by, turn)| (on, to * by, to * turn));
     let then = (0..n).rev().map(bend);
     let then = then.map(|(on, by, turn)| (long - on, to * (d - by), to * turn));
     Some(first.chain(then).collect())
@@ -529,9 +531,8 @@ fn shift(off: i64, long: i64, turns: i64) -> Option<Vec<(i64, i64, i64)>> {
 fn aside(pose: Pose, off: i64, by: i64) -> Pose {
     let left = axes(pose.yaw)[0];
     Pose {
-        at: [0, 1].map(|k| {
-            pose.at[k] + (i128::from(left[k]) * i128::from(off) / i128::from(ONE)) as i64
-        }),
+        at: [0, 1]
+            .map(|k| pose.at[k] + (i128::from(left[k]) * i128::from(off) / i128::from(ONE)) as i64),
         yaw: (pose.yaw + by).rem_euclid(360_000),
     }
 }
