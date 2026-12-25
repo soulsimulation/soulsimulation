@@ -8454,18 +8454,15 @@ impl Engine {
         let named_places = places;
         let mut places: Vec<Option<[i64; 2]>> = Vec::new();
         let up = self.taken_up_at(tree, &carry, here);
-        let floor = carry.release_under(here).map_or(0, |(p, _)| p.y);
-        let seen = fixed.as_ref().map(|f| f.seen_from(floor));
-        let room = |d: [i64; 2]| {
-            let known = up.as_ref().zip(seen.as_deref());
-            known.is_none_or(|(up, f)| up.room(f, d))
-        };
+        let below = self.taken_up_below(tree, &carry, here, fixed.as_ref());
         let mut checked_offset = false;
         let mut bends = BTreeMap::new();
         let between = self.between.get(&activity).copied();
-        let mut look = |shift: Option<[i64; 2]>, only_room: bool| {
-            let room = |d: [i64; 2]| !only_room || room(d);
+        let mut look = |shift: Option<[i64; 2]>, up: Option<&taken_up::TakenUp>| {
             fixed.as_ref().and_then(|f| {
+                let seen = up.map(|up| (up, f.seen_from(up.floor)));
+                let room = |d: [i64; 2]| seen.as_ref().is_none_or(|(up, f)| up.room(f, d));
+                let reached = |[low, _]: [i64; 2]| up.is_none_or(|up| up.reached(low));
                 // The leave can be judged before it has removed the old hand.
                 // A later retry sees the actual remaining assignments instead.
                 let mut held = holds_on(tree, activity);
@@ -8488,14 +8485,18 @@ impl Engine {
                     .zip(start)
                     .filter(|(_, (_, q))| matches!(q.parts(), [_, 0, _, 0]))
                 else {
-                    return match shift {
-                        None => {
-                            let rests = |d, q: &sim::activity::carry::Quad, band| {
-                                room(d) && rests(q, band)
+                    return match (shift, up) {
+                        (None, None) => carry.clear_asides(here, f, bodies, rests, PROBE_PLACES),
+                        (None, Some(up)) => {
+                            let rests = |_, q: &sim::activity::carry::Quad, band| {
+                                reached(band) && rests(q, band)
                             };
-                            carry.accepted_asides(here, f, bodies, rests, PROBE_PLACES)
+                            let (most, far) = (PROBE_PLACES, up.far);
+                            carry.asides_where(here, f, bodies, rests, most, far, &room)
                         }
-                        Some(by) => carry.asides_between(here, f, bodies, rests, PROBE_PLACES, by),
+                        (Some(by), _) => {
+                            carry.asides_between(here, f, bodies, rests, PROBE_PLACES, by)
+                        }
                     }
                     .ok();
                 };
@@ -8503,6 +8504,7 @@ impl Engine {
                 let holder = self.offset_holder(tree, c, &carry, &h, start)?;
                 let check = |d: [i64; 2], q: &sim::activity::carry::Quad, band: [i64; 2]| {
                     room(d)
+                        && reached(band)
                         && holder.leg([0, 0], d)
                         && holder.can_lower(d, band[0] + carry.load.rest - carry.load.above)
                         && rests(q, band)
@@ -8537,24 +8539,23 @@ impl Engine {
                     .ok()
             })
         };
-        let mut found = |shift, only_room| {
-            let found = look(shift, only_room);
+        let mut found = |shift, up| {
+            let found = look(shift, up);
             // A look that could not be made says nothing of what barred it.
             barred.borrow_mut().more |= found.is_none();
             found.into_iter().flatten().map(Some)
         };
-        let below = room([0, 0]);
         if straight && below {
             places.push(None);
         }
         if up.is_some() {
-            places.extend(found(None, true));
+            places.extend(found(None, up.as_ref()));
         }
         if straight && !below {
             places.push(None);
         }
         if places.len() < PROBE_PLACES {
-            for more in found(None, false) {
+            for more in found(None, None) {
                 if !places.contains(&more) {
                     places.push(more);
                 }
@@ -8562,7 +8563,7 @@ impl Engine {
         }
         let rings = places.len();
         if let Some(n) = between {
-            places.extend(found(Some(shift_of(n)), false));
+            places.extend(found(Some(shift_of(n)), None));
         }
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();

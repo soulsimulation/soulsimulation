@@ -1,35 +1,52 @@
 //! #9142: where the world sets a build's load down so that the build can take it up again.
 //!
 //! A build goes on by itself with a load the world has set down: after a restart, as somebody left, as a way ended. On
-//! its way a load may have come where its carriers cannot follow: one handed up goes in towards the build while those
-//! below stand still. Straight down from there it lies with an end too near the build for anybody to stand at, and no
-//! ground ever leads there. So the place comes first where both who take it up by its ends have room, straight down or
-//! beside, and only where there is none the load goes down as any other does ([`Engine::place_beside`]).
+//! its way a load may have come where its carriers cannot follow. One handed up goes in towards the build while those
+//! below stand still: straight down from there it lies with an end too near the build for anybody to stand at, or, once
+//! it is over the build, up on it, where nobody on the ground reaches it. No ground ever leads to those places. So the
+//! place comes first where both who take it up by its ends have room and that is no higher than they carry it, straight
+//! down or beside, as far as brings it out from over anything. Where there is none, the load goes down as any other does
+//! ([`Engine::place_beside`]).
 use super::*;
 
 /// Why a load is set down beside where it would come straight down, with nobody in its way there and enough to rest on.
 pub(super) const NO_ROOM_TO_TAKE: &str = "carry.no-room-to-take";
 
-/// Where the two who take a load up by its ends would stand, the load straight under where it is held. Each a whole
-/// answer ([`steps::takers`]).
-pub(super) struct TakenUp(Vec<[[i64; 2]; 2]>);
+/// The room one who stands keeps from a box, µm: the walkers' ground is cut so far round it.
+const ROOM: i64 = (sim::ground::HUMAN_RADIUS + sim::ground::CUT_ROOM + 1) * 1000;
+
+/// How a load can be taken up again, seen from straight under where it is held.
+pub(super) struct TakenUp {
+    /// Where the two stand who take it up by its ends, each a whole answer ([`steps::takers`]).
+    two: Vec<[[i64; 2]; 2]>,
+    /// Their floor, and how far over it the load may lie: it is lifted to be carried, never lowered.
+    pub(super) floor: i64,
+    high: i64,
+    /// How far beside it is worth looking: from over a thing until the whole load and one at its end are past it.
+    pub(super) far: i64,
+}
 
 impl TakenUp {
     /// Whether both have room among the boxes `fixed`, those of their floor, with the load set down `d` aside.
     pub(super) fn room(&self, fixed: &Fixed, d: [i64; 2]) -> bool {
-        let r = (sim::ground::HUMAN_RADIUS + sim::ground::CUT_ROOM + 1) * 1000;
         let free = |p: &[i64; 2]| {
             let [x, z] = [p[0] + d[0], p[1] + d[1]];
-            let body = [[x - r, z - r], [x + r, z - r], [x + r, z + r], [x - r, z + r]];
+            let ring = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+            let body = ring.map(|[a, b]| [x + a * ROOM, z + b * ROOM]);
             fixed.hit(&body).is_none()
         };
-        self.0.iter().any(|two| two.iter().all(free))
+        self.two.iter().any(|two| two.iter().all(free))
+    }
+
+    /// Whether they reach it where its lowest side lies at `low`.
+    pub(super) fn reached(&self, low: i64) -> bool {
+        low - self.floor <= self.high
     }
 }
 
 impl Engine {
-    /// Where the two would stand who take `carry`'s load up again from straight under where it is held. Only for a crew
-    /// of a build: a load of any other is its carriers' own to place. None too for one that would not come to lie.
+    /// How `carry`'s load can be taken up again. Only for a crew of a build: a load of any other is its carriers' own to
+    /// place. None too for one that would not come to lie.
     pub(super) fn taken_up_at(
         &self,
         tree: &Tree,
@@ -45,8 +62,15 @@ impl Engine {
         let handed = (self.activities.everyone(carry.activity)?.iter())
             .any(|m| self.activities.is_apart(&m.role));
         let entry = self.entries.get(plain(n.kind().as_str()));
-        let lies = ([under.x, under.z], axis);
-        steps::takers(load, entry, lies, handed).ok().map(TakenUp)
+        let middle = [under.x, under.z];
+        let two = steps::takers(load, entry, (middle, axis), handed).ok()?;
+        let out = |p: &[i64; 2]| (p[0] - middle[0]).abs().max((p[1] - middle[1]).abs());
+        Some(TakenUp {
+            far: two.iter().flatten().map(out).max()? + ROOM + load.half_length,
+            two,
+            floor: under.y,
+            high: carry.load.carried,
+        })
     }
 
     /// Whether `carry`'s load can be taken up again from where it comes straight down; yes of one that nobody is to
@@ -61,8 +85,9 @@ impl Engine {
         let Some((fixed, up)) = fixed.zip(self.taken_up_at(tree, carry, here)) else {
             return true;
         };
-        let floor = carry.release_under(here).map_or(0, |(p, _)| p.y);
-        up.room(&fixed.seen_from(floor), [0, 0])
+        let top = carry.release_top(fixed, here);
+        top.is_some_and(|top| up.reached(up.floor + top))
+            && up.room(&fixed.seen_from(up.floor), [0, 0])
     }
 }
 
@@ -76,6 +101,23 @@ mod tests {
     /// Two who hold a rail of 2.5 m at rest, 1.5 m either side of its middle, for a `build` or by themselves, with a box
     /// 0.4 m wide and 1.2 m high at each of `boxes`, mm on the plan. What the world lets down, and what it said.
     fn let_down(build: bool, boxes: &[[i64; 2]]) -> (Option<[i64; 2]>, TakenUp, Fixed, Vec<String>) {
+        let_down_as(build, None, boxes)
+    }
+
+    /// As [`let_down`], for a build and with the rail found `high` µm over the ground by a restart.
+    fn let_down_from(
+        high: i64,
+        boxes: &[[i64; 2]],
+    ) -> (Option<[i64; 2]>, TakenUp, Fixed, Vec<String>) {
+        let at = (Vec3::new(0, high, 0), replica::pose::Quat::IDENTITY);
+        let_down_as(true, Some((at, Some(0))), boxes)
+    }
+
+    fn let_down_as(
+        build: bool,
+        here: Option<Here>,
+        boxes: &[[i64; 2]],
+    ) -> (Option<[i64; 2]>, TakenUp, Fixed, Vec<String>) {
         let rail = r#"{"format": "souls-entry/1", "kind": "souls:board", "owner": "thing",
             "points": {"a": {"role": "grip", "at_mm": [-1200, 50, 0]},
                        "b": {"role": "grip", "at_mm": [1200, 50, 0]}},
@@ -84,14 +126,17 @@ mod tests {
         let (mut e, mut tree, c, mut acts) =
             crews_fixture(None, 300_000, 0, &[0], false, false, Some(&rail), None);
         let crew = acts.remove(0).target.unwrap();
-        let carry = e.carries.remove(&crew).unwrap();
+        let mut carry = e.carries.remove(&crew).unwrap();
+        if here.is_some() {
+            carry.track.clear();
+        }
         let at = |p: &[i64; 2]| Vec3::new(p[0] * 1000, 0, p[1] * 1000);
         boxes_at(&e, &mut tree, &carry, boxes.iter().map(at).collect());
         let mut built = tree.frozen();
         let of = vec![(steps::F_MEMBER_ACTIVITY, carry.ground.to_value())];
         e.activities.next = tree.next();
         e.set_goal(&mut built, 6_000_000, crew, of).unwrap();
-        let up = e.taken_up_at(&built, &carry, None).unwrap();
+        let up = e.taken_up_at(&built, &carry, here).unwrap();
         if build {
             tree = built;
         }
@@ -99,7 +144,7 @@ mod tests {
         let fixed = Fixed::of(&tree, carry.ground).unwrap();
         let said = e.activities.stream.len();
         let by = (6_000_000, Actor::World, Cause::World);
-        let down = e.kept_over(&c, &mut tree, carry, None, RESTARTED, by);
+        let down = e.kept_over(&c, &mut tree, carry, here, RESTARTED, by);
         let said = (e.activities.stream[said..].iter())
             .flat_map(|e| e.events.iter().flatten())
             .map(|v| match v.fields.get(&3) {
@@ -135,6 +180,17 @@ mod tests {
         assert_eq!(aside, None);
     }
 
+    /// It would lie on two boxes as high as it is carried over them, where nobody on the ground takes it up: it goes out
+    /// from over both, farther than its own length if it must.
+    #[test]
+    fn i9142_a_builds_rail_does_not_stay_up_on_what_it_is_carried_over() {
+        let (aside, up, fixed, said) = let_down_from(3_000_000, &[[-500, 0], [500, 0]]);
+        assert!(!up.reached(1_200_000), "nobody lowers it to carry it");
+        let d = aside.expect("beside");
+        assert!(up.room(&fixed, d), "{d:?}");
+        assert_eq!(said, [NO_ROOM_TO_TAKE]);
+    }
+
     /// As it was after a restart in the served world: the sheet's node 1.96 m west of the row's middle, the row's low
     /// beam 0.57 m west of it. Nobody can stand between them; 0.3 m farther out both can.
     #[test]
@@ -156,7 +212,13 @@ mod tests {
         ];
         let fixed = Fixed::with_heights(vec![beam], vec![[449_000, 551_000]]);
         for handed in [false, true] {
-            let up = TakenUp(steps::takers(&load, Some(&sheet), lies, handed).unwrap());
+            let two = steps::takers(&load, Some(&sheet), lies, handed).unwrap();
+            let up = TakenUp {
+                two,
+                floor: 0,
+                high: load.carried,
+                far: 0,
+            };
             assert!(!up.room(&fixed, [0, 0]));
             assert!(!up.room(&fixed, [-200_000, 0]));
             assert!(up.room(&fixed, [-300_000, 0]));
