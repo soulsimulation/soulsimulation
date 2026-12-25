@@ -1,13 +1,13 @@
 name: trial facing
 on:
   push:
-    branches: ["trial/n15-facing"]
+    branches: ["trial/n15-pin"]
 permissions:
   contents: read
-concurrency: { group: trial-n15-facing, cancel-in-progress: true }
+concurrency: { group: trial-n15-pin, cancel-in-progress: true }
 env: { CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0", CARGO_INCREMENTAL: "0", BRAIN_MODE: fake }
 jobs:
-  rows:
+  pin:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -18,82 +18,12 @@ jobs:
           cd v2; channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy --no-self-update
           rustup target add wasm32-unknown-unknown
-      - name: Format, the new rows with the rule off, then on
-        run: |
-          cd v2; bad=0; say() { echo "RESULT $1: $2"; }
-          cargo fmt --all; echo FMT-DIFF-BEGIN; git diff; echo FMT-DIFF-END
-          cargo test --locked -p sim --lib --no-run; cargo test --locked -p worldd --lib --test moves --no-run
-          rows() {
-            cargo test --locked -p sim --lib -- settle_tests; say "$1 controller rows" $?
-            cargo test --locked -p worldd --lib -- a_walk_to_open_ground; say "$1 open ground and restart" $?
-            cargo test --locked -p worldd --test moves -- a_walk_to_a_thing_or_a_soul_ends_facing_it; say "$1 moves" $?; }
-          set +e
-          TRIAL_OFF=1 rows off 2>&1 | tee /tmp/off.log; rows on 2>&1 | tee /tmp/on.log
-          export TRIAL_LOG=$RUNNER_TEMP/old.log
-          TRIAL_OFF=1 cargo test --locked -p worldd --test tick -- --nocapture trial_an_old_log 2>&1 | grep -E "^OLDLOG|^test |panicked" ; cargo test --locked -p worldd --test tick -- --nocapture trial_an_old_log 2>&1 | grep -E "^OLDLOG|^test |panicked|left|right"
-          export TRIAL_SEEN=$RUNNER_TEMP/seen.txt TRIAL_TURNS=$RUNNER_TEMP/ride.txt
-          cargo test --locked -p worldd --test driven -- --nocapture a_car_drives_a_kilometre 2>&1 | grep -E "^test |panicked"; cut -c1-200 $TRIAL_SEEN | head -80; echo "SEEN lines $(wc -l < $TRIAL_SEEN)"
-          export TRIAL_SEEN=$RUNNER_TEMP/seen2.txt TRIAL_TURNS=$RUNNER_TEMP/queue.txt
-          cargo test --locked -p worldd --test queue_served -- --nocapture 2>&1 | grep -E "^test |panicked"
-          python3 -I ../trial/turns.py $RUNNER_TEMP/ride.txt $RUNNER_TEMP/queue.txt; unset TRIAL_SEEN TRIAL_TURNS
-          grep -hE "^RESULT|^test .*(ok|FAILED)$" /tmp/off.log | sed 's/^/OFF /'; grep -hE "^RESULT|^test .*(ok|FAILED)$" /tmp/on.log | sed 's/^/ON /'
-          [ "$(grep -c '^RESULT.*: 0$' /tmp/on.log)" = 3 ] && [ "$(grep -c '^RESULT.*: 0$' /tmp/off.log)" = 0 ]
-  legs:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix: { leg: [sim, worldd, worldd-long, worldd-slow, worldd-edit-0, worldd-edit-1, clippy] }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Tools
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
-          cd v2; channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
-          rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy --no-self-update
-          rustup target add wasm32-unknown-unknown
-      - name: Leg
-        run: |
-          set +e; cd v2; export TRIAL_TURNS=$RUNNER_TEMP/turns.txt TRIAL_OVER=$RUNNER_TEMP/over.txt; rc=0
-          case "${{ matrix.leg }}" in
-            sim) cargo test --locked -p sim --no-fail-fast 2>&1 | tee /tmp/leg.log; rc=${PIPESTATUS[0]};;
-            clippy) cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tee /tmp/leg.log; rc=${PIPESTATUS[0]};;
-            *) bash tools/ci.sh ${{ matrix.leg }} 2>&1 | tee /tmp/leg.log; rc=${PIPESTATUS[0]};;
-          esac
-          echo "RESULT ${{ matrix.leg }}: $rc"; grep -aE "^test .* FAILED$|^test result: F|panicked at" /tmp/leg.log | sort | uniq -c | head -60
-          sort $TRIAL_OVER 2>/dev/null | uniq -c | sort -rn | cut -c1-400 | head -40; grep -aE '^LIES' /tmp/leg.log | cut -c1-600 | head -20
-          python3 -I ../trial/turns.py $TRIAL_TURNS; exit $rc
-  crowd:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Tools
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
-          cd v2; channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
-          rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy --no-self-update
-          rustup target add wasm32-unknown-unknown
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 24 }
-      - name: The stair, a hundred seeds, and the crowd in Eden, the rule off and on
+      - name: The pinned history with the rule off, then on
         run: |
           set +e; cd v2
-          cargo test -p sim --release --locked --test turns --test close_ends --no-run
-          for m in off on; do
-            if [ $m = off ]; then export TRIAL_OFF=1; else unset TRIAL_OFF; fi
-            export TRIAL_TURNS=$RUNNER_TEMP/stair-$m.txt
-            /usr/bin/time -f "TIME stair $m %U s" cargo test -p sim --release --locked --test turns -- --ignored --exact i9251_a_hundred_seeds_of_the_stair --nocapture 2>&1 | grep -E "^stair|^test |^TIME" | sed "s/^/$m: /"
-            export TRIAL_TURNS=$RUNNER_TEMP/close-$m.txt
-            cargo test -p sim --release --locked --test close_ends -- --nocapture 2>&1 | grep -E "^test " | sed "s/^/$m: /"
-          done
-          python3 -I ../trial/turns.py $RUNNER_TEMP/stair-on.txt $RUNNER_TEMP/close-on.txt
-          (cd .. && corepack enable && pnpm install --frozen-lockfile --ignore-scripts 2>&1 | tail -2)
-          (cd .. && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json) || echo "RESULT facts: failed"
-          for m in off on; do
-            if [ $m = off ]; then export TRIAL_OFF=1; else unset TRIAL_OFF; fi
-            export TRIAL_TURNS=$RUNNER_TEMP/crowd-$m.txt TRIAL_SAMPLES=$RUNNER_TEMP/samples-$m.txt
-            /usr/bin/time -f "TIME crowd $m %U s user %e s" tools/bench/crowd-gate/run.sh --fast 2>&1 | sed "s/^/$m: /"
-            cp ../.local/crowd-gate/crowd-gate.json $RUNNER_TEMP/crowd-$m.json; echo "$m: $(cat $TRIAL_SAMPLES)"; echo "JSON $m"; cat $RUNNER_TEMP/crowd-$m.json | head -c 20000; echo
-          done
-          python3 -I ../trial/turns.py $RUNNER_TEMP/crowd-on.txt
+          run() { cargo test --locked -p worldd --test join -- --nocapture motion_history 2>&1 | grep -aE "^error|^motion history|panicked|left:|right:|^test " -A2; }
+          echo PIN-OFF; TRIAL_OFF=1 TRIAL_DUMP=$RUNNER_TEMP/off.txt run
+          echo PIN-ON; TRIAL_DUMP=$RUNNER_TEMP/on.txt run
+          echo PIN-ON-AGAIN; TRIAL_DUMP=$RUNNER_TEMP/on2.txt run
+          cmp $RUNNER_TEMP/on.txt $RUNNER_TEMP/on2.txt && echo SAME-TWICE
+          python3 -I ../trial/pin.py $RUNNER_TEMP/off.txt $RUNNER_TEMP/on.txt

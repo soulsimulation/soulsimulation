@@ -1475,6 +1475,43 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
         records.len()
     );
     assert!(motions > 500, "the run wrote motion: {motions}");
+    if let Ok(to) = std::env::var("TRIAL_DUMP") {
+        let mut out = String::new();
+        for (k, r) in records.iter().enumerate() {
+            if sim::recorder::is_input(r) {
+                out += &format!("{k} input {r:?}\n");
+                continue;
+            }
+            let p = Part::read(r).unwrap();
+            for e in &p.effects {
+                match &e.body {
+                    Body::Changes(cs) => {
+                        for c in cs {
+                            out += &format!("{k} change {c:?}\n");
+                        }
+                    }
+                    b => out += &format!("{k} body {b:?}\n"),
+                }
+                out += &format!("{k} envelope {:?} {:?} {:?}\n", e.envelope, e.events, e.rest);
+            }
+            for (f, v) in &p.rest {
+                match (f == &answers::BODIES, v) {
+                    (true, Value::Array(rows)) => {
+                        for (row, v) in rows.iter().map(|r| (worldd::bodies::read_row(r), r)) {
+                            match row {
+                                Some((id, pose, rest)) => {
+                                    out += &format!("{k} row {id:?} {pose:?} {rest:?}\n");
+                                }
+                                None => out += &format!("{k} row {v:?}\n"),
+                            }
+                        }
+                    }
+                    _ => out += &format!("{k} rest {f:?} {v:?}\n"),
+                }
+            }
+        }
+        std::fs::write(to, out).unwrap();
+    }
     // #9310: a sit can start after the mover has stepped. The restart row and the handoff
     // must already face the unturned chair's +z, even though this body walked up at an angle.
     // The first record a sit starts in, and the one before it: the tick the sit starts at.
