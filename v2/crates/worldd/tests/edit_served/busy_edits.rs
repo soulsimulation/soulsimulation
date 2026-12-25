@@ -19,6 +19,11 @@ fn post(k: usize) -> [i64; 2] {
 
 /// Flat ground of 128 m a side with a chair, the stools and the gates on it.
 fn yard() -> String {
+    yard_with(&[])
+}
+
+/// The same with hedges, each by where its middle is and half its length and width, mm.
+fn yard_with(hedges: &[([i64; 2], [i64; 2])]) -> String {
     let (heights, classes) = ("A".repeat(1_542) + "==", "A".repeat(342) + "==");
     let tiles: Vec<String> = (-4..4)
         .flat_map(|z| (-4..4).map(move |x| (x, z)))
@@ -26,22 +31,24 @@ fn yard() -> String {
             format!(r#"{{"tx":{x},"tz":{z},"heights":"{heights}","classes":"{classes}"}}"#)
         })
         .collect();
-    let kinds: Vec<String> = ["chair", "stool", "field_gate"]
+    let kinds: Vec<String> = ["chair", "stool", "field_gate", "hedge"]
         .iter()
-        .zip(["c1", "c2", "c3"])
+        .zip(["c1", "c2", "c3", "c4"])
         .map(|(k, hash)| {
             let hash = hash.repeat(32);
             format!(r#"{{"ref":"core-{k}@1","hash":"{hash}","name":"eden:{k}","form":"point"}}"#)
         })
         .collect();
-    let thing = |id: String, k: &str, [x, z]: [i64; 2], solid: [i64; 3]| {
+    let thing_at = |id: String, k: &str, [x, z]: [i64; 2], solid: [i64; 3]| {
         let [w, d, h] = solid;
         format!(
             r#"{{"id":"{id}","def":"core-{k}@1","ref":"core-{k}@1","parent":null,
-            "pose":[{x}000,0,{z}000,0],"world":[{x}000,0,{z}000,0],"scale_ppm":1000000,"name":"{id}",
+            "pose":[{x},0,{z},0],"world":[{x},0,{z},0],"scale_ppm":1000000,"name":"{id}",
             "entry":"eden:{k}","solids":[[0,0,{w},{d},0,0,{h}]]}}"#
         )
     };
+    let thing =
+        |id: String, k: &str, at: [i64; 2], solid| thing_at(id, k, at.map(|m| 1_000 * m), solid);
     let mut things = vec![thing("chair".into(), "chair", [40, 40], [220, 209, 500])];
     for k in 0..CARRY {
         things.push(thing(
@@ -59,6 +66,9 @@ fn yard() -> String {
             at,
             [790, 40, 1_320],
         ));
+    }
+    for (k, (at, [w, d])) in hedges.iter().enumerate() {
+        things.push(thing_at(format!("hedge{k}"), "hedge", *at, [*w, *d, 2_000]));
     }
     format!(
         r#"{{"format":"souls/import-eden/1","kinds":[{}],"things":[{}],"doors":[],"places":[],"bake":{{}},"byRef":{{}},
@@ -329,11 +339,21 @@ fn busy_in(
     env: &[(&str, &str)],
     bodies: Option<&str>,
 ) -> (Seeded, import_eden::Import, Actor, PathBuf, Served) {
-    let text = yard();
+    busy_on(&yard(), name, souls, env, bodies)
+}
+
+/// The same, the facts `text` served.
+fn busy_on(
+    text: &str,
+    name: &str,
+    souls: usize,
+    env: &[(&str, &str)],
+    bodies: Option<&str>,
+) -> (Seeded, import_eden::Import, Actor, PathBuf, Served) {
     let d = scratch(name);
     let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
-    let w = seed_entries(&d, &text, souls as u64, (-50, -50), Some(&entries));
-    let im = import_eden::load(&text).unwrap();
+    let w = seed_entries(&d, text, souls as u64, (-50, -50), Some(&entries));
+    let im = import_eden::load(text).unwrap();
     let author = creator(0xda);
     static_creator(&w, author.0);
     if let Some(bodies) = bodies {
@@ -341,6 +361,9 @@ fn busy_in(
     }
     let socket = d.join("s");
     let served = serve_env(&w, &socket, None, env);
+    if env.iter().any(|(name, _)| *name == "WORLDD_TEST_CLOCK") {
+        on_test_clock(&w, &socket);
+    }
     served.line("listening ", 120);
     (w, im, author.1, socket, served)
 }
@@ -435,6 +458,126 @@ fn i10418_everybody_has_their_turn() {
         println!("#10418 {edits} edits and undos in {all:?}; the Souls' longest waits {longest:?}");
         assert!(edits > 2, "SETUP: the creator was at work all the while");
     });
+}
+
+/// Puts what `soul` holds down where it stands, its answer to be read after.
+fn sets_down(soul: &mut Hand, stool: Id) {
+    let here = Value::Text(Name::new("place:here").unwrap());
+    soul.send_to("hands:set-down", Some(stool), BTreeMap::from([(1, here)]));
+}
+
+/// `soul`, whose body is `me`, asks for the `stool` in its hand, its answer to be read after.
+fn picks_up(soul: &mut Hand, me: Id, stool: Id) {
+    let named = Value::Array(vec![Value::Bytes(b"thing".to_vec()), stool.to_value()]);
+    let named = BTreeMap::from([(1, Value::Array(vec![named]))]);
+    soul.send_to("eden:pick_up", Some(me), named);
+}
+
+/// On the test clock, with each map the walkers get of several acts held against the one a start builds, and the
+/// checker's own ground against one built whole.
+const HELD_AGAINST: [(&str, &str); 3] = [
+    ("WORLDD_TEST_CLOCK", "1"),
+    ("WORLDD_TEST_MAP", "1"),
+    ("WORLDD_TEST_OWN_TOWN", "1"),
+];
+
+/// Ten Souls who set their stools down in one tick: one map is made for all ten, and it is the ground a start builds from
+/// the world as it is then, for the walkers and for the checker. The same of picking them up again.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "what the world says of its map is a debug build's only"
+)]
+fn i10418_ten_who_set_down_in_one_tick_share_one_map() {
+    let (w, im, _, socket, served) = busy_with("i10418-share", 10, &HELD_AGAINST);
+    let mut souls: Vec<_> = (0..10)
+        .map(|k| {
+            let mut soul = Hand::new(&socket, &w, w.souls[k]);
+            let [x, z] = post(k);
+            goes(&mut soul, &w, [x, z + z.signum()]);
+            let me = body_of(&w, soul.soul);
+            (soul, me, im.nodes[format!("stool{k}").as_str()])
+        })
+        .collect();
+    let mut said: Vec<String> = Vec::new();
+    for round in 0..4 {
+        for (soul, me, stool) in &mut souls {
+            match round % 2 {
+                0 => picks_up(soul, *me, *stool),
+                _ => sets_down(soul, *stool),
+            }
+        }
+        for (k, (soul, ..)) in souls.iter_mut().enumerate() {
+            let got = socket_end(&mut soul.s);
+            assert_eq!(got.kind, 1, "round {round}, Soul {k}: {got:?}");
+        }
+        // The checker's thread takes a part in while it idles.
+        std::thread::sleep(Duration::from_secs(4));
+        let new: Vec<String> = served.lines.try_iter().collect();
+        let tells = |what: &str| new.iter().filter(|l| l.contains(what)).count();
+        println!("#10418 round {round}: {new:?}");
+        assert_eq!(tells("test-several: 10 written"), 1, "round {round}");
+        assert!(tells("test-own-town: ") > 0, "round {round}: compared");
+        said.extend(new);
+    }
+    let says = |what: &str| said.iter().filter(|l| l.contains(what)).cloned().collect();
+    let [maps, own]: [Vec<String>; 2] = [says("test-map "), says("test-own-town: ")];
+    assert!(maps.len() >= 2, "each set-down's map compared: {maps:?}");
+    assert!(maps.iter().all(|l| l.contains(" differ=0 ")), "{maps:?}");
+    let same = |l: &String| l.ends_with(" classes that differ=0");
+    assert!(own.iter().all(same), "{own:?}");
+}
+
+/// Two Souls stand in the two ends of a passage, a third in its middle, and both put a stool down before them in one tick:
+/// each alone leaves the third the other way out, both together shut it in. The first asked is written, and the second is
+/// refused by name, whichever of the two it is.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "what the world says of its map is a debug build's only"
+)]
+fn i10418_of_two_that_shut_a_soul_in_only_together_the_first_is_written() {
+    // One metre wide and eight long.
+    let hedges = [([0, 600], [4_000, 100]), ([0, -600], [4_000, 100])];
+    for first in [0, 1] {
+        let name = format!("i10418-shut-{first}");
+        let text = yard_with(&hedges);
+        let (w, im, _, socket, served) = busy_on(&text, &name, 3, &HELD_AGAINST, None);
+        let mut souls = [0, 1, 2].map(|k| Hand::new(&socket, &w, w.souls[k]));
+        let inside = goes(&mut souls[2], &w, [0, 0]);
+        assert_eq!(inside.kind, 1, "SETUP: in the passage: {inside:?}");
+        let stools = [0, 1].map(|k| im.nodes[format!("stool{k}").as_str()]);
+        for (k, end) in [-1, 1].into_iter().enumerate() {
+            let soul = &mut souls[k];
+            let [x, z] = post(k);
+            goes(soul, &w, [x, z + z.signum()]);
+            let me = body_of(&w, soul.soul);
+            picks_up(soul, me, stools[k]);
+            let got = socket_end(&mut soul.s);
+            assert_eq!(got.kind, 1, "SETUP: {k} has its stool: {got:?}");
+            goes(soul, &w, [6 * end, 0]);
+            let got = goes(soul, &w, [2 * end, 0]);
+            assert_eq!(got.kind, 1, "SETUP: {k} in its end: {got:?}");
+        }
+        let order = [first, 1 - first];
+        for k in order {
+            sets_down(&mut souls[k], stools[k]);
+        }
+        let got = order.map(|k| socket_end(&mut souls[k].s));
+        let said: Vec<String> = served.lines.try_iter().collect();
+        println!("#10418 {first} first: {got:?} {said:?}");
+        let together = "test-several: 2 do not stand together";
+        assert!(said.iter().any(|l| l.contains(together)), "{said:?}");
+        assert_eq!(got[0].kind, 1, "the first: {:?}", got[0]);
+        let second = (got[1].kind, got[1].reason.as_str());
+        assert_eq!(second, (2, "edit.would-cut-off"), "{:?}", got[1]);
+        // The second goes away with its stool, and the third walks out past the end that is open.
+        let end = if first == 0 { 6 } else { -6 };
+        let away = goes(&mut souls[order[1]], &w, [2 * end, 0]);
+        assert_eq!(away.kind, 1, "it has its stool still: {away:?}");
+        let out = goes(&mut souls[2], &w, [end, 0]);
+        assert_eq!(out.kind, 1, "out of it: {out:?}");
+    }
 }
 
 /// Seven Souls change their bodies while an eighth carries a stool about: each has its answer, and the stool is picked up
