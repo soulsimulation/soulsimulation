@@ -397,8 +397,8 @@ pub struct Bodies {
     /// its ground), how far, mm, and the passage it cleared (the thing it belongs to and its kind; none off the
     /// ground), until its answer is written.
     pub goal_moved: BTreeMap<Id, (u64, Option<(Id, sim::links::Kind)>)>,
-    /// Each walk refused every place it could be granted (`spot-none-near`, `spot-none-free`): why, and what to do next,
-    /// until its answer is written (#5582).
+    /// Each walk refused every place it could be granted (`spot-none-near`, `spot-none-free`), and each sit, lie or rise
+    /// refused at its contact: why, and what to do next, until its answer is written (#5582).
     pub no_spot: BTreeMap<Id, Refusal>,
     /// Each walk done as near as the crowd allows (A2-4): the other body nearest its point there, until its answer is
     /// written (its end's field 11).
@@ -3246,6 +3246,23 @@ impl Bodies {
         }
     }
 
+    /// Refusal `r` as the Soul of `body` may read it: another body that Soul may not be told of ([`Closed::tells_of`]) is
+    /// "somebody" in its words.
+    ///
+    /// [`Closed::tells_of`]: crate::closed::Closed::tells_of
+    fn told_to(&self, tree: &Tree, body: Id, r: &Refusal) -> Refusal {
+        let detail = crate::closed::said_as(&r.detail, &mut |scope, n| {
+            let mut said = (self.runner.controller.ids())
+                .filter(|id| crate::closed::is_said(id, scope, n));
+            said.any(|id| !self.closed.tells_of(tree, id, Some(body)))
+                .then_some("somebody")
+        });
+        Refusal {
+            name: r.name,
+            detail,
+        }
+    }
+
     /// #10423: who is in the way of the bare sit or lie that act `id` still waits to begin, with what to do next, named by
     /// the hiding rule of the wait's own words. None for any other act, or with nobody in its way.
     pub fn sit_held_by(&self, tree: &Tree, id: Id) -> Option<String> {
@@ -3631,7 +3648,14 @@ impl Bodies {
                         .ended
                         .as_ref()
                         .map_or("cancelled".into(), |e| e.how.as_str().to_owned()),
-                    Some((_, Some(Err(r)))) => r.name.to_owned(),
+                    // Refused at its contact (a rise with nowhere to stand, a sit its slot would not take): its words
+                    // are its answer's.
+                    Some((_, Some(Err(r)))) => {
+                        let tree = world.map_or(&self.town.tree, |w| w.tree);
+                        let said = self.told_to(tree, t.node, r);
+                        self.no_spot.insert(id, said);
+                        r.name.to_owned()
+                    }
                     _ => "cancelled".into(),
                 };
                 self.live.remove(&t.node);

@@ -3461,12 +3461,81 @@ fn a_large_sit_is_not_stood_beside_its_exit_across_a_cut() {
     let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
     let e = handed.expect("a hand-off").expect_err("refused");
     assert_eq!(e.name, "off-surface", "{e}");
+    let who = format!("{} stands where it would rise", show(other));
+    assert!(e.detail.contains(&who), "{e}");
     assert_eq!(
         w.c.body(b).unwrap().pose.support,
         Support::Slot,
         "seated still"
     );
     assert_eq!(w.slots.holder(w.chair), Some(b), "its place held");
+}
+
+/// A landing with room for one (a board over water, 1 m behind the seat) and another body there, standing or on its way
+/// down to it: the rise is refused, says who that is and what to do next, and the body stays seated. Once the other is
+/// gone, asked again, it climbs out.
+#[test]
+fn a_rise_kept_by_another_body_says_who_and_what_to_do() {
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let board = Vec3::new(0, 0, -1_000_000);
+    for lands in [false, true] {
+        let mut w = world(chair());
+        w.water = vec![LAKE];
+        let b = w.bodies[0];
+        w.sit(&[0], &mv("souls:sit"))[0].1.clone().expect("started");
+        w.run(i64::MAX);
+        w.floors.insert(
+            fixture(1),
+            floor_of(&[
+                [-200, -1_200, 200, -800, 0],
+                [4_000, 4_000, 5_000, 5_000, 0],
+            ]),
+        );
+        let other = w.mint.mint().expect("id");
+        let from = match lands {
+            true => Vec3::new(4_500_000, 0, 4_500_000),
+            false => board,
+        };
+        let placed = w.floors[&fixture(1)]
+            .place(other, frame, from, Quat::IDENTITY)
+            .expect("placed");
+        w.c.add(family(), placed).expect("added");
+        if lands {
+            let glide = crate::controller::Glide {
+                to: board,
+                from_at: 2_000_000,
+                by: 3_000_000,
+                land: Some(fixture(1)),
+            };
+            w.c.glide(other, glide).expect("gliding");
+        }
+        let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
+        let e = handed.expect("a hand-off").expect_err("refused");
+        let how = match lands {
+            true => "is about to stand",
+            false => "stands",
+        };
+        assert_eq!(
+            (e.name, e.detail),
+            (
+                "off-surface",
+                format!(
+                    "{}: {} {how} where it would rise, and no floor within 3000000 µm of the slot by a way out; next: \
+                     ask again once they step aside",
+                    show(w.chair),
+                    show(other)
+                )
+            )
+        );
+        assert_eq!(w.slots.holder(w.chair), Some(b), "seated still");
+        assert!(w.c.remove(other), "gone");
+        let (_, handed) = rise_to_contact(&mut w, b, 4_000_000);
+        assert!(matches!(handed, Some(Ok(_))), "it climbs out: {handed:?}");
+        assert_eq!(w.slots.climbs().len(), 1);
+    }
 }
 
 /// #6718: a body gliding to the chair's stand point (a step off another seat, begun this tick, still where it sat)
