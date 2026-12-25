@@ -554,7 +554,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     const firstView=():THREE.Camera|null=>{
       if(guessed||!newWorld||shotMode||eyes||!entityLayer.entityCount)return guessed;
       const q=new URLSearchParams(location.search),[eye,at]=['eye','at'].map(k=>q.get(k)?.split(',').map(Number)),own=eye?.length===3&&at?.length===3&&[...eye,...at].every(Number.isFinite)?{eye,target:at}:entityView.current;
-      const pose=own??worldArrivalPose(entityLayer,camera.aspect),c=new THREE.PerspectiveCamera(45,camera.aspect,.1,1e4);
+      const to=own?null:linkPlace(location.search),pose=own??(to&&'at' in to?pointPose(to.at[0],to.at[1],entityLayer.groundAt(to.at[0],to.at[1]),entityLayer.worldExtent()):null)??worldArrivalPose(entityLayer,camera.aspect),c=new THREE.PerspectiveCamera(45,camera.aspect,.1,1e4);  // a link to a place opens there, as in frameEntityWorld
       c.position.fromArray(pose.eye);c.lookAt(new THREE.Vector3().fromArray(pose.target));c.updateMatrixWorld();return guessed=c;};
     // ?shot=1: a clean picture for `god look` (canvas over every overlay, camera from eye/at, title 'ready' once drawn).
     const shotHour=parseShotHour(location.search);
