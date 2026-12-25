@@ -63,7 +63,7 @@ const WEATHER = /* glsl */`
      rust=.7*smoothstep(.42,.95,aged*.4+run2*.28+broad*.2+mid*.12);}
     c*=1.-.45*seam;shine=1.15;
    }else if(kind<2.5){ // plaster: stains, thin cracks, places where it came off the blocks
-    float bend=(mid-.5)*.5,line=abs(oldNoise(s+bend,vec2(1.05),px)-.5),crack=(1.-smoothstep(.004+px*.5,.012+px*1.2,line))*smoothstep(.45,.62,broad)*(1.-smoothstep(.02,.07,px))*(1.-lying);
+    float bend=(mid-.5)*.42+(fine-.5)*.09,line=abs(oldNoise(s+bend,vec2(1.05),px)-.5),crack=(1.-smoothstep(.001+px*.4,.005+px,line))*(.35+.65*grit)*smoothstep(.45,.62,broad)*(1.-smoothstep(.02,.07,px))*(1.-lying);
     float off=smoothstep(.66,.69,broad*.5+mid*.38+fine*.12)*(1.-lying);vec2 b=vec2(wide/.4+.5*floor(h/.2),h/.2);vec2 j=min(fract(b),1.-fract(b))*vec2(.4,.2);
     vec3 block=vec3(.30,.26,.21)*(.8+.4*fine)*(1.-.35*(1.-smoothstep(.008,.016+px,min(j.x,j.y))));
     c*=.9+.13*runs+.07*grit;c=mix(c,block,off);c*=1.-.45*crack;edenBump=-off*.012-crack*.004+grit*.0012;edenBumpAmt=near;
