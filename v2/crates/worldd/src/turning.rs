@@ -60,16 +60,7 @@ fn tell(step: &Step) {
     measures::TILES.set_json(of.to_json());
 }
 
-/// This process's build by its pin's hash: what its launcher checked, else the program's own bytes.
-fn is_this(build: &str) -> bool {
-    if let Ok(own) = std::env::var("WORLDD_BUILD") {
-        return own == build;
-    }
-    let own = std::env::current_exe().and_then(std::fs::read);
-    own.is_ok_and(|b| to_hex(&replica::ids::sha256(&b)) == build)
-}
-
-/// This build's hash, as a pin names it.
+/// This build's hash, as a pin names it: what its launcher checked, else the program's own bytes'.
 pub fn this_build() -> Result<String, String> {
     if let Ok(own) = std::env::var("WORLDD_BUILD") {
         return Ok(own);
@@ -107,7 +98,7 @@ pub fn begin(dir: &Path, name: &str) -> Found {
         found.step = Some(step);
         return found;
     }
-    if step.world != name || !is_this(&step.build) {
+    if step.world != name || this_build().as_ref() != Ok(&step.build) {
         let why = match step.world == name {
             true => "it was asked of another build, the one named in it",
             false => "it was asked of another world",
