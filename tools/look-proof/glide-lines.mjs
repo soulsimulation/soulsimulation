@@ -1,7 +1,10 @@
 // The ways of glide.mjs, world metres: from, to, where the first picture looks (it moves along), metres a picture; `ahead`: the orbit target.
 export const LINES = {
   // the page opens at the world's own first view (`open`); after the card the camera looks the other way
-  'littlemartians-two': [{ name: 'turn', open: { eye: [-27, 12.4, 51], at: [0, 0, 18] }, from: [-27, 8, 51], to: [-27, 8, 71], look: [-10, 2, 160], step: 0.12, speed: 1 }],
+  'littlemartians-two': [
+    { name: 'stones', from: [-100, 0, 110], to: [-55, 0, 60], look: [-55, 2, 60], above: [1.7, 1.7], down: 9, step: 0.05, speed: 3, every: 15, spots: [{ at: 15 }, { at: 35 }, { at: 55 }] },
+    { name: 'stones2', from: [95, 0, -70], to: [50, 0, -20], look: [50, 2, -20], above: [1.7, 1.7], down: 9, step: 0.05, speed: 3, every: 15, spots: [{ at: 15 }, { at: 35 }, { at: 55 }] },
+    { name: 'turn', open: { eye: [-27, 12.4, 51], at: [0, 0, 18] }, from: [-27, 8, 51], to: [-27, 8, 71], look: [-10, 2, 160], step: 0.12, speed: 1 }],
   'mars-two': [
     { name: 'walk', from: [-60, 1.7, 62], to: [-12, 1.7, 22], look: [10, 1.7, 2], step: 0.12, speed: 3 },
     { name: 'drive', from: [-150, 2.4, 20], to: [-30, 2.4, 20], look: [0, 1.5, -10], step: 0.24, speed: 12 },

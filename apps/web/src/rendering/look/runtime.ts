@@ -63,7 +63,7 @@ export class LookNext {
 
   constructor(options: LookNextOptions) {
     this.options = options; this.passes = new ScenePasses(this.first, options.scene);
-    const world = (options.worlds ?? WORLD_LOOKS)[options.worldId];
+    const world = (options.worlds ?? WORLD_LOOKS)[new URLSearchParams(options.search).get('lookworld') ?? options.worldId]; // trial only
     // a phone's list counts for the shared default and the preset too, or they would reach phones by the back door
     this.layers = lookLayers(world, options.worlds ? {} : DEFAULT_LOOK).map((layer) => entryFor(options.tier, { ...layer, phone: world?.phone }));
     this.record = resolveLook(options.tier, ...this.layers);

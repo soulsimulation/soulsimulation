@@ -12,6 +12,7 @@ import { Drift } from '../ground/drift.ts';
 import { landColours, ofEarth } from '../ground/earth.ts';
 import { meets, Still, type Square } from '../ground/still.ts';
 import { GroundStones } from '../ground/stones.ts';
+import { GroundStones as MainStones } from '../ground/stones-main.ts'; // trial only: ?stones=main
 import { arrivalOver } from '../../../arrival-marks.ts';
 import { BEHIND_MS, behindCard } from '../behind-card.ts';
 import { farBy } from '../ground/far-desk.ts';
@@ -259,7 +260,7 @@ registerLookFrame({
     }
     u.uGroundOwn.value.z = skyline?.plainReady ? 0 : 1;
     if (v.stones > 0) {
-      if (!stones) { tail = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); tail.name = 'look ground tail'; tail.defines = { ...tail.defines, GROUND_TAIL: '' }; grounds.add(tail); stones = new GroundStones(tail); scene.add(stones.group); }
+      if (!stones) { tail = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); tail.name = 'look ground tail'; tail.defines = { ...tail.defines, GROUND_TAIL: '' }; grounds.add(tail); stones = new URLSearchParams(location.search).get('stones') === 'main' ? new MainStones(tail) as unknown as GroundStones : new GroundStones(tail); scene.add(stones.group); }
       stones.light(sun, direct > 0 ? Math.min(0.9, direct / (direct + rest + 0.25)) : 0, u.uGroundDust.value);
       stones.update(map, camera.position, v.stones / Math.max(1, v.coarse), v.stoneColors.map((c) => new THREE.Color(c)), wind, until);
     } else if (stones) { stones.dispose(); tail?.dispose(); stones = null; }
