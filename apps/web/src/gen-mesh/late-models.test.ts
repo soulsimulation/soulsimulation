@@ -76,6 +76,15 @@ for (const [end, c] of [['is not there (404)', '7'], ['comes after all', '8']] a
   d.holder.removeFromParent(); await d.settled(); if (c === '7') d.refuse(new Error('404')); else d.come(); await d.settled();
   assert.equal(arrivalGate.pending(), false, 'nobody else would tell the card');
 });
+test('taken away behind the card, then another of the same model comes with a later change: its load starts at once, as the first one\'s did', (t) => {
+  page(t); const a = sha('a'); late(thing(a, [0, 0, 0])); assetShown(a); dropLate(() => []); late(thing(a, [1, 0, 0]));
+  assert.equal(isEager(a), true); assert.equal(arrivalGate.pending(), true, 'and the card waits for it');
+});
+for (const [end, c] of [['is not there', '9'], ['has come', '6']] as const) test(`the same, when the first one's file ${end} only after it had gone`, async (t) => {
+  page(t); late(thing(sha(c), [0, 0, 0])); const d = await drawn(sha(c)); t.after(d.back); await d.settled();
+  d.holder.removeFromParent(); dropLate(() => []); await d.settled(); if (c === '9') d.refuse(new Error('404')); else d.come(); await d.settled();
+  late(thing(sha(c), [1, 0, 0])); assert.equal(isEager(sha(c)), true);
+});
 test('a card that has gone never comes back', async (t) => {
   page(t); assert.equal(covered(), true); arrivalMark('card-done'); await Promise.resolve(); assert.equal(covered(), false); late(thing(sha('a'), [0, 0, 0])); assert.equal(arrivalGate.pending(), false); assert.deepEqual(eagerShas(), []);
 });

@@ -167,8 +167,8 @@ export const arrivalGate = {
   left: () => [...eagerLeft, ...lateLeft],
 };
 if (typeof window !== 'undefined') (window as unknown as { __arrivalGate?: unknown }).__arrivalGate = arrivalGate;   // probes
-/** A model is in the scene (or its placeholder, when it failed): it no longer holds the arrival card. */
-export function assetShown(sha: string) { stands.add(sha); const planned = eagerLeft.delete(sha), late = lateLeft.delete(sha); if (planned && !eagerLeft.size || late && !lateLeft.size) notifyGate(); }   // each for itself: the time of the later ones may be up
+/** A model is in the scene (or its placeholder, when it failed), or its thing went before it came (`there` false): it no longer holds the arrival card. */
+export function assetShown(sha: string, there = true) { if (there) stands.add(sha); const planned = eagerLeft.delete(sha), late = lateLeft.delete(sha); if (planned && !eagerLeft.size || late && !lateLeft.size) notifyGate(); }   // each for itself: the time of the later ones may be up
 /** Whether the card still covers the world (never longer than it may wait at all, for a page that has none). */
 export const covered = () => LAZY && !cardGone && performance.now() < gateUntil;
 /** Whether it may wait for more (planLate). */
@@ -203,7 +203,7 @@ export function planLate(things: readonly { def: StoredDef; at: readonly [number
 export function dropLate(defs: () => Iterable<StoredDef | undefined>) {
   if (!latePlaces.size || !covered()) return;
   const needed = new Set<string | undefined>(); for (const d of defs()) if (d?.make.kind === 'mesh') { needed.add(d.make.asset); needed.add((d.make as LodMake).lod1); }
-  for (const sha of [...latePlaces]) if (!needed.has(sha)) { latePlaces.delete(sha); lateLeft.delete(sha); eager?.delete(sha); plannedBytes -= UNKNOWN_BYTES; }
+  for (const sha of [...latePlaces]) if (!needed.has(sha)) { latePlaces.delete(sha); lateLeft.delete(sha); eager?.delete(sha); stands.delete(sha); plannedBytes -= UNKNOWN_BYTES; }
   notifyGate();
 }
 export const isEager = (sha: string) => !LAZY || !eager || eager.has(sha) || started.has(sha);
