@@ -2341,11 +2341,44 @@ fn standing_about(t: &Town, by: &[Vec3]) -> Vec<crate::edit::safety::Who> {
     all.into_iter().enumerate().map(who).collect()
 }
 
+/// Bodies 1.8, 2 and 3 m tall on `t` where each of `who` stands and there is room, and whether the edit `r` lets each
+/// stand on as it is: one it doesn't touch stands on unasked, any other is placed again as the edit's commit places it.
+fn stand_on(
+    t: &Town,
+    r: &Rebuilt,
+    who: &[crate::edit::safety::Who],
+) -> Vec<(crate::mover::Body, bool)> {
+    use replica::kinds::sizes::Build;
+    let mut out = Vec::new();
+    for (w, height_mm) in who.iter().flat_map(|w| [1_800, 2_000, 3_000].map(|h| (w, h))) {
+        let build = Build {
+            height_mm,
+            ..Build::STANDARD
+        };
+        let (at, frame) = (w.pose.position, w.pose.frame);
+        let on = &t.surfaces[&frame.node];
+        let Ok(b) = on.place_built(w.body, frame, at, Quat::IDENTITY, build) else {
+            continue;
+        };
+        let family = replica::bodies::Family {
+            name: Name::new("souls:humanoid").unwrap(),
+            resources: Vec::new(),
+        };
+        let mut ctl = crate::controller::Controller::new();
+        ctl.add_built(family, b, build).unwrap();
+        let basis = ctl.build_basis(b.id).unwrap();
+        let stays = !r.affects(&basis, t.ground) || r.prepare_rebinds(&[basis], t.ground).is_ok();
+        out.push((b, stays));
+    }
+    out
+}
+
 /// #10130: many things of the world `text` in one edit, of every sort that stands on its open ground (buildings, roads,
 /// fences, small things), all over it or about one place: taken away, then brought back, `rounds` times with `sizes`
 /// things in turn. Before each the edit's guard, on the ground it kept, judges who stands about them as one on the
-/// ground built whole does; after each the town equals one built whole from the same tree, in every body size. Gives
-/// what differs. No count of things or buildings builds an edit's ground whole.
+/// ground built whole does, and the commit lets those stand on who stand the same on that ground ([`stand_on`]); after
+/// each the town equals one built whole from the same tree, in every body size. Gives what differs. No count of things
+/// or buildings builds an edit's ground whole.
 fn groups_away_and_back(
     (world, text): (&str, &str),
     (rounds, seed): (usize, u64),
@@ -2426,17 +2459,28 @@ fn groups_away_and_back(
             }
             let why = r.why;
             local += usize::from(!r.whole() && r.whole_classes().is_empty());
+            let stand = stand_on(&t, &r, &who);
             t.install(r, &p).expect("the ground is installed");
             let mut anew = whole_of(&t);
+            for (b, stays) in &stand {
+                if *stays != anew.relocate(b).is_ok_and(|now| now.pose == b.pose) {
+                    let (at, tall) = (b.pose.position, b.height_mm);
+                    wrong.push(format!(
+                        "{world} {round} {what}: {tall} mm at {at:?} stays {stays}"
+                    ));
+                }
+            }
             let d = differences(&mut t, &mut anew, 60);
             println!(
-                "{world} {round}: {many} {} {what} in {ms:.0} ms, {cut}, whole: {why:?}, {unsafe_} of {} unsafe, {} differences",
+                "{world} {round}: {many} {} {what} in {ms:.0} ms, {cut}, whole: {why:?}, {unsafe_} of {} unsafe, {} of {} can't stand on, {} differences",
                 if spread {
                     "all over"
                 } else {
                     "about one place"
                 },
                 who.len() * kept.len(),
+                stand.iter().filter(|(_, stays)| !stays).count(),
+                stand.len(),
                 d.len()
             );
             let said = |d: String| format!("{world} {round} {what}: {d:.300}");
