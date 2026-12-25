@@ -98,3 +98,16 @@ test('#9802: who holds, who let go and stands there, and when: kept between ques
  r.receive({t:'snapshot',s:{nodes:[node('ground',null),node('a','ground'),node('b','ground')],removed:[]}});
  assert.deepEqual(asks(1250000),[[null,null],[null,null]],'a new whole copy knows of no hold');assert.equal(ends('b',2000000),null);
 });
+test('samples in any order are kept in order of time, a later word on a moment in place of the earlier, and a new one looks at the end only (#8116)',()=>{
+ const kept=(r:RecordedCarry)=>(r as unknown as {samples:Map<string,SampleRec[]>}).samples.get('load')!;
+ let seed=7;const random=()=>(seed=seed*48271%2147483647)/2147483647;
+ for(let round=0;round<50;round++){
+  const r=base(),said=Array.from({length:60},(_,i)=>tick('load',Math.floor(random()*40)*10000,i));
+  for(let i=0;i<said.length;i+=7)r.receive(part({to:400000,samples:said.slice(i,i+7)}));
+  const want=[...new Map(said.map(s=>[s[3],s]))].sort((a,b)=>a[0]-b[0]).map(([,s])=>s);
+  assert.deepEqual(kept(r),want);
+ }
+ const r=base();let reads=0;
+ r.receive(part({samples:Array.from({length:900},(_,i)=>new Proxy(tick('load',i*1000,i),{get:(t,k)=>{if(k==='3')reads++;return Reflect.get(t,k);}}))}));
+ assert(kept(r).length===900&&reads<900*8,`${reads} reads of a time for 900 samples`);
+});
