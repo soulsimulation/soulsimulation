@@ -561,6 +561,7 @@ impl Measures {
         HISTORY_COPIES.json(&mut o);
         HISTORY_KEPT.json("history_kept", &mut o);
         KEPT_WORDS.json("kept_words", &mut o);
+        TILES.json("tiles", &mut o);
         CREATOR.json("creator", &mut o);
         EDIT_CHECKS.json(&mut o);
         ACTIVITIES.json("activities", &mut o);
@@ -1436,6 +1437,9 @@ pub static WORLD_BACKUP: Stream = Stream(Mutex::new(String::new()));
 /// back until the removal list is mended, and in how many places the files are damaged that no start has filled;
 /// `worldd::words::tell`). No field where nothing was ever damaged.
 pub static KEPT_WORDS: Stream = Stream(Mutex::new(String::new()));
+/// #10197: what was asked of a world made before its tiles were kept in blocks, and what came of it (`tiles` in
+/// `health.json`; `supervisor::tiles`). No field where nothing was ever asked.
+pub static TILES: Stream = Stream(Mutex::new(String::new()));
 /// R17: the history archive's open (its header, bundle index and public history), as [`SHIPPING`].
 pub static ARCHIVE: Stream = Stream(Mutex::new(String::new()));
 /// R17: the creator's record in the directory, as [`SHIPPING`]. While it is degraded, edits fail closed.
