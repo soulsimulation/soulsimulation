@@ -775,13 +775,13 @@ fn placed(tree: &Tree, body: Id) -> R<(Frame, Vec3)> {
 
 /// The way a body in `frame` faces, in its own pose's axes ([`e4::Ask::ahead`]): in a slot of a thing, that slot's front.
 fn ahead_in(tree: &Tree, entries: &Json, frame: Frame) -> Vec3 {
-    let seat = || {
+    let slot_facing = || {
         let n = tree.node(tree.handle(frame.node)?)?;
         let entry = crate::acts::entry_in(entries, tree, &n)?;
         let yaw = replica::kinds::defined::slot_yaw(n.fields(), &entry, frame.slot?);
         sim::slots::slot_front(yaw).ok()
     };
-    seat().unwrap_or(e4::AHEAD)
+    slot_facing().unwrap_or(e4::AHEAD)
 }
 
 /// The reach of a body of class `size` (the standard when `None`) at a place of `tree` at world time `at`: a form's
@@ -1338,7 +1338,7 @@ mod tests {
     fn a_body_in_a_slot_faces_the_way_of_the_slot() {
         let chair = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
         let tree = Tree::start(chair, Name::new("test:chair").unwrap());
-        let entries = r#"{"test:chair":{"slots":{"seat":{},"side":{"yaw_mdeg":90000}}}}"#;
+        let entries = r#"{"test:chair":{"slots":{"place":{},"side":{"yaw_mdeg":90000}}}}"#;
         let entries = replica::rules::json::parse(entries).unwrap();
         let ahead = |slot| ahead_in(&tree, &entries, Frame { node: chair, slot });
         assert_eq!(ahead(None), e4::AHEAD);
