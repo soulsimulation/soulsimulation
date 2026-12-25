@@ -89,3 +89,10 @@ test('a world of one storey: the rule comes on once, when the last floor is know
   for (let i = 0; i < 5; i++) assert.equal(w.frame(), true, 'a new lamp being asked does not switch it');
   w.living.dispose(); assert.equal(underRoofs(), false);
 });
+test('the whole record is looked through once, however long a high lamp stays undrawn', (t) => {
+  const all: [string, number, number][] = [['a', 0, 0], ['far', 40, 6], ...Array.from({ length: 200 }, (_, i): [string, number, number] => [`g${i}`, 60, 0])];
+  const w = streamed(t, all, false, (id) => id === 'a'); let reads = 0; const def = w.layer.model.resolvedDef; w.layer.model.resolvedDef = () => { reads++; return def(); };
+  w.frame(); assert.equal(reads, all.length, 'the first scan: each light once');
+  for (let i = 0; i < 20; i++) { w.layer.seq++; assert.equal(w.frame(), false, 'one floor still unknown'); }
+  assert.equal(reads, all.length + 20, 'later scans: the drawn lamp alone'); w.living.dispose();
+});

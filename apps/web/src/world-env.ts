@@ -231,6 +231,8 @@ export class GodWorldLiving {
   private based=false;
   /** Has the world a light on an upper storey? Null until every light's floor is known; once true it stays so for the visit. */
   private storeys:boolean|null=null;
+  /** The lights standing high whose floor isn't known yet, undrawn and unlit ones too. Null until the first scan has listed them. */
+  private waiting:Set<string>|null=null;
   private bounds:NightBounds|null=null;
   private moveVersion=0;
   private sourceScans=0;
@@ -267,23 +269,14 @@ export class GodWorldLiving {
   private readonly peek = (x: number, z: number) => this.layer.groundPeek ? this.layer.groundPeek(x, z) : this.layer.groundAt(x, z);
   /** The roof rule (UNDER_ROOF_GLSL) runs at night, in a world with no light on an upper storey. */
   private get roofed() { return nightLightStrength() > 0 && this.storeys === false; }
-  /** Answers `storeys` from all the world's lights, drawn or not, lit or not. One standing high whose floor nobody has asked
-   *  yet, or whose ground isn't drawn, leaves it open. A strand never paints a storey's layer. */
+  /** Answers `storeys` once no light standing high waits for its floor any more; a strand never paints a storey's layer. */
   private judgeStoreys(m: ModelLike) {
-    if (this.storeys) return;
-    if (this.sourcePools.some((s) => s.layer)) { this.storeys = true; return; }
-    if (this.storeys === false) return;
-    for (const key of this.floorQueue.keys()) if (!this.floors.has(key)) return;
-    const asked = new Set([...this.floors.keys()].map((key) => key.slice(0, key.lastIndexOf('|', key.lastIndexOf('|', key.lastIndexOf('|') - 1) - 1))));
-    let open = false;
-    const read = () => { for (const e of m.entities.values()) {
-      const def = m.resolvedDef(e.def); if (!defLights(def?.components).length || isStrand(e.def, def?.tags) || def?.tags?.includes('recorded-item')) continue;
-      const p = m.worldPose(e), ground = this.peek(p.x, p.z) ?? 0, holder = e.in && e.in.parent !== 'world' ? m.entities.get(e.in.parent) : undefined;
-      if (holder && m.worldPose(holder).y - ground > UPPER_STOREY) { this.storeys = true; return; }
-      if (p.y - ground > UPPER_STOREY && !asked.has(e.id)) open = true;
-    } };
-    if (m.readPass) m.readPass(read); else read();
-    if (this.storeys === null && !open) { this.storeys = false; this.based = false; }
+    if (this.sourcePools.some((s) => s.layer)) this.storeys = true;
+    if (this.storeys !== null || !this.waiting) return;
+    for (const key of this.floors.keys()) this.waiting.delete(key.slice(0, key.lastIndexOf('|', key.lastIndexOf('|', key.lastIndexOf('|') - 1) - 1)));
+    for (const id of this.waiting) if (!m.entities.has(id)) this.waiting.delete(id);
+    if (this.waiting.size || [...this.floorQueue.keys()].some((key) => !this.floors.has(key))) return;
+    this.storeys = false; this.based = false;
   }
   /** Each pool's base for the roof rule, or null where it doesn't run. */
   private roofBases(): number[] | null {
@@ -383,8 +376,10 @@ export class GodWorldLiving {
     this.sourceScans++;
     const portable=new Map<string,{index:number;halo:number;at:readonly number[]}[]>();
     const candidates = (this.layer.lightCandidates?.() as Iterable<ModelLike['entities'] extends Map<string, infer E> ? E : never> | null | undefined) ?? m.entities.values();   // PERF-STREAM: the drawn things only under streaming
+    const waiting = this.waiting ? null : new Set<string>(), visited = new Set<string>();
     const scan = () => { for (const e of candidates) {
       if (e.state?.on === false || e.state?.lit === false) continue; // switched off, or a fire or candle put out
+      if (waiting) visited.add(e.id);
       const def = m.resolvedDef(e.def), components = def?.components, lights = defLights(components);
       // W2: any lighthouse sweeps its beams at night from its lantern room (near the top of its box)
       if (def?.tags?.includes('lighthouse')) { const p = m.worldPose(e), h = (def.size?.box?.[1] ?? 16) * (p.s ?? 1); beacons.push([p.x, p.y + h * 0.83, p.z]); }
@@ -426,6 +421,7 @@ export class GodWorldLiving {
       const floor = moving ? null : held !== null && held - ground > UPPER_STOREY ? held
         : p.y - ground > UPPER_STOREY ? this.floorAt(e.id, p.x, p.y, p.z, usedFloors) : null;
       const upper = floor !== null;
+      if (waiting && !upper && !moving && !strandDef && p.y - ground > UPPER_STOREY) waiting.add(e.id);
       for (const [i, light] of lights.entries()) {
         if (light.on === false) continue;
         const at = light.at, dx = (at?.[0] ?? 0) * scale, dz = (at?.[at.length - 1] ?? 0) * scale;
@@ -442,7 +438,17 @@ export class GodWorldLiving {
         }
       }
     } };
-    if (m.readPass) m.readPass(scan); else scan();
+    // the first scan also lists the lights it passed over (undrawn or unlit), for the roof rule: once, and never again
+    const listRest = () => { for (const e of m.entities.values()) {
+      if (visited.has(e.id)) continue;
+      const def = m.resolvedDef(e.def); if (!defLights(def?.components).length || isStrand(e.def, def?.tags) || def?.tags?.includes('recorded-item')) continue;
+      const p = m.worldPose(e), ground = this.peek(p.x, p.z) ?? 0, holder = e.in && e.in.parent !== 'world' ? m.entities.get(e.in.parent) : undefined;
+      if (holder && m.worldPose(holder).y - ground > UPPER_STOREY) { this.storeys = true; return; }
+      if (p.y - ground > UPPER_STOREY) waiting!.add(e.id);
+    } };
+    const read = () => { scan(); if (waiting && !upperPools.length) listRest(); };
+    if (m.readPass) m.readPass(read); else read();
+    if (waiting) this.waiting = waiting;
     for (const key of this.floors.keys()) if (!usedFloors.has(key)) { this.floors.delete(key); this.floorSpots.delete(key); this.floorQueue.delete(key); }
     storeyLayers(upperPools);
     const bounds = worldNightBounds(m.constants?.extent, m.ground?.().extent);
