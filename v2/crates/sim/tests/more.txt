@@ -1,0 +1,126 @@
+
+/// RdT2: one walker exactly on each end of every link taken in turns, each on its way to beyond the other end.
+#[test]
+fn rdt_both_ends_taken() {
+    use sim::links::turns::narrow;
+    let (t0, _) = town();
+    let links: Vec<_> = t0.buildings.iter().flat_map(|b| b.links.iter())
+        .filter(|l| l.ends.iter().all(Option::is_some) && l.blocked.is_none()).cloned().collect();
+    let mut tally: BTreeMap<String, [usize; 6]> = BTreeMap::new();
+    for l in links {
+        let e = [l.ends[0].unwrap(), l.ends[1].unwrap()];
+        // Goals on either floor, 1.5 to 3 m from the end, wherever a body can stand.
+        let goals = |t: &Town, e: &sim::links::End| -> Vec<Vec3> {
+            let m = e.middle();
+            let mut v = Vec::new();
+            for r in [1_500_000i64, 2_200_000, 3_000_000] {
+                for (x, z) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
+                    let p = Vec3::new(m.x + x * r, m.y, m.z + z * r);
+                    if let Some(s) = t.surfaces.get(&e.floor)
+                        && let Ok(b) = s.place(id(0), Frame { node: e.floor, slot: None }, p, Quat::IDENTITY)
+                        && dist(b.pose.position, p) < 100_000 { v.push(b.pose.position); }
+                }
+            }
+            v
+        };
+        let (ga, gb) = (goals(&t0, &e[1]), goals(&t0, &e[0]));
+        for (i, (to_b, to_a)) in ga.iter().zip(gb.iter()).enumerate().take(4) {
+            for ladder in [true] {
+                let (mut t, _) = town();
+                let mut c = Runner::new(TICK);
+                let mut lad = Ladder::new();
+                let mut on = [i64::MAX; 2];
+                let mut fits = true;
+                for (k, (from, to, goal)) in [(e[0], e[1], *to_b), (e[1], e[0], *to_a)].into_iter().enumerate() {
+                    let m = from.middle();
+                    let near = if k == 0 { *to_a } else { *to_b };
+                    let gone = Vec3::new(m.x + (near.x - m.x).signum() * 300_000, m.y, m.z + (near.z - m.z).signum() * 300_000);
+                    if let Some(s) = t.surfaces.get(&from.floor)
+                        && let Ok(b) = s.place(id(50 + k as u64), Frame { node: from.floor, slot: None }, gone, Quat::IDENTITY)
+                    { c.add_body(humanoid(), b).expect("a body"); c.stay(id(50 + k as u64)); } else { fits = false; break }
+                    let side = Vec3::new(near.x + 600_000 * (near.z - m.z).signum(), near.y, near.z + 600_000 * (near.x - m.x).signum());
+                    let m = side;
+                    let Some(s) = t.surfaces.get(&from.floor) else { fits = false; break };
+                    let Ok(body) = s.place(id(1 + k as u64), Frame { node: from.floor, slot: None }, m, Quat::IDENTITY) else { fits = false; break };
+                    let Ok(legs) = walk(&mut c, &mut t, body, SPEED, to.floor, goal) else { fits = false; break };
+                    if legs[0].link != Some(l.id) { fits = false; break }
+                    on[k] = dist(body.pose.position, legs[0].to);
+                    lad.add(id(1 + k as u64), id(1 + k as u64), SPEED, to.floor, goal, legs);
+                }
+                let row = tally.entry(format!("{:?} narrow {}", l.kind, narrow(&l))).or_default();
+                if !fits { row[5] += 1; continue; }
+                let mut ticks = 0;
+                while ticks < 12_000 && !lad.done(&c) { lad.step(&mut c, &mut t).expect("steps"); ticks += 1; }
+                let done = (1..=2).filter(|k| arrived(&c, id(*k)).is_some()).count();
+                let still = (1..=2).filter(|k| c.running(id(*k))).count();
+                row[0] += 1; row[1] += done; row[2] += still; row[3] += 2 - done - still; row[4] = row[4].max(ticks);
+                if done < 2 || ticks > 600 {
+                    println!("RDT T {:?} {} width {} goal {i} both ends taken, from the ends {on:?} um: arrived {done} standing {still} ticks {ticks}", l.kind, show(l.id), l.width);
+                }
+            }
+        }
+    }
+    for (k, r) in tally { println!("RDT T total {k}: pairs {} arrived {} standing {} ended {} longest {} ticks, no fit {}", r[0], r[1], r[2], r[3], r[4], r[5]); }
+}
+
+/// TRIAL: a few up and a few down, again and again in one world, each time to the places of those across.
+#[test]
+#[ignore]
+fn n42_few_on_the_stair() {
+    for n in [2usize, 3, 4, 5, 6, 8, 10, 14] {
+        let outs: Vec<(usize, usize, i64, usize)> = std::thread::scope(|sc| {
+            let hs: Vec<_> = (0..4u64).map(|w| sc.spawn(move || {
+                let mut o = Vec::new();
+                for seed in (0..240u64).filter(|s| s % 4 == w) { o.push(few(seed, n)); }
+                o
+            })).collect();
+            hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        println!("N42F {n} up {n} down: walks {} lost {} still going {} in {} starts, starts with a loss {} of {} last {}", outs.iter().map(|o| o.0).sum::<usize>(), outs.iter().map(|o| o.1).sum::<usize>(), outs.iter().map(|o| o.3).sum::<usize>(), outs.iter().filter(|o| o.3 > 0).count(), outs.iter().filter(|o| o.1 > 0).count(), outs.len(), outs.iter().map(|o| o.2).max().unwrap());
+    }
+}
+
+fn few(seed: u64, n: usize) -> (usize, usize, i64, usize) {
+    let (mut t, nodes) = town();
+    let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
+    let l = t.buildings.iter().flat_map(|b| b.links.iter()).find(|l| l.kind == Kind::Stairs).expect("the stair").clone();
+    let (mut down, mut up) = (spots(&t, f0), spots(&t, f1));
+    // Near the stair's ends: they meet there.
+    let end = |k: usize| l.ends[k].unwrap();
+    let k0 = usize::from(end(0).floor != f0);
+    let (e0, e1) = (end(k0).middle(), end(1 - k0).middle());
+    let d = |a: Vec3, b: Vec3| i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2);
+    down.sort_by_key(|p| d(*p, e0)); up.sort_by_key(|p| d(*p, e1));
+    down.truncate(4 * n); up.truncate(4 * n);
+    let mut s = Seed(seed + 1);
+    shuffle(&mut down, &mut s);
+    shuffle(&mut up, &mut s);
+    let mut c = Runner::new(TICK);
+    let mut ladder = Ladder::new();
+    for k in 0..n as u64 {
+        for (who, from, to, at, goal) in [(id(1 + k), f0, f1, down[k as usize], up[k as usize]), (id(101 + k), f1, f0, up[k as usize], down[k as usize])] {
+            let body = stand(&t, who, from, at);
+            let legs = walk(&mut c, &mut t, body, SPEED, to, goal).unwrap_or_else(|e| panic!("no plan: {}: {}", e.name, e.detail));
+            ladder.add(who, who, SPEED, to, goal, legs);
+        }
+    }
+    let mut last = 0;
+    for tick in 0..12_000 {
+        if ladder.done(&c) { break; }
+        ladder.step(&mut c, &mut t).unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+        last = tick;
+    }
+    let lost = (0..n as u64).flat_map(|k| [id(1 + k), id(101 + k)]).filter(|w| !matches!(c.ended.get(w), Some((_, replica::host::Progress::Done)))).count();
+    let on: Vec<Id> = (0..n as u64).flat_map(|k| [id(1 + k), id(101 + k)]).filter(|w| c.ended.get(w).is_none()).collect();
+    if !on.is_empty() {
+        let mut o = format!("N42G seed {seed}, {n} each way, ends at {e0:?} and {e1:?}, still going at tick {last}:");
+        for w in &on {
+            let p = c.controller.body(*w).map(|b| b.pose.position);
+            let g = ladder.log.iter().filter(|r| r.who == *w).map(|r| (r.at / 1_000_000, r.rung.name())).collect::<Vec<_>>();
+            o += &format!("\n   {w:?} at {p:?} rungs {} last {:?}", g.len(), g.iter().rev().take(3).collect::<Vec<_>>());
+        }
+        let near: Vec<_> = c.controller.bodies().filter(|b| !on.contains(&b.id)).map(|b| b.pose.position).filter(|p| d(*p, e0) < 4_000_000_000_000 || d(*p, e1) < 4_000_000_000_000).collect();
+        println!("{o}\n   at rest within 2 m of an end: {near:?}");
+    }
+    (2 * n, lost, last, on.len())
+}

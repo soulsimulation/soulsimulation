@@ -107,6 +107,8 @@ pub const CROWD: usize = 3;
 pub const CROWD_AT: i64 = 1_500_000;
 /// A walker without leave keeps this far from a narrow link's near end, µm: its mouth is for the walker let in.
 pub const KEEP: i64 = 400_000;
+/// One without leave that stands on the end itself, nobody near and no way back known, leaves it after this, µs (#10258).
+const ON_END: Micros = 1_000_000;
 /// A walker without leave stands behind a waiting body for the same link this near and nearer the end, µm.
 pub const BEHIND: i64 = 700_000;
 /// A granted standing spot is reached within this, µm (N9).
@@ -311,6 +313,8 @@ pub struct Route {
     look_after: Micros,
     /// Where it last landed from a link.
     landed: Option<Vec3>,
+    /// Ticks in a row it has waited on its link's very end ([`ON_END`]).
+    on_end: u32,
     /// Ticks in all, on this route, a walk to its own spot was held near it by the crowd (A2-4).
     crowd: u32,
     /// Ticks in all, on this route, a walk that may end short only near its goal was kept farther off by the crowd
@@ -380,6 +384,7 @@ impl Route {
             by_ends: false,
             look_after: Micros::MIN,
             landed: None,
+            on_end: 0,
             crowd: 0,
             kept: 0,
             arrive: AT_GOAL,
@@ -1143,6 +1148,7 @@ impl Skill for Route {
                     .unwrap_or(own)
             };
             let (off, end) = mouth([p.x, p.z]);
+            self.on_end = if off == 0 { self.on_end + 1 } else { 0 };
             // Out of the mouth: away from the end; standing on it (a gap of 0, the closest case, #7664: it reached
             // the end in the tick another was let in from the far one), back the way it came, else away from the
             // nearest body, else to where the ground is, so the one let in never lands on it.
@@ -1162,6 +1168,10 @@ impl Skill for Route {
                     .or_else(|| {
                         // A new route, and nobody near: the side the ground lets it go farthest to, first away from
                         // where the link leads. Else two of them, one on each end of a stair, stand there for ever.
+                        // Not at once: one alone is let in from there within a tick or two.
+                        if i64::from(self.on_end) * self.tick < ON_END {
+                            return None;
+                        }
                         let on = self.legs.get(self.leg + 1)?.to;
                         let back = [p.x - on.x, p.z - on.z];
                         let (l, half) = (len(back), self.speed / 2);
