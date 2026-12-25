@@ -422,6 +422,7 @@ impl Clock {
     }
 
     /// `ones` written as one part through their map, or none of them.
+    #[allow(clippy::disallowed_methods)]
     fn write_several(
         &mut self,
         (ones, souls): (Vec<One>, Vec<Who>),
@@ -442,7 +443,9 @@ impl Clock {
         }
         let (landing, many) = (self.landing(crews), ones.len());
         let (mut stand, mut all, mut lens) = (Vec::new(), Vec::new(), Vec::new());
+        let t0 = std::time::Instant::now();
         let mut after = self.replica.frozen();
+        let copied = t0.elapsed();
         let mut ones = ones.into_iter();
         while let Some(one) = ones.next() {
             let why = match self.writes_after(&one, &mut after, &landing, now) {
@@ -474,7 +477,14 @@ impl Clock {
                 (None, One::Held(id)) => self.held_back.push((id, Ok(None))),
             }
         }
+        let all_out = t0.elapsed();
         drop(after);
+        if let Ok(path) = std::env::var("N9_COPIES") {
+            use std::io::Write;
+            let line = format!("{many} {} {} {}\n", copied.as_micros(), all_out.as_micros(), t0.elapsed().as_micros());
+            let file = std::fs::OpenOptions::new().create(true).append(true).open(path);
+            let _ = file.and_then(|mut f| f.write_all(line.as_bytes()));
+        }
         if stand.len() < many {
             return Err(Unwritten {
                 again: stand,
