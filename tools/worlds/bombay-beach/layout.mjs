@@ -45,11 +45,6 @@ export const YARDS = STREETS.slice(1).map(([, s1], j) => inOne(AVENUES.slice(1).
   const [x0, z0] = at(AVENUES[i][1] + GRAVEL_AT, STREETS[j][1] + GRAVEL_AT), [x1, z1] = at(e1 - GRAVEL_AT, s1 - GRAVEL_AT), by = (v) => Math.sin(v / 9) * 0.15 + Math.sin(v / 23 + i) * 0.2, some = (a, b) => Array.from({ length: 6 }, (_, k) => a + ((b - a) * k) / 6);
   return [...some(x0, x1).map((x) => [r1(x), r1(z0 + by(x))]), ...some(z0, z1).map((z) => [r1(x1 + by(z)), r1(z)]), ...some(x1, x0).map((x) => [r1(x), r1(z1 + by(x))]), ...some(z1, z0).map((z) => [r1(x0 + by(z)), r1(z)])];
 })));
-/** The same gravel along the far side of the town's outer streets, open where Avenue A comes in from the highway. */
-export const VERGE = (() => {
-  const near = (d) => [[W + GRAVEL_AT, N - d], [E + d, N - d], [E + d, S + d], [W - d, S + d], [W - d, N - GRAVEL_AT]], far = dense(near(11), 24);
-  return [...near(GRAVEL_AT), ...far.map(([x, z], i) => [x + Math.sin(i * 1.9) * 1.1, z + Math.sin(i * 2.6 + 1) * 1.1]).reverse()].map(([x, z]) => at(x, z).map(r1));
-})();
 export const avenueX = (id) => TOWN[0] + AVENUES.find(([a]) => a === id)[1];
 export const streetZ = (id) => TOWN[1] + STREETS.find(([a]) => a === id)[1];
 
@@ -281,3 +276,19 @@ export function clip(path, [x0, z0, x1, z1]) {
 export const NEAR_FLATS = [[-1880, 1500], [-1060, 1500], [-1010, 1190], [-860, 1000], [-600, 860], [-250, 760], [-250, 1500], ...COAST.filter(([x]) => x > -1880 && x < -250).map(([x, z]) => [x, z - 45]).reverse()];
 /** The beach where the world's bounds cut it, carried on past them. */
 export const FAR_BEACH = BEACH_GROUND.filter(([x]) => x < -1900);
+
+// --- the open ground between the highway, the town and the beach ----------------------------------------------------------
+const HIGHWAY_EDGE = WIDTH.highway / 2 - 0.4, STREET_EDGE = WIDTH.street / 2 - 0.3, WORLD_WEST = STAGES.first[0] - 4;
+/** The highway from the west edge of the world to where the town is out of sight: before Avenue A comes in, and after it. */
+const [BEFORE_A, AFTER_A] = (() => { const at_ = (x) => { const i = HIGHWAY.findIndex((p) => p[0] > x), [a, b] = [HIGHWAY[i - 1], HIGHWAY[i]]; return [x, a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0])]; }, a = HIGHWAY.findIndex((p) => p[0] === ENTRY.at(-1)[0]);
+  return [[at_(WORLD_WEST), HIGHWAY[a]], [HIGHWAY[a], HIGHWAY[a + 1], HIGHWAY[a + 2], at_(-1400)]]; })();
+/** Where it runs out: far east of the town, and under the first of the flats. */
+export const OPEN_END = [[-1250, 130], [-1030, 480], [-960, 800], [-930, 1000], [-960, 1250], [-1000, 1480], [-1060, 1590], [-1300, 1602], [-1600, 1594], [WORLD_WEST, 1580]];
+/** It is one outline: up the east side of Avenue A, along the highway, round far outside, back along the highway, down the other side of the avenue and round the town, always as far as the asphalt. */
+export const OPEN_GROUND = (() => {
+  const [x0, z0] = TOWN_BOX[0], [x1, z1] = TOWN_BOX[1], e = STREET_EDGE, after = right(AFTER_A, HIGHWAY_EDGE), before = right(BEFORE_A, HIGHWAY_EDGE), meets = (x) => before[1][1] + (x > x0 ? 2 : 1);
+  return [[x0 + e, z0 - e], [x0 + e, ENTRY[1][1]], [ENTRY.at(-1)[0] + e, meets(x0 + e)], ...after.slice(1), ...OPEN_END, before[0], [ENTRY.at(-1)[0] - e, meets(x0 - e)], [x0 - e, ENTRY[1][1]], [x0 - e, z0], [x0 - e, z1 + e], [x1 + e, z1 + e], [x1 + e, z0 - e]].map((p) => p.map(r1));
+})();
+/** And a strip of it beyond the highway, as far as the railway. */
+export const OPEN_NORTH = [...right([...BEFORE_A, ...AFTER_A.slice(1)], -HIGHWAY_EDGE), ...right([...BEFORE_A, ...AFTER_A.slice(1)], -40).reverse()].map((p) => p.map(r1));
+export const OPEN_NORTH_END = right([...BEFORE_A, ...AFTER_A.slice(1)], -40).map((p) => p.map(r1));

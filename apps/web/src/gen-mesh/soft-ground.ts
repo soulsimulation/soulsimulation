@@ -45,6 +45,8 @@ export function softSides(poly: V2[], whole = '', out = ''): { fade: [V2, V2][];
   });
   return { fade, past };
 }
+/** The pieces of the line a ground runs out toward (`end`: 2 to 40 points), where that is not its own sides. */
+export const softEnd = (v: unknown): [V2, V2][] | null => { const l = Array.isArray(v) ? v.filter((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) as V2[] : []; return l.length > 1 && l.length <= 40 ? l.slice(1).map((b, i): [V2, V2] => [l[i], b]) : null; };
 const reachOf = (x: number, z: number, [p, q]: [V2, V2]): number => { const vx = q[0] - p[0], vz = q[1] - p[1], n = vx * vx + vz * vz, t = n ? Math.max(0, Math.min(1, ((x - p[0]) * vx + (z - p[1]) * vz) / n)) : 0, a = x - p[0] - vx * t, b = z - p[1] - vz * t; return a * a + b * b; };
 /** How far a point is from them, at most `EDGE_M`; that far from an outline that fades nowhere. Asked for thousands of
  *  points, so each block of `BLOCK_M` keeps the pieces that can be nearest to a point in it. */
@@ -187,7 +189,7 @@ const COLOUR = /* glsl */`
     float rag = (softNoise(at / 1.9 + vec2(3.0, 0.0)) - 0.5) * 1.7 + (softNoise(at / 0.45) - 0.5) * 1.5 + (softNoise(at / 0.13) - 0.5) * (1.0 - smoothstep(0.03, 0.12, m));
     float bald = has < 0.45 ? 99.0 : (length(o / vec2(2.5, 1.15)) - 1.0) * 1.1, line = away - 1.8 + rag * 0.6, w = 0.03 + m, thick = 0.3 + 0.7 * smoothstep(-0.4, 0.5, bald + rag * 0.6);   // fewer stones on a bald place, never none
     edge = smoothstep(-w, w, line); softHigh += uWet.w * (0.03 * smoothstep(-0.02, 0.22, line) + 0.012 * thick);
-    float brim = smoothstep(-0.25, 0.0, line) * (1.0 - smoothstep(0.1, 0.5, line)); vec2 g = softGrit(at + vec2(0.0, 5.3), 9.0, m, uWet.w * (0.2 + 0.7 * brim) * thick), k = softGrit(at + vec2(2.7, 0.0), 21.0, m, uWet.w * 0.75 * thick);
+    float brim = step(uSoft.x, 10.0) * smoothstep(-0.25, 0.0, line) * (1.0 - smoothstep(0.1, 0.5, line)); vec2 g = softGrit(at + vec2(0.0, 5.3), 9.0, m, uWet.w * (0.2 + 0.7 * brim) * thick), k = softGrit(at + vec2(2.7, 0.0), 21.0, m, uWet.w * 0.75 * thick);
     if (k.x > 0.1) softShell = vec2(max(softShell.x, 0.6 * k.x), k.y);
     if (g.x > 0.1) softShell = vec2(max(softShell.x, 0.85 * g.x), g.y);
     softHigh += 0.012 * g.x + 0.004 * k.x;
@@ -202,7 +204,7 @@ const COLOUR = /* glsl */`
   if (uWet.x > 0.0) away += uWet.x * ((softNoise(vSoftAt.xz / 2.7 + vec2(0.0, 15.0)) - 0.5) * 2.2 + (softNoise(vSoftAt.xz / 0.7) - 0.5) * 0.7);   // the last wave ran out farther here than there
   diffuseColor.a = smoothstep(0.1, 0.9, away / uSoft.x + (patches - 0.5) * 0.9 + (wide - 0.5) * 0.3) * smoothstep(0.0, 0.15, away / uSoft.x)
     * smoothstep(0.1, 0.9, vColor.g * ${EDGE_M}.0 / 45.0 + (patches - 0.5) * 0.9 * step(vColor.g, 0.9)) * smoothstep(0.0, 7.0, vColor.g * ${EDGE_M}.0) * worn;
-  if (uWet.w > 0.0) diffuseColor.a = mix(diffuseColor.a, edge, uWet.w);
+  if (uWet.w > 0.0) diffuseColor.a = mix(diffuseColor.a, edge, uWet.w * step(uSoft.x, 10.0));   // where it begins over many metres there is no heap's edge
 }`;
 /** What stands up from it takes the light: from its height at the points beside this one, as a bump map does. */
 const LIGHT = /* glsl */`

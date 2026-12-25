@@ -60,9 +60,9 @@ const BANK_EDGE = 4;
 const thick = { cluster: 0.6, veins: 0.1, minHeight: 0.8, maxHeight: 2.6, grass: 4 };
 /** The open ground is the page's `clay`, the camp's with it, so no edge shows between them. Pale land lies only below the old shore:
  *  grey flats, whiter toward the water, dried salt in broken streaks along it. */
-const TONE = { dark: '#6f6a58', flat: '#aba79d', beach: '#bcc0c2', salt: '#d6dad9', wet: '#7d776b', mud: '#877c6d', weed: '#6d6b5b', worn: '#bfb6aa', shell: '#e0e6ea', yard: '#a59d92', stone: '#c2beb6', burnt: '#554c43', ash: '#b4aea4' };
-/** The sea: a muted blue, dark from above; nothing of its bed shows. Far out it is as pale as the haze over it. */
-const SEA = '#17527a', SEA_FAR = '#5b7a8c', SEA_SHALLOW = '#6f7f6c';
+const TONE = { dark: '#6f6a58', flat: '#9d9b96', beach: '#afb4b8', salt: '#c8ccce', wet: '#7d776b', mud: '#7e766b', weed: '#6d6b5b', worn: '#b4b2af', shell: '#d1d7de', yard: '#9e9b98', stone: '#b9bbbd', open: '#a09f9d', burnt: '#554c43', ash: '#b4aea4' };
+/** The sea: a dark green, nearly black from above, and the sky's blue at eye height; nothing of its bed shows. Far out it is as pale as the haze over it. */
+const SEA = '#123a3c', SEA_FAR = '#56707a', SEA_SHALLOW = '#5f6a59';
 /** The library's painted ground without an outline to be seen: it begins over `fade` metres, with streaks along its edge. */
 const SOFT = (() => {
   const core = JSON.parse(readFileSync(`${ROOT}/packages/world-compiler/src/core-kit/terrain.json`, 'utf8')).find((d) => d.name === 'core-ground-paint' && d.version === 1);
@@ -76,6 +76,7 @@ const SOFT = (() => {
       wet: { type: 'number', min: 0, max: 1, default: 0, doc: 'how dark and shining it is, inward from its edge' }, tracks: { type: 'number', min: 0, max: 1, default: 0, doc: 'how clear the tyre marks are that cross it' },
       web: { type: 'number', min: 0, max: 1, default: 0, doc: 'it is only what many feet or wheels wore into the ground along `way`: faint tracks that cross, part and fade' },
       fine: { type: 'bool', default: false, doc: 'it is only seen from near by, and left out on a phone' },
+      end: { type: 'json', doc: '[[x, z], ...], 2 to 40 points: the line toward which it runs out, in place of its own sides' },
       gravel: { type: 'number', min: 0, max: 1, default: 0, doc: 'small stones thrown over it, and no plates' },
       way: { type: 'json', doc: '[[x, z, half its width], ...], 2 to 24 points: along where it was worn' } } };
 })();
@@ -85,7 +86,7 @@ const LOW = (() => {
   return { ...core, name: 'low-scrub', version: 1, extends: 'core/desert-scrub@1', description: 'Low dry bushes and tufts in loose groups.', params: { ...core.params, twigs: { type: 'bool', default: true, doc: 'its bushes are thin twigs with small leaves' }, small: { type: 'bool', default: false, doc: 'drawn only as far as a tuft can be made out, and not on a phone' } } };
 })();
 const past = (poly, m) => { const xs = poly.map(([x]) => x); return `${Math.max(...xs) > BOX[2] + m ? 'e' : ''}${Math.min(...xs) < BOX[0] - m ? 'w' : ''}`; };
-const paint = (name, poly, tone, fade, streaks, about, sides = '', out = past(poly, 170), more = {}) => halves('soft-ground@1', name, poly, { material: tone === 'dark' || tone === 'wet' || tone === 'yard' || tone === 'burnt' ? 'dirt' : 'sand', color: TONE[tone], fade, ...(streaks ? { streaks } : {}), ...(out ? { out } : {}), ...more }, about, wide(170), sides);
+const paint = (name, poly, tone, fade, streaks, about, sides = '', out = past(poly, 170), more = {}) => halves('soft-ground@1', name, poly, { material: tone === 'dark' || tone === 'wet' || tone === 'yard' || tone === 'open' || tone === 'burnt' ? 'dirt' : 'sand', color: TONE[tone], fade, ...(streaks ? { streaks } : {}), ...(out ? { out } : {}), ...more }, about, wide(170), sides);
 /** A small patch with a torn edge. */
 const ragged = ([x, z], r, seed) => Array.from({ length: 22 }, (_, k) => {
   const a = (k / 22) * Math.PI * 2, turn = seed * 2.1, d = r * (1 + 0.2 * Math.sin(a * 2 + seed * 1.7) + 0.13 * Math.sin(a * 3 + seed * 4.1) + 0.09 * Math.sin(a * 7 + seed)), u = Math.cos(a) * d * (1.1 + 0.25 * Math.sin(seed * 3)), v = Math.sin(a) * d;
@@ -110,7 +111,10 @@ const land = [
   // no road was ever built from the camp to the town, nor down to the beach
   ...L.TRACKS.flatMap(({ name, area: a, way, web }) => paint(name, a, 'worn', 5, 0, undefined, '', undefined, { web, way, close: 0.5 })),
   // gravel on the lots, block by block; it runs out before the street
-  ...[...L.YARDS, L.VERGE].flatMap((block, i) => paint(`yards-${i + 1}`, block, 'yard', 5, 0, undefined, '', undefined, { fine: true, gravel: 1, close: 1, mosaic: 0.35, tracks: 0.5, streak: TONE.stone })),
+  // the bare earth outside the town: the same grain, and here and there a wheel's mark; it has the colour of the land it lies on
+  ...paint('open-ground', L.OPEN_GROUND, 'open', 60, 0, undefined, '', '', { fine: true, end: L.OPEN_END, gravel: 0.6, close: 0.8, mosaic: 0.3, tracks: 0.5, streak: TONE.stone }),
+  ...paint('open-ground-north', L.OPEN_NORTH, 'open', 14, 0, undefined, '', '', { fine: true, end: L.OPEN_NORTH_END, gravel: 0.6, close: 0.8, mosaic: 0.3, tracks: 0.4, streak: TONE.stone }),
+  ...L.YARDS.flatMap((block, i) => paint(`yards-${i + 1}`, block, 'yard', 5, 0, undefined, '', undefined, { fine: true, gravel: 1, close: 1, mosaic: 0.35, tracks: 0.5, streak: TONE.stone })),
   // what is left on a few lots, and the ways trodden to a few doors
   ...T.TRODDEN.flatMap((line, i) => paint(`trodden-${i + 1}`, band(line, 1.3), 'worn', 0.5, 0, undefined, '', undefined, { fine: true, close: 0.5 })),
   // burnt ground: a ragged dark rim, pale ash within
@@ -138,7 +142,7 @@ if (!land.some((o) => o.name === 'scrub-toward-the-wash')) land.push({ ...was('s
 /** Highway 111: dark asphalt, a yellow line in the middle and white ones at the edges. */
 const HIGHWAY = { color: '#474c53', middle: '#c79a1e' };
 // What is seen past the bounds: mars-two's own far land, with this file's highway, flats, wash and shore.
-const FAR_SHELL = '#b8bec4';   // the white beach as it looks from above at the world's edge
+const FAR_SHELL = '#acb2ba';   // the white beach as it looks from above at the world's edge
 const far = was('core/far-land@1'), rel = (l) => l.map(([x, z]) => [r3(x - far.p[0]), r3(z - far.p[1])]);
 far.params = {
   radius: 2400,
