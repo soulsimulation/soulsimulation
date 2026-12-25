@@ -243,6 +243,7 @@ test('#10723: a weathered kit has programs of its own, and no other surface prog
     let deep = 0; for (const c of god) { deep += c === '{' ? 1 : c === '}' ? -1 : 0; assert.ok(deep >= 0); } assert.equal(deep, 0, 'its brackets close');
     assert.equal(m.material.userData.batchSafeShader, true); assert.equal(m.geometry.attributes.edenSurf.itemSize, 4);
   }
+  assert.ok(compile(worn.material).fragmentShader.includes('#undef EDEN_DETAIL_PARS\n#include <normal_fragment_maps>'), 'not the page\'s mottle over its own'); assert.ok(!compile(leaves.material).fragmentShader.includes('#undef EDEN_DETAIL_PARS'));
   assert.doesNotMatch(compile(worn.material).fragmentShader, /hole<mix/); assert.match(compile(leaves.material).fragmentShader, /discard/);
   // Where the page has its night, a pane may be lit; elsewhere it reads nothing of it.
   assert.doesNotMatch(compile(worn.material).fragmentShader, /#define OLD_NIGHT/);

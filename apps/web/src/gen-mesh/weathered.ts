@@ -172,6 +172,8 @@ export function weatherShader(shader: { fragmentShader: string; uniforms?: Recor
   const night = !leaves && !!shader.uniforms?.uEdenNight && !!shader.uniforms.uEdenWindows;
   shader.fragmentShader = `${f.slice(0, main)}${NOISE}${leaves ? LEAF : ''}${night ? '#define OLD_NIGHT\nuniform vec4 uEdenWindows;\nfloat oldRoof=1.;\n' : ''}vec3 oldGlow=vec3(0.);\n${f.slice(main, from)}  {${leaves ? LEAVES : WEATHER}  }${f.slice(to)}`;
   if (leaves && shader.uniforms) shader.uniforms.uLeafCut = SOFT_CUT;
+  // its own stains are all it wears: the page's fine mottle and bump for plain surfaces (WorldLook.ts) lay on a white wall as rows of pale squares
+  if (!leaves) shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', '#undef EDEN_DETAIL_PARS\n#include <normal_fragment_maps>');
   if (night) shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=oldGlow;')
     // a lamp by the door hangs under the roof's edge: the page's map of lights knows no roofs, so a roof takes next to nothing of it
     .replace('#include <lights_fragment_end>', 'vec4 oldNight=vec4(uEdenNight.x*oldRoof,uEdenNight.yzw);\n#define uEdenNight oldNight\n#include <lights_fragment_end>\n#undef uEdenNight');
