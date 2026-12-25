@@ -6,6 +6,7 @@
 // boards and the height over the foot follow the kit.
 import * as THREE from 'three';
 import type { KitShape, Material } from '@souls/generators';
+import { SOFT_CUT } from './soft-cut.ts';
 
 export const WEATHERED_KEY = '|weathered/1';
 /** The one draw class of a kit's weathered shapes (kit.mesh.ts classOf). */
@@ -14,8 +15,6 @@ export const WEATHERED_CLASS = 'paint:0:weathered';
 export const WEATHERED_AS: Readonly<Partial<Record<Material, number>>> = { metal: 1, plaster: 2, brick: 2, stone: 2, tile: 2, wood: 3, bark: 3, fabric: 4, ceramic: 5, rubber: 6, cobble: 7, sand: 7, gravel: 7, dirt: 7, mud: 7, asphalt: 7, leaf: 8, moss: 8, grass: 9 };
 /** Leaves are a draw and a program apart: their edge is cut out by the pixel, which would slow everything it stood in. */
 export const LEAVES_CLASS = 'leaf:0:weathered', LEAVES_KEY = '|weathered-leaves/3';
-/** From how much of a pixel on a leaf is drawn: little where the pixel has samples to share out, half where it has not (KitSurfaceMaterial). */
-export const LEAF_CUT = { value: 0.5 };
 export const isLeaves = (material: string | undefined): boolean => material === 'leaf' || material === 'moss' || material === 'grass';
 /** A thin upright pane: its frame is drawn on it. Its corners carry metres from its middle and its half size, not the kit's metres. */
 const PANE = 10, isPane = (sh: KitShape) => sh.material === 'ceramic' && sh.kind === 'box' && !!sh.size && Math.min(sh.size[0], sh.size[2]) <= 0.05 && Math.max(sh.size[0], sh.size[2]) >= 0.8 && sh.size[1] >= 0.4;
@@ -56,7 +55,10 @@ const WEATHER = /* glsl */`
     c*=.9+.16*one;if(lying>.5&&one>.8)c=mix(c,one>.9?vec3(.035,.033,.032):vec3(.25,.25,.24),.75); // a sheet put on later, or a square of tar
     c*=1.-.22*smoothstep(.55,.95,rib)*near2;edenBump=rib*.006;edenBumpAmt=near*near2;
     rust=smoothstep(.57,.72,runs*.5+broad*.3+mid*.2+seam*.12);rust=max(rust*.85,smoothstep(.5,.62,mid*.5+fine*.3+broad*.2)*(1.-smoothstep(.05,.35,h))*.8*(1.-lying));
-    rust=max(rust,lying*smoothstep(.56,.7,broad*.5+mid*.35+fine*.15));c*=1.-.45*seam;shine=1.15;
+    
+    if(lying>.5){float aged=oldHash(vec2(sheet+31.,floor(dot(vEdenW.xz,vec2(1.))/9.))),run2=oldNoise(L.xz+aged*7.,vec2(.13,1.9),px); // a roof: one sheet more than the next, in long runs down its ribs, never in blots
+     rust=.7*smoothstep(.42,.95,aged*.4+run2*.28+broad*.2+mid*.12);}
+    c*=1.-.45*seam;shine=1.15;
    }else if(kind<2.5){ // plaster: stains, thin cracks, places where it came off the blocks
     float bend=(mid-.5)*.5,line=abs(oldNoise(s+bend,vec2(1.05),px)-.5),crack=(1.-smoothstep(.004+px*.5,.012+px*1.2,line))*smoothstep(.45,.62,broad)*(1.-smoothstep(.02,.07,px))*(1.-lying);
     float off=smoothstep(.66,.69,broad*.5+mid*.38+fine*.12)*(1.-lying);vec2 b=vec2(wide/.4+.5*floor(h/.2),h/.2);vec2 j=min(fract(b),1.-fract(b))*vec2(.4,.2);
@@ -78,7 +80,7 @@ const WEATHER = /* glsl */`
      c=mix(c,mix(vec3(.5,.47,.41),vec3(.26,.2,.15),step(.6,two))*(.7+.45*mid),frame);shine=mix(shine,1.6,frame);
 #ifdef OLD_NIGHT
      // a light behind it in the evening, in the homes that are lived in: lamps, now and then a screen; a curtain or a blind before most
-     float lit=uEdenNight.x*step(two,uEdenWindows.x*.5);
+     float lit=uEdenNight.x*step(two,uEdenWindows.x*.8);
      if(lit>.001){float fold=oldNoise(vec2(L.x,1.),vec2(.09),px),blind=step(.75,fract(two*13.)),slat=mix(1.,.55+.45*step(.35,fract(L.y/.05)),blind*(1.-smoothstep(.01,.03,px)));
       vec3 lamp=mix(vec3(1.,.56,.22),vec3(1.,.74,.45),fract(one*7.));if(fract(one*31.)>.86)lamp=vec3(.32,.48,.8);
       oldGlow=lamp*lit*(1.-frame)*(.42+.4*fold)*slat*(.65+.5*smoothstep(-half2.y,half2.y,L.y))*(.6+.6*fract(one*17.));c*=1.-.8*lit*(1.-frame);}
@@ -138,7 +140,7 @@ export function weatherShader(shader: { fragmentShader: string; uniforms?: Recor
   // the evening's strength and how many rooms are lit at this hour, where the page has its night (WorldNightLights.ts), as building-windows.ts reads them
   const night = !leaves && !!shader.uniforms?.uEdenNight && !!shader.uniforms.uEdenWindows;
   shader.fragmentShader = `${f.slice(0, main)}${NOISE}${leaves ? LEAF : ''}${night ? '#define OLD_NIGHT\nuniform vec4 uEdenWindows;\n' : ''}vec3 oldGlow=vec3(0.);\n${f.slice(main, from)}  {${leaves ? LEAVES : WEATHER}  }${f.slice(to)}`;
-  if (leaves && shader.uniforms) shader.uniforms.uLeafCut = LEAF_CUT;
+  if (leaves && shader.uniforms) shader.uniforms.uLeafCut = SOFT_CUT;
   if (night) shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=oldGlow;');
 }
 

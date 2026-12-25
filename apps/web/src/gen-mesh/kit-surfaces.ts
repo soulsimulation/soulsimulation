@@ -8,7 +8,8 @@
 import * as THREE from 'three';
 import type { KitShape, Material } from '@souls/generators';
 import { GOD_SURFACE_KEY, patchGodSurface, type GodSurface, type RealismClass } from '../WorldEdenRealism.ts';
-import { isLeaves, LEAF_CUT, LEAVES_KEY, WEATHERED_KEY, weatherShader } from './weathered.ts';
+import { readSamples, SOFT_EDGE } from './soft-cut.ts';
+import { isLeaves, LEAVES_KEY, WEATHERED_KEY, weatherShader } from './weathered.ts';
 
 export type KitSurface = GodSurface;
 export const KIT_PATTERN_ID: Readonly<Record<string, number>> = { marble: 1, ashlar: 2, planks: 3, shingles: 4, stripes: 5, weathered: 6 };
@@ -70,14 +71,11 @@ export class KitSurfaceMaterial extends THREE.MeshStandardMaterial {
   constructor(params?: THREE.MeshStandardMaterialParameters) {
     super(params);
     // Leaves are cut softly: how much of a pixel they cover goes to its samples. What it is made of comes after the constructor, and with clones.
-    // The picture keeps its own alpha: a canvas with holes in it would let the page behind it shine through at every edge.
-    const leaves: Partial<Record<keyof THREE.Material, unknown>> = { alphaToCoverage: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor };
-    for (const [name, value] of Object.entries(leaves)) { let own = (this as unknown as Record<string, unknown>)[name]; Object.defineProperty(this, name, { configurable: true, enumerable: true, set: (v) => { own = v; }, get: () => this.leaves ? value : own }); }
+    for (const [name, value] of Object.entries(SOFT_EDGE)) { let own = (this as unknown as Record<string, unknown>)[name]; Object.defineProperty(this, name, { configurable: true, enumerable: true, set: (v) => { own = v; }, get: () => this.leaves ? value : own }); }
   }
   private get leaves() { return (this.userData?.kitSurface as KitSurface | undefined)?.pattern === LEAVES; }
   override onBeforeRender(renderer: THREE.WebGLRenderer) {
-    if (!this.leaves) return;
-    const target = renderer.getRenderTarget(); LEAF_CUT.value = (target ? target.samples > 0 : !!renderer.getContextAttributes()?.antialias) ? 0.12 : 0.5;   // without samples there is one hard cut
+    if (this.leaves) readSamples(renderer);
   }
   override onBeforeCompile(shader: Parameters<THREE.Material['onBeforeCompile']>[0]) {
     const surface = this.userData.kitSurface as KitSurface | undefined;
