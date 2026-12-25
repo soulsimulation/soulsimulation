@@ -138,6 +138,13 @@ test('look on, the full size is back within 20 s when frames are quick again', (
   const a = one(), [slow, back] = look(a, [60, screen(filled(a, 90))], [20, () => 16.7]);
   assert.ok(slow.ratio < 0.6); assert.equal(back.ratio, 1, JSON.stringify(a.log));
 });
+for (const hz of [60, 72, 75, 90, 120, 144]) for (const full of [29, 33, 35, 45])
+  test(`look on, ${full} ms a frame on a ${hz} Hz display: full size if that holds 30, else a steady one`, () => {
+    // a display's own steps are not exact: a frame of 40.0 ms on a 75 Hz one is timed as 39.8 or 40.2
+    const a = one(), next = screen(filled(a, full), hz); let off = 0, n = 0; const [, rest] = look(a, [60, next], [600, () => { const was = off; off = (n = n * 137 % 1009 + 1) % 60 / 100 - 0.3; return next() + off - was; }]);
+    const later = a.log.filter((e) => e.t > rest.from); assert.ok(later.length <= 12, `${later.length} changes: ${JSON.stringify(later)}`);
+    if (full <= 33) assert.deepEqual(a.log, []); else assert.ok(rest.ratio >= 0.7, `${rest.ratio}`);
+  });
 // A laptop: a 120 Hz screen on the mains; on battery it shows 60 or 30, and the card is slower. Times of the card at the screen's full size.
 for (const [full, weak, hz, least] of [[20, 1.5, 60, 2], [24, 1.8, 60, 1.4], [24, 3, 60, 1], [32, 2, 60, 1.1], [24, 1.8, 30, 1.4], [24, 3, 30, 0.95], [32, 2, 30, 1.1]] as const)
   for (const waits of [false, true])

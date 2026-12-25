@@ -12,7 +12,7 @@
 //   - a step up that makes it slow is undone at once. For a minute it then tries only sizes between the two, and each
 //     further minute's wait is twice as long (8 min at most), so a slow machine settles and does not swing.
 // While the full look of a world is on (a phone's has little to gain and keeps the goal above), the goal is a steady 30 at full sharpness instead (#10205), read anew at every frame:
-//   - a window is slow when more than 10% of its frames last over 40 ms; what a step gained is read from the mean, since on
+//   - a window is slow when more than 10% of its frames last over 43 ms, or the mean is over 35; what a step gained is read from the mean, since on
 //     a 60 Hz display the median says 33.3 or 50 ms and nothing between;
 //   - a frame lasts 33.3 ms there whether there is room or not. So the size that was slow is left alone for a minute and
 //     then tried for one window, and again after waits that double (8 min at most). Where frames are so quick that the
@@ -35,7 +35,9 @@ export const MIN_PIXEL_RATIO = 0.5;
 /** The pace the page steers for, ms a frame: steady 60 a second is good enough on any display. */
 const GOAL = 1000 / 60, SLOW = GOAL * 1.3, GOOD = GOAL * 1.15, HOLDS_30 = 1000 / 30 * 1.1;
 /** The pace while the look is on: a frame over LATE ms is late, and the share of late ones tells a slow window and a good one. */
-const LATE = 40, LATE_SLOW = 0.1, LATE_GOOD = 0.05;
+// No display's own step may lie on the limit: 40.0 ms is three pictures of a 75 Hz one, 41.7 five of a 120 Hz one. Those are
+// late only if there are so many that the mean says it: 35 ms is what one frame of 50 ms in ten makes of 33.3.
+const LATE = 43, LATE_SLOW = 0.1, LATE_GOOD = 0.05, MEAN_30 = 35;
 const STEP = 0.85, STEP_MOST = 0.6, NO_DOWN = 120_000;
 const UP = Math.SQRT2, HOLD = 60_000, HOLD_MOST = 480_000;
 
@@ -70,7 +72,9 @@ export class AdaptiveResolution {
   private windowStart = 0;
   private slowRuns = 0;
   private goodRuns = 0;
-  private raised: { from: number; at: number } | null = null;   // the last step up, until it has stood for 6 s
+  private raised: { from: number; at: number; pace: number } | null = null;   // the last step up, until it has stood for 6 s
+  private up = { at: -Infinity, pace: 0 };                      // the same, for good
+  private quick = HOLDS_30;                                     // for 30: only a quicker pace than this takes a step up at once
   private tooMuch = Infinity;                                   // a ratio that proved too much, until heldUntil
   private heldUntil = 0;
   private hold = HOLD;                                          // how long the next one is held
@@ -100,7 +104,7 @@ export class AdaptiveResolution {
     if (!this.enabled) return;
     if (thirty !== this.thirty) {   // another goal: what was learned for the old one does not count
       this.thirty = thirty; this.window = []; this.windowStart = this.last = 0; this.slowRuns = this.goodRuns = 0;
-      this.raised = this.lastDown = null; this.tooMuch = Infinity; this.heldUntil = this.noDownUntil = 0; this.hold = HOLD; this.noDown = NO_DOWN; this.noDownPace = Infinity;
+      this.raised = this.lastDown = null; this.tooMuch = Infinity; this.heldUntil = this.noDownUntil = 0; this.hold = HOLD; this.noDown = NO_DOWN; this.noDownPace = Infinity; this.quick = HOLDS_30; this.up.at = -Infinity;
     }
     if (this.last) this.window.push(now - this.last);
     this.last = now;
@@ -113,7 +117,7 @@ export class AdaptiveResolution {
     // a stall (one long frame among quicker ones) says nothing of the renderer; a frame that is slow like the rest does
     if (s[s.length - 1] > Math.max(250, median * 4)) { this.slowRuns = 0; return; }
     const late = iv.filter((ms) => ms > LATE).length / iv.length, pace = thirty ? iv.reduce((a, b) => a + b, 0) / iv.length : median;
-    const slow = thirty ? late > LATE_SLOW : median > SLOW, good = thirty ? late <= LATE_GOOD : median < GOOD;
+    const slow = thirty ? late > LATE_SLOW || pace > MEAN_30 : median > SLOW, good = thirty ? late <= LATE_GOOD && pace <= MEAN_30 : median < GOOD;
     this.late = late;
     // a step down that did not help: the frame is CPU-bound, fewer pixels only blur it; undo and leave it for 2 min
     if (this.lastDown) {
@@ -135,7 +139,7 @@ export class AdaptiveResolution {
     if (slow) {
       this.goodRuns = 0;
       if (this.raised) {   // the step up was too much: back to what was good
-        this.tooMuch = this.ratio; this.raised = null; this.slowRuns = 0;
+        this.tooMuch = this.ratio; this.quick = Math.min(this.quick, this.raised.pace * 0.8); this.raised = null; this.slowRuns = 0;
         if (now > this.heldUntil) { this.heldUntil = now + this.hold; this.hold = Math.min(HOLD_MOST, this.hold * 2); }
         this.set(up!.from, now, median);
       } else if (++this.slowRuns >= 2) {
@@ -147,19 +151,23 @@ export class AdaptiveResolution {
     this.slowRuns = 0;
     // frames between good and slow neither add to the good ones nor undo them
     if (!good || ++this.goodRuns < 2) return;
+    if (thirty && this.ratio >= this.max && this.goodRuns < 15) return;   // half a minute at the full size, before what was too much is forgotten
     this.goodRuns = 0;
-    if (this.ratio >= this.max) { this.hold = HOLD; this.noDown = NO_DOWN; this.noDownPace = Infinity; return; }
+    if (this.ratio >= this.max) { this.quick = HOLDS_30; this.hold = HOLD; this.noDown = NO_DOWN; this.noDownPace = Infinity; return; }
     let next = Math.min(this.max, this.ratio * UP);
-    if (now > this.heldUntil || (thirty && pace * (next / this.ratio) ** 2 < HOLDS_30)) {   // more pixels cannot cost more than their own share
+    if (now > this.heldUntil || (thirty && pace < this.quick && pace * (next / this.ratio) ** 2 < HOLDS_30)) {   // more pixels cannot cost more than their own share
       if (thirty && now > this.heldUntil) next = Math.min(next, this.tooMuch);   // the size that was slow, not one beyond it
       this.tooMuch = Infinity;
     }
     if (next > this.tooMuch * 0.97) { next = Math.sqrt(this.ratio * this.tooMuch); if (next < this.ratio * (thirty ? 1.1 : 1.08)) return; }
-    this.raised = { from: this.ratio, at: now }; this.set(next, now, median);
+    this.raised = { from: this.ratio, at: now, pace }; this.up = { at: now, pace }; this.set(next, now, median);
   }
   private down(from: { from: number; pace: number; again?: number }, pace: number, now: number, median: number) {
     this.lastDown = from; let step = STEP;
-    if (this.thirty) { this.tooMuch = this.ratio; this.heldUntil = now + this.hold; step = Math.max(STEP_MOST, Math.min(STEP, Math.sqrt(LATE / pace))); }
+    if (this.thirty) {
+      if (now - this.up.at < HOLD) { this.quick = Math.min(this.quick, this.up.pace * 0.8); this.hold = Math.min(HOLD_MOST, this.hold * 2); this.up.at = -Infinity; }   // it held for a while only: too much as well
+      this.tooMuch = this.ratio; this.heldUntil = now + this.hold; step = Math.max(STEP_MOST, Math.min(STEP, Math.sqrt(40 / pace)));
+    }
     this.set(Math.max(MIN_PIXEL_RATIO, this.ratio * step), now, median);
   }
   private set(r: number, now: number, median: number) {
