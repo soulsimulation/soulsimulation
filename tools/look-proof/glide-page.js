@@ -1,0 +1,79 @@
+// Runs in the page before its scripts (#10212). Leads the camera along a line, a small step for each drawn picture, and says what
+// came or went between two pictures at a size that shows. `window.__glide`.
+(() => {
+  if (window.top !== window) return;
+  const G = window.__glide = { on: false, draws: 0, frame: 0, events: [], squares: [], pics: [], scene: null };
+  const hook = window.__THREE_DEVTOOLS__ ??= new EventTarget();
+  let drawn = new Map(), casts = new Map();   // this picture's: object -> geometry; shadow camera -> casters
+  hook.addEventListener('observe', (ev) => {
+    const r = ev.detail; if (!r?.shadowMap || !r.domElement || r.__glided) return; r.__glided = true;
+    const direct = r.renderBufferDirect, render = r.render;
+    r.renderBufferDirect = function (camera, scene, geometry, material, object, group) {
+      if (G.on) { if (scene === null) { let s = casts.get(camera); if (!s) casts.set(camera, s = new Set()); s.add(object); } else if (camera === window.__soulsEntity?.camera && scene === G.scene) drawn.set(object, geometry.id); }
+      return direct.call(this, camera, scene, geometry, material, object, group);
+    };
+    r.render = function (scene, camera) { if (camera === window.__soulsEntity?.camera && scene.children.length > 5) { G.scene = scene; G.renderer = r; G.draws++; } return render.call(this, scene, camera); };
+  });
+  const raf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (cb) => raf((t) => { const b = G.draws; cb(t); if (G.draws > b) after(); });
+  const W = 960, H = 540, small = document.createElement('canvas'); small.width = W; small.height = H; const sg = small.getContext('2d', { willReadFrequently: true });
+  const big = [0, 1].map(() => { const c = document.createElement('canvas'); c.width = 1920; c.height = 1080; return c; }); let turn = 0, last = null, lastDrawn = null, lastCasts = new Map(), lastLight = null, spare = null;
+  const luma = () => { sg.drawImage(G.renderer.domElement, 0, 0, W, H); const d = sg.getImageData(0, 0, W, H).data, l = new Uint8Array(W * H); for (let i = 0, k = 0; i < l.length; i++, k += 4) l[i] = d[k] * 0.3 + d[k + 1] * 0.59 + d[k + 2] * 0.11; return l; };
+  /** The darkest and the lightest within R points of each: what the camera's own step may have moved there. */
+  function around(a, R) {
+    const lo = new Uint8Array(W * H), hi = new Uint8Array(W * H), lo2 = new Uint8Array(W * H), hi2 = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) for (let x = 0, i = y * W; x < W; x++, i++) { let m = 255, n = 0; for (let k = Math.max(0, x - R), e = Math.min(W - 1, x + R); k <= e; k++) { const v = a[y * W + k]; if (v < m) m = v; if (v > n) n = v; } lo[i] = m; hi[i] = n; }
+    for (let y = 0; y < H; y++) { const a0 = Math.max(0, y - R), a1 = Math.min(H - 1, y + R); for (let x = 0, i = y * W; x < W; x++, i++) { let m = 255, n = 0; for (let k = a0; k <= a1; k++) { const p = k * W + x; if (lo[p] < m) m = lo[p]; if (hi[p] > n) n = hi[p]; } lo2[i] = m; hi2[i] = n; } }
+    return [lo2, hi2];
+  }
+  /** Places that changed by more than the step explains, in points of a 1080-line picture, largest first. */
+  function changed(a, b, R, T) {
+    const [lo, hi] = around(a, R), [lo2, hi2] = around(b, R), m = new Int16Array(W * H); let all = 0;
+    for (let i = 0; i < m.length; i++) { let e = b[i] < lo[i] - T ? b[i] - lo[i] : b[i] > hi[i] + T ? b[i] - hi[i] : 0; if (!e) e = a[i] < lo2[i] - T ? lo2[i] - a[i] : a[i] > hi2[i] + T ? hi2[i] - a[i] : 0; if (e) { m[i] = e; all++; } }
+    const out = [], st = new Int32Array(W * H);
+    for (let s = 0; s < m.length; s++) { if (!m[s]) continue; const up = m[s] > 0; let n = 0, sum = 0, x0 = W, x1 = 0, y0 = H, y1 = 0, top = 0; st[top++] = s; const v0 = m[s]; m[s] = 0; let val = v0;
+      while (top) { const p = st[--top], x = p % W, y = (p / W) | 0; n++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= W || Y >= H) continue; const q = Y * W + X; if (m[q] && m[q] > 0 === up) { sum += Math.abs(m[q]); m[q] = 0; st[top++] = q; } } }
+      if (n >= 30) out.push({ x: x0 * 2, y: y0 * 2, w: (x1 - x0 + 1) * 2, h: (y1 - y0 + 1) * 2, area: n * 4, by: Math.round((sum + Math.abs(val)) / n), to: up ? 'lighter' : 'darker' }); }
+    return { all: all * 4, blobs: out.sort((p, q) => q.area * q.by - p.area * p.by).slice(0, 8) };
+  }
+  const name = (o) => { const n = []; for (let p = o; p && n.length < 4; p = p.parent) if (p.name) n.push(String(p.name).slice(0, 60)); const m = Array.isArray(o.material) ? o.material[0] : o.material; return `${n.join(' < ')} [${m?.name || m?.type}]`; };
+  const suns = () => { const l = []; G.scene.traverse((o) => { if (o.isDirectionalLight && o.castShadow) l.push(o); }); return l; };
+  const lights = () => suns().map((l) => ({ half: +l.shadow.camera.right.toFixed(1), at: l.target.position.toArray().map((v) => +v.toFixed(1)), m: l.shadow.matrix.clone() }));
+  const ball = (o) => { const g = o.geometry, s = o.isInstancedMesh ? o.boundingSphere : g?.boundingSphere; if (!s) return null; const c = s.center.clone().applyMatrix4(o.matrixWorld), e = o.matrixWorld.elements; return { c, r: s.radius * Math.max(Math.hypot(e[0], e[1], e[2]), Math.hypot(e[4], e[5], e[6]), Math.hypot(e[8], e[9], e[10])) }; };
+  const show = (o, cam) => { const b = ball(o); if (!b) return { n: name(o) }; const d = b.c.distanceTo(cam.position), p = b.c.clone().project(cam); return { n: name(o), r: +b.r.toFixed(2), d: +d.toFixed(1), px: Math.round(2 * b.r * 1304 / Math.max(d, 0.1)), at: b.c.toArray().map((v) => +v.toFixed(1)), scr: p.z < 1 ? [Math.round((p.x + 1) * 960), Math.round((1 - p.y) * 540)] : null }; };
+  const list = (a, b, cam) => [...a].filter((o) => !b.has(o)).map((o) => show(o, cam)).sort((p, q) => (q.px ?? 0) - (p.px ?? 0)).slice(0, 12);
+  /** Where the ground under this point of the picture lies in the sun's square: inside where all of x and y are 0 to 1. */
+  const inSquare = (x, y, cam, L) => { if (!L) return null; const p = cam.position.clone().set(x / 960 - 1, 1 - y / 540, 0.5).unproject(cam), e = cam.position, k = (G.ground - e.y) / (p.y - e.y); if (!(k > 0)) return 'sky'; const g = p.sub(e).multiplyScalar(k).add(e), dist = g.distanceTo(e), world = g.toArray().map((v) => +v.toFixed(1)); g.applyMatrix4(L.m); return { ground: world, dist: +dist.toFixed(1), u: +g.x.toFixed(3), v: +g.y.toFixed(3) }; };
+  function after() {
+    const here = drawn, shade = casts; drawn = new Map(); casts = new Map(); if (!G.on || G.busy) return;
+    const cam = window.__soulsEntity.camera, R = G.renderer.domElement, c = big[turn ^= 1], prev = big[turn ^ 1]; c.getContext('2d').drawImage(R, 0, 0, 1920, 1080);
+    const now = luma(), L = lights();
+    if (last && G.frame >= G.skip) {
+      const d = changed(last, now, G.reach, G.over), came = list(here.keys(), lastDrawn, cam), went = list(lastDrawn.keys(), here, cam), other = [...here].filter(([o, g]) => lastDrawn.has(o) && lastDrawn.get(o) !== g).map(([o]) => show(o, cam)).slice(0, 8);
+      const sc = []; for (const [k, s] of shade) { const was = lastCasts.get(k); if (was) { const on = list(s, was, cam), off = list(was, s, cam); if (on.length || off.length) sc.push({ half: +k.right.toFixed(1), n: s.size, on, off }); } }
+      const top = d.blobs[0], score = d.blobs.reduce((s, b) => s + b.area * b.by, 0);
+      if (top || came.length || went.length || other.length || sc.length) { for (const b of d.blobs.slice(0, 4)) { b.was = inSquare(b.x + b.w / 2, b.y + b.h * 0.7, cam, lastLight?.[0]); b.is = inSquare(b.x + b.w / 2, b.y + b.h * 0.7, cam, L[0]); }
+        const e = { f: G.frame, eye: cam.position.toArray().map((v) => +v.toFixed(2)), all: d.all, score, blobs: d.blobs, came, went, other, shadow: sc, sun: L.map(({ half, at }) => ({ half, at })), sunWas: lastLight?.map(({ half, at }) => ({ half, at })) }; G.events.push(e);
+        // two pictures one after the other of the changes that weigh most, none within a second of a heavier one
+        const kept = G.pics, close = kept.find((p) => Math.abs(p.f - G.frame) < 12); if (score > 3000 && (close ? score > close.score : kept.length < G.keep || score > Math.min(...kept.map((p) => p.score)))) { const p = { f: G.frame, score, a: null, b: null, wait: [] }; if (close) kept.splice(kept.indexOf(close), 1); else if (kept.length >= G.keep) kept.splice(kept.indexOf(kept.reduce((m, q) => (q.score < m.score ? q : m))), 1); kept.push(p); for (const [k, v] of [['a', prev], ['b', c]]) p.wait.push(new Promise((ok) => v.toBlob((x) => { p[k] = x; ok(); }, 'image/jpeg', 0.92))); } }
+    }
+    G.squares.push([G.frame, ...L.map((l) => l.half)]);
+    last = now; lastDrawn = here; for (const [k, s] of shade) lastCasts.set(k, s); lastLight = L;
+    if (++G.frame >= G.steps) { G.on = false; G.finished?.(); return; }
+    pin(G.frame);
+  }
+  const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+  /** The orbit target `ahead` metres along the line of sight, as when a visitor walks there. */
+  const pin = (f) => { const t = G.steps > 1 ? f / (G.steps - 1) : 0, eye = mix(G.line.from, G.line.to, t), at = mix(G.line.look, G.line.lookTo ?? G.line.look.map((v, i) => v + G.line.to[i] - G.line.from[i]), t), n = Math.hypot(...at.map((v, i) => v - eye[i])), ahead = G.line.ahead ?? 12; window.__shotCamera = { eye, at: at.map((v, i) => eye[i] + (v - eye[i]) / n * ahead) }; };
+  G.place = (line, t = 0) => { G.line = line; G.steps = 1001; pin(Math.round(t * 1000)); };
+  G.run = (line, o) => new Promise((ok) => { last = null; lastDrawn = null; lastCasts = new Map(); lastLight = null; Object.assign(G, { line, frame: 0, events: [], squares: [], pics: [], skip: 6, reach: 3, over: 9, keep: 10, ground: line.ground ?? 0, ...o, finished: ok, t0: performance.now() }); pin(0); G.on = true; });
+  const url = (b) => new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(b); });
+  G.take = async () => { const out = []; for (const p of G.pics.sort((a, b) => a.f - b.f)) { await Promise.all(p.wait); out.push({ f: p.f, score: p.score, a: await url(p.a), b: await url(p.b) }); } return out; };
+  const frames = (n) => new Promise((ok) => { const to = G.draws + n, look = () => (G.draws >= to ? ok() : raf(look)); look(); });
+  const grab = async () => { const c = big[0]; await new Promise((ok) => { const b = G.draws, look = window.requestAnimationFrame; const go = () => look(() => { if (G.draws > b) { c.getContext('2d').drawImage(G.renderer.domElement, 0, 0, 1920, 1080); ok(); } else go(); }); go(); }); return c; };
+  /** The camera stands: the picture as it is, and with the sun's square as wide as it ever gets. What only the second has is missing today. */
+  G.wide = async (line, t) => { G.place(line, t); G.ground = line.ground ?? 0; await frames(140); const shot = async () => { let ok; const p = new Promise((r) => { ok = r; }); snap = ok; return p; }; const a = await shot(); const sun = suns()[0], cam = sun.shadow.camera, was = { left: cam.left, right: cam.right, top: cam.top, bottom: cam.bottom }, r = sun.shadow.radius, nb = sun.shadow.normalBias; Object.assign(cam, { left: -160, right: 160, top: 160, bottom: -160 }); cam.updateProjectionMatrix(); sun.shadow.normalBias = 0.3125; sun.shadow.radius = 1.25; await frames(40); const b = await shot(); Object.assign(cam, was); cam.updateProjectionMatrix(); sun.shadow.radius = r; sun.shadow.normalBias = nb; await frames(10); return { half: was.right, eye: window.__shotCamera.eye.map((v) => +v.toFixed(1)), ...changed(a.l, b.l, 3, 9), a: a.url, b: b.url }; };
+  let snap = null; const tick = () => { raf(tick); }; tick();
+  const orig = window.requestAnimationFrame; window.requestAnimationFrame = (cb) => orig((t) => { const b = G.draws; cb(t); if (snap && G.draws > b) { const s = snap; snap = null; s({ l: luma(), url: G.renderer.domElement.toDataURL('image/jpeg', 0.92) }); } });
+})();
