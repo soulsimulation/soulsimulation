@@ -48,14 +48,13 @@ fn goes(ground: &Ground, make: &Make, from: Pose, to: Xz) -> Vec<Pose> {
     passing(&table, make, from.yaw, 0).map(|p| p.1).collect()
 }
 
-/// How a pose is on a road: which, how far right of its middle as the thing faces, and how far it faces off its line,
-/// millidegrees. `None` off the roads, and within 12 m of where two of them meet.
+/// How a pose is on a road: which, how far right of its middle as the thing faces, and the sine of how far it
+/// faces off its line, in millionths. `None` off the roads, and within 12 m of where two of them meet.
 fn on_road(roads: &[Road], p: Pose) -> Option<(usize, i64, i64)> {
     let near = |r: &Road| {
         let pieces = r.line.windows(2).map(|w| {
             let q = blocks::on_line(p.at, [w[0], w[1]]);
-            let along = ways::facing([w[1][0] - w[0][0], w[1][1] - w[0][1]]);
-            (len([p.at[0] - q[0], p.at[1] - q[1]]), q, along.unwrap())
+            (len([p.at[0] - q[0], p.at[1] - q[1]]), q, [w[0], w[1]])
         });
         pieces.min_by_key(|n| n.0).unwrap()
     };
@@ -65,13 +64,16 @@ fn on_road(roads: &[Road], p: Pose) -> Option<(usize, i64, i64)> {
     if (0..roads.len()).any(|j| j != k && by[j].0 < roads[j].wide / 2 + 12 * M) {
         return None;
     }
-    let (_, q, along) = by[k];
+    let (_, q, [a, b]) = by[k];
     // Its own +x is on its left.
-    let left = axes(p.yaw)[0];
+    let [left, front] = axes(p.yaw);
     let off = [p.at[0] - q[0], p.at[1] - q[1]];
     let right = -((left[0] * off[0] + left[1] * off[1]) >> 20);
-    let off = turn(along, p.yaw).abs();
-    Some((k, right, off.min(180_000 - off)))
+    // How far it goes to the side of the road's line in a million: the sine of how far it faces off it.
+    let along = [b[0] - a[0], b[1] - a[1]].map(i128::from);
+    let aside = i128::from(front[0]) * along[1] - i128::from(front[1]) * along[0];
+    let all = i128::from(len([b[0] - a[0], b[1] - a[1]])) * i128::from(ONE);
+    Some((k, right, (aside.abs() * 1_000_000 / all) as i64))
 }
 
 /// Of the poses on a road: how many there are, and how many of them are within 35 cm of `lane` right of its middle and face
@@ -79,7 +81,7 @@ fn on_road(roads: &[Road], p: Pose) -> Option<(usize, i64, i64)> {
 fn keeps(roads: &[Road], way: &[Pose], lane: impl Fn(&Road) -> i64) -> (usize, usize) {
     let on: Vec<_> = way.iter().filter_map(|p| on_road(roads, *p)).collect();
     let good = |(k, right, off): &&(usize, i64, i64)| {
-        (right - lane(&roads[*k])).abs() < 350_000 && *off < 5_000
+        (right - lane(&roads[*k])).abs() < 350_000 && *off < 87_000
     };
     let mut run: Option<(Option<(usize, bool)>, usize, Pose, String)> = None;
     for p in way {
