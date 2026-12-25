@@ -62,7 +62,7 @@ const WEATHER = /* glsl */`
 #endif
    vec2 s=mix(vec2(dot(vEdenW.xz,vec2(.8,.6)),vEdenW.y),vEdenW.xz,step(.5,lying));
    // the middle size lies askew and bent, so that the noise's squares do not stand in rows
-   float broad=oldNoise(s,vec2(2.3),px),mid=oldNoise(mat2(.8,.6,-.6,.8)*s+broad*vec2(1.1,-.8)+31.,vec2(.55),px),fine=oldNoise(s+7.,vec2(.09),px),grit=oldNoise(s+3.,vec2(.018),px);
+   float broad=oldNoise(s,vec2(2.3),px),mid=oldNoise(mat2(.8,.6,-.6,.8)*s+broad*vec2(1.1,-.8)+31.,vec2(.55),px),fine=oldNoise(kind<.5?mat2(.6,.8,-.8,.6)*s+(mid-.5)*vec2(.32,-.26)+7.:s+7.,vec2(.09),px),grit=oldNoise(kind<.5?mat2(.8,-.6,.6,.8)*s+(fine-.5)*vec2(.04,.05)+3.:s+3.,vec2(.018),px);
    float runs=oldNoise(s+13.,mix(vec2(.07,1.3),vec2(.3),lying),px); // what the rain drew down a wall
    // along: metres the way its longest side goes; over: metres across it on this face
    vec3 a=abs(n);float along=axis<.5?L.x:axis<1.5?L.y:L.z,over=axis<.5?(a.y>a.z?L.z:L.y):axis<1.5?(a.x>a.z?L.z:L.x):(a.y>a.x?L.x:L.y),wide=a.x>a.z?L.z:L.x;
@@ -72,7 +72,9 @@ const WEATHER = /* glsl */`
    // the sun takes the colour out, most where it stands on it, never evenly
    c=mix(c,vec3(lum)*vec3(1.1,1.06,.98),(.18+.3*lying)*(.5+broad))*(.86+.2*broad+.12*mid);
    if(kind<.5){ // painted steel
-    rust=max(smoothstep(.62,.72,broad*.45+mid*.35+fine*.2),(1.-smoothstep(.2,.62,h+(mid-.5)*.5))*smoothstep(.4,.62,fine*.45+mid*.55));
+    // the large sizes say where a spot is, the small ones only fray its edge: weighed alike, the spot fell into the noise's own squares
+    float fray=(fine-.5)*.13+(grit-.5)*.035,w=.02+px*.8;
+    rust=max(smoothstep(.67-w,.67+w,broad*.45+mid*.45+.05+fray),(1.-smoothstep(.2,.62,h+(mid-.5)*.5+fray*1.5))*smoothstep(.55-w*2.,.55+w*2.,mid*.8+.1+fray*1.6));
     shine=1.05+.5*lying;
    }else if(kind<1.5){ // sheet metal: ribs, sheets that do not match, rust that runs down from their edges
     float f=wide/.2,rib=abs(fract(f)-.5)*2.,near2=1.-smoothstep(.03,.1,px),roof=0.,sheet=floor(wide/1.22),one=oldHash(vec2(sheet,floor(dot(vEdenW.xz,vec2(1.))/9.)));
@@ -172,6 +174,8 @@ export function weatherShader(shader: { fragmentShader: string; uniforms?: Recor
   const night = !leaves && !!shader.uniforms?.uEdenNight && !!shader.uniforms.uEdenWindows;
   shader.fragmentShader = `${f.slice(0, main)}${NOISE}${leaves ? LEAF : ''}${night ? '#define OLD_NIGHT\nuniform vec4 uEdenWindows;\nfloat oldRoof=1.;\n' : ''}vec3 oldGlow=vec3(0.);\n${f.slice(main, from)}  {${leaves ? LEAVES : WEATHER}  }${f.slice(to)}`;
   if (leaves && shader.uniforms) shader.uniforms.uLeafCut = SOFT_CUT;
+  // its own stains are all it wears: the page's fine mottle and bump for plain surfaces (WorldLook.ts) lay on a white wall as rows of pale squares
+  if (!leaves) shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', '#undef EDEN_DETAIL_PARS\n#include <normal_fragment_maps>');
   if (night) shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=oldGlow;')
     // a lamp by the door hangs under the roof's edge: the page's map of lights knows no roofs, so a roof takes next to nothing of it
     .replace('#include <lights_fragment_end>', 'vec4 oldNight=vec4(uEdenNight.x*oldRoof,uEdenNight.yzw);\n#define uEdenNight oldNight\n#include <lights_fragment_end>\n#undef uEdenNight');

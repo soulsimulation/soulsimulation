@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { factsOf, groundOf } from './clear.mjs';
 import * as L from '../worlds/bombay-beach/layout.mjs';
+import { KINDS } from '../worlds/bombay-beach/kinds.mjs';
 
 /** What a walker takes without a tread, metres (the engine's STEP). */
 const STEP = 0.22;
@@ -20,4 +21,12 @@ test('the pier is one level deck, and somebody on the beach steps onto its first
 test('it lies clear of the water and reaches out over it', () => {
   assert.ok(decks[0].up >= L.SEA_LEVEL + 0.4, `${decks[0].up} m over water at ${L.SEA_LEVEL} m`);
   assert.ok(decks.filter((d) => d.z > L.shoreZ(d.x)).length > decks.length / 2);
+});
+test('the swing in the sea: its four legs stand in the water and in the bed, its seats hang 0.3 m or more above the water', () => {
+  const t = facts.things.find((q) => q.name === 'swing-in-the-sea'), [x, y, z, turn] = t.world.map((v) => v / 1000), a = (turn * Math.PI) / 180, shapes = KINDS.find((k) => k.name === 'sea-swing').make.args.shapes;
+  const legs = shapes.filter((s) => s.pitch), seats = shapes.filter((s) => s.tint === 'seat');
+  assert.deepEqual([legs.length, seats.length], [4, 2]);
+  for (const l of legs) { const u = l.at[0], v = l.at[2] - (l.h / 2) * Math.sin(l.pitch), gx = x + u * Math.cos(a) + v * Math.sin(a), gz = z - u * Math.sin(a) + v * Math.cos(a), bed = ground(gx, gz), foot = y + l.at[1] - (l.h / 2) * Math.cos(l.pitch);
+    assert.ok(foot <= bed && L.SEA_LEVEL - bed > 0.15, `foot ${foot.toFixed(2)}, bed ${bed.toFixed(2)}, water ${L.SEA_LEVEL}`); }
+  for (const s of seats) { const over = y + s.at[1] - s.size[1] / 2 - L.SEA_LEVEL; assert.ok(over >= 0.3, `${over.toFixed(2)} m`); }
 });
