@@ -34,3 +34,32 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           cargo clippy -p sim -p worldd --all-targets --locked -- -D warnings 2>&1 | tail -40
+      - name: Each piece taken out fails its own test
+        if: ${{ !cancelled() }}
+        run: |
+          git rev-parse HEAD
+          bad=0
+          red() { # what, the tests, how many of them fail at least, then file and sed in turn
+            what=$1; tests=$2; most=$3; shift 3
+            git checkout -q -- crates
+            while [ $# -gt 0 ]; do sed -i "$2" "$1"; if git diff --quiet -- "$1"; then echo "RED $what: nothing was changed in $1"; bad=1; return; fi; shift 2; done
+            echo "RED $what"; git diff -U0 -- crates | grep "^[-+] "
+            if $tests > $PWD/../.red.log 2>&1; then tail -8 $PWD/../.red.log; echo "RED $what: it passes without it"; bad=1
+            elif ! grep -q "test result: FAILED" $PWD/../.red.log; then tail -30 $PWD/../.red.log; echo "RED $what: it did not run"; bad=1; fi
+            grep "\.\.\. FAILED\|panicked\|test result: FAILED" -A1 $PWD/../.red.log | cut -c1-300 | head -24 || true
+            n=$(grep -c "\.\.\. FAILED" $PWD/../.red.log || true); if [ "$n" -lt "$most" ]; then echo "RED $what: only $n fail"; bad=1; fi
+          }
+          L=crates/sim/src/edit/undo/left.rs M=crates/sim/src/edit/undo/mod.rs
+          into() { cargo test -p sim --lib --locked -- i10541_nothing_goes_back_into; }
+          under() { cargo test -p sim --lib --locked -- i10541_nothing_is_taken_from_under; }
+          ends() { cargo test -p sim --lib --locked -- i10541_a_newer_edits_link; }
+          hill() { cargo test -p worldd --test edit_served --locked -- an_undo_by_name_puts_nothing_back; }
+          pond() { cargo test -p worldd --test edit_served --locked -- a_places_shape_stays; }
+          red "the ground under the spot" into 1 $L 's/left.under.is_some_and(|then| then != now)/left.under.is_some_and(|then| then != now \&\& then == now)/'
+          red "the ground under the spot, served" hill 1 $L 's/left.under.is_some_and(|then| then != now)/left.under.is_some_and(|then| then != now \&\& then == now)/'
+          red "the ground a redo finds" into 1 $M 's/^        left::lies(live.tree(), &next.inverse, &mut next.left);$//'
+          red "what stands on it" under 1 $L 's/^    while !stand.is_empty() {/    while !stand.is_empty() \&\& stand.is_empty() {/'
+          red "what stood on it when it was moved" under 1 $L 's/ \&\& !left\[i\].on.contains(id);/;/'
+          red "both ends of a join" ends 1 $M 's/b.joined.iter().filter(|id| own.contains_key(id));/b.joined.iter().filter(|id| own.contains_key(id)).take(0);/'
+          red "a place that an edit changed" pond 1 $L 's/crate::ground::shapes(\*field) \&\& is_place(\*node)/crate::ground::shapes(*field) \&\& is_place(*node) \&\& false/'
+          exit $bad

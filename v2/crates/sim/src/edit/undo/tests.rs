@@ -2011,7 +2011,13 @@ fn i10541_nothing_goes_back_into_ground_that_a_newer_edit_shaped() {
     let node = Ref::Node;
     for height in [600, -600] {
         let takes = one(&mut w, Op::Remove { node: node(gone) });
-        let moves = one(&mut w, Op::Move { node: node(moved), at: at(24) });
+        let moves = one(
+            &mut w,
+            Op::Move {
+                node: node(moved),
+                at: at(24),
+            },
+        );
         let clears = one(&mut w, Op::Remove { node: node(far) });
         w.edit(first_set(room, F_TILES, ground([height, 0])), None);
         let shaped = standing(&w)[0];
@@ -2086,7 +2092,10 @@ fn i10541_nothing_is_taken_from_under_what_was_set_on_it_since() {
     let r = w.undo_of(moves).expect("undone");
     assert!(r.stays.is_empty(), "{:?}", r.stays);
     // A table and the cup that the same edit set on it go together.
-    let shelf = w.edit(vec![place(1, &crate_, Ref::Node(room), spot(12, None))], None);
+    let shelf = w.edit(
+        vec![place(1, &crate_, Ref::Node(room), spot(12, None))],
+        None,
+    );
     let shelf = shelf.names[&1];
     let first = standing(&w)[0];
     w.edit(vec![place(1, &key_, Ref::Node(room), on(shelf, 12))], None);

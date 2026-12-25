@@ -511,7 +511,7 @@ fn apart(before: &Tree, after: &Tree, ground: Id) -> Result<Option<Guard>, Strin
     };
     let (old, new) = (fields(before)?, fields(after)?);
     let size = match [&new, &old].map(|f| f.get(&F_TILE_SIZE).and_then(int)) {
-        // Of the ground's first tiles, whose undo leaves none.
+        // Of the ground's first tiles: it had none before them.
         [Some(size), None] | [None, Some(size)] => size,
         [Some(size), Some(was)] if size == was => size,
         // No edit gives tiles another size ([`MALFORMED`]).
