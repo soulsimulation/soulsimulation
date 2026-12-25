@@ -10,6 +10,7 @@ import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-co
 import terrainKit from '../../../../packages/world-compiler/src/core-kit/terrain.json' with { type: 'json' };
 import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
+import { Soup, drapeAreaSteps } from './soup.ts';
 import './roads.mesh.ts';
 import './water.mesh.ts';
 import './areas.mesh.ts';
@@ -276,6 +277,27 @@ test('a highway has its middle line in its own colour, and old asphalt has crack
   const dark = (r: number, g: number, b: number) => g < 0.09, worn = made('core/road@1', { wear: 0.4 }), fresh = made('core/road@1', {});
   assert.equal(count(fresh, dark), 0); assert.ok(count(worn, dark) > 20, `${count(worn, dark)}`);
   const at = (w: WorldModel) => tris(draw(w, 'way')); assert.ok(at(worn) < 2 * at(fresh), `${at(worn)} of ${at(fresh)}`);
+});
+
+test('two wide painted grounds that overlap are the same triangles there, so the same one is on top at every point (#10526)', () => {
+  // each from its own corner, over ground that is flat to some millimetres
+  const w = world(), uneven = (x: number, z: number) => 3 + 0.004 * Math.sin(x / 2.3) * Math.cos(z / 1.9), flat = Object.create(w, { terrain: { value: Object.create(w.terrain, { sample: { value: uneven } }) } }) as WorldModel;
+  const areas: Record<string, [number, number][]> = { under: [[-131, -90], [140, -90], [140, 101], [-131, 101]], over: [[-97.3, -61.7], [203, -61.7], [203, 160], [-97.3, 160]] }, seen: Map<string, number>[] = [];
+  for (const [name, area] of Object.entries(areas)) {
+    placeP(w, 'core/lawn@1', name, { area }, { material: name === 'under' ? 'sand' : 'dirt' });
+    const plain = new Soup(); for (const _ of drapeAreaSteps(plain, area, 1.5, uneven, 0.02, () => [1, 1, 1])) { /* all */ }
+    const g = (draw(flat, name) as THREE.Mesh).geometry, p = g.attributes.position, n = g.index ? g.index.count : p.count, at = new Map<string, number>(); assert.equal(n / 3, plain.tris, `${name}: every square of its own`);
+    const c = [0, 0, 0].map(() => new THREE.Vector3());
+    for (let i = 0; i < n; i += 3) {   // the height at each whole metre
+      c.forEach((v, k) => v.fromBufferAttribute(p, g.index ? g.index.getX(i + k) : i + k)); const [a, b, d] = c, m = (b.x - a.x) * (d.z - a.z) - (d.x - a.x) * (b.z - a.z); if (Math.abs(m) < 1e-9) continue;
+      for (let x = Math.ceil(Math.min(a.x, b.x, d.x)); x <= Math.max(a.x, b.x, d.x); x++) for (let z = Math.ceil(Math.min(a.z, b.z, d.z)); z <= Math.max(a.z, b.z, d.z); z++) {
+        const u = ((x - a.x) * (d.z - a.z) - (d.x - a.x) * (z - a.z)) / m, v = ((b.x - a.x) * (z - a.z) - (x - a.x) * (b.z - a.z)) / m; if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) at.set(`${x},${z}`, a.y + u * (b.y - a.y) + v * (d.y - a.y));
+      }
+    }
+    seen.push(at);
+  }
+  let both = 0, apart = 0; for (let x = -94; x <= 137; x++) for (let z = -58; z <= 98; z++) { const a = seen[0].get(`${x},${z}`), b = seen[1].get(`${x},${z}`); assert.ok(a !== undefined && b !== undefined, `a hole at ${x},${z}`); both++; if (Math.abs(a - b) > 1e-5) apart++; }
+  assert.ok(both > 30_000); assert.equal(apart, 0, `at ${apart} of ${both} points one lies above the other`);
 });
 
 test('a way that is only a line draws nothing, and the road it runs on is whole and has no crossing with it', () => {
