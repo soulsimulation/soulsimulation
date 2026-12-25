@@ -1,0 +1,605 @@
+# Trial, never merged: a reader's own programs for two edits' changes.
+name: trial-rdn6-killed
+on: { push: { branches: [trial/rdn6-killed] } }
+permissions: { contents: read }
+concurrency: { group: trial-rdn6-killed, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+defaults: { run: { working-directory: v2, shell: 'bash -eo pipefail {0}' } }
+jobs:
+  served:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { of: many, ref: e399f7114c1d2e8608502b1bd86a8f33ecb3600a }
+          - { of: land, ref: 1a7a42dbce241836672958b079417a889f658697 }
+    env: { CARGO_PROFILE_DEV_OPT_LEVEL: '1' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 2, ref: "${{ matrix.ref }}" }
+      - name: The pinned toolchain
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+          git log -1 --format='%H of %P'
+      - name: The programs
+        run: |
+          cat >> crates/worldd/tests/edit_served/busy_edits.rs <<'RD_END'
+          // ------------------------------------------------------------------ a reader's own programs, on a trial branch only
+
+          /// Chairs in rows of [`ROW`], 1.5 m apart, so a Soul walks between any two: where chair `n` stands, mm.
+          const ROW: i64 = 16;
+          const FIELD: i64 = ROW * ROW;
+          fn rd_spot(n: i64) -> [i64; 2] {
+              [(n % ROW) * 1_500 - 11_250, (n / ROW) * 1_500 - 46_250]
+          }
+
+          /// A field of chairs, as many as one edit may hold.
+          fn rd_field(w: &Seeded, im: &import_eden::Import) -> Vec<Op> {
+              let mut all = chairs(w, im, FIELD as usize);
+              for (n, op) in all.iter_mut().enumerate() {
+                  let Op::Place { at, .. } = op else {
+                      unreachable!()
+                  };
+                  let [x, z] = rd_spot(n as i64);
+                  at.position = v3(x * 1_000, 0, z * 1_000);
+              }
+              all
+          }
+
+          /// `soul` walks to `[x, z]`, mm.
+          fn rd_to(soul: &mut Hand, w: &Seeded, [x, z]: [i64; 2]) -> Got {
+              soul.walk_to(w.ground, v3(x * 1_000, 0, z * 1_000));
+              socket_end(&mut soul.s)
+          }
+
+          /// From the whole log, tick by tick: nobody on the ground stands in a chair that is there, and nobody sits on one that is
+          /// not. Who sat on a chair, or is about to, is beside that one nearer than others for a while (within five seconds, and
+          /// while it is the same chair, never taken away meanwhile). Gives how near each body came to a chair, mm, and how many
+          /// chairs are there at the end.
+          fn rd_nobody_in_a_chair(w: &Seeded, ids: &[Id]) -> (BTreeMap<Id, i64>, usize) {
+              use replica::effects::{Body, Change};
+              let spots: BTreeMap<Id, [i64; 2]> = (ids.iter().enumerate())
+                  .map(|(n, id)| (*id, rd_spot(n as i64 % FIELD)))
+                  .collect();
+              let mut there: BTreeMap<Id, usize> = BTreeMap::new();
+              let mut at: BTreeMap<Id, replica::pose::Pose> = BTreeMap::new();
+              let (mut nearest, mut parts, mut turned) = (BTreeMap::new(), 0, 0);
+              // Who sat where at which part; and who was near which chair, since when it was there: judged at the end.
+              let mut sat: Vec<(Id, Id, usize)> = Vec::new();
+              let mut near: Vec<(Id, Id, usize, usize, i64, replica::pose::Pose)> = Vec::new();
+              for p in logged_all(w) {
+                  parts += 1;
+                  let before = there.len();
+                  for e in &p.effects {
+                      let Body::Changes(cs) = &e.body else { continue };
+                      for c in cs {
+                          match &c.change {
+                              Change::Create { node, .. } if spots.contains_key(node) => {
+                                  there.insert(*node, parts);
+                              }
+                              Change::Remove { node } => {
+                                  there.remove(node);
+                              }
+                              _ => {}
+                          }
+                      }
+                  }
+                  turned += usize::from(before != there.len());
+                  if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+                      for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                          at.insert(b, pose);
+                      }
+                  }
+                  for (b, pose) in &at {
+                      let on = pose.frame.node;
+                      if spots.contains_key(&on) {
+                          assert!(there.contains_key(&on), "part {parts}: {b:?} sits on no chair");
+                          sat.push((*b, on, parts));
+                          continue;
+                      }
+                      if on != w.ground {
+                          continue;
+                      }
+                      let [x, z] = [pose.position.x / 1_000, pose.position.z / 1_000];
+                      for (c, since) in &there {
+                          let [cx, cz] = spots[c];
+                          let off = [
+                              ((x - cx).abs() - 220).max(0),
+                              ((z - cz).abs() - 209).max(0),
+                          ];
+                          let off = (off[0] * off[0] + off[1] * off[1]).isqrt();
+                          if off < 200 {
+                              near.push((*b, *c, parts, *since, off, *pose));
+                          } else {
+                              let least = nearest.entry(*b).or_insert(off);
+                              *least = off.min(*least);
+                          }
+                      }
+                  }
+              }
+              let (mut own, mut wrong) = (0, Vec::new());
+              for (b, c, part, since, off, pose) in near {
+                  let its = |(who, on, then): &(Id, Id, usize)| {
+                      (*who, *on) == (b, c) && then.abs_diff(part) <= 100 && *then >= since
+                  };
+                  if sat.iter().any(its) {
+                      own += 1;
+                      continue;
+                  }
+                  let least = nearest.entry(b).or_insert(off);
+                  *least = off.min(*least);
+                  if off < 150 {
+                      wrong.push(format!(
+                          "part {part}: {} is {off} mm from the chair at {:?}, there since part {since}: {:?}",
+                          replica::world_model::show(b),
+                          spots[&c],
+                          pose.position
+                      ));
+                  }
+              }
+              println!(
+                  "RD {parts} parts read, the field changed {turned} times; {own} times somebody was beside the chair they sit on"
+              );
+              assert!(wrong.is_empty(), "{} times: {:#?}", wrong.len(), &wrong[..wrong.len().min(12)]);
+              (nearest, there.len())
+          }
+
+          /// The creator's line to the world.
+          struct Maker<'a> {
+              link: UnixStream,
+              w: &'a Seeded,
+              author: Actor,
+              sequence: u64,
+              version: u64,
+              said: BTreeMap<String, usize>,
+              took: Vec<Duration>,
+          }
+
+          impl Maker<'_> {
+              fn sends(&mut self, ops: Option<&[Op]>, asked: &Asked) {
+                  self.sequence += 1;
+                  let (w, author, n, on) = (self.w, self.author, self.sequence, self.version);
+                  let bytes = match ops {
+                      Some(ops) => edit_batch_intent(w, author, n, on, ops.to_vec()),
+                      None => asked_intent(w, author, n, on, asked),
+                  };
+                  let length = u32::try_from(bytes.len()).unwrap().to_be_bytes();
+                  self.link.write_all(&length).unwrap();
+                  self.link.write_all(&bytes).unwrap();
+              }
+
+              /// Asked until it is done.
+              fn does(&mut self, what: &str, ops: Option<&[Op]>, asked: &Asked) -> Got {
+                  let began = Instant::now();
+                  loop {
+                      let sent = Instant::now();
+                      self.sends(ops, asked);
+                      let got = socket_end(&mut self.link);
+                      self.version = self.version.max(got.version);
+                      if got.kind == 1 {
+                          *self.said.entry(format!("{what}: done")).or_default() += 1;
+                          self.took.push(sent.elapsed());
+                          return got;
+                      }
+                      let why: String = got.detail.chars().take(60).collect();
+                      let n = self.said.entry(format!("{what}: {}", got.reason)).or_default();
+                      *n += 1;
+                      if *n <= 3 {
+                          println!("RD {what}: {} ({why}) after {:?}", got.reason, sent.elapsed());
+                      }
+                      let broken = [
+                          "edit.failed",
+                          "edit.unchecked",
+                          "edit.map-unchecked",
+                          "edit.class-unchecked",
+                          "edit.unsafe-check",
+                          "edit.not-the-creator",
+                          "edit.node-missing",
+                      ];
+                      assert!(!broken.contains(&&*got.reason), "{what}: {got:?}");
+                      let within = began.elapsed() < Duration::from_secs(90);
+                      assert!(within, "{what}: never done: {:?}", self.said);
+                      std::thread::sleep(Duration::from_millis(60));
+                  }
+              }
+          }
+
+          fn rd_maker<'a>(w: &'a Seeded, socket: &Path, author: Actor) -> Maker<'a> {
+              let link = connect_socket(socket);
+              link.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+              Maker {
+                  link,
+                  w,
+                  author,
+                  sequence: 0,
+                  version: 0,
+                  said: BTreeMap::new(),
+                  took: Vec::new(),
+              }
+          }
+
+          /// How many of the chairs are there.
+          fn rd_there(w: &Seeded, ids: &[Id]) -> usize {
+              let copy = served_copy(w).0;
+              ids.iter().filter(|id| copy.tree().handle(**id).is_some()).count()
+          }
+
+          /// 256 chairs are taken away and brought back by undo and redo in turn, again and again, while Souls walk between them,
+          /// one sits down and gets up, one carries a stool through, one stands where a chair was, one stands still among them and
+          /// one is gone from its line; then the world is killed in the middle of it, and goes on.
+          #[test]
+          fn rd_a_field_taken_and_brought_back_among_souls() {
+              let (w, im, author, socket, served) = busy("rd-field", 9);
+              let tells = Tells(&w, &served, Instant::now());
+              let mut maker = rd_maker(&w, &socket, author);
+              let field = rd_field(&w, &im);
+              let got = maker.does("the field put down", Some(&field), &Asked::Undo);
+              let ids: Vec<Id> = (1..=FIELD as u64).map(|n| got.names[&n]).collect();
+              let taken: Vec<Op> = (ids.iter())
+                  .map(|id| Op::Remove {
+                      node: Ref::Node(*id),
+                  })
+                  .collect();
+              let (stop, said) = (AtomicBool::new(false), std::sync::Mutex::new(BTreeMap::new()));
+              let ready = AtomicUsize::new(0);
+              let numbers = std::sync::Mutex::new(BTreeMap::new());
+              {
+                  let (w, socket, ids, stop, said, ready) = (&w, &socket, &ids, &stop, &said, &ready);
+                  let (nodes, numbers) = (&im.nodes, &numbers);
+                  std::thread::scope(|s| {
+                      let _stops = Stops(stop);
+                      for k in 0..9_usize {
+                          s.spawn(move || {
+                              let mut soul = Hand::new(socket, w, w.souls[k]);
+                              let says = |what: &str, got: &Got| {
+                                  let name = match got.kind {
+                                      1 => format!("{what}: done"),
+                                      _ => format!("{what}: {}", got.reason),
+                                  };
+                                  *said.lock().unwrap().entry(name).or_insert(0) += 1;
+                                  got.kind == 1
+                              };
+                              let mut state = 77 + k as u64;
+                              let mut next = move |n: i64| {
+                                  state = state
+                                      .wrapping_mul(6_364_136_223_846_793_005)
+                                      .wrapping_add(1_442_695_040_888_963_407);
+                                  (state >> 33) as i64 % n
+                              };
+                              // Between four chairs, as many walks as there are ways.
+                              let mut gap = |n: i64| {
+                                  let [x, z] = rd_spot(next(ROW - 1) + ROW * next(n));
+                                  [x + 750, z + 750]
+                              };
+                              let starts = [-15_000 + 1_000 * k as i64, -21_000];
+                              says("to the field", &rd_to(&mut soul, w, starts));
+                              let me = body_of(w, soul.soul);
+                              ready.fetch_add(1, Relaxed);
+                              let mut rounds = 0_i64;
+                              while !stop.load(Relaxed) {
+                                  rounds += 1;
+                                  match k {
+                                      0 | 1 => {
+                                          let x = if rounds % 2 == 0 { -14_000 } else { 14_000 };
+                                          let z = rd_spot(ROW * (3 + 7 * k as i64))[1] + 750;
+                                          says("a walk across", &rd_to(&mut soul, w, [x, z]));
+                                      }
+                                      2 | 3 => {
+                                          let z = if rounds % 2 == 0 { -49_000 } else { -21_500 };
+                                          let x = rd_spot(4 + 5 * (k as i64 - 2))[0] + 750;
+                                          says("a walk along", &rd_to(&mut soul, w, [x, z]));
+                                      }
+                                      4 => {
+                                          let n = 7 * ROW + 6 + (rounds * 5) % 3;
+                                          let [x, z] = rd_spot(n);
+                                          says("to a chair", &rd_to(&mut soul, w, [x, z + 750]));
+                                          soul.send("eden:sit", ids[n as usize], BTreeMap::new());
+                                          let got = socket_end(&mut soul.s);
+                                          if says("a sit", &got) {
+                                              let rests = 100 + (rounds as u64 * 331) % 1_200;
+                                              std::thread::sleep(Duration::from_millis(rests));
+                                              soul.send_to("eden:rise", None, BTreeMap::new());
+                                              let got = socket_end(&mut soul.s);
+                                              says("a rise", &got);
+                                          }
+                                      }
+                                      5 => {
+                                          let stool = nodes["stool1"];
+                                          if rounds == 1 {
+                                              let [x, z] = post(1);
+                                              goes(&mut soul, w, [x, z - 1]);
+                                          }
+                                          let named =
+                                              Value::Array(vec![Value::Bytes(b"thing".to_vec()), stool.to_value()]);
+                                          let named = BTreeMap::from([(1, Value::Array(vec![named]))]);
+                                          let up = soul.act("eden:pick_up", me, named);
+                                          says("a stool picked up", &up);
+                                          says("a walk with it", &rd_to(&mut soul, w, gap(15)));
+                                          let here = Value::Text(Name::new("place:here").unwrap());
+                                          let here = BTreeMap::from([(1, here)]);
+                                          let down = soul.act("hands:set-down", stool, here);
+                                          says("a stool set down", &down);
+                                      }
+                                      6 => {
+                                          // Onto the spot of a chair, which it reaches only while they are gone.
+                                          let to = rd_spot((rounds * 53) % FIELD);
+                                          if says("onto a chair's spot", &rd_to(&mut soul, w, to)) {
+                                              std::thread::sleep(Duration::from_millis(400));
+                                          }
+                                          says("off it", &rd_to(&mut soul, w, gap(15)));
+                                      }
+                                      _ => {
+                                          if rounds == 1 {
+                                              says("into the field", &rd_to(&mut soul, w, gap(15)));
+                                              if k == 8 {
+                                                  // Its line is closed: nobody moves it from here on.
+                                                  break;
+                                              }
+                                          }
+                                          std::thread::sleep(Duration::from_millis(100));
+                                      }
+                                  }
+                              }
+                              numbers.lock().unwrap().insert(k, soul.sequence);
+                          });
+                      }
+                      all_there(ready, 9);
+                      let began = Instant::now();
+                      for round in 0..14_usize {
+                          if round % 4 == 0 {
+                              maker.does("taken", Some(&taken), &Asked::Undo);
+                          } else {
+                              maker.does("taken again", None, &Asked::Redo);
+                          }
+                          // Now and then somebody has the time to stand where they were.
+                          std::thread::sleep(Duration::from_millis([0, 300, 1_500][round % 3]));
+                          let got = maker.does("brought back", None, &Asked::Undo);
+                          if !got.left.is_empty() {
+                              println!("RD left as it is: {:?}", got.left);
+                          }
+                          // And now and then somebody has the time to sit down.
+                          std::thread::sleep(Duration::from_millis([4_000, 700, 9_000][round % 3]));
+                      }
+                      println!("RD 28 edits in {:?}: {}", began.elapsed(), ticks(w));
+                  });
+              }
+              maker.took.sort();
+              println!(
+                  "RD the creator: {:?}; an edit took {:?} (median), {:?} (longest)",
+                  maker.said,
+                  maker.took[maker.took.len() / 2],
+                  maker.took.last()
+              );
+              println!("RD the Souls: {:#?}", said.lock().unwrap());
+              let (nearest, there) = rd_nobody_in_a_chair(&w, &ids);
+              println!("RD nearest to a chair, mm: {nearest:?}; {there} chairs there");
+              assert_eq!(there, ids.len());
+              assert_eq!(rd_there(&w, &ids), ids.len());
+
+              // Killed in the middle of an edit, with walks under way.
+              let numbers = numbers.into_inner().unwrap();
+              let (mut sequence, mut version) = (maker.sequence, maker.version);
+              drop(maker);
+              drop(tells);
+              drop(served);
+              let mut written = 0;
+              for (n, ms) in [0_u64, 30, 80, 150, 250, 400, 700, 1_200, 2_500].into_iter().enumerate() {
+                  let served = serve_env(&w, &socket, None, &[]);
+                  served.line("listening ", 120);
+                  let tells = Tells(&w, &served, Instant::now());
+                  let before = rd_there(&w, &ids);
+                  // The world's version as it is now, from an answer.
+                  let mut asks = Hand::new(&socket, &w, w.souls[7]);
+                  asks.sequence = numbers[&7] + 100 * (n as u64 + 1);
+                  version = rd_to(&mut asks, &w, [-13_000 + 500 * n as i64, -20_000]).version;
+                  let mut hands: Vec<Hand> = (0..4)
+                      .map(|k| {
+                          let mut soul = Hand::new(&socket, &w, w.souls[k]);
+                          soul.sequence = numbers[&k] + 100 * (n as u64 + 1);
+                          soul
+                      })
+                      .collect();
+                  for (k, soul) in hands.iter_mut().enumerate() {
+                      let x = if n % 2 == 0 { -14_000 } else { 14_000 };
+                      let z = rd_spot(ROW * (2 + 3 * k as i64))[1] + 750;
+                      soul.walk_to(w.ground, v3(x * 1_000, 0, z * 1_000));
+                  }
+                  std::thread::sleep(Duration::from_millis(500));
+                  let mut maker = rd_maker(&w, &socket, author);
+                  (maker.sequence, maker.version) = (sequence, version);
+                  if before == 0 {
+                      maker.sends(None, &Asked::Undo);
+                  } else {
+                      maker.sends(Some(&taken), &Asked::Undo);
+                  }
+                  std::thread::sleep(Duration::from_millis(ms));
+                  drop(tells);
+                  drop(served);
+                  let after = rd_there(&w, &ids);
+                  println!("RD killed {ms} ms after it was asked: {before} chairs, then {after}");
+                  assert!(after == 0 || after == ids.len(), "all of it or none: {after}");
+                  written += usize::from(before != after);
+                  rd_nobody_in_a_chair(&w, &ids);
+                  (sequence, version) = (maker.sequence, maker.version);
+              }
+              assert!(written > 0, "SETUP: some were written before the end");
+              assert!(written < 9, "SETUP: some were not");
+              // And it goes on: what was taken comes back, is taken again, and comes back.
+              let served = serve_env(&w, &socket, None, &[]);
+              served.line("listening ", 120);
+              let _tells = Tells(&w, &served, Instant::now());
+              let mut maker = rd_maker(&w, &socket, author);
+              (maker.sequence, maker.version) = (sequence, version);
+              if rd_there(&w, &ids) > 0 {
+                  maker.does("taken after it", Some(&taken), &Asked::Undo);
+              }
+              maker.does("brought back after it", None, &Asked::Undo);
+              assert_eq!(rd_there(&w, &ids), ids.len());
+              maker.does("taken again after it", None, &Asked::Redo);
+              assert_eq!(rd_there(&w, &ids), 0);
+              maker.does("brought back again after it", None, &Asked::Undo);
+              assert_eq!(rd_there(&w, &ids), ids.len());
+              println!("RD after it: {:?}; {}", maker.said, ticks(&w));
+              rd_nobody_in_a_chair(&w, &ids);
+          }
+
+          /// The world's whole process is held up for a while in the middle of an edit, as on a machine with no time for it: a late
+          /// tick or a stall. The edit is done or refused by name, the world goes on, and nobody stands in anything.
+          #[test]
+          fn rd_a_world_held_up_in_the_middle_of_an_edit_goes_on() {
+              let (w, im, author, socket, served) = busy("rd-held", 4);
+              let _tells = Tells(&w, &served, Instant::now());
+              let mut maker = rd_maker(&w, &socket, author);
+              let field = rd_field(&w, &im);
+              let got = maker.does("the field put down", Some(&field), &Asked::Undo);
+              let ids: Vec<Id> = (1..=FIELD as u64).map(|n| got.names[&n]).collect();
+              let taken: Vec<Op> = (ids.iter())
+                  .map(|id| Op::Remove {
+                      node: Ref::Node(*id),
+                  })
+                  .collect();
+              let mut hands: Vec<Hand> = (0..4).map(|k| Hand::new(&socket, &w, w.souls[k])).collect();
+              for (k, soul) in hands.iter_mut().enumerate() {
+                  rd_to(soul, &w, [-14_000, rd_spot(ROW * (2 + 3 * k as i64))[1] + 750]);
+              }
+              let pid = served.child.id().to_string();
+              let tell = |what: &str| {
+                  let done = Command::new("kill").args([what, &pid]).status().unwrap();
+                  assert!(done.success(), "SETUP: {what}");
+              };
+              let mut said: BTreeMap<String, usize> = BTreeMap::new();
+              let mut there = true;
+              let mut n = 0_usize;
+              for hold in [80_u64, 200, 700, 3_000] {
+                  for after in [0_u64, 60, 150, 300, 600, 1_000] {
+                      n += 1;
+                      for (k, soul) in hands.iter_mut().enumerate() {
+                          let x = if n % 2 == 0 { -14_000 } else { 14_000 };
+                          let z = rd_spot(ROW * (2 + 3 * k as i64))[1] + 750;
+                          soul.walk_to(w.ground, v3(x * 1_000, 0, z * 1_000));
+                      }
+                      let sent = Instant::now();
+                      if there {
+                          maker.sends(Some(&taken), &Asked::Undo);
+                      } else {
+                          maker.sends(None, &Asked::Undo);
+                      }
+                      std::thread::sleep(Duration::from_millis(after));
+                      tell("-STOP");
+                      std::thread::sleep(Duration::from_millis(hold));
+                      tell("-CONT");
+                      let got = socket_end(&mut maker.link);
+                      let took = sent.elapsed();
+                      maker.version = maker.version.max(got.version);
+                      let name = if got.kind == 1 { "done" } else { &got.reason };
+                      println!("RD held up {hold} ms, {after} ms after it was asked: {name} after {took:?}");
+                      *said.entry(format!("{hold}: {name}")).or_default() += 1;
+                      if got.kind == 1 {
+                          there = !there;
+                      }
+                      for soul in &mut hands {
+                          let got = socket_end(&mut soul.s);
+                          let name = if got.kind == 1 { "done" } else { &got.reason };
+                          *said.entry(format!("a walk: {name}")).or_default() += 1;
+                      }
+                      let now = rd_there(&w, &ids);
+                      assert_eq!(now, if there { ids.len() } else { 0 }, "as it was answered");
+                  }
+              }
+              println!("RD held up: {said:#?}; {}", ticks(&w));
+              rd_nobody_in_a_chair(&w, &ids);
+              // Nothing is left behind: the next ones are done.
+              if there {
+                  maker.does("taken after it", Some(&taken), &Asked::Undo);
+              }
+              maker.does("brought back after it", None, &Asked::Undo);
+              assert_eq!(rd_there(&w, &ids), ids.len());
+          }
+
+          /// The world is killed in the middle of a take of 256 chairs, or of the undo that brings them back, with four Souls
+          /// walking through the field, at sixteen moments: after it the world has all of the edit or nothing, and goes on.
+          #[test]
+          fn rd_killed_in_the_middle_of_many_things() {
+              let (w, im, author, socket, served) = busy("rd-killed", 5);
+              drop(served);
+              let field = rd_field(&w, &im);
+              let (mut all, mut ids): (Vec<Id>, Vec<Id>) = (Vec::new(), Vec::new());
+              let mut sequence = 0;
+              let mut said: BTreeMap<String, usize> = BTreeMap::new();
+              let delays = [10_u64, 40, 70, 100, 130, 160, 200, 260];
+              for n in 0..17_usize {
+                  let served = serve_env(&w, &socket, None, &[]);
+                  served.line("listening ", 120);
+                  let tells = Tells(&w, &served, Instant::now());
+                  let mut hands: Vec<Hand> = (0..5)
+                      .map(|k| {
+                          let mut soul = Hand::new(&socket, &w, w.souls[k]);
+                          soul.sequence = 100 * (n as u64 + 1);
+                          soul
+                      })
+                      .collect();
+                  let mut maker = rd_maker(&w, &socket, author);
+                  maker.sequence = sequence;
+                  maker.version = rd_to(&mut hands[4], &w, [-20_000 + 300 * n as i64, -20_000]).version;
+                  if ids.is_empty() || rd_there(&w, &ids) == 0 {
+                      // An undo doesn't reach over a start: they are put down anew.
+                      let got = maker.does("the field put down", Some(&field), &Asked::Undo);
+                      ids = (1..=FIELD as u64).map(|n| got.names[&n]).collect();
+                      all.extend(&ids);
+                  }
+                  let taken: Vec<Op> = (ids.iter())
+                      .map(|id| Op::Remove {
+                          node: Ref::Node(*id),
+                      })
+                      .collect();
+                  // They walk past the field's end, along ways between the chairs, so nobody holds the undo up.
+                  for (k, soul) in hands[..4].iter_mut().enumerate() {
+                      let x = if n % 2 == 0 { -14_000 } else { 14_000 };
+                      let z = rd_spot(ROW * (2 + 3 * k as i64))[1] + 750;
+                      soul.walk_to(w.ground, v3(x * 1_000, 0, z * 1_000));
+                  }
+                  if n == 16 {
+                      // The last time nobody kills it.
+                      maker.does("taken", Some(&taken), &Asked::Undo);
+                      maker.does("brought back", None, &Asked::Undo);
+                      maker.does("taken again", None, &Asked::Redo);
+                      maker.does("brought back again", None, &Asked::Undo);
+                      assert_eq!(rd_there(&w, &ids), ids.len());
+                      println!("RD at the end: {:?}; {}", maker.said, ticks(&w));
+                      break;
+                  }
+                  let ms = delays[n / 2];
+                  let (what, before) = if n % 2 == 0 {
+                      std::thread::sleep(Duration::from_millis(400));
+                      maker.sends(Some(&taken), &Asked::Undo);
+                      ("a take", ids.len())
+                  } else {
+                      maker.does("taken", Some(&taken), &Asked::Undo);
+                      maker.sends(None, &Asked::Undo);
+                      ("an undo of it", 0)
+                  };
+                  std::thread::sleep(Duration::from_millis(ms));
+                  sequence = maker.sequence;
+                  drop(maker);
+                  drop(tells);
+                  drop(served);
+                  let after = rd_there(&w, &ids);
+                  println!("RD {what} killed {ms} ms after it was asked: {before} chairs, then {after}");
+                  assert!(after == 0 || after == ids.len(), "all of it or none: {after}");
+                  let written = if before == after { "not written" } else { "written" };
+                  *said.entry(format!("{what}: {written}")).or_default() += 1;
+                  rd_nobody_in_a_chair(&w, &all);
+              }
+              println!("RD killed: {said:?}");
+              rd_nobody_in_a_chair(&w, &all);
+          }
+          RD_END
+      - name: Built
+        run: cargo test -p worldd --test edit_served --locked --no-run 2>&1 | tail -60
+      - name: Killed in the middle
+        run: cargo test -p worldd --test edit_served --locked -- rd_killed --nocapture 2>&1 | cut -c1-900 | tail -200
