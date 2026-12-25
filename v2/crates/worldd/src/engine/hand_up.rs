@@ -1250,18 +1250,18 @@ pub(super) fn is_large(of: Frame) -> bool {
 /// The places on the floors of a build, and which of them a body of a size can stand on, read as they are asked for.
 struct Stands<'a> {
     b: &'a Bodies,
-    decks: &'a [Deck],
+    goes: &'a Goes<'a>,
     /// The places, in the ground's frame.
     places: Places,
     /// The floor each is on.
     on: Vec<usize>,
-    /// Where a body of a size stands for each, once it was asked for.
-    known: RefCell<BTreeMap<Size, Vec<Option<Option<Vec3>>>>>,
+    /// Where a body of a size and height stands for each, once it was asked for.
+    known: RefCell<BTreeMap<Frame, Vec<Option<Option<Vec3>>>>>,
 }
 
 impl<'a> Stands<'a> {
     /// The places `step` apart that are clear of `others`, who stand there.
-    fn on(b: &'a Bodies, goes: &'a Goes, others: &[Vec3], step: i64) -> Self {
+    fn on(b: &'a Bodies, goes: &'a Goes<'a>, others: &[Vec3], step: i64) -> Self {
         let room = i128::from(Size::Standard.apart_mm(Size::Standard) * 1000).pow(2);
         let (mut places, mut on) = (Vec::new(), Vec::new());
         for (deck, d) in goes.decks.iter().enumerate() {
@@ -1288,21 +1288,22 @@ impl<'a> Stands<'a> {
         }
         Stands {
             b,
-            decks: &goes.decks,
+            goes,
             places: Places::new(places),
             on,
             known: RefCell::default(),
         }
     }
 
-    /// The place `cell` in its floor's frame, for `body` of `size` to stand on; None where it cannot.
-    fn spot(&self, cell: usize, (body, size): (Id, Size)) -> Option<Vec3> {
+    /// The place `cell` in its floor's frame, for `body` to stand on; None where it cannot.
+    fn spot(&self, cell: usize, body: Id) -> Option<Vec3> {
         let mut known = self.known.borrow_mut();
-        let known = known.entry(size).or_default();
+        let frame = frame_of(&self.b.runner.controller, body);
+        let known = known.entry(frame).or_default();
         known.resize(self.on.len(), None);
         let known = known.get_mut(cell)?;
         let read = || {
-            let d = self.decks.get(*self.on.get(cell)?)?;
+            let d = self.goes.decks.get(*self.on.get(cell)?)?;
             let at = d.to.back(*self.places.at.get(cell)?).ok()?;
             let m = self.b.runner.controller.body(body)?;
             let spot = self.b.town.walk_spot(m, d.node, at)?;
@@ -1313,10 +1314,31 @@ impl<'a> Stands<'a> {
 
     /// Those of the places where `body` can stand.
     fn open_to(&self, body: Id) -> Places {
-        let who = (body, body_class(&self.b.runner.controller, body));
-        let open = |cell: &usize| self.spot(*cell, who).is_some();
+        let open = |cell: &usize| self.spot(*cell, body).is_some();
         let cells = (0..self.places.at.len()).filter(open);
         Places::new(cells.map(|cell| self.places.at[cell]).collect())
+    }
+
+    /// Whether the part on its `way` runs into the head of `body` at `cell`: one so tall stands beside its way only.
+    fn meets(&self, way: &Way, cell: usize, body: Id) -> Option<bool> {
+        let (goes, at) = (self.goes, *self.places.at.get(cell)?);
+        let (size, high) = frame_of(&self.b.runner.controller, body);
+        if at.y + high * 1000 < goes.at.0.y {
+            return Some(false);
+        }
+        let axis = goes.load.lies_along(goes.at.1).ok()??.map(i128::from);
+        let long = (axis[0].pow(2) + axis[1].pow(2)).isqrt().max(1);
+        let middle = goes.at.1.rotate(goes.load.middle).ok()?;
+        let middle = goes.at.0.plus(middle).ok()?;
+        let room = i128::from(size.radius_mm() * 1000).pow(2);
+        Some((0..way.rests.len()).any(|k| {
+            let d = way.at(k);
+            let [x, z] = [at.x - middle.x - d.x, at.z - middle.z - d.z].map(i128::from);
+            let along = (x * axis[0] + z * axis[1]).abs() / long;
+            let across = (x * axis[1] - z * axis[0]).abs() / long;
+            let past = |far: i128, half: i64| (far - i128::from(half)).max(0).pow(2);
+            past(along, goes.load.half_length) + past(across, goes.load.half_width) < room
+        }))
     }
 
     /// Where the first of `who` stand to hold the part all along `way` ([`held_from`]).
@@ -1329,20 +1351,21 @@ impl<'a> Stands<'a> {
     ) -> Option<Stations> {
         let c = &self.b.runner.controller;
         let sizes: Vec<Size> = who.iter().map(|m| body_class(c, *m)).collect();
-        let nth = |n: usize| Some((*who.get(n)?, *sizes.get(n)?));
         let set = held_from(way, grips, crew, (&self.places, &sizes), |cell, n| {
-            nth(n).is_some_and(|m| self.spot(cell, m).is_some())
+            who.get(n).is_some_and(|m| {
+                self.spot(cell, *m).is_some() && self.meets(way, cell, *m) == Some(false)
+            })
         })?;
         (set.into_iter().enumerate())
-            .map(|(n, cell)| self.station(way, cell, nth(n)?))
+            .map(|(n, cell)| self.station(way, cell, *who.get(n)?))
             .collect()
     }
 
     /// Cell `cell` as a place to stand and look out to where the part comes from.
-    fn station(&self, way: &Way, cell: usize, who: (Id, Size)) -> Option<(Id, Vec3, Quat)> {
+    fn station(&self, way: &Way, cell: usize, who: Id) -> Option<(Id, Vec3, Quat)> {
         let spot = self.spot(cell, who)?;
         let at = *self.places.at.get(cell)?;
-        let d = self.decks.get(*self.on.get(cell)?)?;
+        let d = self.goes.decks.get(*self.on.get(cell)?)?;
         let out = Vec3::new(at.x + way.from.x, at.y, at.z + way.from.z);
         let look = d.to.back(out).ok()?.minus(d.to.back(at).ok()?).ok()?;
         Some((d.node, spot, yaw_toward([look.x, look.z]).ok()?))
