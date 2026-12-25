@@ -683,9 +683,10 @@ fn filled_near(
         return (out, near, Unlisted::default());
     };
     let mut new: Vec<Solid> = Vec::new();
-    // Under a ground the change names only for its tiles, only what it names can have a box it did not (#8464, as
-    // `overlaps` reads it, #8463): each of those is compared with itself before, not with every box the ground holds,
-    // which on Eden took about 110 ms a land edit. A box it places exactly on an identical box another thing already
+    // Under a ground the change names only for its tiles, or as the end of a doorway it takes away or makes (#10130),
+    // only what it names can have a box it did not (#8464, as `overlaps` reads it, #8463): each of those is compared
+    // with itself before, not with every box the ground holds, which on Eden took about 110 ms a land edit and 300 ms
+    // an edit of a few things with doorways. A box it places exactly on an identical box another thing already
     // has counts as new here, where compared with the ground's every box it does not: the guard can only refuse
     // more, never let through what that would refuse.
     let mut ids = crate::ground::changed(before, part);

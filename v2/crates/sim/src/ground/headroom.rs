@@ -4,6 +4,8 @@
 //! What the limits take from a square is read from that square's limits and the
 //! terrain under it, never from the ground elsewhere (#8713): squares cut again
 //! alone are cut as a whole build cuts them.
+//! What hangs over a top farther up than any released body reaches ([`HIGH`]) is worked out when a higher head asks,
+//! never with the ground (#10130).
 //!
 //! And underfoot (#8555): what lies loose no higher than a stride clears, by square. It cuts nothing from the ground;
 //! a walker's line reads it to go round it, not along it (`crate::walk`'s `lying`).
@@ -13,6 +15,12 @@ use std::sync::Arc;
 
 type Square = (i32, i32);
 const BAND: i64 = BODY_HIGH * 1000;
+
+/// How far over a top (µm) a solid's underside is no limit worked out with the ground (#10130): 4 m, over the head of
+/// every body released (the tallest, with what it floats at, about 3 m). What hangs there takes nothing from the
+/// square, and only a head higher than this asks for it ([`Headroom::roofs`]). Before, each roof's outline was laid over
+/// every top under it for each body size, most of what an edit's cut took.
+const HIGH: i64 = 4_000_000;
 
 #[derive(Debug)]
 struct Limit {
@@ -31,6 +39,15 @@ impl Limit {
     }
 }
 
+/// A top a body stands on under what hangs over it: its height (µm), its outline and the bounds a solid's outline
+/// over it may reach ([`over`]).
+#[derive(Debug)]
+struct Top {
+    y: i64,
+    ring: Vec<P>,
+    bounds: [i32; 4],
+}
+
 /// One square's limits. With each, whether the square's ground is cut round the solid's whole outline
 /// ([`Limit::whole`]), as round a box on a ground with no terrain: it is then no limit to a higher head on that
 /// square, where no body is under it. Read from the ground under that square alone (#8713).
@@ -41,6 +58,8 @@ pub(crate) struct Headroom(
     BTreeMap<Square, Arc<Here>>,
     BTreeMap<Square, Arc<Lying>>,
     BTreeMap<Square, Arc<Standing>>,
+    /// The tops of each square that holds a limit read against its terrain in part, for [`Headroom::roofs`].
+    BTreeMap<Square, Arc<Vec<Arc<Top>>>>,
 );
 
 /// The outlines (µm) of the things lying loose on one square, within a stride's height.
@@ -95,6 +114,16 @@ impl Headroom {
         boxes: &[GrownBox],
         only: Option<&BTreeSet<Square>>,
     ) -> Result<Self, String> {
+        Self::prepare_to(s, boxes, only, HIGH)
+    }
+
+    /// [`Headroom::prepare`], with what hangs `high` (µm) or more over a top left to who asks.
+    fn prepare_to(
+        s: &Scene,
+        boxes: &[GrownBox],
+        only: Option<&BTreeSet<Square>>,
+        high: i64,
+    ) -> Result<Self, String> {
         let mut out = Self::default();
         if !s.open {
             return Ok(out);
@@ -122,7 +151,7 @@ impl Headroom {
                 Arc::make_mut(out.1.entry(sq).or_default()).push(solid.ring);
             }
         }
-        let mut faces = Vec::new();
+        let mut faces: Vec<Arc<Top>> = Vec::new();
         let mut nearby: BTreeMap<Square, Vec<usize>> = BTreeMap::new();
         if s.terrain.is_some() {
             for top in s.tops.iter().chain(&s.covers) {
@@ -141,7 +170,11 @@ impl Headroom {
                 for sq in squares([x - 12, z - 12, u + 12, v + 12]) {
                     nearby.entry(sq).or_default().push(faces.len());
                 }
-                faces.push((top.y, ring, bb));
+                faces.push(Arc::new(Top {
+                    y: top.y,
+                    ring,
+                    bounds: bb,
+                }));
             }
         }
         // The lowest ground under each square, read once.
@@ -180,28 +213,33 @@ impl Headroom {
                 }
                 Arc::make_mut(out.0.entry(sq).or_default()).push((Arc::clone(&limit), whole));
             }
-            if clear.is_empty() {
-                continue;
-            }
-            let candidates: BTreeSet<_> = squares(*bb)
-                .filter_map(|sq| nearby.get(&sq))
+            // A top's limits are entered on those squares alone, so only the tops near them are read.
+            let near: BTreeSet<usize> = clear
+                .iter()
+                .filter_map(|sq| nearby.get(sq))
                 .flatten()
                 .copied()
+                .filter(|&k| {
+                    let top = &faces[k];
+                    meets_box(bb, &top.bounds) && solid.y1 > top.y && solid.y0 - top.y < high
+                })
                 .collect();
+            if near.is_empty() {
+                continue;
+            }
             let n = outlines.len();
             let outline = *outlines.entry(ring.as_slice()).or_insert(n);
-            for k in candidates {
-                let (y, face, b) = &faces[k];
-                if !meets_box(bb, b) || solid.y1 <= *y {
-                    continue;
-                }
-                let overlaps = done.entry((outline, k)).or_insert_with(|| over(ring, face));
+            for k in near {
+                let top = &faces[k];
+                let overlaps = done
+                    .entry((outline, k))
+                    .or_insert_with(|| over(ring, &top.ring));
                 for overlap in overlaps.iter() {
                     let around = bounds(overlap);
                     let limit = Arc::new(Limit {
                         ring: overlap.clone(),
                         bounds: around,
-                        gap: solid.y0 - y,
+                        gap: solid.y0 - top.y,
                         terrain: false,
                     });
                     for sq in squares(around).filter(|sq| clear.contains(sq)) {
@@ -211,7 +249,55 @@ impl Headroom {
                 }
             }
         }
+        for (sq, limits) in &out.0 {
+            let in_part = |(limit, whole): &(Arc<Limit>, bool)| limit.terrain && !whole;
+            if limits.iter().any(in_part)
+                && let Some(near) = nearby.get(sq)
+            {
+                let tops = near.iter().map(|&k| Arc::clone(&faces[k])).collect();
+                out.3.insert(*sq, Arc::new(tops));
+            }
+        }
         Ok(out)
+    }
+
+    /// The limits of `sq` over its tops, from `from` (µm) over one up to `height`, that meet `bb` (µm): what
+    /// [`Headroom::prepare`] left out, worked out for a head that reaches so high, as it would have been there.
+    fn roofs(&self, sq: Square, bb: [i64; 4], from: i64, height: i64) -> Vec<Limit> {
+        let mut out = Vec::new();
+        if height <= from {
+            return out;
+        }
+        let (Some(limits), Some(tops)) = (self.0.get(&sq), self.3.get(&sq)) else {
+            return out;
+        };
+        let um = |b: [i32; 4]| b.map(|x| i64::from(x) * 1000);
+        for (limit, whole) in limits.iter() {
+            if *whole || !limit.terrain || overlap(bb, um(limit.bounds)).is_none() {
+                continue;
+            }
+            for top in tops.iter() {
+                let gap = limit.gap - top.y;
+                if !(from..height).contains(&gap)
+                    || !meets_box(&limit.bounds, &top.bounds)
+                    || overlap(bb, um(top.bounds)).is_none()
+                {
+                    continue;
+                }
+                for ring in over(&limit.ring, &top.ring) {
+                    let bounds = bounds(&ring);
+                    if squares(bounds).any(|on| on == sq) {
+                        out.push(Limit {
+                            ring,
+                            bounds,
+                            gap,
+                            terrain: false,
+                        });
+                    }
+                }
+            }
+        }
+        out
     }
 
     pub(crate) fn update(&mut self, sq: Square, source: &Self) {
@@ -229,6 +315,11 @@ impl Headroom {
             self.2.insert(sq, Arc::clone(standing));
         } else {
             self.2.remove(&sq);
+        }
+        if let Some(tops) = source.3.get(&sq) {
+            self.3.insert(sq, Arc::clone(tops));
+        } else {
+            self.3.remove(&sq);
         }
     }
 
@@ -328,6 +419,7 @@ impl Headroom {
         if height <= BAND {
             return out;
         }
+        let um = |p: &P| [i64::from(p.x) * 1000, i64::from(p.y) * 1000];
         let [x, z, u, v] = bb.map(|x| x.div_euclid(SQUARE * 1000) as i32);
         for (&sq, limits) in self.0.range((x, z)..=(u, v)) {
             let Some(here) = overlap(bb, window(sq)) else {
@@ -346,7 +438,11 @@ impl Headroom {
                     None => (BAND..height).contains(&limit.gap),
                 };
                 if low {
-                    let um = |p: &P| [i64::from(p.x) * 1000, i64::from(p.y) * 1000];
+                    out.push(limit.ring.iter().map(um).collect());
+                }
+            }
+            for limit in self.roofs(sq, here, HIGH, height) {
+                if overlap(here, limit.bounds.map(|x| i64::from(x) * 1000)).is_some() {
                     out.push(limit.ring.iter().map(um).collect());
                 }
             }
@@ -402,6 +498,13 @@ impl Headroom {
                     blocked |= crosses(&square_ring([x - 1, z - 1, u + 1, v + 1]), a, b);
                 });
                 if blocked {
+                    return false;
+                }
+            }
+            for limit in self.roofs(sq, line, HIGH, height) {
+                if overlap(line, limit.bounds.map(|x| i64::from(x) * 1000)).is_some()
+                    && crosses(&limit.ring, a, b)
+                {
                     return false;
                 }
             }
