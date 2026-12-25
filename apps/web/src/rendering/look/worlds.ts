@@ -5,7 +5,8 @@ import { tiered } from './tiered.ts';
 
 export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
   'verdelis-eden-1': {
-    on: false,
+    on: true,
+    phone: [],
 
     // what the look applies to: one line per subject (groups/subjects.ts)
     subjects: {
@@ -112,7 +113,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
 
   // Eden: the shared default and green Earth; its lamps light rooms and streets as the page paints them, #10238
   'eden-2026-1': {
-    on: false,
+    on: true,
     phone: [],
     preset: 'green-earth',
     // a curve that keeps a thing's own colour; the exposures give today's brightness back, by night in a dark room too
@@ -125,7 +126,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
   // Mars College: pale desert on Earth, so the Mars preset without its sky and its ground. Its sand is nearly white: the sky
   // lends it light and no colour, and there is a little less of everything, #10238
   'mars-2027-1': {
-    on: false,
+    on: true,
     phone: [],
     preset: 'mars',
     environment: { ground: '#c9b79a', bounce: 0.2, skyHue: 0 },
