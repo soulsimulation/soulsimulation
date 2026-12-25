@@ -517,12 +517,15 @@ impl Engine {
             .filter(|d| Engine::no_floor_over(goes, axis, middle, *d))
             .collect();
         for in_steps in [false, true] {
+            let mut n4 = [0usize; 4];
+            let mut why = String::new();
             for &from in &ways {
                 let raised = match in_steps {
                     false => Some(from).filter(|d| stands(*d)),
                     true => farther(from),
                 };
                 let Some(raised) = raised else { continue };
+                n4[0] += 1;
                 let n = (off(from, Vec3::ZERO).isqrt() / BESIDE_STEP as i128) as usize + 1;
                 let rests = |k| {
                     let at = beside(Way::point(from, k, n), node.0.y);
@@ -533,13 +536,20 @@ impl Engine {
                     rests: (0..=n).map(rests).collect(),
                 };
                 let Some(got) = serves(&way) else { continue };
+                n4[1] += 1;
                 let (low, high) = (goes.level + load.carried, beside(raised, node.0.y));
                 let clear = |a, b| node_way(&fixed, load, goes.level, a, b).is_ok();
+                if n4[1] < 4 {
+                    let up = node_way(&fixed, load, goes.level, beside(raised, low), high);
+                    let over = node_way(&fixed, load, goes.level, high, node);
+                    why = format!("{why} from {from:?} raised {raised:?} up {:?} over {:?};", up.err(), over.err());
+                }
                 if clear(beside(raised, low), high) && clear(high, node) {
                     super::steps::look("way", format!("raised {raised:?} from {from:?} in steps {in_steps} rests {:?}", way.rests.iter().map(|r| u8::from(*r)).collect::<Vec<_>>()));
                     return Some((raised, got));
                 }
             }
+            super::steps::look("ways", format!("in steps {in_steps}: {} ways, {} stood, {} held;{why}", ways.len(), n4[0], n4[1]));
         }
         None
     }
