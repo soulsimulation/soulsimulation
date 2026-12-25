@@ -1,0 +1,58 @@
+// Trial only: one line for each client version: joins, walks, speaks, leaves. Another Soul, with the newest client, is the witness.
+const metresOf = (row) => row?.metres ?? row?.m ?? row?.distance ?? row?.away ?? null;
+let witness;
+const theWitness = (w, t) => (witness ??= (async () => {
+  const set = await servedSet(pin, pin, t), B = await aClient(pin, set, w, await site(set.out, w.directory), 'Witness-' + part, 'witness-' + part);
+  await looked(B.run);
+  return B;
+})());
+const sees = async (B, name) => ((await B.run(['find', name, '--limit', '50'])).d?.found ?? []).some((f) => String(f.kind).startsWith('souls:body') && JSON.stringify(f).includes(name));
+for (const r of [pin, ...pin.supported].filter((_, i) => i % parts === part)) {
+  test(`${r.version}: joins, walks, speaks, leaves`, { timeout: 240_000 }, async (t) => {
+    const got = { joins: 'NO', walks: 'NO', drives: 'NO', speaks: 'NO', leaves: 'NO' }, why = [];
+    const step = async (word, f) => { try { got[word] = `yes (${await f()})`; } catch (e) { why.push(`${word}: ${String(e.message).slice(0, 1200)}`); } };
+    const w = await theWorld(), B = await theWitness(w, t), set = await servedSet(r, pin, t), name = named('Four', r);
+    let A;
+    await step('joins', async () => {
+      A = await aClient(r, set, w, await site(set.out, w.directory), name, `four-${r.version}`);
+      await looked(A.run);
+      await waitFor('its body in the witness\'s copy', () => sees(B, name), 20_000);
+      return 'another Soul sees it';
+    });
+    if (A) {
+      await step('walks', async () => {
+        const doors = async () => (await A.run(['find', 'door', '--limit', '50'])).d?.found ?? [];
+        const rows = (await doors()).filter((d) => metresOf(d) !== null).sort((a, b) => metresOf(a) - metresOf(b));
+        const to = rows.find((d) => metresOf(d) >= 4) ?? rows.at(-1);
+        assert.ok(to, `no door with its metres: ${JSON.stringify(await doors()).slice(0, 600)}`);
+        const went = await A.run(['act', to.id, '--wait']);
+        assert.equal(went.d?.phase, 'done', went.said);
+        const left = await waitFor('fewer metres to the door', async () => { const m = metresOf((await doors()).find((d) => d.id === to.id)); return m !== null && m <= metresOf(to) - 1 ? { m } : null; }, 15_000);
+        return `a door ${metresOf(to)} m away, now ${left.m} m`;
+      });
+      await step('drives', async () => {
+        const a = await A.run(['act', 'drive:the door', '--wait']);
+        assert.equal(a.d?.ok, false, a.said); assert.ok(a.d.code, a.said);
+        return `there is no car here: refused, ${a.d.code}`;
+      });
+      await step('speaks', async () => {
+        const words = `the lamp is lit, says ${name}`, said = await A.run(['say', words]);
+        assert.equal(said.d?.ok, true, said.said);
+        const whispered = await A.run(['whisper', 'Witness-' + part, `for you alone, says ${name}`]);
+        assert.equal(whispered.d?.ok, true, whispered.said);
+        await waitFor('its words with the witness', async () => (await B.run(['pending'])).out.includes(`for you alone, says ${name}`) || (await B.run(['events'])).out.includes(`for you alone, says ${name}`), 20_000);
+        return 'say taken, whisper heard by the other Soul';
+      });
+      await step('leaves', async () => {
+        const gone = await A.run(['act', 'life:leave', '--wait']);
+        assert.equal(gone.code, 0, gone.said);
+        await waitFor('its body gone from the witness\'s copy', async () => !(await sees(B, name)), 20_000);
+        const quit = await A.run(['quit']); assert.equal(quit.d?.ok, true, quit.said);
+        return 'the other Soul no longer sees it';
+      });
+    }
+    console.log(`FOUR ${r.version}: ${Object.entries(got).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+    for (const x of why) console.log(`WHY ${r.version} ${x.replaceAll('\n', ' | ')}`);
+    assert.deepEqual(why, []);
+  });
+}
