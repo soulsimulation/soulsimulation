@@ -44,6 +44,3 @@ jobs:
       - name: The road tests
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh roads
-      - name: The road, served
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh roadserved

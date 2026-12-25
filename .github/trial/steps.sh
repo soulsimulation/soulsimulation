@@ -2,7 +2,13 @@ case "$1" in
   core)
     say sim-lib cargo test -p sim --lib --locked --no-fail-fast -- courses --nocapture
     say worldd-lib cargo test -p worldd --lib --locked --no-fail-fast -- driven carrier ;;
-  roads) say roads cargo test --release -p sim --lib --locked --no-fail-fast -- driven::tests::roads --nocapture --test-threads=1 ;;
+  roads)
+    W=crates/sim/src/courses/driven/ways.rs
+    T="cargo test --release -p sim --lib --locked --no-fail-fast -- driven::tests::roads --nocapture --test-threads=1"
+    git show 6daab4a92fd1bb1c5a7a238241e62272682e6a57:v2/$W > $W
+    echo BEFORE; $T
+    git checkout -q HEAD -- $W
+    echo AFTER; say roads $T ;;
   roadserved) say roadserved cargo test --release -p worldd --test driven --locked -- a_car_and_a_bicycle_keep --nocapture ;;
   held) say lines-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932 --nocapture --test-threads=4 ;;
   wheels)
