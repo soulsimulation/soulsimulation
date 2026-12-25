@@ -4,8 +4,10 @@ use super::{Bundle, seek};
 use crate::effects::{
     Body, Change, Effect, Header, NodeState, Refusal, State, TransferRec, read_id,
 };
+use crate::edit::replaced_rows;
 use crate::encode::Value;
 use crate::ids::Id;
+use crate::stream::public::FIELD_ROWS;
 use crate::world_model::Audience;
 use std::collections::{BTreeMap, BTreeSet};
 type R<T> = Result<T, Refusal>;
@@ -52,6 +54,9 @@ pub struct Transition {
     pub at: i64,
     pub nodes: BTreeMap<Id, NodeState>,
     pub removed: Vec<Id>,
+    /// The nodes that changed only in some rows of one field, as that field and those rows, each in place of the row that
+    /// has its first two values: a large ground dug in one tile ([`FIELD_ROWS`]).
+    pub rows: BTreeMap<Id, (u64, Vec<Value>)>,
 }
 #[derive(Debug)]
 /// One validated batch. Memory retains the parsed bundle, replay state and all requested
@@ -210,7 +215,21 @@ impl Timeline {
                                 }
                             }
                         }
-                        out.accept(time, nodes, removed);
+                        let mut rows = BTreeMap::new();
+                        if let Some(Value::Array(told)) = delta.get(&FIELD_ROWS) {
+                            for one in told {
+                                let Value::Array(one) = one else {
+                                    return bad("field rows");
+                                };
+                                let [id, Value::Uint(field), Value::Array(these)] = one.as_slice()
+                                else {
+                                    return bad("field rows");
+                                };
+                                out.stats.inspected_nodes += 1;
+                                rows.insert(read_id(id)?, (*field, these.clone()));
+                            }
+                        }
+                        out.accept(time, nodes, removed, rows)?;
                     } else {
                         let Value::Map(projection) = projection else {
                             return bad("projection map");
@@ -284,7 +303,7 @@ impl Timeline {
                             }
                         }
                     }
-                    out.accept(at, nodes, removed);
+                    out.accept(at, nodes, removed, BTreeMap::new())?;
                 }
                 Ok(())
             })?;
@@ -294,19 +313,41 @@ impl Timeline {
             + out
                 .transitions
                 .iter()
-                .map(|t| t.nodes.len() + t.removed.len())
+                .map(|t| t.nodes.len() + t.removed.len() + t.rows.len())
                 .sum::<usize>();
         Ok(out)
     }
-    fn accept(&mut self, at: i64, nodes: BTreeMap<Id, NodeState>, removed: Vec<Id>) {
+    fn accept(
+        &mut self,
+        at: i64,
+        nodes: BTreeMap<Id, NodeState>,
+        removed: Vec<Id>,
+        rows: BTreeMap<Id, (u64, Vec<Value>)>,
+    ) -> R<()> {
         if at <= self.from {
             for id in removed {
                 self.initial.remove(&id);
             }
             self.initial.extend(nodes);
-        } else if at <= self.to && (!nodes.is_empty() || !removed.is_empty()) {
-            self.transitions.push(Transition { at, nodes, removed });
+            for (id, (field, rows)) in rows {
+                let fields = self.initial.get_mut(&id).map(|n| &mut n.fields);
+                let Some(was) = fields.and_then(|f| f.get_mut(&field)) else {
+                    return bad("field rows of no field");
+                };
+                let Some(now) = replaced_rows(Some(was), &rows) else {
+                    return bad("field rows that replace no rows");
+                };
+                *was = now;
+            }
+        } else if at <= self.to && !(nodes.is_empty() && removed.is_empty() && rows.is_empty()) {
+            self.transitions.push(Transition {
+                at,
+                nodes,
+                removed,
+                rows,
+            });
         }
+        Ok(())
     }
     /// Same node record shape as historyAt, ready for the existing client node adapter.
     pub fn node(id: Id, n: &NodeState) -> Value {
@@ -335,7 +376,7 @@ impl Timeline {
                     self.transitions
                         .iter()
                         .map(|t| {
-                            Value::Map(BTreeMap::from([
+                            let mut m = BTreeMap::from([
                                 (1, int(t.at)),
                                 (2, nodes(&t.nodes)),
                                 (
@@ -344,7 +385,18 @@ impl Timeline {
                                         t.removed.iter().map(|id| id.to_value()).collect(),
                                     ),
                                 ),
-                            ]))
+                            ]);
+                            if !t.rows.is_empty() {
+                                let one = |(id, (field, rows)): (&Id, &(u64, Vec<Value>))| {
+                                    Value::Array(vec![
+                                        id.to_value(),
+                                        Value::Uint(*field),
+                                        Value::Array(rows.clone()),
+                                    ])
+                                };
+                                m.insert(4, Value::Array(t.rows.iter().map(one).collect()));
+                            }
+                            Value::Map(m)
                         })
                         .collect(),
                 ),
