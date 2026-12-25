@@ -21,6 +21,7 @@ import {exploreRoom} from './explore-data.ts';
 import {RendererDiagnostics} from './RendererDiagnostics.ts';
 import {EngineFixtureInstances} from './EngineFixtureInstances.ts';
 import {StaticBatchOwner} from './rendering/StaticBatchOwner.ts';
+import {MergeClock} from './rendering/merge-clock.ts';
 import {glowSourceMaterial,mergedGlowMaterial} from './gen-mesh/motion.ts';
 import {mergedRealismAttributes,mergedRealismMaterial} from './WorldEdenRealism.ts';
 import {AssetDownloads,trackAssetDownloads,type AssetDownloadProgress} from './AssetDownloads.ts';
@@ -439,14 +440,14 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     // them. Both owners retire their batches while the context is lost (disposal on a lost context is a silent no-op; after a
     // restore it would delete old-context objects) and prepare nothing until it is restored; then they rebuild from sources.
     let glLost=false;
-    const retireBatches=()=>{try{staticBatches.reset();entityBatches.reset();}catch{/* mid-commit/render: never here, events run between frames */}batchGeometry=null;batchRevision=-1;entityBatchRevision=-1;};
+    const retireBatches=()=>{try{staticBatches.reset();entityBatches.reset();}catch{/* mid-commit/render: never here, events run between frames */}batchGeometry=null;batchRevision=-1;mergeClock.forget();};
     const onBatchContextLost=()=>{glLost=true;retireBatches();};
     const onBatchContextRestored=()=>{glLost=false;retireBatches();};
     renderer.domElement.addEventListener('webglcontextlost',onBatchContextLost);
     renderer.domElement.addEventListener('webglcontextrestored',onBatchContextRestored);
-    let entityBatchRevision=-1,entityBatchChangedAt=0,entityBatchStillAt=0,entityBatchSeenRevision=-1,entityBatchGeneration=0,entityBatchDraw=true;  // entityBatchDraw: a proof's A/B switch (window.__soulsEntity.batching)
+    const mergeClock=new MergeClock();let entityBatchGeneration=0,entityBatchDraw=true;  // entityBatchDraw: a proof's A/B switch (window.__soulsEntity.batching)
     const stillRevision=()=>entityLayer.staticRevision+dressing.count;  // the look on, off or changed: another choice of what merges
-    const prepareEntityBatches=()=>{if(glLost)return;const revision=stillRevision();entityBatchRevision=revision;entityBatchSeenRevision=revision;void entityBatches.prepare(entityLayer.staticBatchRoots(32768),{sourcePolicy:'complete-roots/1',generation:++entityBatchGeneration,signal:abort.signal,budgetPolicy:'partial-cells/1',sharePlainMaterials:true,incremental:true,hideWholeRoots:true,sliceMs:24  /* PERF-LOAD: cell by cell, not one ~0.45 s task */,shaderMerge:{material:(m)=>mergedGlowMaterial(m,mergedRealismMaterial)??mergedRealismMaterial(m),attributes:(copy,mesh,toBatch,derived)=>{if(derived.userData.mergedRealism)mergedRealismAttributes(copy,mesh,toBatch,glowSourceMaterial(mesh)??mesh.material as THREE.Material);},source:glowSourceMaterial}}).catch(()=>{});};
+    const prepareEntityBatches=()=>{if(glLost)return;const ended=mergeClock.start(stillRevision());void entityBatches.prepare(entityLayer.staticBatchRoots(32768),{sourcePolicy:'complete-roots/1',generation:++entityBatchGeneration,signal:abort.signal,budgetPolicy:'partial-cells/1',sharePlainMaterials:true,incremental:true,hideWholeRoots:true,sliceMs:24  /* PERF-LOAD: cell by cell, not one ~0.45 s task */,shaderMerge:{material:(m)=>mergedGlowMaterial(m,mergedRealismMaterial)??mergedRealismMaterial(m),attributes:(copy,mesh,toBatch,derived)=>{if(derived.userData.mergedRealism)mergedRealismAttributes(copy,mesh,toBatch,glowSourceMaterial(mesh)??mesh.material as THREE.Material);},source:glowSourceMaterial}}).then(()=>ended(true,0),()=>ended(!!lookNext.look?.on/* the look's bare ground would be merged and drawn bare: tried again there once ground that is dressed later says so, #10237 */,performance.now()));};
     // Far plane covers the whole ±900 m terrain from anywhere in Eden: a nearer far plane slices the distant
     // ranges and the slice moves with the camera (ridges seemed to rise and recede). Depth precision is set by near.
     const camera = (adopted?.camera as THREE.PerspectiveCamera|undefined) ?? new THREE.PerspectiveCamera(45, 1, 0.1, 2400);
@@ -830,7 +831,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       if(!response.ok)throw Error('Recorded scenery unavailable');return response.json();
     },decodeSceneCapturePublication);
     const installScene=(info:ReturnType<typeof parseSceneInfo>,verifiedPublication?:unknown,profiles:OptionalAppearanceProfiles=ALL_OPTIONAL_APPEARANCE_PROFILES)=>{
-      staticBatches.reset();batchGeometry=null;batchRevision=-1;entityBatches.reset();entityBatchRevision=-1;
+      staticBatches.reset();batchGeometry=null;batchRevision=-1;entityBatches.reset();mergeClock.forget();
       speechVisibility.reset();cardVisibility.reset();
       const gate=newInitialGate();locationRegions=null;depictedLocations=[];placePreviews.invalidate();
       appearanceProfiles=profiles;
@@ -871,7 +872,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       const key=reference===undefined?(bare?'history-unbound':'current-unbound'):JSON.stringify([ref?.contract,ref?.hash,ref?.rulesVersion,mismatch]);
       if(key===sceneKey&&(sceneSettled||now<sceneRetryAt))return sceneSettled;
       const request=++sceneRequest;sceneKey=key;sceneRetryAt=Infinity;sceneSettled=false;initialGate?.cancel();setInitialProgress({generation:initialGeneration,stage:'waiting',required:0,completed:0,failed:[],bytesLoaded:0,bytesTotal:null});
-      staticBatches.reset();batchGeometry=null;batchRevision=-1;entityBatches.reset();entityBatchRevision=-1;
+      staticBatches.reset();batchGeometry=null;batchRevision=-1;entityBatches.reset();mergeClock.forget();
       speechVisibility.reset();cardVisibility.reset();
       resetSocialDraw();
       clearSocialPaths();
@@ -1432,7 +1433,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       if((!initialGate||initialGate.snapshot().stage==='ready')&&batchEnabled&&(batchGeometry!==geometry||batchRevision!==geometry.staticRenderRevision))void prepareStaticRendering();
       // PERF-BATCH: re-prepare once the layer's revision has been still for 300 ms (things freeze one by one after an
       // arrival or an edit), or after 3 s of continuous change; never while a build is drawing or under the card.
-      if(entityBatchEnabled&&entityLayer.active&&!entityLayer.building&&!eyes&&entityLayer.freezeSettled&&stillRevision()!==entityBatchRevision){if(stillRevision()!==entityBatchSeenRevision){if(entityBatchSeenRevision===entityBatchRevision)entityBatchChangedAt=now;entityBatchSeenRevision=stillRevision();entityBatchStillAt=now;}if(now-entityBatchStillAt>300||now-entityBatchChangedAt>3000)prepareEntityBatches();}
+      if(entityBatchEnabled&&entityLayer.active&&!entityLayer.building&&!eyes&&entityLayer.freezeSettled&&mergeClock.due(stillRevision(),now))prepareEntityBatches();
       if(geometry.backdropDetailPending&&(!initialGate||initialGate.snapshot().stage==='ready'))geometry.backdropDetailWhenSettled(loader,now);  // W3: the campus's exact furniture after arrival
       if(look.enabled&&entityLayer.active&&!expansion){if(look.follow)light.follow(controls.target,camera.position);renderer.toneMappingExposure=lookExposure(light.daylight,look.nightExposure);}
       if(lookNext.look?.on&&!holdDraw&&!expansion)lookNext.look.frame({camera,light,daylight:light.daylight,night:nightLightStrength(),hour:hourOfDay(light.clock),dt:step,seconds:atmosphereSeconds,target:controls.target,groundHeight:entityLayer.groundPeek,reshaped:()=>{entityLayer.staticRevision++;},shot:shotMode});

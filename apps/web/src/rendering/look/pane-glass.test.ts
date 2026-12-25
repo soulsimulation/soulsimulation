@@ -211,3 +211,16 @@ void test('seen from outside by day a pane has more of its colour, at night no m
   look.values({ glass: { outside: 2 } }); assert.equal(at(0), 2); const dusk = at(0.25); assert.ok(dusk > 0 && dusk < 2); assert.equal(at(1), 0);
   look.dispose(); assert.match(SHARED, /side > 0\.0 \? pow\( left/, 'outer faces alone');
 });
+
+void test('panes of one colour share the colour\'s materials, however many things they come in; one that fades, or has another colour, does not; none is left over', () => {
+  const panes = [0, 1, 2, 3].map((i) => pane(`pane-${i}`, true)), { look, frame, colours } = view('full', ...panes), glass = panes.map((p) => p.material as THREE.MeshStandardMaterial);
+  const kinds = () => new Set(colours().map((c) => c.material)).size; for (const m of glass) m.color.set('#ffffff');
+  frame(); assert.equal(colours().length, 12); assert.equal(kinds(), 3, 'four panes, three draws each, three materials');
+  const usual = glass[0].opacity; glass[0].opacity = usual / 2; frame(); assert.equal(kinds(), 6, 'the one that fades has its own');
+  assert.deepEqual([...new Set(colours().map((c) => c.material.uniforms.uShown.value))].sort(), [0.5, 1], 'and the others do not fade with it');
+  glass[0].opacity = usual; frame(); assert.equal(kinds(), 3, 'back among them');
+  let gone = 0; const old = new Set(colours().map((c) => c.material)); for (const m of old) m.addEventListener('dispose', () => { gone++; });
+  for (const m of glass) m.color.set('#80ff80'); frame(); assert.equal(kinds(), 3); assert.equal(gone, 3, 'the old colour is let go');
+  assert.ok(colours().every((c) => c.material.uniforms.uColour.value.equals(glass[0].color)));
+  look.dispose();
+});
