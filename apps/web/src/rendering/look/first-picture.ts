@@ -6,9 +6,9 @@ type Program = { getUniforms(): unknown; isReady?(): boolean };
 const NOT_YET = new Error('look: this program is not ready');
 /** The driver ends its work on a program in the first draw with it, a tenth of a second each, once for every kind of target. So a frame
  *  begins with a few: twice as many as the last time when the graphics process was through with those before the page came round again,
- *  otherwise as many as it does in `SHARE_MS`; and with none while it is still at the last, `BEHIND_MS` at most. How long the page itself took
+ *  otherwise as many as it does in `SHARE_MS`, `SEEN_MS` once the cover is gone; and with none while it is still at the last, `BEHIND_MS` at most. How long the page itself took
  *  between two frames says nothing about the driver: a page that is busy with the world does not begin with fewer. */
-const FIRST = 4, SHARE_MS = 300, BEHIND_MS = 3000;
+const FIRST = 4, SHARE_MS = 300, SEEN_MS = 100, BEHIND_MS = 3000;
 /** After this long the page waits for what is missing, as it does without all this. */
 const LONGEST_MS = 15_000;
 /** The page draws the shadow of still things again this long after the last time (BAKE_REVISION_MS in ../SunShadowCache.ts), and the look's
@@ -91,10 +91,11 @@ export class FirstPicture {
   /** Is the graphics process still at the programs it was given last? */
   private behind(): boolean {
     if (!this.marked) return false; const took = performance.now() - this.marked; if (this.busy() && took < BEHIND_MS) return this.waited = true;
-    this.marked = 0; if (this.waited) this.most = Math.max(1, Math.round(SHARE_MS * this.last / took)); else if (this.last >= this.most) this.most *= 2; return this.waited = false;
+    this.marked = 0; if (this.waited) this.most = Math.max(1, Math.round((this.waiting ? SHARE_MS : SEEN_MS) * this.last / took)); else if (this.last >= this.most) this.most *= 2; return this.waited = false;
   }
   readonly whole: Whole = (draw, needed = false) => {
     if (!this.undo) { draw(); return true; }
+    if (this.late) { if (needed) this.needed++; return false; } // nothing new could be begun: do not draw the rest in vain
     const { kept, missed } = this; this.kept = true; this.missed = 0;
     try { draw(); if (needed) this.needed += this.missed; return !this.missed; } finally { this.kept = kept; this.missed = missed; }
   };
@@ -112,7 +113,7 @@ export class FirstPicture {
     if (shade.asked = !!shade.since) again(shade.missed > 0);
     if ((missed || shade.since || !settled() && now - shade.whole < SETTLES_MS) && now - this.from <= LONGEST_MS) return false;
     if (missed || shade.since) console.warn(`look: ${missed || 'shadow'} draws of the first picture had no program after ${LONGEST_MS / 1000} s, the page waits for them now`);
-    this.waiting = false; return true;
+    this.waiting = false; this.most = 1; return true;
   }
   stop() { this.waiting = false; this.open = null; }
   detach() { this.stop(); this.undo?.(); this.undo = null; this.renderer = null; this.marked = this.begun = 0; }
