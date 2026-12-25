@@ -1,0 +1,133 @@
+# Trial, never merged: what a larger Mars world holds in memory, under the limits its unit has.
+name: larger-mars-memory
+on: { push: { branches: [trial/larger-mars-memory] } }
+permissions: { contents: read }
+concurrency: { group: larger-mars-memory, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - &pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - &install
+        run: pnpm install --frozen-lockfile
+      - &caddy
+        name: Install caddy
+        run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - &rust
+        name: The pinned toolchain
+        working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update -t wasm32-unknown-unknown
+      - name: The engine
+        run: |
+          git log -1 --format=%P
+          env -u CI node v2/tools/dev/engine-build.mjs --env > /tmp/engine.env; mkdir -p out/bin
+          (cd v2 && cargo build --release --locked -q -p supervisor --bin supervisor)
+          B=$(sed -n 's/^V2_BIN=//p' /tmp/engine.env); for p in worldd gatewayd directoryd testworld assets-check register-world; do cp "$B/$p" out/bin/; done
+          cp "$(cd v2 && cargo metadata --no-deps --format-version 1 | node -p 'JSON.parse(require("fs").readFileSync(0)).target_directory')/release/supervisor" out/bin/
+          cp -r "$(sed -n 's/^V2_REPLICA_PKG=//p' /tmp/engine.env)" out/pkg; sha256sum out/bin/*
+      - name: The two templates' worlds, and what the larger has more
+        run: |
+          mkdir -p .local/mem/w; export V2_BIN=$PWD/out/bin V2_REPLICA_PKG=$PWD/out/pkg
+          for t in mars-two mars-bombay-beach; do node v2/tools/import-eden/export/export.ts --template worlds/templates/$t.json --map content/worlds/mars/map.json --out .local/import-eden/$t.facts.json | cut -c1-300; done
+          node v2/tools/import-eden/export/about.ts --template worlds/templates/mars-bombay-beach.json --world dev --out .local/mem/w/about.json | cut -c1-300
+          node .local/mem/export-of.mjs .local/import-eden/mars-two.facts.json old | cut -c1-300
+          node .local/mem/export-of.mjs .local/import-eden/mars-bombay-beach.facts.json new | cut -c1-300
+          node tools/worlds/extend/extend.mjs make --name bombay-beach --from .local/mem/w/old.world.json --to .local/mem/w/new.world.json --about .local/mem/w/about.json --without eden:cafe_terrace/eden:chair --without eden:ground_paint/eden:floor --out .local/mem/w/ext.json
+          mkdir out/mem; cp .local/mem/w/ext.json out/mem/; cp -r .local/import-eden out/; tar czf engine.tgz -C out .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: engine, path: engine.tgz, retention-days: 3 }
+  measure:
+    needs: engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arm: limited, max: 2G, hour: 3600, history: '1' }
+          - { arm: unlimited, max: max, hour: 1200, history: '1' }
+          - { arm: no-history, max: max, hour: 600, history: '0' }
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
+      - *caddy
+      - &fetch
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: engine }
+      - &unpack
+        run: mkdir -p out .local/mem/w && tar xzf engine.tgz -C out && cp out/mem/ext.json .local/mem/w/ && cp -r out/import-eden .local/ && free -m && nproc && uname -r
+      - name: Start
+        run: |
+          mkdir -p wrap; for p in out/bin/*; do [ "$(basename "$p")" = worldd ] || ln -s "$PWD/$p" wrap/; done; install -m 755 .local/mem/worldd-wrap.sh wrap/worldd
+          sudo mkdir /sys/fs/cgroup/worlds; echo +memory | sudo tee /sys/fs/cgroup/worlds/cgroup.subtree_control
+          export CG=/sys/fs/cgroup/worlds REAL=$PWD/out/bin MORE=$PWD/more.txt MEM_MAX=${{ matrix.max }} HISTORY=${{ matrix.history }} HOUR_S=${{ matrix.hour }} V2_BIN=$PWD/wrap V2_REPLICA_PKG=$PWD/out/pkg
+          mkdir -p .local/mem/r/${{ matrix.arm }}; nohup node .local/mem/measure.mjs ${{ matrix.arm }} > .local/mem/r/${{ matrix.arm }}/measure.log 2>&1 < /dev/null &
+      - name: Until the long run
+        run: |
+          D=.local/mem/r/${{ matrix.arm }}; for i in $(seq 1440); do [ ! -f $D/before-the-hour ] || break; sleep 5; done
+          cut -c1-1600 $D/measure.log; node .local/mem/table.mjs $D/samples.jsonl; mkdir -p up1; cp $D/{measure.log,report.json,samples.jsonl} up1/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: '${{ matrix.arm }}-1', path: up1, retention-days: 7 }
+      - name: The long run
+        run: |
+          D=.local/mem/r/${{ matrix.arm }}; for i in $(seq 1200); do [ ! -f $D/done ] || break; sleep 5; done
+          tail -40 $D/measure.log | cut -c1-1200; node .local/mem/table.mjs $D/samples.jsonl; mkdir -p up2; cp $D/{measure.log,report.json,samples.jsonl,worldd.log} up2/ || true
+          [ "$(cat $D/done)" = 0 ]
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: '${{ matrix.arm }}-2', path: up2, retention-days: 7 }
+  unit:
+    needs: engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - *checkout
+      - *fetch
+      - *unpack
+      - run: |
+          sudo loginctl enable-linger "$USER"; sleep 3; systemctl --version | head -1
+          bash .local/mem/unit.sh out/bin out/import-eden/mars-bombay-beach.facts.json
+      - if: ${{ !cancelled() }}
+        run: cat unit-journal.txt
+  owners:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
+      - *rust
+      - name: The two counting builds
+        working-directory: v2
+        run: |
+          T=$(cargo metadata --no-deps --format-version 1 | node -p 'JSON.parse(require("fs").readFileSync(0)).target_directory')
+          cargo build --release --locked -q -p worldd --features heap-count; cp "$T/release/worldd" ../worldd-count
+          CARGO_PROFILE_RELEASE_DEBUG=1 cargo build --release --locked -q -p worldd --features heap-profile; cp "$T/release/worldd" ../worldd-profile
+      - name: Who holds what
+        run: |
+          for t in mars-two mars-bombay-beach; do node v2/tools/import-eden/export/export.ts --template worlds/templates/$t.json --map content/worlds/mars/map.json --out .local/import-eden/$t.facts.json | cut -c1-200; done
+          export OUT=$PWD/heap MALLOC_ARENA_MAX=2 SEED=$PWD/worldd-count; M=v2/tools/bench/memory
+          for t in mars-two mars-bombay-beach; do STARTS=2 SETTLE=60 bash $M/run.sh ./worldd-count .local/import-eden/$t.facts.json $t $t-count WORLDD_STORE=folder:$OUT/store-$t || true; done
+          for t in mars-bombay-beach mars-two; do STARTS=1 SETTLE=300 timeout 4500 bash $M/run.sh ./worldd-profile .local/import-eden/$t.facts.json $t $t-profile WORLDD_STORE=folder:$OUT/store-$t | tail -30 || true
+            for w in eb gb; do echo "== $t $w"; python3 $M/owners.py $OUT/$t-profile.dhat.json $w --rules $M/owners.txt | head -60 || true; done; done
+      - if: ${{ !cancelled() }}
+        run: mkdir -p up && gzip -k heap/*.dhat.json && mv heap/*.gz heap/*.log up/ || true
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: owners, path: up, retention-days: 7 }
