@@ -1,0 +1,11 @@
+# reader.sh <arm>. O: a folder outside any checkout with the engine and the client.
+set -o pipefail; ROOT=$PWD; N=$ROOT/.local/rd; mkdir -p $N/w $O/log $O/page; echo '<!doctype html><title>rd</title>' > $O/page/index.html; export ROOT BRAIN_MODE=fake; T() { echo "== $1 $(date +%T)"; }
+new() { env V2_BIN=$O/new/bin V2_REPLICA_PKG=$O/new/pkg V2_WEB=$O/page WEB=$O/page SOUL_CLIENT_SRC=$O/client-new/src node --max-old-space-size=5000 "$@"; }
+T kit; ( set -e; mkdir -p $O/kit; node tools/kit/pack.mjs pack --version 2.99 --commit "$(git rev-parse HEAD)" --platform linux-x64 --bin $O/new/bin --pkg $O/new/pkg --out $O/kit | tail -2 | cut -c1-300
+  cd $O/client-new; SOULS_KIT=$(ls $O/kit/souls-kit-*.tar.gz) node tools/kit.mjs fetch | cut -c1-200; want=$(sed -n 's/.*"zod": "\(.*\)".*/\1/p' package.json); z=$(ls -d $ROOT/node_modules/.pnpm/zod@$want/node_modules/zod | head -1); mkdir -p node_modules; ln -sfn "$z" node_modules/zod ) || { echo "no kit"; exit 1; }
+if [ "$1" = back ]; then OLDER_SRC=$(node -e 'import("./tools/lib/pinned-client.mjs").then(async (m)=>{const p=JSON.parse(require("fs").readFileSync("v2/client/release.json"));const r=p.supported.find((x)=>x.version==="0.6.35");const c=await m.pinnedClient({release:r});console.log(c.src)})' | tail -1) || exit 1; export OLDER_SRC; echo "older client: ${OLDER_SRC##*/client/}"; fi
+T ext; for t in mars-two mars-bombay-beach; do node v2/tools/import-eden/export/export.ts --template worlds/templates/$t.json --map content/worlds/mars/map.json --out $O/$t.facts.json | cut -c1-200 || exit 1; done
+node v2/tools/import-eden/export/about.ts --template worlds/templates/mars-bombay-beach.json --world dev --out $O/about.json | cut -c1-200
+new $N/export-of.mjs $O/mars-two.facts.json small | cut -c1-300 || exit 1; new $N/export-of.mjs $O/mars-bombay-beach.facts.json large | cut -c1-300 || exit 1
+node tools/worlds/extend/extend.mjs make --name bombay-beach --from $N/w/small.world.json --to $N/w/large.world.json --about $O/about.json --without eden:cafe_terrace/eden:chair --without eden:ground_paint/eden:floor --out $O/ext.json | cut -c1-1500 || exit 1
+T "$1"; free -m | sed -n 2p; FACTS=$O/mars-two.facts.json EXT=$O/ext.json new $N/reader.mjs $1 $O/w 2>&1 | tee $O/log/$1.log; r=$?; T end; grep -h "^FOUND\|ENDS\|the tool said" $O/log/$1.log | cut -c1-500; exit $r

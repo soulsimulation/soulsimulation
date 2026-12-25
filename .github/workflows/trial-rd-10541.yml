@@ -1,0 +1,37 @@
+# Trial, never merged: what others put, move or copy while a town goes into a running world and out of it again.
+name: trial-rd-10541
+on: { push: { branches: [trial/rd-10541-probes] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: trial-rd-10541, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  reader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: { arm: [back, undo, cut] }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, repository: soulsimulation/soul, ref: e06ec4b8ddfc1338bed6a9b15894548ea06297a3, path: .local/client-new }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: Install caddy
+        run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { path: got, name: engine-new, run-id: '51765281251', github-token: '${{ github.token }}' }
+      - name: Everything outside the checkout
+        run: |
+          O=$RUNNER_TEMP/rd; mkdir -p "$O/new"; tar xzf got/engine.tgz -C "$O/new"; rm -rf got; mv .local/client-new "$O/client-new"; pnpm install --frozen-lockfile; free -m; nproc
+      - name: The reader's questions
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: O=$RUNNER_TEMP/rd bash .local/rd/reader.sh ${{ matrix.arm }}
+      - if: ${{ !cancelled() }}
+        name: What the engine said
+        run: tail -c 4000 "$RUNNER_TEMP/rd/w/logs/worldd.log" || true
