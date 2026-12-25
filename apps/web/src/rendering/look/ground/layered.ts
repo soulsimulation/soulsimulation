@@ -35,10 +35,11 @@ export function* layeredWork(seed: number, { reach, top, ground, deep, whole, sp
   let all: Point[] = [[-9 * wide, -9 * wide], [9 * wide, -9 * wide], [9 * wide, 9 * wide], [-9 * wide, 9 * wide]]; for (let k = 0; k < W; k++) all = clip(all, Math.cos(k / W * Math.PI * 2), Math.sin(k / W * Math.PI * 2), reach[k] - 0.012);
   const ends = bedsOf(seed, whole), tops = ends.map((v) => v + ground).filter((v, i) => i === 0 || v <= top + 1e-3), sides = 5 + Math.floor(2 * r(1, 11)), off = r(2, 11) * 6.2832, away = (way: number) => split ? Math.cos(way) * split[0] + Math.sin(way) * split[1] : -1;
   let lost = 1 + Math.floor(r(3, 11) * (ends.length - 1)); while (lost > 1 && whole - ends[lost - 1] < 0.3 * whole) lost--; // no mere sheet
-  const side = r(4, 11) * 6.2832, how = 0.30 + 0.35 * r(5, 11), slope = 0.05 + 0.09 * r(6, 11), dip = [slope * Math.cos(6.2832 * r(7, 11)), slope * Math.sin(6.2832 * r(7, 11))]; // where the top broke off, and how it all lies
+  const side = r(4, 11) * 6.2832, how = 0.30 + 0.35 * r(5, 11), slope = 0.07 + 0.08 * r(6, 11), dip = [slope * Math.cos(6.2832 * r(7, 11)), slope * Math.sin(6.2832 * r(7, 11))]; // where the top broke off, and how it all lies: no boulder lies level. The whole stone leans that way, and its lower edge goes under the sand
+  const sunk = 0.35 * wide * slope;
   const middle: boolean[] = [], pos: number[] = [], hollow: number[] = [], index: number[] = [], down = tops.map((v, b) => Math.max(2, Math.min(8, Math.round((v - (b ? tops[b - 1] : ground)) / 0.06)))), sheet = Math.max(28, Math.floor(triangles / 2 / down.reduce((a, n) => a + n + 6, 0)));
   for (const [b, high] of tops.entries()) {
-    const inner = down[b] - 1, rows = down[b] + 7, low = b ? tops[b - 1] : ground, thick = high - low; let line = all;
+    const inner = down[b] - 1, rows = down[b] + 7, low = b ? tops[b - 1] : ground, thick = high - low; let line = all; for (let k = 0; k < W; k++) { const x = Math.cos(k / W * Math.PI * 2), z = Math.sin(k / W * Math.PI * 2), more = -(dip[0] * x + dip[1] * z) * (high - ground); if (more > 0) line = clip(line, x, z, reach[k] - 0.012 - more); } // leaning, it stays within its outline
     for (let k = 0; k < sides; k++) { const way = off + (k + 0.7 * (r(k, 13) - 0.5)) / sides * Math.PI * 2; if (away(way) > 0.6) continue; line = clip(line, Math.cos(way), Math.sin(way), far(way) * (0.97 - 0.10 * r(k, 14) - (r(k * 7 + b, 15) < 0.55 ? 0.012 * r(k * 7 + b, 16) : 0.10 * r(k * 7 + b, 16)))); }
     if (b >= lost && away(side) < 0.6) { const more = side + 0.5 * (r(b, 17) - 0.5) * (b - lost); line = clip(line, Math.cos(more), Math.sin(more), far(side) * (how - 0.12 * (b - lost))); }
     if (wide > 0.6) for (let k = 0; k < 2; k++) { const way = 6.2832 * r(k + b * 5, 35); if (away(way) < 0.5) { let most = 0; for (const p of line) most = Math.max(most, p[0] * Math.cos(way) + p[1] * Math.sin(way)); line = clip(line, Math.cos(way), Math.sin(way), most - wide * (0.05 + 0.10 * r(k + b * 5, 36))); } } // the one or other corner has gone from this bed alone
@@ -65,11 +66,11 @@ export function* layeredWork(seed: number, { reach, top, ground, deep, whole, sp
       else if (j === 4) { at = inward(tip + 0.3 * e); y = high - 0.3 * e; h = -0.5; }
       else if (j === 5) { at = inward(tip); y = high - e; h = -0.3; }
       else if (j < 6 + inner) { const t = (j - 5) / (inner + 1); at = inward((1 - t) * tip + t * t * under); y = high - e - (thick - e) * t; }
-      else if (j === 6 + inner) { at = inward(under); y = low + (b ? 0.012 : 0); h = b ? 0.5 : 0; }
+      else if (j === 6 + inner) { at = inward(b ? under : 0); y = b ? low + 0.012 : ground - deep * 0.3; h = b ? 0.5 : 0; } // the lowest has no rim that curls up out of the sand
       else { at = b ? inward(under + 0.14) : inward(0); y = b ? low - 0.015 : -deep; h = b ? 0.7 : 0; }
       let [x, z] = at; const last = j === rows - 1;
       if (j > 4 && !last) { const d = (p.lean === 0.03 ? 0.4 : 1) * Math.min(0.10, 0.03 + 0.25 * thick) * (Math.max(0, 0.22 - broken(x / 0.26, y / 0.15, z / 0.26, seed + 51 + b)) + 1.2 * Math.max(0, 0.18 - broken(x / 0.7, y / 0.4, z / 0.7, seed + 57 + b))); const o = Math.hypot(x - cx, z - cz) || 1, m = Math.min(d / o, 0.4); x += (cx - x) * m; z += (cz - z) * m; } // the face of a break: flat bits that tilt each their way. It lies in, never out
-      pos.push(x, y + (last && !b ? 0 : lie(x, z)) + (j < 5 ? skin(x, z) : 0), z); hollow.push(h); middle.push(j === 0);
+      const up = Math.max(0, y - ground); y += (last && !b ? 0 : lie(x, z) - sunk) + (j < 5 ? skin(x, z) : 0); x -= dip[0] * up; z -= dip[1] * up; pos.push(x, y, z); hollow.push(h); middle.push(j === 0);
       if (j) { const a = first + (j - 1) * M + i, c = first + (j - 1) * M + (i + 1) % M; if (j > 1) index.push(a, c, a + M); index.push(c, c + M, a + M); }
     }
   }
