@@ -236,7 +236,7 @@ test('past what is given a way goes straight on, and only a stream bed in bends 
   // in a world: what lies past the ring keeps the strip's line, or leaves it
   const off = (m: string, bed?: boolean) => {
     const plain = { ...(MARS_FAR_LAND as object), strips: [], roads: [], sea: null }, ways = (land: object) => { const found: THREE.Mesh[] = []; build(world(1200, land), 'far-land/1').obj.traverse((o) => { if (/strips and roads|ways/.test(o.name)) found.push(o as THREE.Mesh); }); return found[0]; };
-    const p = ways({ ...plain, strips: [{ pts: [[-2600, 700], [0, 700], [2600, 700]], w: 40, m, bed }] }).geometry.attributes.position; let far = 0, n = 0; for (let i = 0; i < p.count; i++) if (Math.hypot(p.getX(i), p.getZ(i)) > 3000) { n++; far = Math.max(far, Math.abs(p.getZ(i) - 700)); }
+    const p = ways({ ...plain, strips: [{ pts: [[-2600, 700], [0, 700], [2600, 700]], w: 40, m, ...(bed === undefined ? {} : { bed }) }] }).geometry.attributes.position; let far = 0, n = 0; for (let i = 0; i < p.count; i++) if (Math.hypot(p.getX(i), p.getZ(i)) > 3000) { n++; far = Math.max(far, Math.abs(p.getZ(i) - 700)); }
     assert.ok(n > 0, 'nothing goes on past the ring'); return far;
   };
   assert.ok(off('scrub') <= 21, `${off('scrub')}`); assert.ok(off('wash') > 60, `${off('wash')}`);
