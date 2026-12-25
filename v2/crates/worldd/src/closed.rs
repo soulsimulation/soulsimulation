@@ -3213,7 +3213,7 @@ mod tests {
                 make(crate_, BOX, pose(zone, None)),
                 make(inside, THING, pose(crate_, Some(1))),
                 make(open, THING, pose(zone, None)),
-                make(group, &groups, pose(open, None)),
+                make(group, &groups, pose(zone, None)),
                 link(tie, "souls:owns", [open, inside]),
             ],
         )]);
@@ -3283,7 +3283,7 @@ mod tests {
             ("out of it", vec![Change::Remove { node: inside }], not_open),
             (
                 "a group elsewhere",
-                vec![moved(group, open, pose(zone, None))],
+                vec![moved(group, zone, pose(zone, None))],
                 not_open,
             ),
             ("a group away", vec![Change::Remove { node: group }], not_open),
