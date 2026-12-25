@@ -4283,6 +4283,10 @@ impl Engine {
                 return Err(refusal("member.part-assigned", show(part)));
             }
         }
+        for m in hands {
+            let p = c.body(m.body).map(|p| p.pose.position);
+            eprintln!("n27probe start {now} {} {} {p:?}", show(part), show(m.body));
+        }
         let first = ask(hands[0]);
         let mut tr = tree.frozen();
         let start = self.activities.stream.len();
@@ -10530,6 +10534,10 @@ impl Engine {
             } else {
                 Verb::Take
             };
+            for h in hands {
+                let p = c.body(h.body).map(|p| (p.pose.position, p.linear));
+                eprintln!("n27probe take {now} {} {p:?}", show(h.body));
+            }
             act(self, c, verb, params)?;
             return Ok(None);
         };
