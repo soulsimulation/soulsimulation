@@ -1,10 +1,10 @@
 // #6672: a light a Soul switches on gets its pool on the night map, and loses it when switched off. #6678: a light standing
 // on an upper storey paints its pool on its storey's layer, from its floor up, so the storeys below keep their own.
-import test from 'node:test';import assert from 'node:assert/strict';import * as THREE from 'three';import {GodWorldLiving} from './world-env.ts';
+import test from 'node:test';import assert from 'node:assert/strict';import * as THREE from 'three';import {GodWorldLiving,firelight} from './world-env.ts';
 
 type E={id:string;def:string;state?:Record<string,unknown>;in:{parent:string};p:[number,number,number]};
 function world(entities:E[],floors:THREE.Object3D[]=[]){
- const map=new Map(entities.map(e=>[e.id,e])),defs:Record<string,unknown>={lamp:{tags:['lighting'],components:{light:{color:'#ffd99a',range:3,on:true}}},desk:{tags:[],components:{}}};
+ const map=new Map(entities.map(e=>[e.id,e])),defs:Record<string,unknown>={campfire:{tags:['fire'],components:{light:{color:'#ffb060',range:8}}},lamp:{tags:['lighting'],components:{light:{color:'#ffd99a',range:3,on:true}}},desk:{tags:[],components:{}}};
  const model={entities:map,state:{},constants:{extent:200},ground:()=>({extent:[-100,-100,100,100]}),resolvedDef:(ref:string)=>defs[ref],
   worldPose:(e:E)=>{let x=0,y=0,z=0;for(let c:E|undefined=e;c;c=map.get(c.in.parent)){x+=c.p[0];y+=c.p[1];z+=c.p[2];}return{x,y,z,yaw:0,s:1};}};
  const layer={active:true,seq:0,group:new THREE.Group(),model,groundAt:()=>0};for(const f of floors)layer.group.add(f);layer.group.updateMatrixWorld(true);
@@ -26,6 +26,17 @@ test('a switched-on light gets a pool where it stands, and switching it off remo
  lamp.state={on:false};w.step();
  assert.equal(w.living.lights,0,'off again: the pool is gone');
  w.living.dispose();
+});
+
+test('#10850: a campfire lights the ground warm and close by, flickers, and leaves nothing when it is put out',()=>{
+ const fire:E={id:'fire',def:'campfire',state:{on:true},in:{parent:'world'},p:[2,0,3]},w=world([fire]);w.step();
+ const [pool]=w.pools() as unknown as {radius:number;halo:number;intensity:number;color:string;pattern?:string}[],at=(m:number)=>pool.intensity*(Math.exp(-((m/pool.radius)**2))+.18*Math.exp(-((m/pool.halo)**2)));
+ assert.equal(pool.pattern,'flicker');
+ assert.ok(at(1)>.5&&at(4)<at(1)/5&&at(7)<at(1)/50,'strong by the fire, a fifth at 4 m, gone by 7 m');
+ const c=new THREE.Color(pool.color),flames=new THREE.Color('#ffb060');assert.ok(c.g/c.r<flames.g/flames.r*.6,'the ground takes less green than the flames show');
+ assert.equal(firelight('#ffffff'),'#ffffff','a white fire lights white');const blue=new THREE.Color(firelight('#4060ff'));assert.ok(blue.b>blue.g&&blue.g>=blue.r,'a blue one blue');
+ fire.state={on:false};w.step();
+ assert.equal(w.living.lights,0,'put out: no pool');assert.equal(w.halos()?.length??0,0,'and no glow');w.living.dispose();
 });
 
 test('two lamps stacked on two storeys: each pool lights its own floor, on its own layer; the halo is kept',()=>{

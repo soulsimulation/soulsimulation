@@ -146,6 +146,14 @@ const POOL_HALO = (() => { const v = typeof location !== 'undefined' ? Number(ne
 /** W2: a lamp pool's peak (was 1.2: pools saturated to full-day grass, lime discs at night). `?poollamp=` dial. */
 const POOL_LAMP = (() => { const v = typeof location !== 'undefined' ? Number(new URLSearchParams(location.search).get('poollamp')) : NaN; return Number.isFinite(v) && v > 0 && v < 4 ? v : 0.8; })();
 const POOL_RADIUS = (() => { const v = typeof location !== 'undefined' ? Number(new URLSearchParams(location.search).get('poolr')) : NaN; return Number.isFinite(v) && v > 0 && v < 4 ? v : 0.3; })();
+/** #10850: a fire's pool, its size per metre of light range and its peak (was 0.4 / 0.4 / 1.1: a flat disc as bright as
+ *  day, lime on grass): strongest within two metres, gone softly by about seven, dark between fires that stand apart.
+ *  What a fire lights is a deeper colour than its flames are: with their own yellow, grass by a fire is green. */
+const FIRE_RADIUS = 0.2, FIRE_HALO = 0.5, FIRE_PEAK = 0.7, FIRE_DEPTH = 1.75;
+export function firelight(flames = '#ffb060'): string {
+  const c = new THREE.Color(flames), most = Math.max(c.r, c.g, c.b) || 1, deep = (v: number) => most * (v / most) ** FIRE_DEPTH;
+  return `#${c.setRGB(deep(c.r), deep(c.g), deep(c.b)).getHexString()}`;
+}
 /** #5904: a strand's per-bulb pool radius per metre its bulb hangs above the ground, its halo per metre of radius, and
  *  its band's peak against a lamp's; the light of a strand def that names none. */
 const STRAND_RADIUS = 0.75, STRAND_HALO = 1.6, STRAND_PEAK = 1.4, STRAND_LIGHT: AuthoredLight = { color: '#ffd9a0', range: 4 };
@@ -429,7 +437,7 @@ export class GodWorldLiving {
         const base = (this.layer.groundPeek ? this.layer.groundPeek(x, z) : this.layer.groundAt(x, z)) ?? 0, range = Math.max(2, Math.min(14, light.range ?? 8));
         const pattern = light.pattern ?? (flame ? 'flicker' as const : undefined);
         const phase = lightPhase(e.id, i, lights.length, pattern);
-        if (!strand) { const pool: NightSource = { x, z, base: upper ? floor : base, radius: range * (fire ? 0.4 : POOL_RADIUS) * this.pools.radius, intensity: fire ? 1.1 : POOL_LAMP, color: light.color ?? '#ffe9c4', halo: range * POOL_HALO * this.pools.radius, pattern, phase }; sources.push(pool); tops.push(p.y + Math.max(1, (at?.length === 3 ? at[1] : 0.9 * (def?.size?.box?.[1] ?? 0)) * scale)); poolLights.push(def?.tags?.includes('neon') ? -1 : marks.length); if (upper) upperPools.push(pool); }
+        if (!strand) { const pool: NightSource = { x, z, base: upper ? floor : base, radius: range * (fire ? FIRE_RADIUS : POOL_RADIUS) * this.pools.radius, intensity: fire ? FIRE_PEAK : POOL_LAMP, color: fire ? firelight(light.color) : light.color ?? '#ffe9c4', halo: range * (fire ? FIRE_HALO : POOL_HALO) * this.pools.radius, pattern, phase }; sources.push(pool); tops.push(p.y + Math.max(1, (at?.length === 3 ? at[1] : 0.9 * (def?.size?.box?.[1] ?? 0)) * scale)); poolLights.push(def?.tags?.includes('neon') ? -1 : marks.length); if (upper) upperPools.push(pool); }
         // Soul Actions entry 33: a neon sign draws its own bloom, following each tube as it strikes (fx/neon.ts); its
         // lights are only the coloured pools on the ground
         if (!def?.tags?.includes('neon')) {
