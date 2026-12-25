@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: cover-gone, sha: a616dce8563ce1b74ff8624e2e2760a83f043d64, own: yes }
+          - { what: cover-gone, sha: 2a9918fee4633a1a6e15f3e74efcb7782bd54bb8, own: yes }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, ref: '${{ matrix.sha }}' }
