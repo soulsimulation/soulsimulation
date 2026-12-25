@@ -77,7 +77,7 @@ test('the open request uses the exact act shape and the Soul client id', () => {
 
 const deck = 'mars:deck_single';
 const shade = 'mars:shade_site';
-const activityKind = `mars:carry_activity@1220${'a'.repeat(64)}`;
+const activityKind = `mars:carry_activity@1220${'a'.repeat(64)}`, apartKind = `mars:take_apart_activity@1220${'b'.repeat(64)}`;
 const id = n => `0123456789abcdef0123456789abcdef-${n}`;
 const hash = text => createHash('sha256').update(text).digest('hex');
 
@@ -94,19 +94,22 @@ function fake(plan, { failure, pending = false } = {}) {
   const { slots } = readPlan(plan);
   const names = Object.keys(slots);
   const planId = id(100);
-  const activity = id(120);
+  const built = id(120), apart = id(121);
   const stock = Object.fromEntries(list.map((r, i) => [r.place, id(101 + i)]));
   const things = Object.fromEntries([...list.map((_, i) => [`part-${i + 1}`, id(101 + i)]).reverse(), ['plan', planId]]);
   const calls = [], bodies = new Map();
-  let joins = 0, opened = false, placed = false;
+  // `apart`: the take-down is open, and four more joins bring every part back to where it lay.
+  let joins = 0, opened = false, down = false, placed = false;
   const snapshot = () => [
     { id: id(1), kind: 'eden:ground@abcd' },
     { id: planId, kind: `${plan}@abcd`, parent: id(1) },
-    ...list.map(r => ({
-      id: stock[r.place], kind: `${r.op.kind}@abcd`, parent: joins === 4 ? planId : id(1),
-      ...(joins === 4 ? { slot: names.indexOf(r.place) + 1 } : {}),
-    })),
-    ...(opened ? [{ id: activity, kind: 'mars:carry_activity', parent: planId }] : []),
+    ...list.map((r, i) => {
+      const stands = joins >= 4 && joins < 8 || (failure?.keeps === r.place && joins === 8);
+      return { id: stock[r.place], kind: `${r.op.kind}@abcd`, parent: stands ? planId : id(1), at: [i + (joins === 8 ? 0.25 : 0), 0, 0],
+        ...(stands ? { slot: names.indexOf(r.place) + 1 } : {}) };
+    }),
+    ...(opened ? [{ id: built, kind: 'mars:carry_activity', parent: planId }] : []),
+    ...(down ? [{ id: apart, kind: 'mars:take_apart_activity', parent: planId }] : []),
     ...bodies.values(),
   ];
   const god = async (verb, ...args) => {
@@ -124,7 +127,7 @@ function fake(plan, { failure, pending = false } = {}) {
     }
     if (verb === 'describe') {
       assert.ok(placed);
-      return { ok: true, kinds: { [failure?.pin ?? activityKind]: {} }, nodes: snapshot() };
+      return { ok: true, kinds: { [failure?.pin ?? activityKind]: {}, [apartKind]: {} }, nodes: snapshot() };
     }
     assert.equal(verb, 'export');
     const nodes = snapshot().map(({ slot, ...node }) => ({ ...node, ...(slot ? { pose: { slot } } : {}) }));
@@ -150,7 +153,7 @@ function fake(plan, { failure, pending = false } = {}) {
         if (failure?.pair === label) throw new Error('raw fixture string must not appear outside setup');
         const body = id(10 + bodies.size);
         bodies.set(label, { id: body, kind: 'souls:body@abcd', parent: id(1) });
-        let acted = false, reads = 0, left = false;
+        let acted = false, reads = 0, left = false, again = 0;
         return {
           body,
           async cli(verb, ...args) {
@@ -162,13 +165,18 @@ function fake(plan, { failure, pending = false } = {}) {
             }
             if (verb === 'look') return { ok: true };
             if (verb === 'leave') {
-              assert.deepEqual(args, [activity]);
+              assert.deepEqual(args, [again ? apart : built]);
               if (failure?.leave === label) return { ok: false, code: 'daemon-not-answering' };
+              if (again) again = 2;
               left = true;
               return { ok: true };
             }
             if (verb === 'events') {
               const since = args[0] === '--since' ? Number(args[1]) : 0;
+              if (again) {
+                const n = again === 2 && since >= 24 ? 26 : 24;
+                return { ok: true, cursor: n, events: [{ n, kind: 'answer', sequence: n, answer: 1 }] };
+              }
               if (left && since >= 12) return { ok: true, cursor: 14, events: [{ n: 14, kind: 'answer', sequence: 22, answer: 1 }] };
               if (!acted) return { ok: true, cursor: 10, events: [] };
               const done = !(pending && label === 'Ada' && reads++ === 0);
@@ -178,6 +186,17 @@ function fake(plan, { failure, pending = false } = {}) {
                 ...(failure?.extra === label ? [{ n: 13, kind: 'answer', sequence: 21, answer: 4 }] : []),
               ] };
             }
+            if (acted) {
+              again = 1;
+              if (label === 'Foreman') {
+                assert.deepEqual([verb, ...args], ['act', '--request-json', JSON.stringify(openRequest(planId, apartKind))]);
+                down = true;
+                return { ok: true };
+              }
+              assert.deepEqual([verb, ...args], ['join', apart]);
+              joins++;
+              return { ok: true, joined: apart };
+            }
             acted = true;
             if (label === 'Foreman') {
               assert.deepEqual([verb, ...args], ['act', '--request-json',
@@ -185,10 +204,10 @@ function fake(plan, { failure, pending = false } = {}) {
               opened = true;
               return { ok: true };
             }
-            assert.deepEqual([verb, ...args], ['join', activity]);
+            assert.deepEqual([verb, ...args], ['join', built]);
             if (failure?.join === label) return { ok: false, code: failure.code ?? 'role-taken' };
             joins++;
-            return pending && label === 'Ada' ? { ok: true, pending: true } : { ok: true, joined: activity };
+            return pending && label === 'Ada' ? { ok: true, pending: true } : { ok: true, joined: built };
           },
         };
       } };
@@ -238,6 +257,22 @@ test('rehearsal verifies the five controller acts, slot ids and joints on each p
     assert.equal(world.calls.filter(([, verb]) => verb === 'join').length, 4);
     assert.equal(world.calls.filter(([, verb]) => verb === 'act').length, 1);
   }
+});
+
+test('#7794: the same five take it down again, one join each, and every part lies near where it lay', async t => {
+  const dir = await inScratch(t);
+  const world = fake(deck), order = [];
+  const result = await rehearse({ dir, plan: deck, list: world.list, harness: world.harness, buildMs: 5000, takeDown: true,
+    onLeft: () => order.push('left'), onTakeDown: () => order.push('opens'), onDown: () => order.push('down') });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(order, ['left', 'opens', 'down']);
+  assert.deepEqual([result.down.parts, result.down.acts, result.down.left], [13, 5, 4]);
+  assert.ok(Object.values(result.down.back).every(({ mm }) => mm === 250));
+  for (const verb of ['look', 'join', 'leave']) assert.equal(world.calls.filter(([, v]) => v === verb).length, 8, verb);
+  const kept = fake(deck, { failure: { keeps: 'frame_2' } });
+  const stopped = await rehearse({ dir, plan: deck, list: kept.list, harness: kept.harness, buildMs: 1500, takeDown: true });
+  assert.deepEqual([stopped.ok, stopped.failed.step, stopped.failed.code, stopped.failed.place, Object.keys(stopped.back).length],
+    [false, 'take-down', 'stalled', 'frame_2', 12]);
 });
 
 test('scene, pairing, join, extra controller act and wrong-endpoint failures stop and clean up', async t => {

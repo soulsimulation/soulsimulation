@@ -35,7 +35,12 @@ fn at_a_table(top: [u64; 2], souls: usize) -> Replica {
 }
 
 /// [`at_a_table`], the first walker's mug standing in the middle of the table when it is `down`.
-fn table_with([w, d]: [u64; 2], souls: usize, down: bool) -> Replica {
+fn table_with(top: [u64; 2], souls: usize, down: bool) -> Replica {
+    table_of(top, souls, (down, false))
+}
+
+/// [`table_with`], walkers going round each mug as round any solid thing when they are `solid`.
+fn table_of([w, d]: [u64; 2], souls: usize, (down, solid): (bool, bool)) -> Replica {
     let g = ground();
     let mut all = built();
     if souls > 2 {
@@ -48,12 +53,12 @@ fn table_with([w, d]: [u64; 2], souls: usize, down: bool) -> Replica {
             pose.position = stand(k);
         }
     }
+    let rows = |row: &[u64]| {
+        let row = row.iter().map(|v| Value::Uint(*v)).collect();
+        Value::Array(vec![Value::Array(row)])
+    };
     let mut high = create(table(), RACK, g, spot());
     if let Change::Create { fields, .. } = &mut high.1 {
-        let rows = |row: &[u64]| {
-            let row = row.iter().map(|v| Value::Uint(*v)).collect();
-            Value::Array(vec![Value::Array(row)])
-        };
         let solids = rows(&[0, 0, w / 2, d / 2, 0, 0, 700]);
         fields.insert(sim::ground::scene::F_SOLIDS, solids);
         fields.insert(sim::ground::scene::F_SLOTS, rows(&[1, 0, 700, 0]));
@@ -73,9 +78,12 @@ fn table_with([w, d]: [u64; 2], souls: usize, down: bool) -> Replica {
             continue;
         }
         let (on, mut change) = create(mug, VESSEL, who, Vec3::ZERO);
-        if let Change::Create { pose, .. } = &mut change {
+        if let Change::Create { pose, fields, .. } = &mut change {
             pose.frame.slot = Some(1);
             pose.support = Support::Slot;
+            let half = MUG as u64 / 2;
+            let solids = solid.then(|| rows(&[0, 0, half, half, 0, 0, 120]));
+            fields.extend(solids.map(|s| (sim::ground::scene::F_SOLIDS, s)));
         }
         all.push((on, change));
     }
@@ -183,7 +191,11 @@ fn mugs_in(now: &Replica, souls: usize) -> (Vec<Option<Id>>, Vec<Vec3>) {
 
 /// Each Soul does as `does` says at a table of top `top`, in a world set up by `with`.
 fn acted(top: [u64; 2], does: &[Does], with: impl FnOnce(&mut Config)) -> Ended {
-    let made = at_a_table(top, does.len());
+    acted_in(&at_a_table(top, does.len()), does, with)
+}
+
+/// The same in the world `made`.
+fn acted_in(made: &Replica, does: &[Does], with: impl FnOnce(&mut Config)) -> Ended {
     let mut cfg = set_up(does.len());
     cfg.lockstep = true;
     with(&mut cfg);
@@ -239,7 +251,7 @@ fn acted(top: [u64; 2], does: &[Does], with: impl FnOnce(&mut Config)) -> Ended 
         .collect();
     let (held, at) = mugs_in(&run.replay_on(made.frozen()), does.len());
     run.world.stop();
-    println!("[ended] {top:?}: {got:?} {words:?}, {held:?}, {at:?}");
+    println!("[ended] {got:?} {words:?}, {held:?}, {at:?}");
     Ended {
         answers: got,
         words,
@@ -508,4 +520,30 @@ fn a_table_made_private_in_the_same_moment_refuses_the_mug() {
         (Ok(()), None, 0),
         "on the ground: {at:?}"
     );
+}
+
+/// #10418: the same of two that walkers go round, so each makes them a new map in its turn. One set down where another
+/// waits to be put goes behind it in the line, and beside it on the table. Before, it was planned again ahead of it each
+/// time, on a table without it, until it was told that others keep putting things down there.
+#[test]
+fn i10418_what_is_set_down_where_one_waits_to_be_put_goes_after_it() {
+    let table = table_of([1200, 700], 2, (false, true));
+    let mut beside = 0;
+    for tick in 1..=20 {
+        let does = [Does::LayAt(2), Does::OnAt(tick)];
+        // Planned again once for what waits, and once for what is written meanwhile.
+        let ended = acted_in(&table, &does, |cfg| cfg.test_set_down_again(3));
+        println!(
+            "[set down asked at {tick}] {:?} {:?}",
+            ended.answers, ended.words
+        );
+        assert_eq!(ended.answers[1], Ok(()), "set down, asked at {tick}");
+        assert_eq!(ended.held[1], None, "asked at {tick}");
+        if ended.answers[0].is_ok() {
+            let at = &ended.at;
+            assert!(clear(at[0], at[1]), "asked at {tick}, one in the other");
+            beside += 1;
+        }
+    }
+    assert!(beside > 0, "the put is written first in some");
 }

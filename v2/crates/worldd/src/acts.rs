@@ -1066,6 +1066,9 @@ fn none_takes_refusal(key: &str, thing: Id, on: Id) -> Refusal {
 /// A walker's ask for its way (C21): the node it stands on, where it stands, the corner it aims at and its leg's end.
 type Way = (Id, [i64; 2], [i64; 2], [i64; 2]);
 
+/// One way a form asked for: its cursor, and which of its questions.
+pub(crate) type WayAsked = (FormKey, u64);
+
 /// The current request for each exact form cursor. A new payload or map gets a new generation.
 #[derive(Default)]
 struct Planning {
@@ -1073,7 +1076,12 @@ struct Planning {
     current: BTreeMap<FormKey, (FormQuestion, Arc<Versions>)>,
     answers: BTreeMap<FormKey, FormAnswer>,
     queued: BTreeMap<FormKey, FormQuestion>,
+    /// How many maps in a row went by before the answer (#10418). None: not one.
+    lost: BTreeMap<FormKey, usize>,
 }
+
+/// How many maps in a row may go by before a way is found, at most, before the next one waits for it (#10418).
+const WAY_LOST_MOST: usize = 10;
 
 impl Planning {
     fn keep(&mut self, context: &BTreeMap<Id, (Id, usize, usize)>) {
@@ -1081,6 +1089,7 @@ impl Planning {
             .retain(|k, _| context.get(&k.body) == Some(&(k.intent, k.stage, k.step)));
         self.answers.retain(|k, _| self.current.contains_key(k));
         self.queued.retain(|k, _| self.current.contains_key(k));
+        self.lost.retain(|k, _| self.current.contains_key(k));
     }
 
     fn receive(&mut self, answers: BTreeMap<FormKey, FormAnswer>) {
@@ -1093,6 +1102,33 @@ impl Planning {
                 self.answers.insert(key, a);
             }
         }
+    }
+
+    /// The ways asked for on `map` and not found yet, of those that [`WAY_LOST_MOST`] maps in a row left without an
+    /// answer. One left over from another map is asked no more: it would be asked again on this one.
+    fn asked(&self, map: &Arc<Versions>) -> Vec<WayAsked> {
+        let waits = |(k, (_, m)): &(&FormKey, &(FormQuestion, Arc<Versions>))| {
+            let lost = self.lost.get(*k).is_some_and(|n| *n >= WAY_LOST_MOST);
+            lost && Arc::ptr_eq(m, map) && !self.answers.contains_key(*k)
+        };
+        let open = self.current.iter().filter(waits);
+        open.map(|(k, (q, _))| (*k, q.generation)).collect()
+    }
+
+    /// Those of `ways` that are not found yet have had their time: what they lost is counted anew, so that a way that
+    /// takes long to find holds up one map in [`WAY_LOST_MOST`], not each of them.
+    fn late(&mut self, ways: &[WayAsked]) {
+        for way in ways {
+            if self.waits(way) {
+                self.lost.remove(&way.0);
+            }
+        }
+    }
+
+    /// Whether `way` is asked for still, and not found.
+    fn waits(&self, (key, generation): &WayAsked) -> bool {
+        let same = |(q, _): &(FormQuestion, _)| q.generation == *generation;
+        self.current.get(key).is_some_and(same) && !self.answers.contains_key(key)
     }
 
     fn answer(&self, key: &FormKey, map: &Arc<Versions>) -> Option<&FormResult> {
@@ -1139,6 +1175,11 @@ impl Planning {
                 && Arc::ptr_eq(m, map)
         });
         if !unchanged {
+            match self.current.get(&key) {
+                Some((_, m)) if Arc::ptr_eq(m, map) => {}
+                Some(_) => *self.lost.entry(key).or_default() += 1,
+                None => _ = self.lost.remove(&key),
+            }
             self.generation += 1;
             let q = FormQuestion {
                 key,
@@ -1149,8 +1190,9 @@ impl Planning {
             self.current.insert(key, (q, Arc::clone(map)));
             self.answers.remove(&key);
         }
-        if let Some(answer) = self.answer(&key, map) {
-            return Some(answer.clone());
+        if let Some(answer) = self.answer(&key, map).cloned() {
+            self.lost.remove(&key);
+            return Some(answer);
         }
         self.queued.insert(key, self.current[&key].0.clone());
         None
@@ -4033,6 +4075,8 @@ pub struct Acts {
     /// Every kind's timed fields' defaults, read from the entries (#6371): a form's `create` sets each on the made
     /// thing at its tick; given again to forms read back at a restart.
     timed_defaults: Arc<sim::timed::Defaults>,
+    /// The stocks that refill ([`crate::refill`]).
+    refills: crate::refill::Refills,
     /// The forms of the world's things whose walk point no body reaches, as the start worked them out (#7365,
     /// [`crate::no_reach`]): such a form is refused by the reason's name before any walk.
     no_reach: Arc<crate::no_reach::NoReach>,
@@ -6792,6 +6836,7 @@ impl Acts {
             timed: false,
             stocks: Arc::default(),
             timed_defaults,
+            refills: Default::default(),
             no_reach: Arc::default(),
             places_out: PlacesOut::default(),
         }
@@ -7390,6 +7435,22 @@ impl Acts {
             }
         }
         self.no_reach = Arc::new(next);
+    }
+
+    /// The ways Souls' forms asked for on the walkers' map `map` and that are not found yet, of those lost to
+    /// [`WAY_LOST_MOST`] maps before it (#10418).
+    pub(crate) fn ways_asked(&self, map: &Arc<Versions>) -> Vec<WayAsked> {
+        self.planning.borrow().asked(map)
+    }
+
+    /// Whether `way` is asked for still, and not found.
+    pub(crate) fn way_waits(&self, way: &WayAsked) -> bool {
+        self.planning.borrow().waits(way)
+    }
+
+    /// The time the next map waited for `ways` is over.
+    pub(crate) fn ways_late(&self, ways: &[WayAsked]) {
+        self.planning.borrow_mut().late(ways);
     }
 
     /// #9046: the place classes of `touched` are sent to be judged again, off the clock.
@@ -9184,6 +9245,21 @@ impl Acts {
         (ending, acts.collect())
     }
 
+    /// Whether act `intent`'s `effects`, held back until the walkers' maps were ready, may land now, each count they
+    /// move worked out again as the world is ([`Forms::landing`]).
+    pub fn landing(
+        &mut self,
+        tree: &Tree,
+        bodies: Option<&mut Bodies>,
+        intent: Id,
+        effects: &[Effect],
+        now: Micros,
+    ) -> R<Vec<Effect>> {
+        self.with(tree, bodies, (0, now), |forms, w| {
+            forms.landing(w, intent, effects)
+        })
+    }
+
     /// The clock committed this form's effects with their maps, or refused them; resume its hand boundary.
     pub fn committed(
         &mut self,
@@ -9205,8 +9281,15 @@ impl Acts {
     }
 
     /// The forms' part of a tick at world time `now`: their walks, each one that stalled ended [`BLOCKED`] (C21), then
-    /// every timer of theirs due by `now`.
-    pub fn tick(&mut self, tree: &Tree, bodies: Option<&mut Bodies>, tick: u64, now: Micros) {
+    /// every timer of theirs due by `now`. Whoever `stands` for something that goes by does not stall.
+    pub fn tick(
+        &mut self,
+        tree: &Tree,
+        bodies: Option<&mut Bodies>,
+        tick: u64,
+        now: Micros,
+        stands: impl Fn(Id) -> bool,
+    ) {
         self.fired.clear();
         self.turning.start(&self.kinds, tree);
         self.turning.expire(now);
@@ -9250,7 +9333,8 @@ impl Acts {
                 let _ = forms.leave(w, body, None, now);
             }
             forms.tick(w, now);
-            let asked = std::mem::take(&mut *w.geometry.asked.borrow_mut());
+            let mut asked = std::mem::take(&mut *w.geometry.asked.borrow_mut());
+            asked.retain(|body, _| !stands(*body));
             watch.keep(&asked.keys().copied().collect(), now);
             for (body, (node, here, aim, to)) in asked {
                 // Its walk, by run and step: legs set aside resume only within it (#7686).
@@ -9653,6 +9737,13 @@ impl Acts {
         let out = std::mem::take(&mut self.forms.out);
         self.effect_timers(&out);
         out
+    }
+
+    /// After a tick's commits, `effects`: the timers of the refills that are due and that nothing started
+    /// ([`crate::refill`]), to be written by the world and handed back to [`Acts::effect_timers`].
+    pub fn refills(&mut self, tree: &Tree, effects: &[Effect], now: Micros) -> Vec<Effect> {
+        let entry = |n: &replica::tree::NodeRef<'_>| entry_as_written(&self.kinds, tree, n);
+        (self.refills).due(tree, effects, &entry, &mut self.mint, now)
     }
 
     /// Install timers only once their effect group is accepted for writing.

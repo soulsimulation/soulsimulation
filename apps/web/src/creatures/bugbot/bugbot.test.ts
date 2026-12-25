@@ -123,6 +123,43 @@ test('where nothing says how it walks, it stands: at its place, on six feet, ali
   }
 });
 
+test('it stands on a boat or a lift that goes: its feet go along, each at its place', () => {
+  // Metres a second along x, y and z, and degrees a second it turns: along its own way, in a curve; about a place 1 m aside.
+  for (const size of [1, 0.7]) for (const [x, y, z, turn, aside] of [[2, 0, 0, 0, 0], [-0.6, 0, 1.9, 0, 0], [0, 1, 0, 0, 0], [0, 0, 0, 20, 2 / (20 * deg)], [0, 0, 0, -20, 1]]) {
+    const at = (t: number): State => { const s = Math.max(0, t - 1000), h = 30 + turn * s / 1000; return { t, x: x * s - 1000 * aside * Math.cos(h * deg), y: 40 + y * s, z: z * s + 1000 * aside * Math.sin(h * deg), heading: h * 1000, speed: 0, went: 0, doing: 'stands', sees: null }; }, walk = new Walk(RIG, 7, size); let first: number[][] | null = null;
+    for (let t = 0; t < 11000; t += 1000 / 30) {
+      const pose = walk.step({ ...at(t), fresh: t === 0 }, 1 / 30, at), feet = walk.soles().at; first ??= feet;
+      const off = Math.max(...feet.flatMap((f, i) => f.map((v, k) => Math.abs(v - first![i][k])))); assert.ok(off < 1e-6, `a foot is ${off} m from its place at ${t}`);
+      assert.ok(walk.feet.every((f) => !f.up) && walk.stretch < 0.99 && pose[1][13] > 0.15, `it stands as it stood at ${t}`);
+    }
+  }
+});
+
+test('it turns by itself on a boat under way, straight on or in a curve: its feet are left behind no more than on still ground', () => {
+  // The boat sets out at 1 s; the bugbot turns by 90 degrees of its own from 4 s to 6 s. The farthest a foot that is down is from its place.
+  const farthest = (size: number, fast: number, turn: number) => {
+    const at = (t: number): State => {
+      const s = Math.max(0, t / 1000 - 1), h = turn * s * deg, own = Math.min(1, Math.max(0, t / 1000 - 4) / 2), r = turn ? fast / (turn * deg) : 0;
+      return { t, x: 1000 * r * (1 - Math.cos(h)), y: 40, z: 1000 * (r ? r * Math.sin(h) : fast * s), heading: turn * s * 1000 + 90000 * own, speed: 0, went: 0, doing: t >= 4000 && t < 6000 ? 'turns' : 'stands', sees: null };
+    }, walk = new Walk(RIG, 7, size); let lifted = 0, most = 0, first: number[][] | null = null;
+    for (let t = 0; t < 9000; t += 1000 / 60) {
+      walk.step({ ...at(t), fresh: t === 0 }, 1 / 60, at); const feet = walk.soles(); first ??= feet.at; lifted += feet.up.filter(Boolean).length;
+      most = Math.max(most, ...feet.at.map((f, i) => (feet.up[i] ? 0 : Math.hypot(...f.map((v, k) => v - first![i][k])) * size))); assert.ok(walk.stretch < 0.99);
+    }
+    assert.ok(lifted > 0, 'it turns by steps of its own'); return most;
+  };
+  for (const size of [1, 0.7]) {
+    const still = farthest(size, 0, 0), straight = farthest(size, 2, 0), curve = farthest(size, 2, 20);
+    assert.ok(Math.abs(straight - still) < 1e-6, `size ${size}, straight on: ${straight} m, on still ground ${still}`); assert.ok(curve < still + 0.01, `size ${size}, in a curve: ${curve} m, on still ground ${still}`);
+  }
+});
+
+test('a yard is raised under it on a page with ground of its own: it stands there and does not hop', () => {
+  const at = (t: number): State => ({ t, x: 0, y: t < 1000 ? 0 : 1000, z: 0, heading: 0, speed: 0, went: 0, doing: 'stands', sees: null }), walk = new Walk(RIG, 7, 1, () => 0); let low = Infinity, high = -Infinity;
+  for (let t = 0; t < 3000; t += 1000 / 60) { const y = walk.place.y + walk.step({ ...at(t), fresh: t === 0 }, 1 / 60, at)[1][13]; low = Math.min(low, y); high = Math.max(high, y); assert.ok(walk.feet.every((f) => !f.up && Math.abs(f.at[1]) < 1e-9)); }
+  assert.ok(high - low < 0.01, `from ${low} to ${high}`);
+});
+
 test('what casts is drawn into the sun\'s map as much nearer to it as surfaces ask from; nothing else moves', async () => {
   const body = (await loadLook('look:bugbot'))!.make(5, { size: 0.7, colouring: 'amber' }), sun = new THREE.OrthographicCamera(); await body.ready; const moved: number[] = [];
   body.object.traverse((o) => { if (!(o as THREE.Mesh).isMesh) return; for (const nearer of [0.08, undefined]) { sun.userData.nearer = nearer; o.modelViewMatrix.makeTranslation(1, 2, -3); (o.onBeforeShadow as (...a: unknown[]) => void)(null, o, null, sun); const [x, y, z] = o.modelViewMatrix.elements.slice(12); assert.deepEqual([x, y], [1, 2]); if (nearer) { if (o.castShadow) moved.push(z + 3); else if (o.name === 'bugbot-contact') assert.equal(z, -3); } else assert.equal(z, -3); } });

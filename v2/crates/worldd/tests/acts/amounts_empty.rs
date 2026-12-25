@@ -60,6 +60,7 @@ fn entry_of(kind: &str) -> Json {
         "eden:camp_soup_pot" => {
             include_str!("../../../../../content/kinds/food/camp_soup_pot.json")
         }
+        "eden:wardrobe" => include_str!("../../../../../content/kinds/storage/wardrobe.json"),
         "eden:soup_bowl" => include_str!("../../../../../content/kinds/food/soup_bowl.json"),
         _ => benches_refilled::text_of(kind),
     };
@@ -325,7 +326,9 @@ impl Round {
     /// The act that the last refusal names as the next one, as a Soul reads it.
     fn way(&self) -> String {
         let (_, next) = self.why.rsplit_once("; next: ").expect("a next act named");
-        next.to_owned()
+        // (or to wait, where a refill is on its way)
+        let act = next.split_once(", or ").map_or(next, |(act, _)| act);
+        act.to_owned()
     }
 
     /// `seconds` more, in which nobody acts.
@@ -687,7 +690,10 @@ fn posted_from_an_empty_board(kind: &'static str) {
             "post: yes".to_owned()
         ]
     );
-    assert_eq!(r.field(it(), 28), Some(Value::Uint(23)), "of 24 new ones");
+    // (the world's own refill, on its way since the board was empty, may have filled it again by now)
+    let sets: Vec<Value> = r.sets(it(), 28).into_iter().map(|(_, to)| to).collect();
+    let new = [Value::Uint(24), Value::Uint(23)];
+    assert!(sets.starts_with(&new), "of 24 new ones: {sets:?}");
     assert!(r.field(notice, 30).is_some(), "its words are on it");
     let now = replay(&r.initial, &r.store);
     assert_eq!(linked(&now, notice, "poster"), 1, "posted by the walker");
@@ -774,6 +780,29 @@ fn a_board_is_full_again_an_hour_after_the_first_notice_taken() {
         assert!((30_000_000..30_200_000).contains(&after), "{after} µs");
         r.world.stop();
     }
+}
+
+/// A stock begun low on purpose stays as it was set for as long as nobody takes from it, longer than its refill takes; one
+/// that holds none is filled (#10483).
+#[test]
+fn i10483_a_wardrobe_begun_with_three_keeps_three_and_an_empty_one_is_filled() {
+    let empty = beside();
+    let further = Vec3::new(it_at().x + 2_000_000, 0, it_at().z);
+    let mut r = Round::new(vec![
+        (it(), "eden:wardrobe", it_at(), count(29, 3), None),
+        (empty, "eden:wardrobe", further, count(29, 0), None),
+    ]);
+    r.wait(620);
+    let (three, none) = (r.sets(it(), 29), r.sets(empty, 29));
+    println!("#10483 {three:?}, {none:?}");
+    assert_eq!(r.field(it(), 29), Some(Value::Uint(3)));
+    assert!(three.is_empty(), "nothing was written of it: {three:?}");
+    let [(at, full)] = &none[..] else {
+        panic!("filled once: {none:?}")
+    };
+    assert_eq!(full, &Value::Uint(6));
+    assert!((600_000_000..601_000_000).contains(at), "{at} µs");
+    r.world.stop();
 }
 
 #[test]
