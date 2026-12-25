@@ -576,7 +576,7 @@ fn um(v: &Value) -> Option<i64> {
 
 /// The drawn line of the node at `h` in the frame of `ground`, and its width. One placed at its parent's origin is drawn
 /// in its parent's frame, as every reader of a drawn thing has it.
-fn drawn(live: &Tree, h: Handle, ground: Handle, n: &NodeRef<'_>) -> Option<Drawn> {
+pub(crate) fn drawn(live: &Tree, h: Handle, ground: Handle, n: &NodeRef<'_>) -> Option<Drawn> {
     let Value::Array(rows) = n.fields().get(&F_LINE)? else {
         return None;
     };

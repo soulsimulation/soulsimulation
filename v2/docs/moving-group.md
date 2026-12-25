@@ -184,6 +184,12 @@ there is room at that moment. Only when that is refused does its leave wait whil
 their hands, and no standing part is on its way down. Until then the build begins only what braces it, and one whose
 hands are free leaves at once. After a minute with nothing in hand between two parts brought in, laying it down is asked
 again; refused for ten seconds, the build goes on once more.
+Where the plan is being taken apart (#7793) the others go on taking out what hangs in that part, and only that
+(`member.leave-unloading`), as long as two of them have their hands free of a standing part. The last of it out, one of
+them takes hold of the standing part as well, for it is their next work, and the member goes. Not mended yet: the three
+who are left then lay down one of two standing parts and wait for the other, whose next holder does not reach its place
+(`member.place-unreachable`); the work stops there. The one who holds it cannot leave either: there is no room to lay it
+down, and nobody gets to its other end. The other two can.
 One who is no carrier and holds a load up on its way between two levels waits as well where too few would hold the load
 without it (`member.leave-holding`, #9142): the load goes back with it still holding, and it is out once the crew has
 its load again. Where those who hold it up there are gone another way, or the way back stays blocked, the load comes

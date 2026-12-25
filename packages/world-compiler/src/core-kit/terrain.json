@@ -76,10 +76,33 @@
     "default": 0,
     "doc": "how worn it is: 0 new, 1 ragged at its edges, with the ground's own sand and dust drifted over it (asphalt, gravel, dirt, sand)"
    },
+   "middle": {
+    "type": "color",
+    "doc": "the middle line's colour, where lines are drawn (default: white)"
+   },
    "surface": {
     "type": "bool",
     "default": true,
     "doc": "false: only a line to go along; nothing is drawn, and the ground or the road under it shows"
+   },
+   "drive": {
+    "type": "enum",
+    "values": [
+     "no",
+     "both",
+     "along"
+    ],
+    "default": "no",
+    "doc": "a road that driven things keep to: both: in both directions, each on its own side; along: only as its line runs"
+   },
+   "side": {
+    "type": "enum",
+    "values": [
+     "right",
+     "left"
+    ],
+    "default": "right",
+    "doc": "which side of it a driven thing keeps to"
    },
    "grade": {
     "type": "json",
@@ -164,10 +187,33 @@
     "default": 0,
     "doc": "how worn it is: 0 new, 1 ragged at its edges, with the ground's own sand and dust drifted over it (asphalt, gravel, dirt, sand)"
    },
+   "middle": {
+    "type": "color",
+    "doc": "the middle line's colour, where lines are drawn (default: white)"
+   },
    "surface": {
     "type": "bool",
     "default": true,
     "doc": "false: only a line to go along; nothing is drawn, and the ground or the road under it shows"
+   },
+   "drive": {
+    "type": "enum",
+    "values": [
+     "no",
+     "both",
+     "along"
+    ],
+    "default": "no",
+    "doc": "a road that driven things keep to: both: in both directions, each on its own side; along: only as its line runs"
+   },
+   "side": {
+    "type": "enum",
+    "values": [
+     "right",
+     "left"
+    ],
+    "default": "right",
+    "doc": "which side of it a driven thing keeps to"
    },
    "grade": {
     "type": "json",
@@ -252,10 +298,33 @@
     "default": 0,
     "doc": "how worn it is: 0 new, 1 ragged at its edges, with the ground's own sand and dust drifted over it (asphalt, gravel, dirt, sand)"
    },
+   "middle": {
+    "type": "color",
+    "doc": "the middle line's colour, where lines are drawn (default: white)"
+   },
    "surface": {
     "type": "bool",
     "default": true,
     "doc": "false: only a line to go along; nothing is drawn, and the ground or the road under it shows"
+   },
+   "drive": {
+    "type": "enum",
+    "values": [
+     "no",
+     "both",
+     "along"
+    ],
+    "default": "no",
+    "doc": "a road that driven things keep to: both: in both directions, each on its own side; along: only as its line runs"
+   },
+   "side": {
+    "type": "enum",
+    "values": [
+     "right",
+     "left"
+    ],
+    "default": "right",
+    "doc": "which side of it a driven thing keeps to"
    },
    "grade": {
     "type": "json",
