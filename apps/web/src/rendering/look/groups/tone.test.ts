@@ -5,6 +5,9 @@ import { LookNext, type LookFrameContext, type LookValues } from '../index.ts';
 import { compileUnderLook } from '../first-load.ts';
 import { resolveLook } from '../record.ts';
 import { WORLD_LOOKS } from '../worlds.ts';
+import { SKIN_KEEPS, TOE_GLSL, TOOK_GLSL } from './tone.ts';
+import { GRADE_A, GRADE_B, setGrade } from '../../../atmosphere/grade.ts';
+import { humanoidMaterial } from '../../../humanoid/material.ts';
 
 type Shader = Parameters<THREE.Material['onBeforeCompile']>[0];
 /** The page as far as the curve sees it: a renderer with the page's own curve and exposure, and the look over it. */
@@ -79,4 +82,49 @@ void test('far land with a shader of its own takes the ground\'s curve; a sky or
 
 void test('a phone draws a world with the same curve', () => {
   for (const [id, world] of Object.entries(WORLD_LOOKS)) assert.deepEqual(resolveLook('phone', world).tone, resolveLook('full', world).tone, id);
+});
+
+type Rgb = readonly number[];
+const LUMA = [0.2126, 0.7152, 0.0722], dot = (a: Rgb, b: Rgb) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], ramp = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const linear = (hex: string): Rgb => new THREE.Color(hex).toArray(), display = (v: number) => v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055;
+/** The shader's own lines, worked out here: they read the same in both languages. */
+const least = (glsl: string) => new Function('sqrt', 'least', `return ${glsl}`).bind(null, Math.sqrt) as (n: number) => number, toe = least(TOE_GLSL), took = least(TOOK_GLSL);
+const keeps = new Function('uToneNight', 'lit', 'full', 'diffuseColor', 'luma', 'smoothstep', 'max', 'dot', `return ${SKIN_KEEPS}`) as (...a: unknown[]) => number;
+/** `skin` in `light` (as bright as the curve gets it) on the screen, 0 to 255, through Neutral and the page's grade of that hour. */
+function shown(skin: Rgb, light: Rgb, night: number, mended: boolean): number[] {
+  let c = skin.map((v, i) => v * light[i]);
+  if (mended && night > 0) {
+    const off = toe(Math.min(...c)), lum = dot(c, LUMA), lit = { r: c[0] / skin[0], b: c[2] / skin[2] }, k = keeps(night, lit, c, { rgb: skin }, LUMA, ramp, Math.max, dot);
+    c = c.map((v) => (v - off) * (1 - k) + v * (1 - off / lum) * k); const more = took(Math.max(0, Math.min(...c))); c = c.map((v) => v + more);
+  }
+  const off = toe(Math.min(...c)); c = c.map((v) => v - off); const peak = Math.max(...c);
+  if (peak >= 0.76) { const d = 0.24, top = 1 - d * d / (peak + d - 0.76), g = 1 - 1 / (0.15 * (peak - top) + 1); c = c.map((v) => v * top / peak * (1 - g) + top * g); }
+  setGrade(1 - night, 0, 0, 0); let e = c.map(display); const l = dot(e, LUMA), shade = 1 - ramp(0, 0.5, l), high = ramp(0.45, 1, l), warm = GRADE_A.w;
+  e = e.map((v) => v + (v * v * (3 - 2 * v) - v) * GRADE_A.y).map((v) => l + (v - l) * (1 + GRADE_A.z));
+  e = e.map((v, i) => (v + [GRADE_B.x, GRADE_B.y, GRADE_B.z][i] * shade) * (1 + [0.11, 0.022, -0.11][i] * warm * high));
+  const grey = GRADE_B.w * (1 - ramp(0.12, 0.55, l)) * (1 - ramp(0.05, 0.25, e[0] - e[2]));
+  return e.map((v, i) => Math.round(255 * (v + (l * [0.82, 0.93, 1.18][i] - v) * grey)));
+}
+void test('skin by night: grey-brown where nothing lights it, as it was beside a lamp and by day', () => {
+  // the light a visitor's picture of Little Martians at 22:30 has on a bare arm; a lamp of a warm bulb beside it; a white hall; noon
+  const unlit = [0.26, 0.205, 0.215], lamp = [0.578, 0.391, 0.254], bulb = [1.278, 0.853, 0.52], hall = [0.8, 0.78, 0.7], noon = [1.5, 1.42, 1.25], arm = linear('#cead86');
+  assert.deepEqual([shown(arm, unlit, 1, false), shown(arm, unlit, 1, true)], [[93, 60, 36], [79, 63, 57]], 'today\'s page shows 70, 62, 63 there');
+  for (const hex of ['#f3d4bc', '#ebc29f', '#cead86', '#c99a6e', '#b97750', '#a8683f', '#4e2c1a']) {
+    const skin = linear(hex), was = shown(skin, unlit, 1, false), is = shown(skin, unlit, 1, true), orange = (c: number[]) => c[0] - c[2];
+    assert.ok(orange(is) < orange(was) * 0.72 && is[0] >= is[1] && Math.abs(dot(is, LUMA) - dot(was, LUMA)) < 4, `${hex}: ${was} to ${is}, no brighter`);
+    for (const [name, light, night] of [['lamp', lamp, 1], ['bulb', bulb, 1], ['hall', hall, 1], ['noon', noon, 0]] as const) {
+      const a = shown(skin, light, night, false), b = shown(skin, light, night, true); assert.ok(a.every((v, i) => Math.abs(v - b[i]) <= 1), `${hex} ${name}: ${a} to ${b}`);
+    }
+  }
+});
+
+void test('only skin is told apart, only under Neutral, and the night comes with the daylight', () => {
+  const { look, scene, frame } = page({ curve: 'neutral' }, ''), wall = new THREE.MeshStandardMaterial(), body = humanoidMaterial(new Float32Array(54), 0);
+  for (const m of [wall, body]) scene.add(new THREE.Mesh(new THREE.BufferGeometry(), m));
+  const of = (m: THREE.Material) => { const s = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} } as unknown as Shader; m.onBeforeCompile(s, null as unknown as THREE.WebGLRenderer); return s; };
+  look.set(true); const s = of(body), t = s.fragmentShader, at = t.indexOf('if ( uToneNight > 0.0 && edenHumanRole < 1.5 )');
+  assert.ok(t.startsWith('uniform float uToneNight;') && at > t.indexOf('#include <opaque_fragment>') && at < t.indexOf('#define toneMapping NeutralToneMapping') && t.includes(SKIN_KEEPS));
+  assert.ok(!of(wall).fragmentShader.includes('uToneNight'));
+  frame(1); assert.equal(s.uniforms.uToneNight.value, 0); frame(0); assert.equal(s.uniforms.uToneNight.value, 1);
+  look.values({ tone: { curve: 'agx' } }); assert.ok(!of(body).fragmentShader.includes('uToneNight')); look.dispose();
 });
