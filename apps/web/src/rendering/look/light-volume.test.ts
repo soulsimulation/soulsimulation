@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { LookNext, type LookValues } from './index.ts';
 import { lampClusters, VolumeFill, volumeGrid, type VolumeBox, type VolumeLamp } from './light-volume.ts';
+import { environment } from './groups/environment.ts';
 import { findLamps, volumeLamps } from './groups/volume.ts';
 import { resolveLook } from './record.ts';
-import { installNightLighting } from '../../WorldNightLights.ts';
+import { volumeUniforms } from './air-light.ts';
+import { installNightLighting, sharedNightLights } from '../../WorldNightLights.ts';
 
 const BOX: VolumeBox = [-40, -3, -40, 40, 37, 40], OPTIONS = { cell: 2, reach: 18, soft: 2, limit: 0.3 };
 const lamp = (x: number, y: number, z: number, weight = 1): VolumeLamp => ({ x, y, z, weight, from: 'subject' });
@@ -23,6 +25,13 @@ void test('a surface that faces a lamp is lit, one beside it less, one behind it
   assert.ok(at(8, 5, 0, [1, 0, 0]) < facing * 0.02);
   assert.equal(at(25, 5, 0, [-1, 0, 0]), 0);
   assert.ok(at(3, 5, 0, [-1, 0, 0]) > facing);
+});
+
+void test('a lamp of two parts: a bright pool around it, dark between two, and a faint glow far off', () => {
+  const pair = [lamp(-10, -1, 0), lamp(10, -1, 0)], up: [number, number, number] = [0, 1, 0], one = filled(pair, { cell: 1 }), two = filled(pair, { cell: 1, faint: 0.3, near: 1, nearReach: 7, nearSoft: 1 });
+  const contrast = ({ at }: typeof one) => at(10, -2.5, 0, up) / at(0, -2.5, 0, up);
+  assert.ok(contrast(two) > 4 * contrast(one), `${contrast(two)} ${contrast(one)}`);
+  assert.ok(two.at(0, -2.5, 0, up) > 0); assert.ok(two.at(10, -2.5, 0, up) > two.at(12.5, -2.5, 0, up) && two.at(12.5, -2.5, 0, up) > two.at(15, -2.5, 0, up));
 });
 
 void test('many lamps add up and level off, light fades out at the sides, and a mask closes cells', () => {
@@ -80,6 +89,8 @@ void test('the feature: nothing by day, no lookup on phones; at night one lookup
     const { uVolume, uVolumeLight } = shader.uniforms as { uVolume: THREE.IUniform<THREE.Data3DTexture | null>; uVolumeLight: THREE.IUniform<THREE.Color> };
     assert.equal(uVolume.value, null);
     frame(0.5); const half = uVolumeLight.value.r, first = uVolume.value; assert.ok(first && half > 0);
+    const back = shader.uniforms.uVolumeGround.value as THREE.Color; // what lit ground sends back up has the hue of this world's ground
+    const own = new THREE.Color(environment.ground), most = Math.max(own.r, own.g, own.b); assert.ok(most < 1 && Math.abs(back.r - own.r / most) + Math.abs(back.g - own.g / most) + Math.abs(back.b - own.b / most) < 1e-6);
     frame(1); assert.ok(Math.abs(uVolumeLight.value.r - 2 * half) < 1e-6); assert.equal(uVolume.value, first, 'the same lamps are not added up again');
     // a pool draws its instances in another order (InstanceOrder.ts): the same lamps
     const row = scene.children.find((o) => o.name === 'lamp-row') as THREE.InstancedMesh, [a, b] = [new THREE.Matrix4(), new THREE.Matrix4()];
@@ -92,6 +103,18 @@ void test('the feature: nothing by day, no lookup on phones; at night one lookup
     look.set(false); assert.equal(uVolume.value, null); assert.equal(volumeLamps.all.length, 0);
     look.dispose();
   }
+});
+
+void test('night all at once: until the volume is filled nobody paints its lamps in another colour; then they come up by and by', () => {
+  installNightLighting();
+  const { scene } = place(), renderer = { renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) } } as unknown as THREE.WebGLRenderer;
+  const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer, scene, available: true, worlds: { w: { ...VALUES, volume: { strength: 2, cell: 0.4 } } } });
+  const frame = (night: number) => { const now = { camera: null as never, light: { setLookScale() {} } as never, daylight: 1 - night, night, hour: 22, dt: 0.1, seconds: 0, target: null as never, shot: false, groundHeight: () => 0 }; look.frame(now); };
+  look.scan(scene); frame(0); assert.equal(sharedNightLights(), null, 'by day the page paints as ever');
+  frame(1); assert.equal(volumeLamps.all.length, 0, 'not filled yet'); assert.equal(sharedNightLights()?.held.size, 1); assert.equal(sharedNightLights()?.pools.length, 0);
+  let n = 0; while (!volumeLamps.all.length && n++ < 5000) frame(1);
+  const light = () => (volumeUniforms()!.uVolumeLight.value as THREE.Color).r, first = light(); assert.ok(first > 0); frame(1); assert.ok(light() > first && light() < 2 * Math.PI);
+  look.dispose(); assert.equal(sharedNightLights(), null);
 });
 
 void test('976 lamps over a hall fill in well under 0.3 s', () => {

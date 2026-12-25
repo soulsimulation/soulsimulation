@@ -38,7 +38,9 @@ export class Daylight {
   /** What is left of the hemisphere light while an environment map carries the light of sky and ground (#9591). At once: it
    *  changes only as the map comes or goes, and a frame with both or neither would flash. */
   setSkyShare(k:number){if(k===this.skyShare)return;this.skyShare=k;this.key='';this.update(this.datetime);}
-  private get hemiScale(){return this.lookScale.hemi*this.skyShare;}
+  /** The look's multiplier in the hemisphere light as it stands, to read the page's own back; `lookScale` may already be the next one. */
+  lookSky=1;
+  private get hemiScale(){this.lookSky=this.lookScale.hemi;return this.lookScale.hemi*this.skyShare;}
   /** 0 at night .. 1 in full day; null before the first clock. */
   get daylight(){return this.daylightFactor;}
   /** With lamp/window light pools active, night drops to dim moonlight away from lights. */

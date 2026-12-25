@@ -6,6 +6,7 @@ import { applyAnisotropy, raiseAnisotropy } from '../environment/anisotropy.ts';
 import { readSky, skyColours } from '../environment/sky-colours.ts';
 import { roughReadsOnce } from '../environment/rough.ts';
 import { SkyLight } from '../environment/sky-light.ts';
+import { toNight } from './tone.ts';
 
 export const environment = {
   /** Light the scene from the page's own sky and ground. */
@@ -18,8 +19,15 @@ export const environment = {
   sky: 1,
   /** How much of the drawn sky's colour its light keeps: 1 all, 0 grey of the same brightness. */
   skyHue: 1,
+  /** An eye used to the dark sees faint light bluer than it is: the drawn night sky's light goes this share of the way to this
+   *  colour, as bright as before. '': the drawn colour. Lamps are warm, and a cool light from above sets them off. */
+  nightColour: '',
+  nightCool: 1,
   /** The night sky's light, times the drawn night sky. */
   nightSky: 1,
+  /** The least light the sky gives when it is dark (scene-linear, mean of overhead and horizon), however dark it is drawn.
+   *  Unlike `nightSky` it adds nothing at dusk, while the drawn sky is still bright. */
+  nightLeast: 0,
   /** Colour of the ground, as it throws light back up. */
   ground: '#5b5040',
   /** How much of that light gets through, where nothing knows yet which places see the ground (#9608). */
@@ -37,13 +45,13 @@ registerLookFrame({
   // before it are linked a second time. It is the map itself, still empty, so nothing about it can differ later
   beforeLink: ({ renderer, scene, record: { environment: k } }) => { if (!k.on) return; hang(renderer, scene, k.strength); return () => off(scene); },
   start: ({ scene, light, renderer }) => () => { off(scene, light); queueMicrotask(() => applyAnisotropy(renderer)); },   // after the materials gave theirs back
-  frame: ({ renderer, scene, light, record: { environment: k }, daylight, changed, shot }) => {
+  frame: ({ renderer, scene, light, record: { environment: k, tone }, daylight, changed, shot }) => {
     applyAnisotropy(renderer);
     if (!k.on) { off(scene, light); return; }
     const { map } = hang(renderer, scene, k.strength);
     light.setSkyShare(k.hemi);
     const dome = (scene.userData.skyNow as (() => SkyDome['uniforms'] | null) | undefined)?.() ?? null;
-    map.update(renderer, readSky({ dome, background: scene.background as THREE.Color, sun: light.sun, daylight: daylight ?? 1 }, k, colours), map.draws === 0 || changed || shot);
+    map.update(renderer, readSky({ dome, background: scene.background as THREE.Color, sun: light.sun, daylight: daylight ?? 1, toNight: toNight(renderer, daylight, tone) }, k, colours), map.draws === 0 || changed || shot);
   },
 });
 function hang(renderer: THREE.WebGLRenderer, scene: THREE.Scene, strength: number): Lit {

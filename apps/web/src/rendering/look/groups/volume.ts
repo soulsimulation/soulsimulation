@@ -10,6 +10,7 @@ import { placedFiles, placedOver } from '../placed-files.ts';
 import { ShellMask, type ShellPart } from '../shell-mask.ts';
 import { lightKey, publishedLights, shareNightLights, type NightShare } from '../../../WorldNightLights.ts';
 import { lookMatches } from './subjects.ts';
+import { toNight } from './tone.ts';
 
 export const volume = {
   /** Brightness at full night, times the page's night-light strength; 0: no volume, no sampler. */
@@ -19,6 +20,13 @@ export const volume = {
   /** Metres. */
   reach: 28,
   soft: 2,
+  /** Two lights in one lamp (#10198). `faint`: the share that goes all of `reach`, an even glow on walls, glass and the far
+   *  side of the room. `near`: the pool around the lamp, `nearReach` metres wide each way, `nearSoft` blunt at its peak, dark
+   *  between one and the next. */
+  faint: 1,
+  near: 0,
+  nearReach: 7,
+  nearSoft: 1,
   /** Where crowded lamps level off (1/m²). */
   limit: 0.3,
   /** Metres per cell. */
@@ -35,6 +43,21 @@ export const volume = {
   poolSize: 5,
 };
 
+/** Heights of the sun, in degrees, and the lamps' share of their full strength there. As its last light goes they come up to
+ *  half, or a hall would have its darkest minutes then; with all of it, beside a sky that is still bright and drawn so, it
+ *  would be brighter than before sunset. From there the lamps make up for what the sky loses, and the hall stays as bright as at
+ *  night. Set by the brightness of a hall's picture, every five minutes. */
+export const LAMPS_COME = [[3, 0], [0.8, 0.28], [-0.4, 0.46], [-4, 0.62], [-6.8, 0.64], [-10, 1]] as const;
+/** The lamps' share of their full strength. By the page's night lights they would come up with the dark and, on the screen,
+ *  with the opening eye too, and a hall they light would be brightest at night. So where sunset is known they come up with it,
+ *  and then look the same all night. */
+export function lampsUp(night: number, height: number | null, toNight: number): number {
+  if (height === null) return night;
+  const at = LAMPS_COME.findIndex(([h]) => height >= h); if (at === 0) return 0; if (at < 0) return toNight;
+  const [h0, s0] = LAMPS_COME[at - 1], [h1, s1] = LAMPS_COME[at];
+  return THREE.MathUtils.mapLinear(height, h0, h1, s0, s1) * toNight;
+}
+
 const uniforms = {
   uVolume: { value: null as THREE.Data3DTexture | null },
   uVolumeMin: { value: new THREE.Vector3() },
@@ -42,6 +65,8 @@ const uniforms = {
   uVolumePush: { value: new THREE.Vector3() },
   /** Colour times strength; all 0 by day, and then nothing is looked up. */
   uVolumeLight: { value: new THREE.Color(0, 0, 0) },
+  /** The hue of what lit ground sends back up: the record's `environment.ground`, its strongest part at 1. */
+  uVolumeGround: { value: new THREE.Color(1, 1, 1) },
 };
 type Lit = THREE.Material & { isMeshStandardMaterial?: boolean; isMeshLambertMaterial?: boolean; isMeshPhongMaterial?: boolean; isMeshToonMaterial?: boolean };
 registerLookPatch({
@@ -50,7 +75,7 @@ registerLookPatch({
     && !!(m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial || m.isMeshToonMaterial),
   // vEdenNightWorld is the world position the page's painted night map reads (WorldNightLights.installNightLighting)
   patch: (shader) => THREE.ShaderChunk.common.includes('varying vec3 vEdenNightWorld;')
-    && insertShaderText(shader, 'fragmentShader', '#include <common>', 'uniform sampler3D uVolume;\nuniform vec3 uVolumeMin, uVolumeSize, uVolumePush, uVolumeLight;')
+    && insertShaderText(shader, 'fragmentShader', '#include <common>', 'uniform sampler3D uVolume;\nuniform vec3 uVolumeMin, uVolumeSize, uVolumePush, uVolumeLight, uVolumeGround;')
     && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', `#if defined( RE_IndirectDiffuse )
 if ( uVolumeLight.r + uVolumeLight.g + uVolumeLight.b > 0.0 ) {
   vec3 volumeN = transformNormalByInverseViewMatrix( normal, viewMatrix );
@@ -58,7 +83,8 @@ if ( uVolumeLight.r + uVolumeLight.g + uVolumeLight.b > 0.0 ) {
   vec3 volumeAt = ( vEdenNightWorld + transformNormalByInverseViewMatrix( nonPerturbedNormal, viewMatrix ) * uVolumePush - uVolumeMin ) / uVolumeSize;
   if ( all( equal( volumeAt, clamp( volumeAt, 0.0, 1.0 ) ) ) ) {
     vec4 volumeCell = textureLod( uVolume, volumeAt, 0.0 );
-    irradiance += max( 0.0, 0.25 * volumeCell.w + 0.5 * dot( volumeCell.xyz, volumeN ) ) * uVolumeLight;
+    // straight from the lamps; and what the lit ground sends back up, in its own colour, so a body in front of a lamp is no black hole
+    irradiance += ( max( 0.0, 0.25 * volumeCell.w + 0.5 * dot( volumeCell.xyz, volumeN ) ) + volumeCell.w * 0.07 * ( 1.0 - 0.8 * volumeN.y ) * uVolumeGround ) * uVolumeLight;
   }
 }
 #endif`, 'before'),
@@ -155,7 +181,7 @@ function forget() {
 registerLookFrame({
   id: 'volume',
   start: () => forget,
-  frame({ scene, record, tier, night, changed, dt, shot }) {
+  frame({ renderer, scene, record, tier, night, daylight, light: sun, changed, dt, shot }) {
     const { volume: v, subjects: { box } } = record, light = uniforms.uVolumeLight.value;
     if (changed) { found = shellFound = ''; handed = handed && ''; lookedAt = -Infinity; filling = building = null; }
     if (!box || !(v.strength > 0)) { if (uniforms.uVolume.value || lamps.length || handed !== null) forget(); return; }
@@ -173,6 +199,7 @@ registerLookFrame({
     if (look) {
       const shell: THREE.Mesh[] | undefined = v.shell.length ? [] : undefined, all = findLamps(scene, record, shell), key = shell?.length ? shellKey(shell) : '';
       if (key !== shellFound || !shell?.length) { shellFound = key; if (shell?.length) building = new ShellMask(box, volumeGrid(box, v.cell), shellParts(shell), v.seal); else walls = null; } // the old one holds until then
+      if (!day && !uniforms.uVolume.value) hand(all, [], v); // nobody paints them in the meantime: they come up once, in their own colour
       if (!building && !day) refill(all, record, box);
     }
     if (building?.step(until - performance.now())) { walls = building.closed ? building : null; building = null; found = ''; if (!day) refill(findLamps(scene, record), record, box); }
@@ -182,7 +209,8 @@ registerLookFrame({
     }
     if (!uniforms.uVolume.value) return;
     fade = shot ? 1 : Math.min(1, fade + dt / FADE_IN_S);
-    light.set(v.color).multiplyScalar(v.strength * night * fade * Math.PI);
+    const back = uniforms.uVolumeGround.value.set(record.environment.ground); back.multiplyScalar(1 / Math.max(back.r, back.g, back.b, 1e-3));
+    light.set(v.color).multiplyScalar(v.strength * lampsUp(night, record.light.sunsetFrom > 0 ? sun.elevation ?? null : null, toNight(renderer, daylight, record.tone)) * fade * Math.PI);
   },
 });
 /** Add the lamps up again if they changed. A lamp outside the shell is the painted map's, not the volume's. */
