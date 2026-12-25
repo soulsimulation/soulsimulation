@@ -18,7 +18,8 @@ fn stand(forms: &str) -> String {
 }
 
 /// The stand before the release: nothing to do at it.
-const BEFORE: &str = r#""look_over": { "who": "anyone", "starts": "act", "steps": [], "effects": [] }"#;
+const BEFORE: &str =
+    r#""look_over": { "who": "anyone", "starts": "act", "steps": [], "effects": [] }"#;
 /// The release's: it gives a cup, sets one on its top, sets one out where one stands, and takes the held one back.
 const AFTER: &str = r#"
   "draw": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
@@ -107,8 +108,12 @@ async fn made_before_and_after(tag: &str, from_a_template: bool) {
     let stood = Some(r.made["stand"]);
     let (all, first) = (cups(&r), me(&r, 0));
     assert_eq!(all.len(), 3, "{all:?}");
-    assert!(all.iter().all(|c| c.0 == pin), "by the world's own: {all:?}");
-    let held = |all: &[(String, Option<Id>, Option<u64>)], by| all.iter().filter(|c| c.1 == by).count();
+    assert!(
+        all.iter().all(|c| c.0 == pin),
+        "by the world's own: {all:?}"
+    );
+    let held =
+        |all: &[(String, Option<Id>, Option<u64>)], by| all.iter().filter(|c| c.1 == by).count();
     assert_eq!(held(&all, first), 1, "in the hand");
     assert_eq!(held(&all, stood), 1, "on the stand");
     assert_eq!(held(&all, Some(r.w.ground)), 1, "where the body stood");
@@ -118,7 +123,11 @@ async fn made_before_and_after(tag: &str, from_a_template: bool) {
     r.done(0, "test:give_back", "stand", &[]);
     r.done(1, "test:draw", "stand", &[]);
     let all = cups(&r);
-    assert_eq!((held(&all, first), held(&all, me(&r, 1))), (0, 1), "{all:?}");
+    assert_eq!(
+        (held(&all, first), held(&all, me(&r, 1))),
+        (0, 1),
+        "{all:?}"
+    );
     assert!(all.iter().all(|c| c.0 == pin), "{all:?}");
     assert_eq!(defined(&r), pin);
 
