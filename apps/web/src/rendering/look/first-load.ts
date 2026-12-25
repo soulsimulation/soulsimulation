@@ -5,7 +5,8 @@
 import type * as THREE from 'three';
 import type { LookRecord, LookValues } from './record.ts';
 import type { LookNext, LookNextOptions } from './runtime.ts';
-import { holdOwn, letOwn, LOOK_ON, lookNextWanted, manyIn, ownMayWait, ownModels } from './first-names.ts';
+import { holdOwn, letOwn, lookHere, manyIn, ownMayWait, ownModels } from './first-names.ts';
+import { siteLook } from '../../inline-config.ts';
 export { lookNextWanted } from './first-names.ts';
 
 /** One live view's look, there or not. `look` is null while nobody wants it, until its code is here, and if that fails. */
@@ -15,10 +16,10 @@ export class LookSwitch {
   private closed = false;
   private readonly options: LookNextOptions;
   private readonly load: () => Promise<{ LookNext: typeof LookNext }>;
-  constructor(options: LookNextOptions, load: () => Promise<{ LookNext: typeof LookNext }> = () => import('./runtime.ts')) {
-    this.options = options; this.load = load;
-    const wanted = options.available && lookNextWanted(options.search, LOOK_ON.has(options.worldId));
-    manyIn(options.worldId, wanted && ownMayWait(options.tier, options.search));
+  constructor(options: LookNextOptions, load: () => Promise<{ LookNext: typeof LookNext }> = () => import('./runtime.ts'), site = siteLook) {
+    const tier = options.available ? lookHere(options.worldId, options.tier, options.search, site) : null, wanted = tier !== null;
+    this.options = { ...options, tier: tier ?? options.tier, on: wanted }; this.load = load;
+    manyIn(options.worldId, wanted && ownMayWait(tier, options.search));
     if (wanted) void this.fetch();
   }
   /** Asked for once. Whatever goes wrong, the page goes on without the look and says so once. */
