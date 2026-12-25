@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {frozenMatrixWorld} from './FrozenMatrixWorld.ts';
 
-type NodeStamp={object:THREE.Object3D;parent:NodeStamp|null;index:number;childCount:number;visible:boolean;static:boolean;complete:boolean;registered:boolean;whole:boolean;path:boolean};
+type NodeStamp={object:THREE.Object3D;parent:NodeStamp|null;index:number;childCount:number;complete:boolean;registered:boolean;whole:boolean;path:boolean};
 const nativeWorld=THREE.Object3D.prototype.updateWorldMatrix,nativeLocal=THREE.Object3D.prototype.updateMatrix,nativeTree=THREE.Object3D.prototype.updateMatrixWorld;
 const ordinary=(o:THREE.Object3D)=>o.updateWorldMatrix===nativeWorld&&(!o.matrixAutoUpdate||o.updateMatrix===nativeLocal)&&(o.updateMatrixWorld===nativeTree||o.updateMatrixWorld===frozenMatrixWorld);
 const isStatic=(o:THREE.Object3D)=>!o.animations.length&&!o.userData.dynamicScreen&&!o.userData.renderDynamic&&o.userData.kind!=='context_person';
@@ -27,7 +27,7 @@ export class StaticBatchSnapshot{
  }
  private add(object:THREE.Object3D,parent:NodeStamp|null,index:number){
   if(!ordinary(object))throw Error('static-batches.unsupported-matrices');
-  const stamp:NodeStamp={object,parent,index,childCount:object.children.length,visible:object.visible,static:isStatic(object),complete:false,registered:object===this.scene||!!parent?.registered,whole:true,path:object.visible&&isStatic(object)&&(!parent||parent.path)};
+  const stamp:NodeStamp={object,parent,index,childCount:object.children.length,complete:false,registered:object===this.scene||!!parent?.registered,whole:true,path:object.visible&&isStatic(object)&&(!parent||parent.path)};
   refresh(object);this.matrixUpdates++;this.nodes.set(object,stamp);this.records.push(stamp);return stamp;
  }
  capture(root:THREE.Object3D){
