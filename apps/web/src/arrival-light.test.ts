@@ -99,7 +99,7 @@ test('the end of the light does not need frames: it starts from the props, on a 
   assert.doesNotMatch(step, /fill\(\)|settle\(\)|dataset/, 'the frame loop only draws');
 });
 
-test('the light's context is given back well after the cover, not just then', (t) => {
+test('the context of the light is given back well after the cover, not just then', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] }); let lost = 0;
   const gl = new Proxy({}, { get: (_, name) => name === 'getExtension' ? () => ({ loseContext: () => { lost++; } }) : /^[A-Z_]+$/.test(String(name)) ? 1 : () => ({}) });
   const canvas = { getContext: () => gl, addEventListener() {}, removeEventListener() {} } as unknown as HTMLCanvasElement, light = startLight(canvas, () => {}); assert.ok(light);
