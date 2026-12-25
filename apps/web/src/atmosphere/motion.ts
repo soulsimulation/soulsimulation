@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {clearShaderReach,setShaderReach} from './shader-reach.ts';
 /** Small mechanical / water motions by material patch (no transforms touched):
  *  - windmill sails turn about their hub (speed follows the wind);
  *  - small static fountain / basin water gets fine concentric ripples.
@@ -45,6 +46,7 @@ export class MotionPatches{
   const previous=m.onBeforeCompile,previousKey=m.customProgramCacheKey;
   m.onBeforeCompile=function(shader,renderer){previous.call(this,shader,renderer);edit(shader);};
   m.customProgramCacheKey=function(){return previousKey.call(this)+'|'+KEY+':'+tag;};
+  if(tag!=='water')setShaderReach(m,()=>Infinity);   // sails turn about their hub, clouds drift: they may be drawn anywhere
   m.needsUpdate=true;this.hooks.push({material:m,onBeforeCompile:previous,key:previousKey});
  }
  /** Find the sails hub and small fountain water. Idempotent; called on the periodic scan. */
@@ -73,5 +75,5 @@ export class MotionPatches{
       s.fragmentShader=WATER_HEAD+s.fragmentShader.replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n'+WATER).replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\ntotalEmissiveRadiance+=diffuseColor.rgb*clamp(edenRip,-.6,.6)*.35;');});}});
   });
  }
- dispose(){for(const h of this.hooks){h.material.onBeforeCompile=h.onBeforeCompile;h.material.customProgramCacheKey=h.key;h.material.needsUpdate=true;}this.hooks.length=0;}
+ dispose(){for(const h of this.hooks){clearShaderReach(h.material);h.material.onBeforeCompile=h.onBeforeCompile;h.material.customProgramCacheKey=h.key;h.material.needsUpdate=true;}this.hooks.length=0;}
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {clearShaderReach,setShaderReach} from './shader-reach.ts';
 /** Wind sway for existing plants and hanging cloth, by material patch only.
  *
  * Found at runtime by name (never by editing their modules). Each eligible
@@ -113,6 +114,9 @@ const cloth=(mode:WindMode)=>/* glsl */`
  }
 }
 `;
+/** The most a point `height` metres above the root is moved, metres: BODY's bend and flutter, and what BUNTING and `cloth` do,
+ * at the strongest wind the page makes (1.1, WorldAtmosphere.ts), and a tenth more. */
+const farthest=(bend:readonly[number,number,number]|null)=>(height:number)=>bend?1.1*(2*(bend[0]*height*height+bend[1]*14)+2.7*bend[2]):.5;
 type Patched={material:THREE.Material;onBeforeCompile:THREE.Material['onBeforeCompile'];key:THREE.Material['customProgramCacheKey'];mode:WindMode};
 const BUILTIN=new Set(['MeshStandardMaterial','MeshPhysicalMaterial','MeshLambertMaterial','MeshPhongMaterial','MeshToonMaterial','MeshBasicMaterial']);
 /** Owns the wind patches it installs; `scan` is idempotent and cheap to repeat every few seconds. */
@@ -160,6 +164,7 @@ export class WindPatches{
  private install(material:THREE.Material,mode:WindMode,minY:number,box:THREE.Box3,rooted=false){
   const previous=material.onBeforeCompile,previousKey=material.customProgramCacheKey;
   const p=mode==='grass'||mode==='crown'||mode==='trunk'?(rooted?ROOTED:PARAMS)[mode]:[0,0,0];
+  setShaderReach(material,farthest(mode==='grass'||mode==='crown'||mode==='trunk'?(rooted?ROOTED:PARAMS)[mode]:null));
   const params={value:CLOTH.has(mode)?{x:box.min.y,y:box.max.y,z:box.min.x,w:box.max.x}:{x:p[0],y:p[1],z:p[2],w:minY}};
   material.onBeforeCompile=function(shader,renderer){
    previous.call(this,shader,renderer);
@@ -177,7 +182,7 @@ export class WindPatches{
  modes(){const out:Record<string,number>={};for(const p of this.patched.values())out[p.mode]=(out[p.mode]??0)+1;return out;}
  /** Restore every hook this owner installed (unless someone replaced it since). */
  dispose(){
-  for(const p of this.patched.values()){p.material.onBeforeCompile=p.onBeforeCompile;p.material.customProgramCacheKey=p.key;p.material.needsUpdate=true;}
+  for(const p of this.patched.values()){clearShaderReach(p.material);p.material.onBeforeCompile=p.onBeforeCompile;p.material.customProgramCacheKey=p.key;p.material.needsUpdate=true;}
   this.patched.clear();
  }
 }
