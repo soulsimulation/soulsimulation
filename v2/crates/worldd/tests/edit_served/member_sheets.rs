@@ -341,7 +341,8 @@ fn i9142_a_joined_build_goes_on_once_the_floor_above_is_cleared() {
         .collect();
     // Numbers no other edit of the run has.
     let stools = super::member_bay::edit_from(w, socket, author, 1_000_000, &ops, true);
-    let nobody = |one: &Floor| (one.told().last()).is_some_and(|t| t.contains("no place on the floors"));
+    let nobody =
+        |one: &Floor| (one.told().last()).is_some_and(|t| t.contains("no place on the floors"));
     pass(w, Duration::from_secs(60));
     println!("with the stools there:\n{}", one.told().join("\n"));
     assert!(nobody(&one), "{:?}", one.told());
