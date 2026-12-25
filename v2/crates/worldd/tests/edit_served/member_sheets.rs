@@ -651,3 +651,245 @@ fn i9142_five_lay_one_sheet_of_an_upper_floor() {
     one.lay(1, Duration::from_secs(600));
     println!("told:\n{}", one.told().join("\n"));
 }
+
+// TRIAL, never merged: a world stopped while a build's part comes down, somebody having let go, started by an older build.
+
+/// `from`'s files and folders, not its sockets, copied to `to`.
+fn copy_all(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let (kind, to) = (e.file_type().unwrap(), to.join(e.file_name()));
+        if kind.is_dir() {
+            copy_all(&e.path(), &to);
+        } else if kind.is_file() {
+            std::fs::copy(e.path(), to).unwrap();
+        }
+    }
+}
+
+/// One moment of the way down: the world's folder as it stood, and what the log said of the part.
+struct Moment {
+    dir: PathBuf,
+    tick: i64,
+    phase: String,
+    holders: usize,
+    at: [i64; 3],
+}
+
+fn held(w: &Seeded, crew: Id) -> (String, usize) {
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    let n = t.handle(crew).and_then(|h| t.node(h));
+    match n.and_then(|n| n.fields().get(&grips::F_GRIPS).and_then(Holds::read)) {
+        Some(h) => (h.phase, h.holds.len()),
+        None => ("no crew".to_owned(), 0),
+    }
+}
+
+/// The world run on tick by tick until the part is out of `crew`'s hands, with a copy of its folder at every third
+/// tick and wherever the word of who holds it changes; of those at most twelve, all with a new word among them.
+fn way_down(one: &Floor, crew: Id, tag: &str) -> Vec<Moment> {
+    let w = &one.row.w;
+    let clock = clock_of(&w.dir).expect("the test clock");
+    let (mut all, mut last): (Vec<(bool, Moment)>, _) = (Vec::new(), (String::new(), 0));
+    for tick in 1..=600i64 {
+        clock.lock().unwrap().run(1);
+        let (parent, at) = one.row.lies(one.sheets[0]);
+        if parent != Some(crew) {
+            println!("{tag}: down {tick} ticks after: {at:?}");
+            break;
+        }
+        let now = held(w, crew);
+        let new = now != last;
+        if new || tick % 3 == 0 {
+            let dir = w.dir.with_file_name(format!("m{tick}")).join("w");
+            copy_all(&w.dir, &dir);
+            let (phase, holders) = now.clone();
+            all.push((
+                new,
+                Moment {
+                    dir,
+                    tick,
+                    phase,
+                    holders,
+                    at,
+                },
+            ));
+        }
+        last = now;
+    }
+    let step = (all.len() / 3).max(1);
+    let mut kept: Vec<Moment> = (all.into_iter().enumerate())
+        .filter(|(k, (new, _))| *new || k % step == 0)
+        .map(|(_, (_, m))| m)
+        .collect();
+    kept.truncate(6);
+    kept
+}
+
+/// The world of `m` started by the build `by`: the part comes to lie, nobody holds what is not there, a Soul is
+/// answered and the clock goes on. What was seen, or what is wrong.
+fn goes_on(by: &Path, one: &Floor, crew: Id, m: &Moment, gone: Option<usize>, sub: &str) -> String {
+    let w0 = &one.row.w;
+    let dir = m.dir.with_file_name(sub);
+    copy_all(&m.dir, &dir);
+    let w = Seeded {
+        dir,
+        souls: w0.souls.clone(),
+        root: w0.root,
+        zone: w0.zone,
+        ground: w0.ground,
+        wall: w0.wall.clone(),
+    };
+    let sheet = one.sheets[0];
+    let socket = w.dir.with_file_name(format!("{sub}-s"));
+    let s = serve_by(by, &w, &socket, None, &[], &[("WORLDD_TEST_CLOCK", "1")]);
+    on_test_clock(&w, &socket);
+    s.line("listening ", 120);
+    let clock = clock_of(&w.dir).unwrap();
+    clock.lock().unwrap().run(1);
+    let from = world_tick(&w);
+    let place = |w: &Seeded| {
+        let (parent, _, p) = where_is(w, sheet);
+        let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+        (parent, [p.x / 1000 - x, p.y / 1000, p.z / 1000 - z])
+    };
+    let mut down = None;
+    while world_tick(&w) - from < 2_400 {
+        let (parent, at) = place(&w);
+        if parent != Some(crew) {
+            down = Some((world_tick(&w) - from, at));
+            break;
+        }
+        clock.lock().unwrap().run(2);
+    }
+    let Some((after, at)) = down else {
+        let (phase, n) = held(&w, crew);
+        let said: Vec<String> = s.lines.try_iter().collect();
+        panic!(
+            "HANGS: {:?} in its crew after 120 s, {phase} by {n}; the world said:\n{}",
+            place(&w).1,
+            said.join("\n")
+        );
+    };
+    clock.lock().unwrap().run(200);
+    // Who is said to hold what, over every crew the log ever named.
+    let mut crews = std::collections::BTreeSet::new();
+    for p in logged(&w) {
+        for ev in p.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+            if ev.name.as_str() == grips::GRIPS {
+                crews.insert(read_id(&ev.fields[&1]).unwrap());
+            }
+        }
+    }
+    let (copy, _) = served_copy(&w);
+    let t = copy.tree();
+    let mut holding = 0;
+    for c in crews {
+        let Some(n) = t.handle(c).and_then(|h| t.node(h)) else {
+            continue;
+        };
+        let Some(h) = n.fields().get(&grips::F_GRIPS).and_then(Holds::read) else {
+            continue;
+        };
+        if h.phase == grips::RELEASED || h.holds.is_empty() {
+            continue;
+        }
+        holding += 1;
+        let load = t.handle(h.load).and_then(|x| t.node(x));
+        let load = load.unwrap_or_else(|| panic!("HOLDS NOTHING: {} is not there", show(h.load)));
+        assert!(
+            h.phase == grips::HELD || load.parent() == Some(c),
+            "HOLDS WHAT IT HAS NOT: {} lies in {:?}, {}",
+            show(h.load),
+            load.parent().map(show),
+            h.phase
+        );
+        for x in &h.holds {
+            assert!(t.handle(x.body).is_some(), "HELD BY ONE WHO IS GONE: {}", show(x.body));
+        }
+    }
+    let (parent, end) = place(&w);
+    // One who is still there asks to leave the build, and is answered.
+    let who = (0..w.souls.len()).rfind(|k| Some(*k) != gone).unwrap();
+    let mut hand = Hand::new(&socket, &w, w.souls[who]);
+    hand.sequence = 1_000;
+    let got = hand.act("activity:leave", one.build, BTreeMap::new());
+    assert_eq!(got.kind, 1, "NOT ANSWERED WELL: {got:?}");
+    let was = world_tick(&w);
+    clock.lock().unwrap().run(40);
+    assert_eq!(world_tick(&w), was + 40, "THE CLOCK STANDS");
+    format!(
+        "down after {after} ticks at {at:?}; 10 s later in {} at {end:?}, {holding} crews hold; a leave answered",
+        parent.map(show).unwrap_or_default()
+    )
+}
+
+/// Every moment, by the older build and by this one.
+fn judged(one: &Floor, crew: Id, gone: Option<usize>, tag: &str) {
+    let older = PathBuf::from(std::env::var_os("OLDER_WORLDD").expect("OLDER_WORLDD"));
+    let all = way_down(one, crew, tag);
+    let (mut wrong, mut loose) = (0, 0);
+    for m in &all {
+        loose += usize::from(m.phase == grips::RELEASED);
+        for (sub, by) in [("older", older.as_path())] {
+            let seen = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                goes_on(by, one, crew, m, gone, sub)
+            }));
+            let said = seen.unwrap_or_else(|e| {
+                wrong += usize::from(sub == "older");
+                let e = (e.downcast_ref::<String>().cloned())
+                    .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_owned()));
+                format!("WRONG {}", e.unwrap_or_default())
+            });
+            println!(
+                "MOMENT {tag} +{} {} by {} at {:?} | {sub}: {said}",
+                m.tick, m.phase, m.holders, m.at
+            );
+        }
+    }
+    println!("SUM {tag}: {} moments, {loose} let go, {wrong} wrong on the older build", all.len());
+    assert!(all.len() >= 3, "too few moments");
+    assert_eq!(wrong, 0);
+}
+
+fn leaves_as_it_hangs(tag: &str, past: impl Fn(&Vec3) -> bool) {
+    let mut one = floor(tag, 6, 1);
+    let crew = one.goes(past);
+    let hold = one.holders(crew);
+    println!("{tag}: held by {hold:?}, the first of them leaves");
+    one.row.hands[hold[0]].send_to(answers::LEAVE, None, BTreeMap::new());
+    judged(&one, crew, Some(hold[0]), tag);
+}
+
+#[test]
+#[ignore = "trial: needs OLDER_WORLDD"]
+fn r1_letgo_one_of_two_above_leaves() {
+    leaves_as_it_hangs("lg-above", |p| p.y > 3_000_000);
+}
+
+#[test]
+#[ignore = "trial: needs OLDER_WORLDD"]
+fn r1_letgo_one_of_two_below_leaves() {
+    let x = testworld::SITE_X * 1000 - 4_000_000;
+    leaves_as_it_hangs("lg-below", |p| p.y > 1_000_000 && p.x > x);
+}
+
+/// Stopped as two hold it, started again by this build, which lets go of it as it sets off, and stopped again on its
+/// way down.
+#[test]
+#[ignore = "trial: needs OLDER_WORLDD"]
+fn r1_letgo_after_a_restart() {
+    let mut one = floor("lg-again", 6, 1);
+    let crew = one.goes(|p| p.y > 3_000_000);
+    println!("lg-again: held by {:?}", one.holders(crew));
+    one.row.hands.clear();
+    let _ = one.row.server.child.kill();
+    let _ = one.row.server.child.wait();
+    CLOCKS.lock().unwrap().remove(&one.row.w.dir);
+    let socket = one.row.w.dir.with_file_name("r");
+    one.row.server = serve_clocked(&one.row.w, &socket);
+    one.row.server.line("listening ", 120);
+    judged(&one, crew, None, "lg-again");
+}
