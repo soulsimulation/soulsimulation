@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { ceramicMaps } from './ceramic/maps.ts';
 import { SkyLight } from './environment/sky-light.ts';
-import { FirstPicture, linkRest, plainly, programThere, type Whole } from './first-picture.ts';
+import { firstTrial, FirstPicture, linkRest, plainly, programThere, type Whole } from './first-picture.ts';
 import { GroundDetail } from './ground/detail.ts';
 import { ScenePasses } from './scene-passes.ts';
 import { WorldPost, sceneFinish } from '../WorldLook.ts';
@@ -121,6 +121,23 @@ void test('when the time is up the shadows are there as well before the cover go
   const { renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), { shadowMap } = renderer; shadowMap.enabled = true; shadowMap.autoUpdate = false; shadowMap.needsUpdate = true; begin(first, renderer);
   const frame = () => { first.frame(); first.drawing(scene); renderer.render(scene, camera); first.drawing(null); return first.over(() => { shadowMap.needsUpdate = true; }); };
   assert.equal(frame(), false); now += 15_100; assert.equal(frame(), false); const last = now; let n = 0; do { now += 50; n++; } while (!frame() && n < 20); assert.ok(n < 20); assert.ok(now - last >= 200 && now - last <= 400, `${now - last}`);
+});
+
+void test('trial links: nothing is drawn for the first time behind a program that is still being made, not in the frame that asks for it either; one thrown away meanwhile holds nobody', (t) => {
+  for (const names of ['', 'links']) {
+    firstTrial(names); t.after(() => firstTrial('')); const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), frame = frames(first, renderer, scene, camera), more: THREE.Mesh[] = [];
+    seen.ready = true; renderer.render(scene, camera); begin(first, renderer); seen.ready = false; const { drawn } = seen;
+    for (let i = 0; i < 6; i++) { const m = new THREE.MeshPhongMaterial(); m.defines = { A: i }; const o = new THREE.Mesh(new THREE.BoxGeometry(), m); o.renderOrder = -1; more.push(o); scene.add(o); }
+    for (let i = 0; i < 4; i++) assert.equal(frame(), false); assert.equal(seen.drawn > drawn, !names, names); assert.equal(seen.held, 0);
+    if (names) { for (const o of more) { scene.remove(o); (o.material as THREE.Material).dispose(); } let n = 0; while (!frame() && n < 9) n++; assert.ok(n < 9, 'they are gone, nobody waits for them'); assert.equal(seen.askedGone, 0); }
+    first.detach();
+  }
+});
+
+void test('trial few: no more than eight programs are being made at a time, and all of them come', (t) => {
+  firstTrial('few'); t.after(() => firstTrial('')); const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), frame = frames(first, renderer, scene, camera);
+  for (let i = 0; i < 20; i++) { const m = new THREE.MeshPhongMaterial(); m.defines = { A: i }; scene.add(new THREE.Mesh(new THREE.BoxGeometry(), m)); }
+  begin(first, renderer); assert.equal(frame(), false); assert.equal(frame(), false); assert.equal(seen.linked, 8); assert.equal(seen.held, 0); seen.ready = true; let n = 0; while (!frame() && n < 60) n++; assert.ok(n < 60); assert.ok(seen.linked >= 23, `${seen.linked}`); assert.equal(seen.held, 0);
 });
 
 void test('nothing new is begun while the graphics process is still at the last', () => {
