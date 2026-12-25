@@ -14,12 +14,12 @@ const { setEquatorSun } = await import('../../sun-site.ts');
 const luma = (c: THREE.Color) => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
 const toward = (x: number, y: number, z: number, d: THREE.Vector3) => westShare(new THREE.Vector3(x, y, z).normalize().dot(d));
 
-void test('what faces the sunset gets three times what level ground gets, what is turned away nothing', () => {
+void test('what faces the sunset gets eight times what level ground gets, what is turned away nothing', () => {
   const light = { sun: new THREE.DirectionalLight(0xffffff, 0), baked: new THREE.DirectionalLight() }; light.sun.position.set(-10, 0.5, 0);
   setWestGlow(0.1, light); const { uWestDir: { value: d }, uWestGlow: { value: g } } = westGlowUniforms;
   assert.ok(Math.abs(d.length() - 1) < 1e-9 && d.x < -0.98 && d.y > 0);
   assert.ok(Math.abs(g.r * toward(0, 1, 0, d) - 0.1) < 1e-3, 'level ground gets what it is owed');
-  const ground = toward(0, 1, 0, d); assert.ok(toward(-1, 0, 0, d) > 2.8 * ground); assert.ok(toward(1, 0, 0, d) < 0.01 * ground); assert.ok(toward(0, 0, 1, d) < ground);
+  const ground = toward(0, 1, 0, d); assert.ok(toward(-1, 0, 0, d) > 8 * ground); assert.equal(toward(1, 0, 0, d), 0); assert.ok(toward(0, 0, 1, d) < ground, 'and little on what looks along it');
   setWestGlow(0); assert.equal(luma(g), 0);
 });
 

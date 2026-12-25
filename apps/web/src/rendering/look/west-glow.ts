@@ -12,8 +12,10 @@ import type { LookPatch } from './registry.ts';
 
 /** How high the middle of the strip stands, as a sine. */
 const HIGH = 0.139;
-/** How much of the strip's light a surface gets that looks this much its way (the cosine): half round the corner, too. */
-export const westShare = (cosine: number) => (0.5 + 0.5 * cosine) ** 2;
+/** How much of the strip's light a surface gets that looks this much its way (the cosine): a little round the corner, too, as the
+ *  strip is wide. Low as it stands, level ground gets a ninth of what a wall does that faces it. */
+const ROUND = 0.3;
+export const westShare = (cosine: number) => Math.max(0, (cosine + ROUND) / (1 + ROUND)) ** 2;
 /** Metres to the side and upwards: never below, where the strip ends. No two at one height, or their edges would add up to one. */
 const PLACES = [[0, 0.3], [-1.1, 1], [1.5, 1.3], [-2.7, 0.6], [3, 0.8], [-0.5, 2.3], [2.3, 2.8], [-2.1, 3.4]] as const;
 const uniforms = {
@@ -49,10 +51,12 @@ float westSees( float aside, float above ) {
 	return any( lessThan( at.xy, vec2( 0.0 ) ) ) || any( greaterThan( at, vec3( 1.0 ) ) ) ? 1.0 : texture( directionalShadowMap[ 1 ], at );
 }
 vec3 westGlowOn( vec3 n, vec3 world ) {
-	float faces = 0.5 + 0.5 * dot( n, ( viewMatrix * vec4( uWestDir, 0.0 ) ).xyz );
+	float faces = max( 0.0, ( dot( n, ( viewMatrix * vec4( uWestDir, 0.0 ) ).xyz ) + ${ROUND.toFixed(1)} ) / ${(1 + ROUND).toFixed(1)} ); if ( faces <= 0.0 ) return vec3( 0.0 );
 	float sees = 0.125 * ( ${PLACES.map(([a, b]) => `westSees( ${a.toFixed(1)}, ${b.toFixed(1)} )`).join(' + ')} );
 	bool within = all( greaterThan( world, uWestPaneMin ) ) && all( lessThan( world, uWestPaneMax ) );
-	return uWestGlow * ( within ? uWestPane : vec3( 1.0 ) ) * faces * faces * sees;
+	// pale stems and clay would show all of the panes' colour: theirs is the light of a thinner pane, as the sun's is, and as bright
+	vec3 pane = within ? sqrt( max( uWestPane, vec3( 1e-4 ) ) ) : vec3( 1.0 ); if ( within ) pane *= dot( uWestPane, vec3( 0.2126, 0.7152, 0.0722 ) ) / dot( pane, vec3( 0.2126, 0.7152, 0.0722 ) );
+	return uWestGlow * pane * faces * faces * sees;
 }
 #else
 vec3 westGlowOn( vec3 n, vec3 world ) { return vec3( 0.0 ); }
