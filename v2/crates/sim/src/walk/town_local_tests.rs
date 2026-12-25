@@ -2359,7 +2359,8 @@ fn groups_away_and_back(
             let header = t.doors.header.clone();
             let t0 = Instant::now();
             let (standard, mut kept, r) =
-                guard_kept_classes(&t.tree, &header, &p, &Known::of(&t), []).expect("the guard");
+                guard_kept_classes(&t.tree, &header, &p, &Known::of(&t), classes)
+                    .expect("the guard");
             let ms = t0.elapsed().as_secs_f64() * 1e3;
             let cut = format!("{} squares, {} buildings", r.squares(), r.buildings());
             kept.insert(Size::Standard, standard);
