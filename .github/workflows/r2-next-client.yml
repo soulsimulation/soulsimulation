@@ -1,0 +1,36 @@
+# Trial, never merged: why a Soul's copy and the world's own hash differ with the next world kit, and the client's tests that read it.
+# Publishes nothing. Souls are made up, minds are fake, every world is started by its job.
+name: r2-told
+on: { push: { branches: ['trial/r2-told'] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: 'trial/r2-told', cancel-in-progress: true }
+env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: 55aeaeb94dfaa85eb6fbc57d075dbda2b0406a09, ENGINE: 8c10f7fdfec1d08967ba4d21fc296ce0e060b72f, KIT: '2.900' }
+jobs:
+  told:
+    name: a Soul's copy against the world, kit ${{ matrix.kit }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy: { fail-fast: false, matrix: { kit: ['2.900', '2.48'] } }
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The client and its kit
+        run: |
+          mkdir "$RUNNER_TEMP/trial" && gh api "repos/$GITHUB_REPOSITORY/contents/.github/trial/told.mjs?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/trial/told.mjs"
+          git clone -q https://github.com/soulsimulation/soul . && git checkout -q "$SOUL_SHA" && npm install --no-audit --no-fund --silent && git log -1 --format='client %H %s'
+          mkdir -p .cache "$RUNNER_TEMP/kit"
+          if [ "${{ matrix.kit }}" = "$KIT" ]; then gh run download 51754697396 --repo "$GITHUB_REPOSITORY" --name r2-kit --dir "$RUNNER_TEMP/kit"; else gh release download kit-2.48 --repo "$GITHUB_REPOSITORY" --pattern 'souls-kit-2.48.tar.gz' --dir "$RUNNER_TEMP/kit"; fi
+          V=${{ matrix.kit }}; F="$RUNNER_TEMP/kit/souls-kit-$V.tar.gz"; cp "$F" .cache/
+          node -e 'const fs=require("fs"),[v,h]=process.argv.slice(1),p=JSON.parse(fs.readFileSync("kit.pin.json"));fs.writeFileSync("kit.pin.json",JSON.stringify({...p,version:v,sha256:h,url:`https://github.com/soulsimulation/soulsimulation/releases/download/kit-${v}/souls-kit-${v}.tar.gz`},null,2)+"\n")' "$V" "$(sha256sum "$F" | cut -d' ' -f1)"
+          node tools/kit.mjs fetch; node -p 'const k=require("./kit/kit.json");`kit ${k.version} of engine ${k.commit}`'
+      - name: The two hashes, and the one field between them
+        run: node "$RUNNER_TEMP/trial/told.mjs" "$PWD" ${{ matrix.kit == '2.48' && 'same' || 'kept' }}
+      - name: The tests that follow a world
+        if: always()
+        run: node tools/test.mjs src/daemon/follow.test.mjs src/daemon/daemon.test.mjs
+      - name: The tests whose world needed the new kinds
+        if: always() && matrix.kit != '2.48'
+        run: node tools/test.mjs src/together/use-keeps-place.world.test.mjs src/wake/contents.world.test.mjs src/together/gathering.world.test.mjs
+      - name: The kit is still the one under test
+        if: always()
+        run: v=$(node -p 'require("./kit/kit.json").version'); echo "kit after the tests $v"; [ "$v" = "${{ matrix.kit }}" ]
