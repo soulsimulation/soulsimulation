@@ -530,9 +530,6 @@ pub struct Bodies {
     /// #7794: the members a build holds back on this pass so that another gets by, by (activity, body), and those of
     /// them that have not set out again. Such a stand is no sign of a way come free: it leaves `places_again` as it is.
     pub(crate) stand_by: BTreeSet<(Id, Id)>,
-    /// #9142: the members whose activity still looks for their next places on this pass, by (activity, body): whoever is
-    /// on its way to one walks on, and what was tried before counts on.
-    pub(crate) looks_on: BTreeSet<(Id, Id)>,
     stood_by: BTreeSet<(Id, Id)>,
     /// Each body the rule put to sleep on the ground: the driver holding it lying.
     sleeping: BTreeMap<Id, Driver>,
@@ -865,7 +862,6 @@ impl Bodies {
             places_off: BTreeMap::new(),
             places_again: BTreeMap::new(),
             stand_by: BTreeSet::new(),
-            looks_on: BTreeSet::new(),
             stood_by: BTreeSet::new(),
             sleeping: BTreeMap::new(),
             rooms: Rooms::default(),
@@ -4605,8 +4601,7 @@ impl Bodies {
     /// walk with its part may last (`crate::engine::steps::LED_GIVEN_UP`): the build then says who is in the way.
     ///
     /// #9142: such a member's place may be on another floor than the one it stands on (up a ladder onto a deck of what
-    /// is being built, and down again): it walks there as any walk to that floor goes. While its next place
-    /// is still being looked for (`looks_on`) nothing of its walk ends.
+    /// is being built, and down again): it walks there as any walk to that floor goes.
     pub(crate) fn take_places_facing(
         &mut self,
         todo: &[(Id, Id, Id, Id, Vec3, Quat)],
@@ -4616,15 +4611,13 @@ impl Bodies {
     ) -> (Taken, Vec<(Id, Id)>) {
         let sent = |k: &(Id, Id)| todo.iter().any(|t| (t.0, t.1) == *k);
         let stand_by = std::mem::take(&mut self.stand_by);
-        let looks_on = std::mem::take(&mut self.looks_on);
-        self.retain_place_walks(|a, b, _| sent(&(a, b)) || looks_on.contains(&(a, b)));
+        self.retain_place_walks(|a, b, _| sent(&(a, b)));
         self.places_off
-            .retain(|k, _| sent(k) || stand_by.contains(k) || looks_on.contains(k));
+            .retain(|k, _| sent(k) || stand_by.contains(k));
         self.places_again.retain(|a, _| {
-            let mut waits = stand_by.iter().chain(&looks_on);
-            todo.iter().any(|t| t.0 == *a) || waits.any(|(of, _)| of == a)
+            todo.iter().any(|t| t.0 == *a) || stand_by.iter().any(|(of, _)| of == a)
         });
-        self.stood_by.retain(|k| sent(k) || looks_on.contains(k));
+        self.stood_by.retain(sent);
         self.stood_by.extend(stand_by);
         // A resend of the same order keeps its granted spot. Give the planner one pass without
         // the displaced ask before the activity retries under that same join (#8308).
@@ -6961,35 +6954,6 @@ mod taken_tests {
             walk_again(Some((2, 1, 30 * S, 15 * S)), 1, 40 * S, Some(LED_GIVEN_UP)),
             Again::Walk(0, 40 * S)
         );
-    }
-
-    /// #9142: one on its way to a place walks on while its activity still looks for the next ones, under the same walk. On
-    /// a pass that has no place for it and looks for none its walk ends.
-    #[test]
-    fn i9142_a_walk_goes_on_while_the_next_places_are_still_looked_for() {
-        let one = id(1);
-        let at = |x: i64| Vec3::new(x * M, 0, 30 * M);
-        for looks_on in [true, false] {
-            let (mut b, ground) = world(&[(one, at(0))]);
-            let of = (one, BTreeSet::from([id(100)]));
-            b.runner.activity_memberships([of].into_iter().collect());
-            let key = (id(100), one);
-            let todo = [(key.0, one, one, ground, at(9), Quat::IDENTITY)];
-            let pass = |b: &mut Bodies, todo: &[_]| {
-                b.take_places_facing(todo, &BTreeMap::new(), 0, |_, _, _| false);
-                let now = b.runner.now + 50_000;
-                b.step(now);
-                b.place_moves.get(&key).map(|w| w.0)
-            };
-            let walk = pass(&mut b, &todo);
-            assert!(walk.is_some() && b.moving(one) == walk);
-            if looks_on {
-                b.looks_on.insert(key);
-            }
-            let kept = walk.filter(|_| looks_on);
-            assert_eq!((pass(&mut b, &[]), b.moving(one)), (kept, kept));
-            assert_eq!(pass(&mut b, &todo) == walk, looks_on, "the same walk");
-        }
     }
 
     /// #7794: one held back for a pass so that the other gets by, off its place already or not, is no way come free:

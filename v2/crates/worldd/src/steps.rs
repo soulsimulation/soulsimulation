@@ -2712,7 +2712,6 @@ impl Engine {
         walking: &BTreeSet<(Id, Id)>,
     ) {
         b.stand_by.clear();
-        b.looks_on.clear();
         self.hand_up_plans.next_pass();
         self.step_clear_places(live, queued, b, now, todo, joins);
         let candidates: Vec<_> = self
@@ -3214,11 +3213,8 @@ impl Engine {
                             (next, free) = (Ok(work), turn);
                         }
                     }
-                    // #9142: with a plan for one of its places still to be made, the build goes on as it is, in this pass,
-                    // and so do those on their way to their places.
+                    // #9142: with a plan for one of its places still to be made, the build goes on as it is, in this pass.
                     if self.hand_up_plans.put_off() {
-                        b.looks_on
-                            .extend(members.iter().map(|m| (activity, m.body)));
                         continue;
                     }
                     match (&next, hung) {
