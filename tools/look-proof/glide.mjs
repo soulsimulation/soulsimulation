@@ -53,8 +53,9 @@ try {
     const long = Math.hypot(...line.to.map((v, i) => v - line.from[i])), steps = Math.max(2, Math.round(long / line.step)), began = Date.now();
     if (o.things) await page.evaluate((n) => { window.__glide.things.every = n; }, line.every ?? 4);
     await page.evaluate(({ line, steps, live, long }) => window.__glide.run(line, { steps, live, long, keep: live ? 14 : 10 }), { line, steps, live: o.live, long });
-    if (o.things) { const { crops, way, ...r } = await page.evaluate(() => window.__glide.takeThings()), by = new Map(); for (const e of r.events) { const k = `${e.how} | ${e.n}`, b = by.get(k) ?? { k, times: 0, px: [], d: [] }; b.times++; b.px.push(e.px); b.d.push(e.d); by.set(k, b); }
+    if (o.things) { const { crops, way, spots, ...r } = await page.evaluate(() => window.__glide.takeThings()), by = new Map(); for (const e of r.events) { const k = `${e.how} | ${e.n}`, b = by.get(k) ?? { k, times: 0, px: [], d: [] }; b.times++; b.px.push(e.px); b.d.push(e.d); by.set(k, b); }
       say('THINGS', line.name, `${long.toFixed(0)} m, ${r.samples} samples, ${r.seen} things in the last${r.fps ? `, ${line.speed} m/s at ${r.fps} pictures a second` : ''}`); const mid = (a) => a.sort((x, y) => x - y)[a.length >> 1]; for (const b of [...by.values()].sort((x, y) => Math.max(...y.px) - Math.max(...x.px)).slice(0, 30)) say('  ', b.k.slice(0, 120), `${b.times} times, height ${Math.max(...b.px).toFixed(0)} px at most, ${mid(b.px).toFixed(1)} in the middle, at ${Math.min(...b.d).toFixed(0)} to ${Math.max(...b.d).toFixed(0)} m`);
+      for (const [n, u] of spots) save(`spot-${tag}${line.name}-${n}.jpg`, u);
       way.forEach((u, i) => save(`way-${tag}${line.name}-${i}.jpg`, u)); say('  look', r.look, 'eyes', r.eyes[0], r.eyes.at(-1));
       crops.slice(0, 40).forEach(({ u, ...e }, i) => { save(`${tag}${line.name}-${String(i).padStart(2, '0')}-${Math.round(e.px)}px.jpg`, u); }); writeFileSync(join(out, `things-${tag}${line.name}.json`), JSON.stringify({ ...r, crops: crops.map(({ u, ...e }) => e) })); continue; }
     const r = await page.evaluate(() => ({ events: window.__glide.events, squares: window.__glide.squares }));
