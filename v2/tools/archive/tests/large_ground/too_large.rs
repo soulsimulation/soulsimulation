@@ -26,8 +26,8 @@ struct Told {
 
 impl Told {
     fn new(fork: Option<&str>, large: usize) -> Told {
-        let n = |n: u64| (n, Value::Uint(n));
-        let bytes = |i: u8| (0, Value::Bytes(vec![i; large]));
+        let n = Value::Uint;
+        let bytes = |i: u8| Value::Bytes(vec![i; large]);
         let at = |minute: i64, second: i64| minute * MINUTE + second * SECOND;
         let mut told = vec![(at(0, 0), n(1)), (at(1, 1), n(2))];
         told.extend((0..4u8).map(|i| (at(1, 2 + i64::from(i)), bytes(i))));
@@ -42,21 +42,17 @@ impl Told {
             }
         };
         let large = parts.len() + 6;
-        for (at, (_, to)) in told {
+        for (at, to) in told {
             parts.push(match &mut fork {
-                // Past the parent's last moment.
                 Some(fork) => {
-                    let (node, by) = (fork.land, None);
-                    let field = FIELD;
-                    fork.part(
-                        at + 60 * MINUTE,
-                        Change::Set {
-                            node,
-                            field,
-                            to,
-                            by,
-                        },
-                    )
+                    let set = Change::Set {
+                        node: fork.land,
+                        field: FIELD,
+                        to,
+                        by: None,
+                    };
+                    // Past the parent's last moment.
+                    fork.part(at + 60 * MINUTE, set)
                 }
                 None => {
                     let e = w.entry(at - w.at, vec![w.set(FIELD, to)]);
@@ -75,7 +71,7 @@ impl Told {
         }
     }
 
-    fn opened<'a>(&self, store: &'a Memory) -> Archiver<&'a Memory> {
+    fn opened<S: Store + Clone>(&self, store: S) -> Archiver<S> {
         match &self.fork {
             Some(fork) => Archiver::open_based(store, PREFIX, &fork.base),
             None => Archiver::open(store, PREFIX, &self.header, self.root, self.kind.clone()),
@@ -85,7 +81,12 @@ impl Told {
 
     /// The history of the parts up to `to`, as a start makes it again; and the minutes it says it left out.
     fn started(&self, store: &Memory, to: usize) -> Vec<i64> {
-        let mut a = self.opened(store);
+        let (left, took) = (RefCell::new(usize::MAX), RefCell::default());
+        let mut a = self.opened(Ending {
+            store,
+            left: &left,
+            took: &took,
+        });
         for (n, p) in self.parts[..to].iter().enumerate() {
             a.push(n as u64, p.clone()).expect("archives");
         }
@@ -300,9 +301,11 @@ fn a_minute_too_large_is_not_a_damaged_one() {
         assert_eq!(e.name, "history-inflate", "cut at {cut} of {end}");
         assert!(e.detail.len() < 100, "what it holds is not said");
     }
-    for at in [0, 40, end / 2, end - end / 20, end - 1] {
+    // The last byte's lowest bit is of the mark that ends the file; those above it may say nothing.
+    let inside = [0, 40, end / 2, end - end / 20].map(|at| (at, 0x10));
+    for (at, bit) in inside.into_iter().chain([(end - 1, 1)]) {
         let mut bad = stored.clone();
-        bad[at] ^= 0x10;
+        bad[at] ^= bit;
         let e = fault(&bad, named);
         assert_eq!(e.name, "history-inflate", "changed at {at} of {end}");
     }
