@@ -184,8 +184,12 @@ fn carts() -> [Id; 2] {
 }
 
 /// What came of two who each hang a cart of their own on the rack of `on`, for `amount` tickets of the stand: what each
-/// was told, which carts hang on a rack, and the tickets of the stand and of both racks.
-type Hung = ([Result<(), String>; 2], [bool; 2], [i64; 3]);
+/// was told and at which tick, which carts hang on a rack, and the tickets of the stand and of both racks.
+struct Hung {
+    told: [(i64, Result<(), String>); 2],
+    hang: [bool; 2],
+    has: [i64; 3],
+}
 
 /// The two ask at tick 20 and at `tick`.
 fn hung(on: [Id; 2], amount: i64, tick: i64) -> Hung {
@@ -227,42 +231,49 @@ fn hung(on: [Id; 2], amount: i64, tick: i64) -> Hung {
     };
     let one = sent_at(&w, 20, ask(w1(), 0));
     let two = sent_at(&w, tick, ask(w2(), 1));
-    ran_to(&w, 80);
-    let said = [&one, &two].map(|rx| last_word(rx).map_err(|(name, _)| name));
+    let mut told = [None, None];
+    for now in 17..=80 {
+        ran_to(&w, now);
+        for (told, rx) in told.iter_mut().zip([&one, &two]) {
+            let last = rx.try_iter().find(|f| answers::progress_of(f).is_none());
+            if let Some(f) = last {
+                *told = Some((now, answer_in(&f).1.map(|_| ())));
+            }
+        }
+    }
+    let told = told.map(|t| t.expect("a final answer"));
     let hang = [0, 1].map(|n| parent(&w.now(), carts()[n]).0 == Some(on[n]));
     let has = [(stand(), 5), (racks()[0], 0), (racks()[1], 0)];
     let has = has.map(|(thing, most)| left(&w, thing, most));
     w.run.stop();
-    println!("#10418 at 20 and {tick}, {amount} each: {said:?}, hung {hang:?}, {has:?} left");
-    (said, hang, has)
+    println!("#10418 at 20 and {tick}, {amount} each: {told:?}, hung {hang:?}, {has:?} left");
+    let ok = told.each_ref().map(|(_, said)| said.is_ok());
+    assert_eq!(ok, hang, "{tick}: told what came of it");
+    Hung { told, hang, has }
 }
 
 /// Two acts on two things that wait for the walkers' maps and are written together take from one count: both stand.
 #[test]
 fn i10418_two_written_together_who_take_from_one_count_both_count() {
-    let told: Vec<_> = (18..=23).map(|t| (t, hung(racks(), 1, t))).collect();
-    for (tick, came) in told {
-        assert_eq!(came, ([Ok(()), Ok(())], [true, true], [3, 1, 1]), "{tick}");
+    let all: Vec<_> = (18..=23).map(|t| (t, hung(racks(), 1, t))).collect();
+    for (tick, came) in all {
+        assert_eq!((came.hang, came.has), ([true, true], [3, 1, 1]), "{tick}");
     }
 }
 
-/// There is enough for one of them: whoever is first in the line has it, and the other is refused with nothing moved, as
-/// when each is written alone.
+/// The count has enough for one of them, so the other fails only because of the one before it: it is asked again once that
+/// one is written, and not refused before. Then it is refused with nothing moved, as when each is written alone.
 #[test]
-fn i10418_of_two_written_together_the_count_has_enough_for_one() {
-    let told: Vec<_> = (18..=23).map(|t| (t, hung(racks(), 3, t))).collect();
-    for (tick, (said, hang, has)) in told {
-        assert_eq!(
-            said.map(|s| s.is_ok()),
-            hang,
-            "{tick}: told what came of it"
-        );
-        let one = match hang {
-            [true, false] => [2, 3, 0],
-            [false, true] => [2, 0, 3],
+fn i10418_one_that_fails_only_for_those_before_it_is_asked_again_after_them() {
+    let all: Vec<_> = (18..=23).map(|t| (t, hung(racks(), 3, t))).collect();
+    for (tick, Hung { told, hang, has }) in all {
+        let (first, left) = match hang {
+            [true, false] => (0, [2, 3, 0]),
+            [false, true] => (1, [2, 0, 3]),
             _ => panic!("{tick}: one of them has it: {hang:?}"),
         };
-        assert_eq!(has, one, "{tick}");
+        assert_eq!(has, left, "{tick}");
+        assert!(told[1 - first].0 > told[first].0, "{tick}: {told:?}");
     }
 }
 
@@ -270,13 +281,8 @@ fn i10418_of_two_written_together_the_count_has_enough_for_one() {
 #[test]
 fn i10418_of_two_who_take_one_place_at_once_one_has_it() {
     let one = [racks()[0]; 2];
-    let told: Vec<_> = (18..=23).map(|t| (t, hung(one, 1, t))).collect();
-    for (tick, (said, hang, has)) in told {
-        assert_eq!(
-            said.map(|s| s.is_ok()),
-            hang,
-            "{tick}: told what came of it"
-        );
+    let all: Vec<_> = (18..=23).map(|t| (t, hung(one, 1, t))).collect();
+    for (tick, Hung { hang, has, .. }) in all {
         assert_eq!(hang.iter().filter(|h| **h).count(), 1, "{tick}: {hang:?}");
         assert_eq!(has, [4, 1, 0], "{tick}");
     }
