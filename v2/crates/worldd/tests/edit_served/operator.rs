@@ -689,6 +689,11 @@ async fn an_operator_lets_nobody_in_by_a_link_a_lock_or_a_mark() {
         );
     assert!(odd.contains("\"n\": 7, "), "{odd}");
     std::fs::write(entries.join("odd_sheet.json"), odd).unwrap();
+    // A cottage that holds its floor, as the kinds of a world's own buildings do.
+    let cottage = std::fs::read_to_string(entries.join("cottage.json")).unwrap();
+    let floors = r#"{"children": {"floor": {"kind": "eden:floor", "most": 4}},"#;
+    let floored = cottage.trim_start().replacen('{', floors, 1);
+    std::fs::write(entries.join("cottage.json"), floored).unwrap();
     let facts = testworld::generate(1, 0).unwrap().text;
     let w = seed_entries(&d, &facts, 1, (-40, 30), Some(&entries));
     let bucket = d.join("bucket");
@@ -1010,12 +1015,18 @@ async fn an_operator_lets_nobody_in_by_a_link_a_lock_or_a_mark() {
     let parts = || {
         let copy = served_copy(&w).0;
         let tree = copy.tree();
-        let h = tree.handle(house)?;
-        Some(tree.children(h).unwrap_or_default().len())
+        let (mut stack, mut kinds) = (Vec::from_iter(tree.handle(house)), Vec::new());
+        while let Some(h) = stack.pop() {
+            stack.extend(tree.children(h).unwrap_or_default());
+            kinds.extend(tree.node(h).map(|n| n.kind().as_str().to_owned()));
+        }
+        kinds
     };
-    assert!(parts().is_some_and(|n| n > 3), "{:?}", parts());
+    let of = |plain: &str| parts().iter().filter(|k| k.starts_with(plain)).count();
+    let brought = (of("eden:floor@"), of("eden:room@"));
+    assert_eq!(brought, (1, 3), "{:?}", parts());
     done!("a building away", ops, operator, Asked::Undo);
-    assert_eq!(parts(), None, "with all of it");
+    assert!(parts().is_empty(), "with all of it: {:?}", parts());
 }
 
 /// A world with an operator's edits in its log goes back to an engine that knows no operators: the rollback's check lets
