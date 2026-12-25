@@ -1807,6 +1807,30 @@ fn numbered_again(c: &Class<'_>) -> (usize, Vec<String>) {
     (pairs.len(), differ)
 }
 
+/// #10130: a wall put up behind a building cuts the squares under it again, and nothing the building asked of the ground
+/// there is answered otherwise, so it is not read again; one before its open side has it read again. The town equals
+/// the whole after each.
+#[test]
+fn a_building_is_read_again_only_where_the_ground_it_asked_of_reads_otherwise() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    t.prepare_classes(CLASSES).unwrap();
+    let at = clear_row(&t);
+    let p = building(&t, at);
+    apply(&mut t, &p);
+    let behind = Vec3::new((at.0 + 8) * M, 0, (at.1 + 7) * M);
+    for (before, read) in [(false, 0), (true, 1)] {
+        let mut t = t.duplicate();
+        let p = if before { wall(&t, at) } else { wall_at(&t, behind) };
+        let (r, _) = rebuilt(&t, &p);
+        assert!(!r.whole() && r.squares() > 0, "cut alone ({:?})", r.why);
+        assert_eq!(r.buildings(), read, "the buildings read again");
+        t.install(r, &p).unwrap();
+        let d = differences(&mut t, &mut whole_of(&t), 300);
+        assert!(d.is_empty(), "the town equals the whole: {d:?}");
+    }
+}
+
 /// #5216: a deck's one floor removed (Eden's commons deck, 27 Nov) left a thing with no floor, which no rebuild read
 /// alone, so the whole ground was built for it. A whole build lists such a thing as no building: it leaves the town
 /// as a removed building does, its squares cut again alone, and the town equals the whole in each class.
