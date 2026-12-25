@@ -600,7 +600,26 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
     let tree = copy.tree();
     let root = tree.node(tree.root()).map(|n| n.id());
     // The root's own fields first: a plan or claim list that would not read is refused whatever else.
+    let own = |field: &u64| [F_CLAIMS, F_DISTRICTS, F_ZONES].contains(field);
     for (i, op) in edit.ops.iter().enumerate() {
+        // A link's row is no claim, plan or zone.
+        if let Op::Link {
+            ends,
+            owner,
+            field,
+            bare: false,
+            ..
+        } = op
+            && own(field)
+            && let Ref::Node(id) = ends[usize::from(*owner == crate::world_model::End::Second)]
+            && Some(id) == root
+        {
+            return refuse(
+                Some(i),
+                "edit.link",
+                "the world's claims, plans and zones are set or given rows, never a link's row",
+            );
+        }
         // A rows operation (#3728) writes the whole field too: what it would make there is checked the same way.
         let (id, field) = match op {
             Op::Set {
