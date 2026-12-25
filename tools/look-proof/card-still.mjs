@@ -3,7 +3,7 @@
 // built page, one browser on one allowed card, figures of the opening and of a frame, then everything down.
 //
 //   node tools/look-proof/card-still.mjs --template <file> --out <dir> --bin <engine bin> --pkg <replica package>
-//        [--gpu gl-egl|vulkan] [--cards 0,3] [--hour 10:30] [--opens 2] [--frames 120] [--hold <seconds>] --view 'name|x,y,z|x,y,z[|far]' ...
+//        [--gpu gl-egl|vulkan] [--cards 0,3] [--hour 10:30] [--weather clear] [--opens 2] [--frames 120] --view 'name|x,y,z|x,y,z[|far]' ...
 //
 // The browser is closed at once when any process of ours is on a card that is not allowed.
 import { execFileSync } from 'node:child_process';
@@ -17,7 +17,7 @@ import { browsersPath, resolvePlaywright } from '../playtest/lib/platform.mjs';
 import { shot, waitLive, watchConsole } from '../first-day/page.mjs';
 
 const { values: o } = parseArgs({ options: { template: { type: 'string' }, out: { type: 'string' }, bin: { type: 'string' }, pkg: { type: 'string' }, gpu: { type: 'string', default: 'gl-egl' },
-  cards: { type: 'string', default: '0,3' }, hour: { type: 'string', default: '10:30' }, opens: { type: 'string', default: '2' }, frames: { type: 'string', default: '120' }, view: { type: 'string', multiple: true } } });
+  cards: { type: 'string', default: '0,3' }, hour: { type: 'string', default: '10:30' }, weather: { type: 'string', default: 'clear' }, opens: { type: 'string', default: '2' }, frames: { type: 'string', default: '120' }, view: { type: 'string', multiple: true } } });
 const t0 = Date.now(), say = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(6), ...a), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const out = resolve(o.out), allowed = o.cards.split(',').map(Number), facts = { gpu: o.gpu, views: [], opens: [], frames: [] };
 mkdirSync(out, { recursive: true });
@@ -71,7 +71,7 @@ try {
   }
   { // the views, as the other machine's script takes them
     const c = await browser.newContext(size), p = await c.newPage(), con = watchConsole(p), v0 = VIEWS[0];
-    await p.goto(`${world.page}?shot=1&hour=${o.hour}&eye=${v0.eye}&at=${v0.at}`); say('live after', await waitLive(p, 90)); await p.waitForFunction(() => window.__soulsEntity?.camera, null, { timeout: 60_000 });
+    await p.goto(`${world.page}?shot=1&hour=${o.hour}&weather=${o.weather}&eye=${v0.eye}&at=${v0.at}`); say('live after', await waitLive(p, 90)); await p.waitForFunction(() => window.__soulsEntity?.camera, null, { timeout: 60_000 });
     for (const v of VIEWS) { const t = Date.now(); await go(p, v); await settle(p, 15_000); await go(p, v); await sleep(500); const at = await info(p); await shot(p, join(out, `${v.n}.png`)); facts.views.push({ n: v.n, tookMs: Date.now() - t, ...at }); say('STILL', v.n, JSON.stringify(facts.views.at(-1))); save(); }
     guard('views'); facts.memoryMB = Object.fromEntries([...ours().values()].reduce((m, x) => m.set(x.name, Math.round((m.get(x.name) ?? 0) + x.kb / 1024)), new Map())); say('memory', JSON.stringify(facts.memoryMB)); say('errors', con.errors.length, JSON.stringify(con.errors.slice(0, 6))); facts.errors = con.errors.slice(0, 20); save(); await c.close();
   }
@@ -79,7 +79,7 @@ try {
   if (Number(o.frames)) {   // a frame's cost, the browser's frame limit off, each frame waited for
     browser = await launch(['--disable-frame-rate-limit', '--disable-gpu-vsync']);
     const c = await browser.newContext(size); await c.addInitScript({ path: fileURLToPath(new URL('./inpage.js', import.meta.url)) }); const p = await c.newPage(), v0 = VIEWS[0], mid = (a) => +(a.slice().sort((x, y) => x - y)[a.length >> 1] ?? NaN).toFixed(2), top = (a) => +(a.slice().sort((x, y) => x - y)[Math.floor(a.length * 0.95)] ?? NaN).toFixed(2);
-    await p.goto(`${world.page}?shot=1&hour=${o.hour}&eye=${v0.eye}&at=${v0.at}`); await waitLive(p, 90); await p.waitForFunction(() => window.__soulsEntity?.camera, null, { timeout: 60_000 }); await settle(p, 30_000); guard('timing');
+    await p.goto(`${world.page}?shot=1&hour=${o.hour}&weather=${o.weather}&eye=${v0.eye}&at=${v0.at}`); await waitLive(p, 90); await p.waitForFunction(() => window.__soulsEntity?.camera, null, { timeout: 60_000 }); await settle(p, 30_000); guard('timing');
     for (const v of VIEWS) { await p.evaluate((v) => { const P = window.__lookProof; P.scene(); P.aim({ eye: v.eye, at: v.at, fov: window.__soulsEntity.camera.fov }); }, v); await settle(p, 12_000); const r = await p.evaluate((n) => window.__lookProof.time(n), Number(o.frames)); facts.frames.push({ n: v.n, frameMs: mid(r.interval), frame95: top(r.interval), scriptMs: mid(r.cpu), cardMs: mid(r.gpu), n_card: r.gpu.length }); say('FRAME', JSON.stringify(facts.frames.at(-1))); save(); }
   }
 } catch (e) { say('FAILED', String(e.stack ?? e).slice(0, 1500)); facts.failed = String(e).slice(0, 500); save(); code = 1; } finally { await down(); say('everything down'); guard('after'); }
