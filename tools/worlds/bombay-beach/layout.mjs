@@ -35,9 +35,10 @@ export const TOWN_BOX = [at(W, N), at(E, S)];
 /** The outline of the gravel, metres from the middle of a street: the stones begin some 2 m inside it (soft-ground.ts), at the asphalt. */
 const GRAVEL_AT = 1.9;
 /** The blocks between two streets as one outline: it goes from block to block and back on one and the same line, so nothing lies on the avenues. */
+const SIDE = 3;   // points on one side of a block: an outline has 512 at most
 const inOne = (row) => {
-  const [top, right, bottom, left] = [0, 6, 12, 18].map((at_) => (b) => b.slice(at_, at_ + 6)), last = row.length - 1;
-  const there = row.flatMap((b, i) => [...(i ? left(b).slice(3) : []), ...top(b), ...(i < last ? right(b).slice(0, 4) : right(b))]), back = row.slice().reverse().flatMap((b, k) => { const i = last - k; return [...(i < last ? right(b).slice(3) : []), ...bottom(b), ...(i ? left(b).slice(0, 4) : left(b))]; });
+  const [top, right, bottom, left] = [0, 1, 2, 3].map((k) => (b) => b.slice(k * SIDE, (k + 1) * SIDE)), last = row.length - 1;
+  const there = row.flatMap((b, i) => [...(i ? left(b).slice(SIDE - 1) : []), ...top(b), ...(i < last ? right(b).slice(0, 2) : right(b))]), back = row.slice().reverse().flatMap((b, k) => { const i = last - k; return [...(i < last ? right(b).slice(1) : []), ...bottom(b), ...(i ? left(b).slice(0, SIDE) : left(b))]; });
   return [...there, ...back];
 };
 /** Several pieces as one outline: from each to the next over their shortest gap, and back on the same line. */
@@ -49,7 +50,7 @@ export const together = ([a, ...more]) => {
 };
 /** The ground of the lots, one row of blocks at a time: it stops some metres short of the middle of every street, nowhere in a straight line. */
 export const YARDS = STREETS.slice(1).map(([, s1], j) => inOne(AVENUES.slice(1).map(([, e1], i) => {
-  const [x0, z0] = at(AVENUES[i][1] + GRAVEL_AT, STREETS[j][1] + GRAVEL_AT), [x1, z1] = at(e1 - GRAVEL_AT, s1 - GRAVEL_AT), by = (v) => Math.sin(v / 9) * 0.15 + Math.sin(v / 23 + i) * 0.2, some = (a, b) => Array.from({ length: 6 }, (_, k) => a + ((b - a) * k) / 6);
+  const [x0, z0] = at(AVENUES[i][1] + GRAVEL_AT, STREETS[j][1] + GRAVEL_AT), [x1, z1] = at(e1 - GRAVEL_AT, s1 - GRAVEL_AT), by = (v) => Math.sin(v / 9) * 0.15 + Math.sin(v / 23 + i) * 0.2, some = (a, b) => Array.from({ length: SIDE }, (_, k) => a + ((b - a) * k) / SIDE);
   return [...some(x0, x1).map((x) => [r1(x), r1(z0 + by(x))]), ...some(z0, z1).map((z) => [r1(x1 + by(z)), r1(z)]), ...some(x1, x0).map((x) => [r1(x), r1(z1 + by(x))]), ...some(z1, z0).map((z) => [r1(x0 + by(z)), r1(z)])];
 })));
 export const avenueX = (id) => TOWN[0] + AVENUES.find(([a]) => a === id)[1];
