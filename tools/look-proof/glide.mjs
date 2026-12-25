@@ -12,7 +12,7 @@ import { resolvePlaywright } from '../playtest/lib/platform.mjs';
 import { waitLive, watchConsole } from '../first-day/page.mjs';
 import { LINES, PLACES, PLANTS } from './glide-lines.mjs';
 
-const { values: o } = parseArgs({ options: { world: { type: 'string' }, out: { type: 'string', default: process.env.LOOKS_OUT }, hour: { type: 'string', default: '12:00' }, query: { type: 'string', default: '' }, arms: { type: 'string', default: '' }, lines: { type: 'string' }, wide: { type: 'boolean', default: false }, live: { type: 'boolean', default: false }, mbit: { type: 'string' }, plants: { type: 'boolean', default: false }, pairs: { type: 'string' }, size: { type: 'string', default: '1920x1080' } } });
+const { values: o } = parseArgs({ options: { world: { type: 'string' }, out: { type: 'string', default: process.env.LOOKS_OUT }, hour: { type: 'string', default: '12:00' }, query: { type: 'string', default: '' }, arms: { type: 'string', default: '' }, lines: { type: 'string' }, wide: { type: 'boolean', default: false }, live: { type: 'boolean', default: false }, mbit: { type: 'string' }, film: { type: 'boolean', default: false }, plants: { type: 'boolean', default: false }, pairs: { type: 'string' }, size: { type: 'string', default: '1920x1080' } } });
 const out = resolve(o.out), t0 = Date.now(), say = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(6), ...a.map((x) => typeof x === 'string' ? x : JSON.stringify(x))); mkdirSync(join(out, 'world'), { recursive: true });
 let world = null, browser = null, turn = null;
 const down = async () => { const b = browser, w = world; browser = world = null; await b?.close().catch(() => {}); turn?.release('done'); turn = null; await w?.stop().catch(() => {}); };
@@ -46,6 +46,7 @@ try {
   for (const line of lines) {
     if (o.live && line !== first) { await page.goto(`${world.page}?weather=clear&eye=${line.from}&at=${line.look}${o.query ? `&${o.query}` : ''}${arm ? `&${arm}` : ''}`); }
     if (o.live) await page.waitForFunction(() => performance.getEntriesByName('sim:card-done').length && window.__soulsEntity?.camera && window.__glide.scene, null, { polling: 100 });
+    if (o.film) { const { film, ...r } = await page.evaluate((look) => window.__glide.film({ look }), line.look); save(`film-${tag}${o.world}.webm`, film); say('FILM', tag, r); break; }
     if (!o.live) await page.evaluate((l) => window.__glide.place(l), line); const state = o.live ? 'from the card on' : await settle(45_000);
     const long = Math.hypot(...line.to.map((v, i) => v - line.from[i])), steps = Math.max(2, Math.round(long / line.step)), began = Date.now();
     await page.evaluate(({ line, steps, live, long }) => window.__glide.run(line, { steps, live, long, keep: live ? 14 : 10 }), { line, steps, live: o.live, long });
