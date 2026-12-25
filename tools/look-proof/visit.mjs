@@ -13,7 +13,8 @@ import { browsersPath, resolvePlaywright } from '../playtest/lib/platform.mjs';
 import { serveBuild } from './serve.mjs';
 import { WALKS } from './visit-places.mjs';
 
-const { values: o } = parseArgs({ options: { world: { type: 'string' }, form: { type: 'string', default: 'computer' }, hours: { type: 'string', default: '12:00,17:10,18:15,22:30' }, arms: { type: 'string', default: 'live,here' }, out: { type: 'string' }, limit: { type: 'string', default: '460' }, survey: { type: 'boolean', default: false } } });
+const { values: o } = parseArgs({ options: { world: { type: 'string' }, form: { type: 'string', default: 'computer' }, hours: { type: 'string', default: '12:00,17:10,18:15,22:30' }, arms: { type: 'string', default: 'live,here' }, out: { type: 'string' }, limit: { type: 'string', default: '460' }, survey: { type: 'boolean', default: false },
+  keep: { type: 'string' } /* save there all that the live pages load */, kept: { type: 'string' } /* both arms from there: no live world is opened */ } });
 const here = (p) => fileURLToPath(new URL(p, import.meta.url)), t0 = Date.now(), say = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(6), ...a.map((x) => typeof x === 'string' ? x : JSON.stringify(x))), out = resolve(o.out), phone = o.form === 'phone'; mkdirSync(out, { recursive: true });
 browsersPath(); const { chromium } = resolvePlaywright(); let browser = null;
 const stop = setTimeout(async () => { say('time is up'); await browser?.close().catch(() => {}); process.exit(3); }, Number(o.limit) * 1000);
@@ -35,12 +36,14 @@ const loaded = () => { const now = performance.now(), n = performance.getEntries
 const place = (p) => { const w = window.__soulsEntity; if (!window.__visitLens) { window.__visitLens = true; Object.defineProperty(w.camera, 'fov', { configurable: true, get: () => 50, set() {} }); w.camera.updateProjectionMatrix(); } w.camera.position.set(...p.eye); w.controls.target.set(...p.at); w.controls.update?.(); };
 /** Where everything stands that the world says anything of, so that two pages can be told to show one state of the world. */
 const stands = () => Object.fromEntries([...window.__soulsEntity.layer.model.entities.values()].filter((e) => !e.in?.parent).map((e) => { const p = window.__soulsEntity.layer.model.worldPose(e); return [e.id, [p.x, p.y, p.z].map((v) => +v.toFixed(2))]; }));
-const W = WALKS[o.world], notes = []; let before = null;
+const W = WALKS[o.world], notes = [], K = o.keep || o.kept ? await import('./kept.mjs') : null, store = o.kept ? K.Kept.open(resolve(o.kept)) : o.keep ? K.Kept.make(resolve(o.keep), W.address) : null; let before = null;
+if (o.keep && o.arms !== 'live') throw Error('--keep fills from the live page: --arms live'); if (o.kept && store.index.world !== W.address) throw Error(`the kept world is ${store.index.world}`);
 try {
   browser = await chromium.launch({ headless: true, channel: 'chromium', args: ['--no-sandbox', '--disable-dev-shm-usage', '--ignore-gpu-blocklist', '--enable-gpu', '--use-gl=angle', '--use-angle=gl-egl'] });
   let first = true;
   for (const hour of o.hours.split(',')) for (const arm of o.arms.split(',')) {
-    const ctx = await browser.newContext({ ...FORMS[o.form], serviceWorkers: 'block', colorScheme: 'light', reducedMotion: 'no-preference' }), served = arm === 'here' ? await serveBuild(ctx, { world: W.address, dist: here('../../apps/web/dist') }) : null, tab = await ctx.newPage(), errors = []; tab.setDefaultTimeout(90_000); await tab.addInitScript(() => performance.setResourceTimingBufferSize(20_000));
+    const ctx = await browser.newContext({ ...FORMS[o.form], serviceWorkers: 'block', colorScheme: 'light', reducedMotion: 'no-preference' }), k = o.kept ? await K.answerFrom(ctx, store) : o.keep ? { answer: await K.fillFrom(ctx, store) } : {} /* first, so that the build answers before it */,
+      served = arm === 'here' ? await serveBuild(ctx, { world: W.address, dist: here('../../apps/web/dist'), ...(k.answer ? { ask: k.answer } : {}), ...(k.clock ? { clock: k.clock } : {}) }) : null, tab = await ctx.newPage(), errors = []; tab.setDefaultTimeout(90_000); await tab.addInitScript(() => performance.setResourceTimingBufferSize(20_000));
     tab.on('pageerror', (e) => errors.push(`error ${String(e).slice(0, 200)}`)); tab.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
     // the look: on in this build on a computer; a phone gets what the build gives it by itself
     const q = { hour, weather: 'clear', ...(arm === 'here' && !phone ? { look: 'next' } : {}) }, began = Date.now(), open = async (more) => {
@@ -60,4 +63,6 @@ try {
     if (arm === 'here' && row.look === phone) { row.wrong = phone ? 'a phone fetched the look' : 'the look was not there'; process.exitCode = 4; }
     row.errors = [...new Set(errors)].slice(0, 6); if (served?.fromSite.length) row.fromSite = [...new Set(served.fromSite)].slice(0, 5); notes.push(row); writeFileSync(join(out, `${o.world}-${o.form}-${o.hours.replaceAll(/[:,]/g, '')}.json`), JSON.stringify(notes, null, 1)); say('VISIT', row, 'load', loadavg()[0].toFixed(0)); await ctx.close(); if (arm === o.arms.split(',').at(-1)) first = false;
   }
+  if (o.keep) say(`${store.save()} answers kept${store.index.at ? '' : ': NOT WHOLE, the state of the world was never read'}`);
+  if (o.kept) say(`${store.from.folder} answers from the kept world of ${new Date(store.index.at).toISOString()}, ${store.from.site} files from the site; not in it:`, [...store.missing].slice(0, 20));
 } catch (e) { say('FAILED', String(e?.stack ?? e).slice(0, 900)); process.exitCode = 1; } finally { clearTimeout(stop); await browser?.close().catch(() => {}); }
