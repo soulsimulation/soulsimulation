@@ -15,7 +15,7 @@
  *  Bodies are all things that throw a shadow of the sun, whatever they are. One too large for an egg, a tree say, has several:
  *  its lowest metres cut into upright columns. Nothing by day or on phones. */
 import * as THREE from 'three';
-import type { LampLaw, VolumeLamp } from './light-volume.ts';
+import { lampGives, type LampLaw, type VolumeLamp } from './light-volume.ts';
 import type { LookPassContext } from './registry.ts';
 
 /** Metres from the eye within which bodies are looked for, and how often, ms. */
@@ -154,11 +154,10 @@ export function lampChannels(lamps: readonly { x: number; y: number; z: number }
 const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 export type CastPair = { lamp: number; /** 0 to 1. */ much: number };
 /** The two lamps a body's shade comes from, by the volume's own law, and how much of each. `wide`: half the body's width. */
-export function lampsFor(at: { x: number; y: number; z: number }, wide: number, lamps: readonly VolumeLamp[], { reach, soft }: LampLaw, out: CastPair[] = []): CastPair[] {
-  let a = -1, b = -1, sa = 0, sb = 0, third = 0, sum = 0; const r2 = reach * reach, s2 = soft * soft; out.length = 0;
+export function lampsFor(at: { x: number; y: number; z: number }, wide: number, lamps: readonly VolumeLamp[], law: LampLaw, out: CastPair[] = []): CastPair[] {
+  let a = -1, b = -1, sa = 0, sb = 0, third = 0, sum = 0; out.length = 0;
   for (let i = 0; i < lamps.length; i++) {
-    const l = lamps[i], d2 = (l.x - at.x) ** 2 + (l.y - at.y) ** 2 + (l.z - at.z) ** 2; if (d2 >= r2) continue;
-    const w = 1 - d2 / r2, s = l.weight * w * w / (d2 + s2); sum += s;
+    const l = lamps[i], s = lampGives(law, l.weight, (l.x - at.x) ** 2 + (l.y - at.y) ** 2 + (l.z - at.z) ** 2); if (!(s > 0)) continue; sum += s;
     if (s > sa) { third = sb; sb = sa; b = a; sa = s; a = i; } else if (s > sb) { third = sb; sb = s; b = i; } else if (s > third) third = s;
   }
   for (const [i, s] of [[a, sa], [b, sb]] as const) {
@@ -196,7 +195,7 @@ const FRAG = /* glsl */`
 // the body's middle and half its width; the lamp and its weight; width for height, the lamp's radius, how far the shade goes, how much; the channel
 flat varying vec4 vBall, vLamp, vMore, vTo;
 uniform sampler2D tSide; uniform sampler3D uVolume;
-uniform vec3 uVolumeMin, uVolumeSize, uVolumePush, uVolumeLight, uLampLaw; // the law: metres a lamp reaches, how blunt it is, where crowded ones level off
+uniform vec3 uVolumeMin, uVolumeSize, uVolumePush, uVolumeLight, uLampFalls[ 2 ]; uniform float uLampLimit; // how a lamp's light falls off, in up to two parts: strength, metres it reaches, how blunt
 void main() {
 	ivec2 cell = ivec2( gl_FragCoord.xy ); float away = shadeAway( cell ); gl_FragColor = vec4( 0.0 ); if ( away > 1e5 ) return;
 	// measured in half widths of the body, and squeezed until it is as high as it is wide
@@ -209,8 +208,9 @@ void main() {
 	vec3 side = mat3( uLookToWorld ) * texelFetch( tSide, cell, 0 ).xyz, p = ( here + side * uVolumePush - uVolumeMin ) / uVolumeSize;
 	if ( any( notEqual( p, clamp( p, 0.0, 1.0 ) ) ) ) return;
 	// this lamp's part of the light the volume gives here, by the law it is filled with
-	vec4 all = textureLod( uVolume, p, 0.0 ); float lit = max( 0.0, 0.25 * all.w + 0.5 * dot( all.xyz, side ) ), far = max( 0.0, 1.0 - d * d / ( uLampLaw.x * uLampLaw.x ) );
-	float its = vLamp.w * far * far / ( d * d + uLampLaw.y * uLampLaw.y ) * max( 0.0, 0.25 + 0.5 * dot( v, side ) / d ) * max( 0.0, 1.0 - all.w / uLampLaw.z );
+	vec4 all = textureLod( uVolume, p, 0.0 ); float lit = max( 0.0, 0.25 * all.w + 0.5 * dot( all.xyz, side ) ), its = 0.0;
+	for ( int i = 0; i < 2; i ++ ) { float left = max( 0.0, 1.0 - d * d / ( uLampFalls[ i ].y * uLampFalls[ i ].y ) ); its += uLampFalls[ i ].x * left * left / ( d * d + uLampFalls[ i ].z * uLampFalls[ i ].z ); }
+	its *= vLamp.w * max( 0.0, 0.25 + 0.5 * dot( v, side ) / d ) * max( 0.0, 1.0 - all.w / uLampLimit );
 	float share = min( 1.0, its / max( lit, 1e-5 ) ); lit *= max( uVolumeLight.r, max( uVolumeLight.g, uVolumeLight.b ) );
 	gl_FragColor = vTo * ( vMore.w * hidden * share * lit / ( lit + ELSEWHERE ) );
 }`;
@@ -223,12 +223,12 @@ export class LampCast {
   private readonly scene = new THREE.Scene(); private readonly eye = new THREE.Camera(); private readonly material: THREE.ShaderMaterial; private readonly mesh: THREE.Mesh;
   private geometry = new THREE.InstancedBufferGeometry(); private room = 0; private parts: THREE.InstancedBufferAttribute[] = [];
   private lamps: readonly VolumeLamp[] | null = null; private channels: number[] = [];
-  private readonly law = { value: new THREE.Vector3() };
+  private readonly falls = { value: [new THREE.Vector3(0, 1, 1), new THREE.Vector3(0, 1, 1)] }; private readonly limit = { value: 1 };
   private readonly near: { body: CastBody; score: number }[] = []; private readonly pairs: CastPair[] = [];
   private readonly toScreen = new THREE.Matrix4(); private readonly end = new THREE.Vector3(); private readonly rect = new THREE.Vector4(); private readonly was = new THREE.Color();
   /** `text`: what the fragment shader builds on. */
   constructor(text: string, uniforms: Record<string, THREE.IUniform>) {
-    this.material = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: text + FRAG, uniforms: { ...uniforms, uLampLaw: this.law }, depthTest: false, depthWrite: false, toneMapped: false,
+    this.material = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: text + FRAG, uniforms: { ...uniforms, uLampFalls: this.falls, uLampLimit: this.limit }, depthTest: false, depthWrite: false, toneMapped: false,
       blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor });
     this.mesh = new THREE.Mesh(this.geometry, this.material); this.mesh.frustumCulled = false; this.scene.add(this.mesh);
   }
@@ -241,7 +241,7 @@ export class LampCast {
   /** Works out this frame's shades and says how many. `most`: bodies at once, those that look largest. */
   plan({ camera, dt, shot, groundHeight }: Pick<LookPassContext, 'camera' | 'dt' | 'shot' | 'groundHeight'>, lamps: readonly VolumeLamp[], law: LampLaw, most: number): number {
     if (lamps !== this.lamps) { this.lamps = lamps; this.channels = lampChannels(lamps); }
-    this.space(2 * most); this.law.value.set(law.reach, law.soft, law.limit); this.toScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this.space(2 * most); this.limit.value = law.limit; this.falls.value.forEach((v, i) => { const f = law.falls[i]; if (f) v.set(f.strength, f.reach, f.soft); else v.set(0, 1, 1); }); this.toScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     const { near, rect, end } = this, [rects, balls, from, more, to] = this.parts, eye = camera.position; near.length = 0; let n = 0, bodies = 0;
     for (const body of this.bodies.now(shot ? Infinity : dt)) { const d = body.at.distanceTo(eye); near.push({ body, score: Math.max(body.wide, body.high) / Math.max(d, 1) * (1 - smooth(0.75 * LOOK, LOOK, d)) }); }
     near.sort((a, b) => b.score - a.score);

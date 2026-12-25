@@ -29,8 +29,10 @@ export type VolumeOptions = {
   /** 0 (dark) to 1 at a cell's centre, for light that must stay on one side of a wall. */
   mask?: (x: number, y: number, z: number) => number;
 };
-/** What says how much light a lamp gives at a distance. */
-export type LampLaw = Pick<VolumeOptions, 'reach' | 'soft' | 'limit'>;
+/** How much light a lamp gives at a distance, for who asks lamp by lamp: the parts it falls off in, at most two, and where crowded ones level off. */
+export type LampLaw = { falls: readonly { strength: number; reach: number; soft: number }[]; limit: number };
+export const lampLaw = ({ reach, soft, limit }: Pick<VolumeOptions, 'reach' | 'soft' | 'limit'>): LampLaw => ({ falls: [{ strength: 1, reach, soft }], limit });
+export const lampGives = ({ falls }: LampLaw, weight: number, d2: number): number => { let s = 0; for (const { strength, reach, soft } of falls) { const w = Math.max(0, 1 - d2 / (reach * reach)); s += strength * w * w / (d2 + soft * soft); } return weight * s; };
 /** Writes the finished numbers for the card (three's half floats), a slice at a time with the rest. */
 export type ToHalf = (value: number) => number;
 export type VolumeGrid = { nx: number; ny: number; nz: number; dx: number; dy: number; dz: number };

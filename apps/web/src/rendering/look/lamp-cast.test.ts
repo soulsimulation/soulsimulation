@@ -2,11 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { CastBodies, castRect, columnsOf, coverOf, LampCast, lampChannels, lampsFor } from './lamp-cast.ts';
-import type { VolumeLamp } from './light-volume.ts';
+import { lampGives, lampLaw, VolumeFill, volumeGrid, type VolumeLamp } from './light-volume.ts';
 import type { LookPassContext } from './registry.ts';
 import { ScreenShade, screenShade } from './screen-shade.ts';
 
-const law = { reach: 28, soft: 2, limit: 0.3 }, lamp = (x: number, y: number, z: number, weight = 1): VolumeLamp => ({ x, y, z, weight, radius: 0.5, from: 'subject' });
+const law = lampLaw({ reach: 28, soft: 2, limit: 0.3 }), lamp = (x: number, y: number, z: number, weight = 1): VolumeLamp => ({ x, y, z, weight, radius: 0.5, from: 'subject' });
 const thing = (w: number, h: number, d: number, at: [number, number, number], casts = true) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial()); m.position.set(...at); m.castShadow = casts; return m; };
 const sceneOf = (...all: THREE.Object3D[]) => { const s = new THREE.Scene(); s.add(...all); s.updateMatrixWorld(true); return s; };
 
@@ -17,6 +17,14 @@ void test('a body takes the light of its strongest lamp; where all give the same
   assert.equal(lampsFor({ x: 2.1, y: 1, z: 0 }, 0.2, [lamp(2, 1, 0)], law).length, 0, 'none from a lamp it stands in');
   assert.equal(lampsFor({ x: 0, y: 3, z: 0 }, 0.2, [lamp(2, 1, 0)], law).length, 0, 'none from a lamp well below it');
   assert.equal(lampsFor({ x: 0, y: 0, z: 0 }, 0.2, [lamp(40, 1, 0)], law).length, 0, 'none from beyond its reach');
+});
+
+void test('the law is the one the light volume is filled by', () => {
+  const box = [0, 0, 0, 40, 10, 20] as const, options = { reach: 28, soft: 2, limit: 0.3, cell: 2 }, at = lamp(20, 5, 10, 0.7), fill = new VolumeFill(box, [at], options), { nx, ny, dx, dy, dz } = volumeGrid(box, 2); fill.step();
+  for (const [i, j, k] of [[8, 2, 4], [13, 2, 6], [5, 1, 5]]) {
+    const d2 = (at.x - (i + 0.5) * dx) ** 2 + (at.y - (j + 0.5) * dy) ** 2 + (at.z - (k + 0.5) * dz) ** 2, s = lampGives(law, at.weight, d2), held = fill.cells[((k * ny + j) * nx + i) * 4 + 3];
+    assert.ok(Math.abs(s * law.limit / (law.limit + s) / held - 1) < 0.01, `${s} against ${held}`);
+  }
 });
 
 void test('on the way from lamp to lamp no shade jumps', () => {
