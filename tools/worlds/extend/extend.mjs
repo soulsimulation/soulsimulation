@@ -309,7 +309,10 @@ export async function undo(ext, { call, yes = null, library = libraryKinds(), af
   let bare = !over && !refused.length;
   for (const e of bare ? pieces.slice(0, first < 0 ? pieces.length : first) : []) { const a = await turn(e, TRIES); if (a && !a.ok) refused.push(a); if (!a?.ok || a.stays?.some((s) => s.thing === rec.ground)) { bare = false; break; } }
   bare &&= first < 0 && !unkept.some((e) => e.step.startsWith('land-'));
-  for (const e of bare && !left.length ? ['backdrop', 'kinds', 'ground'].flatMap(of) : []) { if (over) break; const a = await turn(e, TRIES); if (a && !a.ok) refused.push(a); }
+  // the colours came with the looks, in one edit: it stays while anybody's thing is drawn by one of them
+  const looks = new Set((ext.looks ?? []).map(([ref]) => textOf(ref)).filter((ref) => !rec.looks.includes(ref))), drawnBy = (w) => w.nodes.filter((n) => n.fields?.[F.DEF] && looks.has(textOf(n.fields[F.DEF])));
+  const users = bare && !left.length ? drawnBy(await exported(call)) : [];
+  for (const e of bare && !left.length ? ['backdrop', 'kinds', ...(users.length ? [] : ['ground'])].flatMap(of) : []) { if (over) break; const a = await turn(e, TRIES); if (a && !a.ok) refused.push(a); }
   now = await exported(call); left = broughtBy(ext, now); const why = new Map(heldIn(ext, now, rec.seals).stays.map((x) => [x.id, x]));
   const stays = left.map((n) => why.get(n.id) ?? { id: n.id, kind: plain(n.kind), ...nameOf(now, n), why: said.get(n.id) === 'changed' ? 'somebody changed it' : said.get(n.id) ?? (refused.length ? 'an undo was refused' : 'no undo reaches it') });
   const beyond = tilesOf(groundOf(now)).at.size - withoutIt(ext, now, rec).nodes.find((n) => n.id === rec.ground).fields[F.TILES].length;
@@ -317,7 +320,7 @@ export async function undo(ext, { call, yes = null, library = libraryKinds(), af
   if (!over && !refused.length) { rec.taken_back = new Date().toISOString(); records.write(rec); }
   const { was_there, the_same, differ } = unchanged(withoutIt(ext, live, rec), withoutIt(ext, now, rec), rec.old), bad = over ?? refused[0];
   return { ...(bad ? { ok: false, code: bad.code, detail: `${bad.detail}; ${edits} edits are taken back and ${left.length} things of ${ext.name} still stand` } : { ok: true }), world: live.world, edits, things_left: left.length,
-    ...(left.length ? { stays } : {}), ...(beyond ? { land_stays: { tiles: beyond, under: on.map(({ tiles, ...n }) => n) } } : {}), ...(old.length ? { not_as_it_was: old } : {}), ...(refused.length ? { refused } : {}), was_there, the_same, changed_that_should_not: differ };
+    ...(left.length ? { stays } : {}), ...(beyond ? { land_stays: { tiles: beyond, under: on.map(({ tiles, ...n }) => n) } } : {}), ...(users.length ? { looks_stay: users.map((n) => ({ id: n.id, kind: plain(n.kind), ...nameOf(now, n) })) } : {}), ...(old.length ? { not_as_it_was: old } : {}), ...(refused.length ? { refused } : {}), was_there, the_same, changed_that_should_not: differ };
 }
 
 /** Whether this creator's client and then the world know how to take rows out of a field: each checks it for one tile, and nothing is changed. Null when the world gives no answer. */

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { arrived, bound, editsOf, F, OUTSIDE, changesOf, compile, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, originFor, outside, plain, rowHash, THINGS_MOST, textOf, tilesOf, underWay } from './extension.mjs';
+import { arrived, bound, editsOf, F, OUTSIDE, changesOf, compile, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, onNewLand, originFor, outside, plain, rowHash, THINGS_MOST, textOf, tilesOf, underWay } from './extension.mjs';
 import { back, groundRefuses, planOf, send, unchanged, undo } from './extend.mjs';
 import { inMemory, onDisk } from './record.mjs';
 
@@ -488,4 +488,14 @@ test('any square ground takes the land: its size, tiles and heights at the seam 
 test('a definition that the running world lacks comes along when a new thing is drawn by it, though the old template had it', () => {
   const look = (ref) => [hex(ref), hex(`{"ref":"${ref}"}`)], from = small(), to = large(); groundOf(from).fields[F.LOOKS] = [look('core-hut@1'), look('seat@1')]; groundOf(to).fields[F.LOOKS] = [look('core-hut@1'), look('seat@1'), look('yard@1')];
   const e = ext({ from, to }); assert.deepEqual(e.looks.map(([ref]) => textOf(ref)), ['core-hut@1', 'yard@1']);
+});
+test('an undo leaves the looks while somebody\'s own thing is drawn by one of them, says whose, and takes them once it is gone', async () => {
+  const { c, e, before } = await townIn(), id = c.by.put({ ...chairAt(c, 4, 4), fields: { [F.DEF]: hex('core-hut@1') } }), looks = () => groundOf(c.world).fields[F.LOOKS].map(([ref]) => textOf(ref));
+  const some = await undo(e, go(c)); assert.deepEqual([some.ok, some.things_left, some.land_stays, some.looks_stay], [true, 0, undefined, [{ id, kind: 'eden:chair' }]], JSON.stringify(some)); assert.ok(looks().includes('core-hut@1'));
+  c.by.edit([{ op: 'remove', node: id }]); const rest = await undo(e, go(c)); assert.deepEqual([rest.ok, rest.looks_stay], [true, undefined], JSON.stringify(rest)); asBefore(c, before);
+});
+test('an old area that ends at the old edge does not hold the new land; one that goes past it does', () => {
+  const live = large(), g = groundOf(live), area = (id, x) => ({ id, kind: 'eden:place@1', parent: g.id, fields: { [F.OUTLINE]: [[x, -64_000], [64_000, -64_000], [64_000, 64_000], [x, 64_000]] } }); live.nodes = live.nodes.slice(0, 2);
+  live.nodes.push(area('ends', -64_000), area('past', -64_001)); const on = onNewLand(live, [-1, -1, 1, 1], library, new Set(['ends', 'past']));
+  assert.deepEqual(on.map((n) => [n.id, n.tiles]), [['past', ['-2,-1', '-2,0']]]);
 });

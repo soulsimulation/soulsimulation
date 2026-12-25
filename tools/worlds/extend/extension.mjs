@@ -439,7 +439,11 @@ export function onNewLand(live, core, library, had = new Set()) {
     if (n.parent !== ground.id || (n.pose === undefined && !n.fields[F.LINE] && !n.fields[F.OUTLINE])) continue;
     const tiles = new Set(), on = (x, z) => { const [a, b] = [x, z].map((v) => Math.floor(v / side)); if (a < core[0] || a >= core[2] || b < core[1] || b >= core[3]) tiles.add(`${a},${b}`); };
     const line = n.fields[F.LINE], outline = n.fields[F.OUTLINE], reaches = !had.has(n.id);
-    for (const p of [line, outline].filter(Array.isArray).flat()) on(Number(p[0]) / 1000, Number(p[1]) / 1000);
+    for (const p of Array.isArray(line) ? line : []) on(Number(p[0]) / 1000, Number(p[1]) / 1000);
+    if (Array.isArray(outline)) { // a corner on a tile's edge touches the next tile, as in the engine, and is not on it
+      const mid = [0, 1].map((k) => { const all = outline.map((p) => Number(p[k])); return (Math.min(...all) + Math.max(...all)) / 2; });
+      for (const p of outline) on(...[0, 1].map((k) => (Number(p[k]) + Math.sign(mid[k] - Number(p[k])) / 1000) / 1000));
+    }
     if (n.pose && !line && !outline) on(Number(n.pose.at[0]) / 1e6, Number(n.pose.at[2]) / 1e6);
     if (reaches) for (const [x, z, hx, hz, yaw] of covers(n, library)) { // its boxes, walked through in steps shorter than a tile
       const [i, j] = [hx, hz].map((h) => Math.max(1, Math.ceil((4 * h) / side)));
