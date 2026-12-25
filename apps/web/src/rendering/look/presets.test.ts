@@ -61,6 +61,11 @@ void test('Eden and Mars College stay as they are until their address asks, keep
   }
 });
 
+void test('Mars College: a caravan\'s top, 2.4 to 3 m up, is no roof of a room; the lowest porch, just under 3.4 m, still is one', () => {
+  const { bounce } = resolveLook('full', ...lookLayers(WORLD_LOOKS['mars-2027-1']));
+  assert.ok(bounce.roofs > 0 && bounce.cut >= 3 && bounce.cut < 3.4, String(bounce.cut));
+});
+
 void test('a phone runs only sums in the shaders it has: glass, tone and haze; a pass, a lookup or a grid shows up here', () => {
   const map = new THREE.Texture(), glass = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.38, roughness: 0.06 }), all = [new THREE.MeshStandardMaterial(), glass, new THREE.MeshStandardMaterial({ roughnessMap: map, metalnessMap: map })];
   const on = (tier: 'full' | 'phone', layers: readonly LookValues[]) => { const record = resolveLook(tier, ...layers); return lookPatches().filter((p) => all.some((m) => p.applies(m, new THREE.Mesh(new THREE.BufferGeometry(), m), record, tier))).map((p) => p.id); };
