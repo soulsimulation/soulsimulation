@@ -302,11 +302,12 @@ export const THINGS_MOST = 16;
  * house's an edit, for two new ones in one edit the world builds all its walking ground again, which takes a large world
  * longer than an edit may wait; then what is on the floors, level by level, since a thing rests on one the world has
  * given an id. A door goes with the room or the fence it is written on: on one that an earlier edit placed it is the
- * first value of a field, and the world has no undo for that (`undo.no-inverse`). The rest goes last, so a bus finds
- * its street and its stops.
+ * first value of a field, and the world has no undo for that (`undo.no-inverse`). What goes on a course (`goes`, by the
+ * names the extension gave) is in the last edit, all of it: a bus finds its street and its stops, and a train that got
+ * its last wagon an edit later would have left without it.
  */
-export function editsOf(things) {
-  const all = [], topOf = new Map(), depth = new Map(), floored = new Set();
+export function editsOf(things, goes = []) {
+  const all = [], topOf = new Map(), depth = new Map(), floored = new Set(), going = new Set(goes), goers = new Set();
   for (let b = 0, ops; (ops = things.next()); b++) {
     const own = (name) => `@${b}:${name}`;
     things.took(Object.fromEntries(ops.filter((o) => o.op !== 'set').map((o) => [o.name, own(o.name)])));
@@ -318,7 +319,7 @@ export function editsOf(things) {
     }
   }
   if (things.left() || things.counts?.dropped) throw no('extend.unplaced', `${things.left()} things name one that is not there, ${things.counts?.dropped ?? 0} fields cannot be sent`);
-  for (const o of all) if (o.op === 'place') { topOf.set(o.name, topOf.get(o.in) ?? o.name); depth.set(o.name, (depth.get(o.in) ?? -1) + 1); if (plain(o.kind) === 'eden:floor') floored.add(topOf.get(o.name)); }
+  for (const o of all) if (o.op === 'place') { topOf.set(o.name, topOf.get(o.in) ?? o.name); depth.set(o.name, (depth.get(o.in) ?? -1) + 1); if (plain(o.kind) === 'eden:floor') floored.add(topOf.get(o.name)); if (going.has(textOf(o.fields?.[F.ORIGIN]))) goers.add(topOf.get(o.name)); }
   const of = (o) => (o.op === 'place' ? o.name : o.op === 'set' ? o.node : o.ends[o.owner]);
   /** Whole groups of `ops` by what `key` gives, at most OPS_MOST operations and `most` groups an edit. */
   const packed = (ops, key, most = Infinity) => {
@@ -332,9 +333,10 @@ export function editsOf(things) {
   };
   const level = (o) => (o.op === 'link' ? Math.max(...[...o.ends, o.door].map((x) => depth.get(x) ?? 0)) : depth.get(of(o))), top = (o) => topOf.get(of(o)), edits = [];
   for (const housed of [true, false]) {
-    const levels = Map.groupBy(all.filter((o) => floored.has(top(o)) === housed), level);
+    const levels = Map.groupBy(all.filter((o) => floored.has(top(o)) === housed && !goers.has(top(o))), level);
     for (const l of [...levels.keys()].sort((x, y) => x - y)) edits.push(...packed(levels.get(l), l ? top : of, l ? (housed && l === 1 ? 1 : BUILDINGS_MOST) : housed ? Infinity : THINGS_MOST));
   }
+  if (goers.size) edits.push(all.filter((o) => goers.has(top(o))));
   for (const ops of edits) { const here = new Set(ops.map((o) => o.name)); for (const o of ops) if (o.op === 'link' && !here.has(o.ends[o.owner])) throw no('extend.no-undo', `a door of ${o.ends[o.owner]} would come after it, and no undo would reach it`); }
   return edits;
 }

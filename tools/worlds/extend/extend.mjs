@@ -110,7 +110,7 @@ export async function send(ext, { call, importOf, library = libraryKinds(), anyw
     for (const [i, ops] of plan.edits.entries()) await one(ops, `land-${i + 1}`);
     if (sets(false).length) await one(sets(false), 'backdrop');
     const { file, target } = thingsOf(ext, live, plan.land.lift, plan.names), ids = new Map();
-    for (const [i, some] of editsOf(importOf(file, target)).entries()) {
+    for (const [i, some] of editsOf(importOf(file, target), ext.goes).entries()) {
       const { names, ops } = bound(some, ids), a = await one(ops, `things-${i + 1}`);
       for (const [own, n] of names) { const id = a.names?.[n]; if (!id) throw Object.assign(new Error(`the world gave no id for ${own}`), { code: 'extend.unplaced' }); ids.set(own, id); }
     }

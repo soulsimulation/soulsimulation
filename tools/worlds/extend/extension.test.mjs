@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { arrived, bound, editsOf, F, OUTSIDE, changesOf, compile, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, originFor, outside, plain, textOf, tilesOf, underWay } from './extension.mjs';
+import { arrived, bound, editsOf, F, OUTSIDE, changesOf, compile, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, originFor, outside, plain, THINGS_MOST, textOf, tilesOf, underWay } from './extension.mjs';
 import { back, planOf, send, unchanged, undo } from './extend.mjs';
 
 const N = 4, SIDE = 64_000, UP = [1073741824, 0, 0, 0];
@@ -172,6 +172,12 @@ test('a door goes in the edit of the room or the fence it is written on, and one
   const edits = editsOf(things), kinds = edits.map((e) => e.map((o) => (o.kind ?? o.op).replace('eden:', '')));
   assert.deepEqual(kinds, [['hut', 'hut'], ['floor'], ['floor'], ['room', 'link', 'room'], ['fence', 'link', 'fence']]);
   const { ops } = bound(edits[3], new Map([['@1:1', 'a-7'], ['@1:2', 'a-8']])); assert.deepEqual(ops.map((o) => [o.name, o.in ?? o.ends]), [[1, 'a-7'], [2, [1, 'g']], [3, 'a-8']]);
+});
+test('a train and a bus come whole in the last edit, whatever stands between them in the template', () => {
+  const place = (name, kind) => ({ op: 'place', name, kind, in: 'g', fields: { [F.ORIGIN]: hex(`t-${name}`) } }), kinds = ['engine', ...Array(THINGS_MOST).fill('pole'), 'wagon', 'pole', 'bus']; let asked = 0;
+  const things = { next: () => (asked++ ? null : kinds.map((k, i) => place(i + 1, `eden:${k}`))), took: () => {}, left: () => 0, counts: { dropped: 0 } };
+  const edits = editsOf(things, kinds.flatMap((k, i) => (k === 'pole' ? [] : [`t-${i + 1}`]))).map((e) => e.map((o) => o.kind.slice(5)));
+  assert.deepEqual(edits, [Array(THINGS_MOST).fill('pole'), ['pole'], ['engine', 'wagon', 'bus']]);
 });
 test('somebody\'s thing where a road or a house would go is listed, and nothing is sent; --anyway sends', async () => {
   const lived = world('a', [-1, -1, 1, 1], [chair, far('{"a":1}'), { ...chair, origin: 'e_cccc0001', at: [-61, 0, 10] }]), c = client(lived);
