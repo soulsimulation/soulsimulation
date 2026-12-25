@@ -1141,10 +1141,11 @@ fn shut_for_a_minute(tag: &str, n: u64, bodies: [&str; 5]) {
     let ops: Vec<Op> = [(1, -2_250), (2, 2_250)].map(steps).into();
     let ids = super::member_bay::edit_from(w, socket, author, 1_000_000, &ops, true);
     pass(w, Duration::from_secs(60));
-    let node = |id: &Id| Op::Remove {
-        node: Ref::Node(*id),
+    // What stands on them goes with them.
+    let node = |k: u64| Op::Remove {
+        node: Ref::Node(ids[&k]),
     };
-    let ops: Vec<Op> = ids.values().map(node).collect();
+    let ops: Vec<Op> = [1, 2].map(node).into();
     super::member_bay::edit_from(w, socket, author, 1_000_100, &ops, true);
     println!("told so far:\n{}", one.told().join("\n"));
     one.lay(1, world_since(w, one.from) + Duration::from_secs(150));

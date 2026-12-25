@@ -3178,7 +3178,8 @@ impl Engine {
                         // Others for a place that some had no way to: the least first, and who is shorter than most last.
                         if self.hand_up_plans.for_others() {
                             orders.sort_by_key(|order| {
-                                let mut two: Vec<_> = order.iter().take(2).map(|k| all[*k]).collect();
+                                let mut two: Vec<_> =
+                                    order.iter().take(2).map(|k| all[*k]).collect();
                                 two.sort_unstable();
                                 two.reverse();
                                 two
@@ -3333,7 +3334,8 @@ impl Engine {
                             .map(|m| hand_up::frame_of(c, m.body))
                             .collect();
                         let place = (plan, *slot);
-                        let passed = (self.asm.as_ref()).is_some_and(|a| a.skipped(plan, *slot).is_some());
+                        let passed =
+                            (self.asm.as_ref()).is_some_and(|a| a.skipped(plan, *slot).is_some());
                         let whose = self.failed.whose(place, &who, passed);
                         if passed && matches!(whose, Whose::Theirs) {
                             self.failed.has_turn(place, &who, now);
