@@ -94,6 +94,19 @@ void test('a shadow whose program is not there holds nobody: the maps are asked 
   assert.ok(now - last >= 200, `${now - last}`); assert.equal(first.waiting, true, 'the look has a map of its own under way'); settled = true; assert.equal(frame(), true); assert.equal(seen.held, 0);
 });
 
+void test('what is still to come is asked about once all else is there; the cover waits for it and for its program, 1.9 s in all, and what is late then holds nobody', (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now);
+  for (const slow of [false, true]) {
+    const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(); let asked = 0, since = 0, coming = true; begin(first, renderer);
+    const frame = () => { now += 50; seen.drawn = 0; first.frame(); first.drawing(scene); renderer.render(scene, camera); first.drawing(null); return first.over(undefined, undefined, () => { if (!asked++) since = now; return coming; }); };
+    assert.equal(frame(), false); assert.equal(asked, 0, 'not while a program is missing'); seen.ready = true; for (let i = 0; i < 40 && !asked; i++) assert.equal(frame(), false);
+    const { drawn } = seen; assert.ok(asked > 0); assert.equal(first.waiting, true); seen.ready = false; const late = new THREE.MeshStandardMaterial(); late.defines = { ...late.defines, LATE: '' }; scene.add(new THREE.Mesh(new THREE.BoxGeometry(), late)); coming = false;
+    assert.equal(frame(), false, 'it is here, its program is not'); seen.ready = !slow; let over = false; for (let i = 0; i < 90 && !over; i++) over = frame(); assert.equal(over, true);
+    if (slow) { assert.ok(now - since >= 1900 && now - since < 2000, `${now - since}`); frame(); assert.equal(seen.drawn, drawn, 'the cover has gone and it is left out'); assert.equal(seen.held, 0); seen.ready = true; for (let i = 0; i < 9 && seen.drawn === drawn; i++) frame(); } else assert.ok(now - since < 1000, `${now - since}`);
+    assert.equal(seen.drawn, drawn + 1, 'then it is drawn'); assert.equal(seen.held, 0, 'and nobody waited');
+  }
+});
+
 void test('where nothing throws a shadow the cover does not wait for one', () => {
   const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(); seen.ready = true; let asked = 0; begin(first, renderer); let n = 1;
   for (; n < 9; n++) { first.frame(); first.drawing(scene); renderer.render(scene, camera); first.drawing(null); if (first.over(() => { asked++; })) break; } assert.ok(n < 5, `${n}`); assert.equal(asked, 0);

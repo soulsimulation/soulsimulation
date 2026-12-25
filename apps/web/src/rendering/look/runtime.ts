@@ -1,5 +1,6 @@
 import type * as THREE from 'three';
 import { arrivalOver, whenMarked } from '../../arrival-marks.ts';
+import { arrivalGate } from '../../gen-mesh/lazy-assets.ts';
 import { beforeLink } from '../../gen-mesh/texture-budget.ts';
 import type { StillShadow } from '../SunShadowCache.ts';
 import { sceneFinish } from '../WorldLook.ts';
@@ -32,6 +33,9 @@ type Running = { feature: LookFrame; undo: (() => void) | void; fresh: boolean }
  *  same moment, and the page would wait behind all of them. */
 const FIRST_FRAMES = 3;
 
+/** #10759: models placed since the world began, for a short while from here on. One that comes in time is drawn while the first picture still
+ *  waits, so its program is asked for and holds nobody; after it, three would hold the page for each new one just as the cover goes. */
+const modelsCome = () => { arrivalGate.ready(); return arrivalGate.late(); };
 /** The look of one live view. While `on` is false the page asks nothing else of it. */
 export class LookNext {
   on = false;
@@ -132,7 +136,7 @@ export class LookNext {
     of.get = mine; this.lists = { of, undo: () => { if (of.get === mine) of.get = get; for (const one of undo.values()) one(); drawnLists.delete(scene); } };
   }
   /** After a draw: what was not looked at before it (a draw without `frame`) is patched for the next one. */
-  collect() { if (!this.gathered) this.gather(this.drawn ?? drawnList(this.options.renderer, this.options.scene)); this.gathered = false; if (this.first.over(this.shadeAgain, this.shadeSettled)) this.linkRest(); }
+  collect() { if (!this.gathered) this.gather(this.drawn ?? drawnList(this.options.renderer, this.options.scene)); this.gathered = false; if (this.first.over(this.shadeAgain, this.shadeSettled, modelsCome)) this.linkRest(); }
   /** The first picture lacks shadows, or nobody knows yet: the page draws them in the next frame, those of still things too when `anew` (SunShadowCache.ts). */
   private readonly shadeAgain = (anew: boolean) => {
     const still = this.light?.baked?.userData; this.options.renderer.shadowMap.needsUpdate = true;
