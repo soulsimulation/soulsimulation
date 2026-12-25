@@ -338,7 +338,7 @@ fn off(name: &'static str, tag: &str, turns: usize) {
     run(name, tag, Variant { stock, ..PLAIN });
 }
 
-/// #10449: once a crew has its first frame in its hands, a wall stands where its second carrier would have to stand as it
+/// #10449: once a crew has its first frame in its hands, a low wall stands where its second carrier would have to stand as it
 /// lays the frame down, and clear of where the frame goes. The build says who does not come to its place, and has the
 /// frame put down within a minute. With the wall gone the whole bay is built.
 #[test]
@@ -1438,8 +1438,15 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         {
             walled = None;
             let at = point(dx, dz);
-            let op = [super::wall(&w, at.x, at.z)];
-            let got = super::member_bay::try_edit_from(&w, &socket, author, 960, &op, true);
+            let mut op = super::wall(&w, at.x, at.z);
+            // Half a metre high: it stops who walks there, and what they carry passes over it.
+            if let Op::Place { fields, .. } = &mut op
+                && let Some(Value::Array(solids)) = fields.get_mut(&import_eden::F_SOLIDS)
+                && let Some(Value::Array(solid)) = solids.first_mut()
+            {
+                solid[6] = int(500);
+            }
+            let got = super::member_bay::try_edit_from(&w, &socket, author, 960, &[op], true);
             assert_eq!(got.kind, 1, "{name}: the wall: {got:?}");
             eprintln!("{name}: tick {} a wall stands there", now - row.from);
             wall = Some((got.names[&1], crew, now));
