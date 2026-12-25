@@ -17,6 +17,7 @@ use replica::views::Level;
 use replica::world_model::Audience;
 use std::process::Command;
 
+mod early;
 mod far_ground;
 mod first_cut;
 

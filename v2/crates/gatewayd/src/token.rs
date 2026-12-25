@@ -67,6 +67,14 @@ pub fn actor_key(a: Actor) -> Vec<u8> {
     encode(&v).unwrap_or_default()
 }
 
+/// Whether an actor's key ([`actor_key`]) is a creator's.
+pub fn creators(key: &[u8]) -> bool {
+    matches!(
+        replica::encode::decode(key).map(|d| d.value),
+        Ok(Value::Map(m)) if m.get(&1) == Some(&Value::Uint(2))
+    )
+}
+
 /// A token as presented. Its text is private to this module and never formatted.
 pub struct Token {
     grant: Grant,
