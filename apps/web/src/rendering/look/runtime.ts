@@ -1,9 +1,14 @@
 import type * as THREE from 'three';
+import { arrivalOver, whenMarked } from '../../arrival-marks.ts';
+import { beforeLink } from '../../gen-mesh/texture-budget.ts';
+import type { StillShadow } from '../SunShadowCache.ts';
 import { sceneFinish } from '../WorldLook.ts';
+import { FirstPicture, linkRest, plainly, type Whole } from './first-picture.ts';
 import { dressedByName, dressing, lookNextWanted } from './first-load.ts';
 import { lookFrames, lookPatches, lookRegistryVersion, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
 import { lookHookCurrent, lookWarn, releaseMaterial, setMaterialPatches } from './material-hooks.ts';
 import { entryFor, resolveLook, type LookRecord, type LookValues, type WorldLookEntry } from './record.ts';
+import { DEFAULT_LOOK, lookLayers } from './presets.ts';
 import { drawsHalfFloat, ScenePasses } from './scene-passes.ts';
 import type { LookTier } from './tiered.ts';
 import { WORLD_LOOKS } from './worlds.ts';
@@ -12,16 +17,23 @@ import { drawnList, drawnLists, type DrawList } from './drawn-list.ts';
 export type LookNextOptions = { worldId: string; tier: LookTier; search: string; renderer: THREE.WebGLRenderer; scene: THREE.Scene;
   /** False: this view has no look pass at all (`?look=flat`, an old world), and the look cannot be turned on. */
   available: boolean;
+  /** What the page has decided (first-names.ts `lookHere`); without it the address and the world's entry decide. */
+  on?: boolean;
   worlds?: Readonly<Record<string, WorldLookEntry>> };
 type Seen = { generation: number; undo: (() => void)[]; object: WeakRef<THREE.Object3D> | null };
 type Running = { feature: LookFrame; undo: (() => void) | void; fresh: boolean };
+
+/** So many frames after the cover belong to what comes into view in them: the light, which begins then too, would ask for a dozen programs in the
+ *  same moment, and the page would wait behind all of them. */
+const FIRST_FRAMES = 3;
 
 /** The look of one live view. While `on` is false the page asks nothing else of it. */
 export class LookNext {
   on = false;
   record: LookRecord;
   private readonly options: LookNextOptions;
-  private readonly world: WorldLookEntry;
+  /** The shared default, the preset and the world's own lines, as far as it has them (presets.ts). */
+  private readonly layers: readonly LookValues[];
   private overrides: LookValues[] = [];
   private patches: readonly LookPatch[] = [];
   private features: readonly LookFrame[] = [];
@@ -39,16 +51,21 @@ export class LookNext {
   private lists: { of: THREE.WebGLRenderer['renderLists']; undo: () => void } | null = null;
   private drawn: DrawList | null = null; private told = false;
   private gathered = false;
-  private readonly passes = new ScenePasses();
-  private halfFloat: boolean | null = null;
+  private readonly first = new FirstPicture();
+  private readonly passes: ScenePasses;
+  /** Programs of things beside the first picture are still to come; and which arrival that is about. */
+  private behind = false; /** Frames begun since the cover went; 0: it is up. */ private uncovered = 0; private arrival = 0;
+  private halfFloat: boolean | null = null; private camera: THREE.Camera | null = null; private light: LookFrameContext['light'] | null = null;
   /** three makes a new one when a lost graphics context has come back. */
   private shadowPass: THREE.WebGLRenderer['shadowMap'] | null = null;
 
   constructor(options: LookNextOptions) {
-    this.options = options;
-    this.world = entryFor(options.tier, (options.worlds ?? WORLD_LOOKS)[options.worldId] ?? {});
-    this.record = resolveLook(options.tier, this.world);
-    this.set(lookNextWanted(options.search, this.world.on === true));
+    this.options = options; this.passes = new ScenePasses(this.first, options.scene);
+    const world = (options.worlds ?? WORLD_LOOKS)[options.worldId];
+    // a phone's list counts for the shared default and the preset too, or they would reach phones by the back door
+    this.layers = lookLayers(world, options.worlds ? {} : DEFAULT_LOOK).map((layer) => entryFor(options.tier, { ...layer, phone: world?.phone }));
+    this.record = resolveLook(options.tier, ...this.layers);
+    this.set(options.on ?? lookNextWanted(options.search, world?.on === true));
   }
 
   /** Turn the look on or off in the running page. */
@@ -56,13 +73,14 @@ export class LookNext {
     on = on && this.options.available;
     if (on === this.on) return;
     this.on = on;
-    if (!on) { this.stopFeatures(); this.lists?.undo(); this.lists = this.drawn = null; }
+    if (on) { beforeLink.ask = this.askLink; if (this.options.tier === 'full') this.first.attach(this.options.renderer); } else if (beforeLink.ask === this.askLink) beforeLink.ask = null;
+    if (!on) { this.first.detach(); this.behind = false; this.arrival++; this.stopFeatures(); this.lists?.undo(); this.lists = this.drawn = null; }
     this.reevaluate();
     if (on) this.scan(this.options.scene);
   }
   /** Lay values over the record (they add up; `null` drops them all) and apply them at once. */
   values(patch: LookValues | null): LookRecord {
-    const overrides = patch ? [...this.overrides, patch] : [], record = resolveLook(this.options.tier, this.world, ...overrides);
+    const overrides = patch ? [...this.overrides, patch] : [], record = resolveLook(this.options.tier, ...this.layers, ...overrides);
     this.overrides = overrides; this.record = record; this.recordChanged = true;
     this.reevaluate();
     return record;
@@ -75,9 +93,12 @@ export class LookNext {
     if (root === this.options.scene) this.beforeLink();
     root.traverse((o) => { const m = (o as THREE.Mesh).material; if (Array.isArray(m)) for (const one of m) this.meet(one, o); else if (m) this.meet(m, o); });
   }
+  private readonly askLink = (root: THREE.Object3D) => { if (this.options.tier === 'full' && !arrivalOver()) return false; this.scan(root); return true; };
   private readonly dress = (root: THREE.Object3D) => this.scan(root);
+  /** Behind a cover that does not wait yet: a first try, which only asks for the programs. The frames finish it. */
+  private readonly ahead: Whole = (draw) => this.first.whole(draw);
   private beforeLink() {
-    const { renderer, scene, tier, worldId } = this.options, ctx = { renderer, scene, tier, worldId, record: this.record };
+    const { renderer, scene, tier, worldId } = this.options, ctx = { renderer, scene, tier, worldId, record: this.record, whole: arrivalOver() ? plainly : this.ahead };
     for (const f of this.features) if (f.beforeLink) try { const undo = f.beforeLink(ctx); if (undo) this.early.set(f.id, undo); } catch (e) { lookWarn(f.id, e); }
   }
   /** three keeps the scene's draw list under the number of renders that are open, and it never closes one that ended in an
@@ -99,7 +120,25 @@ export class LookNext {
     of.get = mine; this.lists = { of, undo: () => { if (of.get === mine) of.get = get; for (const one of undo.values()) one(); drawnLists.delete(scene); } };
   }
   /** After a draw: what was not looked at before it (a draw without `frame`) is patched for the next one. */
-  collect() { if (!this.gathered) this.gather(this.drawn ?? drawnList(this.options.renderer, this.options.scene)); this.gathered = false; }
+  collect() { if (!this.gathered) this.gather(this.drawn ?? drawnList(this.options.renderer, this.options.scene)); this.gathered = false; if (this.first.over(this.shadeAgain, this.shadeSettled)) this.linkRest(); }
+  /** The first picture lacks shadows, or nobody knows yet: the page draws them in the next frame, those of still things too when `anew` (SunShadowCache.ts). */
+  private readonly shadeAgain = (anew: boolean) => {
+    const still = this.light?.baked?.userData; this.options.renderer.shadowMap.needsUpdate = true;
+    if (anew && still) still.stillChanged = ((still.stillChanged as number | undefined) ?? 0) + 1;
+  };
+  private readonly shadeSettled = () => (this.light?.baked?.userData.stillShadow as StillShadow | undefined)?.settled !== false;
+  /** Before the page's first frame, its cover still up. True: the frames ask for their programs themselves, only for what is in view,
+   *  and nothing is held up for one; `waiting` ends with the first whole picture. False: link the scene as ever. */
+  asksItself(): boolean {
+    if (!this.on || this.options.tier !== 'full' || arrivalOver() || sceneFinish.get(this.options.scene) !== this.passes || !this.first.start()) return false;
+    this.shadeAgain(false); this.uncovered = 0; return this.behind = true;
+  }
+  get waiting(): boolean { return this.first.waiting; }
+  private linkRest() {
+    const mine = ++this.arrival, { renderer, scene } = this.options, current = () => this.on && mine === this.arrival, done = () => { if (current()) this.behind = false; };
+    // what comes into view with the first frames holds the page until it is there: nothing is asked for in front of it
+    void whenMarked('card-done').then(async () => { this.uncovered = 1; while (current() && this.uncovered <= FIRST_FRAMES) await new Promise((r) => { setTimeout(r, 16); }); if (current() && this.camera) return linkRest(renderer, scene, this.camera, (m, o) => this.meet(m, o), current, () => this.first.unfinished); }).then(done, (e: unknown) => { lookWarn('rest', e); done(); });
+  }
   /** The renderer's own list of what it draws names every material in use, whether it was loaded, cloned, instanced or merged into a batch. */
   private gather(list: DrawList) {
     if (this.registry !== lookRegistryVersion()) this.reevaluate();
@@ -107,8 +146,9 @@ export class LookNext {
     for (const items of [list.opaque, list.transmissive, list.transparent]) for (const { material, object } of items) if (material !== last) { last = material; this.meet(material, object); }
   }
   /** Before a draw: the registered features, in order. One that throws is dropped, not the frame. */
-  frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed' | 'dress'>) {
-    const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false, dress: this.dress };
+  frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed' | 'dress' | 'early' | 'whole' | 'roughly'>) {
+    const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false, dress: this.dress, early: this.behind && this.uncovered <= FIRST_FRAMES, roughly: !now.shot && this.behind && this.uncovered > FIRST_FRAMES ? this.first.roughly : null, whole: now.shot ? plainly : this.first.whole };
+    if (this.uncovered) this.uncovered++; this.camera = now.camera; this.light = now.light; this.first.frame();
     this.startOver();
     this.watchLists();
     if (this.registry !== lookRegistryVersion()) this.reevaluate();

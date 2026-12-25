@@ -80,3 +80,12 @@ test('a current shared geometry stamp cannot validate a different source capture
  await assert.rejects(owner.prepare([f.root,other],{generation:2,budgetPolicy:'partial-cells/1'}),/source-changed/);
  assert.equal(changed,true);assert.equal(owner.inspection().generation,1);assert.deepEqual(owner.group.children,live);owner.dispose();
 });
+
+test('#10212: the originals are drawn until the programs of the new meshes are there; what moved meanwhile is not merged',async()=>{
+ const f=fixture(),owner=new StaticBatchOwner(f.scene);let go=()=>{},asked:readonly THREE.Mesh[]=[];const link=(meshes:readonly THREE.Mesh[])=>{asked=meshes;return new Promise<void>(r=>{go=r;});};
+ try{
+  const first=owner.prepare([f.root],{generation:1,link});await microtasks();assert.equal(asked.length,1);assert.equal(asked[0]!.parent,null);assert.equal(owner.group.children.length,0);owner.withRender(()=>assert.equal(f.a.visible,true));
+  go();await first;assert.deepEqual(owner.group.children,[...asked]);owner.withRender(()=>assert.equal(f.a.visible,false));
+  const second=owner.prepare([f.root],{generation:2,link}).then(()=>null,error=>error);await microtasks();f.a.position.x=9;go();assert.match((await second)?.message??'resolved',/source-changed/);assert.equal(owner.inspection().generation,1);
+ }finally{owner.dispose();}
+});

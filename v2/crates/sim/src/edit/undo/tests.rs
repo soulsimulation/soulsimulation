@@ -2072,15 +2072,15 @@ fn i10541_nothing_is_taken_from_under_what_was_set_on_it_since() {
     let names = w.edit(ops, None).names;
     let (table, plain) = (names[&1], names[&2]);
     let town = standing(&w)[0];
-    let cup = w.puts(room, "souls:key", on(table, 4));
+    let small = w.puts(room, "souls:key", on(table, 4));
     let there = |w: &W, id: Id| w.live.tree().handle(id).is_some();
     let why = |r: &Reversed| -> Vec<_> {
         let stays = r.stays.iter();
         stays.map(|s| (s.thing, s.fact, s.why)).collect()
     };
     let r = w.undo_of(town).expect("undone");
-    assert_eq!(why(&r), [(table, Fact::There, Why::Holds(cup))]);
-    assert!(there(&w, table) && there(&w, cup) && !there(&w, plain));
+    assert_eq!(why(&r), [(table, Fact::There, Why::Holds(small))]);
+    assert!(there(&w, table) && there(&w, small) && !there(&w, plain));
     // Moved, and then set on: it stays there. What stood on it before the move does not hold it.
     let (node, at) = (Ref::Node(table), spot(9, None));
     w.edit(vec![Op::Move { node, at }], None);
@@ -2122,6 +2122,12 @@ fn i10541_a_newer_edits_link_holds_both_its_ends() {
     };
     for owner in [End::First, End::Second] {
         let (post, placed) = put(&mut w, 4);
+        let to = Op::Move {
+            node: Ref::Node(post),
+            at: spot(5, None),
+        };
+        w.edit(vec![to], None);
+        let moved = standing(&w)[0];
         let link = Op::Link {
             name: 0,
             ty: Name::new("test:near").expect("a name"),
@@ -2137,7 +2143,11 @@ fn i10541_a_newer_edits_link_holds_both_its_ends() {
         let r = w.undo_of(placed).expect("asked");
         assert_eq!(facts(&r), [(post, Fact::There)], "{owner:?}");
         assert_eq!(w.live.tree().links_at(cr).len(), 1, "it is joined");
+        let r = w.undo_of(moved).expect("asked");
+        assert_eq!(facts(&r), [(post, Fact::Place)], "{owner:?}");
         w.undo_of(joined).expect("undone");
+        let r = w.undo_of(moved).expect("undone");
+        assert!(r.stays.is_empty(), "{:?}", r.stays);
         let r = w.undo_of(placed).expect("undone");
         assert!(r.stays.is_empty(), "{:?}", r.stays);
         assert!(w.live.tree().handle(post).is_none());
