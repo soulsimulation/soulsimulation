@@ -44,7 +44,7 @@ export class LookNext {
 
   constructor(options: LookNextOptions) {
     this.options = options;
-    this.world = (options.worlds ?? WORLD_LOOKS)[options.worldId] ?? {};
+    this.world = (options.worlds ?? WORLD_LOOKS)[options.worldId] ?? WORLD_LOOKS['verdelis-eden-1'];   // trial: a world of one's own wears the dome world's record
     this.record = resolveLook(options.tier, this.world);
     this.set(lookNextWanted(options.search, this.world.on === true));
   }
