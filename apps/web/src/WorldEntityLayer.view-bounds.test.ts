@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { entityArrivalPose } from './entity-arrival.ts';
 
+(globalThis as { location?: unknown }).location ??= new URL('https://world.example/w/test/');  // the layer's module reads the page's address
 type Box = { c: [number, number]; half: [number, number]; yaw: number; y0: number; y1: number };
 async function layerWith(things: { id: string; p: [number, number]; boxes: Box[] | 'throws' }[]) {
   const index = new URL('./gen-mesh/index.ts', import.meta.url).href;
@@ -15,7 +16,7 @@ async function layerWith(things: { id: string; p: [number, number]; boxes: Box[]
   (layer as unknown as { model: unknown }).model = {
     constants: { extent: 1000 },
     entities: new Map(things.map((t) => [t.id, { id: t.id, def: 'd', in: { parent: 'world' } }])),
-    resolvedDef: () => ({ components: {}, make: { kind: 'none' } }),
+    resolvedDef: () => ({ components: {}, make: { kind: 'mesh' } }),
     worldPose: (e: { id: string }) => ({ x: byId.get(e.id)!.p[0], y: 0, z: byId.get(e.id)!.p[1], yaw: 0, s: 1 }),
     footprint: (e: { id: string }) => { const b = byId.get(e.id)!.boxes; if (b === 'throws') throw new Error('bake'); return b; },
   };
@@ -37,4 +38,12 @@ test('a small thing keeps its 10 m box, and one whose footprint cannot be worked
   const layer = await layerWith([{ id: 'bench', p: [5, 5], boxes: [{ c: [5, 5], half: [1, 0.3], yaw: 0, y0: 0, y1: 1 }] }, { id: 'odd', p: [-5, -5], boxes: 'throws' }]);
   assert.deepEqual(layer.viewBounds(), [-15, -15, 15, 15]);
   layer.dispose();
+});
+
+test('#10604: the spot to open on is where most things stand, or the middle of the wide building round it', async () => {
+  const box = (cx: number, cz: number, hx: number, hz: number): Box => ({ c: [cx, cz], half: [hx, hz], yaw: 0, y0: 0, y1: 4 });
+  const camp = Array.from({ length: 12 }, (_, i) => ({ id: `t${i}`, p: [100 + i * 3, 40] as [number, number], boxes: [] as Box[] })), out = [{ id: 'far', p: [1500, 0] as [number, number], boxes: [] as Box[] }];
+  const open = await layerWith([...camp, ...out]); assert.deepEqual(open.viewSpot(), { c: [116.5, 40], wide: 0 }); open.dispose();
+  const walls = [box(90, 40, 0.3, 60), box(270, 40, 0.3, 60), box(180, -20, 90, 0.3), box(180, 100, 90, 0.3)], roofed = await layerWith([...camp, ...out, { id: 'hall', p: [180, 40], boxes: walls }]), s = roofed.viewSpot()!;
+  assert.deepEqual(s.c.map(Math.round), [180, 40]); assert.ok(s.wide >= 180 && s.wide < 185, String(s.wide)); roofed.dispose();
 });
