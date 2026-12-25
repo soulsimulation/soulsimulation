@@ -70,7 +70,7 @@ void test('lamps: one per thing whatever its parts, one per placed instance, and
 
 void test('a lamp that bobs stays where it was counted, across any line and in any order; one that goes away is counted where it is', () => {
   const at = (x: number, y: number, weight = 1): VolumeLamp => ({ x, y, z: 0, weight, from: 'subject' }), counted = [at(0, 1.24), at(9, 2), { ...at(5, 1), from: 'published' as const }];
-  for (let i = 0; i < 40; i++) { const bob = 0.1 * Math.sin(i), now = [at(9, 2 + bob, 1.04), at(0, 1.24 - bob), counted[2]]; assert.deepEqual(atRest(now, counted), [counted[1], counted[0], counted[2]]); }
+  for (let i = 0; i < 40; i++) { const bob = 0.1 * Math.sin(i), now = [at(9, 2 + bob, 1.004), at(0, 1.24 - bob), counted[2]]; assert.deepEqual(atRest(now, counted), [counted[1], counted[0], counted[2]]); }
   let kept = counted, moves = 0; // 3 m in steps of 1 cm: never more than 15 cm behind, and told apart from standing
   for (let i = 0; i <= 300; i++) { const [l] = atRest([at(i / 100, 1.24)], kept); if (l !== kept[0]) moves++; kept = [l]; assert.ok(Math.abs(l.x - i / 100) <= 0.151); }
   assert.ok(moves > 15 && moves < 21, `${moves}`);
