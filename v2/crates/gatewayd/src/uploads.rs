@@ -430,6 +430,9 @@ pub async fn upload(State(gw): State<Arc<Gateway>>, headers: HeaderMap, body: By
             "a creator's token uploads",
         );
     };
+    if let Err(refused) = crate::operator::admits(&gw, actor).await {
+        return refused;
+    }
     let size = body.len();
     // #6471: over the world's quota, refused before the check's child starts; the same file again counts nothing.
     let (used, most) = {
@@ -661,7 +664,7 @@ fn creator_of(gw: &Gateway, headers: &HeaderMap) -> Option<(Actor, replica::ids:
     }
 }
 
-/// [`creator_of`], the world's creator itself: a helper's token (#3727) is none.
+/// [`creator_of`], the world's creator itself, or an operator of the site: a helper's token (#3727) is none.
 fn owner_of(gw: &Gateway, headers: &HeaderMap) -> Option<(Actor, replica::ids::Id)> {
     creator_of(gw, headers).filter(|(_, id)| !crate::creator::is_helper(gw, *id))
 }
@@ -715,12 +718,15 @@ pub async fn list(State(gw): State<Arc<Gateway>>, headers: HeaderMap) -> Respons
             "this world takes no uploads",
         );
     };
-    if owner_of(&gw, &headers).is_none() {
+    let Some((actor, _)) = owner_of(&gw, &headers) else {
         return refuse(
             StatusCode::UNAUTHORIZED,
             "token.refused",
             "the creator's own token lists the uploads",
         );
+    };
+    if let Err(refused) = crate::operator::admits(&gw, actor).await {
+        return refused;
     }
     let dir = up.dir.clone();
     let rows = tokio::task::spawn_blocking(move || {
@@ -774,13 +780,16 @@ pub async fn remove(
             "this world takes no uploads",
         );
     };
-    let Some((_, creator)) = owner_of(&gw, &headers) else {
+    let Some((actor, creator)) = owner_of(&gw, &headers) else {
         return refuse(
             StatusCode::UNAUTHORIZED,
             "token.refused",
             "the creator's own token removes an upload",
         );
     };
+    if let Err(refused) = crate::operator::admits(&gw, actor).await {
+        return refused;
+    }
     let unknown = || {
         refuse(
             StatusCode::NOT_FOUND,

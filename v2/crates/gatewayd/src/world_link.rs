@@ -664,7 +664,7 @@ impl Link {
         let ours = s.next;
         s.next += 1;
         ask.insert(wire::ASK, Value::Uint(ours));
-        ask.insert(wire::ACTOR, Value::Bytes(key.clone()));
+        ask.insert(wire::ACTOR, Value::Bytes(crate::operator::asks_as(&key)));
         let Ok(bytes) = encode(&Value::Map(ask)) else {
             return Sent::Restarting;
         };

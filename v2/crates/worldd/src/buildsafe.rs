@@ -36,7 +36,8 @@
 //! a walker's path between it and its next corner (it walks round what is put there).
 
 use replica::apply::Replica;
-use replica::effects::Part;
+use replica::edit::Refused;
+use replica::effects::{Actor, Part};
 use replica::encode::encode;
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
@@ -1404,9 +1405,16 @@ impl Moving {
 /// The world's one creator as its directory record names it (G1e): `None` while it names none. There is never more
 /// than one: a change replaces it.
 type CreatorReader = std::sync::Arc<dyn Fn() -> Option<Id> + Send + Sync>;
+/// Whether a principal is an operator of the world's site now (`directoryd::accounts::operators`), or why that could
+/// not be read.
+type OperatorReader = std::sync::Arc<dyn Fn(Id) -> Result<bool, &'static str> + Send + Sync>;
 #[derive(Default)]
-/// The last value read (`None` before the first read), and how to read it now.
-pub struct Creator(Mutex<Option<Option<Id>>>, Option<CreatorReader>);
+/// The last value read (`None` before the first read), how to read it now, and how to read who is an operator.
+pub struct Creator(
+    Mutex<Option<Option<Id>>>,
+    Option<CreatorReader>,
+    Option<OperatorReader>,
+);
 
 impl std::fmt::Debug for Creator {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1416,13 +1424,53 @@ impl std::fmt::Debug for Creator {
 
 impl Creator {
     pub fn new(creator: Option<Id>) -> Creator {
-        Creator(Mutex::new(Some(creator)), None)
+        Creator(Mutex::new(Some(creator)), None, None)
     }
 
     /// An existing off-clock admission reads the current authority, failing closed when unavailable. `first` is the
     /// start's read, `None` when the store did not answer it.
     pub fn with_reader(first: Option<Option<Id>>, read: CreatorReader) -> Creator {
-        Creator(Mutex::new(first), Some(read))
+        Creator(Mutex::new(first), Some(read), None)
+    }
+
+    /// With the site's operators beside the creator ([`Creator::admits`]).
+    pub fn with_operators(mut self, read: OperatorReader) -> Creator {
+        self.2 = Some(read);
+        self
+    }
+
+    /// Who may edit now, as an edit, an undo or a redo by `actor` is judged against: the world's creator, or, when an
+    /// operator of the site asks ([`replica::operator`]), that operator while the site's directory says so. Asked for each
+    /// edit, off the clock. An operator is refused by name when it has no role, and as well when that cannot be read;
+    /// the creator's own edits ask nothing more than before.
+    pub fn admits(&self, actor: Actor) -> Result<Option<Id>, Refused> {
+        let Actor::Creator(id) = actor else {
+            return Ok(self.get());
+        };
+        let Some(principal) = replica::operator::principal_of(id) else {
+            return Ok(self.get());
+        };
+        let no = |name, detail| {
+            Err(Refused {
+                op: None,
+                name,
+                detail,
+            })
+        };
+        match self.2.as_ref().map(|read| read(principal)) {
+            Some(Ok(true)) => Ok(Some(id)),
+            Some(Ok(false)) | None => no(
+                "not-an-operator",
+                "this account is no operator of this world's site: nothing was changed".into(),
+            ),
+            Some(Err(why)) => no(
+                "operator.not-confirmed",
+                format!(
+                    "whether this account is an operator of this site could not be read just now ({why}): nothing was \
+                     changed; try again in a few seconds"
+                ),
+            ),
+        }
     }
 
     /// The creator as last read, or `None` when no read was answered yet: no store call, so the clock thread may ask.

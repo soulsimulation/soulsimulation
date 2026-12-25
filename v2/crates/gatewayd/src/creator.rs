@@ -22,6 +22,8 @@
 //! 120, 1 to 720). The gateway lets it sign in while it lives; the world lets it edit only when a live claim names it
 //! as that claim's helper and the edit is sent under that claim (`replica::edit::claims`), so the creator names it on
 //! a claim next. A helper cannot ask for a helper, and an undo is the creator's alone. At most [`HELPERS_MOST`] live.
+//!
+//! An operator of the site asks at the same place for a token of its own ([`crate::operator`]).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -78,12 +80,7 @@ pub fn read_principal(body: &str) -> Option<&str> {
 async fn who(directory: &str, session: &str) -> Result<String, &'static str> {
     // The sign-in for test worlds takes a name; the directory refuses it unless it is on.
     let (path, auth, body) = match session.strip_prefix("test:") {
-        Some(name)
-            if (1..=64).contains(&name.len())
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_. ".contains(&b)) =>
-        {
+        Some(name) if is_test_name(name) => {
             (
                 "/v1/account/test-sign-in",
                 String::new(),
@@ -98,24 +95,7 @@ async fn who(directory: &str, session: &str) -> Result<String, &'static str> {
         ),
         None => return Err("session-refused"),
     };
-    let unreachable = "directory-unreachable";
-    let mut s = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(directory))
-        .await
-        .map_err(|_| unreachable)?
-        .map_err(|_| unreachable)?;
-    let req = format!(
-        "POST {path} HTTP/1.1\r\nhost: {directory}\r\n{auth}content-type: application/json\r\ncontent-length: {}\r\n\
-         connection: close\r\n\r\n{body}",
-        body.len()
-    );
-    // A refusal may be here before the request is sent: a failed write is told by there being no answer.
-    let _ = s.write_all(req.as_bytes()).await;
-    let read = crate::directory::answer(s, ANSWER_MOST);
-    let (status, body) = tokio::time::timeout(Duration::from_secs(5), read)
-        .await
-        .ok()
-        .flatten()
-        .ok_or(unreachable)?;
+    let (status, body) = answered(directory, path, &auth, &body).await?;
     match status {
         200 => {}
         // The session itself: not one the directory takes, or no sign-in of its kind there.
@@ -129,7 +109,43 @@ async fn who(directory: &str, session: &str) -> Result<String, &'static str> {
         .ok_or("directory-refused")
 }
 
-fn answer(status: StatusCode, body: String) -> Response {
+/// Whether `name` is a test person's, as the directory's sign-in for test worlds takes it.
+pub(crate) fn is_test_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_. ".contains(&b))
+}
+
+/// The directory's answer to a `POST` of `body` to `path`, its status and body; `auth` is a whole header line or
+/// nothing.
+pub(crate) async fn answered(
+    directory: &str,
+    path: &str,
+    auth: &str,
+    body: &str,
+) -> Result<(u16, String), &'static str> {
+    let unreachable = "directory-unreachable";
+    let mut s = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(directory))
+        .await
+        .map_err(|_| unreachable)?
+        .map_err(|_| unreachable)?;
+    let req = format!(
+        "POST {path} HTTP/1.1\r\nhost: {directory}\r\n{auth}content-type: application/json\r\ncontent-length: {}\r\n\
+         connection: close\r\n\r\n{body}",
+        body.len()
+    );
+    // A refusal may be here before the request is sent: a failed write is told by there being no answer.
+    let _ = s.write_all(req.as_bytes()).await;
+    let read = crate::directory::answer(s, ANSWER_MOST);
+    tokio::time::timeout(Duration::from_secs(5), read)
+        .await
+        .ok()
+        .flatten()
+        .ok_or(unreachable)
+}
+
+pub(crate) fn answer(status: StatusCode, body: String) -> Response {
     (
         status,
         [
@@ -170,6 +186,13 @@ pub fn is_helper(gw: &Gateway, id: Id) -> bool {
 
 /// Capture at sign-in; an idle socket cannot regain authority on an A → B → A handoff.
 pub fn session(gw: &Gateway, actor: Actor) -> Result<Option<CreatorMark>, &'static str> {
+    // An operator holds its own authority, whoever the world's creator is, and none without a sign-in here.
+    if let Actor::Creator(id) = actor
+        && replica::operator::is(id)
+    {
+        let mark = crate::operator::mark(gw, id);
+        return mark.map(Some).ok_or(crate::token::REFUSED);
+    }
     if gw.exchange.get().is_none() {
         return Ok(None);
     }
@@ -208,6 +231,9 @@ pub async fn exchange(State(gw): State<Arc<Gateway>>, headers: HeaderMap) -> Res
     else {
         return refuse(StatusCode::UNAUTHORIZED, "session-refused");
     };
+    if let Some(session) = session.trim().strip_prefix(crate::operator::PREFIX) {
+        return crate::operator::exchange(&gw, ex, session).await;
+    }
     let principal = match who(&ex.directory, session.trim()).await {
         Ok(p) => p,
         Err(name @ ("directory-unreachable" | "directory-refused")) => {
@@ -291,9 +317,13 @@ pub async fn helper(
     let grant = presented
         .as_ref()
         .and_then(|t| gw.tokens.read().unwrap_or_else(|e| e.into_inner()).check(t));
-    // The creator's own token: with an exchange, the world's creator; a helper never mints a helper.
+    // The creator's own token: with an exchange, the world's creator; a helper never mints a helper, nor an operator.
     let owner = match grant {
-        Some(Grant::Actor(Actor::Creator(id))) if !is_helper(&gw, id) => id,
+        Some(Grant::Actor(Actor::Creator(id)))
+            if !is_helper(&gw, id) && !replica::operator::is(id) =>
+        {
+            id
+        }
         _ => return refuse(StatusCode::UNAUTHORIZED, "token-refused"),
     };
     if gw.exchange.get().is_some() && session(&gw, Actor::Creator(owner)).is_err() {
@@ -316,7 +346,7 @@ pub async fn helper(
     if getrandom::fill(&mut bytes).is_err() {
         return refuse(StatusCode::SERVICE_UNAVAILABLE, "random-unavailable");
     }
-    let counter = (1u64 << 44) + bytes.iter().fold(0u64, |n, b| (n << 8) | u64::from(*b));
+    let counter = replica::operator::HELPERS + bytes.iter().fold(0u64, |n, b| (n << 8) | u64::from(*b));
     let Some(id) = Id::new(owner.scope(), counter) else {
         return refuse(StatusCode::SERVICE_UNAVAILABLE, "random-unavailable");
     };

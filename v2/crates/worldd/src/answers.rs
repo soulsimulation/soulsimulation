@@ -2108,10 +2108,15 @@ struct EditsOf {
 impl EditsOf {
     /// Whether `actor` is the creator whose edits this world takes, as last read (up to 30 s old after a hand-over,
     /// [`buildsafe::Creator::known`]): the clock thread never waits for the store. `None` while no read was answered.
+    /// So is an operator of the site, in a world the site's directory names the creator of: its gateway signs one in only
+    /// while it has the role, and this is asked for what is read, never for an edit ([`buildsafe::Creator::admits`]).
     fn is(&self, actor: Actor) -> Option<bool> {
         let (Actor::Creator(a), Some(named)) = (actor, self.named) else {
             return Some(false);
         };
+        if replica::operator::is(a) {
+            return Some(self.record.is_some());
+        }
         match &self.record {
             None => Some(a == named),
             Some(r) => r.known().map(|c| c == Some(a)),
@@ -4571,7 +4576,11 @@ impl Clock {
         if let Some(before) = kept {
             let a = match self.creator.is(actor) {
                 Some(true) => {
-                    let (edits, older) = self.history.told(before, edit::kept::EDITS_MOST);
+                    let (mut edits, older) = self.history.told(before, edit::kept::EDITS_MOST);
+                    // An operator of the site is not told what is in a closed container, only that there is more.
+                    if replica::operator::acts(actor) {
+                        edits.iter_mut().for_each(edit::kept::Edit::leave_closed_out);
+                    }
                     Answer::Kept {
                         actor,
                         sequence,
@@ -16397,8 +16406,11 @@ fn edit_checker(
                         let copy = publisher.wait_for(needed, Duration::from_secs(1));
                         stages.end(measures::EDIT_BASIS);
                         let who = match (&world, &creator) {
-                            (None, _) => None,
-                            (Some(w), c) => c.as_ref().map_or(Some(w.creator), |c| c.get()),
+                            (None, _) => Ok(None),
+                            (Some(w), c) => {
+                                let own = Ok(Some(w.creator));
+                                c.as_ref().map_or(own, |c| c.admits(actor))
+                            }
                         };
                         // A panic in it is answered by name, as in an edit's (#3958).
                         let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -16420,7 +16432,7 @@ fn edit_checker(
                             crate::undo::check(
                                 crate::undo::Ask {
                                     actor,
-                                    creator: who,
+                                    creator: who?,
                                     redo,
                                     would,
                                     copy: &copy,
@@ -16874,7 +16886,8 @@ fn edit_checker(
                     }
                     continue;
                 };
-                let who = creator.as_ref().map_or(Some(world.creator), |c| c.get());
+                let own = Ok(Some(world.creator));
+                let who = creator.as_ref().map_or(own, |c| c.admits(e.actor));
                 // #5006: the place a set of the world's arrival names, judged once the check takes the edit.
                 let arriving = births.then_some(entry).zip(arrival_named(&e));
                 // #3958: a panic in the check or the plan answers the edit by name and keeps the thread (and every
@@ -16890,7 +16903,8 @@ fn edit_checker(
                                 "the published copy has not reached the map basis".into()
                             },
                         }),
-                        Some(c) => {
+                        Err(refused) => Err(refused),
+                        Ok(Some(c)) => {
                             let basis = definition_basis(copy.tree());
                             if catalog.as_ref().is_none_or(|(key, _)| key != &basis) {
                                 catalog = Some((
@@ -16940,7 +16954,7 @@ fn edit_checker(
                                 .and_then(|c| definitions_form_checked(&c).map(|()| c))
                                 .map(|c| (basis, update, physical, brought, c))
                         }
-                        None => Err(Refused {
+                        Ok(None) => Err(Refused {
                             op: None,
                             name: "edit.not-the-creator",
                             detail: "the world's record names no creator".into(),

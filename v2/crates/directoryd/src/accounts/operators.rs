@@ -251,7 +251,8 @@ pub fn route(
     })
 }
 
-pub const USAGE: &str = "directoryd site-operator give <account id> --by <who says so> --directory <address:port> \
+pub const USAGE: &str =
+    "directoryd site-operator give <account id> --by <who says so> --directory <address:port> \
 [--env-file <file>]...
 directoryd site-operator take <account id> --by <who says so> [--env-file <file>]...
 directoryd site-operator list [--env-file <file>]...";
@@ -331,16 +332,17 @@ pub fn command(args: &[String]) -> R<String> {
         (["give", account], Some(by), Some(at)) => {
             let principal = principal_at(&at, account)?;
             give(&store, account, principal, &by, now()).map(|g| match g {
-                Some(o) => format!("{account} is an operator now (role {}), in {called}", o.role),
+                Some(o) => format!(
+                    "{account} is an operator now (role {}), in {called}",
+                    o.role
+                ),
                 None => format!("{account} is an operator already; nothing was changed"),
             })
         }
-        (["take", account], Some(by), None) => {
-            take(&store, account, &by, now()).map(|t| match t {
-                Some(_) => format!("{account} is no operator any more, in {called}"),
-                None => format!("{account} is no operator; nothing was changed"),
-            })
-        }
+        (["take", account], Some(by), None) => take(&store, account, &by, now()).map(|t| match t {
+            Some(_) => format!("{account} is no operator any more, in {called}"),
+            None => format!("{account} is no operator; nothing was changed"),
+        }),
         _ => return refuse("usage", USAGE),
     };
     if let Some(root) = folder {
@@ -372,7 +374,9 @@ mod tests {
         // A second giving changes nothing and writes no line.
         assert_eq!(give(&s, "acct_a", id(1), "somebody", 101).unwrap(), None);
         assert_eq!(read(&s).unwrap().log.len(), 1);
-        take(&s, "acct_a", "the site's owner", 200).unwrap().unwrap();
+        take(&s, "acct_a", "the site's owner", 200)
+            .unwrap()
+            .unwrap();
         assert_eq!(operator_of(&s, id(1)).unwrap(), None);
         assert_eq!(take(&s, "acct_a", "somebody", 201).unwrap(), None);
         let again = give(&s, "acct_a", id(1), "the site's owner", 300)
@@ -380,8 +384,14 @@ mod tests {
             .unwrap();
         assert_eq!(again.role, 3);
         let log = read(&s).unwrap().log;
-        let did: Vec<_> = log.iter().map(|l| (&l["did"], &l["at"], &l["role"])).collect();
-        assert_eq!(json!(did), json!([["given", 100, 1], ["taken", 200, 1], ["given", 300, 3]]));
+        let did: Vec<_> = log
+            .iter()
+            .map(|l| (&l["did"], &l["at"], &l["role"]))
+            .collect();
+        assert_eq!(
+            json!(did),
+            json!([["given", 100, 1], ["taken", 200, 1], ["given", 300, 3]])
+        );
     }
 
     #[test]
@@ -461,7 +471,10 @@ mod tests {
         use std::sync::{Arc, Mutex};
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../.local")
-            .join(format!("operators-{}", correlate(&format!("{:?}", super::super::random::<8>()))));
+            .join(format!(
+                "operators-{}",
+                correlate(&format!("{:?}", super::super::random::<8>()))
+            ));
         std::fs::create_dir_all(root.join("store")).unwrap();
         let root = root.canonicalize().unwrap();
         let store: &'static (dyn Store + Send + Sync) =
@@ -503,7 +516,13 @@ mod tests {
             (status, v["refused"].as_str().unwrap_or("").to_owned(), v)
         };
         let ada = json!({"test_person": "Ada"});
-        let (_, signed) = ask(&at, "/v1/account/test-sign-in", None, false, json!({"name": "Ada"}));
+        let (_, signed) = ask(
+            &at,
+            "/v1/account/test-sign-in",
+            None,
+            false,
+            json!({"name": "Ada"}),
+        );
         let (account, principal) = (
             signed["account"].as_str().unwrap().to_owned(),
             signed["principal"].as_str().unwrap().to_owned(),
@@ -524,10 +543,24 @@ mod tests {
         assert_eq!(store.get(KEY).unwrap(), None);
         // Nor does the command for an account that never signed in, or without a word on who says so.
         for words in [
-            &["give", "acct_nobody", "--by", "the owner", "--directory", &at][..],
+            &[
+                "give",
+                "acct_nobody",
+                "--by",
+                "the owner",
+                "--directory",
+                &at,
+            ][..],
             &["give", &account, "--directory", &at],
             &["give", &account, "--by", "the owner"],
-            &["give", &account, "--by", "the owner", "--directory", "192.0.2.1:80"],
+            &[
+                "give",
+                &account,
+                "--by",
+                "the owner",
+                "--directory",
+                "192.0.2.1:80",
+            ],
         ] {
             assert!(run(words).is_err(), "{words:?}");
         }
@@ -544,7 +577,10 @@ mod tests {
             }
             let (status, v) = ask(&at, "/v1/agent/account/login", None, false, b);
             assert_eq!(status, 200, "{v}");
-            assert_eq!(v["request"]["operator"].as_bool().unwrap_or(false), as_operator);
+            assert_eq!(
+                v["request"]["operator"].as_bool().unwrap_or(false),
+                as_operator
+            );
             let id = v["request"]["id"].as_str().unwrap().to_owned();
             (id, secret)
         };
@@ -574,13 +610,19 @@ mod tests {
         assert!(run(&give).unwrap().contains("already"));
         for (bearer, body) in [(None, ada.clone()), (None, json!({"principal": principal}))] {
             let (status, _, v) = operator(bearer, body);
-            assert_eq!((status, &v), (200, &json!({"principal": principal, "role": 1})));
+            assert_eq!(
+                (status, &v),
+                (200, &json!({"principal": principal, "role": 1}))
+            );
         }
         // Another account is none, and a caller from outside is told nothing.
         assert_eq!(refused(operator(None, json!({"test_person": "Bea"}))), none);
         for path in ["/v1/account/operator", "/v1/account/operator/find"] {
             let (status, v) = ask(&at, path, None, true, ada.clone());
-            assert_eq!((status, &v["refused"]), (403, &json!("operator.direct-only")));
+            assert_eq!(
+                (status, &v["refused"]),
+                (403, &json!("operator.direct-only"))
+            );
         }
 
         // A computer: the ordinary connection never acts as an operator; the other only once a page that showed what
@@ -598,12 +640,19 @@ mod tests {
         assert_eq!(operator(Some(&conn), json!({})).2["role"], 1);
         let own = |t: &str| ask(&at, "/v1/agent/account", Some(t), false, json!({}));
         assert_eq!(own(&conn).1["refused"], "account.operator-only");
-        assert_eq!(own(&plain).0, 200, "the ordinary connection was not replaced");
+        assert_eq!(
+            own(&plain).0,
+            200,
+            "the ordinary connection was not replaced"
+        );
 
         // Taken: nobody is one, at once. Given again it is another role: the connection approved before stays without.
         run(&["take", &account, "--by", "the owner"]).unwrap();
         assert_eq!(refused(operator(None, ada.clone())), none);
-        assert_eq!(refused(operator(None, json!({"principal": principal}))), none);
+        assert_eq!(
+            refused(operator(None, json!({"principal": principal}))),
+            none
+        );
         assert_eq!(refused(operator(Some(&conn), json!({}))), none);
         run(&give).unwrap();
         assert_eq!(operator(None, ada).2["role"], 3);

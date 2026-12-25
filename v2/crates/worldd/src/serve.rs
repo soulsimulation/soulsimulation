@@ -5425,9 +5425,11 @@ fn directory_time_zone(spec: &str, lineage: [u8; 16], zone: Id) -> R<Option<Stri
 /// each [`CREATOR_EVERY`] on a thread of its own: a change replaces it (there is never more than one), and a failed
 /// read keeps the last.
 fn creator(spec: &str, built: &Built) -> R<Arc<Creator>> {
-    let store = Patient::new(supervisor::bucket::Bucket::from_spec(spec).map_err(refusal)?);
+    let bucket = supervisor::bucket::Bucket::from_spec(spec).map_err(refusal)?;
+    let store = Arc::new(Patient::new(bucket));
+    let roles = Arc::clone(&store);
     let (lineage, zone) = (built.header.lineage.0, built.header.zone);
-    let read = Arc::new(move || directory_creator_of(&store, &lineage, zone));
+    let read = Arc::new(move || directory_creator_of(&*store, &lineage, zone));
     let admission = Arc::clone(&read);
     // R17: one try at the start: the list and the name record, two reads of up to the client's 5 s each, so about 10 s
     // at most before listening. A store that does not answer starts the world with no creator known (edits fail
@@ -5447,10 +5449,17 @@ fn creator(spec: &str, built: &Built) -> R<Arc<Creator>> {
         }
         Err(e) => return Err(refusal(e)),
     };
-    let creator = Arc::new(Creator::with_reader(
+    let creator = Creator::with_reader(
         (!waiting).then_some(first),
         Arc::new(move || admission().ok().flatten()),
-    ));
+    )
+    // The site's operators, read from the same store, and only when one edits.
+    .with_operators(Arc::new(move |principal| {
+        directoryd::accounts::operators::operator_of(&*roles, principal)
+            .map(|o| o.is_some())
+            .map_err(|e| e.name)
+    }));
+    let creator = Arc::new(creator);
     let say = |c: Option<Id>| c.map_or_else(|| "none".to_owned(), principal_text);
     println!("creator: {}", say(first));
     let watched = Arc::clone(&creator);
