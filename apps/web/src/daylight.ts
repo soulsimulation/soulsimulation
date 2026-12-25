@@ -37,13 +37,16 @@ export class Daylight {
   private readonly edenDaylight=createEdenDaylight();
   private daylightFactor:number|null=null;
   private lookScale={sun:1,hemi:1,fill:1};
-  /** The look record's multipliers on the three lights (rendering/look/groups/light.ts); 1 is the page's own light. */
+  /** The look record's multipliers on the three lights (rendering/look/groups/light.ts); 1 is the page's own light. They count
+   *  from the next `update` on: the look sets them after the weather has dimmed the lights, and lights written anew then
+   *  would be drawn without the weather, in every frame while the look goes with the daylight. */
   setLookScale(sun:number,hemi:number,fill:number){
     const k=this.lookScale;if(k.sun===sun&&k.hemi===hemi&&k.fill===fill)return;
-    this.lookScale={sun,hemi,fill};this.key='';this.update(this.datetime);
+    this.lookScale={sun,hemi,fill};this.key='';
   }
   private skyShare=1;
-  /** What is left of the hemisphere light while an environment map carries the light of sky and ground (#9591). */
+  /** What is left of the hemisphere light while an environment map carries the light of sky and ground (#9591). At once: it
+   *  changes only as the map comes or goes, and a frame with both or neither would flash. */
   setSkyShare(k:number){if(k===this.skyShare)return;this.skyShare=k;this.key='';this.update(this.datetime);}
   private get hemiScale(){return this.lookScale.hemi*this.skyShare;}
   /** 0 at night .. 1 in full day; null before the first clock. */
