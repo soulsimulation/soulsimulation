@@ -120,9 +120,9 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     tone: { curve: 'neutral', exposure: 1.2, nightExposure: 1.5 },
     subjects: { box: [18, -3, -48, 166, 24, 96] },
     // round trees with leaves, the placed ones and the scattered ones, #10813; no red dust and little wax
-    plants: { dust: 0, wax: 0.25, relief: 0.6, kinds: tiered([
-      { of: 'core-tree', part: 'kit:paint:0*', variants: 4, lean: 2.5, stray: 0.14, size: 0.12, farShade: true, also: [{ of: 'scatter:oak', size: 0.62 }], rules: [
-        { from: { kind: 'sphere' }, as: 'foliage' }, { from: { kind: 'cyl' }, as: 'stem', foot: 2.4, footHigh: 3.2, toes: 5, taper: 0.6, lowMuch: 0, furrow: '#3a2716' } ] },
+    plants: { dust: 0, wax: 0.25, relief: 0.6, lichen: 0.25, kinds: tiered([
+      { of: 'core-tree', part: '*', variants: 4, lean: 2.5, stray: 0.14, size: 0.12, farShade: true, also: [{ of: 'scatter:oak', size: 0.64 }], rules: [
+        { from: { kind: 'sphere' }, as: 'foliage' }, { from: { kind: 'cyl' }, as: 'stem', foot: 1.9, footHigh: 3, toes: 5, taper: 0.6, lowMuch: 0, furrow: '#3a2716' } ] },
     ], []) },
     // no light volume: it keeps one direction a cell for all lamps, so in a small room with several of them the walls and the
     // ceiling go dark and blotched (the café by night: 44 % darker than the page has it)

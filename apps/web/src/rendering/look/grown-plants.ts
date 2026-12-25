@@ -287,7 +287,7 @@ export function grownPlants(): LookFrame {
       seen = instancer.revision;
       const u = surfaceUniforms;
       u.uPlantSun.value.subVectors(light.sun.position, light.sun.target.position).normalize();
-      u.uPlant.value.set(plants.through, plants.relief, plants.wax, plants.dust); u.uPlantDust.value.set(plants.dustColour); u.uPlantDustHigh.value = plants.dustHigh;
+      u.uPlant.value.set(plants.through, plants.relief, plants.wax, plants.dust); u.uPlantDust.value.set(plants.dustColour); u.uPlantDustHigh.value = plants.dustHigh; u.uPlantLichen.value = plants.lichen;
     },
   };
 }
