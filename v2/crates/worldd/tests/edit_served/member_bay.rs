@@ -14,7 +14,7 @@ fn a1_v1_thirteen_places_with_east_final_sheet_preparation_after_four_joins() {
     build(
         "a1",
         "construction/deck_single",
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
         13,
         24,
     );
@@ -27,7 +27,7 @@ fn a_retained_holder_does_not_keep_its_old_pickup() {
     run_build(
         "held-pickup",
         "construction/deck_single",
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
         13,
         24,
         true,
@@ -42,7 +42,7 @@ fn a_crew_of_the_bodies_visitors_wear_fills_every_place() {
     run_build_as(
         "visitors",
         "construction/deck_single",
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
         (13, 24),
         Some(["usual", "wide-floater", "wide", "wide-floater"]),
         false,
@@ -59,13 +59,13 @@ fn four_bodies_of_the_class_visitors_mostly_wear_fill_every_place() {
         (
             "four-wide",
             "construction/deck_single",
-            "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+            "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
             (13, 24),
         ),
         (
             "four-wide-shade",
             "carpentry/shade_site",
-            "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+            "0ce3c7fc5d626e057225dfc611ae974be32f98092a1d3c855c226ca6ea032444",
             (5, 6),
         ),
     ] {
@@ -98,7 +98,7 @@ fn four_bodies_two_metres_tall_fill_every_place_of_a_shade() {
 /// #8145: two of them with two of the usual height, who walk and stand under what the others go round: each is judged by
 /// its own head, in whichever order they joined.
 #[test]
-#[ignore = "nightly: two whole joined builds (#8145)"]
+#[ignore = "nightly: three whole joined builds (#8145)"]
 fn two_tall_and_two_usual_bodies_fill_every_place_of_a_bay() {
     tall("mixed-bay", BAY, ["tall", "usual", "tall", "usual"]);
     tall(
@@ -106,16 +106,27 @@ fn two_tall_and_two_usual_bodies_fill_every_place_of_a_bay() {
         BAY,
         ["usual", "usual", "tall", "tall"],
     );
+    tall(
+        "mixed-bay-tall-first",
+        BAY,
+        ["tall", "tall", "usual", "usual"],
+    );
 }
 
 #[test]
-#[ignore = "nightly: two whole joined builds (#8145)"]
+#[ignore = "nightly: three whole joined builds (#8145)"]
 fn two_tall_and_two_usual_bodies_fill_every_place_of_a_shade() {
     tall("mixed-shade", ROOF, ["tall", "usual", "tall", "usual"]);
     tall(
         "mixed-shade-tall-last",
         ROOF,
         ["usual", "usual", "tall", "tall"],
+    );
+    // The two tall ones set out for the cloth from its two ends and meet between the rails.
+    tall(
+        "mixed-shade-tall-first",
+        ROOF,
+        ["tall", "tall", "usual", "usual"],
     );
 }
 
@@ -135,12 +146,12 @@ fn four_wide_bodies_two_metres_tall_fill_every_place_of_a_shade() {
 type Whole = (&'static str, &'static str, (usize, usize));
 const BAY: Whole = (
     "construction/deck_single",
-    "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+    "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
     (13, 24),
 );
 const ROOF: Whole = (
     "carpentry/shade_site",
-    "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+    "0ce3c7fc5d626e057225dfc611ae974be32f98092a1d3c855c226ca6ea032444",
     (5, 6),
 );
 
@@ -310,6 +321,41 @@ pub(super) fn try_edit_from(
         return got;
     }
     panic!("stale setup")
+}
+
+/// The creator takes back what they did last, asked from intent `first` on.
+pub(super) fn undo_from(w: &Seeded, socket: &Path, author: (Id, Actor), first: u64) -> Got {
+    asks_from(w, socket, author, first, &Asked::Undo)
+}
+
+/// The creator's undo or redo, asked from intent `first` on.
+pub(super) fn asks_from(
+    w: &Seeded,
+    socket: &Path,
+    author: (Id, Actor),
+    first: u64,
+    asked: &Asked,
+) -> Got {
+    let mut maker = connect_socket(socket);
+    maker
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    let mut basis = 0;
+    for seq in first..first + 20 {
+        let bytes = asked_intent(w, author.1, seq, basis, asked);
+        maker
+            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        maker.write_all(&bytes).unwrap();
+        clock_sent(&maker, clock_of(&w.dir).as_ref(), author.0, seq);
+        let got = socket_end(&mut maker);
+        if got.reason == "edit.stale" || got.reason == "edit.body-stale" {
+            basis = got.version;
+            continue;
+        }
+        return got;
+    }
+    panic!("the world went on at each")
 }
 
 // A proposal names its place. Its Create change names the activity that must start.
@@ -802,7 +848,8 @@ fn run_build_as(
                                 temporary && n == 13 && pending == "member.crew-missing";
                             // #8145: a tall one shut in between low parts and its mates changes places with one of them.
                             let instead = pending == "member.place-unreachable"
-                                && text(3).contains("too low on its way there for its head");
+                                && text(3)
+                                    .contains("little room beside something too low for its head");
                             if !pending.is_empty() && !joining && !releasing && !instead {
                                 panic!(
                                     "{} us before {remaining} {last} {pending} {} goals={children:?} seated={placed:?}",
@@ -1276,7 +1323,7 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
     let kinds = root.join("content/kinds");
     let plan = pinned(
         &kinds.join("construction/deck_single.json"),
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
     );
     let slots = plan.get("slots").unwrap().obj().unwrap();
     let target = number(slots, "joist_1_1");
@@ -1822,7 +1869,7 @@ fn eleventh_joist(tag: &str, idle_z: i64, blocked: bool) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let plan = pinned(
         &root.join("content/kinds/construction/deck_single.json"),
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
     );
     let slots = plan.get("slots").unwrap().obj().unwrap();
     let target = number(slots, "joist_1_5");

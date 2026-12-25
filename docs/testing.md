@@ -94,7 +94,9 @@ node --test v2/tools/walk-gate/walk-gate.test.mjs           # the gate, and the 
 It needs cargo and the workspace's packages (the facts are the repository's own export). It runs on a pull
 request that changes a file under `worlds/templates/` (job `v2-walk`, about 7 minutes), on the nightly's `facts-sim-1`
 leg (`v2/tools/ci.sh`, step `walk-gate`) and as the release gate's V3-walk. A baseline change, better or
-worse, is in the same pull request as the change that moves it, with one line saying why.
+worse, is in the same pull request as the change that moves it, with one line saying why. A change of Eden's own template
+also runs two of its facts tests (job `v2-eden-uses`, about 10 minutes): each water has its punt at its landing, and a medium body
+can use what a standard one can.
 
 ## Crowd gate
 
@@ -595,6 +597,12 @@ the document and every file the build holds come from the local build, through t
 world's config and clock are taken from the page the site sent; the stream, the replica and the models come from the
 real servers, as for any visitor. There is no local world, server or port. Each page is a fresh browser context with no
 stored state, so nobody is signed in. `--dist-before` compares two builds.
+
+**One moment, many runs.** `--keep <dir>` saves what the page loads (its document, the world's state, kinds, models) into a
+folder while a run goes on as usual; `--kept <dir>` answers later runs from there. Every clock of the page and its workers
+then stands at the moment that was kept, so each run shows the same world, on any machine, and the live world is visited
+once. Model files that the folder lacks still come from their real address; anything else it lacks is answered "not
+there" and named. Nothing is sent and no socket is opened. It works with `--dist` as well as with the page as released.
 
 **One page, both sides.** Where the page can flip the look (`window.__soulsLookNext`), both frames and all timings come
 from one page load, off and on in turn. `--reload` loads a page for each side: slower, and the only way to see what the

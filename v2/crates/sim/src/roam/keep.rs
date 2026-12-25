@@ -9,11 +9,14 @@
 use std::cell::Cell;
 
 use replica::pose::Vec3;
-use replica::roam::{self, Change, Moved, ONE, Reading, Rest, Roam, Run, TURN, Walk, unit};
+use replica::roam::{
+    self, APART_MOST, Change, GLIDE, Moved, ONE, Reading, Rest, Roam, Run, TURN, Walk, between,
+    mix, unit,
+};
 use replica::time::Micros;
 
 use super::choose::BOW;
-use super::{Ground, Wants, dist, flat, off_line};
+use super::{Ground, Wants, dist, flat, off_line, within};
 
 /// How far ahead of itself it looks, world time µs.
 pub const AHEAD: Micros = 4_000_000;
@@ -41,6 +44,21 @@ const BETTER: i64 = 100_000;
 const PASSED: i64 = 300_000;
 /// How much way is asked for, in one look, for a way back to its walk, µm: past that its walk is chosen again.
 const BACK_MOST: i64 = 100_000_000;
+/// The longest a thing that stands waits before it turns to go when it is given a walk, µs: each its own time, so many
+/// placed in one moment do not set out as one. With somebody on the way to it there is no such wait.
+const PAUSE: Micros = 2_000_000;
+/// How many clocks (seeds) are looked at for a walk that takes it away from where it stands at once, to a rest like any.
+const CLOCKS: i64 = 32;
+/// How many places compared with somebody's take as long as laying out a walk by one such clock.
+const LAID: usize = 1_000;
+/// It is a rest like any when it is no longer than this, or than its kind's longest, µs: whoever comes back to a walk has
+/// two turns to make there, so for a kind that never rests longer than those next to no clock would do.
+const LIKE_ANY: Micros = 3 * TURN;
+/// A rest nearer than this is where the thing stands already, µm: no two places of a walk are so near.
+const AWAY: i64 = 300_000;
+/// What a new walk's hashes are for.
+const TAG_PAUSE: u64 = 23;
+const TAG_CLOCK: u64 = 24;
 /// How far aside it may go, µm.
 const ASIDE: [i64; 3] = [600_000, 1_000_000, 1_500_000];
 /// Eight ways round, thousandths.
@@ -94,6 +112,18 @@ impl Mover {
         self.ahead.last().copied().unwrap_or(self.at)
     }
 
+    /// Whether it can come to where a thing at `p` that goes at `speed` may be, `for_us` µs from now at the latest.
+    fn can_meet(&self, p: [i64; 2], half: i64, speed: i64, for_us: Micros) -> bool {
+        let both = i128::from(self.speed) + i128::from(speed);
+        let far = (both * i128::from(for_us) / i128::from(ONE)) as i64;
+        within(self.at, p, far + self.room + half)
+    }
+
+    /// Whether it can be here while a thing at `p` that goes at `speed` looks ahead, or is near and may come to it.
+    fn matters(&self, p: [i64; 2], half: i64, speed: i64) -> bool {
+        self.can_meet(p, half, speed, AHEAD) || (self.moves() && within(self.at, p, VISIT_FROM))
+    }
+
     /// The room between it and a thing at `p` `half` µm to each side, `dt` µs from now.
     fn gap(&self, dt: Micros, p: [i64; 2], half: i64) -> i64 {
         dist(self.after(dt), p) - self.room - half
@@ -133,8 +163,15 @@ impl Room {
 
 /// How a thing that is where `at` says does over `until` µs from now. Somebody already on it at the start is counted in
 /// the least room only while the two come nearer still, and in how it ends as everybody is.
-fn room(at: impl Fn(Micros) -> [i64; 2], movers: &[Mover], half: i64, until: Micros) -> Room {
+fn room(
+    at: impl Fn(Micros) -> [i64; 2],
+    movers: &[&Mover],
+    half: i64,
+    until: Micros,
+    ground: &impl Ground,
+) -> Room {
     let here = at(0);
+    ground.compared(movers.len() * (until / MOMENT) as usize);
     let first: Vec<i64> = movers.iter().map(|m| m.gap(0, here, half)).collect();
     let mut room = Room {
         ends: 0,
@@ -158,6 +195,19 @@ fn room(at: impl Fn(Micros) -> [i64; 2], movers: &[Mover], half: i64, until: Mic
     room
 }
 
+/// Whether a thing at `here` that goes at `speed` has anybody of `movers` to look at more closely: without one [`look`]
+/// says [`Look::On`].
+pub fn heeds<'a>(
+    here: [i64; 2],
+    speed: i64,
+    wants: &Wants,
+    movers: impl IntoIterator<Item = &'a Mover>,
+) -> bool {
+    let fast = wants.hurry.max(speed);
+    let mut all = movers.into_iter();
+    all.any(|m| m.matters(here, wants.half, fast))
+}
+
 /// Whether, and how, the thing on `moved` at world time `t` makes way for `movers`.
 pub fn look(
     moved: &Moved,
@@ -169,27 +219,29 @@ pub fn look(
     let now = moved.at(t);
     let here = flat(now.at);
     let half = wants.half;
-    // Nobody can be here in the time it looks ahead, and nobody near comes to it.
-    let matters = |m: &Mover| {
-        let speed = i128::from(m.speed) + i128::from(wants.hurry.max(now.speed));
-        let far = (speed * i128::from(AHEAD) / i128::from(ONE)) as i64;
-        m.gap(0, here, half) <= far || (m.moves() && dist(m.at, here) <= VISIT_FROM)
-    };
-    if !movers.iter().any(matters) {
+    if !heeds(here, now.speed, wants, movers) {
         return Look::On;
     }
-    let as_it_goes = room(|dt| flat(moved.at(t + dt).at), movers, half, AHEAD);
+    let fast = wants.hurry.max(now.speed);
+    // Whoever cannot come to it while a plan is followed is no part of any.
+    let near = |for_us| -> Vec<&Mover> {
+        let meets = |m: &&Mover| m.can_meet(here, half, fast, for_us);
+        movers.iter().filter(meets).collect()
+    };
+    let goes = |dt| flat(moved.at(t + dt).at);
+    let as_it_goes = room(goes, &near(AHEAD), half, AHEAD, ground);
     // One it waits for already, or is about to, is waited for.
     let waits = moved.change.as_ref().and_then(Change::waits).unwrap_or(t);
     let visitor = movers.iter().find(|m| {
         m.moves()
-            && dist(m.ends(), here) <= VISIT
-            && dist(m.at, here) <= VISIT_FROM
+            && within(m.ends(), here, VISIT)
+            && within(m.at, here, VISIT_FROM)
             && waits < t + comes_in(m) + ONE
     });
     if as_it_goes.clear() && visitor.is_none() {
         return Look::On;
     }
+    let near = near(WEIGHED);
     let begins = beginning(&now, t, ground);
     let stands = begins.stands();
     let mut best: Option<(Room, Change)> = None;
@@ -211,8 +263,16 @@ pub fn look(
             hurries: true,
             sees: None,
         });
+        // It sets out before it has glided out: straight across that corner is open ground too.
+        let across = || {
+            let on = c.read(t + GLIDE).map_or(to, |r| r.at);
+            ground.way(now.at, flat(on)).is_some()
+        };
+        if c.glide > 0 && to != stands && !across() {
+            continue;
+        }
         let at = |dt| flat(c.read(t + dt).map_or(to, |r| r.at));
-        let room = room(at, movers, half, WEIGHED);
+        let room = room(at, &near, half, WEIGHED, ground);
         if best.as_ref().is_none_or(|(b, _)| room > *b) {
             best = Some((room, c));
         }
@@ -245,9 +305,11 @@ pub fn look(
         i128::from(sees[0]) - i128::from(to.x),
         i128::from(sees[1]) - i128::from(to.z),
     ]));
-    match rejoin(c, &moved.roam, wants, movers, ground) {
-        Some(c) => Look::Change(c),
-        None => Look::Lost,
+    match rejoin(c, [moved.roam.clone()], wants, movers, ground) {
+        Some(Moved {
+            change: Some(c), ..
+        }) => Look::Change(c),
+        _ => Look::Lost,
     }
 }
 
@@ -295,7 +357,7 @@ fn beginning(now: &Reading, t: Micros, ground: &impl Ground) -> Change {
         facing: now.facing,
         heads: now.heads,
         glide: now.speed,
-        went: now.went,
+        went: now.went.min(APART_MOST),
         runs: Vec::new(),
         last: now.facing,
     };
@@ -315,15 +377,17 @@ fn past(movers: &[Mover], a: Vec3, c: Vec3, half: i64) -> bool {
     })
 }
 
-/// `change` with its way back to `roam`: to the first rest it can be at while the thing rests there, straight from where
-/// its runs end or by where it began, through nobody of `movers` who stands.
+/// `change` with its way back to a walk: to the first rest it can be at while the thing rests there, straight from where
+/// its runs end or by where it began, through nobody of `movers` who stands. The walk is the first of `roams`, all of the
+/// same places, on which that is elsewhere than where its runs end and it stands there no longer than it ever rests (or than
+/// [`LIKE_ANY`]); or the one nearest to that.
 fn rejoin(
     change: Change,
-    roam: &Roam,
+    roams: impl IntoIterator<Item = Roam>,
     wants: &Wants,
     movers: &[Mover],
     ground: &impl Ground,
-) -> Option<Change> {
+) -> Option<Moved> {
     let begins = change.stands();
     let from = change.runs.last().map_or(begins, |r| r.to);
     let run = |to: Vec3| Run {
@@ -347,57 +411,98 @@ fn rejoin(
     let mut round = None;
     // The same few places come again and again: each asked once.
     let mut by: Vec<(Vec3, Option<Vec<Run>>)> = Vec::new();
-    for rest in roam.rests(change.since) {
-        let known = by.iter().position(|(p, _)| *p == rest.at);
-        let k = known.unwrap_or_else(|| {
-            let runs = if reaches(from, rest.at) {
-                Some(vec![run(rest.at)])
-            } else if *round.get_or_insert_with(|| reaches(from, begins))
-                && reaches(begins, rest.at)
-            {
-                Some(vec![run(begins), run(rest.at)])
-            } else {
-                None
-            };
-            by.push((rest.at, runs));
-            by.len() - 1
-        });
-        let Some(runs) = &by[k].1 else { continue };
-        let mut c = change.clone();
-        c.runs.extend(runs);
-        c.last = rest.facing;
-        if c.until() <= rest.until - TURN {
-            let early = rest.from - c.until();
-            if let Some(last) = c.runs.last_mut() {
-                last.stay = early.max(0);
+    let mut back = |roam: &Roam| {
+        for rest in roam.rests(change.since) {
+            let known = by.iter().position(|(p, _)| *p == rest.at);
+            let k = known.unwrap_or_else(|| {
+                let runs = if reaches(from, rest.at) {
+                    Some(vec![run(rest.at)])
+                } else if *round.get_or_insert_with(|| reaches(from, begins))
+                    && reaches(begins, rest.at)
+                {
+                    Some(vec![run(begins), run(rest.at)])
+                } else {
+                    None
+                };
+                by.push((rest.at, runs));
+                by.len() - 1
+            });
+            let Some(runs) = &by[k].1 else { continue };
+            let mut c = change.clone();
+            c.runs.extend(runs);
+            c.last = rest.facing;
+            if c.until() <= rest.until - TURN {
+                let stays = dist(flat(rest.at), flat(from)) < AWAY;
+                let stands = rest.until - (c.until() - TURN);
+                let early = rest.from - c.until();
+                if let Some(last) = c.runs.last_mut() {
+                    last.stay = early.max(0);
+                }
+                return Some((c.load().ok()?, (stays, stands)));
             }
-            return c.load().ok();
+        }
+        None
+    };
+    // The best so far, by whether it stays where it stands and how long it then stands at one place.
+    let mut best: Option<((bool, Micros), Moved)> = None;
+    for roam in roams {
+        let Some((change, does)) = back(&roam) else {
+            continue;
+        };
+        if best.as_ref().is_none_or(|(b, _)| does < *b) {
+            let change = Some(change);
+            best = Some((does, Moved { roam, change }));
+        }
+        if !does.0 && does.1 <= wants.rest[1].max(LIKE_ANY) {
+            break;
         }
     }
-    None
+    best.map(|(_, moved)| moved)
 }
 
-/// The change that takes a thing that is as `now` at `t` onto the walk `roam`: by `first`, when it does not stand on the
-/// walk's ground and that is the ground beside it. `None` when none of its places can be walked to straight, past
+/// The thing that is as `now` at `t` taken onto the walk `roam`, just chosen for it: by `first`, when it does not stand on
+/// the walk's ground and that is the ground beside it. `None` when none of its places can be walked to straight, past
 /// everybody of `movers` who stands.
+///
+/// It turns to go within [`PAUSE`], and at once when somebody walks who can be here within [`AHEAD`]. A walk is read from the world's time, so it may be most of a minute from coming by
+/// where the thing stands: then the same places are given another clock ([`CLOCKS`]), here, before the walk is written.
 pub fn onto(
     now: &Reading,
     t: Micros,
     first: Option<Vec3>,
-    roam: &Roam,
+    roam: Roam,
     wants: &Wants,
     movers: &[Mover],
     ground: &impl Ground,
-) -> Option<Change> {
+) -> Option<Moved> {
+    let walk = roam.walk().clone();
     let mut change = beginning(now, t, ground);
-    change.runs.extend(first.map(|to| Run {
+    let run = |to: Vec3, stay: Micros| Run {
         to,
         speed: wants.speed,
-        stay: 0,
+        stay,
         hurries: false,
         sees: None,
-    }));
-    rejoin(change, roam, wants, movers, ground)
+    };
+    let goes = walk.places.len() > 1;
+    let here = flat(now.at);
+    let comes = |m: &Mover| m.speed > 0 && m.can_meet(here, wants.half, 0, AHEAD);
+    if goes && now.speed == 0 && !movers.iter().any(comes) {
+        let pause = between(mix(walk.seed, 0, 0, TAG_PAUSE), 0, PAUSE);
+        change.runs.push(run(change.stands(), pause));
+    }
+    change.runs.extend(first.map(|to| run(to, 0)));
+    let clocks = if goes { CLOCKS } else { 1 };
+    let others = (1..clocks).filter_map(|k| {
+        ground.compared(LAID);
+        let walk = Walk {
+            seed: roam::seed(mix(walk.seed, k, 0, TAG_CLOCK)),
+            ..walk.clone()
+        };
+        walk.load().ok()
+    });
+    let roams = std::iter::once(roam).chain(others);
+    rejoin(change, roams, wants, movers, ground)
 }
 
 /// Whether a thing on `moved` may go on for the next `for_s` µs from `t` on: that much of its way, straight, is open
@@ -457,12 +562,19 @@ pub fn stands(
 
 /// When it looks again, µs from now, at `here` among `movers`, none of whom goes faster than `fastest`: somebody far away
 /// costs nothing.
-pub fn next_look(here: [i64; 2], movers: &[Mover], wants: &Wants, fastest: i64) -> Micros {
-    let near = movers
-        .iter()
-        .map(|m| m.gap(0, here, wants.half))
-        .min()
-        .unwrap_or(i64::MAX / 4);
+pub fn next_look<'a>(
+    here: [i64; 2],
+    movers: impl IntoIterator<Item = &'a Mover>,
+    wants: &Wants,
+    fastest: i64,
+) -> Micros {
+    let mut near = i64::MAX / 4;
+    for m in movers {
+        // Most are farther than the nearest so far.
+        if within(m.at, here, near + m.room + wants.half) {
+            near = near.min(m.gap(0, here, wants.half));
+        }
+    }
     let speed = i128::from(fastest.max(1)) + i128::from(wants.hurry);
     let free = i128::from(near) * i128::from(ONE) / speed - i128::from(AHEAD);
     (free as i64).clamp(OFTEN, SELDOM)

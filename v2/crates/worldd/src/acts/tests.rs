@@ -35,6 +35,30 @@ fn i9767_the_first_of_equally_near_places_is_the_same_in_any_order() {
     assert_eq!(nearest_even(&unknown, 0), (&unknown[0], false));
 }
 
+/// #10498: a slot none of whose places is free is passed over for another; where there is no other it counts as taken,
+/// with nothing said to lie in the way.
+#[test]
+fn i10498_a_slot_with_no_free_place_is_passed_over() {
+    let of = |text: &str| replica::rules::json::parse(text).unwrap();
+    let entry = of(
+        r#"{ "slots": { "near": { "admits": "thing", "at_mm": [0, 0, 0], "most": 100 },
+        "far": { "admits": "thing", "at_mm": [2000, 0, 0] } } }"#,
+    );
+    let take = of(
+        r#"{ "type": "slot", "select": { "of": "free_slots", "in": "this", "order": "nearest", "rank": 1 } }"#,
+    );
+    let id = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
+    let tree = Tree::start(id, Name::new("souls:zone").unwrap());
+    let pick = |shut: &[(u64, Shut)]| {
+        let refuses = |s: u64| shut.iter().find(|(n, _)| *n == s).map(|(_, why)| *why);
+        free_place_of(&tree, id, &entry, &take, (None, 0), &refuses)
+    };
+    assert_eq!(pick(&[]), Ok("near".to_owned()));
+    assert_eq!(pick(&[(1, Shut::Full)]), Ok("far".to_owned()));
+    let no = pick(&[(1, Shut::Full), (2, Shut::Unfit)]).unwrap_err();
+    assert_eq!((no.taken, no.unfit, no.blocked), (true, true, None));
+}
+
 fn seating_entry(kind: &str) -> Json {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../content/kinds/seating")
@@ -405,6 +429,7 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
             door: None,
             ring: None,
             aim: None,
+            taken: None,
         },
     };
     let line = FormQuestion {
@@ -560,6 +585,7 @@ fn form_answers_reject_old_generation_map_and_cancelled_order() {
         door: None,
         ring: None,
         aim: None,
+        taken: None,
     };
     planning.ask(key, body, question(Vec3::ZERO), &map);
     let old = FormAnswer {
@@ -611,6 +637,77 @@ fn form_answers_reject_old_generation_map_and_cancelled_order() {
     );
 }
 
+/// #10418: a way whose answer was lost to [`WAY_LOST_MOST`] maps in a row is one the next map waits for, until it is
+/// found; a way asked for anew is not, nor one asked for again on the same map.
+#[test]
+fn i10418_a_way_lost_to_many_maps_is_waited_for() {
+    let generated = testworld::generate(1, 0).unwrap();
+    let imported = import_eden::load(&generated.text).unwrap();
+    let ground = imported.nodes["ground"];
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let town = Town::new(imported.tree, ground, Doors::new(header, imported.rules, 0)).unwrap();
+    let id = Id::new(Scope([0xc9; 16]), 1).unwrap();
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let at = Vec3::new(0, 0, 40_000_000);
+    let body = town.surfaces[&ground]
+        .place(id, frame, at, Quat::IDENTITY)
+        .unwrap();
+    let key = FormKey {
+        body: id,
+        intent: Id::new(Scope([0xc9; 16]), 2).unwrap(),
+        stage: 1,
+        step: 2,
+        kind: FormKind::Walk,
+    };
+    let walk = |x| FormQuery::Walk {
+        node: ground,
+        at: Vec3::new(x, 0, 0),
+        reach: 0,
+        door: None,
+        ring: None,
+        aim: None,
+        taken: None,
+    };
+    let most = WAY_LOST_MOST;
+    let maps: Vec<_> = (0..2 * most + 2)
+        .map(|_| Arc::new(town.versions.clone()))
+        .collect();
+    let mut planning = Planning::default();
+    let asks = |planning: &mut Planning, map: usize, x: i64| {
+        let found = planning.ask(key, body, walk(x), &maps[map]).is_some();
+        (found, planning.asked(&maps[map]).len())
+    };
+    assert_eq!(asks(&mut planning, 0, 0), (false, 0), "asked anew");
+    assert_eq!(asks(&mut planning, 0, 1), (false, 0), "on the same map");
+    for lost in 1..most {
+        assert_eq!(asks(&mut planning, lost, 1), (false, 0), "{lost} lost");
+    }
+    assert_eq!(asks(&mut planning, most, 1), (false, 1), "{most} lost");
+    let way = planning.asked(&maps[most])[0];
+    assert!(planning.waits(&way));
+    // Its time is over and it isn't found: the maps after it do not wait each, only the one after as many again.
+    planning.late(&[way]);
+    assert_eq!(planning.asked(&maps[most]).len(), 0);
+    for lost in 1..most {
+        let map = most + lost;
+        assert_eq!(asks(&mut planning, map, 1), (false, 0), "{lost} lost again");
+    }
+    assert_eq!(asks(&mut planning, 2 * most, 1), (false, 1));
+    let way = planning.asked(&maps[2 * most])[0];
+    let answer = FormAnswer {
+        generation: way.1,
+        map: Arc::clone(&maps[2 * most]),
+        result: FormResult::Walk(Ok(Vec::new())),
+    };
+    planning.receive(BTreeMap::from([(key, answer)]));
+    assert!(!planning.waits(&way), "found");
+    assert_eq!(asks(&mut planning, 2 * most, 1), (true, 0));
+    assert_eq!(asks(&mut planning, 2 * most + 1, 1), (false, 0), "anew");
+}
+
 /// S8: a form's walk question ("where to stand near this thing", C7's 95 % of the planner at 750 agents) is queued
 /// by its form every tick until answered, and sent to the planner once while that request is out: counted over ten
 /// ticks with the batches not taken, once more after its batch was taken without the answer; a new generation (the
@@ -649,6 +746,7 @@ fn s8_a_form_walk_question_is_sent_once_while_it_is_out() {
         door: None,
         ring: None,
         aim: None,
+        taken: None,
     };
     let mut planning = Planning::default();
     let mut out = BTreeMap::new();
@@ -721,6 +819,7 @@ fn s8_an_answered_form_walk_question_is_not_sent_again_before_its_form_reads_it(
         door: None,
         ring: None,
         aim: None,
+        taken: None,
     };
     let mut planning = Planning::default();
     let (mut out, mut answers, mut sent) = (BTreeMap::new(), BTreeMap::new(), 0);
@@ -5968,4 +6067,95 @@ fn a_thing_the_world_moves_is_found_where_its_walk_has_it() {
     }
     assert!(far > 2 * M, "it goes somewhere: {far}");
     assert_eq!(world_at(&tree, thing), Some(still));
+}
+
+/// #10179: and one that lives upstairs in a building that stands turned: its walk is kept in its floor's frame, and an act on
+/// it, a walk to it and what is near have it where that is in the world.
+#[test]
+fn a_thing_the_world_moves_upstairs_is_found_where_its_walk_has_it() {
+    use replica::effects::Cause;
+    use replica::roam::{F_ROAM, Moved, Walk};
+    const M: i64 = 1_000_000;
+    let im = import_eden::load(&testworld::generate(1, 0).expect("the test world").text)
+        .expect("the test world loads");
+    let header = import_eden::header(im.nodes["world"], &im.rules).expect("a header");
+    let mut tree = im.tree;
+    let (floor, room) = (im.nodes["building/floor-1"], im.nodes["building/r1b"]);
+    let of = |tree: &Tree, id: Id| tree.handle(id).expect("a node");
+    let lies = xform_to(&tree, of(&tree, floor), tree.root()).expect("in the world");
+    let at = (tree.node(of(&tree, room)).unwrap().place())
+        .unwrap()
+        .position;
+    let walk = Walk {
+        places: vec![at, Vec3::new(at.x + 2 * M, at.y, at.z + M)],
+        speed: 250_000,
+        rest: [3 * M, 9 * M],
+        bow: 150_000,
+        seed: 7,
+    };
+    let set = crate::carrier::set(room, F_ROAM, walk.to_value());
+    let mut effect =
+        crate::carrier::entry(&tree, room, vec![set], M, Cause::World, Actor::World).unwrap();
+    effect.envelope.sequence = tree.next();
+    let part = replica::encode::Value::Map(BTreeMap::from([
+        (1, replica::encode::Value::Bytes(header.hash().to_bytes())),
+        (2, replica::encode::Value::Array(vec![effect.to_value()])),
+    ]));
+    let bytes = replica::encode::encode(&part).unwrap();
+    tree.apply(&header, &replica::effects::Part::read(&bytes).unwrap())
+        .unwrap();
+    let moved = Moved::of(tree.node(of(&tree, room)).unwrap().fields()).expect("the walk reads");
+    let kinds = Json::Obj(Vec::new());
+    let still = world_at(&tree, room).unwrap();
+    // To the rounding of two turns, um.
+    let same = |a: Vec3, b: Vec3| {
+        let d = a.minus(b).unwrap();
+        d.x.abs().max(d.y.abs()).max(d.z.abs()) <= 3
+    };
+    let mut far = 0;
+    for now in (0..300).map(|s| 1_000 * M + s * M) {
+        let want = lies.point(moved.at(now).at).unwrap();
+        let is = node_where(&tree, &kinds, room, now).unwrap();
+        assert!(same(is, want), "{is:?} {want:?}");
+        let step = running_step(&tree, &kinds, room, now).unwrap_or(Vec3::ZERO);
+        assert!(
+            same(still.plus(step).unwrap(), want),
+            "{step:?} to {want:?}"
+        );
+        if now % (50 * M) == 0 {
+            let here = Here::of(&tree, &kinds, now);
+            let h = of(&tree, room);
+            assert!(here.near(want).any(|(n, p)| *n == h && same(*p, want)));
+        }
+        far = far.max((want.x - still.x).abs() + (want.z - still.z).abs());
+    }
+    assert!(far > M, "it goes somewhere: {far}");
+}
+
+/// #10423: a walk ended with nobody in its way who could step aside names a next step, whoever or whatever stopped it.
+#[test]
+fn i10423_a_walk_stopped_by_no_walker_says_what_to_do_next() {
+    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let (a, b) = (id(5), id(6));
+    let show = replica::world_model::show;
+    let one = stopped_by(&[Some(a)], "a post");
+    assert!(
+        one.starts_with(&format!("{} is in the way, in its place", show(a))),
+        "{one}"
+    );
+    let two = stopped_by(&[Some(a), Some(b)], "a post");
+    assert!(
+        two.starts_with(&format!("{} and {} are in the way", show(a), show(b))),
+        "{two}"
+    );
+    let hidden = stopped_by(&[None], "a post");
+    assert!(hidden.starts_with("somebody is in the way"), "{hidden}");
+    let thing = stopped_by(&[], "a post");
+    assert!(thing.starts_with("a post; "), "{thing}");
+    for words in [one, two, hidden, thing] {
+        assert!(
+            words.contains("; next: walk to another point first"),
+            "{words}"
+        );
+    }
 }

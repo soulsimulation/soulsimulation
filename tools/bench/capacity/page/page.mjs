@@ -59,15 +59,24 @@ wire.initSync({ module: readFileSync(join(REPLICA_PKG, 'replica_bg.wasm')) });
 async function thingsOf({ world, page }) {
   const route = Object.values(JSON.parse(readFileSync(join(world.dir, 'routes.json'), 'utf8')).worlds)[0], base = new URL(route.stream, page);
   const file = async (f) => { const r = await fetch(new URL(f, base)); if (!r.ok) throw new Error(`${f}: ${r.status}`); return new Uint8Array(await r.arrayBuffer()); };
-  let p = null;
-  for (let i = 0; i < 240 && !(p?.generation && (p.newest ?? -1) >= 0); i++) { p = await file('pointer').then((b) => JSON.parse(wire.readPointer(b)), () => null); if (!(p?.newest >= 0)) await sleep(500); }
-  if (!(p?.newest >= 0)) throw new Error(`the stream at ${base} has no first part`);
-  const player = wire.StreamPlayer.fromBaseline(await file(`../../../headers/${p.header}`), await file(`g/${p.generation}/baseline`));
-  for (let n = 0; n <= p.newest; n++) player.playDeferred(await file(`g/${p.generation}/${n}`));
+  // A new world has nothing in it before its import, which is in the first part, or, for a large world, in the next
+  // generation's baseline.
+  const look = async () => {
+    const p = JSON.parse(wire.readPointer(await file('pointer')));
+    if (!p.generation) return null;
+    const player = wire.StreamPlayer.fromBaseline(await file(`../../../headers/${p.header}`), await file(`g/${p.generation}/baseline`));
+    try {
+      for (let n = 0; n <= (p.newest ?? -1); n++) player.playDeferred(await file(`g/${p.generation}/${n}`));
+      const snapshot = player.snapshot();
+      return cbor(snapshot).length > 1 ? snapshot : null;
+    } finally { player.free(); }
+  };
+  let snapshot = null, why = 'it is empty';
+  for (let i = 0; i < 240 && !snapshot; i++) { snapshot = await look().catch((e) => { why = e.message; return null; }); if (!snapshot) await sleep(500); }
+  if (!snapshot) throw new Error(`the stream at ${base} shows no world: ${why}`);
   // a thing of the import keeps its old id (its field 1): where it stands is in the facts the world was seeded from
   const where = new Map(JSON.parse(readFileSync(join(world.dir, 'genesis.facts.json'), 'utf8')).things.filter((t) => t.parent === null).map((t) => [t.id, t.world]));
-  const out = cbor(player.snapshot()).flatMap((n) => { const origin = n.get(6)?.get?.(1), at = origin instanceof Uint8Array ? where.get(Buffer.from(origin).toString('utf8')) : undefined; return at ? [{ id: idText(n.get(1)), pos: at }] : []; });
-  player.free();
+  const out = cbor(snapshot).flatMap((n) => { const origin = n.get(6)?.get?.(1), at = origin instanceof Uint8Array ? where.get(Buffer.from(origin).toString('utf8')) : undefined; return at ? [{ id: idText(n.get(1)), pos: at }] : []; });
   return out;
 }
 /** The seeded Souls' grants, given back to the gateway: the directory of a local world writes the file with its own only. */

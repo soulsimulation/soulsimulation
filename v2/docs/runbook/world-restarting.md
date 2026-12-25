@@ -48,8 +48,9 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
 - **A low disk** (`disk.low`, #2806 follow-up). Before the disk is full: under `WORLDD_DISK_LOW_BYTES` (1 GiB) or
   `WORLDD_DISK_LOW_PCT` (5 %) free, the world says `worldd: disk.low: …` once, with what it sheds, and `health.json`
   has `"disk":{"state":"low",…}`; `disk.low cleared` once it is back past both by a tenth. Nothing is refused. With
-  a store, the compactor gives back the log's bytes the store holds once 1 MiB has passed every reader; with none,
-  nothing is shed and the line says so. What to do: [operations](../../../docs/operations.md) (low disk).
+  a store, the compactor gives back the log's bytes the store holds once 1 MiB has passed every reader (the shipper
+  moves its mark as often then, #10460); with none, nothing is shed and the line says so. What to do:
+  [operations](../../../docs/operations.md) (low disk).
 - **A world with no entries** (#9483). A start that finds no `entries/` in the world's folder never refuses. When
   `entries.before` holds exactly the set the world last served (`entries.served` keeps its digest), it puts that back and
   says it once: `worldd: entries.put-back`. Otherwise it moves nothing and runs without those kinds: it says `worldd:
@@ -57,22 +58,36 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   "do":"…"}` with the command to run while the world is stopped. The field is gone at the first start with entries.
   This is decided: a world that stays down is worse than one with a hole. Its things of those kinds keep what the world
   has recorded of them, an act or edit that needs their rules is refused, and they are whole again with the entries.
+- **An entry file that can't be read** (#10016). The start passes it over, says `worldd: entries.unread: <file>: <why>`
+  for each, and `health.json` has `"entries":{"state":"unread","files":<n>,"do":"…"}`. Its kind is as one of a world
+  with no entries, above, and every other kind is served. Bring the file back from a backup while the world is stopped;
+  the field is gone at the first start that reads them all.
+- **An entry taken out on purpose.** What it kept from view stays so, and each start names such kinds
+  (`worldd: entries.shown: …`). To show such a kind again, put an entry for it back into the stopped world's `entries/`,
+  without the `closed` section and with no `audience` on its state fields, and start the world.
 - **A world on an old library entry** (#7412). `health.json` has `"entries_held":[{"kind":"…","why":"…"}]` for each kind
-  whose new entry the last deploy, or the last `entries take`, did not give the world, and `"entries_pinned":<n>` for a
-  fork, whose start pins its own. The world runs well on what it has. The reason says what holds it: a value on that many
-  things, or an entry of the world's own that reads it. Neither field: the world is on the release's entries, or a deploy or
-  a rollback put its entries back, and then what it holds is asked again at the next stage. The list is the last
-  stage's: after a deploy that staged and did not swap, or rolled back and left the entries, a start shows it until the
-  next stage. A deploy or a rollback that put the world's entries back (#9512) removes it, a fork's count with it, and
-  says `entries: entries.held removed`: the world is then on its earlier entries, whole or for the kinds that rollback
-  named.
-- **A changed entry file in a world made from a template** (#10024). Such a world's `boot` names each entry file it was made
-  with by its hash. A start that finds one changed or gone looks for the same bytes in the world's `entries.before`, the
-  machine's templates and the ones set aside beside them, puts the file back and says so: `worldd: entries.mended: <file>:
-  …`. The changed file is kept in the world's `entries.damaged/`, under the time of that start. Nothing is to be done; the
-  folder may be removed once somebody has looked at it. Without such a copy the start is refused,
-  `served-fork-support-mismatch`, with the file's name: bring the world's entries back from a backup
-  ([restore the stores](restore-stores.md)), then start it.
+  whose new entry the last deploy, or the last `entries take`, did not give the world. The world runs well on what it
+  has. The reason says what holds it: a value on that many things, or an entry of the world's own that reads it; in a
+  world made from a template also a kind that would get another hash, or an entry somebody else changed (#10234). No such
+  field: the world is on the release's entries, or a deploy or a rollback put its entries back, and then what it holds
+  is asked again at the next stage. The list is the last stage's: after a deploy that staged and did not swap, or rolled
+  back and left the entries, a start shows it until the next stage. A deploy or a rollback that put the world's entries
+  back (#9512) removes it and says `entries: entries.held removed`: the world is then on its earlier entries, whole or
+  for the kinds that rollback named.
+- **A changed entry file in a world made from a template** (#10024). Such a world's `boot` names each entry file it was
+  made with by its hash, and `entries.made/changes` each text a release put in its place since (#10234). A start that
+  finds one that is neither, or gone, looks in the world's `entries.made/left/`, `entries.made/` and `entries.before`,
+  the machine's templates and the ones set aside beside them: first for a text a release put there, by its hash and the
+  last first, then for the bytes `boot` names. It puts the file back and says so: `worldd: entries.mended: <file>: …`.
+  A file put back that a release had changed keeps the rule that stood for its kind (`entries.made/stood`), until the
+  next release or an operator gives it another text. The changed file is kept in the world's `entries.damaged/`, under
+  the time of that start.
+  Nothing is to be done; the folder may be removed once somebody has looked at it. Without such a copy the start is
+  refused, `served-fork-support-mismatch`, with the file's name: [restore](restore.md) the newest backup into a new folder,
+  copy only the named files from its `entries/` into the stopped world, and start the world. A file from before a
+  release goes by its own words: it shows again what that release closed, until a release changes it. A file a release
+  added, which `boot` does not name, is never put back: changed by hand, it is served as it is, and no release changes it
+  (`entries.changed-here`).
 - **A full disk** (O10, #2806). The running world exits 87 at the first write the disk refuses; nothing unwritten
   was acknowledged. Its restart waits for room before it writes anything: `worldd: disk.full: <free> bytes free under
   the world, <need> to start (<short> short); the start waits for room` (`need` is 4 MiB and the largest checkpoint's
@@ -106,6 +121,9 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   the claim or of an unforked world's archive open (`restart-gap`, another writer's claim, a record that does not
   decode) ends the process by name, `worldd serve: <refusal>`, as before; the unit restarts it and a deploy's canary
   fails `canary.exited`.
+- **`restart-gap` ends a start:** this folder is older than the store, which holds records the folder lacks. Start the
+  world from its newest folder, or run `ops world-restore` ([restore.md](restore.md)) into a new, empty one. Never
+  `world-aside` for this: it would move the newer history aside.
 - **A degraded public stream** (R12). When the public stream cannot recover from the store (refused or out of reach
   after its patient tries), the world does not exit: it serves its Souls with no viewers (no `views/world.json`) and
   tries again after 1, 2, 4 … s, then every 60 s, until the store answers. The journal says `worldd: the public
@@ -137,7 +155,8 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   the world asks to sleep) at the end itself: an address no earlier generation has, so a cache that kept the old
   stream holds nothing under it. Viewers start again from its baseline. A stream refused again before any start
   recovered it is not set aside a second time within a day (`worldd: the public stream is not set aside:
-  stream-anew-again`): the world stays degraded as above, and both chains are there to look at. A build from before
+  stream-anew-again`): the world stays degraded as above, and both chains are there to look at. One begun by a start
+  that kept other things from view than this start does is (`hides` in the record). A build from before
   this rule that starts between the set-aside and the first generation refuses as it refused the stream (it finds
   the store's copy of the chain, or a pointer and no chain: `stream-recovery-missing`); after it, it finds an
   ordinary chain.
@@ -232,11 +251,12 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   the minute that object ends in. The journal says `worldd: the archiver ended, the world goes on: <fault>; …, it
   begins anew in <ms> ms`, then `the archive caught up`; `health.json` says `behind` meanwhile. Every other refusal
   says that the history does not fit together (`archive-gap`, `archive-missing`, `archive-hash`, `archive-crc`, a
-  record this build does not read, …) or that another process holds the claim (`claim-taken`). It ends the archiver
-  for good with `"state":"stopped"` and its fault, nothing is written past it, and the log on the disk is no longer
-  cut. A restart meets the same bytes, and a world that is no fork may end at its start on them: look at the named
-  object first ([alerts.md](alerts.md), `archive`). `"faults"` and `"last_fault"` in `"archive"` count what held the
-  archiver up since the world's start, and stay once it is `current`.
+  record this build does not read, `archive-source-mismatch`: the log's record of that number is not the one that is
+  archived ([what to do](#an-archive-that-is-not-the-logs)), …) or that another process holds the claim (`claim-taken`). It ends the archiver for good with
+  `"state":"stopped"` and its fault, nothing is written past it, and the log on the disk is no longer cut. A restart
+  meets the same bytes, and a world that is no fork may end at its start on them: look at the named object first
+  ([alerts.md](alerts.md), `archive`). `"faults"` and `"last_fault"` in `"archive"` count what held the archiver up
+  since the world's start, and stay once it is `current`.
 - **A world's writes wait for their answer by their size.** A write's body is sent once the connection's buffer holds
   it, so a large object's tail may still be on the wire while the answer is awaited: a world's store waits 5 s for a
   write's answer, plus 1 s per MiB sent. A small write that is not answered is still found within 5 s.
@@ -249,10 +269,22 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   that recovers from the store alone (no `stream-backup/`) cuts no part where the store's chain ends. Its first cut,
   once the world has moved past the recovered cursor, starts a new generation whose baseline holds those records, so
   it does not cut a part again at an address viewers may hold. If the store was behind, the parts it lacked are a gap
-  in the stream's history. One case is left: a generation's address is its baseline's digest, and the stream is
-  deterministic, so if the old machine's lost tail rolled over at the very cursor the new machine first moves to, the
-  two generations' addresses match. Salting the address with the takeover epoch would fix that; it is a format change,
-  follow-up R16.
+  in the stream's history.
+  **One case is left.** A generation's address is its baseline's digest, and the same records make the same baseline. So
+  the new machine's generation has the address of one the lost machine had begun, with other parts after it, when all
+  of this comes together: the machine is lost with its spool; the end of its log is lost too; the store's head still
+  names the generation before; and the new machine begins its generation at the very record the lost one did. Mostly
+  that takes a lost tail that rolled over just there. In two places it is likelier, as the first cut itself begins a
+  generation: in the first seconds of a new world of 1,000 things or more (#10394), and in the seconds after a world's
+  ground grew past 1.5 km a side (#10197), each until the backup has put the new generation's head.
+  - **What one sees:** nothing in the journal or in `health.json`. A page that gets one of the lost machine's parts from
+    a cache refuses it, takes the generation once more, and then stands still at what it could play. A page whose cache
+    holds none of them is well.
+  - **What ends it:** the world's next generation, after 240 parts (about 2 minutes of a busy world, longer where little
+    happens). Those pages then go on by themselves.
+  - **What an operator can do:** wait for that. There is no command that begins a generation by hand.
+  - A mark of the machine in the baseline would close it. Every reader in use refuses a baseline with a field more, so
+    that waits for the next change of the baseline's format.
 - **`"stream_backup":{"state":"fenced"}`** means the store's chain head is another writer's: an older instance of
   this world still running beside a newer one (on this machine or another). The fenced one never writes over it
   and stops backing up for good; its viewers are unaffected. Stop the instance that should not be running. If the
@@ -308,6 +340,73 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   kept, in use growing by more than the archive's `open_bytes` is a leak. A release does not install `worldd@.service` (its move ships only the directory's and the origin's
   units): the install does (`install-v2.yml` apply, [install](install.md)), and a world takes the unit's environment at
   its next start.
+
+## An archive that is not the log's
+
+A world's archive holds its log's records again, packed and numbered. `archive-source-mismatch` says that one of them
+is not the log's: the archive is of another life of the world, as after a restore that ended before the archive did.
+The world runs, writes no history, and never cuts its log. A restart mends nothing. `ops` is the release's
+(`/var/lib/souls/releases/<sha>/bin/ops`); it reads the store from `$WORLDD_STORE` or `$DIRECTORY_STORE_URL`, with the
+settings the machine's worlds start with, and the world's store generation from its folder.
+
+**Look.** `ops archive-compare <instance> --dir <the world's folder>` reads the archive and the shipped log from record 0
+and compares them, record by record, as far as the archive reaches. It writes nothing and the world may run meanwhile; a
+read-only key is enough. It reads as much as the world has ever logged, 16 pieces at once, and says once a minute
+how far it is: reckon with two to three minutes for each day the world has run (9,400 pieces, about a day, took 137 s from
+a stand-in store that answers after 0.14 s; not measured on a real world). It ends with 0 and `the archive's <n> closed
+parts are the log's` (a fork's: records), or with 1 and why:
+
+| it says | what to do |
+|---|---|
+| `archive-source-mismatch` | the first record that differs, and its object: make the archive again, below |
+| `archive-hash`, `archive-crc`, `archive-missing`, `archive-gap` | an object is damaged or gone: the same |
+| `archive-ahead` | the archive holds records the shipped log lacks. A running world: compare again a minute later. A stopped one: its last records may not have been shipped, and nothing else holds them, so keep both as they are and file an issue |
+| `archive-remake-unfinished` | a remake was cut off: run it again. First make sure that none still runs |
+| `log-ends-early` | a piece of the shipped log is missing: the log ends before its mark, the last record the world's directory record says is stored. Neither command goes on. Keep both as they are and file an issue |
+| `archive-head-missing` | the archive has no head (or, a fork's, not its base), but objects of it or a copy put aside are there. When it names a copy: make the archive again by it, below. Else keep all of it as it is and file an issue |
+| `archive-bad` | the archive's head, or the mark of a remake, cannot be read. Neither command goes on. Keep everything as it is and file an issue |
+| `archive-older-epoch` | the archive also holds records of an older epoch, which this tool does not know. Keep it and file an issue |
+
+On the machine of the worlds, start this and the remake below under a memory limit of its own, so that a peak ends this
+command (`Killed`) and never a world, as root: `systemd-run --scope -p MemoryMax=1G -p MemorySwapMax=0 ops
+archive-compare <instance> --dir <the world's folder>`. Without the second limit the command goes on in swap instead.
+
+**Before a release** whose worlds look at their archive more strictly than the last one's, run it once for each world: one
+that differs is found while it still runs as before.
+
+**Make it again.** `bash v2/tools/ops/world-stop.sh <world>`, then `ops archive-remake <instance> --dir <the world's
+folder>`, then `bash v2/tools/ops/world-start.sh <world>`. It first reads the whole shipped log, and changes nothing if
+that ends before its mark. Then it copies the archive to `aside/archive-<generation>-<seconds>/` in the store and reads
+each copy back, takes the old one away, packs the log into a new one and compares that. An archive that is the log's
+already it leaves as it is. It reads the log up to four times, so it takes up to four times as long as a look, and the
+world is stopped meanwhile. A request that the store does not answer it makes again, up to five times.
+
+It holds the lock of the log in the world's folder all the while, so a world that runs is refused (`log-locked`), and so is
+a second remake, and the world cannot start meanwhile. A folder without a log has no lock: that is refused too
+(`log-missing`). `claim-taken` says that the world last ran from another folder: use that one, with the world stopped
+there. `--without-lock` goes on without the lock and without that check, also with `--generation` in place of `--dir`:
+then nothing here tells a running world for sure. A running world writes its directory record only with a checkpoint, at
+most once in ten minutes; a remake that sees it written stops (`archive-world-runs`), but a shorter one passes over it.
+So first make sure that the world is stopped on every machine.
+
+One run at a time. Cut off at any place, it is finished by running it again; when only the connection dropped, first make
+sure that the run has ended on the machine. Without the lock a second run takes over, and the first stops
+(`archive-remake-other`). If the archive that is there by then is ahead of the log, the next run takes nothing away
+(`archive-ahead`, above).
+
+**An archive without its head or its base** (`archive-head-missing`), as a remake that was disturbed can leave it. With the
+world stopped and no remake running: `ops archive-remake <instance> --dir <the world's folder> --from-copy <label>`, the
+label one of those it named (`archive-<generation>-<seconds>`). It takes only the archive's identity from that copy and the
+records from the shipped log, and first puts what is left of the archive aside too. Its last line names both copies, and
+says when what was left reaches past the log's end: then nothing else holds that. Then compare.
+
+The world's start then makes its public history from the new archive. The copy under `aside/` stays: it may be the only
+place that holds the records of the other life, and the last line says so when it reached past the log. Delete it only on
+the owner's word.
+
+The drill is part of `cargo test -p ops --test world_restore` (its step A5): a restored world is given another last
+record in its archive, its archiver ends by name, a remake while it serves is refused, and after the one that follows its
+stop it archives on.
 
 ## The machine is full
 

@@ -194,6 +194,9 @@ export const JOBS = [
   // gate step, V3-walk, is in the `packages` job, which is heavy, so a pull request left it to the daily run: a chalkboard that
   // sealed off a corner of Eden's market was green (#10143). `within`: the full runs' packages leg walks them already.
   { name: 'v2-walk', kind: 'v2', leg: 'walk', pnpm: true, within: 'packages', assets: false, steps: [], pathsOnly: true, paths: /^worlds\/templates\// },
+  // Two of worldd's facts tests on Eden's export (#10448: `ci.sh eden-uses`), when Eden's template changes: about ten
+  // minutes beside the walk. `within`: the full runs' v2-facts-worldd legs run them already.
+  { name: 'v2-eden-uses', kind: 'v2', leg: 'eden-uses', pnpm: true, within: 'v2', assets: false, steps: [], pathsOnly: true, paths: /^worlds\/templates\/eden-2026\.json$/ },
   // The speed bars (`ci.sh speed-bars`), full runs only: their release build of the tests, 11 to 15 minutes, took the
   // client leg to its 45-minute limit on 21 Dec (#5540).
   { name: 'v2-speed-bars', kind: 'v2', leg: 'speed-bars', assets: false, steps: [], fullOnly: true },
@@ -302,6 +305,7 @@ export const UNCHECKED = /\.md$|^docs\/|^changes\/|\.(?:png|jpe?g|gif|webp|avif|
 /** The tool tests the repo job runs (ci.yml) outside .github/ (which every job reads): each covers its source too. */
 export const REPO_TESTS = ['tools/assets/manifest.test.mjs', 'tools/assets/mars-web.test.mjs', 'tools/test-harness/browser-channel.test.mjs',
   'tools/proof/tier.test.mjs', 'tools/proof/gate.test.mjs', 'tools/proof/acceptance.test.mjs', 'tools/proof/upload.test.mjs',
+  'tools/look-proof/look-proof.test.mjs',
   'tools/coordinator/status.test.mjs', 'tools/changelog/compile.test.mjs', 'tools/playtest/conference/owned-seats.test.mjs', 'e2e/local-smoke.test.mjs',
   'tools/speed/intent.test.mjs', 'tools/speed/texture-storage.test.mjs', 'tools/speed/profile-arrival.test.mjs', 'tools/first-day/first-day.test.mjs',
   'tools/first-day/break.test.mjs', 'tools/worlds/purpose.test.mjs', 'tools/test-harness/e2e-controls/controls.test.mjs',

@@ -65,6 +65,26 @@
     "type": "bool",
     "default": false
    },
+   "color": {
+    "type": "color",
+    "doc": "the surface's own colour instead of its material's"
+   },
+   "wear": {
+    "type": "number",
+    "min": 0,
+    "max": 1,
+    "default": 0,
+    "doc": "how worn it is: 0 new, 1 ragged at its edges, with the ground's own sand and dust drifted over it (asphalt, gravel, dirt, sand)"
+   },
+   "middle": {
+    "type": "color",
+    "doc": "the middle line's colour, where lines are drawn (default: white)"
+   },
+   "surface": {
+    "type": "bool",
+    "default": true,
+    "doc": "false: only a line to go along; nothing is drawn, and the ground or the road under it shows"
+   },
    "grade": {
     "type": "json",
     "doc": "frozen by prepareRoad: {sig, h[], spans[]} — profile per centre-line point and bridge spans"
@@ -136,6 +156,26 @@
    "lines": {
     "type": "bool",
     "default": true
+   },
+   "color": {
+    "type": "color",
+    "doc": "the surface's own colour instead of its material's"
+   },
+   "wear": {
+    "type": "number",
+    "min": 0,
+    "max": 1,
+    "default": 0,
+    "doc": "how worn it is: 0 new, 1 ragged at its edges, with the ground's own sand and dust drifted over it (asphalt, gravel, dirt, sand)"
+   },
+   "middle": {
+    "type": "color",
+    "doc": "the middle line's colour, where lines are drawn (default: white)"
+   },
+   "surface": {
+    "type": "bool",
+    "default": true,
+    "doc": "false: only a line to go along; nothing is drawn, and the ground or the road under it shows"
    },
    "grade": {
     "type": "json",
@@ -209,6 +249,26 @@
     "type": "bool",
     "default": false
    },
+   "color": {
+    "type": "color",
+    "doc": "the surface's own colour instead of its material's"
+   },
+   "wear": {
+    "type": "number",
+    "min": 0,
+    "max": 1,
+    "default": 0,
+    "doc": "how worn it is: 0 new, 1 ragged at its edges, with the ground's own sand and dust drifted over it (asphalt, gravel, dirt, sand)"
+   },
+   "middle": {
+    "type": "color",
+    "doc": "the middle line's colour, where lines are drawn (default: white)"
+   },
+   "surface": {
+    "type": "bool",
+    "default": true,
+    "doc": "false: only a line to go along; nothing is drawn, and the ground or the road under it shows"
+   },
    "grade": {
     "type": "json",
     "doc": "frozen by prepareRoad: {sig, h[], spans[]} — profile per centre-line point and bridge spans"
@@ -265,6 +325,55 @@
     "min": 0,
     "max": 0.3,
     "default": 0
+   },
+   "autoBridge": {
+    "type": "bool",
+    "default": true
+   },
+   "grade": {
+    "type": "json",
+    "doc": "frozen by prepareRoad"
+   }
+  }
+ },
+ {
+  "schema": "def/1",
+  "name": "core-railway",
+  "version": 1,
+  "description": "A railway along a path: two steel rails on timber sleepers in a ballast bed level with the ground, straight between the points of the path with a bend of 24 m radius at each, graded gently and bridged over water. A path that ends where it begins is a loop.",
+  "tags": [
+   "rail",
+   "railway",
+   "path-network",
+   "terrain"
+  ],
+  "form": "path",
+  "layer": "surface",
+  "make": {
+   "kind": "gen",
+   "gen": "railway/1"
+  },
+  "size": {
+   "box": [
+    10,
+    0.42,
+    10
+   ]
+  },
+  "params": {
+   "width": {
+    "type": "number",
+    "min": 2.4,
+    "max": 6,
+    "default": 2.8,
+    "doc": "the bed; the rails keep their gauge"
+   },
+   "maxGrade": {
+    "type": "number",
+    "min": 0,
+    "max": 0.1,
+    "default": 0.03,
+    "doc": "carve/fill to keep slope below this (0 = follow terrain)"
    },
    "autoBridge": {
     "type": "bool",

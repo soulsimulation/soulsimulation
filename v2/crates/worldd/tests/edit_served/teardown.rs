@@ -956,6 +956,76 @@ fn i9110_the_one_who_offered_from_afar_is_told_at_the_accept_and_the_acceptor_in
     assert_eq!(told(&k).len(), 1, "nothing more is said once it holds");
 }
 
+/// #10060: a frame its two holders take out keeps its turn in their hands when the second to join held it first. Soul 3
+/// opened frame 1's hold crew and Soul 4 joined it; Soul 3 walks off and back, so Soul 4's hold is the older one. They
+/// take the frame out and stand still with it; then the world is killed and served again.
+#[test]
+fn i10060_a_frame_its_holders_take_out_does_not_turn_in_their_hands() {
+    use super::held_unstuck::carried_pose;
+    let (mut k, crews) = Bay::down_to("i10060-ends", 6);
+    let (c, frame, z) = (crews.unwrap()[0], k.frames[0], outside(FRAME_Z[0]));
+    k.walk(&[(2, Bay::at(-BESIDE - 2_000, z))], "Soul 3 off");
+    let of = |k: usize, b: &Bay| body_of(&b.w, b.w.souls[k]);
+    let (to, by_way) = told_to_stand(&k.w, c, of(2, &k));
+    assert_eq!(by_way, None, "a clear point is named");
+    k.walk(&[(2, to)], "and back to the point the world named");
+    pass(&k.w, Duration::from_millis(500));
+    let held = |k: &Bay| -> Vec<Id> {
+        let h = worldd::engine::holds_on(served_copy(&k.w).0.tree(), c);
+        h.expect("its holds").holds.iter().map(|h| h.body).collect()
+    };
+    let first = [of(3, &k), of(2, &k)];
+    assert_eq!(held(&k), first, "SETUP: Soul 4 held it first");
+    // Where a metre along the frame points on the ground's plan, mm: in its crew's hands, or wherever it is.
+    let heading = |k: &Bay| -> (Option<Id>, [i64; 2]) {
+        let (copy, _) = served_copy(&k.w);
+        let t = copy.tree();
+        let h = t.handle(frame).unwrap();
+        let x = carried_pose(t, frame, k.w.ground).unwrap_or_else(|_| {
+            sim::ground::scene::xform_to(t, h, t.handle(k.w.ground).unwrap()).unwrap()
+        });
+        let x = x.rot.rotate(v3(1_000_000, 0, 0)).unwrap();
+        (t.node(h).unwrap().parent(), [x.x / 1000, x.z / 1000])
+    };
+    let (_, was) = heading(&k);
+    let still = |k: &Bay, when: &str| {
+        let (on, now) = heading(k);
+        let off = (now[0] - was[0]).abs() + (now[1] - was[1]).abs();
+        println!("#10060 {when}: on {on:?}, turned {off} mm a metre");
+        assert!(off < 50, "{when}: turned from {was:?} to {now:?}");
+        on
+    };
+    let (bay, slot, _) = where_is(&k.w, frame);
+    let got = k.act(2, "part:unseat", c, frame);
+    k.ok(got, "frame 1 taken out by its holders");
+    for i in 1..=30 {
+        pass(&k.w, Duration::from_millis(100));
+        assert_eq!(still(&k, &format!("{i}00 ms after")), Some(c), "held on");
+    }
+    assert_eq!(held(&k), first, "each at the end it had");
+    // Soul 3 opened the crew, so it is the one who names where the frame goes, whoever is in front.
+    let to = [
+        (1, bay.unwrap().to_value()),
+        (2, Value::Uint(slot.unwrap())),
+    ];
+    let mut named = |who: usize| k.hands[who].act("carry:goal", c, BTreeMap::from(to.clone()));
+    let got = named(3);
+    assert_eq!(got.reason, "goal.not-the-opener", "{got:?}");
+    let got = named(2);
+    assert_eq!(got.kind, 1, "the opener names the goal: {got:?}");
+
+    let tick = world_tick(&k.w);
+    k.hands.clear();
+    let _ = k._s.child.kill();
+    let _ = k._s.child.wait();
+    k._s = super::deck_kinds::member_part::restart_on_time(&k.w, tick);
+    k._s.line("listening ", 120);
+    for i in 1..=6 {
+        std::thread::sleep(Duration::from_millis(500));
+        still(&k, &format!("{i} half seconds after a restart"));
+    }
+}
+
 /// #9152: two members whose walks end in one tick both hold. Souls 5 and 6 form frame 2's hold crew from 2 m out on
 /// either side, the same way off: both are told where to stand, and no hold is written. They walk to their points at
 /// once, the same distance at the same pace. The crew's holds name both, in one write. Before, each walk's end wrote
@@ -1289,7 +1359,7 @@ fn teardown_wrong_a_two_by_four_under_a_sheet_is_refused_naming_the_sheet() {
 /// it would leave hanging, not by the Soul on the deck: `support.none`: "10:75 would hang by its joint to 10:65; it
 /// needs 2 joined to parts that stand" (the brief's `part.stood-on` is checked after support). Its lowering is gap 6.
 #[test]
-#[ignore = "gap: refused support.none before part.stood-on"]
+#[ignore = "gap #10485: refused support.none before part.stood-on"]
 fn gap_a_frame_under_a_soul_on_the_deck_is_refused_support_none_not_part_stood_on() {
     let mut k = Bay::built("tdw2");
     k.walk(
@@ -1693,31 +1763,9 @@ fn i9545_a_leave_that_waits_for_one_its_member_may_not_see_says_somebody() {
 
 // --- Take-down by joined members (#5453). -----------------------------------------------------------------------------
 
-/// Keep the shipped carry's assembly mode and add a direction to this test's copy for #5453.
-/// Only the test plan admits this activity, which forms its own crew.
-fn take_apart_entry(entries: &Path) {
-    let text = std::fs::read_to_string(entries.join("carry.json")).unwrap();
-    let mut e = json::parse(&text).unwrap();
-    let json::Value::Obj(top) = &mut e else {
-        panic!("an entry")
-    };
-    for (k, v) in top.iter_mut() {
-        if k == "kind" {
-            *v = json::Value::s("mars:take_apart");
-        }
-        if k == "state" {
-            let direction = json::parse(
-                r#"{"n":62,"type":"enum","values":["in","out"],"default":"out","audience":{"rule":"everyone"}}"#,
-            )
-            .unwrap();
-            super::member_steps::set(v, "member_parts", direction);
-        }
-    }
-    top.push((
-        "children".into(),
-        json::parse(r#"{"crew":{"kind":"mars:carry_activity","most":4}}"#).unwrap(),
-    ));
-    std::fs::write(entries.join("take_apart.json"), e.to_json()).unwrap();
+/// #7793: the take-apart activity is the shipped entry (`content/kinds/construction/take_apart.json`, in the world's
+/// entries with the other construction kinds). The test's own bay plan lists it as a child, as the shipped plans do.
+pub(super) fn take_apart_entry(entries: &Path) {
     // The plan lists it as a child, as a plan lists its build: without the line the propose is refused
     // `child-not-admitted`.
     let plan = entries.join("test_deck_bay.json");
@@ -1749,13 +1797,49 @@ fn take_apart_entry(entries: &Path) {
 /// Checked: one beam lies on the ground within 1 m of its pile (the bound of the take-down by intents), joined to
 /// nothing and held by nobody; both frames are still in their places; no member sent anything but its join.
 ///
-/// The runner fills empty places from `Structure::waits`. Taking a part out for a joined member
-/// remains a gap. In the original control the proposal and the four joins were
-/// accepted and no part moved. "no seated beam was taken down within 240 s of the four joins" (10 Dec, main 8cabea650d).
+/// Before #7793 the runner only filled empty places: the proposal and the four joins were accepted and no part moved
+/// ("no seated beam was taken down within 240 s of the four joins", 10 Dec, main 8cabea650d).
+///
+/// Then the take-down goes on by the same joins: every beam comes down to its pile, and the frames stand held.
 #[test]
-#[ignore = "gap: #5453"]
 fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
-    let mut k = Bay::serve_entries("td5453", 5, &[], take_apart_entry);
+    four_beams_down("td5453", None);
+}
+
+/// #7793: a Soul who is not of the build stands beside the first beam's end, where its crew, the beam in hand, would
+/// carry it off. The crew does not stand there with no word: the build says why, naming who is in the way. Once that
+/// Soul has walked off, the take-down goes on to all four beams, each on the ground at or near its pile (the first
+/// may be set down where its crew stood, 1 m from it).
+#[test]
+fn a_crew_kept_from_carrying_its_beam_says_why_and_goes_on_when_the_way_is_clear() {
+    four_beams_down("td7793-held-up", Some((HIGH_X[1], 1_400)));
+}
+
+/// What build `activity` says it waits for now, as a member's look reads it off its node.
+pub(super) fn build_says(w: &Seeded, activity: Id) -> Option<String> {
+    says_in(served_copy(w).0.tree(), activity)
+}
+
+/// [`build_says`] in `tree`, a copy of the world.
+pub(super) fn says_in(tree: &replica::tree::Tree, activity: Id) -> Option<String> {
+    let node = tree.node(tree.handle(activity)?)?;
+    match node.fields().get(&sim::activity::F_MEMBER_WAIT) {
+        Some(Value::Map(f)) => match (f.get(&2), f.get(&3)) {
+            (Some(Value::Bytes(n)), Some(Value::Bytes(d))) => Some(format!(
+                "{}: {}",
+                String::from_utf8_lossy(n),
+                String::from_utf8_lossy(d)
+            )),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Four joins take the standing test bay's four beams down. With `blocker`, the opener stands there (from the bay's
+/// middle) and not behind the members. How far from its pile each beam lies, in mm.
+fn four_beams_down(tag: &str, blocker: Option<(i64, i64)>) -> Vec<i128> {
+    let mut k = Bay::serve_entries(tag, 5, &[], take_apart_entry);
     k.frame();
     // The four members stand west of the bay, clear of its parts and piles; the opener behind them.
     let stations: Vec<(usize, Vec3)> = [-1_200, -400, 400, 1_200]
@@ -1773,6 +1857,19 @@ fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
     let entries = got.entries.clone();
     k.ok(got, "the take-apart proposed on the standing bay");
     let activity = created_by(&k.w, &entries, "mars:take_apart_activity@");
+    if let Some((dx, dz)) = blocker {
+        k.walk(
+            &[(4, Bay::at(dx, dz))],
+            "the opener to where a carrier would stand",
+        );
+    }
+    let mut in_way = blocker.map(|_| body_of(&k.w, k.w.souls[4]));
+    // Kept from carrying it off, a crew may set its beam down where it stands, 1 m from its pile.
+    let near: i128 = if blocker.is_some() {
+        1_100_000
+    } else {
+        1_000_000
+    };
     let sent: Vec<u64> = k.hands.iter().map(|h| h.sequence).collect();
     let joins: Vec<Got> = k
         .hands
@@ -1801,9 +1898,24 @@ fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
         if let Some(found) = down(&k) {
             break found;
         }
+        // Once the build names who is in the way, that Soul walks off.
+        if let Some(body) = in_way {
+            let says = build_says(&k.w, activity);
+            if says.as_ref().is_some_and(|s| s.contains(&show(body))) {
+                println!("held up: after {passed} s the build says {says:?}");
+                k.walk(&[(4, Bay::at(-3_700, 0))], "the opener walks off");
+                in_way = None;
+            }
+        }
         assert!(
             passed < 240,
-            "gap: #5453: no seated beam was taken down within 240 s of the four joins"
+            "gap: #5453: no seated beam was taken down within 240 s of the four joins; the build says {:?}; the \
+             beams {:?}",
+            build_says(&k.w, activity),
+            beams
+                .iter()
+                .map(|(b, _)| where_is(&k.w, *b))
+                .collect::<Vec<_>>()
         );
         pass(&k.w, Duration::from_secs(1));
         passed += 1;
@@ -1817,7 +1929,7 @@ fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
         off / 1000
     );
     assert!(
-        off < 1_000_000,
+        off < near,
         "{} within 1 m of its pile: {} mm",
         show(beam),
         off / 1000
@@ -1825,6 +1937,48 @@ fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
     assert_eq!(joints_at(&k.w, beam), 0, "{} joined to nothing", show(beam));
     for f in k.frames {
         assert_eq!(where_is(&k.w, f).0, Some(k.bay), "{} in its place", show(f));
+    }
+    // The other three follow, by the same joins.
+    let lying = |k: &Bay| {
+        beams
+            .iter()
+            .filter(|(b, _)| where_is(&k.w, *b).0 == Some(k.w.ground) && crews_on(&k.w, *b).0 == 0)
+            .count()
+    };
+    while lying(&k) < beams.len() {
+        assert!(
+            passed < 600,
+            "{} of the four beams down {passed} s after the four joins; the build says {:?}",
+            lying(&k),
+            build_says(&k.w, activity)
+        );
+        pass(&k.w, Duration::from_secs(1));
+        passed += 1;
+    }
+    assert!(in_way.is_none(), "the build named who was in the way");
+    println!("all four beams down after {passed} s");
+    let mut offs = Vec::new();
+    for (beam, [dx, dz]) in &beams {
+        let (_, _, at) = where_is(&k.w, *beam);
+        let pile = Bay::at(*dx, *dz);
+        let off = (i128::from(at.x - pile.x).pow(2) + i128::from(at.z - pile.z).pow(2)).isqrt();
+        offs.push(off / 1000);
+        println!("{} lies {} mm from its pile", show(*beam), off / 1000);
+        assert!(off < near, "{} within 1 m of its pile", show(*beam));
+        assert_eq!(
+            joints_at(&k.w, *beam),
+            0,
+            "{} joined to nothing",
+            show(*beam)
+        );
+    }
+    for f in k.frames {
+        assert_eq!(
+            where_is(&k.w, f).0,
+            Some(k.bay),
+            "{} still stands held",
+            show(f)
+        );
     }
     for (s, (hand, before)) in k.hands.iter().zip(&sent).take(4).enumerate() {
         assert_eq!(
@@ -1834,6 +1988,7 @@ fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
             s + 1
         );
     }
+    offs
 }
 
 // --- Take-down without the deck, on the scripted build's own kinds (N5, 28 Nov). ---------------------------------------

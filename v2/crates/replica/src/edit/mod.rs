@@ -6,6 +6,9 @@
 //! - **Who:** the world's one creator, and nobody else (`edit.not-the-creator`).
 //! - **Marks:** an owner or access mark (`who_may::F_OWNER`, `F_ACCESS`, #3700) reads as one (`edit.owner-malformed`),
 //!   and a tint (`tint::F_TINT`, 0.134 R4) as rows of a part and a colour (`edit.tint-malformed`).
+//! - **Shape:** each length of the boxes and surfaces it writes on a thing is at most 1 km, as in a kind's own shape
+//!   (`edit.shape-too-large`, [`reach`], #10471). Those of what is drawn along a line or round an outline on the open
+//!   ground may lie anywhere on it (#10541).
 //! - **Size:** at most [`OPS_MOST`] operations (`edit.too-many-operations`) and [`NODES_MOST`] changed nodes, a removed
 //!   subtree counted whole (`edit.too-many-nodes`).
 //! - **Structure:** a placed kind is known by its full `namespace:name@hash` (`edit.kind-unknown`), and the parent's
@@ -28,6 +31,7 @@
 pub mod cells;
 pub mod claims;
 pub mod kept;
+pub mod reach;
 pub mod wire;
 
 use crate::apply::Replica;
@@ -275,27 +279,31 @@ pub fn changed_to(now: &Value, to: &Value) -> Option<(Vec<Value>, Option<u64>)> 
     Some((rows, Some(b.len() as u64)))
 }
 
+/// The two whole numbers that name a row.
+pub fn row_at(r: &Value) -> Option<(i64, i64)> {
+    use crate::tree::number;
+    let at = |x: &Value, z: &Value| Some((number(x)?, number(z)?));
+    match r {
+        Value::Array(r) => at(r.first()?, r.get(1)?),
+        r => cells::key(r).ok().and_then(|[x, z]| at(x, z)),
+    }
+}
+
 /// The rows of a field that a rows change of no length wrote ([`crate::effects::Change::Rows`]), as they were (`was`)
 /// and as they are (`now`), each a field of its own in the field's order: the rows `written` names by their first two
 /// values. Every other row is the same in both, so what differs between these is what differs between the fields.
 /// `None` when a row is named by anything but two whole numbers, or the fields are not rows of one length.
 pub fn rows_written(now: &Value, was: &Value, written: &[&Value]) -> Option<(Value, Value)> {
-    use crate::tree::number;
     let (Value::Array(a), Value::Array(b)) = (now, was) else {
         return None;
     };
-    let at = |x: &Value, z: &Value| Some((number(x)?, number(z)?));
-    let of = |r: &Value| match r {
-        Value::Array(r) => at(r.first()?, r.get(1)?),
-        r => cells::key(r).ok().and_then(|[x, z]| at(x, z)),
-    };
-    let named: BTreeSet<(i64, i64)> = written.iter().map(|r| of(r)).collect::<Option<_>>()?;
+    let named: BTreeSet<(i64, i64)> = written.iter().map(|r| row_at(r)).collect::<Option<_>>()?;
     if a.len() != b.len() {
         return None;
     }
     let mut out = (Vec::new(), Vec::new());
     for (a, b) in a.iter().zip(b) {
-        let (is, was) = (of(a)?, of(b)?);
+        let (is, was) = (row_at(a)?, row_at(b)?);
         if is != was {
             return None;
         }
@@ -305,6 +313,23 @@ pub fn rows_written(now: &Value, was: &Value, written: &[&Value]) -> Option<(Val
         }
     }
     Some((Value::Array(out.0), Value::Array(out.1)))
+}
+
+/// What a rows change that cuts a field to its first `len` rows takes from it as it is `now` (#10541): how many rows it
+/// has, those that `written` names among the first `len`, and all that come after them. The change leaves every other row
+/// as it is, whatever became of it. `None` when a row is named by anything but two whole numbers, or it has no rows.
+pub fn rows_cut(now: &Value, written: &[&Value], len: u64) -> Option<Value> {
+    let Value::Array(all) = now else { return None };
+    let named: BTreeSet<(i64, i64)> = written.iter().map(|r| row_at(r)).collect::<Option<_>>()?;
+    let len = usize::try_from(len).ok()?.min(all.len());
+    let mut out = vec![Value::Uint(all.len() as u64)];
+    for r in &all[..len] {
+        if named.contains(&row_at(r)?) {
+            out.push(r.clone());
+        }
+    }
+    out.extend_from_slice(&all[len..]);
+    Some(Value::Array(out))
 }
 
 /// [`rows_replaced`], `None` for any refusal.
@@ -489,6 +514,24 @@ pub struct Refused {
     pub op: Option<usize>,
     pub name: &'static str,
     pub detail: String,
+}
+
+/// What an edit is told besides, when it names a slot `slot` that the world's own list of the parent's kind `of` has not:
+/// a world keeps the kinds of its facts with the slots they were made with, whatever a release adds to their entries, and
+/// a Soul's put goes by the entry. Nothing for a slot the list has: what that takes is the reason.
+pub(crate) fn not_a_slot(of: &crate::world_model::Kind, slot: u64) -> String {
+    if of.slots.contains_key(&slot) {
+        return String::new();
+    }
+    let has: Vec<String> = of.slots.keys().take(5).map(u64::to_string).collect();
+    let (has, next) = match has.is_empty() {
+        true => ("none".to_owned(), "name none"),
+        false => (has.join(", "), "name one it has"),
+    };
+    format!(
+        ": this world's list of its slots has no {slot} (it has {has}); next: {next}; a Soul can put a thing \
+         into one that a release added"
+    )
 }
 
 fn refuse<T>(
@@ -686,6 +729,23 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 Ref::New(_) => None,
             })
         };
+        // #10541: whether a node is drawn along a line or round an outline; and whether `field` of a node of kind `kind` in
+        // `parent` is measured by its lengths alone: the boxes of what is so drawn on the ground, which lie in the ground's
+        // frame whatever the thing's own place is, and the surfaces of its floors, which follow that place (as
+        // `sim::ground::scene` reads both). Such a thing stands at the ground's middle as a rule, so its floors lie far out too.
+        let drawn = |of: Ref| reach::DRAWN.iter().any(|&f| value(of, f).is_some());
+        let laid = |field: u64, kind: &str, parent: Option<Ref>, itself: &dyn Fn() -> bool| {
+            let on_ground = |of: Option<Ref>| {
+                of.and_then(|of| named(of).ok())
+                    .is_some_and(|(k, _)| crate::arrival::is_ground(&k))
+            };
+            let floor = plain(kind) == crate::kinds::ways::FLOOR;
+            reach::has_shape(field)
+                && (on_ground(parent) && itself()
+                    || parent.filter(|_| floor).is_some_and(|of| {
+                        on_ground(named(of).ok().and_then(|(_, up)| up)) && drawn(of)
+                    }))
+        };
         // A place's outline and line as the batch has left them (#5006).
         let place_fields = |node: Ref| -> BTreeMap<u64, Value> {
             crate::arrival::READS
@@ -753,11 +813,12 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     here,
                     "edit.child-not-admitted",
                     format!(
-                        "{} ({}) does not admit {} ({}) (slot {slot:?})",
+                        "{} ({}) does not admit {} ({}) (slot {slot:?}){}",
                         plain(parent),
                         ref_text(at),
                         plain(child),
-                        ref_text(of)
+                        ref_text(of),
+                        slot.map_or(String::new(), |s| not_a_slot(pk, s))
                     ),
                 )
             }
@@ -808,6 +869,11 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     }
                     if let Err(why) = crate::tint::check(*f, v) {
                         return refuse(here, "edit.tint-malformed", why);
+                    }
+                    let itself = || reach::DRAWN.iter().any(|f| initial_fields.contains_key(f));
+                    let laid = laid(*f, k, Some(*parent), &itself);
+                    if let Err(why) = reach::check(*f, v, laid).and(reach::points(*f, None, v)) {
+                        return refuse(here, reach::TOO_LARGE, why);
                     }
                     // #8148: the ground's palette, on the open ground alone and a palette of the list
                     if let Err(why) = crate::ground_palette::check(*f, k, v) {
@@ -861,7 +927,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 if let Some((code, words)) = crate::fields::world_only(*field) {
                     return refuse(here, code, words);
                 }
-                let (k, _) = named(*node)?;
+                let (k, parent) = named(*node)?;
                 // #8148: the ground's palette, on the open ground alone and a palette of the list
                 if let Err(why) = crate::ground_palette::check(*field, &k, to) {
                     return refuse(here, crate::ground_palette::UNKNOWN, why);
@@ -879,6 +945,15 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 }
                 if let Err(why) = crate::tint::check(*field, to) {
                     return refuse(here, "edit.tint-malformed", why);
+                }
+                let laid = laid(*field, &k, parent, &|| drawn(*node));
+                if let Err(why) = reach::check(*field, to, laid) {
+                    return refuse(here, reach::TOO_LARGE, why);
+                }
+                if reach::has_points(*field)
+                    && let Err(why) = reach::points(*field, value(*node, *field).as_ref(), to)
+                {
+                    return refuse(here, reach::TOO_LARGE, why);
                 }
                 // #5006: where new Souls arrive, on the world's root: a place of the world, or none.
                 if *field == crate::arrival::F_ARRIVAL {
@@ -958,7 +1033,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         "a rows operation carries at least one row",
                     );
                 }
-                named(*node)?;
+                let (k, parent) = named(*node)?;
                 let now = value(*node, *field);
                 let to = match rows_merged(now.as_ref(), rows) {
                     Ok(to) => to,
@@ -983,6 +1058,13 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 };
                 if let Err(why) = crate::tint::check(*field, &to) {
                     return refuse(here, "edit.tint-malformed", why);
+                }
+                let laid = laid(*field, &k, parent, &|| drawn(*node));
+                if let Err(why) = reach::check(*field, &Value::Array(rows.clone()), laid) {
+                    return refuse(here, reach::TOO_LARGE, why);
+                }
+                if let Err(why) = reach::points(*field, now.as_ref(), &to) {
+                    return refuse(here, reach::TOO_LARGE, why);
                 }
                 let kept = |v: &Value| tree.keeps_in_blocks(*field, v);
                 let alone = !fields.contains_key(&(*node, *field))
@@ -1108,6 +1190,11 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
             } => {
                 if new.contains_key(name) || !links.insert(*name) {
                     return refuse(here, "edit.name-twice", format!("{name} is placed twice"));
+                }
+                for rows in [closed, open] {
+                    if let Err(why) = reach::check(SOLIDS, &Value::Array(rows.clone()), false) {
+                        return refuse(here, reach::TOO_LARGE, why);
+                    }
                 }
                 let (kind, parent) = named(*door)?;
                 let already_linked = match door {

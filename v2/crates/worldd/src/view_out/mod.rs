@@ -483,6 +483,10 @@ pub const ACTIVITIES_EVERY_US: Micros = 10_000_000;
 /// Parts in one public generation before the next baseline (#3825): 2 minutes of a busy world at 2 parts a second,
 /// so a new viewer fetches the baseline and at most 2 minutes of parts.
 pub const GENERATION_PARTS: u64 = 240;
+/// A world whose first cut makes this many things or more has it in a baseline, never in a part
+/// ([`PublicWriter::begins_large`]). A smaller first part costs a visitor less than a tenth of a second on a slow line,
+/// and stays as it was.
+const LARGE_FIRST_CUT: usize = 1000;
 /// Recovery-store objects of old generations deleted after each published part (#3833): a generation's few hundred
 /// objects go in about a minute of a busy world, and no part waits on more than this many deletes.
 const DELETES_PER_PART: usize = 16;
@@ -554,9 +558,10 @@ fn io(e: std::io::Error) -> Refusal {
     fault("stream-write", e.to_string())
 }
 
-/// #9486: the record of a public stream begun anew, `<world>/stream-anew` beside the spool: four lines, `n` (how many
-/// times), `state`, `at` (the machine's clock, ms) and `why` (the refusal of the stream set aside). Text an earlier
-/// build never reads; nothing in the stream or its recovery chain says a stream was begun anew.
+/// #9486: the record of a public stream begun anew, `<world>/stream-anew` beside the spool: five lines, `n` (how many
+/// times), `state`, `at` (the machine's clock, ms), `hides` ([`crate::closed::Closed::digest`] of the start that began
+/// it) and `why` (the refusal of the stream set aside). Text an earlier build never reads, or reads without `hides`;
+/// nothing in the stream or its recovery chain says a stream was begun anew.
 pub const ANEW: &str = "stream-anew";
 /// [`ANEW`]'s states: set aside and no generation yet; its first generation begun; recovered by a later start.
 pub const ANEW_PENDING: &str = "pending";
@@ -578,6 +583,8 @@ pub struct Anew {
     pub n: u64,
     pub state: String,
     pub at_ms: i64,
+    /// None in a record written before this line was.
+    pub hides: Option<String>,
     pub why: String,
 }
 
@@ -597,14 +604,19 @@ impl Anew {
             n: of("n")?.parse().ok()?,
             state: of("state")?,
             at_ms: of("at")?.parse().ok()?,
+            hides: of("hides"),
             why: of("why")?,
         })
     }
     fn write(&self, spool: &Path) -> R<()> {
         let why = self.why.replace(['\n', '\r'], " ");
+        let hides = self.hides.as_ref().map(|h| format!("hides {h}\n"));
         let text = format!(
-            "n {}\nstate {}\nat {}\nwhy {why}\n",
-            self.n, self.state, self.at_ms
+            "n {}\nstate {}\nat {}\n{}why {why}\n",
+            self.n,
+            self.state,
+            self.at_ms,
+            hides.unwrap_or_default()
         );
         write_whole(&Self::path(spool), text.as_bytes())
     }
@@ -681,14 +693,16 @@ pub fn cannot_continue(e: &Refusal) -> bool {
 /// and no chain, and refuses as it refused before.
 ///
 /// Refused (`stream-anew-again`) for a stream that was itself begun anew less than [`ANEW_AGAIN_MS`] ago and that no
-/// start has recovered since: it is left as it is, with what was set aside before it. Safe to repeat: a kill after any
-/// step leaves a record that says `pending`, which the next call takes up.
+/// start has recovered since: it is left as it is, with what was set aside before it. Not so when it was begun by a start
+/// that hid other things than this one does (`hides`): it is refused for that, and the next one need not be. Safe to
+/// repeat: a kill after any step leaves a record that says `pending`, which the next call takes up.
 pub fn set_aside<S: ObjectStore>(
     spool: &Path,
     pointer: &Path,
     header: &Header,
     store: &S,
     why: &str,
+    hides: &str,
     now_ms: i64,
 ) -> R<Anew> {
     let head = format!("stream-recovery/{}/head", id_of(header));
@@ -700,9 +714,14 @@ pub fn set_aside<S: ObjectStore>(
             if a.state == ANEW_PENDING
                 && !(a.aside(spool).exists() && spool.join(&head).is_file()) =>
         {
-            a
+            let hides = Some(hides.to_owned());
+            Anew { hides, ..a }
         }
-        Some(a) if a.state == ANEW_BEGUN && now_ms.saturating_sub(a.at_ms) < ANEW_AGAIN_MS => {
+        Some(a)
+            if a.state == ANEW_BEGUN
+                && now_ms.saturating_sub(a.at_ms) < ANEW_AGAIN_MS
+                && a.hides.as_ref().is_none_or(|h| h == hides) =>
+        {
             return Err(fault(
                 "stream-anew-again",
                 format!(
@@ -721,6 +740,7 @@ pub fn set_aside<S: ObjectStore>(
                 .saturating_add(1),
             state: ANEW_PENDING.to_owned(),
             at_ms: now_ms,
+            hides: Some(hides.to_owned()),
             why: why.to_owned(),
         },
     };
@@ -3987,6 +4007,17 @@ impl<S: ObjectStore> PublicWriter<S> {
             && self.chunks.is_empty()
             && !self.force_remainder
     }
+    /// Whether the open cut is a new world's first and holds a large world: what it is made of, from its template or
+    /// from another world's export. A part holds each thing twice, as the entry that makes it and as its row in the state,
+    /// and every visitor of the first generation reads that part (Eden: 3.1 MB on the wire, where its baseline is 1.1).
+    /// So such a cut begins the next generation, whose baseline holds it once. Only where the public has nothing yet but
+    /// the world's root: later on a generation without a hand-off would make every open page start again.
+    fn begins_large(&self) -> bool {
+        self.player.next() == 0
+            && self.made.len() >= LARGE_FIRST_CUT
+            && matches!(self.player.state(), Value::Map(state)
+                if matches!(state.get(&2), Some(Value::Array(nodes)) if nodes.len() <= 1))
+    }
     /// The sequences of `part`'s entries that put a thing into a closed container or touch one in it, as the view
     /// hub keeps them to their actor (#3915, [`Inside`]): the public is nobody's, so they are left out (#3948). Each
     /// part is followed once, in order, whether or not this generation keeps them out.
@@ -5642,15 +5673,17 @@ impl<S: ObjectStore> PublicWriter<S> {
             self.clear_pending();
             return Ok(());
         }
-        // A ground that this cut makes too large to give whole begins the next generation, which holds the cut (#10197).
+        // A ground that this cut makes too large to give whole begins the next generation, which holds the cut (#10197);
+        // so does a new world's first cut, when it is large.
         if self.migration_cut.is_none()
             && !self.force_remainder
-            && self.grounds.borrow().grown(
-                &self.header,
-                self.rules(),
-                self.canonical.tree(),
-                self.touched.iter(),
-            )
+            && (self.begins_large()
+                || self.grounds.borrow().grown(
+                    &self.header,
+                    self.rules(),
+                    self.canonical.tree(),
+                    self.touched.iter(),
+                ))
         {
             self.fresh = true;
             return self.fresh_generation();

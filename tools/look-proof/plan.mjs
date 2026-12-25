@@ -59,11 +59,13 @@ export function parseArgs(argv) {
     else if (name === 'fov') { o.fov = Number(v); need(o.fov >= 5 && o.fov <= 120, '--fov is degrees, 5 to 120'); }
     else if (name === 'eye' || name === 'at') { const p = v.split(',').map(Number); need(p.length === 3 && p.every(Number.isFinite), `--${name} is x,y,z`); o[name] = p; }
     else if (name === 'dist') o.dist = v; else if (name === 'dist-before') o.distBefore = v;
+    else if (name === 'keep' || name === 'kept') o[name] = v;
     else if (name === 'lock') o.lock = v; else if (name === 'out') o.out = v; else if (name === 'query') o.query = v.replace(/^[?&]+/, '');
     else if (name === 'world') { need(WORLDS[v] || /^https:\/\/[^/]+\/w\/[a-z][a-z0-9-]*\/?$/.test(v), '--world is dome, eden or the https address of a world'); o.world = v; }
     else throw Error(`no option --${name}`);
   }
   need(!o.eye === !o.at, '--eye and --at go together');
+  need(!(o.keep && o.kept), '--keep fills a folder, --kept reads one: not both');
   need(!(o.distBefore && !o.dist), '--dist-before needs --dist');
   need(new Set(o.values.map((x) => x.label)).size === o.values.length, 'two --values have one label');
   return o;

@@ -51,11 +51,13 @@ import {WorldShoulderTurn,type ShoulderSoul} from './WorldShoulderTurn.ts';
 import {WorldBodyPoses,bodyLabel} from './WorldBodyState.ts';
 import {WorldBalloonRide,parseRideOverride,previewState} from './WorldBalloonRide.ts';
 import {WorldRideCars} from './WorldRideCars.ts';
+import {WorldMovedBodies} from './WorldMovedBodies.ts';
+import {movedBodies} from './v2-engine/moved-bodies.ts';
 import {recordedCarriers,carrierPoses} from './ride-carriers.ts';
 import {WorldShadowDetail} from './WorldShadowDetail.ts';
 import {WorldPlaceActivity} from './WorldPlaceActivity.ts';
 import {installLookToneCurve,installMaterialDetail,setMaterialDetail,lookSettings,lookExposure,WorldPost} from './rendering/WorldLook.ts';
-import {LookSwitch,hourOfDay} from './rendering/look/first-load.ts';
+import {LookSwitch,dressing,hourOfDay} from './rendering/look/first-load.ts';
 import {installNightLighting,setNightLightStrength,nightLightStrength} from './WorldNightLights.ts';
 import type {createEdenHouseWindows} from '../../../mars/viewer/app/engine-view/content/assets/eden-expansion-assets/eden-house-windows.ts';
 // P1 phones: the old Eden expansion is its own chunk (old-eden.ts), fetched only by a world that shows it
@@ -443,7 +445,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     renderer.domElement.addEventListener('webglcontextlost',onBatchContextLost);
     renderer.domElement.addEventListener('webglcontextrestored',onBatchContextRestored);
     let entityBatchRevision=-1,entityBatchChangedAt=0,entityBatchStillAt=0,entityBatchSeenRevision=-1,entityBatchGeneration=0,entityBatchDraw=true;  // entityBatchDraw: a proof's A/B switch (window.__soulsEntity.batching)
-    const prepareEntityBatches=()=>{if(glLost)return;const revision=entityLayer.staticRevision;entityBatchRevision=revision;entityBatchSeenRevision=revision;void entityBatches.prepare(entityLayer.staticBatchRoots(32768),{sourcePolicy:'complete-roots/1',generation:++entityBatchGeneration,signal:abort.signal,budgetPolicy:'partial-cells/1',sharePlainMaterials:true,incremental:true,hideWholeRoots:true,sliceMs:24  /* PERF-LOAD: cell by cell, not one ~0.45 s task */,shaderMerge:{material:(m)=>mergedGlowMaterial(m,mergedRealismMaterial)??mergedRealismMaterial(m),attributes:(copy,mesh,toBatch,derived)=>{if(derived.userData.mergedRealism)mergedRealismAttributes(copy,mesh,toBatch,glowSourceMaterial(mesh)??mesh.material as THREE.Material);},source:glowSourceMaterial}}).catch(()=>{});};
+    const stillRevision=()=>entityLayer.staticRevision+dressing.count;  // the look on, off or changed: another choice of what merges
+    const prepareEntityBatches=()=>{if(glLost)return;const revision=stillRevision();entityBatchRevision=revision;entityBatchSeenRevision=revision;void entityBatches.prepare(entityLayer.staticBatchRoots(32768),{sourcePolicy:'complete-roots/1',generation:++entityBatchGeneration,signal:abort.signal,budgetPolicy:'partial-cells/1',sharePlainMaterials:true,incremental:true,hideWholeRoots:true,sliceMs:24  /* PERF-LOAD: cell by cell, not one ~0.45 s task */,shaderMerge:{material:(m)=>mergedGlowMaterial(m,mergedRealismMaterial)??mergedRealismMaterial(m),attributes:(copy,mesh,toBatch,derived)=>{if(derived.userData.mergedRealism)mergedRealismAttributes(copy,mesh,toBatch,glowSourceMaterial(mesh)??mesh.material as THREE.Material);},source:glowSourceMaterial}}).catch(()=>{});};
     // Far plane covers the whole ±900 m terrain from anywhere in Eden: a nearer far plane slices the distant
     // ranges and the slice moves with the camera (ridges seemed to rise and recede). Depth precision is set by near.
     const camera = (adopted?.camera as THREE.PerspectiveCamera|undefined) ?? new THREE.PerspectiveCamera(45, 1, 0.1, 2400);
@@ -535,8 +538,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     const frameEntityWorld=()=>{if(!entityLayer.active||entityWorldFramed)return;entityWorldFramed=true;const q=new URLSearchParams(location.search),pin=shotMode?shotPin():null,eye=pin?.eye??q.get('eye')?.split(',').map(Number),at=pin?.at??q.get('at')?.split(',').map(Number);  // lookrace: a re-mounted shot page keeps the look's pinned camera
       // REC3: `?at=<x>,<z>` alone (no `&eye=`) looks at that point; off the map, the world opens as usual and says so (place-link.ts)
       const lp=pin||entityView.current?null:linkPlace(location.search),linked=lp&&'at' in lp?pointPose(lp.at[0],lp.at[1],entityLayer.groundAt(lp.at[0],lp.at[1]),entityLayer.worldExtent()):null;if(lp&&'at' in lp&&!linked)sayLinkNote(LINK_NOTES.offMap);
-      if(eye?.length===3&&at?.length===3&&eye.every(Number.isFinite)&&at.every(Number.isFinite)){controls.target.set(at[0],at[1],at[2]);camera.position.set(eye[0],eye[1],eye[2]);}
-      else if(linked){controls.target.fromArray(linked.target);camera.position.fromArray(linked.eye);}
+      if(eye?.length===3&&at?.length===3&&eye.every(Number.isFinite)&&at.every(Number.isFinite)){controls.target.set(at[0],at[1],at[2]);camera.position.set(eye[0],eye[1],eye[2]);logicalFov=45;}  // #10535: the address's own view, not the angle of Broadcast's last shot
+      else if(linked){controls.target.fromArray(linked.target);camera.position.fromArray(linked.eye);logicalFov=45;}
       else if(entityView.current){controls.target.fromArray(entityView.current.target);camera.position.fromArray(entityView.current.eye);if(entityView.current.pending){camera.lookAt(controls.target);arrivalPending={eye:entityView.current.eye,target:entityView.current.target};return;}if(entityView.current.broadcast&&context.current.cameraMode==='broadcast'){camera.lookAt(controls.target);return;}}  // DIRECTOR2: a re-mount (a new Soul, a reconnect) left a broadcast viewer on 'your camera' with no input  // a re-mount (welcome, reconnect) keeps the person's camera (and an undecided arrival stays undecided)
       else{  // the orbit target is the centre of the screen and of what was built: no panel-dependent shift (Gene: off-centre pivot on small screens)
         const pose=adopted?.target&&adopted.eye?{target:adopted.target,eye:adopted.eye,opening:adopted.opening??null}:worldArrivalPose(entityLayer,camera.aspect);controls.target.fromArray(pose.target);camera.position.fromArray(pose.eye);broadcast.opening=pose.opening;  // P7f: one arrival camera (arrival-shot.ts): the poster's, and with Souls the broadcast's first shot starts from it
@@ -600,7 +603,9 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     // #5068 item 7: the new engine's retire beam, by entity id (leavingBeams), drawn beside the old edge feed's fading states
     const leaving=new Map<string,FadingState>();let edgeFading:ReadonlyMap<string,FadingState>=new Map();const fadeOverride=parseFadeOverride(location.search),fadeSince=new Map<string,number>();
     // Balloon ride: Core's ride state (edge frames) or a native carrier; ?ride=Alice,Bob previews a flight locally.
-    const balloonRide=new WorldBalloonRide();scene.add(balloonRide.group);const rideCarsDrawn=new WorldRideCars();scene.add(rideCarsDrawn.group);const rideOverride=parseRideOverride(location.search),rideStart=performance.now();
+    const balloonRide=new WorldBalloonRide();scene.add(balloonRide.group);const rideCarsDrawn=new WorldRideCars();scene.add(rideCarsDrawn.group);
+    const movedDrawn=new WorldMovedBodies();scene.add(movedDrawn.group); // #10179: the things the world itself moves
+    const rideOverride=parseRideOverride(location.search),rideStart=performance.now();
     const atmosphere=(adopted?.atmosphere as ReturnType<typeof createWorldAtmosphere>|undefined)??createWorldAtmosphere(scene);
     // MARSLAND-FORK: the Mars fork (/worlds/w/mars) draws the mars-two template's drone surroundings and its desert sky (lazy: only the fork loads the kit)
     let forkLand:ForkLand|null=null,forkLandLoad:Promise<void>|null=null;
@@ -934,7 +939,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       return l;
     };
 
-    const initialMotionHistory=new WorldMotionHistory(fetchChunks,abort.signal);
+    const initialMotionHistory=new WorldMotionHistory(streamBound()?null:fetchChunks,abort.signal);
     const motionOwner=()=>JSON.stringify([context.current.sim.conn.welcome?.worldId,context.current.sim.conn.welcome?.epoch]);
     let liveArr: unknown = null, liveKey = '', live: Chunk[] = [];
     const liveClock = new LiveClock();
@@ -1187,6 +1192,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
        // #6812: a thing whose seats the world moves round is drawn turned where the world has its seats, at the time shown
        if(entityLayer.active&&!expansion)for(const id of seatTurnEntities())entityLayer.seatTurn(id,seatTurnAt(id,at.tick*TICK_US));
        for(const [cid,thing] of rideWheels){const c=more.find(x=>x.id===cid),home=(records[cid] as {carrier?:{home?:readonly number[]}}|undefined)?.carrier?.home;entityLayer.wheelRide(thing,c?{p:c.p,aloft:!!home&&Math.hypot(c.p[0]-home[0],c.p[1]-home[1],c.p[2]-home[2])>0.05}:null);}}
+      {const t=at.tick*TICK_US/1000;movedDrawn.update(movedBodies(t,past.current?v2History():null),t,{camera,scenery:entityLayer.active?entityLayer:null});} // #10179
       const cards = refresh ? cardsAt(s.plays, at.tick) : null;
       const alive = new Set<string>();
       let focus: THREE.Vector3 | null = null, focusRiding = false;   // first-day E4: the followed Soul rides a vehicle
@@ -1331,7 +1337,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       {const still=quality.freezeStill&&!eyes&&mayFreeze;entityLayer.interiorFrom=still&&quality.tier==='phone'?camera.position:null;entityLayer.freezeSettled=still;}  // P1 phones: far buildings' furniture is not drawn; PERF-EDEN: still things freeze and cull on every tier
       const loadAtUs=Math.round(shown.current.tick*dt*1e6),loadPast=past.current?v2History()?.carry(loadAtUs):null;
       const nativeLoads=carryPageAt(loadAtUs,loadPast?.bodies??nativeBodyEntities(),past.current?loadPast?.parts??null:undefined);
-      entityLayer.followGround(past.current?loadAtUs:null);entityLayer.nativeTransportPoses(nativeLoads?.loads??{});entityLayer.pastThings(loadPast?.things(shown.current.entities,loadAtUs));
+      entityLayer.followGround(past.current?loadAtUs:null);entityLayer.nativeTransportPoses(nativeLoads?.loads??{});{const held=loadPast?.things(shown.current.entities,loadAtUs),then=v2History()?.things;entityLayer.pastThings(then?then.at(past.current?loadAtUs:null,entityLayer,loadPast,held,nativeLoads?.loads):held);}
       (window as unknown as {__soulsCarry?:CarryPageFrame|null}).__soulsCarry=nativeLoads;
       entityLayer.applyEdge(context.current.sim.edge??[],shown.current?.tick??-Infinity);if(!holdDraw||warmFrame){seeTo(camera,entityLayer.viewEnd);entityLayer.streamFrom(camera.position);entityLayer.itemPoses(shown.current.entities);entityLayer.update(step,now,geometry.group);people?.heldAgain();}
       // PERF-LOAD: the built layer's first update runs under the card and its programs (scatter and kit pools, creatures,
@@ -1426,7 +1432,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       if((!initialGate||initialGate.snapshot().stage==='ready')&&batchEnabled&&(batchGeometry!==geometry||batchRevision!==geometry.staticRenderRevision))void prepareStaticRendering();
       // PERF-BATCH: re-prepare once the layer's revision has been still for 300 ms (things freeze one by one after an
       // arrival or an edit), or after 3 s of continuous change; never while a build is drawing or under the card.
-      if(entityBatchEnabled&&entityLayer.active&&!entityLayer.building&&!eyes&&entityLayer.freezeSettled&&entityLayer.staticRevision!==entityBatchRevision){if(entityLayer.staticRevision!==entityBatchSeenRevision){if(entityBatchSeenRevision===entityBatchRevision)entityBatchChangedAt=now;entityBatchSeenRevision=entityLayer.staticRevision;entityBatchStillAt=now;}if(now-entityBatchStillAt>300||now-entityBatchChangedAt>3000)prepareEntityBatches();}
+      if(entityBatchEnabled&&entityLayer.active&&!entityLayer.building&&!eyes&&entityLayer.freezeSettled&&stillRevision()!==entityBatchRevision){if(stillRevision()!==entityBatchSeenRevision){if(entityBatchSeenRevision===entityBatchRevision)entityBatchChangedAt=now;entityBatchSeenRevision=stillRevision();entityBatchStillAt=now;}if(now-entityBatchStillAt>300||now-entityBatchChangedAt>3000)prepareEntityBatches();}
       if(geometry.backdropDetailPending&&(!initialGate||initialGate.snapshot().stage==='ready'))geometry.backdropDetailWhenSettled(loader,now);  // W3: the campus's exact furniture after arrival
       if(look.enabled&&entityLayer.active&&!expansion){if(look.follow)light.follow(controls.target,camera.position);renderer.toneMappingExposure=lookExposure(light.daylight,look.nightExposure);}
       if(lookNext.look?.on&&!holdDraw&&!expansion)lookNext.look.frame({camera,light,daylight:light.daylight,night:nightLightStrength(),hour:hourOfDay(light.clock),dt:step,seconds:atmosphereSeconds,target:controls.target,groundHeight:entityLayer.groundPeek,shot:shotMode});
@@ -1435,7 +1441,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       if(!waterDetailOff&&!holdDraw)try{waterDetail.applyUnderwater(scene,camera,renderer.domElement);}catch{}  // a camera under the water: gradual fog and tint (restored after the draw)
       if((!holdDraw||warmFrame)&&entityLayer.motionInstancing){fixtureInstances.track(scene);entityLayer.motionInstancer.sync();}  /* PERF-BATCH round 2: moving things and the engine's boats draw as instances */
       if(holdDraw){/* nothing to show yet */}else{
-if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer.decideCuts(camera);if(batchEnabled)staticBatches.withRender(()=>entityBatchEnabled&&entityBatchDraw?entityBatches.withRender(draw,entityLayer.staticRevision):draw());else if(entityBatchEnabled&&entityBatchDraw)entityBatches.withRender(draw,entityLayer.staticRevision);else draw();if(lookNext.look?.on)lookNext.look.collect();if(afterNextDraw){const f=afterNextDraw;afterNextDraw=null;f();}if(posterFrames<2&&earlyPosterShown()&&mount.current?.style.visibility==='visible'&&!mount.current.parentElement?.querySelector('.world-initial-loading')&&++posterFrames===2)requestAnimationFrame(removeEarlyPoster);/* P7d: the early renderer's poster goes once two frames of ours are on screen under it */if(earlyPending&&mount.current?.style.visibility==='visible'&&!mount.current.parentElement?.querySelector('.world-initial-loading')&&--earlyPending===0)requestAnimationFrame(()=>{if(!abort.signal.aborted)earlyArrival.mark();});}  // P7 fix: two frames drawn with nothing covering the canvas, then the next frame (the second is on screen) lifts the card
+if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer.decideCuts(camera);if(batchEnabled)staticBatches.withRender(()=>entityBatchEnabled&&entityBatchDraw?entityBatches.withRender(draw,stillRevision()):draw());else if(entityBatchEnabled&&entityBatchDraw)entityBatches.withRender(draw,stillRevision());else draw();if(lookNext.look?.on)lookNext.look.collect();if(afterNextDraw){const f=afterNextDraw;afterNextDraw=null;f();}if(posterFrames<2&&earlyPosterShown()&&mount.current?.style.visibility==='visible'&&!mount.current.parentElement?.querySelector('.world-initial-loading')&&++posterFrames===2)requestAnimationFrame(removeEarlyPoster);/* P7d: the early renderer's poster goes once two frames of ours are on screen under it */if(earlyPending&&mount.current?.style.visibility==='visible'&&!mount.current.parentElement?.querySelector('.world-initial-loading')&&--earlyPending===0)requestAnimationFrame(()=>{if(!abort.signal.aborted)earlyArrival.mark();});}  // P7 fix: two frames drawn with nothing covering the canvas, then the next frame (the second is on screen) lifts the card
       if(!holdDraw)cameraLog?.frame();  // C03: the frame just drawn
       shadowDetail?.restore();
       waterDetail.restoreUnderwater();
@@ -1580,6 +1586,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       fading.dispose();
       balloonRide.dispose();
       rideCarsDrawn.dispose();
+      movedDrawn.dispose();
       placeActivity.dispose();
       try{nativeSocialDraw?.dispose(people);}catch{problem('Some fixture scenery could not be released.');}
       clearConnectedDressing();

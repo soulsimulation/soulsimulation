@@ -1,4 +1,5 @@
 import type {SampledEntity} from '../../engine/take/replay.ts';
+import {crankTurn,drawnWays,goneAt} from './way-gone.ts';
 import {juggleBalls,juggleHand,type JuggleV1} from '../../engine/items/juggle-pattern.ts';
 export type RecordedGame={kind:'frisbee'|'petanque'|'volleyball';group:string;players:string[];flightPolicy?:'clear-v1';since?:number;joinedAt?:number;releaseTick?:number;releaseFrameTick?:number;releaseFrom?:number;waiting?:boolean;from?:string;to?:string|null;throwTick?:number;landTick?:number;turn?:number;end?:number;jack?:[number,number];at?:[number,number];boules?:{by:string;at:[number,number]}[]};
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
@@ -46,6 +47,23 @@ export function steeringHands(state:Readonly<Record<string,unknown>>,timeUs:numb
  const at=(side:number):[number,number,number]=>{const r=right+side*STEERING_HANDS/2;return [p[0]+c*ahead-n*r,p[1]+up,p[2]+n*ahead+c*r];};
  const k=Math.min(1,Math.max(0,(timeUs/1e6-s.since/1e6)/HANDS_ON));
  return {hands:{left:at(-1),right:at(1)},carryWeight:k*k*(3-2*k)};
+}
+/** How long a foot takes to its pedal, and off it, s. */
+const FEET_ON=.4;
+/** #10414: the two foot targets (world m) of a body that pedals a thing: the points of its pedals the world's entry declares
+ *  (`pedals`, each as `steersBy` has its grip, and where the thing's own middle is: how far ahead, how far to the right),
+ *  carried round by the turn its cranks are drawn with where the thing now is. A pedal stays level: its top is over its axle
+ *  as far as it was built. */
+export function pedallingFeet(state:Readonly<Record<string,unknown>>,timeUs:number,p:readonly number[],yaw:number,ways:ReadonlyMap<string,Parameters<typeof goneAt>[0]>=drawnWays):{left:[number,number,number];right:[number,number,number];weight:number}|null{
+ const s=state.pedals as {at?:unknown;of?:unknown;since?:unknown;until?:unknown}|null|undefined,three=(a:unknown):a is [number,number,number]=>Array.isArray(a)&&a.length===3&&a.every(finite);
+ if(!s||!Array.isArray(s.at)||s.at.length!==2||!s.at.every(three)||!Array.isArray(s.of)||!s.of.every(finite)||!finite(s.since))return null;
+ const [a,b]=s.at as [[number,number,number],[number,number,number]],[ahead,right]=s.of as [number,number],[c,n]=[Math.cos(yaw),Math.sin(yaw)];
+ const way=typeof state.seatIn==='string'?ways.get(state.seatIn):undefined,turn=way?crankTurn(goneAt(way,p[0]+c*ahead-n*right,p[2]+n*ahead+c*right,c,n)):0;
+ const mid=[(a[0]+b[0])/2,(a[1]+b[1])/2],[ct,st]=[Math.cos(turn),Math.sin(turn)];
+ const at=(q:readonly number[]):[number,number,number]=>{const f=q[0]-mid[0],u=q[1]-mid[1],fwd=mid[0]+u*st+f*ct,up=mid[1]+u*ct-f*st;return [p[0]+c*fwd-n*q[2],p[1]+up,p[2]+n*fwd+c*q[2]];};
+ const ease=(us:number)=>{const k=Math.min(1,Math.max(0,us/1e6/FEET_ON));return k*k*(3-2*k);};
+ const [left,far]=a[2]<b[2]?[a,b]:[b,a];
+ return {left:at(left),right:at(far),weight:finite(s.until)?1-ease(timeUs-s.until):ease(timeUs-s.since)};
 }
 /** Pooled game props are a replay-stable depiction of logged turns; no collision/score simulation. */
 export function recordedGameObjects(entities:Readonly<Record<string,SampledEntity>>,absoluteTick:number):GameObject[]{

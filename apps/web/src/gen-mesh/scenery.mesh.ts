@@ -13,7 +13,8 @@ import { TILE_M } from '@souls/ground';
 import type { WorldModel } from '@souls/world-compiler';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { terrainColorFor } from './ground-palette.ts';
-import { waterMaterial, waterMesh } from './water.ts';
+import { isBare } from './playa-mottle.ts';
+import { AIR_CAP_M, seaMurk, waterMaterial, waterMesh } from './water.ts';
 import { largeGround, LAND_BEYOND_M } from '../ground-size.ts';
 import { BEFORE_SKY, RANGE_STEP, SKY_DEPTH } from '../atmosphere/sky-depth.ts';
 import { GRADE_A, GRADE_B, GRADE_GLSL, GRADE_PARS } from '../atmosphere/grade.ts';
@@ -151,8 +152,8 @@ class Buf {
 // ---------------------------------------------------------------- far-land/1
 type Area = { poly: V2[]; bb: [number, number, number, number]; p: Paint; edge: number };
 type Strip = { path: V2[]; bb: [number, number, number, number]; p: Paint; w: number; edge: number; tracks: number[]; trackW: number; trackC: RGB };
-type Road = { path: V2[]; w: number; lines: boolean; poles: { side: number; every: number; h: number } | null };
-type Sea = { poly: V2[]; bb: [number, number, number, number]; level: number; c: string; beach: number; beachP: Paint };
+type Road = { path: V2[]; w: number; lines: boolean; dashed: boolean; c: RGB; middle: RGB; poles: { side: number; every: number; h: number } | null };
+type Sea = { poly: V2[]; bb: [number, number, number, number]; level: number; c: string; murk: number; one: boolean; beach: number; beachP: Paint };
 
 function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   const m = ctx.model, P = ctx.params, wp = m.worldPose(ctx.entity), ox = wp.x, oz = wp.z;
@@ -167,17 +168,19 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   terrainColor(tc, base, 0, base, 0, 0);
   const gBase: RGB = typeof P.ground === 'string' && /^#/.test(P.ground) ? rgb(P.ground) : [tc.r, tc.g, tc.b];
   const groundP: Paint = { base: gBase, mott: [mul(gBase, 0.92), mul(gBase, 1.05), mix(gBase, [0.6, 0.6, 0.6], 0.18)], shrub: null, sh: 0, seed: seed + 1, det: mul(gBase, 0.82), da: 0.3 };
+  const bare = isBare((m.state as { ground?: { palette?: string } }).ground?.palette), bareGround = (x: number, z: number): RGB => { terrainColor(tc, base, 0, base, x, z); return [tc.r, tc.g, tc.b]; };   // scraped and worn as the ground inside
   const areas: Area[] = (Array.isArray(P.areas) ? P.areas : []).flatMap((f, i) => { const o = f as Record<string, unknown>; const poly = W(pointsOf(o.pts)); if (poly.length < 3) return []; const edge = num(o.edge, 30); return [{ poly, bb: bbox(poly, edge), p: paintOf(o, seed + 11 + i), edge }]; });
   const strips: Strip[] = (Array.isArray(P.strips) ? P.strips : []).flatMap((f, i) => { const o = f as Record<string, unknown>; const path = W(pointsOf(o.pts)); if (path.length < 2) return []; const w = Math.max(2, num(o.w, 60)), edge = num(o.edge, Math.min(30, w * 0.3)); return [{ path, bb: bbox(path, w / 2 + edge), p: paintOf(o, seed + 31 + i), w, edge, tracks: Array.isArray(o.tracks) ? (o.tracks as unknown[]).filter((t): t is number => typeof t === 'number') : [], trackW: num(o.trackW, 4), trackC: rgb(FINISH.track.c) }]; });
-  const roads: Road[] = (Array.isArray(P.roads) ? P.roads : []).flatMap((f) => { const o = f as Record<string, unknown>; const path = W(pointsOf(o.pts)); if (path.length < 2) return []; const po = o.poles as Record<string, unknown> | undefined; return [{ path, w: Math.max(4, num(o.w, 12)), lines: o.lines !== false, poles: po ? { side: num(po.side, 1) < 0 ? -1 : 1, every: Math.max(20, num(po.every, 60)), h: num(po.h, 10) } : null }]; });
+  const hex = (v: unknown, d: string) => rgb(typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : d);
+  const roads: Road[] = (Array.isArray(P.roads) ? P.roads : []).flatMap((f) => { const o = f as Record<string, unknown>; const path = W(pointsOf(o.pts)); if (path.length < 2) return []; const po = o.poles as Record<string, unknown> | undefined; return [{ path, w: Math.max(4, num(o.w, 12)), lines: o.lines !== false, dashed: o.lines === 'dashed', c: hex(o.c, '#4d5054'), middle: hex(o.middle, '#ece8dc'), poles: po ? { side: num(po.side, 1) < 0 ? -1 : 1, every: Math.max(20, num(po.every, 60)), h: num(po.h, 10) } : null }]; });
   const so = P.sea as Record<string, unknown> | null | undefined;
   const seaPoly = so ? W(pointsOf(so.pts)) : [];
-  const sea: Sea | null = seaPoly.length >= 3 ? { poly: seaPoly, bb: bbox(seaPoly, num(so!.beach, 40) + 10), level: base + num(so!.level, -1), c: typeof so!.c === 'string' ? so!.c : '#4f8fb4', beach: num(so!.beach, 40), beachP: paintOf({ m: 'beach' }, seed + 71) } : null;
+  const sea: Sea | null = seaPoly.length >= 3 ? { poly: seaPoly, bb: bbox(seaPoly, num(so!.beach, 40) + 10), level: base + num(so!.level, -1), c: typeof so!.c === 'string' ? so!.c : '#4f8fb4', murk: seaMurk(so!), one: typeof so!.murk === 'number', beach: num(so!.beach, 40), beachP: paintOf({ m: 'beach' }, seed + 71) } : null;
   const rect: [number, number, number, number] = [bx0, bz0, bx1, bz1];
 
   /** The far ground's colour and height at a point (the painted features in order, then the sea). */
   const colourAt = (x: number, z: number, soft: number): RGB => {
-    let c = paintAt(groundP, x, z, mottle);
+    let c = paintAt(groundP, x, z, mottle); if (bare) c = bareGround(x, z);
     for (const a of areas) { if (!inBox(x, z, a.bb)) continue; const e = Math.max(a.edge, soft), d = lineDist(x, z, a.poly, true), s = inPoly(x, z, a.poly) ? d : -d, t = sstep(-e, e, s); if (t > 0) c = mix(c, paintAt(a.p, x, z, mottle), t); }
     for (const s of strips) { if (!inBox(x, z, s.bb)) continue; const e = Math.max(s.edge, soft), d = lineDist(x, z, s.path, false), t = sstep(s.w / 2 + e, s.w / 2 - e * 0.5, d); if (t > 0) c = mix(c, paintAt(s.p, x, z, mottle), t); }
     if (sea && inBox(x, z, sea.bb)) {
@@ -229,10 +232,10 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   }
   // ---- ribbons: strips (lateral bands with tracks) and roads; triangles inside the extent are dropped (exactly enough:
   // straddling quads are split in 4 up to 3 times), the rest drawn over the ground with a polygon offset
-  const insideRect = (x: number, z: number) => x > rect[0] && x < rect[2] && z > rect[1] && z < rect[3];
-  const ribbon = (b: Buf, path: V2[], bands: { o0: number; o1: number; col: (x: number, z: number, o: number) => RGB; det?: Det }[], lift: number, jag: number, jseed: number) => {
-    const pts = resample(path, 18);
-    for (const piece of outsideRect(pts, rect)) {
+  const inside = (box: number[]) => (x: number, z: number) => x > box[0] && x < box[2] && z > box[1] && z < box[3], insideRect = inside(rect);
+  const ribbon = (b: Buf, path: V2[], bands: { o0: number; o1: number; col: (x: number, z: number, o: number) => RGB; det?: Det }[], lift: number, jag: number, jseed: number, box = rect) => {
+    const pts = resample(path, 18), within = box === rect ? insideRect : inside(box);
+    for (const piece of outsideRect(pts, box)) {
       if (piece.length < 2) continue;
       const nrm: V2[] = piece.map((_, i) => { const a = piece[Math.max(0, i - 1)], c = piece[Math.min(piece.length - 1, i + 1)], dx = c[0] - a[0], dz = c[1] - a[1], l = Math.hypot(dx, dz) || 1; return [-dz / l, dx / l]; });
       let sAcc = 0; const sAt: number[] = piece.map((p, i) => (i ? (sAcc += Math.hypot(p[0] - piece[i - 1][0], p[1] - piece[i - 1][1])) : 0));
@@ -248,9 +251,9 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         for (let i = 1; i < row.length; i++) {
           const a = row[i - 1][0], c = row[i - 1][1], d = row[i][0], e = row[i][1];
           const P3 = (k: number): V2 => [b.pos[k * 3], b.pos[k * 3 + 2]];
-          const allOut = [a, c, d, e].every((k) => !insideRect(...P3(k)));
+          const allOut = [a, c, d, e].every((k) => !within(...P3(k)));
           if (allOut) b.quad(a, d, c, e);
-          else if ([a, c, d, e].some((k) => !insideRect(...P3(k)))) splitQuad(b, a, c, d, e, insideRect, 3);
+          else if ([a, c, d, e].some((k) => !within(...P3(k)))) splitQuad(b, a, c, d, e, within, 3);
         }
       }
     }
@@ -278,7 +281,15 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
       const prof: [number, RGB][] = r.lines ? [[sh, gravel], [wl, white], [ln, asphalt], [yl, yellow], [gap, asphalt], [yl, yellow], [ln, asphalt], [wl, white], [sh, gravel]] : [[sh, gravel], [ln * 2 + 2 * wl + 2 * yl + gap, asphalt], [sh, gravel]];
       let o = -hw; const bands = prof.map(([w, c]) => { const o0 = o; o += w; const col = c === gravel ? (x: number, z: number) => mix(gravel, colourAt(x, z, 0), 0.25) : () => c; return { o0, o1: o, col }; });
       bands[bands.length - 1].o1 = hw;
-      ribbon(b, r.path, bands, 0.08, 0, 0);
+      if (r.dashed) {
+        // as core/street draws one inside the world (roads.mesh.ts): white lines at the edges, a dashed one in the middle, no shoulder
+        // it reaches half its width in over the world's edge: a road that crosses the edge aslant ends square there, one corner short
+        const box: typeof rect = [rect[0] + hw, rect[1] + hw, rect[2] - hw, rect[3] - hw];
+        const e = hw - 0.41, line = rgb('#ece8dc'), dark = r.c, all = [-hw, -hw + 0.29, -e, -0.07, 0.07, e, hw - 0.29, hw], tone = (c: RGB) => () => c;
+        ribbon(b, r.path, [dark, line, dark, null, dark, line, dark].flatMap((c, i) => (c ? [{ o0: all[i], o1: all[i + 1], col: tone(c) }] : [])), 0.08, 0, 0, box);
+        const near = ([x, z]: V2) => Math.max(rect[0] - x, x - rect[2], rect[1] - z, z - rect[3]) < 400, pts = resample(r.path, 3);
+        for (let i = 1, k = 0; i < pts.length; i = k) { k = i + 1; const fine = near(pts[i]); if (!fine) while (k < pts.length && !near(pts[k])) k++; ribbon(b, pts.slice(i - 1, k), [{ o0: -0.07, o1: 0.07, col: tone(fine && i % 2 ? r.middle : dark) }], 0.08, 0, 0, box); }
+      } else ribbon(b, r.path, bands, 0.08, 0, 0);
       if (r.poles) {
         const off = r.poles.side * (hw + 4), H = r.poles.h;
         const pts = resample(r.path, 5); let acc = 0, next = 0, prevTop: [number, number, number][] | null = null;
@@ -324,11 +335,12 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
       group.add(inst); stats.shrubs = spots.length; stats.tris += spots.length * 15; stats.draws++;
     }
   }
-  // ---- the sea: one water polygon at its level (the panorama carries it on past the view's reach)
+  // ---- the sea: one water polygon at its level (the panorama carries it on past the view's reach). In a world that says how
+  // murky its sea is, it is one with the lake inside: named as water, so that the sky lies on both alike (WorldWaterDetail.ts)
   if (sea) {
     const shape = new THREE.Shape(sea.poly.map(([x, z]) => new THREE.Vector2(x, z)));
     const geo = new THREE.ShapeGeometry(shape); geo.rotateX(Math.PI / 2); geo.translate(0, sea.level, 0);
-    const water = waterMesh(geo, waterMaterial({ color: sea.c, opacity: 0.86 }), 'far land: sea');
+    const water = waterMesh(geo, waterMaterial({ color: sea.c, opacity: sea.murk, letGo: largeGround([ex0, ez0, ex1, ez1]) ? { x: cx, z: cz, r: R } : null }), sea.one ? 'far land: sea water' : 'far land: sea');
     group.add(water); stats.tris += geo.index ? geo.index.count / 3 : 0; stats.draws++;
   }
   group.userData.farLand = stats;
@@ -548,7 +560,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('far', new THREE.Float32BufferAttribute(far, 3)); if (sea) g.setAttribute('water', new THREE.Float32BufferAttribute(wet, 3));
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e9);
   const haze = rgb(isHex(P.haze) ? P.haze : '#c6d6e2');
-  const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uBase: { value: m.constants.base }, uK: { value: (1 - 0.13) / (2 * 6371000) }, uSkirtMin: { value: 600 }, uHaze: { value: new THREE.Color(...haze) }, uVis: { value: num(P.visibility, 70000) }, uLight: { value: 1 }, uNearCap: { value: 2100 }, uGroundLit: { value: new THREE.Color(1, 1, 1) } }]);
+  const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uBase: { value: m.constants.base }, uK: { value: (1 - 0.13) / (2 * 6371000) }, uSkirtMin: { value: 600 }, uHaze: { value: new THREE.Color(...haze) }, uVis: { value: num(P.visibility, 70000) }, uLight: { value: 1 }, uNearCap: { value: AIR_CAP_M }, uGroundLit: { value: new THREE.Color(1, 1, 1) } }]);
   if (sea) (uniforms as Record<string, { value: unknown }>).uSea = { value: sea.map(([x, z]) => new THREE.Vector2(x, z)) };
   (uniforms as Record<string, { value: unknown }>).uSkyDepth = SKY_DEPTH; (uniforms as Record<string, { value: unknown }>).uEdenGradeA = { value: GRADE_A }; (uniforms as Record<string, { value: unknown }>).uEdenGradeB = { value: GRADE_B };
   const mat = new THREE.ShaderMaterial({ vertexShader: PANO_VERT(sea?.length ?? 0), fragmentShader: PANO_FRAG(sea?.length ?? 0), uniforms, fog: true, side: THREE.DoubleSide });
@@ -581,5 +593,5 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   return group;
 }
 
-registerMesh({ gen: 'far-land/1', world: true, build: buildFarLand });
-registerMesh({ gen: 'panorama/1', world: true, build: buildPanorama });
+registerMesh({ gen: 'far-land/1', world: true, ground: 'edge', build: buildFarLand });
+registerMesh({ gen: 'panorama/1', world: true, ground: 'none', build: buildPanorama });

@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { LookNext, tiered, type LookFrameContext } from './index.ts';
 import { InsideMirror, mirrorLevels } from './inside-mirror.ts';
 import { chooseSubjects, mirrorStale } from './groups/reflections.ts';
+import { lookPatches } from './registry.ts';
 import { resolveLook, type WorldLookEntry } from './record.ts';
 import { WORLD_LOOKS } from './worlds.ts';
 import { GRADE_A } from '../../atmosphere/grade.ts';
@@ -22,7 +23,7 @@ function fake(seen: (scene: THREE.Scene) => void) {
   let target: unknown = 'page';
   const r = { toneMappingExposure: 1.4, autoClear: false, shadowMap: { autoUpdate: false, needsUpdate: true }, clear: 0x123456, alpha: 0.5, coordinateSystem: THREE.WebGLCoordinateSystem,
     renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) },
-    getRenderTarget: () => target, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, setRenderTarget: (t: unknown) => { target = t; },
+    copyTextureToTexture() {}, getRenderTarget: () => target, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, setRenderTarget: (t: unknown) => { target = t; },
     getClearColor(c: THREE.Color) { return c.setHex(this.clear); }, getClearAlpha() { return this.alpha; }, setClearColor(c: THREE.Color | number, a: number) { this.clear = typeof c === 'number' ? c : c.getHex(); this.alpha = a; },
     render: (scene: THREE.Scene) => { if (scene.children.length > 1) seen(scene); } };
   return r as unknown as typeof r & THREE.WebGLRenderer;
@@ -57,7 +58,7 @@ void test('one side a frame, and the page finds everything as it left it', () =>
 });
 
 void test('taken again for another light or other things, not for a little', () => {
-  const at = (deg: number, light = 2, night = 0, key = 'a') => ({ sun: new THREE.Vector3(Math.cos(deg * Math.PI / 180), Math.sin(deg * Math.PI / 180), 0), light, night, key });
+  const at = (deg: number, light = 2, night = 0, key = 'a', lamps = 0) => ({ sun: new THREE.Vector3(Math.cos(deg * Math.PI / 180), Math.sin(deg * Math.PI / 180), 0), light, night, key, lamps });
   assert.equal(mirrorStale(null, at(50), 4), true);
   assert.deepEqual([at(52), at(55), at(50, 2.1), at(50, 1.5), at(50, 2, 0.05), at(50, 2, 0.2), at(50, 2, 0, 'b')].map((n) => mirrorStale(at(50), n, 4)), [false, true, false, true, false, true, true]);
   assert.equal(mirrorStale(at(-30, 0), at(-60, 0), 4), false, 'a sun that gives no light may go where it likes');
@@ -81,6 +82,17 @@ void test('round glass gets the picture in place of the sky\'s light once it is 
     assert.match(shader.fragmentShader, /envMapRotation \* mirrorMeet\( reflectVec \)/); const samplers = (t: string) => (t.match(/uniform sampler/g) ?? []).length; assert.equal(samplers(shader.fragmentShader), samplers(THREE.ShaderLib.physical.fragmentShader) + samplers(THREE.ShaderChunk.envmap_physical_pars_fragment));
     look.set(false); assert.equal(map(), null); look.dispose();
   }
+});
+
+void test('by night it is taken in the light of the lamps, and again when more of them have come', (t) => {
+  const { scene, ball } = place(); let seconds = 0; const lit: number[] = [], lamp = (x: number) => { const l = thing('lamp', 0.5, x); scene.add(l); l.updateMatrixWorld(); };
+  t.mock.method(performance, 'now', () => seconds * 1000); scene.environment = Object.assign(new THREE.CubeTexture(), { isPMREMTexture: true });
+  const light = () => { const u = lookPatches().find((p) => p.id === 'volume')!.uniforms!; return u.uVolume.value && (u.uVolumeLight.value as THREE.Color).r > 0 ? ((u.uVolume.value as THREE.Data3DTexture).image.data as Uint16Array).reduce((a, b) => a + b, 0) * (u.uVolumeLight.value as THREE.Color).r : 0; };
+  const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer: fake(() => lit.push(light())), scene, available: true, worlds: { w: { ...world, subjects: { ...world.subjects, lamps: ['lamp*'] }, volume: { strength: 10 } } } });
+  const until = (end: number) => { const sun = new THREE.DirectionalLight(0xffffff, 0); for (; seconds < end; seconds += 1 / 30) look.frame({ light: { sun, setSkyShare() {} }, daylight: 0, night: 1, seconds, dt: 1 / 30, shot: false } as unknown as LookFrameContext); };
+  lamp(5); look.scan(scene); until(8); assert.equal((ball.material as THREE.MeshStandardMaterial).envMap?.name, 'light of the inside'); assert.equal(lit.length, 6); const few = lit[5]; assert.ok(few > 0); assert.ok(lit.every((v) => v === few), 'in one light, and all of it');
+  for (const x of [-20, -10, 15, 25]) lamp(x);
+  until(40); assert.equal(lit.length, 12, 'once more'); assert.ok(lit[11] > few); assert.equal(lit[11], light()); until(80); assert.equal(lit.length, 12); look.dispose();
 });
 
 void test('off unless a world asks, and never on a phone', () => {

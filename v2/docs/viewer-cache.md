@@ -99,6 +99,10 @@ price are the owner's (C4 on #2636).
    **What a page cannot play it does not ask for over and over** (#8808). A part it refuses: it takes the generation's
    baseline and parts once more, at a random moment in the next 4 s, since every viewer of the world meets that part at once; refused again, it reads the pointer alone, ever less often (up to 10 s apart), until the
    next generation. A baseline in a format it does not know: it takes the first bytes only, reloads, then waits the same way.
+   **A new world's first visitors** read a baseline that holds the world, as everyone after them does: a first cut that makes
+   1,000 things or more begins the next generation and is in no part (`worldd::view_out`, `begins_large`). As a part it held
+   everything twice, and stayed so until 240 parts were written: a fresh Eden sent 3.3 MB of its stream to each visitor, now
+   1.3 MB. A smaller world's first cut is its first part.
 5. **No query strings.** A query string would multiply a cache's keys; the origin answers it with a 404.
 6. **Joined parts and words, for a page that joins (#5239).** A page that has just put a generation's baseline in place
    reads that generation's parts and words in a few joined objects, which the origin makes of the generation's own

@@ -4,7 +4,7 @@
 use std::cell::Cell;
 
 use replica::pose::Vec3;
-use replica::roam::{Doing, Moved, Walk, between, mix};
+use replica::roam::{Doing, Moved, TURN, Walk, between, mix};
 use replica::time::Micros;
 
 use super::choose::{Check, Choice, in_the_way};
@@ -64,11 +64,30 @@ impl Ground for Yard {
 
     fn way(&self, from: Vec3, to: [i64; 2]) -> Option<Vec3> {
         let a = flat(from);
-        let n = dist(a, to) / 20_000 + 1;
-        (0..=n)
-            .all(|k| self.open([0, 1].map(|i| a[i] + (to[i] - a[i]) * k / n)))
-            .then_some(Vec3::new(to[0], 0, to[1]))
+        let clear = self.open(a) && self.open(to) && !self.0.iter().any(|w| crosses(a, to, w));
+        clear.then_some(Vec3::new(to[0], 0, to[1]))
     }
+}
+
+/// Whether the straight line from `a` to `b` has a point inside the wall `w`.
+fn crosses(a: [i64; 2], b: [i64; 2], w: &[i64; 4]) -> bool {
+    // The parts of the line, as fractions of it, on which it is between the wall's two sides, along x and along z.
+    let mut parts = vec![[(0, 1), (1, 1)]];
+    for i in 0..2 {
+        let (d, lo, hi) = (b[i] - a[i], w[i] - a[i], w[i + 2] - a[i]);
+        match d {
+            0 if lo < 0 && hi > 0 => {}
+            0 => return false,
+            _ if d > 0 => parts.push([(lo, d), (hi, d)]),
+            _ => parts.push([(-hi, -d), (-lo, -d)]),
+        }
+    }
+    let less = |p: (i64, i64), q: (i64, i64)| {
+        i128::from(p.0) * i128::from(q.1) < i128::from(q.0) * i128::from(p.1)
+    };
+    parts
+        .iter()
+        .all(|[from, _]| parts.iter().all(|[_, to]| less(*from, *to)))
 }
 
 fn some(n: i64, k: i64, lo: i64, hi: i64) -> i64 {
@@ -109,19 +128,6 @@ impl Thing {
         let home = Vec3::new(x, 0, z);
         let seed = mix(5, n, 0, 0);
         let walk = chosen(yard, seed, home, home, wants, Vec::new());
-        let mut thing = Thing {
-            wants,
-            home,
-            moved: Moved {
-                roam: walk.clone().load().unwrap(),
-                change: None,
-            },
-            look: t,
-            chosen: t,
-            seed,
-            walks: 0,
-            changes: 0,
-        };
         let begins = replica::roam::Reading {
             at: home,
             facing: [0, replica::roam::ONE],
@@ -131,9 +137,17 @@ impl Thing {
             doing: Doing::Stands,
             sees: None,
         };
-        thing.moved.change = onto(&begins, t, None, &thing.moved.roam, &wants, &[], yard);
-        assert!(thing.moved.change.is_some());
-        thing
+        let moved = onto(&begins, t, None, walk.load().unwrap(), &wants, &[], yard);
+        Thing {
+            wants,
+            home,
+            moved: moved.expect("it can always begin"),
+            look: t,
+            chosen: t,
+            seed,
+            walks: 0,
+            changes: 0,
+        }
     }
 
     fn step(&mut self, yard: &Yard, t: Micros, movers: &[Mover], stills: &[Still]) {
@@ -154,14 +168,11 @@ impl Thing {
             self.seed = mix(self.seed, 1, 0, 0);
             let walk = chosen(yard, self.seed, self.home, now.at, self.wants, near);
             let roam = walk.load().unwrap();
-            let change = onto(&now, t, None, &roam, &self.wants, movers, yard);
-            self.moved = match change {
-                Some(_) => Moved { roam, change },
-                None => {
-                    let stood = stands(&now, t, &self.wants, self.seed, yard);
-                    stood.expect("it can always stand")
-                }
-            };
+            let moved = onto(&now, t, None, roam, &self.wants, movers, yard);
+            self.moved = moved.unwrap_or_else(|| {
+                let stood = stands(&now, t, &self.wants, self.seed, yard);
+                stood.expect("it can always stand")
+            });
             self.walks += 1;
         } else if let Look::Change(c) = found {
             self.moved.change = Some(c);
@@ -203,6 +214,117 @@ impl Walker {
             self.since = t;
         }
         self.m.at = at;
+    }
+}
+
+/// Near by the squares is near by the distance, to the µm and at nothing.
+#[test]
+fn within_says_what_the_distance_says() {
+    for n in 0..4_000 {
+        let c = |k| between(mix(n, k, 0, 7), -3 * M, 3 * M);
+        let (a, b) = ([c(0), c(1)], [c(2), c(3)]);
+        let d = dist(a, b);
+        for most in [d - 1, d, d + 1, 0, -1, c(4)] {
+            assert_eq!(within(a, b, most), d <= most, "{a:?} {b:?} {most}");
+        }
+    }
+    assert!(within([5, 5], [5, 5], 0) && !within([5, 5], [5, 5], -1));
+}
+
+/// The yard's own test of a line says what looking at many points of it says, but for a corner cut between two of them.
+#[test]
+fn a_line_crosses_a_wall_or_does_not() {
+    let w = [-200, -100, 200, 100];
+    let (mut through, mut corners) = (0, 0);
+    for n in 0..4_000 {
+        let c = |k| between(mix(n, k, 0, 7), -400, 400);
+        let (a, b) = ([c(0), c(1)], [c(2), if n % 4 == 0 { c(1) } else { c(3) }]);
+        let steps = 4 * dist(a, b).max(1);
+        let seen = (0..=steps).any(|k| {
+            let inside = |i: usize| {
+                let on = a[i] * steps + (b[i] - a[i]) * k;
+                on > w[i] * steps && on < w[i + 2] * steps
+            };
+            inside(0) && inside(1)
+        });
+        let says = crosses(a, b, &w);
+        assert!(says || !seen, "{a:?} {b:?}");
+        through += usize::from(says);
+        corners += usize::from(says && !seen);
+    }
+    println!("{through} of 4000 cross it, {corners} at a corner only");
+    assert!((500..3_500).contains(&through) && corners * 100 <= through);
+}
+
+/// Given a walk with nobody about, each waits its own moment before it turns to go; with somebody walking who can be there
+/// soon, none does.
+#[test]
+fn it_turns_to_go_at_once_when_somebody_comes() {
+    let yard = Yard::new();
+    let sets_out = |m: &Moved| {
+        (1..400)
+            .map(|k| k * S / 20)
+            .find(|t| m.at(*t).at != m.at(0).at)
+    };
+    let (mut waited, mut of) = (0, 0);
+    for n in 0..60 {
+        let thing = Thing::new(&yard, n, if n % 2 == 0 { SMALL } else { LARGE }, 0);
+        let walk = thing.moved.roam.walk().clone();
+        if walk.places.len() < 2 {
+            continue;
+        }
+        let begins = thing.moved.at(0);
+        let [x, z] = flat(thing.home);
+        let by = |far: i64, speed| Mover {
+            at: [x + far, z - 3 * M],
+            ahead: vec![[x + far, z + 3 * M]],
+            speed,
+            room: 280_000,
+        };
+        let goes = |movers: &[Mover]| {
+            let roam = walk.clone().load().unwrap();
+            let moved = onto(&begins, 0, None, roam, &thing.wants, movers, &yard);
+            sets_out(&moved.expect("it can always begin")).expect("it goes")
+        };
+        let (alone, far) = (goes(&[]), goes(&[by(60 * M, WALKS)]));
+        assert_eq!(alone, far, "thing {n}: somebody far away is nobody");
+        let met = goes(&[by(2 * M, WALKS)]);
+        assert!(met <= TURN + S / 10, "thing {n} sets out after {met}");
+        waited += usize::from(alone > TURN + S / 2);
+        of += 1;
+    }
+    assert!(waited * 2 > of && of >= 50, "{waited} of {of} wait");
+}
+
+/// A kind that never rests as long as two turns take is given a walk by few clocks too.
+#[test]
+fn a_kind_with_short_rests_needs_no_more_clocks() {
+    struct Laid(Yard, Cell<usize>);
+    impl Ground for Laid {
+        fn rest(&self, p: [i64; 2]) -> Option<Vec3> {
+            self.0.rest(p)
+        }
+        fn way(&self, from: Vec3, to: [i64; 2]) -> Option<Vec3> {
+            self.0.way(from, to)
+        }
+        fn compared(&self, n: usize) {
+            self.1.set(self.1.get() + n);
+        }
+    }
+    let ground = Laid(Yard::new(), Cell::new(0));
+    for rest in [[2 * S, 2 * S], [2 * S, 3 * S], [3 * S, 9 * S]] {
+        let wants = Wants { rest, ..SMALL };
+        let (mut all, mut most) = (0, 0);
+        for n in 0..100 {
+            let thing = Thing::new(&ground.0, n, wants, 0);
+            let roam = thing.moved.roam.walk().clone().load().unwrap();
+            ground.1.set(0);
+            onto(&thing.moved.at(0), 0, None, roam, &wants, &[], &ground).expect("it can begin");
+            let laid = ground.1.get() / 1_000;
+            (all, most) = (all + laid, most.max(laid));
+        }
+        println!("rests {rest:?}: {all} clocks more for 100 walks, {most} for one");
+        assert!(all <= 1_000, "{rest:?}: {all}");
     }
 }
 
@@ -312,6 +434,77 @@ fn one_step_asks_for_little_ground() {
             break;
         }
     }
+}
+
+/// What was just placed takes its first step within seconds, whenever it was placed, many placed in one moment each in
+/// their own time, and at the first place it comes to it stands no longer than it ever rests. `ROAM_FIRST` sets how many
+/// are placed.
+#[test]
+fn what_is_just_placed_sets_out_within_seconds_and_not_all_at_once() {
+    const DT: Micros = S / 20;
+    let many = std::env::var("ROAM_FIRST")
+        .ok()
+        .and_then(|n| n.parse().ok());
+    let many = many.unwrap_or(300);
+    let (open, walls) = (Yard(Vec::new()), Yard::new());
+    // How long each stood, by whole ticks, and then at the first place it came to, ms.
+    let (mut stood, mut there) = (Vec::new(), Vec::new());
+    let (mut alone, mut long) = (0, 0);
+    for n in 0..many {
+        let yard = if n % 4 == 3 { &walls } else { &open };
+        let wants = if n % 5 == 4 { LARGE } else { SMALL };
+        let t = 1_798_118_640 * S + some(n, 1, 0, 100_000_000) * 1_000;
+        let thing = Thing::new(yard, n, wants, t);
+        if thing.moved.roam.walk().places.len() < 2 {
+            alone += 1;
+            continue;
+        }
+        let ms = |k: usize| k as i64 * DT / 1_000;
+        let read = thing.moved.window(t, DT, (200 * S / DT) as usize);
+        let goes = |r: &replica::roam::Reading| r.speed > 0;
+        let first = read.iter().position(goes).expect("it goes");
+        stood.push(ms(first));
+        let on = &read[first..];
+        let stops = on.iter().position(|r| !goes(r)).expect("it stops");
+        let again = on[stops..].iter().position(goes);
+        let stands = ms(again.expect("it goes on"));
+        there.push(stands);
+        long += usize::from(stands > wants.rest[1] / 1_000 + 50);
+        for w in read.windows(2) {
+            let gone = dist(flat(w[0].at), flat(w[1].at));
+            assert!(
+                gone <= wants.speed * 13 / 10 * DT / S + 10,
+                "{n}: {gone} um"
+            );
+        }
+    }
+    let mut ticks = std::collections::BTreeMap::new();
+    for ms in &stood {
+        *ticks.entry(*ms).or_insert(0) += 1;
+    }
+    let most = ticks.values().copied().max().unwrap_or(0);
+    stood.sort_unstable();
+    there.sort_unstable();
+    let over = |all: &[i64], s: i64| all.iter().filter(|ms| **ms > s * 1_000).count();
+    let (longest, middle) = (stood[stood.len() - 1], stood[stood.len() / 2]);
+    println!(
+        "{} first walks, {alone} with nowhere to go: they stood {middle} ms (the middle one), {longest} ms the longest; {} \
+         over 5 s, {} over 25 s; at most {most} took the first step in one tick",
+        stood.len(),
+        over(&stood, 5),
+        over(&stood, 25)
+    );
+    println!(
+        "then at the first place they came to: {} ms (the middle one), {} ms the longest; {} over 25 s, {long} longer than \
+         they ever rest",
+        there[there.len() / 2],
+        there[there.len() - 1],
+        over(&there, 25)
+    );
+    assert!(alone * 20 <= many, "{alone} of {many} have nowhere to go");
+    assert!(longest <= 4_050, "one stood {longest} ms");
+    assert!(most * 10 <= stood.len(), "{most} in one tick");
+    assert!(long * 50 <= stood.len(), "{long} stand long at the first");
 }
 
 #[test]

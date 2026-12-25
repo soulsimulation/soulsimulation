@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "eden-2026",
-  "totals": {"things": 5212, "roots": 1409, "seats": 2700, "unreachable": 83, "oneWay": 0, "noRoom": 17, "goalless": 37, "float": 57, "unusable": 37},
+  "totals": {"things": 5212, "roots": 1409, "seats": 2700, "unreachable": 82, "oneWay": 0, "noRoom": 17, "goalless": 37, "float": 57, "unusable": 37},
   "places": {
     "alpine-terrace-lights": {"float": 1},
     "botanic-koi-1": {"float": 1, "goalless": 1},
@@ -119,8 +119,7 @@
     "seafront-hotel-1": {"goalless": 2},
     "seafront-hotel-2": {"goalless": 2},
     "seafront-hotel-3": {"goalless": 2},
-    "seafront-hotel-4": {"goalless": 2},
-    "street-compost-heap-compost-1": {"unreachable": 1}
+    "seafront-hotel-4": {"goalless": 2}
   },
   "unreachable": [
     ["barn-barrel-3 e_ca95bc18 (sealed off)", "eden-barn-1"],
@@ -204,8 +203,7 @@
     ["kitchen-table e_1560bbd4 (sealed off)", "cliff-house-2"],
     ["land-alpine-backdrop e_aee5965c (sealed off)", "land-alpine-backdrop"],
     ["land-northeast-ridge e_d03c4645 (sealed off)", "land-northeast-ridge"],
-    ["resort-ferris-ticket-booth e_6318cbba (sealed off)", "resort-ferris-ticket-booth"],
-    ["street-compost-heap-compost-1 e_8d3e3987 (sealed off)", "street-compost-heap-compost-1"]
+    ["resort-ferris-ticket-booth e_6318cbba (sealed off)", "resort-ferris-ticket-booth"]
   ],
   "oneWay": [],
   "noRoom": [

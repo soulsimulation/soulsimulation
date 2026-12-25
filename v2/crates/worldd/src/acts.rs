@@ -82,13 +82,14 @@ use replica::rules::json::Value as Json;
 use replica::time::Micros;
 use replica::tree::Tree;
 use sim::controller::{Controller, Driver};
+use sim::forms::amounts::Around;
 use sim::forms::{Asked, Forms, Intent, Places, RunId, Settle, World};
 use sim::ground::scene::xform_to;
 use sim::host::{Geometry, Staged};
 use sim::mover::Body as Moved;
 use sim::moves::{Moves, Reach};
 use sim::timers::{DueList, Timer};
-use sim::walk::stall::{Watch, blocker, closers};
+use sim::walk::stall::{OnLine, Watch, blocker, closers, placed_closers};
 use sim::walk::town::{Split, View};
 use skills::form_runner::Limits;
 
@@ -180,12 +181,14 @@ fn closed_by(by: &[(Option<(Id, i64)>, bool)]) -> Option<String> {
 }
 
 /// [`closed_by`] as the Soul of `body` may be told it: a body it may not be told of ([`crate::closed::Closed::tells_of`])
-/// is "somebody", at no distance. What every order whose walk was closed off says (#9344).
+/// is "somebody", at no distance. What every order whose walk was closed off says (#9344). With nobody there who could
+/// step aside (`by`), those in their places who close the way are named (`placed`, [`stopped_by`]).
 pub(crate) fn way_closed(
     closed: &crate::closed::Closed,
     tree: &Tree,
     body: Id,
-    by: Vec<(Id, i64, bool)>,
+    by: OnLine,
+    placed: OnLine,
 ) -> Option<String> {
     let by: Vec<_> = by
         .into_iter()
@@ -194,7 +197,27 @@ pub(crate) fn way_closed(
             (seen.then_some((id, far)), still)
         })
         .collect();
-    closed_by(&by)
+    let seen = |id: Id| closed.tells_of(tree, id, Some(body)).then_some(id);
+    let placed: Vec<_> = placed.iter().map(|(id, ..)| seen(*id)).collect();
+    closed_by(&by).or_else(|| (!placed.is_empty()).then(|| stopped_by(&placed, "")))
+}
+
+/// What a walk ended [`BLOCKED`] says when nobody who could step aside closes its way (#10423): those held in a place of
+/// a thing who do (`placed`, none for one kept from the asker), else the thing or the edge nearest (`thing`,
+/// [`blocker`]); and the one next step.
+fn stopped_by(placed: &[Option<Id>], thing: &str) -> String {
+    const ROUND: &str = "next: walk to another point first, then send this again";
+    match placed {
+        [] => format!("{thing}; {ROUND}"),
+        [_] => format!(
+            "{} is in the way, in its place there; {ROUND}",
+            named(placed)
+        ),
+        _ => format!(
+            "{} are in the way, in their places there; {ROUND}",
+            named(placed)
+        ),
+    }
 }
 
 /// `words` of an act refused `out-of-reach` whose walk stopped short, with who stands on its line (`by`, [`closed_by`],
@@ -627,7 +650,7 @@ fn into_frame(tree: &Tree, id: Id, p: Vec3, now: Micros) -> Option<Vec3> {
 /// the start binds and aims it ([`sim::slots::hand_places::aim_walk`]: a rack's place is put into from the stand point
 /// that reaches it, not always the one it names). `None` for a form that does not bind, or with no such walk.
 fn walked_to(
-    tree: &Tree,
+    (tree, rules): (&Tree, &replica::tree::Rules),
     kinds: &Json,
     (node, entry): (Id, &Json),
     form: &str,
@@ -638,7 +661,8 @@ fn walked_to(
     let effects = skills::form_runner::bind_effects_args(entry, form, all).ok()?;
     let held = held_grips(kinds, tree, &effects);
     let grips = |t: Id| held.get(&t).cloned().unwrap_or_default();
-    sim::slots::hand_places::aim_walk(tree, node, entry, &effects, &grips, build, &mut steps)
+    let world = (tree, rules);
+    sim::slots::hand_places::aim_walk(world, node, entry, &effects, &grips, build, &mut steps)
         .ok()?;
     own_walk(&mut steps).map(|(point, at)| (point.clone(), *at))
 }
@@ -772,6 +796,7 @@ fn free_place_of(
         for slot in thing_slots(entry, take) {
             match refuses(slot) {
                 Some(Shut::Unfit) => no.unfit = true,
+                Some(Shut::Full) => no.taken = true,
                 why => {
                     no.taken = true;
                     // A full place is full whatever lies on it too: taking that away would open nothing.
@@ -785,11 +810,12 @@ fn free_place_of(
     })
 }
 
-/// Why the put would refuse a place, free or not: it does not take the thing, or something loose lies where it goes,
-/// which can be taken away as what is in a taken place can.
+/// Why the put would refuse a place: it does not take the thing; it names places, and none of them is free; or, free or
+/// not, something loose lies where it goes, which can be taken away as what is in a taken place can.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Shut {
     Unfit,
+    Full,
     Blocked,
 }
 
@@ -833,24 +859,24 @@ fn put_there(f: &Json, key: &str, node: Id, all: &skills::form_runner::Args) -> 
     }
 }
 
-/// Whether slot `slot` of `on` would refuse `thing` at the put ([`sim::forms::amounts::place_takes`], over the rules the
+/// Whether slot `slot` of `on` would refuse the thing `around` is of at the put ([`Around::refused`], over the rules the
 /// put itself asks, [`sim::forms::Forms::rules`]; #8809): by kind, or a thing with solids into fixed ground; else whether
-/// something loose lies where it goes ([`sim::forms::amounts::place_blocked`]). So a place the world chooses is never one
-/// the put refuses. Never for no thing.
+/// none of its places is free ([`Around::full`]), or something loose lies where it goes ([`Around::blocked`]). So a place
+/// the world chooses is never one the put refuses. Never for no thing.
 fn refused_there(
-    tree: &Tree,
-    rules: &replica::tree::Rules,
+    around: Option<&Around>,
     by: sim::forms::amounts::Asks,
-    thing: Option<Id>,
     on: Id,
     slot: u64,
 ) -> Option<Shut> {
-    use sim::forms::amounts::{place_blocked, place_takes};
-    let t = thing?;
-    if place_takes(tree, rules, t, on, slot).is_some() {
+    let around = around?;
+    if around.refused(on, slot).is_some() {
         return Some(Shut::Unfit);
     }
-    place_blocked(tree, rules, by, t, on, slot).map(|_| Shut::Blocked)
+    if around.full(on, slot) {
+        return Some(Shut::Full);
+    }
+    around.blocked(by, on, slot).map(|_| Shut::Blocked)
 }
 
 /// #8809: a place the caller names for argument `key` that would refuse `thing` at the put, refused before any walk by
@@ -1040,6 +1066,9 @@ fn none_takes_refusal(key: &str, thing: Id, on: Id) -> Refusal {
 /// A walker's ask for its way (C21): the node it stands on, where it stands, the corner it aims at and its leg's end.
 type Way = (Id, [i64; 2], [i64; 2], [i64; 2]);
 
+/// One way a form asked for: its cursor, and which of its questions.
+pub(crate) type WayAsked = (FormKey, u64);
+
 /// The current request for each exact form cursor. A new payload or map gets a new generation.
 #[derive(Default)]
 struct Planning {
@@ -1047,7 +1076,12 @@ struct Planning {
     current: BTreeMap<FormKey, (FormQuestion, Arc<Versions>)>,
     answers: BTreeMap<FormKey, FormAnswer>,
     queued: BTreeMap<FormKey, FormQuestion>,
+    /// How many maps in a row went by before the answer (#10418). None: not one.
+    lost: BTreeMap<FormKey, usize>,
 }
+
+/// How many maps in a row may go by before a way is found, at most, before the next one waits for it (#10418).
+const WAY_LOST_MOST: usize = 10;
 
 impl Planning {
     fn keep(&mut self, context: &BTreeMap<Id, (Id, usize, usize)>) {
@@ -1055,6 +1089,7 @@ impl Planning {
             .retain(|k, _| context.get(&k.body) == Some(&(k.intent, k.stage, k.step)));
         self.answers.retain(|k, _| self.current.contains_key(k));
         self.queued.retain(|k, _| self.current.contains_key(k));
+        self.lost.retain(|k, _| self.current.contains_key(k));
     }
 
     fn receive(&mut self, answers: BTreeMap<FormKey, FormAnswer>) {
@@ -1067,6 +1102,33 @@ impl Planning {
                 self.answers.insert(key, a);
             }
         }
+    }
+
+    /// The ways asked for on `map` and not found yet, of those that [`WAY_LOST_MOST`] maps in a row left without an
+    /// answer. One left over from another map is asked no more: it would be asked again on this one.
+    fn asked(&self, map: &Arc<Versions>) -> Vec<WayAsked> {
+        let waits = |(k, (_, m)): &(&FormKey, &(FormQuestion, Arc<Versions>))| {
+            let lost = self.lost.get(*k).is_some_and(|n| *n >= WAY_LOST_MOST);
+            lost && Arc::ptr_eq(m, map) && !self.answers.contains_key(*k)
+        };
+        let open = self.current.iter().filter(waits);
+        open.map(|(k, (q, _))| (*k, q.generation)).collect()
+    }
+
+    /// Those of `ways` that are not found yet have had their time: what they lost is counted anew, so that a way that
+    /// takes long to find holds up one map in [`WAY_LOST_MOST`], not each of them.
+    fn late(&mut self, ways: &[WayAsked]) {
+        for way in ways {
+            if self.waits(way) {
+                self.lost.remove(&way.0);
+            }
+        }
+    }
+
+    /// Whether `way` is asked for still, and not found.
+    fn waits(&self, (key, generation): &WayAsked) -> bool {
+        let same = |(q, _): &(FormQuestion, _)| q.generation == *generation;
+        self.current.get(key).is_some_and(same) && !self.answers.contains_key(key)
     }
 
     fn answer(&self, key: &FormKey, map: &Arc<Versions>) -> Option<&FormResult> {
@@ -1108,9 +1170,16 @@ impl Planning {
         map: &Arc<Versions>,
     ) -> Option<FormResult> {
         let unchanged = self.current.get(&key).is_some_and(|(q, m)| {
-            same_asker(&q.query, &q.body, &body) && q.query == query && Arc::ptr_eq(m, map)
+            same_asker(&q.query, &q.body, &body)
+                && same_question(&q.query, &query)
+                && Arc::ptr_eq(m, map)
         });
         if !unchanged {
+            match self.current.get(&key) {
+                Some((_, m)) if Arc::ptr_eq(m, map) => {}
+                Some(_) => *self.lost.entry(key).or_default() += 1,
+                None => _ = self.lost.remove(&key),
+            }
             self.generation += 1;
             let q = FormQuestion {
                 key,
@@ -1121,8 +1190,9 @@ impl Planning {
             self.current.insert(key, (q, Arc::clone(map)));
             self.answers.remove(&key);
         }
-        if let Some(answer) = self.answer(&key, map) {
-            return Some(answer.clone());
+        if let Some(answer) = self.answer(&key, map).cloned() {
+            self.lost.remove(&key);
+            return Some(answer);
         }
         self.queued.insert(key, self.current[&key].0.clone());
         None
@@ -1140,6 +1210,19 @@ fn same_asker(query: &FormQuery, asked: &Moved, now: &Moved) -> bool {
         FormQuery::Line { .. } => sim::walk::node_of(asked) == sim::walk::node_of(now),
         FormQuery::Walk { .. } => asked == now,
     }
+}
+
+/// Whether `now` asks what `asked` asked. Where the others about a taken stand point rest may have changed since: the
+/// walk is planned past them as they were when it was asked, and looked at once more where it ends
+/// ([`Sight::kept_off`]).
+fn same_question(asked: &FormQuery, now: &FormQuery) -> bool {
+    let mut now = now.clone();
+    if let FormQuery::Walk { taken: Some(n), .. } = &mut now
+        && let FormQuery::Walk { taken: Some(a), .. } = asked
+    {
+        n.rests.clone_from(&a.rests);
+    }
+    now == *asked
 }
 
 /// The run's cursor its things made where its body stands are asked for (#6520): the body, its intent, its stage and
@@ -1244,6 +1327,17 @@ enum Host {
     Holder(Id),
 }
 
+/// The move a body's walk in progress comes right before.
+struct MoveNext {
+    /// Its reach, µm.
+    reach: i64,
+    /// The thing it is made at, and the point of it, if it names one.
+    thing: Id,
+    point: Option<Name>,
+    /// Every body on its way now, by its own walk or a form's: the others rest.
+    walking: Arc<BTreeSet<Id>>,
+}
+
 /// What the runner sees: the bodies as the controller had them at the call, the town's corners and the tree.
 struct Sight<'a> {
     bodies: Arc<BTreeMap<Id, Moved>>,
@@ -1275,8 +1369,8 @@ struct Sight<'a> {
     sit_walks: BTreeMap<Id, (usize, Id, Vec3)>,
     /// The bodies whose walk in progress is to be there, not to act from there ([`Forms::goal_walks`]).
     goals: BTreeSet<Id>,
-    /// The reach of the move each walk in progress comes right before ([`Forms::walk_moves`]), µm.
-    walk_moves: BTreeMap<Id, i64>,
+    /// The move each walk in progress comes right before ([`Forms::walk_moves`]).
+    walk_moves: BTreeMap<Id, MoveNext>,
     planning: &'a RefCell<Planning>,
     map: Arc<Versions>,
     /// The forms' things made where the body stands, asked and answered (#6520).
@@ -1319,8 +1413,9 @@ impl Sight<'_> {
     /// #9480: where `body` may walk to now to stand within a form's reach of `target` ([`within_reach`]), for a refusal
     /// that says to walk to it: the place nearest the thing where a body may stand, joined on foot to where this one
     /// stands, from which the thing is in reach wherever a walk there ends ([`skills::route::AT_GOAL`]). Lookups only, as
-    /// [`Sight::stand_within`]. None for a body in a slot (it rises first), a body as the thing, a thing on another floor,
-    /// no such place, or one somebody stands at: a walk there would end beside it, perhaps out of reach.
+    /// [`Sight::stand_within`]. Where somebody stands at that place, a walk there would end beside it, perhaps out of
+    /// reach: another side of the thing is named (#10315), the one nearest the body that nobody stands at, of eight. None
+    /// for a body in a slot (it rises first), a body as the thing, a thing on another floor, or no such place.
     fn form_stand(&self, body: Id, target: Id) -> Option<replica::intents::Stand> {
         let seated = |b: &Moved| b.pose.support == replica::pose::Support::Slot;
         let me = self.bodies.get(&body)?;
@@ -1335,29 +1430,51 @@ impl Sight<'_> {
         let (_, reach) = reach_measured(&entry, thing, thing, more);
         let within = i64::try_from(reach - short).ok()?.min(STAND_WITHIN_MOST);
         let (floor, _) = self.body_on_floor(body, me);
-        let (on, at) = self
+        let from = (sim::walk::node_of(me), me.pose.position);
+        let apart = |p: Vec3, q: Vec3| {
+            let d = |u: i64, v: i64| (i128::from(u) - i128::from(v)).pow(2);
+            d(p.x, q.x) + d(p.z, q.z)
+        };
+        let room = i128::from(2 * replica::kinds::sizes::Size::Large.radius_mm() * 1_000);
+        let free = |at: Vec3| {
+            self.bodies.iter().all(|(id, b)| {
+                *id == body
+                    || seated(b)
+                    || sim::walk::node_of(b) != floor
+                    || apart(b.pose.position, at) > room * room
+            })
+        };
+        let reaches = |at: Vec3| {
+            carried_when(self.tree, Some(floor), at, Some(self.now))
+                .is_some_and(|there| reach_measured(&entry, there, thing, more).0 + short <= reach)
+        };
+        let at = self
             .with_view(body, |view| {
                 let keep = |f: Id| self.same_frame(f, floor);
                 let (on, p) = self.carry_now(view, target, Vec3::ZERO, &keep)?;
-                let near = view.stand_near(on, p, within, None)?;
-                let from = (sim::walk::node_of(me), me.pose.position);
-                Some((on, view.stand_reached(on, near, from)?))
+                if on != floor {
+                    return None;
+                }
+                let stands = |aim: Vec3, within: i64| {
+                    let near = view.stand_near(on, aim, within, None)?;
+                    view.stand_reached(on, near, from).filter(|at| reaches(*at))
+                };
+                let nearest = stands(p, within)?;
+                if free(nearest) {
+                    return Some(nearest);
+                }
+                let mut sides = SIDES.map(|[x, z]| {
+                    let off = |n: i64| n * (within / 1_000);
+                    Vec3::new(p.x.saturating_add(off(x)), p.y, p.z.saturating_add(off(z)))
+                });
+                sides.sort_by_key(|q| apart(*q, from.1));
+                (sides.into_iter())
+                    .filter_map(|q| stands(q, skills::route::AT_GOAL))
+                    .find(|at| free(*at))
             })
-            .flatten()
-            .filter(|(on, _)| *on == floor)?;
-        let there = carried_when(self.tree, Some(on), at, Some(self.now))?;
-        let (gap, _) = reach_measured(&entry, there, thing, more);
-        let room = i128::from(2 * replica::kinds::sizes::Size::Large.radius_mm() * 1_000);
-        let free = self.bodies.iter().all(|(id, b)| {
-            let d = |u: i64, v: i64| (i128::from(u) - i128::from(v)).pow(2);
-            let q = b.pose.position;
-            *id == body
-                || seated(b)
-                || sim::walk::node_of(b) != on
-                || d(q.x, at.x) + d(q.z, at.z) > room * room
-        });
-        (gap + short <= reach && free).then_some(replica::intents::Stand {
-            on,
+            .flatten()?;
+        Some(replica::intents::Stand {
+            on: floor,
             at: [at.x, at.y, at.z],
             again: true,
             carried: false,
@@ -1831,6 +1948,74 @@ impl Sight<'_> {
         }
     }
 
+    /// Who rests on the stand point `at` of `node`, where a form's own walk of `body` at step `step` goes for the move
+    /// right after it, so that the walk cannot end there: the floor the point is on, the point there, and what the walk is
+    /// planned with instead ([`sim::spots::Taken`]). None with nobody on it, for an approach, for a move at no point its
+    /// thing's entry declares, and for a thing drawn over its own shape.
+    fn taken(
+        &self,
+        body: Id,
+        step: usize,
+        node: Id,
+        at: Vec3,
+    ) -> Option<(Id, Vec3, sim::spots::Taken)> {
+        let next = self.walk_moves.get(&body)?;
+        if self.approaches.contains(&body) || self.walks.get(&body)?.0 != step {
+            return None;
+        }
+        let n = self.tree.node(self.tree.handle(next.thing)?)?;
+        let entry = entry_in(self.kinds, self.tree, &n)?;
+        let points = entry.get("points")?;
+        let contact = um(points.get(next.point.as_ref()?.as_str())?.get("at_mm"))?;
+        if drawn_in_parent(&n) {
+            return None;
+        }
+        let size = self.builds.get(&body)?.size;
+        self.with_view(body, |view| {
+            let (floor, stand) = self.on_floor(view, node, at)?;
+            let flat = |p: Vec3| [p.x, p.z];
+            // Near enough to keep a place this walk may end on from it.
+            let about =
+                sim::spots::TAKEN_MOST + 2 * replica::kinds::sizes::Size::Giant.radius_mm() * 1000;
+            let mut rests: Vec<(i64, Id, i64)> = (self.bodies.iter())
+                .filter(|(id, b)| {
+                    **id != body
+                        && !next.walking.contains(id)
+                        && b.pose.support != replica::pose::Support::Slot
+                        && sim::walk::node_of(b) == floor
+                })
+                .filter_map(|(id, b)| {
+                    let far = sim::reach::flat(flat(b.pose.position), flat(stand));
+                    let apart = size.apart_mm(self.builds.get(id)?.size) * 1000;
+                    (far < about).then_some((far, *id, apart))
+                })
+                .collect();
+            rests.sort_unstable();
+            // A walk passes a body at rest this far off, so none ends nearer.
+            let on_it = sim::unstick::APART + skills::route::AT_SPOT;
+            let by = rests.first().filter(|r| r.0 < on_it)?.1;
+            let by = (self.closed.tells_of(self.tree, by, Some(body))).then_some(by);
+            let on = |p: Vec3| {
+                self.carry_now(view, next.thing, p, &|f| self.same_frame(f, floor))
+                    .filter(|(f, _)| *f == floor)
+                    .map(|(_, p)| flat(p))
+            };
+            let outline = sim::spots::footprint(&entry)
+                .and_then(|([a, b, c, d], _)| Some([on(a)?, on(b)?, on(c)?, on(d)?]));
+            let taken = sim::spots::Taken {
+                by,
+                contact: on(contact)?,
+                outline,
+                within: next.reach + size.radius_mm() * 1000 - skills::route::AT_SPOT,
+                rests: (rests.iter())
+                    .map(|&(_, id, apart)| (flat(self.bodies[&id].pose.position), apart))
+                    .collect(),
+            };
+            Some((floor, stand, taken))
+        })
+        .flatten()
+    }
+
     fn on_shape(&self, body: Id, step: usize, node: Id) -> Option<Vec3> {
         let &(at_step, thing, ref point) = self.walks.get(&body)?;
         if at_step != step {
@@ -1891,7 +2076,7 @@ impl Sight<'_> {
         let (corners, _) = sim::spots::footprint(entry)?;
         let on = self.goals.contains(&body) && sim::spots::walkable(entry);
         let reach = match self.walk_moves.get(&body) {
-            Some(&r) => {
+            Some(&MoveNext { reach: r, .. }) => {
                 let radius = self.builds.get(&body)?.size.radius_mm() * 1000;
                 (r + radius - skills::route::AT_GOAL).clamp(sim::spots::REACH_PITCH, reach)
             }
@@ -1936,6 +2121,18 @@ pub fn on_drawn_shape(n: &replica::tree::NodeRef<'_>, entry: &Json, point: &str)
         .find_map(|k| um(entry.get(k)?.get(point)?.get("at_mm")))?;
     laid_on_drawn_shape(n, entry, p)
 }
+
+/// Eight ways off a thing, x and z, thousandths ([`Sight::form_stand`]).
+const SIDES: [[i64; 2]; 8] = [
+    [1_000, 0],
+    [707, 707],
+    [0, 1_000],
+    [-707, 707],
+    [-1_000, 0],
+    [-707, -707],
+    [0, -1_000],
+    [707, -707],
+];
 
 /// How far round the point of a move out of reach [`Sight::stand_within`] looks for a place to stand, at the most,
 /// µm (#8187): `sim::spots::within`'s rings, a tenth of a metre apart, are 30 at this, about 2,900 places, each one
@@ -2276,6 +2473,17 @@ impl Geometry for Sight<'_> {
         MakePlan::Pending
     }
 
+    fn kept_off(&self, body: Id, step: usize, node: Id, at: Vec3) -> bool {
+        let Some(next) = self.walk_moves.get(&body) else {
+            return false;
+        };
+        let far = |p: &Name| {
+            self.distance(body, &Effector::Held, None, next.thing, p)
+                .is_some_and(|d| d > next.reach)
+        };
+        next.point.as_ref().is_some_and(far) && self.taken(body, step, node, at).is_some()
+    }
+
     fn plan_walk(&self, body: Id, step: usize, node: Id, at: Vec3, reach: i64) -> WalkPlan {
         if self.split.is_none() {
             return WalkPlan::Unplanned;
@@ -2317,6 +2525,13 @@ impl Geometry for Sight<'_> {
             .then(|| self.through_host(body, node, at))
             .flatten()
             .unwrap_or((node, at));
+        let taken = (shape.is_none() && ring.is_none() && !sat)
+            .then(|| self.taken(body, step, node, at))
+            .flatten();
+        let (node, at, taken) = match taken {
+            Some((floor, p, t)) => (floor, p, Some(t)),
+            None => (node, at, None),
+        };
         // An approach to a move's point (#3688): a point of a thing on a building with floors (an inner door) is on
         // the building's floor nearest its height, so the walk goes in to it, and once in through a link the runner
         // approaches again from that floor; on the floor the body stands on, it is aimed short of the point, on the
@@ -2369,8 +2584,9 @@ impl Geometry for Sight<'_> {
             at,
             reach,
             door,
-            ring: ring.filter(|_| !self.approaches.contains(&body) && !sat),
+            ring: (ring.filter(|_| !self.approaches.contains(&body) && !sat)).map(Box::new),
             aim,
+            taken: taken.map(Box::new),
         };
         match planning.ask(key, *me, query, &self.map) {
             Some(FormResult::Walk(walk)) => {
@@ -3307,7 +3523,11 @@ impl Reach for Sight<'_> {
         let mut up = self.tree.node(self.tree.handle(thing)?)?.parent();
         while let Some(p) = up {
             let n = self.tree.node(self.tree.handle(p)?)?;
-            if entry_in(self.kinds, self.tree, &n).is_some_and(|e| Closed::closes(&e)) {
+            let closes = match entry_in(self.kinds, self.tree, &n) {
+                Some(e) => Closed::closes(&e),
+                None => crate::closed::kept::closes(n.kind().as_str()),
+            };
+            if closes {
                 return None;
             }
             up = n.parent();
@@ -3855,6 +4075,8 @@ pub struct Acts {
     /// Every kind's timed fields' defaults, read from the entries (#6371): a form's `create` sets each on the made
     /// thing at its tick; given again to forms read back at a restart.
     timed_defaults: Arc<sim::timed::Defaults>,
+    /// The stocks that refill ([`crate::refill`]).
+    refills: crate::refill::Refills,
     /// The forms of the world's things whose walk point no body reaches, as the start worked them out (#7365,
     /// [`crate::no_reach`]): such a form is refused by the reason's name before any walk.
     no_reach: Arc<crate::no_reach::NoReach>,
@@ -3994,7 +4216,7 @@ fn link_within(entry: &Json, name: &str) -> Option<i64> {
     {
         return None;
     }
-    // Same safe integers as the entry checker. Even the largest fits in µm.
+    // A kind's own check holds it to 100 km (`replica::kinds::defined`). Any here fits in µm.
     match def.get("within_mm")? {
         Json::Int(n) if (1..=9_007_199_254_740_991).contains(n) => {
             i64::try_from(*n).ok()?.checked_mul(1000)
@@ -4712,13 +4934,15 @@ impl Here {
         let mut cells: BTreeMap<(i64, i64), Vec<_>> = BTreeMap::new();
         let mut out = BTreeSet::new();
         let mut kept: BTreeMap<String, Vec<Id>> = BTreeMap::new();
-        // The kinds whose entry closes what they hold, read once: a look-up in the entries is a scan of them.
-        let closes: BTreeSet<&str> = kinds
+        // The kinds whose entry, or the rule kept for one with none, closes what they hold, read once: a look-up in the
+        // entries is a scan of them.
+        let closes: BTreeSet<String> = kinds
             .obj()
             .unwrap_or(&[])
             .iter()
             .filter(|(_, e)| e.get("closed").is_some())
-            .map(|(k, _)| k.as_str())
+            .map(|(k, _)| k.clone())
+            .chain(crate::closed::kept::closed(|k| kinds.get(k).is_some()))
             .collect();
         let mut stack = vec![(tree.root(), Vec3::ZERO, (false, false))];
         while let Some((h, above, (shut, private))) = stack.pop() {
@@ -5273,13 +5497,24 @@ pub(crate) fn select_thing(
     body: Id,
     body_at: Option<Vec3>,
 ) -> Result<Option<Id>, ()> {
-    select_thing_at(tree, kinds, near, select, node, body, (body_at, None), 0)
+    let all = |_: Id| false;
+    select_thing_at(
+        tree,
+        kinds,
+        near,
+        select,
+        node,
+        body,
+        (body_at, None),
+        0,
+        &all,
+    )
 }
 
 /// [`select_thing`] with the act's node at `node_at` when given ([`node_where`], #8990): a `this` anchor in a seat that
-/// runs is where its run has it; each candidate where it is at world time `now` (#9048).
+/// runs is where its run has it; each candidate where it is at world time `now` (#9048), but those `left_out`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn select_thing_at(
+fn select_thing_at(
     tree: &Tree,
     kinds: &Json,
     near: &OnceLock<Here>,
@@ -5288,15 +5523,49 @@ pub(crate) fn select_thing_at(
     body: Id,
     at: (Option<Vec3>, Option<Vec3>),
     now: Micros,
+    left_out: &dyn Fn(Id) -> bool,
 ) -> Result<Option<Id>, ()> {
     if select.get("of").and_then(Json::str) != Some("things") {
         return Err(());
     }
     let (ranked, rank) = ranked_things_at(tree, kinds, near, select, node, body, at, now)?;
+    let ids = ranked.iter().map(|(_, id)| *id);
     Ok(match rank {
-        Some(r) => ranked.get(r - 1).map(|(_, id)| *id),
-        None => ranked.last().map(|(_, id)| *id),
+        // (asked one by one, up to the one it takes)
+        Some(r) => ids.filter(|id| !left_out(*id)).nth(r - 1),
+        None => ids.rev().find(|id| !left_out(*id)),
     })
+}
+
+/// The thing argument `key` of form `f` takes when the asker leaves it out ([`select_thing_at`]). Where the form moves
+/// the thing or an amount of it, one that is private to somebody else is passed over, as a place on one is. With
+/// `anothers`, one that the asker sees is picked when there is no other, so the act is refused by whose it is.
+pub(crate) fn thing_to_use(
+    (tree, Entries { kinds, closed }, out): (&Tree, Entries<'_>, &[Effect]),
+    near: &OnceLock<Here>,
+    (f, key, select): (&Json, &str, &Json),
+    (node, body): (Id, Id),
+    at: (Option<Vec3>, Option<Vec3>),
+    now: Micros,
+    anothers: bool,
+) -> Result<Option<Id>, ()> {
+    let soul = soul_of(tree, body);
+    let moves = sim::forms::touch::moves(f, key);
+    // (what is in the hand is there to be let go of; whether it may be used up is asked as the act starts)
+    let theirs = |id: Id| {
+        moves
+            && !replica::who_may::in_hand(tree, id, body)
+            && replica::who_may::kept_from(tree, id, (soul, body)).is_some()
+    };
+    let pick = |left_out: &dyn Fn(Id) -> bool| {
+        select_thing_at(tree, kinds, near, select, node, body, at, now, left_out)
+    };
+    match pick(&theirs)? {
+        None if moves && anothers => {
+            pick(&|id| !theirs(id) || closed.sight((tree, out), id, soul) != InView::Shown)
+        }
+        found => Ok(found),
+    }
 }
 
 /// Whether `p` is within [`HERE_REACH_MM`] of `a`, across x and z.
@@ -5434,8 +5703,12 @@ impl<'a> Pickable<'a> {
             let Some(pn) = self.tree.handle(p).and_then(|h| self.tree.node(h)) else {
                 return false;
             };
-            let entry = self.kinds.get(plain(pn.kind()));
-            if p != self.node && entry.and_then(|e| e.get("closed")).is_some() {
+            let kind = plain(pn.kind());
+            let closed = match self.kinds.get(kind) {
+                Some(e) => e.get("closed").is_some(),
+                None => crate::closed::kept::closes(kind),
+            };
+            if p != self.node && closed {
                 return true;
             }
             let shown = pn.audience() == replica::world_model::Audience::Everyone || {
@@ -5929,7 +6202,7 @@ fn other_refused(
     if b.slots.place_in(on, slot).is_none() && closed.keeps_places_from(tree, on, soul) {
         return Some(refusal("slot-unknown", format!("{key}: slot {slot}")));
     }
-    if let Some(words) = replica::who_may::private_to(tree, on, soul) {
+    if let Some(words) = replica::who_may::kept_from(tree, on, (soul, body)) {
         return Some(refusal(
             "object.private",
             format!("{key}: who may: {words}"),
@@ -6355,6 +6628,13 @@ impl Acts {
         hidden_from(tree, &self.closed, id, body)
     }
 
+    /// Whether form `form` of `this` only leaves it, or only puts down what `body` holds ([`sim::forms::lets_go`]).
+    pub(crate) fn lets_go(&self, tree: &Tree, this: Id, body: Id, form: &str) -> bool {
+        let n = tree.handle(this).and_then(|h| tree.node(h));
+        n.and_then(|n| entry_in(&self.kinds, tree, &n))
+            .is_some_and(|entry| sim::forms::lets_go(tree, this, body, &entry, form))
+    }
+
     /// Whether an answer to `to` may name the body `id` ([`Closed::tells_of`]); else it says "somebody".
     fn tells_of(&self, tree: &Tree, id: Id, to: Id) -> bool {
         self.closed.tells_of(tree, id, Some(to))
@@ -6556,6 +6836,7 @@ impl Acts {
             timed: false,
             stocks: Arc::default(),
             timed_defaults,
+            refills: Default::default(),
             no_reach: Arc::default(),
             places_out: PlacesOut::default(),
         }
@@ -7156,6 +7437,22 @@ impl Acts {
         self.no_reach = Arc::new(next);
     }
 
+    /// The ways Souls' forms asked for on the walkers' map `map` and that are not found yet, of those lost to
+    /// [`WAY_LOST_MOST`] maps before it (#10418).
+    pub(crate) fn ways_asked(&self, map: &Arc<Versions>) -> Vec<WayAsked> {
+        self.planning.borrow().asked(map)
+    }
+
+    /// Whether `way` is asked for still, and not found.
+    pub(crate) fn way_waits(&self, way: &WayAsked) -> bool {
+        self.planning.borrow().waits(way)
+    }
+
+    /// The time the next map waited for `ways` is over.
+    pub(crate) fn ways_late(&self, ways: &[WayAsked]) {
+        self.planning.borrow_mut().late(ways);
+    }
+
     /// #9046: the place classes of `touched` are sent to be judged again, off the clock.
     pub fn places_sent(&mut self, touched: &BTreeSet<Id>) {
         self.places_out.sent(touched);
@@ -7246,6 +7543,13 @@ impl Acts {
         let mut near = BTreeMap::new();
         let mut marks = BTreeMap::new();
         let mut lent = bodies;
+        let next = self.forms.walk_moves();
+        let walking = (lent.as_deref().filter(|_| !next.is_empty())).map(|b| {
+            let mut on = b.runner.running_bodies();
+            on.extend(walks.keys());
+            on
+        });
+        let walking = Arc::new(walking.unwrap_or_default());
         let (controller, split, slots, map, questions) = match lent.as_deref_mut() {
             Some(b) => {
                 // #7261: the near bodies of each body with a run open (a walk may begin and step in this call),
@@ -7373,11 +7677,17 @@ impl Acts {
             swing_sets,
             sit_walks,
             goals: self.forms.goal_walks(),
-            walk_moves: self
-                .forms
-                .walk_moves()
+            walk_moves: next
                 .into_iter()
-                .filter_map(|(b, mv)| Some((b, self.library.iter().find(|m| m.name == mv)?.reach)))
+                .filter_map(|(b, (mv, thing, point))| {
+                    let next = MoveNext {
+                        reach: self.library.iter().find(|m| m.name == mv)?.reach,
+                        thing,
+                        point,
+                        walking: Arc::clone(&walking),
+                    };
+                    Some((b, next))
+                })
                 .collect(),
             planning: &self.planning,
             map,
@@ -7883,7 +8193,10 @@ impl Acts {
                         continue;
                     };
                     let at = (body_at, node_at);
-                    match select_thing_at(tree, &self.kinds, &near, select, *node, body, at, now) {
+                    let entries = Entries::of(&self.kinds, &self.closed);
+                    let world = (tree, entries, &self.forms.out[..]);
+                    let arg = (f, key.as_str(), select);
+                    match thing_to_use(world, &near, arg, (*node, body), at, now, true) {
                         Ok(Some(t)) => {
                             all.insert(key.clone(), skills::form_runner::Arg::Node(t));
                             selected.push((key.clone(), t));
@@ -7940,9 +8253,8 @@ impl Acts {
                             now,
                         )
                     };
-                    let refuses = |on: Id, s: u64| {
-                        refused_there(tree, self.forms.rules(), asks, thing, on, s)
-                    };
+                    let around = thing.and_then(|t| Around::thing(tree, self.forms.rules(), t));
+                    let refuses = |on: Id, s: u64| refused_there(around.as_ref(), asks, on, s);
                     let needs = if walks_to(f, key) {
                         put_needs(tree, &self.closed, f, key, (*node, None), body, &all)
                     } else {
@@ -8171,8 +8483,8 @@ impl Acts {
                     }
                     let anchor = slot_anchor(tree, take, *node, (body_at, node_at));
                     let thing = put_there(f, key, *node, &all);
-                    let refuses =
-                        |s: u64| refused_there(tree, self.forms.rules(), asks, thing, *node, s);
+                    let around = thing.and_then(|t| Around::thing(tree, self.forms.rules(), t));
+                    let refuses = |s: u64| refused_there(around.as_ref(), asks, *node, s);
                     // The first place the put is sure from (#8799); with none, the first there is: told below.
                     let needs = if walks_to(f, key) {
                         put_needs(tree, &self.closed, f, key, (*node, Some(*node)), body, &all)
@@ -8189,7 +8501,8 @@ impl Acts {
                                 skills::form_runner::Arg::Name(name.to_owned()),
                             );
                             let own = (*node, entry);
-                            let from = walked_to(tree, &self.kinds, own, form, &with, build)
+                            let world = (tree, self.forms.rules());
+                            let from = walked_to(world, &self.kinds, own, form, &with, build)
                                 .and_then(|(_, at)| carried_when(tree, Some(*node), at, Some(now)))
                                 .unwrap_or(stand);
                             Some((stand, from))
@@ -8362,8 +8675,9 @@ impl Acts {
                     if !put_into(f, key).is_some_and(|into| walks_to(f, into)) {
                         return None;
                     }
+                    let world = (tree, self.forms.rules());
                     let (point, walked) =
-                        walked_to(tree, &self.kinds, (*node, entry), form, &all, build)?;
+                        walked_to(world, &self.kinds, (*node, entry), form, &all, build)?;
                     let walked = carried_when(tree, Some(*node), walked, Some(now))?;
                     match put_reach(&e, walked, at, here, more) {
                         PutReach::Usual => None,
@@ -8562,7 +8876,7 @@ impl Acts {
                             Ok(effects) => {
                                 let held = held_grips(&self.kinds, tree, &effects);
                                 sim::slots::hand_places::check_hand_places(
-                                    tree,
+                                    (tree, self.forms.rules()),
                                     *node,
                                     &entry,
                                     &effects,
@@ -8716,7 +9030,13 @@ impl Acts {
                     .unwrap_or(sim::slots::STANDARD_BUILD);
                 let grips = |t: Id| held.get(&t).cloned().unwrap_or_default();
                 sim::slots::hand_places::aim_walk(
-                    w.tree, *node, &entry, &effects, &grips, build, &mut steps,
+                    (w.tree, forms.rules()),
+                    *node,
+                    &entry,
+                    &effects,
+                    &grips,
+                    build,
+                    &mut steps,
                 )?;
                 if let Some(end) = own_end.and_then(|p| into_frame(w.tree, *node, p, now))
                     && let Some((_, at)) = own_walk(&mut steps)
@@ -8736,7 +9056,7 @@ impl Acts {
                     form,
                     args: &all,
                 };
-                forms.note(w.tree, intent.id, &act, Some((&steps, &effects)));
+                forms.note(w.tree, (intent.id, body), &act, Some((&steps, &effects)));
                 forms.start(
                     w,
                     body,
@@ -8925,6 +9245,21 @@ impl Acts {
         (ending, acts.collect())
     }
 
+    /// Whether act `intent`'s `effects`, held back until the walkers' maps were ready, may land now, each count they
+    /// move worked out again as the world is ([`Forms::landing`]).
+    pub fn landing(
+        &mut self,
+        tree: &Tree,
+        bodies: Option<&mut Bodies>,
+        intent: Id,
+        effects: &[Effect],
+        now: Micros,
+    ) -> R<Vec<Effect>> {
+        self.with(tree, bodies, (0, now), |forms, w| {
+            forms.landing(w, intent, effects)
+        })
+    }
+
     /// The clock committed this form's effects with their maps, or refused them; resume its hand boundary.
     pub fn committed(
         &mut self,
@@ -8946,8 +9281,15 @@ impl Acts {
     }
 
     /// The forms' part of a tick at world time `now`: their walks, each one that stalled ended [`BLOCKED`] (C21), then
-    /// every timer of theirs due by `now`.
-    pub fn tick(&mut self, tree: &Tree, bodies: Option<&mut Bodies>, tick: u64, now: Micros) {
+    /// every timer of theirs due by `now`. Whoever `stands` for something that goes by does not stall.
+    pub fn tick(
+        &mut self,
+        tree: &Tree,
+        bodies: Option<&mut Bodies>,
+        tick: u64,
+        now: Micros,
+        stands: impl Fn(Id) -> bool,
+    ) {
         self.fired.clear();
         self.turning.start(&self.kinds, tree);
         self.turning.expire(now);
@@ -8991,7 +9333,8 @@ impl Acts {
                 let _ = forms.leave(w, body, None, now);
             }
             forms.tick(w, now);
-            let asked = std::mem::take(&mut *w.geometry.asked.borrow_mut());
+            let mut asked = std::mem::take(&mut *w.geometry.asked.borrow_mut());
+            asked.retain(|body, _| !stands(*body));
             watch.keep(&asked.keys().copied().collect(), now);
             for (body, (node, here, aim, to)) in asked {
                 // Its walk, by run and step: legs set aside resume only within it (#7686).
@@ -9008,9 +9351,15 @@ impl Acts {
                 // stepped aside once, below, before it ends `walk.blocked`.
                 if !made_way.contains(&(body, step)) {
                     stalled.push((body, step, node, here, aim, to));
+                    continue;
+                }
+                // #10315: one the crowd kept from its place before walks on to it for its time.
+                if forms.stalled_in_crowd(w, body, now) {
+                    watch.forget(body);
                 } else if forms.stall(w, body, BLOCKED, now) {
                     let by = closers(w.controller, body, node, here, aim);
-                    blocked.push((body, by, blocker(w.tree, node, here)));
+                    let placed = placed_closers(w.controller, body, node, here, aim);
+                    blocked.push((body, by, placed, blocker(w.tree, node, here)));
                     if approaching {
                         approached.insert(body);
                     }
@@ -9049,15 +9398,20 @@ impl Acts {
             }
             let approaching = self.forms.approaching(body);
             let ended = self.with(tree, bodies.as_deref_mut(), (tick, now), |forms, w| {
+                if forms.stalled_in_crowd(w, body, now) {
+                    watch.forget(body);
+                    return None;
+                }
                 forms.stall(w, body, BLOCKED, now).then(|| {
                     let by = closers(w.controller, body, node, here, aim);
-                    (by, blocker(w.tree, node, here))
+                    let placed = placed_closers(w.controller, body, node, here, aim);
+                    (by, placed, blocker(w.tree, node, here))
                 })
             });
-            if let Some((by, why)) = ended {
+            if let Some((by, placed, why)) = ended {
                 // Its walk is over: none of its legs set aside resume.
                 watch.forget(body);
-                blocked.push((body, by, why));
+                blocked.push((body, by, placed, why));
                 if approaching {
                     approached.insert(body);
                 }
@@ -9078,7 +9432,8 @@ impl Acts {
                     && (0..2).any(|k| (to[k] - here[k]).abs() > skills::route::AT_SPOT)
                 {
                     let by = closers(&b.runner.controller, body, node, here, aim);
-                    if let Some(by) = way_closed(&self.closed, tree, body, by) {
+                    let placed = placed_closers(&b.runner.controller, body, node, here, aim);
+                    if let Some(by) = way_closed(&self.closed, tree, body, by, placed) {
                         self.held_short.insert(body, by);
                     }
                 }
@@ -9121,10 +9476,12 @@ impl Acts {
         self.came = came;
         lines.retain(|b, _| running.contains(b));
         self.lines = lines;
-        // #9248: a Soul that closes the way is what is named, with what to do; else the thing or the edge nearest.
-        for (body, by, thing) in blocked {
-            let by = way_closed(&self.closed, tree, body, by);
-            self.blocked.insert(body, by.unwrap_or(thing));
+        // #9248: a Soul that closes the way is what is named, with what to do; else those in their places who do, or the
+        // thing or the edge nearest (#10423).
+        for (body, by, placed, thing) in blocked {
+            let by = way_closed(&self.closed, tree, body, by, placed);
+            self.blocked
+                .insert(body, by.unwrap_or_else(|| stopped_by(&[], &thing)));
         }
         self.approached = approached;
         for t in fired {
@@ -9380,6 +9737,13 @@ impl Acts {
         let out = std::mem::take(&mut self.forms.out);
         self.effect_timers(&out);
         out
+    }
+
+    /// After a tick's commits, `effects`: the timers of the refills that are due and that nothing started
+    /// ([`crate::refill`]), to be written by the world and handed back to [`Acts::effect_timers`].
+    pub fn refills(&mut self, tree: &Tree, effects: &[Effect], now: Micros) -> Vec<Effect> {
+        let entry = |n: &replica::tree::NodeRef<'_>| entry_as_written(&self.kinds, tree, n);
+        (self.refills).due(tree, effects, &entry, &mut self.mint, now)
     }
 
     /// Install timers only once their effect group is accepted for writing.

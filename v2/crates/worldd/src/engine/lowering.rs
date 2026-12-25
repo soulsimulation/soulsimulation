@@ -1045,7 +1045,7 @@ impl Engine {
                         judging = true;
                         None
                     }
-                    Beside::Nowhere(..) => None,
+                    Beside::Failed(_) | Beside::Nowhere(..) => None,
                 }
             }
         };
@@ -1177,9 +1177,10 @@ impl Engine {
     }
 
     /// Preview the last step after a veto, for a direct fallback or
-    /// at retirement. Only needed with another lowering present, while
-    /// something is driven (#4932), or when an unjudged emergency rest
-    /// must leave routes intact.
+    /// at retirement. Only needed with another lowering present or when
+    /// an unjudged emergency rest must leave routes intact. A driven
+    /// thing's ground (#4932) is asked of the load's outline and its
+    /// boxes, with no preview.
     pub(super) fn direct_landing_clear(
         &self,
         live: &Tree,
@@ -1191,7 +1192,8 @@ impl Engine {
             .lowering_poses()
             .filter(|c| c.activity != carry.activity)
             .peekable();
-        if !check_routes && others.peek().is_none() && !self.any_booked() {
+        self.leaves_driven_room(live, carry, now)?;
+        if !check_routes && others.peek().is_none() {
             return Ok(());
         }
         let mut copy = carry.planning_copy();
@@ -1215,7 +1217,7 @@ impl Engine {
         for other in others {
             clear_of_lowering(other, &tree, &[carry.board])?;
         }
-        self.clear_of_driven(live, &tree, &[carry.board], now)
+        Ok(())
     }
 }
 
@@ -1533,6 +1535,33 @@ mod tests {
         e.probe_answered(&ordinary, Some(Err(vec![])), None, 6_350_000);
         assert!(e.landing_refused(key));
         assert!(!e.held.contains_key(&key));
+    }
+
+    /// #10427: a load whose place could not be worked out is as with no ground near, only until it can be.
+    #[test]
+    fn i10427_a_place_worked_out_after_all_is_ground_again() {
+        let (mut e, mut tree, c, act) = fixture(None, 400_000);
+        e = e.with_judges(true);
+        let key = act.target.unwrap();
+        e.activities.next = tree.next();
+        let mut keep = |e: &mut Engine, now| {
+            let carry = e.carries.remove(&key).unwrap();
+            let by = (now, Actor::World, Cause::World);
+            e.kept_over(&c, &mut tree, carry, None, "souls:partner-left", by)
+        };
+        assert!(keep(&mut e, 6_000_000).is_none());
+        let first = e.assembled().0.pop().unwrap();
+        e.probe_answered(&first, Some(Err(Vec::new())), None, 6_050_000);
+        assert!(!e.no_ground.contains(&key), "not said yet");
+        assert!(keep(&mut e, 6_100_000).is_none());
+        assert!(e.no_ground.contains(&key), "its last holder may let go");
+        assert!(e.barred.is_some(), "asked ever more seldom");
+        let later = 6_100_000 + 2 * PROBE_KEPT;
+        assert!(keep(&mut e, later).is_none());
+        let again = e.assembled().0.pop().unwrap();
+        e.probe_answered(&again, Some(Ok(())), None, later + 50_000);
+        assert!(!e.no_ground.contains(&key), "it is known again");
+        assert!(keep(&mut e, later + 100_000).is_some(), "and comes down");
     }
 
     #[test]

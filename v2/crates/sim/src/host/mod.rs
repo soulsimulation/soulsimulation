@@ -156,9 +156,18 @@ pub trait Geometry {
     fn step_position(&self, _body: Id, _input: ControllerInput, _dt: Micros) -> Option<Vec3> {
         None
     }
+    /// Whether `body`'s next step would be refused ([`Host::step_refused`]); `false` by default.
+    fn step_refused(&self, _body: Id, _input: ControllerInput, _dt: Micros) -> bool {
+        false
+    }
     /// Whether a body at `at` of the floor `body` stands on is in the way of a link ([`Host::in_passage`], #9251);
     /// `false` by default.
     fn in_passage(&self, _body: Id, _at: Vec3, _more: i64) -> bool {
+        false
+    }
+    /// Whether another body keeps `body` off the stand point `at` of `node` its walk at step `step` went to, out of its
+    /// next move's reach ([`Host::kept_off`]); `false` by default.
+    fn kept_off(&self, _body: Id, _step: usize, _node: Id, _at: Vec3) -> bool {
         false
     }
     /// How far apart `body` and `other` keep at rest, µm ([`Host::apart`], #7359); `None` by default.
@@ -469,9 +478,19 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
         self.geometry.step_position(self.body, input, dt)
     }
 
+    fn step_refused(&self, input: ControllerInput, dt: Micros) -> bool {
+        self.count();
+        self.geometry.step_refused(self.body, input, dt)
+    }
+
     fn in_passage(&self, at: Vec3, more: i64) -> bool {
         self.count();
         self.geometry.in_passage(self.body, at, more)
+    }
+
+    fn kept_off(&self, step: usize, node: Id, at: Vec3) -> bool {
+        self.count();
+        self.geometry.kept_off(self.body, step, node, at)
     }
 
     fn apart(&self, other: Id) -> Option<i64> {
@@ -718,8 +737,13 @@ pub fn carry_past(
             // A link taken in turns (#6263): its crossing lands only on a spot APART from every body, standing there
             // or being carried to land there: the end's middle, else the nearest free spot along the end the link's
             // width leaves room for; and at its end it is held for good, never set down on a body, landing on a free
-            // spot along the end if one stands where it lands then ([`Controller::hold_along`]).
-            Ok(Some(mut t)) if links.in_turns(link) && !controller.oncoming(body, &t) => {
+            // spot along the end if one stands where it lands then ([`Controller::hold_along`]). Nor does it set out
+            // abreast of one already on the line (#10258): it stands and asks again, below.
+            Ok(Some(mut t))
+                if links.in_turns(link)
+                    && !controller.oncoming(body, &t)
+                    && !controller.abreast(body, &t, LANDING_ROOM) =>
+            {
                 let landed = landings.get_or_insert_with(|| {
                     controller
                         .ids()
@@ -761,11 +785,13 @@ pub fn carry_past(
                 }
             }
             // Any other crossing (#7549): at its end it lands on a free spot along the end instead when a body stands
-            // where it lands ([`Controller::land_along`]); and none is being carried across the link the other way,
-            // one begun this tick too (#6719, #7664: its line is one track).
+            // where it lands ([`Controller::land_along`]); none is being carried across the link the other way, one
+            // begun this tick too (#6719, #7664: its line is one track); and whoever goes the same way is a body's room
+            // ahead (#10258).
             Ok(Some(t))
                 if !controller.landing_taken(body, &t, LANDING_ROOM, &leaving)
-                    && !controller.oncoming(body, &t) =>
+                    && !controller.oncoming(body, &t)
+                    && !controller.abreast(body, &t, LANDING_ROOM) =>
             {
                 let lands = links.lands_on(body);
                 let ends = along_end(links, &b, link, &t);
@@ -782,7 +808,7 @@ pub fn carry_past(
                 r
             }
             // A shut door being opened, a body standing where it would land (#4215), or one being carried across the
-            // link the other way (#6719): it stands and asks again.
+            // link the other way (#6719) or beside it (#10258): it stands and asks again.
             Ok(_) => controller.set(
                 body,
                 driver,
@@ -1287,6 +1313,12 @@ impl Geometry for Here<'_> {
         )
     }
 
+    fn step_refused(&self, body: Id, input: ControllerInput, dt: Micros) -> bool {
+        let me = self.controller.body(body);
+        me.and_then(|me| self.town.surface_of(me))
+            .is_some_and(|on| self.controller.refuses(on, body, input, dt))
+    }
+
     fn in_passage(&self, body: Id, at: Vec3, more: i64) -> bool {
         self.controller
             .body(body)
@@ -1406,6 +1438,7 @@ fn near(
                     id: c.load,
                     position: *q,
                     velocity: c.velocity,
+                    end: false,
                 });
             }
         }
@@ -1468,6 +1501,7 @@ impl Across<'_> {
                     id: b.id,
                     position,
                     velocity,
+                    end: false,
                 });
             }
         }
@@ -1484,8 +1518,17 @@ impl Across<'_> {
             };
             // a node under a parent with no place (one moving) has no frame to carry a point by
             let place = n.place()?;
-            origin = place
-                .position
+            // A thing in a slot stands from the slot's point ([`crate::ground::scene::xform_to`]): a floor set in one
+            // is where it was put, not at its parent's foot (#9142).
+            let point = match n.slot() {
+                Some(s) => {
+                    crate::ground::scene::slot_point(self.tree, self.tree.handle(parent)?, s)?
+                }
+                None => Vec3::ZERO,
+            };
+            origin = point
+                .plus(place.position)
+                .ok()?
                 .plus(place.orientation.rotate(origin).ok()?)
                 .ok()?;
             turn = place.orientation.then(turn).ok()?;
@@ -1532,19 +1575,22 @@ impl Across<'_> {
                     continue;
                 };
                 // its point and velocity carried up from its node's frame and down into this one
-                let position = qn
-                    .rotate(near_point(controller, b))
-                    .ok()
-                    .and_then(|r| on.plus(r).ok())
-                    .and_then(|t| t.minus(o).ok())
-                    .and_then(|d| q.unrotate(d).ok());
                 let velocity = qn.rotate(b.linear).ok().and_then(|v| q.unrotate(v).ok());
-                if let (Some(position), Some(velocity)) = (position, velocity) {
-                    out.push(Near {
-                        id,
-                        position,
-                        velocity,
-                    });
+                for (end, p) in near_points(controller, b) {
+                    let position = qn
+                        .rotate(p)
+                        .ok()
+                        .and_then(|r| on.plus(r).ok())
+                        .and_then(|t| t.minus(o).ok())
+                        .and_then(|d| q.unrotate(d).ok());
+                    if let (Some(position), Some(velocity)) = (position, velocity) {
+                        out.push(Near {
+                            id,
+                            position,
+                            velocity,
+                            end,
+                        });
+                    }
                 }
             }
         }
@@ -1555,11 +1601,45 @@ impl Across<'_> {
 /// Where body `b` is among the near, in the frame of the node the index holds it on: where it stands, or, held in a
 /// slot (seated), its place's point on the floor the index holds it at (#6995), at its own height. A seated body's
 /// position is in its slot's frame; read in the floor's it would put it at that frame's origin (#6185, #7406).
-fn near_point(controller: &Controller, b: &Moved) -> Vec3 {
+pub(crate) fn near_point(controller: &Controller, b: &Moved) -> Vec3 {
     match (b.pose.support, controller.near().body(b.id)) {
         (replica::pose::Support::Slot, Some((_, at))) => Vec3::new(at[0], b.pose.position.y, at[1]),
         _ => b.pose.position,
     }
+}
+
+/// How far from the middle of somebody lying the points for the head and the feet are at most, µm: with the room the guard
+/// keeps from each (`skills::route`), nobody finds a way over them between two.
+const LYING_ENDS: i64 = 570_000;
+
+/// Where others keep off `b`: its middle ([`near_point`]), and for one that lies a point toward the head and one toward
+/// the feet, a body's radius short of either (#10258): who walks by goes round the legs, not over them. True for those.
+pub(crate) fn near_points(
+    controller: &Controller,
+    b: &Moved,
+) -> impl Iterator<Item = (bool, Vec3)> {
+    let at = near_point(controller, b);
+    let ends = controller.lies_along(b).and_then(|along| {
+        let build = controller.build(b.id)?;
+        let far = (build.height_mm / 2 - build.size.radius_mm()) * 1000;
+        // One no longer than wide has no ends.
+        let far = (far > 0).then(|| far.min(LYING_ENDS))?;
+        let [x, z] = along.map(|k| k * (far / 1000) / 1000);
+        Some([(x, z), (-x, -z)])
+    });
+    let end = move |(x, z)| (true, Vec3::new(at.x + x, at.y, at.z + z));
+    std::iter::once((false, at)).chain(ends.into_iter().flatten().map(end))
+}
+
+/// The node `b` is met on, and where on it, the first its middle: where it stands or walks; held in a place, that place's point
+/// on the floor; and for one that lies two more ([`near_points`]). None for one on its way into a place or out of it.
+pub fn met(controller: &Controller, b: &Moved) -> Option<(Id, impl Iterator<Item = Vec3>)> {
+    let on = match (b.pose.support, b.pose.frame.slot) {
+        (replica::pose::Support::Slot, _) => controller.near().body(b.id).map(|(on, _)| on),
+        (_, None) => Some(b.pose.frame.node),
+        _ => None,
+    }?;
+    Some((on, near_points(controller, b).map(|(_, p)| p)))
 }
 
 /// The other bodies not carried across a link on `node` within `radius` of `p`, in id order.
@@ -1580,11 +1660,12 @@ pub(crate) fn near_bodies(
         if let Some(b) = controller.body(id) {
             // A body held in a slot (seated) is near where the index holds it, its place's point on the floor, not
             // at its slot frame's origin read in the walker's (#6185): [`near_point`], as walkers across a frame see it.
-            out.push(Near {
+            out.extend(near_points(controller, b).map(|(end, position)| Near {
                 id: b.id,
-                position: near_point(controller, b),
+                position,
                 velocity: b.linear,
-            });
+                end,
+            }));
         }
     }
     out

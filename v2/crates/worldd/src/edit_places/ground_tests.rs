@@ -20,6 +20,8 @@ use sim::controller::Controller;
 use sim::slots::{PLACE_JUDGING, PLACE_NO_GROUND, PlaceAt, Slots};
 use sim::walk::town::Town;
 
+mod filed_tests;
+
 /// One thing of the world: its name, its kind (`wall`, or a file of `content/kinds`), its place on the ground, mm, its
 /// turn, millidegrees, and its boxes.
 #[derive(Clone)]
@@ -274,7 +276,10 @@ impl World {
     }
 
     fn follow_id(&mut self, thing: Id) -> BTreeSet<Id> {
-        let moved = BTreeSet::from([thing]);
+        self.follow_all(&BTreeSet::from([thing]))
+    }
+
+    fn follow_all(&mut self, moved: &BTreeSet<Id>) -> BTreeSet<Id> {
         let tree = self.town.tree.frozen();
         let mut again = follow(
             &mut self.slots,
@@ -282,7 +287,7 @@ impl World {
             &self.c,
             &tree,
             &self.entries,
-            &moved,
+            (moved, &BTreeSet::new()),
         );
         let judged = self.judge(&again, false);
         again.extend(judged);
@@ -353,13 +358,14 @@ fn a_creators_seat_by_a_door_between_two_rooms_is_taken_from_its_own_side() {
             let mut edit = super::Projection(
                 vec![(
                     Ref::Node(thing),
-                    vec![(at, Ref::Node(floor))],
+                    vec![(at, Ref::Node(floor), 0)],
                     Vec::new(),
                     Vec::new(),
                     Vec::new(),
                     Vec::new(),
                 )],
                 Vec::new(),
+                None,
                 None,
             );
             edit.passages(&town.view(), reach)
@@ -610,6 +616,85 @@ fn i8852_a_body_in_a_place_no_longer_offered_still_gets_up() {
         assert_eq!(out.unwrap(), Some(true), "place {} is left", p.place.slot);
     }
     as_a_start_reads(&w);
+}
+
+/// #4932: a body settled in a place that its thing's entry gives no more goes with the thing, as the others do, and gets up
+/// beside it where it is now: at the thing's own slot of that number, and over its middle when it has none.
+#[test]
+fn i4932_whoever_is_in_a_place_its_entry_gives_no_more_goes_with_the_thing() {
+    use replica::encode::Name;
+    let own = r#"],"slots":[{"n":1,"id":"left","kind":"place","at":[-400,465,20],"yaw":0,"capacity":1},
+        {"n":2,"id":"right","kind":"place","at":[400,465,20],"yaw":0,"capacity":1}"#;
+    for (slots, left) in [(own, 1), ("", 1), (own, 0), ("", 0)] {
+        let mut it = bench([0, 0], 0);
+        it.4.push_str(slots);
+        let mut w = World::new(&[it]);
+        let it = w.id("it");
+        assert_eq!(w.offered(), [1, 2]);
+        // Somebody settled in the second place.
+        let leg = |n: &str| replica::bodies::Resource {
+            name: Name::new(n).unwrap(),
+            class: replica::bodies::Class::Locomotion,
+            slot: None,
+        };
+        let family = replica::bodies::Family {
+            name: Name::new("souls:humanoid").unwrap(),
+            resources: vec![leg("souls:leg-left"), leg("souls:leg-right")],
+        };
+        let (body, ground) = (nobody(), w.town.ground);
+        let at = w.slots.place_in(it, 2).unwrap().stand().unwrap();
+        let on = Frame {
+            node: ground,
+            slot: None,
+        };
+        let on = w.town.view().surfaces()[&ground].place(body, on, at, Quat::IDENTITY);
+        w.c.add(family, on.expect("placed")).expect("added");
+        let sit = sim::controller::Stance::Sit;
+        w.slots
+            .restore(&mut w.c, body, (it, Some(2)), None, None, sit, 0)
+            .expect("in its place");
+        // Its entry gives `left` places from now on, and it is put down 5 m from there.
+        let Json::Obj(entries) = &mut w.entries else {
+            panic!("entries")
+        };
+        for (_, e) in entries {
+            let Json::Obj(e) = e else { panic!("an entry") };
+            let its = e.iter_mut().find(|(k, _)| k == "slots");
+            let Some((_, Json::Obj(its))) = its else {
+                panic!("its slots")
+            };
+            its.truncate(left);
+        }
+        w.slots.puts_down(it);
+        let again = w.put("it", [5_000, 3_000]);
+        assert!(again.contains(&it) && !w.slots.any_put_down());
+        assert!(
+            w.slots.to_read_again(&w.c).is_empty(),
+            "read once, not again each tick"
+        );
+        assert_eq!(w.slots.places_of(it).count(), left + 1);
+        let place = w.slots.place_in(it, 2).expect("still a place").clone();
+        assert_eq!(w.slots.holder(it), Some(body), "still in it");
+        let x = if slots.is_empty() { 5_000 } else { 5_400 };
+        assert_eq!(place.point.x, x * 1_000, "with the thing");
+        let up = place.walk_end().unwrap();
+        let off = [up.x - 5_000_000, up.z - 3_000_000].map(|d| d.abs() / 1_000);
+        assert!(off[0] < 1_000 && off[1] < 1_000, "beside it: {off:?} mm");
+        // They leave it: read once more, and it is offered no longer.
+        assert_eq!(w.slots.release_body(body), Some((it, None)));
+        assert_eq!(w.slots.to_read_again(&w.c), [it]);
+        let again = if slots.is_empty() {
+            // Asked while it cannot be read, as one in a hand cannot: not each tick from then on, but where it is put.
+            assert_eq!(w.slots.read_again(&w.c), [it]);
+            assert!(w.slots.to_read_again(&w.c).is_empty(), "asked once");
+            w.put("it", [0, 0])
+        } else {
+            w.follow_all(&BTreeSet::new())
+        };
+        assert!(again.contains(&it));
+        assert_eq!(w.slots.places_of(it).count(), left, "what its entry gives");
+        assert!(w.slots.to_read_again(&w.c).is_empty(), "read once");
+    }
 }
 
 /// #8852: a building's boxes are read from its tree once for all the places in it, and again once a thing in it moves:
@@ -1116,9 +1201,10 @@ fn eden_judging_cost_a_tick() {
                 {
                     continue;
                 }
-                let moved = BTreeSet::from([*thing]);
+                let (moved, none) = (BTreeSet::from([*thing]), BTreeSet::new());
                 let tree = w.town.tree.frozen();
-                let again = follow(&mut w.slots, &mut w.town, &w.c, &tree, &w.entries, &moved);
+                let (slots, town) = (&mut w.slots, &mut w.town);
+                let again = follow(slots, town, &w.c, &tree, &w.entries, (&moved, &none));
                 // Following it is as on main; judging is what this bounds, timed alone.
                 let (_, took) = w.judge_timed(&again, false, GROUND_LOOKS);
                 firsts.push(took);

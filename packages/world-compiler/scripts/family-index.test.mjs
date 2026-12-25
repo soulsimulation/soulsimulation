@@ -15,8 +15,11 @@ test('checked static index rebuilds without writes and preserves the historical 
   assert.deepEqual(readFileSync(join(CORE, 'index.ts')), before);
   assert.deepEqual(FAMILY_KITS.slice(0, historical.length), historical);
   // #8444 (#8457) gave core-see-saw its moving plank (role `boom`) and its kind entry's looks table: an intended change.
-  // #10182 added core-open-bus, the bus that drives; without it the hash is the one before.
-  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), 'a3a723e5c3b32f016591962a75d631b30aa792327ed6fbe67b7750ab8e835266');
+  // #10182 added core-open-bus, the bus that drives, and core-railway; core-locomotive and core-rail-wagon have a second version that runs.
+  // #4932 gave core-bicycle the wheels, cranks and pedals of its kind entry, read from that one list.
+  // #4932 adds core-open-car: one kind more, the others' bytes as they were.
+  // #10526 gave core-road, core-street and core-track four params: color, wear, middle and surface.
+  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), 'c85b091691496d55bbfa522ab7c3f076d4c95cf44ceb8940f1a874433514292a');
 });
 
 test('new family modules are discovered, ordered and actually imported; stale checks never write', async t => {

@@ -178,6 +178,8 @@ export class GroundCover {
     };
     this.sceneBinding = { scene, previous, hook }; scene.onBeforeRender = hook;
   }
+  /** The water's edge is another: the grass is dealt again, a few cells a frame. */
+  dealAgain() { this.gen++; this.dirty = true; }
   private unbindScene() {
     const binding = this.sceneBinding;
     if (binding && binding.scene.onBeforeRender === binding.hook) binding.scene.onBeforeRender = binding.previous;
@@ -279,6 +281,7 @@ export class GroundCover {
         if (n >= cap) break;
       }
       L.mesh.count = n; this.stats.instances[L.kind] = n;
+      if (!n) continue;   // WebGL takes a range of length 0 for the whole array: the empty tufts were sent, a megabyte, at each step of a high camera (#10596)
       for (const a of [L.mesh.instanceMatrix, L.mesh.instanceColor!, L.rank]) { a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; }
     }
     this.stats.cells = this.cells.size;

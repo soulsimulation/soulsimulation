@@ -7,7 +7,8 @@ import { noise, quiet, smooth } from './stones.ts';
 
 /** Height of the sand gathered at a place, as a share of the most there is. */
 export const gathered = (mark: number) => smooth(0.08, 0.85, mark);
-/** Metres: sand lies this high at a wall's face and slopes as loose sand does; where a body can stand it hides no foot. */
+/** Metres: sand lies up to this high at a wall's face, here more and there less, and falls from it as loose sand does, within the
+ *  hand's breadths where no body can stand; farther out it hides no foot. */
 export const AT_WALL = 0.2, UNDERFOOT = 0.05;
 /** Metres to either side within which two things make a doorway: the way through stays swept. */
 const PASSAGE = 1.8, WAYS = [[1, 0], [0, 1], [1, 1], [1, -1]] as const;
@@ -24,13 +25,18 @@ export function* driftTile(map: GroundMap, most: number, i0: number, j0: number,
   // is something within two metres this way? and is this a way through: something on both sides, and nothing ahead or behind
   const near = (i: number, j: number, a: number, b: number) => { for (let k = 1; k <= Math.round(PASSAGE / step / Math.hypot(a, b)); k++) if (stands(i + a * k, j + b * k)) return true; return false; };
   const passage = (i: number, j: number) => WAYS.some(([a, b]) => near(i, j, a, b) && near(i, j, -a, -b) && !near(i, j, b, -a) && !near(i, j, -b, a));
-  // under a thing the sand rises only a square further in: were it high right behind the face, a wall that runs across the
-  // squares would meet it in a row of teeth
-  const within = (i: number, j: number) => { let all = 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) if (stands(i + a, j + b)) all++; return smooth(0.7, 1, all / 9); };
+  // the share of what stands about a place, nearer squares counting more: it falls evenly from inside a wall to half a metre before
+  // it, however the wall runs across the squares, so the sand meets its face in a calm line and not in teeth
+  const about = (i: number, j: number) => { let all = 0; for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) if (stands(i + a, j + b)) all += (3 - Math.abs(a)) * (3 - Math.abs(b)); return all / 81; };
+  // the wind takes it from the side it blows on and drops it behind
+  const wx = map.wind.x * 2, wz = map.wind.y * 2, bank = (i: number, j: number, close: number) => {
+    const lee = Math.max(-1, Math.min(1, 1.6 * (about(Math.round(i - wx), Math.round(j - wz)) - about(Math.round(i + wx), Math.round(j + wz))))), uneven = 0.6 * noise(x(i) / 3.1, z(j) / 3.1, 10) + 0.4 * noise(x(i) / 1.1, z(j) / 1.1, 11);
+    return AT_WALL * Math.min(1, (0.70 + 0.28 * lee) * (0.10 + 1.75 * uneven)) * smooth(0.20, 0.66, close);
+  };
   let any = false;
   for (let j = j0 - 1; j < j1 + 3; j++, yield) for (let i = i0 - 1; i < i1 + 3; i++) {
     const g = i < 0 || j < 0 || i >= n || j >= n ? 0 : map.mark(x(i), z(j), 1); if (g < 0.08) continue;
-    const full = most * gathered(g) * (0.72 + 0.56 * noise(x(i) / 1.9, z(j) / 1.9, 9)), low = UNDERFOOT * (1 - Math.exp(-full / UNDERFOOT)), h = stands(i, j) ? low + (Math.min(full, AT_WALL) - low) * within(i, j) : full <= LEAST || passage(i, j) ? 0 : low;
+    const full = most * gathered(g) * (0.72 + 0.56 * noise(x(i) / 1.9, z(j) / 1.9, 9)), low = UNDERFOOT * (1 - Math.exp(-full / UNDERFOOT)), close = full > LEAST ? about(i, j) : 0, h = full <= LEAST || (!stands(i, j) || close <= 0.20) && passage(i, j) ? 0 : close > 0.20 ? Math.max(low, Math.min(full, bank(i, j, close))) : low;
     high[(j - j0 + 1) * wide + i - i0 + 1] = h; any ||= h >= LEAST;
   }
   if (!any) return null;
@@ -58,32 +64,35 @@ export class Drift {
   private tiles = new Map<string, Tile>();
   private work: { key: string; at: Square; rows: Generator<void, THREE.BufferGeometry | null> } | null = null;
   private touched: Square[] = [];
-  private version = -1; private most = 0; private settled = false;
+  private version = -1; private most = 0; private settled = false; /** For a tile the map has not worked out yet. */ private waits = false;
   private readonly wear: THREE.Material;
   constructor(wear: THREE.Material) { this.wear = wear; this.group.name = 'look ground drift'; this.group.userData.cameraTransparent = true; this.group.userData.lookGround = true; }
   /** Something changed in these squares of the world; the map that shows it comes later. */
   touch(where: readonly Square[]) { this.touched.push(...where); }
-  /** Works until `until`; true while something is left to do. */
-  update(map: GroundMap, most: number, until = Infinity): boolean {
+  /** Works until `until`, on the tile nearest to `eye` first; true while something is left to do. */
+  update(map: GroundMap, most: number, eye: { x: number; z: number }, until = Infinity): boolean {
     const r = map.region; if (!r || !map.ready) return false;
     if (map.version !== this.version || most !== this.most) { if (most !== this.most) this.clear(); for (const t of this.tiles.values()) t.old ||= this.touched.some((w) => meets(w, t.at, NEAR)); this.touched = []; this.version = map.version; this.most = most; this.work = null; this.settled = false; }
     while (!this.settled) {
-      if (!this.work && !this.begin(map)) { this.settled = true; for (const [k, t] of this.tiles) if (!meets(t.at, { x0: r.x - r.size / 2, z0: r.z - r.size / 2, x1: r.x + r.size / 2, z1: r.z + r.size / 2 })) { this.drop(t); this.tiles.delete(k); } break; }
+      if (!this.work && !this.begin(map, eye)) { if (this.waits) break; this.settled = true; for (const [k, t] of this.tiles) if (!meets(t.at, { x0: r.x - r.size / 2, z0: r.z - r.size / 2, x1: r.x + r.size / 2, z1: r.z + r.size / 2 })) { this.drop(t); this.tiles.delete(k); } break; }
       const { key, at, rows } = this.work!, s = rows.next();
       if (s.done) { const had = this.tiles.get(key); if (had) this.drop(had); let mesh: THREE.Mesh | null = null; if (s.value) { mesh = new THREE.Mesh(s.value, this.wear); quiet(mesh, 'look ground drift'); mesh.frustumCulled = true; this.group.add(mesh); } this.tiles.set(key, { at, mesh, old: false }); this.work = null; }
       if (performance.now() >= until) break;
     }
     return !this.settled;
   }
-  /** The next tile that lies well inside the map and is not there yet, or is old. */
-  private begin(map: GroundMap): boolean {
+  /** Of the tiles that lie well inside the map and are not there yet, or are old, the nearest whose surroundings are worked out. */
+  private begin(map: GroundMap, eye: { x: number; z: number }): boolean {
     const r = map.region!, side = r.size / 8, cells = map.side / 8, half = r.size / 2, first = (v: number) => Math.ceil((v - half + NEAR) / side), last = (v: number) => Math.floor((v + half - NEAR) / side);
+    let next: { key: string; at: Square } | null = null, least = Infinity; this.waits = false;
     for (let b = first(r.z); b < last(r.z); b++) for (let a = first(r.x); a < last(r.x); a++) {
-      const key = `${a},${b}`, had = this.tiles.get(key); if (had && !had.old) continue;
-      const at = { x0: a * side, z0: b * side, x1: (a + 1) * side, z1: (b + 1) * side }, i = Math.round((at.x0 - r.x + half) / r.size * map.side), j = Math.round((at.z0 - r.z + half) / r.size * map.side);
-      this.work = { key, at, rows: driftTile(map, this.most, i, j, i + cells, j + cells) }; return true;
+      const key = `${a},${b}`, had = this.tiles.get(key), far = Math.hypot((a + 0.5) * side - eye.x, (b + 0.5) * side - eye.z); if ((had && !had.old) || far >= least) continue;
+      const at = { x0: a * side, z0: b * side, x1: (a + 1) * side, z1: (b + 1) * side };
+      if (map.known({ x0: at.x0 - NEAR, z0: at.z0 - NEAR, x1: at.x1 + NEAR, z1: at.z1 + NEAR })) { least = far; next = { key, at }; } else this.waits = true;
     }
-    return false;
+    if (!next) return false;
+    const { at } = next, i = Math.round((at.x0 - r.x + half) / r.size * map.side), j = Math.round((at.z0 - r.z + half) / r.size * map.side);
+    this.work = { ...next, rows: driftTile(map, this.most, i, j, i + cells, j + cells) }; return true;
   }
   private drop(t: Tile) { t.mesh?.removeFromParent(); t.mesh?.geometry.dispose(); }
   private clear() { for (const t of this.tiles.values()) this.drop(t); this.tiles.clear(); this.work = null; }

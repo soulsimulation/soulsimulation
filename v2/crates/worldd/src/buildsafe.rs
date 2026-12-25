@@ -958,13 +958,15 @@ pub struct Moving(
 );
 
 /// The edit checker's asks for a fresh snapshot (S10): whether one is wanted, and the tick the newest was built at,
-/// which a waiting checker watches; and whether the clock has stopped, so a checker waiting with no deadline wakes.
+/// which a waiting checker watches; whether the clock has stopped, so a checker waiting with no deadline wakes; and the
+/// last edit or undo that was answered while it was looked at, which is looked at no further (#10418).
 #[derive(Default)]
 pub struct Asked {
     wanted: AtomicBool,
     built: Mutex<u64>,
     done: Condvar,
     closed: AtomicBool,
+    over: AtomicU64,
 }
 
 /// What the clock thread handed the edit checker since it last took (#3743): the town to seed its own with, once,
@@ -1006,11 +1008,14 @@ pub struct MapBasis {
 
 /// Two installations prepared off-clock from the same canonical part and authoritative basis.
 pub struct PreparedMaps {
+    /// The open ground.
+    ground: Id,
     pub part: Arc<Part>,
     pub before: Arc<Versions>,
     pub after: Arc<Versions>,
-    pub live: Rebuilt,
-    pub worker: Rebuilt,
+    /// The live town's and the planner's copies, each taken by the commit; a refused one leaves them here.
+    pub live: Option<Rebuilt>,
+    pub worker: Option<Rebuilt>,
     /// The edit checker's copy (#3743), handed back with the committed part ([`Moving::committed`]).
     pub checker: Option<Rebuilt>,
     pub rebinds: Vec<sim::controller::PreparedRebind>,
@@ -1019,6 +1024,15 @@ pub struct PreparedMaps {
 }
 
 impl PreparedMaps {
+    /// The live town's copy, until a commit takes it.
+    pub fn live(&self) -> Result<&Rebuilt, replica::edit::Refused> {
+        self.live.as_ref().ok_or_else(|| replica::edit::Refused {
+            op: None,
+            name: "edit.stale",
+            detail: "the prepared ground is taken".into(),
+        })
+    }
+
     pub fn prepare(
         copy: &Replica,
         planned: &sim::edit::Planned,
@@ -1147,36 +1161,33 @@ impl PreparedMaps {
         let checker = Some(live.copy());
         Ok(Self {
             part,
+            ground: source.ground,
             before: Arc::clone(&source.stamp),
             after: Arc::new(live.versions.clone()),
-            live,
-            worker,
+            live: Some(live),
+            worker: Some(worker),
             checker,
             rebinds,
             surfaces,
         })
     }
 
-    /// Off the clock (B12b): places exactly the edit's affected bodies again, as they stand now, on the kept
-    /// surfaces. Nothing else changes: the map, the part and the bodies judged are the ones first prepared.
+    /// Off the clock (B12b): places the bodies the change concerns again, as they stand now, on the kept surfaces. Others
+    /// than were first prepared (#10418) may stand where no surface was kept: those are built then. Nothing else changes:
+    /// the map, the part and the bodies judged are the ones first prepared, and the commit judges whoever is there.
     pub fn reprepare(
         &mut self,
         current: &[sim::controller::BuildBasis],
     ) -> Result<(), replica::edit::Refused> {
-        let same = current.len() == self.rebinds.len()
-            && current
-                .iter()
-                .zip(&self.rebinds)
-                .all(|(c, r)| c.moved.id == r.before.moved.id);
-        if !same {
-            return Err(replica::edit::Refused {
-                op: None,
-                name: "edit.body-stale",
-                // #8744: why, and the next step
-                detail: sim::controller::BODY_MOVED.into(),
-            });
+        if self.surfaces.hold(current) {
+            self.rebinds = self.surfaces.place(current).map_err(not_placed)?;
+            return Ok(());
         }
-        self.rebinds = self.surfaces.place(current).map_err(not_placed)?;
+        let (surfaces, rebinds) = self
+            .live()?
+            .prepare_rebind_surfaces(current, self.ground)
+            .map_err(not_placed)?;
+        (self.surfaces, self.rebinds) = (surfaces, rebinds);
         Ok(())
     }
 }
@@ -1217,6 +1228,17 @@ impl Moving {
         let _built = self.4.built.lock().unwrap_or_else(|e| e.into_inner());
         self.4.closed.store(true, Ordering::Release);
         self.4.done.notify_all();
+    }
+
+    /// Clock thread: edit or undo `id` was answered, while the edit checker looks at it (#10418).
+    pub fn over(&self, id: Id) {
+        self.4.over.store(id.counter(), Ordering::Release);
+    }
+
+    /// Edit checker: whether anybody waits for edit or undo `id` still: a large one takes seconds, and all that makes the
+    /// walkers a new map waits for its end.
+    pub fn awaited(&self, id: Id) -> bool {
+        self.4.over.load(Ordering::Acquire) != id.counter()
     }
 
     /// Clock thread: whether the edit checker has asked for a snapshot since the last build (S10).
@@ -1445,6 +1467,9 @@ pub struct TownCopy {
     classes: BTreeSet<Size>,
     /// Whether the town is another than when [`TownCopy::if_changed`] was last asked.
     changed: bool,
+    /// The world's entry as the walkers' town took it ([`Town::entry`]). The town above keeps none: only the copy places
+    /// are filed on is given it ([`crate::edit_places::Projection::stands_after`], #10384).
+    pub entry: Option<(Id, Vec3)>,
 }
 
 /// `part` with its entries numbered from `next`.
@@ -1464,6 +1489,7 @@ impl TownCopy {
             pending: Vec::new(),
             classes: BTreeSet::new(),
             changed: false,
+            entry: None,
         }
     }
 

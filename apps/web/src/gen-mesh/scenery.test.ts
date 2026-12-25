@@ -52,6 +52,17 @@ test('far-land/1: Mars data within budget, nothing on the walkable terrain, join
   assert.ok(ringEdge >= 300, `ring vertices on the edge: ${ringEdge}`);
 });
 
+test('far-land/1: a dashed road goes on as core/street draws it: the whole width asphalt, no shoulder, no yellow (#10526)', () => {
+  const road = (lines: unknown, more = {}) => { const { obj } = build(world(1200, { roads: [{ pts: [[-2000, 0], [2000, 0]], w: 12, lines, ...more }] }), 'far-land/1'), m = obj.getObjectByName('far land: roads') as THREE.Mesh, c = m.geometry.attributes.color.array, p = m.geometry.attributes.position; let yellow = 0, light = 0, far = 0, wide = 0;
+    for (let i = 0; i < p.count; i++) { const [r, g, b] = [c[i * 3], c[i * 3 + 1], c[i * 3 + 2]]; if (b < g * 0.5) yellow++; if (Math.abs(p.getZ(i)) < 0.1 && b > 0.5) { light++; far = Math.max(far, Math.abs(p.getX(i))); } wide = Math.max(wide, Math.abs(p.getZ(i))); } return { yellow, light, far, wide }; };
+  assert.ok(road(true).yellow > 0);
+  const d = road('dashed'); assert.equal(d.yellow, 0); assert.ok(Math.abs(d.wide - 6) < 0.01, `${d.wide}`);
+  assert.ok(road('dashed', { middle: '#c79a1e' }).yellow > 200);
+  const w = world(1200, { roads: [{ pts: [[-2000, 0], [2000, 0]], w: 12, lines: 'dashed' }] }), edge = Math.ceil(600 / TILE_M) * TILE_M, at = (build(w, 'far-land/1').obj.getObjectByName('far land: roads') as THREE.Mesh).geometry.attributes.position;
+  let near = Infinity; for (let i = 0; i < at.count; i++) near = Math.min(near, Math.abs(at.getX(i))); assert.ok(Math.abs(edge - near - 6) < 0.01, `it begins ${edge - near} m inside the edge, under the world's own road`);
+  assert.ok(d.light > 200 && d.far > 900 && d.far < 1100, JSON.stringify(d));   // dashes near the world's edge only
+});
+
 /** How far the ground ring reaches from its middle: the nearest and the farthest of its outer edge. */
 function reach(extent: number) {
   const { obj } = build(world(extent), 'far-land/1'), ground = obj.getObjectByName('far land: ground') as THREE.Mesh, p = ground.geometry.attributes.position, most = new Map<number, number>();
@@ -99,4 +110,15 @@ test('the panorama\'s foot: water by bearing in a world of today\'s size, also w
   // a shore of many corners: those that change it least go
   const fine = Array.from({ length: 200 }, (_, i) => [-1000 + i * 15, 1600 + (i === 100 ? 90 : i % 2)]), many = openSea(world(3000, { ...land, sea: { ...sea, pts: [...fine, ...pts.slice(2)] } }))!;
   assert.equal(many.length, 48); assert.ok(many.some(([x, z]) => x === 500 && z === 1690), 'the headland stays');
+});
+
+test('far-land/1: a large world\'s sea is let go before the view ends, a world of today\'s size keeps its water (#10314)', () => {
+  const land = { ...(MARS_FAR_LAND as object), sea: { pts: [[-1000, 1600], [2000, 1700], [2000, 30_000], [-30_000, 30_000], [-30_000, 1600]], level: -1.2 } };
+  const sea = (extent: number) => {
+    let mat!: THREE.Material; build(world(extent, land), 'far-land/1').obj.traverse((o) => { if (o.name === 'far land: sea') mat = (o as THREE.Mesh).material as THREE.Material; });
+    const s = { vertexShader: '', fragmentShader: '', uniforms: {} as Record<string, { value: unknown }> }; mat.onBeforeCompile(s as never, null as never); return { key: mat.customProgramCacheKey(), bed: s.uniforms.uBed?.value as THREE.Vector3 | undefined };
+  };
+  const small = sea(1200), large = sea(3000), side = Math.ceil(1500 / TILE_M) * TILE_M;
+  assert.equal(small.key, 'l3-water-still'); assert.equal(small.bed, undefined);
+  assert.equal(large.key, 'l3-water-still-let-go'); assert.ok(Math.abs(large.bed!.z - (Math.hypot(side, side) + 300)) < 0.01, `the bed ends where the ring does, ${large.bed!.z}`);
 });

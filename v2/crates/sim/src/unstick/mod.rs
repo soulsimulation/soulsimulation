@@ -71,13 +71,14 @@
 
 pub mod town;
 
-use crate::controller::Track;
+use crate::controller::{Controller, Track};
 use crate::gaits::Ground;
 use crate::ground::Piece;
 use crate::ground::exits::{self, Finding};
 use crate::host::{Runner, named, waiting};
 use crate::links::turns::ROOM;
 use crate::routes::Mask;
+use crate::walk::stall::OnLine;
 use crate::walk::town::Town;
 use crate::walk::{Leg, World, node_of};
 use replica::effects::Refusal;
@@ -1006,9 +1007,13 @@ pub struct Ladder {
     aside: Vec<(Id, Vec3, Size)>,
     /// The still bodies being stepped aside ([`Stepping`]).
     stepping: BTreeMap<Id, Stepping>,
-    /// Who stood on the line of each walk this ended `goal-unreachable` ([`Ladder::closers`], #9344), by its order, read
-    /// before the ending let the line go: the caller takes them as it answers the walk.
-    pub closed: BTreeMap<Id, Vec<(Id, i64, bool)>>,
+    /// Who stood on the line of each walk this ended `goal-unreachable`, by its order, read before the ending let the line
+    /// go: those who could step aside ([`Ladder::closers`], #9344) and those in their places
+    /// ([`Ladder::placed_closers`]). The caller takes them as it answers the walk.
+    pub closed: BTreeMap<Id, (OnLine, OnLine)>,
+    /// Who stands for something on its way that goes by, as long as an end of that is known (#4932): no rung for them,
+    /// and their time without progress begins anew after it. The caller says who.
+    pub let_by: BTreeSet<Id>,
     /// A served world's ladder (`worldd`, 0.133 N1): no route search on the clock thread; the reroute rung asks the
     /// world's planner again ([`Ladder::served`]).
     served: bool,
@@ -1145,7 +1150,22 @@ impl Ladder {
     /// that walks freely is in nobody's hands), while it waits for a link taken in turns or is held at one's end (what
     /// it waits for is over there), and with no line. One the ground keeps it from walking up to (a wall put up since,
     /// between the two) is left out. No route is searched.
-    pub fn closers(&self, runner: &Runner, town: &Town, who: Id) -> Option<Vec<(Id, i64, bool)>> {
+    pub fn closers(&self, runner: &Runner, town: &Town, who: Id) -> Option<OnLine> {
+        self.on_line(runner, town, who, crate::walk::stall::closers)
+    }
+
+    /// [`Ladder::closers`] of those held in a place of a thing (#10423, [`crate::walk::stall::placed_closers`]).
+    pub fn placed_closers(&self, runner: &Runner, town: &Town, who: Id) -> Option<OnLine> {
+        self.on_line(runner, town, who, crate::walk::stall::placed_closers)
+    }
+
+    fn on_line(
+        &self,
+        runner: &Runner,
+        town: &Town,
+        who: Id,
+        closers: fn(&Controller, Id, Id, [i64; 2], [i64; 2]) -> OnLine,
+    ) -> Option<OnLine> {
         let c = self.clocks.get(&who).filter(|c| c.idle >= REROUTE)?;
         let on = &runner.controller;
         if waiting(runner.fields.get(&who)).is_some() || on.carrying(who).is_some() {
@@ -1160,12 +1180,13 @@ impl Ladder {
             .filter(|&(n, _, to)| n == node && to == Some(end))
             .map(|(_, aim, _)| aim)
             .or(c.aim)?;
-        let mut by = crate::walk::stall::closers(on, who, node, [p.x, p.z], aim);
+        let mut by = closers(on, who, node, [p.x, p.z], aim);
         // Up to it is nearer than both bodies' radii: with a wall between them they stand farther apart than that.
         let radius = |b: Id| size_of(runner, b).radius_mm() * 1000;
         by.retain(|&(id, _, _)| {
             on.body(id).is_some_and(|b| {
-                town.walks_within(body, b.pose.position, radius(who) + radius(id) - 1)
+                let at = crate::host::near_point(on, b);
+                town.walks_within(body, at, radius(who) + radius(id) - 1)
             })
         });
         Some(by)
@@ -1805,6 +1826,7 @@ impl Ladder {
             if !runs
                 || self.outs.contains(&who)
                 || runner.staying.contains(&who)
+                || self.let_by.contains(&who)
                 || (carried && !held)
             {
                 self.clocks.remove(&who);
@@ -1873,7 +1895,8 @@ impl Ladder {
                 if self.served
                     && let Some(by) = self.closers(runner, town, who)
                 {
-                    self.closed.insert(order, by);
+                    let placed = self.placed_closers(runner, town, who);
+                    self.closed.insert(order, (by, placed.unwrap_or_default()));
                 }
                 self.end(runner, who, order, "goal-unreachable", detail);
                 if held {
@@ -2838,7 +2861,7 @@ mod tests {
 
     /// A surface keeps a point (its cells) exactly when `exits::nearest` (every triangle) gives that point back: on the
     /// ground, off it, within a few µm of edges and corners and of a cell's line, and at the centres of triangles so
-    /// thin that the centre, rounded, lies off them. Every triangle is read for such a centre and for nothing else.
+    /// thin that the centre, rounded, lies off them. The nearest point is asked for such a centre and for nothing else.
     #[test]
     fn a_surface_keeps_the_points_that_are_their_own_nearest() {
         let node = Id::new(replica::ids::Scope([7; 16]), 2).unwrap();
@@ -2912,8 +2935,8 @@ mod tests {
         });
         assert_eq!(off_theirs, [(false, true, true); 2], "on, given back, kept");
         let centres: BTreeSet<[i64; 2]> = triangles.iter().map(centre).collect();
-        let reads = &crate::mover::WHOLE_READS;
-        reads.set(0);
+        let asked = &crate::mover::NEAREST_ASKED;
+        asked.set(0);
         let mut centres_off = 0;
         let (mut on, mut off, mut rounded) = (0, 0, 0);
         for case in 0..20_000 {
@@ -2947,9 +2970,9 @@ mod tests {
         assert!(on > 1000 && off > 1000, "{on} kept, {off} not");
         assert!(rounded > 0, "no rounded centre was met");
         assert_eq!(
-            reads.get(),
+            asked.get(),
             centres_off,
-            "every triangle is read for a rounded centre only"
+            "the nearest point is asked for a rounded centre only"
         );
     }
 }
