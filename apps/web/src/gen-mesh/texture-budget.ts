@@ -50,8 +50,10 @@ function releaseTexturePreparation(owner: TexturePreparation) {
  *  material variant otherwise blocks the frame that first draws it (~0.3 s over LM's load). Not three's compileAsync: its
  *  readiness poll reads `properties.get(material).currentProgram.isReady()` in its own timer and threw an uncaught
  *  TypeError on production when LiveWorld re-mounted (the old renderer disposed, its properties gone) mid-compile. */
+/** Trial: the look dresses materials later, so a program linked from a loaded file is thrown away. */
+export const bareLinks = { off: false };
 export async function compileModel(g: GLTF, owner = captureTexturePreparation()): Promise<void> {
-  const r = owner?.renderer; if (!r || !owner.scene || !owner.camera) return;
+  const r = owner?.renderer; if (!r || !owner.scene || !owner.camera || bareLinks.off) return;
   try { r.compile(g.scene, owner.camera, owner.scene); } catch { return; /* compiled on first draw instead */ }
   const mats = new Set<THREE.Material>();
   g.scene.traverse((o) => { const m = (o as THREE.Mesh).material; if (m) for (const x of Array.isArray(m) ? m : [m]) mats.add(x); });
@@ -199,10 +201,10 @@ export function uploadTextures(g: GLTF, owner = captureTexturePreparation()): Pr
  *  threw `reading 'isReady'` from its timer when a material was disposed mid-compile (on 3.32/3.33 phones ~1 in 3 loads of
  *  a new world: the early layer replaces near-ring materials while LiveWorld compiles) and then never resolved, so the
  *  arrival waited for its 3 s fallback, or for good where there was none. Every whole-scene compile goes through this. */
-export function compileSceneAsync(r: THREE.WebGLRenderer, scene: THREE.Object3D, camera: THREE.Camera, timeoutMs = 3000, signal?: AbortSignal): Promise<void> {
+export function compileSceneAsync(r: THREE.WebGLRenderer, scene: THREE.Object3D, camera: THREE.Camera, timeoutMs = 3000, signal?: AbortSignal, near = false): Promise<void> {
   if (signal?.aborted) return Promise.resolve();
   let mats: unknown;
-  try { mats = r.compile(scene, camera); } catch { return Promise.resolve(); }
+  try { mats = near ? r.compile(inView(scene, camera), camera, scene as THREE.Scene) : r.compile(scene, camera); } catch { return Promise.resolve(); }
   return waitForPrograms(r, mats instanceof Set ? mats as Set<object> : new Set(), () => true, timeoutMs, signal);
 }
 
@@ -278,4 +280,13 @@ export function warmSceneChange(add: () => void, remove: () => void, timeoutMs =
   add(); try { if (owner.renderer === r) mats = r.compile(s, c); } catch { /* compiled on first draw instead */ } finally { remove(); }
   if (!(mats instanceof Set)) return Promise.resolve(false);
   return waitForPrograms(r, mats as Set<object>, () => current === owner, timeoutMs, owner.abort.signal).then(() => current === owner);
+}
+
+/** Trial: what may be in the picture, whether it is shown at this moment or not. */
+export function inView(scene: THREE.Object3D, camera: THREE.Camera): THREE.Object3D {
+  camera.updateMatrixWorld(); const f = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)), ball = new THREE.Sphere(), all: THREE.Object3D[] = []; let out = 0;
+  scene.traverse((o) => { const m = o as THREE.InstancedMesh; if (!m.material) return; const b = m.isInstancedMesh ? m.boundingSphere : m.geometry?.boundingSphere;
+    if (!o.frustumCulled || !b || b.radius < 0 || f.intersectsSphere(ball.copy(b).applyMatrix4(o.matrixWorld))) all.push(o); else out++; });
+  console.log(`in view first: ${all.length} of ${all.length + out}`);
+  return { traverse: (g: (o: THREE.Object3D) => void) => all.forEach(g), traverseVisible: () => {} } as unknown as THREE.Object3D;
 }

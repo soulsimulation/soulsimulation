@@ -23,6 +23,7 @@ import { GRADE_A } from '../../atmosphere/grade.ts';
 import type { Daylight } from '../../daylight.ts';
 import { floorSeen, HALL_GLSL, planHall, LOOKS, SEEN, onDome, SUM_SHELL_GLSL, thickPanes, upFor, type HallPlan } from './hall-light.ts';
 import { UNDO_TONE } from './inside-mirror.ts';
+import { AsPage, AS_PAGE } from './as-page.ts';
 import { placedFiles } from './placed-files.ts';
 import type { ShellMask } from './shell-mask.ts';
 
@@ -224,6 +225,7 @@ export class GroundLight {
   drawings = 0;
   private readonly lit = map(LIT, true, THREE.HalfFloatType, 2);
   private readonly roof = map(LIT, false);
+  private readonly asPage = new AsPage(DRAWN / 2);
   private readonly flat = map(LIT / 2, false);
   private readonly wide = map(LIT / 2, false);
   private readonly house = map(LIT, false);
@@ -384,7 +386,8 @@ export class GroundLight {
       shadowMap.autoUpdate = shadowMap.needsUpdate = false;
       renderer.toneMappingExposure = DIMMED; renderer.autoClear = true; renderer.setClearColor(0, 0); if (over) depth.setClear(0);
       to.viewport.set(...(part ?? [0, 0, to.width, to.height])); to.scissor.copy(to.viewport); to.scissorTest = part !== null;
-      renderer.setRenderTarget(to); renderer.render(scene, by);
+      if (over || !AS_PAGE) { renderer.setRenderTarget(to); renderer.render(scene, by); }
+      else { renderer.setRenderTarget(this.asPage.target(renderer, scene, to.viewport.z, to.viewport.w)); renderer.render(scene, by); this.asPage.copy(renderer, to); }
     } finally {
       left.forEach((o, i) => { o.layers.mask = masks[i]; });
       hooked.forEach((o, i) => { const had = hooks[i]; if (had) Object.defineProperty(o, 'onBeforeRender', had); else delete (o as Partial<THREE.Object3D>).onBeforeRender; });
@@ -672,7 +675,7 @@ export class GroundLight {
   }
 
   dispose() {
-    if (this.over) return; this.over = true; this.forget(); groundLight.uGroundLight.value = null;
+    if (this.over) return; this.over = true; this.forget(); this.asPage.dispose(); groundLight.uGroundLight.value = null;
     for (const s of [this.seen, this.next]) { s.colour.depthTexture?.dispose(); s.colour.dispose(); s.ground.dispose(); }
     for (const t of [this.lit, this.roof, this.flat, this.wide, this.house, this.facts, this.shell, this.sent, this.grid.target, this.other.target]) t.dispose();
     for (const m of [this.fromUnder, this.smooth, this.closed, this.together, this.strip, this.carry, this.shine, this.rays, this.asks, this.sums, this.sends, this.notes]) m.dispose();
