@@ -1,18 +1,17 @@
 // TRIAL, never merged (#4932): pieces of an outing (outing.mjs), filmed on the page from the recorded world's own history, each
-// piece uncut and at real speed. The record's world folder is copied first, so the record itself is never written to.
+// piece uncut and at real speed. The page runs on COPY/page/world, a copy of the record's world, so the record itself is never written to.
 //   REC (outing.mjs's OUT), PIECES (a JSON file of [{name, from, to (world µs), track (a round's file) | null, camera: {back, up, side, ahead, fov} | {eye, at, fov}}]), WHICH (names)
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { startOldPage } from '../../tools/playtest/arena/new-engine/old-page.mjs';
 import { capture } from '../../tools/launch-video/capture.mjs';
 import { historyCovering, rangeShot, worldOf } from '../../tools/launch-video/scene.mjs';
 
-const REC = resolve(process.env.REC), dir = resolve(process.env.TMP_OUT ?? '.local/outing-film'), FILMS = resolve(process.env.LOOKS_OUT); rmSync(dir, { recursive: true, force: true }); for (const d of [dir, FILMS]) mkdirSync(d, { recursive: true });
+const REC = resolve(process.env.REC), dir = resolve(process.env.COPY), FILMS = resolve(process.env.LOOKS_OUT); mkdirSync(FILMS, { recursive: true });
 const t0 = Date.now(), say = (what, facts = {}) => console.log(JSON.stringify({ at: +((Date.now() - t0) / 1000).toFixed(1), what, ...facts }));
 const which = (process.env.WHICH ?? '').split(',').filter(Boolean), pieces = JSON.parse(readFileSync(process.env.PIECES, 'utf8')).filter((p) => !which.length || which.includes(p.name));
 let page, bad = 0;
 try {
-  cpSync(join(REC, 'world'), join(dir, 'page/world'), { recursive: true, filter: (f) => !/\.sock$/.test(f) }); say('the record is copied');
   // the very facts it was made from: the page's own shell wants the template with what was added to it
   const made = { template: join(REC, 'template.json'), map: 'content/worlds/mars/map.json', rows: [{ def: 'core/open-car@1', entry: 'eden:open_car', forms: 'own' }], add: [{ op: 'place', def: 'core/open-car@1', name: 'camp-car', p: [-93.5, 29], r: +(178 * Math.PI / 180).toFixed(4) }] };
   const { add, facts } = worldOf(made, dir);
@@ -34,5 +33,5 @@ try {
     say('filmed', { name: p.name, seconds: clip.seconds, frames: clip.pacing?.frames, black: clip.blackFrames?.black ?? null, pageErrors: clip.pageErrors?.length });
   }
 } catch (e) { bad = 1; say('failed', { why: String(e.stack ?? e).replaceAll(process.cwd(), '').replace(/https?:\S+/g, '<page>').slice(0, 1500) }); }
-finally { await page?.stop().catch(() => {}); rmSync(dir, { recursive: true, force: true }); }
+finally { await page?.stop().catch(() => {}); }
 process.exit(bad);
