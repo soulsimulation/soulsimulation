@@ -2,13 +2,16 @@
 import { rippleMaterial } from '../fx/water.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import { kitArgs, materialEnum, KIT_PATTERNS, type KitProgramArgs } from '@souls/generators';
 import { CORE_KIT, WorldModel } from '@souls/world-compiler';
 import { buildKit } from './kit.mesh.ts';
 import { MaterialLib } from './materials.ts';
 import { KitSurfaceMaterial, KIT_PATTERN_ID, MATERIAL_SURFACE, kitSurface } from './kit-surfaces.ts';
-import { applyWorldRealism } from '../WorldEdenRealism.ts';
+import { applyWorldRealism, GOD_SURFACE_KEY } from '../WorldEdenRealism.ts';
+/** The shared surface program's text on 25 Dec 2026, before `weathered`. A change to it on purpose changes these. */
+const GOD_TEXT = { vertex: 'TODO', fragment: 'TODO' };
 
 type M = THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
 const kit = (s: Record<string, unknown>[], v = 2, extra: Record<string, unknown> = {}) => kitArgs.parse({ v, round: 0, ...extra, shapes: s.map(sh => ({ kind: 'box', at: [0, 0.5, 0], size: [1, 1, 1], ...sh })) });
@@ -225,4 +228,24 @@ test('?surfaces=0 turns every god surface off', async () => {
     assert.equal(off.kitSurface('stone', 0, 'marble'), null); assert.equal(off.kitSurface('wood', 0, undefined, true), null);
     assert.equal(off.kitSurfaceSuffix({ kind: 'box', at: [0, 0, 0], material: 'stone', pattern: 'marble' }), '');
   } finally { (globalThis as { location?: unknown }).location = saved; }
+});
+
+const sha = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 16);
+test('#10723: a weathered kit has programs of its own, and no other surface program changes by a letter', () => {
+  // Every pattern another world uses compiles to the text and under the key it had before `weathered`.
+  const others = ['marble', 'ashlar', 'planks', 'shingles', 'stripes'].map((pattern) => meshes(draw(kit([{ material: 'stone', pattern }])))[0].material);
+  for (const m of others) { const s = compile(m); assert.equal(sha(s.vertexShader), GOD_TEXT.vertex); assert.equal(sha(s.fragmentShader), GOD_TEXT.fragment); assert.equal(m.customProgramCacheKey(), GOD_SURFACE_KEY); assert.doesNotMatch(s.fragmentShader, /oldNoise/); }
+  const old = byName(draw(kit([{ material: 'metal', pattern: 'weathered' }, { material: 'wood', pattern: 'weathered', at: [3, 1, 0] }, { material: 'glass', pattern: 'weathered', at: [0, 1, 0.6], size: [1.4, 0.8, 0.03] }, { material: 'leaf', pattern: 'weathered', kind: 'sphere', r: 1 }])));
+  assert.deepEqual(Object.keys(old).sort(), ['kit:leaf:0:weathered', 'kit:paint:0:weathered'], 'whatever its materials: one draw, and one for leaves');
+  const worn = old['kit:paint:0:weathered'], leaves = old['kit:leaf:0:weathered'], keys = new Set([GOD_SURFACE_KEY, worn.material.customProgramCacheKey(), leaves.material.customProgramCacheKey()]); assert.equal(keys.size, 3);
+  for (const m of [worn, leaves]) {
+    const god = preprocess(compile(m.material).fragmentShader, new Set(['EDEN_GOD_SURFACE'])); assert.match(god, /float oldNoise\(/); assert.doesNotMatch(god, /pat<1\.5|texture2D\(eden/);
+    let deep = 0; for (const c of god) { deep += c === '{' ? 1 : c === '}' ? -1 : 0; assert.ok(deep >= 0); } assert.equal(deep, 0, 'its brackets close');
+    assert.equal(m.material.userData.batchSafeShader, true); assert.equal(m.geometry.attributes.edenSurf.itemSize, 4);
+  }
+  assert.doesNotMatch(compile(worn.material).fragmentShader, /hole<mix/); assert.match(compile(leaves.material).fragmentShader, /discard/);
+  // A pane carries metres from its own middle and its half size in centimetres; the rest the kit's metres.
+  const S = worn.geometry.attributes.edenSurf, P = worn.geometry.attributes.position; let panes = 0;
+  for (let i = 0; i < S.count; i++) if (S.getW(i) === 10) { panes++; assert.equal(S.getZ(i), 70 + 1000 * 40); assert.ok(Math.abs(Math.abs(S.getX(i)) - 0.7) < 1e-6); } else assert.ok(Math.abs(S.getY(i) - P.getY(i)) < 1e-6);
+  assert.equal(panes, 36);
 });

@@ -44,17 +44,22 @@ const awning = (x0, wide, z0, z1, h) => [box([x0 + wide / 2, h, (z0 + z1) / 2], 
 const T = { w: 3.8, d: 11, h: 2.4 }, trailer = room({ ...T, door: ['e', 1.6], panes: [['s', 0, 1.7, 1.5, 0.9], ['w', 3.4, 1.4], ['w', 0, 1], ['w', -3.4, 1.2], ['e', 4, 1.3], ['e', -2.8, 1.2]] });
 const H = { w: 9, d: 6.6, h: 2.5 }, house = room({ ...H, eaves: 0.5, door: ['s', -0.8], panes: [['s', 2.4, 2, 1.45, 1], ['s', -3, 1.2], ['e', 0.5, 1.4], ['w', 0.8, 1.2], ['n', 1, 1.6]] });
 
-/** A fence of posts and wires round the front and both sides of a lot, open at the back, with a way in at the front. */
+/** A fence of posts and wires round the front and both sides of a lot, open at the back, with a way in at the front. It is old: its posts
+ *  lean this way and that, and what it holds up hangs lower at one end. */
 const lotFence = (w, deep, gate, boards) => {
   const [a, b] = gate, sides = [[[-w / 2, 0], [a, 0]], [[b, 0], [w / 2, 0]], [[-w / 2, -deep], [-w / 2, 0]], [[w / 2, -deep], [w / 2, 0]]], out = [], h = boards ? 1.3 : 1.15;
-  for (const [p, q] of sides) {
+  const some = (i, k) => { const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v) - 0.5; };   // -0.5 to 0.5, always the same
+  sides.forEach(([p, q], side) => {
     const l = Math.hypot(q[0] - p[0], q[1] - p[1]), n = Math.max(1, Math.round(l / 5.4)), along = p[1] === q[1];
-    for (let i = 0; i <= n; i++) { const x = p[0] + ((q[0] - p[0]) * i) / n, z = p[1] + ((q[1] - p[1]) * i) / n; if (!out.some((s) => Math.hypot(s.at[0] - x, s.at[2] - z) < 0.1)) out.push({ ...post(round(x), round(z), h + (i % 3 ? 0 : 0.12), 'post', boards ? 0.12 : 0.06), ...thin }); }
-    for (const [y, t] of boards ? [[0.35, 0.16], [0.75, 0.16], [1.15, 0.16]] : [[0.75, 0.02], [1.08, 0.03]]) out.push(box([round((p[0] + q[0]) / 2), y, round((p[1] + q[1]) / 2)], along ? [round(l), t, 0.03] : [0.03, t, round(l)], boards ? 'post' : 'wire', { collide: y === 0.75 }));   // one solid a side: many solids would close the whole lot
-  }
+    for (let i = 0; i <= n; i++) { const x = p[0] + ((q[0] - p[0]) * i) / n, z = p[1] + ((q[1] - p[1]) * i) / n, k = side * 31 + i; if (!out.some((s) => Math.hypot(s.at[0] - x, s.at[2] - z) < 0.1)) out.push({ ...post(round(x), round(z), round(h + some(k, 1) * 0.24), 'post', boards ? 0.12 : 0.07), pitch: round(some(k, 2) * 0.24), roll: round(some(k, 3) * 0.24), ...thin }); }
+    (boards ? [[0.35, 0.16], [0.75, 0.16], [1.15, 0.16]] : [[0.75, 0.025], [1, 0.03]]).forEach(([y, t], r) => {
+      const solid = y === 0.75, lean = solid ? 0 : some(side * 7 + r, 4) * (boards ? 0.36 : 0.44) / l;   // one solid a side, and that one level: many solids would close the whole lot
+      out.push(box([round((p[0] + q[0]) / 2), y, round((p[1] + q[1]) / 2)], along ? [round(l), t, 0.03] : [0.03, t, round(l)], boards ? 'post' : 'wire', { collide: solid, ...(lean ? (along ? { roll: round(lean) } : { pitch: round(-lean) }) : {}) }));
+    });
+  });
   return out;
 };
-const FENCE = { post: color('#7d7266'), wire: color('#9a9a94') };
+const FENCE = { post: color('#7d7266'), wire: color('#8f857a') };
 
 /** Old television sets stacked in uneven rows, their glass to the street, on boxes and boards. */
 const SETS = (() => {
@@ -103,12 +108,13 @@ const clump = (list, tints) => list.map(([x, y, z, r, w, h, yaw], i) => ({ kind:
 /** Tufts that stand out of a crown all round, so that its edge is leaves and not balls: on an egg round [0, y, 0], `wide` by `tall`. */
 const tufts = (n, y, wide, tall, l, w, tints) => Array.from({ length: n }, (_, i) => { const up = Math.asin(1 - (1.45 * (i + 0.5)) / n), a = i * 2.4, tilt = up * 0.6 + ((i % 3) - 1) * 0.3, c = Math.cos(tilt), out = wide * Math.cos(up); return { kind: 'cone', at: [round(out * Math.sin(a) + (l / 2 - 0.4) * c * Math.sin(a)), round(y + tall * Math.sin(up) + (l / 2 - 0.4) * Math.sin(tilt)), round(out * Math.cos(a) + (l / 2 - 0.4) * c * Math.cos(a))], r: w, h: l, segments: 3, tint: tints[i % tints.length], pitch: round(Math.PI / 2 - tilt), yaw: round(a), scale: [1, 1, 0.7], ...thin }; });
 
-/** What each part is made of, by the name of its colour, so that the page can let it wear (#10723): bleached, rusty, dusty at its foot.
- *  A colour that is not named here, and every plant, stays as it is. */
+/** What each part is made of, by the name of its colour, so that the page can let it wear (#10723): bleached, rusty, dusty at its foot;
+ *  a plant's crown is leaves and not a ball. A colour that is not named here stays as it is. */
 const OF = { wall: 'metal', roof: 'metal', glass: 'glass', floor: 'dirt', post: 'wood', wood: 'wood', plank: 'wood', cloth: 'fabric', load: 'fabric', rope: 'fabric', wire: 'metal', tin: 'metal', rust: 'metal', chrome: 'metal', leg: 'metal', pole: 'wood', tyre: 'rubber', paint: 'paint', trim: 'paint', white: 'paint', blue: 'paint', seat: 'paint', lamp: 'paint', case1: 'wood', case2: 'paint', case3: 'paint', case4: 'paint' };
 const PLASTERED = { wall: 'plaster', trim: 'wood' }, BOARDS = { wall: 'wood' };
 const OWN = { 'desert-house': PLASTERED, 'fallen-house': PLASTERED, 'yard-hut': BOARDS, 'white-screen': { wall: '' }, 'welcome-board': { board: '', roof: 'wood' }, 'drift-figures': { cloth1: 'fabric', cloth2: 'fabric' } };
-const worn = (d) => (d.tags.includes('plant') ? d : { ...d, make: { ...d.make, args: { ...d.make.args, shapes: d.make.args.shapes.map((s) => { const m = OWN[d.name]?.[s.tint] ?? OF[s.tint]; return m ? { ...s, material: m, pattern: 'weathered' } : s; }) } } });
+const PLANT = { bark: 'bark', dry: 'grass', leaf: 'leaf', leaf2: 'leaf', leaf3: 'leaf' }, FANS = { bark: 'bark', dry: 'grass', leaf: 'grass', leaf2: 'grass' };
+const worn = (d) => { const of = d.tags.includes('palm') ? FANS : d.tags.includes('plant') ? PLANT : { ...OF, ...OWN[d.name] }; return { ...d, make: { ...d.make, args: { ...d.make.args, shapes: d.make.args.shapes.map((s) => (of[s.tint] ? { ...s, material: of[s.tint], pattern: 'weathered' } : s)) } } }; };
 
 export const KINDS = [
   def('desert-trailer', 'An old house trailer of the desert (4 x 11 m): thin pale walls, a flat roof, a door in its long side, one room with a counter.', ['building', 'home', 'trailer'],
@@ -153,7 +159,7 @@ export const KINDS = [
   def('car-shade', 'A flat roof on four posts, for one car.', ['structure', 'shade'], [box([0, 2.3, 0], [3.2, 0.08, 5.8], 'roof'), ...[-1.5, 1.5].flatMap((x) => [-2.7, 2.7].map((z) => post(x, z, 2.26)))], { roof: color('#d5d4ce'), post: color('#7a6a58') }),
   def('lot-fence', 'Thin posts with wires round a lot of the town, with a way in at the front.', ['boundary', 'fence'], lotFence(15.6, 27, [2.2, 7], false), FENCE),
   def('lot-fence-wide', 'Thin posts with wires round a wide lot of the town, with a way in at the front.', ['boundary', 'fence'], lotFence(18.4, 30, [2.6, 7.6], false), FENCE),
-  def('lot-fence-boards', 'Rough posts and boards along the front and sides of a lot, with a way in.', ['boundary', 'fence'], lotFence(15.6, 9, [2.2, 7], true), { post: color('#8a5b40') }),
+  def('lot-fence-boards', 'Rough posts and boards along the front and sides of a lot, with a way in.', ['boundary', 'fence'], lotFence(15.6, 9, [2.2, 7], true), { post: color('#8a6f58') }),
   def('yard-heap-boards', 'A heap of old boards, drums and a rusty cooker behind a house.', ['clutter'], [box([0, 0.12, 0], [2.6, 0.24, 1.1], 'wood'), box([0.2, 0.32, 0.1], [2.2, 0.16, 0.7], 'wood', { yaw: 0.35 }), box([-0.3, 0.46, 0], [1.9, 0.08, 0.3], 'wood', { yaw: -0.5 }), cyl([1.8, 0.44, 0.5], 0.29, 0.88, 'rust'), cyl([1.7, 0.44, -0.3], 0.29, 0.88, 'blue'), cyl([-1.7, 0.29, 0.6], 0.29, 0.88, 'rust', { pitch: 1.571 }), box([-1.6, 0.45, -0.5], [0.6, 0.9, 0.6], 'white')], JUNK),
   def('yard-heap-tyres', 'Old tyres, a washing machine and a broken trailer frame behind a house.', ['clutter'], [wheel(0, 0.11, 0, true), wheel(0.05, 0.33, 0.04, true), wheel(-0.03, 0.55, 0, true), wheel(0.8, 0.11, 0.3, true), wheel(0.55, 0.33, -0.62), box([-1.1, 0.42, 0.2], [0.6, 0.84, 0.6], 'white'), box([-0.6, 0.2, -1.2], [3, 0.1, 0.1], 'rust'), box([-0.6, 0.2, -0.75], [3, 0.1, 0.1], 'rust'), box([1.5, 0.3, 0.9], [0.8, 0.6, 0.5], 'wood')], JUNK),
   def('yard-heap-boat', 'A small dry boat on blocks with crates round it.', ['clutter'], [{ kind: 'loft', at: [0, 0.35, 0], polygon: [[-0.45, -1.9], [0.45, -1.9], [0.45, 1.2], [0, 2.1], [-0.45, 1.2]], top: [[-0.9, -2.1], [0.9, -2.1], [0.9, 1.3], [0, 2.7], [-0.9, 1.3]], h: 0.8, tint: 'white' }, box([0, 0.18, -1.2], [1.2, 0.36, 0.3], 'wood'), box([0, 0.18, 0.9], [1.2, 0.36, 0.3], 'wood'), box([1.5, 0.3, 0.4], [0.7, 0.6, 0.6], 'wood'), box([1.6, 0.25, -0.6], [0.6, 0.5, 0.6], 'blue')], JUNK),

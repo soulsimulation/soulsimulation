@@ -8,13 +8,12 @@
 import * as THREE from 'three';
 import type { KitShape, Material } from '@souls/generators';
 import { GOD_SURFACE_KEY, patchGodSurface, type GodSurface, type RealismClass } from '../WorldEdenRealism.ts';
+import { isLeaves, LEAVES_KEY, WEATHERED_KEY, weatherShader } from './weathered.ts';
 
 export type KitSurface = GodSurface;
 export const KIT_PATTERN_ID: Readonly<Record<string, number>> = { marble: 1, ashlar: 2, planks: 3, shingles: 4, stripes: 5, weathered: 6 };
-/** #10723: `weathered` is one draw for a whole kit: what a shape is made of rides in its corners' word (WorldEdenRealism.ts WEATHERED).
- *  A material that is not here wears as paint. Its glass is a dull dark pane, not seen through. */
-export const WEATHERED_CLASS = 'paint:0:weathered';
-export const WEATHERED_AS: Readonly<Partial<Record<Material, number>>> = { metal: 1, plaster: 2, brick: 2, stone: 2, tile: 2, wood: 3, bark: 3, fabric: 4, glass: 5, rubber: 6, cobble: 7, sand: 7, gravel: 7, dirt: 7, mud: 7, asphalt: 7 };
+const WEATHERED = 6, LEAVES = 7; // a crown of leaves is `weathered` too, in a program of its own
+/** #10723: does a shape wear the weather (weathered.ts)? */
 export const isWeathered = (sh: Pick<KitShape, 'pattern' | 'glow' | 'material'>) => !OFF && sh.pattern === 'weathered' && !sh.glow && sh.material !== 'emissive' && sh.material !== 'water';
 /** The realism class a contract-2 material gets by default; absent materials (paint, plastic, ceramic…) stay flat. */
 export const MATERIAL_SURFACE: Readonly<Partial<Record<Material, RealismClass>>> = {
@@ -32,6 +31,7 @@ const OFF = surfacesOff();
 export function kitSurface(material: string | undefined, glowLevel: number, pattern?: string, classes = false): KitSurface | null {
   const kind = material ?? 'paint', id = pattern ? KIT_PATTERN_ID[pattern] ?? 0 : 0;
   if (OFF || glowLevel > 0 || FLAT.has(kind) || pattern === 'none' || (!id && !classes)) return null;
+  if (id === WEATHERED) return { cls: 'generic', pattern: isLeaves(kind) ? LEAVES : WEATHERED };
   const cls = MATERIAL_SURFACE[kind as Material] ?? null;
   return cls || id ? { cls: cls ?? 'generic', pattern: id } : null;
 }
@@ -65,21 +65,12 @@ export function kitSurfaceAttribute(sh: KitShape, g: THREE.BufferGeometry): THRE
   return new THREE.BufferAttribute(out, 4);
 }
 
-/** The same attribute for a `weathered` shape, once it is placed: metres in the kit's own frame, so that y is the height over its foot,
- *  and one word: what it is made of, and which way (x, y or z) it is longest. */
-export function weatheredAttribute(sh: KitShape, g: THREE.BufferGeometry, offset?: THREE.Vector3): THREE.BufferAttribute {
-  const p = g.attributes.position, n = p.count, out = new Float32Array(n * 4), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], from = offset ? offset.toArray() : [0, 0, 0];
-  for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const v = p.array[i * 3 + k] + from[k]; out[i * 4 + k] = v; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; }
-  const reach = hi.map((v, k) => v - lo[k]), axis = reach.indexOf(Math.max(...reach)), word = axis * 16 + (WEATHERED_AS[(sh.material ?? 'paint') as Material] ?? 0);
-  for (let i = 0; i < n; i++) out[i * 4 + 3] = word;
-  return new THREE.BufferAttribute(out, 4);
-}
-
 /** A standard material that keeps its god surface on clones (looks, lights and state copy library materials). */
 export class KitSurfaceMaterial extends THREE.MeshStandardMaterial {
   override onBeforeCompile(shader: Parameters<THREE.Material['onBeforeCompile']>[0]) {
     const surface = this.userData.kitSurface as KitSurface | undefined;
     if (surface) patchGodSurface(shader, surface);
+    if (surface && surface.pattern >= WEATHERED) weatherShader(shader, surface.pattern === LEAVES);
   }
-  override customProgramCacheKey() { return this.userData.kitSurface ? GOD_SURFACE_KEY : ''; }
+  override customProgramCacheKey() { const s = this.userData.kitSurface as KitSurface | undefined; return !s ? '' : s.pattern < WEATHERED ? GOD_SURFACE_KEY : GOD_SURFACE_KEY + (s.pattern === LEAVES ? LEAVES_KEY : WEATHERED_KEY); }
 }

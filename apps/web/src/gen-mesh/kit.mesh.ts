@@ -8,7 +8,8 @@ import { fallingWaterMaterial, fallingWaterSheets, isSprayShape, rippleMaterial,
 import { flameClusters, flameHint, isFlameShape, isSmokeShape, mountFlames, smokeSources } from '../fx/flames.ts';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { shapeFaceMeshes } from './faces.ts'; // XP8 hook
-import { isWeathered, kitClassSurface, kitSurfaceAttribute, kitSurfaceSuffix, weatheredAttribute, WEATHERED_CLASS } from './kit-surfaces.ts'; // Y1 / XP7 hook
+import { isWeathered, kitClassSurface, kitSurfaceAttribute, kitSurfaceSuffix } from './kit-surfaces.ts'; // Y1 / XP7 hook
+import { isLeaves, LEAVES_CLASS, weatheredAttribute, WEATHERED_CLASS } from './weathered.ts';
 import { addShadowProxy } from './shadow-proxy.ts';
 import { recolourOf } from './vocab-look.ts';
 
@@ -160,7 +161,7 @@ export function isPlantDef(def: { tags: readonly string[]; components?: Record<s
 /** Material class of a shape: shapes of one class merge into one draw. */
 // Four bounded emissive classes, so glow does not add one draw per numerical value.
 const glowLevel = (value: number | undefined) => value ? Math.min(4, Math.ceil(value * 4)) : 0;
-const classOf = (sh: KitShape, v: number, surfaces = false) => v === 2 ? isWeathered(sh) ? WEATHERED_CLASS : `${sh.material ?? 'paint'}:${glowLevel(sh.glow ?? (sh.material === 'emissive' ? 1 : 0))}${kitSurfaceSuffix(sh, surfaces)}` : (sh.material === 'glass' ? 'glass' : sh.material === 'water' ? 'water' : sh.glow ? 'glow' : 'solid');
+const classOf = (sh: KitShape, v: number, surfaces = false) => v === 2 ? isWeathered(sh) ? (isLeaves(sh.material) ? LEAVES_CLASS : WEATHERED_CLASS) : `${sh.material ?? 'paint'}:${glowLevel(sh.glow ?? (sh.material === 'emissive' ? 1 : 0))}${kitSurfaceSuffix(sh, surfaces)}` : (sh.material === 'glass' ? 'glass' : sh.material === 'water' ? 'water' : sh.glow ? 'glow' : 'solid');
 
 /** VOCAB-MECH: which `when` shapes are on for these params/state (a cache key part; '' when the kit has none). */
 export function kitWhenKey(args: KitArgs | KitProgramArgs, params: Record<string, unknown> = {}, state?: Record<string, unknown>): string {
@@ -186,7 +187,7 @@ export function buildKit(input: unknown, ctx: Pick<MeshCtx, 'materials' | 'tint'
     if (role) { const key = own ? `${role}#${own.join(',')}` : role, list = byRole.get(key) ?? []; list.push(sh); byRole.set(key, list); continue; }
     color.set(ctx.tint(sh.tint, sh.color ?? ctx.materials.colorOf(sh.material)));
     const k = classOf(sh, args.v, surfaces) + (isSprayShape(sh) ? ' spray' : ctx.plant ? plantPart(sh, ctx.plant) : ''); const list = byClass.get(k) ?? [];
-    if (sh.material === 'water' && sh.kind === 'cyl' && !sh.role) discs.push({ x: sh.at[0], y: sh.at[1] + (sh.h ?? 1) / 2 * (sh.scale?.[1] ?? 1), z: sh.at[2], r: (sh.r ?? 0.5) * (sh.scale?.[0] ?? 1) }); list.push(placed(sh, args.round, args.v, color, undefined, args.v === 2 && !!kitClassSurface(k, surfaces))); byClass.set(k, list);
+    if (sh.material === 'water' && sh.kind === 'cyl' && !sh.role) discs.push({ x: sh.at[0], y: sh.at[1] + (sh.h ?? 1) / 2 * (sh.scale?.[1] ?? 1), z: sh.at[2], r: (sh.r ?? 0.5) * (sh.scale?.[0] ?? 1) }); list.push(placed(sh, args.round, args.v, color, undefined, args.v === 2 && (isWeathered(sh) || !!kitClassSurface(k, surfaces)))); byClass.set(k, list);
   }
   const matFor = (k: string): THREE.Material => {
     // W2 sway: a plant's trunk and foliage get their own material (never shared with a building), so the wind can bend them
