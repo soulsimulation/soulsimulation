@@ -33,13 +33,17 @@ async function decodeImages(buf, n) {
   } catch (e) { return []; }
 }
 // Header waits include the native connection queue shared with page asset downloads; allow a finite minute.
-// The second request still starts after 4 s. Body deadlines measure twelve seconds of inactivity,
+// #10596: a request that hangs is asked for again beside it after 4 s, but only once the host has been silent that long:
+// while it sends anything, a file is waiting its turn on a slow line. A file that waits QUEUE_MS is asked for in any case.
+// The browser's cache holds a second request for the same address back until the first has its answer (up to 20 s), and
+// when that one is cut off, throws away the copy the first is writing. So the second goes past the cache (no-store).
+// Body deadlines measure twelve seconds of inactivity,
 // not total transfer time, so a slow connection that keeps delivering bytes can finish without a size/quality change.
-const HEDGE_MS = 4000, HEADER_WAIT_MS = 60000, STALL_MS = 12000;
+const HEDGE_MS = 4000, QUEUE_MS = 20000, HEADER_WAIT_MS = 60000, STALL_MS = 12000;
 // #10314: a CDN that sends heads and then no bytes. Until it has sent the first byte of any file of this page, a body
 // waits only as long as a head does; after that a file may wait its turn on a slow line, and only STALL_MS holds.
 let cdnSends = false;
-const running = new Map();
+const running = new Map(), heard = { cdn: 0, own: 0 };   // when each host last sent this worker anything
 const abortError = () => new DOMException('asset request aborted', 'AbortError');
 function cancelResponse(r) { try { if (r.body) void r.body.cancel().catch(() => {}); } catch (_) {} }
 function headers(run, job) {
@@ -59,7 +63,7 @@ function headers(run, job) {
     Promise.resolve().then(() => { ctl.signal.throwIfAborted(); return run(ctl.signal); }).then((r) => {
       // A failed hedge must not beat a successful sibling that is still waiting for its headers.
       if (!r.ok) { const e = Object.assign(new Error('HTTP ' + r.status), { status: r.status }); cancelResponse(r); finish(e); ctl.abort(e); }
-      else finish(null, r);
+      else { heard[run.cdn ? 'cdn' : 'own'] = Date.now(); finish(null, r); }
     }, (e) => finish(e));
   });
   return { ctl, promise };
@@ -75,7 +79,14 @@ function hedged(a, b, job) {
     const lose = (e) => { if (--out === 0 && !settled) { settled = true; clearTimeout(timer); reject(e); } };
     const launch = (run, i) => { const r = headers(run, job); ctl[i] = r.ctl; r.promise.then(win(i), lose); };
     launch(a, 0);
-    timer = setTimeout(() => { if (settled) return; out++; launch(b, 1); }, HEDGE_MS);
+    const host = a.cdn ? 'cdn' : 'own', began = Date.now();
+    const look = () => {
+      if (settled) return;
+      const now = Date.now(), left = Math.min(heard[host] + HEDGE_MS, began + QUEUE_MS) - now;
+      if (left > 0) { timer = setTimeout(look, left); return; }
+      out++; launch(b, 1);
+    };
+    timer = setTimeout(look, HEDGE_MS);
   });
 }
 // Every reader is released; abort/timeout settles even if a fetch/reader ignores its signal.
@@ -98,6 +109,7 @@ async function body(id, got, max, job) {
       const { done, value } = await Promise.race([reader.read(), stopped]); if (done) break;
       if (!value.byteLength) continue;
       if (got.cdn) cdnSends = true;
+      heard[got.cdn ? 'cdn' : 'own'] = Date.now();
       arm(); loaded += value.byteLength;
       if (loaded > max) { stop(new Error('asset length mismatch')); return null; }
       parts.push(value);
@@ -137,6 +149,7 @@ self.onmessage = async (ev) => {
   };
   try {
     const original = (signal) => fetch(url, { credentials: 'same-origin', signal });
+    const again = (signal) => fetch(url, { credentials: 'same-origin', cache: 'no-store', signal });
     let got = null;
     if (cdn) {
       const fromEdge = Object.assign((signal) => fetch(cdn.url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', signal }), { cdn: true });
@@ -146,7 +159,7 @@ self.onmessage = async (ev) => {
     }
     for (let attempt = 0; ; attempt++) {
       if (job.cancelled) return;
-      if (!got) got = await hedged(original, original, job);
+      if (!got) got = await hedged(original, again, job);
       if (job.cancelled) return;
       const r = got.r;
       const enc = r.headers.get('content-encoding'), len = Number(r.headers.get('content-length'));
