@@ -1,0 +1,27 @@
+name: trial n33 many checks
+on:
+  push:
+    branches: ["trial/n33-many-checks"]
+permissions:
+  contents: read
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checks and tests
+        env: { CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0", CARGO_INCREMENTAL: "0" }
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+          cd v2; bad=0
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy --no-self-update
+          rustup target add wasm32-unknown-unknown
+          cargo fmt --all; echo "FMT-DIFF-BEGIN"; git diff; echo "FMT-DIFF-END"
+          say() { echo "RESULT $1: $2"; [ "$2" = 0 ] || bad=1; }
+          rc=0; bash tools/ci.sh rust || rc=$?; say "rust leg" $rc
+          rc=0; cargo test --locked -p sim --no-fail-fast || rc=$?; say "sim tests" $rc
+          rc=0; cargo test --locked -p worldd --lib --bins --test edit --no-fail-fast || rc=$?; say "worldd units and edit" $rc
+          rc=0; RUST_TEST_THREADS=4 cargo test --locked -p worldd --test edit_served --no-fail-fast || rc=$?; say "edit_served" $rc
+          exit $bad
