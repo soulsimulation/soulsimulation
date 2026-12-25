@@ -45,6 +45,7 @@ export class FirstPicture {
       // a picture three itself makes in the middle of a draw (a material's surroundings, in three's own form) is kept: it waits
       if (this.inside) { this.inside = false; try { own(); } finally { this.inside = true; } return; }
       if (!scene || this.open !== 'any' && this.open !== scene) { own(); return; }
+      if ((object as THREE.InstancedMesh).isInstancedMesh && !(object as THREE.InstancedMesh).count) return; // none of it is there: nothing is missing
       this.inside = true;
       try { own(); } catch (e) { if (e !== NOT_YET) throw e; this.missed++; } finally { this.inside = false; }
     };
@@ -79,7 +80,35 @@ export class FirstPicture {
   stop() { this.waiting = false; this.open = null; this.last = 0; this.undo?.(); this.undo = null; }
 }
 
-const flat = new THREE.Scene(), eye = new THREE.Camera(), sheet = new THREE.Mesh(new THREE.BufferGeometry()); sheet.frustumCulled = false; flat.add(sheet);
+/** What makes three write another program for the same material: how the thing is drawn, and what its shape brings along. */
+function kindOf(o: THREE.Object3D): string {
+  const { isInstancedMesh, instanceColor, morphTexture, isBatchedMesh, _colorsTexture, isSkinnedMesh, receiveShadow, geometry } = o as THREE.InstancedMesh & { isBatchedMesh?: boolean; _colorsTexture?: unknown; isSkinnedMesh?: boolean }, a = geometry?.attributes ?? {};
+  return `${[isInstancedMesh, instanceColor, morphTexture, isBatchedMesh, _colorsTexture, isSkinnedMesh, receiveShadow, a.normal, a.tangent, a.uv, a.uv1].map((x) => x ? 1 : 0).join('')}${a.color?.itemSize ?? 0}`;
+}
+/** So many new programs are asked for together, so that whatever comes into view meanwhile need not wait behind all of them; so long a
+ *  turn may take the page; and after so long what is left is linked when it is drawn. */
+const TOGETHER = 4, TURN_MS = 4, REST_MS = 20_000;
+/** What the first picture did not show, once the cover is gone: linked beside the page, the nearest first, what is hidden last. */
+export async function linkRest(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, dress: (m: THREE.Material, o: THREE.Object3D) => void, current: () => boolean) {
+  const eye = new THREE.Vector3().copy(camera.position), at = new THREE.Vector3(), all = new Map<string, { material: THREE.Material; object: THREE.Object3D; away: number }>(), programs = renderer.info.programs as unknown as Program[] | null;
+  const look = (o: THREE.Object3D, seen: boolean) => {
+    seen &&= o.visible; const m = (o as THREE.Mesh).material;
+    if (m) { const away = seen ? at.setFromMatrixPosition(o.matrixWorld).distanceToSquared(eye) : Infinity, kind = kindOf(o); for (const material of Array.isArray(m) ? m : [m]) { const key = material.uuid + kind, had = all.get(key); if (!had || away < had.away) all.set(key, { material, object: o, away }); } }
+    for (const c of o.children) look(c, seen);
+  };
+  look(scene, true);
+  const rest = [...all.values()].sort((a, b) => a.away === b.away ? 0 : a.away - b.away), began = performance.now(), going = () => current() && performance.now() - began < REST_MS;
+  for (let i = 0; going() && i < rest.length;) {
+    const from = performance.now(), had = programs?.length ?? 0;
+    // it alone, without what hangs on it; one that has its program costs next to nothing
+    while (i < rest.length && performance.now() - from < TURN_MS && (programs?.length ?? 0) - had < TOGETHER) { const { material, object } = rest[i++]; dress(material, object); try { renderer.compile(Object.create(object, { children: { value: [] } }) as THREE.Object3D, camera, scene); } catch { /* linked when it is drawn */ } }
+    const asked = programs?.slice(had) ?? [];
+    do await new Promise((r) => { setTimeout(r, 16); }); while (going() && asked.some((p) => p.isReady?.() === false));
+  }
+}
+
+const flat = new THREE.Scene(), eye = new THREE.Camera(), sheet = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(9, 3))); // with a position: three writes another program for a shape without
+  sheet.frustumCulled = false; flat.add(sheet);
 /** Is the program there that this full-screen material needs to draw into `to`? If nobody has asked for it yet, that is done now, and the
  *  driver makes it beside the page. */
 export function programThere(renderer: THREE.WebGLRenderer, material: THREE.Material, to: THREE.RenderTarget): boolean {

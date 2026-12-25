@@ -1,9 +1,8 @@
 import type * as THREE from 'three';
-import { Vector3 } from 'three';
 import { arrivalOver, whenMarked } from '../../arrival-marks.ts';
-import { beforeLink, compileObject } from '../../gen-mesh/texture-budget.ts';
+import { beforeLink } from '../../gen-mesh/texture-budget.ts';
 import { sceneFinish } from '../WorldLook.ts';
-import { FirstPicture } from './first-picture.ts';
+import { FirstPicture, linkRest } from './first-picture.ts';
 import { dressedByName, dressing, lookNextWanted } from './first-load.ts';
 import { lookFrames, lookPatches, lookRegistryVersion, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
 import { lookHookCurrent, lookWarn, releaseMaterial, setMaterialPatches } from './material-hooks.ts';
@@ -122,23 +121,9 @@ export class LookNext {
     return this.behind = true;
   }
   get waiting(): boolean { return this.first.waiting; }
-  /** What the first picture did not show, once the cover is gone: linked beside the page, the nearest first, a few at a time, so that
-   *  whatever comes into view meanwhile need not wait behind all of it. */
   private linkRest() {
-    const mine = ++this.arrival, { renderer, scene } = this.options, current = () => this.on && mine === this.arrival;
-    const done = () => { if (current()) this.behind = false; };
-    void whenMarked('card-done').then(async () => {
-      const began = performance.now(), going = () => current() && performance.now() - began < REST_MS;
-      const programs = (renderer as unknown as { properties: { get(m: object): { currentProgram?: { isReady?(): boolean } } } }).properties, there = (m: THREE.Material) => programs.get(m).currentProgram;
-      const rest: { material: THREE.Material; object: THREE.Object3D; away: number }[] = [], known = new Set<THREE.Material>(), at = new Vector3(), eye = new Vector3().copy(this.camera?.position ?? at);
-      scene.traverse((o) => { const m = (o as THREE.Mesh).material; if (m) for (const material of Array.isArray(m) ? m : [m]) if (!known.has(material) && !there(material)) { known.add(material); rest.push({ material, object: o, away: at.setFromMatrixPosition(o.matrixWorld).distanceToSquared(eye) + (o.visible ? 0 : 1e12) }); } });
-      rest.sort((a, b) => a.away - b.away);
-      for (let i = 0; going() && i < rest.length; i += AT_ONCE) {
-        const some = rest.slice(i, i + AT_ONCE).filter(({ material }) => !there(material));
-        for (const { material, object } of some) { void compileObject(Object.create(object, { children: { value: [] } }) as THREE.Object3D); } // it alone, without what hangs on it
-        do await new Promise((r) => { setTimeout(r, 16); }); while (going() && some.some(({ material }) => there(material)?.isReady?.() === false));
-      }
-    }).then(done, (e: unknown) => { lookWarn('rest', e); done(); });
+    const mine = ++this.arrival, { renderer, scene } = this.options, current = () => this.on && mine === this.arrival, done = () => { if (current()) this.behind = false; };
+    void whenMarked('card-done').then(() => { if (current() && this.camera) return linkRest(renderer, scene, this.camera, (m, o) => this.meet(m, o), current); }).then(done, (e: unknown) => { lookWarn('rest', e); done(); });
   }
   /** The renderer's own list of what it draws names every material in use, whether it was loaded, cloned, instanced or merged into a batch. */
   private gather(list: DrawList) {
@@ -227,7 +212,5 @@ export class LookNext {
     setMaterialPatches(material, mine.filter((p) => p.patch || p.uniforms), { record, tier });
   }
 }
-/** So many programs are asked for together after the first picture; and after so long the rest is linked when it is drawn. */
-const AT_ONCE = 4, REST_MS = 20_000;
 const DROPPED: LookFrame = { id: 'dropped' };
 function undoAll(all: readonly ((() => void) | void)[]) { for (const undo of all) if (undo) try { undo(); } catch (e) { console.warn('look: undo', e); } }
