@@ -64,12 +64,11 @@ for a thing nobody can carry away, or 60 s for a body, a loose thing or a reason
 part down by the ordinary lowering, says which place it passed over, and goes on to its next ready place. A lowering
 that is refused keeps the part held and is the wait until it is safe. A put that is let begin and turned back is
 counted with the others. Another cause starts its own time again, but all of them together last at most 60 s from when
-the part last came nearer its place. A put whose time is up is asked once more before the place is passed over. One wait
-has no such end: a member who has not yet come to its place.
+the part last came nearer its place. A put whose time is up is asked once more before the place is passed over.
 
-A carrier who does not come to its place by a part that is led to where it is laid down to be raised is named after 5 s,
-and after half a minute the part is put down where it is held and the place passed over. Led on again from the same
-spot, the crew counts that as one wait (#10449).
+The wait for a carrier who does not come to its place by a part its crew is led on with has an end too: it is named
+after 5 s, and after half a minute the part is put down where it is held and the place passed over. Led on again from
+the same spot, the crew counts that as one wait (#10449).
 
 A crew of two whose set-down is refused because somebody stands where the part would rest, or because it would tip
 there, carries it aside and sets it down there (#9242), a minute after it was stopped on its way: at most 3 m at a

@@ -7755,11 +7755,14 @@ impl Assembly {
 
     /// The carrier crew `activity` was led again for in vain ([`Assembly::led_on`]), its leader still at `front`, once
     /// that has lasted `limit`, and for how long. It stays given up though everybody stands still then: led once more
-    /// they would never stand still for as long as it takes to judge where the part would rest.
+    /// they would never stand still for as long as it takes to judge where the part would rest. A carrier who came to
+    /// its place during that last lead, or `further` nearer to it, is none: `here` says where each stands now, as no
+    /// pass has measured it since ([`Settling::observe`]).
     pub(crate) fn led_in_vain(
         &self,
         activity: Id,
         (front, further): (Vec3, i64),
+        here: impl Fn(Id) -> Option<Vec3>,
         limit: Micros,
         now: Micros,
     ) -> Option<(Id, Micros)> {
@@ -7768,7 +7771,14 @@ impl Assembly {
         if sim::reach::flat([from.x, from.z], [front.x, front.z]) >= further {
             return None;
         }
-        let (since, id) = s.gaps.iter().map(|(&id, g)| (g.1, id)).min()?;
+        let come = |id: Id, best: i64| {
+            let goal = s.orders.get(&id).map(|(_, goal)| goal);
+            goal.zip(here(id)).is_some_and(|(goal, at)| {
+                sim::reach::flat([at.x, at.z], [goal.x, goal.z]) <= best - further
+            })
+        };
+        let short = s.gaps.iter().filter(|&(&id, g)| !come(id, g.0));
+        let (since, id) = short.map(|(&id, g)| (g.1, id)).min()?;
         (now - since >= limit).then_some((id, now - since))
     }
 
@@ -8654,9 +8664,17 @@ mod tests {
             // The lead's next pass: its new follow replaced the failed one.
             asm.led_on(crew, at(round), near, |_, _| false);
             // Given up after its time only, and only where it stands.
-            let vain = |asm: &Assembly, x| asm.led_in_vain(crew, (at(x), near), 27 * sec, now);
-            assert_eq!(vain(asm, round), (round == 9).then_some((back, now)));
-            assert_eq!(vain(asm, near + 10), None);
+            let vain = |asm: &Assembly, x, stands| {
+                asm.led_in_vain(crew, (at(x), near), |_| Some(at(stands)), 27 * sec, now)
+            };
+            let given_up = (round == 9).then_some((back, now));
+            assert_eq!(vain(asm, round, 1_290_000), given_up);
+            assert_eq!(vain(asm, near + 10, 1_290_000), None);
+            // What lay there was taken away, and it came to its place during that lead, or a good step nearer: no pass
+            // has measured that, and it is not one who did not come.
+            assert_eq!(vain(asm, round, 1_190_001), given_up);
+            assert_eq!(vain(asm, round, 1_190_000), None);
+            assert_eq!(vain(asm, round, 0), None);
         }
         // The leader a step on: a new wait.
         asm.led_on(crew, at(near + 10), near, |_, _| false);

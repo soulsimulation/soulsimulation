@@ -10342,8 +10342,9 @@ impl Engine {
         });
         // #10449: led on again and again, and one of its carriers is no nearer its place each time.
         let in_vain = (self.asm.as_ref()).filter(|_| given_up.is_none() && carry.is_some());
+        let here = |body| c.body(body).map(|p| p.pose.position);
         let in_vain =
-            in_vain.and_then(|a| a.led_in_vain(crew, (front, LED_NEARER), LED_GIVEN_UP, now));
+            in_vain.and_then(|a| a.led_in_vain(crew, (front, LED_NEARER), here, LED_GIVEN_UP, now));
         if let Some((mover, waited)) = in_vain {
             given_up = Some((front, unsettled(mover, waited)));
             unsettles = true;
