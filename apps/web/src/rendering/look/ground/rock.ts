@@ -30,12 +30,11 @@ export const rockTriangles = (n: number) => 2 * n * n;
 export const cellsFor = (triangles: number, least = 6) => Math.max(least, 2 * Math.floor(Math.sqrt(Math.max(0, triangles) / 2) / 2));
 
 /** `size`: its box in metres, the part in the ground too. `n`: one sheet of n by n cells is drawn over it, so it has no seam. `flat`:
- *  a slab, level on top, with broken sides. The attribute `hollow`: how far a point lies back from those around it, -1 to 1. `split`: this is
- *  one half of a rock that has come apart, and the other lies that way (along x or z). With the same seed the two are one stone.
- *  `share`: how much of the whole rock's length that half is. A single one (neither flat nor hard, little `crisp`) lies as rock does that broke
+ *  a slab, level on top, with broken sides. The attribute `hollow`: how far a point lies back from those around it, -1 to 1.
+ *  A single one (neither flat nor hard, little `crisp`) lies as rock does that broke
  *  long ago: a few large faces, steep sides, a top that is nearly level and round at its edge.
  *  `hard`: as rock lies in the open: a block tipped to one side, flat breaks with sharp edges, its beds to be seen. */
-export function* rockWork(seed: number, size: THREE.Vector3, n: number, flat = false, crisp = 0.3, split?: readonly [number, number], hard = false, share = 0.5): Generator<void, THREE.BufferGeometry> {
+export function* rockWork(seed: number, size: THREE.Vector3, n: number, flat = false, crisp = 0.3, hard = false): Generator<void, THREE.BufferGeometry> {
   const r = (k: number, s: number) => hash(k, seed, s), cuts: number[] = [], cut = (x: number, y: number, z: number, at: number) => { const l = Math.hypot(x, y, z) * at; cuts.push(x / l, y / l, z / l); };
   const lies = !flat && !hard && crisp <= 1, sides = flat ? 7 + Math.floor(r(1, 4) * 4) : (lies ? 4 : 5) + Math.floor(r(1, 4) * 3), off = r(1, 5) * 6.2832, way = r(2, 9) * 6.2832, tip = 0.16 + 0.24 * r(5, 7);
   for (let k = 0; k < sides; k++) { const a = off + (k + 0.8 * (r(k, 6) - 0.5)) / sides * Math.PI * 2; const steep = k === Math.floor(r(6, 7) * sides); cut(Math.cos(a), flat ? 0.05 + 0.25 * r(k, 7) : hard ? 0.06 + 0.22 * r(k, 7) - tip * Math.cos(a - way) : lies ? 0.05 + (steep ? 0 : 0.30 * r(k, 7)) : steep ? 0.12 : 0.24 + 0.60 * r(k, 7) ** 1.4, Math.sin(a), (lies ? 0.80 : 0.72) + (lies ? 0.20 : 0.28) * r(k, 8)); } // one side stands, the others lean back
@@ -59,13 +58,6 @@ export function* rockWork(seed: number, size: THREE.Vector3, n: number, flat = f
     const a = r(tries, s) * 6.2832, y = r(tries, s + 1) ** 1.3, w = Math.sqrt(1 - y * y), x = Math.cos(a) * w, z = Math.sin(a) * w; at(x, y, z, 30, tries + s * 1000); if (p[4] > 0.62) continue; k++;
     cut(p[0], p[1], p[2], (p[0] * x + p[1] * y + p[2] * z) / Math.hypot(p[0], p[1], p[2]) * p[3] * (1 - least - (most - least) * r(tries, s + 5) ** 2)); // between the faces that meet here, so it takes off no more than their edge
   }
-  if (split) { // all of that was the whole rock's: seen from the middle of this half, and with the face where it came apart
-    const [ex, ez] = split, rest = 1 - share, sx = 1 - rest * Math.abs(ex), sz = 1 - rest * Math.abs(ez); for (let c = 0; c < cuts.length; c += 3) {
-      const l = Math.max(0.1, 1 + rest * (cuts[c] * ex + cuts[c + 2] * ez)); cuts[c] *= sx / l; cuts[c + 1] /= l; cuts[c + 2] *= sz / l;
-      const near = Math.hypot(cuts[c], cuts[c + 1], cuts[c + 2]) * 0.8; if (near > 1) { cuts[c] /= near; cuts[c + 1] /= near; cuts[c + 2] /= near; } // no break of the other half goes through this one's middle
-    }
-    const t = 0.10 * (r(1, 95) - 0.5) * (ex + ez); cut(ex + t * ez, 0.03 + 0.06 * r(2, 95), ez + t * ex, 0.97);
-  }
   const hx = size.x / 2, hy = size.y / 2, hz = size.z / 2, up = 1 - FOOT, S = Math.min(0.5, hx, hy * up, hz), step = Math.max(size.x, size.z) * 1.6 / n;
   // here and there a layer has come off one side, and its broken edge runs across; and softer beds lie back a little
   const ledges: number[][] = []; for (let k = 0; k < (flat ? 1 : 2); k++) { const a = r(k, 15) * 6.2832, y = 1.6 * (r(k, 16) - 0.3), l = Math.hypot(1, y); ledges.push([Math.cos(a) / l, y / l, Math.sin(a) / l, S * (0.35 + 0.8 * r(k, 17)), Math.min(0.06, S * (0.05 + 0.09 * r(k, 18)))]); }
@@ -79,8 +71,8 @@ export function* rockWork(seed: number, size: THREE.Vector3, n: number, flat = f
     const o = (j * m + i) * 3, sharp = Math.hypot(p[0] / hx, p[1] / (hy * up), p[2] / hz) || 1; body[o] = p[0] / hx / sharp; body[o + 1] = p[1] / (hy * up) / sharp; body[o + 2] = p[2] / hz / sharp;
     let nx = x * hx, ny = y * hy * up, nz = z * hz; // always straight out from the middle of its foot: so no part can fold over another
     const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l; const under = ring > RIM ? (ring - RIM) / (1 - RIM) : 0; const sunk = under * hy * (1 + FOOT); q[1] += FOOT * hy; // the skirt goes straight down from the foot, and there the breaks run out: a notch would be a slit in the sand
-    const low = (0.2 + 0.8 * smooth(0, 0.35 * S, q[1] - FOOT * hy)) * (split ? 1 - 0.75 * smooth(0.15, 0.7, body[o] * split[0] + body[o + 2] * split[1]) : 1); // where a rock came apart it is smoother than outside
-    const gx = q[0] - (split ? split[0] * hx : 0), gy = q[1], gz = q[2] - (split ? split[1] * hz : 0); // where that is in the whole rock
+    const low = 0.2 + 0.8 * smooth(0, 0.35 * S, q[1] - FOOT * hy);
+    const [gx, gy, gz] = q;
     let d = rough * S * (0.07 * (noise3(gx / S * 1.7, gy / S * 1.7, gz / S * 1.7, seed + 23) - 0.5) + 0.03 * (noise3(gx / S * 4.7, gy / S * 4.7, gz / S * 4.7, seed + 29) - 0.5));
     // some of its faces are smooth, some broken all over
     const torn = 0.25 + 0.75 * smooth(0.35, 0.65, noise3(gx / S * 0.8 + 9, gy / S * 0.8, gz / S * 0.8, seed + 47)); d += rough * torn * (0.5 * large * broken(gx / large, gy / large, gz / large, seed + 51) + (bit > 0 ? 0.45 * bit * little * broken(gx / little, gy / little, gz / little, seed + 61) : 0));
