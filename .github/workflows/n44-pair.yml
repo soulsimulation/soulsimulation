@@ -1,0 +1,56 @@
+# Trial, never merged: homes that the client's own commands paired, their pictures with no --page, and what a page without a graphics card waits for.
+# Publishes nothing. People are made up, minds are fake, the world is started by its job; drawn by software, so no times are read.
+name: n44-pair
+on: { push: { branches: ['trial/n44-pair'] } }
+permissions: { contents: read }
+concurrency: { group: 'trial/n44-pair', cancel-in-progress: true }
+env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: 572271670a7b1bfc817d1da2c44cdf432b3c145d, SOUL_OLD: 2d733b0eddf0e7aeffc95740083869c305555f7b, CARGO_PROFILE_RELEASE_DEBUG: 'line-tables-only' }
+jobs:
+  look:
+    name: shoot ${{ matrix.as }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: { include: [{ as: hamlet, template: hello-hamlet, parts: 'pair', clients: 'old,new', engine: 04a54c3c5cf0720d53924b9f57c341afc57c1585 }, { as: martians, template: littlemartians-two, parts: 'why,pair', clients: 'new', engine: __ENGINE__ }] }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ matrix.engine }}' }
+      - run: git fetch -q --depth 1 origin "$GITHUB_SHA" && git checkout -q FETCH_HEAD -- .github/trial && git log -1 --format='engine %H'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile > "$RUNNER_TEMP/install" 2>&1 || { tail -20 "$RUNNER_TEMP/install"; exit 1; }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: ~/.cache/sim-assets, key: "sim-assets-${{ hashFiles('tools/assets/manifest.json') }}", restore-keys: sim-assets- }
+      - run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - run: pnpm --filter web build && pnpm build:viewer
+      - name: Chromium
+        run: pnpm --filter @souls/web exec playwright install --with-deps chromium
+      - name: The engine's programs and its page
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update; rustup target add wasm32-unknown-unknown
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p assets --bin assets-check
+          cargo build --release --locked -p directoryd --bin register-world
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/release"; echo "V2_REPLICA_PKG=$PWD/target/wasm-load/pkg"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+          npm ci --prefix web --no-audit --no-fund && (cd web && V2_REPLICA_PKG="$PWD/../target/wasm-load/pkg" npx vite build --logLevel warn)
+      - run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: The client
+        run: |
+          for c in "new $SOUL_SHA" "old $SOUL_OLD"; do set -- $c; git clone -q https://github.com/soulsimulation/soul "$RUNNER_TEMP/c/$1"; ( cd "$RUNNER_TEMP/c/$1"; git fetch -q origin "$2"; git checkout -q --detach "$2"; git log -1 --format="client $1 %H"; npm ci --no-audit --no-fund > /dev/null; node tools/kit.mjs fetch ); done
+      - name: The pictures
+        timeout-minutes: 45
+        run: |
+          mkdir -p tools/look-proof "$RUNNER_TEMP/out" "$RUNNER_TEMP/w"; cp .github/trial/pair-hosted.mjs tools/look-proof/n44-pair.mjs
+          C=; for c in $(echo "${{ matrix.clients }}" | tr , " "); do C="$C${C:+,}$c=$RUNNER_TEMP/c/$c"; done; node --max-old-space-size=6000 tools/look-proof/n44-pair.mjs "worlds/templates/${{ matrix.template }}.json" "$RUNNER_TEMP/out" "$RUNNER_TEMP/w" "${{ matrix.parts }}" "$C" 2>&1 | sed -e "s#$RUNNER_TEMP#<temp>#g"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: '${{ matrix.as }}', path: '${{ runner.temp }}/out', retention-days: 3 }
