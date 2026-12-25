@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 Object.assign(globalThis, { location: { search: '?tex=packed', hash: '', href: 'http://page.invalid/?tex=packed' } });
 const { holdPicture, keepBytes, ModelPicture, picturesForRoom, wayOf } = await import('./model-pictures.ts');
-const { closeEnough, packPictures, packedStats } = await import('./pack-pictures.ts');
+const { closeEnough, nextPart, packPictures, packedStats } = await import('./pack-pictures.ts');
 type Picture = InstanceType<typeof ModelPicture>;
 
 type Room = { version: number; shows: string | null; name: number };
@@ -28,7 +28,7 @@ function card() {
     }
     return r.shows;
   };
-  const gl = { isContextLost: () => lost, fenceSync: () => ({}), flush() {}, deleteSync() {}, getSyncParameter: () => (signalled ? 1 : 0), SIGNALED: 1, SYNC_STATUS: 2, SYNC_GPU_COMMANDS_COMPLETE: 3 };
+  const gl = { getExtension: () => null, isContextLost: () => lost, fenceSync: () => ({}), flush() {}, deleteSync() {}, getSyncParameter: () => (signalled ? 1 : 0), SIGNALED: 1, SYNC_STATUS: 2, SYNC_GPU_COMMANDS_COMPLETE: 3 };
   const renderer = { getContext: () => gl, initTexture: draw, resetState() {}, properties: { has: (o: object) => props.has(o), get: (o: object) => props.get(o) ?? {} }, domElement: { addEventListener: (n: string, f: () => void) => listeners.set(n, f), removeEventListener: (n: string) => listeners.delete(n) } };
   return { draw, renderer: renderer as unknown as THREE.WebGLRenderer, has: (t: THREE.Texture) => props.has(t), rooms: () => [...rooms.values()].reduce((n, m) => n + m.size, 0), wait(on: boolean) { signalled = !on; },
     lose() { lost = true; listeners.get('webglcontextlost')?.(); rooms = new Map(); props = new Map(); heard.clear(); lost = false; listeners.get('webglcontextrestored')?.(); } };
@@ -95,3 +95,10 @@ test('the end gives every picture back plain', async (t) => {
 });
 
 test('no numbers, no packed picture', () => { assert.equal(closeEnough([]), false); assert.equal(closeEnough([good]), true); assert.equal(closeEnough([{ ...good, dB: NaN }]), false); assert.ok(packedStats.packed >= 0); });
+
+test('a part grows on a quick card and shrinks on a slow one, until it takes the card less than 2 ms', () => {
+  for (const [msPerThousand, name] of [[0.05, 'quick'], [0.8, 'middling'], [1.5, 'slow']] as const) {
+    let blocks = 2048; for (let i = 0; i < 12; i++) blocks = nextPart(blocks, blocks / 1000 * msPerThousand);
+    assert.ok(blocks / 1000 * msPerThousand < 2, name); assert.equal(nextPart(blocks, blocks / 1000 * msPerThousand), blocks, 'and stays');
+  }
+});

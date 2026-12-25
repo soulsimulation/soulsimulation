@@ -23,14 +23,16 @@ type Properties = { properties: { has(o: object): boolean; get(o: object): { __w
 export const CLOSE = { dB: 42, smaller: 30, far: 0.002 };
 export const closeEnough = (l: readonly Closeness[]): boolean =>
   l.length > 0 && l[0].dB >= CLOSE.dB && l.every((x) => x.dB >= CLOSE.smaller && x.alpha >= CLOSE.dB) && l[0].far <= CLOSE.far;
-/** Blocks a frame: while somebody sees the world, and while the arrival card is up. */
-const PART = 8192, PART_BEHIND = 65536;
+/** Blocks a frame. While somebody sees the world, a part may take the card TAKES ms: it begins small and grows only where the
+ *  card's own clock can be read. Behind the arrival card, more. */
+const PART = { least: 1024, first: 2048, most: 32768, behind: 65536 }, TAKES = 1.6;
+export const nextPart = (now: number, ms: number): number => (ms > TAKES ? Math.max(PART.least, now >> 1) : ms < TAKES / 2.5 ? Math.min(PART.most, now * 2) : now);
 /** Smaller ones would free next to nothing. */
 const SMALLEST = 128 * 128;
 
-/** What happened so far (probes): pictures packed, left plain and why, bytes freed on the card, and the longest time the page
- *  spent on one part and on taking an answer. */
-export const packedStats = { packed: 0, freed: 0, left: {} as Record<string, number>, back: 0, partMs: 0, answerMs: 0, waiting: 0, busy: false, say: [] as unknown[],
+/** What happened so far (probes): pictures packed, left plain and why, bytes freed on the card; the longest time the page spent
+ *  on one part and on taking an answer, and the longest the card took for a part, in ms; blocks a part now. */
+export const packedStats = { packed: 0, freed: 0, left: {} as Record<string, number>, back: 0, partMs: 0, cardMs: 0, blocks: 0, answerMs: 0, waiting: 0, busy: false, say: [] as unknown[],
   /** For a proof: blocks a frame, when it does not want to wait; and nothing is packed yet, so that it can look first. */ part: 0, hold: false };
 if (typeof window !== 'undefined') (window as unknown as { __packedPictures?: unknown }).__packedPictures = packedStats;
 const leave = (why: string) => { packedStats.left[why] = (packedStats.left[why] ?? 0) + 1; };
@@ -45,7 +47,7 @@ export function packPictures(renderer: THREE.WebGLRenderer, frame: (f: () => voi
   const of = new WeakMap<Source, Packed>(), ways = new WeakMap<Source, Map<string, Packed>>();
   /** Pictures that stay plain on this card. */
   const never = new WeakSet<Source>(), queued = new Set<THREE.Texture>();
-  let ended = false, asked = false, making = false, job: Generator<void> | null = null;
+  let ended = false, asked = false, making = false, job: Generator<boolean> | null = null;
 
   const wearing = function* (s: Source) { for (const r of everyone!) { const t = r.deref(); if (!t) everyone!.delete(r); else if (t.source === s) yield t; } };
   function put(t: THREE.Texture, p: Packed) {
@@ -84,7 +86,7 @@ export function packPictures(renderer: THREE.WebGLRenderer, frame: (f: () => voi
     if (t.format !== THREE.RGBAFormat || t.type !== THREE.UnsignedByteType || !t.generateMipmaps || t.flipY || t.premultiplyAlpha || (t.colorSpace !== THREE.SRGBColorSpace && t.colorSpace !== THREE.NoColorSpace)) return 'kind';
     return null;
   }
-  function* one(t: THREE.Texture): Generator<void> {
+  function* one(t: THREE.Texture): Generator<boolean> {
     const no = unfit(t); if (no) { if (no !== 'known') leave(no); return; }
     const plain = t.source, way = wayOf(t), { width: w, height: h } = t.image as { width: number; height: number }, n = levelsOf(w, h), shown = t.colorSpace === THREE.SRGBColorSpace;
     const levels: Level[] = Array.from({ length: n }, (_, i) => ({ data: null, width: Math.max(1, w >> i), height: Math.max(1, h >> i) }));
@@ -97,9 +99,9 @@ export function packPictures(renderer: THREE.WebGLRenderer, frame: (f: () => voi
       making = true; put(first, p); renderer.initTexture(first); making = false;
       const from = onCard.get(t).__webglTexture!, to = onCard.get(first).__webglTexture!, task: Task = { from, to, w, h, levels: n, shown };
       const still = () => !ended && t.source === plain && onCard.has(t) && onCard.get(t).__webglTexture === from && mayLeave(plain);
-      for (const work of [packer.parts('bc7', task, part()), packer.measure(task, part())]) for (const _ of work) { yield; if (!still()) return leave('gone'); }
+      for (const work of [packer.parts('bc7', task, part), packer.measure(task, part)]) for (const full of work) { yield full; if (!still()) return leave('gone'); }
       const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); if (!fence) return leave('answer'); gl.flush();
-      for (let i = 0; gl.getSyncParameter(fence, gl.SYNC_STATUS) !== gl.SIGNALED; i++) { if (i > 600 || !still()) { gl.deleteSync(fence); return leave(i > 600 ? 'answer' : 'gone'); } yield; }
+      for (let i = 0; gl.getSyncParameter(fence, gl.SYNC_STATUS) !== gl.SIGNALED; i++) { if (i > 600 || !still()) { gl.deleteSync(fence); return leave(i > 600 ? 'answer' : 'gone'); } yield false; }
       gl.deleteSync(fence);
       const t0 = performance.now(), came = packer.closeness(task); packedStats.answerMs = Math.max(packedStats.answerMs, performance.now() - t0);
       const close = closeEnough(came); if (packedStats.say.length < 2000) packedStats.say.push({ w, h, shown, close, levels: came.map((x) => [+x.dB.toFixed(1), +x.far.toFixed(4)]) });
@@ -111,7 +113,20 @@ export function packPictures(renderer: THREE.WebGLRenderer, frame: (f: () => voi
       packedStats.packed++; packedStats.freed += bytesOf(levels, (l) => l.width * l.height * 4 - Math.ceil(l.width / 4) * Math.ceil(l.height / 4) * 16);
     } finally { making = false; first.dispose(); }   // its room stays for as long as another wears it
   }
-  const part = () => packedStats.part || (arrivalGate.pending() ? PART_BEHIND : PART);
+  let blocks: number = PART.first; const part = () => packedStats.part || (arrivalGate.pending() ? PART.behind : blocks);
+  // the card's own clock, one part at a time; what it says of a part of the usual size sets the next one's
+  type Clock = { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number }; let clock: Clock | null | undefined, asking: { query: WebGLQuery; usual: boolean } | null = null;
+  /** `work` says whether it was a part of the full size. */
+  function clocked(work: () => boolean): void {
+    if (clock === undefined) clock = gl.getExtension('EXT_disjoint_timer_query_webgl2') as Clock | null;
+    if (asking && gl.getQueryParameter(asking.query, gl.QUERY_RESULT_AVAILABLE)) {
+      const ms = gl.getParameter(clock!.GPU_DISJOINT_EXT) ? NaN : gl.getQueryParameter(asking.query, gl.QUERY_RESULT) / 1e6; gl.deleteQuery(asking.query);
+      if (asking.usual && ms >= 0) { packedStats.cardMs = Math.max(packedStats.cardMs, ms); packedStats.blocks = blocks = nextPart(blocks, ms); }
+      asking = null;
+    }
+    const query = clock && !asking ? gl.createQuery() : null; if (!query) { work(); return; }
+    const usual = !packedStats.part && !arrivalGate.pending(), mine: NonNullable<typeof asking> = { query, usual: false }; asking = mine; gl.beginQuery(clock!.TIME_ELAPSED_EXT, query); try { mine.usual = work() && usual; } finally { gl.endQuery(clock!.TIME_ELAPSED_EXT); }
+  }
 
   function next() { if (!asked && !ended) { asked = true; frame(step); } }
   function step() {
@@ -121,7 +136,8 @@ export function packPictures(renderer: THREE.WebGLRenderer, frame: (f: () => voi
     try {
       if (!packer.ready()) return next();
       touched = true;
-      if (job?.next().done !== false) { const t = queued.values().next().value; if (t) { queued.delete(t); packedStats.waiting = queued.size; job = one(t); } else job = null; }
+      let done: boolean | undefined = true; if (job) { const now = job; clocked(() => { const r = now.next(); done = r.done; return r.value === true; }); }
+      if (done) { const t = queued.values().next().value; if (t) { queued.delete(t); packedStats.waiting = queued.size; job = one(t); } else job = null; }
     } catch (e) { leave('error'); console.warn('pictures stay plain', e); if (!job) { queued.clear(); ended = true; } job = null; }
     if (touched) renderer.resetState();
     packedStats.partMs = Math.max(packedStats.partMs, performance.now() - t0);
@@ -130,7 +146,7 @@ export function packPictures(renderer: THREE.WebGLRenderer, frame: (f: () => voi
 
   const allPlain = () => { job?.return(undefined); job = null; queued.clear(); packedStats.waiting = 0; for (const r of [...everyone!]) { const t = r.deref(), p = t && of.get(t.source); if (p) { forget(p); takeOff(t, p); } } };
   // Everything on a lost card is gone: the plain pictures are asked for again as after any lost card, and packed again then.
-  const lost = () => { allPlain(); packer = make(gl); }, canvas = renderer.domElement;
+  const lost = () => { allPlain(); packer = make(gl); asking = null; clock = undefined; }, canvas = renderer.domElement;
   const back = () => { if (!packer.reads('bc7')) ended = true; };
   canvas.addEventListener('webglcontextlost', lost); canvas.addEventListener('webglcontextrestored', back);
   setPacking(me);

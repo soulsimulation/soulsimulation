@@ -255,15 +255,16 @@ export class CardPacker {
     const gl = this.gl; gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null); gl.disable(gl.SCISSOR_TEST);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindVertexArray(null);
   }
-  /** Packs a picture in parts of about `most` blocks; between two parts the page may draw. One picture at a time. */
-  *parts(p: Packing, { from, to, w, h, levels, shown }: Task, most = Infinity): Generator<void> {
+  /** Packs a picture in parts of about `most()` blocks; between two parts the page may draw. One picture at a time.
+   *  Gives true after a part of the full size. */
+  *parts(p: Packing, { from, to, w, h, levels, shown }: Task, most = () => Infinity): Generator<boolean> {
     const gl = this.gl, across = (n: number, i: number) => Math.ceil(Math.max(1, n >> i) / 4), bytes = (i: number) => across(w, i) * across(h, i) * 16;
     const starts: number[] = []; let all = 0; for (let i = 0; i < levels; i++) { starts.push(all); all += bytes(i); }
-    const format = PACKED_FORMAT[p][shown ? 'shown' : 'plain']; let left = most;
+    const format = PACKED_FORMAT[p][shown ? 'shown' : 'plain']; let left = most(), used = false;
     for (let i = 0; i < levels; i++) {
       const bw = across(w, i), bh = across(h, i);
       for (let y = 0; y < bh;) {
-        if (left < bw) { yield; left = most; }
+        if (used && left < bw) { yield true; left = most(); } used = true;
         const rows = Math.min(bh - y, Math.max(1, Math.floor(left / bw))), m = this.use(p); this.into(0, across(w, 0), across(h, 0));
         gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.buffer ??= gl.createBuffer()); if (this.room < all) { gl.bufferData(gl.PIXEL_PACK_BUFFER, all, gl.STREAM_COPY); this.room = all; }
         gl.uniform1i(m.at.shown, shown ? 1 : 0); gl.uniform1i(m.at.level, i); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, from);
@@ -272,7 +273,7 @@ export class CardPacker {
         this.leave(); y += rows; left -= rows * bw;
       }
     }
-    if (left < most) yield;
+    yield false;
     gl.activeTexture(gl.TEXTURE0); gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, this.buffer); gl.bindTexture(gl.TEXTURE_2D, to);
     for (let i = 0; i < levels; i++) gl.compressedTexSubImage2D(gl.TEXTURE_2D, i, 0, 0, Math.max(1, w >> i), Math.max(1, h >> i), format, bytes(i), starts[i]);
     this.leave();
@@ -280,11 +281,11 @@ export class CardPacker {
   pack(p: Packing, task: Task): void { for (const _ of this.parts(p, task)) { /* all at once */ } }
   /** The card compares the packed picture with the plain one. The answer (a few numbers) is taken with `closeness`, once the card
    *  says that it is through (fenceSync): asked for sooner, the page would wait for it. */
-  *measure({ from, to, w, h, levels, shown }: Task, most = Infinity): Generator<void> {
-    const gl = this.gl, across = (n: number, i: number) => Math.ceil(Math.max(1, n >> i) / 4); let left = most;
+  *measure({ from, to, w, h, levels, shown }: Task, most = () => Infinity): Generator<boolean> {
+    const gl = this.gl, across = (n: number, i: number) => Math.ceil(Math.max(1, n >> i) / 4); let left = most(), used = false;
     for (let i = 0; i < Math.min(levels, MEASURED); i++) {
       const bw = across(w, i), bh = across(h, i), mw = Math.ceil(bw / 16), mh = Math.ceil(bh / 16);
-      if (left < bw * bh && left < most) { yield; left = most; } left -= bw * bh;
+      if (used && left < bw * bh) { yield false; left = most(); } used = true; left -= bw * bh;
       const m = this.use('measure'); this.into(0, bw, bh); gl.uniform1i(m.at.level, i); gl.uniform1i(m.at.shown, shown ? 1 : 0);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, to); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, from); gl.drawArrays(gl.TRIANGLES, 0, 3);
       const a = this.use('add'); this.into(1, 16, 16); gl.viewport(0, 0, mw, mh); gl.uniform4i(a.at.span, bw, bh, 0, 0); gl.bindTexture(gl.TEXTURE_2D, this.targets[0].texture); gl.drawArrays(gl.TRIANGLES, 0, 3);
