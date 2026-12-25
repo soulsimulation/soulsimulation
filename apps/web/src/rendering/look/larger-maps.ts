@@ -47,8 +47,11 @@ export function raiseMaps(material: THREE.Material, sizes: MapSizes): (() => voi
     undo.push(() => {
       for (const slot of slots) if (maps[slot] && smallOf.get(maps[slot]) === small) maps[slot] = small;
       mine.users.delete(show); if (mine.users.size) return;
-      if (raisedOf.get(small) === mine) raisedOf.delete(small);
-      if (mine.big) { mine.big.dispose(); (mine.big.image as ImageBitmap).close(); mine.big = null; }
+      queueMicrotask(() => { // not at once: a material looked at anew takes its maps off and on in one go, and they'd be decoded and sent again
+        if (mine.users.size) return;
+        if (raisedOf.get(small) === mine) raisedOf.delete(small);
+        if (mine.big) { mine.big.dispose(); (mine.big.image as ImageBitmap).close(); mine.big = null; }
+      });
     });
   }
   return undo.length ? () => { for (const u of undo) u(); } : undefined;
