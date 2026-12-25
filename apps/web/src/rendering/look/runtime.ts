@@ -3,8 +3,9 @@ import { arrivalOver, whenMarked } from '../../arrival-marks.ts';
 import { beforeLink } from '../../gen-mesh/texture-budget.ts';
 import type { StillShadow } from '../SunShadowCache.ts';
 import { sceneFinish } from '../WorldLook.ts';
-import { FirstPicture, linkRest, plainly, type Whole } from './first-picture.ts';
+import { askLaid, FirstPicture, linkRest, plainly, type Whole } from './first-picture.ts';
 import { askAhead } from './ask-ahead.ts';
+import { BesidePicture } from './beside-picture.ts';
 import { dressedByName, dressing, lookNextWanted } from './first-load.ts';
 import { lookFrames, lookPatches, lookRegistryVersion, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
 import { lookHookCurrent, lookWarn, releaseMaterial, setMaterialPatches } from './material-hooks.ts';
@@ -31,6 +32,11 @@ type Running = { feature: LookFrame; undo: (() => void) | void; fresh: boolean }
 /** So many frames after the cover belong to what comes into view in them: the light, which begins then too, would ask for a dozen programs in the
  *  same moment, and the page would wait behind all of them. */
 const FIRST_FRAMES = 3;
+/** Behind the cover, the first picture being whole: when nothing new has come for so long, nothing more is waited for. */
+const QUIET_MS = 250;
+/** And it stays at all only where the driver was so long at the first picture: there each new program is a stop. On a second visit none is, and the page
+ *  opens as it always did. */
+const HARD_MS = 1000;
 
 /** The look of one live view. While `on` is false the page asks nothing else of it. */
 export class LookNext {
@@ -56,7 +62,7 @@ export class LookNext {
   private lists: { of: THREE.WebGLRenderer['renderLists']; undo: () => void } | null = null;
   private drawn: DrawList | null = null; private told = false;
   private gathered = false;
-  private readonly first = new FirstPicture();
+  private readonly first = new FirstPicture(); private readonly beside: BesidePicture;
   private readonly passes: ScenePasses;
   /** Programs of things beside the first picture are still to come; and which arrival that is about. */
   private behind = false; /** Frames begun since the cover went; 0: it is up. */ private uncovered = 0; private arrival = 0;
@@ -67,7 +73,7 @@ export class LookNext {
   private shadowPass: THREE.WebGLRenderer['shadowMap'] | null = null;
 
   constructor(options: LookNextOptions) {
-    this.options = options; this.passes = new ScenePasses(this.first, options.scene);
+    this.options = options; this.beside = this.first.beside = new BesidePicture(options.renderer, options.scene); this.passes = new ScenePasses(this.first, options.scene, this.beside);
     const world = (options.worlds ?? WORLD_LOOKS)[options.worldId];
     // a phone's list counts for the shared default and the preset too, or they would reach phones by the back door
     this.layers = lookLayers(world, options.worlds ? {} : DEFAULT_LOOK).map((layer) => entryFor(options.tier, { ...layer, phone: world?.phone }));
@@ -88,7 +94,8 @@ export class LookNext {
   private askAhead() {
     const { renderer, scene, tier, firstView } = this.options; if (!firstView || tier !== 'full' || arrivalOver() || !this.first.attach(renderer)) return;
     this.unseen = true; const mine = this.arrival, instead = (m: THREE.Material, o: THREE.Object3D) => { for (const f of this.features) if (f.ahead) try { const worn = f.ahead(m, o, { record: this.record, tier }); if (worn) return worn; } catch (e) { lookWarn(f.id, e); } return null; };
-    void askAhead({ renderer, scene, view: firstView, dress: (m, o) => this.meet(m, o), instead, round: () => this.scans, going: () => this.unseen && mine === this.arrival && !arrivalOver() }).catch((e: unknown) => lookWarn('ahead', e));
+    const later = () => this.features.flatMap((f) => { try { return f.later?.({ record: this.record, tier }) ?? []; } catch (e) { lookWarn(f.id, e); return []; } });
+    void askAhead({ renderer, scene, view: firstView, dress: (m, o) => this.meet(m, o), instead, later, round: () => this.scans, going: () => this.unseen && mine === this.arrival && !arrivalOver() }).catch((e: unknown) => lookWarn('ahead', e));
   }
   /** Lay values over the record (they add up; `null` drops them all) and apply them at once. */
   values(patch: LookValues | null): LookRecord {
@@ -132,7 +139,18 @@ export class LookNext {
     of.get = mine; this.lists = { of, undo: () => { if (of.get === mine) of.get = get; for (const one of undo.values()) one(); drawnLists.delete(scene); } };
   }
   /** After a draw: what was not looked at before it (a draw without `frame`) is patched for the next one. */
-  collect() { if (!this.gathered) this.gather(this.drawn ?? drawnList(this.options.renderer, this.options.scene)); this.gathered = false; if (this.first.over(this.shadeAgain, this.shadeSettled)) this.linkRest(); }
+  collect() { if (!this.gathered) this.gather(this.drawn ?? drawnList(this.options.renderer, this.options.scene)); this.gathered = false; if (this.first.over(this.shadeAgain, this.shadeSettled, this.more)) this.linkRest(); }
+  /** The first picture is whole. Is there anything out of it that was not drawn yet, or something of the look's own still to come? */
+  private readonly more = () => {
+    if (this.first.worked < HARD_MS) return false;
+    const now = performance.now(), begins = !this.rested; this.rested = true; if (begins && this.camera) askLaid(this.options.renderer, this.options.scene, this.camera, (m, o) => this.meet(m, o)); // ahead of all else
+    if (begins || this.beside.left || this.first.unfinished || this.features.some((f) => { try { return f.coming?.() === true; } catch (e) { lookWarn(f.id, e); return false; } })) this.quietAt = now;
+    if (this.beside.shades) this.shadeAgain(false);
+    return now - this.quietAt < QUIET_MS;
+  };
+  private quietAt = 0; /** The cover has stayed for what is out of the first picture. */ private rested = false;
+  /** It does so now: the page keeps nothing from three that is out of the picture, and the time a frame takes says nothing. */
+  get resting(): boolean { return this.first.resting; }
   /** The first picture lacks shadows, or nobody knows yet: the page draws them in the next frame, those of still things too when `anew` (SunShadowCache.ts). */
   private readonly shadeAgain = (anew: boolean) => {
     const still = this.light?.baked?.userData; this.options.renderer.shadowMap.needsUpdate = true;
@@ -143,7 +161,7 @@ export class LookNext {
    *  and nothing is held up for one; `waiting` ends with the first whole picture. False: link the scene as ever. */
   asksItself(): boolean {
     if (!this.on || this.options.tier !== 'full' || arrivalOver() || sceneFinish.get(this.options.scene) !== this.passes || !this.first.start()) return false;
-    this.shadeAgain(false); this.uncovered = 0; return this.behind = true;
+    this.shadeAgain(false); this.uncovered = 0; this.rested = false; return this.behind = true;
   }
   get waiting(): boolean { return this.first.waiting; }
   /** After `frame`: leave this one undrawn, the graphics card is still busy behind the cover. */
@@ -162,7 +180,7 @@ export class LookNext {
   /** Before a draw: the registered features, in order. One that throws is dropped, not the frame. */
   frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed' | 'dress' | 'early' | 'whole' | 'roughly'>) {
     if (this.unseen) { this.unseen = false; this.generation++; } // some patches go by what came to a thing later: all are looked at as if for the first time
-    const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false, dress: this.dress, early: this.behind && this.uncovered <= FIRST_FRAMES, roughly: !now.shot && this.behind && this.uncovered > FIRST_FRAMES ? this.first.roughly : null, whole: now.shot ? plainly : this.first.whole };
+    const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false, dress: this.dress, early: this.behind && this.uncovered <= FIRST_FRAMES && !this.rested, roughly: !now.shot && this.behind && (this.uncovered > FIRST_FRAMES || this.rested) ? this.first.roughly : null, whole: now.shot ? plainly : this.first.whole };
     if (this.uncovered) this.uncovered++; this.camera = now.camera; this.light = now.light; this.first.frame();
     this.startOver();
     this.watchLists();

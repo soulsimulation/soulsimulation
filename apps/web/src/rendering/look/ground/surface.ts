@@ -10,6 +10,8 @@ export const groundUniforms = {
   uGroundField: { value: null as THREE.Texture | null },
   /** Middle x, z, one over the side, 1 when there is a map. */
   uGroundRegion: { value: new THREE.Vector4(0, 0, 1, 0) },
+  /** The square before this one, in the same way, and how far what lies outside it has come in, 0 to 1 (#10830). */
+  uGroundWas: { value: new THREE.Vector4(0, 0, 1, 1) },
   /** Ripples, crust and clods, lumps, grains. */
   uGroundRelief: { value: new THREE.Vector4() },
   /** Over how many metres two grounds run into each other, dust gathered at things, free, share of dark sand. */
@@ -86,7 +88,7 @@ vec4 groundBend( vec2 gp ) { return vec4( ( groundSoft( gp, 19.0, vec2( 0.37, 0.
 `;
 export const GROUND_PARS = GROUND_READ + /* glsl */`
 uniform sampler2D uGroundColour, uGroundField, uGroundLand, uGroundFar, uGroundBend;
-uniform vec4 uGroundRegion, uGroundRelief, uGroundMix, uGroundMore; uniform vec3 uGroundSun, uGroundDust, uGroundSand, uGroundRock, uGroundEarth[ ${LANDS} ]; uniform vec4 uGroundOwn; uniform vec2 uGroundFarAt; uniform float uGroundCoarse;
+uniform vec4 uGroundRegion, uGroundWas, uGroundRelief, uGroundMix, uGroundMore; uniform vec3 uGroundSun, uGroundDust, uGroundSand, uGroundRock, uGroundEarth[ ${LANDS} ]; uniform vec4 uGroundOwn; uniform vec2 uGroundFarAt; uniform float uGroundCoarse;
 /** A material tinted by the ground's own colour, as bright as it was. */
 vec3 groundTint( vec3 what, vec3 own, float share ) { const vec3 k = vec3( 0.2126, 0.7152, 0.0722 ); return mix( what, own * dot( what, k ) / max( dot( own, k ), 0.02 ), share ); }
 `;
@@ -118,6 +120,7 @@ ${EARTH_IS}vec3 groundWas = normal, groundPaint = diffuseColor.rgb; float ground
   // what stands here, and which ground this is. Two grounds have no line between them: the wind carries sand in over the
   // floor and feet carry soil out, in tongues along the wind, frayed down to the grain; where things stand, less far
   vec2 gUv = ( gp - uGroundRegion.xy ) * uGroundRegion.z + 0.5, gIn = smoothstep( 0.5, 0.46, abs( gUv - 0.5 ) ); float gMap = uGroundRegion.w * gIn.x * gIn.y;
+  gIn = smoothstep( 0.5, 0.46, abs( ( gp - uGroundWas.xy ) * uGroundWas.z ) ); gMap *= max( gIn.x * gIn.y, uGroundWas.w ); // what the last square showed goes on as it was
   vec4 field = vec4( 0.0 ), land = vec4( 0.0 ), bend = vec4( 0.0 ); vec3 gBase = groundOwn; float tended = 0.0;
   if ( gMap > 0.0 ) {
     field = texture2D( uGroundField, gUv ) * gMap;

@@ -20,6 +20,7 @@ import { lookPasses, registerLookPatch, type LookFrameContext, type LookPass, ty
 import type { LookRecord } from './record.ts';
 import type { LookTier } from './tiered.ts';
 import type { FirstPicture } from './first-picture.ts';
+import type { BesidePicture } from './beside-picture.ts';
 
 const VERT = 'varying vec2 vUv;\nvoid main() { vUv = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }';
 /** What a pass's fragment shader can call. `uv` is 0..1 over the picture, distances are metres, y is up in the world. */
@@ -193,8 +194,8 @@ export class ScenePasses implements SceneFinish {
     uLookProjection: { value: new THREE.Matrix4() }, uLookUnproject: { value: new THREE.Matrix4() }, uLookToWorld: { value: new THREE.Matrix4() },
     uLookSize: { value: this.size }, uLookExposure: { value: 1 }, uLookCurve: { value: 0 },
   };
-  private readonly first: FirstPicture | null; private readonly scene: THREE.Scene | null;
-  constructor(first: FirstPicture | null = null, scene: THREE.Scene | null = null) { this.first = first; this.scene = scene; this.quad.frustumCulled = false; this.flat.add(this.quad); }
+  private readonly first: FirstPicture | null; private readonly scene: THREE.Scene | null; private readonly beside: BesidePicture | null;
+  constructor(first: FirstPicture | null = null, scene: THREE.Scene | null = null, beside: BesidePicture | null = null) { this.first = first; this.scene = scene; this.beside = beside; this.quad.frustumCulled = false; this.flat.add(this.quad); }
 
   /** Which passes run from now on; true: some do. */
   choose(record: LookRecord, tier: LookTier): boolean {
@@ -207,8 +208,8 @@ export class ScenePasses implements SceneFinish {
   private contactOwned() { this.ownContact = this.wanted.some((p) => p.ownContact && !this.dropped.has(p)); }
   /** What the frame features were told: the passes of the same frame are told the same. */
   frame(now: LookFrameContext) { this.now = now; }
-  begin() { share.value = 1; this.first?.drawing(this.scene); }
-  end() { share.value = 0; this.first?.drawing('any'); } // what is drawn from here to the end of `finish` is drawn in every frame
+  begin() { share.value = 1; this.first?.drawing(this.scene); if (this.now && this.first?.resting) this.beside?.begin(this.now.camera); }
+  end() { share.value = 0; this.beside?.end(); this.first?.drawing('any'); } // what is drawn from here to the end of `finish` is drawn in every frame
 
   finish({ renderer, camera, target, output, contact, strength }: SceneDrawn): boolean {
     if (!this.now) return false;

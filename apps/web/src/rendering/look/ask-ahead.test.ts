@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { askAhead } from './ask-ahead.ts';
-import { FirstPicture } from './first-picture.ts';
+import { askLaid, FirstPicture } from './first-picture.ts';
 import './groups/ground.ts';
 import { lookFrames, registerLookPatch } from './registry.ts';
 import { LookNext } from './runtime.ts';
@@ -114,4 +114,16 @@ void test('the ground: a copy as the look will wear it is asked for before the f
   const ground = lookFrames().find((f) => f.id === 'ground')!, ctx = { record: look.record, tier: 'full' as const }, trial = ground.ahead!(m, o, ctx)!; trial.addEventListener('dispose', () => { gone.push('trial'); });
   assert.notEqual(trial, m); assert.equal(trial.name, 'look ground'); assert.equal(ground.ahead!(trial, o, ctx), null, 'nor a copy of a copy'); assert.equal(ground.ahead!(kind(3), thing(kind(3)), ctx), null, 'nor anything else'); assert.equal(ground.ahead!(m, o, { ...ctx, tier: 'phone' }), null);
   look.dispose(); assert.deepEqual(gone, ['trial'], 'the look goes, and the copies with it');
+});
+
+void test('the ground\'s stones, shades, tails and drifts: asked for when the driver has nothing else to do, two at a time, never in the scene; laid out later they need no other program', async (t) => {
+  const { seen, make, line, renderer } = canvas(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000), m = new THREE.MeshStandardMaterial(), sun = new THREE.DirectionalLight(); m.name = 'x:ground'; camera.position.z = 20; camera.updateMatrixWorld(); scene.add(sun, thing(m));
+  const look = new LookNext({ worldId: 'w', tier: 'full', search: '', renderer, scene, available: true, on: true, worlds: { w: { ground: { of: ['x:ground'], stones: 1 } } }, firstView: () => camera }); t.after(() => look.dispose());
+  const at = look as unknown as { meet(m: THREE.Material, o: THREE.Object3D): void }, laid = () => (renderer.info.programs as unknown as { name: string }[]).filter((p) => /^look ground (stone|shade|tail|drift)/.test(p.name)).length;
+  await until(() => seen.linked > 0); await pause(200); assert.equal(laid(), 0, 'the first picture goes first'); const children = scene.children.length;
+  seen.most = 0; for (let i = 0; i < 40 && laid() < 8; i++) { make(); line.length = 0; await pause(60); assert.ok(line.length <= 2, `${line.length} at a time`); } assert.equal(laid(), 8, 'four stones, three shades, a tail; a drift wears what this ground wears already'); make(); await pause(150);
+  const { linked } = seen; assert.equal(laid(), 8); assert.equal(scene.children.length, children, 'nothing of it is in the scene');
+  look.frame({ camera, light: { sun, hemi: new THREE.HemisphereLight(), baked: null, setSkyShare() {}, setLookScale() {} } as never, daylight: 1, night: 0, hour: 12, dt: 0.1, seconds: 0, target: new THREE.Vector3(), shot: false, groundHeight: () => null });
+  const real: string[] = []; scene.traverse((o) => { if (o.userData.lookLater) real.push(o.name); }); assert.ok(real.length > 9, `${real.length}: now they are there`); const was = seen.linked; askLaid(renderer, scene, camera, (x, o) => at.meet(x, o));
+  assert.equal(seen.linked, was, 'the same programs'); assert.equal(seen.held, 0); assert.ok(was >= linked);
 });

@@ -6,7 +6,7 @@ import { GroundStones, smooth } from './stones.ts';
 import type { GroundMap } from './map.ts';
 
 /** Open ground; `near`: how much lies gathered there, which is where stones lie thickest. */
-const ground = (near: number) => ({ ready: true, version: 1, region: { base: 0 }, knows: () => true, height: () => 0, mark: (_x: number, _z: number, k: number) => (k === 1 ? near : 0), tint: (_x: number, _z: number, c: THREE.Color) => c.set(1, 1, 1) }) as unknown as GroundMap;
+const ground = (near: number) => ({ ready: true, version: 1, region: { x: 0, z: 0, size: 1e6, base: 0 }, knows: () => true, height: () => 0, mark: (_x: number, _z: number, k: number) => (k === 1 ? near : 0), tint: (_x: number, _z: number, c: THREE.Color) => c.set(1, 1, 1) }) as unknown as GroundMap;
 type Laid = { spec: { reach: number }; meshes: THREE.InstancedMesh[] };
 /** For each class, in points of a 1080-line picture: `worst`, the most by which a new laying made a stone taller at once, one that came
  *  counting from nothing. `pieces`: of the work, in one picture. */
