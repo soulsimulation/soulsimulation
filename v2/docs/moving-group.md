@@ -184,6 +184,10 @@ there is room at that moment. Only when that is refused does its leave wait whil
 their hands, and no standing part is on its way down. Until then the build begins only what braces it, and one whose
 hands are free leaves at once. After a minute with nothing in hand between two parts brought in, laying it down is asked
 again; refused for ten seconds, the build goes on once more.
+One who is no carrier and holds a load up on its way between two levels waits as well where too few would hold the load
+without it (`member.leave-holding`, #9142): the load goes back with it still holding, and it is out once the crew has
+its load again. Where those who hold it up there are gone another way, or the way back stays blocked, the load comes
+down from where it is, as after a restart.
 Where the load cannot come down where the crew stands, the crew first carries it back to where it lay before it was
 taken up, when that is within 4.5 m of where its front stands (one number for every load) and on the floor it carries
 on. Before the first step the world checks that place: the whole load at rest there, each holder's standing place and

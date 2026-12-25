@@ -584,7 +584,7 @@ pub(super) fn restart_on_time_as(w: &Seeded, tick: i64, envs: &[(&str, &str)]) -
     serve_env(w, &w.dir.with_file_name("r"), None, &env)
 }
 
-pub(super) fn reason(w: &Seeded, name: &str) -> Option<(Id, String)> {
+pub(crate) fn reason(w: &Seeded, name: &str) -> Option<(Id, String)> {
     logged(w).iter().flat_map(|p| &p.effects).find_map(|e| {
         let v = e.events.iter().flatten().find(|v| {
             v.name.as_str() == "souls:member-waiting"
