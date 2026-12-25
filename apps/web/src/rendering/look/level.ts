@@ -40,8 +40,6 @@ export const LEVEL_STEPS: readonly LevelStep[] = [
   { id: 'shade-coarse', has: shade, set: ({ occlusion }) => { occlusion.quality = 'lean'; occlusion.fine = Math.min(occlusion.fine, 0.25); } },
   { id: 'air', has: beams, without: 'air', fade: ({ air }, left) => { air.beams *= left; air.glow *= left; } },
   { id: 'shade', has: shade, without: 'occlusion', fade: ({ occlusion }, left) => { occlusion.strength *= left; } },
-  // coarser shapes of the grown plants, which are all in memory; as the number goes up they change one after the other
-  { id: 'plants', has: ({ plants }) => plants.kinds.length > 0, fade: ({ plants }, left) => { plants.strayPx *= 1 + 0.6 * (1 - left); } },
   { id: 'shadows', shadows: 2, has: () => true },
 ];
 
@@ -121,7 +119,7 @@ export class LookLevel {
   /** Steps that are in the record. */
   private done = 0;
   /** The step that is going over, since when, and the record's own numbers meanwhile. */
-  private fading: { step: LevelStep; from: number; own: Pick<LookRecord, 'air' | 'occlusion' | 'plants'> } | null = null;
+  private fading: { step: LevelStep; from: number; own: Pick<LookRecord, 'air' | 'occlusion'> } | null = null;
   private times: number[] = [];
   private last = 0; private began = 0; private quietUntil = 0; private stoodAt: number | null = null;
 
@@ -174,13 +172,13 @@ export class LookLevel {
     if (step.samples && this.page.edges) this.page.edges.mostSamples = Math.min(this.mostSamples, step.samples);
     if (step.shadows) this.shadows = step.shadows;
     step.set?.(record);
-    if (step.fade && now !== null) this.fading = { step, from: now, own: { air: { ...record.air }, occlusion: { ...record.occlusion }, plants: { ...record.plants } } };
+    if (step.fade && now !== null) this.fading = { step, from: now, own: { air: { ...record.air }, occlusion: { ...record.occlusion } } };
     else this.over(step);
     return true;
   }
   private fade(now: number) {
     const f = this.fading; if (!f) return;
-    const t = (now - f.from) / FADE, record = this.record!; Object.assign(record.air, f.own.air); Object.assign(record.occlusion, f.own.occlusion); Object.assign(record.plants, f.own.plants);
+    const t = (now - f.from) / FADE, record = this.record!; Object.assign(record.air, f.own.air); Object.assign(record.occlusion, f.own.occlusion);
     if (t < 1) { f.step.fade!(record, Math.max(FAINT, 1 - t * t * (3 - 2 * t))); return; }
     this.over(f.step); this.fading = null; this.quietUntil = now + REST;
   }
