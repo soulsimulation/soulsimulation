@@ -11,7 +11,9 @@
 //   - two good windows bring it back up to twice the pixels, so from 0.5 to 2 takes four steps, about 16 s;
 //   - a step up that makes it slow is undone at once. For a minute it then tries only sizes between the two, and each
 //     further minute's wait is twice as long (8 min at most), so a slow machine settles and does not swing.
-// A fast machine never leaves its device ratio (capped at 2, as before). Nothing adapts in the first 8 s (loading). After
+// A fast machine never leaves its device ratio (capped at 2, as before). Nothing adapts in the first 8 s (loading); with
+// the new look on these count again from the moment the arrival card goes: by then a large world has been
+// loading for longer than that, and its last things still come in. A page whose card never goes keeps the first count. After
 // that a window with a stall (one frame over 250 ms and over 4× the window's median: a hitch, a hidden tab) does not
 // count, but a renderer that is slow on every frame does: SwiftShader drew Eden at about 2 fps and, when every 2 s
 // window held a frame over 250 ms, it never stepped down. A software renderer (SwiftShader, llvmpipe: no GPU) starts at
@@ -50,6 +52,7 @@ export function worldResolution(renderer: THREE.WebGLRenderer, deviceRatio: numb
 export class AdaptiveResolution {
   private readonly max: number;
   private ratio: number;
+  private readonly first: number;                               // the ratio it began with
   private last = 0;
   private window: number[] = [];
   private windowStart = 0;
@@ -62,6 +65,7 @@ export class AdaptiveResolution {
   private noDownUntil = 0;
   private lastDown: { from: number; median: number; again?: boolean } | null = null;
   private readonly started = performance.now();
+  private openedAt = -Infinity;                                 // when the arrival card went
   readonly log: { t: number; ratio: number; median: number }[] = [];
   // An explicit field, not a parameter property, so Node's strip-only TypeScript loader can run the tests.
   private readonly renderer: THREE.WebGLRenderer;
@@ -70,7 +74,7 @@ export class AdaptiveResolution {
     this.renderer = renderer;
     this.max = Math.min(deviceRatio, 2);
     const pinned = MODE && Number.isFinite(Number(MODE)) ? Math.max(0.5, Math.min(2, Number(MODE))) : null;
-    this.ratio = pinned ?? start ?? this.max;
+    this.first = this.ratio = pinned ?? start ?? this.max;
     if (pinned) renderer.setPixelRatio(pinned);
   }
   get pixelRatio() { return this.ratio; }
@@ -78,8 +82,10 @@ export class AdaptiveResolution {
 
   /** In place of `frame` when one was not drawn: the time up to the next says nothing of the renderer, neither that it is quick nor that it is slow. */
   undrawn() { this.last = 0; }
-  /** Call once per rendered frame. */
-  frame(now: number) {
+  /** The arrival card has gone: the page is seen from now on. */
+  opened(now: number) { this.openedAt = now; }
+  /** Call once per rendered frame; `look`: the new look is on. */
+  frame(now: number, look = false) {
     if (!this.enabled) return;
     if (this.last) this.window.push(now - this.last);
     this.last = now;
@@ -89,6 +95,10 @@ export class AdaptiveResolution {
     const iv = this.window; this.window = []; this.windowStart = now;
     if (iv.length < 3 || now - this.started < 8000) { this.slowRuns = 0; return; }
     const s = [...iv].sort((a, b) => a - b), median = s[s.length >> 1];
+    if (look && now - this.openedAt < 8000) {   // what was found out behind the card is no measure for what is seen: begin again
+      this.lastDown = this.raised = null; this.slowRuns = this.noDownUntil = 0; if (this.ratio < this.first) this.set(this.first, now, median);
+      return;
+    }
     // a stall (one long frame among quicker ones) says nothing of the renderer; a frame that is slow like the rest does
     if (s[s.length - 1] > Math.max(250, median * 4)) { this.slowRuns = 0; return; }
     const slow = median > SLOW, good = median < GOOD;

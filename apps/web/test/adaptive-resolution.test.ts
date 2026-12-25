@@ -125,3 +125,55 @@ test('frames that were not drawn count neither as quick nor as slow', () => {
   // a third of a second without a frame, then one, over and over: the time in between is not the renderer's
   t = performance.now(); for (const end = t + 40_000; t < end; t += 16.5) { for (let i = 0; i < 20; i++, t += 16.5) quick.undrawn(); quick.frame(t); } assert.deepEqual(quick.log, []);
 });
+
+// Eden on an M1: the card goes after 17 s, then 6 s of jerks while things load in, then 30 pictures a second at any size.
+const jerky = (t: number) => [33.3, 50, 33.3, 66.7, 42, 41][Math.floor(t / 33) % 6];
+/** The page behind its card for 17 s, then `parts` with the card gone; `card: false` is a page whose card never goes. */
+function opening(look: boolean, card: boolean, ...parts: [seconds: number, ms: (t: number) => number][]) {
+  const a = worldResolution(fakeRenderer() as never, 2, true, false)!; let t = performance.now(), i = 0;
+  const go = (seconds: number, ms: (t: number) => number) => { for (const end = t + seconds * 1000; t < end; t += ms(t) + (i++ % 3) * 0.1) a.frame(t, look); };
+  go(17, () => 16.5); const open = t; if (card) a.opened(t);
+  for (const p of parts) go(...p);
+  return { a, steps: a.log.map((e) => [Math.round((e.t - open) / 1000), e.ratio]) };
+}
+
+test('with the new look the 8 s of loading count from the moment the card goes', () => {
+  const seen = opening(true, true, [6, jerky], [60, () => 33.3]);
+  assert.ok(seen.steps.every(([at]) => at >= 8), `no step while things load in: ${JSON.stringify(seen.steps)}`);
+  assert.equal(seen.a.pixelRatio, 2, 'fewer pixels made nothing quicker, so it stays sharp');
+});
+
+test('without the look, or with a card that never goes, the first count holds as before', () => {
+  const plain = opening(false, false, [6, jerky], [60, () => 33.3]);
+  assert.ok(plain.steps[0][0] < 8, `the jerks count: ${JSON.stringify(plain.steps)}`);
+  assert.deepEqual(opening(false, true, [6, jerky], [60, () => 33.3]).steps, plain.steps, 'no look');
+  assert.deepEqual(opening(true, false, [6, jerky], [60, () => 33.3]).steps, plain.steps, 'no card');
+});
+
+test('a machine that is truly slow still steps down once the 8 s after the card are over', () => {
+  const a = worldResolution(fakeRenderer() as never, 2, true, false)!; let t = performance.now();
+  const go = (seconds: number) => { for (const end = t + seconds * 1000; t < end; t += 120 * (a.pixelRatio / 2) ** 2) a.frame(t, true); };
+  a.opened(t); go(7.5); assert.deepEqual(a.log, []); go(60); assert.ok(a.pixelRatio <= 1.22, JSON.stringify(a.log));
+});
+
+test('steps down taken behind the card are taken back when it goes, one on trial and one that stood', () => {
+  for (const steps of [1, 3]) {
+    const a = worldResolution(fakeRenderer() as never, 2, true, false)!; let t = performance.now();
+    while (a.log.length < steps) a.frame(t += 60 * a.pixelRatio ** 2, true);
+    assert.ok(a.pixelRatio < 2); a.opened(t); for (const end = t + 60_000; t < end;) a.frame(t += 33.3, true);
+    assert.equal(a.pixelRatio, 2, `${steps}: ${JSON.stringify(a.log)}`);
+  }
+});
+
+test('steps that did not help behind the card forbid none afterwards', () => {
+  const a = worldResolution(fakeRenderer() as never, 2, true, false)!; let t = performance.now();
+  while (a.log.length < 3) a.frame(t += 60, true);   // two sizes tried, then back: none for 2 minutes
+  assert.equal(a.pixelRatio, 2); a.opened(t); for (const end = t + 20_000; t < end;) a.frame(t += 15 * a.pixelRatio ** 2, true);
+  assert.ok(a.pixelRatio < 2, JSON.stringify(a.log));
+});
+
+test('with the look a software renderer still begins at the floor when the card goes', () => {
+  const a = worldResolution(fakeRenderer() as never, 2, true, false, true)!; let t = performance.now();
+  a.opened(t); for (const end = t + 20_000; t < end;) a.frame(t += 400, true);
+  assert.equal(a.pixelRatio, MIN_PIXEL_RATIO); assert.deepEqual(a.log, []);
+});
