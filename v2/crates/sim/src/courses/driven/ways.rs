@@ -45,8 +45,10 @@ const ASIDE: i64 = 500_000;
 const ASIDES: i64 = 4_000_000;
 /// How long the piece of the lane may be that something takes up, µm.
 const ROUND: i64 = 80_000_000;
-/// What the search by the roads may spend ([`Seek::spent`]): so there is time left for the one as if there were none.
-const SPENDS: usize = 20_000;
+/// What the search by the roads may spend ([`Seek::spent`]), some 2 s for a car and 6 s for a wagon 8 m long: so there is time
+/// left for the one as if there were none before the act that waits for it is over. And what the one beside it may.
+const SPENDS: usize = 40_000;
+const BESIDE: usize = 20_000;
 /// How far down the lane it aims to come into it, µm.
 const INTO: [i64; 8] = [
     8_000_000, 12_000_000, 16_000_000, 24_000_000, 32_000_000, 48_000_000, 64_000_000, 96_000_000,
@@ -1057,7 +1059,7 @@ impl Search {
             return Some(Found::Way(way));
         }
         let ground = self.seek.ground.clone();
-        self.seek = Seek::new(ground, make, self.from, end).within(SPENDS);
+        self.seek = Seek::new(ground, make, self.from, end).within(BESIDE);
         println!("DIAG beside: {} s by road, {} s straight on", takes / 1_000_000, straight / 1_000_000);
         self.way = Some((way, takes));
         None
