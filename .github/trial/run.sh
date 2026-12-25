@@ -20,7 +20,7 @@ for k in 1 2; do
   "$B/act-cost" "$R/f.json" "$R/s.json" content/kinds "$R/$k/out" --secs "${SECS:-40}" --souls 1,20 --phases rest,say,walk 2>&1 | cut -c1-900 || { echo "RED $k"; tail -20 "$R/$k/out/worldd.log" | cut -c1-400; bad=1; }
   set +e; set +o pipefail
   log=$(find "$R/$k/out" -name "worldd*.log" | head -1)
-  grep -a "TRIAL LINES" "$log" | awk 'NR%12==1' | head -20; grep -a "TRIAL ROAM" "$log" | awk 'NR%3==1' | head -14; echo "stalls: $(grep -ac 'ticking again' "$log")"; grep -a "ticking again" "$log" | head -6
+  grep -a "TRIAL LINES" "$log" | awk 'NR%12==1' | head -20; grep -a "TRIAL ROAM" "$log" | awk 'NR%4==1' | head -16; echo "stalls: $(grep -ac 'ticking again' "$log")"; grep -a "ticking again" "$log" | head -6
   h=$(find "$R/$k/out" -name health.json | head -1); node -e 'const h=JSON.parse(require("fs").readFileSync(process.argv[1]));console.log("HEALTH",JSON.stringify({ticks:h.ticks,over:h.over_budget,lag:h.tick_lag,bodies:h.phases?.bodies,publish:h.phases?.publish,stalled:h.stalled}))' "$h"
   python3 .github/trial/stacks.py "$R/$k"/prof/*.stacks | cut -c1-260
   set -eo pipefail

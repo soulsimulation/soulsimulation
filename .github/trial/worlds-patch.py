@@ -16,8 +16,8 @@ sub(A,'''            .tick(tree, b, &entries, loads, &self.effects, now);
 ''','''            .tick(tree, b, &entries, loads, &self.effects, now);
         static WROTE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let wrote = WROTE.fetch_add(out.len(), std::sync::atomic::Ordering::Relaxed) + out.len();
-        if self.tick % 400 == 0 {
-            eprintln!("TRIAL ROAM {} things, {wrote} records so far", self.roaming.len());
+        if self.tick % 100 == 0 {
+            eprintln!("TRIAL ROAM {} things, {}, {wrote} records so far", self.roaming.len(), self.roaming.trial(now));
         }
         if !out.is_empty() {
 ''')
@@ -30,8 +30,27 @@ if (bots) {
   facts.kinds.push({ ref: 'act-bugbot@1', hash: 'c3'.repeat(32), name: 'eden:bugbot', form: 'point' });
   found.filter((_, k) => k % 2 === 1).slice(0, bots).forEach(([x, z], k) => {
     const at = [x, level(x, z, most), z, 0], id = `act-bugbot-${k}`;
-    facts.things.push({ id, def: 'act-bugbot@1', ref: 'act-bugbot@1', parent: null, pose: at, world: at, scale_ppm: 1_000_000, name: id, entry: 'eden:bugbot', solids: [[0, 0, 185, 185, 0, 0, 430]] });
+    facts.things.push({ id, def: 'act-bugbot@1', ref: 'act-bugbot@1', parent: null, pose: at, world: at, scale_ppm: 1_000_000, name: id, entry: 'eden:bugbot', solids: [] });
   });
   console.log(`bugbots: ${facts.things.filter((t) => t.entry === 'eden:bugbot').length}`);
 }
+""")
+
+sub('v2/crates/worldd/src/roam.rs',"""    pub fn tick(
+        &mut self,
+        tree: &Tree,
+        b: &mut Bodies,
+""","""    pub fn trial(&self, now: Micros) -> String {
+        static WAS: std::sync::Mutex<BTreeMap<Id, String>> = std::sync::Mutex::new(BTreeMap::new());
+        let walks = self.things.values().filter(|t| t.moved.as_ref().is_some_and(|m| m.roam.walk().places.len() > 1)).count();
+        let is: BTreeMap<Id, String> = self.things.iter().filter_map(|(id, t)| Some((*id, format!("{:?}", t.moved.as_ref()?.at(now))))).collect();
+        let was = std::mem::replace(&mut *WAS.lock().unwrap(), is.clone());
+        let went = is.iter().filter(|(id, at)| was.get(id).is_some_and(|w| w != *at)).count();
+        format!("{walks} with a walk, {went} elsewhere than 5 s before")
+    }
+
+    pub fn tick(
+        &mut self,
+        tree: &Tree,
+        b: &mut Bodies,
 """)
