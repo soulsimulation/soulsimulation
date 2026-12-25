@@ -267,7 +267,7 @@ function needs(nodes) {
  *  The page draws a thing by the look it carries (field 2), so it looks as in the template. Refused: a library kind the
  *  world has not (`extend.kind-missing`: it comes with a release). */
 export function kindsFor(ext, pinned, library) {
-  const names = new Map(), defines = [], missing = [], ns = ext.name.replaceAll('-', '');
+  const names = new Map(), defines = [], missing = [], ns = ownOf(ext);
   for (const [kind, { slots, children }] of Object.entries(ext.kinds)) {
     // a world may pin two revisions of a kind (`eden:window` as a house has it, and the library's): the plain name says neither
     const all = [...pinned].filter(([k]) => plain(k) === kind), mine = all.length > 1 ? all.find(([k]) => k.includes('@') && ext.revisions?.[kind]?.startsWith(k)) : all[0];
@@ -302,11 +302,12 @@ export const THINGS_MOST = 16;
  * house's an edit, for two new ones in one edit the world builds all its walking ground again, which takes a large world
  * longer than an edit may wait; then what is on the floors, level by level, since a thing rests on one the world has
  * given an id. A door goes with the room or the fence it is written on: on one that an earlier edit placed it is the
- * first value of a field, and the world has no undo for that (`undo.no-inverse`). The rest goes last, so a bus finds
- * its street and its stops.
+ * first value of a field, and the world has no undo for that (`undo.no-inverse`). What goes on a course (`goes`, by the
+ * names the extension gave) is in the last edit, all of it: a bus finds its street and its stops, and a train that got
+ * its last wagon an edit later would have left without it.
  */
-export function editsOf(things) {
-  const all = [], topOf = new Map(), depth = new Map(), floored = new Set();
+export function editsOf(things, goes = []) {
+  const all = [], topOf = new Map(), depth = new Map(), floored = new Set(), going = new Set(goes), goers = new Set();
   for (let b = 0, ops; (ops = things.next()); b++) {
     const own = (name) => `@${b}:${name}`;
     things.took(Object.fromEntries(ops.filter((o) => o.op !== 'set').map((o) => [o.name, own(o.name)])));
@@ -318,7 +319,7 @@ export function editsOf(things) {
     }
   }
   if (things.left() || things.counts?.dropped) throw no('extend.unplaced', `${things.left()} things name one that is not there, ${things.counts?.dropped ?? 0} fields cannot be sent`);
-  for (const o of all) if (o.op === 'place') { topOf.set(o.name, topOf.get(o.in) ?? o.name); depth.set(o.name, (depth.get(o.in) ?? -1) + 1); if (plain(o.kind) === 'eden:floor') floored.add(topOf.get(o.name)); }
+  for (const o of all) if (o.op === 'place') { topOf.set(o.name, topOf.get(o.in) ?? o.name); depth.set(o.name, (depth.get(o.in) ?? -1) + 1); if (plain(o.kind) === 'eden:floor') floored.add(topOf.get(o.name)); if (going.has(textOf(o.fields?.[F.ORIGIN]))) goers.add(topOf.get(o.name)); }
   const of = (o) => (o.op === 'place' ? o.name : o.op === 'set' ? o.node : o.ends[o.owner]);
   /** Whole groups of `ops` by what `key` gives, at most OPS_MOST operations and `most` groups an edit. */
   const packed = (ops, key, most = Infinity) => {
@@ -332,9 +333,10 @@ export function editsOf(things) {
   };
   const level = (o) => (o.op === 'link' ? Math.max(...[...o.ends, o.door].map((x) => depth.get(x) ?? 0)) : depth.get(of(o))), top = (o) => topOf.get(of(o)), edits = [];
   for (const housed of [true, false]) {
-    const levels = Map.groupBy(all.filter((o) => floored.has(top(o)) === housed), level);
+    const levels = Map.groupBy(all.filter((o) => floored.has(top(o)) === housed && !goers.has(top(o))), level);
     for (const l of [...levels.keys()].sort((x, y) => x - y)) edits.push(...packed(levels.get(l), l ? top : of, l ? (housed && l === 1 ? 1 : BUILDINGS_MOST) : housed ? Infinity : THINGS_MOST));
   }
+  if (goers.size) edits.push(all.filter((o) => goers.has(top(o))));
   for (const ops of edits) { const here = new Set(ops.map((o) => o.name)); for (const o of ops) if (o.op === 'link' && !here.has(o.ends[o.owner])) throw no('extend.no-undo', `a door of ${o.ends[o.owner]} would come after it, and no undo would reach it`); }
   return edits;
 }
@@ -381,10 +383,14 @@ export function changesOf(ext, live) {
 /** The definitions that new things are drawn by and `live` has none of that name for: rows for its ground, where the page looks them up. */
 export const looksFor = (ext, live) => { const there = new Set((groundOf(live).fields[F.LOOKS] ?? []).map(([ref]) => textOf(ref))); return (ext.looks ?? []).filter(([ref]) => !there.has(textOf(ref))); };
 
-/** How much of the extension stands in `live`: its things, its new tiles, the old things that are as it changed them, its definitions. Each of its edits brings something of these (its own kinds' records alone do not count). */
+/** What the extension's own kinds are named by: `<this>:road`. */
+const ownOf = (ext) => ext.name.replaceAll('-', '');
+/** How much of the extension stands in `live`: its things, its new tiles, the old things that are as it changed them, its
+ *  definitions and the records of its own kinds. Each of its edits brings something of these, so each undone takes it away. */
 export function standing(ext, live) {
   const { at } = tilesOf(groundOf(live)), is = (c, n) => plain(n.kind) === c.kind && same(textOf(n.fields[F.DEF]) ?? null, c.def) && same(n.fields[c.field] ?? null, c.to);
-  return broughtBy(ext, live).length + ext.tiles.filter(([x, z]) => at.has(`${x},${z}`)).length - (ext.old_tiles ?? 0) + ext.changed.filter((c) => live.nodes.some((n) => is(c, n))).length + (ext.looks ?? []).length - looksFor(ext, live).length;
+  return broughtBy(ext, live).length + ext.tiles.filter(([x, z]) => at.has(`${x},${z}`)).length - (ext.old_tiles ?? 0) + ext.changed.filter((c) => live.nodes.some((n) => is(c, n))).length + (ext.looks ?? []).length - looksFor(ext, live).length
+    + live.nodes.filter((n) => plain(n.kind) === 'souls:kind' && textOf(n.fields[1])?.startsWith(`${ownOf(ext)}:`)).length;
 }
 
 /** The new things as a file the client's import takes (`creator/genesis.mjs` importOf), for `live`; `lift` from `landOf`.

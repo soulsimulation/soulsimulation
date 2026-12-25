@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { arrived, bound, editsOf, F, OUTSIDE, changesOf, compile, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, originFor, outside, plain, textOf, tilesOf, underWay } from './extension.mjs';
+import { arrived, bound, editsOf, F, OUTSIDE, changesOf, compile, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, originFor, outside, plain, THINGS_MOST, textOf, tilesOf, underWay } from './extension.mjs';
 import { back, planOf, send, unchanged, undo } from './extend.mjs';
 
 const N = 4, SIDE = 64_000, UP = [1073741824, 0, 0, 0];
@@ -44,7 +44,7 @@ function client(w, { refuse = () => null } = {}) {
     const no = refuse(req, log.length); if (no) return { ok: false, ...no };
     log.push(req); const names = {}, ref = (r) => names[r] ?? r;
     for (const o of req.ops) {
-      if (o.op === 'define') { const e = JSON.parse(o.entry); kinds[`${e.kind}@1`] = { admits: Object.values(e.children).map((c) => c.kind) }; }
+      if (o.op === 'define') { const e = JSON.parse(o.entry); kinds[`${e.kind}@1`] = { admits: Object.values(e.children).map((c) => c.kind) }; w.nodes.push({ id: `a-${k++}`, kind: 'souls:kind@1', parent: w.nodes[0].id, fields: { 1: `${e.kind}@1` } }); }
       else if (o.op === 'rows') (by(o.node).fields[o.field] ??= []).push(...o.rows);
       else if (o.op === 'set') by(ref(o.node)).fields[o.field] = o.value;
       else if (o.op === 'place' && o.fields[F.SCALE] !== undefined) return { ok: false, code: 'intent.words-not-bytes' };
@@ -173,6 +173,12 @@ test('a door goes in the edit of the room or the fence it is written on, and one
   assert.deepEqual(kinds, [['hut', 'hut'], ['floor'], ['floor'], ['room', 'link', 'room'], ['fence', 'link', 'fence']]);
   const { ops } = bound(edits[3], new Map([['@1:1', 'a-7'], ['@1:2', 'a-8']])); assert.deepEqual(ops.map((o) => [o.name, o.in ?? o.ends]), [[1, 'a-7'], [2, [1, 'g']], [3, 'a-8']]);
 });
+test('a train and a bus come whole in the last edit, whatever stands between them in the template', () => {
+  const place = (name, kind) => ({ op: 'place', name, kind, in: 'g', fields: { [F.ORIGIN]: hex(`t-${name}`) } }), kinds = ['engine', ...Array(THINGS_MOST).fill('pole'), 'wagon', 'pole', 'bus']; let asked = 0;
+  const things = { next: () => (asked++ ? null : kinds.map((k, i) => place(i + 1, `eden:${k}`))), took: () => {}, left: () => 0, counts: { dropped: 0 } };
+  const edits = editsOf(things, kinds.flatMap((k, i) => (k === 'pole' ? [] : [`t-${i + 1}`]))).map((e) => e.map((o) => o.kind.slice(5)));
+  assert.deepEqual(edits, [Array(THINGS_MOST).fill('pole'), ['pole'], ['engine', 'wagon', 'bus']]);
+});
 test('somebody\'s thing where a road or a house would go is listed, and nothing is sent; --anyway sends', async () => {
   const lived = world('a', [-1, -1, 1, 1], [chair, far('{"a":1}'), { ...chair, origin: 'e_cccc0001', at: [-61, 0, 10] }]), c = client(lived);
   assert.deepEqual(inTheWay(ext(), lived, library), [], 'a chair here has neither solids nor bounds');
@@ -215,7 +221,7 @@ test('back takes away what the extension brought and nothing else; somebody\'s t
   assert.equal((await back(ext(), { call: c.call, send: true })).code, 'extend.others-things');
   const done = await back(ext(), { call: c.call, send: true, anyway: true }); assert.equal(done.ok, true); assert.deepEqual(done.differ, []);
   assert.deepEqual(unchanged(before, c.world, changesOf(ext(), before).changes).differ, []);
-  assert.equal(c.world.nodes.length, before.nodes.length);
+  assert.equal(c.world.nodes.length, before.nodes.length + 2, 'the records of its own two kinds stay');
   assert.equal((await back(ext(), { call: c.call })).code, 'extend.not-there');
   assert.equal(planOf(ext(), c.world, new Map(Object.entries(PINNED).map(([k, v]) => [plain(k), v.admits])), library).land.rows.length, 0, 'the land stays');
 });
@@ -250,7 +256,7 @@ test('undo goes on past the edits that the client remembers, and gives back what
   for (let k = 2; k <= all.sent; k++) {
     const mixed = await kept(k), no = await undo(e, { call: mixed.call, waitMs: 0 }); assert.deepEqual([no.ok, no.code], [false, 'undo.not-the-build'], `${k}: ${JSON.stringify(no)}`);
     assert.equal(textOf(mixed.world.nodes.find((n) => n.id === 'a-3').fields[F.NAME]), 'my chair', `${k}: what somebody edited in between stands`);
-    assert.deepEqual([mixed.done.length, mixed.done.at(k === 2 ? -2 : -1).build], [k === 2 ? 3 : k, undefined], `${k}: and nothing under it is undone`);
+    assert.deepEqual([mixed.done.length, mixed.done.at(-1).build], [k, undefined], `${k}: and nothing under it is undone`);
     assert.equal((await undo(e, { call: mixed.call, waitMs: 0 })).edits, 0, 'asked again it undoes nothing');
   }
 });
