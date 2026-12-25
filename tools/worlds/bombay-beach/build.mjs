@@ -147,13 +147,15 @@ const far = was('core/far-land@1'), rel = (l) => l.map(([x, z]) => [r3(x - far.p
 // Dry stream beds and the basin they end in. Low bushes stand singly along the banks; the pale sand laid over their ground leaves only them to be seen.
 const within = (poly) => { const m = [0, 1].map((k) => poly.reduce((s, p) => s + p[k], 0) / poly.length); return poly.map((p) => p.map((v, k) => r3(m[k] + (v - m[k]) * 0.75))); };
 const DRY = [
+  ...L.OLD_SHORE_PIECES.filter(({ line }) => line.at(-1)[0] > BOX[2] && line[0][0] < 1100).map(({ line, w }) => ({ pts: rel(band(line, Math.max(6, w))), m: 'scrub', c: TONE.dark, edge: 6, shrubs: 40 })),   // the old shore
   ...L.WASH_BANKS.map((pts) => ({ pts: rel(pts), m: 'wash', edge: 1, shrubs: 45 })), { pts: rel(within(L.BASIN)), m: 'wash', edge: 1, shrubs: 18 }, { pts: rel(within(L.FAN)), m: 'wash', edge: 1, shrubs: 7 },
   ...L.WASHES.map(([line, w]) => ({ pts: rel(band(line, w * 1.3 + 84)), m: 'mud', c: TONE.open, edge: 24 })), { pts: rel(L.FAN), m: 'mud', c: TONE.flat, edge: 80 }, { pts: rel(L.BASIN), m: 'mud', c: TONE.bed, edge: 60 },
 ];
 far.params = {
   radius: 2400,
   areas: [{ pts: rel(L.FAR_FLATS), m: 'mud', c: TONE.flat, edge: 40 }, { pts: rel(L.FAR_BEACH), m: 'beach', c: FAR_SHELL, edge: 200 }, ...DRY],
-  strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'mud', bed: true, c: TONE.bed })), ...L.DAMP.map((line, i) => ({ pts: rel(line.filter(([x, z]) => Math.hypot(x - far.p[0], z - far.p[1]) < 1900)), w: 9 - i, edge: 4, m: 'mud', c: TONE.damp })), ...L.OLD_SHORE_PIECES.filter(({ line }) => line[0][0] < 1100).map(({ line, w }) => ({ pts: rel(line), w, edge: 6, m: 'scrub', c: TONE.dark, shrubs: 40 }))],
+  // each strip is a mesh of its own, on a phone too: the three beds and one damp thread, no more than there ever were
+  strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'mud', bed: true, c: TONE.bed })), { pts: rel(L.DAMP[0].filter(([x, z]) => Math.hypot(x - far.p[0], z - far.p[1]) < 1900)), w: 9, edge: 4, m: 'mud', c: TONE.damp }],
   roads: [{ pts: rel(L.HIGHWAY), w: 12, lines: 'dashed', c: HIGHWAY.color, middle: HIGHWAY.middle }],
   sea: { ...far.params.sea, level: L.SEA_LEVEL, c: SEA, murk: 0.98, calm: 1, shallow: SEA_SHALLOW, wet: { c: TONE.wet, up: r3(L.RIM + L.WATER_FROM), under: 8 }, beach: L.CRUST, pts: rel([...L.FAR_COAST, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1390]]) },
 };
