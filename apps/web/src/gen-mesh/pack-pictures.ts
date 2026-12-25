@@ -91,7 +91,8 @@ export function packPictures(renderer: THREE.WebGLRenderer, frame: (f: () => voi
     const source = new THREE.TextureSource({ width: w, height: h }) as Source; source.dataReady = false; source.version = 1;
     const p: Packed = { source, plain, way, levels, card: renderer };
     // room for it, made by three, so that three knows it; worn by nobody yet
-    const first = t.clone(); of.set(source, p);
+    const first = Object.assign(new THREE.Texture(), { isCompressedTexture: true, wrapS: t.wrapS, wrapT: t.wrapT, magFilter: t.magFilter, minFilter: t.minFilter, anisotropy: t.anisotropy, internalFormat: t.internalFormat, type: t.type, flipY: t.flipY, unpackAlignment: t.unpackAlignment, colorSpace: t.colorSpace });
+    of.set(source, p);
     try {
       making = true; put(first, p); renderer.initTexture(first); making = false;
       const from = onCard.get(t).__webglTexture!, to = onCard.get(first).__webglTexture!, task: Task = { from, to, w, h, levels: n, shown };
