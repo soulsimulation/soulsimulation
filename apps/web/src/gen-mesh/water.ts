@@ -146,7 +146,9 @@ vec3 calmNoise(vec2 p){ vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 
   put('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>
 #if NUM_DIR_LIGHTS > 1
 void calmDirect(const in IncidentLight l, const in vec3 at, const in vec3 n, const in vec3 v, const in vec3 cn, const in PhysicalMaterial m, inout ReflectedLight back) {
-  vec3 was = back.directSpecular; RE_Direct_Physical(l, at, n, v, cn, m, back); back.directSpecular = mix(was, back.directSpecular, calmGlint); if (uCalm > 0.0 && dot(l.direction, directionalLights[NUM_DIR_LIGHTS - 1].direction) > 0.99999) back.directSpecular = was; }
+  vec3 was = back.directSpecular; RE_Direct_Physical(l, at, n, v, cn, m, back); vec3 up = normalize(vNormal);
+  // a high sun looked down at: ripples of 9 degrees throw it up at one spot by the viewer's feet, torn white streaks on still water. A low sun's path stays
+  back.directSpecular = mix(was, back.directSpecular, calmGlint * (1.0 - 0.9 * uCalm * smoothstep(0.45, 0.7, dot(l.direction, up)) * smoothstep(0.3, 0.55, dot(v, up)))); if (uCalm > 0.0 && dot(l.direction, directionalLights[NUM_DIR_LIGHTS - 1].direction) > 0.99999) back.directSpecular = was; }
 #undef RE_Direct
 #define RE_Direct calmDirect
 #endif`);
