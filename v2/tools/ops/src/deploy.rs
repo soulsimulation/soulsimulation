@@ -240,7 +240,7 @@ fn main() {
             let memory = supervisor::tiles::memory_max(limits.as_deref());
             // Said as it happens: what is read before the world is asked must be there to read.
             let mut note = |s: String| println!("{:>7} ms  {s}", t0.elapsed().as_millis());
-            d.into_blocks(&build, memory, &mut unit, &mut probe, &mut note)
+            d.turn_into_blocks(&build, memory, &mut unit, &mut probe, &mut note)
         } else {
             supervisor::tiles::remove_copy(&state_path(&root, &world))
         };

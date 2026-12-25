@@ -33,7 +33,7 @@ fn made_before(w: &Seeded) {
     let (mut new, _) = Log::open(FileStore::open(&log).unwrap(), 1).unwrap();
     for bytes in &found.records {
         let part = Part::of_effects(was.hash().to_bytes(), Part::read(bytes).unwrap().effects);
-        new.append(part.unwrap().to_bytes().unwrap()).unwrap();
+        new.append(part.unwrap().stored().to_vec()).unwrap();
     }
     new.wait_durable(found.records.len() as u64).unwrap();
     drop(new.close());
