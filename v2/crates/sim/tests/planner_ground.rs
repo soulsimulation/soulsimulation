@@ -220,8 +220,8 @@ fn edit_under_walk(
     let part = Arc::new(edit(&town));
     let rebuild = || rebuilt(&town, &part);
     let (live, remote) = (rebuild(), rebuild());
-    town.install(live, &part).unwrap();
-    worker.install(Arc::clone(&before), remote, Arc::clone(&part));
+    let (_, left) = (town.install_then(&mut Some(live), &part, || Ok(()))).unwrap();
+    worker.install(Arc::clone(&before), remote, Arc::clone(&part), left);
     let after = Arc::new(town.versions.clone());
     assert_ne!(*after, *before, "the ground changed");
     let node = node_of(&body);

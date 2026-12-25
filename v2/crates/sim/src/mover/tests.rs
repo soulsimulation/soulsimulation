@@ -102,7 +102,7 @@ fn the_nearest_point_from_the_cells_about_is_the_nearest_of_all() {
                 add.push(piece(&[c(0), c(1), c(2)], 0));
                 add.push(piece(&[least, c(2), c(3)], 0));
             }
-            surface.replace(&again, add, Vec::new());
+            surface.replace(&again, made(add));
         }
         // A point anywhere; within a few µm of a line of cells; and on or beside a piece's corner or edge.
         let line = |s: &mut u64| drawn(s, 14) * SQUARE * 1000 + drawn(s, 1) * drawn(s, 3);
@@ -214,6 +214,12 @@ fn a_bounded_search_reads_the_pieces_within_its_bound_alone() {
     assert!(large[0] <= 16 && large[1] <= 32, "{large:?}");
 }
 
+/// `pieces` ready for [`Surface::replace`].
+fn made(pieces: Vec<Piece>) -> Vec<Arc<PieceCut>> {
+    let ready = |p| Arc::new(PieceCut::of(p, Vec::new()));
+    pieces.into_iter().map(ready).collect()
+}
+
 /// #10541: pieces cut again leave exactly the cells that looking through every cell of the ground for them finds, and
 /// every other cell keeps its list, in its order: over single squares, wide pieces, slivers and pieces of no triangle,
 /// some dropped twice or never there.
@@ -248,8 +254,7 @@ fn pieces_cut_again_leave_the_cells_that_a_look_through_all_of_them_finds() {
         for (k, pc) in add.iter().enumerate() {
             super::list_in(&mut wanted, many as u32 + k as u32, &super::tris_of(pc));
         }
-        let add = add.into_iter().map(|p| Arc::new(PieceCut::of(p, Vec::new())));
-        assert_eq!(surface.replace(&drop, add.collect()), many as u32);
+        assert_eq!(surface.replace(&drop, made(add)), many as u32);
         assert!(
             surface.cut.cells == wanted,
             "round {round}, {drop:?} dropped"
