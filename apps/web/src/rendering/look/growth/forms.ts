@@ -338,11 +338,17 @@ export type FoliageLook = {
   mixed: number;
   /** How open the crown is below, 0..1. */
   bare: number;
+  /** How much of the crown is left open all over, 0..1: fewer tufts, and less of the dark inside, so that sky shows through. */
+  gaps: number;
+  /** How high a tuft is for its width. */
+  tall: number;
+  /** How far the leaves hang from the way they grow, times their length; less than 0: they stand up along it. */
+  hang: number;
   thin: number;
   /** How early the coarser levels are taken: metres the finest one counts as straying. */
   stray: number;
 };
-export const FOLIAGE: FoliageLook = { tuft: 0.4, out: 0.72, leaves: 36, long: 0.25, wide: 0.72, sunny: '#a9c95a', sunnyMuch: 0.5, deep: '#1f4a2c', deepMuch: 0.24, fresh: 1, mixed: 0.2, bare: 0.15, thin: 0.7, stray: 0.005 };
+export const FOLIAGE: FoliageLook = { tuft: 0.4, out: 0.72, leaves: 36, long: 0.25, wide: 0.72, sunny: '#a9c95a', sunnyMuch: 0.5, deep: '#1f4a2c', deepMuch: 0.24, fresh: 1, mixed: 0.2, bare: 0.15, gaps: 0, tall: 1, hang: 0.35, thin: 0.7, stray: 0.005 };
 
 /** A round crown of small leaves in the room of the published balls: the balls carry tufts, a tuft carries leaves that lie
  *  over it like shingles, and between the tufts one sees in, and through at the rim. Farther away there are fewer and larger
@@ -357,6 +363,7 @@ export function* foliage(g: Growth, balls: readonly { at: V3; r: V3; colour: Rgb
       const c = e.fork(i), y = clamp(1 - (2 * (i + 0.5)) / many + c.between(-0.08, 0.08), -1, 1), w = Math.sqrt(1 - y * y), a = turn + i * GOLDEN + c.between(-0.3, 0.3), to = unit(cos(a) * w, y, sin(a) * w), r = b.r[0] * k.tuft * c.between(0.78, 1.18), far = k.out * c.between(0.9, 1.1);
       const at: V3 = [b.at[0] + to[0] * b.r[0] * far, b.at[1] + to[1] * b.r[1] * far, b.at[2] + to[2] * b.r[2] * far];
       if (y < -0.55 && c() < k.bare * 1.6) continue;
+      if (k.gaps && c.fork('gap')() < k.gaps) continue;
       if (balls.some((o, m) => m !== n && hypot((at[0] - o.at[0]) / o.r[0], (at[1] - o.at[1]) / o.r[1], (at[2] - o.at[2]) / o.r[2]) < (m < n ? 0.62 : 0.5))) continue;   // inside another ball nobody sees it
       out.push({ at, r, to, colour: b.colour, c });
     }
@@ -366,7 +373,7 @@ export function* foliage(g: Growth, balls: readonly { at: V3; r: V3; colour: Rgb
   if (fine < 0.2) {
     for (const [n, b] of balls.entries()) {
       // how far the tufts reach this way, from the ball's middle
-      const reach = (x: number, y: number, z: number) => { let far = 0.66 * hypot(x * b.r[0], y * b.r[1], z * b.r[2]); for (const t of tufts[n]) { const px = t.at[0] - b.at[0], py = t.at[1] - b.at[1], pz = t.at[2] - b.at[2], along = px * x + py * y + pz * z, left = t.r * t.r * 1.14 - (px * px + py * py + pz * pz - along * along); if (left > 0) far = max(far, along + Math.sqrt(left)); } return far; };
+      const reach = (x: number, y: number, z: number) => { let far = 0.66 * (1 - 0.5 * k.gaps) * hypot(x * b.r[0], y * b.r[1], z * b.r[2]); const long = hypot(x, y / k.tall, z), [ax, ay, az] = [x / long, y / k.tall / long, z / long]; for (const t of tufts[n]) { const px = t.at[0] - b.at[0], py = (t.at[1] - b.at[1]) / k.tall, pz = t.at[2] - b.at[2], along = px * ax + py * ay + pz * az, left = t.r * t.r * 1.14 - (px * px + py * py + pz * pz - along * along); if (left > 0) far = max(far, (along + Math.sqrt(left)) / long); } return mix(far, 0.95 * hypot(x * b.r[0], y * b.r[1], z * b.r[2]), min(1, 1.8 * k.gaps)); };
       const c = d.fork(`far${n}`), full = b.r[0], spots = Array.from({ length: 120 }, () => c.between(-1, 1)); let nth = 0;
       g.grid(7, b.r[0] > 1.7 ? 12 : 9, true, SKIN.leaf, c(), (u, v, p) => {
         const a = v * TURN + n, s = sin(PI * u), y = -cos(PI * u), x = cos(a) * s, z = sin(a) * s, f = reach(x, y, z); p.x = b.at[0] + x * f; p.y = b.at[1] + y * f; p.z = b.at[2] + z * f;
@@ -379,7 +386,7 @@ export function* foliage(g: Growth, balls: readonly { at: V3; r: V3; colour: Rgb
   }
   // the dark inside, that no sky shows through the middle
   for (const [n, b] of balls.entries()) g.grid(cuts(12, fine, 4), cuts(18, fine, 6), true, SKIN.leaf, d.fork(`in${n}`)(), (u, v, p) => {
-    const a = v * TURN, s = sin(PI * u), y = -cos(PI * u), f = 0.6 + 0.05 * sin(5 * a + 9 * u + n) * s * smooth(0.3, 0.6, fine); p.x = b.at[0] + cos(a) * s * b.r[0] * f; p.y = b.at[1] + y * b.r[1] * f; p.z = b.at[2] + sin(a) * s * b.r[2] * f;
+    const a = v * TURN, s = sin(PI * u), y = -cos(PI * u), f = 0.6 * (1 - 1.5 * k.gaps) + 0.05 * sin(5 * a + 9 * u + n) * s * smooth(0.3, 0.6, fine); p.x = b.at[0] + cos(a) * s * b.r[0] * f; p.y = b.at[1] + y * b.r[1] * f; p.z = b.at[2] + sin(a) * s * b.r[2] * f;
     tint(p, b.colour, deep, 0.75); p.open = 0.4; p.thin = 0; p.upper = 0; p.along = 0; p.across = 0.3;
   });
   yield;
@@ -387,19 +394,19 @@ export function* foliage(g: Growth, balls: readonly { at: V3; r: V3; colour: Rgb
   // close by the dark inside has leaves too, most of them below, where one looks in
   const inner: Tuft[] = fine > 0.3 ? balls.map((b, n) => ({ at: b.at, r: b.r[1] * 0.68, to: [0, -1, 0], colour: b.colour, c: d.fork(`inner${n}`), inside: true })) : [];
   for (const t of [...all, ...inner]) {
-    const phase = t.c.fork('sway')(), e = t.c.fork('leaves'), [ox, oy, oz] = t.to, up = abs(oy) > 0.9 ? unit(0, oz, -oy) : unit(oz, 0, -ox), side = unit(oy * up[2] - oz * up[1], oz * up[0] - ox * up[2], ox * up[1] - oy * up[0]), body = t.r * mix(0.74, 0.88, full), start = e(), start2 = e(), m = round(9.1 * t.r * t.r * k.leaves * share * (t.inside ? 0.8 : 1)), beside = t.inside ? [] : all.filter((o) => o !== t && hypot(o.at[0] - t.at[0], o.at[1] - t.at[1], o.at[2] - t.at[2]) < o.r + t.r);
+    const phase = t.c.fork('sway')(), e = t.c.fork('leaves'), [ox, oy, oz] = t.to, up = abs(oy) > 0.9 ? unit(0, oz, -oy) : unit(oz, 0, -ox), side = unit(oy * up[2] - oz * up[1], oz * up[0] - ox * up[2], ox * up[1] - oy * up[0]), body = t.r * mix(0.74 * (1 - 0.6 * k.gaps), 0.88, full), tall = t.inside ? 1 : k.tall, start = e(), start2 = e(), m = round(9.1 * t.r * t.r * k.leaves * share * (t.inside ? 0.8 : 1)), beside = t.inside ? [] : all.filter((o) => o !== t && hypot(o.at[0] - t.at[0], (o.at[1] - t.at[1]) / tall, o.at[2] - t.at[2]) < o.r + t.r);
     if (!t.inside) g.grid(fine > 0.6 ? 6 : fine > 0.3 ? 5 : 4, fine > 0.6 ? 9 : fine > 0.3 ? 7 : 6, true, SKIN.leaf, phase, (u, v, p) => {
-      const a = v * TURN + start * TURN, s = sin(PI * u), y = -cos(PI * u); p.x = t.at[0] + cos(a) * s * body; p.y = t.at[1] + y * body; p.z = t.at[2] + sin(a) * s * body;
+      const a = v * TURN + start * TURN, s = sin(PI * u), y = -cos(PI * u); p.x = t.at[0] + cos(a) * s * body; p.y = t.at[1] + y * body * tall; p.z = t.at[2] + sin(a) * s * body;
       const face = cos(a) * s * ox + y * oy + sin(a) * s * oz, light = clamp((0.42 + 0.3 * face + 0.2 * y) * mix(0.75, 1.25, full)), h = own(t, p.y, light); p.r = h[0]; p.g = h[1]; p.b = h[2]; p.open = clamp(mix(0.48, 0.8, clamp(0.5 + 0.5 * face)) * mix(1, 1.3, full)); p.thin = 0.12; p.upper = 0.5; p.along = 0; p.across = 0.3;
     });
     for (let i = 0; i < m; i++) {
       // evenly spread whatever their number: a coarser level has the first ones of the finer
       const c = e.fork(i), q = 1 - 1.45 * ((start + (i + 1) * 0.7548776662) % 1), w = Math.sqrt(max(0, 1 - q * q)), a = TURN * ((start2 + (i + 1) * 0.5698402910) % 1);
       const x = ox * q + (up[0] * cos(a) + side[0] * sin(a)) * w, y = oy * q + (up[1] * cos(a) + side[1] * sin(a)) * w, z = oz * q + (up[2] * cos(a) + side[2] * sin(a)) * w;
-      if (beside.some((o) => hypot(t.at[0] + x * t.r - o.at[0], t.at[1] + y * t.r - o.at[1], t.at[2] + z * t.r - o.at[2]) < o.r * 0.86)) continue;   // in the next one
+      if (beside.some((o) => hypot(t.at[0] + x * t.r - o.at[0], (t.at[1] - o.at[1]) / tall + y * t.r, t.at[2] + z * t.r - o.at[2]) < o.r * 0.86)) continue;   // in the next one
       // it leaves the tuft slantwise, the way it lies, and hangs a little
-      const b = c() * TURN, tx = up[0] * cos(b) + side[0] * sin(b), ty = up[1] * cos(b) + side[1] * sin(b), tz = up[2] * cos(b) + side[2] * sin(b), slant = c.between(0.25, 0.75), go = unit(tx + x * slant, ty + y * slant - 0.35, tz + z * slant), on = go[0] * x + go[1] * y + go[2] * z, face = unit(x - go[0] * on * 0.9, y - go[1] * on * 0.9, z - go[2] * on * 0.9), cross: V3 = [go[1] * face[2] - go[2] * face[1], go[2] * face[0] - go[0] * face[2], go[0] * face[1] - go[1] * face[0]];
-      const long = k.long * grown * c.between(0.75, 1.2), half = (long * k.wide) / 2, r = t.r * c.between(0.8, 1.02), from: V3 = [t.at[0] + x * r - go[0] * long * 0.4, t.at[1] + y * r - go[1] * long * 0.4, t.at[2] + z * r - go[2] * long * 0.4], bend = long * c.between(0.05, 0.22);
+      const b = c() * TURN, tx = up[0] * cos(b) + side[0] * sin(b), ty = up[1] * cos(b) + side[1] * sin(b), tz = up[2] * cos(b) + side[2] * sin(b), slant = c.between(0.25, 0.75), go = unit(tx + x * slant, ty + y * slant - k.hang, tz + z * slant), on = go[0] * x + go[1] * y + go[2] * z, face = unit(x - go[0] * on * 0.9, y - go[1] * on * 0.9, z - go[2] * on * 0.9), cross: V3 = [go[1] * face[2] - go[2] * face[1], go[2] * face[0] - go[0] * face[2], go[0] * face[1] - go[1] * face[0]];
+      const long = k.long * grown * c.between(0.75, 1.2), half = (long * k.wide) / 2, r = t.r * c.between(0.8, 1.02), from: V3 = [t.at[0] + x * r - go[0] * long * 0.4, t.at[1] + y * r * tall - go[1] * long * 0.4, t.at[2] + z * r - go[2] * long * 0.4], bend = long * c.between(0.05, 0.22);
       const outward = unit(t.at[0] + x * t.r - middle[0], t.at[1] + y * t.r - middle[1], t.at[2] + z * t.r - middle[2]), way = unit(x * 0.55 + outward[0] * 0.6 + face[0] * 0.3 + c.between(-0.22, 0.22), y * 0.55 + outward[1] * 0.6 + face[1] * 0.3 + 0.12, z * 0.55 + outward[2] * 0.6 + face[2] * 0.3 + c.between(-0.22, 0.22));
       const light = clamp(0.62 + 0.28 * (x * ox + y * oy + z * oz) + 0.16 * y + c.between(-k.mixed, k.mixed)) * (t.inside ? 0.45 : 1), h = own(t, t.at[1] + y * t.r, light), open = clamp(mix(0.7, 1.08, light) * mix(0.88, 1, height(t.at[1])));
       g.grid(rows, 1, false, SKIN.leaf, c(), (u, v, p) => {

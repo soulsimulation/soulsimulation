@@ -9,6 +9,8 @@
  *  Things the world scatters are no pool of the page's: `also: [{ of: 'scatter:*', size: 0.6 }]` puts plants of this kind in
  *  their place too, each where one stands, at `size` of its own and in its own shade, all in the same draw.
  *
+ *  A plant that is only scattered, and no kind, brings its shapes in the rule: `shapes: [{ kind: 'sphere', at, r }, ...]`.
+ *
  *  What does not change: where a thing stands, how large it is and what it is; picking, camera and cover rays, which still
  *  meet the published shapes (they stay in the scene, with no copies); and the world's own physical shape.
  *
@@ -69,6 +71,10 @@ function undrawn(mesh: THREE.InstancedMesh): () => void {
   mesh.userData.undrawn = true;
   return () => { give(); delete mesh.userData.undrawn; hooks.forEach((k, i) => { if (had[i]) Object.defineProperty(mesh, k, had[i]); else delete (mesh as Partial<THREE.InstancedMesh>)[k]; }); };
 }
+
+/** The pool of a plant that brings its own shapes: none stands in it, all are stood in for. */
+const ownKey = (rule: GrownKind) => `look:${rule.of}`;
+const ownPool = (rule: GrownKind) => ({ key: ownKey(rule), slots: new Map<string, never>(), meshes: [] as THREE.InstancedMesh[], def: { name: rule.of, make: { args: { shapes: rule.shapes } } } });
 
 /** One kind, from the moment its pool is seen. */
 class Kind {
@@ -246,6 +252,7 @@ export function grownPlants(): LookFrame {
   let foreseen = false;
   const foresee = (instancer: EntityInstancer) => {
     if (foreseen || !instancer.coming || !GrowAway.able) return; foreseen = true;
+    for (const rule of wanted!) if (rule.shapes) (away ??= new GrowAway()).begin(ownPool(rule).def.make.args, rule, LEVELS);
     for (const def of instancer.coming() as (Def | null)[]) { const rule = ruleOf(def), args = rule && painted(def!.make?.args, coloursOf(def)); if (rule && shapesOf(args)) (away ??= new GrowAway()).begin(args, rule, LEVELS); }
   };
   /** Every pool of a kind that is to be grown, from the moment it holds a plant; and a while of growing. True: there is more to draw. */
@@ -255,6 +262,7 @@ export function grownPlants(): LookFrame {
       if (kinds.has(pool.key) || !pool.slots.size) continue;
       const rule = ruleOf(pool.def as Def | null); if (rule) kinds.set(pool.key, new Kind(pool, rule, material, shot || !GrowAway.able ? null : (away ??= new GrowAway())));
     }
+    if (seen !== instancer.revision) for (const rule of wanted!) if (rule.shapes && !kinds.has(ownKey(rule))) kinds.set(ownKey(rule), new Kind(ownPool(rule), rule, material, shot || !GrowAway.able ? null : (away ??= new GrowAway())));
     let fresh = false;
     // the largest first: it is the one a visitor would see change
     for (const k of [...kinds.values()].filter((k) => k.growing).sort((a, b) => instancer.radius(b.pool.key) - instancer.radius(a.pool.key))) { const had = k.mesh; if (k.step(until)) fresh = true; const { mesh } = k; if (mesh && !had) { instancer.group.add(mesh); if (!shot) { mesh.visible = false; void compileObject(mesh).finally(() => { mesh.visible = true; }); } } if (performance.now() >= until) break; }

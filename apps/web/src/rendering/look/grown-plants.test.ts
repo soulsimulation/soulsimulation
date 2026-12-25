@@ -97,3 +97,16 @@ void test('scattered things named by a kind are stood in for: same draw, own pla
     thing.remove(field); for (let i = 0; i < 30; i++) v.run(); assert.equal(m.instanceCount, 2); v.undo(); assert.equal(copies(many), 3);
   } finally { delete (kind as { also?: unknown }).also; }
 });
+
+void test('a plant that is only scattered brings its shapes: no kind of its name stands there, it is one draw, and not on a phone', () => {
+  const v = view(0), world = new THREE.Group(), thing = new THREE.Group(), many = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), new THREE.MeshStandardMaterial(), 30), all = () => v.instancer.group.children.filter((o) => o.name === 'grown forms') as THREE.BatchedMesh[];
+  world.name = 'entity-world'; many.name = 'scatter:made-up'; many.userData.scatter = true; for (let i = 0; i < 30; i++) many.setMatrixAt(i, new THREE.Matrix4().makeTranslation(0, 0, 20 + i * 10)); v.scene.add(world.add(thing.add(many)));
+  const own: GrownKind = { of: 'tall one', part: '*', variants: 3, lean: 2, stray: 0.05, size: 0.1, also: [{ of: 'scatter:made*', size: 1 }], shapes: [{ kind: 'sphere', at: [0, 2, 0], r: 1, color: '#5d8f3c' }, { kind: 'cyl', at: [0, 0.6, 0], r: 0.1, h: 1.2, color: '#6b4a30' }], rules: [{ from: { kind: 'sphere' }, as: 'foliage' }, { from: { kind: 'cyl' }, as: 'stem' }] };
+  const plants = (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants;
+  plants.kinds = []; v.run(); assert.equal(all().length, 0); assert.equal(copies(many), 30);   // a phone's list
+  plants.kinds = [own]; (v.ctx as { changed: boolean }).changed = true; v.run(); v.run();
+  assert.equal(all().length, 1); const m = all()[0]; assert.equal(m.instanceCount, 60); assert.equal(copies(many), 0);
+  const at = new THREE.Matrix4(), turned = new Set<string>(), forms = new Set<number>(); for (let i = 0; i < 60; i += 2) { m.getMatrixAt(i, at); turned.add(at.elements.slice(0, 11).map((x) => x.toFixed(4)).join()); forms.add(m.getGeometryIdAt(i)); } assert.equal(turned.size, 30, 'no two alike'); assert.ok(forms.size >= 3);
+  const calm = v.instancer.revision; for (let i = 0; i < 50; i++) v.run(); assert.equal(v.instancer.revision, calm);
+  v.undo(); assert.equal(copies(many), 30); assert.equal(all().length, 0);
+});

@@ -123,6 +123,16 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     plants: { dust: 0, wax: 0, relief: 0.6, lichen: 0.25, kinds: tiered([
       { of: 'core-tree', part: '*', variants: 4, lean: 2.5, stray: 0.14, size: 0.08, tones: 1.7, farShade: true, also: [{ of: 'scatter:oak', size: 0.69 }], rules: [
         { from: { kind: 'sphere' }, as: 'foliage', fresh: 1.3 }, { from: { kind: 'cyl' }, as: 'stem', foot: 1.9, footHigh: 3, toes: 5, taper: 0.6, lowMuch: 0, furrow: '#4a321c', dye: '#8a5c36', dyed: 0.4 } ] },
+      // narrow flames with their leaves up along the twigs; no kind of that name stands in Eden, so the shapes are here
+      { of: 'poplar', part: '*', variants: 4, lean: 1.5, stray: 0.05, size: 0.12, tones: 1.7, farShade: true, also: [{ of: 'scatter:poplar', size: 1 }], shapes: [
+        { kind: 'cyl', at: [0, 0.75, 0], r: 0.14, r2: 0.1, h: 1.5, color: '#6b4a30' },
+        ...([[0.03, 1.85, -0.02, 0.58, 1.65], [-0.05, 2.95, 0.04, 0.74, 1.6], [0.04, 4.15, 0.03, 0.6, 1.9], [-0.01, 5.15, -0.02, 0.36, 2.2]] as const).map(([x, y, z, r, tall]) => ({ kind: 'sphere', at: [x, y, z] as const, r, scale: [1, tall, 1] as const, color: '#5d8f3c' })) ], rules: [
+        { from: { kind: 'sphere' }, as: 'foliage', fresh: 1.3, hang: -1.3, tuft: 0.36, tall: 1.9, long: 0.24, wide: 0.55, leaves: 48, bare: 0, stray: 0.008 }, { from: { kind: 'cyl' }, as: 'stem', foot: 1.4, footHigh: 2.4, toes: 5, taper: 0.7, wander: 0.4, lowMuch: 0, furrow: '#4a321c' } ] },
+      // light and airy, its small leaves hanging; the trunk stays white, with its dark marks
+      { of: 'core-birch', part: '*', variants: 4, lean: 3, stray: 0.16, size: 0.12, tones: 1.7, farShade: true, also: [{ of: 'scatter:birch', size: 0.66 }], rules: [
+        { from: { kind: 'sphere' }, as: 'foliage', fresh: 1, gaps: 0.32, hang: 0.95, tuft: 0.33, out: 0.76, long: 0.19, leaves: 40, wide: 0.7, bare: 0.3, stray: 0.008 },
+        { from: { kind: 'cyl', r: [0.1495, 0.151] }, as: 'stem', foot: 1.15, footHigh: 1.6, toes: 4, taper: 0.5, wander: 0.15, rib: 0.02, knots: 0.02, uneven: 0.02, lowMuch: 0.1, furrow: '#b5afa2' }, { from: { kind: 'cyl', r: [0.05, 0.08] }, as: 'stem', lowMuch: 0, furrow: '#b5afa2' },
+        { from: { kind: 'cyl', r: [0.11, 0.16] }, as: 'trunk' } ] },
     ], []) },
     // they move in the air as the trees they stand in for did
     motion: { sway: tiered(0.4, 0), leaf: 0.02, period: 5 },

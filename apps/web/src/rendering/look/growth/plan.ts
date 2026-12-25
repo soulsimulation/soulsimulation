@@ -28,12 +28,14 @@ export type GrownKind = {
   /** Metres a form may stand off its published place, and how far its size may differ (0.15: 15 % less to as much more). */
   stray: number; size: number;
   rules: readonly GrowthRule[];
+  /** Its shapes, written as a kind's own are, for a plant the world only scatters (`also`): no kind of this name need stand anywhere. */
+  shapes?: readonly Partial<Shape>[];
   /** How far the placed ones differ in brightness and warmth from one another, times the usual. */
   tones?: number;
   /** Far plants cast the shadow of the level they are drawn at, not of a middle one: for a kind with hundreds of plants. */
   farShade?: true;
   /** The same plants in the place of things the world scatters, by the names of their drawing ('scatter:*'): `size` is how
-   *  large this kind is there, for one of theirs. They are drawn with the kind's own, so it must stand somewhere itself. */
+   *  large this kind is there, for one of theirs. They are drawn with the kind's own, so it must stand somewhere itself, or bring its `shapes`. */
   also?: readonly { of: string; size: number }[];
 };
 /** One published shape, as far as it is read here (packages/generators, kit). */
