@@ -76,7 +76,9 @@ export function waterMaterial(opts: { flow?: number; color?: string; opacity?: n
     shader.uniforms.uViewEnd = shared.uViewEnd; shader.uniforms.uBed = { value: new THREE.Vector3(bed.x, bed.z, bed.r) };
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uViewEnd;\nuniform vec3 uBed;')
       .replace('#include <opaque_fragment>', LET_GO_GLSL + '\n#include <opaque_fragment>')
-      .replace('#include <fog_fragment>', `#ifdef USE_FOG\n  { float air = fogDensity * min(vFogDepth, ${AIR_CAP_M}.0); gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, 1.0 - exp(-air * air)); }\n#endif`);
+      // the scene's own air, only never thicker than AIR_CAP_M. It keeps three's line: the page's colour grade is in it and the look
+      // hangs its distance air on it, and without them this sea met the lake inside the world in a straight edge
+      .replace('#include <fog_fragment>', `#define vFogDepth min( vFogDepth, ${AIR_CAP_M}.0 )\n#include <fog_fragment>\n#undef vFogDepth`);
   };
   m.customProgramCacheKey = () => `l3-water-${flow > 0 ? 'flow' : 'still'}${still ? '-calm' : ''}${bed ? '-let-go' : ''}`;
   cache.set(key, m);

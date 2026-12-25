@@ -29,3 +29,15 @@ test('small points and bays in the shore do not fold the strips far in over each
   const coast = Array.from({ length: 121 }, (_, i): [number, number] => { const x = -1300 + i * 22; return [x, 3.4 * Math.sin(x / 47) + 1.7 * Math.sin(x / 19 + 2) + 0.7 * Math.sin(x / 8.3 + 1)]; }), f = facts([...coast, [1340, 900], [-1300, 900]], [-1200, -500, 1200, 800]);
   assert.ok(f.least > -0.5, `${f.least}`); for (const [x, z, away] of f.at) if (Math.abs(x) < 1000 && z > 140) assert.ok(away >= 110, `${x} ${z} ${away}`);
 });
+test('the sea beyond the world takes the same air as the lake inside it, the look\'s and the page\'s own: no straight edge where they meet (#10681)', async () => {
+  await import('../rendering/look/groups/air.ts'); const { lookPatches } = await import('../rendering/look/registry.ts'), THREE = await import('three');
+  const air = lookPatches().find((p) => p.id === 'air-distance')!, was = THREE.ShaderChunk.fog_pars_fragment; THREE.ShaderChunk.fog_pars_fragment += '\nvarying vec3 vEdenAtmosW;';
+  try {
+    for (const still of [null, seaCalm({ calm: 1 })]) for (const letGo of [null, { x: 0, z: 0, r: 2400 }]) {
+      const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader } as Parameters<THREE.Material['onBeforeCompile']>[0], m = waterMaterial({ still, letGo });
+      m.onBeforeCompile(shader, null as never); assert.equal(shader.fragmentShader.split('#include <fog_fragment>').length, 2, 'three\'s own line, once');
+      assert.ok(air.patch!(shader, { material: m } as never) !== false, 'the look finds its place'); assert.ok(shader.fragmentShader.includes('airSkyBehind( airTo / airAway )'));
+      assert.equal(/#define vFogDepth min\( vFogDepth, 2100\.0 \)\n[\s\S]*#include <fog_fragment>\n#undef vFogDepth/.test(shader.fragmentShader), !!letGo);
+    }
+  } finally { THREE.ShaderChunk.fog_pars_fragment = was; }
+});
