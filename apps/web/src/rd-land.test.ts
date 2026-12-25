@@ -88,3 +88,8 @@ test('U6 a history told by its rows: land dug, enlarged, dug again on the new la
   for (const [name, us, want] of [['before', 5e6, a], ['dug', 1.5e7, a1], ['larger', 2.5e7, b], ['dug on the new land', 3.5e7, b1], ['smaller again', 5e7, c], ['back to the larger', 2.5e7, b]] as [string, number, Heights][]) { await o.run(400, us); const f = await layerOf(want, null, false); check(`U6 ${name}`, seen(o.layer), seen(f.layer)); f.layer.dispose(); }
   o.layer.dispose(); Object.assign(groundTime, { now: null, past: null });
 });
+test('U7 back to the present from a moment when the land was the same: the world\'s own bounds', async () => {
+  const a = land(-5, -5, 5, 5), b = land(5, -5, 7, 5, tile(3), a), said = [-320, -320, 448, 320], o = await layerOf(b, said); await o.run(80); const past = new GroundPast(); groundTime.past = past as Any;
+  past.window(0, 1e8, [{ at: 0, span: { base: a, steps: [{ at: 5e7, tiles: [...b].filter(([k]) => !a.has(k)) }] } }] as Any); const f = await layerOf(b, said, false); Object.assign(groundTime, { bounds: said, past });
+  check('U7 before it looks back', seen(o.layer), seen(f.layer)); await o.run(400, 1e6); await o.run(400, 9e7); await o.run(400); check('U7 live again after a look at a moment with the same land', seen(o.layer), seen(f.layer)); f.layer.dispose(); o.layer.dispose(); Object.assign(groundTime, { now: null, past: null, bounds: null });
+});
