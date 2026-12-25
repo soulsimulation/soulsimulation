@@ -372,6 +372,10 @@ export class WorldState {
   /** #8874: whether a diff in the page's log after sequence `after` removes entity `id` (EdgeLog.removes): the layer may still
    *  apply it. */
   removing: (id: string, after: number) => boolean = () => false;
+  /** The world's own things that came after the page's first picture, by node, until the layer has them: a street laid on new
+   *  land, a tree an undo puts back that was gone when the page opened. Their pictures are made as the first scene's are. */
+  private readonly later = new Set<string>();
+  makes: ((ids: ReadonlySet<string>, nodes: ReadonlyMap<string, NodeLike>) => { entities: readonly EntityLike[]; defs: readonly { ref: string }[] }) | null = null;
   /** Node id → its old entity id, for every thing of the captured world the stream has shown. */
   private readonly captured = new Map<string, string>();
   /** The things of the captured world that are to leave once the picture is there (`keeps`), by node, and the nodes that are
@@ -422,7 +426,7 @@ export class WorldState {
       if (!this.keeps(id)) this.remove(id, tick); else if (o) this.leaving.set(id, o);
     }
     let moves = false;
-    const shifted: string[] = [], fresh: string[] = [];
+    const shifted: string[] = [], fresh: string[] = [], begun = this.nodes.size > 0;
     // #8874: back in the world after it left: drawn where the world has it now (`place`), also at its first place, never
     // where the layer last had it
     for (const n of c.nodes) if (!this.nodes.has(n.id) && this.first.has(n.id)) this.returned.add(n.id);
@@ -434,6 +438,7 @@ export class WorldState {
       }
       if (n.origin && n.pos && !n.origin.includes('/')) this.captured.set(n.id, n.origin);
       const before = this.nodes.get(n.id);
+      if (begun && !before && this.captured.has(n.id)) this.later.add(n.id);
       if ((before ? !stays(before, n) : this.returned.has(n.id)) && !isBody(n)) shifted.push(n.id);
       this.nodes.set(n.id, n); this.changed.add(n.id);
       if (n.parent === null && n.sky) { const w = weatherOf(n.sky); if (w) { this.weather = w; this.ticks.set('', tick); } }
@@ -475,7 +480,7 @@ export class WorldState {
     this.nodes.delete(id); this.changed.delete(id); this.riders.delete(id); this.carriers.delete(id);
     const o = this.origins.get(id); if (o) { forgetText(o); this.again.delete(o); this.seen.delete(o); this.things.delete(o); this.moved.delete(o); this.ticks.delete(o); this.origins.delete(id); }
     const was = this.captured.get(id); if (was) { this.seen.delete(was); this.hidden.set(was, tick); this.holding.delete(was); this.captured.delete(id); }
-    this.leaving.delete(id); this.awaiting.delete(id);
+    this.leaving.delete(id); this.awaiting.delete(id); this.later.delete(id);
     // as if it came now: a thing gone and back under its origin
     for (const [then, origin] of this.awaiting) if (origin === was) {
       const n = this.nodes.get(then)!, leaves = this.leaving.has(then); this.awaiting.delete(then); this.nodes.delete(then); this.leaving.delete(then);
@@ -552,6 +557,31 @@ export class WorldState {
 
   /** The diff for the page's entity layer now, or null (see worldDiff). */
   diff(layer: LayerLike | null | undefined, at: number): WorldDiff | null {
+    const d = this.changes(layer, at), made = this.newcomers(layer);
+    if (!made) return d;
+    const to = d ?? { type: 'edge', kind: 'world-diff', seq: (layer!.seq as number) + 1, at, by: 'engine', diff: { upserts: [], removes: [], defs: [], tiles: [] } } satisfies WorldDiff;
+    to.diff.upserts.push(...made.entities); to.diff.defs.push(...made.defs);
+    return to;
+  }
+
+  /** The pictures of the things of `later` that the layer is to draw now, with the defs it does not hold; null: none. Only in a
+   *  scene made from the stream: a captured one says itself what is in it. */
+  private newcomers(layer: LayerLike | null | undefined): { entities: readonly EntityLike[]; defs: readonly { ref: string }[] } | null {
+    const m = layer?.model;
+    if (!this.later.size || !this.makes || !layer?.fromStream || !m || typeof layer.seq !== 'number' || layer.seq + 1 === this.sent) return null;
+    const ids = new Set<string>();
+    for (const id of this.later) {
+      const o = this.captured.get(id);
+      if (!o || m.entities.has(o) || this.stash.has(o)) this.later.delete(id); // gone, there, or kept to be drawn again (worldDiff)
+      else if (!this.hidden.has(o)) ids.add(id); // one in a hand: once it is set down
+    }
+    if (!ids.size) return null;
+    const made = this.makes(ids, this.nodes), drawn = new Set(made.entities.map((e) => e.id)), held = (m as { defs?: { has(ref: string): boolean } }).defs;
+    for (const id of ids) if (!drawn.has(this.captured.get(id)!)) this.later.delete(id); // nothing draws it, as in the first scene
+    return made.entities.length ? { entities: made.entities, defs: made.defs.filter((d) => !held?.has(d.ref)) } : null;
+  }
+
+  private changes(layer: LayerLike | null | undefined, at: number): WorldDiff | null {
     this.check(layer);
     if (layer?.model && this.capturedGround === undefined) this.capturedGround = layer.fromStream ? null : layer.model.state?.ground?.palette ?? null;
     const ground = this.ground === null ? this.capturedGround : this.ground;

@@ -91,16 +91,34 @@ test('a ground that comes in pieces: real only where its tiles are here, simple 
 });
 
 test('a large world\'s land grows while the page is open: its bounds and its simple ground follow, and the bounds it already has change nothing', async () => {
-  const { layer, self, frame } = await layerOf(1500), l = self as unknown as { landFrom(g: SheetGround): void; dropFar(): void }, { ground } = pieces();
-  fixTerrain(self.model.terrain, ground); l.landFrom(ground); l.dropFar(); self.rebuildTerrain(); const far = self.far!; assert.equal(far.blocks.nx, 12);
+  const { layer, self, frame } = await layerOf(1500), l = self as unknown as { landFrom(g: SheetGround): void; dropFar(): void; fromStream: boolean }, { ground } = pieces();
+  l.fromStream = true; fixTerrain(self.model.terrain, ground); l.landFrom(ground); l.dropFar(); self.rebuildTerrain(); const far = self.far!; assert.equal(far.blocks.nx, 12);
   groundTime.box = [-1536, -1536, 1536, 1536]; layer.followGround(null); assert.equal(self.far, far); assert.equal(layer.groundChanges.count, 0);
   groundTime.box = [-1536, -1536, 2048, 1536]; layer.followGround(null);
-  assert.deepEqual(layer.groundExtent(), [-1500, -1500, 2000, 1500]); assert.equal(self.far!.blocks.nx, 14); assert.equal(layer.groundChanges.count, 1); assert.equal(groundTime.box, null);
+  assert.deepEqual(layer.groundExtent(), [-1500, -1500, 2000, 1500]); assert.equal(self.far!.blocks.nx, 14); assert.equal(layer.groundChanges.count, 1); layer.followGround(null); assert.equal(layer.groundChanges.count, 1, 'once');
   const n = 65 * 65, squares = []; for (let j = 0; j < 6; j++) for (let i = 0; i < 8; i++) squares.push({ x: i, z: j, hash: 'n', bytes: 1, miss: 0 });
   const heights = new Int32Array(n).fill(4000); for (let j = 49; j < 65; j++) heights.fill(NO_GROUND, j * 65, (j + 1) * 65);
   ground.receive({ t: 'sheets', ground: 'g', gone: [], sheets: [{ x: 0, z: 0, hash: 't', bytes: 1, heights, slopeX: new Int16Array(n), slopeZ: new Int16Array(n), steepest: new Uint8Array(n), lowest: new Int32Array(4096).fill(4000), highest: new Int32Array(4096).fill(4000), classes: new Uint8Array(4096), squares, changed: [[7, 0]] }] });
   for (let i = 0; i < 5; i++) frame(0, 10, 0); assert.equal(layer.groundAt(1900, 100), 4); const { blocks, high } = self.far!; assert.equal(high[(0 - blocks.z) * blocks.nx + 7 - blocks.x], 4);
-  layer.dispose();
+  groundTime.box = null; layer.dispose();
+});
+
+test('a world that grows large while the page is open is taken over from its sheets, once what lies round the camera is here; made small again, from its tiles', async () => {
+  const { layer, self, frame } = await layerOf(500), l = self as unknown as { fromStream: boolean; land: SheetGround | null; groundShown: unknown }, { ground, give, asked } = pieces();
+  const small = new Map<string, Float32Array>(); for (let z = -8; z < 8; z++) for (let x = -8; x < 8; x++) small.set(`${x},${z}`, new Float32Array(65 * 65).fill(1));
+  l.fromStream = true; l.groundShown = groundTime.now = small; fixTerrain(self.model.terrain, small); self.rebuildTerrain(); assert.equal(self.far, null); assert.equal(self.sectors.size, 16);
+  const settled = () => new Promise((r) => setTimeout(r));
+  try {
+    groundTime.sheets = ground; groundTime.box = [-1536, -1536, 1536, 1536];
+    layer.followGround(null); await settled(); layer.followGround(null);
+    assert.ok(asked().length >= 9, 'the squares near the camera are asked for'); assert.deepEqual(layer.groundExtent(), [-500, -500, 500, 500], 'and nothing changes before they are here'); assert.equal(self.sectors.size, 16);
+    for (const [x, z] of asked()) give(x, z, 2000); await settled(); await settled();
+    assert.deepEqual(layer.groundExtent(), [-1500, -1500, 1500, 1500]); assert.equal(l.land, ground); assert.ok(self.far); assert.ok(self.sectors.has('0,0'), 'the ground under the camera is real at once');
+    assert.equal(layer.groundAt(10, 10), 2); assert.equal(layer.groundAt(1400, 1400), 0, 'the new land is there'); assert.equal(layer.groundChanges.count, 1);
+    for (let i = 0; i < 5; i++) { layer.followGround(null); frame(0, 10, 0); } await settled(); assert.equal(layer.groundChanges.count, 1, 'once');
+    groundTime.sheets = null; groundTime.now = new Map(small); layer.followGround(null);
+    assert.deepEqual(layer.groundExtent(), [-500, -500, 500, 500]); assert.equal(self.far, null); assert.equal(self.sectors.size, 16); assert.equal(layer.groundAt(10, 10), 1); assert.equal(ground.on, null);
+  } finally { groundTime.sheets = undefined; groundTime.box = null; groundTime.now = null; layer.dispose(); }
 });
 
 test('a field of plants that is laid again on new ground is never empty: the old one stands until the worker has answered', async () => {

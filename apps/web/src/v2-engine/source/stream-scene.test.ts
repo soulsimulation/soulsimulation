@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { Terrain, TILE_N } from '@souls/ground';
 import { WorldModel } from '@souls/world-compiler';
-import { entryLooks, libraryDef, SceneFromStream, solidsDef, streamSnapshot } from './stream-scene.ts';
+import { entryLooks, libraryDef, SceneFromStream, solidsDef, streamSnapshot, laterScene } from './stream-scene.ts';
 import { streamed } from '../ground-versions.ts';
 import { groundTime, tileHeights } from '../ground-time.ts';
 import { fixTerrain, fixedTerrain } from './scene-offer.ts';
@@ -189,4 +189,40 @@ test('what is in a hand in the first picture, or on something in a hand, is know
   world.receive({ t: 'part', p: { nodes: [tray('g', [4_000_000, 0, 3_000_000])], removed: [], from: 0, to: 500_000 } } as never);
   const put = (world.diff(layer, 0)!.diff.upserts as { id: string; p: number[]; s?: number }[]).filter((e) => /tray|cup/.test(e.id));
   assert.deepEqual(put.map((e) => [e.id, e.p.map((v) => Math.round(v * 1000) / 1000), e.s]).sort(), [['e_cup1', [4.1, 0.04, 3], 1.2], ['e_tray1', [4, 0, 3], undefined]]);
+});
+
+// A creator lays a street on new land, or takes back the removal of a tree that was gone when the page opened: things of the
+// world's own, which the first picture had not. They were drawn by nothing until the page was opened again.
+test('things of the world\'s own that come after the first picture are drawn as the first scene would have them, once', () => {
+  const s = streamSnapshot(WORLD, 'hamlet'), model = WorldModel.fromSnapshot({ constants: s.constants, state: s.state, seed: s.seed, seq: 0, editSeq: 0, defs: s.defs, entities: s.entities, ground: s.ground } as never);
+  const world = new WorldState(), layer = { seq: 0, fromStream: true, model };
+  world.makes = laterScene as never;
+  const part = (nodes: unknown[], removed: string[] = []) => world.receive({ t: 'part', p: { nodes, removed, from: 0, to: 500_000 } } as never);
+  const step = () => {
+    const d = world.next(layer as never, 0);
+    if (d) { // as the layer takes it (WorldEntityLayer.applyEdge)
+      for (const def of d.diff.defs as { ref: string }[]) model.defs.set(def.ref, def as never);
+      for (const e of d.diff.upserts as { id: string }[]) { if (model.entities.has(e.id)) model.delete(e.id); model.insert(e as never); }
+      layer.seq = d.seq;
+    }
+    return (d?.diff.upserts ?? []).map((e) => (e as { id: string }).id).sort();
+  };
+  world.receive({ t: 'snapshot', s: { nodes: WORLD, removed: [] } } as never);
+  while (step().length); // whatever the first scene has to say of its own things
+  const street = [
+    at('kerb', 'eden:frame@1', 'g', [100_000_000, 0, 0]), at('seat', 'eden:bench@1', 'kerb', [2_000_000, 0, 0], { origin: 'e_town0001', def: 'core-bench@1' }),
+    at('book', 'eden:book@1', 'soul', [0, 0, 0], { origin: 'e_town0002', def: 'core-book@1', slot: 5 }),
+    at('thing', 'eden:nothing_draws_it@1', 'g', [0, 0, 0], { origin: 'e_town0003' }),
+  ] as NodeRec[];
+  part([...street, { ...WORLD.find((n) => n.id === 'soul')!, slots: [[5, 0, 1000, 300]] }]);
+  assert.deepEqual(step(), ['e_town0001'], 'the bench, not the book in a hand, nor what nothing draws');
+  const bench = model.entities.get('e_town0001')!, whole = streamSnapshot([...WORLD, ...street], 'hamlet').entities.find((e) => e.id === 'e_town0001')!;
+  assert.deepEqual([bench.p, bench.r, bench.def, bench.in], [whole.p, whole.r, whole.def, whole.in], 'as a page opened now has it');
+  assert.ok(model.resolvedDef(bench.def), 'with what it is drawn by');
+  assert.deepEqual([step(), step()], [[], []], 'once');
+  part([at('book', 'eden:book@1', 'g', [3_000_000, 0, 1_000_000], { origin: 'e_town0002', def: 'core-book@1' })]);
+  assert.deepEqual(step(), ['e_town0002'], 'the book once it is set down');
+  part([], ['seat']);
+  world.next(layer as never, 0);
+  assert.deepEqual((world as unknown as { later: Set<string> }).later.size, 0);
 });

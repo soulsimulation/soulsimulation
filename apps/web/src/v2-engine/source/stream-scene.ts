@@ -198,6 +198,20 @@ export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: 
   };
 }
 
+/** These of the world's own things as the first scene has them, made from the nodes of now: what came after that scene
+ *  (world-state.ts `makes`). With them go the frames they stand in, their own parts, and the world's own defs. */
+export function laterScene(ids: ReadonlySet<string>, nodes: ReadonlyMap<string, NodeRec>): { entities: Entity[]; defs: StoredDef[] } {
+  const frames = new Set<string>(), of: NodeRec[] = [];
+  for (const id of ids) for (let up = nodes.get(id)?.parent ?? null, depth = 0; up !== null && depth < 32 && !frames.has(up); up = nodes.get(up)?.parent ?? null, depth++) frames.add(up);
+  for (const n of nodes.values()) {
+    if (ids.has(n.id) || (n.parent !== null && ids.has(n.parent))) of.push(n);
+    // a frame gives its place and the ground its defs: neither is a thing to make again, nor its land
+    else if (frames.has(n.id) || n.defBodies) of.push({ ...n, origin: undefined, tiles: undefined, far: undefined });
+  }
+  const s = streamSnapshot(of, 'later'), own = new Set([...ids].map((id) => nodes.get(id)?.origin)), entities = s.entities.filter((e) => own.has(e.id));
+  return { entities, defs: entities.length ? s.defs : [] };
+}
+
 /** The ground palettes the old page colours terrain by (world-compiler's `state.ground.palette`; the one list, #8148). */
 const GROUND_PALETTES = new Set(PALETTES);
 
@@ -226,7 +240,17 @@ export class SceneFromStream {
   /** `onHeld`: hears of the things in a hand in that snapshot (WorldState.knows). */
   constructor(worldId: string, onHeld: (held: readonly Entity[]) => void = () => {}) { this.worldId = worldId; this.onHeld = onHeld; }
   /** A large world's ground as it comes (V2Bridge.ground): before the first picture, and with each change after it. */
-  ground(m: GroundMsg): void { this.sheets().receive(m); this.offer(); }
+  ground(m: GroundMsg): void { this.sheets().receive(m); this.offer(); if (this.done) this.turn(); }
+  /** The names of the sheets its ground has, once it is large. */
+  private names: NodeRec['far'] | null = null;
+  /** The open ground as a later message has it: the layer takes it over (ground-maker.ts; WorldEntityLayer `followForm`). */
+  private again(n: NodeRec): void {
+    if (n.far) { this.names = n.far; if (n.farBox) groundTime.box = n.farBox; this.turn(); return; }
+    if (!this.names) { groundTime.named = groundTime.named ? { ...n, tilesChanged: undefined } : n; return; }
+    this.names = null; groundTime.named = null; groundTime.now = tileHeights(n); groundTime.sheets = null; // small again
+  }
+  /** A world that has grown large while the page is open: by its sheets, once all are here. */
+  private turn(): void { if (this.names && this.sheets().has(this.names)) groundTime.sheets = this.sheets(); }
   private sheets(): SheetGround { if (!this.land) { this.land = new SheetGround(); this.land.ask = (squares) => this.ask(squares); } return this.land; }
   private readonly waters = new Waters();
   private waits = false; private waited = false;
@@ -234,7 +258,7 @@ export class SceneFromStream {
     const c = msg.t === 'snapshot' ? msg.s : msg.t === 'part' ? msg.p : undefined;
     if (!c) return;
     if (this.waters.take(c.nodes, c.removed, msg.t === 'snapshot') && this.done) groundTime.waters = this.waters.list; // dug, filled, raised or taken away: the layer draws it so
-    if (this.done) { for (const n of c.nodes) if (n.tiles && plainKind(n.kind).endsWith(':ground')) groundTime.named = groundTime.named ? { ...n, tilesChanged: undefined } : n; else if (n.farBox) groundTime.box = n.farBox; return; } // a creator shapes the ground: the layer takes it (ground-maker.ts)
+    if (this.done) { for (const n of c.nodes) if ((n.tiles || n.far) && plainKind(n.kind).endsWith(':ground')) this.again(n); return; } // a creator shapes the ground: the layer takes it (ground-maker.ts)
     for (const id of c.removed) this.nodes.delete(id);
     for (const n of c.nodes) this.nodes.set(n.id, n);
     // the open ground, with its terrain tiles or none (flat ground: N2's test world)
@@ -248,11 +272,12 @@ export class SceneFromStream {
       if (ground.farBox && !this.waits) { this.waits = true; setTimeout(() => { this.waited = true; this.offer(); }, SHEETS_MS); }
       return;
     }
-    this.done = true;
+    this.done = true; this.names = ground.far ?? null;
     const s = streamSnapshot([...this.nodes.values()], this.worldId, undefined, undefined, ground.far ? this.sheets() : null);
     (globalThis as { __soulsStreamScene?: unknown }).__soulsStreamScene = { entities: s.entities.length, defs: s.defs.length, tiles: s.heights.size, waters: s.ground.waters.length, plain: s.plain };
     // a renewed connection names its ground as an edit does: only the tiles that differ are taken, and one that waits is older
-    if ('want' in s.heights) { /* a large world's says itself what changed (sheet-ground.ts) */ } else if (!groundTime.now) groundTime.now = s.heights; else groundTime.named = [...this.nodes.values()].find((n) => n.tiles && plainKind(n.kind).endsWith(':ground')) ?? null;
+    // (a large world's says itself what changed: sheet-ground.ts)
+    if ('want' in s.heights) groundTime.sheets = s.heights; else if (groundTime.sheets) { groundTime.sheets = null; groundTime.now = s.heights; } else if (!groundTime.now) groundTime.now = s.heights; else groundTime.named = [...this.nodes.values()].find((n) => n.tiles && plainKind(n.kind).endsWith(':ground')) ?? null;
     groundTime.waters = s.ground.waters;
     this.onHeld(s.held);
     offerScene(s);

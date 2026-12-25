@@ -33,6 +33,8 @@ export class GroundMaker {
   private readonly host: GroundHost;
   constructor(host: GroundHost) { this.host = host; }
   get busy(): boolean { return !!this.job; }
+  /** The ground comes otherwise from now on (WorldEntityLayer `groundOver`): what was being made is given up. */
+  drop(): void { this.job?.steps.return(undefined); this.job = null; this.owed.clear(); }
 
   /** Towards the ground of a moment (µs; null: the present), for a few ms. Where it is not known, the one being made or shown stays. */
   step(us: number | null): void {

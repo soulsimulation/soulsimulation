@@ -75,7 +75,7 @@ import { StreamRing } from './StreamRing.ts';
 import { groundTime, type Heights } from './v2-engine/ground-time.ts';
 import type { GroundHost, GroundMaker } from './ground-maker.ts';
 import type { Colourer, FarGround } from './FarGround.ts';
-import { COLOURS_LATE_MS, LAND_BEYOND_M, blocksOf, landIn, largeGround } from './ground-size.ts';
+import { COLOURS_LATE_MS, LAND_BEYOND_M, blocksOf, landIn, landOfTiles, largeGround } from './ground-size.ts';
 /** #6812: a thing's yaw axis. */
 const UP = new THREE.Vector3(0, 1, 0);
 /** #8444: how far (m) a seat may be from a moving part, as built, and still ride it (a see-saw's seat is 2 cm over its plank). */
@@ -661,7 +661,7 @@ export class WorldEntityLayer {
     // Keep the old model visible until all new records exist; aborting a sliced load cannot publish half a world.
     try { this.model = await snapshotModel({ constants: snap.constants, state: snap.state, seed: snap.seed ?? 'viewer', seq: snap.counter ?? 0, editSeq: snap.seq, defs: snap.defs, entities: snap.entities, ground: snap.ground }, signal, nextTask); } catch (error) { if (signal.aborted) return; throw error; }
     // the ground: all of it at once, followed by ground-maker.ts; or a large world's, which says itself what changed (landFrom)
-    if (this.fromStream) { const { heights } = snap as unknown as StreamSnapshot, land = 'want' in heights ? heights : null; fixTerrain(this.model.terrain, heights); this.groundShown = land ? null : heights as Heights; this.landFrom(land); }
+    if (this.fromStream) { const { heights } = snap as unknown as StreamSnapshot, land = 'want' in heights ? heights : null; fixTerrain(this.model.terrain, heights); this.groundShown = land ? null : heights as Heights; this.landFrom(land); this.boxTaken = null; this.formNext = null; }
     arrivalMark('snapshot-model-ready');
     { const m = this.model; this.instancer.coming = () => [...new Set([...m.entities.values()].map((e) => e.def))].map((ref) => m.resolvedDef(ref)); }
     // PERF-STREAM: by distance from here on (a frozen context capture is never streamed: it draws the whole world once)
@@ -1911,17 +1911,41 @@ export class WorldEntityLayer {
   /** Draws the ground as it was at a moment of the past (µs), or as it is (null); called in each frame. */
   followGround(us: number | null) {
     if (!this.model || !this.active || this.building) return;
-    this.followWaters(); this.followBounds();
+    this.followWaters(); this.followForm();
     if (!this.groundShown) return;
     if (this.groundMaker) this.groundMaker.step(us);
     else if ((us !== null || groundTime.named) && !this.groundAsked) { this.groundAsked = true; import('./ground-maker.ts').then((m) => { this.groundMaker = new m.GroundMaker(this as unknown as GroundHost); }, () => setTimeout(() => { this.groundAsked = false; }, 5000)); }
   }
-  /** A large world's land has other bounds than it was opened with (a smaller one's: ground-maker.ts); its sheets come by themselves. */
-  private followBounds() {
-    const { box } = groundTime; if (!box || !this.land) return; groundTime.box = null;
-    const m = this.model!, extent = landIn(box); if (String(extent) === String(m.ground().extent)) return;
-    const next = new Terrain({ ...m.ground(), extent }); this.land.fix(next); m.terrain = next;
+  /** The bounds taken last, and the ground that is waited for (`followForm`). */
+  private boxTaken: number[] | null = null;
+  private formNext: SheetGround | null = null;
+  /** The ground as the stream gives it from some moment on: by sheets once the world has grown large, by tiles again if it is made small
+   *  after that; and a large world's other bounds (a smaller one's: ground-maker.ts). */
+  private followForm() {
+    const { sheets, box } = groundTime, m = this.model!; if (!this.fromStream) return;
+    if (sheets === undefined || sheets === this.land) {
+      if (!this.land || !box || box === this.boxTaken) return;
+      this.boxTaken = box; const extent = landIn(box); if (String(extent) !== String(m.ground().extent)) this.groundOver(this.land, extent); return;
+    }
+    if (!sheets) { const now = groundTime.now!; this.formNext = null; this.groundOver(now, landOfTiles(now.keys()) ?? m.ground().extent); return; }
+    if (this.formNext === sheets) return;
+    // the squares round the camera first: nothing near changes its looks when the ground is taken over
+    this.formNext = sheets; const e = this.streamEye;
+    void loadFarGround().then((got) => sheets.first([[e.x, e.z]], got?.REAL_WITHIN_M ?? 0, LAND_FIRST_MS)).then(() => {
+      if (this.formNext !== sheets) return; this.formNext = null; if (groundTime.sheets !== sheets || this.model !== m || !this.active) return;
+      this.boxTaken = groundTime.box; const box = groundTime.box ?? sheets.covered(); this.groundOver(sheets, box ? landIn(box) : m.ground().extent);
+    });
+  }
+  /** Draws the world on this ground, with these bounds, from the next picture on. */
+  private groundOver(to: Heights | SheetGround, extent: readonly number[]) {
+    const m = this.model!, had = this.tileRange(), land = 'want' in to ? to : null;
+    if (land !== this.land) { this.groundMaker?.drop(); this.landFrom(land); this.groundShown = land ? null : to as Heights; this.dropFar(); }
+    const next = new Terrain({ ...m.ground(), extent: [...extent] as Ground['extent'] }); fixTerrain(next, to); m.terrain = next;
+    (m.constants as { extent: number }).extent = Math.max(extent[2] - extent[0], extent[3] - extent[1]);
     this.rebuildTerrain(); this.buildHorizon(); this.rebuildWater(); this.groundChanges.count++;
+    // what was laid where there was no ground yet lies on it now
+    const [x0, z0, x1, z1] = this.tileRange(), fresh = new Set<string>(); for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) if (x < had[0] || x > had[2] || z < had[1] || z > had[3]) fresh.add(`${x},${z}`);
+    if (fresh.size) this.settle(fresh); this.sites.refreshAll(true);
   }
   private watersShown: Ground['waters'] | null = null;
   /** The waters of the present (v2-engine/waters.ts), as the stream has them, or of the past that is shown: each that is another than drawn is drawn again. */
