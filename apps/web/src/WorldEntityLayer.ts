@@ -1773,7 +1773,8 @@ export class WorldEntityLayer {
     }
     this.dropGroundWork(); // begun on the old ground
     const m = this.model!, now = blocksOf(m.ground().extent), had = this.far?.blocks;
-    const same = !!had && had.x === now.x && had.z === now.z && had.nx === now.nx && had.nz === now.nz;
+    // the same tiles too: land that a creator adds within the outermost squares is not in what was made without it
+    const same = !!had && had.x === now.x && had.z === now.z && had.nx === now.nx && had.nz === now.nz && String(this.far!.tiles) === String(this.tileRange());
     if (!same) {
       this.dropFar();
       this.far = new farGround.FarGround({ extent: m.ground().extent, tile: (tx, tz) => (this.groundNext ?? this.model!.terrain).tile(tx, tz), ...(this.land && { form: this.land.form, point: this.land.point }) }, this.material('terrain-far', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 })) as THREE.MeshStandardMaterial);
@@ -1911,28 +1912,31 @@ export class WorldEntityLayer {
   /** Draws the ground as it was at a moment of the past (µs), or as it is (null); called in each frame. */
   followGround(us: number | null) {
     if (!this.model || !this.active || this.building) return;
-    this.followWaters(); this.followForm();
+    this.followWaters(); this.followForm(us !== null);
     if (!this.groundShown) return;
     if (this.groundMaker) this.groundMaker.step(us);
     else if ((us !== null || groundTime.named) && !this.groundAsked) { this.groundAsked = true; import('./ground-maker.ts').then((m) => { this.groundMaker = new m.GroundMaker(this as unknown as GroundHost); }, () => setTimeout(() => { this.groundAsked = false; }, 5000)); }
   }
-  /** The bounds taken last, and the ground that is waited for (`followForm`). */
+  /** The bounds taken last, the ground that is waited for, and whether the page looks back (`followForm`). */
   private boxTaken: number[] | null = null;
   private formNext: SheetGround | null = null;
+  private back = false;
   /** The ground as the stream gives it from some moment on: by sheets once the world has grown large, by tiles again if it is made small
-   *  after that; and a large world's other bounds (a smaller one's: ground-maker.ts). */
-  private followForm() {
-    const { sheets, box } = groundTime, m = this.model!; if (!this.fromStream) return;
+   *  after that; and a large world's other bounds (a smaller one's: ground-maker.ts). While the page looks back (`back`) the ground
+   *  of then stays, and the other form is taken over on the way to the present. */
+  private followForm(back: boolean) {
+    const { sheets, box } = groundTime, m = this.model!; this.back = back; if (!this.fromStream) return;
     if (sheets === undefined || sheets === this.land) {
       if (!this.land || !box || box === this.boxTaken) return;
       this.boxTaken = box; const extent = landIn(box, groundTime.bounds); if (String(extent) !== String(m.ground().extent)) this.groundOver(this.land, extent); return;
     }
+    if (back) return;
     if (!sheets) { const now = groundTime.now!; this.formNext = null; this.groundOver(now, landOfTiles(now.keys(), groundTime.bounds) ?? m.ground().extent); return; }
     if (this.formNext === sheets) return;
     // the squares round the camera first: nothing near changes its looks when the ground is taken over
     this.formNext = sheets; const e = this.streamEye;
     void loadFarGround().then((got) => sheets.first([[e.x, e.z]], got?.REAL_WITHIN_M ?? 0, LAND_FIRST_MS)).then(() => {
-      if (this.formNext !== sheets) return; this.formNext = null; if (groundTime.sheets !== sheets || this.model !== m || !this.active) return;
+      if (this.formNext !== sheets) return; this.formNext = null; if (groundTime.sheets !== sheets || this.model !== m || !this.active || this.back) return;
       this.boxTaken = groundTime.box; const box = groundTime.box ?? sheets.covered(); this.groundOver(sheets, box ? landIn(box, groundTime.bounds) : m.ground().extent);
     });
   }

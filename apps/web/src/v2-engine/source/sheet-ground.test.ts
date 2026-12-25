@@ -94,5 +94,8 @@ test('a world that grows large while the page is open says so once its sheets ar
     part(ground({ far: names, farBox: EXTENT })); from.ground({ t: 'sheets', ground: 'g', sheets: SHEETS.slice(1), gone: [] }); assert.ok(!groundTime.sheets, 'one is not here yet');
     from.ground({ t: 'sheets', ground: 'g', sheets: SHEETS.slice(0, 1), gone: [] }); assert.ok(groundTime.sheets); assert.deepEqual(groundTime.box, EXTENT);
     part(ground({ tileSize: 64_000, tiles: tiles(3000) })); assert.ok(groundTime.sheets === null); assert.equal(groundTime.now!.get('0,0')![0], 3); assert.equal(groundTime.named, null);
+    // and a page that was opened when it was large
+    const late = new SceneFromStream('w', () => {}); late.ground({ t: 'sheets', ground: 'g', sheets: SHEETS, gone: [] }); late.receive({ t: 'snapshot', s: { nodes: [ground({ far: names, farBox: EXTENT })], removed: [] } }); assert.ok(groundTime.sheets);
+    late.receive({ t: 'part', p: { nodes: [ground({ tileSize: 64_000, tiles: tiles(4000) })], removed: [] } }); assert.ok(groundTime.sheets === null); assert.equal(groundTime.now!.get('0,0')![0], 4);
   } finally { Object.assign(groundTime, { sheets: undefined, box: null, now: null, named: null }); }
 });
