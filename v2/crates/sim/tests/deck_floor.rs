@@ -279,6 +279,8 @@ fn the_deck_is_built_and_walked(room: bool) {
     let no_way = plan(&mut t, &r);
     println!("3. a walk onto the deck with no way up: {no_way:?}");
     assert!(no_way.is_err(), "no way up before the flight is set");
+    let onto = |t: &Town| t.ways_onto(t.size_of(who), deck);
+    assert_eq!(onto(&t), (vec![deck], vec![]), "no way leads onto it");
     let f = |node| Frame { node, slot: None };
     assert!(
         t.surfaces[&ground]
@@ -316,6 +318,14 @@ fn the_deck_is_built_and_walked(room: bool) {
         Some((None, Some(deck))),
         "the flight lands on the deck"
     );
+    // #9142: the one way onto the deck is the flight's upper end, on the deck itself.
+    let (floors, ways) = onto(&t);
+    println!("4. the ways onto the deck: {ways:?}");
+    assert_eq!(floors, [deck]);
+    let [(floor, _)] = ways[..] else {
+        panic!("one way: {ways:?}")
+    };
+    assert_eq!(floor, deck, "its end there, not the one on the ground");
 
     // 5. The body walks up the flight onto the deck, then across it. No sample jumps: each step is at most the
     //    speed times the tick, and where the body's frame becomes the deck's it is the same place.
@@ -371,6 +381,7 @@ fn the_deck_is_built_and_walked(room: bool) {
         .map_err(|e| e.name);
     println!("7. a walk down with the flight gone: {down:?}");
     assert!(down.is_err());
+    assert_eq!(onto(&t), (vec![deck], vec![]), "and no way onto it");
 }
 
 /// #9142: one who stands on a floor set in a slot is seen from another floor where they stand, not at the foot of what
