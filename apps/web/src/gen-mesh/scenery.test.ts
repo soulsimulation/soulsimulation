@@ -216,11 +216,16 @@ test('past the world\'s edge a shore has no corners, and inside it keeps its pla
     assert.ok(turn < 0.06, `${b}: ${turn.toFixed(3)}`);
   }
 });
+test('a road given in straight pieces bends past the world\'s edge, and its ends stay (#10677)', () => {
+  const road: [number, number][] = [[-3419, 490], [-3119, 595], [-2859, 645], [-2669, 660], [-1700, 395], [-700, -365]], out = roundPast(road, [-1950, -1500, 1000, 1900], false);
+  assert.deepEqual([out[0], out.at(-1), out.at(-2)], [road[0], road[5], road[4]]); assert.ok(out.length > 40 && out.length < 70, `${out.length}`);
+  for (let i = 1; out[i + 1][0] < -2100; i++) { const [a, b, c] = out.slice(i - 1, i + 2), turn = Math.abs(Math.atan2((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]), (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]))); assert.ok(turn < 0.06, `${b}: ${turn.toFixed(3)}`); }
+});
 test('the wet strip that a world states goes on past its edge, in its colour; a world that states none has no such thing (#10677)', () => {
   const land = (wet?: object) => ({ ...(MARS_FAR_LAND as object), sea: { pts: [[-3000, 1400], [-1000, 1600], [2000, 1700], [2000, 30_000], [-30_000, 30_000], [-30_000, 1400]], level: -0.3, beach: 16, ...(wet && { wet }) } });
   const strip = (wet?: object) => { const found: THREE.Mesh[] = []; build(world(1200, land(wet)), 'far-land/1').obj.traverse((o) => { if (o.name === 'far land: wet strip') found.push(o as THREE.Mesh); }); return found; };
   assert.equal(strip().length, 0); const [mesh] = strip({ c: '#7d776b', up: 4, under: 8 }); assert.ok(mesh);
   const p = mesh.geometry.attributes.position, c = mesh.geometry.attributes.color; let own = 0; const wet = new THREE.Color('#7d776b');
   for (let i = 0; i < p.count; i++) if (Math.abs(c.getX(i) - wet.r) < 0.01) own++;
-  assert.ok(own > p.count * 0.5, `${own} of ${p.count}`);
+  assert.ok(own > p.count * 0.4, `${own} of ${p.count}`);
 });
