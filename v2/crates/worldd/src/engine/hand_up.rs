@@ -159,8 +159,8 @@ impl Way {
 
     /// At how many of its points, from the first on, the part is held by those who stand at `feet`: by `crew` of them,
     /// or by one where it rests ([`crate::held_way::enough`]). As the put judges it, each takes the nearest free of its
-    /// `grips` as soon as one is within `far`, and keeps it while it is, once. Those who raise it let go of `theirs`
-    /// only when it is up.
+    /// `grips` as soon as one is within `far`, and keeps it while it is, once. Those who raise it hold `theirs` until it
+    /// is out of their reach: as it comes up the others are taken first.
     fn held(
         &self,
         (grips, theirs): (&[Vec3], &[usize]),
@@ -181,21 +181,22 @@ impl Way {
                     *h = (None, true);
                 }
             }
-            for (i, f) in feet.iter().enumerate() {
-                if has.get(i) != Some(&(None, false)) {
-                    continue;
-                }
-                let free = |g: &usize| {
-                    has.iter().all(|h| h.0 != Some(*g)) && (k > 0 || !theirs.contains(g))
-                };
-                let near = (grips.iter().enumerate())
-                    .filter(|(g, _)| free(g))
-                    .map(|(g, at)| (gap(f, at), g))
-                    .min();
-                if let Some((_, g)) = near.filter(|n| n.0 <= far)
-                    && let Some(h) = has.get_mut(i)
-                {
-                    h.0 = Some(g);
+            for up in [k > 0, true] {
+                for (i, f) in feet.iter().enumerate() {
+                    if has.get(i) != Some(&(None, false)) {
+                        continue;
+                    }
+                    let free =
+                        |g: &usize| has.iter().all(|h| h.0 != Some(*g)) && (up || !theirs.contains(g));
+                    let near = (grips.iter().enumerate())
+                        .filter(|(g, _)| free(g))
+                        .map(|(g, at)| (gap(f, at), g))
+                        .min();
+                    if let Some((_, g)) = near.filter(|n| n.0 <= far)
+                        && let Some(h) = has.get_mut(i)
+                    {
+                        h.0 = Some(g);
+                    }
                 }
             }
             let n = has.iter().filter(|h| h.0.is_some()).count();
@@ -707,5 +708,67 @@ impl<'a> Stands<'a> {
         let out = Vec3::new(c.at.x + way.from.x, c.at.y, c.at.z + way.from.z);
         let look = d.to.back(out).ok()?.minus(d.to.back(c.at).ok()?).ok()?;
         Some((d.node, spot, yaw_toward([look.x, look.z]).ok()?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MM: i64 = 1_000;
+
+    fn way(out: i64, rests: impl Fn(i64) -> bool) -> Way {
+        let from = Vec3::new(out * MM, 0, 0);
+        let n = (out * MM / BESIDE_STEP) as usize + 1;
+        let rests = (0..=n)
+            .map(|k| rests(Way::point(from, k, n).x / MM))
+            .collect();
+        Way { from, rests }
+    }
+
+    fn at(x: i64, z: i64) -> Vec3 {
+        Vec3::new(x * MM, 0, z * MM)
+    }
+
+    /// A long part goes in 1.85 m along its length over an edge 0.6 m from its place's middle and rests on that from
+    /// then on. Two at the edge hold its near end until it is out of their reach, and nobody takes it a second time.
+    /// With a third beyond the middle it is held all the way.
+    #[test]
+    fn a_part_that_slides_far_is_held_by_one_beyond_too() {
+        let grips = [(-890, -20), (-890, 20), (890, -20), (890, 20)].map(|(x, z)| at(x, z));
+        let all = (&grips[..], &[][..]);
+        let w = way(1_850, |x| x - 1_200 < 600);
+        let edge = [at(570, -280), at(570, 280)];
+        let two = w.held(all, 2, &edge, GRIP_REACH);
+        // They let go of its near end 0.65 m past them, where its middle is 0.81 m from its place.
+        let left = w.at(two).x / MM;
+        assert!((750..=810).contains(&left), "{left} mm before its place");
+        let three = [edge[0], edge[1], at(-300, -150)];
+        assert_eq!(w.held(all, 2, &three, GRIP_REACH), w.rests.len());
+        // Resting on nothing it takes two to its place.
+        let bare = way(1_850, |_| false);
+        assert!(bare.held(all, 2, &three, GRIP_REACH) < bare.rests.len());
+    }
+
+    /// As a part comes up, one above takes a grip nobody has, not a nearer one of those who raise it; where there is no
+    /// other, theirs as they let go.
+    #[test]
+    fn a_grip_of_those_below_is_taken_last() {
+        let (grips, foot) = ([at(-1_000, 0), at(50, 0)], [at(0, 0)]);
+        let w = way(450, |_| false);
+        let held = |theirs: &[usize]| w.held((&grips, theirs), 1, &foot, GRIP_REACH);
+        assert_eq!(held(&[]), w.rests.len(), "the nearer one, all the way");
+        assert!(held(&[1]) < w.rests.len(), "the other, until it is too far");
+        assert_eq!(held(&[0, 1]), w.rests.len(), "the nearer one of theirs");
+    }
+
+    /// The nearest place beside comes first: to a side of the part's length before one as far beyond its end.
+    #[test]
+    fn a_part_is_tried_beside_its_place_the_nearest_first() {
+        let all = tries([0, 1], 500 * MM);
+        let far = |v: &Vec3| off(*v, Vec3::ZERO);
+        assert_eq!(all.first().map(far), Some(i128::from(BESIDE_STEP).pow(2)));
+        assert!(all.windows(2).all(|p| far(&p[0]) <= far(&p[1])));
+        assert!(all.contains(&at(500, 300)) && all.contains(&at(300, -500)));
     }
 }
