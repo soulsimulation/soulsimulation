@@ -13,7 +13,9 @@ export const WEATHERED_CLASS = 'paint:0:weathered';
 /** A material that is not here wears as paint. `ceramic` is a glazed pane, dull and dark, not seen through: glass itself takes no pattern (kit.ts). */
 export const WEATHERED_AS: Readonly<Partial<Record<Material, number>>> = { metal: 1, plaster: 2, brick: 2, stone: 2, tile: 2, wood: 3, bark: 3, fabric: 4, ceramic: 5, rubber: 6, cobble: 7, sand: 7, gravel: 7, dirt: 7, mud: 7, asphalt: 7, leaf: 8, moss: 8, grass: 9 };
 /** Leaves are a draw and a program apart: their edge is cut out by the pixel, which would slow everything it stood in. */
-export const LEAVES_CLASS = 'leaf:0:weathered', LEAVES_KEY = '|weathered-leaves/1';
+export const LEAVES_CLASS = 'leaf:0:weathered', LEAVES_KEY = '|weathered-leaves/2';
+/** From how much of a pixel on a leaf is drawn: little where the pixel has samples to share out, half where it has not (KitSurfaceMaterial). */
+export const LEAF_CUT = { value: 0.5 };
 export const isLeaves = (material: string | undefined): boolean => material === 'leaf' || material === 'moss' || material === 'grass';
 /** A thin upright pane: its frame is drawn on it. Its corners carry metres from its middle and its half size, not the kit's metres. */
 const PANE = 10, isPane = (sh: KitShape) => sh.material === 'ceramic' && sh.kind === 'box' && !!sh.size && Math.min(sh.size[0], sh.size[2]) <= 0.05 && Math.max(sh.size[0], sh.size[2]) >= 0.8 && sh.size[1] >= 0.4;
@@ -95,25 +97,29 @@ const WEATHER = /* glsl */`
 `;
 /** Leaves: the crown's edge is cut leaf by leaf where one looks along it, with dark holes between lit leaves. It follows the kit's own
  *  metres, so that it does not swim when the wind bends the plant. A palm's fans (kind 9) are pleated and keep their edge. */
+const LEAF = /* glsl */`uniform float uLeafCut;
+// Single small leaves in two layers, each with a place, a turn and a shade of its own: how much of the pixel they cover, their shade, their rib.
+vec3 leafCover(vec2 q,float size,float full,float px){float best=-1.,cover=0.,shade=.5,rib=0.,soft=clamp(px/size*1.7,.03,.7);
+ for(int k=0;k<2;k++){vec2 w=(k==0?q:mat2(.6,.8,-.8,.6)*q+5.3)/size,cell=floor(w);
+  for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec2 g=cell+vec2(x,y);float h=oldHash(g+float(k)*37.);if(fract(h*57.)>full*1.7-.7)continue;
+   float a=h*6.2832;vec2 d=w-g-.5-.3*vec2(sin(h*41.),cos(h*67.));d=mat2(cos(a),sin(a),-sin(a),cos(a))*d;d.x*=.95;
+   float c=1.-smoothstep(.72-soft,.72+soft,abs(d.y)*2.3+d.x*d.x*1.15),z=h*.6+float(k)*.4;cover=max(cover,c);
+   if(c>.45&&z>best){best=z;shade=fract(h*91.);rib=(smoothstep(.1,.0,abs(d.y))*.35+.5*d.y)*(1.-soft);}}}
+ return vec3(cover,shade,rib);}
+`;
 const LEAVES = /* glsl */`
-   float kind=ring-floor(ring/16.)*16.;bool spray=kind>10.5;float px2=px;vec3 c=diffuseColor.rgb;
-   // single small leaves, each with a place, a turn and a shade of its own, in two layers; further off their mean
-   vec2 q=spray?L.xy+fract(ring)*97.:abs(n.y)>.62?L.xz:vec2(atan(L.z*1.7,L.x*1.7+.3)*.9+L.x*.35+L.z*.35,L.y);
-   float body=oldNoise(q+9.,vec2(.31),px),small=oldNoise(q+31.,vec2(.12),px),far2=smoothstep(.012,.04,px),got=0.,shade=.5,rib=0.;
-   if(kind<8.5||spray){
-    if(spray&&abs(dot(normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition))),normalize(vViewPosition)))<.3)discard; // seen edge on it would be a blade
-    float full=spray?1.-smoothstep(.6,.92,length(L.xy)/L.z+(body-.5)*.75+(small-.5)*.3):1.;
-    if(far2<1.)for(int k=0;k<2;k++){vec2 w=(k==0?q:mat2(.6,.8,-.8,.6)*q+5.3)/.062,cell=floor(w);
-     for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec2 g=cell+vec2(x,y);float h=oldHash(g+float(k)*37.),a=h*6.2832;
-      if(fract(h*57.)>full*1.25-.25)continue;
-      vec2 d=w-g-.5-.3*vec2(sin(h*41.),cos(h*67.));d=mat2(cos(a),sin(a),-sin(a),cos(a))*d;d.x*=.95;float v=abs(d.y)*2.3+d.x*d.x*1.15;
-      if(v<.72&&h*.6+float(k)*.4>got-.001){got=max(got,h*.6+float(k)*.4+.01);shade=fract(h*91.);rib=smoothstep(.1,.0,abs(d.y))*.35+.5*d.y;}}}
-    float core=step(.99,full)*step(.4,small),mean=step(.36,full*(.6+.6*(small-.5)+.3*(body-.5)));
-    if(spray){if((far2<.5?max(step(.005,got),core):mean)<.5)discard;}
-    else{float rim=abs(dot(normalize(vNormal),normalize(vViewPosition)));if(got<.005&&far2<.5&&rim<.42+.3*(body-.5))discard;if(far2>=.5&&rim<.3*small+.12)discard;}
-    float lit=got>.005?.62+.62*shade:.26;lit=mix(lit,.86,far2);
-    c*=lit*(.66+.62*body)*(1.+.25*rib*(1.-far2));edenBump=(got>.005?.012+.012*rib:0.);edenBumpAmt=near;
-   }else{float pleat=oldNoise(vec2(L.x+L.z,L.y*.2),vec2(.05,.4),px);c*=(.6+.55*pleat)*(.82+.3*body);}
+   float kind=ring-floor(ring/16.)*16.;vec3 c=diffuseColor.rgb;
+   if(kind>10.5){
+    // the edge is cut softly (alpha to coverage); with distance the leaves grow larger and then run together, so that nothing crumbles
+    float face=abs(dot(normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition))),normalize(vViewPosition)));vec2 q=L.xy+fract(ring)*97.;
+    float body=oldNoise(q+9.,vec2(.36),px),small=oldNoise(q+31.,vec2(.13),px),full=1.-smoothstep(.6,.9,length(L.xy)/L.z+(body-.5)*.55+(small-.5)*.22);
+    float f1=smoothstep(.0045,.01,px),f2=smoothstep(.02,.05,px);vec3 a=f1<1.?leafCover(q,.062,full,px):vec3(0.),b=f1>0.&&f2<1.?leafCover(q+7.,.15,full,px):vec3(0.);
+    float w=.07+px*2.,mean=smoothstep(.4-w,.4+w,full*(.68+.5*(small-.5)+.3*(body-.5))),core=smoothstep(.96,1.,full)*smoothstep(.34,.44,small);
+    float got=mix(mix(a.x,b.x,f1),mean,f2),cover=max(got,mix(core,mean,f2))*smoothstep(.2,.42,face);if(cover<uLeafCut)discard;
+    float shade=mix(mix(a.y,b.y,f1),.5,f2),rib=mix(a.z,b.z,f1)*(1.-f2);diffuseColor.a=cover;
+    c*=mix(.27,.62+.6*shade,smoothstep(.1,.6,got))*(.64+.66*body)*(1.+.25*rib);edenBump=.012*got+.01*rib;edenBumpAmt=near*(1.-f1);
+   }else if(kind<8.5){float t=.5*oldNoise(L.xy+L.z*.6,vec2(.09),px)+.5*oldNoise(L.zy+L.x*.6+19.,vec2(.22),px);c*=.55+.85*t;edenBump=t*.03;edenBumpAmt=near;
+   }else{float pleat=oldNoise(vec2(L.x+L.z,L.y*.2),vec2(.05,.4),px);c*=(.6+.55*pleat)*(.82+.3*oldNoise(L.xy+L.z,vec2(.31),px));}
    float lum=dot(c,vec3(.3,.59,.11));c=mix(c,vec3(lum)*vec3(1.1,1.04,.86),.25);
    diffuseColor.rgb=mix(c,vec3(.46,.37,.265)*.8,.08+.1*clamp(n.y,0.,1.));edenRough=1.7;
 `;
@@ -123,7 +129,8 @@ export function weatherShader(shader: { fragmentShader: string; uniforms?: Recor
   if (from < 0 || to < 0 || main < 0 || main > from) throw new Error('weathered: the surface program has no patterns to stand in for');
   // the evening's strength and how many rooms are lit at this hour, where the page has its night (WorldNightLights.ts), as building-windows.ts reads them
   const night = !leaves && !!shader.uniforms?.uEdenNight && !!shader.uniforms.uEdenWindows;
-  shader.fragmentShader = `${f.slice(0, main)}${NOISE}${night ? '#define OLD_NIGHT\nuniform vec4 uEdenWindows;\n' : ''}vec3 oldGlow=vec3(0.);\n${f.slice(main, from)}  {${leaves ? LEAVES : WEATHER}  }${f.slice(to)}`;
+  shader.fragmentShader = `${f.slice(0, main)}${NOISE}${leaves ? LEAF : ''}${night ? '#define OLD_NIGHT\nuniform vec4 uEdenWindows;\n' : ''}vec3 oldGlow=vec3(0.);\n${f.slice(main, from)}  {${leaves ? LEAVES : WEATHER}  }${f.slice(to)}`;
+  if (leaves && shader.uniforms) shader.uniforms.uLeafCut = LEAF_CUT;
   if (night) shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=oldGlow;');
 }
 
