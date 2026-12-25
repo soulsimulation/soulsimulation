@@ -11,8 +11,9 @@
 // Hierarchy per floater: holder (hover position, travel yaw) → tilt (nose dip, sideways lean) →
 // turn (+π/2: the archive's face-forward +Z onto the engine's yaw-0 direction +X) → orient (the
 // model's ORIENT facing offset) → the glTF scene, centred and scaled so its largest extent = 2 × radius.
-// Until a model has loaded (or when a body names no known model) a glazed sphere of the same radius
-// stands in, so placement and selection work from the first frame.
+// Until a model has loaded (or when a body names no known model) a clay sphere of the same radius
+// stands in, so placement and selection work from the first frame. Where the view is given a `change`,
+// a sphere somebody has seen gives way softly: the body grows out of it while it fades.
 import * as THREE from 'three';
 import {admittedBodyUrl} from './recorded-body.ts';
 import type { GLTFLoader, GLTF } from 'three/addons/loaders/GLTFLoader.js';
@@ -34,17 +35,28 @@ export type FloaterViewOpts = {
   prepareModel?: (g: GLTF) => Promise<void>;
   /** Tick length (s) when update() is not given one. Mars engine DT is 0.05. */
   dt?: number;
+  /** Seconds the stand-in and the body that takes its place share, asked when the body is there; none or 0: at once. */
+  change?: () => number;
 };
 
-type Floater = { id: string; body: FloaterBody; holder: THREE.Group; tilt: THREE.Group; orient: THREE.Group; stand: THREE.Mesh | null; model: THREE.Object3D | null;
+type Floater = { id: string; body: FloaterBody; holder: THREE.Group; tilt: THREE.Group; orient: THREE.Group; stand: THREE.Mesh<THREE.SphereGeometry, THREE.MeshStandardMaterial> | null; model: THREE.Object3D | null;
+  /** The stand-in has been in a picture. */
+  seen?: boolean;
+  /** The page waits for this body before it shows the world: no change to watch. */
+  awaited?: boolean;
+  /** The body is taking the stand-in's place: seconds so far and in all, and the body's own size and its size inside the sphere. */
+  change?: { at: number; long: number; full: number; from: number };
   /** A creature body (duck, snail, dog): built and animated procedurally (creatures.ts) instead of a loaded head. */
   creature?: { rig: CreatureRig; tick: number | null };
   /** #5979: what the view keeps of the body's seat between frames (seatedHover). */
   seat: SeatMemory };
 
 const TURN = Math.PI / 2;
+/** The longest step (s) a change takes in one picture: the first picture with a new body in it can be a long one, and the change is to be seen. */
+const CHANGE_STEP = 0.05;
 
-/** Centre a loaded scene on the origin and scale its largest extent to `size`. Returns a wrapper. */
+/** Centre a loaded scene on the origin and scale its largest extent to `size`. Returns a wrapper; `userData.reach` is how
+ *  far a corner of its box lies from the middle, in halves of `size`: at 1 / reach of its size all of it is inside the sphere. */
 function normalized(scene: THREE.Object3D, size: number): THREE.Object3D {
   const box = new THREE.Box3().setFromObject(scene);
   const dim = box.getSize(new THREE.Vector3());
@@ -54,6 +66,7 @@ function normalized(scene: THREE.Object3D, size: number): THREE.Object3D {
   scene.position.sub(centre);
   wrap.add(scene);
   wrap.scale.setScalar(s);
+  wrap.userData.reach = dim.length() * s / size;
   return wrap;
 }
 
@@ -67,7 +80,12 @@ export class FloaterView {
   private readonly floaters = new Map<string, Floater>();
   private readonly pending = new Set<Promise<unknown>>();
   private readonly byId = new Map<string,Promise<unknown>>();
-  private readonly standIn = new THREE.MeshStandardMaterial({ color: 0x6fae9a, roughness: 0.35, metalness: 0.1 });
+  /** Quiet clay: a body's record says nothing of its colour. Transparent from the start: turning that on for the fade would make a new shader then. */
+  private readonly standIn = new THREE.MeshStandardMaterial({ name: 'body stand-in', color: 0xb9a793, roughness: 0.7, metalness: 0, transparent: true });
+  /** Copies of it, one for each sphere shown, so that each fades by itself; used again and again. */
+  private readonly spare: THREE.MeshStandardMaterial[] = [];
+  private readonly change: () => number;
+  private last = 0;
   private disposed = false;
 
   constructor(parent: THREE.Object3D, opts: FloaterViewOpts) {
@@ -77,6 +95,7 @@ export class FloaterView {
     this.dt = opts.dt ?? 0.05;
     this.prepareModel = opts.prepareModel;
     this.loader = opts.loader;
+    this.change = opts.change ?? (() => 0);
   }
 
   has(id: string) {
@@ -124,9 +143,11 @@ export class FloaterView {
       this.root.add(holder);
       return;
     }
-    const stand = new THREE.Mesh(new THREE.SphereGeometry(fb.radius, 24, 16), this.standIn);
+    const stand = new THREE.Mesh(new THREE.SphereGeometry(fb.radius, 24, 16), this.spare.pop() ?? this.standIn.clone());
+    stand.userData.bodyModel = 'stand-in'; // what is asked of the body's surface is not asked of it
     tilt.add(stand);
     const f: Floater = { id, body: fb, holder, tilt, orient, stand, model: null, seat: {} };
+    stand.onBeforeRender = () => { f.seen = true; };
     this.floaters.set(id, f);
     this.root.add(holder);
     const m = floaterModel(fb.model);
@@ -139,11 +160,11 @@ export class FloaterView {
         orient.add(model);
         f.model = model;
         holder.userData.bodyModel=fb.model??'uploaded';
-        if (f.stand) {
-          tilt.remove(f.stand);
-          f.stand.geometry.dispose();
-          f.stand = null;
-        }
+        const long = f.seen && !f.awaited ? this.change() : 0;
+        if (!(long > 0) || !f.stand) return this.settle(f);
+        const full = model.scale.x;
+        f.change = { at: 0, long, full, from: Math.min(1, 1 / model.userData.reach) * full };
+        this.show(f);
       },
       (err) => console.warn(`floater ${id}: model ${modelUrl??m?.file} failed to load; keeping the stand-in`, err),
     );
@@ -151,12 +172,30 @@ export class FloaterView {
     void p.finally(() => this.pending.delete(p));
   }
 
+  /** One picture of a change: the body grows from inside the sphere to its size while the sphere fades over it. */
+  private show(f: Floater): void {
+    const c = f.change!, k = smooth(c.at / c.long);
+    f.model!.scale.setScalar(c.from + (c.full - c.from) * k);
+    f.stand!.material.opacity = 1 - k;
+  }
+
+  /** The stand-in's end: the body alone, at its own size. */
+  private settle(f: Floater): void {
+    if (f.change) { f.model?.scale.setScalar(f.change.full); f.change = undefined; }
+    if (!f.stand) return;
+    f.stand.material.opacity = 1;
+    this.spare.push(f.stand.material);
+    f.stand.removeFromParent();
+    f.stand.geometry.dispose();
+    f.stand = null;
+  }
+
   /** Stop drawing `id`. Shared templates stay cached. */
   remove(id: string): void {
     const f = this.floaters.get(id);
     if (!f) return;
     this.root.remove(f.holder);
-    f.stand?.geometry.dispose();
+    this.settle(f);
     f.creature?.rig.dispose();
     this.floaters.delete(id);this.byId.delete(id);
   }
@@ -172,8 +211,16 @@ export class FloaterView {
    * take.startTick + frame.tick). Floaters absent from the frame are hidden; extra entities ignored.
    */
   update(entities: Readonly<Record<string, SampledEntity>>, tick: number, dt = this.dt): void {
+    // the one thing here on the page's own time: a file arrives then, whatever tick is shown
+    const now = performance.now() / 1000, step = Math.min(Math.max(now - this.last, 0), CHANGE_STEP);
+    this.last = now;
     for (const f of this.floaters.values()) {
       const e = entities[f.id];
+      if (f.change) {
+        f.change.at += step;
+        if (!e || f.change.at >= f.change.long) this.settle(f);
+        else this.show(f);
+      }
       if (!e) {
         f.holder.visible = false;
         continue;
@@ -215,6 +262,7 @@ export class FloaterView {
 
   /** Frozen initial IDs only; later bodies never extend this barrier. */
   async readyInitial(ids:readonly string[]):Promise<void>{
+    for(const id of ids){const f=this.floaters.get(id);if(f)f.awaited=true;}
     const tasks=ids.map(id=>this.byId.get(id));await Promise.all(tasks);
     for(const id of ids)if(!this.floaters.get(id)?.model)throw Error('Required body '+id+' could not be prepared.');
   }
@@ -225,6 +273,7 @@ export class FloaterView {
     for (const id of this.ids()) this.remove(id);
     this.root.removeFromParent();
     this.standIn.dispose();
+    for (const m of this.spare) m.dispose();
     for (const t of this.templates.values())
       void t.then(disposeModel, () => {});
     this.templates.clear();
