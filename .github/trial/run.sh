@@ -74,6 +74,7 @@ case $PART in
     git clone -q --depth 1 -b agent/operator-god https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" || red clone
     BIN=$PWD/target/debug
     cd "$RUNNER_TEMP/soul"
+    npm ci --ignore-scripts 2>&1 | tail -3 || red packages
     node tools/kit.mjs fetch || red kit
     for p in directoryd gatewayd worldd testworld assets-check register-world; do cp "$BIN/$p" "kit/bin/linux-x64/$p" || red "copy $p"; done
     T tests
