@@ -23,7 +23,7 @@ use worldd::engine::steps::F_MEMBER_ACTIVITY;
 
 const DECK: (&str, &str, usize) = (
     "construction/deck_single",
-    "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+    "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
     24,
 );
 /// How near its site or its opener a build is joined from, µm (#9184).
@@ -31,7 +31,7 @@ const JOIN_WITHIN: i64 = 8_000_000;
 
 const SHADE: (&str, &str, usize) = (
     "carpentry/shade_site",
-    "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+    "0ce3c7fc5d626e057225dfc611ae974be32f98092a1d3c855c226ca6ea032444",
     6,
 );
 /// The longest a build may stand still without a published reason, ticks (10 s).
@@ -79,6 +79,9 @@ struct Variant {
     walks_in: Option<(&'static str, [(i64, i64); 2])>,
     /// The one who proposes and a Soul that never joins walk to the plan before the four join, and stay (#9242).
     onlookers: bool,
+    /// The same two walk to these points (mm from the plan), inside it, before the four join, stay there for two minutes
+    /// and go (#9242).
+    within: Option<[(i64, i64); 2]>,
     /// A Soul that never joins stands where a carrier must. It moves off once the world has said for 15 s why it waits.
     bystander: bool,
     /// The plan, its stock and everybody's places are turned this far round the plan's point, thousandths of a degree.
@@ -93,6 +96,8 @@ struct Variant {
     walking: bool,
     /// #9428: with `no_rest`, what the crew's way back meets ([`Meets`]).
     meets: Option<Meets>,
+    /// #9242: a crew finds no place to carry its part aside to: the world looks for none.
+    no_aside: bool,
 }
 
 /// What a way back meets, and the creator who lays it there over this socket.
@@ -123,12 +128,14 @@ const PLAIN: Variant = Variant {
     stranger: None,
     walks_in: None,
     onlookers: false,
+    within: None,
     bystander: false,
     turned: 0,
     no_rest: false,
     meets: None,
     back_taken: false,
     walking: false,
+    no_aside: false,
 };
 
 #[test]
@@ -241,7 +248,7 @@ fn i9356_a_carrier_carries_its_part_back_in_a_build_turned_30_degrees() {
 }
 
 /// #9356: the same crew and frame, and a Soul that never joined stands where the frame lay, so there is no checked
-/// place to carry it back to. The two whose hands it needs ask to leave: each request waits, says so every 10 s, and
+/// place to carry it back to, nor one aside (#9242). The two whose hands it needs ask to leave: each request waits, says so every 10 s, and
 /// at its own expiry is refused in words that say the Soul is still in the crew and still holds. A second request
 /// waits again and can be cancelled. Hands, feet and part never move.
 #[test]
@@ -251,6 +258,7 @@ fn i9356_a_carrier_with_no_place_to_rest_its_part_keeps_hold_and_is_told_at_expi
         stock,
         no_rest,
         back_taken: true,
+        no_aside: true,
         ..PLAIN
     };
     run("a leave with no rest, a quarter round", "i9356b", v);
@@ -369,10 +377,9 @@ fn i6499_three_put_up_no_bent_they_cannot_brace_and_a_fourth_sets_the_shade_goin
 
 /// #9242: a Soul that never joined walks to where the front carrier of a crew must go, once the crew has lifted the first
 /// frame, and stays there for a minute. The build must say within 10 s who stands by the way, and set the part down at
-/// 30 s. A gap: the bay is finished, but the crew stands at its place and is refused its turn for that Soul, and the
-/// build neither names who it is nor gives the turn up.
+/// 30 s.
 #[test]
-#[ignore = "gap: #9242"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_11_somebody_walks_into_a_crews_way_for_a_minute() {
     let walks_in = Some(("frame_1", [(1_300, 1_444), (0, 1_444)]));
     let v = Variant { walks_in, ..PLAIN };
@@ -422,6 +429,29 @@ fn variant_shade_two_come_to_see_and_stay() {
         ..PLAIN
     };
     run("onlookers, the shade", "vsh3", v);
+}
+
+/// #9242: two who are in no crew stand inside the plan, at its middle, before the work begins, and stay for two minutes:
+/// they walked to a point, so nobody sent them beside it. The build never moves them, keeps nobody's hands full for them
+/// for good, and goes on to its end once they have gone. A gap in the bay: they are not moved and the build names one of
+/// them, but the first frame, set down when they go, leaves the crew of the second no ground to turn it on: it takes that
+/// frame up and puts it down again, and places nothing. The shade is finished.
+#[test]
+#[ignore = "gap: #9242"]
+fn variant_12_two_stand_inside_the_plan_for_two_minutes() {
+    let within = Some([(0, 0), (700, 0)]);
+    run("two inside", "v12in", Variant { within, ..PLAIN });
+}
+
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_shade_two_stand_inside_it_for_two_minutes() {
+    let v = Variant {
+        plan: SHADE,
+        within: Some([(0, 0), (700, 0)]),
+        ..PLAIN
+    };
+    run("two inside the shade", "vshin", v);
 }
 
 #[test]
@@ -764,7 +794,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let author = creator(0xe3);
     static_creator(&w, author.0);
     let socket = d.join("s");
-    let server = serve_clocked(&w, &socket);
+    let no_aside = [("WORLDD_TEST_NO_ASIDE", "1")];
+    let server = serve_clocked_env(&w, &socket, if v.no_aside { &no_aside } else { &[] });
     server.line("listening ", 120);
     let round = Quat::from_yaw_mdeg(v.turned).unwrap();
     let point = |dx: i64, dz: i64| {
@@ -877,6 +908,13 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         off
     };
     let beside = v.onlookers.then(|| [4, 5].map(|k| see(&mut hands[k]))[1]);
+    let mut stayers = v.within.map(|at| {
+        for (k, (dx, dz)) in [4, 5].into_iter().zip(at) {
+            let to = v3((x + dx) * 1000, 0, (z + dz) * 1000);
+            go(&mut hands[k], to, "one who stands inside");
+        }
+        [4, 5].map(|k| body_at(&w, bodies[k]))
+    });
 
     // The build, read from the log as the world writes it.
     let mut log = std::fs::File::open(w.dir.join("log")).unwrap();
@@ -1436,6 +1474,26 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             eprintln!("{name}: told {reason:?}, the bystander moves off");
             hands[5].walk_to(w.ground, point(-10_000, -2_000));
         }
+        if let Some(at) = stayers.filter(|_| now - row.from >= 120_000_000 / TICK_US) {
+            stayers = None;
+            if at != [4, 5].map(|k| feet[k]) {
+                row.faults.push("one who stands inside was moved".into());
+            }
+            let who = [4, 5].map(|k| replica::world_model::show(bodies[k]));
+            if !who.iter().any(|w| reason.contains(w)) {
+                row.faults
+                    .push(format!("neither inside is named: {reason:?}"));
+            }
+            eprintln!(
+                "{name}: tick {} the two inside go, {} places filled, the build says {reason:?}",
+                now - row.from,
+                placed.len()
+            );
+            hands[4].walk_to(w.ground, point(-10_000, -4_000));
+            hands[5].walk_to(w.ground, point(-10_000, -2_000));
+            // Nothing could be placed while they stood there: the build has its time from here.
+            last_place = now;
+        }
         pass(&w, Duration::from_millis(250));
     }
     if v.no_rest {
@@ -1447,6 +1505,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             placed.len()
         );
         row.now = world_tick(&w);
+        let meets = v.meets.map(|m| (m, author, socket.as_path()));
         no_rest(
             name,
             &w,
@@ -1454,7 +1513,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             &bodies,
             parent,
             carriers.keys().copied(),
-            (v.back_taken, v.meets.map(|m| (m, author, socket.as_path()))),
+            (v.back_taken, v.no_aside, meets),
         );
         return;
     }
@@ -1613,6 +1672,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             ));
         }
     }
+    if stayers.is_some_and(|at| at != [4, 5].map(|k| body_at(&w, bodies[k]))) {
+        row.faults.push("one who stands inside was moved".into());
+    }
     if v.walks_in.is_some() {
         eprintln!("{name}: {way:?}; the nearest {} mm", nearest / 1000);
         row.faults.extend(InWay::faults(way.as_ref()));
@@ -1643,7 +1705,7 @@ fn no_rest(
     bodies: &[Id; 6],
     parent: Id,
     crews: impl Iterator<Item = Id>,
-    (back_taken, meets): (bool, Option<Met<'_>>),
+    (back_taken, no_aside, meets): (bool, bool, Option<Met<'_>>),
 ) {
     use super::member_wait::leave_wire;
     use worldd::engine::{holds_on, steps::pending_member_leave_answers};
@@ -1916,6 +1978,19 @@ fn no_rest(
             worst = worst.max(crossing_quiet(w, load));
         }
         pass(w, Duration::from_secs(3));
+        // With nobody waiting to leave, the crew carries the part aside, where it finds a place.
+        let laid_aside = !no_aside && matches!(meets, Meets::Across | Meets::Wall);
+        let holds = || {
+            let copy = served_copy(w).0;
+            let t = copy.tree();
+            t.handle(child).is_some() && in_slot(t, child, sim::activity::carry::SLOT) == Some(load)
+        };
+        for _ in 0..60 {
+            if !laid_aside || !holds() {
+                break;
+            }
+            pass(w, Duration::from_millis(500));
+        }
         let mut answers = BTreeMap::new();
         for (k, hand) in hands.iter_mut().enumerate().take(4) {
             match gone.get(&k) {
@@ -2014,6 +2089,22 @@ fn no_rest(
                 told.contains("member.leave-carried-back"),
                 "{name}: {told:?}"
             );
+        } else if laid_aside {
+            assert!(
+                !held
+                    && on_ground
+                    && hands_on.is_empty()
+                    && off > sim::activity::carry::ORIGIN_NEAR,
+                "{name}"
+            );
+            assert!(
+                !told.contains("member.leave-carried-back"),
+                "{name}: {told:?}"
+            );
+            for k in &holders {
+                let said = &answers[k].detail;
+                assert!(said.contains("(carry.unbalanced)"), "{name}: {said}");
+            }
         } else {
             assert!(held && hands_on.len() == 2, "{name}");
             assert!(
@@ -2418,13 +2509,29 @@ fn crossing_quiet(w: &Seeded, load: Id) -> usize {
 /// #9428: what a crew's way back meets, on the start whose frame cannot be put down where its crew stands. Each case
 /// reads every 0.5 s that the frame shares volume with nothing loose on the ground, and that every leave ends.
 fn way_back(name: &'static str, tag: &str, meets: Meets) {
+    // One that finds no place back finds none aside either, but in the case that is about it.
     let v = Variant {
         stock: Stock::Off(200, 1),
         no_rest: true,
         meets: Some(meets),
+        no_aside: matches!(meets, Meets::Across | Meets::Wall),
         ..PLAIN
     };
     run(name, tag, v);
+}
+
+/// #9242: a wall stands where the frame lay, and it would tip where its crew stands with it. While its carriers wait to
+/// leave they hold, as with no place aside, and both requests run out; then the crew carries the frame aside and puts it
+/// down there, its hands free.
+#[test]
+fn i9242_a_frame_that_would_tip_is_put_down_aside_once_nobody_waits_to_leave() {
+    let v = Variant {
+        stock: Stock::Off(200, 1),
+        no_rest: true,
+        meets: Some(Meets::Wall),
+        ..PLAIN
+    };
+    run("a wall on the way back, room aside", "i9242w", v);
 }
 
 /// A part of the same kind lies exactly where the held one lay, as a second crew would find it: the crew carries its
@@ -2434,14 +2541,15 @@ fn i9428_a_frame_carried_back_to_a_place_a_like_frame_lies_on_rests_on_it() {
     way_back("a way back to a taken place", "i9428s", Meets::Same);
 }
 
-/// A beam lies across where the frame lay, off its middle: the frame would not rest there either. No walk; the crew
+/// A beam lies across where the frame lay, off its middle: the frame would not rest there either, nor anywhere aside. No walk; the crew
 /// holds with both hands on and each carrier's leave is refused at its own expiry.
 #[test]
 fn i9428_a_frame_is_not_carried_back_to_a_place_it_would_not_rest_on() {
     way_back("a way back to a beam across", "i9428a", Meets::Across);
 }
 
-/// A wall stands where the frame would come down: no walk, the crew holds, the leaves run out.
+/// A wall stands where the frame would come down, and there is no place aside: no walk, the crew holds, the leaves run
+/// out.
 #[test]
 fn i9428_a_frame_is_not_carried_back_to_where_a_wall_stands() {
     way_back("a way back to a wall", "i9428w", Meets::Wall);

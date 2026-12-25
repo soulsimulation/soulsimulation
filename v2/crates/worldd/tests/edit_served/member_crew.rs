@@ -219,7 +219,7 @@ fn i10180_before_a_build_begins_the_number_is_said_once_and_goes_with_its_reason
     let (w, _server, site, socket) = super::member_join::staged(
         "10180-shade",
         "carpentry/shade_site",
-        "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+        "0ce3c7fc5d626e057225dfc611ae974be32f98092a1d3c855c226ca6ea032444",
         2,
     );
     let mut hands = [0, 1].map(|n| Hand::new(&socket, &w, w.souls[n]));

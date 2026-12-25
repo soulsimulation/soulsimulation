@@ -250,8 +250,10 @@ refused `together.too-far`; an activity on an assembly (a build on its plan) is 
 well, whichever is nearer (#9184): on the plan to the nearest of its places, filled or open, on the floor it stands on, its
 opener being one who walks about with the work, and that refusal names where to stand beside it (answer field 9). While
 one of its places is open, a walk to that assembly ends beside it too (#9242): 1.2 m and the body's own room clear of its
-places and of the loose parts they take, on the side the body comes from where there is such ground. One in the crew of a
-build on it or of a carry, or with a part for it in hand, walks to it as to any other thing, and so does anybody once
+places, of the loose parts they take and of the ground on which a part is laid down to be raised, on the side the body
+comes from where there is such ground. It keeps clear of other unfinished assemblies close by where it can. With the
+ground within 8 m taken it ends up to 16 m off, then as near as the crowd lets it. A walk under way goes on to beside the
+assembly when that is moved. One who takes part in a build on it or in a carry, or with a part for it in hand, walks to it as to any other thing, and so does anybody once
 every place is filled; a walk to a point ends at that point. One
 resting in a seat or a standing slot (a speaker at a lectern) is at its seat, on the floor
 the seat stands on (E106), and one riding a seat that moves is read in the ride's frame. A lapsed proposal is gone and is proposed again.
@@ -408,7 +410,10 @@ where it stepped off.
     no log row, no kept answer, and the creator's own mailbox calls it a question, not an edit (#8881). The history is in memory, so a start has none: a creator who edited before it and has no edit since is
     refused an undo or a redo `undo.before-start` (#10099), whose detail says that those edits stand and are changed by
     hand; `undo.nothing` and `undo.nothing-to-redo` are for one with none at all. A world
-    before it refuses the question unread, `intent.edit-not-a-batch`.
+    before it refuses the question unread, `intent.edit-not-a-batch`. An undo or a redo may name the edit it means
+    (#10541) by its `first` in that list, `{5: 1, 9: first}`: the world turns that one, or refuses
+    `undo.not-the-newest` and turns none. So one sent a second time after a late answer, or after an edit from the
+    creator's other window, never reaches an edit that was not meant. A world before it refuses `9` unread, as above.
     This adds a kind and two optional answer fields and changes no other kind's bytes
     (`goldens.txt`): additive, as the coordinator decided on #3362, so the protocol stays version 1.
 16. **A set-down is a form verb, `hands:set-down`** (E4's caller, #3604): its target is the thing the actor's body
