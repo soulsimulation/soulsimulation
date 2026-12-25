@@ -71,7 +71,7 @@ pub fn this_build() -> Result<String, String> {
         return Ok(own);
     }
     let own = std::env::current_exe().and_then(std::fs::read);
-    own.map(|b| to_hex(&replica::ids::sha256(&b)))
+    own.map(|b| to_hex(&supervisor::build_hash(&b)))
         .map_err(|e| format!("this build's own bytes: {e}"))
 }
 
@@ -227,7 +227,8 @@ impl Found {
                 // The world is from another day than its folder's word: brought back from a store, or from the copy.
                 State::Turned if is => self.now(turned(Form::Blocks), State::Turned, own),
                 State::Turned => {
-                    let said = "the world is one from before it was turned: its tiles are in one piece";
+                    let said =
+                        "the world is one from before it was turned: its tiles are in one piece";
                     self.now(step, State::Refused, said);
                 }
                 State::Asked | State::Refused => tell(&step),
@@ -288,7 +289,10 @@ fn fits(tree: &Tree) -> Result<(), String> {
             if !replica::tree::in_blocks(*k, v) {
                 continue;
             }
-            let (bytes, squares) = (replica::encode::encoded_len(v), far::large(n.shared_fields()));
+            let (bytes, squares) = (
+                replica::encode::encoded_len(v),
+                far::large(n.shared_fields()),
+            );
             if bytes <= ONE_MOST && !squares {
                 continue;
             }
@@ -317,7 +321,8 @@ fn fits(tree: &Tree) -> Result<(), String> {
 /// compares everything there is in the two; how many nodes.
 fn tried(tree: &Tree, blocks: bool) -> Result<usize, String> {
     use std::collections::BTreeMap;
-    let bad = |r: replica::effects::Refusal| format!("tiles.not-the-same: {}: {}", r.name, r.detail);
+    let bad =
+        |r: replica::effects::Refusal| format!("tiles.not-the-same: {}: {}", r.name, r.detail);
     let mut to = tree.frozen();
     to.cut_fields(blocks);
     crate::progress();
@@ -336,10 +341,12 @@ fn tried(tree: &Tree, blocks: bool) -> Result<usize, String> {
         .collect();
     let back = Tree::unseal(&tops, &mut |h| {
         crate::progress();
-        of.get(h).map(|b| (*b).clone()).ok_or_else(|| replica::effects::Refusal {
-            name: "checkpoint-missing",
-            detail: "a record it names is not there".into(),
-        })
+        of.get(h)
+            .map(|b| (*b).clone())
+            .ok_or_else(|| replica::effects::Refusal {
+                name: "checkpoint-missing",
+                detail: "a record it names is not there".into(),
+            })
     })
     .map_err(bad)?;
     let (was, is) = (tree.to_state(), back.to_state());
@@ -386,7 +393,8 @@ pub fn watch(w: Watch) {
                 }
                 Turned::OnDisk => {
                     let _ = point("on-disk");
-                    let record = at.map_or_else(String::new, |r| format!(" from record {r} of its log on"));
+                    let record =
+                        at.map_or_else(String::new, |r| format!(" from record {r} of its log on"));
                     let copied = copy.map_or(Duration::ZERO, |(_, took)| took);
                     let same = format!(
                         "Its {nodes} things and every tile were compared, read back in the new form, and are the same. \
@@ -447,7 +455,9 @@ pub fn run(args: &[String]) -> i32 {
         if tiles::in_blocks(&dir)? == (into == Form::Blocks) {
             return Err(match into {
                 Form::Blocks => "tiles.in-blocks: the world keeps its tiles in blocks already",
-                Form::OnePiece => "tiles.in-one-piece: the world keeps its tiles in one piece already",
+                Form::OnePiece => {
+                    "tiles.in-one-piece: the world keeps its tiles in one piece already"
+                }
             }
             .into());
         }

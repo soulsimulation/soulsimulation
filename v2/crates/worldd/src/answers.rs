@@ -9921,7 +9921,8 @@ impl Clock {
     /// After [`Clock::put_blocks`]: a checkpoint in the new form is due as soon as its record is on the disk, and is told
     /// when it is there too.
     fn turned(&mut self, durable: u64) {
-        let (Some((turn, record, before)), Some(c)) = (&mut self.turned, &mut self.checkpoints) else {
+        let (Some((turn, record, before)), Some(c)) = (&mut self.turned, &mut self.checkpoints)
+        else {
             return;
         };
         if durable <= *record {

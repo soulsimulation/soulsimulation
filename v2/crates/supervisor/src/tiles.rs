@@ -134,7 +134,10 @@ impl Step {
         let into = of("into")?;
         let forms = [Form::Blocks, Form::OnePiece];
         Ok(Some(Step {
-            into: forms.into_iter().find(|f| f.name() == into).ok_or_else(bad)?,
+            into: forms
+                .into_iter()
+                .find(|f| f.name() == into)
+                .ok_or_else(bad)?,
             state: known.ok_or_else(bad)?.0,
             world: of("world")?.into(),
             build: of("build")?.into(),
@@ -231,7 +234,11 @@ fn synced(dir: &Path) -> Result<u64, String> {
 /// not at all; `at` is now, seconds since 1970. Refused with nothing copied where there is no room, and where a copy is
 /// there already: whoever left it has not looked at it yet. `half` is called when its last file is written and it has no
 /// name yet (a test ends the process there).
-pub fn keep(state: &Path, at: u64, half: &mut dyn FnMut() -> Result<(), String>) -> Result<Kept, String> {
+pub fn keep(
+    state: &Path,
+    at: u64,
+    half: &mut dyn FnMut() -> Result<(), String>,
+) -> Result<Kept, String> {
     let (to, making) = (state.join(KEPT), state.join(MAKING));
     if to.exists() {
         return Err(format!(
@@ -306,14 +313,15 @@ The way back to such a build is `--into-one-piece`, on a build that reads blocks
 ground is no larger than one record may hold.\n\
 For a world that no such build can serve there is a copy: `before-blocks` in the world's folder, the world as it stood \
 at the start that turned it. By going back to it everything since is lost: what Souls did, said and made, every edit, \
-and who joined; and the world's public history, which begins anew in a fresh place in its store, or, where its log was \
-ever cut, does not go on at all.";
+who joined, and the public history. It can be served only where the world's log was never cut (its folder then has no \
+`log.cut`).";
 
 /// What a person reads before a world is turned back.
 pub const BACK: &str = "\
 Nothing of the world is lost by this. Once it is in one piece, a build from before tiles were kept in blocks reads it, \
-and a rollback to one is allowed. Each land edit then writes the whole ground again. While a ground was too large for one \
-piece, the public history of those days plays only on builds that read blocks.";
+and a rollback to one is allowed. Each land edit then writes the whole ground again. A build from \
+before cannot read the land edits made between the two turns: while it serves, the world's archive and public history \
+stand still (`archive`: `stopped`), and a build that reads blocks brings them up to date once it serves again.";
 
 /// How long the world's own word on the step is waited for once it serves: its first checkpoint in the new form.
 const SAID_WITHIN: Duration = Duration::from_secs(60);
@@ -325,9 +333,7 @@ const LEAST: u64 = 256 << 20;
 /// The memory free for a new process, bytes; none where the system does not say.
 fn free_memory() -> Option<u64> {
     let said = std::fs::read_to_string("/proc/meminfo").ok()?;
-    let kb = said
-        .lines()
-        .find_map(|l| l.strip_prefix("MemAvailable:"))?;
+    let kb = said.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?;
     Some(kb.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()? << 10)
 }
 
@@ -394,7 +400,9 @@ fn mb(bytes: u64) -> String {
 pub fn tell(state: &Path) -> Result<Vec<String>, String> {
     let mut said = vec![match in_blocks(state)? {
         true => "the world keeps its tiles in blocks".to_owned(),
-        false => "the world keeps its tiles in one piece, as one made before there were blocks".into(),
+        false => {
+            "the world keeps its tiles in one piece, as one made before there were blocks".into()
+        }
     }];
     if let Some(step) = Step::read(state)? {
         said.push(format!("{}: {}", step.state.name(), step.said));
@@ -445,13 +453,18 @@ impl Deploy<'_> {
                 return Err("tiles.in-blocks: the world keeps its tiles in blocks already".into());
             }
             (false, Form::OnePiece) => {
-                return Err("tiles.in-one-piece: the world keeps its tiles in one piece already".into());
+                return Err(
+                    "tiles.in-one-piece: the world keeps its tiles in one piece already".into(),
+                );
             }
             _ => {}
         }
         let said = Command::new(&of).arg("schemas").output();
         let said = said.map_err(|e| format!("tiles.build-unknown: {e}"))?;
-        if !String::from_utf8_lossy(&said.stdout).lines().any(|l| l == SAYS) {
+        if !String::from_utf8_lossy(&said.stdout)
+            .lines()
+            .any(|l| l == SAYS)
+        {
             return Err(
                 "tiles.build-cannot: the build the world is pinned to cannot turn a world; one that can goes in first"
                     .into(),
@@ -511,7 +524,9 @@ impl Deploy<'_> {
         if let Err(why) = unit.restart() {
             match had {
                 Some(step) => step.write(&state)?,
-                None => std::fs::remove_file(state.join(STEP)).map_err(|e| format!("{why}; {e}"))?,
+                None => {
+                    std::fs::remove_file(state.join(STEP)).map_err(|e| format!("{why}; {e}"))?
+                }
             }
             return Err(format!("{why}; the world was not asked and is as it was"));
         }
@@ -588,7 +603,21 @@ impl Deploy<'_> {
             served: Some(&served),
             under,
         };
-        let r = rehearse_after(of, &state, &scratch, self.window, &self.canary, probe, &after);
+        // Whether the ground fits in one piece is asked of the world as it is now: some records ago it may have held land
+        // that its creator has taken back since.
+        let window = match ask.into {
+            Form::Blocks => self.window,
+            Form::OnePiece => 0,
+        };
+        let r = rehearse_after(
+            of,
+            &state,
+            &scratch,
+            window,
+            &self.canary,
+            probe,
+            &after,
+        );
         if r.is_ok() {
             let _ = std::fs::remove_dir_all(&scratch);
         }
@@ -648,7 +677,11 @@ mod tests {
             };
             assert_eq!(turned(&d), holds, "{} {name}", into.name());
         }
-        for bad in ["", "{}", "{\"format\":\"souls/tiles/2\",\"state\":\"asked\"}"] {
+        for bad in [
+            "",
+            "{}",
+            "{\"format\":\"souls/tiles/2\",\"state\":\"asked\"}",
+        ] {
             std::fs::write(d.join(STEP), bad).unwrap();
             assert!(Step::read(&d).is_err(), "{bad}");
             assert!(turned(&d));

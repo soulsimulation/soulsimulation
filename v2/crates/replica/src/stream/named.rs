@@ -16,7 +16,8 @@
 
 use super::far::{Far, File, TILE_SIZE, TILES};
 use crate::effects::{
-    Body, Change, ChangeRec, Effect, Envelope, NodeState, Refusal, State, TransferRec};
+    Body, Change, ChangeRec, Effect, Envelope, NodeState, Refusal, State, TransferRec,
+};
 use crate::encode::Value;
 use crate::ids::{Hash, Id};
 use crate::tree::F_IN_BLOCKS;

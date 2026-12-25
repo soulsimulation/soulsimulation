@@ -1311,7 +1311,7 @@ impl Bundler {
         for whole in &part.effects {
             let told = self.told(header, whole)?;
             let told = told.as_deref().unwrap_or(std::slice::from_ref(whole));
-                for (k, e) in told.iter().enumerate() {
+            for (k, e) in told.iter().enumerate() {
                 self.next(e.envelope.sequence, k > 0);
                 let start = e.envelope.at.div_euclid(WINDOW) * WINDOW;
                 let start = not_before(self.open.as_ref().map(|(s, _, _)| *s), start);
